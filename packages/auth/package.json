@@ -18,8 +18,7 @@
 	"scripts": {
 		"build": "tsc && resolve-tspaths",
 		"dev": "tsc-watch --onSuccess 'resolve-tspaths'",
-		"format": "eslint --fix . && prettier --write .",
-		"lint": "eslint . && prettier --check ."
+		"format": "eslint --fix . && prettier --write ."
 	},
 	"dependencies": {
 		"better-auth": "1.2.7",

@@ -1,2 +1,22 @@
-export { auth } from "./index.js";
-export * from "./client.js";
+import { db, user, session, account, verification } from "@doku/db";
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+
+export const auth = betterAuth({
+	database: drizzleAdapter(db(), {
+		provider: "pg",
+		schema: {
+			user,
+			session,
+			account,
+			verification,
+		},
+	}),
+	socialProviders: {
+		github: {
+			clientId: process.env.GITHUB_CLIENT_ID!,
+			clientSecret: process.env.GITHUB_CLIENT_SECRET!,
+		},
+	},
+	trustedOrigins: [process.env.BETTER_AUTH_URL!, "http://localhost:3002"],
+});
