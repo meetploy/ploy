@@ -5,15 +5,12 @@ async function seed() {
 	console.log("Seeding database...");
 
 	// Create a test user for development
-	await db()
-		.insert(user)
-		.values({
-			name: "Test User",
-			email: "test@example.com",
-			emailVerified: true,
-			githubUsername: "testuser",
-		})
-		.onConflictDoNothing();
+	await db().insert(user).values({
+		name: "Test User",
+		email: "test@example.com",
+		emailVerified: true,
+		githubUsername: "testuser",
+	}).onConflictDoNothing();
 
 	console.log("Database seeded successfully!");
 }

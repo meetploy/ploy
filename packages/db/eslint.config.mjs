@@ -6,9 +6,4 @@ export default [
 	{
 		ignores: ["drizzle.config.ts"],
 	},
-	{
-		rules: {
-			"no-console": "off",
-		},
-	},
 ];

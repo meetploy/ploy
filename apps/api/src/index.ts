@@ -110,7 +110,7 @@ app.openapi(healthRoute, async (c) => {
 });
 
 // Better Auth routes
-app.all("/auth/*", (c) => auth.handler(c.req.raw));
+app.all("/api/auth/*", (c) => auth.handler(c.req.raw));
 
 // API routes
 app.route("/api", repositoriesRoutes);
