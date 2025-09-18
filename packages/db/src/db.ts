@@ -1,32 +1,38 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Client } from "pg";
 
-import { logger } from "@llmgateway/logger";
-
 import { relations } from "./relations.js";
 
-const client = new Client({
-	connectionString:
-		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/db",
-});
+let client: Client | null = null;
+let dbInstance: ReturnType<typeof drizzle> | null = null;
 
-void client.connect();
+export function db() {
+	if (!dbInstance) {
+		client = new Client({
+			connectionString:
+				process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/db",
+		});
 
-export const db = drizzle({
-	client,
-	casing: "snake_case",
-	relations,
-});
+		void client.connect();
+
+		dbInstance = drizzle({
+			client,
+			casing: "snake_case",
+			relations,
+		});
+	}
+
+	return dbInstance;
+}
 
 export async function closeDatabase(): Promise<void> {
 	try {
-		await client.end();
-		logger.info("Database connection closed");
+		if (client) {
+			await client.end();
+			console.log("Database connection closed");
+		}
 	} catch (error) {
-		logger.error(
-			"Error closing database connection",
-			error instanceof Error ? error : new Error(String(error)),
-		);
+		console.error("Error closing database connection", error);
 		throw error;
 	}
 }

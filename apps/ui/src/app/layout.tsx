@@ -10,26 +10,26 @@ import type { ReactNode } from "react";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-	metadataBase: new URL("https://llmgateway.io"),
-	title: "LLM Gateway",
+	metadataBase: new URL("https://doku.dev"),
+	title: "Doku - Open Source Documentation Platform",
 	description:
-		"Route, manage, and analyze your LLM requests across multiple providers with a unified API interface.",
+		"Create beautiful documentation sites with GitHub integration. Connect your repositories and automatically sync your .mdx files.",
 	icons: {
 		icon: "/favicon/favicon.ico?v=1",
 	},
 	openGraph: {
-		title: "LLM Gateway",
+		title: "Doku - Open Source Documentation Platform",
 		description:
-			"Route, manage, and analyze your LLM requests across multiple providers with a unified API interface.",
+			"Create beautiful documentation sites with GitHub integration. Connect your repositories and automatically sync your .mdx files.",
 		images: ["/opengraph.png?v=1"],
 		type: "website",
-		url: "https://llmgateway.io",
+		url: "https://doku.dev",
 	},
 	twitter: {
 		card: "summary_large_image",
-		title: "LLM Gateway",
+		title: "Doku - Open Source Documentation Platform",
 		description:
-			"Route, manage, and analyze your LLM requests across multiple providers with a unified API interface.",
+			"Create beautiful documentation sites with GitHub integration. Connect your repositories and automatically sync your .mdx files.",
 		images: ["/opengraph.png?v=1"],
 	},
 };
