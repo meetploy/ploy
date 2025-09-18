@@ -14,7 +14,7 @@ export async function httpClient(
 	const { method = "GET", headers = {}, body, timeout = 30000 } = options;
 
 	// Start the client span first
-	const tracer = trace.getTracer("llmgateway-api");
+	const tracer = trace.getTracer("doku-api");
 	const span = tracer.startSpan(`HTTP ${method} ${new URL(url).pathname}`, {
 		kind: SpanKind.CLIENT,
 		attributes: {

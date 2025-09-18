@@ -127,8 +127,7 @@ const querySchema = z.object({
 			example: "50",
 		}),
 	customHeaderKey: z.string().optional().openapi({
-		description:
-			"Filter logs by custom header key (without x-llmgateway- prefix)",
+		description: "Filter logs by custom header key (without x-doku- prefix)",
 		example: "uid",
 	}),
 	customHeaderValue: z.string().optional().openapi({

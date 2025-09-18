@@ -17,10 +17,9 @@ export function getConfig(): AppConfig {
 		hosted: process.env.HOSTED === "true",
 		apiUrl,
 		apiBackendUrl: process.env.API_BACKEND_URL || apiUrl,
-		githubUrl:
-			process.env.GITHUB_URL || "https://github.com/theopenco/llmgateway",
+		githubUrl: process.env.GITHUB_URL || "https://github.com/theopenco/doku",
 		discordUrl: process.env.DISCORD_URL || "https://discord.gg/gcqcZeYWEz",
-		twitterUrl: process.env.TWITTER_URL || "https://x.com/llmgateway",
+		twitterUrl: process.env.TWITTER_URL || "https://x.com/doku",
 		docsUrl: process.env.DOCS_URL || "http://localhost:3005",
 		posthogKey: process.env.POSTHOG_KEY,
 		posthogHost: process.env.POSTHOG_HOST,

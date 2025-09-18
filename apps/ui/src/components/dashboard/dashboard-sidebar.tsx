@@ -694,7 +694,7 @@ export function DashboardSidebar({
 				internal: true,
 			},
 			{
-				href: "https://docs.llmgateway.io",
+				href: "https://docs.doku.io",
 				label: "Documentation",
 				icon: ExternalLink,
 				internal: false,

@@ -43,7 +43,7 @@ Smart routing ensures optimal performance:
 
 **Cost optimization** Route to most cost-effective provider
 
-**Auto model selection** Use `llmgateway/auto` for intelligent model routing
+**Auto model selection** Use `doku/auto` for intelligent model routing
 
 ### Provider-Specific Routing
 
@@ -56,7 +56,7 @@ model: "anthropic/claude-3-5-sonnet";
 model: "google-ai-studio/gemini-2.0-flash";
 
 // Automatic routing
-model: "llmgateway/auto";
+model: "doku/auto";
 ```
 
 ## 💳 Flexible Billing System
@@ -139,7 +139,7 @@ The biggest Pro feature - use your own provider keys **without any surcharges**:
 
 Start using LLM Gateway in minutes:
 
-**Sign up** - Create your free account at [llmgateway.io](/)
+**Sign up** - Create your free account at [doku.io](/)
 
 **Get API key** - Generate your authentication key
 
@@ -166,8 +166,8 @@ Migrate existing applications effortlessly:
 ```javascript
 // Just change the base URL - everything else stays the same
 const openai = new OpenAI({
-  baseURL: "https://api.llmgateway.io/v1",
-  apiKey: "your-llmgateway-key",
+  baseURL: "https://api.doku.io/v1",
+  apiKey: "your-doku-key",
 });
 ```
 

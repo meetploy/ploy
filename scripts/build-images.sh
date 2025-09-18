@@ -11,7 +11,7 @@ NC='\033[0m' # No Color
 
 # Configuration
 REGISTRY="ghcr.io"
-REPOSITORY_BASE="theopenco/llmgateway"
+REPOSITORY_BASE="theopenco/doku"
 PLATFORMS=("linux/amd64" "linux/arm64")
 SPLIT_APPS=("api" "gateway" "ui" "docs")
 
@@ -42,7 +42,7 @@ Build and push Docker images for LLMGateway
 OPTIONS:
     --push              Push images to registry (default: false)
     --registry REGISTRY Registry to push to (default: ghcr.io)
-    --repo REPO         Repository base name (default: theopenco/llmgateway)
+    --repo REPO         Repository base name (default: theopenco/doku)
     --platforms PLATFORMS Platforms to build for (default: linux/amd64,linux/arm64)
     --split-only        Build only split images
     --unified-only      Build only unified images
@@ -215,7 +215,7 @@ wait_for_builds() {
         fi
         rm -f "/tmp/build_result_unified"
     fi
-    
+
 
     # Return failure if any builds failed
     if [[ ${#failed_builds[@]} -gt 0 ]]; then

@@ -28,11 +28,11 @@ npm install @doku/ai-sdk-provider
 Simple and intuitive API for accessing any model through our unified gateway:
 
 ```javascript
-import { llmgateway } from "@doku/ai-sdk-provider";
+import { doku } from "@doku/ai-sdk-provider";
 import { generateText } from "ai";
 
 const { text } = await generateText({
-  model: llmgateway("openai/gpt-4o"),
+  model: doku("openai/gpt-4o"),
   prompt: `What's up?`,
 });
 
@@ -58,4 +58,4 @@ Access all models using the familiar provider/model format:
 - `groq/llama-3.1-70b-versatile`
 - And 40+ more models across 14+ providers
 
-Check out the [full documentation](https://docs.llmgateway.io/quick-start#3--sdk-integrations) and explore the package on [npm](https://www.npmjs.com/package/@doku/ai-sdk-provider?utm_source=llmgateway.io).
+Check out the [full documentation](https://docs.doku.io/quick-start#3--sdk-integrations) and explore the package on [npm](https://www.npmjs.com/package/@doku/ai-sdk-provider?utm_source=doku.io).

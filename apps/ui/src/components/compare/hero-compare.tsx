@@ -66,7 +66,7 @@ const defaultContent: HeroContent = {
 		},
 		secondary: {
 			text: "View Docomentation",
-			href: "https://docs.llmgateway.io",
+			href: "https://docs.doku.io",
 			external: true,
 		},
 	},

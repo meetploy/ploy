@@ -48,17 +48,17 @@ OpenAI's **GPT-5 model family** is now available on LLM Gateway! Access all four
 All GPT-5 models are available immediately through our unified API. Simply use the model IDs above in your requests:
 
 ```javascript
-import { llmgateway } from "@doku/ai-sdk-provider";
+import { doku } from "@doku/ai-sdk-provider";
 import { generateText } from "ai";
 
 const { text } = await generateText({
-  model: llmgateway("openai/gpt-5"),
+  model: doku("openai/gpt-5"),
   prompt: `Analyze this complex document with your 400k context window...`,
 });
 ```
 
 ```bash
-curl -X POST https://api.llmgateway.io/v1/chat/completions \
+curl -X POST https://api.doku.io/v1/chat/completions \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{

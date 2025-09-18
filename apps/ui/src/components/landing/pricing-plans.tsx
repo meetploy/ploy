@@ -186,10 +186,10 @@ export function PricingPlans() {
 	const handlePlanSelection = (planName: string) => {
 		switch (planName) {
 			case "Self-Host":
-				router.push("https://docs.llmgateway.io");
+				router.push("https://docs.doku.io");
 				return;
 			case "Enterprise":
-				router.push("mailto:contact@llmgateway.io");
+				router.push("mailto:contact@doku.io");
 				return;
 			case "Pro":
 				handleCreateProSubscription();
@@ -463,7 +463,7 @@ export function PricingPlans() {
 						<br />
 						Need a custom solution?{" "}
 						<a
-							href="mailto:contact@llmgateway.io"
+							href="mailto:contact@doku.io"
 							className="text-primary hover:underline"
 						>
 							Contact our sales team

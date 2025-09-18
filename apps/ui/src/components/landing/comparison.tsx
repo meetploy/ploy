@@ -13,27 +13,26 @@ const comparisonData = [
 			{
 				title: "Free tier",
 				description: "Get started without upfront costs",
-				llmgateway:
-					"5% fee + Stripe (2.9% + $0.35) on credit purchases; 0% fee with own API key (Pro only)",
+				doku: "5% fee + Stripe (2.9% + $0.35) on credit purchases; 0% fee with own API key (Pro only)",
 				openrouter:
 					"5% fee + $0.35 per credit purchase; 5% fee still applies with own API key",
 			},
 			{
 				title: "Pro plan pricing",
 				description: "Monthly subscription cost",
-				llmgateway: "$50/month — zero gateway fee with credits or own API key",
+				doku: "$50/month — zero gateway fee with credits or own API key",
 				openrouter: "No subscription — always pay 5% fee",
 			},
 			{
 				title: "Zero usage fees",
 				description: "No additional fees when using your own API keys",
-				llmgateway: "Pro plan",
+				doku: "Pro plan",
 				openrouter: false,
 			},
 			{
 				title: "Self-hosting option",
 				description: "MIT-licensed, deploy on your infrastructure for free",
-				llmgateway: "Free forever",
+				doku: "Free forever",
 				openrouter: false,
 			},
 		],
@@ -44,25 +43,25 @@ const comparisonData = [
 			{
 				title: "Real-time cost analytics",
 				description: "Detailed cost tracking for every request",
-				llmgateway: true,
+				doku: true,
 				openrouter: "Basic",
 			},
 			{
 				title: "Latency analytics",
 				description: "Real-time performance monitoring",
-				llmgateway: true,
+				doku: true,
 				openrouter: "Basic",
 			},
 			{
 				title: "Request-level insights",
 				description: "Granular analytics for each API call",
-				llmgateway: true,
+				doku: true,
 				openrouter: false,
 			},
 			{
 				title: "Usage dashboard",
 				description: "Comprehensive usage metrics",
-				llmgateway: true,
+				doku: true,
 				openrouter: true,
 			},
 		],
@@ -73,25 +72,25 @@ const comparisonData = [
 			{
 				title: "Uptime SLA",
 				description: "Guaranteed uptime for managed instances",
-				llmgateway: "99.9%",
+				doku: "99.9%",
 				openrouter: "Enterprise only",
 			},
 			{
 				title: "Failover support",
 				description: "Automatic failover to backup providers",
-				llmgateway: true,
+				doku: true,
 				openrouter: true,
 			},
 			{
 				title: "Load balancing",
 				description: "Distribute requests across providers",
-				llmgateway: true,
+				doku: true,
 				openrouter: true,
 			},
 			{
 				title: "Priority support",
 				description: "Dedicated support for paid plans",
-				llmgateway: "Pro+",
+				doku: "Pro+",
 				openrouter: false,
 			},
 		],
@@ -178,7 +177,7 @@ export function Comparison() {
 										</p>
 									</div>
 									<div className="flex justify-center items-center">
-										{renderFeatureValue(feature.llmgateway)}
+										{renderFeatureValue(feature.doku)}
 									</div>
 									<div className="flex justify-center items-center">
 										{renderFeatureValue(feature.openrouter)}

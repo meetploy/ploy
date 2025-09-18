@@ -1,10 +1,10 @@
-name: llmgateway-prod
+name: doku-prod
 
 services:
   # Gateway Service
   gateway:
-    image: ghcr.io/theopenco/llmgateway-gateway:latest
-    container_name: llmgateway-gateway
+    image: ghcr.io/theopenco/doku-gateway:latest
+    container_name: doku-gateway
     restart: unless-stopped
     ports:
       - "${GATEWAY_PORT:-4001}:80"
@@ -27,11 +27,11 @@ services:
       timeout: 10s
       retries: 3
     networks:
-      - llmgateway-network
+      - doku-network
     environment:
       - NODE_ENV=production
       - PORT=80
-      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-llmgateway}
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-doku}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
@@ -42,8 +42,8 @@ services:
 
   # API Service
   api:
-    image: ghcr.io/theopenco/llmgateway-api:latest
-    container_name: llmgateway-api
+    image: ghcr.io/theopenco/doku-api:latest
+    container_name: doku-api
     restart: unless-stopped
     ports:
       - "${API_PORT:-4002}:80"
@@ -64,12 +64,12 @@ services:
       timeout: 10s
       retries: 3
     networks:
-      - llmgateway-network
+      - doku-network
     environment:
       - NODE_ENV=production
       - RUN_MIGRATIONS=true
       - PORT=80
-      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-llmgateway}
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-doku}
       - UI_URL=${UI_URL:-http://localhost:3002}
       - API_URL=${API_URL:-http://localhost:4002}
       - ORIGIN_URL=${ORIGIN_URL:-http://localhost:3002}
@@ -83,8 +83,8 @@ services:
 
   # UI Service (Static files served via Nginx)
   ui:
-    image: ghcr.io/theopenco/llmgateway-ui:latest
-    container_name: llmgateway-ui
+    image: ghcr.io/theopenco/doku-ui:latest
+    container_name: doku-ui
     restart: unless-stopped
     ports:
       - "${UI_PORT:-3002}:80"
@@ -102,7 +102,7 @@ services:
       timeout: 10s
       retries: 3
     networks:
-      - llmgateway-network
+      - doku-network
     environment:
       - API_URL=${API_URL:-http://localhost:4002}
       - API_BACKEND_URL=${API_BACKEND_URL:-http://api:80}
@@ -112,8 +112,8 @@ services:
 
   # Docs Service
   docs:
-    image: ghcr.io/theopenco/llmgateway-docs:latest
-    container_name: llmgateway-docs
+    image: ghcr.io/theopenco/doku-docs:latest
+    container_name: doku-docs
     restart: unless-stopped
     ports:
       - "${DOCS_PORT:-3005}:80"
@@ -131,7 +131,7 @@ services:
       timeout: 10s
       retries: 3
     networks:
-      - llmgateway-network
+      - doku-network
     environment:
       - DOCS_URL=${DOCS_URL:-http://localhost:3005}
       - POSTHOG_KEY=${POSTHOG_KEY}
@@ -141,12 +141,12 @@ services:
   postgres:
     platform: linux/amd64
     image: postgres:17-alpine
-    container_name: llmgateway-postgres
+    container_name: doku-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-llmgateway_dev_password}
-      POSTGRES_DB: ${POSTGRES_DB:-llmgateway}
+      POSTGRES_DB: ${POSTGRES_DB:-doku}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ../packages/db/init:/docker-entrypoint-initdb.d
@@ -158,13 +158,13 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - llmgateway-network
+      - doku-network
 
   # Redis for caching and queues
   redis:
     image: redis:8-alpine
     platform: linux/amd64
-    container_name: llmgateway-redis
+    container_name: doku-redis
     restart: unless-stopped
     command:
       [
@@ -184,7 +184,7 @@ services:
       timeout: 3s
       retries: 5
     networks:
-      - llmgateway-network
+      - doku-network
 
 volumes:
   postgres_data:
@@ -193,5 +193,5 @@ volumes:
     driver: local
 
 networks:
-  llmgateway-network:
+  doku-network:
     driver: bridge

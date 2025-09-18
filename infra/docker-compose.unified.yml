@@ -1,9 +1,9 @@
-name: llmgateway-unified
+name: doku-unified
 
 services:
-  llmgateway:
-    image: ghcr.io/theopenco/llmgateway-unified:latest
-    container_name: llmgateway
+  doku:
+    image: ghcr.io/theopenco/doku-unified:latest
+    container_name: doku
     restart: unless-stopped
     ports:
       - "3002:3002" # UI

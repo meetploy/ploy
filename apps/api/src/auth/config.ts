@@ -17,9 +17,8 @@ const smtpHost = process.env.SMTP_HOST;
 const smtpPort = parseInt(process.env.SMTP_PORT || "587", 10);
 const smtpUser = process.env.SMTP_USER;
 const smtpPass = process.env.SMTP_PASS;
-const smtpFromEmail =
-	process.env.SMTP_FROM_EMAIL || "contact@email.llmgateway.io";
-const replyToEmail = process.env.SMTP_REPLY_TO_EMAIL || "contact@llmgateway.io";
+const smtpFromEmail = process.env.SMTP_FROM_EMAIL || "contact@email.doku.io";
+const replyToEmail = process.env.SMTP_REPLY_TO_EMAIL || "contact@doku.io";
 const isHosted = process.env.HOSTED === "true";
 
 export const redisClient = new Redis({

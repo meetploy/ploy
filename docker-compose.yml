@@ -1,4 +1,4 @@
-name: llmgateway
+name: doku
 
 services:
   postgres:

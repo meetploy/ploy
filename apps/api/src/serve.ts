@@ -21,7 +21,7 @@ async function startServer() {
 	// Initialize tracing for API service
 	try {
 		sdk = await initializeInstrumentation({
-			serviceName: process.env.OTEL_SERVICE_NAME || "llmgateway-api",
+			serviceName: process.env.OTEL_SERVICE_NAME || "doku-api",
 			projectId: process.env.GOOGLE_CLOUD_PROJECT,
 		});
 	} catch (error) {

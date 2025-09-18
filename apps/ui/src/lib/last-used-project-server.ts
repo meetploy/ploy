@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 
-const COOKIE_NAME = "llmgateway-last-used-project";
+const COOKIE_NAME = "doku-last-used-project";
 
 /**
  * Get the last used project ID from cookies (server-side)

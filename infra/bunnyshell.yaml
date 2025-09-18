@@ -5,7 +5,7 @@ urlHandle: piveif
 components:
   - kind: Application
     name: api
-    gitRepo: "https://github.com/theopenco/llmgateway.git"
+    gitRepo: "https://github.com/theopenco/doku.git"
     gitBranch: main
     gitApplicationPath: /
     dockerCompose:
@@ -16,7 +16,7 @@ components:
       environment:
         API_URL: "https://api-{{env.base_domain}}"
         COOKIE_DOMAIN: .bunnyenv.com
-        DATABASE_URL: "postgres://postgres:llmgateway_dev_password@postgres:5432/llmgateway"
+        DATABASE_URL: "postgres://postgres:llmgateway_dev_password@postgres:5432/doku"
         NODE_ENV: production
         ORIGIN_URL: "https://ui-{{env.base_domain}}"
         PASSKEY_RP_ID: localhost
@@ -48,7 +48,7 @@ components:
         servicePort: 4002
   - kind: Application
     name: docs
-    gitRepo: "https://github.com/theopenco/llmgateway.git"
+    gitRepo: "https://github.com/theopenco/doku.git"
     gitBranch: main
     gitApplicationPath: /
     dockerCompose:
@@ -80,7 +80,7 @@ components:
         servicePort: 3005
   - kind: Application
     name: gateway
-    gitRepo: "https://github.com/theopenco/llmgateway.git"
+    gitRepo: "https://github.com/theopenco/doku.git"
     gitBranch: main
     gitApplicationPath: /
     dockerCompose:
@@ -91,7 +91,7 @@ components:
       environment:
         NODE_ENV: production
         PORT: "80"
-        DATABASE_URL: "postgres://postgres:llmgateway_dev_password@postgres:5432/llmgateway"
+        DATABASE_URL: "postgres://postgres:llmgateway_dev_password@postgres:5432/doku"
         REDIS_HOST: redis
         REDIS_PASSWORD: redis_dev_password
         REDIS_PORT: "6379"
@@ -122,7 +122,7 @@ components:
     name: postgres
     dockerCompose:
       environment:
-        POSTGRES_DB: llmgateway
+        POSTGRES_DB: doku
         POSTGRES_PASSWORD: llmgateway_dev_password
         POSTGRES_USER: postgres
       healthcheck:
@@ -173,7 +173,7 @@ components:
         subPath: ""
   - kind: Application
     name: ui
-    gitRepo: "https://github.com/theopenco/llmgateway.git"
+    gitRepo: "https://github.com/theopenco/doku.git"
     gitBranch: main
     gitApplicationPath: /
     dockerCompose:
