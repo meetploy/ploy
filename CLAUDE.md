@@ -14,7 +14,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 NOTE: these commands can only be run in the root directory of the repository, not in individual app directories.
 
-- `pnpm dev` - Start all development servers (UI on :3002, API on :4002, Gateway on :4001, Docs on :3005)
+- `pnpm dev` - Start all development servers (UI on :3002, API on :4002)
 - `pnpm build` - Build all applications for production
 - `pnpm clean` - Clean build artifacts and cache directories
 
@@ -37,24 +37,6 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 When running curl commands against the local API, you can use `test-token` as authentication.
 
-#### E2E Test Options
-
-- `TEST_MODELS` - Run tests only for specific models (comma-separated list of `provider/model-id` pairs)
-  Example: `TEST_MODELS="openai/gpt-4o-mini,anthropic/claude-3-5-sonnet-20241022" pnpm test:e2e`
-  This is useful for quick testing as the full e2e suite can take too long with all models.
-- `FULL_MODE` - Include free models in tests (default: only paid models)
-- `LOG_MODE` - Enable detailed logging of responses
-
-#### E2E Test Structure
-
-E2E tests are organized for optimal performance:
-
-- **Parallel execution**: Tests run up to 16 in parallel using Vitest's thread pool (minimum 8 threads)
-- **Split structure**:
-  - `apps/gateway/src/api.e2e.ts` - Contains all `.each()` tests that benefit from parallelization
-  - `apps/gateway/src/api-individual.e2e.ts` - Contains individual test cases that need isolation
-- **Concurrent mode**: The main test suite uses `{ concurrent: true }` to enable parallel execution of `.each()` tests
-
 ### Database Operations
 
 NOTE: these commands can only be run in the root directory of the repository, not in individual app directories.
@@ -63,20 +45,17 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ## Architecture Overview
 
-**LLMGateway** is a monorepo containing a full-stack LLM API gateway with multiple services:
+**Doku** is a monorepo containing an open-source documentation platform with GitHub integration:
 
 ### Core Services
 
-- **Gateway** (`apps/gateway`) - LLM request routing and provider management (Hono + Zod + OpenAPI)
-- **API** (`apps/api`) - Backend API for user management, billing, analytics (Hono + Zod + OpenAPI)
-- **UI** (`apps/ui`) - Frontend dashboard (Next.js App Router)
-- **Docs** (`apps/docs`) - Documentation site (Next.js + Fumadocs)
+- **API** (`apps/api`) - Backend API for user management, GitHub integration, repository sync (Hono + Zod + OpenAPI)
+- **UI** (`apps/ui`) - Documentation platform frontend with dashboard and dynamic MDX rendering (Next.js App Router)
 
 ### Shared Packages
 
-- **@llmgateway/db** - Database schema, migrations, and utilities (Drizzle ORM)
-- **@llmgateway/models** - LLM provider definitions and model configurations
-- **@llmgateway/auth** - Authentication utilities and session management
+- **@doku/db** - Database schema, migrations, and utilities (Drizzle ORM)
+- **@doku/auth** - Authentication utilities with GitHub OAuth via Better Auth
 
 ## Technology Stack
 
@@ -85,7 +64,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 - **Framework**: Hono (lightweight web framework)
 - **Database**: PostgreSQL with Drizzle ORM
 - **Caching**: Redis
-- **Authentication**: Better Auth with passkey support
+- **Authentication**: Better Auth with GitHub OAuth integration
 - **Validation**: Zod schemas
 - **API Documentation**: OpenAPI/Swagger
 
@@ -96,6 +75,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 - **UI Components**: Radix UI with Tailwind CSS
 - **Build Tool**: Next.js (Turbopack during dev; Node/Edge runtime)
 - **Navigation**: Use `next/link` for links and `next/navigation`'s router for programmatic navigation
+- **Content**: Dynamic MDX rendering for documentation files
 
 ### Development Tools
 
@@ -135,33 +115,29 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 - UI: http://localhost:3002
 - API: http://localhost:4002
-- Gateway: http://localhost:4001
-- Docs: http://localhost:3005
 - PostgreSQL: localhost:5432
 - Redis: localhost:6379
 
 ## Key Features
 
-### LLM Gateway
+### Documentation Platform
 
-- Multi-provider support (OpenAI, Anthropic, Google Vertex AI, etc.)
-- OpenAI-compatible API interface
-- Request routing and load balancing
-- Response caching with Redis
-- Usage tracking and cost analytics
+- GitHub OAuth authentication for seamless integration
+- Repository connection and synchronization
+- Dynamic MDX file rendering with beautiful layouts
+- Real-time documentation updates from GitHub repositories
+- User dashboard for managing connected repositories
 
-### Management Platform
+### GitHub Integration
 
-- User authentication with passkey support
-- API key management
-- Project and organization management
-- Billing integration with Stripe
-- Real-time usage monitoring
-- Provider key management
+- OAuth-based authentication with GitHub
+- Repository listing and selection for documentation projects
+- Automatic syncing of .mdx files from connected repositories
+- Database tracking of repository content and metadata
 
 ### Database Schema
 
-- Users, organizations, and projects
-- API keys and provider configurations
-- Usage tracking and billing records
-- Analytics and performance metrics
+- Users with GitHub OAuth integration
+- Connected repositories and their metadata
+- Synchronized .mdx file content and structure
+- User sessions and authentication tokens

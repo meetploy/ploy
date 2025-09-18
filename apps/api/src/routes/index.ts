@@ -6,7 +6,6 @@ import { activity } from "./activity.js";
 import { chat } from "./chat.js";
 import { chats } from "./chats.js";
 import keysApi from "./keys-api.js";
-import keysProvider from "./keys-provider.js";
 import { logs } from "./logs.js";
 import organization from "./organization.js";
 import { payments } from "./payments.js";
@@ -39,7 +38,6 @@ routes.route("/logs", logs);
 routes.route("/activity", activity);
 
 routes.route("/keys", keysApi);
-routes.route("/keys", keysProvider);
 routes.route("/projects", projects);
 
 routes.route("/orgs", organization);

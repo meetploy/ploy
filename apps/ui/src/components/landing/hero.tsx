@@ -1,16 +1,11 @@
 "use client";
 
-import { ArrowRight, ChevronRight, Copy } from "lucide-react";
+import { ArrowRight, Copy } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
 import { useTheme } from "next-themes";
 import { Highlight, themes } from "prism-react-renderer";
 import { useEffect, useState } from "react";
 
-import {
-	providerLogoUrls,
-	getProviderLogoDarkModeClasses,
-} from "@/components/provider-keys/provider-logo";
 import { AuthLink } from "@/components/shared/auth-link";
 import { Button } from "@/lib/components/button";
 import { toast } from "@/lib/components/use-toast";
@@ -20,7 +15,6 @@ import { cn } from "@/lib/utils";
 import { AnimatedGroup } from "./animated-group";
 import { Navbar } from "./navbar";
 
-import type { ProviderId } from "@llmgateway/models";
 import type { Language, Token } from "prism-react-renderer";
 import type { CSSProperties } from "react";
 
@@ -43,25 +37,6 @@ const transitionVariants = {
 		},
 	},
 };
-
-// Provider logos configuration
-const PROVIDER_LOGOS: { name: string; providerId: ProviderId }[] = [
-	{ name: "OpenAI", providerId: "openai" },
-	{ name: "Anthropic", providerId: "anthropic" },
-	{ name: "Mistral", providerId: "mistral" },
-	{ name: "Together AI", providerId: "together.ai" },
-	{ name: "Cloudrift", providerId: "cloudrift" },
-	{ name: "Inference Net", providerId: "inference.net" },
-	{ name: "Groq", providerId: "groq" },
-	{ name: "xAI", providerId: "xai" },
-	{ name: "DeepSeek", providerId: "deepseek" },
-	{ name: "Perplexity", providerId: "perplexity" },
-	{ name: "Ai Studio", providerId: "google-ai-studio" },
-	{ name: "Moonshot", providerId: "moonshot" },
-	{ name: "Novita", providerId: "novita" },
-	{ name: "Nebius", providerId: "nebius" },
-	{ name: "Zai", providerId: "zai" },
-];
 
 // TypeScript code example
 const typescriptExample = {
@@ -370,39 +345,6 @@ export function Hero({
 									</div>
 								</div>
 							</AnimatedGroup>
-						</div>
-					</section>
-					<section className="bg-background pb-16 pt-16 md:pb-32">
-						<div className="group relative m-auto max-w-5xl px-6">
-							<div className="absolute inset-0 z-10 flex scale-95 items-center justify-center opacity-0 duration-500 group-hover:scale-100 group-hover:opacity-100">
-								<Link
-									href="/providers"
-									className="block text-sm duration-150 hover:opacity-75"
-									prefetch={true}
-								>
-									<span>View All Providers</span>
-									<ChevronRight className="ml-1 inline-block size-3" />
-								</Link>
-							</div>
-							<div className="group-hover:blur-xs mx-auto mt-12 grid max-w-2xl grid-cols-5 gap-x-12 gap-y-8 transition-all duration-500 group-hover:opacity-50 sm:gap-x-16 sm:gap-y-14">
-								{PROVIDER_LOGOS.map((provider) => {
-									const LogoComponent = providerLogoUrls[provider.providerId];
-									const darkModeClasses = getProviderLogoDarkModeClasses();
-
-									return (
-										<div key={provider.name} className="flex">
-											{LogoComponent && (
-												<LogoComponent
-													className={cn(
-														"mx-auto h-16 w-fit object-contain",
-														darkModeClasses,
-													)}
-												/>
-											)}
-										</div>
-									);
-								})}
-							</div>
 						</div>
 					</section>
 				</main>

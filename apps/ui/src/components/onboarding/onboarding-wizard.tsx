@@ -14,7 +14,6 @@ import { useStripe } from "@/lib/stripe";
 import { ApiKeyStep } from "./api-key-step";
 import { CreditsStep } from "./credits-step";
 import { PlanChoiceStep } from "./plan-choice-step";
-import { ProviderKeyStep } from "./provider-key-step";
 import { ReferralStep } from "./referral-step";
 import { WelcomeStep } from "./welcome-step";
 
@@ -145,7 +144,7 @@ export function OnboardingWizard() {
 
 		// For BYOK step
 		if (activeStep === 4 && flowType === "byok") {
-			return <ProviderKeyStep />;
+			return <WelcomeStep />; // todo duplicate temp
 		}
 
 		// For other steps

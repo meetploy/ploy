@@ -6,13 +6,8 @@ import Link from "next/link";
 import { useAppConfig } from "@/lib/config";
 import Logo from "@/lib/icons/Logo";
 
-import { providers as providerDefinitions } from "@llmgateway/models";
-
 export default function Footer() {
 	const config = useAppConfig();
-	const filteredProviders = providerDefinitions.filter(
-		(p) => p.name !== "LLM Gateway",
-	);
 
 	return (
 		<footer className="border-t border-zinc-200 dark:border-zinc-800 py-12 bg-white dark:bg-black">
@@ -189,25 +184,6 @@ export default function Footer() {
 										OpenRouter
 									</Link>
 								</li>
-							</ul>
-						</div>
-
-						<div>
-							<h3 className="text-sm font-semibold mb-3 text-zinc-900 dark:text-white">
-								Providers
-							</h3>
-							<ul className="space-y-2">
-								{filteredProviders.map((provider) => (
-									<li key={provider.id}>
-										<Link
-											href={`/providers/${provider.id}`}
-											className="text-sm hover:text-black dark:hover:text-white"
-											prefetch={true}
-										>
-											{provider.name}
-										</Link>
-									</li>
-								))}
 							</ul>
 						</div>
 					</div>
