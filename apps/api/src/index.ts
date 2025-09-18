@@ -6,10 +6,18 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { db } from "@doku/db";
-import { auth } from "@doku/auth";
 
-import repositoriesRoutes from "./routes/repositories.js";
+import { db } from "@llmgateway/db";
+import { logger } from "@llmgateway/logger";
+
+import { redisClient } from "./auth/config.js";
+import { authHandler } from "./auth/handler.js";
+import { tracingMiddleware } from "./middleware/tracing.js";
+import { beacon } from "./routes/beacon.js";
+import { routes } from "./routes/index.js";
+import { stripeRoutes } from "./stripe.js";
+
+import type { ServerTypes } from "./vars.js";
 
 export const config = {
 	servers: [
@@ -20,12 +28,14 @@ export const config = {
 	openapi: "3.0.0",
 	info: {
 		version: "1.0.0",
-		title: "Doku API",
-		description: "API for Doku documentation platform",
+		title: "My API",
 	},
 };
 
-export const app = new OpenAPIHono();
+export const app = new OpenAPIHono<ServerTypes>();
+
+// Add tracing middleware first
+app.use("*", tracingMiddleware);
 
 app.use(
 	"*",
@@ -44,7 +54,7 @@ app.onError((error, c) => {
 		const status = error.status;
 
 		if (status >= 500) {
-			console.error("HTTPException", error);
+			logger.error("HTTPException", error);
 		}
 
 		return c.json(
@@ -52,12 +62,17 @@ app.onError((error, c) => {
 				error: true,
 				status,
 				message: error.message || "An error occurred",
+				...(error.res ? { details: error.res } : {}),
 			},
 			status,
 		);
 	}
 
-	console.error("Unhandled error", error);
+	// For any other errors (non-HTTPException), return 500 Internal Server Error
+	logger.error(
+		"Unhandled error",
+		error instanceof Error ? error : new Error(String(error)),
+	);
 	return c.json(
 		{
 			error: true,
@@ -68,55 +83,113 @@ app.onError((error, c) => {
 	);
 });
 
-const healthRoute = createRoute({
+const root = createRoute({
 	method: "get",
-	path: "/health",
-	summary: "Health check",
+	path: "/",
+	request: {},
 	responses: {
 		200: {
 			content: {
 				"application/json": {
-					schema: z.object({
-						status: z.string(),
-						timestamp: z.string(),
-						database: z.object({
-							connected: z.boolean(),
-						}),
-					}),
+					schema: z
+						.object({
+							message: z.string(),
+							version: z.string(),
+							health: z.object({
+								status: z.string(),
+								database: z.object({
+									connected: z.boolean(),
+									error: z.string().optional(),
+								}),
+								redis: z.object({
+									connected: z.boolean(),
+									error: z.string().optional(),
+								}),
+							}),
+						})
+						.openapi({}),
 				},
 			},
-			description: "Health check response",
+			description: "Health check response.",
+		},
+		503: {
+			content: {
+				"application/json": {
+					schema: z
+						.object({
+							message: z.string(),
+							version: z.string(),
+							health: z.object({
+								status: z.string(),
+								database: z.object({
+									connected: z.boolean(),
+									error: z.string().optional(),
+								}),
+								redis: z.object({
+									connected: z.boolean(),
+									error: z.string().optional(),
+								}),
+							}),
+						})
+						.openapi({}),
+				},
+			},
+			description: "Service unavailable - Redis or database connection failed.",
 		},
 	},
 });
 
-app.openapi(healthRoute, async (c) => {
-	let databaseConnected = false;
+app.openapi(root, async (c) => {
+	const health = {
+		status: "ok",
+		redis: { connected: false, error: undefined as string | undefined },
+		database: { connected: false, error: undefined as string | undefined },
+	};
 
 	try {
-		await db().query.user.findFirst({});
-		databaseConnected = true;
+		await db.query.user.findFirst({});
+		health.database.connected = true;
 	} catch (error) {
-		console.error("Database health check failed:", error);
+		health.status = "error";
+		health.database.error = "Database connection failed";
+		logger.error(
+			"Database healthcheck failed",
+			error instanceof Error ? error : new Error(String(error)),
+		);
 	}
 
-	return c.json({
-		status: databaseConnected ? "healthy" : "unhealthy",
-		timestamp: new Date().toISOString(),
-		database: {
-			connected: databaseConnected,
+	try {
+		await redisClient.ping();
+		health.redis.connected = true;
+	} catch (error) {
+		health.status = "error";
+		health.redis.error = "Redis connection failed";
+		logger.error(
+			"Redis healthcheck failed",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+
+	const statusCode = health.status === "error" ? 503 : 200;
+
+	return c.json(
+		{
+			message: "OK",
+			version: process.env.APP_VERSION || "v0.0.0-unknown",
+			health,
 		},
-	});
+		statusCode,
+	);
 });
 
-// Better Auth routes
-app.all("/api/auth/*", (c) => auth.handler(c.req.raw));
+app.route("/stripe", stripeRoutes);
 
-// API routes
-app.route("/api", repositoriesRoutes);
+app.route("/", beacon);
 
-// OpenAPI documentation
-app.doc("/api/openapi.json", config);
-app.get("/api/docs", swaggerUI({ url: "/api/openapi.json" }));
+app.doc("/json", config);
 
-export default app;
+app.get("/docs", swaggerUI({ url: "./json" }));
+
+app.route("/", authHandler);
+
+app.route("/", routes);

@@ -1,5 +1,5 @@
 {
-	"name": "doku",
+	"name": "llmgateway",
 	"private": true,
 	"license": "SEE LICENSE IN LICENSE",
 	"workspaces": [

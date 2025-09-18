@@ -1,11 +1,21 @@
-import fs from "fs";
+import { writeFileSync } from "fs";
 
 import { app, config } from "@/index.js";
 
-// Generate OpenAPI spec
-const spec = app.getOpenAPIDocument(config);
+import { logger } from "@llmgateway/logger";
 
-// Write to file
-fs.writeFileSync("openapi.json", JSON.stringify(spec, null, 2));
+async function generateOpenAPI() {
+	const spec = app.getOpenAPIDocument(config);
 
-console.log("OpenAPI spec generated at openapi.json");
+	writeFileSync("openapi.json", JSON.stringify(spec, null, 2));
+	logger.info("openapi.json has been generated");
+	process.exit(0);
+}
+
+void generateOpenAPI().catch((err) => {
+	logger.error(
+		"Failed to generate OpenAPI",
+		err instanceof Error ? err : new Error(String(err)),
+	);
+	process.exit(1);
+});
