@@ -8,10 +8,10 @@
 	"globalDependencies": [
 		".tool-versions",
 		".npmrc",
-		"tsconfig.json",
 		"package.json",
 		"pnpm-lock.yaml",
 		"pnpm-workspace.yaml",
+		"tsconfig.json",
 		"turbo.json"
 	],
 	"concurrency": "16",
