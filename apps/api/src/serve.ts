@@ -1,11 +1,11 @@
 import { serve, type ServerType } from "@hono/node-server";
 
-import { closeDatabase, runMigrations } from "@llmgateway/db";
+import { closeDatabase, runMigrations } from "@doku/db";
 import {
 	initializeInstrumentation,
 	shutdownInstrumentation,
-} from "@llmgateway/instrumentation";
-import { logger } from "@llmgateway/logger";
+} from "@doku/instrumentation";
+import { logger } from "@doku/logger";
 
 import { redisClient } from "./auth/config.js";
 import { app } from "./index.js";

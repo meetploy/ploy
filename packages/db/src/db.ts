@@ -1,7 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Client } from "pg";
 
-import { logger } from "@llmgateway/logger";
+import { logger } from "@doku/logger";
 
 import { relations } from "./relations.js";
 

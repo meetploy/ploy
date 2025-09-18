@@ -16,13 +16,13 @@
 		"start": "node --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {
+		"@doku/db": "workspace:*",
+		"@doku/instrumentation": "workspace:*",
+		"@doku/logger": "workspace:*",
 		"@hono/node-server": "^1.19.0",
 		"@hono/swagger-ui": "^0.5.1",
 		"@hono/zod-openapi": "^0.19.6",
 		"@hono/zod-validator": "^0.7.2",
-		"@llmgateway/db": "workspace:*",
-		"@llmgateway/instrumentation": "workspace:*",
-		"@llmgateway/logger": "workspace:*",
 		"@opentelemetry/api": "1.9.0",
 		"@opentelemetry/sdk-node": "0.205.0",
 		"bcrypt-ts": "7.0.0",

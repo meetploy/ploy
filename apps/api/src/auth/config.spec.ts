@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { db, tables } from "@llmgateway/db";
+import { db, tables } from "@doku/db";
 
 import { apiAuth, redisClient } from "./config.js";
 

@@ -105,13 +105,13 @@ importers:
       '@hono/zod-validator':
         specifier: ^0.7.2
         version: 0.7.2(hono@4.9.7)(zod@3.25.75)
-      '@llmgateway/db':
+      '@doku/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@llmgateway/instrumentation':
+      '@doku/instrumentation':
         specifier: workspace:*
         version: link:../../packages/instrumentation
-      '@llmgateway/logger':
+      '@doku/logger':
         specifier: workspace:*
         version: link:../../packages/logger
       '@opentelemetry/api':
@@ -178,7 +178,7 @@ importers:
       '@hookform/resolvers':
         specifier: 5.1.1
         version: 5.1.1(react-hook-form@7.60.0(react@19.1.1))
-      '@llmgateway/db':
+      '@doku/db':
         specifier: workspace:*
         version: link:../../packages/db
       '@radix-ui/react-accordion':
@@ -359,7 +359,7 @@ importers:
 
   packages/db:
     dependencies:
-      '@llmgateway/logger':
+      '@doku/logger':
         specifier: workspace:*
         version: link:../logger
       drizzle-orm:
@@ -390,7 +390,7 @@ importers:
       '@google-cloud/opentelemetry-cloud-trace-propagator':
         specifier: 0.21.0
         version: 0.21.0(@opentelemetry/api@1.9.0)(@opentelemetry/core@2.1.0(@opentelemetry/api@1.9.0))
-      '@llmgateway/logger':
+      '@doku/logger':
         specifier: workspace:*
         version: link:../logger
       '@opentelemetry/api':

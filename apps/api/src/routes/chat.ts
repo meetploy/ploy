@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 
-import { logger } from "@llmgateway/logger";
+import { logger } from "@doku/logger";
 
 import type { ServerTypes } from "@/vars.js";
 

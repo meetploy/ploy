@@ -5,8 +5,8 @@ import { passkey } from "better-auth/plugins/passkey";
 import { Redis } from "ioredis";
 import nodemailer from "nodemailer";
 
-import { db, eq, tables } from "@llmgateway/db";
-import { logger } from "@llmgateway/logger";
+import { db, eq, tables } from "@doku/db";
+import { logger } from "@doku/logger";
 
 const apiUrl = process.env.API_URL || "http://localhost:4002";
 const cookieDomain = process.env.COOKIE_DOMAIN || "localhost";
@@ -377,7 +377,7 @@ async function createBrevoContact(email: string, name?: string): Promise<void> {
 	}
 }
 
-// Base auth configuration (previously from @llmgateway/auth)
+// Base auth configuration (previously from @doku/auth)
 const authConfig = {
 	advanced: {
 		crossSubDomainCookies: {

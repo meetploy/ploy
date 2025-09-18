@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db } from "@llmgateway/db";
+import { db } from "@doku/db";
 
 import type { ServerTypes } from "@/vars.js";
 

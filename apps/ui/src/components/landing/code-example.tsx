@@ -48,7 +48,7 @@ console.log(response.choices[0].message.content);`,
 	nextjs: {
 		label: "Next.js",
 		language: "typescript",
-		code: `import { createLLMGateway } from "@llmgateway/ai-sdk-provider";
+		code: `import { createLLMGateway } from "@doku/ai-sdk-provider";
 import { generateText } from 'ai';
 
 const llmgateway = createLLMGateway({ apiKey });

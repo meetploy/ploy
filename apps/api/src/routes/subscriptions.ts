@@ -4,8 +4,8 @@ import { z } from "zod";
 
 import { ensureStripeCustomer } from "@/stripe.js";
 
-import { db } from "@llmgateway/db";
-import { logger } from "@llmgateway/logger";
+import { db } from "@doku/db";
+import { logger } from "@doku/logger";
 
 import { stripe } from "./payments.js";
 

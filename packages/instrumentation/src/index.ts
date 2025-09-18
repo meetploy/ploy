@@ -15,7 +15,7 @@ import {
 	SamplingDecision,
 } from "@opentelemetry/sdk-trace-base";
 
-import { createLogger } from "@llmgateway/logger";
+import { createLogger } from "@doku/logger";
 
 import type { Attributes, Context, SpanKind, Link } from "@opentelemetry/api";
 import type { Sampler, SamplingResult } from "@opentelemetry/sdk-trace-base";

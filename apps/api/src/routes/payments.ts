@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { ensureStripeCustomer } from "@/stripe.js";
 
-import { db, eq, tables } from "@llmgateway/db";
+import { db, eq, tables } from "@doku/db";
 
 import type { ServerTypes } from "@/vars.js";
 

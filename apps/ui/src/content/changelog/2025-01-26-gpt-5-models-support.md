@@ -48,7 +48,7 @@ OpenAI's **GPT-5 model family** is now available on LLM Gateway! Access all four
 All GPT-5 models are available immediately through our unified API. Simply use the model IDs above in your requests:
 
 ```javascript
-import { llmgateway } from "@llmgateway/ai-sdk-provider";
+import { llmgateway } from "@doku/ai-sdk-provider";
 import { generateText } from "ai";
 
 const { text } = await generateText({
@@ -67,10 +67,10 @@ curl -X POST https://api.llmgateway.io/v1/chat/completions \
   }'
 ```
 
-✅ **No Organization Verification** - Start using GPT-5 immediately  
-✅ **Instant Access** - No waitlists or approval process  
-✅ **Transparent Pricing** - Per-million-token pricing  
-✅ **Unified API** - Same interface as all other models  
+✅ **No Organization Verification** - Start using GPT-5 immediately
+✅ **Instant Access** - No waitlists or approval process
+✅ **Transparent Pricing** - Per-million-token pricing
+✅ **Unified API** - Same interface as all other models
 ✅ **Advanced Monitoring** - Track usage and costs
 
 ---

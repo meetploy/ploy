@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 
 import { hasActiveApiKey } from "@/lib/hasActiveApiKey.js";
 
-import { db, tables, desc, eq, count, and } from "@llmgateway/db";
+import { db, tables, desc, eq, count, and } from "@doku/db";
 
 import type { ServerTypes } from "@/vars.js";
 

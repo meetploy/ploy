@@ -1,4 +1,4 @@
-import { db, tables } from "@llmgateway/db";
+import { db, tables } from "@doku/db";
 
 import { app } from "./index.js";
 

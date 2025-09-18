@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 
-import { db, tables } from "@llmgateway/db";
-import { logger } from "@llmgateway/logger";
+import { db, tables } from "@doku/db";
+import { logger } from "@doku/logger";
 
 interface BeaconData {
 	uuid: string;

@@ -61,7 +61,7 @@ We're excited to announce support for **Qwen3 Max**, Alibaba's most advanced lan
 **Full Feature Support**: Take advantage of streaming, vision, and function calling capabilities through our standard API interface.
 
 ```javascript
-import { llmgateway } from "@llmgateway/ai-sdk-provider";
+import { llmgateway } from "@doku/ai-sdk-provider";
 import { generateText } from "ai";
 
 const { text } = await generateText({
@@ -81,10 +81,10 @@ curl -X POST https://api.llmgateway.io/v1/chat/completions \
   }'
 ```
 
-✅ **Streaming Support** - Real-time response generation  
-✅ **Vision Capabilities** - Image understanding and analysis  
-✅ **Function Calling** - Native tool integration  
-✅ **256K Context** - Handle massive documents  
+✅ **Streaming Support** - Real-time response generation
+✅ **Vision Capabilities** - Image understanding and analysis
+✅ **Function Calling** - Native tool integration
+✅ **256K Context** - Handle massive documents
 ✅ **Advanced Reasoning** - Sophisticated problem-solving
 
 ---

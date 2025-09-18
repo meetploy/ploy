@@ -7,8 +7,8 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db } from "@llmgateway/db";
-import { logger } from "@llmgateway/logger";
+import { db } from "@doku/db";
+import { logger } from "@doku/logger";
 
 import { redisClient } from "./auth/config.js";
 import { authHandler } from "./auth/handler.js";

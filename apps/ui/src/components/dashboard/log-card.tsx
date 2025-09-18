@@ -24,7 +24,7 @@ import {
 	TooltipTrigger,
 } from "@/lib/components/tooltip";
 
-import type { Log } from "@llmgateway/db";
+import type { Log } from "@doku/db";
 
 export function LogCard({ log }: { log: Partial<Log> }) {
 	const [isExpanded, setIsExpanded] = useState(false);

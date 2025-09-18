@@ -3,7 +3,7 @@ import { expect, test, beforeEach, describe, afterEach } from "vitest";
 import { app } from "@/index.js";
 import { createTestUser, deleteAll } from "@/testing.js";
 
-import { db, tables } from "@llmgateway/db";
+import { db, tables } from "@doku/db";
 
 describe("keys route", () => {
 	let token: string;

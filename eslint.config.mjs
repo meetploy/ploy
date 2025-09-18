@@ -73,7 +73,7 @@ export default [
 							position: "before",
 						},
 						{
-							pattern: "@llmgateway/**",
+							pattern: "@doku/**",
 							group: "internal",
 							position: "before",
 						},

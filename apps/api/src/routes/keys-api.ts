@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { maskToken } from "@/lib/maskToken.js";
 
-import { eq, db, shortid, tables } from "@llmgateway/db";
+import { eq, db, shortid, tables } from "@doku/db";
 
 import type { ServerTypes } from "@/vars.js";
 

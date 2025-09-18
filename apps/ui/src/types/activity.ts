@@ -1,4 +1,4 @@
-import type { Log } from "@llmgateway/db";
+import type { Log } from "@doku/db";
 
 export interface ActivityModelUsage {
 	id: string;
