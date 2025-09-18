@@ -1,3 +1,6 @@
+// eslint-disable-next-line import/order
+import "dotenv/config";
+
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { createAuthMiddleware } from "better-auth/api";
@@ -7,6 +10,10 @@ import nodemailer from "nodemailer";
 
 import { db, eq, tables } from "@doku/db";
 import { logger } from "@doku/logger";
+
+if (!process.env.GITHUB_CLIENT_ID) {
+	throw new Error("GITHUB_CLIENT_ID is not set");
+}
 
 const apiUrl = process.env.API_URL || "http://localhost:4002";
 const cookieDomain = process.env.COOKIE_DOMAIN || "localhost";
@@ -400,10 +407,16 @@ const authConfig = {
 	plugins: [
 		passkey({
 			rpID: process.env.PASSKEY_RP_ID || "localhost",
-			rpName: process.env.PASSKEY_RP_NAME || "LLMGateway",
+			rpName: process.env.PASSKEY_RP_NAME || "Doku",
 			origin: uiUrl,
 		}),
 	],
+	socialProviders: {
+		github: {
+			clientId: process.env.GITHUB_CLIENT_ID || "",
+			clientSecret: process.env.GITHUB_CLIENT_SECRET || "",
+		},
+	},
 	emailAndPassword: {
 		enabled: true,
 	},

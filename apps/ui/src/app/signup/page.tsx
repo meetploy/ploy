@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Loader2, Github } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
@@ -105,6 +105,24 @@ export default function Signup() {
 		setIsLoading(false);
 	}
 
+	async function handleGitHubSignUp() {
+		setIsLoading(true);
+		try {
+			await signIn.social({
+				provider: "github",
+				callbackURL: "/onboarding",
+			});
+			posthog.capture("user_signed_up", { method: "github" });
+		} catch (error: unknown) {
+			toast({
+				title: (error as Error)?.message || "Failed to sign up with GitHub",
+				variant: "destructive",
+			});
+		} finally {
+			setIsLoading(false);
+		}
+	}
+
 	return (
 		<div className="px-4 sm:px-0 max-w-[64rem] mx-auto flex h-screen w-screen flex-col items-center justify-center">
 			<div className="mx-auto flex w-full flex-col justify-center space-y-6 sm:w-[350px]">
@@ -115,6 +133,32 @@ export default function Signup() {
 					<p className="text-sm text-muted-foreground">
 						Enter your email below to create your account
 					</p>
+				</div>
+				<Button
+					onClick={handleGitHubSignUp}
+					variant="outline"
+					className="w-full"
+					disabled={isLoading}
+				>
+					{isLoading ? (
+						<>
+							<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+							Signing up with GitHub...
+						</>
+					) : (
+						<>
+							<Github className="mr-2 h-4 w-4" />
+							Sign up with GitHub
+						</>
+					)}
+				</Button>
+				<div className="relative">
+					<div className="absolute inset-0 flex items-center">
+						<span className="w-full border-t" />
+					</div>
+					<div className="relative flex justify-center text-xs uppercase">
+						<span className="bg-background px-2 text-muted-foreground">Or</span>
+					</div>
 				</div>
 				<Form {...form}>
 					<form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">

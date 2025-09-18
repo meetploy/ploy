@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2, KeySquare } from "lucide-react";
+import { Loader2, KeySquare, Github } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
@@ -128,6 +128,24 @@ export default function Login() {
 		}
 	}
 
+	async function handleGitHubSignIn() {
+		setIsLoading(true);
+		try {
+			await signIn.social({
+				provider: "github",
+				callbackURL: "/dashboard",
+			});
+			posthog.capture("user_logged_in", { method: "github" });
+		} catch (error: unknown) {
+			toast({
+				title: (error as Error)?.message || "Failed to sign in with GitHub",
+				variant: "destructive",
+			});
+		} finally {
+			setIsLoading(false);
+		}
+	}
+
 	return (
 		<div className="px-4 sm:px-0 max-w-[64rem] mx-auto flex h-screen w-screen flex-col items-center justify-center">
 			<div className="mx-auto flex w-full flex-col justify-center space-y-6 sm:w-[350px]">
@@ -197,6 +215,19 @@ export default function Login() {
 						<span className="bg-background px-2 text-muted-foreground">Or</span>
 					</div>
 				</div>
+				<Button
+					onClick={handleGitHubSignIn}
+					variant="outline"
+					className="w-full"
+					disabled={isLoading}
+				>
+					{isLoading ? (
+						<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+					) : (
+						<Github className="mr-2 h-4 w-4" />
+					)}
+					Sign in with GitHub
+				</Button>
 				<Button
 					onClick={handlePasskeySignIn}
 					variant="outline"
