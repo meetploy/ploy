@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+packages/**/*.js
+apps/**/*.js
+*spec.yaml
+.turbo/
+.pnpm-store/
+.idea/
+openapi.json
+.DS_Store
+.envrc
+llmgateway_data
+.claude/settings.local.json
+http
+*.txt
