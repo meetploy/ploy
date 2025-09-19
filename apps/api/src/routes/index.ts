@@ -5,6 +5,7 @@ import { apiAuth as auth } from "@/auth/config.js";
 import { activity } from "./activity.js";
 import { chat } from "./chat.js";
 import { chats } from "./chats.js";
+import { github } from "./github.js";
 import keysApi from "./keys-api.js";
 import { logs } from "./logs.js";
 import organization from "./organization.js";
@@ -41,6 +42,7 @@ routes.route("/activity", activity);
 routes.route("/keys", keysApi);
 routes.route("/projects", projects);
 routes.route("/repositories", repositories);
+routes.route("/github", github);
 
 routes.route("/orgs", organization);
 routes.route("/payments", payments);

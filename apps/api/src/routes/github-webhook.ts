@@ -1,7 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { Webhooks } from "@octokit/webhooks";
 
-import { db, eq, tables } from "@doku/db";
+import { db, eq, and, tables } from "@doku/db";
 import { logger } from "@doku/logger";
 
 import type { ServerTypes } from "@/vars.js";
@@ -33,6 +33,31 @@ async function findUserByRepository(
 	}
 }
 
+async function findUserByGitHubAccount(
+	githubAccountId: number,
+): Promise<string | null> {
+	try {
+		const [account] = await db
+			.select()
+			.from(tables.account)
+			.where(
+				and(
+					eq(tables.account.providerId, "github"),
+					eq(tables.account.accountId, githubAccountId.toString()),
+				),
+			)
+			.limit(1);
+
+		return account?.userId || null;
+	} catch (error) {
+		logger.error(
+			"Failed to find user by GitHub account",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return null;
+	}
+}
+
 async function upsertRepository(
 	repoData: any,
 	userId: string,
@@ -41,16 +66,17 @@ async function upsertRepository(
 		githubId: repoData.id,
 		name: repoData.name,
 		fullName: repoData.full_name,
-		description: repoData.description,
-		private: repoData.private,
-		defaultBranch: repoData.default_branch,
-		language: repoData.language,
-		stargazersCount: repoData.stargazers_count,
-		forksCount: repoData.forks_count,
-		openIssuesCount: repoData.open_issues_count,
-		url: repoData.html_url,
-		cloneUrl: repoData.clone_url,
-		sshUrl: repoData.ssh_url,
+		description: repoData.description || null,
+		private: repoData.private || false,
+		defaultBranch: repoData.default_branch || "main",
+		language: repoData.language || null,
+		stargazersCount: repoData.stargazers_count || 0,
+		forksCount: repoData.forks_count || 0,
+		openIssuesCount: repoData.open_issues_count || 0,
+		url: repoData.html_url || `https://github.com/${repoData.full_name}`,
+		cloneUrl:
+			repoData.clone_url || `https://github.com/${repoData.full_name}.git`,
+		sshUrl: repoData.ssh_url || `git@github.com:${repoData.full_name}.git`,
 		pushedAt: repoData.pushed_at ? new Date(repoData.pushed_at) : null,
 		userId,
 		lastSyncAt: new Date(),
@@ -141,6 +167,7 @@ githubWebhook.post("/webhook", async (c) => {
 	try {
 		const body = await c.req.text();
 		const payload = JSON.parse(body);
+		logger.debug("Webhook payload received", { deliveryId, eventType });
 
 		// Verify webhook signature
 		const isValid = webhooks.verify(body, signature);
@@ -180,6 +207,60 @@ githubWebhook.post("/webhook", async (c) => {
 
 			// Upsert repository data
 			repositoryId = await upsertRepository(payload.repository, userId);
+		}
+
+		// For installation_repositories events, handle multiple repositories
+		if (eventType === "installation_repositories" && payload.installation) {
+			// Find user by GitHub installation account
+			userId = await findUserByGitHubAccount(payload.installation.account.id);
+
+			if (!userId) {
+				logger.warn(
+					"Installation account not found or not associated with user",
+					{
+						accountId: payload.installation.account.id,
+						login: payload.installation.account.login,
+						deliveryId,
+						eventType,
+					},
+				);
+				return c.json({ error: "Installation account not found" }, 404);
+			}
+
+			// Process added repositories
+			if (payload.repositories_added && payload.repositories_added.length > 0) {
+				for (const repo of payload.repositories_added) {
+					const repoId = await upsertRepository(repo, userId);
+					if (!repositoryId) {
+						repositoryId = repoId; // Use the first repository for webhook storage
+					}
+				}
+			}
+
+			// Process removed repositories (mark as deleted or remove)
+			if (
+				payload.repositories_removed &&
+				payload.repositories_removed.length > 0
+			) {
+				for (const repo of payload.repositories_removed) {
+					try {
+						await db
+							.update(tables.repository)
+							.set({ status: "deleted", lastSyncAt: new Date() })
+							.where(eq(tables.repository.githubId, repo.id));
+
+						logger.info("Repository marked as deleted", {
+							repositoryId: repo.id,
+							fullName: repo.full_name,
+						});
+					} catch (error) {
+						logger.error(
+							"Failed to mark repository as deleted",
+							error instanceof Error ? error : new Error(String(error)),
+						);
+					}
+				}
+			}
 		}
 
 		if (!repositoryId) {
@@ -234,17 +315,7 @@ githubWebhook.post("/webhook", async (c) => {
 					repositoriesRemoved: payload.repositories_removed?.length || 0,
 					deliveryId,
 				});
-
-				// Handle repository installations/uninstallations
-				if (payload.repositories_added) {
-					for (const repo of payload.repositories_added) {
-						// Find user by installation or other means
-						// For now, we'll skip this as we need the installation -> user mapping
-						logger.info("Repository added to installation", {
-							repository: repo.full_name,
-						});
-					}
-				}
+				// Repository processing is handled above in the main logic
 				break;
 			}
 

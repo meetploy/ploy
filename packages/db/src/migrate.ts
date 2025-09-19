@@ -9,7 +9,7 @@ import { logger } from "@doku/logger";
  */
 export async function runMigrations(): Promise<void> {
 	const databaseUrl =
-		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/db";
+		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/doku";
 
 	logger.info("Starting database migrations");
 

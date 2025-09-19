@@ -9,6 +9,7 @@ import { Stepper } from "@/lib/components/stepper";
 import { useApi } from "@/lib/fetch-client";
 
 import { GitHubConnectStep } from "./github-connect-step";
+import { RepositorySelectStep } from "./repository-select-step";
 import { WelcomeStep } from "./welcome-step";
 
 const getSteps = () => [
@@ -19,6 +20,11 @@ const getSteps = () => [
 	{
 		id: "github",
 		title: "Connect GitHub",
+		optional: true,
+	},
+	{
+		id: "repository",
+		title: "Select Repository",
 		optional: true,
 	},
 ];
@@ -59,6 +65,14 @@ export function OnboardingWizard() {
 		await handleStepChange(activeStep + 1);
 	};
 
+	const handleRepositorySelected = async () => {
+		await handleStepChange(activeStep + 1);
+	};
+
+	const handleSkipRepository = async () => {
+		await handleStepChange(activeStep + 1);
+	};
+
 	const renderCurrentStep = () => {
 		if (activeStep === 0) {
 			return <WelcomeStep />;
@@ -69,6 +83,15 @@ export function OnboardingWizard() {
 				<GitHubConnectStep
 					onComplete={handleGitHubConnected}
 					onSkip={handleSkipGitHub}
+				/>
+			);
+		}
+
+		if (activeStep === 2) {
+			return (
+				<RepositorySelectStep
+					onComplete={handleRepositorySelected}
+					onSkip={handleSkipRepository}
 				/>
 			);
 		}

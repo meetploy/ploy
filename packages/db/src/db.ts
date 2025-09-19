@@ -7,7 +7,7 @@ import { relations } from "./relations.js";
 
 const client = new Client({
 	connectionString:
-		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/db",
+		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/doku",
 });
 
 void client.connect();
