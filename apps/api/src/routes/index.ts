@@ -10,6 +10,7 @@ import { logs } from "./logs.js";
 import organization from "./organization.js";
 import { payments } from "./payments.js";
 import projects from "./projects.js";
+import { repositories } from "./repositories.js";
 import { subscriptions } from "./subscriptions.js";
 import { user } from "./user.js";
 
@@ -39,6 +40,7 @@ routes.route("/activity", activity);
 
 routes.route("/keys", keysApi);
 routes.route("/projects", projects);
+routes.route("/repositories", repositories);
 
 routes.route("/orgs", organization);
 routes.route("/payments", payments);

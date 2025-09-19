@@ -133,7 +133,7 @@ export default function Login() {
 		try {
 			await signIn.social({
 				provider: "github",
-				callbackURL: "/dashboard",
+				callbackURL: "http://localhost:3002/dashboard",
 			});
 			posthog.capture("user_logged_in", { method: "github" });
 		} catch (error: unknown) {

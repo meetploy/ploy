@@ -681,3 +681,102 @@ export const modelHistory = pgTable(
 		unique().on(table.modelId, table.minuteTimestamp),
 	],
 );
+
+export const repository = pgTable(
+	"repository",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		githubId: integer().notNull().unique(), // GitHub repository ID
+		name: text().notNull(), // Repository name (e.g., "my-repo")
+		fullName: text().notNull(), // Full name (e.g., "owner/my-repo")
+		description: text(), // Repository description
+		private: boolean().notNull().default(false), // Is repository private
+		defaultBranch: text().notNull().default("main"), // Default branch
+		language: text(), // Primary language
+		stargazersCount: integer().notNull().default(0),
+		forksCount: integer().notNull().default(0),
+		openIssuesCount: integer().notNull().default(0),
+		url: text().notNull(), // GitHub repository URL
+		cloneUrl: text().notNull(), // Git clone URL
+		sshUrl: text().notNull(), // SSH clone URL
+		pushedAt: timestamp(), // Last push time
+		userId: text()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		status: text({
+			enum: ["active", "archived", "deleted"],
+		})
+			.notNull()
+			.default("active"),
+		syncEnabled: boolean().notNull().default(true), // Whether to sync documentation
+		lastSyncAt: timestamp(), // Last successful sync
+	},
+	(table) => [
+		index("repository_user_id_idx").on(table.userId),
+		index("repository_github_id_idx").on(table.githubId),
+		index("repository_full_name_idx").on(table.fullName),
+	],
+);
+
+export const repositoryFile = pgTable(
+	"repository_file",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		repositoryId: text()
+			.notNull()
+			.references(() => repository.id, { onDelete: "cascade" }),
+		path: text().notNull(), // File path relative to repository root
+		name: text().notNull(), // File name
+		sha: text().notNull(), // Git SHA hash of the file
+		size: integer().notNull().default(0), // File size in bytes
+		content: text(), // File content (for .mdx files)
+		contentType: text().notNull().default("text/markdown"), // MIME type
+		lastModified: timestamp().notNull(), // Last modified time from Git
+		branch: text().notNull().default("main"), // Branch where file exists
+	},
+	(table) => [
+		index("repository_file_repository_id_idx").on(table.repositoryId),
+		index("repository_file_path_idx").on(table.path),
+		unique().on(table.repositoryId, table.path, table.branch), // Unique path per repository/branch
+	],
+);
+
+export const githubWebhook = pgTable(
+	"github_webhook",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		githubId: text().notNull(), // GitHub webhook ID
+		repositoryId: text()
+			.notNull()
+			.references(() => repository.id, { onDelete: "cascade" }),
+		eventType: text().notNull(), // GitHub event type (push, pull_request, etc.)
+		action: text(), // Specific action within event type
+		deliveryId: text().notNull().unique(), // GitHub delivery ID for deduplication
+		signature: text().notNull(), // GitHub webhook signature
+		payload: jsonb().notNull(), // Full webhook payload
+		processed: boolean().notNull().default(false), // Whether webhook was processed
+		processedAt: timestamp(), // When webhook was processed
+		errorMessage: text(), // Error message if processing failed
+	},
+	(table) => [
+		index("github_webhook_repository_id_idx").on(table.repositoryId),
+		index("github_webhook_event_type_idx").on(table.eventType),
+		index("github_webhook_delivery_id_idx").on(table.deliveryId),
+		index("github_webhook_processed_idx").on(table.processed),
+	],
+);

@@ -37,7 +37,7 @@ export default function Signup() {
 	const router = useRouter();
 	const posthog = usePostHog();
 	const [isLoading, setIsLoading] = useState(false);
-	const { signUp } = useAuth();
+	const { signUp, signIn } = useAuth();
 
 	// Redirect to dashboard if already authenticated
 	useUser({

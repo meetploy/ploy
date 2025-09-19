@@ -14,6 +14,7 @@ import { redisClient } from "./auth/config.js";
 import { authHandler } from "./auth/handler.js";
 import { tracingMiddleware } from "./middleware/tracing.js";
 import { beacon } from "./routes/beacon.js";
+import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
 import { stripeRoutes } from "./stripe.js";
 
@@ -183,6 +184,8 @@ app.openapi(root, async (c) => {
 });
 
 app.route("/stripe", stripeRoutes);
+
+app.route("/github", githubWebhook);
 
 app.route("/", beacon);
 
