@@ -19,10 +19,38 @@ export interface Project {
 	updatedAt: string;
 	name: string;
 	organizationId: string;
-	cachingEnabled: boolean;
-	cacheDurationSeconds: number;
-	mode: "api-keys" | "credits" | "hybrid";
+	repositoryId?: string | null;
+	description?: string | null;
+	visibility?: "public" | "private";
 	status: "active" | "inactive" | "deleted" | null;
+	// Legacy fields for backward compatibility
+	cachingEnabled?: boolean;
+	cacheDurationSeconds?: number;
+	mode?: "api-keys" | "credits" | "hybrid";
+}
+
+export interface Repository {
+	id: string;
+	createdAt: string;
+	updatedAt: string;
+	githubId: number;
+	name: string;
+	fullName: string;
+	description: string | null;
+	private: boolean;
+	defaultBranch: string;
+	language: string | null;
+	stargazersCount: number;
+	forksCount: number;
+	openIssuesCount: number;
+	url: string;
+	cloneUrl: string;
+	sshUrl: string;
+	pushedAt: string | null;
+	userId: string;
+	status: "active" | "archived" | "deleted";
+	syncEnabled: boolean;
+	lastSyncAt: string | null;
 }
 
 export type User = {
@@ -40,7 +68,7 @@ export interface ApiKey {
 	usageLimit: string | null;
 	usage: string;
 	description: string;
-	projectId: string;
+	projectId: string | null;
 	iamRules?: Array<{
 		id: string;
 		createdAt: string;

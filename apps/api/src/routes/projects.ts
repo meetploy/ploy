@@ -15,24 +15,32 @@ const projectSchema = z.object({
 	updatedAt: z.date(),
 	name: z.string(),
 	organizationId: z.string(),
-	cachingEnabled: z.boolean(),
-	cacheDurationSeconds: z.number(),
-	mode: z.enum(["api-keys", "credits", "hybrid"]),
+	repositoryId: z.string().nullable(),
+	description: z.string().nullable(),
+	visibility: z.enum(["public", "private"]),
 	status: z.enum(["active", "inactive", "deleted"]).nullable(),
 });
 
 const createProjectSchema = z.object({
 	name: z.string().min(1).max(255),
 	organizationId: z.string().min(1),
-	cachingEnabled: z.boolean().optional(),
-	cacheDurationSeconds: z.number().min(10).max(31536000).optional(),
-	mode: z.enum(["api-keys", "credits", "hybrid"]).optional(),
+	repositoryId: z.string().optional(),
+	description: z.string().optional(),
+	visibility: z.enum(["public", "private"]).optional(),
 });
 
-const updateProjectCachingSchema = z.object({
-	cachingEnabled: z.boolean().optional(),
-	cacheDurationSeconds: z.number().min(10).max(31536000).optional(), // Min 10 seconds, max 1 year
-	mode: z.enum(["api-keys", "credits", "hybrid"]).optional(),
+const createDocumentationProjectSchema = z.object({
+	name: z.string().min(1).max(255),
+	organizationId: z.string().min(1),
+	repositoryId: z.string().min(1),
+	description: z.string().optional(),
+	visibility: z.enum(["public", "private"]).optional(),
+});
+
+const updateProjectSchema = z.object({
+	name: z.string().min(1).max(255).optional(),
+	description: z.string().optional(),
+	visibility: z.enum(["public", "private"]).optional(),
 });
 
 const getProject = createRoute({
@@ -67,7 +75,7 @@ const updateProject = createRoute({
 		body: {
 			content: {
 				"application/json": {
-					schema: updateProjectCachingSchema,
+					schema: updateProjectSchema,
 				},
 			},
 		},
@@ -161,7 +169,7 @@ projects.openapi(updateProject, async (c) => {
 	}
 
 	const { id } = c.req.param();
-	const { cachingEnabled, cacheDurationSeconds, mode } = c.req.valid("json");
+	const { name, description, visibility } = c.req.valid("json");
 
 	const userOrgs = await db.query.userOrganization.findMany({
 		where: {
@@ -195,44 +203,16 @@ projects.openapi(updateProject, async (c) => {
 
 	const updateData: any = {};
 
-	if (cachingEnabled !== undefined) {
-		updateData.cachingEnabled = cachingEnabled;
+	if (name !== undefined) {
+		updateData.name = name;
 	}
 
-	if (cacheDurationSeconds !== undefined) {
-		updateData.cacheDurationSeconds = cacheDurationSeconds;
+	if (description !== undefined) {
+		updateData.description = description;
 	}
 
-	if (mode !== undefined) {
-		// Check if pro plan is required for API keys or hybrid mode in hosted environment
-		const isHosted = process.env.HOSTED === "true";
-		const isPaidMode = process.env.PAID_MODE === "true";
-
-		if ((mode === "api-keys" || mode === "hybrid") && isHosted && isPaidMode) {
-			// Find the organization for this project
-			const organization = userOrgs.find(
-				(uo) => uo.organization!.id === project.organizationId,
-			)?.organization;
-
-			if (!organization) {
-				throw new HTTPException(500, {
-					message: "Could not find organization",
-				});
-			}
-
-			// Always allow switching to hybrid mode for free users
-			if (mode === "hybrid") {
-				// Hybrid mode is always allowed for free users
-			} else if (organization.plan !== "pro") {
-				// Only API Keys mode requires pro plan
-				throw new HTTPException(403, {
-					message:
-						"API Keys mode is only available on the Pro plan. Please upgrade to Pro or switch to Credits mode.",
-				});
-			}
-		}
-
-		updateData.mode = mode;
+	if (visibility !== undefined) {
+		updateData.visibility = visibility;
 	}
 
 	const [updatedProject] = await db
@@ -305,9 +285,9 @@ projects.openapi(createProject, async (c) => {
 	const {
 		name,
 		organizationId,
-		cachingEnabled = false,
-		cacheDurationSeconds = 60,
-		mode = "credits",
+		repositoryId,
+		description,
+		visibility = "public",
 	} = body;
 
 	const userOrganization = await db.query.userOrganization.findFirst({
@@ -364,9 +344,9 @@ projects.openapi(createProject, async (c) => {
 		.values({
 			name,
 			organizationId,
-			cachingEnabled,
-			cacheDurationSeconds,
-			mode,
+			repositoryId: repositoryId || null,
+			description: description || null,
+			visibility,
 		})
 		.returning();
 
@@ -470,6 +450,187 @@ projects.openapi(deleteProject, async (c) => {
 	return c.json({
 		message: "Project deleted successfully",
 	});
+});
+
+const createDocumentationProject = createRoute({
+	method: "post",
+	path: "/documentation",
+	request: {
+		body: {
+			content: {
+				"application/json": {
+					schema: createDocumentationProjectSchema,
+				},
+			},
+		},
+	},
+	responses: {
+		201: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						project: projectSchema.openapi({}),
+					}),
+				},
+			},
+			description: "Documentation project created successfully.",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Unauthorized.",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "You do not have access to this organization or repository.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Repository not found.",
+		},
+	},
+});
+
+projects.openapi(createDocumentationProject, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const body = c.req.valid("json");
+	const {
+		name,
+		organizationId,
+		repositoryId,
+		description,
+		visibility = "public",
+	} = body;
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+			organizationId: {
+				eq: organizationId,
+			},
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	if (
+		!userOrganization ||
+		userOrganization.organization?.status === "deleted"
+	) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	// Find or create the repository in our system
+	// Note: repositoryId is actually the GitHub repo ID, not our internal repo ID
+	let repository = await db.query.repository.findFirst({
+		where: {
+			githubId: {
+				eq: parseInt(repositoryId, 10),
+			},
+			userId: {
+				eq: user.id,
+			},
+		},
+	});
+
+	if (!repository) {
+		// If repository doesn't exist in our system, we'll need to create it
+		// For now, we'll return an error - in a real implementation, you'd fetch from GitHub API
+		throw new HTTPException(404, {
+			message:
+				"Repository not found in our system. Please connect it first through GitHub integration.",
+		});
+	}
+
+	// Check if a project already exists for this repository
+	const existingProject = await db.query.project.findFirst({
+		where: {
+			repositoryId: {
+				eq: repositoryId,
+			},
+			status: {
+				ne: "deleted",
+			},
+		},
+	});
+
+	if (existingProject) {
+		throw new HTTPException(409, {
+			message: "A project already exists for this repository",
+		});
+	}
+
+	// Check project limits based on plan
+	const existingProjects = await db.query.project.findMany({
+		where: {
+			organizationId: {
+				eq: organizationId,
+			},
+			status: {
+				ne: "deleted",
+			},
+		},
+	});
+
+	const projectCount = existingProjects.length;
+	const isPro = userOrganization.organization?.plan === "pro";
+	const proLimit = 10;
+	const freeLimit = 2;
+	const projectLimit = isPro ? proLimit : freeLimit;
+
+	if (projectCount >= projectLimit) {
+		throw new HTTPException(403, {
+			message: isPro
+				? `You have reached the limit of ${proLimit} projects for the Pro plan`
+				: `You have reached the limit of ${freeLimit} projects for the Free plan. Please upgrade to Pro for up to ${proLimit} projects`,
+		});
+	}
+
+	const [newProject] = await db
+		.insert(tables.project)
+		.values({
+			name,
+			organizationId,
+			repositoryId: repository.id, // Use our internal repository ID
+			description: description || null,
+			visibility,
+		})
+		.returning();
+
+	return c.json(
+		{
+			project: newProject,
+		},
+		201,
+	);
 });
 
 export default projects;

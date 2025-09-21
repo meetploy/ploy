@@ -1,8 +1,6 @@
-import { CachingSettings } from "@/components/settings/caching-settings";
 import { fetchServerData } from "@/lib/server-api";
 
 import type { Project } from "@/lib/types";
-import type { CachingSettingsData } from "@/types/settings";
 
 interface ProjectData {
 	project: Project;
@@ -41,24 +39,13 @@ export const CachingSettingsRsc = async ({
 
 	const project = projectData.project;
 
-	// Create the initial data structure from the project data
-	const initialData: CachingSettingsData = {
-		preferences: {
-			organizationId: orgId,
-			projectId: projectId,
-			preferences: {
-				cachingEnabled: project.cachingEnabled,
-				cacheDurationSeconds: project.cacheDurationSeconds,
-			},
-		},
-	};
-
+	// For documentation projects, caching settings are not applicable
 	return (
-		<CachingSettings
-			initialData={initialData}
-			orgId={orgId}
-			projectId={projectId}
-			projectName={project.name}
-		/>
+		<div className="space-y-2">
+			<h3 className="text-lg font-medium">Request Caching</h3>
+			<p className="text-muted-foreground text-sm">
+				Caching settings are not applicable for documentation projects.
+			</p>
+		</div>
 	);
 };

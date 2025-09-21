@@ -211,18 +211,23 @@ export const project = pgTable(
 		organizationId: text()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
-		cachingEnabled: boolean().notNull().default(false),
-		cacheDurationSeconds: integer().notNull().default(60),
-		mode: text({
-			enum: ["api-keys", "credits", "hybrid"],
+		repositoryId: text().references(() => repository.id, {
+			onDelete: "cascade",
+		}),
+		description: text(),
+		visibility: text({
+			enum: ["public", "private"],
 		})
 			.notNull()
-			.default("hybrid"),
+			.default("public"),
 		status: text({
 			enum: ["active", "inactive", "deleted"],
 		}).default("active"),
 	},
-	(table) => [index("project_organization_id_idx").on(table.organizationId)],
+	(table) => [
+		index("project_organization_id_idx").on(table.organizationId),
+		index("project_repository_id_idx").on(table.repositoryId),
+	],
 );
 
 export const apiKey = pgTable(
@@ -735,19 +740,19 @@ export const repositoryFile = pgTable(
 		repositoryId: text()
 			.notNull()
 			.references(() => repository.id, { onDelete: "cascade" }),
-		path: text().notNull(), // File path relative to repository root
-		name: text().notNull(), // File name
-		sha: text().notNull(), // Git SHA hash of the file
-		size: integer().notNull().default(0), // File size in bytes
-		content: text(), // File content (for .mdx files)
-		contentType: text().notNull().default("text/markdown"), // MIME type
-		lastModified: timestamp().notNull(), // Last modified time from Git
-		branch: text().notNull().default("main"), // Branch where file exists
+		path: text().notNull(),
+		name: text().notNull(),
+		sha: text().notNull(),
+		size: integer().notNull().default(0),
+		content: text(),
+		contentType: text().notNull().default("text/markdown"),
+		lastModified: timestamp().notNull(),
+		branch: text().notNull().default("main"),
 	},
 	(table) => [
 		index("repository_file_repository_id_idx").on(table.repositoryId),
 		index("repository_file_path_idx").on(table.path),
-		unique().on(table.repositoryId, table.path, table.branch), // Unique path per repository/branch
+		unique().on(table.repositoryId, table.path, table.branch),
 	],
 );
 

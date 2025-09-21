@@ -1,8 +1,6 @@
-import { ProjectModeSettings } from "@/components/settings/project-mode-settings";
 import { fetchServerData } from "@/lib/server-api";
 
 import type { Project, Organization } from "@/lib/types";
-import type { ProjectModeSettingsData } from "@/types/settings";
 
 interface ProjectData {
 	project: Project;
@@ -57,22 +55,13 @@ export const ProjectModeSettingsRsc = async ({
 		);
 	}
 
-	// Create the initial data structure
-	const initialData: ProjectModeSettingsData = {
-		project: {
-			id: project.id,
-			name: project.name,
-			mode: project.mode,
-		},
-	};
-
+	// For documentation projects, mode settings are not applicable
 	return (
-		<ProjectModeSettings
-			initialData={initialData}
-			orgId={orgId}
-			projectId={projectId}
-			organizationPlan={organization.plan}
-			projectName={project.name}
-		/>
+		<div className="space-y-2">
+			<h3 className="text-lg font-medium">Project Mode</h3>
+			<p className="text-muted-foreground text-sm">
+				Project mode settings are not applicable for documentation projects.
+			</p>
+		</div>
 	);
 };

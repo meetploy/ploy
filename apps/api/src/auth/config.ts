@@ -614,7 +614,8 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 						await tx.insert(tables.project).values({
 							name: "Default Project",
 							organizationId: organization.id,
-							mode: "hybrid",
+							description: "Your default documentation project",
+							visibility: "public",
 						});
 					});
 				}

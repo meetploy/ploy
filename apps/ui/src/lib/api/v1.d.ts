@@ -1267,222 +1267,6 @@ export interface paths {
         };
         trace?: never;
     };
-    "/keys/provider": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description List of provider keys. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            providerKeys: {
-                                id: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                provider: string;
-                                name: string | null;
-                                baseUrl: string | null;
-                                /** @enum {string|null} */
-                                status: "active" | "inactive" | "deleted" | null;
-                                organizationId: string;
-                                maskedToken: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
-        put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        provider: string;
-                        token: string;
-                        name?: string;
-                        /** Format: uri */
-                        baseUrl?: string;
-                        organizationId: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Provider key created successfully. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            providerKey: {
-                                id: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                provider: string;
-                                name: string | null;
-                                baseUrl: string | null;
-                                /** @enum {string|null} */
-                                status: "active" | "inactive" | "deleted" | null;
-                                organizationId: string;
-                                token: string;
-                            };
-                        };
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/keys/provider/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Provider key deleted successfully. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            message: string;
-                        };
-                    };
-                };
-                /** @description Unauthorized. */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            message: string;
-                        };
-                    };
-                };
-                /** @description Provider key not found. */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            message: string;
-                        };
-                    };
-                };
-            };
-        };
-        options?: never;
-        head?: never;
-        patch: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        /** @enum {string} */
-                        status: "active" | "inactive";
-                    };
-                };
-            };
-            responses: {
-                /** @description Provider key status updated successfully. */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            message: string;
-                            providerKey: {
-                                id: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                provider: string;
-                                name: string | null;
-                                baseUrl: string | null;
-                                /** @enum {string|null} */
-                                status: "active" | "inactive" | "deleted" | null;
-                                organizationId: string;
-                                maskedToken: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Unauthorized. */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            message: string;
-                        };
-                    };
-                };
-                /** @description Provider key not found. */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            message: string;
-                        };
-                    };
-                };
-            };
-        };
-        trace?: never;
-    };
     "/projects/{id}": {
         parameters: {
             query?: never;
@@ -1514,10 +1298,10 @@ export interface paths {
                                 updatedAt: string;
                                 name: string;
                                 organizationId: string;
-                                cachingEnabled: boolean;
-                                cacheDurationSeconds: number;
+                                repositoryId: string | null;
+                                description: string | null;
                                 /** @enum {string} */
-                                mode: "api-keys" | "credits" | "hybrid";
+                                visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
                             };
@@ -1588,10 +1372,10 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        cachingEnabled?: boolean;
-                        cacheDurationSeconds?: number;
+                        name?: string;
+                        description?: string;
                         /** @enum {string} */
-                        mode?: "api-keys" | "credits" | "hybrid";
+                        visibility?: "public" | "private";
                     };
                 };
             };
@@ -1610,10 +1394,10 @@ export interface paths {
                                 updatedAt: string;
                                 name: string;
                                 organizationId: string;
-                                cachingEnabled: boolean;
-                                cacheDurationSeconds: number;
+                                repositoryId: string | null;
+                                description: string | null;
                                 /** @enum {string} */
-                                mode: "api-keys" | "credits" | "hybrid";
+                                visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
                             };
@@ -1667,10 +1451,10 @@ export interface paths {
                     "application/json": {
                         name: string;
                         organizationId: string;
-                        cachingEnabled?: boolean;
-                        cacheDurationSeconds?: number;
+                        repositoryId?: string;
+                        description?: string;
                         /** @enum {string} */
-                        mode?: "api-keys" | "credits" | "hybrid";
+                        visibility?: "public" | "private";
                     };
                 };
             };
@@ -1688,10 +1472,10 @@ export interface paths {
                                 updatedAt: string;
                                 name: string;
                                 organizationId: string;
-                                cachingEnabled: boolean;
-                                cacheDurationSeconds: number;
+                                repositoryId: string | null;
+                                description: string | null;
                                 /** @enum {string} */
-                                mode: "api-keys" | "credits" | "hybrid";
+                                visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
                             };
@@ -1711,6 +1495,99 @@ export interface paths {
                 };
                 /** @description You do not have access to this organization. */
                 403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/documentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        organizationId: string;
+                        repositoryId: string;
+                        description?: string;
+                        /** @enum {string} */
+                        visibility?: "public" | "private";
+                    };
+                };
+            };
+            responses: {
+                /** @description Documentation project created successfully. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            project: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                name: string;
+                                organizationId: string;
+                                repositoryId: string | null;
+                                description: string | null;
+                                /** @enum {string} */
+                                visibility: "public" | "private";
+                                /** @enum {string|null} */
+                                status: "active" | "inactive" | "deleted" | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Unauthorized. */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description You do not have access to this organization or repository. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Repository not found. */
+                404: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -1855,10 +1732,10 @@ export interface paths {
                                 updatedAt: string;
                                 name: string;
                                 organizationId: string;
-                                cachingEnabled: boolean;
-                                cacheDurationSeconds: number;
+                                repositoryId: string | null;
+                                description: string | null;
                                 /** @enum {string} */
-                                mode: "api-keys" | "credits" | "hybrid";
+                                visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
                             }[];
@@ -2304,55 +2181,6 @@ export interface paths {
                     content: {
                         "application/json": {
                             success: boolean;
-                        };
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/payments/calculate-fees": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        amount: number;
-                        paymentMethodId?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Fee calculation completed successfully */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            baseAmount: number;
-                            stripeFee: number;
-                            internationalFee: number;
-                            planFee: number;
-                            totalFees: number;
-                            totalAmount: number;
                         };
                     };
                 };

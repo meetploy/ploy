@@ -9,6 +9,7 @@ import {
 	Star,
 	GitFork,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState, useMemo } from "react";
 
@@ -33,6 +34,7 @@ import { Input } from "@/lib/components/input";
 import { Label } from "@/lib/components/label";
 import { Separator } from "@/lib/components/separator";
 import { toast } from "@/lib/components/use-toast";
+import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
 interface Repository {
@@ -56,6 +58,14 @@ interface RepositorySelectStepProps {
 	onSkip?: () => void;
 }
 
+interface CreateProjectData {
+	name: string;
+	organizationId: string;
+	repositoryId: string;
+	description?: string;
+	visibility: "public" | "private";
+}
+
 export function RepositorySelectStep({
 	onComplete,
 	onSkip,
@@ -69,6 +79,8 @@ export function RepositorySelectStep({
 	});
 	const posthog = usePostHog();
 	const api = useApi();
+	const { selectedOrganization } = useDashboardContext();
+	const router = useRouter();
 
 	// Fetch GitHub repositories
 	const {
@@ -94,10 +106,10 @@ export function RepositorySelectStep({
 		"/github/repositories" as any,
 	);
 
-	// Connect repository mutation
-	const connectRepoMutation = api.useMutation(
+	// Create documentation project mutation
+	const createProjectMutation = api.useMutation(
 		"post",
-		"/github/repositories/{id}/connect" as any,
+		"/projects/documentation" as any,
 	);
 
 	const repositories = reposData?.repositories || [];
@@ -114,14 +126,8 @@ export function RepositorySelectStep({
 			);
 		}
 
-		// Show connected repos first, then sort by updated_at
+		// Sort by updated_at
 		return filtered.sort((a: Repository, b: Repository) => {
-			if (a.connected && !b.connected) {
-				return -1;
-			}
-			if (!a.connected && b.connected) {
-				return 1;
-			}
 			return (
 				new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
 			);
@@ -184,35 +190,49 @@ export function RepositorySelectStep({
 		}
 	};
 
-	const handleConnectRepository = async (repo: Repository) => {
+	const handleSelectRepository = async (repo: Repository) => {
+		if (!selectedOrganization) {
+			toast({
+				title: "No organization selected",
+				description: "Please select an organization first.",
+				variant: "destructive",
+			});
+			return;
+		}
+
 		try {
-			await connectRepoMutation.mutateAsync({
-				params: { path: { id: repo.id.toString() } },
+			// Create documentation project
+			const projectData: CreateProjectData = {
+				name: `${repo.name} Documentation`,
+				organizationId: selectedOrganization.id,
+				repositoryId: repo.id.toString(),
+				description: repo.description || `Documentation for ${repo.full_name}`,
+				visibility: repo.private ? "private" : "public",
+			};
+
+			const result = await createProjectMutation.mutateAsync({
+				body: projectData,
 			});
 
-			posthog.capture("repository_connected", {
+			posthog.capture("documentation_project_created", {
 				context: "onboarding",
 				repository_name: repo.full_name,
+				project_id: result.project.id,
 			});
-
-			// Install GitHub app
-			const githubAppName =
-				process.env.NEXT_PUBLIC_GITHUB_APP_NAME || "doku-test";
-			const installUrl = `https://github.com/apps/${githubAppName}/installations/new?target_id=${repo.id}`;
-			window.open(installUrl, "_blank");
 
 			toast({
-				title: "Repository connected!",
-				description: `${repo.full_name} will be synced with your documentation.`,
+				title: "Documentation project created!",
+				description: `${repo.full_name} documentation project has been created.`,
 			});
 
-			// Complete onboarding after a delay
-			setTimeout(() => {
-				onComplete?.();
-			}, 2000);
+			// Redirect to the project page
+			router.push(`/project/${selectedOrganization.id}/${result.project.id}`);
+
+			// Complete onboarding
+			onComplete?.();
 		} catch (error) {
 			toast({
-				title: "Failed to connect repository",
+				title: "Failed to create documentation project",
 				description:
 					error instanceof Error ? error.message : "Unknown error occurred",
 				variant: "destructive",
@@ -252,9 +272,10 @@ export function RepositorySelectStep({
 	return (
 		<div className="space-y-6">
 			<div className="text-center space-y-2">
-				<h2 className="text-2xl font-semibold">Select a Repository</h2>
+				<h2 className="text-2xl font-semibold">Choose a Repository</h2>
 				<p className="text-muted-foreground">
-					Choose a repository to start documenting, or create a new one
+					Select a repository to create a documentation project, or create a new
+					one
 				</p>
 			</div>
 
@@ -265,7 +286,8 @@ export function RepositorySelectStep({
 						Your GitHub Repositories
 					</CardTitle>
 					<CardDescription>
-						Connect an existing repository or create a new one for documentation
+						Select an existing repository to create a documentation project or
+						create a new one
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-4">
@@ -387,11 +409,6 @@ export function RepositorySelectStep({
 													Private
 												</span>
 											)}
-											{repo.connected && (
-												<span className="text-xs bg-green-100 text-green-800 px-2 py-1 rounded">
-													Connected
-												</span>
-											)}
 										</div>
 										{repo.description && (
 											<p className="text-sm text-muted-foreground mt-1 truncate">
@@ -418,23 +435,17 @@ export function RepositorySelectStep({
 										>
 											<ExternalLink className="h-4 w-4" />
 										</Button>
-										{repo.connected ? (
-											<Button variant="outline" size="sm" disabled>
-												Connected
-											</Button>
-										) : (
-											<Button
-												size="sm"
-												onClick={() => handleConnectRepository(repo)}
-												disabled={connectRepoMutation.isPending}
-											>
-												{connectRepoMutation.isPending ? (
-													<Loader2 className="h-4 w-4 animate-spin" />
-												) : (
-													"Connect"
-												)}
-											</Button>
-										)}
+										<Button
+											size="sm"
+											onClick={() => handleSelectRepository(repo)}
+											disabled={createProjectMutation.isPending}
+										>
+											{createProjectMutation.isPending ? (
+												<Loader2 className="h-4 w-4 animate-spin" />
+											) : (
+												"Select"
+											)}
+										</Button>
 									</div>
 								</div>
 							))}

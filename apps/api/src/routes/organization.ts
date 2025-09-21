@@ -30,9 +30,9 @@ const projectSchema = z.object({
 	updatedAt: z.date(),
 	name: z.string(),
 	organizationId: z.string(),
-	cachingEnabled: z.boolean(),
-	cacheDurationSeconds: z.number(),
-	mode: z.enum(["api-keys", "credits", "hybrid"]),
+	repositoryId: z.string().nullable(),
+	description: z.string().nullable(),
+	visibility: z.enum(["public", "private"]),
 	status: z.enum(["active", "inactive", "deleted"]).nullable(),
 });
 
@@ -252,7 +252,8 @@ organization.openapi(createOrganization, async (c) => {
 	await db.insert(tables.project).values({
 		name: "Default Project",
 		organizationId: newOrganization.id,
-		mode: "hybrid",
+		description: "Your default documentation project",
+		visibility: "public",
 	});
 
 	return c.json({
