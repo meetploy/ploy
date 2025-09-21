@@ -82,6 +82,11 @@ export function RepositorySelectStep({
 	const { selectedOrganization } = useDashboardContext();
 	const router = useRouter();
 
+	// Fetch organizations as fallback if not available from context
+	const { data: organizationsData } = api.useQuery("get", "/orgs", {});
+	const fallbackOrganization = organizationsData?.organizations?.[0] || null;
+	const currentOrganization = selectedOrganization || fallbackOrganization;
+
 	// Fetch GitHub repositories
 	const {
 		data: reposData,
@@ -106,11 +111,11 @@ export function RepositorySelectStep({
 		"/github/repositories" as any,
 	);
 
-	// Create documentation project mutation
-	const createProjectMutation = api.useMutation(
-		"post",
-		"/projects/documentation" as any,
-	);
+	// Create organization mutation
+	const createOrgMutation = api.useMutation("post", "/orgs");
+
+	// Create project mutation
+	const createProjectMutation = api.useMutation("post", "/projects" as any);
 
 	const repositories = reposData?.repositories || [];
 
@@ -191,20 +196,38 @@ export function RepositorySelectStep({
 	};
 
 	const handleSelectRepository = async (repo: Repository) => {
-		if (!selectedOrganization) {
-			toast({
-				title: "No organization selected",
-				description: "Please select an organization first.",
-				variant: "destructive",
-			});
-			return;
+		let organizationToUse = currentOrganization;
+
+		// If no organization exists, create a default one
+		if (!organizationToUse) {
+			try {
+				const orgResult = await createOrgMutation.mutateAsync({
+					body: {
+						name: "Default Organization",
+					},
+				});
+				organizationToUse = orgResult.organization;
+
+				toast({
+					title: "Organization created",
+					description: "A default organization has been created for you.",
+				});
+			} catch (error) {
+				toast({
+					title: "Failed to create organization",
+					description:
+						error instanceof Error ? error.message : "Unknown error occurred",
+					variant: "destructive",
+				});
+				return;
+			}
 		}
 
 		try {
 			// Create documentation project
 			const projectData: CreateProjectData = {
 				name: `${repo.name} Documentation`,
-				organizationId: selectedOrganization.id,
+				organizationId: organizationToUse.id,
 				repositoryId: repo.id.toString(),
 				description: repo.description || `Documentation for ${repo.full_name}`,
 				visibility: repo.private ? "private" : "public",
@@ -226,7 +249,7 @@ export function RepositorySelectStep({
 			});
 
 			// Redirect to the project page
-			router.push(`/project/${selectedOrganization.id}/${result.project.id}`);
+			router.push(`/project/${organizationToUse.id}/${result.project.id}`);
 
 			// Complete onboarding
 			onComplete?.();

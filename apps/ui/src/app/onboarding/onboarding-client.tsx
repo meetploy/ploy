@@ -20,12 +20,27 @@ export function OnboardingClient() {
 	}, [user, router]);
 
 	// Fetch organizations for the context
-	const { data: organizationsData } = api.useQuery("get", "/orgs", {});
+	const { data: organizationsData, isLoading: isLoadingOrganizations } =
+		api.useQuery("get", "/orgs", {});
 	const organizations = organizationsData?.organizations || [];
 	const selectedOrganization = organizations[0] || null;
 
 	if (!user) {
 		return null;
+	}
+
+	// Show loading while organizations are being fetched
+	if (isLoadingOrganizations) {
+		return (
+			<div className="container mx-auto max-w-3xl py-10">
+				<div className="flex items-center justify-center">
+					<div className="text-center">
+						<div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900 mx-auto" />
+						<p className="mt-2 text-sm text-muted-foreground">Loading...</p>
+					</div>
+				</div>
+			</div>
+		);
 	}
 
 	return (
