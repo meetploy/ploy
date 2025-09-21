@@ -198,7 +198,7 @@ export function RepositorySelectStep({
 			// Install GitHub app
 			const githubAppName =
 				process.env.NEXT_PUBLIC_GITHUB_APP_NAME || "doku-test";
-			const installUrl = `https://github.com/apps/${githubAppName}/installations/new/permissions?target_id=${repo.id}`;
+			const installUrl = `https://github.com/apps/${githubAppName}/installations/new?target_id=${repo.id}`;
 			window.open(installUrl, "_blank");
 
 			toast({

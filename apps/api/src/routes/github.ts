@@ -197,7 +197,7 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 			pushedAt: newRepo.pushedAt?.toISOString() || null,
 			lastSyncAt: newRepo.lastSyncAt?.toISOString() || null,
 			github_url: repo.html_url,
-			install_app_url: `https://github.com/apps/${githubAppName}/installations/new/permissions?target_id=${repo.id}`,
+			install_app_url: `https://github.com/apps/${githubAppName}/installations/new?target_id=${repo.id}`,
 		});
 	} catch (error) {
 		if (error instanceof z.ZodError) {
