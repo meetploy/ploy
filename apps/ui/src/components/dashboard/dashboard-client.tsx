@@ -1,21 +1,12 @@
 "use client";
 
-import {
-	ArrowUpRight,
-	CreditCard,
-	Zap,
-	Plus,
-	Key,
-	KeyRound,
-	Activity,
-} from "lucide-react";
+import { CreditCard, Zap, Plus, Key, KeyRound, Activity } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 
 import { TopUpCreditsButton } from "@/components/credits/top-up-credits-dialog";
 import { Overview } from "@/components/dashboard/overview";
-import { UpgradeToProDialog } from "@/components/shared/upgrade-to-pro-dialog";
 import { useDashboardNavigation } from "@/hooks/useDashboardNavigation";
 import { Button } from "@/lib/components/button";
 import {
@@ -117,13 +108,6 @@ export function DashboardClient({ initialActivityData }: DashboardClientProps) {
 
 	const isOrganizationLoading = !selectedOrganization;
 
-	const shouldShowGetStartedState =
-		!isLoading &&
-		!isOrganizationLoading &&
-		selectedOrganization &&
-		selectedOrganization.credits === "0" &&
-		selectedOrganization.plan !== "pro";
-
 	const isInitialLoading = isOrganizationLoading;
 
 	if (isInitialLoading) {
@@ -197,41 +181,7 @@ export function DashboardClient({ initialActivityData }: DashboardClientProps) {
 				</Tabs>
 
 				<div className="space-y-4">
-					{shouldShowGetStartedState && (
-						<div className="flex flex-col gap-3 py-12">
-							<div className="flex items-center justify-center w-16 h-16 bg-muted rounded-full">
-								<CreditCard className="w-8 h-8 text-muted-foreground" />
-							</div>
-							<div className="text-center">
-								<h3 className="text-lg font-semibold mb-2">
-									Welcome to LLM Gateway!
-								</h3>
-								<p className="text-muted-foreground mb-4">
-									Get started by adding credits to your account or upgrading to
-									Pro.
-								</p>
-								<div className="flex justify-center gap-2">
-									{selectedOrganization && (
-										<>
-											<TopUpCreditsButton />
-											<UpgradeToProDialog>
-												<Button variant="outline">
-													<ArrowUpRight className="mr-2 h-4 w-4" />
-													Upgrade to Pro
-												</Button>
-											</UpgradeToProDialog>
-										</>
-									)}
-								</div>
-							</div>
-						</div>
-					)}
-
-					<div
-						className={cn("grid gap-4 md:grid-cols-2 lg:grid-cols-4", {
-							"pointer-events-none opacity-20": shouldShowGetStartedState,
-						})}
-					>
+					<div className={cn("grid gap-4 md:grid-cols-2 lg:grid-cols-4")}>
 						<Card>
 							<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
 								<CardTitle className="text-sm font-medium">
@@ -347,11 +297,7 @@ export function DashboardClient({ initialActivityData }: DashboardClientProps) {
 							</CardContent>
 						</Card>
 					</div>
-					<div
-						className={cn("grid gap-4 md:grid-cols-2 lg:grid-cols-7", {
-							"pointer-events-none opacity-20": shouldShowGetStartedState,
-						})}
-					>
+					<div className={cn("grid gap-4 md:grid-cols-2 lg:grid-cols-7")}>
 						<Card className="col-span-4">
 							<CardHeader>
 								<CardTitle>Usage Overview</CardTitle>

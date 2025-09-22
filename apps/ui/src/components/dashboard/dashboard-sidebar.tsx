@@ -2,18 +2,11 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import {
-	Activity,
-	BarChart3,
-	BotMessageSquare,
-	ChartColumnBig,
 	ChevronUp,
 	ComputerIcon,
 	CreditCard,
 	ExternalLink,
-	Key,
-	KeyRound,
 	LayoutDashboard,
-	MessageSquare,
 	MoonIcon,
 	Settings,
 	Shield,
@@ -84,26 +77,6 @@ const PROJECT_NAVIGATION = [
 		href: "",
 		label: "Dashboard",
 		icon: LayoutDashboard,
-	},
-	{
-		href: "activity",
-		label: "Activity",
-		icon: Activity,
-	},
-	{
-		href: "model-usage",
-		label: "Model Usage",
-		icon: ChartColumnBig,
-	},
-	{
-		href: "usage",
-		label: "Usage & Metrics",
-		icon: BarChart3,
-	},
-	{
-		href: "api-keys",
-		label: "API Keys",
-		icon: Key,
 	},
 ] as const;
 
@@ -293,26 +266,6 @@ function OrganizationSection({
 			</SidebarGroupLabel>
 			<SidebarGroupContent className="mt-2">
 				<SidebarMenu>
-					<SidebarMenuItem>
-						<Link
-							href={buildUrl("provider-keys")}
-							className={cn(
-								"flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-								isActive("provider-keys")
-									? "bg-primary/10 text-primary"
-									: "text-foreground/70 hover:bg-accent hover:text-accent-foreground",
-							)}
-							onClick={() => {
-								if (isMobile) {
-									toggleSidebar();
-								}
-							}}
-							prefetch={true}
-						>
-							<KeyRound className="h-4 w-4" />
-							<span>Provider Keys</span>
-						</Link>
-					</SidebarMenuItem>
 					<SidebarMenuItem>
 						<div
 							className={cn(
@@ -688,21 +641,9 @@ export function DashboardSidebar({
 	const toolsResources = useMemo(
 		() => [
 			{
-				href: "models",
-				label: "Supported Models",
-				icon: MessageSquare,
-				internal: true,
-			},
-			{
 				href: "https://docs.doku.io",
 				label: "Documentation",
 				icon: ExternalLink,
-				internal: false,
-			},
-			{
-				href: "/playground",
-				label: "Playground",
-				icon: BotMessageSquare,
 				internal: false,
 			},
 		],
