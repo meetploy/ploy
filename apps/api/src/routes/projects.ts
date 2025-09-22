@@ -339,12 +339,55 @@ projects.openapi(createProject, async (c) => {
 		});
 	}
 
+	// Handle repository linking if repositoryId is provided
+	let internalRepositoryId = null;
+	if (repositoryId) {
+		// repositoryId is actually the GitHub repo ID, we need to find our internal ID
+		const repository = await db.query.repository.findFirst({
+			where: {
+				githubId: {
+					eq: parseInt(repositoryId, 10),
+				},
+				userId: {
+					eq: user.id,
+				},
+			},
+		});
+
+		if (!repository) {
+			throw new HTTPException(404, {
+				message:
+					"Repository not found in our system. Please connect it first through GitHub integration.",
+			});
+		}
+
+		// Check if a project already exists for this repository
+		const existingProject = await db.query.project.findFirst({
+			where: {
+				repositoryId: {
+					eq: repository.id,
+				},
+				status: {
+					ne: "deleted",
+				},
+			},
+		});
+
+		if (existingProject) {
+			throw new HTTPException(409, {
+				message: "A project already exists for this repository",
+			});
+		}
+
+		internalRepositoryId = repository.id;
+	}
+
 	const [newProject] = await db
 		.insert(tables.project)
 		.values({
 			name,
 			organizationId,
-			repositoryId: repositoryId || null,
+			repositoryId: internalRepositoryId,
 			description: description || null,
 			visibility,
 		})
@@ -574,7 +617,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 	const existingProject = await db.query.project.findFirst({
 		where: {
 			repositoryId: {
-				eq: repositoryId,
+				eq: repository.id,
 			},
 			status: {
 				ne: "deleted",
