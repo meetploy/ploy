@@ -1,4 +1,5 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { Octokit } from "@octokit/rest";
 import { Webhooks } from "@octokit/webhooks";
 
 import { db, eq, and, tables } from "@doku/db";
@@ -12,6 +13,29 @@ const webhooks = new Webhooks({
 });
 
 export const githubWebhook = new OpenAPIHono<ServerTypes>();
+
+const getGitHubToken = async (userId: string): Promise<string | null> => {
+	try {
+		const [account] = await db
+			.select()
+			.from(tables.account)
+			.where(
+				and(
+					eq(tables.account.userId, userId),
+					eq(tables.account.providerId, "github"),
+				),
+			)
+			.limit(1);
+
+		return account?.accessToken || null;
+	} catch (error) {
+		logger.error(
+			"Failed to get GitHub token",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return null;
+	}
+};
 
 async function findUserByRepository(
 	repositoryId: number,
@@ -147,12 +171,151 @@ async function syncRepositoryFiles(
 	repositoryId: string,
 	commits?: any[],
 ): Promise<void> {
-	// TODO: Implement file synchronization logic
-	// This would fetch .mdx files from the repository and store them in repository_file table
-	logger.info("File sync requested", {
-		repositoryId,
-		commitCount: commits?.length || 0,
-	});
+	try {
+		logger.info("Starting file sync", {
+			repositoryId,
+			commitCount: commits?.length || 0,
+		});
+
+		// Get repository info
+		const [repository] = await db
+			.select()
+			.from(tables.repository)
+			.where(eq(tables.repository.id, repositoryId))
+			.limit(1);
+
+		if (!repository) {
+			logger.error("Repository not found for sync", { repositoryId });
+			return;
+		}
+
+		// Get GitHub token for the user
+		const token = await getGitHubToken(repository.userId);
+		if (!token) {
+			logger.error("No GitHub token found for user", {
+				userId: repository.userId,
+				repositoryId,
+			});
+			return;
+		}
+
+		const octokit = new Octokit({ auth: token });
+
+		// Parse owner and repo name from full name (e.g., "owner/repo")
+		const [owner, repo] = repository.fullName.split("/");
+
+		// Get all .mdx files from the repository
+		const { data: tree } = await octokit.rest.git.getTree({
+			owner,
+			repo,
+			tree_sha: repository.defaultBranch,
+			recursive: "true",
+		});
+
+		// Filter for .mdx files only
+		const mdxFiles = tree.tree.filter(
+			(file) =>
+				file.type === "blob" &&
+				file.path &&
+				(file.path.endsWith(".mdx") || file.path.endsWith(".md")),
+		);
+
+		logger.info("Found MDX files", {
+			repositoryId,
+			fileCount: mdxFiles.length,
+			files: mdxFiles.map((f) => f.path),
+		});
+
+		// Process each .mdx file
+		for (const file of mdxFiles) {
+			if (!file.path || !file.sha) {
+				continue;
+			}
+
+			try {
+				// Get file content
+				const { data: fileData } = await octokit.rest.repos.getContent({
+					owner,
+					repo,
+					path: file.path,
+					ref: repository.defaultBranch,
+				});
+
+				// Ensure it's a file (not a directory)
+				if ("content" in fileData && fileData.type === "file") {
+					const content = Buffer.from(fileData.content, "base64").toString(
+						"utf-8",
+					);
+
+					// Extract directory path from file path
+					const pathSegments = file.path.split("/");
+					const fileName = pathSegments[pathSegments.length - 1];
+
+					// Upsert file in database
+					await db
+						.insert(tables.repositoryFile)
+						.values({
+							repositoryId,
+							path: file.path,
+							name: fileName,
+							sha: file.sha,
+							size: fileData.size || 0,
+							content,
+							contentType: file.path.endsWith(".mdx")
+								? "text/mdx"
+								: "text/markdown",
+							lastModified: new Date(),
+							branch: repository.defaultBranch,
+						})
+						.onConflictDoUpdate({
+							target: [
+								tables.repositoryFile.repositoryId,
+								tables.repositoryFile.path,
+								tables.repositoryFile.branch,
+							],
+							set: {
+								sha: file.sha,
+								size: fileData.size || 0,
+								content,
+								lastModified: new Date(),
+								updatedAt: new Date(),
+							},
+						});
+
+					logger.debug("Synced file", {
+						repositoryId,
+						path: file.path,
+						size: fileData.size,
+						sha: file.sha,
+					});
+				}
+			} catch (fileError) {
+				logger.error(
+					`Failed to sync file ${file.path} in repository ${repositoryId}`,
+					fileError instanceof Error ? fileError : new Error(String(fileError)),
+				);
+				// Continue with other files even if one fails
+				continue;
+			}
+		}
+
+		// Update repository lastSyncAt timestamp
+		await db
+			.update(tables.repository)
+			.set({ lastSyncAt: new Date() })
+			.where(eq(tables.repository.id, repositoryId));
+
+		logger.info("File sync completed successfully", {
+			repositoryId,
+			syncedFiles: mdxFiles.length,
+		});
+	} catch (error) {
+		logger.error(
+			`File sync failed for repository ${repositoryId}`,
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw error;
+	}
 }
 
 githubWebhook.post("/webhook", async (c) => {
