@@ -1,7 +1,6 @@
-import { randomUUID } from "crypto";
+import { eq } from "drizzle-orm";
 
 import { closeDatabase, db, tables } from "./index.js";
-import { logs } from "./logs.js";
 
 import type { PgTable } from "drizzle-orm/pg-core";
 
@@ -27,36 +26,28 @@ async function upsert<T extends Record<string, any>>(
 }
 
 async function seed() {
-	// Insert installation record for self-hosted tracking
-	await upsert(tables.installation, {
-		id: "self-hosted-installation",
-		uuid: randomUUID(),
-		type: "self-host",
-	});
-
 	// Insert user
 	await upsert(tables.user, {
 		id: "test-user-id",
 		name: "Test User",
 		email: "admin@example.com",
 		emailVerified: true,
+		onboardingCompleted: true,
 	});
 
-	// Insert account
+	// Insert account (GitHub OAuth)
 	await upsert(tables.account, {
 		id: "test-account-id",
-		providerId: "credential",
-		accountId: "test-account-id",
-		password:
-			"c11ef27a7f9264be08db228ebb650888:a4d985a9c6bd98608237fd507534424950aa7fc255930d972242b81cbe78594f8568feb0d067e95ddf7be242ad3e9d013f695f4414fce68bfff091079f1dc460",
+		providerId: "github",
+		accountId: "github-user-123",
 		userId: "test-user-id",
+		accessToken: "gho_example_token",
 	});
 
 	// Insert organization
 	await upsert(tables.organization, {
 		id: "test-org-id",
 		name: "Test Organization",
-		credits: 5,
 	});
 
 	// Insert user organization relationship
@@ -69,21 +60,40 @@ async function seed() {
 	// Insert project
 	await upsert(tables.project, {
 		id: "test-project-id",
-		name: "Test Project",
+		name: "Documentation Project",
 		organizationId: "test-org-id",
-		mode: "hybrid",
+		description: "A sample documentation project",
 	});
 
-	// Insert API key
-	await upsert(tables.apiKey, {
-		id: "test-api-key-id",
-		token: "test-token",
-		projectId: "test-project-id",
-		description: "Test API Key",
+	// Insert repository
+	await upsert(tables.repository, {
+		id: "test-repo-id",
+		githubId: 123456789,
+		name: "docs-repo",
+		fullName: "testuser/docs-repo",
+		description: "Sample documentation repository",
+		url: "https://github.com/testuser/docs-repo",
+		cloneUrl: "https://github.com/testuser/docs-repo.git",
+		sshUrl: "git@github.com:testuser/docs-repo.git",
+		userId: "test-user-id",
 	});
 
-	// Insert logs
-	await Promise.all(logs.map((log) => upsert(tables.log, log)));
+	// Link repository to project
+	await db
+		.update(tables.project)
+		.set({ repositoryId: "test-repo-id" })
+		.where(eq(tables.project.id, "test-project-id"));
+
+	// Insert sample repository file
+	await upsert(tables.repositoryFile, {
+		id: "test-file-id",
+		repositoryId: "test-repo-id",
+		path: "docs/getting-started.mdx",
+		name: "getting-started.mdx",
+		sha: "abc123def456",
+		content: "# Getting Started\n\nWelcome to our documentation!",
+		lastModified: new Date(),
+	});
 
 	await closeDatabase();
 }

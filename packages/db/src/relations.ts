@@ -9,15 +9,14 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.user.id,
 			to: r.passkey.userId,
 		}),
-		chats: r.many.chat({
+		repositories: r.many.repository({
 			from: r.user.id,
-			to: r.chat.userId,
+			to: r.repository.userId,
 		}),
 	},
 	organization: {
 		userOrganizations: r.many.userOrganization(),
 		projects: r.many.project(),
-		providerKeys: r.many.providerKey(),
 	},
 	userOrganization: {
 		user: r.one.user({
@@ -34,37 +33,9 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.organizationId,
 			to: r.organization.id,
 		}),
-		apiKeys: r.many.apiKey(),
-		logs: r.many.log(),
-	},
-	apiKey: {
-		project: r.one.project({
-			from: r.apiKey.projectId,
-			to: r.project.id,
-		}),
-		logs: r.many.log(),
-		iamRules: r.many.apiKeyIamRule(),
-	},
-	apiKeyIamRule: {
-		apiKey: r.one.apiKey({
-			from: r.apiKeyIamRule.apiKeyId,
-			to: r.apiKey.id,
-		}),
-	},
-	providerKey: {
-		organization: r.one.organization({
-			from: r.providerKey.organizationId,
-			to: r.organization.id,
-		}),
-	},
-	log: {
-		project: r.one.project({
-			from: r.log.projectId,
-			to: r.project.id,
-		}),
-		apiKey: r.one.apiKey({
-			from: r.log.apiKeyId,
-			to: r.apiKey.id,
+		repository: r.one.repository({
+			from: r.project.repositoryId,
+			to: r.repository.id,
 		}),
 	},
 	passkey: {
@@ -73,42 +44,34 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.user.id,
 		}),
 	},
-	chat: {
+	repository: {
 		user: r.one.user({
-			from: r.chat.userId,
+			from: r.repository.userId,
 			to: r.user.id,
 		}),
-		messages: r.many.message({
-			from: r.chat.id,
-			to: r.message.chatId,
+		projects: r.many.project({
+			from: r.repository.id,
+			to: r.project.repositoryId,
+		}),
+		files: r.many.repositoryFile({
+			from: r.repository.id,
+			to: r.repositoryFile.repositoryId,
+		}),
+		webhooks: r.many.githubWebhook({
+			from: r.repository.id,
+			to: r.githubWebhook.repositoryId,
 		}),
 	},
-	message: {
-		chat: r.one.chat({
-			from: r.message.chatId,
-			to: r.chat.id,
+	repositoryFile: {
+		repository: r.one.repository({
+			from: r.repositoryFile.repositoryId,
+			to: r.repository.id,
 		}),
 	},
-	provider: {
-		modelProviderMappings: r.many.modelProviderMapping({
-			from: r.provider.id,
-			to: r.modelProviderMapping.providerId,
-		}),
-	},
-	model: {
-		modelProviderMappings: r.many.modelProviderMapping({
-			from: r.model.id,
-			to: r.modelProviderMapping.modelId,
-		}),
-	},
-	modelProviderMapping: {
-		model: r.one.model({
-			from: r.modelProviderMapping.modelId,
-			to: r.model.id,
-		}),
-		provider: r.one.provider({
-			from: r.modelProviderMapping.providerId,
-			to: r.provider.id,
+	githubWebhook: {
+		repository: r.one.repository({
+			from: r.githubWebhook.repositoryId,
+			to: r.repository.id,
 		}),
 	},
 }));
