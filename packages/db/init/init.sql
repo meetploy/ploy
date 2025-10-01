@@ -1,1 +1,2 @@
+CREATE DATABASE doku;
 CREATE DATABASE dokutest;
