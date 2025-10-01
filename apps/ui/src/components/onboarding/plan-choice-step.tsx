@@ -1,7 +1,6 @@
 import { CreditCard, Key, Lock, ArrowRight } from "lucide-react";
 import * as React from "react";
 
-import { UpgradeToProDialog } from "@/components/shared/upgrade-to-pro-dialog";
 import { useDefaultOrganization } from "@/hooks/useOrganization";
 import { Button } from "@/lib/components/button";
 import {
@@ -149,12 +148,10 @@ export function PlanChoiceStep({
 									<ArrowRight className="ml-2 h-4 w-4" />
 								</Button>
 							) : (
-								<UpgradeToProDialog>
-									<Button className="w-full mt-4" variant="outline">
-										<Lock className="mr-2 h-4 w-4" />
-										Upgrade to Pro for BYOK
-									</Button>
-								</UpgradeToProDialog>
+								<Button className="w-full mt-4" variant="outline" disabled>
+									<Lock className="mr-2 h-4 w-4" />
+									Pro Features Not Available
+								</Button>
 							)}
 						</CardContent>
 					</Card>

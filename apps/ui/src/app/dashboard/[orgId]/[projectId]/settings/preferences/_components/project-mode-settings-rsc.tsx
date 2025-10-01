@@ -41,7 +41,7 @@ export const ProjectModeSettingsRsc = async ({
 	}
 
 	// Find the organization by ID
-	const project = projectData.project;
+	const _project = projectData.project;
 	const organization = organizationsData.organizations.find(
 		(o) => o.id === orgId,
 	);

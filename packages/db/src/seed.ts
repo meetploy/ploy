@@ -26,6 +26,13 @@ async function upsert<T extends Record<string, any>>(
 }
 
 async function seed() {
+	// Insert installation record for self-hosted tracking
+	await upsert(tables.installation, {
+		id: "self-hosted-installation",
+		uuid: "00000000-0000-0000-0000-000000000000", // Fixed UUID for seeding
+		type: "self-host",
+	});
+
 	// Insert user
 	await upsert(tables.user, {
 		id: "test-user-id",

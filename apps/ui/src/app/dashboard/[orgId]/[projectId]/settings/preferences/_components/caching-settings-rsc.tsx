@@ -7,10 +7,10 @@ interface ProjectData {
 }
 
 export const CachingSettingsRsc = async ({
-	orgId,
+	_orgId,
 	projectId,
 }: {
-	orgId: string;
+	_orgId: string;
 	projectId: string;
 }) => {
 	const projectData = await fetchServerData<ProjectData>(
@@ -37,7 +37,7 @@ export const CachingSettingsRsc = async ({
 		);
 	}
 
-	const project = projectData.project;
+	const _project = projectData.project;
 
 	// For documentation projects, caching settings are not applicable
 	return (

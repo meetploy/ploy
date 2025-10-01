@@ -326,16 +326,11 @@ projects.openapi(createProject, async (c) => {
 	});
 
 	const projectCount = existingProjects.length;
-	const isPro = userOrganization.organization?.plan === "pro";
-	const proLimit = 10;
-	const freeLimit = 2;
-	const projectLimit = isPro ? proLimit : freeLimit;
+	const projectLimit = 10; // Simple limit for documentation platform
 
 	if (projectCount >= projectLimit) {
 		throw new HTTPException(403, {
-			message: isPro
-				? `You have reached the limit of ${proLimit} projects for the Pro plan`
-				: `You have reached the limit of ${freeLimit} projects for the Free plan. Please upgrade to Pro for up to ${proLimit} projects`,
+			message: `You have reached the limit of ${projectLimit} projects`,
 		});
 	}
 
@@ -644,16 +639,11 @@ projects.openapi(createDocumentationProject, async (c) => {
 	});
 
 	const projectCount = existingProjects.length;
-	const isPro = userOrganization.organization?.plan === "pro";
-	const proLimit = 10;
-	const freeLimit = 2;
-	const projectLimit = isPro ? proLimit : freeLimit;
+	const projectLimit = 10; // Simple limit for documentation platform
 
 	if (projectCount >= projectLimit) {
 		throw new HTTPException(403, {
-			message: isPro
-				? `You have reached the limit of ${proLimit} projects for the Pro plan`
-				: `You have reached the limit of ${freeLimit} projects for the Free plan. Please upgrade to Pro for up to ${proLimit} projects`,
+			message: `You have reached the limit of ${projectLimit} projects`,
 		});
 	}
 

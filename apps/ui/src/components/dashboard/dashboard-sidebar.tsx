@@ -12,7 +12,6 @@ import {
 	Shield,
 	SunIcon,
 	User as UserIcon,
-	X,
 } from "lucide-react";
 import Link from "next/link";
 import {
@@ -25,13 +24,10 @@ import { useTheme } from "next-themes";
 import { usePostHog } from "posthog-js/react";
 import { useMemo, useState, useEffect } from "react";
 
-import { TopUpCreditsDialog } from "@/components/credits/top-up-credits-dialog";
-import { UpgradeToProDialog } from "@/components/shared/upgrade-to-pro-dialog";
 import { useDashboardNavigation } from "@/hooks/useDashboardNavigation";
 import { useUser } from "@/hooks/useUser";
 import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
 import { useAuth } from "@/lib/auth-client";
-import { Button } from "@/lib/components/button";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -388,35 +384,6 @@ function ToolsResourcesSection({
 	);
 }
 
-function CreditsDisplay({
-	selectedOrganization,
-}: {
-	selectedOrganization: Organization | null;
-}) {
-	const creditsBalance = selectedOrganization
-		? Number(selectedOrganization.credits).toFixed(2)
-		: "0.00";
-
-	return (
-		<div className="px-2 py-1.5">
-			<TopUpCreditsDialog>
-				<button className="w-full flex items-center justify-between p-2 rounded-md hover:bg-accent hover:text-accent-foreground transition-colors text-left">
-					<div className="flex items-center gap-2">
-						<CreditCard className="h-4 w-4 text-muted-foreground" />
-						<div className="flex flex-col">
-							<span className="text-sm font-medium">Credits</span>
-							<span className="text-xs text-muted-foreground">
-								${creditsBalance}
-							</span>
-						</div>
-					</div>
-					<span className="text-xs text-muted-foreground">Add</span>
-				</button>
-			</TopUpCreditsDialog>
-		</div>
-	);
-}
-
 function ThemeSelect() {
 	const { theme, setTheme } = useTheme();
 
@@ -537,52 +504,6 @@ function UserDropdownMenu({
 	);
 }
 
-function UpgradeCTA({
-	show,
-	onHide,
-	selectedOrganization,
-}: {
-	show: boolean;
-	onHide: () => void;
-	selectedOrganization: Organization | null;
-}) {
-	if (!show || !selectedOrganization || selectedOrganization.plan === "pro") {
-		return null;
-	}
-
-	return (
-		<div className="px-4 py-2">
-			<div className="rounded-lg bg-gradient-to-r from-blue-500 to-purple-600 p-4 text-white">
-				<div className="flex items-start justify-between">
-					<div className="flex-1">
-						<h3 className="text-sm font-semibold">Upgrade to Pro</h3>
-						<p className="text-xs text-blue-100 mt-1">
-							Unlock advanced features and priority support
-						</p>
-					</div>
-					<Button
-						variant="ghost"
-						size="sm"
-						onClick={onHide}
-						className="h-6 w-6 p-0 text-white hover:bg-white/20"
-					>
-						<X className="h-3 w-3" />
-					</Button>
-				</div>
-				<UpgradeToProDialog>
-					<Button
-						variant="secondary"
-						size="sm"
-						className="mt-2 w-full bg-white text-blue-600 hover:bg-blue-50"
-					>
-						Start your 7-day trial
-					</Button>
-				</UpgradeToProDialog>
-			</div>
-		</div>
-	);
-}
-
 export function DashboardSidebar({
 	organizations,
 	onSelectOrganization,
@@ -596,8 +517,8 @@ export function DashboardSidebar({
 	const posthog = usePostHog();
 	const queryClient = useQueryClient();
 	const { signOut } = useAuth();
-	const [showUpgradeCTA, setShowUpgradeCTA] = useState(true);
-	const [ctaLoaded, setCTALoaded] = useState(false);
+	const [_showUpgradeCTA, _setShowUpgradeCTA] = useState(true);
+	const [_ctaLoaded, _setCTALoaded] = useState(false);
 
 	const { user } = useUser({
 		redirectTo: "/login",
@@ -613,7 +534,7 @@ export function DashboardSidebar({
 				const now = Date.now();
 				// Check if 2 weeks (14 days) have passed
 				if (now - dismissedData.timestamp < 14 * 24 * 60 * 60 * 1000) {
-					setShowUpgradeCTA(false); // Still within 2 weeks, keep hidden
+					_setShowUpgradeCTA(false); // Still within 2 weeks, keep hidden
 				} else {
 					// Expired, remove from localStorage
 					localStorage.removeItem("upgradeCTA_dismissed");
@@ -623,7 +544,7 @@ export function DashboardSidebar({
 				localStorage.removeItem("upgradeCTA_dismissed");
 			}
 		}
-		setCTALoaded(true);
+		_setCTALoaded(true);
 	}, []);
 
 	// selectedOrganization is now passed as a prop from the layout
@@ -650,8 +571,8 @@ export function DashboardSidebar({
 		[],
 	);
 
-	const hideCreditCTA = () => {
-		setShowUpgradeCTA(false);
+	const _hideCreditCTA = () => {
+		_setShowUpgradeCTA(false);
 		// Persist dismissal in localStorage with timestamp
 		if (typeof window !== "undefined") {
 			localStorage.setItem(
@@ -741,12 +662,6 @@ export function DashboardSidebar({
 			</SidebarContent>
 
 			<SidebarFooter>
-				<CreditsDisplay selectedOrganization={selectedOrganization} />
-				<UpgradeCTA
-					show={showUpgradeCTA && ctaLoaded}
-					onHide={hideCreditCTA}
-					selectedOrganization={selectedOrganization}
-				/>
 				<SidebarMenu>
 					<SidebarMenuItem>
 						<UserDropdownMenu

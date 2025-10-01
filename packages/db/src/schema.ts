@@ -275,3 +275,14 @@ export const githubWebhook = pgTable(
 		index("github_webhook_processed_idx").on(table.processed),
 	],
 );
+
+export const installation = pgTable("installation", {
+	id: text().primaryKey().$defaultFn(shortid),
+	createdAt: timestamp().notNull().defaultNow(),
+	updatedAt: timestamp()
+		.notNull()
+		.defaultNow()
+		.$onUpdate(() => new Date()),
+	uuid: text().notNull().unique(),
+	type: text().notNull(), // e.g., "self-host", "cloud"
+});

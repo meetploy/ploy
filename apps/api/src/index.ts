@@ -16,7 +16,6 @@ import { tracingMiddleware } from "./middleware/tracing.js";
 import { beacon } from "./routes/beacon.js";
 import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
-import { stripeRoutes } from "./stripe.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -182,8 +181,6 @@ app.openapi(root, async (c) => {
 		statusCode,
 	);
 });
-
-app.route("/stripe", stripeRoutes);
 
 app.route("/github", githubWebhook);
 

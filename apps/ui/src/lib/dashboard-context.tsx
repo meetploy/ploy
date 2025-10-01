@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 import type { Organization, Project } from "@/lib/types";
 
@@ -32,13 +32,13 @@ export const DashboardProvider = ({
 	selectedOrganization,
 	selectedProject,
 }: DashboardProviderProps) => {
+	const value = useMemo(
+		() => ({ selectedOrganization, selectedProject }),
+		[selectedOrganization, selectedProject],
+	);
+
 	return (
-		<DashboardContext.Provider
-			value={{
-				selectedOrganization,
-				selectedProject,
-			}}
-		>
+		<DashboardContext.Provider value={value}>
 			{children}
 		</DashboardContext.Provider>
 	);

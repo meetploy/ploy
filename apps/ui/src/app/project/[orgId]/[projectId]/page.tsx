@@ -17,17 +17,13 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
 
 	try {
 		// Fetch project details
-		const project = await fetchServerData<Project>(
-			"GET",
-			"/projects/{id}",
-			{
-				params: {
-					path: {
-						id: projectId,
-					},
+		const project = await fetchServerData<Project>("GET", "/projects/{id}", {
+			params: {
+				path: {
+					id: projectId,
 				},
 			},
-		);
+		});
 
 		if (!project || project.organizationId !== orgId) {
 			notFound();

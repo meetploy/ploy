@@ -4,7 +4,6 @@ import { Check, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 
-import { UpgradeToProDialog } from "@/components/shared/upgrade-to-pro-dialog";
 import { useUser } from "@/hooks/useUser";
 import { Badge } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
@@ -405,51 +404,30 @@ export function PricingPlans() {
 									</ul>
 								</CardContent>
 								<CardFooter>
-									{plan.name === "Pro" &&
-									subscriptionStatus?.plan !== "pro" &&
-									user ? (
-										<UpgradeToProDialog
-											initialBillingCycle={
-												billingCycle === "annual" ? "yearly" : "monthly"
-											}
-										>
-											<Button
-												className={`w-full ${plan.popular ? "bg-primary hover:bg-primary/90" : ""}`}
-												variant={plan.popular ? "default" : "outline"}
-												disabled={plan.disabled || isLoading}
-											>
-												{isLoading && (
-													<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-												)}
-												{plan.cta}
-											</Button>
-										</UpgradeToProDialog>
-									) : (
-										<Button
-											className={`w-full ${plan.popular ? "bg-primary hover:bg-primary/90" : ""}`}
-											variant={plan.popular ? "default" : "outline"}
-											disabled={plan.disabled || isLoading}
-											onClick={() => {
-												if (
-													plan.name === "Pro" &&
-													subscriptionStatus?.plan === "pro"
-												) {
-													if (subscriptionStatus.subscriptionCancelled) {
-														handleResumeSubscription();
-													} else {
-														handleCancelSubscription();
-													}
+									<Button
+										className={`w-full ${plan.popular ? "bg-primary hover:bg-primary/90" : ""}`}
+										variant={plan.popular ? "default" : "outline"}
+										disabled={plan.disabled || isLoading}
+										onClick={() => {
+											if (
+												plan.name === "Pro" &&
+												subscriptionStatus?.plan === "pro"
+											) {
+												if (subscriptionStatus.subscriptionCancelled) {
+													handleResumeSubscription();
 												} else {
-													handlePlanSelection(plan.name);
+													handleCancelSubscription();
 												}
-											}}
-										>
-											{isLoading && (
-												<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-											)}
-											{plan.cta}
-										</Button>
-									)}
+											} else {
+												handlePlanSelection(plan.name);
+											}
+										}}
+									>
+										{isLoading && (
+											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+										)}
+										{plan.cta}
+									</Button>
 								</CardFooter>
 							</Card>
 						);

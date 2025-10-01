@@ -33,9 +33,7 @@ export function useDashboardState({
 		"/orgs",
 		{},
 		{
-			initialData: initialOrganizationsData as
-				| { organizations: Organization[] }
-				| undefined,
+			initialData: initialOrganizationsData as any,
 			staleTime: 5 * 60 * 1000, // 5 minutes
 			refetchOnWindowFocus: false,
 		},

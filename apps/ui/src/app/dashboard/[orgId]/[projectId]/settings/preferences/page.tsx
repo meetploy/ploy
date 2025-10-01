@@ -51,7 +51,7 @@ export default async function PreferencesPage({
 						</CardHeader>
 						<CardContent>
 							<Suspense fallback={<CachingSettingsSkeleton />}>
-								<CachingSettingsRsc orgId={orgId} projectId={projectId} />
+								<CachingSettingsRsc _orgId={orgId} projectId={projectId} />
 							</Suspense>
 						</CardContent>
 					</Card>
