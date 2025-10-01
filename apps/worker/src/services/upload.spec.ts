@@ -1,0 +1,112 @@
+import { mkdir, rm, writeFile } from "fs/promises";
+import { join } from "path";
+import { tmpdir } from "os";
+
+import { describe, expect, test, beforeEach, afterEach } from "vitest";
+
+import { uploadToS3 } from "./upload.js";
+
+describe("upload service", () => {
+	let testDir: string;
+	let testRepositoryId: string;
+
+	beforeEach(async () => {
+		// Create a temporary directory for test files
+		testDir = join(tmpdir(), `upload-test-${Date.now()}`);
+		testRepositoryId = `test-repo-${Date.now()}`;
+		await mkdir(testDir, { recursive: true });
+	});
+
+	afterEach(async () => {
+		// Clean up test directory
+		await rm(testDir, { recursive: true, force: true });
+	});
+
+	describe("uploadToS3", () => {
+		test("should successfully upload test file to S3/R2", async () => {
+			// Skip test if S3 credentials are not configured
+			if (
+				!process.env.S3_ACCESS_KEY_ID ||
+				!process.env.S3_SECRET_ACCESS_KEY ||
+				!process.env.S3_BUCKET
+			) {
+				console.log("Skipping S3 upload test - credentials not configured");
+				return;
+			}
+
+			// Create test files
+			const indexHtml = `<!DOCTYPE html>
+<html>
+<head><title>Test Page</title></head>
+<body><h1>Test Upload</h1></body>
+</html>`;
+
+			const stylesCss = `body { margin: 0; padding: 20px; }`;
+
+			await writeFile(join(testDir, "index.html"), indexHtml);
+			await writeFile(join(testDir, "styles.css"), stylesCss);
+
+			// Create a subdirectory with a file
+			const assetsDir = join(testDir, "assets");
+			await mkdir(assetsDir);
+			await writeFile(join(assetsDir, "test.txt"), "Test content");
+
+			// Upload to S3
+			const result = await uploadToS3(testDir, testRepositoryId);
+			console.log('result', result);
+
+			// Verify upload result
+			expect(result.success).toBe(true);
+			expect(result.uploadedFiles).toBe(3);
+			expect(result.baseUrl).toBeTruthy();
+			expect(result.baseUrl).toContain(testRepositoryId);
+			expect(result.error).toBeUndefined();
+		});
+
+		test("should handle missing S3 bucket configuration", async () => {
+			// Temporarily unset S3_BUCKET
+			const originalBucket = process.env.S3_BUCKET;
+			delete process.env.S3_BUCKET;
+
+			const result = await uploadToS3(testDir, testRepositoryId);
+
+			// Restore original value
+			if (originalBucket) {
+				process.env.S3_BUCKET = originalBucket;
+			}
+
+			expect(result.success).toBe(false);
+			expect(result.uploadedFiles).toBe(0);
+			expect(result.error).toContain("S3_BUCKET");
+		});
+
+		test("should handle non-existent directory", async () => {
+			const nonExistentDir = join(tmpdir(), "non-existent-dir");
+
+			const result = await uploadToS3(nonExistentDir, testRepositoryId);
+
+			expect(result.success).toBe(false);
+			expect(result.uploadedFiles).toBe(0);
+			expect(result.error).toBeTruthy();
+		});
+
+		test("should handle empty directory", async () => {
+			// Skip test if S3 credentials are not configured
+			if (
+				!process.env.S3_ACCESS_KEY_ID ||
+				!process.env.S3_SECRET_ACCESS_KEY ||
+				!process.env.S3_BUCKET
+			) {
+				console.log("Skipping S3 upload test - credentials not configured");
+				return;
+			}
+
+			// testDir is already empty
+			const result = await uploadToS3(testDir, testRepositoryId);
+
+			expect(result.success).toBe(true);
+			expect(result.uploadedFiles).toBe(0);
+			expect(result.baseUrl).toBeTruthy();
+		});
+	});
+});

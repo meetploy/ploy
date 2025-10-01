@@ -16,6 +16,9 @@ import {
 } from "@doku/db";
 import { logger } from "@doku/logger";
 
+import { buildDocumentation, cleanupBuildDirectory } from "./services/build.js";
+import { uploadToS3 } from "./services/upload.js";
+
 const LOCK_DURATION_MINUTES = 5;
 
 interface DeploymentJob {
@@ -86,13 +89,31 @@ async function createCommitStatus(
 
 async function performDeployment(repositoryId: string): Promise<void> {
 	logger.info("Starting deployment", { repositoryId });
-	// Sleep for 1 second for WIP testing
-	await new Promise((resolve) => {
-		setTimeout(() => {
-			resolve(undefined);
-		}, 1000);
+
+	const buildResult = await buildDocumentation(repositoryId);
+
+	if (!buildResult.success) {
+		throw new Error(`Build failed: ${buildResult.error}`);
+	}
+
+	logger.info("Build successful, starting upload", {
+		repositoryId,
+		outputDir: buildResult.outputDir,
 	});
-	logger.info("Deployment completed", { repositoryId });
+
+	const uploadResult = await uploadToS3(buildResult.outputDir, repositoryId);
+
+	await cleanupBuildDirectory(buildResult.outputDir);
+
+	if (!uploadResult.success) {
+		throw new Error(`Upload failed: ${uploadResult.error}`);
+	}
+
+	logger.info("Deployment completed", {
+		repositoryId,
+		uploadedFiles: uploadResult.uploadedFiles,
+		baseUrl: uploadResult.baseUrl,
+	});
 }
 
 async function syncRepositoryFiles(

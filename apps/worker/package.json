@@ -23,6 +23,7 @@
 		"start": "node --enable-source-maps dist/index.js"
 	},
 	"dependencies": {
+		"@aws-sdk/client-s3": "^3.712.1",
 		"@doku/cache": "workspace:*",
 		"@doku/db": "workspace:*",
 		"@doku/logger": "workspace:*",
