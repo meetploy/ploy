@@ -110,7 +110,7 @@ export default function Signup() {
 		try {
 			await signIn.social({
 				provider: "github",
-				callbackURL: "/onboarding",
+				callbackURL: "http://localhost:3002/dashboard",
 			});
 			posthog.capture("user_signed_up", { method: "github" });
 		} catch (error: unknown) {

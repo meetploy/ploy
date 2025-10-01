@@ -8,6 +8,10 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { db } from "@doku/db";
+import {
+	createHonoRequestLogger,
+	createRequestLifecycleMiddleware,
+} from "@doku/instrumentation";
 import { logger } from "@doku/logger";
 
 import { redisClient } from "./auth/config.js";
@@ -34,8 +38,16 @@ export const config = {
 
 export const app = new OpenAPIHono<ServerTypes>();
 
-// Add tracing middleware first
+const honoRequestLogger = createHonoRequestLogger({ service: "api" });
+
+const requestLifecycleMiddleware = createRequestLifecycleMiddleware({
+	serviceName: "llmgateway-api-lifecycle",
+});
+
+// Add tracing middleware first so instrumentation stays active for downstream handlers
 app.use("*", tracingMiddleware);
+app.use("*", requestLifecycleMiddleware);
+app.use("*", honoRequestLogger);
 
 app.use(
 	"*",
