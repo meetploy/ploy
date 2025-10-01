@@ -6,6 +6,7 @@ import {
 	ComputerIcon,
 	CreditCard,
 	ExternalLink,
+	GitCommit,
 	LayoutDashboard,
 	MoonIcon,
 	Settings,
@@ -73,6 +74,11 @@ const PROJECT_NAVIGATION = [
 		href: "",
 		label: "Dashboard",
 		icon: LayoutDashboard,
+	},
+	{
+		href: "deployments",
+		label: "Deployments",
+		icon: GitCommit,
 	},
 ] as const;
 

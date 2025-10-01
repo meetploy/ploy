@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 
 import { apiAuth as auth } from "@/auth/config.js";
 
+import { deployments } from "./deployments.js";
 import { github } from "./github.js";
 import organization from "./organization.js";
 import projects from "./projects.js";
@@ -29,5 +30,6 @@ routes.use("/*", async (c, next) => {
 routes.route("/user", user);
 routes.route("/projects", projects);
 routes.route("/repositories", repositories);
+routes.route("/deployments", deployments);
 routes.route("/github", github);
 routes.route("/orgs", organization);

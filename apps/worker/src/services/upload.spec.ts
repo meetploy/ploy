@@ -1,6 +1,6 @@
 import { mkdir, rm, writeFile } from "fs/promises";
-import { join } from "path";
 import { tmpdir } from "os";
+import { join } from "path";
 
 import { describe, expect, test, beforeEach, afterEach } from "vitest";
 
@@ -53,7 +53,7 @@ describe("upload service", () => {
 
 			// Upload to S3
 			const result = await uploadToS3(testDir, testRepositoryId);
-			console.log('result', result);
+			console.log("result", result);
 
 			// Verify upload result
 			expect(result.success).toBe(true);

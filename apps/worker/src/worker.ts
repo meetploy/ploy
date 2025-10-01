@@ -87,12 +87,24 @@ async function createCommitStatus(
 	}
 }
 
-async function performDeployment(repositoryId: string): Promise<void> {
+async function performDeployment(
+	repositoryId: string,
+	deploymentId: string,
+): Promise<{ uploadedFiles: number; baseUrl: string }> {
 	logger.info("Starting deployment", { repositoryId });
 
 	const buildResult = await buildDocumentation(repositoryId);
 
 	if (!buildResult.success) {
+		await db
+			.update(tables.deployment)
+			.set({
+				status: "failure",
+				errorMessage: buildResult.error,
+				completedAt: new Date(),
+			})
+			.where(eq(tables.deployment.id, deploymentId));
+
 		throw new Error(`Build failed: ${buildResult.error}`);
 	}
 
@@ -101,11 +113,28 @@ async function performDeployment(repositoryId: string): Promise<void> {
 		outputDir: buildResult.outputDir,
 	});
 
+	// Update deployment status to uploading
+	await db
+		.update(tables.deployment)
+		.set({
+			status: "uploading",
+		})
+		.where(eq(tables.deployment.id, deploymentId));
+
 	const uploadResult = await uploadToS3(buildResult.outputDir, repositoryId);
 
 	await cleanupBuildDirectory(buildResult.outputDir);
 
 	if (!uploadResult.success) {
+		await db
+			.update(tables.deployment)
+			.set({
+				status: "failure",
+				errorMessage: uploadResult.error,
+				completedAt: new Date(),
+			})
+			.where(eq(tables.deployment.id, deploymentId));
+
 		throw new Error(`Upload failed: ${uploadResult.error}`);
 	}
 
@@ -114,12 +143,29 @@ async function performDeployment(repositoryId: string): Promise<void> {
 		uploadedFiles: uploadResult.uploadedFiles,
 		baseUrl: uploadResult.baseUrl,
 	});
+
+	// Update deployment with success
+	await db
+		.update(tables.deployment)
+		.set({
+			status: "success",
+			uploadedFiles: uploadResult.uploadedFiles,
+			baseUrl: uploadResult.baseUrl,
+			completedAt: new Date(),
+		})
+		.where(eq(tables.deployment.id, deploymentId));
+
+	return {
+		uploadedFiles: uploadResult.uploadedFiles,
+		baseUrl: uploadResult.baseUrl,
+	};
 }
 
 async function syncRepositoryFiles(
 	repositoryId: string,
+	deploymentId: string,
 	commits?: any[],
-): Promise<void> {
+): Promise<number> {
 	try {
 		logger.info("Starting file sync", {
 			repositoryId,
@@ -135,7 +181,7 @@ async function syncRepositoryFiles(
 
 		if (!repository) {
 			logger.error("Repository not found for sync", { repositoryId });
-			return;
+			return 0;
 		}
 
 		// Get GitHub token for the user
@@ -145,7 +191,7 @@ async function syncRepositoryFiles(
 				userId: repository.userId,
 				repositoryId,
 			});
-			return;
+			return 0;
 		}
 
 		const octokit = new Octokit({ auth: token });
@@ -258,11 +304,33 @@ async function syncRepositoryFiles(
 			repositoryId,
 			syncedFiles: mdxFiles.length,
 		});
+
+		// Update deployment record
+		await db
+			.update(tables.deployment)
+			.set({
+				filesProcessed: mdxFiles.length,
+				status: "building",
+			})
+			.where(eq(tables.deployment.id, deploymentId));
+
+		return mdxFiles.length;
 	} catch (error) {
 		logger.error(
 			`File sync failed for repository ${repositoryId}`,
 			error instanceof Error ? error : new Error(String(error)),
 		);
+
+		// Update deployment with error
+		await db
+			.update(tables.deployment)
+			.set({
+				status: "failure",
+				errorMessage: error instanceof Error ? error.message : String(error),
+				completedAt: new Date(),
+			})
+			.where(eq(tables.deployment.id, deploymentId));
+
 		throw error;
 	}
 }
@@ -274,6 +342,8 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		repositoryId,
 		commitSha,
 	});
+
+	let deploymentId: string | null = null;
 
 	try {
 		// Get repository info
@@ -301,15 +371,39 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		const octokit = new Octokit({ auth: token });
 		const [owner, repo] = repository.fullName.split("/");
 
-		// Sync files
-		await syncRepositoryFiles(repositoryId, commits);
+		// Create deployment record
+		const [deployment] = await db
+			.insert(tables.deployment)
+			.values({
+				repositoryId,
+				commitSha,
+				status: "syncing",
+				startedAt: new Date(),
+			})
+			.returning();
 
-		// Perform deployment (sleep for 1 second for WIP testing)
-		await performDeployment(repositoryId);
+		deploymentId = deployment.id;
 
-		// Build logs URL
+		// Build deployment URL
 		const uiUrl = process.env.UI_URL || "http://localhost:3002";
-		const logsUrl = `${uiUrl}/logs?repository=${repositoryId}&commit=${commitSha}`;
+		const deploymentUrl = `${uiUrl}/build/${deploymentId}`;
+
+		// Create pending status check
+		await createCommitStatus(
+			octokit,
+			owner,
+			repo,
+			commitSha,
+			"pending",
+			"Building documentation...",
+			deploymentUrl,
+		);
+
+		// Sync files
+		await syncRepositoryFiles(repositoryId, deploymentId, commits);
+
+		// Perform deployment
+		await performDeployment(repositoryId, deploymentId);
 
 		// Mark status check as successful
 		await createCommitStatus(
@@ -319,12 +413,13 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			commitSha,
 			"success",
 			"Documentation deployed successfully",
-			logsUrl,
+			deploymentUrl,
 		);
 
 		logger.info("Deployment job completed successfully", {
 			repositoryId,
 			commitSha,
+			deploymentId,
 		});
 	} catch (error) {
 		logger.error(
@@ -354,6 +449,11 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							? `${errorMessage.substring(0, 97)}...`
 							: errorMessage;
 
+					const uiUrl = process.env.UI_URL || "http://localhost:3002";
+					const deploymentUrl = deploymentId
+						? `${uiUrl}/build/${deploymentId}`
+						: undefined;
+
 					await createCommitStatus(
 						octokit,
 						owner,
@@ -361,6 +461,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 						commitSha,
 						"failure",
 						`Deployment failed: ${truncatedError}`,
+						deploymentUrl,
 					);
 				}
 			}

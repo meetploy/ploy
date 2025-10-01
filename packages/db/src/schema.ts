@@ -6,6 +6,7 @@ import {
 	pgTable,
 	text,
 	timestamp,
+	uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { customAlphabet } from "nanoid";
 
@@ -250,10 +251,53 @@ export const repositoryFile = pgTable(
 			table.repositoryId,
 		),
 		pathIdx: index("repository_file_path_idx").on(table.path),
-		uniqueIdx: index("repository_file_unique_idx")
-			.on(table.repositoryId, table.path, table.branch)
-			.unique(),
+		uniqueIdx: uniqueIndex("repository_file_unique_idx").on(
+			table.repositoryId,
+			table.path,
+			table.branch,
+		),
 	}),
+);
+
+export const deployment = pgTable(
+	"deployment",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		repositoryId: text()
+			.notNull()
+			.references(() => repository.id, { onDelete: "cascade" }),
+		commitSha: text().notNull(),
+		status: text({
+			enum: [
+				"pending",
+				"syncing",
+				"building",
+				"uploading",
+				"success",
+				"failure",
+			],
+		})
+			.notNull()
+			.default("pending"),
+		errorMessage: text(),
+		filesProcessed: integer().notNull().default(0),
+		uploadedFiles: integer().notNull().default(0),
+		baseUrl: text(),
+		buildLogs: text(),
+		startedAt: timestamp(),
+		completedAt: timestamp(),
+	},
+	(table) => [
+		index("deployment_repository_id_idx").on(table.repositoryId),
+		index("deployment_commit_sha_idx").on(table.commitSha),
+		index("deployment_status_idx").on(table.status),
+		index("deployment_created_at_idx").on(table.createdAt),
+	],
 );
 
 export const githubWebhook = pgTable(
