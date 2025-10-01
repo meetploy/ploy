@@ -100,6 +100,7 @@ export function RepositorySelectStep({
 				query: {
 					search: searchQuery || undefined,
 					per_page: "30",
+					source: "database",
 				},
 			},
 		} as any,

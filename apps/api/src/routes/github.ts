@@ -37,8 +37,47 @@ github.get("/repositories", async (c) => {
 	const search = c.req.query("search") || "";
 	const per_page = Math.min(parseInt(c.req.query("per_page") || "30", 10), 100);
 	const page = parseInt(c.req.query("page") || "1", 10);
+	const source = c.req.query("source") || "github";
 
 	try {
+		if (source === "database") {
+			const connectedRepos = await db.query.repository.findMany({
+				where: {
+					userId: user!.id,
+				},
+				orderBy: (repository, { desc }) => [desc(repository.updatedAt)],
+			});
+
+			const filteredRepos = search
+				? connectedRepos.filter(
+						(repo) =>
+							repo.fullName.toLowerCase().includes(search.toLowerCase()) ||
+							repo.description?.toLowerCase().includes(search.toLowerCase()),
+					)
+				: connectedRepos;
+
+			return c.json({
+				repositories: filteredRepos.map((repo) => ({
+					id: repo.githubId,
+					name: repo.name,
+					full_name: repo.fullName,
+					description: repo.description,
+					private: repo.private,
+					html_url: repo.url,
+					default_branch: repo.defaultBranch,
+					language: repo.language,
+					stargazers_count: repo.stargazersCount,
+					forks_count: repo.forksCount,
+					updated_at: repo.updatedAt.toISOString(),
+					pushed_at: repo.pushedAt?.toISOString() || null,
+					connected: true,
+				})),
+				total: filteredRepos.length,
+				page,
+				per_page,
+			});
+		}
+
 		const token = await getGitHubToken(user!.id);
 		if (!token) {
 			return c.json({ error: "GitHub account not connected" }, 401);
