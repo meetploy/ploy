@@ -16,6 +16,7 @@
 		"start": "node --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {
+		"@doku/cache": "workspace:*",
 		"@doku/db": "workspace:*",
 		"@doku/instrumentation": "workspace:*",
 		"@doku/logger": "workspace:*",

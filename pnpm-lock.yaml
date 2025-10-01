@@ -93,6 +93,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@doku/cache':
+        specifier: workspace:*
+        version: file:packages/cache
       '@doku/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -383,6 +386,12 @@ importers:
       '@doku/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@octokit/rest':
+        specifier: 22.0.0
+        version: 22.0.0
+      '@octokit/webhooks-types':
+        specifier: 7.6.1
+        version: 7.6.1
       zod:
         specifier: 3.25.75
         version: 3.25.75

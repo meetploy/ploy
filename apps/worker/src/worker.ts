@@ -1,4 +1,10 @@
-import { closeRedisClient } from "@doku/cache";
+import { Octokit } from "@octokit/rest";
+
+import {
+	closeRedisClient,
+	consumeFromQueue,
+	DEPLOYMENT_QUEUE,
+} from "@doku/cache";
 import {
 	and,
 	closeCachedDatabase,
@@ -11,6 +17,328 @@ import {
 import { logger } from "@doku/logger";
 
 const LOCK_DURATION_MINUTES = 5;
+
+interface DeploymentJob {
+	repositoryId: string;
+	commitSha: string;
+	commits?: any[];
+}
+
+async function getGitHubToken(userId: string): Promise<string | null> {
+	try {
+		const [account] = await db
+			.select()
+			.from(tables.account)
+			.where(
+				and(
+					eq(tables.account.userId, userId),
+					eq(tables.account.providerId, "github"),
+				),
+			)
+			.limit(1);
+
+		return account?.accessToken || null;
+	} catch (error) {
+		logger.error(
+			"Failed to get GitHub token",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return null;
+	}
+}
+
+async function createCommitStatus(
+	octokit: Octokit,
+	owner: string,
+	repo: string,
+	sha: string,
+	state: "pending" | "success" | "failure" | "error",
+	description: string,
+): Promise<void> {
+	try {
+		await octokit.rest.repos.createCommitStatus({
+			owner,
+			repo,
+			sha,
+			state,
+			context: "Doku",
+			description,
+		});
+
+		logger.info("Created commit status", {
+			owner,
+			repo,
+			sha,
+			state,
+			description,
+		});
+	} catch (error) {
+		logger.error(
+			"Failed to create commit status",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw error;
+	}
+}
+
+async function performDeployment(repositoryId: string): Promise<void> {
+	logger.info("Starting deployment", { repositoryId });
+	// Sleep for 1 second for WIP testing
+	await new Promise((resolve) => {
+		setTimeout(() => {
+			resolve(undefined);
+		}, 1000);
+	});
+	logger.info("Deployment completed", { repositoryId });
+}
+
+async function syncRepositoryFiles(
+	repositoryId: string,
+	commits?: any[],
+): Promise<void> {
+	try {
+		logger.info("Starting file sync", {
+			repositoryId,
+			commitCount: commits?.length || 0,
+		});
+
+		// Get repository info
+		const [repository] = await db
+			.select()
+			.from(tables.repository)
+			.where(eq(tables.repository.id, repositoryId))
+			.limit(1);
+
+		if (!repository) {
+			logger.error("Repository not found for sync", { repositoryId });
+			return;
+		}
+
+		// Get GitHub token for the user
+		const token = await getGitHubToken(repository.userId);
+		if (!token) {
+			logger.error("No GitHub token found for user", {
+				userId: repository.userId,
+				repositoryId,
+			});
+			return;
+		}
+
+		const octokit = new Octokit({ auth: token });
+
+		// Parse owner and repo name from full name (e.g., "owner/repo")
+		const [owner, repo] = repository.fullName.split("/");
+
+		// Get all .mdx files from the repository
+		const { data: tree } = await octokit.rest.git.getTree({
+			owner,
+			repo,
+			tree_sha: repository.defaultBranch,
+			recursive: "true",
+		});
+
+		// Filter for .mdx files only
+		const mdxFiles = tree.tree.filter(
+			(file) =>
+				file.type === "blob" &&
+				file.path &&
+				(file.path.endsWith(".mdx") || file.path.endsWith(".md")),
+		);
+
+		logger.info("Found MDX files", {
+			repositoryId,
+			fileCount: mdxFiles.length,
+			files: mdxFiles.map((f) => f.path),
+		});
+
+		// Process each .mdx file
+		for (const file of mdxFiles) {
+			if (!file.path || !file.sha) {
+				continue;
+			}
+
+			try {
+				// Get file content
+				const { data: fileData } = await octokit.rest.repos.getContent({
+					owner,
+					repo,
+					path: file.path,
+					ref: repository.defaultBranch,
+				});
+
+				// Ensure it's a file (not a directory)
+				if ("content" in fileData && fileData.type === "file") {
+					const content = Buffer.from(fileData.content, "base64").toString(
+						"utf-8",
+					);
+
+					// Extract directory path from file path
+					const pathSegments = file.path.split("/");
+					const fileName = pathSegments[pathSegments.length - 1];
+
+					// Upsert file in database
+					await db
+						.insert(tables.repositoryFile)
+						.values({
+							repositoryId,
+							path: file.path,
+							name: fileName,
+							sha: file.sha,
+							size: fileData.size || 0,
+							content,
+							contentType: file.path.endsWith(".mdx")
+								? "text/mdx"
+								: "text/markdown",
+							lastModified: new Date(),
+							branch: repository.defaultBranch,
+						})
+						.onConflictDoUpdate({
+							target: [
+								tables.repositoryFile.repositoryId,
+								tables.repositoryFile.path,
+								tables.repositoryFile.branch,
+							],
+							set: {
+								sha: file.sha,
+								size: fileData.size || 0,
+								content,
+								lastModified: new Date(),
+								updatedAt: new Date(),
+							},
+						});
+
+					logger.debug("Synced file", {
+						repositoryId,
+						path: file.path,
+						size: fileData.size,
+						sha: file.sha,
+					});
+				}
+			} catch (fileError) {
+				logger.error(
+					`Failed to sync file ${file.path} in repository ${repositoryId}`,
+					fileError instanceof Error ? fileError : new Error(String(fileError)),
+				);
+				// Continue with other files even if one fails
+				continue;
+			}
+		}
+
+		// Update repository lastSyncAt timestamp
+		await db
+			.update(tables.repository)
+			.set({ lastSyncAt: new Date() })
+			.where(eq(tables.repository.id, repositoryId));
+
+		logger.info("File sync completed successfully", {
+			repositoryId,
+			syncedFiles: mdxFiles.length,
+		});
+	} catch (error) {
+		logger.error(
+			`File sync failed for repository ${repositoryId}`,
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw error;
+	}
+}
+
+async function processDeploymentJob(job: DeploymentJob): Promise<void> {
+	const { repositoryId, commitSha, commits } = job;
+
+	logger.info("Processing deployment job", {
+		repositoryId,
+		commitSha,
+	});
+
+	try {
+		// Get repository info
+		const [repository] = await db
+			.select()
+			.from(tables.repository)
+			.where(eq(tables.repository.id, repositoryId))
+			.limit(1);
+
+		if (!repository) {
+			logger.error("Repository not found for deployment", { repositoryId });
+			return;
+		}
+
+		// Get GitHub token for the user
+		const token = await getGitHubToken(repository.userId);
+		if (!token) {
+			logger.error("No GitHub token found for deployment", {
+				userId: repository.userId,
+				repositoryId,
+			});
+			return;
+		}
+
+		const octokit = new Octokit({ auth: token });
+		const [owner, repo] = repository.fullName.split("/");
+
+		// Sync files
+		await syncRepositoryFiles(repositoryId, commits);
+
+		// Perform deployment (sleep for 1 second for WIP testing)
+		await performDeployment(repositoryId);
+
+		// Mark status check as successful
+		await createCommitStatus(
+			octokit,
+			owner,
+			repo,
+			commitSha,
+			"success",
+			"Documentation deployed successfully",
+		);
+
+		logger.info("Deployment job completed successfully", {
+			repositoryId,
+			commitSha,
+		});
+	} catch (error) {
+		logger.error(
+			"Deployment job processing failed",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+
+		// Try to mark status check as failed
+		try {
+			const [repository] = await db
+				.select()
+				.from(tables.repository)
+				.where(eq(tables.repository.id, repositoryId))
+				.limit(1);
+
+			if (repository) {
+				const token = await getGitHubToken(repository.userId);
+				if (token) {
+					const octokit = new Octokit({ auth: token });
+					const [owner, repo] = repository.fullName.split("/");
+
+					await createCommitStatus(
+						octokit,
+						owner,
+						repo,
+						commitSha,
+						"failure",
+						"Documentation deployment failed",
+					);
+				}
+			}
+		} catch (statusError) {
+			logger.error(
+				"Failed to update commit status to failure",
+				statusError instanceof Error
+					? statusError
+					: new Error(String(statusError)),
+			);
+		}
+
+		throw error;
+	}
+}
 
 export function hasErrorCode(error: unknown): error is { code: string } {
 	return (
@@ -60,13 +388,33 @@ export async function acquireLock(key: string): Promise<boolean> {
 	}
 }
 
-// eslint-disable-next-line no-unused-vars
-async function releaseLock(key: string): Promise<void> {
+async function _releaseLock(key: string): Promise<void> {
 	await db.delete(tables.lock).where(eq(tables.lock.key, key));
 }
 
 export async function processQueue(): Promise<void> {
-	// todo implement
+	const messages = await consumeFromQueue(DEPLOYMENT_QUEUE);
+
+	if (!messages || messages.length === 0) {
+		return;
+	}
+
+	logger.info("Consumed messages from deployment queue", {
+		count: messages.length,
+		queue: DEPLOYMENT_QUEUE,
+	});
+
+	for (const message of messages) {
+		try {
+			const job = JSON.parse(message) as DeploymentJob;
+			await processDeploymentJob(job);
+		} catch (error) {
+			logger.error(
+				`Failed to process deployment job: ${message}`,
+				error instanceof Error ? error : new Error(String(error)),
+			);
+		}
+	}
 }
 
 let isWorkerRunning = false;
