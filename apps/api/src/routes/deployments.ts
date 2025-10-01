@@ -3,7 +3,6 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { and, db, desc, eq, tables } from "@doku/db";
-import { logger } from "@doku/logger";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -140,7 +139,11 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 
 deployments.openapi(listDeploymentsRoute, async (c) => {
 	const user = c.get("user");
-	const { repositoryId, limit: limitStr, offset: offsetStr } = c.req.valid("query");
+	const {
+		repositoryId,
+		limit: limitStr,
+		offset: offsetStr,
+	} = c.req.valid("query");
 
 	const limit = Math.min(parseInt(limitStr || "20", 10), 100);
 	const offset = parseInt(offsetStr || "0", 10);
