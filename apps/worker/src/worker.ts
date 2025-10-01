@@ -346,13 +346,21 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 					const octokit = new Octokit({ auth: token });
 					const [owner, repo] = repository.fullName.split("/");
 
+					// Extract error message and truncate if needed (GitHub limit is 140 chars)
+					const errorMessage =
+						error instanceof Error ? error.message : String(error);
+					const truncatedError =
+						errorMessage.length > 100
+							? `${errorMessage.substring(0, 97)}...`
+							: errorMessage;
+
 					await createCommitStatus(
 						octokit,
 						owner,
 						repo,
 						commitSha,
 						"failure",
-						"Documentation deployment failed",
+						`Deployment failed: ${truncatedError}`,
 					);
 				}
 			}
