@@ -45,7 +45,8 @@ export function CreditsStep({
 	const stripe = useStripeElements();
 	const elements = useElements();
 
-	const { mutateAsync: createPaymentIntent } = api.useMutation(
+	// Note: /payments/create-payment-intent endpoint not implemented yet
+	const { mutateAsync: createPaymentIntent } = (api.useMutation as any)(
 		"post",
 		"/payments/create-payment-intent",
 	);

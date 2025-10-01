@@ -13,9 +13,7 @@ export default function DeploymentsPage() {
 	const repositoryId = selectedProject?.repositoryId;
 
 	// Fetch deployments for the repository
-	// Note: /deployments endpoint not in OpenAPI spec (uses regular .get() not .openapi())
-	const deploymentsQuery = api.useQuery as any;
-	const { data, isLoading, error } = deploymentsQuery(
+	const { data, isLoading, error } = api.useQuery(
 		"get",
 		"/deployments",
 		{

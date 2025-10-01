@@ -1,4 +1,4 @@
-import { CreditCard, Key, Lock, ArrowRight } from "lucide-react";
+import { ArrowRight, CreditCard, Key, Lock } from "lucide-react";
 import * as React from "react";
 
 import { useDefaultOrganization } from "@/hooks/useOrganization";
@@ -95,7 +95,9 @@ export function PlanChoiceStep({
 								<Key className="h-5 w-5" />
 								Bring Your Own Keys
 								{!isProPlan && (
-									<span className="text-xs bg-primary text-primary-foreground px-2 py-1 rounded">
+									<span
+										className="text-xs bg-primary text-primary-foreground px-2 py-1 rounded"
+									>
 										Pro Plan Required
 									</span>
 								)}
@@ -126,8 +128,12 @@ export function PlanChoiceStep({
 								</ul>
 
 								{!isProPlan && (
-									<div className="rounded-md bg-blue-50 dark:bg-blue-950 p-3 text-sm">
-										<p className="font-medium text-blue-800 dark:text-blue-300 mb-1">
+									<div
+										className="rounded-md bg-blue-50 dark:bg-blue-950 p-3 text-sm"
+									>
+										<p
+											className="font-medium text-blue-800 dark:text-blue-300 mb-1"
+										>
 											Pro Plan Required
 										</p>
 										<p className="text-blue-700 dark:text-blue-400">

@@ -782,6 +782,129 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deployments/{deploymentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    deploymentId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deployment details */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            deployment: {
+                                id: string;
+                                repositoryId: string;
+                                commitSha: string;
+                                /** @enum {string} */
+                                status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure";
+                                errorMessage: string | null;
+                                filesProcessed: number;
+                                uploadedFiles: number;
+                                baseUrl: string | null;
+                                buildLogs: string | null;
+                                createdAt: string;
+                                updatedAt: string;
+                                startedAt: string | null;
+                                completedAt: string | null;
+                                repository: {
+                                    id: string;
+                                    name: string;
+                                    fullName: string;
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deployments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    repositoryId?: string;
+                    limit?: string;
+                    offset?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of deployments */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            deployments: {
+                                id: string;
+                                repositoryId: string;
+                                commitSha: string;
+                                /** @enum {string} */
+                                status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure";
+                                errorMessage: string | null;
+                                filesProcessed: number;
+                                uploadedFiles: number;
+                                baseUrl: string | null;
+                                buildLogs: string | null;
+                                createdAt: string;
+                                updatedAt: string;
+                                startedAt: string | null;
+                                completedAt: string | null;
+                                repository: {
+                                    id: string;
+                                    name: string;
+                                    fullName: string;
+                                };
+                            }[];
+                            total: number;
+                            limit: number;
+                            offset: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs": {
         parameters: {
             query?: never;

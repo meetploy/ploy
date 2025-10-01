@@ -50,7 +50,8 @@ export function ApiKeyStep() {
 	const api = useApi();
 
 	// Fetch existing API keys
-	const { data: apiKeysData, isLoading: isLoadingKeys } = api.useQuery(
+	// Note: /keys/api endpoint not implemented yet
+	const { data: apiKeysData, isLoading: isLoadingKeys } = (api.useQuery as any)(
 		"get",
 		"/keys/api",
 		{
@@ -70,7 +71,7 @@ export function ApiKeyStep() {
 		},
 	});
 
-	const createApiKey = api.useMutation("post", "/keys/api");
+	const createApiKey = (api.useMutation as any)("post", "/keys/api");
 
 	interface ApiKeyType {
 		id: string;
@@ -236,7 +237,7 @@ export function ApiKeyStep() {
 											</TableRow>
 										</TableHeader>
 										<TableBody>
-											{existingKeys.map((key) => (
+											{existingKeys.map((key: ApiKeyType) => (
 												<TableRow key={key.id}>
 													<TableCell className="font-medium">
 														{key.description}

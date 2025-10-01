@@ -25,13 +25,13 @@ export interface ChatMessage {
 export function useChats() {
 	const api = useApi();
 
-	return api.useQuery("get", "/chats");
+	return (api.useQuery as any)("get", "/chats");
 }
 
 export function useChat(chatId: string) {
 	const api = useApi();
 
-	return api.useQuery(
+	return (api.useQuery as any)(
 		"get",
 		"/chats/{id}",
 		{
@@ -49,9 +49,9 @@ export function useCreateChat() {
 	const queryClient = useQueryClient();
 	const api = useApi();
 
-	return api.useMutation("post", "/chats", {
+	return (api.useMutation as any)("post", "/chats", {
 		onSuccess: () => {
-			const queryKey = api.queryOptions("get", "/chats").queryKey;
+			const queryKey = (api.queryOptions as any)("get", "/chats").queryKey;
 			queryClient.invalidateQueries({ queryKey });
 			toast({ title: "Chat created successfully" });
 		},
@@ -65,9 +65,9 @@ export function useUpdateChat() {
 	const queryClient = useQueryClient();
 	const api = useApi();
 
-	return api.useMutation("patch", "/chats/{id}", {
+	return (api.useMutation as any)("patch", "/chats/{id}", {
 		onSuccess: () => {
-			const queryKey = api.queryOptions("get", "/chats").queryKey;
+			const queryKey = (api.queryOptions as any)("get", "/chats").queryKey;
 			queryClient.invalidateQueries({ queryKey });
 			toast({ title: "Chat updated successfully" });
 		},
@@ -81,9 +81,9 @@ export function useDeleteChat() {
 	const queryClient = useQueryClient();
 	const api = useApi();
 
-	return api.useMutation("delete", "/chats/{id}", {
+	return (api.useMutation as any)("delete", "/chats/{id}", {
 		onSuccess: () => {
-			const queryKey = api.queryOptions("get", "/chats").queryKey;
+			const queryKey = (api.queryOptions as any)("get", "/chats").queryKey;
 			queryClient.invalidateQueries({ queryKey });
 			toast({ title: "Chat deleted successfully" });
 		},
@@ -97,9 +97,9 @@ export function useAddMessage() {
 	const queryClient = useQueryClient();
 	const api = useApi();
 
-	return api.useMutation("post", "/chats/{id}/messages", {
+	return (api.useMutation as any)("post", "/chats/{id}/messages", {
 		onSuccess: () => {
-			const queryKey = api.queryOptions("get", "/chats").queryKey;
+			const queryKey = (api.queryOptions as any)("get", "/chats").queryKey;
 			queryClient.invalidateQueries({ queryKey });
 		},
 		onError: (error: { message: string }) => {

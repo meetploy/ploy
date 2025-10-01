@@ -21,9 +21,7 @@ export default function Dashboard() {
 	const repositoryId = selectedProject?.repositoryId;
 
 	// Fetch latest deployment
-	// Note: /deployments endpoint is not in OpenAPI spec yet, so we bypass type checking temporarily
-	const deploymentsQuery = api.useQuery as any;
-	const { data: deploymentsData } = deploymentsQuery(
+	const { data: deploymentsData } = api.useQuery(
 		"get",
 		"/deployments",
 		{

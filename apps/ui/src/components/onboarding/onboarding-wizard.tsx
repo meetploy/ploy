@@ -35,7 +35,8 @@ export function OnboardingWizard() {
 	const posthog = usePostHog();
 	const queryClient = useQueryClient();
 	const api = useApi();
-	const completeOnboarding = api.useMutation(
+	// Note: /user/me/complete-onboarding endpoint not implemented yet
+	const completeOnboarding = (api.useMutation as any)(
 		"post",
 		"/user/me/complete-onboarding",
 	);
