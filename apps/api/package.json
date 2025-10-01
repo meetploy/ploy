@@ -19,6 +19,7 @@
 		"@doku/db": "workspace:*",
 		"@doku/instrumentation": "workspace:*",
 		"@doku/logger": "workspace:*",
+		"@doku/shared": "workspace:*",
 		"@hono/node-server": "^1.19.0",
 		"@hono/swagger-ui": "^0.5.1",
 		"@hono/zod-openapi": "^0.19.6",

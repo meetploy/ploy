@@ -1,6 +1,8 @@
 import { eq } from "drizzle-orm";
 
-import { closeDatabase, db, tables } from "./index.js";
+import { redisClient } from "@doku/cache";
+
+import { closeCachedDatabase, closeDatabase, db, tables } from "./index.js";
 
 import type { PgTable } from "drizzle-orm/pg-core";
 
@@ -102,7 +104,10 @@ async function seed() {
 		lastModified: new Date(),
 	});
 
-	await closeDatabase();
+	// Cleanup all connections
+	await Promise.all([closeDatabase(), closeCachedDatabase()]);
+
+	await redisClient.quit();
 }
 
 void seed();

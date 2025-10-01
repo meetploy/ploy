@@ -15,6 +15,16 @@ const generate = customAlphabet(
 
 export const shortid = (size = 20) => generate(size);
 
+export const lock = pgTable("lock", {
+	id: text().primaryKey().$defaultFn(shortid),
+	createdAt: timestamp().notNull().defaultNow(),
+	updatedAt: timestamp()
+		.notNull()
+		.defaultNow()
+		.$onUpdate(() => new Date()),
+	key: text().notNull().unique(),
+});
+
 export const user = pgTable("user", {
 	id: text().primaryKey().$defaultFn(shortid),
 	createdAt: timestamp().notNull().defaultNow(),
