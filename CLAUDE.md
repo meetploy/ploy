@@ -4,6 +4,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Development Commands
 
+### Agent commands
+
+You can use the `commit` command to commit changes to the repository.
+
 ### Setup and Dependencies
 
 - `pnpm install` - Install all dependencies
