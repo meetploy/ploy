@@ -245,15 +245,15 @@ export const repositoryFile = pgTable(
 		lastModified: timestamp().notNull(),
 		branch: text().notNull().default("main"),
 	},
-	(table) => [
-		index("repository_file_repository_id_idx").on(table.repositoryId),
-		index("repository_file_path_idx").on(table.path),
-		index("repository_file_unique_idx").on(
+	(table) => ({
+		repositoryIdIdx: index("repository_file_repository_id_idx").on(
 			table.repositoryId,
-			table.path,
-			table.branch,
 		),
-	],
+		pathIdx: index("repository_file_path_idx").on(table.path),
+		uniqueIdx: index("repository_file_unique_idx")
+			.on(table.repositoryId, table.path, table.branch)
+			.unique(),
+	}),
 );
 
 export const githubWebhook = pgTable(

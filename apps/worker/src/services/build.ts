@@ -3,7 +3,7 @@ import { copyFile, mkdir, readdir, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import { promisify } from "util";
 
-import { db, eq, tables } from "@doku/db";
+import { db } from "@doku/db";
 import { logger } from "@doku/logger";
 
 const execAsync = promisify(exec);
@@ -59,7 +59,7 @@ export async function buildDocumentation(
 		await mkdir(contentDir, { recursive: true });
 
 		const files = await db.query.repositoryFile.findMany({
-			where: eq(tables.repositoryFile.repositoryId, repositoryId),
+			where: { repositoryId: { eq: repositoryId } },
 		});
 
 		if (files.length === 0) {
@@ -72,6 +72,14 @@ export async function buildDocumentation(
 		});
 
 		for (const file of files) {
+			if (!file.path || !file.content) {
+				logger.warn("Invalid file data found for repository", {
+					repositoryId,
+					fileId: file.id,
+				});
+				continue;
+			}
+
 			const filePath = join(contentDir, file.path);
 			const fileDir = join(
 				contentDir,

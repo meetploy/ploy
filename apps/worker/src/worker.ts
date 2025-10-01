@@ -423,14 +423,9 @@ async function _releaseLock(key: string): Promise<void> {
 
 export async function processQueue(): Promise<void> {
 	try {
-		logger.debug("Attempting to consume from deployment queue", {
-			queue: DEPLOYMENT_QUEUE,
-		});
-
 		const messages = await consumeFromQueue(DEPLOYMENT_QUEUE);
 
 		if (!messages || messages.length === 0) {
-			logger.debug("No messages in deployment queue");
 			return;
 		}
 
