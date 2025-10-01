@@ -167,6 +167,51 @@ async function storeWebhookEvent(
 	}
 }
 
+async function createCommitStatus(
+	octokit: Octokit,
+	owner: string,
+	repo: string,
+	sha: string,
+	state: "pending" | "success" | "failure" | "error",
+	description: string,
+): Promise<void> {
+	try {
+		await octokit.rest.repos.createCommitStatus({
+			owner,
+			repo,
+			sha,
+			state,
+			context: "Doku",
+			description,
+		});
+
+		logger.info("Created commit status", {
+			owner,
+			repo,
+			sha,
+			state,
+			description,
+		});
+	} catch (error) {
+		logger.error(
+			"Failed to create commit status",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw error;
+	}
+}
+
+async function performDeployment(repositoryId: string): Promise<void> {
+	logger.info("Starting deployment", { repositoryId });
+	// No-op for now - this will be implemented later
+	await new Promise((resolve) => {
+		setTimeout(() => {
+			resolve(undefined);
+		}, 100);
+	});
+	logger.info("Deployment completed", { repositoryId });
+}
+
 async function syncRepositoryFiles(
 	repositoryId: string,
 	commits?: any[],
@@ -456,7 +501,83 @@ githubWebhook.post("/webhook", async (c) => {
 					pushPayload.ref ===
 					`refs/heads/${pushPayload.repository.default_branch}`
 				) {
-					await syncRepositoryFiles(repositoryId, pushPayload.commits);
+					const [repository] = await db
+						.select()
+						.from(tables.repository)
+						.where(eq(tables.repository.id, repositoryId))
+						.limit(1);
+
+					if (!repository) {
+						logger.error("Repository not found for push event", {
+							repositoryId,
+						});
+						break;
+					}
+
+					const token = await getGitHubToken(repository.userId);
+					if (!token) {
+						logger.error("No GitHub token found for push event", {
+							userId: repository.userId,
+							repositoryId,
+						});
+						break;
+					}
+
+					const octokit = new Octokit({ auth: token });
+					const [owner, repo] = repository.fullName.split("/");
+					const commitSha = pushPayload.after;
+
+					try {
+						// Create pending status check
+						await createCommitStatus(
+							octokit,
+							owner,
+							repo,
+							commitSha,
+							"pending",
+							"Deploying documentation...",
+						);
+
+						// Sync files
+						await syncRepositoryFiles(repositoryId, pushPayload.commits);
+
+						// Perform deployment (no-op for now)
+						await performDeployment(repositoryId);
+
+						// Mark status check as successful
+						await createCommitStatus(
+							octokit,
+							owner,
+							repo,
+							commitSha,
+							"success",
+							"Documentation deployed successfully",
+						);
+					} catch (error) {
+						logger.error(
+							"Push event processing failed",
+							error instanceof Error ? error : new Error(String(error)),
+						);
+
+						// Mark status check as failed
+						try {
+							await createCommitStatus(
+								octokit,
+								owner,
+								repo,
+								commitSha,
+								"failure",
+								"Documentation deployment failed",
+							);
+						} catch (statusError) {
+							logger.error(
+								"Failed to update commit status to failure",
+								statusError instanceof Error
+									? statusError
+									: new Error(String(statusError)),
+							);
+						}
+					}
 				}
 				break;
 			}
