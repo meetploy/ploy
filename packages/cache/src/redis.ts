@@ -15,8 +15,8 @@ redisClient.on("error", (err) =>
 	),
 );
 
-export const LOG_QUEUE = "log_queue_" + process.env.NODE_ENV;
-export const DEPLOYMENT_QUEUE = "deployment_queue_" + process.env.NODE_ENV;
+export const LOG_QUEUE = "log_queue";
+export const DEPLOYMENT_QUEUE = "deployment_queue";
 
 export async function publishToQueue(
 	queue: string,

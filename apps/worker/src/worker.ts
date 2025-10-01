@@ -54,6 +54,7 @@ async function createCommitStatus(
 	sha: string,
 	state: "pending" | "success" | "failure" | "error",
 	description: string,
+	targetUrl?: string,
 ): Promise<void> {
 	try {
 		await octokit.rest.repos.createCommitStatus({
@@ -63,6 +64,7 @@ async function createCommitStatus(
 			state,
 			context: "Doku",
 			description,
+			...(targetUrl && { target_url: targetUrl }),
 		});
 
 		logger.info("Created commit status", {
@@ -71,6 +73,7 @@ async function createCommitStatus(
 			sha,
 			state,
 			description,
+			targetUrl,
 		});
 	} catch (error) {
 		logger.error(
@@ -283,6 +286,10 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		// Perform deployment (sleep for 1 second for WIP testing)
 		await performDeployment(repositoryId);
 
+		// Build logs URL
+		const uiUrl = process.env.UI_URL || "http://localhost:3002";
+		const logsUrl = `${uiUrl}/logs?repository=${repositoryId}&commit=${commitSha}`;
+
 		// Mark status check as successful
 		await createCommitStatus(
 			octokit,
@@ -291,6 +298,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			commitSha,
 			"success",
 			"Documentation deployed successfully",
+			logsUrl,
 		);
 
 		logger.info("Deployment job completed successfully", {
@@ -393,27 +401,39 @@ async function _releaseLock(key: string): Promise<void> {
 }
 
 export async function processQueue(): Promise<void> {
-	const messages = await consumeFromQueue(DEPLOYMENT_QUEUE);
+	try {
+		logger.debug("Attempting to consume from deployment queue", {
+			queue: DEPLOYMENT_QUEUE,
+		});
 
-	if (!messages || messages.length === 0) {
-		return;
-	}
+		const messages = await consumeFromQueue(DEPLOYMENT_QUEUE);
 
-	logger.info("Consumed messages from deployment queue", {
-		count: messages.length,
-		queue: DEPLOYMENT_QUEUE,
-	});
-
-	for (const message of messages) {
-		try {
-			const job = JSON.parse(message) as DeploymentJob;
-			await processDeploymentJob(job);
-		} catch (error) {
-			logger.error(
-				`Failed to process deployment job: ${message}`,
-				error instanceof Error ? error : new Error(String(error)),
-			);
+		if (!messages || messages.length === 0) {
+			logger.debug("No messages in deployment queue");
+			return;
 		}
+
+		logger.info("Consumed messages from deployment queue", {
+			count: messages.length,
+			queue: DEPLOYMENT_QUEUE,
+		});
+
+		for (const message of messages) {
+			try {
+				const job = JSON.parse(message) as DeploymentJob;
+				await processDeploymentJob(job);
+			} catch (error) {
+				logger.error(
+					`Failed to process deployment job: ${message}`,
+					error instanceof Error ? error : new Error(String(error)),
+				);
+			}
+		}
+	} catch (error) {
+		logger.error(
+			"Error in processQueue",
+			error instanceof Error ? error : new Error(String(error)),
+		);
 	}
 }
 
