@@ -1,0 +1,30 @@
+{
+	"title": "LLM Gateway",
+	"description": "LLM Gateway Documentation",
+	"icon": "Building",
+	"root": true,
+	"pages": [
+		"---Developer Docs---",
+		"index",
+		"quick-start",
+		"self-host",
+		"---Dashboard---",
+		"features/api-keys",
+		"---Features---",
+		"features/routing",
+		"features/anthropic-endpoint",
+		"features/source",
+		"features/image-generation",
+		"features/vision",
+		"features/custom-providers",
+		"features/metadata",
+		"features/...",
+		"---Resources---",
+		"resources/rate-limits",
+		"resources/...",
+		"---Guides---",
+		"...guides",
+		"---References---",
+		"...(api)"
+	]
+}
