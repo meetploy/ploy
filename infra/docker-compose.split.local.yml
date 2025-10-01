@@ -1,4 +1,4 @@
-name: doku-prod
+name: llmgateway-prod
 
 services:
   # Gateway Service
@@ -7,7 +7,7 @@ services:
       context: ..
       dockerfile: infra/split.dockerfile
       target: gateway
-    container_name: doku-gateway
+    container_name: llmgateway-gateway
     restart: unless-stopped
     ports:
       - "${GATEWAY_PORT:-4001}:80"
@@ -30,18 +30,17 @@ services:
       timeout: 10s
       retries: 3
     networks:
-      - doku-network
+      - llmgateway-network
     environment:
       - NODE_ENV=production
       - PORT=80
-      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-doku}
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-llmgateway}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
       # LLM Provider API Keys
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - GOOGLE_AI_STUDIO_API_KEY=${GOOGLE_AI_STUDIO_API_KEY}
+      - LLM_OPENAI_API_KEY=${LLM_OPENAI_API_KEY}
+      - LLM_ANTHROPIC_API_KEY=${LLM_ANTHROPIC_API_KEY}
 
   # API Service
   api:
@@ -49,7 +48,7 @@ services:
       context: ..
       dockerfile: infra/split.dockerfile
       target: api
-    container_name: doku-api
+    container_name: llmgateway-api
     restart: unless-stopped
     ports:
       - "${API_PORT:-4002}:80"
@@ -72,18 +71,18 @@ services:
       timeout: 10s
       retries: 3
     networks:
-      - doku-network
+      - llmgateway-network
     environment:
       - NODE_ENV=production
       - RUN_MIGRATIONS=true
       - PORT=80
-      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-doku}
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-llmgateway}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
       - UI_URL=${UI_URL:-http://localhost:3002}
       - API_URL=${API_URL:-http://localhost:4002}
-      - ORIGIN_URL=${ORIGIN_URL:-http://localhost:3002}
+      - ORIGIN_URLS=${ORIGIN_URLS:-http://localhost:3002,http://localhost:3003,http://localhost:4002}
       - COOKIE_DOMAIN=${COOKIE_DOMAIN:-localhost}
       - PASSKEY_RP_ID=${PASSKEY_RP_ID:-localhost}
       - PASSKEY_RP_NAME=${PASSKEY_RP_NAME:-LLMGateway}
@@ -91,6 +90,8 @@ services:
       - POSTHOG_HOST=${POSTHOG_HOST}
       - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
       - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
+      - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID}
+      - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}
 
   # UI Service
   ui:
@@ -98,7 +99,7 @@ services:
       context: ..
       dockerfile: infra/split.dockerfile
       target: ui
-    container_name: doku-ui
+    container_name: llmgateway-ui
     restart: unless-stopped
     ports:
       - "${UI_PORT:-3002}:80"
@@ -116,7 +117,39 @@ services:
       timeout: 10s
       retries: 3
     networks:
-      - doku-network
+      - llmgateway-network
+    environment:
+      - API_URL=${API_URL:-http://localhost:4002}
+      - API_BACKEND_URL=${API_BACKEND_URL:-http://api:80}
+      - DOCS_URL=${DOCS_URL:-http://localhost:3005}
+      - POSTHOG_HOST=${POSTHOG_HOST}
+      - POSTHOG_KEY=${POSTHOG_KEY}
+
+  # Playground Service
+  playground:
+    build:
+      context: ..
+      dockerfile: infra/split.dockerfile
+      target: playground
+    container_name: llmgateway-playground
+    restart: unless-stopped
+    ports:
+      - "${PLAYGROUND_PORT:-3003}:80"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://localhost:80/",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - llmgateway-network
     environment:
       - API_URL=${API_URL:-http://localhost:4002}
       - API_BACKEND_URL=${API_BACKEND_URL:-http://api:80}
@@ -130,7 +163,7 @@ services:
       context: ..
       dockerfile: infra/split.dockerfile
       target: docs
-    container_name: doku-docs
+    container_name: llmgateway-docs
     restart: unless-stopped
     ports:
       - "${DOCS_PORT:-3005}:80"
@@ -148,7 +181,7 @@ services:
       timeout: 10s
       retries: 3
     networks:
-      - doku-network
+      - llmgateway-network
     environment:
       - DOCS_URL=${DOCS_URL:-http://localhost:3005}
       - POSTHOG_KEY=${POSTHOG_KEY}
@@ -158,12 +191,12 @@ services:
   postgres:
     platform: linux/amd64
     image: postgres:17-alpine
-    container_name: doku-postgres
+    container_name: llmgateway-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-llmgateway_dev_password}
-      POSTGRES_DB: ${POSTGRES_DB:-doku}
+      POSTGRES_DB: ${POSTGRES_DB:-llmgateway}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ../packages/db/init:/docker-entrypoint-initdb.d
@@ -175,13 +208,13 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - doku-network
+      - llmgateway-network
 
   # Redis for caching and queues
   redis:
     image: redis:8-alpine
     platform: linux/amd64
-    container_name: doku-redis
+    container_name: llmgateway-redis
     restart: unless-stopped
     command:
       [
@@ -201,7 +234,7 @@ services:
       timeout: 3s
       retries: 5
     networks:
-      - doku-network
+      - llmgateway-network
 
 volumes:
   postgres_data:
@@ -210,5 +243,5 @@ volumes:
     driver: local
 
 networks:
-  doku-network:
+  llmgateway-network:
     driver: bridge
