@@ -32,13 +32,14 @@ export default function DeploymentsPage() {
 		switch (status) {
 			case "success":
 				return {
-					color: "bg-green-100 text-green-800",
+					color:
+						"bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
 					label: "Success",
 					icon: "✓",
 				};
 			case "failure":
 				return {
-					color: "bg-red-100 text-red-800",
+					color: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
 					label: "Failed",
 					icon: "✗",
 				};
@@ -47,12 +48,18 @@ export default function DeploymentsPage() {
 			case "building":
 			case "uploading":
 				return {
-					color: "bg-yellow-100 text-yellow-800",
+					color:
+						"bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
 					label: "In Progress",
 					icon: "⟳",
 				};
 			default:
-				return { color: "bg-gray-100 text-gray-800", label: status, icon: "•" };
+				return {
+					color:
+						"bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200",
+					label: status,
+					icon: "•",
+				};
 		}
 	};
 
@@ -60,9 +67,11 @@ export default function DeploymentsPage() {
 		return (
 			<div className="space-y-4">
 				<div className="flex items-center justify-between">
-					<h1 className="text-2xl font-bold text-gray-900">Deployments</h1>
+					<h1 className="text-2xl font-bold">Deployments</h1>
 				</div>
-				<div className="text-sm text-gray-600">Loading deployments...</div>
+				<div className="text-sm text-muted-foreground">
+					Loading deployments...
+				</div>
 			</div>
 		);
 	}
@@ -71,9 +80,9 @@ export default function DeploymentsPage() {
 		return (
 			<div className="space-y-4">
 				<div className="flex items-center justify-between">
-					<h1 className="text-2xl font-bold text-gray-900">Deployments</h1>
+					<h1 className="text-2xl font-bold">Deployments</h1>
 				</div>
-				<div className="text-sm text-red-600">
+				<div className="text-sm text-red-600 dark:text-red-400">
 					Failed to load deployments. Please try again later.
 				</div>
 			</div>
@@ -83,16 +92,14 @@ export default function DeploymentsPage() {
 	return (
 		<div className="space-y-6">
 			<div className="flex items-center justify-between">
-				<h1 className="text-2xl font-bold text-gray-900">Deployments</h1>
+				<h1 className="text-2xl font-bold">Deployments</h1>
 			</div>
 
 			{!data?.deployments || data.deployments.length === 0 ? (
-				<div className="rounded-lg border border-gray-200 bg-white p-8 text-center">
-					<GitCommit className="mx-auto h-12 w-12 text-gray-400" />
-					<h3 className="mt-4 text-lg font-medium text-gray-900">
-						No deployments yet
-					</h3>
-					<p className="mt-2 text-sm text-gray-600">
+				<div className="rounded-lg border bg-card p-8 text-center">
+					<GitCommit className="mx-auto h-12 w-12 text-muted-foreground" />
+					<h3 className="mt-4 text-lg font-medium">No deployments yet</h3>
+					<p className="mt-2 text-sm text-muted-foreground">
 						Deploy your documentation by pushing to your connected repository.
 					</p>
 				</div>
@@ -103,8 +110,8 @@ export default function DeploymentsPage() {
 						return (
 							<Link
 								key={deployment.id}
-								href={`/build/${deployment.id}`}
-								className="block rounded-lg border border-gray-200 bg-white p-6 transition-shadow hover:shadow-md"
+								href={`deployments/${deployment.id}`}
+								className="block rounded-lg border bg-card p-6 transition-shadow hover:shadow-md"
 							>
 								<div className="flex items-start justify-between">
 									<div className="flex-1">
@@ -115,21 +122,21 @@ export default function DeploymentsPage() {
 												<span>{statusDisplay.icon}</span>
 												{statusDisplay.label}
 											</span>
-											<span className="text-sm font-mono text-gray-600">
+											<span className="text-sm font-mono text-muted-foreground">
 												{deployment.commitSha.substring(0, 7)}
 											</span>
 										</div>
-										<p className="mt-2 text-sm text-gray-600">
+										<p className="mt-2 text-sm text-muted-foreground">
 											{deployment.repository.fullName}
 										</p>
 										{deployment.errorMessage && (
-											<p className="mt-2 text-sm text-red-600">
+											<p className="mt-2 text-sm text-red-600 dark:text-red-400">
 												{deployment.errorMessage}
 											</p>
 										)}
 									</div>
 									<div className="flex flex-col items-end gap-2">
-										<span className="text-xs text-gray-500">
+										<span className="text-xs text-muted-foreground">
 											{new Date(deployment.createdAt).toLocaleString()}
 										</span>
 										{deployment.baseUrl && (
@@ -137,7 +144,7 @@ export default function DeploymentsPage() {
 												href={deployment.baseUrl}
 												target="_blank"
 												rel="noopener noreferrer"
-												className="flex items-center gap-1 text-xs text-blue-600 hover:underline"
+												className="flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
 												onClick={(e) => e.stopPropagation()}
 											>
 												<ExternalLink className="h-3 w-3" />
@@ -148,14 +155,18 @@ export default function DeploymentsPage() {
 								</div>
 								<div className="mt-4 grid grid-cols-2 gap-4 text-sm">
 									<div>
-										<span className="text-gray-600">Files Processed:</span>
-										<span className="ml-2 font-medium text-gray-900">
+										<span className="text-muted-foreground">
+											Files Processed:
+										</span>
+										<span className="ml-2 font-medium">
 											{deployment.filesProcessed}
 										</span>
 									</div>
 									<div>
-										<span className="text-gray-600">Files Uploaded:</span>
-										<span className="ml-2 font-medium text-gray-900">
+										<span className="text-muted-foreground">
+											Files Uploaded:
+										</span>
+										<span className="ml-2 font-medium">
 											{deployment.uploadedFiles}
 										</span>
 									</div>

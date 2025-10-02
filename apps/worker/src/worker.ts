@@ -386,7 +386,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		// Build deployment URL
 		const uiUrl = process.env.UI_URL || "http://localhost:3002";
-		const deploymentUrl = `${uiUrl}/build/${deploymentId}`;
+		const deploymentUrl = `${uiUrl}/deployment/${deploymentId}`;
 
 		// Create pending status check
 		await createCommitStatus(
@@ -451,7 +451,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 					const uiUrl = process.env.UI_URL || "http://localhost:3002";
 					const deploymentUrl = deploymentId
-						? `${uiUrl}/build/${deploymentId}`
+						? `${uiUrl}/deployment/${deploymentId}`
 						: undefined;
 
 					await createCommitStatus(
