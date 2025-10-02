@@ -3,8 +3,6 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - "apps/gateway/**"
-      - "packages/models/**"
       - "**/*.e2e.ts"
       - ".github/workflows/e2e.yml"
 
