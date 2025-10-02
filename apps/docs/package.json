@@ -13,8 +13,6 @@
 		"build": "fumadocs-mdx && next build && mkdir -p .next/static && cp -r .next/static .next/standalone/apps/docs/.next/ && test -d public && cp -r public .next/standalone/apps/docs/",
 		"dev": "next dev --turbo --port 3005",
 		"format": "eslint --fix . && prettier --write .",
-		"gen-docs": "node scripts/generate-docs.mjs",
-		"generate": "pnpm gen-docs",
 		"postinstall": "fumadocs-mdx || true",
 		"lint": "eslint . && prettier --check .",
 		"start": "next start -H 0.0.0.0"
