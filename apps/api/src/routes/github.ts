@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
+import { DEPLOYMENT_QUEUE, publishToQueue } from "@doku/cache";
 import { db, eq, and, tables } from "@doku/db";
 import { logger } from "@doku/logger";
 
@@ -144,9 +145,6 @@ const createRepoSchema = z.object({
 	name: z.string().min(1),
 	description: z.string().optional(),
 	private: z.boolean().default(false),
-	auto_init: z.boolean().default(true),
-	gitignore_template: z.string().optional(),
-	license_template: z.string().optional(),
 });
 
 github.post("/repositories", async (c) => {
@@ -168,9 +166,7 @@ github.post("/repositories", async (c) => {
 			name: validatedData.name,
 			description: validatedData.description,
 			private: validatedData.private,
-			auto_init: validatedData.auto_init,
-			gitignore_template: validatedData.gitignore_template,
-			license_template: validatedData.license_template,
+			auto_init: true,
 		});
 
 		// Install the GitHub app on the new repository
@@ -233,6 +229,34 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 			.insert(tables.repository)
 			.values(repositoryData)
 			.returning();
+
+		// Trigger initial deployment
+		try {
+			const { data: commits } = await octokit.rest.repos.listCommits({
+				owner: repo.owner.login,
+				repo: repo.name,
+				per_page: 1,
+			});
+
+			if (commits.length > 0) {
+				const commitSha = commits[0].sha;
+
+				await publishToQueue(DEPLOYMENT_QUEUE, {
+					repositoryId: newRepo.id,
+					commitSha,
+				});
+
+				logger.info("Initial deployment triggered", {
+					repositoryId: newRepo.id,
+					commitSha,
+				});
+			}
+		} catch (deployError) {
+			logger.warn("Failed to trigger initial deployment", {
+				repository: repo.full_name,
+				error: deployError,
+			});
+		}
 
 		return c.json({
 			...newRepo,

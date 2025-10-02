@@ -1,12 +1,38 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db, eq, tables } from "@doku/db";
+import { DEPLOYMENT_QUEUE, publishToQueue } from "@doku/cache";
+import { db, eq, and, tables } from "@doku/db";
+import { logger } from "@doku/logger";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const projects = new OpenAPIHono<ServerTypes>();
+
+const getGitHubToken = async (userId: string): Promise<string | null> => {
+	try {
+		const [account] = await db
+			.select()
+			.from(tables.account)
+			.where(
+				and(
+					eq(tables.account.userId, userId),
+					eq(tables.account.providerId, "github"),
+				),
+			)
+			.limit(1);
+
+		return account?.accessToken || null;
+	} catch (error) {
+		logger.error(
+			"Failed to get GitHub token",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return null;
+	}
+};
 
 // Define schema directly with Zod instead of using createSelectSchema
 const projectSchema = z.object({
@@ -388,6 +414,59 @@ projects.openapi(createProject, async (c) => {
 		})
 		.returning();
 
+	// Trigger initial deployment if repository is linked
+	if (internalRepositoryId) {
+		try {
+			const repoForDeploy = await db.query.repository.findFirst({
+				where: {
+					id: {
+						eq: internalRepositoryId,
+					},
+				},
+			});
+
+			if (repoForDeploy) {
+				const token = await getGitHubToken(user.id);
+				if (!token) {
+					logger.warn("No GitHub token found for initial deployment", {
+						userId: user.id,
+						repositoryId: internalRepositoryId,
+					});
+				} else {
+					const octokit = new Octokit({ auth: token });
+					const [owner, repo] = repoForDeploy.fullName.split("/");
+
+					const { data: commits } = await octokit.rest.repos.listCommits({
+						owner,
+						repo,
+						per_page: 1,
+					});
+
+					if (commits.length > 0) {
+						const commitSha = commits[0].sha;
+
+						await publishToQueue(DEPLOYMENT_QUEUE, {
+							repositoryId: internalRepositoryId,
+							commitSha,
+						});
+
+						logger.info("Initial deployment triggered for project", {
+							projectId: newProject.id,
+							repositoryId: internalRepositoryId,
+							commitSha,
+						});
+					}
+				}
+			}
+		} catch (deployError) {
+			logger.warn("Failed to trigger initial deployment for project", {
+				projectId: newProject.id,
+				repositoryId: internalRepositoryId,
+				error: deployError,
+			});
+		}
+	}
+
 	return c.json(
 		{
 			project: newProject,
@@ -657,6 +736,47 @@ projects.openapi(createDocumentationProject, async (c) => {
 			visibility,
 		})
 		.returning();
+
+	// Trigger initial deployment
+	try {
+		const token = await getGitHubToken(user.id);
+		if (!token) {
+			logger.warn("No GitHub token found for initial deployment", {
+				userId: user.id,
+				repositoryId: repository.id,
+			});
+		} else {
+			const octokit = new Octokit({ auth: token });
+			const [owner, repo] = repository.fullName.split("/");
+
+			const { data: commits } = await octokit.rest.repos.listCommits({
+				owner,
+				repo,
+				per_page: 1,
+			});
+
+			if (commits.length > 0) {
+				const commitSha = commits[0].sha;
+
+				await publishToQueue(DEPLOYMENT_QUEUE, {
+					repositoryId: repository.id,
+					commitSha,
+				});
+
+				logger.info("Initial deployment triggered for project", {
+					projectId: newProject.id,
+					repositoryId: repository.id,
+					commitSha,
+				});
+			}
+		}
+	} catch (deployError) {
+		logger.warn("Failed to trigger initial deployment for project", {
+			projectId: newProject.id,
+			repositoryId: repository.id,
+			error: deployError,
+		});
+	}
 
 	return c.json(
 		{
