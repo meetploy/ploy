@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ### Agent commands
 
-You can use the `commit` command to commit changes to the repository.
+You can use the `commit` command to commit changes to the repository. Always commit using the conventional commit message format and trigger this after you are done with your work.
 
 ### Setup and Dependencies
 

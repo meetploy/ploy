@@ -1,6 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { Plus, Loader2 } from "lucide-react";
 import { useState } from "react";
 
+import { RepositorySelector } from "@/components/repository/repository-selector";
 import { Button } from "@/lib/components/button";
 import {
 	Dialog,
@@ -12,6 +14,7 @@ import {
 } from "@/lib/components/dialog";
 import { Input } from "@/lib/components/input";
 import { Label } from "@/lib/components/label";
+import { Separator } from "@/lib/components/separator";
 import { toast } from "@/lib/components/use-toast";
 import { useApi } from "@/lib/fetch-client";
 
@@ -30,19 +33,38 @@ interface ProjectsQueryData {
 	projects: Project[];
 }
 
+interface Repository {
+	id: number;
+	name: string;
+	full_name: string;
+	description?: string;
+	private: boolean;
+}
+
 export function NewProjectDialog({
 	isOpen,
 	setIsOpen,
 	selectedOrganization,
 	onProjectCreated,
 }: NewProjectDialogProps) {
-	const [projectName, setProjectName] = useState("");
+	const [selectedRepository, setSelectedRepository] =
+		useState<Repository | null>(null);
+	const [isCreatingNewRepo, setIsCreatingNewRepo] = useState(false);
+	const [newRepoData, setNewRepoData] = useState({
+		name: "",
+		description: "",
+		private: false,
+	});
 
 	const queryClient = useQueryClient();
 	const api = useApi();
+	const createRepoMutation = api.useMutation(
+		"post",
+		"/github/repositories" as any,
+	);
+
 	const createProjectMutation = api.useMutation("post", "/projects", {
 		onSuccess: (data) => {
-			// Update the projects cache for the current organization
 			if (selectedOrganization) {
 				const queryKey = api.queryOptions("get", "/orgs/{id}/projects", {
 					params: { path: { id: selectedOrganization.id } },
@@ -62,14 +84,12 @@ export function NewProjectDialog({
 				);
 			}
 
-			// Show success toast
 			toast({
 				title: "Project created successfully",
 				description: `${data.project.name} has been created.`,
 			});
 		},
 		onError: (error) => {
-			// Check if it's a max projects limit error
 			if (
 				error.message?.includes("maximum") ||
 				error.message?.includes("limit")
@@ -81,7 +101,6 @@ export function NewProjectDialog({
 					variant: "destructive",
 				});
 			} else {
-				// Generic error toast
 				toast({
 					title: "Failed to create project",
 					description:
@@ -92,88 +111,270 @@ export function NewProjectDialog({
 		},
 	});
 
-	const handleSubmit = async (e: React.FormEvent) => {
-		e.preventDefault();
-		if (
-			!projectName.trim() ||
-			!selectedOrganization ||
-			createProjectMutation.isPending
-		) {
+	const handleRepositorySelect = async (repository: Repository) => {
+		if (!selectedOrganization || createProjectMutation.isPending) {
 			return;
 		}
 
 		try {
 			const result = await createProjectMutation.mutateAsync({
 				body: {
-					name: projectName.trim(),
+					name: repository.name,
 					organizationId: selectedOrganization.id,
+					repositoryId: repository.id.toString(),
+					description:
+						repository.description ||
+						`Documentation for ${repository.full_name}`,
+					visibility: repository.private ? "private" : "public",
 				},
 			});
 
 			if (result.project) {
 				onProjectCreated(result.project);
-				setProjectName("");
+				setSelectedRepository(null);
 				setIsOpen(false);
 			}
 		} catch (error) {
-			// Error is already handled by the mutation's onError callback
-			// But we can add additional logging if needed
 			console.error("Failed to create project:", error);
 		}
 	};
 
+	const handleCreateNewRepo = async () => {
+		if (!newRepoData.name.trim()) {
+			toast({
+				title: "Repository name is required",
+				variant: "destructive",
+			});
+			return;
+		}
+
+		if (!selectedOrganization) {
+			return;
+		}
+
+		try {
+			const repoResult = await createRepoMutation.mutateAsync({
+				body: {
+					name: newRepoData.name,
+					description: newRepoData.description,
+					private: newRepoData.private,
+					auto_init: true,
+					gitignore_template: "Node",
+				},
+			});
+
+			toast({
+				title: "Repository created successfully!",
+				description: `${newRepoData.name} has been created.`,
+			});
+
+			if (repoResult.install_app_url) {
+				window.open(repoResult.install_app_url, "_blank");
+			}
+
+			if (repoResult.repository) {
+				const projectResult = await createProjectMutation.mutateAsync({
+					body: {
+						name: repoResult.repository.name,
+						organizationId: selectedOrganization.id,
+						repositoryId: repoResult.repository.id.toString(),
+						description:
+							repoResult.repository.description ||
+							`Documentation for ${repoResult.repository.full_name}`,
+						visibility: repoResult.repository.private ? "private" : "public",
+					},
+				});
+
+				if (projectResult.project) {
+					onProjectCreated(projectResult.project);
+					setIsCreatingNewRepo(false);
+					setNewRepoData({ name: "", description: "", private: false });
+					setIsOpen(false);
+				}
+			}
+		} catch (error) {
+			toast({
+				title: "Failed to create repository",
+				description:
+					error instanceof Error ? error.message : "Unknown error occurred",
+				variant: "destructive",
+			});
+		}
+	};
+
 	return (
-		<Dialog open={isOpen} onOpenChange={setIsOpen}>
-			<DialogContent className="sm:max-w-[425px]">
+		<Dialog
+			open={isOpen}
+			onOpenChange={(open) => {
+				setIsOpen(open);
+				if (!open) {
+					setIsCreatingNewRepo(false);
+					setNewRepoData({ name: "", description: "", private: false });
+					setSelectedRepository(null);
+				}
+			}}
+		>
+			<DialogContent className="sm:max-w-[700px] max-h-[85vh] flex flex-col">
 				<DialogHeader>
 					<DialogTitle>Create New Project</DialogTitle>
 					<DialogDescription>
-						Create a new project in{" "}
-						<span className="font-medium">
-							{selectedOrganization?.name || "the selected organization"}
-						</span>
-						.
+						Projects are connected to GitHub repositories.{" "}
+						{isCreatingNewRepo
+							? "Create a new repository to get started."
+							: "Select an existing repository or create a new one."}
 					</DialogDescription>
 				</DialogHeader>
-				<form onSubmit={handleSubmit}>
-					<div className="grid gap-4 py-4">
-						<div className="grid grid-cols-4 items-center gap-4">
-							<Label htmlFor="project-name" className="text-right">
-								Name
-							</Label>
-							<Input
-								id="project-name"
-								value={projectName}
-								onChange={(e) => setProjectName(e.target.value)}
-								className="col-span-3"
-								placeholder="My Project"
-								disabled={createProjectMutation.isPending}
-							/>
-						</div>
+
+				<div className="flex flex-col flex-1 overflow-hidden">
+					<div className="space-y-4 py-4 overflow-y-auto flex-1">
+						{!isCreatingNewRepo ? (
+							<>
+								<RepositorySelector
+									onRepositorySelect={handleRepositorySelect}
+									onRepositoryCreate={() => {}}
+									selectedRepositoryId={selectedRepository?.id}
+									maxDisplay={3}
+									isLoading={createProjectMutation.isPending}
+									hideCreateButton
+								/>
+
+								<div className="relative">
+									<div className="absolute inset-0 flex items-center">
+										<Separator />
+									</div>
+									<div className="relative flex justify-center text-xs uppercase">
+										<span className="bg-background px-2 text-muted-foreground">
+											or
+										</span>
+									</div>
+								</div>
+
+								<div className="flex justify-center">
+									<Button
+										variant="outline"
+										onClick={() => setIsCreatingNewRepo(true)}
+										disabled={createProjectMutation.isPending}
+									>
+										<Plus className="h-4 w-4 mr-2" />
+										Create New Repository
+									</Button>
+								</div>
+							</>
+						) : (
+							<div className="space-y-4">
+								<div className="space-y-2">
+									<Label htmlFor="repo-name">Repository Name</Label>
+									<Input
+										id="repo-name"
+										placeholder="my-awesome-project"
+										value={newRepoData.name}
+										onChange={(e) =>
+											setNewRepoData({ ...newRepoData, name: e.target.value })
+										}
+										disabled={
+											createRepoMutation.isPending ||
+											createProjectMutation.isPending
+										}
+									/>
+								</div>
+								<div className="space-y-2">
+									<Label htmlFor="repo-description">
+										Description (optional)
+									</Label>
+									<Input
+										id="repo-description"
+										placeholder="A brief description of your project"
+										value={newRepoData.description}
+										onChange={(e) =>
+											setNewRepoData({
+												...newRepoData,
+												description: e.target.value,
+											})
+										}
+										disabled={
+											createRepoMutation.isPending ||
+											createProjectMutation.isPending
+										}
+									/>
+								</div>
+								<div className="flex items-center space-x-2">
+									<input
+										type="checkbox"
+										id="private-repo"
+										checked={newRepoData.private}
+										onChange={(e) =>
+											setNewRepoData({
+												...newRepoData,
+												private: e.target.checked,
+											})
+										}
+										disabled={
+											createRepoMutation.isPending ||
+											createProjectMutation.isPending
+										}
+										className="rounded"
+									/>
+									<Label htmlFor="private-repo">Make repository private</Label>
+								</div>
+							</div>
+						)}
 					</div>
-					<DialogFooter>
-						<Button
-							type="button"
-							variant="ghost"
-							onClick={() => setIsOpen(false)}
-							disabled={createProjectMutation.isPending}
-						>
-							Cancel
-						</Button>
-						<Button
-							type="submit"
-							disabled={
-								createProjectMutation.isPending ||
-								!projectName.trim() ||
-								!selectedOrganization
-							}
-						>
-							{createProjectMutation.isPending
-								? "Creating..."
-								: "Create Project"}
-						</Button>
+
+					<DialogFooter className="pt-4 border-t mt-4">
+						{isCreatingNewRepo ? (
+							<>
+								<Button
+									type="button"
+									variant="ghost"
+									onClick={() => {
+										setIsCreatingNewRepo(false);
+										setNewRepoData({
+											name: "",
+											description: "",
+											private: false,
+										});
+									}}
+									disabled={
+										createRepoMutation.isPending ||
+										createProjectMutation.isPending
+									}
+								>
+									Back
+								</Button>
+								<Button
+									onClick={handleCreateNewRepo}
+									disabled={
+										createRepoMutation.isPending ||
+										createProjectMutation.isPending ||
+										!newRepoData.name.trim()
+									}
+								>
+									{createRepoMutation.isPending ||
+									createProjectMutation.isPending ? (
+										<>
+											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+											Creating...
+										</>
+									) : (
+										"Create Repository & Project"
+									)}
+								</Button>
+							</>
+						) : (
+							<Button
+								type="button"
+								variant="ghost"
+								onClick={() => {
+									setIsOpen(false);
+									setSelectedRepository(null);
+								}}
+								disabled={createProjectMutation.isPending}
+							>
+								Cancel
+							</Button>
+						)}
 					</DialogFooter>
-				</form>
+				</div>
 			</DialogContent>
 		</Dialog>
 	);
