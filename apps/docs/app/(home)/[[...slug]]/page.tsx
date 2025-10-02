@@ -31,7 +31,7 @@ export async function generateMetadata({
 	const image = ["/docs-og", ...slug, "image.png"].join("/");
 
 	return {
-		metadataBase: new URL(process.env.DOCS_URL || "https://docs.llmgateway.io"),
+		metadataBase: new URL(process.env.DOCS_URL || "https://docs.doku.io"),
 		title: page.data.title,
 		description: page.data.description,
 		openGraph: {
@@ -66,8 +66,8 @@ export default async function Page(props: {
 		>
 			<div className="flex flex-row gap-2 items-center border-b pt-2 pb-6">
 				<ViewOptions
-					markdownUrl={`https://raw.githubusercontent.com/theopenco/llmgateway/refs/heads/main/apps/docs/content/${page.path}`}
-					githubUrl={`https://github.com/theopenco/llmgateway/blob/main/apps/docs/content/${page.path}`}
+					markdownUrl={`https://raw.githubusercontent.com/theopenco/doku/refs/heads/main/apps/docs/content/${page.path}`}
+					githubUrl={`https://github.com/theopenco/doku/blob/main/apps/docs/content/${page.path}`}
 				/>
 			</div>
 			<DocsTitle>{page.data.title}</DocsTitle>
@@ -85,7 +85,7 @@ export default async function Page(props: {
 					"use server";
 					posthog.capture("on_rate_docs", feedback);
 					return {
-						githubUrl: `https://github.com/theopenco/llmgateway/blob/main/apps/docs/content${url}.mdx`,
+						githubUrl: `https://github.com/theopenco/doku/blob/main/apps/docs/content${url}.mdx`,
 					};
 				}}
 			/>

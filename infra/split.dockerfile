@@ -60,15 +60,6 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=api...
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=api
 
-# Builder for Gateway
-FROM base-builder AS gateway-builder
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --parents packages/**/package.json .
-COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=gateway... install --frozen-lockfile
-COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=gateway
-
 # Builder for UI
 FROM base-builder AS ui-builder
 COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -77,15 +68,6 @@ COPY --parents apps/**/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=ui... install --frozen-lockfile
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=ui
-
-# Builder for Playground
-FROM base-builder AS playground-builder
-COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY --parents packages/**/package.json .
-COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=playground... install --frozen-lockfile
-COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=playground
 
 # Builder for Worker
 FROM base-builder AS worker-builder
@@ -146,21 +128,6 @@ ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
 CMD ["node", "--enable-source-maps", "dist/serve.js"]
 
-# Gateway preparation stage
-FROM gateway-builder AS gateway-prep
-WORKDIR /app
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=gateway --prod deploy /app/gateway-dist
-
-# Gateway runtime stage
-FROM runtime AS gateway
-WORKDIR /app
-COPY --from=gateway-prep /app/gateway-dist ./
-COPY --from=base-builder /app/.tool-versions ./
-EXPOSE 80
-ENV PORT=80
-ENV NODE_ENV=production
-CMD ["node", "--enable-source-maps", "dist/serve.js"]
-
 # UI runtime stage
 FROM runtime AS ui
 WORKDIR /app
@@ -176,23 +143,6 @@ ENV HOSTNAME="0.0.0.0"
 
 # Set working directory to where server.js is located in Docker build
 WORKDIR /app/apps/ui
-CMD ["node", "server.js"]
-
-# Playground runtime stage
-FROM runtime AS playground
-WORKDIR /app
-COPY --from=base-builder /app/.tool-versions ./
-
-# Copy the ENTIRE standalone output - this is self-contained
-COPY --from=playground-builder /app/apps/playground/.next/standalone/ ./
-
-EXPOSE 80
-ENV PORT=80
-ENV NODE_ENV=production
-ENV HOSTNAME="0.0.0.0"
-
-# Set working directory to where server.js is located in Docker build
-WORKDIR /app/apps/playground
 CMD ["node", "server.js"]
 
 # Worker preparation stage

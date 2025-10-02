@@ -144,7 +144,7 @@ export function ViewOptions({
 			// 			? `http://localhost:3003?${new URLSearchParams({
 			// 					q,
 			// 				})}`
-			// 			: `https://llmgateway.io/chat?${new URLSearchParams({
+			// 			: `https://doku.io/chat?${new URLSearchParams({
 			// 					q,
 			// 				})}`,
 			// 	icon: <Logo />,

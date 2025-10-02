@@ -8,19 +8,17 @@ YELLOW='\033[0;33m'
 NC='\033[0m' # No Color
 
 # Array of apps to test
-APPS=("api" "gateway" "playground" "ui" "docs")
+APPS=("api" "ui" "docs")
 
 # Ports for each app
 declare -A APP_PORTS
 APP_PORTS["api"]=4002
-APP_PORTS["gateway"]=4001
 APP_PORTS["ui"]=3002
-APP_PORTS["playground"]=3003
 APP_PORTS["docs"]=3005
 
 # Health check routes for each app (optional)
 declare -A HEALTH_ROUTES
-HEALTH_ROUTES["docs"]="/v1_chat_completions"
+# HEALTH_ROUTES["docs"]="/v1_chat_completions"
 # Add more health check routes for other apps as needed
 # HEALTH_ROUTES["api"]="/health"
 # HEALTH_ROUTES["gateway"]="/health"

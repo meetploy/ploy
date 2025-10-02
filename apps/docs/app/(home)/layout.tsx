@@ -15,7 +15,7 @@ const docsOptions: DocsLayoutProps = {
 		{
 			type: "custom",
 			children: (
-				<GithubInfo owner="theopenco" repo="llmgateway" className="lg:-mx-2" />
+				<GithubInfo owner="theopenco" repo="doku" className="lg:-mx-2" />
 			),
 		},
 	],

@@ -14,10 +14,10 @@ LLMGateway provides flexible and intelligent routing options to help you get the
 
 ### Any Model Name
 
-You can use any model name from our [models page](https://llmgateway.io/models) or discover available models programmatically through the [/v1/models endpoint](/v1_models).
+You can use any model name from our [models page](https://doku.io/models) or discover available models programmatically through the [/v1/models endpoint](/v1_models).
 
 ```bash
-curl -X POST "https://api.llmgateway.io/v1/chat/completions" \
+curl -X POST "https://api.doku.io/v1/chat/completions" \
   -H "Authorization: Bearer $LLM_GATEWAY_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -31,7 +31,7 @@ curl -X POST "https://api.llmgateway.io/v1/chat/completions" \
 Choose a specific model ID to route to the **cheapest available provider** for that model. LLMGateway automatically finds the most cost-effective option across all configured providers.
 
 ```bash
-curl -X POST "https://api.llmgateway.io/v1/chat/completions" \
+curl -X POST "https://api.doku.io/v1/chat/completions" \
   -H "Authorization: Bearer $LLM_GATEWAY_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -51,7 +51,7 @@ To use a specific provider, prefix the model name with the provider name followe
 
 ```bash
 # Use OpenAI specifically
-curl -X POST "https://api.llmgateway.io/v1/chat/completions" \
+curl -X POST "https://api.doku.io/v1/chat/completions" \
   -H "Authorization: Bearer $LLM_GATEWAY_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -60,7 +60,7 @@ curl -X POST "https://api.llmgateway.io/v1/chat/completions" \
   }'
 
 # Use the CloudRift provider specifically
-curl -X POST "https://api.llmgateway.io/v1/chat/completions" \
+curl -X POST "https://api.doku.io/v1/chat/completions" \
   -H "Authorization: Bearer $LLM_GATEWAY_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -83,7 +83,7 @@ The auto routing system currently:
 
 ```bash
 # Let LLMGateway choose the optimal model
-curl -X POST "https://api.llmgateway.io/v1/chat/completions" \
+curl -X POST "https://api.doku.io/v1/chat/completions" \
   -H "Authorization: Bearer $LLM_GATEWAY_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -98,7 +98,7 @@ When using auto routing, you can restrict the selection to only free models (mod
 
 ```bash
 # Auto route to free models only
-curl -X POST "https://api.llmgateway.io/v1/chat/completions" \
+curl -X POST "https://api.doku.io/v1/chat/completions" \
   -H "Authorization: Bearer $LLM_GATEWAY_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{

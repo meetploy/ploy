@@ -8,7 +8,7 @@ YELLOW='\033[0;33m'
 NC='\033[0m' # No Color
 
 # Configuration
-IMAGE_NAME="${1:-ghcr.io/terragonlabs/llmgateway:latest}"
+IMAGE_NAME="${1:-ghcr.io/terragonlabs/doku:latest}"
 # If IMAGE_NAME doesn't contain a tag, append the default or provided tag
 if [[ "$IMAGE_NAME" != *":"* ]]; then
   IMAGE_TAG="${2:-latest}"
@@ -19,14 +19,12 @@ STARTUP_TIMEOUT=120
 # Array of endpoints for testing
 declare -A APP_ENDPOINTS
 APP_ENDPOINTS["api"]="http://localhost:4002"
-APP_ENDPOINTS["gateway"]="http://localhost:4001"
 APP_ENDPOINTS["ui"]="http://localhost:3002"
-APP_ENDPOINTS["playground"]="http://localhost:3003"
 APP_ENDPOINTS["docs"]="http://localhost:3005"
 
 # Health check routes for each app (optional)
 declare -A HEALTH_ROUTES
-HEALTH_ROUTES["docs"]="/v1_chat_completions"
+# HEALTH_ROUTES["docs"]="/v1_chat_completions"
 # Add more health check routes for other apps as needed
 # HEALTH_ROUTES["api"]="/health"
 # HEALTH_ROUTES["gateway"]="/health"
@@ -135,7 +133,7 @@ TEMP_OVERRIDE_FILE=$(mktemp docker-compose-override-XXXX.yml)
 
 cat > "$TEMP_OVERRIDE_FILE" << EOF
 services:
-  llmgateway:
+  doku:
     image: $IMAGE_NAME
     build: null
 EOF

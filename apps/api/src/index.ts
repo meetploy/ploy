@@ -42,7 +42,7 @@ export const app = new OpenAPIHono<ServerTypes>();
 const honoRequestLogger = createHonoRequestLogger({ service: "api" });
 
 const requestLifecycleMiddleware = createRequestLifecycleMiddleware({
-	serviceName: "llmgateway-api-lifecycle",
+	serviceName: "doku-api-lifecycle",
 });
 
 // Add tracing middleware first so instrumentation stays active for downstream handlers

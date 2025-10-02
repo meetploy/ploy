@@ -1,11 +1,11 @@
-name: llmgateway-unified
+name: doku-unified
 
 services:
-  llmgateway:
+  doku:
     build:
       context: ..
       dockerfile: infra/unified.dockerfile
-    container_name: llmgateway
+    container_name: doku
     restart: unless-stopped
     ports:
       - "3002:3002" # UI
@@ -44,7 +44,7 @@ services:
       - STRIPE_PRO_YEARLY_PRICE_ID=${STRIPE_PRO_YEARLY_PRICE_ID:-}
 
       # Database and Redis
-      - DATABASE_URL=postgres://postgres:llmgateway@localhost:5432/llmgateway
+      - DATABASE_URL=postgres://postgres:doku@localhost:5432/doku
       - REDIS_HOST=localhost
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}

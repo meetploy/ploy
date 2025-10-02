@@ -125,9 +125,9 @@ EXPOSE 3002 3003 3005 4001 4002 5432 6379
 # Set environment variables
 ENV NODE_ENV=production
 ENV POSTGRES_USER=postgres
-ENV POSTGRES_PASSWORD=llmgateway
-ENV POSTGRES_DB=llmgateway
-ENV DATABASE_URL=postgres://postgres:llmgateway@localhost:5432/llmgateway
+ENV POSTGRES_PASSWORD=doku
+ENV POSTGRES_DB=doku
+ENV DATABASE_URL=postgres://postgres:doku@localhost:5432/doku
 ENV REDIS_HOST=localhost
 ENV REDIS_PORT=6379
 ENV TELEMETRY_ACTIVE=true
