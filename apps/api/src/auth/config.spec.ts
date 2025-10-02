@@ -78,7 +78,7 @@ describe("API auth hooks functionality", () => {
 		]);
 	});
 
-	test("should create default organization and project on signup", async () => {
+	test("should create default organization on signup", async () => {
 		// Simulate a signup by directly calling the API auth handler
 		const email = `test-${Date.now()}@example.com`;
 		const password = "Password123!";
@@ -122,18 +122,6 @@ describe("API auth hooks functionality", () => {
 
 		expect(userOrganization).not.toBeNull();
 		expect(userOrganization?.organization?.name).toBe("Default Organization");
-
-		// Check if a project was created for the organization
-		const project = await db.query.project.findFirst({
-			where: {
-				organizationId: {
-					eq: userOrganization!.organization?.id,
-				},
-			},
-		});
-
-		expect(project).not.toBeNull();
-		expect(project?.name).toBe("Default Project");
 	});
 
 	test("should automatically verify email for self-hosted installations", async () => {

@@ -32,10 +32,10 @@ export function WelcomeStep() {
 					<CardHeader>
 						<CardTitle className="flex items-center gap-2">
 							<Rocket className="h-5 w-5" />
-							Your Project is Ready
+							Let's Get Started
 						</CardTitle>
 						<CardDescription>
-							We've automatically created a project for you to get started.
+							We've set up your account. Let's create your first project.
 						</CardDescription>
 					</CardHeader>
 					<CardContent className="flex flex-col gap-4">
@@ -53,10 +53,6 @@ export function WelcomeStep() {
 								<p className="text-muted-foreground text-sm">
 									{organization?.name}
 								</p>
-							</div>
-							<div>
-								<p className="text-sm font-medium">Project</p>
-								<p className="text-muted-foreground text-sm">Default Project</p>
 							</div>
 						</div>
 

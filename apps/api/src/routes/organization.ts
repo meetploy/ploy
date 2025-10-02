@@ -218,13 +218,6 @@ organization.openapi(createOrganization, async (c) => {
 		organizationId: newOrganization.id,
 	});
 
-	await db.insert(tables.project).values({
-		name: "Default Project",
-		organizationId: newOrganization.id,
-		description: "Your default documentation project",
-		visibility: "public",
-	});
-
 	return c.json({
 		organization: newOrganization,
 	});

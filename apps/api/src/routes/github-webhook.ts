@@ -165,6 +165,7 @@ async function upsertRepository(
 		pushedAt: repoData.pushed_at ? new Date(repoData.pushed_at) : null,
 		userId,
 		githubInstallationId: githubInstallationId || null,
+		status: "active" as const,
 		lastSyncAt: new Date(),
 	};
 

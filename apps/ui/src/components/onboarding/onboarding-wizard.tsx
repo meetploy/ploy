@@ -66,10 +66,6 @@ export function OnboardingWizard() {
 		await handleStepChange(activeStep + 1);
 	};
 
-	const handleRepositorySelected = async () => {
-		await handleStepChange(activeStep + 1);
-	};
-
 	const handleSkipRepository = async () => {
 		await handleStepChange(activeStep + 1);
 	};
@@ -89,12 +85,7 @@ export function OnboardingWizard() {
 		}
 
 		if (activeStep === 2) {
-			return (
-				<RepositorySelectStep
-					onComplete={handleRepositorySelected}
-					onSkip={handleSkipRepository}
-				/>
-			);
+			return <RepositorySelectStep onSkip={handleSkipRepository} />;
 		}
 
 		return null;

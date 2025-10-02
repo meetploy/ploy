@@ -36,7 +36,6 @@ interface Repository {
 }
 
 interface RepositorySelectStepProps {
-	onComplete?: () => void;
 	onSkip?: () => void;
 }
 
@@ -48,10 +47,7 @@ interface CreateProjectData {
 	visibility: "public" | "private";
 }
 
-export function RepositorySelectStep({
-	onComplete,
-	onSkip,
-}: RepositorySelectStepProps) {
+export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 	const [selectedRepository, setSelectedRepository] =
 		useState<Repository | null>(null);
 	const posthog = usePostHog();
@@ -136,11 +132,8 @@ export function RepositorySelectStep({
 				description: `${repo.full_name} documentation project has been created.`,
 			});
 
-			// Redirect to the project page
-			router.push(`/project/${organizationToUse.id}/${result.project.id}`);
-
-			// Complete onboarding
-			onComplete?.();
+			// Redirect to the project page (this completes the onboarding)
+			router.push(`/dashboard/${organizationToUse.id}/${result.project.id}`);
 		} catch (error) {
 			toast({
 				title: "Failed to create documentation project",

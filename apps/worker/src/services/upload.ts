@@ -146,7 +146,7 @@ export async function uploadToS3(
 		);
 
 		const baseUrl = cdnUrl
-			? `${cdnUrl}/${bucket}/${prefix}`
+			? `${cdnUrl}/${prefix}`
 			: `https://${bucket}.s3.amazonaws.com/${prefix}`;
 
 		logger.info("S3 upload completed", {
