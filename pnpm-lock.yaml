@@ -3,7 +3,6 @@ lockfileVersion: '9.0'
 settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
-  injectWorkspacePackages: true
 
 importers:
 
@@ -98,7 +97,7 @@ importers:
     dependencies:
       '@doku/cache':
         specifier: workspace:*
-        version: file:packages/cache
+        version: link:../../packages/cache
       '@doku/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -157,8 +156,8 @@ importers:
         specifier: ^0.4.6
         version: 0.4.8(@hono/zod-validator@0.7.2(hono@4.9.7)(zod@3.25.75))(hono@4.9.7)(openapi-types@12.1.3)(zod-openapi@4.2.4(zod@3.25.75))(zod@3.25.75)
       ioredis:
-        specifier: 5.7.0
-        version: 5.7.0
+        specifier: 5.8.0
+        version: 5.8.0
       nodemailer:
         specifier: ^7.0.5
         version: 7.0.5
@@ -452,7 +451,7 @@ importers:
         version: 3.899.0
       '@doku/cache':
         specifier: workspace:*
-        version: file:packages/cache
+        version: link:../../packages/cache
       '@doku/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -475,8 +474,8 @@ importers:
         specifier: workspace:*
         version: link:../logger
       ioredis:
-        specifier: ^5.4.1
-        version: 5.7.0
+        specifier: 5.8.0
+        version: 5.8.0
     devDependencies:
       '@types/node':
         specifier: ^20.12.7
@@ -486,7 +485,7 @@ importers:
     dependencies:
       '@doku/cache':
         specifier: workspace:*
-        version: file:packages/cache
+        version: link:../cache
       '@doku/logger':
         specifier: workspace:*
         version: link:../logger
@@ -985,12 +984,6 @@ packages:
     peerDependencies:
       '@content-collections/core': 0.x
       next: ^12 || ^13 || ^14 || ^15
-
-  '@doku/cache@file:packages/cache':
-    resolution: {directory: packages/cache, type: directory}
-
-  '@doku/logger@file:packages/logger':
-    resolution: {directory: packages/logger, type: directory}
 
   '@drizzle-team/brocli@0.10.2':
     resolution: {integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==}
@@ -1893,9 +1886,6 @@ packages:
     engines: {node: ^18.17.0 || ^20.3.0 || >=21.0.0}
     cpu: [x64]
     os: [win32]
-
-  '@ioredis/commands@1.3.1':
-    resolution: {integrity: sha512-bYtU8avhGIcje3IhvF9aSjsa5URMZBHnwKtOvXsT4sfYy9gppW11gLPT/9oNqlJZD47yPKveQFTAFWpHjKvUoQ==}
 
   '@ioredis/commands@1.4.0':
     resolution: {integrity: sha512-aFT2yemJJo+TZCmieA7qnYGQooOS7QfNmYrzGtsYd3g9j5iDP8AimYYAesf79ohjbLG12XxC4nG5DyEnC88AsQ==}
@@ -5884,10 +5874,6 @@ packages:
     resolution: {integrity: sha512-5Hh7Y1wQbvY5ooGgPbDaL5iYLAPzMTUrjMulskHLH6wnv/A+1q5rgEaiuqEjB+oxGXIVZs1FF+R/KPN3ZSQYYg==}
     engines: {node: '>=12'}
 
-  ioredis@5.7.0:
-    resolution: {integrity: sha512-NUcA93i1lukyXU+riqEyPtSEkyFq8tX90uL659J+qpCZ3rEdViB/APC58oAhIh3+bJln2hzdlZbBZsGNrlsR8g==}
-    engines: {node: '>=12.22.0'}
-
   ioredis@5.8.0:
     resolution: {integrity: sha512-AUXbKn9gvo9hHKvk6LbZJQSKn/qIfkWXrnsyL9Yrf+oeXmla9Nmf6XEumOddyhM8neynpK5oAV6r9r99KBuwzA==}
     engines: {node: '>=12.22.0'}
@@ -9238,19 +9224,6 @@ snapshots:
       '@content-collections/integrations': 0.2.0(@content-collections/core@0.11.1(typescript@5.9.2))
       next: 15.5.2(@opentelemetry/api@1.9.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
 
-  '@doku/cache@file:packages/cache':
-    dependencies:
-      '@doku/logger': file:packages/logger
-      ioredis: 5.8.0
-    transitivePeerDependencies:
-      - supports-color
-
-  '@doku/logger@file:packages/logger':
-    dependencies:
-      '@opentelemetry/api': 1.9.0
-      pino: 9.9.0
-      pino-pretty: 13.1.1
-
   '@drizzle-team/brocli@0.10.2': {}
 
   '@emnapi/core@1.4.5':
@@ -9842,8 +9815,6 @@ snapshots:
 
   '@img/sharp-win32-x64@0.34.3':
     optional: true
-
-  '@ioredis/commands@1.3.1': {}
 
   '@ioredis/commands@1.4.0': {}
 
@@ -14420,20 +14391,6 @@ snapshots:
       side-channel: 1.1.0
 
   internmap@2.0.3: {}
-
-  ioredis@5.7.0:
-    dependencies:
-      '@ioredis/commands': 1.3.1
-      cluster-key-slot: 1.1.2
-      debug: 4.4.1
-      denque: 2.1.0
-      lodash.defaults: 4.2.0
-      lodash.isarguments: 3.1.0
-      redis-errors: 1.2.0
-      redis-parser: 3.0.0
-      standard-as-callback: 2.1.0
-    transitivePeerDependencies:
-      - supports-color
 
   ioredis@5.8.0:
     dependencies:

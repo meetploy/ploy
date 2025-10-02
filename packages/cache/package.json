@@ -23,7 +23,7 @@
 	},
 	"dependencies": {
 		"@doku/logger": "workspace:*",
-		"ioredis": "^5.4.1"
+		"ioredis": "5.8.0"
 	},
 	"devDependencies": {
 		"@types/node": "^20.12.7"
