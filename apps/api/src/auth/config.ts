@@ -11,10 +11,6 @@ import nodemailer from "nodemailer";
 import { db, eq, tables } from "@doku/db";
 import { logger } from "@doku/logger";
 
-if (!process.env.GITHUB_CLIENT_ID) {
-	throw new Error("GITHUB_CLIENT_ID is not set");
-}
-
 const apiUrl = process.env.API_URL || "http://localhost:4002";
 const cookieDomain = process.env.COOKIE_DOMAIN || "localhost";
 const uiUrl = process.env.UI_URL || "http://localhost:3002";
