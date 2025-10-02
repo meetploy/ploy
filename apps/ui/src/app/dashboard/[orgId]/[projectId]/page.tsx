@@ -1,6 +1,12 @@
 "use client";
 
-import { Github, FileText, GitCommit, Settings } from "lucide-react";
+import {
+	Github,
+	FileText,
+	GitCommit,
+	Settings,
+	ExternalLink,
+} from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
@@ -95,12 +101,18 @@ export default function Dashboard() {
 						</p>
 					</div>
 					<div className="flex items-center space-x-2">
-						<Button asChild>
-							<Link href="/dashboard/repositories/connect">
-								<Github className="mr-2 h-4 w-4" />
-								Connect Repository
-							</Link>
-						</Button>
+						{lastDeployment?.baseUrl && (
+							<Button asChild>
+								<a
+									href={lastDeployment.baseUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+								>
+									<ExternalLink className="mr-2 h-4 w-4" />
+									Visit Site
+								</a>
+							</Button>
+						)}
 					</div>
 				</div>
 
@@ -178,14 +190,30 @@ export default function Dashboard() {
 							</CardDescription>
 						</CardHeader>
 						<CardContent className="space-y-2">
+							{lastDeployment?.baseUrl && (
+								<Button
+									asChild
+									variant="outline"
+									className="w-full justify-start"
+								>
+									<a
+										href={lastDeployment.baseUrl}
+										target="_blank"
+										rel="noopener noreferrer"
+									>
+										<ExternalLink className="mr-2 h-4 w-4" />
+										Visit Documentation Site
+									</a>
+								</Button>
+							)}
 							<Button
 								asChild
 								variant="outline"
 								className="w-full justify-start"
 							>
-								<Link href="/dashboard/repositories/connect">
-									<Github className="mr-2 h-4 w-4" />
-									Connect GitHub Repository
+								<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
+									<GitCommit className="mr-2 h-4 w-4" />
+									View All Deployments
 								</Link>
 							</Button>
 							<Button
@@ -193,17 +221,7 @@ export default function Dashboard() {
 								variant="outline"
 								className="w-full justify-start"
 							>
-								<Link href="/dashboard/repositories">
-									<FileText className="mr-2 h-4 w-4" />
-									View All Repositories
-								</Link>
-							</Button>
-							<Button
-								asChild
-								variant="outline"
-								className="w-full justify-start"
-							>
-								<Link href="/dashboard/settings">
+								<Link href={`/dashboard/${orgId}/${projectId}/settings`}>
 									<Settings className="mr-2 h-4 w-4" />
 									Project Settings
 								</Link>
