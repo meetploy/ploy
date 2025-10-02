@@ -459,9 +459,6 @@ importers:
       '@doku/logger':
         specifier: workspace:*
         version: link:../../packages/logger
-      '@doku/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
       '@octokit/rest':
         specifier: 22.0.0
         version: 22.0.0
