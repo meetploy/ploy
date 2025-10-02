@@ -1,5 +1,8 @@
+import { ArrowLeft } from "lucide-react";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { Button } from "@/lib/components/button";
 import { fetchServerData } from "@/lib/server-api";
 
 export const dynamic = "force-dynamic";
@@ -68,9 +71,9 @@ const getStatusDisplay = (status: string) => {
 export default async function DeploymentDetailPage({
 	params,
 }: {
-	params: Promise<{ deploymentId: string }>;
+	params: Promise<{ orgId: string; projectId: string; deploymentId: string }>;
 }) {
-	const { deploymentId } = await params;
+	const { orgId, projectId, deploymentId } = await params;
 
 	const data = await fetchServerData<DeploymentResponse | null>(
 		"GET",
@@ -86,10 +89,19 @@ export default async function DeploymentDetailPage({
 
 	return (
 		<div className="space-y-6">
+			<div className="flex items-center gap-4 mb-4">
+				<Button asChild variant="outline" size="sm">
+					<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
+						<ArrowLeft className="mr-2 h-4 w-4" />
+						Back to Deployments
+					</Link>
+				</Button>
+				<h1 className="text-2xl font-bold">Build Details</h1>
+			</div>
+
 			<div className="rounded-lg border bg-card p-8">
 				<div className="flex items-start justify-between mb-6">
 					<div>
-						<h1 className="text-2xl font-bold mb-2">Build Details</h1>
 						<p className="text-sm text-muted-foreground">
 							Repository:{" "}
 							<span className="font-medium">
