@@ -2,6 +2,7 @@
 
 import { Github, FileText, GitCommit, Settings } from "lucide-react";
 import Link from "next/link";
+import { useParams } from "next/navigation";
 
 import { Button } from "@/lib/components/button";
 import {
@@ -17,10 +18,13 @@ import { useApi } from "@/lib/fetch-client";
 export default function Dashboard() {
 	const { selectedProject } = useDashboardContext();
 	const api = useApi();
+	const params = useParams();
+	const orgId = params.orgId as string;
+	const projectId = params.projectId as string;
 
 	const repositoryId = selectedProject?.repositoryId;
 
-	// Fetch latest deployment
+	// Fetch latest 3 deployments
 	const { data: deploymentsData } = api.useQuery(
 		"get",
 		"/deployments",
@@ -28,7 +32,7 @@ export default function Dashboard() {
 			params: {
 				query: {
 					repositoryId: repositoryId || "",
-					limit: "1",
+					limit: "3",
 				},
 			},
 		},
@@ -37,11 +41,47 @@ export default function Dashboard() {
 		},
 	);
 
-	const lastDeployment = deploymentsData?.deployments?.[0];
+	const deployments = deploymentsData?.deployments || [];
+	const lastDeployment = deployments[0];
 	const lastBuildTime = lastDeployment
 		? new Date(lastDeployment.createdAt).toLocaleString()
 		: "Never";
 	const lastBuildStatus = lastDeployment?.status || "N/A";
+
+	const getStatusDisplay = (status: string) => {
+		switch (status) {
+			case "success":
+				return {
+					color:
+						"bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+					icon: "✓",
+					label: "Success",
+				};
+			case "failure":
+				return {
+					color: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+					icon: "✗",
+					label: "Failed",
+				};
+			case "pending":
+			case "syncing":
+			case "building":
+			case "uploading":
+				return {
+					color:
+						"bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
+					icon: "⟳",
+					label: "Building",
+				};
+			default:
+				return {
+					color:
+						"bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200",
+					icon: "•",
+					label: status,
+				};
+		}
+	};
 	return (
 		<div className="flex flex-col">
 			<div className="flex-1 space-y-4 p-4 pt-6 md:p-8">
@@ -173,15 +213,49 @@ export default function Dashboard() {
 
 					<Card>
 						<CardHeader>
-							<CardTitle>Recent Activity</CardTitle>
+							<CardTitle>Recent Deployments</CardTitle>
 							<CardDescription>
-								Latest updates to your documentation
+								Latest builds from your connected repository
 							</CardDescription>
 						</CardHeader>
 						<CardContent>
-							<div className="flex items-center justify-center h-32 text-muted-foreground">
-								No recent activity
-							</div>
+							{deployments.length === 0 ? (
+								<div className="flex items-center justify-center h-32 text-muted-foreground">
+									No deployments yet
+								</div>
+							) : (
+								<div className="space-y-3">
+									{deployments.map((deployment) => {
+										const statusDisplay = getStatusDisplay(deployment.status);
+										return (
+											<Link
+												key={deployment.id}
+												href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
+												className="block rounded-lg border bg-card p-3 transition-colors hover:bg-accent"
+											>
+												<div className="flex items-center justify-between">
+													<div className="flex items-center gap-3 flex-1 min-w-0">
+														<span
+															className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ${statusDisplay.color}`}
+														>
+															<span>{statusDisplay.icon}</span>
+															{statusDisplay.label}
+														</span>
+														<span className="text-xs font-mono text-muted-foreground truncate">
+															{deployment.commitSha.substring(0, 7)}
+														</span>
+													</div>
+													<span className="text-xs text-muted-foreground whitespace-nowrap ml-2">
+														{new Date(
+															deployment.createdAt,
+														).toLocaleDateString()}
+													</span>
+												</div>
+											</Link>
+										);
+									})}
+								</div>
+							)}
 						</CardContent>
 					</Card>
 				</div>
