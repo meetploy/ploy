@@ -212,7 +212,7 @@ export const repository = pgTable(
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		status: text({
-			enum: ["active", "archived", "deleted"],
+			enum: ["active", "archived", "removed"],
 		})
 			.notNull()
 			.default("active"),

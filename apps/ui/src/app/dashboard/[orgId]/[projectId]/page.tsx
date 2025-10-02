@@ -6,10 +6,12 @@ import {
 	GitCommit,
 	Settings,
 	ExternalLink,
+	AlertTriangle,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
+import { Alert, AlertDescription, AlertTitle } from "@/lib/components/alert";
 import { Button } from "@/lib/components/button";
 import {
 	Card,
@@ -29,6 +31,22 @@ export default function Dashboard() {
 	const projectId = params.projectId as string;
 
 	const repositoryId = selectedProject?.repositoryId;
+
+	// Fetch repository details
+	const { data: repository } = api.useQuery(
+		"get",
+		"/repositories/{repositoryId}",
+		{
+			params: {
+				path: {
+					repositoryId: repositoryId || "",
+				},
+			},
+		},
+		{
+			enabled: !!repositoryId,
+		},
+	);
 
 	// Fetch latest 3 deployments
 	const { data: deploymentsData } = api.useQuery(
@@ -115,6 +133,27 @@ export default function Dashboard() {
 						)}
 					</div>
 				</div>
+
+				{repository?.status === "removed" && (
+					<Alert variant="destructive">
+						<AlertTriangle className="h-4 w-4" />
+						<AlertTitle>Repository Access Removed</AlertTitle>
+						<AlertDescription>
+							This repository has been removed from your GitHub App
+							installation. Documentation updates will no longer be synced.
+							Please reconnect the repository in your{" "}
+							<a
+								href="https://github.com/settings/installations"
+								target="_blank"
+								rel="noopener noreferrer"
+								className="underline"
+							>
+								GitHub settings
+							</a>{" "}
+							to resume syncing.
+						</AlertDescription>
+					</Alert>
+				)}
 
 				<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
 					<Card>

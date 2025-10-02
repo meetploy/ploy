@@ -290,25 +290,42 @@ githubWebhook.post("/webhook", async (c) => {
 				}
 			}
 
-			// Process removed repositories (mark as deleted or remove)
+			// Process removed repositories (mark as removed)
 			if (
 				payload.repositories_removed &&
 				payload.repositories_removed.length > 0
 			) {
 				for (const repo of payload.repositories_removed) {
 					try {
-						await db
-							.update(tables.repository)
-							.set({ status: "deleted", lastSyncAt: new Date() })
-							.where(eq(tables.repository.githubId, repo.id));
+						const [existingRepo] = await db
+							.select()
+							.from(tables.repository)
+							.where(eq(tables.repository.githubId, repo.id))
+							.limit(1);
 
-						logger.info("Repository marked as deleted", {
-							repositoryId: repo.id,
-							fullName: repo.full_name,
-						});
+						if (existingRepo) {
+							await db
+								.update(tables.repository)
+								.set({ status: "removed", lastSyncAt: new Date() })
+								.where(eq(tables.repository.id, existingRepo.id));
+
+							if (!repositoryId) {
+								repositoryId = existingRepo.id;
+							}
+
+							logger.info("Repository marked as removed", {
+								repositoryId: repo.id,
+								fullName: repo.full_name,
+							});
+						} else {
+							logger.warn("Repository not found for removal", {
+								repositoryId: repo.id,
+								fullName: repo.full_name,
+							});
+						}
 					} catch (error) {
 						logger.error(
-							"Failed to mark repository as deleted",
+							"Failed to mark repository as removed",
 							error instanceof Error ? error : new Error(String(error)),
 						);
 					}

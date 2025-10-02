@@ -177,7 +177,12 @@ github.post("/repositories", async (c) => {
 		const githubAppName = process.env.GITHUB_APP_NAME || "doku-test";
 
 		// Create initial .mdx file
-		const initialContent = `# ${repo.name}
+		const initialContent = `---
+title: Welcome
+description: Welcome to the documentation
+---
+
+# ${repo.name}
 
 Welcome to your ${repo.name} documentation!
 
@@ -192,7 +197,7 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 			await octokit.rest.repos.createOrUpdateFileContents({
 				owner: repo.owner.login,
 				repo: repo.name,
-				path: "README.mdx",
+				path: "index.mdx",
 				message: "Add initial documentation",
 				content: Buffer.from(initialContent).toString("base64"),
 			});
@@ -250,7 +255,53 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 			"Failed to create GitHub repository",
 			error instanceof Error ? error : new Error(String(error)),
 		);
-		return c.json({ error: "Failed to create repository" }, 500);
+
+		// Extract GitHub API error details
+		const errorMessage =
+			error instanceof Error ? error.message : "Failed to create repository";
+
+		return c.json(
+			{
+				error: errorMessage,
+				details: error,
+			},
+			500,
+		);
+	}
+});
+
+// Temporary debug endpoint to check token scopes
+github.get("/debug/scopes", async (c) => {
+	const user = c.get("user");
+
+	try {
+		const token = await getGitHubToken(user!.id);
+
+		if (!token) {
+			return c.json({ error: "No GitHub token found" }, 404);
+		}
+
+		const octokit = new Octokit({ auth: token });
+
+		// Make a request to check token scopes
+		const response = await octokit.request("GET /user");
+
+		// Get scopes from response headers
+		const scopes = response.headers["x-oauth-scopes"] || "none";
+
+		return c.json({
+			userId: user!.id,
+			scopes: scopes,
+			tokenPrefix: token.substring(0, 10) + "...",
+		});
+	} catch (error) {
+		return c.json(
+			{
+				error: error instanceof Error ? error.message : "Unknown error",
+				details: error,
+			},
+			500,
+		);
 	}
 });
 

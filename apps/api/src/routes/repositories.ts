@@ -14,7 +14,7 @@ repositories.get("/", async (c) => {
 	const status = c.req.query("status") as
 		| "active"
 		| "archived"
-		| "deleted"
+		| "removed"
 		| undefined;
 
 	const limit = Math.min(parseInt(limitStr, 10), 100);
