@@ -161,16 +161,12 @@ async function performDeployment(
 	};
 }
 
-async function syncRepositoryFiles(
+async function countRepositoryFiles(
 	repositoryId: string,
 	deploymentId: string,
-	commits?: any[],
 ): Promise<number> {
 	try {
-		logger.info("Starting file sync", {
-			repositoryId,
-			commitCount: commits?.length || 0,
-		});
+		logger.info("Counting repository files", { repositoryId });
 
 		// Get repository info
 		const [repository] = await db
@@ -180,7 +176,7 @@ async function syncRepositoryFiles(
 			.limit(1);
 
 		if (!repository) {
-			logger.error("Repository not found for sync", { repositoryId });
+			logger.error("Repository not found", { repositoryId });
 			return 0;
 		}
 
@@ -207,103 +203,25 @@ async function syncRepositoryFiles(
 			recursive: "true",
 		});
 
-		// Filter for .mdx files only
+		// Filter for .mdx and .md files only, excluding README.md
 		const mdxFiles = tree.tree.filter(
 			(file) =>
 				file.type === "blob" &&
 				file.path &&
-				(file.path.endsWith(".mdx") || file.path.endsWith(".md")),
+				(file.path.endsWith(".mdx") || file.path.endsWith(".md")) &&
+				!file.path.toLowerCase().endsWith("readme.md"),
 		);
 
-		logger.info("Found MDX files", {
+		logger.info("Found documentation files", {
 			repositoryId,
 			fileCount: mdxFiles.length,
-			files: mdxFiles.map((f) => f.path),
 		});
-
-		// Process each .mdx file
-		for (const file of mdxFiles) {
-			if (!file.path || !file.sha) {
-				continue;
-			}
-
-			try {
-				// Get file content
-				const { data: fileData } = await octokit.rest.repos.getContent({
-					owner,
-					repo,
-					path: file.path,
-					ref: repository.defaultBranch,
-				});
-
-				// Ensure it's a file (not a directory)
-				if ("content" in fileData && fileData.type === "file") {
-					const content = Buffer.from(fileData.content, "base64").toString(
-						"utf-8",
-					);
-
-					// Extract directory path from file path
-					const pathSegments = file.path.split("/");
-					const fileName = pathSegments[pathSegments.length - 1];
-
-					// Upsert file in database
-					await db
-						.insert(tables.repositoryFile)
-						.values({
-							repositoryId,
-							path: file.path,
-							name: fileName,
-							sha: file.sha,
-							size: fileData.size || 0,
-							content,
-							contentType: file.path.endsWith(".mdx")
-								? "text/mdx"
-								: "text/markdown",
-							lastModified: new Date(),
-							branch: repository.defaultBranch,
-						})
-						.onConflictDoUpdate({
-							target: [
-								tables.repositoryFile.repositoryId,
-								tables.repositoryFile.path,
-								tables.repositoryFile.branch,
-							],
-							set: {
-								sha: file.sha,
-								size: fileData.size || 0,
-								content,
-								lastModified: new Date(),
-								updatedAt: new Date(),
-							},
-						});
-
-					logger.debug("Synced file", {
-						repositoryId,
-						path: file.path,
-						size: fileData.size,
-						sha: file.sha,
-					});
-				}
-			} catch (fileError) {
-				logger.error(
-					`Failed to sync file ${file.path} in repository ${repositoryId}`,
-					fileError instanceof Error ? fileError : new Error(String(fileError)),
-				);
-				// Continue with other files even if one fails
-				continue;
-			}
-		}
 
 		// Update repository lastSyncAt timestamp
 		await db
 			.update(tables.repository)
 			.set({ lastSyncAt: new Date() })
 			.where(eq(tables.repository.id, repositoryId));
-
-		logger.info("File sync completed successfully", {
-			repositoryId,
-			syncedFiles: mdxFiles.length,
-		});
 
 		// Update deployment record
 		await db
@@ -317,7 +235,7 @@ async function syncRepositoryFiles(
 		return mdxFiles.length;
 	} catch (error) {
 		logger.error(
-			`File sync failed for repository ${repositoryId}`,
+			`Failed to count files for repository ${repositoryId}`,
 			error instanceof Error ? error : new Error(String(error)),
 		);
 
@@ -336,7 +254,7 @@ async function syncRepositoryFiles(
 }
 
 async function processDeploymentJob(job: DeploymentJob): Promise<void> {
-	const { repositoryId, commitSha, commits } = job;
+	const { repositoryId, commitSha } = job;
 
 	logger.info("Processing deployment job", {
 		repositoryId,
@@ -399,8 +317,8 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			deploymentUrl,
 		);
 
-		// Sync files
-		await syncRepositoryFiles(repositoryId, deploymentId, commits);
+		// Count files
+		await countRepositoryFiles(repositoryId, deploymentId);
 
 		// Perform deployment
 		await performDeployment(repositoryId, deploymentId);

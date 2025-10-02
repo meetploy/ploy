@@ -3,7 +3,9 @@ import { copyFile, mkdir, readdir, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import { promisify } from "util";
 
-import { db } from "@doku/db";
+import { Octokit } from "@octokit/rest";
+
+import { and, db, eq, tables } from "@doku/db";
 import { logger } from "@doku/logger";
 
 const execAsync = promisify(exec);
@@ -38,6 +40,29 @@ async function copyDirectory(src: string, dest: string): Promise<void> {
 	}
 }
 
+async function getGitHubToken(userId: string): Promise<string | null> {
+	try {
+		const [account] = await db
+			.select()
+			.from(tables.account)
+			.where(
+				and(
+					eq(tables.account.userId, userId),
+					eq(tables.account.providerId, "github"),
+				),
+			)
+			.limit(1);
+
+		return account?.accessToken || null;
+	} catch (error) {
+		logger.error(
+			"Failed to get GitHub token",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return null;
+	}
+}
+
 export async function buildDocumentation(
 	repositoryId: string,
 ): Promise<BuildResult> {
@@ -58,38 +83,95 @@ export async function buildDocumentation(
 
 		await mkdir(contentDir, { recursive: true });
 
-		const files = await db.query.repositoryFile.findMany({
-			where: { repositoryId: { eq: repositoryId } },
-		});
+		// Get repository info
+		const [repository] = await db
+			.select()
+			.from(tables.repository)
+			.where(eq(tables.repository.id, repositoryId))
+			.limit(1);
 
-		if (files.length === 0) {
-			logger.warn("No files found for repository", { repositoryId });
-			throw new Error("No files found to build documentation");
+		if (!repository) {
+			throw new Error(`Repository not found: ${repositoryId}`);
 		}
 
-		logger.info("Writing MDX files to content directory", {
-			fileCount: files.length,
+		// Get GitHub token for the user
+		const token = await getGitHubToken(repository.userId);
+		if (!token) {
+			throw new Error("No GitHub token found for user");
+		}
+
+		const octokit = new Octokit({ auth: token });
+
+		// Parse owner and repo name from full name (e.g., "owner/repo")
+		const [owner, repo] = repository.fullName.split("/");
+
+		// Get all .mdx files from the repository
+		const { data: tree } = await octokit.rest.git.getTree({
+			owner,
+			repo,
+			tree_sha: repository.defaultBranch,
+			recursive: "true",
 		});
 
-		for (const file of files) {
-			if (!file.path || !file.content) {
-				logger.warn("Invalid file data found for repository", {
-					repositoryId,
-					fileId: file.id,
-				});
+		// Filter for .mdx and .md files only, excluding README.md
+		const mdxFiles = tree.tree.filter(
+			(file) =>
+				file.type === "blob" &&
+				file.path &&
+				(file.path.endsWith(".mdx") || file.path.endsWith(".md")) &&
+				!file.path.toLowerCase().endsWith("readme.md"),
+		);
+
+		if (mdxFiles.length === 0) {
+			logger.warn("No documentation files found for repository", {
+				repositoryId,
+			});
+			throw new Error("No documentation files found to build");
+		}
+
+		logger.info("Fetching and writing documentation files", {
+			fileCount: mdxFiles.length,
+		});
+
+		// Fetch and write each file
+		for (const file of mdxFiles) {
+			if (!file.path) {
 				continue;
 			}
 
-			const filePath = join(contentDir, file.path);
-			const fileDir = join(
-				contentDir,
-				file.path.split("/").slice(0, -1).join("/"),
-			);
+			try {
+				// Get file content from GitHub
+				const { data: fileData } = await octokit.rest.repos.getContent({
+					owner,
+					repo,
+					path: file.path,
+					ref: repository.defaultBranch,
+				});
 
-			await mkdir(fileDir, { recursive: true });
-			await writeFile(filePath, file.content, "utf-8");
+				// Ensure it's a file (not a directory)
+				if ("content" in fileData && fileData.type === "file") {
+					const content = Buffer.from(fileData.content, "base64").toString(
+						"utf-8",
+					);
 
-			logger.debug("Wrote file", { path: file.path });
+					const filePath = join(contentDir, file.path);
+					const fileDir = join(
+						contentDir,
+						file.path.split("/").slice(0, -1).join("/"),
+					);
+
+					await mkdir(fileDir, { recursive: true });
+					await writeFile(filePath, content, "utf-8");
+
+					logger.debug("Fetched and wrote file", { path: file.path });
+				}
+			} catch (fileError) {
+				logger.error(
+					`Failed to fetch file ${file.path}`,
+					fileError instanceof Error ? fileError : new Error(String(fileError)),
+				);
+				throw fileError;
+			}
 		}
 
 		logger.info("Installing dependencies");
