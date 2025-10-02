@@ -88,17 +88,17 @@ async function findUserByGitHubAccount(
 	}
 }
 
-async function upsertInstallation(
+async function upsertGitHubInstallation(
 	installationData: any,
 	userId: string,
 ): Promise<string> {
 	try {
 		const [existing] = await db
 			.select()
-			.from(tables.installation)
+			.from(tables.githubInstallation)
 			.where(
 				eq(
-					tables.installation.githubInstallationId,
+					tables.githubInstallation.githubInstallationId,
 					installationData.id || installationData.installation.id,
 				),
 			)
@@ -106,7 +106,6 @@ async function upsertInstallation(
 
 		const installation = installationData.installation || installationData;
 		const installationRecord = {
-			uuid: `github-${installation.id}`,
 			githubInstallationId: installation.id,
 			userId,
 			githubAccountId: installation.account.id.toString(),
@@ -119,25 +118,24 @@ async function upsertInstallation(
 			suspendedAt: installation.suspended_at
 				? new Date(installation.suspended_at)
 				: null,
-			type: "github",
 		};
 
 		if (existing) {
 			await db
-				.update(tables.installation)
+				.update(tables.githubInstallation)
 				.set(installationRecord)
-				.where(eq(tables.installation.id, existing.id));
+				.where(eq(tables.githubInstallation.id, existing.id));
 			return existing.id;
 		} else {
 			const [newInstallation] = await db
-				.insert(tables.installation)
+				.insert(tables.githubInstallation)
 				.values(installationRecord)
 				.returning();
 			return newInstallation.id;
 		}
 	} catch (error) {
 		logger.error(
-			"Failed to upsert installation",
+			"Failed to upsert GitHub installation",
 			error instanceof Error ? error : new Error(String(error)),
 		);
 		throw error;
@@ -147,7 +145,7 @@ async function upsertInstallation(
 async function upsertRepository(
 	repoData: any,
 	userId: string,
-	installationId?: string,
+	githubInstallationId?: string,
 ): Promise<string> {
 	const repositoryData = {
 		githubId: repoData.id,
@@ -166,7 +164,7 @@ async function upsertRepository(
 		sshUrl: repoData.ssh_url || `git@github.com:${repoData.full_name}.git`,
 		pushedAt: repoData.pushed_at ? new Date(repoData.pushed_at) : null,
 		userId,
-		installationId: installationId || null,
+		githubInstallationId: githubInstallationId || null,
 		lastSyncAt: new Date(),
 	};
 
@@ -348,7 +346,10 @@ githubWebhook.post("/webhook", async (c) => {
 			}
 
 			// Upsert installation record
-			const installationId = await upsertInstallation(instPayload, userId);
+			const installationId = await upsertGitHubInstallation(
+				instPayload,
+				userId,
+			);
 
 			// Process added repositories
 			if (
@@ -382,7 +383,7 @@ githubWebhook.post("/webhook", async (c) => {
 								.set({
 									status: "removed",
 									lastSyncAt: new Date(),
-									installationId: null,
+									githubInstallationId: null,
 								})
 								.where(eq(tables.repository.id, existingRepo.id));
 
@@ -452,7 +453,7 @@ githubWebhook.post("/webhook", async (c) => {
 
 				if (action === "created") {
 					// Create installation record
-					const installationId = await upsertInstallation(
+					const installationId = await upsertGitHubInstallation(
 						installationPayload,
 						userId,
 					);
@@ -477,10 +478,10 @@ githubWebhook.post("/webhook", async (c) => {
 					// Mark all repositories as removed
 					const [installation] = await db
 						.select()
-						.from(tables.installation)
+						.from(tables.githubInstallation)
 						.where(
 							eq(
-								tables.installation.githubInstallationId,
+								tables.githubInstallation.githubInstallationId,
 								installationPayload.installation.id,
 							),
 						)
@@ -492,14 +493,16 @@ githubWebhook.post("/webhook", async (c) => {
 							.set({
 								status: "removed",
 								lastSyncAt: new Date(),
-								installationId: null,
+								githubInstallationId: null,
 							})
-							.where(eq(tables.repository.installationId, installation.id));
+							.where(
+								eq(tables.repository.githubInstallationId, installation.id),
+							);
 
 						// Delete installation record
 						await db
-							.delete(tables.installation)
-							.where(eq(tables.installation.id, installation.id));
+							.delete(tables.githubInstallation)
+							.where(eq(tables.githubInstallation.id, installation.id));
 
 						logger.info(
 							"Installation deleted and repositories marked as removed",
@@ -512,22 +515,22 @@ githubWebhook.post("/webhook", async (c) => {
 				} else if (action === "suspend") {
 					// Mark installation as suspended
 					await db
-						.update(tables.installation)
+						.update(tables.githubInstallation)
 						.set({ suspendedAt: new Date() })
 						.where(
 							eq(
-								tables.installation.githubInstallationId,
+								tables.githubInstallation.githubInstallationId,
 								installationPayload.installation.id,
 							),
 						);
 				} else if (action === "unsuspend") {
 					// Remove suspension
 					await db
-						.update(tables.installation)
+						.update(tables.githubInstallation)
 						.set({ suspendedAt: null })
 						.where(
 							eq(
-								tables.installation.githubInstallationId,
+								tables.githubInstallation.githubInstallationId,
 								installationPayload.installation.id,
 							),
 						);

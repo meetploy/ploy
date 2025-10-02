@@ -294,17 +294,19 @@ repositories.openapi(getInstallationStatus, async (c) => {
 			return c.json({ error: "Repository not found" }, 404);
 		}
 
-		let installation: typeof tables.installation.$inferSelect | undefined;
-		if (repository.installationId) {
+		let installation: typeof tables.githubInstallation.$inferSelect | undefined;
+		if (repository.githubInstallationId) {
 			const result = await db
 				.select()
-				.from(tables.installation)
-				.where(eq(tables.installation.id, repository.installationId))
+				.from(tables.githubInstallation)
+				.where(
+					eq(tables.githubInstallation.id, repository.githubInstallationId),
+				)
 				.limit(1);
 			installation = result[0];
 		}
 
-		const hasInstallation = !!repository.installationId && !!installation;
+		const hasInstallation = !!repository.githubInstallationId && !!installation;
 		const installationActive = hasInstallation && !installation?.suspendedAt;
 
 		return c.json(

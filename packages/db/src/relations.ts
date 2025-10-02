@@ -13,9 +13,9 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.user.id,
 			to: r.repository.userId,
 		}),
-		installations: r.many.installation({
+		githubInstallations: r.many.githubInstallation({
 			from: r.user.id,
-			to: r.installation.userId,
+			to: r.githubInstallation.userId,
 		}),
 	},
 	organization: {
@@ -53,9 +53,9 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.repository.userId,
 			to: r.user.id,
 		}),
-		installation: r.one.installation({
-			from: r.repository.installationId,
-			to: r.installation.id,
+		githubInstallation: r.one.githubInstallation({
+			from: r.repository.githubInstallationId,
+			to: r.githubInstallation.id,
 		}),
 		projects: r.many.project({
 			from: r.repository.id,
@@ -70,14 +70,14 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.deployment.repositoryId,
 		}),
 	},
-	installation: {
+	githubInstallation: {
 		user: r.one.user({
-			from: r.installation.userId,
+			from: r.githubInstallation.userId,
 			to: r.user.id,
 		}),
 		repositories: r.many.repository({
-			from: r.installation.id,
-			to: r.repository.installationId,
+			from: r.githubInstallation.id,
+			to: r.repository.githubInstallationId,
 		}),
 	},
 	githubWebhook: {
