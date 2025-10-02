@@ -1,82 +1,94 @@
-"use client";
-
 import { GitCommit, ExternalLink } from "lucide-react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 
-import { useDashboardContext } from "@/lib/dashboard-context";
-import { useApi } from "@/lib/fetch-client";
+import { fetchServerData } from "@/lib/server-api";
 
-export default function DeploymentsPage() {
-	const { selectedProject } = useDashboardContext();
-	const api = useApi();
+export const dynamic = "force-dynamic";
 
-	const repositoryId = selectedProject?.repositoryId;
-
-	// Fetch deployments for the repository
-	const { data, isLoading, error } = api.useQuery(
-		"get",
-		"/deployments",
-		{
-			params: {
-				query: {
-					repositoryId: repositoryId || "",
-				},
-			},
-		},
-		{
-			enabled: !!repositoryId,
-		},
-	);
-
-	const getStatusDisplay = (status: string) => {
-		switch (status) {
-			case "success":
-				return {
-					color:
-						"bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
-					label: "Success",
-					icon: "✓",
-				};
-			case "failure":
-				return {
-					color: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
-					label: "Failed",
-					icon: "✗",
-				};
-			case "pending":
-			case "syncing":
-			case "building":
-			case "uploading":
-				return {
-					color:
-						"bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
-					label: "In Progress",
-					icon: "⟳",
-				};
-			default:
-				return {
-					color:
-						"bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200",
-					label: status,
-					icon: "•",
-				};
-		}
+interface Deployment {
+	id: string;
+	repositoryId: string;
+	commitSha: string;
+	status: string;
+	errorMessage: string | null;
+	filesProcessed: number;
+	uploadedFiles: number;
+	baseUrl: string | null;
+	createdAt: string;
+	repository: {
+		id: string;
+		name: string;
+		fullName: string;
 	};
+}
 
-	if (isLoading) {
-		return (
-			<div className="space-y-4">
-				<div className="flex items-center justify-between">
-					<h1 className="text-2xl font-bold">Deployments</h1>
-				</div>
-				<div className="text-sm text-muted-foreground">
-					Loading deployments...
-				</div>
-			</div>
-		);
+interface DeploymentsResponse {
+	deployments: Deployment[];
+	total: number;
+	limit: number;
+	offset: number;
+}
+
+const getStatusDisplay = (status: string) => {
+	switch (status) {
+		case "success":
+			return {
+				color:
+					"bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+				label: "Success",
+				icon: "✓",
+			};
+		case "failure":
+			return {
+				color: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+				label: "Failed",
+				icon: "✗",
+			};
+		case "pending":
+		case "syncing":
+		case "building":
+		case "uploading":
+			return {
+				color:
+					"bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
+				label: "In Progress",
+				icon: "⟳",
+			};
+		default:
+			return {
+				color: "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200",
+				label: status,
+				icon: "•",
+			};
+	}
+};
+
+export default async function DeploymentsPage({
+	params,
+}: {
+	params: Promise<{ orgId: string; projectId: string }>;
+}) {
+	const { projectId } = await params;
+
+	// Fetch project to get repository ID
+	const projectData = await fetchServerData<{
+		project: { id: string; repositoryId: string };
+	} | null>("GET", `/projects/${projectId}` as any);
+
+	if (!projectData) {
+		redirect("/login");
 	}
 
-	if (error) {
+	const repositoryId = projectData.project.repositoryId;
+
+	// Fetch deployments for the repository
+	const data = await fetchServerData<DeploymentsResponse | null>(
+		"GET",
+		`/deployments?repositoryId=${repositoryId}` as any,
+	);
+
+	if (!data) {
 		return (
 			<div className="space-y-4">
 				<div className="flex items-center justify-between">
@@ -95,7 +107,7 @@ export default function DeploymentsPage() {
 				<h1 className="text-2xl font-bold">Deployments</h1>
 			</div>
 
-			{!data?.deployments || data.deployments.length === 0 ? (
+			{!data.deployments || data.deployments.length === 0 ? (
 				<div className="rounded-lg border bg-card p-8 text-center">
 					<GitCommit className="mx-auto h-12 w-12 text-muted-foreground" />
 					<h3 className="mt-4 text-lg font-medium">No deployments yet</h3>
@@ -145,7 +157,6 @@ export default function DeploymentsPage() {
 												target="_blank"
 												rel="noopener noreferrer"
 												className="flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
-												onClick={(e) => e.stopPropagation()}
 											>
 												<ExternalLink className="h-3 w-3" />
 												View Site

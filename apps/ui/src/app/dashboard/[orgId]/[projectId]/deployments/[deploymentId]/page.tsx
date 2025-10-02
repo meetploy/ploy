@@ -1,83 +1,84 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { useParams } from "next/navigation";
+import { fetchServerData } from "@/lib/server-api";
 
-import { useApi } from "@/lib/fetch-client";
+export const dynamic = "force-dynamic";
 
-export default function DeploymentDetailPage() {
-	const params = useParams();
-	const deploymentId = params.deploymentId as string;
-	const api = useApi();
+interface Deployment {
+	id: string;
+	repositoryId: string;
+	commitSha: string;
+	status: string;
+	errorMessage: string | null;
+	filesProcessed: number;
+	uploadedFiles: number;
+	baseUrl: string | null;
+	buildLogs: string | null;
+	createdAt: string;
+	updatedAt: string;
+	startedAt: string | null;
+	completedAt: string | null;
+	repository: {
+		id: string;
+		name: string;
+		fullName: string;
+	};
+}
 
-	const { data, isLoading, error } = api.useQuery(
-		"get",
-		"/deployments/{deploymentId}",
-		{
-			params: {
-				path: { deploymentId },
-			},
-		},
-		{
-			enabled: !!deploymentId,
-		},
+interface DeploymentResponse {
+	deployment: Deployment;
+}
+
+const getStatusDisplay = (status: string) => {
+	switch (status) {
+		case "success":
+			return {
+				color: "text-green-600 dark:text-green-400",
+				bgColor: "bg-green-50 dark:bg-green-950",
+				label: "Success",
+				icon: "✓",
+			};
+		case "failure":
+			return {
+				color: "text-red-600 dark:text-red-400",
+				bgColor: "bg-red-50 dark:bg-red-950",
+				label: "Failed",
+				icon: "✗",
+			};
+		case "pending":
+		case "syncing":
+		case "building":
+		case "uploading":
+			return {
+				color: "text-yellow-600 dark:text-yellow-400",
+				bgColor: "bg-yellow-50 dark:bg-yellow-950",
+				label: "In Progress",
+				icon: "⟳",
+			};
+		default:
+			return {
+				color: "text-muted-foreground",
+				bgColor: "bg-muted",
+				label: status,
+				icon: "•",
+			};
+	}
+};
+
+export default async function DeploymentDetailPage({
+	params,
+}: {
+	params: Promise<{ deploymentId: string }>;
+}) {
+	const { deploymentId } = await params;
+
+	const data = await fetchServerData<DeploymentResponse | null>(
+		"GET",
+		`/deployments/${deploymentId}` as any,
 	);
 
-	const getStatusDisplay = (status: string) => {
-		switch (status) {
-			case "success":
-				return {
-					color: "text-green-600 dark:text-green-400",
-					bgColor: "bg-green-50 dark:bg-green-950",
-					label: "Success",
-					icon: "✓",
-				};
-			case "failure":
-				return {
-					color: "text-red-600 dark:text-red-400",
-					bgColor: "bg-red-50 dark:bg-red-950",
-					label: "Failed",
-					icon: "✗",
-				};
-			case "pending":
-			case "syncing":
-			case "building":
-			case "uploading":
-				return {
-					color: "text-yellow-600 dark:text-yellow-400",
-					bgColor: "bg-yellow-50 dark:bg-yellow-950",
-					label: "In Progress",
-					icon: "⟳",
-				};
-			default:
-				return {
-					color: "text-muted-foreground",
-					bgColor: "bg-muted",
-					label: status,
-					icon: "•",
-				};
-		}
-	};
-
-	if (isLoading) {
-		return (
-			<div className="space-y-4">
-				<h1 className="text-2xl font-bold">Build Details</h1>
-				<div className="text-sm text-muted-foreground">
-					Loading deployment...
-				</div>
-			</div>
-		);
-	}
-
-	if (error || !data) {
-		return (
-			<div className="space-y-4">
-				<h1 className="text-2xl font-bold">Build Details</h1>
-				<div className="text-sm text-red-600 dark:text-red-400">
-					Failed to load deployment details. Please try again later.
-				</div>
-			</div>
-		);
+	if (!data) {
+		redirect("/login");
 	}
 
 	const { deployment } = data;
