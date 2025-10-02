@@ -210,6 +210,9 @@ export const repository = pgTable(
 		userId: text()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
+		installationId: text().references(() => installation.id, {
+			onDelete: "set null",
+		}),
 		status: text({
 			enum: ["active", "archived", "removed"],
 		})
@@ -222,6 +225,7 @@ export const repository = pgTable(
 		index("repository_user_id_idx").on(table.userId),
 		index("repository_github_id_idx").on(table.githubId),
 		index("repository_full_name_idx").on(table.fullName),
+		index("repository_installation_id_idx").on(table.installationId),
 	],
 );
 
@@ -296,13 +300,32 @@ export const githubWebhook = pgTable(
 	],
 );
 
-export const installation = pgTable("installation", {
-	id: text().primaryKey().$defaultFn(shortid),
-	createdAt: timestamp().notNull().defaultNow(),
-	updatedAt: timestamp()
-		.notNull()
-		.defaultNow()
-		.$onUpdate(() => new Date()),
-	uuid: text().notNull().unique(),
-	type: text().notNull(), // e.g., "self-host", "cloud"
-});
+export const installation = pgTable(
+	"installation",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		uuid: text().notNull().unique(),
+		type: text().notNull(), // e.g., "self-host", "cloud"
+		githubInstallationId: integer().unique(),
+		userId: text().references(() => user.id, { onDelete: "cascade" }),
+		githubAccountId: text(),
+		githubAccountLogin: text(),
+		appId: integer(),
+		appSlug: text(),
+		targetType: text(),
+		permissions: jsonb(),
+		events: jsonb(),
+		suspendedAt: timestamp(),
+	},
+	(table) => [
+		index("installation_user_id_idx").on(table.userId),
+		index("installation_github_installation_id_idx").on(
+			table.githubInstallationId,
+		),
+	],
+);

@@ -212,3 +212,121 @@ repositories.patch("/:repositoryId", async (c) => {
 		return c.json({ error: "Internal server error" }, 500);
 	}
 });
+
+const getInstallationStatus = createRoute({
+	method: "get",
+	path: "/{repositoryId}/installation",
+	request: {
+		params: z.object({
+			repositoryId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						repositoryId: z.string(),
+						hasInstallation: z.boolean(),
+						installationActive: z.boolean(),
+						installation: z
+							.object({
+								id: z.string(),
+								githubInstallationId: z.number().nullable(),
+								suspended: z.boolean(),
+							})
+							.nullable(),
+					}),
+				},
+			},
+			description: "Installation status retrieved successfully.",
+		},
+		400: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						error: z.string(),
+					}),
+				},
+			},
+			description: "Repository ID is required.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						error: z.string(),
+					}),
+				},
+			},
+			description: "Repository not found.",
+		},
+		500: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						error: z.string(),
+					}),
+				},
+			},
+			description: "Internal server error.",
+		},
+	},
+});
+
+repositories.openapi(getInstallationStatus, async (c) => {
+	const user = c.get("user");
+	const { repositoryId } = c.req.valid("param");
+
+	try {
+		const [repository] = await db
+			.select()
+			.from(tables.repository)
+			.where(
+				and(
+					eq(tables.repository.id, repositoryId),
+					eq(tables.repository.userId, user!.id),
+				),
+			)
+			.limit(1);
+
+		if (!repository) {
+			return c.json({ error: "Repository not found" }, 404);
+		}
+
+		let installation: typeof tables.installation.$inferSelect | undefined;
+		if (repository.installationId) {
+			const result = await db
+				.select()
+				.from(tables.installation)
+				.where(eq(tables.installation.id, repository.installationId))
+				.limit(1);
+			installation = result[0];
+		}
+
+		const hasInstallation = !!repository.installationId && !!installation;
+		const installationActive = hasInstallation && !installation?.suspendedAt;
+
+		return c.json(
+			{
+				repositoryId: repository.id,
+				hasInstallation,
+				installationActive,
+				installation: installation
+					? {
+							id: installation.id,
+							githubInstallationId: installation.githubInstallationId,
+							suspended: !!installation.suspendedAt,
+						}
+					: null,
+			},
+			200,
+		);
+	} catch (error) {
+		logger.error(
+			"Failed to get installation status",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return c.json({ error: "Internal server error" }, 500);
+	}
+});

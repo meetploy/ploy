@@ -7,7 +7,12 @@ import { db, eq, and, tables } from "@doku/db";
 import { logger } from "@doku/logger";
 
 import type { ServerTypes } from "@/vars.js";
-import type { PushEvent, RepositoryEvent } from "@octokit/webhooks-types";
+import type {
+	PushEvent,
+	RepositoryEvent,
+	InstallationEvent,
+	InstallationRepositoriesEvent,
+} from "@octokit/webhooks-types";
 
 const webhooks = new Webhooks({
 	secret: process.env.GITHUB_WEBHOOK_SECRET || "your-webhook-secret",
@@ -83,9 +88,66 @@ async function findUserByGitHubAccount(
 	}
 }
 
+async function upsertInstallation(
+	installationData: any,
+	userId: string,
+): Promise<string> {
+	try {
+		const [existing] = await db
+			.select()
+			.from(tables.installation)
+			.where(
+				eq(
+					tables.installation.githubInstallationId,
+					installationData.id || installationData.installation.id,
+				),
+			)
+			.limit(1);
+
+		const installation = installationData.installation || installationData;
+		const installationRecord = {
+			uuid: `github-${installation.id}`,
+			githubInstallationId: installation.id,
+			userId,
+			githubAccountId: installation.account.id.toString(),
+			githubAccountLogin: installation.account.login,
+			appId: installation.app_id,
+			appSlug: installation.app_slug,
+			targetType: installation.target_type,
+			permissions: installation.permissions || {},
+			events: installation.events || [],
+			suspendedAt: installation.suspended_at
+				? new Date(installation.suspended_at)
+				: null,
+			type: "github",
+		};
+
+		if (existing) {
+			await db
+				.update(tables.installation)
+				.set(installationRecord)
+				.where(eq(tables.installation.id, existing.id));
+			return existing.id;
+		} else {
+			const [newInstallation] = await db
+				.insert(tables.installation)
+				.values(installationRecord)
+				.returning();
+			return newInstallation.id;
+		}
+	} catch (error) {
+		logger.error(
+			"Failed to upsert installation",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw error;
+	}
+}
+
 async function upsertRepository(
 	repoData: any,
 	userId: string,
+	installationId?: string,
 ): Promise<string> {
 	const repositoryData = {
 		githubId: repoData.id,
@@ -104,6 +166,7 @@ async function upsertRepository(
 		sshUrl: repoData.ssh_url || `git@github.com:${repoData.full_name}.git`,
 		pushedAt: repoData.pushed_at ? new Date(repoData.pushed_at) : null,
 		userId,
+		installationId: installationId || null,
 		lastSyncAt: new Date(),
 	};
 
@@ -265,15 +328,18 @@ githubWebhook.post("/webhook", async (c) => {
 
 		// For installation_repositories events, handle multiple repositories
 		if (eventType === "installation_repositories" && payload.installation) {
+			const instPayload = payload as InstallationRepositoriesEvent;
 			// Find user by GitHub installation account
-			userId = await findUserByGitHubAccount(payload.installation.account.id);
+			userId = await findUserByGitHubAccount(
+				instPayload.installation.account.id,
+			);
 
 			if (!userId) {
 				logger.warn(
 					"Installation account not found or not associated with user",
 					{
-						accountId: payload.installation.account.id,
-						login: payload.installation.account.login,
+						accountId: instPayload.installation.account.id,
+						login: instPayload.installation.account.login,
 						deliveryId,
 						eventType,
 					},
@@ -281,10 +347,16 @@ githubWebhook.post("/webhook", async (c) => {
 				return c.json({ error: "Installation account not found" }, 404);
 			}
 
+			// Upsert installation record
+			const installationId = await upsertInstallation(instPayload, userId);
+
 			// Process added repositories
-			if (payload.repositories_added && payload.repositories_added.length > 0) {
-				for (const repo of payload.repositories_added) {
-					const repoId = await upsertRepository(repo, userId);
+			if (
+				instPayload.repositories_added &&
+				instPayload.repositories_added.length > 0
+			) {
+				for (const repo of instPayload.repositories_added) {
+					const repoId = await upsertRepository(repo, userId, installationId);
 					if (!repositoryId) {
 						repositoryId = repoId; // Use the first repository for webhook storage
 					}
@@ -293,10 +365,10 @@ githubWebhook.post("/webhook", async (c) => {
 
 			// Process removed repositories (mark as removed)
 			if (
-				payload.repositories_removed &&
-				payload.repositories_removed.length > 0
+				instPayload.repositories_removed &&
+				instPayload.repositories_removed.length > 0
 			) {
-				for (const repo of payload.repositories_removed) {
+				for (const repo of instPayload.repositories_removed) {
 					try {
 						const [existingRepo] = await db
 							.select()
@@ -307,7 +379,11 @@ githubWebhook.post("/webhook", async (c) => {
 						if (existingRepo) {
 							await db
 								.update(tables.repository)
-								.set({ status: "removed", lastSyncAt: new Date() })
+								.set({
+									status: "removed",
+									lastSyncAt: new Date(),
+									installationId: null,
+								})
 								.where(eq(tables.repository.id, existingRepo.id));
 
 							if (!repositoryId) {
@@ -350,6 +426,115 @@ githubWebhook.post("/webhook", async (c) => {
 
 		// Handle specific event types
 		switch (eventType) {
+			case "installation": {
+				const installationPayload = payload as InstallationEvent;
+				const action = installationPayload.action;
+
+				logger.info("Processing installation event", {
+					action,
+					installationId: installationPayload.installation.id,
+					account: installationPayload.installation.account.login,
+					deliveryId,
+				});
+
+				// Find user by GitHub account
+				userId = await findUserByGitHubAccount(
+					installationPayload.installation.account.id,
+				);
+
+				if (!userId) {
+					logger.warn("Installation account not found", {
+						accountId: installationPayload.installation.account.id,
+						login: installationPayload.installation.account.login,
+					});
+					return c.json({ error: "Installation account not found" }, 404);
+				}
+
+				if (action === "created") {
+					// Create installation record
+					const installationId = await upsertInstallation(
+						installationPayload,
+						userId,
+					);
+
+					// Process all repositories in the installation
+					if (
+						installationPayload.repositories &&
+						installationPayload.repositories.length > 0
+					) {
+						for (const repo of installationPayload.repositories) {
+							const repoId = await upsertRepository(
+								repo,
+								userId,
+								installationId,
+							);
+							if (!repositoryId) {
+								repositoryId = repoId;
+							}
+						}
+					}
+				} else if (action === "deleted") {
+					// Mark all repositories as removed
+					const [installation] = await db
+						.select()
+						.from(tables.installation)
+						.where(
+							eq(
+								tables.installation.githubInstallationId,
+								installationPayload.installation.id,
+							),
+						)
+						.limit(1);
+
+					if (installation) {
+						await db
+							.update(tables.repository)
+							.set({
+								status: "removed",
+								lastSyncAt: new Date(),
+								installationId: null,
+							})
+							.where(eq(tables.repository.installationId, installation.id));
+
+						// Delete installation record
+						await db
+							.delete(tables.installation)
+							.where(eq(tables.installation.id, installation.id));
+
+						logger.info(
+							"Installation deleted and repositories marked as removed",
+							{
+								installationId: installation.id,
+								githubInstallationId: installationPayload.installation.id,
+							},
+						);
+					}
+				} else if (action === "suspend") {
+					// Mark installation as suspended
+					await db
+						.update(tables.installation)
+						.set({ suspendedAt: new Date() })
+						.where(
+							eq(
+								tables.installation.githubInstallationId,
+								installationPayload.installation.id,
+							),
+						);
+				} else if (action === "unsuspend") {
+					// Remove suspension
+					await db
+						.update(tables.installation)
+						.set({ suspendedAt: null })
+						.where(
+							eq(
+								tables.installation.githubInstallationId,
+								installationPayload.installation.id,
+							),
+						);
+				}
+				break;
+			}
+
 			case "push": {
 				const pushPayload = payload as PushEvent;
 				logger.info("Processing push event", {

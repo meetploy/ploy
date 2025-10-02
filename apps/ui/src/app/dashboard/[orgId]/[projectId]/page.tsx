@@ -50,6 +50,22 @@ export default function Dashboard() {
 
 	const repository = repositoryData?.repository;
 
+	// Fetch installation status
+	const { data: installationData } = api.useQuery(
+		"get",
+		"/repositories/{repositoryId}/installation",
+		{
+			params: {
+				path: {
+					repositoryId: repositoryId || "",
+				},
+			},
+		},
+		{
+			enabled: !!repositoryId,
+		},
+	);
+
 	// Fetch latest 3 deployments with auto-refresh every 5s
 	const { data: deploymentsData } = api.useQuery(
 		"get",
@@ -136,6 +152,54 @@ export default function Dashboard() {
 						)}
 					</div>
 				</div>
+
+				{!repositoryId && (
+					<Alert>
+						<AlertTriangle className="h-4 w-4" />
+						<AlertTitle>No Repository Connected</AlertTitle>
+						<AlertDescription>
+							This project is not connected to a GitHub repository. Connect a
+							repository to enable documentation syncing.
+						</AlertDescription>
+					</Alert>
+				)}
+
+				{repositoryId &&
+					installationData &&
+					!installationData.hasInstallation && (
+						<Card className="border-yellow-500 bg-yellow-50 dark:bg-yellow-950">
+							<CardHeader>
+								<CardTitle className="flex items-center gap-2">
+									<AlertTriangle className="h-5 w-5 text-yellow-600" />
+									GitHub App Installation Required
+								</CardTitle>
+								<CardDescription className="text-yellow-800 dark:text-yellow-200">
+									To enable automatic documentation syncing, you need to install
+									the Doku GitHub App on this repository.
+								</CardDescription>
+							</CardHeader>
+							<CardContent className="space-y-4">
+								<div className="text-sm text-yellow-800 dark:text-yellow-200">
+									<p className="mb-2">The GitHub App allows Doku to:</p>
+									<ul className="list-disc list-inside space-y-1">
+										<li>Automatically sync your documentation files</li>
+										<li>Trigger builds when you push changes</li>
+										<li>Monitor repository events for updates</li>
+									</ul>
+								</div>
+								<Button asChild>
+									<a
+										href={`https://github.com/apps/${process.env.NEXT_PUBLIC_GITHUB_APP_NAME || "doku-test"}/installations/new`}
+										target="_blank"
+										rel="noopener noreferrer"
+									>
+										<Github className="mr-2 h-4 w-4" />
+										Install GitHub App
+									</a>
+								</Button>
+							</CardContent>
+						</Card>
+					)}
 
 				{repository?.status === "removed" && (
 					<Alert variant="destructive">
