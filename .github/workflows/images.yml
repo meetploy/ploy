@@ -52,12 +52,16 @@ jobs:
     if: |
       (github.event_name != 'pull_request' && needs.setup.result == 'success') ||
       (github.event_name == 'pull_request')
-    runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    # ARM builds disabled - uncomment line below and update platform matrix to re-enable
+    # runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         app: [api, gateway, playground, ui, docs, worker]
-        platform: ${{ github.event_name == 'pull_request' && fromJSON('["linux/amd64"]') || fromJSON('["linux/amd64", "linux/arm64"]') }}
+        # ARM builds disabled - to re-enable, uncomment line below and comment out the line after it
+        # platform: ${{ github.event_name == 'pull_request' && fromJSON('["linux/amd64"]') || fromJSON('["linux/amd64", "linux/arm64"]') }}
+        platform: ["linux/amd64"]
     permissions:
       contents: read
       packages: write
@@ -221,11 +225,15 @@ jobs:
     if: |
       (github.event_name != 'pull_request' && needs.setup.result == 'success') ||
       (github.event_name == 'pull_request')
-    runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    # ARM builds disabled - uncomment line below and update platform matrix to re-enable
+    # runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ github.event_name == 'pull_request' && fromJSON('["linux/amd64"]') || fromJSON('["linux/amd64", "linux/arm64"]') }}
+        # ARM builds disabled - to re-enable, uncomment line below and comment out the line after it
+        # platform: ${{ github.event_name == 'pull_request' && fromJSON('["linux/amd64"]') || fromJSON('["linux/amd64", "linux/arm64"]') }}
+        platform: ["linux/amd64"]
     permissions:
       contents: read
       packages: write
