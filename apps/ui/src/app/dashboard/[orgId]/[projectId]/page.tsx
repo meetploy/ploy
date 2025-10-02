@@ -33,7 +33,7 @@ export default function Dashboard() {
 	const repositoryId = selectedProject?.repositoryId;
 
 	// Fetch repository details
-	const { data: repository } = api.useQuery(
+	const { data: repositoryData } = api.useQuery(
 		"get",
 		"/repositories/{repositoryId}",
 		{
@@ -48,7 +48,9 @@ export default function Dashboard() {
 		},
 	);
 
-	// Fetch latest 3 deployments
+	const repository = repositoryData?.repository;
+
+	// Fetch latest 3 deployments with auto-refresh every 5s
 	const { data: deploymentsData } = api.useQuery(
 		"get",
 		"/deployments",
@@ -62,6 +64,7 @@ export default function Dashboard() {
 		},
 		{
 			enabled: !!repositoryId,
+			refetchInterval: 5000,
 		},
 	);
 
@@ -204,10 +207,10 @@ export default function Dashboard() {
 										}
 									>
 										{lastBuildStatus === "success"
-											? "✓"
+											? "✓ Success"
 											: lastBuildStatus === "failure"
-												? "✗"
-												: "⟳"}
+												? "✗ Failed"
+												: "⟳ Building"}
 									</span>
 								) : (
 									"Never"
@@ -242,6 +245,22 @@ export default function Dashboard() {
 									>
 										<ExternalLink className="mr-2 h-4 w-4" />
 										Visit Documentation Site
+									</a>
+								</Button>
+							)}
+							{repository?.url && (
+								<Button
+									asChild
+									variant="outline"
+									className="w-full justify-start"
+								>
+									<a
+										href={repository.url}
+										target="_blank"
+										rel="noopener noreferrer"
+									>
+										<Github className="mr-2 h-4 w-4" />
+										View Repository
 									</a>
 								</Button>
 							)}

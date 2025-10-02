@@ -53,10 +53,6 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.repository.id,
 			to: r.project.repositoryId,
 		}),
-		files: r.many.repositoryFile({
-			from: r.repository.id,
-			to: r.repositoryFile.repositoryId,
-		}),
 		webhooks: r.many.githubWebhook({
 			from: r.repository.id,
 			to: r.githubWebhook.repositoryId,
@@ -64,12 +60,6 @@ export const relations = defineRelations(schema, (r) => ({
 		deployments: r.many.deployment({
 			from: r.repository.id,
 			to: r.deployment.repositoryId,
-		}),
-	},
-	repositoryFile: {
-		repository: r.one.repository({
-			from: r.repositoryFile.repositoryId,
-			to: r.repository.id,
 		}),
 	},
 	githubWebhook: {

@@ -93,17 +93,6 @@ async function seed() {
 		.set({ repositoryId: "test-repo-id" })
 		.where(eq(tables.project.id, "test-project-id"));
 
-	// Insert sample repository file
-	await upsert(tables.repositoryFile, {
-		id: "test-file-id",
-		repositoryId: "test-repo-id",
-		path: "docs/getting-started.mdx",
-		name: "getting-started.mdx",
-		sha: "abc123def456",
-		content: "# Getting Started\n\nWelcome to our documentation!",
-		lastModified: new Date(),
-	});
-
 	// Cleanup all connections
 	await Promise.all([closeDatabase(), closeCachedDatabase()]);
 

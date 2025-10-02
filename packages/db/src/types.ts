@@ -48,5 +48,4 @@ export type User = InferSelectModel<typeof tables.user>;
 export type Organization = InferSelectModel<typeof tables.organization>;
 export type Project = InferSelectModel<typeof tables.project>;
 export type Repository = InferSelectModel<typeof tables.repository>;
-export type RepositoryFile = InferSelectModel<typeof tables.repositoryFile>;
 export type Account = InferSelectModel<typeof tables.account>;

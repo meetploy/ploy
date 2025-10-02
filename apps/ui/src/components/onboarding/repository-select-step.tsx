@@ -64,7 +64,10 @@ export function RepositorySelectStep({
 	const currentOrganization = selectedOrganization || fallbackOrganization;
 
 	const createOrgMutation = api.useMutation("post", "/orgs");
-	const createProjectMutation = api.useMutation("post", "/projects" as any);
+	const createProjectMutation = api.useMutation(
+		"post",
+		"/projects/documentation",
+	);
 
 	const handleRepositoryCreate = async (repo: Repository) => {
 		posthog.capture("repository_created", {
@@ -111,7 +114,7 @@ export function RepositorySelectStep({
 		try {
 			// Create documentation project
 			const projectData: CreateProjectData = {
-				name: `${repo.name} Documentation`,
+				name: repo.name,
 				organizationId: organizationToUse.id,
 				repositoryId: repo.id.toString(),
 				description: repo.description || `Documentation for ${repo.full_name}`,

@@ -82,7 +82,7 @@ export function RepositorySelector({
 				query: {
 					search: searchQuery || undefined,
 					per_page: "30",
-					source: "database",
+					source: "github",
 				},
 			},
 		} as any,

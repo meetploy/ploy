@@ -445,15 +445,28 @@ projects.openapi(createProject, async (c) => {
 					if (commits.length > 0) {
 						const commitSha = commits[0].sha;
 
+						// Create pending deployment
+						const [deployment] = await db
+							.insert(tables.deployment)
+							.values({
+								repositoryId: internalRepositoryId,
+								commitSha,
+								status: "pending",
+								startedAt: new Date(),
+							})
+							.returning();
+
 						await publishToQueue(DEPLOYMENT_QUEUE, {
 							repositoryId: internalRepositoryId,
 							commitSha,
+							deploymentId: deployment.id,
 						});
 
 						logger.info("Initial deployment triggered for project", {
 							projectId: newProject.id,
 							repositoryId: internalRepositoryId,
 							commitSha,
+							deploymentId: deployment.id,
 						});
 					}
 				}
@@ -679,12 +692,99 @@ projects.openapi(createDocumentationProject, async (c) => {
 	});
 
 	if (!repository) {
-		// If repository doesn't exist in our system, we'll need to create it
-		// For now, we'll return an error - in a real implementation, you'd fetch from GitHub API
-		throw new HTTPException(404, {
-			message:
-				"Repository not found in our system. Please connect it first through GitHub integration.",
-		});
+		// If repository doesn't exist in our system, fetch it from GitHub and create it
+		const token = await getGitHubToken(user.id);
+		if (!token) {
+			throw new HTTPException(401, {
+				message: "GitHub account not connected",
+			});
+		}
+
+		const octokit = new Octokit({ auth: token });
+
+		try {
+			// Fetch repository details from GitHub by paginating through all repos
+			let githubRepo = null;
+			let page = 1;
+			const perPage = 100;
+
+			while (!githubRepo) {
+				const { data: repos } =
+					await octokit.rest.repos.listForAuthenticatedUser({
+						visibility: "all",
+						per_page: perPage,
+						page,
+					});
+
+				if (repos.length === 0) {
+					// No more repos to fetch
+					break;
+				}
+
+				githubRepo = repos.find((r) => r.id === parseInt(repositoryId, 10));
+
+				if (!githubRepo && repos.length < perPage) {
+					// We've fetched all repos and didn't find it
+					break;
+				}
+
+				page++;
+			}
+
+			if (!githubRepo) {
+				throw new HTTPException(404, {
+					message: "Repository not found in your GitHub account",
+				});
+			}
+
+			// Create the repository in our system
+			const repositoryData = {
+				githubId: githubRepo.id,
+				name: githubRepo.name,
+				fullName: githubRepo.full_name,
+				description: githubRepo.description,
+				private: githubRepo.private,
+				defaultBranch: githubRepo.default_branch,
+				language: githubRepo.language,
+				stargazersCount: githubRepo.stargazers_count,
+				forksCount: githubRepo.forks_count,
+				openIssuesCount: githubRepo.open_issues_count,
+				url: githubRepo.html_url,
+				cloneUrl: githubRepo.clone_url,
+				sshUrl: githubRepo.ssh_url,
+				pushedAt: githubRepo.pushed_at ? new Date(githubRepo.pushed_at) : null,
+				userId: user.id,
+				lastSyncAt: new Date(),
+			};
+
+			const [newRepo] = await db
+				.insert(tables.repository)
+				.values(repositoryData)
+				.onConflictDoUpdate({
+					target: tables.repository.githubId,
+					set: {
+						...repositoryData,
+						updatedAt: new Date(),
+					},
+				})
+				.returning();
+
+			repository = newRepo;
+
+			logger.info("Repository created in database", {
+				repositoryId: repository.id,
+				githubId: githubRepo.id,
+				fullName: githubRepo.full_name,
+			});
+		} catch (error) {
+			logger.error(
+				"Failed to fetch or create repository",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+			throw new HTTPException(500, {
+				message: "Failed to fetch repository from GitHub",
+			});
+		}
 	}
 
 	// Check if a project already exists for this repository
@@ -758,15 +858,28 @@ projects.openapi(createDocumentationProject, async (c) => {
 			if (commits.length > 0) {
 				const commitSha = commits[0].sha;
 
+				// Create pending deployment
+				const [deployment] = await db
+					.insert(tables.deployment)
+					.values({
+						repositoryId: repository.id,
+						commitSha,
+						status: "pending",
+						startedAt: new Date(),
+					})
+					.returning();
+
 				await publishToQueue(DEPLOYMENT_QUEUE, {
 					repositoryId: repository.id,
 					commitSha,
+					deploymentId: deployment.id,
 				});
 
 				logger.info("Initial deployment triggered for project", {
 					projectId: newProject.id,
 					repositoryId: repository.id,
 					commitSha,
+					deploymentId: deployment.id,
 				});
 			}
 		}

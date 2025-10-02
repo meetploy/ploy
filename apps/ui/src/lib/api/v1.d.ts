@@ -782,6 +782,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/repositories/{repositoryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    repositoryId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Repository retrieved successfully. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            repository: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                githubId: number;
+                                name: string;
+                                fullName: string;
+                                description: string | null;
+                                private: boolean;
+                                defaultBranch: string;
+                                language: string | null;
+                                stargazersCount: number;
+                                forksCount: number;
+                                openIssuesCount: number;
+                                url: string;
+                                cloneUrl: string;
+                                sshUrl: string;
+                                pushedAt: string | null;
+                                userId: string;
+                                /** @enum {string} */
+                                status: "active" | "archived" | "removed";
+                                syncEnabled: boolean;
+                                lastSyncAt: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Repository not found. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Internal server error. */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/deployments/{deploymentId}": {
         parameters: {
             query?: never;
@@ -899,6 +983,98 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/github/repositories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        description?: string;
+                        /** @default false */
+                        private?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Repository created successfully. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            createdAt: string;
+                            updatedAt: string;
+                            githubId: number;
+                            name: string;
+                            fullName: string;
+                            description: string | null;
+                            private: boolean;
+                            defaultBranch: string;
+                            language: string | null;
+                            stargazersCount: number;
+                            forksCount: number;
+                            openIssuesCount: number;
+                            url: string;
+                            cloneUrl: string;
+                            sshUrl: string;
+                            pushedAt: string | null;
+                            userId: string;
+                            /** @enum {string} */
+                            status: "active" | "archived" | "removed";
+                            syncEnabled: boolean;
+                            lastSyncAt: string | null;
+                            github_url: string;
+                            install_app_url: string;
+                        };
+                    };
+                };
+                /** @description Unauthorized. */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Failed to create repository. */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            details?: unknown;
+                        };
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;

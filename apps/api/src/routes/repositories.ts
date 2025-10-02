@@ -1,4 +1,5 @@
-import { OpenAPIHono } from "@hono/zod-openapi";
+import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { z } from "zod";
 
 import { db, eq, and, desc, tables } from "@doku/db";
 import { logger } from "@doku/logger";
@@ -6,6 +7,72 @@ import { logger } from "@doku/logger";
 import type { ServerTypes } from "@/vars.js";
 
 export const repositories = new OpenAPIHono<ServerTypes>();
+
+const repositorySchema = z.object({
+	id: z.string(),
+	createdAt: z.string(),
+	updatedAt: z.string(),
+	githubId: z.number(),
+	name: z.string(),
+	fullName: z.string(),
+	description: z.string().nullable(),
+	private: z.boolean(),
+	defaultBranch: z.string(),
+	language: z.string().nullable(),
+	stargazersCount: z.number(),
+	forksCount: z.number(),
+	openIssuesCount: z.number(),
+	url: z.string(),
+	cloneUrl: z.string(),
+	sshUrl: z.string(),
+	pushedAt: z.string().nullable(),
+	userId: z.string(),
+	status: z.enum(["active", "archived", "removed"]),
+	syncEnabled: z.boolean(),
+	lastSyncAt: z.string().nullable(),
+});
+
+const getRepository = createRoute({
+	method: "get",
+	path: "/{repositoryId}",
+	request: {
+		params: z.object({
+			repositoryId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						repository: repositorySchema,
+					}),
+				},
+			},
+			description: "Repository retrieved successfully.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						error: z.string(),
+					}),
+				},
+			},
+			description: "Repository not found.",
+		},
+		500: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						error: z.string(),
+					}),
+				},
+			},
+			description: "Internal server error.",
+		},
+	},
+});
 
 repositories.get("/", async (c) => {
 	const user = c.get("user");
@@ -60,9 +127,9 @@ repositories.get("/", async (c) => {
 	}
 });
 
-repositories.get("/:repositoryId", async (c) => {
+repositories.openapi(getRepository, async (c) => {
 	const user = c.get("user");
-	const repositoryId = c.req.param("repositoryId");
+	const { repositoryId } = c.req.valid("param");
 
 	try {
 		const [repository] = await db
@@ -80,13 +147,18 @@ repositories.get("/:repositoryId", async (c) => {
 			return c.json({ error: "Repository not found" }, 404);
 		}
 
-		return c.json({
-			...repository,
-			createdAt: repository.createdAt.toISOString(),
-			updatedAt: repository.updatedAt.toISOString(),
-			pushedAt: repository.pushedAt?.toISOString() || null,
-			lastSyncAt: repository.lastSyncAt?.toISOString() || null,
-		});
+		return c.json(
+			{
+				repository: {
+					...repository,
+					createdAt: repository.createdAt.toISOString(),
+					updatedAt: repository.updatedAt.toISOString(),
+					pushedAt: repository.pushedAt?.toISOString() || null,
+					lastSyncAt: repository.lastSyncAt?.toISOString() || null,
+				},
+			},
+			200,
+		);
 	} catch (error) {
 		logger.error(
 			"Failed to get repository",

@@ -24,6 +24,7 @@ const LOCK_DURATION_MINUTES = 5;
 interface DeploymentJob {
 	repositoryId: string;
 	commitSha: string;
+	deploymentId: string;
 	commits?: any[];
 }
 
@@ -254,14 +255,13 @@ async function countRepositoryFiles(
 }
 
 async function processDeploymentJob(job: DeploymentJob): Promise<void> {
-	const { repositoryId, commitSha } = job;
+	const { repositoryId, commitSha, deploymentId } = job;
 
 	logger.info("Processing deployment job", {
 		repositoryId,
 		commitSha,
+		deploymentId,
 	});
-
-	let deploymentId: string | null = null;
 
 	try {
 		// Get repository info
@@ -289,18 +289,13 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		const octokit = new Octokit({ auth: token });
 		const [owner, repo] = repository.fullName.split("/");
 
-		// Create deployment record
-		const [deployment] = await db
-			.insert(tables.deployment)
-			.values({
-				repositoryId,
-				commitSha,
+		// Update deployment status to syncing
+		await db
+			.update(tables.deployment)
+			.set({
 				status: "syncing",
-				startedAt: new Date(),
 			})
-			.returning();
-
-		deploymentId = deployment.id;
+			.where(eq(tables.deployment.id, deploymentId));
 
 		// Build deployment URL
 		const uiUrl = process.env.UI_URL || "http://localhost:3002";

@@ -1,34 +1,11 @@
+"use client";
+
 import { GitCommit, ExternalLink } from "lucide-react";
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { useParams } from "next/navigation";
 
-import { fetchServerData } from "@/lib/server-api";
-
-export const dynamic = "force-dynamic";
-
-interface Deployment {
-	id: string;
-	repositoryId: string;
-	commitSha: string;
-	status: string;
-	errorMessage: string | null;
-	filesProcessed: number;
-	uploadedFiles: number;
-	baseUrl: string | null;
-	createdAt: string;
-	repository: {
-		id: string;
-		name: string;
-		fullName: string;
-	};
-}
-
-interface DeploymentsResponse {
-	deployments: Deployment[];
-	total: number;
-	limit: number;
-	offset: number;
-}
+import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
 
 const getStatusDisplay = (status: string) => {
 	switch (status) {
@@ -64,29 +41,43 @@ const getStatusDisplay = (status: string) => {
 	}
 };
 
-export default async function DeploymentsPage({
-	params,
-}: {
-	params: Promise<{ orgId: string; projectId: string }>;
-}) {
-	const { projectId } = await params;
+export default function DeploymentsPage() {
+	const { selectedProject } = useDashboardContext();
+	const api = useApi();
+	const params = useParams();
+	const orgId = params.orgId as string;
+	const projectId = params.projectId as string;
 
-	// Fetch project to get repository ID
-	const projectData = await fetchServerData<{
-		project: { id: string; repositoryId: string };
-	} | null>("GET", `/projects/${projectId}` as any);
+	const repositoryId = selectedProject?.repositoryId;
 
-	if (!projectData) {
-		redirect("/login");
-	}
-
-	const repositoryId = projectData.project.repositoryId;
-
-	// Fetch deployments for the repository
-	const data = await fetchServerData<DeploymentsResponse | null>(
-		"GET",
-		`/deployments?repositoryId=${repositoryId}` as any,
+	// Fetch deployments with auto-refresh every 5s
+	const { data, isLoading } = api.useQuery(
+		"get",
+		"/deployments",
+		{
+			params: {
+				query: {
+					repositoryId: repositoryId || "",
+					limit: "50",
+				},
+			},
+		},
+		{
+			enabled: !!repositoryId,
+			refetchInterval: 5000,
+		},
 	);
+
+	if (isLoading) {
+		return (
+			<div className="space-y-4">
+				<div className="flex items-center justify-between">
+					<h1 className="text-2xl font-bold">Deployments</h1>
+				</div>
+				<div className="text-sm text-muted-foreground">Loading...</div>
+			</div>
+		);
+	}
 
 	if (!data) {
 		return (
@@ -122,7 +113,7 @@ export default async function DeploymentsPage({
 						return (
 							<Link
 								key={deployment.id}
-								href={`deployments/${deployment.id}`}
+								href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
 								className="block rounded-lg border bg-card p-6 transition-shadow hover:shadow-md"
 							>
 								<div className="flex items-start justify-between">
@@ -157,6 +148,7 @@ export default async function DeploymentsPage({
 												target="_blank"
 												rel="noopener noreferrer"
 												className="flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
+												onClick={(e) => e.stopPropagation()}
 											>
 												<ExternalLink className="h-3 w-3" />
 												View Site

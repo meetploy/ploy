@@ -205,6 +205,7 @@ async function createCommitStatus(
 export interface DeploymentJob {
 	repositoryId: string;
 	commitSha: string;
+	deploymentId: string;
 	commits?: any[];
 }
 
@@ -390,6 +391,17 @@ githubWebhook.post("/webhook", async (c) => {
 					const commitSha = pushPayload.after;
 
 					try {
+						// Create pending deployment
+						const [deployment] = await db
+							.insert(tables.deployment)
+							.values({
+								repositoryId,
+								commitSha,
+								status: "pending",
+								startedAt: new Date(),
+							})
+							.returning();
+
 						// Create pending status check
 						await createCommitStatus(
 							octokit,
@@ -404,6 +416,7 @@ githubWebhook.post("/webhook", async (c) => {
 						const job: DeploymentJob = {
 							repositoryId,
 							commitSha,
+							deploymentId: deployment.id,
 							commits: pushPayload.commits,
 						};
 
@@ -412,6 +425,7 @@ githubWebhook.post("/webhook", async (c) => {
 						logger.info("Deployment job enqueued", {
 							repositoryId,
 							commitSha,
+							deploymentId: deployment.id,
 							queue: DEPLOYMENT_QUEUE,
 						});
 					} catch (error) {

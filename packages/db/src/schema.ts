@@ -6,7 +6,6 @@ import {
 	pgTable,
 	text,
 	timestamp,
-	uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { customAlphabet } from "nanoid";
 
@@ -224,40 +223,6 @@ export const repository = pgTable(
 		index("repository_github_id_idx").on(table.githubId),
 		index("repository_full_name_idx").on(table.fullName),
 	],
-);
-
-export const repositoryFile = pgTable(
-	"repository_file",
-	{
-		id: text().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		updatedAt: timestamp()
-			.notNull()
-			.defaultNow()
-			.$onUpdate(() => new Date()),
-		repositoryId: text()
-			.notNull()
-			.references(() => repository.id, { onDelete: "cascade" }),
-		path: text().notNull(),
-		name: text().notNull(),
-		sha: text().notNull(),
-		size: integer().notNull().default(0),
-		content: text(),
-		contentType: text().notNull().default("text/markdown"),
-		lastModified: timestamp().notNull(),
-		branch: text().notNull().default("main"),
-	},
-	(table) => ({
-		repositoryIdIdx: index("repository_file_repository_id_idx").on(
-			table.repositoryId,
-		),
-		pathIdx: index("repository_file_path_idx").on(table.path),
-		uniqueIdx: uniqueIndex("repository_file_unique_idx").on(
-			table.repositoryId,
-			table.path,
-			table.branch,
-		),
-	}),
 );
 
 export const deployment = pgTable(

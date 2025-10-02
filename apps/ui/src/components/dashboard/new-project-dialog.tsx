@@ -58,58 +58,60 @@ export function NewProjectDialog({
 
 	const queryClient = useQueryClient();
 	const api = useApi();
-	const createRepoMutation = api.useMutation(
+	const createRepoMutation = api.useMutation("post", "/github/repositories");
+
+	const createProjectMutation = api.useMutation(
 		"post",
-		"/github/repositories" as any,
+		"/projects/documentation",
+		{
+			onSuccess: (data) => {
+				if (selectedOrganization) {
+					const queryKey = api.queryOptions("get", "/orgs/{id}/projects", {
+						params: { path: { id: selectedOrganization.id } },
+					}).queryKey;
+
+					queryClient.setQueryData(
+						queryKey,
+						(oldData: ProjectsQueryData | undefined) => {
+							if (!oldData) {
+								return { projects: [data.project] };
+							}
+							return {
+								...oldData,
+								projects: [...oldData.projects, data.project],
+							};
+						},
+					);
+				}
+
+				toast({
+					title: "Project created successfully",
+					description: `${data.project.name} has been created.`,
+				});
+			},
+			onError: (error) => {
+				if (
+					error.message?.includes("maximum") ||
+					error.message?.includes("limit")
+				) {
+					toast({
+						title: "Project limit reached",
+						description:
+							"You've reached the maximum number of projects for your plan. Please contact us to upgrade to Enterprise.",
+						variant: "destructive",
+					});
+				} else {
+					toast({
+						title: "Failed to create project",
+						description:
+							error.message ||
+							"An unexpected error occurred. Please try again.",
+						variant: "destructive",
+					});
+				}
+			},
+		},
 	);
-
-	const createProjectMutation = api.useMutation("post", "/projects", {
-		onSuccess: (data) => {
-			if (selectedOrganization) {
-				const queryKey = api.queryOptions("get", "/orgs/{id}/projects", {
-					params: { path: { id: selectedOrganization.id } },
-				}).queryKey;
-
-				queryClient.setQueryData(
-					queryKey,
-					(oldData: ProjectsQueryData | undefined) => {
-						if (!oldData) {
-							return { projects: [data.project] };
-						}
-						return {
-							...oldData,
-							projects: [...oldData.projects, data.project],
-						};
-					},
-				);
-			}
-
-			toast({
-				title: "Project created successfully",
-				description: `${data.project.name} has been created.`,
-			});
-		},
-		onError: (error) => {
-			if (
-				error.message?.includes("maximum") ||
-				error.message?.includes("limit")
-			) {
-				toast({
-					title: "Project limit reached",
-					description:
-						"You've reached the maximum number of projects for your plan. Please contact us to upgrade to Enterprise.",
-					variant: "destructive",
-				});
-			} else {
-				toast({
-					title: "Failed to create project",
-					description:
-						error.message || "An unexpected error occurred. Please try again.",
-					variant: "destructive",
-				});
-			}
-		},
-	});
 
 	const handleRepositorySelect = async (repository: Repository) => {
 		if (!selectedOrganization || createProjectMutation.isPending) {
@@ -158,8 +160,6 @@ export function NewProjectDialog({
 					name: newRepoData.name,
 					description: newRepoData.description,
 					private: newRepoData.private,
-					auto_init: true,
-					gitignore_template: "Node",
 				},
 			});
 
@@ -172,16 +172,16 @@ export function NewProjectDialog({
 				window.open(repoResult.install_app_url, "_blank");
 			}
 
-			if (repoResult.repository) {
+			if (repoResult) {
 				const projectResult = await createProjectMutation.mutateAsync({
 					body: {
-						name: repoResult.repository.name,
+						name: repoResult.name,
 						organizationId: selectedOrganization.id,
-						repositoryId: repoResult.repository.id.toString(),
+						repositoryId: repoResult.githubId.toString(),
 						description:
-							repoResult.repository.description ||
-							`Documentation for ${repoResult.repository.full_name}`,
-						visibility: repoResult.repository.private ? "private" : "public",
+							repoResult.description ||
+							`Documentation for ${repoResult.fullName}`,
+						visibility: repoResult.private ? "private" : "public",
 					},
 				});
 

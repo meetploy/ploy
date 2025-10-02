@@ -1,4 +1,4 @@
-import { OpenAPIHono } from "@hono/zod-openapi";
+import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
@@ -147,12 +147,80 @@ const createRepoSchema = z.object({
 	private: z.boolean().default(false),
 });
 
-github.post("/repositories", async (c) => {
+const createGithubRepository = createRoute({
+	method: "post",
+	path: "/repositories",
+	request: {
+		body: {
+			content: {
+				"application/json": {
+					schema: createRepoSchema,
+				},
+			},
+		},
+	},
+	responses: {
+		201: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						id: z.string(),
+						createdAt: z.string(),
+						updatedAt: z.string(),
+						githubId: z.number(),
+						name: z.string(),
+						fullName: z.string(),
+						description: z.string().nullable(),
+						private: z.boolean(),
+						defaultBranch: z.string(),
+						language: z.string().nullable(),
+						stargazersCount: z.number(),
+						forksCount: z.number(),
+						openIssuesCount: z.number(),
+						url: z.string(),
+						cloneUrl: z.string(),
+						sshUrl: z.string(),
+						pushedAt: z.string().nullable(),
+						userId: z.string(),
+						status: z.enum(["active", "archived", "removed"]),
+						syncEnabled: z.boolean(),
+						lastSyncAt: z.string().nullable(),
+						github_url: z.string(),
+						install_app_url: z.string(),
+					}),
+				},
+			},
+			description: "Repository created successfully.",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						error: z.string(),
+					}),
+				},
+			},
+			description: "Unauthorized.",
+		},
+		500: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						error: z.string(),
+						details: z.any().optional(),
+					}),
+				},
+			},
+			description: "Failed to create repository.",
+		},
+	},
+});
+
+github.openapi(createGithubRepository, async (c) => {
 	const user = c.get("user");
-	const body = await c.req.json();
+	const validatedData = c.req.valid("json");
 
 	try {
-		const validatedData = createRepoSchema.parse(body);
 		const token = await getGitHubToken(user!.id);
 
 		if (!token) {
@@ -241,14 +309,27 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 			if (commits.length > 0) {
 				const commitSha = commits[0].sha;
 
+				// Create pending deployment
+				const [deployment] = await db
+					.insert(tables.deployment)
+					.values({
+						repositoryId: newRepo.id,
+						commitSha,
+						status: "pending",
+						startedAt: new Date(),
+					})
+					.returning();
+
 				await publishToQueue(DEPLOYMENT_QUEUE, {
 					repositoryId: newRepo.id,
 					commitSha,
+					deploymentId: deployment.id,
 				});
 
 				logger.info("Initial deployment triggered", {
 					repositoryId: newRepo.id,
 					commitSha,
+					deploymentId: deployment.id,
 				});
 			}
 		} catch (deployError) {
@@ -258,20 +339,23 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 			});
 		}
 
-		return c.json({
-			...newRepo,
-			createdAt: newRepo.createdAt.toISOString(),
-			updatedAt: newRepo.updatedAt.toISOString(),
-			pushedAt: newRepo.pushedAt?.toISOString() || null,
-			lastSyncAt: newRepo.lastSyncAt?.toISOString() || null,
-			github_url: repo.html_url,
-			install_app_url: `https://github.com/apps/${githubAppName}/installations/new?target_id=${repo.id}`,
-		});
+		return c.json(
+			{
+				...newRepo,
+				createdAt: newRepo.createdAt.toISOString(),
+				updatedAt: newRepo.updatedAt.toISOString(),
+				pushedAt: newRepo.pushedAt?.toISOString() || null,
+				lastSyncAt: newRepo.lastSyncAt?.toISOString() || null,
+				github_url: repo.html_url,
+				install_app_url: `https://github.com/apps/${githubAppName}/installations/new?target_id=${repo.id}`,
+			},
+			201,
+		);
 	} catch (error) {
 		if (error instanceof z.ZodError) {
 			return c.json(
 				{ error: "Invalid request data", details: error.errors },
-				400,
+				500,
 			);
 		}
 

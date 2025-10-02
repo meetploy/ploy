@@ -1,36 +1,11 @@
+"use client";
+
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { redirect } from "next/navigation";
+import { useParams } from "next/navigation";
 
 import { Button } from "@/lib/components/button";
-import { fetchServerData } from "@/lib/server-api";
-
-export const dynamic = "force-dynamic";
-
-interface Deployment {
-	id: string;
-	repositoryId: string;
-	commitSha: string;
-	status: string;
-	errorMessage: string | null;
-	filesProcessed: number;
-	uploadedFiles: number;
-	baseUrl: string | null;
-	buildLogs: string | null;
-	createdAt: string;
-	updatedAt: string;
-	startedAt: string | null;
-	completedAt: string | null;
-	repository: {
-		id: string;
-		name: string;
-		fullName: string;
-	};
-}
-
-interface DeploymentResponse {
-	deployment: Deployment;
-}
+import { useApi } from "@/lib/fetch-client";
 
 const getStatusDisplay = (status: string) => {
 	switch (status) {
@@ -68,20 +43,63 @@ const getStatusDisplay = (status: string) => {
 	}
 };
 
-export default async function DeploymentDetailPage({
-	params,
-}: {
-	params: Promise<{ orgId: string; projectId: string; deploymentId: string }>;
-}) {
-	const { orgId, projectId, deploymentId } = await params;
+export default function DeploymentDetailPage() {
+	const params = useParams();
+	const api = useApi();
+	const orgId = params.orgId as string;
+	const projectId = params.projectId as string;
+	const deploymentId = params.deploymentId as string;
 
-	const data = await fetchServerData<DeploymentResponse | null>(
-		"GET",
-		`/deployments/${deploymentId}` as any,
+	// Fetch deployment with auto-refresh every 5s
+	const { data, isLoading } = api.useQuery(
+		"get",
+		"/deployments/{deploymentId}",
+		{
+			params: {
+				path: {
+					deploymentId,
+				},
+			},
+		},
+		{
+			refetchInterval: 5000,
+		},
 	);
 
+	if (isLoading) {
+		return (
+			<div className="space-y-6">
+				<div className="flex items-center gap-4 mb-4">
+					<Button asChild variant="outline" size="sm">
+						<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
+							<ArrowLeft className="mr-2 h-4 w-4" />
+							Back to Deployments
+						</Link>
+					</Button>
+					<h1 className="text-2xl font-bold">Build Details</h1>
+				</div>
+				<div className="text-sm text-muted-foreground">Loading...</div>
+			</div>
+		);
+	}
+
 	if (!data) {
-		redirect("/login");
+		return (
+			<div className="space-y-6">
+				<div className="flex items-center gap-4 mb-4">
+					<Button asChild variant="outline" size="sm">
+						<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
+							<ArrowLeft className="mr-2 h-4 w-4" />
+							Back to Deployments
+						</Link>
+					</Button>
+					<h1 className="text-2xl font-bold">Build Details</h1>
+				</div>
+				<div className="text-sm text-red-600 dark:text-red-400">
+					Failed to load deployment details. Please try again later.
+				</div>
+			</div>
+		);
 	}
 
 	const { deployment } = data;
