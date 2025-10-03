@@ -64,7 +64,7 @@ export function Hero({
 	children,
 }: {
 	navbarOnly?: boolean;
-	children: React.ReactNode;
+	children?: React.ReactNode;
 }) {
 	const config = useAppConfig();
 	const { resolvedTheme } = useTheme();
