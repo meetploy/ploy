@@ -11,7 +11,7 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: pw
-      POSTGRES_DB: db
+      POSTGRES_DB: doku
     volumes:
       - ./packages/db/init:/docker-entrypoint-initdb.d
 
