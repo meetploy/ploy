@@ -29,7 +29,7 @@ Prefer pinning the image to the latest release tag. You can also run it via Dock
 ## Option 2: Split Services via Docker Compose
 
 ```bash
-git clone https://github.com/theopenco/doku.git
+git clone https://github.com/theopenco/llmgateway.git
 cd doku
 cp .env.example .env
 # edit .env

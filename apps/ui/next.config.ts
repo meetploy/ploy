@@ -34,7 +34,7 @@ const nextConfig: NextConfig = {
 			},
 			{
 				source: "/github",
-				destination: "https://github.com/theopenco/doku",
+				destination: "https://github.com/theopenco/llmgateway",
 				permanent: true,
 			},
 			{

@@ -5,7 +5,7 @@ urlHandle: llmg
 components:
   - kind: Application
     name: api
-    gitRepo: "https://github.com/theopenco/doku.git"
+    gitRepo: "https://github.com/theopenco/llmgateway.git"
     gitBranch: main
     gitApplicationPath: /
     dockerCompose:
@@ -56,7 +56,7 @@ components:
         servicePort: 4002
   - kind: Application
     name: docs
-    gitRepo: "https://github.com/theopenco/doku.git"
+    gitRepo: "https://github.com/theopenco/llmgateway.git"
     gitBranch: main
     gitApplicationPath: /
     dockerCompose:
@@ -165,7 +165,7 @@ components:
         subPath: ""
   - kind: Application
     name: ui
-    gitRepo: "https://github.com/theopenco/doku.git"
+    gitRepo: "https://github.com/theopenco/llmgateway.git"
     gitBranch: main
     gitApplicationPath: /
     dockerCompose:

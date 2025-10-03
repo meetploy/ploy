@@ -32,7 +32,7 @@ docker run -d \
   ghcr.io/theopenco/doku-unified:latest
 ```
 
-Note: it is recommended to use the latest version tag from here instead of `latest`: https://github.com/theopenco/doku/releases
+Note: it is recommended to use the latest version tag from here instead of `latest`: https://github.com/theopenco/llmgateway/releases
 
 ### Using Docker Compose (Alternative for unified image)
 
@@ -49,7 +49,7 @@ cp .env.example .env
 docker compose -f docker-compose.unified.yml up -d
 ```
 
-Note: it is recommended to replace the `latest` version tag in the image with the latest version from here: https://github.com/theopenco/doku/releases
+Note: it is recommended to replace the `latest` version tag in the image with the latest version from here: https://github.com/theopenco/llmgateway/releases
 
 ## Option 2: Separate Services with Docker Compose
 
@@ -57,7 +57,7 @@ This option uses separate containers for each service, offering more flexibility
 
 ```bash
 # Clone the repository
-git clone https://github.com/theopenco/doku.git
+git clone https://github.com/theopenco/llmgateway.git
 cd doku
 
 # Configure environment
@@ -68,7 +68,7 @@ cp .env.example .env
 docker compose -f infra/docker-compose.split.yml up -d
 ```
 
-Note: it is recommended to replace the `latest` version tag in all images in the compose file with the latest version from here: https://github.com/theopenco/doku/releases
+Note: it is recommended to replace the `latest` version tag in all images in the compose file with the latest version from here: https://github.com/theopenco/llmgateway/releases
 
 ## Accessing Your LLMGateway
 
