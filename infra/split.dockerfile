@@ -113,7 +113,7 @@ ENV APP_VERSION=$APP_VERSION
 # API preparation stage
 FROM api-builder AS api-prep
 WORKDIR /app
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=api --prod deploy /app/api-dist
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=api --prod deploy --legacy /app/api-dist
 
 # API runtime stage
 FROM runtime AS api
@@ -148,7 +148,7 @@ CMD ["node", "server.js"]
 # Worker preparation stage
 FROM worker-builder AS worker-prep
 WORKDIR /app
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker --prod deploy /app/worker-dist
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker --prod deploy --legacy /app/worker-dist
 
 # Worker runtime stage
 FROM runtime AS worker
