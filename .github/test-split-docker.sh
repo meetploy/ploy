@@ -133,16 +133,8 @@ services:
     image: $IMAGE_PREFIX-api:$IMAGE_TAG
     build: null
 
-  gateway:
-    image: $IMAGE_PREFIX-gateway:$IMAGE_TAG
-    build: null
-
   ui:
     image: $IMAGE_PREFIX-ui:$IMAGE_TAG
-    build: null
-
-  playground:
-    image: $IMAGE_PREFIX-playground:$IMAGE_TAG
     build: null
 
   docs:
