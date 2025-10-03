@@ -1,4 +1,3 @@
-import { GithubInfo } from "fumadocs-ui/components/github-info";
 import { DocsLayout } from "fumadocs-ui/layouts/docs";
 
 import { baseOptions } from "@/app/layout.config";
@@ -10,15 +9,6 @@ import type { ReactNode } from "react";
 const docsOptions: DocsLayoutProps = {
 	...baseOptions,
 	tree: source.pageTree,
-
-	links: [
-		{
-			type: "custom",
-			children: (
-				<GithubInfo owner="theopenco" repo="doku" className="lg:-mx-2" />
-			),
-		},
-	],
 };
 
 export default function Layout({ children }: { children: ReactNode }) {
