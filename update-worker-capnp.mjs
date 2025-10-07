@@ -1,0 +1,73 @@
+import { writeFileSync } from 'fs';
+import { join, relative } from 'path';
+import { execSync } from 'child_process';
+
+const WORKER_CAPNP_TEMPLATE = `# Imports the base schema for workerd configuration files.
+
+# Refer to the comments in /src/workerd/server/workerd.capnp for more details.
+
+using Workerd = import "/workerd/workerd.capnp";
+
+const workerExample :Workerd.Config = (
+
+  # Every workerd instance consists of a set of named services. A worker, for instance,
+  # is a type of service. Other types of services can include external servers, the
+  # ability to talk to a network, or accessing a disk directory. Here we create a single
+  # worker service. The configuration details for the worker are defined below.
+  services = [ (name = "main", worker = .worker) ],
+
+  # Every configuration defines the one or more sockets on which the server will listene.
+  # Here, we create a single socket that will listen on localhost port 8080, and will
+  # dispatch to the "main" service that we defined above.
+  sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ]
+);
+
+const worker :Workerd.Worker = (
+  modules = [
+{{MODULES}}
+  ],
+  compatibilityDate = "2025-07-01",
+  compatibilityFlags = [
+    "nodejs_compat",
+    "enable_nodejs_http_modules",
+    "enable_nodejs_fs_module",
+    "enable_nodejs_vm_module",
+    "enable_nodejs_process_v2"
+	]
+);
+`;
+
+const rootDir = process.cwd();
+const workerCapnpPath = join(rootDir, 'worker.capnp');
+const openNextDir = join(rootDir, '.open-next');
+
+console.log('Scanning .open-next directory for JS/MJS files...');
+
+const findCmd = `find "${openNextDir}" -type f \\( -name "*.js" -o -name "*.mjs" \\) ! -path "*/node_modules/*" | sort`;
+const filesOutput = execSync(findCmd, { encoding: 'utf-8' });
+const files = filesOutput.trim().split('\n').filter(Boolean);
+
+console.log(`Found ${files.length} files`);
+
+const modules = files.map(filePath => {
+	const relativePath = relative(rootDir, filePath);
+	const moduleName = relativePath.replace(/^\.open-next\//, '');
+	return `    (name = "${moduleName}", esModule = embed "${relativePath}")`;
+});
+
+const allModules = [
+	'    (name = "index.js", esModule = embed ".open-next/index.js")',
+	...modules
+];
+
+const moduleLines = allModules.map((m, i) =>
+	i === allModules.length - 1 ? m : m + ','
+);
+
+const newContent = WORKER_CAPNP_TEMPLATE.replace('{{MODULES}}', moduleLines.join('\n'));
+
+writeFileSync(workerCapnpPath, newContent, 'utf-8');
+
+console.log(`\nUpdated worker.capnp with ${allModules.length} modules`);
+console.log(`\nNew worker.capnp content:\n`);
+console.log(newContent);
