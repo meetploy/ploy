@@ -16,3 +16,4 @@ http
 *.txt
 .open-next
 builder2
+worker.capnp

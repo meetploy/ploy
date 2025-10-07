@@ -41,7 +41,7 @@ const worker :Workerd.Worker = (
     "enable_nodejs_fs_module",
     "enable_nodejs_vm_module",
     "enable_nodejs_process_v2"
-	],
+  ],
   bindings = [
     # Give this worker permission to request files on disk, via the "site-files" service we
     # defined earlier.
