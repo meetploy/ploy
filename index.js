@@ -42,25 +42,25 @@ export default {
 		const url = new URL(event.url);
 		const pathname = url.pathname;
 
-		if (pathname.startsWith("/_next/")) {
-			if (env.files) {
-				console.log(pathname, "routing to files");
-				const content = await env.files.fetch("http://dummy" + pathname, {
-					method: event.method,
+		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
+
+		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
+			console.log(pathname, "routing to files");
+			const content = await env.files.fetch("http://dummy" + pathname, {
+				method: event.method,
+			});
+
+			if (content.ok) {
+				const ext = pathname.substring(pathname.lastIndexOf("."));
+				const contentType = MIME_TYPES[ext] || "application/octet-stream";
+
+				const headers = new Headers(content.headers);
+				headers.set("Content-Type", contentType);
+
+				return new Response(content.body, {
+					status: content.status,
+					headers,
 				});
-
-				if (content.ok) {
-					const ext = pathname.substring(pathname.lastIndexOf("."));
-					const contentType = MIME_TYPES[ext] || "application/octet-stream";
-
-					const headers = new Headers(content.headers);
-					headers.set("Content-Type", contentType);
-
-					return new Response(content.body, {
-						status: content.status,
-						headers,
-					});
-				}
 			}
 		}
 
