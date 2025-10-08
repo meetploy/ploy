@@ -38,8 +38,8 @@ async function loadModulesFromFiles(filesBinding, basePath = "") {
 		for (const entry of entries) {
 			console.log("Entry:", entry.name, "Type:", entry.type);
 
-			if (entry.name === "assets") {
-				console.log("Skipping assets directory");
+			if (entry.name === "assets" || entry.name === "node_modules") {
+				console.log("Skipping assets or node_modules directory");
 				continue;
 			}
 
@@ -81,7 +81,6 @@ export default {
 			const content = await env.files.fetch("http://dummy" + dir + pathname, {
 				method: event.method,
 			});
-			console.log('content', content);
 
 			if (content.ok) {
 				const ext = pathname.substring(pathname.lastIndexOf("."));
