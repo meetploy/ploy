@@ -17,7 +17,7 @@ const workerExample :Workerd.Config = (
     # disk. We only configure site-worker to be able to access this (via a binding, below), so it
     # won't be served publicly as-is. (Note that disk access is read-only by default, but there is
     # a `writable` option which enables PUT requests.)
-    (name = "files", disk = ".open-next"),
+    (name = "files", disk = (path = ".open-next", allowDotfiles = true)),
   ],
 
   # Every configuration defines the one or more sockets on which the server will listene.
@@ -33,6 +33,7 @@ const worker :Workerd.Worker = (
   compatibilityDate = "2025-07-01",
   compatibilityFlags = [
     "nodejs_compat",
+    "nodejs_als",
     "enable_nodejs_http_modules",
     "enable_nodejs_fs_module",
     "enable_nodejs_vm_module",

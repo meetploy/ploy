@@ -50,11 +50,13 @@ async function loadModulesFromFiles(filesBinding, basePath = "") {
 
 		const entries = await response.json();
 		console.log("Found entries:", entries.length);
+		console.log("All entries:", entries.map(e => e.name).join(", "));
 
 		for (const entry of entries) {
 			console.log("Entry:", entry.name, "Type:", entry.type);
 
 			if (entry.name === "assets") {
+				console.log("Skipping assets directory");
 				continue;
 			}
 
@@ -90,12 +92,32 @@ export default {
 		let worker = env.loader.get(id, async () => {
 			const modules = await loadModulesFromFiles(env.files);
 
-			console.log('modules', modules);
+			console.log("Total modules loaded:", Object.keys(modules).length);
+			console.log("Module paths:", Object.keys(modules));
+			console.log('worker::', modules['worker.js']);
+
+			modules["entrypoint.js"] = {
+				js: `
+					import { createRequire as topLevelCreateRequire } from "module";
+					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/doku/doku");
+					import worker from './worker.js'
+					export default {
+						fetch: worker.fetch,
+					}`,
+			};
 
 			return {
 				compatibilityDate: "2025-06-01",
+				compatibilityFlags: [
+					"nodejs_compat",
+					"nodejs_als",
+					"enable_nodejs_http_modules",
+					"enable_nodejs_fs_module",
+					"enable_nodejs_vm_module",
+					"enable_nodejs_process_v2",
+				],
 
-				mainModule: "worker.js",
+				mainModule: "entrypoint.js",
 
 				modules,
 

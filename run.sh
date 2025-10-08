@@ -16,11 +16,7 @@ trap cleanup EXIT
 rm -rf .open-next
 cp -r builder2/.open-next .
 
-node ./update-worker-capnp.mjs
-
-cp index.js .open-next/
-
-./builder/node_modules/.bin/workerd serve worker.capnp &
+./builder/node_modules/.bin/workerd serve --experimental --watch workerd.capnp &
 pid=$!
 
 sleep 1
