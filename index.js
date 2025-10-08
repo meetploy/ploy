@@ -83,7 +83,7 @@ export default {
 
 		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
 			console.log(pathname, "routing to files");
-			const dir = `/${hostname}`
+			const dir = `/${hostname}/assets`
 			const content = await env.files.fetch("http://dummy" + dir + pathname, {
 				method: event.method,
 			});
