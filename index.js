@@ -1,11 +1,3 @@
-import { createRequire as topLevelCreateRequire } from "module";
-
-globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/doku/doku");
-
-process ??= {};
-process.env ??= {};
-process.versions ??= {};
-
 const MIME_TYPES = {
 	".js": "application/javascript",
 	".mjs": "application/javascript",
@@ -24,15 +16,6 @@ const MIME_TYPES = {
 	".ico": "image/x-icon",
 	".txt": "text/plain",
 	".html": "text/html",
-};
-
-const ctx = {
-	async waitUntil(promise) {
-		return await promise;
-	},
-	passThroughOnException() {
-		console.log("passThroughOnException");
-	},
 };
 
 async function loadModulesFromFiles(filesBinding, basePath = "") {
@@ -87,6 +70,33 @@ async function loadModulesFromFiles(filesBinding, basePath = "") {
 
 export default {
 	async fetch(event, env, ctx) {
+		const url = new URL(event.url);
+		const pathname = url.pathname;
+
+		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
+
+		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
+			console.log(pathname, "routing to files");
+			const dir = "/assets"
+			const content = await env.files.fetch("http://dummy" + dir + pathname, {
+				method: event.method,
+			});
+			console.log('content', content);
+
+			if (content.ok) {
+				const ext = pathname.substring(pathname.lastIndexOf("."));
+				const contentType = MIME_TYPES[ext] || "application/octet-stream";
+
+				const headers = new Headers(content.headers);
+				headers.set("Content-Type", contentType);
+
+				return new Response(content.body, {
+					status: content.status,
+					headers,
+				});
+			}
+		}
+
 		let id = "foo";
 
 		let worker = env.loader.get(id, async () => {
@@ -94,7 +104,6 @@ export default {
 
 			console.log("Total modules loaded:", Object.keys(modules).length);
 			console.log("Module paths:", Object.keys(modules));
-			console.log('worker::', modules['worker.js']);
 
 			modules["entrypoint.js"] = {
 				js: `
@@ -129,37 +138,8 @@ export default {
 			};
 		});
 
-// Now you can get the Worker's entrypoint and send requests to it.
+		console.log(pathname, "routing to worker");
 		let defaultEntrypoint = worker.getEntrypoint();
 		return await defaultEntrypoint.fetch("http://example.com");
-
-		// const worker = await import("./worker.js");
-		// const url = new URL(event.url);
-		// const pathname = url.pathname;
-		//
-		// const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
-		//
-		// if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
-		// 	console.log(pathname, "routing to files");
-		// 	const content = await env.files.fetch("http://dummy" + pathname, {
-		// 		method: event.method,
-		// 	});
-		//
-		// 	if (content.ok) {
-		// 		const ext = pathname.substring(pathname.lastIndexOf("."));
-		// 		const contentType = MIME_TYPES[ext] || "application/octet-stream";
-		//
-		// 		const headers = new Headers(content.headers);
-		// 		headers.set("Content-Type", contentType);
-		//
-		// 		return new Response(content.body, {
-		// 			status: content.status,
-		// 			headers,
-		// 		});
-		// 	}
-		// }
-		//
-		// console.log(pathname, "routing to worker");
-		// return worker.default.fetch(event, env, ctx);
 	},
 };
