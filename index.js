@@ -39,6 +39,7 @@ const ctx = {
 
 export default {
 	async fetch(event, env, ctx) {
+		// const worker = await import("./worker.js");
 		const url = new URL(event.url);
 		const pathname = url.pathname;
 
