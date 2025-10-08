@@ -8,6 +8,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 You can use the `commit` command to commit changes to the repository. Always commit using the conventional commit message format and trigger this after you are done with your work.
 
+### Ignore directories
+
+Ignore the `fs` directory. Do not read or modify files in this directory, as it is purely user-generated.
+
 ### Setup and Dependencies
 
 - `pnpm install` - Install all dependencies

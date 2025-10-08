@@ -145,6 +145,6 @@ export default {
 
 		console.log(pathname, "routing to worker");
 		let defaultEntrypoint = worker.getEntrypoint();
-		return await defaultEntrypoint.fetch("http://example.com");
+		return await defaultEntrypoint.fetch(event);
 	},
 };
