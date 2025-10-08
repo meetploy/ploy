@@ -35,36 +35,68 @@ const ctx = {
 	},
 };
 
+async function loadModulesFromFiles(filesBinding, basePath = "") {
+	const modules = {};
+
+	async function walkDirectory(dirPath) {
+		const response = await filesBinding.fetch("http://dummy/" + dirPath);
+
+		if (!response.ok) {
+			return;
+		}
+
+		const html = await response.text();
+		const linkMatches = html.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g);
+
+		for (const match of linkMatches) {
+			const href = match[1];
+			const name = match[2];
+
+			if (name === "../" || name === "./") {
+				continue;
+			}
+
+			const fullPath = dirPath ? `${dirPath}${name}` : name;
+
+			if (name.endsWith("/")) {
+				const dirName = name.slice(0, -1);
+				if (dirName !== "assets") {
+					await walkDirectory(fullPath);
+				}
+			} else {
+				const fileResponse = await filesBinding.fetch("http://dummy/" + fullPath);
+				if (fileResponse.ok) {
+					const content = await fileResponse.text();
+					modules[fullPath] = content;
+				}
+			}
+		}
+	}
+
+	await walkDirectory(basePath);
+	return modules;
+}
+
 export default {
 	async fetch(event, env, ctx) {
 		let id = "foo";
 
-		console.log("env", env);
 		let worker = env.loader.get(id, async () => {
+			const modules = await loadModulesFromFiles(env.files);
+
+			console.log('modules', modules);
+
 			return {
 				compatibilityDate: "2025-06-01",
 
-				// Specify the worker's code (module files).
-				mainModule: "foo.js",
-				modules: {
-					"foo.js":
-						"export default {\n" +
-						"  fetch(req, env, ctx) { return new Response('hi from foo'); }\n" +
-						"}\n",
-				},
+				mainModule: "worker.js",
 
-				// Specify the dynamic Worker's environment (`env`). This is specified
-				// as a JavaScript object, exactly as you want it to appear to the
-				// child Worker. It can contain basic serializable types as well as
-				// Service Bindings (see below).
+				modules,
+
 				env: {
 					SOME_ENV_VAR: 123,
 				},
 
-				// To block the worker from talking to the internet using `fetch()` or
-				// `connect()`, set `globalOutbound` to `null`. You can also set this
-				// to any service binding, to have calls be intercepted and redirected
-				// to that binding.
 				globalOutbound: null,
 			};
 		});

@@ -17,7 +17,7 @@ const workerExample :Workerd.Config = (
     # disk. We only configure site-worker to be able to access this (via a binding, below), so it
     # won't be served publicly as-is. (Note that disk access is read-only by default, but there is
     # a `writable` option which enables PUT requests.)
-    (name = "files", disk = ".open-next/assets"),
+    (name = "files", disk = ".open-next"),
   ],
 
   # Every configuration defines the one or more sockets on which the server will listene.
