@@ -1,5 +1,3 @@
-import worker from "./worker.js";
-
 import { createRequire as topLevelCreateRequire } from "module";
 
 globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/doku/doku");
@@ -39,7 +37,7 @@ const ctx = {
 
 export default {
 	async fetch(event, env, ctx) {
-		// const worker = await import("./worker.js");
+		const worker = await import("./worker.js");
 		const url = new URL(event.url);
 		const pathname = url.pathname;
 
@@ -66,6 +64,6 @@ export default {
 		}
 
 		console.log(pathname, "routing to worker");
-		return worker.fetch(event, env, ctx);
+		return worker.default.fetch(event, env, ctx);
 	},
 };
