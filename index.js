@@ -37,33 +37,69 @@ const ctx = {
 
 export default {
 	async fetch(event, env, ctx) {
-		const worker = await import("./worker.js");
-		const url = new URL(event.url);
-		const pathname = url.pathname;
+		let id = "foo";
 
-		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
+		console.log("env", env);
+		let worker = env.loader.get(id, async () => {
+			return {
+				compatibilityDate: "2025-06-01",
 
-		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
-			console.log(pathname, "routing to files");
-			const content = await env.files.fetch("http://dummy" + pathname, {
-				method: event.method,
-			});
+				// Specify the worker's code (module files).
+				mainModule: "foo.js",
+				modules: {
+					"foo.js":
+						"export default {\n" +
+						"  fetch(req, env, ctx) { return new Response('hi from foo'); }\n" +
+						"}\n",
+				},
 
-			if (content.ok) {
-				const ext = pathname.substring(pathname.lastIndexOf("."));
-				const contentType = MIME_TYPES[ext] || "application/octet-stream";
+				// Specify the dynamic Worker's environment (`env`). This is specified
+				// as a JavaScript object, exactly as you want it to appear to the
+				// child Worker. It can contain basic serializable types as well as
+				// Service Bindings (see below).
+				env: {
+					SOME_ENV_VAR: 123,
+				},
 
-				const headers = new Headers(content.headers);
-				headers.set("Content-Type", contentType);
+				// To block the worker from talking to the internet using `fetch()` or
+				// `connect()`, set `globalOutbound` to `null`. You can also set this
+				// to any service binding, to have calls be intercepted and redirected
+				// to that binding.
+				globalOutbound: null,
+			};
+		});
 
-				return new Response(content.body, {
-					status: content.status,
-					headers,
-				});
-			}
-		}
+// Now you can get the Worker's entrypoint and send requests to it.
+		let defaultEntrypoint = worker.getEntrypoint();
+		return await defaultEntrypoint.fetch("http://example.com");
 
-		console.log(pathname, "routing to worker");
-		return worker.default.fetch(event, env, ctx);
+		// const worker = await import("./worker.js");
+		// const url = new URL(event.url);
+		// const pathname = url.pathname;
+		//
+		// const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
+		//
+		// if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
+		// 	console.log(pathname, "routing to files");
+		// 	const content = await env.files.fetch("http://dummy" + pathname, {
+		// 		method: event.method,
+		// 	});
+		//
+		// 	if (content.ok) {
+		// 		const ext = pathname.substring(pathname.lastIndexOf("."));
+		// 		const contentType = MIME_TYPES[ext] || "application/octet-stream";
+		//
+		// 		const headers = new Headers(content.headers);
+		// 		headers.set("Content-Type", contentType);
+		//
+		// 		return new Response(content.body, {
+		// 			status: content.status,
+		// 			headers,
+		// 		});
+		// 	}
+		// }
+		//
+		// console.log(pathname, "routing to worker");
+		// return worker.default.fetch(event, env, ctx);
 	},
 };

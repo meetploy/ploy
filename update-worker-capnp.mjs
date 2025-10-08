@@ -56,15 +56,35 @@ const worker :Workerd.Worker = (
 
 const rootDir = process.cwd();
 const workerCapnpPath = join(rootDir, 'worker.capnp');
-const openNextDir = join(rootDir, '.open-next');
 
-console.log('Scanning .open-next directory for JS/MJS files...');
+console.log('Scanning .open-next directory for server-side modules...');
 
-const findCmd = `find "${openNextDir}" -type f \\( -name "*.js" -o -name "*.mjs" \\) ! -path "*/node_modules/*" | sort`;
-const filesOutput = execSync(findCmd, { encoding: 'utf-8' });
-const files = filesOutput.trim().split('\n').filter(Boolean);
+// Only include server-side modules, not static client assets
+const serverPaths = [
+	'.open-next/.build',
+	'.open-next/cloudflare',
+	'.open-next/cloudflare-templates',
+	'.open-next/middleware',
+	'.open-next/server-functions',
+	'.open-next/dynamodb-provider',
+	'.open-next/cache',
+];
 
-console.log(`Found ${files.length} files`);
+const files = [];
+for (const serverPath of serverPaths) {
+	try {
+		const findCmd = `find "${serverPath}" -type f \\( -name "*.js" -o -name "*.mjs" \\) ! -path "*/node_modules/*" 2>/dev/null | sort`;
+		const filesOutput = execSync(findCmd, { encoding: 'utf-8' });
+		const pathFiles = filesOutput.trim().split('\n').filter(Boolean);
+		files.push(...pathFiles);
+	} catch (error) {
+		// Path might not exist, skip it
+		console.log(`Skipping ${serverPath} (not found)`);
+	}
+}
+
+console.log(`Found ${files.length} server-side modules`);
+console.log('Excluding static client assets from modules (served via files binding)');
 
 const modules = files.map(filePath => {
 	const relativePath = relative(rootDir, filePath);
@@ -74,6 +94,7 @@ const modules = files.map(filePath => {
 
 const allModules = [
 	'    (name = "index.js", esModule = embed ".open-next/index.js")',
+	'    (name = "worker.js", esModule = embed ".open-next/worker.js")',
 	...modules
 ];
 
