@@ -39,35 +39,41 @@ async function loadModulesFromFiles(filesBinding, basePath = "") {
 	const modules = {};
 
 	async function walkDirectory(dirPath) {
+		console.log("Fetching directory:", dirPath);
 		const response = await filesBinding.fetch("http://dummy/" + dirPath);
+
+		console.log("Response status:", response.status, "ok:", response.ok);
 
 		if (!response.ok) {
 			return;
 		}
 
-		const html = await response.text();
-		const linkMatches = html.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g);
+		const entries = await response.json();
+		console.log("Found entries:", entries.length);
 
-		for (const match of linkMatches) {
-			const href = match[1];
-			const name = match[2];
+		for (const entry of entries) {
+			console.log("Entry:", entry.name, "Type:", entry.type);
 
-			if (name === "../" || name === "./") {
+			if (entry.name === "assets") {
 				continue;
 			}
 
-			const fullPath = dirPath ? `${dirPath}${name}` : name;
+			const fullPath = dirPath ? `${dirPath}${entry.name}` : entry.name;
 
-			if (name.endsWith("/")) {
-				const dirName = name.slice(0, -1);
-				if (dirName !== "assets") {
-					await walkDirectory(fullPath);
-				}
-			} else {
+			if (entry.type === "directory") {
+				await walkDirectory(fullPath + "/");
+			} else if (entry.type === "file") {
+				console.log("Fetching file:", fullPath);
 				const fileResponse = await filesBinding.fetch("http://dummy/" + fullPath);
 				if (fileResponse.ok) {
 					const content = await fileResponse.text();
-					modules[fullPath] = content;
+					console.log("Got file content, length:", content.length);
+
+					if (fullPath.endsWith(".cjs")) {
+						modules[fullPath] = { cjs: content };
+					} else if (fullPath.endsWith(".js") || fullPath.endsWith(".mjs")) {
+						modules[fullPath] = { js: content };
+					}
 				}
 			}
 		}
