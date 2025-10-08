@@ -17,10 +17,10 @@ const workerExample :Workerd.Config = (
     # disk. We only configure site-worker to be able to access this (via a binding, below), so it
     # won't be served publicly as-is. (Note that disk access is read-only by default, but there is
     # a `writable` option which enables PUT requests.)
-    (name = "files", disk = (path = ".open-next", allowDotfiles = true)),
+    (name = "files", disk = (path = "fs", allowDotfiles = true)),
   ],
 
-  # Every configuration defines the one or more sockets on which the server will listene.
+  # Every configuration defines the one or more sockets on which the server will listen.
   # Here, we create a single socket that will listen on localhost port 8080, and will
   # dispatch to the "main" service that we defined above.
   sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ]

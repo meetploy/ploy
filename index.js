@@ -18,7 +18,7 @@ const MIME_TYPES = {
 	".html": "text/html",
 };
 
-async function loadModulesFromFiles(filesBinding, basePath = "") {
+async function loadModulesFromFiles(filesBinding, basePath = "", modulePrefix = "") {
 	const modules = {};
 
 	async function walkDirectory(dirPath) {
@@ -54,10 +54,15 @@ async function loadModulesFromFiles(filesBinding, basePath = "") {
 					const content = await fileResponse.text();
 					console.log("Got file content, length:", content.length);
 
+					let modulePath = fullPath.startsWith("/") ? fullPath.substring(1) : fullPath;
+					if (modulePrefix) {
+						modulePath = modulePrefix + modulePath;
+					}
+
 					if (fullPath.endsWith(".cjs")) {
-						modules[fullPath] = { cjs: content };
+						modules[modulePath] = { cjs: content };
 					} else if (fullPath.endsWith(".js") || fullPath.endsWith(".mjs")) {
-						modules[fullPath] = { js: content };
+						modules[modulePath] = { js: content };
 					}
 				}
 			}
@@ -72,12 +77,13 @@ export default {
 	async fetch(event, env, ctx) {
 		const url = new URL(event.url);
 		const pathname = url.pathname;
+		const hostname = url.host;
 
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 
 		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
 			console.log(pathname, "routing to files");
-			const dir = "/assets"
+			const dir = `/${hostname}`
 			const content = await env.files.fetch("http://dummy" + dir + pathname, {
 				method: event.method,
 			});
@@ -99,7 +105,7 @@ export default {
 		let id = "foo";
 
 		let worker = env.loader.get(id, async () => {
-			const modules = await loadModulesFromFiles(env.files);
+			const modules = await loadModulesFromFiles(env.files, `/${hostname}/`, "fs/");
 
 			console.log("Total modules loaded:", Object.keys(modules).length);
 			console.log("Module paths:", Object.keys(modules));
@@ -108,7 +114,7 @@ export default {
 				js: `
 					import { createRequire as topLevelCreateRequire } from "module";
 					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/doku/doku");
-					import worker from './worker.js'
+					import worker from './fs/${hostname}/worker.js';
 					export default {
 						fetch: worker.fetch,
 					}`,
