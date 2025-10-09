@@ -1,12 +1,8 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
-import {
-	uniqueNamesGenerator,
-	adjectives,
-	animals,
-	NumberDictionary,
-} from "unique-names-generator";
 import { z } from "zod";
+
+import { generateDeploymentUrl } from "@/services/deployment.js";
 
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@doku/cache";
 import { and, db, desc, eq, tables } from "@doku/db";
@@ -14,16 +10,6 @@ import { and, db, desc, eq, tables } from "@doku/db";
 import type { ServerTypes } from "@/vars.js";
 
 export const deployments = new OpenAPIHono<ServerTypes>();
-
-function generateDeploymentUrl(): string {
-	const numberDictionary = NumberDictionary.generate({ min: 100, max: 999 });
-	const name = uniqueNamesGenerator({
-		dictionaries: [adjectives, animals, numberDictionary],
-		separator: "-",
-		length: 3,
-	});
-	return `${name}.doku.dev`;
-}
 
 // Zod schemas
 const deploymentStatusSchema = z.enum([

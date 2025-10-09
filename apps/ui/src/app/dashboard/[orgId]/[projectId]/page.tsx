@@ -138,10 +138,10 @@ export default function Dashboard() {
 						</p>
 					</div>
 					<div className="flex items-center space-x-2">
-						{lastDeployment?.baseUrl && (
+						{lastDeployment?.url && (
 							<Button asChild>
 								<a
-									href={lastDeployment.baseUrl}
+									href={lastDeployment.url}
 									target="_blank"
 									rel="noopener noreferrer"
 								>
@@ -296,14 +296,14 @@ export default function Dashboard() {
 							</CardDescription>
 						</CardHeader>
 						<CardContent className="space-y-2">
-							{lastDeployment?.baseUrl && (
+							{lastDeployment?.url && (
 								<Button
 									asChild
 									variant="outline"
 									className="w-full justify-start"
 								>
 									<a
-										href={lastDeployment.baseUrl}
+										href={lastDeployment.url}
 										target="_blank"
 										rel="noopener noreferrer"
 									>

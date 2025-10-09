@@ -186,9 +186,9 @@ export default function DeploymentsPage() {
 											{new Date(deployment.createdAt).toLocaleString()}
 										</span>
 										<div className="flex items-center gap-2">
-											{deployment.baseUrl && (
+											{deployment.url && (
 												<a
-													href={deployment.baseUrl}
+													href={deployment.url}
 													target="_blank"
 													rel="noopener noreferrer"
 													className="flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"

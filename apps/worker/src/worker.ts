@@ -146,7 +146,7 @@ async function performDeployment(
 		})
 		.where(eq(tables.deployment.id, deploymentId));
 
-	const uploadResult = await uploadToS3(buildResult.outputDir, repositoryId);
+	const uploadResult = await uploadToS3(buildResult.outputDir, project.id);
 
 	if (isDynamic) {
 		await cleanupDynamicBuildDirectory(buildResult.outputDir);

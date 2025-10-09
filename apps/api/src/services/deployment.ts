@@ -8,7 +8,7 @@ import {
 import { db, tables } from "@doku/db";
 import { logger } from "@doku/logger";
 
-function generateDeploymentUrl(): string {
+export function generateDeploymentUrl(): string {
 	const protocol = process.env.USE_LOCAL === "true" ? "http" : "https";
 	const numberDictionary = NumberDictionary.generate({ min: 100, max: 999 });
 	const name = uniqueNamesGenerator({

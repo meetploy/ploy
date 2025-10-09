@@ -133,11 +133,11 @@ async function countFiles(dirPath: string): Promise<number> {
 
 async function uploadToLocal(
 	outputDir: string,
-	repositoryId: string,
+	projectId: string,
 ): Promise<UploadResult> {
 	try {
 		logger.info("Starting local upload", {
-			repositoryId,
+			projectId,
 			outputDir,
 			uploadDir: LOCAL_UPLOAD_DIR,
 		});
@@ -147,16 +147,16 @@ async function uploadToLocal(
 			throw new Error(`Output directory does not exist: ${outputDir}`);
 		}
 
-		const destDir = join(LOCAL_UPLOAD_DIR, "sites", repositoryId);
+		const destDir = join(LOCAL_UPLOAD_DIR, "sites", projectId);
 		await mkdir(destDir, { recursive: true });
 
-		await execAsync(`cp -r "${outputDir}"/* "${destDir}"/`);
+		await execAsync(`cp -a "${outputDir}/." "${destDir}/"`);
 
 		const uploadedFiles = await countFiles(destDir);
-		const baseUrl = `file://${LOCAL_UPLOAD_DIR}/sites/${repositoryId}`;
+		const baseUrl = `file://${LOCAL_UPLOAD_DIR}/sites/${projectId}`;
 
 		logger.info("Local upload completed", {
-			repositoryId,
+			projectId,
 			uploadedFiles,
 			baseUrl,
 		});
@@ -183,13 +183,13 @@ async function uploadToLocal(
 
 export async function uploadToS3(
 	outputDir: string,
-	repositoryId: string,
+	projectId: string,
 ): Promise<UploadResult> {
 	const isProduction = process.env.NODE_ENV === "production";
 
 	if (!isProduction) {
 		logger.info("Using local upload (non-production environment)");
-		return await uploadToLocal(outputDir, repositoryId);
+		return await uploadToLocal(outputDir, projectId);
 	}
 
 	try {
@@ -201,7 +201,7 @@ export async function uploadToS3(
 		}
 
 		logger.info("Starting S3 upload", {
-			repositoryId,
+			projectId,
 			bucket,
 			outputDir,
 		});
@@ -213,7 +213,7 @@ export async function uploadToS3(
 			throw new Error(`Output directory does not exist: ${outputDir}`);
 		}
 
-		const prefix = `sites/${repositoryId}`;
+		const prefix = `sites/${projectId}`;
 
 		const uploadedFiles = await uploadDirectory(
 			s3Client,
@@ -228,7 +228,7 @@ export async function uploadToS3(
 			: `https://${bucket}.s3.amazonaws.com/${prefix}`;
 
 		logger.info("S3 upload completed", {
-			repositoryId,
+			projectId,
 			uploadedFiles,
 			baseUrl,
 		});
