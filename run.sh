@@ -14,7 +14,8 @@ cleanup() {
 trap cleanup EXIT
 
 rm -rf .open-next
-cp -r builder2/.open-next ./fs/localhost:8080
+rm -rf ./fs/localhost:8080
+cp -r dynamic/.open-next ./fs/localhost:8080
 
 ./builder/node_modules/.bin/workerd serve --experimental --watch workerd.capnp &
 pid=$!

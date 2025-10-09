@@ -23,7 +23,11 @@ const workerExample :Workerd.Config = (
   # Every configuration defines the one or more sockets on which the server will listen.
   # Here, we create a single socket that will listen on localhost port 8080, and will
   # dispatch to the "main" service that we defined above.
-  sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ]
+  sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ],
+
+  logging = (
+    structuredLogging = true
+  )
 );
 
 const worker :Workerd.Worker = (

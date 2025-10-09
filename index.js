@@ -114,6 +114,8 @@ export default {
 				js: `
 					import { createRequire as topLevelCreateRequire } from "module";
 					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/doku/doku");
+					const originalConsoleLog = console.log;
+					console.log = (...args) => { originalConsoleLog({__log_source:"${hostname}",...args}); };
 					import worker from './fs/${hostname}/worker.js';
 					export default {
 						fetch: worker.fetch,
