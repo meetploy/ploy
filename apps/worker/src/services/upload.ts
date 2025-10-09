@@ -16,7 +16,7 @@ interface UploadResult {
 	error?: string;
 }
 
-const LOCAL_UPLOAD_DIR = "/tmp/doku/deployment";
+const LOCAL_UPLOAD_DIR = "/tmp/doku/fs";
 
 function getS3Client(): S3Client {
 	const endpoint = process.env.S3_ENDPOINT;

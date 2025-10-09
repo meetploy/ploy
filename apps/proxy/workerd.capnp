@@ -3,7 +3,7 @@ using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
   services = [
     (name = "main", worker = .worker),
-    (name = "files", disk = (path = "fs", allowDotfiles = true)),
+    (name = "files", disk = (path = "/tmp/doku/fs/sites", allowDotfiles = true)),
   ],
   sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ],
   logging = (
@@ -13,7 +13,8 @@ const config :Workerd.Config = (
 
 const worker :Workerd.Worker = (
   modules = [
-    (name = "index.js", esModule = embed "dist/index.js")
+    (name = "index.js", esModule = embed "dist/index.js"),
+    (name = "load.js", esModule = embed "dist/load.js")
   ],
   compatibilityDate = "2025-07-01",
   compatibilityFlags = [

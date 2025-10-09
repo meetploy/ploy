@@ -83,5 +83,10 @@ export async function loadModulesFromFiles(
 	}
 
 	await walkDirectory(basePath);
+
+	if (Object.keys(modules).length === 0) {
+		throw new Error(`No modules found in ${basePath}`);
+	}
+
 	return modules;
 }
