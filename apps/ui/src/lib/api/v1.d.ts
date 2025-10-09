@@ -714,6 +714,8 @@ export interface paths {
                         description?: string;
                         /** @enum {string} */
                         visibility?: "public" | "private";
+                        /** @enum {string} */
+                        kind?: "static" | "dynamic";
                     };
                 };
             };

@@ -14,6 +14,8 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@/lib/components/card";
+import { Label } from "@/lib/components/label";
+import { RadioGroup, RadioGroupItem } from "@/lib/components/radio-group";
 import { Separator } from "@/lib/components/separator";
 import { toast } from "@/lib/components/use-toast";
 import { useDashboardContext } from "@/lib/dashboard-context";
@@ -45,11 +47,15 @@ interface CreateProjectData {
 	repositoryId: string;
 	description?: string;
 	visibility: "public" | "private";
+	kind?: "static" | "dynamic";
 }
 
 export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 	const [selectedRepository, setSelectedRepository] =
 		useState<Repository | null>(null);
+	const [deploymentKind, setDeploymentKind] = useState<"static" | "dynamic">(
+		"static",
+	);
 	const posthog = usePostHog();
 	const api = useApi();
 	const { selectedOrganization } = useDashboardContext();
@@ -115,6 +121,7 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 				repositoryId: repo.id.toString(),
 				description: repo.description || `Documentation for ${repo.full_name}`,
 				visibility: repo.private ? "private" : "public",
+				kind: deploymentKind,
 			};
 
 			const result = await createProjectMutation.mutateAsync({
@@ -171,6 +178,42 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-4">
+					<div className="space-y-3">
+						<Label>Deployment Type</Label>
+						<RadioGroup
+							value={deploymentKind}
+							onValueChange={(value) =>
+								setDeploymentKind(value as "static" | "dynamic")
+							}
+							className="flex flex-col space-y-2"
+						>
+							<div className="flex items-start space-x-3 space-y-0">
+								<RadioGroupItem value="static" id="static" />
+								<div className="space-y-1 leading-none">
+									<Label htmlFor="static" className="cursor-pointer">
+										Static Documentation
+									</Label>
+									<p className="text-sm text-muted-foreground">
+										Build static docs from .mdx files in your repository
+									</p>
+								</div>
+							</div>
+							<div className="flex items-start space-x-3 space-y-0">
+								<RadioGroupItem value="dynamic" id="dynamic" />
+								<div className="space-y-1 leading-none">
+									<Label htmlFor="dynamic" className="cursor-pointer">
+										Dynamic Application
+									</Label>
+									<p className="text-sm text-muted-foreground">
+										Deploy Next.js applications with full SSR support
+									</p>
+								</div>
+							</div>
+						</RadioGroup>
+					</div>
+
+					<Separator />
+
 					<RepositorySelector
 						onRepositorySelect={handleSelectRepository}
 						onRepositoryCreate={handleRepositoryCreate}

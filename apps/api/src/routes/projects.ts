@@ -61,6 +61,7 @@ const createDocumentationProjectSchema = z.object({
 	repositoryId: z.string().min(1),
 	description: z.string().optional(),
 	visibility: z.enum(["public", "private"]).optional(),
+	kind: z.enum(["static", "dynamic"]).optional(),
 });
 
 const updateProjectSchema = z.object({
@@ -653,6 +654,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 		repositoryId,
 		description,
 		visibility = "public",
+		kind = "static",
 	} = body;
 
 	const userOrganization = await db.query.userOrganization.findFirst({
@@ -834,6 +836,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 			repositoryId: repository.id, // Use our internal repository ID
 			description: description || null,
 			visibility,
+			kind,
 		})
 		.returning();
 

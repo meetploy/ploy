@@ -98,17 +98,19 @@ async function performDeployment(
 ): Promise<{ uploadedFiles: number; baseUrl: string }> {
 	logger.info("Starting deployment", { repositoryId });
 
-	const [repository] = await db
-		.select()
-		.from(tables.repository)
-		.where(eq(tables.repository.id, repositoryId))
-		.limit(1);
+	const project = await db.query.project.findFirst({
+		where: {
+			repositoryId: {
+				eq: repositoryId,
+			},
+		},
+	});
 
-	if (!repository) {
-		throw new Error(`Repository not found: ${repositoryId}`);
+	if (!project) {
+		throw new Error(`Project not found for repository: ${repositoryId}`);
 	}
 
-	const isDynamic = repository.kind === "dynamic";
+	const isDynamic = project.kind === "dynamic";
 
 	let buildResult;
 	if (isDynamic) {

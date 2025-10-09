@@ -137,9 +137,9 @@ export default defineCloudflareConfig({});
 			cwd: projectDir,
 		});
 
-		logger.info("Running opennextjs-cloudflare preview");
+		logger.info("Running opennextjs-cloudflare build");
 		const { stdout, stderr } = await execAsync(
-			"pnpm opennextjs-cloudflare preview",
+			"pnpm opennextjs-cloudflare build",
 			{
 				cwd: projectDir,
 				env: {
