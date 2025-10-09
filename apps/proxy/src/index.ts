@@ -34,8 +34,9 @@ export default {
 		const hostname = url.host;
 
 		const apiUrl = process.env.API_URL || "http://localhost:4002";
+		const fullUrl = `https://${hostname}`;
 		const resolveResponse = await fetch(
-			`${apiUrl}/deployments/resolve?url=${encodeURIComponent(hostname)}`,
+			`${apiUrl}/deployments/resolve?url=${encodeURIComponent(fullUrl)}`,
 		);
 
 		if (!resolveResponse.ok) {

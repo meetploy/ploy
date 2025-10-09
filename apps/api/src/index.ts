@@ -19,6 +19,7 @@ import { redisClient } from "./auth/config.js";
 import { authHandler } from "./auth/handler.js";
 import { tracingMiddleware } from "./middleware/tracing.js";
 import { beacon } from "./routes/beacon.js";
+import { deploymentsPublic } from "./routes/deployments-public.js";
 import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
 
@@ -173,6 +174,9 @@ app.openapi(root, async (c) => {
 app.route("/github", githubWebhook);
 
 app.route("/", beacon);
+
+// Public deployments routes (no auth required)
+app.route("/deployments", deploymentsPublic);
 
 app.doc("/json", config);
 
