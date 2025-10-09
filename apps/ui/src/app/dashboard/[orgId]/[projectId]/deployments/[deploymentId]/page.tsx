@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, RotateCw } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
+import { useState } from "react";
 
 import { Button } from "@/lib/components/button";
 import { useApi } from "@/lib/fetch-client";
@@ -46,9 +47,11 @@ const getStatusDisplay = (status: string) => {
 export default function DeploymentDetailPage() {
 	const params = useParams();
 	const api = useApi();
+	const router = useRouter();
 	const orgId = params.orgId as string;
 	const projectId = params.projectId as string;
 	const deploymentId = params.deploymentId as string;
+	const [isRetrying, setIsRetrying] = useState(false);
 
 	// Fetch deployment with auto-refresh every 5s
 	const { data, isLoading } = api.useQuery(
@@ -65,6 +68,28 @@ export default function DeploymentDetailPage() {
 			refetchInterval: 5000,
 		},
 	);
+
+	const retryMutation = api.useMutation("post", "/deployments/{deploymentId}/retry");
+
+	const handleRetry = async () => {
+		setIsRetrying(true);
+
+		try {
+			const result = await retryMutation.mutateAsync({
+				params: {
+					path: {
+						deploymentId,
+					},
+				},
+			});
+
+			// Navigate to the new deployment
+			router.push(`/dashboard/${orgId}/${projectId}/deployments/${result.newDeploymentId}`);
+		} catch (error) {
+			console.error("Failed to retry deployment:", error);
+			setIsRetrying(false);
+		}
+	};
 
 	if (isLoading) {
 		return (
@@ -104,17 +129,31 @@ export default function DeploymentDetailPage() {
 
 	const { deployment } = data;
 	const statusDisplay = getStatusDisplay(deployment.status);
+	const canRetry = deployment.status === "failure" || deployment.status === "success";
 
 	return (
 		<div className="space-y-6">
-			<div className="flex items-center gap-4 mb-4">
-				<Button asChild variant="outline" size="sm">
-					<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
-						<ArrowLeft className="mr-2 h-4 w-4" />
-						Back to Deployments
-					</Link>
-				</Button>
-				<h1 className="text-2xl font-bold">Build Details</h1>
+			<div className="flex items-center justify-between mb-4">
+				<div className="flex items-center gap-4">
+					<Button asChild variant="outline" size="sm">
+						<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
+							<ArrowLeft className="mr-2 h-4 w-4" />
+							Back to Deployments
+						</Link>
+					</Button>
+					<h1 className="text-2xl font-bold">Build Details</h1>
+				</div>
+				{canRetry && (
+					<Button
+						variant="default"
+						size="sm"
+						disabled={isRetrying}
+						onClick={handleRetry}
+					>
+						<RotateCw className={`mr-2 h-4 w-4 ${isRetrying ? "animate-spin" : ""}`} />
+						Retry Deployment
+					</Button>
+				)}
 			</div>
 
 			<div className="rounded-lg border bg-card p-8">

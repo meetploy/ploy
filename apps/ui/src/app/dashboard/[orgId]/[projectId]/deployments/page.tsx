@@ -1,9 +1,11 @@
 "use client";
 
-import { GitCommit, ExternalLink } from "lucide-react";
+import { GitCommit, ExternalLink, RotateCw } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useState } from "react";
 
+import { Button } from "@/lib/components/button";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
@@ -47,11 +49,14 @@ export default function DeploymentsPage() {
 	const params = useParams();
 	const orgId = params.orgId as string;
 	const projectId = params.projectId as string;
+	const [retryingDeployments, setRetryingDeployments] = useState<Set<string>>(
+		new Set(),
+	);
 
 	const repositoryId = selectedProject?.repositoryId;
 
 	// Fetch deployments with auto-refresh every 5s
-	const { data, isLoading } = api.useQuery(
+	const { data, isLoading, refetch } = api.useQuery(
 		"get",
 		"/deployments",
 		{
@@ -67,6 +72,36 @@ export default function DeploymentsPage() {
 			refetchInterval: 5000,
 		},
 	);
+
+	const retryMutation = api.useMutation("post", "/deployments/{deploymentId}/retry");
+
+	const handleRetry = async (deploymentId: string, e: React.MouseEvent) => {
+		e.preventDefault();
+		e.stopPropagation();
+
+		setRetryingDeployments((prev) => new Set(prev).add(deploymentId));
+
+		try {
+			await retryMutation.mutateAsync({
+				params: {
+					path: {
+						deploymentId,
+					},
+				},
+			});
+
+			// Refetch deployments to show the new retry
+			await refetch();
+		} catch (error) {
+			console.error("Failed to retry deployment:", error);
+		} finally {
+			setRetryingDeployments((prev) => {
+				const next = new Set(prev);
+				next.delete(deploymentId);
+				return next;
+			});
+		}
+	};
 
 	if (isLoading) {
 		return (
@@ -110,6 +145,9 @@ export default function DeploymentsPage() {
 				<div className="space-y-4">
 					{data.deployments.map((deployment) => {
 						const statusDisplay = getStatusDisplay(deployment.status);
+						const isRetrying = retryingDeployments.has(deployment.id);
+						const canRetry = deployment.status === "failure" || deployment.status === "success";
+
 						return (
 							<Link
 								key={deployment.id}
@@ -142,18 +180,32 @@ export default function DeploymentsPage() {
 										<span className="text-xs text-muted-foreground">
 											{new Date(deployment.createdAt).toLocaleString()}
 										</span>
-										{deployment.baseUrl && (
-											<a
-												href={deployment.baseUrl}
-												target="_blank"
-												rel="noopener noreferrer"
-												className="flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
-												onClick={(e) => e.stopPropagation()}
-											>
-												<ExternalLink className="h-3 w-3" />
-												View Site
-											</a>
-										)}
+										<div className="flex items-center gap-2">
+											{deployment.baseUrl && (
+												<a
+													href={deployment.baseUrl}
+													target="_blank"
+													rel="noopener noreferrer"
+													className="flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
+													onClick={(e) => e.stopPropagation()}
+												>
+													<ExternalLink className="h-3 w-3" />
+													View Site
+												</a>
+											)}
+											{canRetry && (
+												<Button
+													variant="outline"
+													size="sm"
+													disabled={isRetrying}
+													onClick={(e) => handleRetry(deployment.id, e)}
+													className="h-7 text-xs"
+												>
+													<RotateCw className={`h-3 w-3 mr-1 ${isRetrying ? "animate-spin" : ""}`} />
+													Retry
+												</Button>
+											)}
+										</div>
 									</div>
 								</div>
 								<div className="mt-4 grid grid-cols-2 gap-4 text-sm">

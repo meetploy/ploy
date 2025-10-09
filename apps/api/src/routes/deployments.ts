@@ -2,6 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { DEPLOYMENT_QUEUE, publishToQueue } from "@doku/cache";
 import { and, db, desc, eq, tables } from "@doku/db";
 
 import type { ServerTypes } from "@/vars.js";
@@ -87,6 +88,30 @@ const listDeploymentsRoute = createRoute({
 				},
 			},
 			description: "List of deployments",
+		},
+	},
+});
+
+const retryDeploymentRoute = createRoute({
+	method: "post",
+	path: "/{deploymentId}/retry",
+	request: {
+		params: z.object({
+			deploymentId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						success: z.boolean(),
+						message: z.string(),
+						newDeploymentId: z.string(),
+					}),
+				},
+			},
+			description: "Deployment retry initiated",
 		},
 	},
 });
@@ -215,5 +240,51 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 		total: deploymentsResult.length,
 		limit,
 		offset,
+	});
+});
+
+deployments.openapi(retryDeploymentRoute, async (c) => {
+	const user = c.get("user");
+	const { deploymentId } = c.req.valid("param");
+
+	// Get the original deployment
+	const [deployment] = await db.query.deployment.findMany({
+		where: { id: { eq: deploymentId } },
+		with: {
+			repository: true,
+		},
+		limit: 1,
+	});
+
+	if (!deployment || !deployment.repository) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
+
+	// Verify user has access to this deployment's repository
+	if (deployment.repository.userId !== user!.id) {
+		throw new HTTPException(403, { message: "Unauthorized" });
+	}
+
+	// Create a new deployment with the same commit SHA
+	const newDeployment = await db
+		.insert(tables.deployment)
+		.values({
+			repositoryId: deployment.repositoryId,
+			commitSha: deployment.commitSha,
+			status: "pending",
+		})
+		.returning();
+
+	// Publish to deployment queue
+	await publishToQueue(DEPLOYMENT_QUEUE, {
+		repositoryId: deployment.repositoryId,
+		commitSha: deployment.commitSha,
+		deploymentId: newDeployment[0]!.id,
+	});
+
+	return c.json({
+		success: true,
+		message: "Deployment retry initiated",
+		newDeploymentId: newDeployment[0]!.id,
 	});
 });
