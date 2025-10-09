@@ -27,7 +27,7 @@ interface Worker {
 // noinspection JSUnusedGlobalSymbols
 export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
-		console.log('request: ', event.url);
+		console.log("request: ", event.url);
 
 		const url = new URL(event.url);
 		const pathname = url.pathname;
@@ -60,7 +60,11 @@ export default {
 		let id = `d-${hostname}-${version}`;
 
 		let worker = env.loader.get(id, async () => {
-			const modules = await loadModulesFromFiles(env.files, `/${hostname}/`, "fs/");
+			const modules = await loadModulesFromFiles(
+				env.files,
+				`/${hostname}/`,
+				"fs/",
+			);
 
 			console.log("Total modules loaded:", Object.keys(modules).length);
 			console.log("Module paths:", Object.keys(modules));

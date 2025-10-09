@@ -29,8 +29,8 @@ interface DirectoryEntry {
 
 export async function loadModulesFromFiles(
 	filesBinding: FilesBinding,
-	basePath: string = "",
-	modulePrefix: string = ""
+	basePath = "",
+	modulePrefix = "",
 ): Promise<Record<string, { js?: string; cjs?: string }>> {
 	const modules: Record<string, { js?: string; cjs?: string }> = {};
 
@@ -46,7 +46,7 @@ export async function loadModulesFromFiles(
 
 		const entries = (await response.json()) as DirectoryEntry[];
 		console.log("Found entries:", entries.length);
-		console.log("All entries:", entries.map(e => e.name).join(", "));
+		console.log("All entries:", entries.map((e) => e.name).join(", "));
 
 		for (const entry of entries) {
 			console.log("Entry:", entry.name, "Type:", entry.type);
@@ -62,12 +62,16 @@ export async function loadModulesFromFiles(
 				await walkDirectory(fullPath + "/");
 			} else if (entry.type === "file") {
 				console.log("Fetching file:", fullPath);
-				const fileResponse = await filesBinding.fetch("http://dummy/" + fullPath);
+				const fileResponse = await filesBinding.fetch(
+					"http://dummy/" + fullPath,
+				);
 				if (fileResponse.ok) {
 					const content = await fileResponse.text();
 					console.log("Got file content, length:", content.length);
 
-					let modulePath = fullPath.startsWith("/") ? fullPath.substring(1) : fullPath;
+					let modulePath = fullPath.startsWith("/")
+						? fullPath.substring(1)
+						: fullPath;
 					if (modulePrefix) {
 						modulePath = modulePrefix + modulePath;
 					}

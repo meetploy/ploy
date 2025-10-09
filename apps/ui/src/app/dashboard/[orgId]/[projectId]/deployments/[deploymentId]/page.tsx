@@ -69,7 +69,10 @@ export default function DeploymentDetailPage() {
 		},
 	);
 
-	const retryMutation = api.useMutation("post", "/deployments/{deploymentId}/retry");
+	const retryMutation = api.useMutation(
+		"post",
+		"/deployments/{deploymentId}/retry",
+	);
 
 	const handleRetry = async () => {
 		setIsRetrying(true);
@@ -84,7 +87,9 @@ export default function DeploymentDetailPage() {
 			});
 
 			// Navigate to the new deployment
-			router.push(`/dashboard/${orgId}/${projectId}/deployments/${result.newDeploymentId}`);
+			router.push(
+				`/dashboard/${orgId}/${projectId}/deployments/${result.newDeploymentId}`,
+			);
 		} catch (error) {
 			console.error("Failed to retry deployment:", error);
 			setIsRetrying(false);
@@ -129,7 +134,8 @@ export default function DeploymentDetailPage() {
 
 	const { deployment } = data;
 	const statusDisplay = getStatusDisplay(deployment.status);
-	const canRetry = deployment.status === "failure" || deployment.status === "success";
+	const canRetry =
+		deployment.status === "failure" || deployment.status === "success";
 
 	return (
 		<div className="space-y-6">
@@ -198,9 +204,7 @@ export default function DeploymentDetailPage() {
 								</span>
 							</div>
 							<div className="flex justify-between">
-								<span className="text-sm text-muted-foreground">
-									Created:
-								</span>
+								<span className="text-sm text-muted-foreground">Created:</span>
 								<span className="text-sm">
 									{new Date(deployment.createdAt).toLocaleString()}
 								</span>
@@ -222,10 +226,10 @@ export default function DeploymentDetailPage() {
 								<span className="text-sm">
 									{deployment.completedAt && deployment.createdAt
 										? Math.round(
-											(new Date(deployment.completedAt).getTime() -
-												new Date(deployment.createdAt).getTime()) /
-											1000,
-										)
+												(new Date(deployment.completedAt).getTime() -
+													new Date(deployment.createdAt).getTime()) /
+													1000,
+											)
 										: "N/A"}
 								</span>
 							</div>
@@ -240,21 +244,15 @@ export default function DeploymentDetailPage() {
 								<div className="text-sm text-blue-600 dark:text-blue-400 mb-1">
 									Files Processed
 								</div>
-								<div
-									className="text-2xl font-bold text-blue-900 dark:text-blue-100"
-								>
+								<div className="text-2xl font-bold text-blue-900 dark:text-blue-100">
 									{deployment.filesProcessed}
 								</div>
 							</div>
 							<div className="bg-green-50 dark:bg-green-950 rounded-lg p-4">
-								<div
-									className="text-sm text-green-600 dark:text-green-400 mb-1"
-								>
+								<div className="text-sm text-green-600 dark:text-green-400 mb-1">
 									Files Uploaded
 								</div>
-								<div
-									className="text-2xl font-bold text-green-900 dark:text-green-100"
-								>
+								<div className="text-2xl font-bold text-green-900 dark:text-green-100">
 									{deployment.uploadedFiles}
 								</div>
 							</div>
@@ -279,14 +277,10 @@ export default function DeploymentDetailPage() {
 					{/* Error Message */}
 					{deployment.errorMessage && (
 						<div className="border-t pt-4">
-							<h2
-								className="text-lg font-semibold text-red-900 dark:text-red-100 mb-3"
-							>
+							<h2 className="text-lg font-semibold text-red-900 dark:text-red-100 mb-3">
 								Error Details
 							</h2>
-							<div
-								className="bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg p-4"
-							>
+							<div className="bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg p-4">
 								<p className="text-sm text-red-900 dark:text-red-100 font-mono">
 									{deployment.errorMessage}
 								</p>
@@ -298,12 +292,8 @@ export default function DeploymentDetailPage() {
 					{deployment.buildLogs && (
 						<div className="border-t pt-4">
 							<h2 className="text-lg font-semibold mb-3">Build Logs</h2>
-							<div
-								className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto"
-							>
-								<pre
-									className="text-xs text-gray-100 font-mono whitespace-pre-wrap"
-								>
+							<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto">
+								<pre className="text-xs text-gray-100 font-mono whitespace-pre-wrap">
 									{deployment.buildLogs}
 								</pre>
 							</div>

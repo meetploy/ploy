@@ -73,7 +73,10 @@ export default function DeploymentsPage() {
 		},
 	);
 
-	const retryMutation = api.useMutation("post", "/deployments/{deploymentId}/retry");
+	const retryMutation = api.useMutation(
+		"post",
+		"/deployments/{deploymentId}/retry",
+	);
 
 	const handleRetry = async (deploymentId: string, e: React.MouseEvent) => {
 		e.preventDefault();
@@ -146,7 +149,9 @@ export default function DeploymentsPage() {
 					{data.deployments.map((deployment) => {
 						const statusDisplay = getStatusDisplay(deployment.status);
 						const isRetrying = retryingDeployments.has(deployment.id);
-						const canRetry = deployment.status === "failure" || deployment.status === "success";
+						const canRetry =
+							deployment.status === "failure" ||
+							deployment.status === "success";
 
 						return (
 							<Link
@@ -201,7 +206,9 @@ export default function DeploymentsPage() {
 													onClick={(e) => handleRetry(deployment.id, e)}
 													className="h-7 text-xs"
 												>
-													<RotateCw className={`h-3 w-3 mr-1 ${isRetrying ? "animate-spin" : ""}`} />
+													<RotateCw
+														className={`h-3 w-3 mr-1 ${isRetrying ? "animate-spin" : ""}`}
+													/>
 													Retry
 												</Button>
 											)}

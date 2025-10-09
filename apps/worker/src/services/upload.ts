@@ -1,5 +1,5 @@
-import { mkdir, readdir, readFile, stat } from "fs/promises";
 import { exec } from "child_process";
+import { mkdir, readdir, readFile, stat } from "fs/promises";
 import { join, relative } from "path";
 import { promisify } from "util";
 
@@ -189,7 +189,7 @@ export async function uploadToS3(
 
 	if (!isProduction) {
 		logger.info("Using local upload (non-production environment)");
-		return uploadToLocal(outputDir, repositoryId);
+		return await uploadToLocal(outputDir, repositoryId);
 	}
 
 	try {
