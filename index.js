@@ -102,7 +102,8 @@ export default {
 			}
 		}
 
-		let id = "foo";
+		const version = "latest" // todo get from db
+		let id = `d-${hostname}-${version}`;
 
 		let worker = env.loader.get(id, async () => {
 			const modules = await loadModulesFromFiles(env.files, `/${hostname}/`, "fs/");

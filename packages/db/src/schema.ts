@@ -154,6 +154,11 @@ export const project = pgTable(
 		status: text({
 			enum: ["active", "inactive", "deleted"],
 		}).default("active"),
+		kind: text({
+			enum: ["static", "dynamic"],
+		})
+			.notNull()
+			.default("static"),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -220,6 +225,11 @@ export const repository = pgTable(
 			.default("active"),
 		syncEnabled: boolean().notNull().default(true), // Whether to sync documentation
 		lastSyncAt: timestamp(), // Last successful sync
+		kind: text({
+			enum: ["static", "dynamic"],
+		})
+			.notNull()
+			.default("static"),
 	},
 	(table) => [
 		index("repository_user_id_idx").on(table.userId),

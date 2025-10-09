@@ -16,6 +16,10 @@ import {
 } from "@doku/db";
 import { logger } from "@doku/logger";
 
+import {
+	buildDynamicDocumentation,
+	cleanupDynamicBuildDirectory,
+} from "./services/build-dynamic.js";
 import { buildDocumentation, cleanupBuildDirectory } from "./services/build.js";
 import { uploadToS3 } from "./services/upload.js";
 
@@ -94,7 +98,26 @@ async function performDeployment(
 ): Promise<{ uploadedFiles: number; baseUrl: string }> {
 	logger.info("Starting deployment", { repositoryId });
 
-	const buildResult = await buildDocumentation(repositoryId);
+	const [repository] = await db
+		.select()
+		.from(tables.repository)
+		.where(eq(tables.repository.id, repositoryId))
+		.limit(1);
+
+	if (!repository) {
+		throw new Error(`Repository not found: ${repositoryId}`);
+	}
+
+	const isDynamic = repository.kind === "dynamic";
+
+	let buildResult;
+	if (isDynamic) {
+		logger.info("Using dynamic builder", { repositoryId });
+		buildResult = await buildDynamicDocumentation(repositoryId);
+	} else {
+		logger.info("Using static builder", { repositoryId });
+		buildResult = await buildDocumentation(repositoryId);
+	}
 
 	if (!buildResult.success) {
 		await db
@@ -114,7 +137,6 @@ async function performDeployment(
 		outputDir: buildResult.outputDir,
 	});
 
-	// Update deployment status to uploading
 	await db
 		.update(tables.deployment)
 		.set({
@@ -124,7 +146,11 @@ async function performDeployment(
 
 	const uploadResult = await uploadToS3(buildResult.outputDir, repositoryId);
 
-	await cleanupBuildDirectory(buildResult.outputDir);
+	if (isDynamic) {
+		await cleanupDynamicBuildDirectory(buildResult.outputDir);
+	} else {
+		await cleanupBuildDirectory(buildResult.outputDir);
+	}
 
 	if (!uploadResult.success) {
 		await db
@@ -145,7 +171,6 @@ async function performDeployment(
 		baseUrl: uploadResult.baseUrl,
 	});
 
-	// Update deployment with success
 	await db
 		.update(tables.deployment)
 		.set({
