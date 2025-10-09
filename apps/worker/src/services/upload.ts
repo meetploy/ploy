@@ -1,9 +1,13 @@
-import { readdir, readFile, stat } from "fs/promises";
+import { mkdir, readdir, readFile, stat } from "fs/promises";
+import { exec } from "child_process";
 import { join, relative } from "path";
+import { promisify } from "util";
 
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 import { logger } from "@doku/logger";
+
+const execAsync = promisify(exec);
 
 interface UploadResult {
 	success: boolean;
@@ -11,6 +15,8 @@ interface UploadResult {
 	baseUrl: string;
 	error?: string;
 }
+
+const LOCAL_UPLOAD_DIR = "/tmp/doku/deployment";
 
 function getS3Client(): S3Client {
 	const endpoint = process.env.S3_ENDPOINT;
@@ -110,10 +116,82 @@ async function uploadDirectory(
 	return uploadedCount;
 }
 
+async function countFiles(dirPath: string): Promise<number> {
+	let count = 0;
+	const entries = await readdir(dirPath, { withFileTypes: true });
+
+	for (const entry of entries) {
+		if (entry.isDirectory()) {
+			count += await countFiles(join(dirPath, entry.name));
+		} else {
+			count++;
+		}
+	}
+
+	return count;
+}
+
+async function uploadToLocal(
+	outputDir: string,
+	repositoryId: string,
+): Promise<UploadResult> {
+	try {
+		logger.info("Starting local upload", {
+			repositoryId,
+			outputDir,
+			uploadDir: LOCAL_UPLOAD_DIR,
+		});
+
+		const dirStats = await stat(outputDir);
+		if (!dirStats.isDirectory()) {
+			throw new Error(`Output directory does not exist: ${outputDir}`);
+		}
+
+		const destDir = join(LOCAL_UPLOAD_DIR, "sites", repositoryId);
+		await mkdir(destDir, { recursive: true });
+
+		await execAsync(`cp -r "${outputDir}"/* "${destDir}"/`);
+
+		const uploadedFiles = await countFiles(destDir);
+		const baseUrl = `file://${LOCAL_UPLOAD_DIR}/sites/${repositoryId}`;
+
+		logger.info("Local upload completed", {
+			repositoryId,
+			uploadedFiles,
+			baseUrl,
+		});
+
+		return {
+			success: true,
+			uploadedFiles,
+			baseUrl,
+		};
+	} catch (error) {
+		logger.error(
+			"Local upload failed",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+
+		return {
+			success: false,
+			uploadedFiles: 0,
+			baseUrl: "",
+			error: error instanceof Error ? error.message : String(error),
+		};
+	}
+}
+
 export async function uploadToS3(
 	outputDir: string,
 	repositoryId: string,
 ): Promise<UploadResult> {
+	const isProduction = process.env.NODE_ENV === "production";
+
+	if (!isProduction) {
+		logger.info("Using local upload (non-production environment)");
+		return uploadToLocal(outputDir, repositoryId);
+	}
+
 	try {
 		const bucket = process.env.S3_BUCKET;
 		const cdnUrl = process.env.CDN_URL || process.env.S3_ENDPOINT;

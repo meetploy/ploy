@@ -1,0 +1,30 @@
+{
+	"name": "proxy",
+	"version": "0.0.0",
+	"private": true,
+	"license": "SEE LICENSE IN ../../LICENSE",
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"module": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"files": [
+		"dist/"
+	],
+	"scripts": {
+		"build": "tsc && resolve-tspaths",
+		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --enable-source-maps --env-file=../../.env dist/index.js\"",
+		"format": "eslint --fix . && prettier --write .",
+		"lint": "eslint . && prettier --check .",
+		"start": "node --enable-source-maps dist/index.js"
+	},
+	"dependencies": {
+	},
+	"devDependencies": {
+		"workerd": "1.20251008.0"
+	}
+}
