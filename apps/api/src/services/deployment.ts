@@ -1,17 +1,37 @@
+import {
+	uniqueNamesGenerator,
+	adjectives,
+	animals,
+	NumberDictionary,
+} from "unique-names-generator";
+
 import { db, tables } from "@doku/db";
 import { logger } from "@doku/logger";
+
+function generateDeploymentUrl(): string {
+	const protocol = process.env.NODE_ENV === "production" ? "https" : "http";
+	const numberDictionary = NumberDictionary.generate({ min: 100, max: 999 });
+	const name = uniqueNamesGenerator({
+		dictionaries: [adjectives, animals, numberDictionary],
+		separator: "-",
+		length: 3,
+	});
+	return `${protocol}://${name}.doku.localtest.me`;
+}
 
 export async function createPendingDeployment(
 	repositoryId: string,
 	commitSha: string,
 ): Promise<string> {
 	try {
+		const url = generateDeploymentUrl();
 		const [deployment] = await db
 			.insert(tables.deployment)
 			.values({
 				repositoryId,
 				commitSha,
 				status: "pending",
+				url,
 				startedAt: new Date(),
 			})
 			.returning();
@@ -20,6 +40,7 @@ export async function createPendingDeployment(
 			deploymentId: deployment.id,
 			repositoryId,
 			commitSha,
+			url,
 		});
 
 		return deployment.id;

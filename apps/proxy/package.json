@@ -17,7 +17,7 @@
 	],
 	"scripts": {
 		"build": "tsc && resolve-tspaths",
-		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"workerd serve --experimental workerd.capnp\"",
+		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"workerd serve --experimental --watch workerd.capnp\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
 		"start": "node --enable-source-maps dist/index.js"

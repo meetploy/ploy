@@ -2,16 +2,18 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { Webhooks } from "@octokit/webhooks";
 
+import { createPendingDeployment } from "@/services/deployment.js";
+
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@doku/cache";
-import { db, eq, and, tables } from "@doku/db";
+import { and, db, eq, tables } from "@doku/db";
 import { logger } from "@doku/logger";
 
 import type { ServerTypes } from "@/vars.js";
 import type {
-	PushEvent,
-	RepositoryEvent,
 	InstallationEvent,
 	InstallationRepositoriesEvent,
+	PushEvent,
+	RepositoryEvent,
 } from "@octokit/webhooks-types";
 
 const webhooks = new Webhooks({
@@ -581,15 +583,10 @@ githubWebhook.post("/webhook", async (c) => {
 
 					try {
 						// Create pending deployment
-						const [deployment] = await db
-							.insert(tables.deployment)
-							.values({
-								repositoryId,
-								commitSha,
-								status: "pending",
-								startedAt: new Date(),
-							})
-							.returning();
+						const deploymentId = await createPendingDeployment(
+							repositoryId,
+							commitSha,
+						);
 
 						// Create pending status check
 						await createCommitStatus(
@@ -605,7 +602,7 @@ githubWebhook.post("/webhook", async (c) => {
 						const job: DeploymentJob = {
 							repositoryId,
 							commitSha,
-							deploymentId: deployment.id,
+							deploymentId,
 							commits: pushPayload.commits,
 						};
 
@@ -614,7 +611,7 @@ githubWebhook.post("/webhook", async (c) => {
 						logger.info("Deployment job enqueued", {
 							repositoryId,
 							commitSha,
-							deploymentId: deployment.id,
+							deploymentId,
 							queue: DEPLOYMENT_QUEUE,
 						});
 					} catch (error) {

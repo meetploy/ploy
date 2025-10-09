@@ -265,6 +265,7 @@ export const deployment = pgTable(
 		filesProcessed: integer().notNull().default(0),
 		uploadedFiles: integer().notNull().default(0),
 		baseUrl: text(),
+		url: text().notNull().unique(),
 		buildLogs: text(),
 		startedAt: timestamp(),
 		completedAt: timestamp(),
@@ -274,6 +275,7 @@ export const deployment = pgTable(
 		index("deployment_commit_sha_idx").on(table.commitSha),
 		index("deployment_status_idx").on(table.status),
 		index("deployment_created_at_idx").on(table.createdAt),
+		index("deployment_url_idx").on(table.url),
 	],
 );
 

@@ -1,0 +1,7 @@
+*.doku.localtest.me {
+	tls internal
+
+	handle /* {
+		reverse_proxy http://localhost:8080
+	}
+}

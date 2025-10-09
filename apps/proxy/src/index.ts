@@ -33,11 +33,24 @@ export default {
 		const pathname = url.pathname;
 		const hostname = url.host;
 
+		const apiUrl = process.env.API_URL || "http://localhost:4002";
+		const resolveResponse = await fetch(
+			`${apiUrl}/deployments/resolve?url=${encodeURIComponent(hostname)}`,
+		);
+
+		if (!resolveResponse.ok) {
+			return new Response("Deployment not found", { status: 404 });
+		}
+
+		const { projectId } = (await resolveResponse.json()) as {
+			projectId: string;
+		};
+
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 
 		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
 			console.log(pathname, "routing to files");
-			const dir = `/${hostname}/assets`;
+			const dir = `/${projectId}/assets`;
 			const content = await env.files.fetch("http://dummy" + dir + pathname, {
 				method: event.method,
 			});
@@ -56,13 +69,13 @@ export default {
 			}
 		}
 
-		const version = "latest"; // todo get from db
-		let id = `d-${hostname}-${version}`;
+		const version = "latest";
+		let id = `d-${projectId}-${version}`;
 
 		let worker = env.loader.get(id, async () => {
 			const modules = await loadModulesFromFiles(
 				env.files,
-				`/${hostname}/`,
+				`/${projectId}/`,
 				"fs/",
 			);
 
@@ -74,8 +87,8 @@ export default {
 					import { createRequire as topLevelCreateRequire } from "module";
 					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/doku/doku");
 					const originalConsoleLog = console.log;
-					console.log = (...args) => { originalConsoleLog({__log_source:"${hostname}",...args}); };
-					import worker from './fs/${hostname}/worker.js';
+					console.log = (...args) => { originalConsoleLog({__log_source:"${projectId}",...args}); };
+					import worker from './fs/${projectId}/worker.js';
 					export default {
 						fetch: worker.fetch,
 					}`,

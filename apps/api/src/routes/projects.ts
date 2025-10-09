@@ -3,6 +3,8 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { createPendingDeployment } from "@/services/deployment.js";
+
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@doku/cache";
 import { db, eq, and, tables } from "@doku/db";
 import { logger } from "@doku/logger";
@@ -447,27 +449,22 @@ projects.openapi(createProject, async (c) => {
 						const commitSha = commits[0].sha;
 
 						// Create pending deployment
-						const [deployment] = await db
-							.insert(tables.deployment)
-							.values({
-								repositoryId: internalRepositoryId,
-								commitSha,
-								status: "pending",
-								startedAt: new Date(),
-							})
-							.returning();
+						const deploymentId = await createPendingDeployment(
+							internalRepositoryId,
+							commitSha,
+						);
 
 						await publishToQueue(DEPLOYMENT_QUEUE, {
 							repositoryId: internalRepositoryId,
 							commitSha,
-							deploymentId: deployment.id,
+							deploymentId,
 						});
 
 						logger.info("Initial deployment triggered for project", {
 							projectId: newProject.id,
 							repositoryId: internalRepositoryId,
 							commitSha,
-							deploymentId: deployment.id,
+							deploymentId,
 						});
 					}
 				}
@@ -862,27 +859,22 @@ projects.openapi(createDocumentationProject, async (c) => {
 				const commitSha = commits[0].sha;
 
 				// Create pending deployment
-				const [deployment] = await db
-					.insert(tables.deployment)
-					.values({
-						repositoryId: repository.id,
-						commitSha,
-						status: "pending",
-						startedAt: new Date(),
-					})
-					.returning();
+				const deploymentId = await createPendingDeployment(
+					repository.id,
+					commitSha,
+				);
 
 				await publishToQueue(DEPLOYMENT_QUEUE, {
 					repositoryId: repository.id,
 					commitSha,
-					deploymentId: deployment.id,
+					deploymentId,
 				});
 
 				logger.info("Initial deployment triggered for project", {
 					projectId: newProject.id,
 					repositoryId: repository.id,
 					commitSha,
-					deploymentId: deployment.id,
+					deploymentId,
 				});
 			}
 		}

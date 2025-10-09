@@ -4,6 +4,12 @@ const config :Workerd.Config = (
   services = [
     (name = "main", worker = .worker),
     (name = "files", disk = (path = "/tmp/doku/fs/sites", allowDotfiles = true)),
+    (name = "internet",
+      network = (
+        allow = ["public", "private"], # TODO restrict this to the API service port
+        tlsOptions = (trustBrowserCas = false)
+      )
+    )
   ],
   sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ],
   logging = (

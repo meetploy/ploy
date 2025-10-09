@@ -1,5 +1,11 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
+import {
+	uniqueNamesGenerator,
+	adjectives,
+	animals,
+	NumberDictionary,
+} from "unique-names-generator";
 import { z } from "zod";
 
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@doku/cache";
@@ -8,6 +14,16 @@ import { and, db, desc, eq, tables } from "@doku/db";
 import type { ServerTypes } from "@/vars.js";
 
 export const deployments = new OpenAPIHono<ServerTypes>();
+
+function generateDeploymentUrl(): string {
+	const numberDictionary = NumberDictionary.generate({ min: 100, max: 999 });
+	const name = uniqueNamesGenerator({
+		dictionaries: [adjectives, animals, numberDictionary],
+		separator: "-",
+		length: 3,
+	});
+	return `${name}.doku.dev`;
+}
 
 // Zod schemas
 const deploymentStatusSchema = z.enum([
@@ -34,6 +50,7 @@ const deploymentSchema = z.object({
 	filesProcessed: z.number(),
 	uploadedFiles: z.number(),
 	baseUrl: z.string().nullable(),
+	url: z.string(),
 	buildLogs: z.string().nullable(),
 	createdAt: z.string(),
 	updatedAt: z.string(),
@@ -116,6 +133,28 @@ const retryDeploymentRoute = createRoute({
 	},
 });
 
+const resolveDeploymentRoute = createRoute({
+	method: "get",
+	path: "/resolve",
+	request: {
+		query: z.object({
+			url: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						projectId: z.string(),
+					}),
+				},
+			},
+			description: "Project ID resolved from deployment URL",
+		},
+	},
+});
+
 // Route handlers
 deployments.openapi(getDeploymentRoute, async (c) => {
 	const user = c.get("user");
@@ -148,6 +187,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 			filesProcessed: deployment.filesProcessed,
 			uploadedFiles: deployment.uploadedFiles,
 			baseUrl: deployment.baseUrl,
+			url: deployment.url,
 			buildLogs: deployment.buildLogs,
 			createdAt: deployment.createdAt.toISOString(),
 			updatedAt: deployment.updatedAt.toISOString(),
@@ -226,6 +266,7 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 			filesProcessed: d.deployment.filesProcessed,
 			uploadedFiles: d.deployment.uploadedFiles,
 			baseUrl: d.deployment.baseUrl,
+			url: d.deployment.url,
 			buildLogs: d.deployment.buildLogs,
 			createdAt: d.deployment.createdAt.toISOString(),
 			updatedAt: d.deployment.updatedAt.toISOString(),
@@ -272,6 +313,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 			repositoryId: deployment.repositoryId,
 			commitSha: deployment.commitSha,
 			status: "pending",
+			url: generateDeploymentUrl(),
 		})
 		.returning();
 
@@ -286,5 +328,35 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 		success: true,
 		message: "Deployment retry initiated",
 		newDeploymentId: newDeployment[0]!.id,
+	});
+});
+
+deployments.openapi(resolveDeploymentRoute, async (c) => {
+	const { url } = c.req.valid("query");
+
+	const result = await db
+		.select({
+			projectId: tables.project.id,
+		})
+		.from(tables.deployment)
+		.innerJoin(
+			tables.repository,
+			eq(tables.deployment.repositoryId, tables.repository.id),
+		)
+		.innerJoin(
+			tables.project,
+			eq(tables.repository.id, tables.project.repositoryId),
+		)
+		.where(eq(tables.deployment.url, url))
+		.limit(1);
+
+	if (result.length === 0) {
+		throw new HTTPException(404, {
+			message: "Deployment or project not found",
+		});
+	}
+
+	return c.json({
+		projectId: result[0]!.projectId,
 	});
 });
