@@ -1,5 +1,4 @@
-
-export const MIME_TYPES = {
+export const MIME_TYPES: Record<string, string> = {
 	".js": "application/javascript",
 	".mjs": "application/javascript",
 	".css": "text/css",
@@ -19,10 +18,23 @@ export const MIME_TYPES = {
 	".html": "text/html",
 };
 
-export async function loadModulesFromFiles(filesBinding, basePath = "", modulePrefix = "") {
-	const modules = {};
+interface FilesBinding {
+	fetch: (url: string, init?: RequestInit) => Promise<Response>;
+}
 
-	async function walkDirectory(dirPath) {
+interface DirectoryEntry {
+	name: string;
+	type: "file" | "directory";
+}
+
+export async function loadModulesFromFiles(
+	filesBinding: FilesBinding,
+	basePath: string = "",
+	modulePrefix: string = ""
+): Promise<Record<string, { js?: string; cjs?: string }>> {
+	const modules: Record<string, { js?: string; cjs?: string }> = {};
+
+	async function walkDirectory(dirPath: string): Promise<void> {
 		console.log("Fetching directory:", dirPath);
 		const response = await filesBinding.fetch("http://dummy/" + dirPath);
 
@@ -32,7 +44,7 @@ export async function loadModulesFromFiles(filesBinding, basePath = "", modulePr
 			return;
 		}
 
-		const entries = await response.json();
+		const entries = (await response.json()) as DirectoryEntry[];
 		console.log("Found entries:", entries.length);
 		console.log("All entries:", entries.map(e => e.name).join(", "));
 

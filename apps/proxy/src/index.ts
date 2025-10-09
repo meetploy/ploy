@@ -1,8 +1,32 @@
 import { loadModulesFromFiles, MIME_TYPES } from "@/load.js";
 
+interface Env {
+	files: {
+		fetch: (url: string, init?: RequestInit) => Promise<Response>;
+	};
+	loader: {
+		get: (id: string, factory: () => Promise<WorkerConfig>) => Worker;
+	};
+}
 
+interface WorkerConfig {
+	compatibilityDate: string;
+	compatibilityFlags: string[];
+	mainModule: string;
+	modules: Record<string, { js?: string; cjs?: string }>;
+	env: Record<string, unknown>;
+	globalOutbound: null;
+}
+
+interface Worker {
+	getEntrypoint: () => {
+		fetch: (request: Request) => Promise<Response>;
+	};
+}
+
+// noinspection JSUnusedGlobalSymbols
 export default {
-	async fetch(event, env, ctx) {
+	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
 		const url = new URL(event.url);
 		const pathname = url.pathname;
 		const hostname = url.host;

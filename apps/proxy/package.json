@@ -17,14 +17,13 @@
 	],
 	"scripts": {
 		"build": "tsc && resolve-tspaths",
-		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --enable-source-maps --env-file=../../.env dist/index.js\"",
+		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"workerd serve workerd.capnp\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
 		"start": "node --enable-source-maps dist/index.js"
 	},
-	"dependencies": {
-	},
 	"devDependencies": {
-		"workerd": "1.20251008.0"
+		"workerd": "1.20251008.0",
+		"wrangler": "4.42.2"
 	}
 }
