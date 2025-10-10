@@ -134,10 +134,12 @@ async function countFiles(dirPath: string): Promise<number> {
 async function uploadToLocal(
 	outputDir: string,
 	projectId: string,
+	deploymentId: string,
 ): Promise<UploadResult> {
 	try {
 		logger.info("Starting local upload", {
 			projectId,
+			deploymentId,
 			outputDir,
 			uploadDir: LOCAL_UPLOAD_DIR,
 		});
@@ -147,16 +149,17 @@ async function uploadToLocal(
 			throw new Error(`Output directory does not exist: ${outputDir}`);
 		}
 
-		const destDir = join(LOCAL_UPLOAD_DIR, "sites", projectId);
+		const destDir = join(LOCAL_UPLOAD_DIR, "sites", projectId, deploymentId);
 		await mkdir(destDir, { recursive: true });
 
 		await execAsync(`cp -a "${outputDir}/." "${destDir}/"`);
 
 		const uploadedFiles = await countFiles(destDir);
-		const baseUrl = `file://${LOCAL_UPLOAD_DIR}/sites/${projectId}`;
+		const baseUrl = `file://${LOCAL_UPLOAD_DIR}/sites/${projectId}/${deploymentId}`;
 
 		logger.info("Local upload completed", {
 			projectId,
+			deploymentId,
 			uploadedFiles,
 			baseUrl,
 		});
@@ -184,12 +187,13 @@ async function uploadToLocal(
 export async function uploadToS3(
 	outputDir: string,
 	projectId: string,
+	deploymentId: string,
 ): Promise<UploadResult> {
 	const isProduction = process.env.NODE_ENV === "production";
 
 	if (!isProduction) {
 		logger.info("Using local upload (non-production environment)");
-		return await uploadToLocal(outputDir, projectId);
+		return await uploadToLocal(outputDir, projectId, deploymentId);
 	}
 
 	try {
@@ -202,6 +206,7 @@ export async function uploadToS3(
 
 		logger.info("Starting S3 upload", {
 			projectId,
+			deploymentId,
 			bucket,
 			outputDir,
 		});
@@ -213,7 +218,7 @@ export async function uploadToS3(
 			throw new Error(`Output directory does not exist: ${outputDir}`);
 		}
 
-		const prefix = `sites/${projectId}`;
+		const prefix = `sites/${projectId}/${deploymentId}`;
 
 		const uploadedFiles = await uploadDirectory(
 			s3Client,
@@ -229,6 +234,7 @@ export async function uploadToS3(
 
 		logger.info("S3 upload completed", {
 			projectId,
+			deploymentId,
 			uploadedFiles,
 			baseUrl,
 		});

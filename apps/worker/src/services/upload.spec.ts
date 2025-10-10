@@ -9,11 +9,13 @@ import { uploadToS3 } from "./upload.js";
 describe("upload service", () => {
 	let testDir: string;
 	let testRepositoryId: string;
+	let testDeploymentId: string;
 
 	beforeEach(async () => {
 		// Create a temporary directory for test files
 		testDir = join(tmpdir(), `upload-test-${Date.now()}`);
 		testRepositoryId = `test-repo-${Date.now()}`;
+		testDeploymentId = `test-deployment-${Date.now()}`;
 		await mkdir(testDir, { recursive: true });
 	});
 
@@ -52,7 +54,11 @@ describe("upload service", () => {
 			await writeFile(join(assetsDir, "test.txt"), "Test content");
 
 			// Upload to S3
-			const result = await uploadToS3(testDir, testRepositoryId);
+			const result = await uploadToS3(
+				testDir,
+				testRepositoryId,
+				testDeploymentId,
+			);
 			console.log("result", result);
 
 			// Verify upload result
@@ -60,6 +66,7 @@ describe("upload service", () => {
 			expect(result.uploadedFiles).toBe(3);
 			expect(result.baseUrl).toBeTruthy();
 			expect(result.baseUrl).toContain(testRepositoryId);
+			expect(result.baseUrl).toContain(testDeploymentId);
 			expect(result.error).toBeUndefined();
 		});
 
@@ -68,7 +75,11 @@ describe("upload service", () => {
 			const originalBucket = process.env.S3_BUCKET;
 			delete process.env.S3_BUCKET;
 
-			const result = await uploadToS3(testDir, testRepositoryId);
+			const result = await uploadToS3(
+				testDir,
+				testRepositoryId,
+				testDeploymentId,
+			);
 
 			// Restore original value
 			if (originalBucket) {
@@ -83,7 +94,11 @@ describe("upload service", () => {
 		test("should handle non-existent directory", async () => {
 			const nonExistentDir = join(tmpdir(), "non-existent-dir");
 
-			const result = await uploadToS3(nonExistentDir, testRepositoryId);
+			const result = await uploadToS3(
+				nonExistentDir,
+				testRepositoryId,
+				testDeploymentId,
+			);
 
 			expect(result.success).toBe(false);
 			expect(result.uploadedFiles).toBe(0);
@@ -102,7 +117,11 @@ describe("upload service", () => {
 			}
 
 			// testDir is already empty
-			const result = await uploadToS3(testDir, testRepositoryId);
+			const result = await uploadToS3(
+				testDir,
+				testRepositoryId,
+				testDeploymentId,
+			);
 
 			expect(result.success).toBe(true);
 			expect(result.uploadedFiles).toBe(0);

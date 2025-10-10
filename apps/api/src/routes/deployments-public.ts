@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db, eq, tables } from "@doku/db";
+import { and, db, desc, eq, tables } from "@doku/db";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -22,10 +22,11 @@ const resolveDeploymentRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						projectId: z.string(),
+						deploymentId: z.string(),
 					}),
 				},
 			},
-			description: "Project ID resolved from deployment URL",
+			description: "Project ID and deployment ID resolved from deployment URL",
 		},
 	},
 });
@@ -36,6 +37,7 @@ deploymentsPublic.openapi(resolveDeploymentRoute, async (c) => {
 	const result = await db
 		.select({
 			projectId: tables.project.id,
+			deploymentId: tables.deployment.id,
 		})
 		.from(tables.deployment)
 		.innerJoin(
@@ -46,7 +48,13 @@ deploymentsPublic.openapi(resolveDeploymentRoute, async (c) => {
 			tables.project,
 			eq(tables.repository.id, tables.project.repositoryId),
 		)
-		.where(eq(tables.deployment.url, url))
+		.where(
+			and(
+				eq(tables.deployment.url, url),
+				eq(tables.deployment.status, "success"),
+			),
+		)
+		.orderBy(desc(tables.deployment.createdAt))
 		.limit(1);
 
 	if (result.length === 0) {
@@ -57,5 +65,6 @@ deploymentsPublic.openapi(resolveDeploymentRoute, async (c) => {
 
 	return c.json({
 		projectId: result[0]!.projectId,
+		deploymentId: result[0]!.deploymentId,
 	});
 });

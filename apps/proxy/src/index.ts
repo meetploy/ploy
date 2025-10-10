@@ -43,19 +43,20 @@ export default {
 			return new Response("Deployment not found", { status: 404 });
 		}
 
-		const { projectId } = (await resolveResponse.json()) as {
+		const { projectId, deploymentId } = (await resolveResponse.json()) as {
 			projectId: string;
+			deploymentId: string;
 		};
 
 		const version = "latest";
-		let id = `d-${projectId}-${version}`;
-		const fsDir = `/sites/${projectId}/`;
+		let id = `d-${projectId}-${deploymentId}-${version}`;
+		const fsDir = `/sites/${projectId}/${deploymentId}/`;
 
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 
 		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
 			console.log(pathname, "routing to files");
-			const dir = `/${projectId}/assets`;
+			const dir = `/${projectId}/${deploymentId}/assets`;
 			const content = await env.files.fetch("http://dummy" + dir + pathname, {
 				method: event.method,
 			});
@@ -90,7 +91,7 @@ export default {
 					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/doku/doku");
 					const originalConsoleLog = console.log;
 					console.log = (...args) => { originalConsoleLog({__log_source:"${projectId}",...args}); };
-					import worker from './sites/${projectId}/worker.js';
+					import worker from './sites/${projectId}/${deploymentId}/worker.js';
 					export default {
 						fetch: worker.fetch,
 					}`,
