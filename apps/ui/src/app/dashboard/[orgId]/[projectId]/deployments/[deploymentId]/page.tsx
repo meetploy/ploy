@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { AnsiText } from "@/components/ansi-text";
 import { Button } from "@/lib/components/button";
 import { useApi } from "@/lib/fetch-client";
 
@@ -318,13 +319,7 @@ export default function DeploymentDetailPage() {
 										{logsData.logs.map((log) => (
 											<div
 												key={log.id}
-												className={`text-xs font-mono flex gap-3 ${
-													log.level === "error"
-														? "text-red-400"
-														: log.level === "warning"
-															? "text-yellow-400"
-															: "text-gray-300"
-												}`}
+												className="text-xs font-mono flex gap-3"
 											>
 												<span className="text-gray-500 shrink-0 w-32">
 													{new Date(log.createdAt).toLocaleTimeString()}
@@ -334,7 +329,17 @@ export default function DeploymentDetailPage() {
 														[{log.command}]
 													</span>
 												)}
-												<span className="break-all">{log.message}</span>
+												<span
+													className={`break-all ${
+														log.level === "error"
+															? "text-red-400"
+															: log.level === "warning"
+																? "text-yellow-400"
+																: "text-gray-300"
+													}`}
+												>
+													<AnsiText>{log.message}</AnsiText>
+												</span>
 											</div>
 										))}
 									</div>
