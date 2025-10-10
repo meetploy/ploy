@@ -3,20 +3,20 @@ id: "19"
 slug: "claude-code-configuration-support"
 date: "2025-09-08"
 title: "Claude Code Configuration Now Supported"
-summary: "Configure Claude Code to use any LLM model through LLMGateway's unified API with simple environment variable setup."
+summary: "Configure Claude Code to use any LLM model through Ploy's unified API with simple environment variable setup."
 draft: true
 image:
   src: "/changelog/claude-code-configuration-support.png"
-  alt: "Claude Code configuration support on LLM Gateway"
+  alt: "Claude Code configuration support on Ploy"
   width: 2282
   height: 1198
 ---
 
-You can now configure **Claude Code** to work with any LLM model available through LLMGateway! Access models from OpenAI, Google, Anthropic, and more using Claude's powerful CLI interface.
+You can now configure **Claude Code** to work with any LLM model available through Ploy! Access models from OpenAI, Google, Anthropic, and more using Claude's powerful CLI interface.
 
 ## 🔧 Simple Configuration
 
-Set up Claude Code with LLMGateway using three environment variables:
+Set up Claude Code with Ploy using three environment variables:
 
 ```bash
 export ANTHROPIC_BASE_URL=https://api.doku.io
@@ -50,7 +50,7 @@ export ANTHROPIC_MODEL=glm-4.5v # choose your model with tool support
 
 ## 📚 Complete Guide
 
-Read our comprehensive guide: **[Configure Claude Code to Use Any Model via LLMGateway](/blog/how-to-configure-claude-code-with-doku)**
+Read our comprehensive guide: **[Configure Claude Code to Use Any Model via Ploy](/blog/how-to-configure-claude-code-with-doku)**
 
 The guide covers:
 

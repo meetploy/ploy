@@ -256,7 +256,7 @@ This is automatically generated documentation for your repository. You can edit 
 
 ## Getting Started
 
-Start by editing this file or adding new .mdx files to your repository. Your documentation will be automatically synced with Doku whenever you push changes.
+Start by editing this file or adding new .mdx files to your repository. Your documentation will be automatically synced with Ploy whenever you push changes.
 `;
 
 		try {

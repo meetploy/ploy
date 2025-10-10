@@ -124,7 +124,7 @@ export function GitHubConnectStep({
 					<CardContent className="space-y-4">
 						<div className="space-y-2">
 							<p className="text-sm text-muted-foreground">
-								This will allow Doku to:
+								This will allow Ploy to:
 							</p>
 							<ul className="text-sm space-y-1 text-muted-foreground">
 								<li>• Verify your GitHub identity</li>
@@ -168,7 +168,7 @@ export function GitHubConnectStep({
 	return (
 		<div className="space-y-6">
 			<div className="text-center space-y-2">
-				<h2 className="text-2xl font-semibold">Install the Doku GitHub App</h2>
+				<h2 className="text-2xl font-semibold">Install the Ploy GitHub App</h2>
 				<p className="text-muted-foreground">
 					Install our GitHub App to sync repositories and enable automatic
 					documentation updates
@@ -182,13 +182,13 @@ export function GitHubConnectStep({
 						Step 2: Repository Access
 					</CardTitle>
 					<CardDescription>
-						Grant Doku access to your repositories for documentation syncing
+						Grant Ploy access to your repositories for documentation syncing
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-4">
 					<div className="space-y-2">
 						<p className="text-sm text-muted-foreground">
-							The Doku GitHub App will:
+							The Ploy GitHub App will:
 						</p>
 						<ul className="text-sm space-y-1 text-muted-foreground">
 							<li>• Read your repositories and their .mdx files</li>

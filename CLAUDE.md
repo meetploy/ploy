@@ -53,7 +53,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ## Architecture Overview
 
-**Doku** is a monorepo containing an open-source documentation platform with GitHub integration:
+**Ploy** is a monorepo containing an open-source documentation platform with GitHub integration:
 
 ### Core Services
 

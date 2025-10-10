@@ -2,12 +2,12 @@
 id: blog-self-host-llm-gateway
 slug: how-to-self-host-llm-gateway
 date: 2025-05-01
-title: How to Self-Host LLM Gateway
-summary: Deploy LLM Gateway locally or in the cloud using our unified Docker image or split services.
+title: How to Self-Host Ploy
+summary: Deploy Ploy locally or in the cloud using our unified Docker image or split services.
 categories: ["Guides"]
 image:
   src: "/blog/how-to-self-host-llm-gateway.png"
-  alt: "LLM Gateway"
+  alt: "Ploy"
   width: 2282
   height: 1198
 ---

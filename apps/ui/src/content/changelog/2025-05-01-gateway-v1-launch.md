@@ -2,16 +2,16 @@
 id: "1"
 slug: "gateway-v1-launch"
 date: "2025-05-01"
-title: "LLM Gateway v1.0 Launch"
+title: "Ploy v1.0 Launch"
 summary: "The unified AI gateway is here! Access 30+ models from 8 providers through one OpenAI-compatible API with transparent pricing and powerful analytics."
 image:
   src: "/opengraph.png"
-  alt: "LLM Gateway v1.0 launch featuring multi-provider support and unified API"
+  alt: "Ploy v1.0 launch featuring multi-provider support and unified API"
   width: 1768
   height: 677
 ---
 
-🎉 **Welcome to LLM Gateway v1.0!** We're excited to launch the most comprehensive AI gateway platform, bringing together 30+ leading AI models from 8 providers under one unified, developer-friendly API.
+🎉 **Welcome to Ploy v1.0!** We're excited to launch the most comprehensive AI gateway platform, bringing together 30+ leading AI models from 8 providers under one unified, developer-friendly API.
 
 ## 🌟 Unified Multi-Provider Access
 
@@ -117,7 +117,7 @@ The biggest Pro feature - use your own provider keys **without any surcharges**:
 
 **Direct cost control** Pay providers directly at their rates
 
-**0% LLM Gateway fees** No markup on your API key usage
+**0% Ploy fees** No markup on your API key usage
 
 **Hybrid mode** Automatic fallback to credits when keys hit limits
 
@@ -137,7 +137,7 @@ The biggest Pro feature - use your own provider keys **without any surcharges**:
 
 ### Quick Setup
 
-Start using LLM Gateway in minutes:
+Start using Ploy in minutes:
 
 **Sign up** - Create your free account at [doku.io](/)
 
@@ -197,4 +197,4 @@ Reliable service you can depend on:
 
 ---
 
-LLM Gateway makes it easier than ever to build with AI. **[Get started today](/)** and experience the future of AI development!
+Ploy makes it easier than ever to build with AI. **[Get started today](/)** and experience the future of AI development!

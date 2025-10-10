@@ -11,14 +11,14 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
 	metadataBase: new URL("https://doku.io"),
-	title: "LLM Gateway",
+	title: "Ploy",
 	description:
 		"Route, manage, and analyze your LLM requests across multiple providers with a unified API interface.",
 	icons: {
 		icon: "/favicon/favicon.ico?v=1",
 	},
 	openGraph: {
-		title: "LLM Gateway",
+		title: "Ploy",
 		description:
 			"Route, manage, and analyze your LLM requests across multiple providers with a unified API interface.",
 		images: ["/opengraph.png?v=1"],
@@ -27,7 +27,7 @@ export const metadata: Metadata = {
 	},
 	twitter: {
 		card: "summary_large_image",
-		title: "LLM Gateway",
+		title: "Ploy",
 		description:
 			"Route, manage, and analyze your LLM requests across multiple providers with a unified API interface.",
 		images: ["/opengraph.png?v=1"],

@@ -175,12 +175,12 @@ export default function Dashboard() {
 								</CardTitle>
 								<CardDescription className="text-yellow-800 dark:text-yellow-200">
 									To enable automatic documentation syncing, you need to install
-									the Doku GitHub App on this repository.
+									the Ploy GitHub App on this repository.
 								</CardDescription>
 							</CardHeader>
 							<CardContent className="space-y-4">
 								<div className="text-sm text-yellow-800 dark:text-yellow-200">
-									<p className="mb-2">The GitHub App allows Doku to:</p>
+									<p className="mb-2">The GitHub App allows Ploy to:</p>
 									<ul className="list-disc list-inside space-y-1">
 										<li>Automatically sync your documentation files</li>
 										<li>Trigger builds when you push changes</li>

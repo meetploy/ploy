@@ -20,7 +20,7 @@ components:
         NODE_ENV: production
         ORIGIN_URLS: "https://ui-{{env.base_domain}}"
         PASSKEY_RP_ID: localhost
-        PASSKEY_RP_NAME: LLMGateway
+        PASSKEY_RP_NAME: Ploy
         PORT: "80"
         POSTHOG_HOST: ""
         POSTHOG_KEY: ""

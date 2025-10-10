@@ -63,7 +63,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ## Architecture Overview
 
-**LLMGateway** is a monorepo containing a full-stack LLM API gateway with multiple services:
+**Ploy** is a monorepo containing a full-stack LLM API gateway with multiple services:
 
 ### Core Services
 
@@ -142,7 +142,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ## Key Features
 
-### LLM Gateway
+### Ploy
 
 - Multi-provider support (OpenAI, Anthropic, Google Vertex AI, etc.)
 - OpenAI-compatible API interface

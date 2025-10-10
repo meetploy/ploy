@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-echo "Starting LLMGateway unified container..."
+echo "Starting Ploy unified container..."
 
 # Create node user if it doesn't exist
 if ! id "node" &>/dev/null; then
@@ -34,11 +34,11 @@ echo "Checking if PostgreSQL is already running..."
 # More reliable check: use pg_isready instead of just PID file
 if ! su postgres -c "/usr/lib/postgresql/17/bin/pg_isready -h /var/run/postgresql -U postgres" >/dev/null 2>&1; then
     echo "PostgreSQL not running, starting it..."
-    
+
     # Clean up any stale PID files
     echo "Cleaning up stale PID files..."
     rm -f "$PGDATA_DIR/postmaster.pid"
-    
+
     echo "Starting PostgreSQL with pg_ctl..."
     su postgres -c "/usr/lib/postgresql/17/bin/pg_ctl -D $PGDATA_DIR -l /var/log/postgresql.log -o '-k /var/run/postgresql -p 5432' start" || {
         echo "ERROR: pg_ctl start failed"
@@ -46,7 +46,7 @@ if ! su postgres -c "/usr/lib/postgresql/17/bin/pg_isready -h /var/run/postgresq
         cat /var/log/postgresql.log 2>/dev/null || echo "No log file found"
         exit 1
     }
-    
+
     # Wait for PostgreSQL to start with longer timeout
     timeout=60
     echo "Waiting for PostgreSQL to become ready..."
@@ -59,7 +59,7 @@ if ! su postgres -c "/usr/lib/postgresql/17/bin/pg_isready -h /var/run/postgresq
         sleep 2
         timeout=$((timeout - 2))
     done
-    
+
     if [ $timeout -le 0 ]; then
         echo "ERROR: PostgreSQL failed to start within 60 seconds"
         echo "Checking PostgreSQL log:"

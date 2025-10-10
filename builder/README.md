@@ -1,4 +1,4 @@
-# Doku Builder
+# Ploy Builder
 
 This directory contains the base template for building documentation sites from MDX files.
 
@@ -15,6 +15,7 @@ This directory contains the base template for building documentation sites from 
 ## Configuration
 
 This builder uses:
+
 - **Next.js** with static export (`output: "export"`)
 - **Fumadocs** for documentation layout and MDX processing
 - **Tailwind CSS** for styling

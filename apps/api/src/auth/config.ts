@@ -403,7 +403,7 @@ const authConfig = {
 	plugins: [
 		passkey({
 			rpID: process.env.PASSKEY_RP_ID || "localhost",
-			rpName: process.env.PASSKEY_RP_NAME || "Doku",
+			rpName: process.env.PASSKEY_RP_NAME || "Ploy",
 			origin: uiUrl,
 		}),
 	],
@@ -487,7 +487,7 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 							to: user.email,
 							subject: "Verify your email address",
 							html: `
-						<h1>Welcome to LLMGateway!</h1>
+						<h1>Welcome to Ploy!</h1>
 						<p>Please click the link below to verify your email address:</p>
 						<a href="${url}">Verify Email</a>
 						<p>If you didn't create an account, you can safely ignore this email.</p>

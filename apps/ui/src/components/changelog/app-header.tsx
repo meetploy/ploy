@@ -14,7 +14,7 @@ export const AppHeader = () => (
 						prefetch={true}
 					>
 						<Logo className="h-6 w-6" />
-						<span>LLM Gateway</span>
+						<span>Ploy</span>
 					</Link>
 					<nav className="hidden md:flex items-center space-x-6 text-sm font-medium text-muted-foreground">
 						<Link

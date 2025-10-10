@@ -1,6 +1,6 @@
-# LLMGateway Instrumentation Package
+# Ploy Instrumentation Package
 
-This package provides OpenTelemetry instrumentation and tracing middleware for LLMGateway services.
+This package provides OpenTelemetry instrumentation and tracing middleware for Ploy services.
 
 ## Features
 

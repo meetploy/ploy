@@ -1,6 +1,6 @@
 ---
 title: Routing
-description: Learn how LLMGateway intelligently routes your requests to the best available models and providers.
+description: Learn how Ploy intelligently routes your requests to the best available models and providers.
 icon: Route
 ---
 
@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Routing
 
-LLMGateway provides flexible and intelligent routing options to help you get the best performance and cost efficiency from your AI applications. Whether you want to use specific models, providers, or let our system automatically optimize your requests, we've got you covered.
+Ploy provides flexible and intelligent routing options to help you get the best performance and cost efficiency from your AI applications. Whether you want to use specific models, providers, or let our system automatically optimize your requests, we've got you covered.
 
 ## Model Selection
 
@@ -28,7 +28,7 @@ curl -X POST "https://api.doku.io/v1/chat/completions" \
 
 ### Model ID Routing
 
-Choose a specific model ID to route to the **cheapest available provider** for that model. LLMGateway automatically finds the most cost-effective option across all configured providers.
+Choose a specific model ID to route to the **cheapest available provider** for that model. Ploy automatically finds the most cost-effective option across all configured providers.
 
 ```bash
 curl -X POST "https://api.doku.io/v1/chat/completions" \
@@ -82,7 +82,7 @@ The auto routing system currently:
 - **Handles large contexts intelligently** by selecting models with appropriate context windows
 
 ```bash
-# Let LLMGateway choose the optimal model
+# Let Ploy choose the optimal model
 curl -X POST "https://api.doku.io/v1/chat/completions" \
   -H "Authorization: Bearer $LLM_GATEWAY_API_KEY" \
   -H "Content-Type: application/json" \

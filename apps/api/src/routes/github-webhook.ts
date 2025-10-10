@@ -246,7 +246,7 @@ async function createCommitStatus(
 			repo,
 			sha,
 			state,
-			context: "Doku",
+			context: "Ploy",
 			description,
 		});
 

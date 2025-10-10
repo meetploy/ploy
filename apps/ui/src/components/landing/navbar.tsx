@@ -113,7 +113,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 		{
 			title: "Changelog",
 			href: "/changelog",
-			description: "What’s new in LLM Gateway across releases.",
+			description: "What’s new in Ploy across releases.",
 		},
 		{
 			title: "Providers",
@@ -157,7 +157,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 							>
 								<Logo className="h-8 w-8 rounded-full text-black dark:text-white" />
 								<span className="text-xl font-bold tracking-tight text-zinc-900 dark:text-white">
-									LLM Gateway
+									Ploy
 								</span>
 							</Link>
 

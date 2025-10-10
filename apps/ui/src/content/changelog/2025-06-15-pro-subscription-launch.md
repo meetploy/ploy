@@ -13,7 +13,7 @@ image:
 
 ## Bring Your Own Provider Keys
 
-**0% LLM Gateway fees** when using your own OpenAI, Anthropic, Google AI Studio keys
+**0% Ploy fees** when using your own OpenAI, Anthropic, Google AI Studio keys
 
 **Direct cost control** Pay providers directly at their exact rates
 
@@ -71,4 +71,4 @@ Best of both worlds use API keys with credit fallback
 
 ---
 
-**[Upgrade to Pro today](/dashboard/settings/billing)** and start saving money while getting the most powerful LLM Gateway experience!
+**[Upgrade to Pro today](/dashboard/settings/billing)** and start saving money while getting the most powerful Ploy experience!
