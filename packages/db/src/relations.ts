@@ -91,5 +91,15 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.deployment.repositoryId,
 			to: r.repository.id,
 		}),
+		logs: r.many.deploymentLog({
+			from: r.deployment.id,
+			to: r.deploymentLog.deploymentId,
+		}),
+	},
+	deploymentLog: {
+		deployment: r.one.deployment({
+			from: r.deploymentLog.deploymentId,
+			to: r.deployment.id,
+		}),
 	},
 }));

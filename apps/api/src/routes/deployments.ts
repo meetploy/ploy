@@ -141,6 +141,43 @@ const resolveDeploymentRoute = createRoute({
 	},
 });
 
+const deploymentLogSchema = z.object({
+	id: z.string(),
+	createdAt: z.string(),
+	level: z.enum(["info", "error", "warning"]),
+	message: z.string(),
+	command: z.string().nullable(),
+});
+
+const getDeploymentLogsRoute = createRoute({
+	method: "get",
+	path: "/{deploymentId}/logs",
+	request: {
+		params: z.object({
+			deploymentId: z.string(),
+		}),
+		query: z.object({
+			limit: z.string().optional(),
+			offset: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						logs: z.array(deploymentLogSchema),
+						total: z.number(),
+						limit: z.number(),
+						offset: z.number(),
+					}),
+				},
+			},
+			description: "Deployment logs",
+		},
+	},
+});
+
 // Route handlers
 deployments.openapi(getDeploymentRoute, async (c) => {
 	const user = c.get("user");
@@ -344,5 +381,59 @@ deployments.openapi(resolveDeploymentRoute, async (c) => {
 
 	return c.json({
 		projectId: result[0]!.projectId,
+	});
+});
+
+deployments.openapi(getDeploymentLogsRoute, async (c) => {
+	const user = c.get("user");
+	const { deploymentId } = c.req.valid("param");
+	const { limit: limitStr, offset: offsetStr } = c.req.valid("query");
+
+	const limit = Math.min(parseInt(limitStr || "1000", 10), 5000);
+	const offset = parseInt(offsetStr || "0", 10);
+
+	// Get deployment and verify access
+	const [deployment] = await db.query.deployment.findMany({
+		where: { id: { eq: deploymentId } },
+		with: {
+			repository: true,
+		},
+		limit: 1,
+	});
+
+	if (!deployment || !deployment.repository) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
+
+	// Verify user has access to this deployment's repository
+	if (deployment.repository.userId !== user!.id) {
+		throw new HTTPException(403, { message: "Unauthorized" });
+	}
+
+	// Fetch logs
+	const logs = await db.query.deploymentLog.findMany({
+		where: { deploymentId: { eq: deploymentId } },
+		orderBy: (deploymentLog, { asc }) => [asc(deploymentLog.createdAt)],
+		limit,
+		offset,
+	});
+
+	// Get total count
+	const [countResult] = await db
+		.select({ count: db.fn.count() })
+		.from(tables.deploymentLog)
+		.where(eq(tables.deploymentLog.deploymentId, deploymentId));
+
+	return c.json({
+		logs: logs.map((log) => ({
+			id: log.id,
+			createdAt: log.createdAt.toISOString(),
+			level: log.level,
+			message: log.message,
+			command: log.command,
+		})),
+		total: Number(countResult?.count || 0),
+		limit,
+		offset,
 	});
 });

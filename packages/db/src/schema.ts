@@ -347,3 +347,25 @@ export const githubInstallation = pgTable(
 		index("github_installation_github_id_idx").on(table.githubInstallationId),
 	],
 );
+
+export const deploymentLog = pgTable(
+	"deployment_log",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		deploymentId: text()
+			.notNull()
+			.references(() => deployment.id, { onDelete: "cascade" }),
+		level: text({
+			enum: ["info", "error", "warning"],
+		})
+			.notNull()
+			.default("info"),
+		message: text().notNull(),
+		command: text(),
+	},
+	(table) => [
+		index("deployment_log_deployment_id_idx").on(table.deploymentId),
+		index("deployment_log_created_at_idx").on(table.createdAt),
+	],
+);

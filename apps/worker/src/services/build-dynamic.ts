@@ -1,12 +1,10 @@
-import { exec } from "child_process";
 import { access, mkdir, rm, writeFile } from "fs/promises";
 import { join } from "path";
-import { promisify } from "util";
+
+import { execStream } from "@/utils/exec-stream.js";
 
 import { and, db, eq, tables } from "@doku/db";
 import { logger } from "@doku/logger";
-
-const execAsync = promisify(exec);
 
 interface BuildResult {
 	outputDir: string;
@@ -59,6 +57,7 @@ async function cloneRepository(
 	token: string,
 	destDir: string,
 	branch: string,
+	deploymentId?: string,
 ): Promise<void> {
 	const authenticatedUrl = cloneUrl.replace(
 		"https://",
@@ -67,15 +66,24 @@ async function cloneRepository(
 
 	logger.info("Cloning repository", { destDir, branch });
 
-	await execAsync(
+	const cloneResult = await execStream(
 		`git clone --depth 1 --branch ${branch} ${authenticatedUrl} ${destDir}`,
+		{
+			deploymentId,
+			command: "git clone",
+		},
 	);
+
+	if (cloneResult.exitCode !== 0) {
+		throw new Error(`Failed to clone repository: ${cloneResult.stderr}`);
+	}
 
 	logger.info("Repository cloned successfully");
 }
 
 export async function buildDynamicDocumentation(
 	repositoryId: string,
+	deploymentId?: string,
 ): Promise<BuildResult> {
 	const tempDir = join("/tmp", `doku-dynamic-${repositoryId}-${Date.now()}`);
 	const projectDir = join(tempDir, "project");
@@ -108,6 +116,7 @@ export async function buildDynamicDocumentation(
 			token,
 			projectDir,
 			repository.defaultBranch,
+			deploymentId,
 		);
 
 		const isNextJs = await detectNextJsProject(projectDir);
@@ -130,26 +139,47 @@ export default defineCloudflareConfig({});
 		logger.info("Created open-next.config.ts");
 
 		logger.info("Installing dependencies");
-		await execAsync("pnpm install", { cwd: projectDir });
-
-		logger.info("Adding @opennextjs/cloudflare");
-		await execAsync("pnpm add -D @opennextjs/cloudflare", {
+		const installResult = await execStream("pnpm install", {
 			cwd: projectDir,
+			deploymentId,
+			command: "pnpm install",
 		});
 
-		logger.info("Running opennextjs-cloudflare build");
-		const { stdout, stderr } = await execAsync(
-			"pnpm opennextjs-cloudflare build",
-			{
-				cwd: projectDir,
-				env: {
-					...process.env,
-					NODE_ENV: "production",
-				},
-			},
-		);
+		if (installResult.exitCode !== 0) {
+			throw new Error(
+				`Failed to install dependencies: ${installResult.stderr}`,
+			);
+		}
 
-		logger.info("Build output", { stdout, stderr });
+		logger.info("Adding @opennextjs/cloudflare");
+		const addResult = await execStream("pnpm add -D @opennextjs/cloudflare", {
+			cwd: projectDir,
+			deploymentId,
+			command: "pnpm add -D @opennextjs/cloudflare",
+		});
+
+		if (addResult.exitCode !== 0) {
+			throw new Error(
+				`Failed to add @opennextjs/cloudflare: ${addResult.stderr}`,
+			);
+		}
+
+		logger.info("Running opennextjs-cloudflare build");
+		const buildResult = await execStream("pnpm opennextjs-cloudflare build", {
+			cwd: projectDir,
+			env: {
+				...process.env,
+				NODE_ENV: "production",
+			},
+			deploymentId,
+			command: "pnpm opennextjs-cloudflare build",
+		});
+
+		if (buildResult.exitCode !== 0) {
+			throw new Error(`Build failed: ${buildResult.stderr}`);
+		}
+
+		logger.info("Build completed");
 
 		const outputDir = join(projectDir, ".open-next");
 

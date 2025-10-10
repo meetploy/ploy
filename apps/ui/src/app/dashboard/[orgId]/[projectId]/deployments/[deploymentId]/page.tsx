@@ -69,6 +69,22 @@ export default function DeploymentDetailPage() {
 		},
 	);
 
+	// Fetch deployment logs
+	const { data: logsData, isLoading: logsLoading } = api.useQuery(
+		"get",
+		"/deployments/{deploymentId}/logs",
+		{
+			params: {
+				path: {
+					deploymentId,
+				},
+			},
+		},
+		{
+			refetchInterval: 5000,
+		},
+	);
+
 	const retryMutation = api.useMutation(
 		"post",
 		"/deployments/{deploymentId}/retry",
@@ -289,13 +305,40 @@ export default function DeploymentDetailPage() {
 					)}
 
 					{/* Build Logs */}
-					{deployment.buildLogs && (
+					{logsData && logsData.logs.length > 0 && (
 						<div className="border-t pt-4">
-							<h2 className="text-lg font-semibold mb-3">Build Logs</h2>
-							<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto">
-								<pre className="text-xs text-gray-100 font-mono whitespace-pre-wrap">
-									{deployment.buildLogs}
-								</pre>
+							<h2 className="text-lg font-semibold mb-3">
+								Build Logs ({logsData.total})
+							</h2>
+							<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[600px] overflow-y-auto">
+								{logsLoading ? (
+									<div className="text-sm text-gray-400">Loading logs...</div>
+								) : (
+									<div className="space-y-1">
+										{logsData.logs.map((log) => (
+											<div
+												key={log.id}
+												className={`text-xs font-mono flex gap-3 ${
+													log.level === "error"
+														? "text-red-400"
+														: log.level === "warning"
+															? "text-yellow-400"
+															: "text-gray-300"
+												}`}
+											>
+												<span className="text-gray-500 shrink-0 w-32">
+													{new Date(log.createdAt).toLocaleTimeString()}
+												</span>
+												{log.command && (
+													<span className="text-blue-400 shrink-0 w-40 truncate">
+														[{log.command}]
+													</span>
+												)}
+												<span className="break-all">{log.message}</span>
+											</div>
+										))}
+									</div>
+								)}
 							</div>
 						</div>
 					)}

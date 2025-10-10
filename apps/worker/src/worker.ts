@@ -115,10 +115,10 @@ async function performDeployment(
 	let buildResult;
 	if (isDynamic) {
 		logger.info("Using dynamic builder", { repositoryId });
-		buildResult = await buildDynamicDocumentation(repositoryId);
+		buildResult = await buildDynamicDocumentation(repositoryId, deploymentId);
 	} else {
 		logger.info("Using static builder", { repositoryId });
-		buildResult = await buildDocumentation(repositoryId);
+		buildResult = await buildDocumentation(repositoryId, deploymentId);
 	}
 
 	if (!buildResult.success) {

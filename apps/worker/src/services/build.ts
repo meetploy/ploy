@@ -1,14 +1,12 @@
-import { exec } from "child_process";
 import { copyFile, mkdir, readdir, rm, writeFile } from "fs/promises";
 import { join } from "path";
-import { promisify } from "util";
 
 import { Octokit } from "@octokit/rest";
 
+import { execStream } from "@/utils/exec-stream.js";
+
 import { and, db, eq, tables } from "@doku/db";
 import { logger } from "@doku/logger";
-
-const execAsync = promisify(exec);
 
 interface BuildResult {
 	outputDir: string;
@@ -65,6 +63,7 @@ async function getGitHubToken(userId: string): Promise<string | null> {
 
 export async function buildDocumentation(
 	repositoryId: string,
+	deploymentId?: string,
 ): Promise<BuildResult> {
 	const tempDir = join("/tmp", `doku-build-${repositoryId}-${Date.now()}`);
 	const builderDir = join(process.cwd(), "../../builder");
@@ -175,18 +174,34 @@ export async function buildDocumentation(
 		}
 
 		logger.info("Installing dependencies");
-		await execAsync("pnpm install", { cwd: tempDir });
+		const installResult = await execStream("pnpm install", {
+			cwd: tempDir,
+			deploymentId,
+			command: "pnpm install",
+		});
+
+		if (installResult.exitCode !== 0) {
+			throw new Error(
+				`Failed to install dependencies: ${installResult.stderr}`,
+			);
+		}
 
 		logger.info("Running next build");
-		const { stdout, stderr } = await execAsync("pnpm run build", {
+		const buildResult = await execStream("pnpm run build", {
 			cwd: tempDir,
 			env: {
 				...process.env,
 				NODE_ENV: "production",
 			},
+			deploymentId,
+			command: "pnpm run build",
 		});
 
-		logger.info("Build output", { stdout, stderr });
+		if (buildResult.exitCode !== 0) {
+			throw new Error(`Build failed: ${buildResult.stderr}`);
+		}
+
+		logger.info("Build completed");
 
 		const outputDir = join(tempDir, "out");
 
