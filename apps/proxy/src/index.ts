@@ -56,10 +56,12 @@ export default {
 
 		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
 			console.log(pathname, "routing to files");
-			const dir = `/${projectId}/${deploymentId}/assets`;
-			const content = await env.files.fetch("http://dummy" + dir + pathname, {
-				method: event.method,
-			});
+			const content = await env.files.fetch(
+				"http://dummy" + fsDir + "assets" + pathname,
+				{
+					method: event.method,
+				},
+			);
 
 			if (content.ok) {
 				const ext = pathname.substring(pathname.lastIndexOf("."));
