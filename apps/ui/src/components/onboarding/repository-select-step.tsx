@@ -70,6 +70,10 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 		"post",
 		"/projects/documentation",
 	);
+	const completeOnboardingMutation = api.useMutation(
+		"post",
+		"/user/me/complete-onboarding",
+	);
 
 	const handleRepositoryCreate = async (repo: Repository) => {
 		posthog.capture("repository_created", {
@@ -134,12 +138,15 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 				project_id: result.project.id,
 			});
 
+			// Mark onboarding as completed
+			await completeOnboardingMutation.mutateAsync({});
+
 			toast({
 				title: "Documentation project created!",
 				description: `${repo.full_name} documentation project has been created.`,
 			});
 
-			// Redirect to the project page (this completes the onboarding)
+			// Redirect to the project page
 			router.push(`/dashboard/${organizationToUse.id}/${result.project.id}`);
 		} catch (error) {
 			toast({
