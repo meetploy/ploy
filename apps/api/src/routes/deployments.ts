@@ -5,7 +5,7 @@ import { z } from "zod";
 import { generateDeploymentUrl } from "@/services/deployment.js";
 
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@doku/cache";
-import { and, db, desc, eq, tables } from "@doku/db";
+import { and, db, desc, eq, sql, tables } from "@doku/db";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -420,7 +420,7 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 
 	// Get total count
 	const [countResult] = await db
-		.select({ count: db.fn.count() })
+		.select({ count: sql<number>`count(*)` })
 		.from(tables.deploymentLog)
 		.where(eq(tables.deploymentLog.deploymentId, deploymentId));
 
