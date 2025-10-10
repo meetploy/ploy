@@ -97,7 +97,7 @@ export default {
 			};
 
 			return {
-				compatibilityDate: "2025-06-01",
+				compatibilityDate: "2025-09-15",
 				compatibilityFlags: [
 					"nodejs_compat",
 					"nodejs_als",
@@ -105,8 +105,11 @@ export default {
 					"enable_nodejs_fs_module",
 					"enable_nodejs_vm_module",
 					"enable_nodejs_process_v2",
+					"enable_nodejs_tty_module",
+					"experimental",
 				],
 
+				allowExperimental: true,
 				mainModule: "entrypoint.js",
 
 				modules,

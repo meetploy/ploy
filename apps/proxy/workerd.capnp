@@ -22,13 +22,15 @@ const worker :Workerd.Worker = (
     (name = "index.js", esModule = embed "dist/index.js"),
     (name = "load.js", esModule = embed "dist/load.js")
   ],
-  compatibilityDate = "2025-07-01",
+  compatibilityDate = "2025-09-15",
   compatibilityFlags = [
+    "experimental",
     "nodejs_compat",
     "nodejs_als",
     "enable_nodejs_http_modules",
     "enable_nodejs_fs_module",
     "enable_nodejs_vm_module",
+    "enable_nodejs_tty_module",
     "enable_nodejs_process_v2"
   ],
   bindings = [
