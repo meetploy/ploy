@@ -240,7 +240,7 @@ github.openapi(createGithubRepository, async (c) => {
 		});
 
 		// Install the GitHub app on the new repository
-		const githubAppName = process.env.GITHUB_APP_NAME || "doku-test";
+		const githubAppName = process.env.GITHUB_APP_NAME || "ploy-test";
 
 		// Create initial .mdx file
 		const initialContent = `---

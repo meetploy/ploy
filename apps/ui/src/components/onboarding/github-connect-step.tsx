@@ -64,7 +64,7 @@ export function GitHubConnectStep({
 	const getGitHubAppInstallUrl = () => {
 		// Get GitHub App name from environment
 		const githubAppName =
-			process.env.NEXT_PUBLIC_GITHUB_APP_NAME || "doku-test";
+			process.env.NEXT_PUBLIC_GITHUB_APP_NAME || "ploy-test";
 
 		// Use the correct GitHub App installation URL format
 		// The target_id would be the GitHub user ID, not our internal user ID

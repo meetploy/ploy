@@ -189,7 +189,7 @@ export default function Dashboard() {
 								</div>
 								<Button asChild>
 									<a
-										href={`https://github.com/apps/${process.env.NEXT_PUBLIC_GITHUB_APP_NAME || "doku-test"}/installations/new`}
+										href={`https://github.com/apps/${process.env.NEXT_PUBLIC_GITHUB_APP_NAME || "ploy-test"}/installations/new`}
 										target="_blank"
 										rel="noopener noreferrer"
 									>
