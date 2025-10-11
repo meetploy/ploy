@@ -102,6 +102,21 @@ services:
       - POSTHOG_KEY=${POSTHOG_KEY}
       - POSTHOG_HOST=${POSTHOG_HOST}
 
+  # Handler Service
+  handler:
+    image: ghcr.io/theopenco/ploy-handler:latest
+    container_name: ploy-handler
+    restart: unless-stopped
+    ports:
+      - "${HANDLER_PORT:-8080}:8080"
+    networks:
+      - ploy-network
+    environment:
+      - NODE_ENV=production
+      - API_URL=${API_URL:-http://localhost:4002}
+    volumes:
+      - handler_data:/tmp/ploy/fs
+
   # PostgreSQL Database
   postgres:
     platform: linux/amd64
@@ -155,6 +170,8 @@ volumes:
   postgres_data:
     driver: local
   redis_data:
+    driver: local
+  handler_data:
     driver: local
 
 networks:

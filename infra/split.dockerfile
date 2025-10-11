@@ -87,6 +87,15 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=docs..
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=docs
 
+# Builder for Handler
+FROM base-builder AS handler-builder
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --parents packages/**/package.json .
+COPY --parents apps/**/package.json .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handler... install --frozen-lockfile
+COPY . .
+RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=handler
+
 FROM debian:12-slim AS runtime
 
 # Install base runtime dependencies
@@ -174,3 +183,17 @@ ENV HOSTNAME="0.0.0.0"
 # Set working directory to where server.js is located in Docker build
 WORKDIR /app/apps/docs
 CMD ["node", "server.js"]
+
+# Handler preparation stage
+FROM handler-builder AS handler-prep
+WORKDIR /app
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handler --prod deploy --legacy /app/handler-dist
+
+# Handler runtime stage
+FROM runtime AS handler
+WORKDIR /app
+COPY --from=handler-prep /app/handler-dist ./
+COPY --from=base-builder /app/.tool-versions ./
+ENV NODE_ENV=production
+EXPOSE 8080
+CMD ["npx", "workerd", "serve", "--experimental", "workerd.capnp"]

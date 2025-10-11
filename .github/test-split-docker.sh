@@ -140,6 +140,10 @@ services:
   docs:
     image: $IMAGE_PREFIX-docs:$IMAGE_TAG
     build: null
+
+  handler:
+    image: $IMAGE_PREFIX-handler:$IMAGE_TAG
+    build: null
 EOF
 
 echo -e "${YELLOW}Starting services using docker-compose...${NC}"
