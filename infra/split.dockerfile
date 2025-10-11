@@ -196,4 +196,4 @@ COPY --from=handler-prep /app/handler-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 EXPOSE 8080
-CMD ["npx", "workerd", "serve", "--experimental", "workerd.capnp"]
+CMD ["node_modules/.bin/workerd", "serve", "--experimental", "workerd.capnp"]
