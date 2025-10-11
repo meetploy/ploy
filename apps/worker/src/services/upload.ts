@@ -16,8 +16,6 @@ interface UploadResult {
 	error?: string;
 }
 
-const LOCAL_UPLOAD_DIR = "/tmp/ploy/fs";
-
 function getS3Client(): S3Client {
 	const endpoint = process.env.S3_ENDPOINT;
 	const region = process.env.S3_REGION || "us-east-1";
@@ -135,13 +133,14 @@ async function uploadToLocal(
 	outputDir: string,
 	projectId: string,
 	deploymentId: string,
+	uploadDir: string,
 ): Promise<UploadResult> {
 	try {
 		logger.info("Starting local upload", {
 			projectId,
 			deploymentId,
 			outputDir,
-			uploadDir: LOCAL_UPLOAD_DIR,
+			uploadDir,
 		});
 
 		const dirStats = await stat(outputDir);
@@ -149,13 +148,13 @@ async function uploadToLocal(
 			throw new Error(`Output directory does not exist: ${outputDir}`);
 		}
 
-		const destDir = join(LOCAL_UPLOAD_DIR, "sites", projectId, deploymentId);
+		const destDir = join(uploadDir, "sites", projectId, deploymentId);
 		await mkdir(destDir, { recursive: true });
 
 		await execAsync(`cp -a "${outputDir}/." "${destDir}/"`);
 
 		const uploadedFiles = await countFiles(destDir);
-		const baseUrl = `file://${LOCAL_UPLOAD_DIR}/sites/${projectId}/${deploymentId}`;
+		const baseUrl = `file://${uploadDir}/sites/${projectId}/${deploymentId}`;
 
 		logger.info("Local upload completed", {
 			projectId,
@@ -189,11 +188,30 @@ export async function uploadToS3(
 	projectId: string,
 	deploymentId: string,
 ): Promise<UploadResult> {
+	const localOutputDir = process.env.FS_DIR;
+
+	if (localOutputDir) {
+		logger.info("Using local upload (FS_DIR configured)", {
+			outputDir: localOutputDir,
+		});
+		return await uploadToLocal(
+			outputDir,
+			projectId,
+			deploymentId,
+			localOutputDir,
+		);
+	}
+
 	const isProduction = process.env.NODE_ENV === "production";
 
 	if (!isProduction) {
 		logger.info("Using local upload (non-production environment)");
-		return await uploadToLocal(outputDir, projectId, deploymentId);
+		return await uploadToLocal(
+			outputDir,
+			projectId,
+			deploymentId,
+			"/tmp/ploy/fs",
+		);
 	}
 
 	try {

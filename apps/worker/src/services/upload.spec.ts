@@ -71,9 +71,11 @@ describe("upload service", () => {
 		});
 
 		test("should handle missing S3 bucket configuration", async () => {
-			// Temporarily unset S3_BUCKET
+			// Temporarily unset S3_BUCKET and set NODE_ENV to production to force S3 upload
 			const originalBucket = process.env.S3_BUCKET;
+			const originalNodeEnv = process.env.NODE_ENV;
 			delete process.env.S3_BUCKET;
+			process.env.NODE_ENV = "production";
 
 			const result = await uploadToS3(
 				testDir,
@@ -81,9 +83,14 @@ describe("upload service", () => {
 				testDeploymentId,
 			);
 
-			// Restore original value
+			// Restore original values
 			if (originalBucket) {
 				process.env.S3_BUCKET = originalBucket;
+			}
+			if (originalNodeEnv) {
+				process.env.NODE_ENV = originalNodeEnv;
+			} else {
+				delete process.env.NODE_ENV;
 			}
 
 			expect(result.success).toBe(false);
