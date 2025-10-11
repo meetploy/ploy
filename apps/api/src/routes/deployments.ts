@@ -4,8 +4,8 @@ import { z } from "zod";
 
 import { generateDeploymentUrl } from "@/services/deployment.js";
 
-import { DEPLOYMENT_QUEUE, publishToQueue } from "@doku/cache";
-import { and, db, desc, eq, sql, tables } from "@doku/db";
+import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
+import { and, db, desc, eq, sql, tables } from "@ploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 

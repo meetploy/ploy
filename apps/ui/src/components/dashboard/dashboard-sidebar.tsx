@@ -568,7 +568,7 @@ export function DashboardSidebar({
 	const toolsResources = useMemo(
 		() => [
 			{
-				href: "https://docs.doku.io",
+				href: "https://docs.ploy.io",
 				label: "Documentation",
 				icon: ExternalLink,
 				internal: false,

@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 
-import { db, tables } from "@doku/db";
-import { logger } from "@doku/logger";
+import { db, tables } from "@ploy/db";
+import { logger } from "@ploy/logger";
 
 interface BeaconData {
 	uuid: string;
@@ -14,7 +14,7 @@ interface BeaconData {
  * Sends installation beacon data to the tracking endpoint
  */
 async function sendBeacon(data: BeaconData): Promise<void> {
-	const response = await fetch("https://internal.doku.io/beacon", {
+	const response = await fetch("https://internal.ploy.io/beacon", {
 		method: "POST",
 		headers: {
 			"Content-Type": "application/json",

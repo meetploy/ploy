@@ -1,11 +1,11 @@
 import { serve, type ServerType } from "@hono/node-server";
 
-import { closeDatabase, runMigrations } from "@doku/db";
+import { closeDatabase, runMigrations } from "@ploy/db";
 import {
 	initializeInstrumentation,
 	shutdownInstrumentation,
-} from "@doku/instrumentation";
-import { logger } from "@doku/logger";
+} from "@ploy/instrumentation";
+import { logger } from "@ploy/logger";
 
 import { redisClient } from "./auth/config.js";
 import { app } from "./index.js";
@@ -21,7 +21,7 @@ async function startServer() {
 	// Initialize tracing for API service
 	try {
 		sdk = await initializeInstrumentation({
-			serviceName: process.env.OTEL_SERVICE_NAME || "doku-api",
+			serviceName: process.env.OTEL_SERVICE_NAME || "ploy-api",
 			projectId: process.env.GOOGLE_CLOUD_PROJECT,
 		});
 	} catch (error) {

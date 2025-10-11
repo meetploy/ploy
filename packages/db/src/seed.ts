@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { redisClient } from "@doku/cache";
+import { redisClient } from "@ploy/cache";
 
 import { closeCachedDatabase, closeDatabase, db, tables } from "./index.js";
 

@@ -4,7 +4,7 @@ import {
 	closeRedisClient,
 	consumeFromQueue,
 	DEPLOYMENT_QUEUE,
-} from "@doku/cache";
+} from "@ploy/cache";
 import {
 	and,
 	closeCachedDatabase,
@@ -13,8 +13,8 @@ import {
 	eq,
 	lt,
 	tables,
-} from "@doku/db";
-import { logger } from "@doku/logger";
+} from "@ploy/db";
+import { logger } from "@ploy/logger";
 
 import {
 	buildDynamicDocumentation,

@@ -90,7 +90,7 @@ export default {
 			modules["entrypoint.js"] = {
 				js: `
 					import { createRequire as topLevelCreateRequire } from "module";
-					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/doku/doku");
+					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/ploy/ploy");
 					const originalConsoleLog = console.log;
 					console.log = (...args) => { originalConsoleLog({__log_source:"${projectId}",...args}); };
 					import worker from './sites/${projectId}/${deploymentId}/worker.js';

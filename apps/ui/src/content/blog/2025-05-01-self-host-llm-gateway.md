@@ -16,12 +16,12 @@ image:
 
 ```bash
 docker run -d \
-  --name doku \
+  --name ploy \
   --restart unless-stopped \
   -p 3002:3002 -p 3005:3005 -p 4001:4001 -p 4002:4002 \
   -v ~/llmgateway_data:/var/lib/postgresql/data \
   -e AUTH_SECRET=your-secret-key-here \
-  ghcr.io/theopenco/doku-unified:latest
+  ghcr.io/theopenco/ploy-unified:latest
 ```
 
 Prefer pinning the image to the latest release tag. You can also run it via Docker Compose.
@@ -30,7 +30,7 @@ Prefer pinning the image to the latest release tag. You can also run it via Dock
 
 ```bash
 git clone https://github.com/theopenco/llmgateway.git
-cd doku
+cd ploy
 cp .env.example .env
 # edit .env
 docker compose -f infra/docker-compose.split.yml up -d
@@ -43,4 +43,4 @@ docker compose -f infra/docker-compose.split.yml up -d
 - API: http://localhost:4002
 - Gateway: http://localhost:4001
 
-See the full guide: [`Self Host`](https://raw.githubusercontent.com/theopenco/doku/refs/heads/main/apps/docs/content/self-host.mdx).
+See the full guide: [`Self Host`](https://raw.githubusercontent.com/theopenco/ploy/refs/heads/main/apps/docs/content/self-host.mdx).

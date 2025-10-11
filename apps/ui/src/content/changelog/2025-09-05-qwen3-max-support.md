@@ -61,17 +61,17 @@ We're excited to announce support for **Qwen3 Max**, Alibaba's most advanced lan
 **Full Feature Support**: Take advantage of streaming, vision, and function calling capabilities through our standard API interface.
 
 ```javascript
-import { doku } from "@doku/ai-sdk-provider";
+import { ploy } from "@ploy/ai-sdk-provider";
 import { generateText } from "ai";
 
 const { text } = await generateText({
-  model: doku("qwen3-max"),
+  model: ploy("qwen3-max"),
   prompt: "Analyze this complex document with your 256K context...",
 });
 ```
 
 ```bash
-curl -X POST https://api.doku.io/v1/chat/completions \
+curl -X POST https://api.ploy.io/v1/chat/completions \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{

@@ -8,8 +8,8 @@ import { passkey } from "better-auth/plugins/passkey";
 import { Redis } from "ioredis";
 import nodemailer from "nodemailer";
 
-import { db, eq, tables } from "@doku/db";
-import { logger } from "@doku/logger";
+import { db, eq, tables } from "@ploy/db";
+import { logger } from "@ploy/logger";
 
 const apiUrl = process.env.API_URL || "http://localhost:4002";
 const cookieDomain = process.env.COOKIE_DOMAIN || "localhost";
@@ -20,8 +20,8 @@ const smtpHost = process.env.SMTP_HOST;
 const smtpPort = parseInt(process.env.SMTP_PORT || "587", 10);
 const smtpUser = process.env.SMTP_USER;
 const smtpPass = process.env.SMTP_PASS;
-const smtpFromEmail = process.env.SMTP_FROM_EMAIL || "contact@email.doku.io";
-const replyToEmail = process.env.SMTP_REPLY_TO_EMAIL || "contact@doku.io";
+const smtpFromEmail = process.env.SMTP_FROM_EMAIL || "contact@email.ploy.io";
+const replyToEmail = process.env.SMTP_REPLY_TO_EMAIL || "contact@ploy.io";
 const isHosted = process.env.HOSTED === "true";
 
 export const redisClient = new Redis({
@@ -379,7 +379,7 @@ async function createBrevoContact(email: string, name?: string): Promise<void> {
 	}
 }
 
-// Base auth configuration (previously from @doku/auth)
+// Base auth configuration (previously from @ploy/auth)
 const authConfig = {
 	advanced: {
 		crossSubDomainCookies: {

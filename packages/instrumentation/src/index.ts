@@ -10,7 +10,7 @@ import {
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import { BatchSpanProcessor } from "@opentelemetry/sdk-trace-base";
 
-import { createLogger } from "@doku/logger";
+import { createLogger } from "@ploy/logger";
 
 import { getSamplerConfig } from "./samplers/config.js";
 

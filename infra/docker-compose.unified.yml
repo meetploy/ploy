@@ -1,9 +1,9 @@
-name: doku-unified
+name: ploy-unified
 
 services:
-  doku:
-    image: ghcr.io/theopenco/doku-unified:latest
-    container_name: doku
+  ploy:
+    image: ghcr.io/theopenco/ploy-unified:latest
+    container_name: ploy
     restart: unless-stopped
     ports:
       - "3002:3002" # UI

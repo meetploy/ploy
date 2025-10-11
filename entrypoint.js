@@ -1,10 +1,11 @@
 import { createRequire as topLevelCreateRequire } from "module";
 
-globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/doku/doku");
+import worker from "./worker.js";
 
-
-import worker from './worker.js'
+globalThis.require = topLevelCreateRequire(
+	"/Users/steebchen/projects/ploy/ploy",
+);
 
 export default {
 	fetch: worker.fetch,
-}
+};

@@ -4,9 +4,9 @@ import { Webhooks } from "@octokit/webhooks";
 
 import { createPendingDeployment } from "@/services/deployment.js";
 
-import { DEPLOYMENT_QUEUE, publishToQueue } from "@doku/cache";
-import { and, db, eq, tables } from "@doku/db";
-import { logger } from "@doku/logger";
+import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
+import { and, db, eq, tables } from "@ploy/db";
+import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 import type {

@@ -1,5 +1,5 @@
 {
-	"name": "@doku/db",
+	"name": "@ploy/db",
 	"version": "1.0.0",
 	"private": true,
 	"license": "SEE LICENSE IN ../../LICENSE",
@@ -26,8 +26,8 @@
 		"seed": "node dist/seed.js"
 	},
 	"dependencies": {
-		"@doku/cache": "workspace:*",
-		"@doku/logger": "workspace:*",
+		"@ploy/cache": "workspace:*",
+		"@ploy/logger": "workspace:*",
 		"drizzle-orm": "1.0.0-beta.1-57a367f",
 		"nanoid": "5.1.5",
 		"pg": "^8.16.3",

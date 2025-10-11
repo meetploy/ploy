@@ -62,8 +62,8 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ### Shared Packages
 
-- **@doku/db** - Database schema, migrations, and utilities (Drizzle ORM)
-- **@doku/auth** - Authentication utilities with GitHub OAuth via Better Auth
+- **@ploy/db** - Database schema, migrations, and utilities (Drizzle ORM)
+- **@ploy/auth** - Authentication utilities with GitHub OAuth via Better Auth
 
 ## Technology Stack
 

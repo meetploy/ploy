@@ -1,6 +1,6 @@
 import crypto from "crypto";
 
-import { logger } from "@doku/logger";
+import { logger } from "@ploy/logger";
 
 import { redisClient } from "./redis.js";
 

@@ -1,7 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 
-import { logger } from "@doku/logger";
+import { logger } from "@ploy/logger";
 
 /**
  * Run database migrations using drizzle-orm
@@ -9,7 +9,7 @@ import { logger } from "@doku/logger";
  */
 export async function runMigrations(): Promise<void> {
 	const databaseUrl =
-		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/doku";
+		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/ploy";
 
 	logger.info("Starting database migrations");
 

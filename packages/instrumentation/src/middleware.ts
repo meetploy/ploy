@@ -7,7 +7,7 @@ import {
 } from "@opentelemetry/api";
 import { createMiddleware } from "hono/factory";
 
-import { logger } from "@doku/logger";
+import { logger } from "@ploy/logger";
 
 import type { Attributes } from "@opentelemetry/api";
 import type { Context } from "hono";

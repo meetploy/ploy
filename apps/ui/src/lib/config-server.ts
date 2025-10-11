@@ -20,7 +20,7 @@ export function getConfig(): AppConfig {
 		githubUrl:
 			process.env.GITHUB_URL || "https://github.com/theopenco/llmgateway",
 		discordUrl: process.env.DISCORD_URL || "https://discord.gg/gcqcZeYWEz",
-		twitterUrl: process.env.TWITTER_URL || "https://x.com/doku",
+		twitterUrl: process.env.TWITTER_URL || "https://x.com/ploy",
 		docsUrl: process.env.DOCS_URL || "http://localhost:3005",
 		posthogKey: process.env.POSTHOG_KEY,
 		posthogHost: process.env.POSTHOG_HOST,

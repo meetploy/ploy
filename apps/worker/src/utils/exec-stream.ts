@@ -1,7 +1,7 @@
 import { spawn } from "child_process";
 
-import { db, tables } from "@doku/db";
-import { logger } from "@doku/logger";
+import { db, tables } from "@ploy/db";
+import { logger } from "@ploy/logger";
 
 interface ExecStreamOptions {
 	cwd?: string;

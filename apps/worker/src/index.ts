@@ -1,4 +1,4 @@
-import { logger } from "@doku/logger";
+import { logger } from "@ploy/logger";
 
 import { startWorker, stopWorker } from "./worker.js";
 

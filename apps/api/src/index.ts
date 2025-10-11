@@ -7,13 +7,13 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db } from "@doku/db";
+import { db } from "@ploy/db";
 import {
 	createHonoRequestLogger,
 	createRequestLifecycleMiddleware,
-} from "@doku/instrumentation";
-import { logger } from "@doku/logger";
-import { HealthChecker } from "@doku/shared";
+} from "@ploy/instrumentation";
+import { logger } from "@ploy/logger";
+import { HealthChecker } from "@ploy/shared";
 
 import { redisClient } from "./auth/config.js";
 import { authHandler } from "./auth/handler.js";
@@ -43,7 +43,7 @@ export const app = new OpenAPIHono<ServerTypes>();
 const honoRequestLogger = createHonoRequestLogger({ service: "api" });
 
 const requestLifecycleMiddleware = createRequestLifecycleMiddleware({
-	serviceName: "doku-api-lifecycle",
+	serviceName: "ploy-api-lifecycle",
 });
 
 // Add tracing middleware first so instrumentation stays active for downstream handlers

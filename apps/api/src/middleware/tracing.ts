@@ -1,5 +1,5 @@
-import { createTracingMiddleware } from "@doku/instrumentation";
+import { createTracingMiddleware } from "@ploy/instrumentation";
 
 export const tracingMiddleware = createTracingMiddleware({
-	serviceName: "doku-api",
+	serviceName: "ploy-api",
 });

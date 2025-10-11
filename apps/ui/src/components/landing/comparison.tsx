@@ -13,26 +13,26 @@ const comparisonData = [
 			{
 				title: "Free tier",
 				description: "Get started without upfront costs",
-				doku: "5% fee + Stripe (2.9% + $0.35) on credit purchases; 0% fee with own API key (Pro only)",
+				ploy: "5% fee + Stripe (2.9% + $0.35) on credit purchases; 0% fee with own API key (Pro only)",
 				openrouter:
 					"5% fee + $0.35 per credit purchase; 5% fee still applies with own API key",
 			},
 			{
 				title: "Pro plan pricing",
 				description: "Monthly subscription cost",
-				doku: "$50/month — zero gateway fee with credits or own API key",
+				ploy: "$50/month — zero gateway fee with credits or own API key",
 				openrouter: "No subscription — always pay 5% fee",
 			},
 			{
 				title: "Zero usage fees",
 				description: "No additional fees when using your own API keys",
-				doku: "Pro plan",
+				ploy: "Pro plan",
 				openrouter: false,
 			},
 			{
 				title: "Self-hosting option",
 				description: "MIT-licensed, deploy on your infrastructure for free",
-				doku: "Free forever",
+				ploy: "Free forever",
 				openrouter: false,
 			},
 		],
@@ -43,25 +43,25 @@ const comparisonData = [
 			{
 				title: "Real-time cost analytics",
 				description: "Detailed cost tracking for every request",
-				doku: true,
+				ploy: true,
 				openrouter: "Basic",
 			},
 			{
 				title: "Latency analytics",
 				description: "Real-time performance monitoring",
-				doku: true,
+				ploy: true,
 				openrouter: "Basic",
 			},
 			{
 				title: "Request-level insights",
 				description: "Granular analytics for each API call",
-				doku: true,
+				ploy: true,
 				openrouter: false,
 			},
 			{
 				title: "Usage dashboard",
 				description: "Comprehensive usage metrics",
-				doku: true,
+				ploy: true,
 				openrouter: true,
 			},
 		],
@@ -72,25 +72,25 @@ const comparisonData = [
 			{
 				title: "Uptime SLA",
 				description: "Guaranteed uptime for managed instances",
-				doku: "99.9%",
+				ploy: "99.9%",
 				openrouter: "Enterprise only",
 			},
 			{
 				title: "Failover support",
 				description: "Automatic failover to backup providers",
-				doku: true,
+				ploy: true,
 				openrouter: true,
 			},
 			{
 				title: "Load balancing",
 				description: "Distribute requests across providers",
-				doku: true,
+				ploy: true,
 				openrouter: true,
 			},
 			{
 				title: "Priority support",
 				description: "Dedicated support for paid plans",
-				doku: "Pro+",
+				ploy: "Pro+",
 				openrouter: false,
 			},
 		],
@@ -175,7 +175,7 @@ export function Comparison() {
 										</p>
 									</div>
 									<div className="flex justify-center items-center">
-										{renderFeatureValue(feature.doku)}
+										{renderFeatureValue(feature.ploy)}
 									</div>
 									<div className="flex justify-center items-center">
 										{renderFeatureValue(feature.openrouter)}

@@ -3,7 +3,7 @@ id: "11"
 slug: "ai-sdk-provider-v2"
 date: "2025-08-07"
 title: "AI SDK Provider v2.0 Released"
-summary: "Released v2.0 of our @doku/ai-sdk-provider npm package with improved Vercel AI SDK integration and simplified model access."
+summary: "Released v2.0 of our @ploy/ai-sdk-provider npm package with improved Vercel AI SDK integration and simplified model access."
 image:
   src: "/changelog/ai-sdk-provider-v2.png"
   alt: "AI SDK Provider v2.0 package integration with code examples"
@@ -11,7 +11,7 @@ image:
   height: 677
 ---
 
-We're excited to announce the release of v2.0 of our [@doku/ai-sdk-provider](https://www.npmjs.com/package/@doku/ai-sdk-provider) npm package, making it even easier to integrate Ploy with the Vercel AI SDK.
+We're excited to announce the release of v2.0 of our [@ploy/ai-sdk-provider](https://www.npmjs.com/package/@ploy/ai-sdk-provider) npm package, making it even easier to integrate Ploy with the Vercel AI SDK.
 
 ## 🚀 What's New in v2.0
 
@@ -20,7 +20,7 @@ Enhanced integration with the Vercel AI SDK for seamless model access across all
 ## 📦 Installation
 
 ```bash
-npm install @doku/ai-sdk-provider
+npm install @ploy/ai-sdk-provider
 ```
 
 ## 🔧 Quick Start
@@ -28,11 +28,11 @@ npm install @doku/ai-sdk-provider
 Simple and intuitive API for accessing any model through our unified gateway:
 
 ```javascript
-import { doku } from "@doku/ai-sdk-provider";
+import { ploy } from "@ploy/ai-sdk-provider";
 import { generateText } from "ai";
 
 const { text } = await generateText({
-  model: doku("openai/gpt-4o"),
+  model: ploy("openai/gpt-4o"),
   prompt: `What's up?`,
 });
 
@@ -58,4 +58,4 @@ Access all models using the familiar provider/model format:
 - `groq/llama-3.1-70b-versatile`
 - And 40+ more models across 14+ providers
 
-Check out the [full documentation](https://docs.doku.io/quick-start#3--sdk-integrations) and explore the package on [npm](https://www.npmjs.com/package/@doku/ai-sdk-provider?utm_source=doku.io).
+Check out the [full documentation](https://docs.ploy.io/quick-start#3--sdk-integrations) and explore the package on [npm](https://www.npmjs.com/package/@ploy/ai-sdk-provider?utm_source=ploy.io).

@@ -8,7 +8,7 @@ YELLOW='\033[0;33m'
 NC='\033[0m' # No Color
 
 # Configuration
-IMAGE_PREFIX="${1:-ghcr.io/terragonlabs/doku}"
+IMAGE_PREFIX="${1:-ghcr.io/terragonlabs/ploy}"
 IMAGE_TAG="${2:-latest}"
 STARTUP_TIMEOUT=120
 

@@ -28,7 +28,7 @@ async function fetchGitHubStars(repo: string): Promise<number | null> {
 	}
 }
 
-const REPO = "theopenco/doku";
+const REPO = "theopenco/ploy";
 
 function formatNumber(num: number | null): string {
 	if (num === null) {

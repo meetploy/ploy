@@ -1,11 +1,11 @@
-name: doku-unified
+name: ploy-unified
 
 services:
-  doku:
+  ploy:
     build:
       context: ..
       dockerfile: infra/unified.dockerfile
-    container_name: doku
+    container_name: ploy
     restart: unless-stopped
     ports:
       - "3002:3002" # UI
@@ -44,7 +44,7 @@ services:
       - STRIPE_PRO_YEARLY_PRICE_ID=${STRIPE_PRO_YEARLY_PRICE_ID:-}
 
       # Database and Redis
-      - DATABASE_URL=postgres://postgres:doku@localhost:5432/doku
+      - DATABASE_URL=postgres://postgres:ploy@localhost:5432/ploy
       - REDIS_HOST=localhost
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}

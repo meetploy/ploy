@@ -24,11 +24,11 @@
 	},
 	"dependencies": {
 		"@aws-sdk/client-s3": "^3.712.1",
-		"@doku/cache": "workspace:*",
-		"@doku/db": "workspace:*",
-		"@doku/logger": "workspace:*",
 		"@octokit/rest": "22.0.0",
 		"@octokit/webhooks-types": "7.6.1",
+		"@ploy/cache": "workspace:*",
+		"@ploy/db": "workspace:*",
+		"@ploy/logger": "workspace:*",
 		"zod": "3.25.75"
 	}
 }

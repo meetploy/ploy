@@ -12,7 +12,7 @@ import { DynamicCodeBlock } from "fumadocs-ui/components/dynamic-codeblock";
 
 Welcome to **LLM Gateway**—a single drop‑in endpoint that lets you call today’s best large‑language models while keeping **your existing code** and development workflow intact.
 
-> **TL;DR** — Point your HTTP requests to `https://api.doku.io/v1/…`, supply your `LLM_GATEWAY_API_KEY`, and you’re done.
+> **TL;DR** — Point your HTTP requests to `https://api.ploy.io/v1/…`, supply your `LLM_GATEWAY_API_KEY`, and you’re done.
 
 ---
 
@@ -44,7 +44,7 @@ export LLM_GATEWAY_API_KEY="llmgtwy_XXXXXXXXXXXXXXXX"
   persist
 >
   <Tab value="cURL">
-    <DynamicCodeBlock lang="bash" code={`curl -X POST https://api.doku.io/v1/chat/completions \\
+    <DynamicCodeBlock lang="bash" code={`curl -X POST https://api.ploy.io/v1/chat/completions \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer $LLM_GATEWAY_API_KEY" \\
   -d '{
@@ -55,7 +55,7 @@ export LLM_GATEWAY_API_KEY="llmgtwy_XXXXXXXXXXXXXXXX"
 }'`} />
   </Tab>
   <Tab value="TypeScript">
-    <DynamicCodeBlock lang="typescript" code={`const response = await fetch('https://api.doku.io/v1/chat/completions', {
+    <DynamicCodeBlock lang="typescript" code={`const response = await fetch('https://api.ploy.io/v1/chat/completions', {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
@@ -87,7 +87,7 @@ const [loading, setLoading] = useState(false);
 const sendMessage = async () => {
 setLoading(true);
 try {
-const res = await fetch('https://api.doku.io/v1/chat/completions', {
+const res = await fetch('https://api.ploy.io/v1/chat/completions', {
 method: 'POST',
 headers: {
 'Content-Type': 'application/json',
@@ -135,7 +135,7 @@ import { NextRequest, NextResponse } from "next/server";
 export async function POST(request: NextRequest) {
   const { message } = await request.json();
 
-const response = await fetch('https://api.doku.io/v1/chat/completions', {
+const response = await fetch('https://api.ploy.io/v1/chat/completions', {
 method: 'POST',
 headers: {
 'Content-Type': 'application/json',
@@ -173,7 +173,7 @@ message: data.choices[0].message.content
 import os
 
 response = requests.post(
-'https://api.doku.io/v1/chat/completions',
+'https://api.ploy.io/v1/chat/completions',
 headers={
 'Content-Type': 'application/json',
 'Authorization': f'Bearer {os.getenv("LLM_GATEWAY_API_KEY")}'
@@ -207,7 +207,7 @@ String requestBody = """
 """;
 
 HttpRequest request = HttpRequest.newBuilder()
-.uri(URI.create("https://api.doku.io/v1/chat/completions"))
+.uri(URI.create("https://api.ploy.io/v1/chat/completions"))
 .header("Content-Type", "application/json")
 .header("Authorization", "Bearer " + apiKey)
 .POST(HttpRequest.BodyPublishers.ofString(requestBody))
@@ -230,7 +230,7 @@ let client = Client::new();
 let api_key = env::var("LLM_GATEWAY_API_KEY")?;
 
     let response = client
-        .post("https://api.doku.io/v1/chat/completions")
+        .post("https://api.ploy.io/v1/chat/completions")
         .header("Content-Type", "application/json")
         .header("Authorization", format!("Bearer {}", api_key))
         .json(&json!({
@@ -280,7 +280,7 @@ apiKey := os.Getenv("LLM_GATEWAY_API_KEY")
 
     jsonData, _ := json.Marshal(requestBody)
 
-    req, _ := http.NewRequest("POST", "https://api.doku.io/v1/chat/completions", bytes.NewBuffer(jsonData))
+    req, _ := http.NewRequest("POST", "https://api.ploy.io/v1/chat/completions", bytes.NewBuffer(jsonData))
     req.Header.Set("Content-Type", "application/json")
     req.Header.Set("Authorization", "Bearer "+apiKey)
 
@@ -317,7 +317,7 @@ $options = [
 
 $context = stream_context_create($options);
 $response = file_get_contents(
-'https://api.doku.io/v1/chat/completions',
+'https://api.ploy.io/v1/chat/completions',
 false,
 $context
 );
@@ -336,7 +336,7 @@ echo $result['choices'][0]['message']['content'];
 require 'json'
 require 'uri'
 
-uri = URI('https://api.doku.io/v1/chat/completions')
+uri = URI('https://api.ploy.io/v1/chat/completions')
 http = Net::HTTP.new(uri.host, uri.port)
 http.use_ssl = true
 
@@ -368,11 +368,11 @@ puts result['choices'][0]['message']['content']`} />
 ## 3 · SDK integrations
 
 ```ts title="ai-sdk.ts"
-import { doku } from "@doku/ai-sdk-provider";
+import { ploy } from "@ploy/ai-sdk-provider";
 import { generateText } from "ai";
 
 const { text } = await generateText({
-	model: doku("openai/gpt-4o"),
+	model: ploy("openai/gpt-4o"),
 	prompt: "Write a vegetarian lasagna recipe for 4 people.",
 });
 ```
@@ -380,12 +380,12 @@ const { text } = await generateText({
 ```ts title="vercel-ai-sdk.ts"
 import { createOpenAI } from "@ai-sdk/openai";
 
-const doku = createOpenAI({
-	baseURL: "https://api.doku.io/v1",
+const ploy = createOpenAI({
+	baseURL: "https://api.ploy.io/v1",
 	apiKey: process.env.LLM_GATEWAY_API_KEY!,
 });
 
-const completion = await doku.chat({
+const completion = await ploy.chat({
 	model: "gpt-4o",
 	messages: [{ role: "user", content: "Hello, how are you?" }],
 });
@@ -397,7 +397,7 @@ console.log(completion.choices[0].message.content);
 import OpenAI from "openai";
 
 const openai = new OpenAI({
-	baseURL: "https://api.doku.io/v1",
+	baseURL: "https://api.ploy.io/v1",
 	apiKey: process.env.LLM_GATEWAY_API_KEY,
 });
 
@@ -422,7 +422,7 @@ console.log(completion.choices[0].message.content);
 
 <Accordions type="single">
 	<Accordion title="Which models are supported?">
-		See the [Models page](https://doku.io/models).
+		See the [Models page](https://ploy.io/models).
 	</Accordion>
 	<Accordion title="What makes your service different from OpenRouter?">
 		<p>Unlike OpenRouter, we offer:</p>
@@ -445,7 +445,7 @@ console.log(completion.choices[0].message.content);
 	</Accordion>
 	<Accordion title="How much do you charge for your services?">
 		Our pricing structure is designed to be flexible and cost-effective: See the
-		[Pricing section](https://doku.io#pricing).
+		[Pricing section](https://ploy.io#pricing).
 	</Accordion>
 </Accordions>
 

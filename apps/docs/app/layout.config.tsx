@@ -34,7 +34,7 @@ export const baseOptions: BaseLayoutProps = {
 	links: [
 		{
 			text: "Dashboard",
-			url: "https://doku.io/dashboard",
+			url: "https://ploy.io/dashboard",
 			active: "none",
 		},
 	],

@@ -20,7 +20,7 @@ This option uses a single Docker container that includes all services (UI, API, 
 ```bash
 # Run the container
 docker run -d \
-  --name doku \
+  --name ploy \
   --restart unless-stopped \
   -p 3002:3002 \
   -p 3003:3003 \
@@ -29,7 +29,7 @@ docker run -d \
   -p 4002:4002 \
   -v ~/llmgateway_data:/var/lib/postgresql/data \
   -e AUTH_SECRET=your-secret-key-here \
-  ghcr.io/theopenco/doku-unified:latest
+  ghcr.io/theopenco/ploy-unified:latest
 ```
 
 Note: it is recommended to use the latest version tag from here instead of `latest`: https://github.com/theopenco/llmgateway/releases
@@ -38,8 +38,8 @@ Note: it is recommended to use the latest version tag from here instead of `late
 
 ```bash
 # Download the compose file
-curl -O https://raw.githubusercontent.com/theopenco/doku/main/infra/docker-compose.unified.yml
-curl -O https://raw.githubusercontent.com/theopenco/doku/main/.env.example
+curl -O https://raw.githubusercontent.com/theopenco/ploy/main/infra/docker-compose.unified.yml
+curl -O https://raw.githubusercontent.com/theopenco/ploy/main/.env.example
 
 # Configure environment
 cp .env.example .env
@@ -58,7 +58,7 @@ This option uses separate containers for each service, offering more flexibility
 ```bash
 # Clone the repository
 git clone https://github.com/theopenco/llmgateway.git
-cd doku
+cd ploy
 
 # Configure environment
 cp .env.example .env
@@ -101,13 +101,13 @@ LLM_ANTHROPIC_API_KEY=sk-ant-...
 
 ```bash
 # View logs
-docker logs doku
+docker logs ploy
 
 # Restart container
-docker restart doku
+docker restart ploy
 
 # Stop container
-docker stop doku
+docker stop ploy
 ```
 
 ### For Docker Compose (Option 2)

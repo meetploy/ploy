@@ -11,7 +11,7 @@ NC='\033[0m' # No Color
 
 # Configuration
 REGISTRY="ghcr.io"
-REPOSITORY_BASE="theopenco/doku"
+REPOSITORY_BASE="theopenco/ploy"
 PLATFORMS=("linux/amd64" "linux/arm64")
 SPLIT_APPS=("api" "ui" "docs")
 
@@ -42,7 +42,7 @@ Build and push Docker images for Ploy
 OPTIONS:
     --push              Push images to registry (default: false)
     --registry REGISTRY Registry to push to (default: ghcr.io)
-    --repo REPO         Repository base name (default: theopenco/doku)
+    --repo REPO         Repository base name (default: theopenco/ploy)
     --platforms PLATFORMS Platforms to build for (default: linux/amd64,linux/arm64)
     --split-only        Build only split images
     --unified-only      Build only unified images

@@ -18,13 +18,13 @@ Ploy is an open-source API gateway for Large Language Models (LLMs). It acts as 
 
 You can use Ploy in two ways:
 
-- **Hosted Version**: For immediate use without setup, visit [doku.io](https://doku.io) to create an account and get an API key.
+- **Hosted Version**: For immediate use without setup, visit [ploy.io](https://ploy.io) to create an account and get an API key.
 - **Self-Hosted**: Deploy Ploy on your own infrastructure for complete control over your data and configuration.
 
 ### Using Ploy API
 
 ```bash
-curl -X POST https://api.doku.io/v1/chat/completions \
+curl -X POST https://api.ploy.io/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $LLM_GATEWAY_API_KEY" \
   -d '{
@@ -80,4 +80,4 @@ Ploy is available under a dual license:
 - Priority support
 - And more to be defined
 
-For enterprise licensing, please contact us at contact@doku.io
+For enterprise licensing, please contact us at contact@ploy.io

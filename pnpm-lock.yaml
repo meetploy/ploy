@@ -95,19 +95,19 @@ importers:
 
   apps/api:
     dependencies:
-      '@doku/cache':
+      '@ploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
-      '@doku/db':
+      '@ploy/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@doku/instrumentation':
+      '@ploy/instrumentation':
         specifier: workspace:*
         version: link:../../packages/instrumentation
-      '@doku/logger':
+      '@ploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
-      '@doku/shared':
+      '@ploy/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@hono/node-server':
@@ -254,7 +254,7 @@ importers:
         specifier: ^4.1.12
         version: 4.1.12
 
-  apps/proxy:
+  apps/handler:
     devDependencies:
       workerd:
         specifier: 1.20251008.0
@@ -271,7 +271,7 @@ importers:
       '@content-collections/next':
         specifier: 0.2.1
         version: 0.2.1(@content-collections/core@0.11.1(typescript@5.9.2))(next@15.5.2(@opentelemetry/api@1.9.0)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))
-      '@doku/db':
+      '@ploy/db':
         specifier: workspace:*
         version: link:../../packages/db
       '@hey-api/client-fetch':
@@ -461,13 +461,13 @@ importers:
       '@aws-sdk/client-s3':
         specifier: ^3.712.1
         version: 3.899.0
-      '@doku/cache':
+      '@ploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
-      '@doku/db':
+      '@ploy/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@doku/logger':
+      '@ploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
       '@octokit/rest':
@@ -482,7 +482,7 @@ importers:
 
   packages/cache:
     dependencies:
-      '@doku/logger':
+      '@ploy/logger':
         specifier: workspace:*
         version: link:../logger
       ioredis:
@@ -495,10 +495,10 @@ importers:
 
   packages/db:
     dependencies:
-      '@doku/cache':
+      '@ploy/cache':
         specifier: workspace:*
         version: link:../cache
-      '@doku/logger':
+      '@ploy/logger':
         specifier: workspace:*
         version: link:../logger
       drizzle-orm:
@@ -526,7 +526,7 @@ importers:
 
   packages/instrumentation:
     dependencies:
-      '@doku/logger':
+      '@ploy/logger':
         specifier: workspace:*
         version: link:../logger
       '@google-cloud/opentelemetry-cloud-trace-exporter':
@@ -2082,9 +2082,6 @@ packages:
 
   '@jridgewell/sourcemap-codec@1.5.5':
     resolution: {integrity: sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og==}
-
-  '@jridgewell/trace-mapping@0.3.30':
-    resolution: {integrity: sha512-GQ7Nw5G2lTu/BtHTKfXhKHok2WGetd4XYcVKGx00SjAk8GMwgJM3zr6zORiPGuOE+/vkc90KtTosSSvaCjKb2Q==}
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
@@ -8503,7 +8500,7 @@ snapshots:
   '@ampproject/remapping@2.3.0':
     dependencies:
       '@jridgewell/gen-mapping': 0.3.13
-      '@jridgewell/trace-mapping': 0.3.30
+      '@jridgewell/trace-mapping': 0.3.31
 
   '@apidevtools/json-schema-ref-parser@11.9.3':
     dependencies:
@@ -10242,11 +10239,6 @@ snapshots:
     optional: true
 
   '@jridgewell/sourcemap-codec@1.5.5': {}
-
-  '@jridgewell/trace-mapping@0.3.30':
-    dependencies:
-      '@jridgewell/resolve-uri': 3.1.2
-      '@jridgewell/sourcemap-codec': 1.5.5
 
   '@jridgewell/trace-mapping@0.3.31':
     dependencies:

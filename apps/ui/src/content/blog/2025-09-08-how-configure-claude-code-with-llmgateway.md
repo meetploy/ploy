@@ -1,12 +1,12 @@
 ---
-id: blog-claude-code-doku
-slug: how-to-configure-claude-code-with-doku
+id: blog-claude-code-ploy
+slug: how-to-configure-claude-code-with-ploy
 date: 2025-09-08
 title: How to configure Claude Code to Use Any Model via Ploy
 summary: Learn how to configure Claude Code to access any LLM model through Ploy's unified API, including models with tool calling support.
 categories: ["Guides"]
 image:
-  src: "/blog/how-to-configure-claude-code-with-doku.png"
+  src: "/blog/how-to-configure-claude-code-with-ploy.png"
   alt: "Configure Claude Code with Ploy"
   width: 2282
   height: 1198
@@ -26,20 +26,20 @@ Claude Code is a powerful CLI tool that can be configured to use any LLM model t
 Set these environment variables to configure Claude Code with Ploy:
 
 ```bash
-export ANTHROPIC_BASE_URL=https://api.doku.io
-export ANTHROPIC_AUTH_TOKEN=llmgtwy_.... # your doku.io api key here
-export ANTHROPIC_MODEL=glm-4.5v # choose your model on doku which supports tool calls
+export ANTHROPIC_BASE_URL=https://api.ploy.io
+export ANTHROPIC_AUTH_TOKEN=llmgtwy_.... # your ploy.io api key here
+export ANTHROPIC_MODEL=glm-4.5v # choose your model on ploy which supports tool calls
 ```
 
 ### Getting Your API Key
 
-1. Sign up at [doku.io](https://doku.io)
+1. Sign up at [ploy.io](https://ploy.io)
 2. Create a project and generate an API key
 3. Configure your preferred LLM provider keys in the dashboard
 
 ### Choosing a Model
 
-Visit [doku.io/models](https://doku.io/models?filters=1&tools=true) to browse available models with tool calling support. Popular options include:
+Visit [ploy.io/models](https://ploy.io/models?filters=1&tools=true) to browse available models with tool calling support. Popular options include:
 
 - `openai/gpt-5` - OpenAI's Flagship GPT-5 model
 - `anthropic/claude-sonnet-4-20250514` - Anthropic's default model
@@ -59,7 +59,7 @@ export ANTHROPIC_MODEL=openai/gpt-4o-mini
 export ANTHROPIC_MODEL=anthropic/claude-3-5-sonnet-20241022
 ```
 
-To see the full list of models available to you, check out [models with tool calls](https://doku.io/models?filters=1&tools=true)
+To see the full list of models available to you, check out [models with tool calls](https://ploy.io/models?filters=1&tools=true)
 
 ### Provider-Specific Models
 
@@ -78,7 +78,7 @@ export ANTHROPIC_MODEL=cohere/command-r-plus
 Add the environment variables to your shell profile (`.bashrc`, `.zshrc`, or `.profile`) for persistent configuration:
 
 ```bash
-echo 'export ANTHROPIC_BASE_URL=https://api.doku.io' >> ~/.zshrc
+echo 'export ANTHROPIC_BASE_URL=https://api.ploy.io' >> ~/.zshrc
 echo 'export ANTHROPIC_AUTH_TOKEN=llmgtwy_your_key_here' >> ~/.zshrc
 echo 'export ANTHROPIC_MODEL=openai/gpt-4o' >> ~/.zshrc
 source ~/.zshrc
@@ -100,8 +100,8 @@ Ploy provides automatic failover and retry logic, ensuring Claude Code continues
 
 ## Next Steps
 
-- Explore the [Models page](https://doku.io/models) to discover new models
-- Check out [Usage Analytics](https://doku.io/analytics) to optimize costs
-- Read more about [Ploy features](https://docs.doku.io) in our documentation
+- Explore the [Models page](https://ploy.io/models) to discover new models
+- Check out [Usage Analytics](https://ploy.io/analytics) to optimize costs
+- Read more about [Ploy features](https://docs.ploy.io) in our documentation
 
 With this configuration, Claude Code becomes a gateway to the entire ecosystem of LLM models, giving you the flexibility to choose the right tool for each task.

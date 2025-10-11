@@ -106,7 +106,7 @@ export function Graph() {
 								<TooltipContent>
 									Could be your model?{" "}
 									<a
-										href="mailto:contact@doku.io"
+										href="mailto:contact@ploy.io"
 										className="text-blue-500 underline"
 										target="_blank"
 									>

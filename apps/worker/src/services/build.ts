@@ -5,8 +5,8 @@ import { Octokit } from "@octokit/rest";
 
 import { execStream } from "@/utils/exec-stream.js";
 
-import { and, db, eq, tables } from "@doku/db";
-import { logger } from "@doku/logger";
+import { and, db, eq, tables } from "@ploy/db";
+import { logger } from "@ploy/logger";
 
 interface BuildResult {
 	outputDir: string;
@@ -65,7 +65,7 @@ export async function buildDocumentation(
 	repositoryId: string,
 	deploymentId?: string,
 ): Promise<BuildResult> {
-	const tempDir = join("/tmp", `doku-build-${repositoryId}-${Date.now()}`);
+	const tempDir = join("/tmp", `ploy-build-${repositoryId}-${Date.now()}`);
 	const builderDir = join(process.cwd(), "../../builder");
 	const contentDir = join(tempDir, "content");
 

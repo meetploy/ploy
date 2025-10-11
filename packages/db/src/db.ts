@@ -1,13 +1,13 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
-import { logger } from "@doku/logger";
+import { logger } from "@ploy/logger";
 
 import { relations } from "./relations.js";
 
 const pool = new Pool({
 	connectionString:
-		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/doku",
+		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/ploy",
 });
 
 export const db = drizzle({

@@ -31,7 +31,7 @@ export async function generateMetadata({
 	const image = ["/docs-og", ...slug, "image.png"].join("/");
 
 	return {
-		metadataBase: new URL(process.env.DOCS_URL || "https://docs.doku.io"),
+		metadataBase: new URL(process.env.DOCS_URL || "https://docs.ploy.io"),
 		title: page.data.title,
 		description: page.data.description,
 		openGraph: {
@@ -66,7 +66,7 @@ export default async function Page(props: {
 		>
 			<div className="flex flex-row gap-2 items-center border-b pt-2 pb-6">
 				<ViewOptions
-					markdownUrl={`https://raw.githubusercontent.com/theopenco/doku/refs/heads/main/apps/docs/content/${page.path}`}
+					markdownUrl={`https://raw.githubusercontent.com/theopenco/ploy/refs/heads/main/apps/docs/content/${page.path}`}
 					githubUrl={`https://github.com/theopenco/llmgateway/blob/main/apps/docs/content/${page.path}`}
 				/>
 			</div>

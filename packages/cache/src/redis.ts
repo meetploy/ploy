@@ -1,6 +1,6 @@
 import { Redis } from "ioredis";
 
-import { logger } from "@doku/logger";
+import { logger } from "@ploy/logger";
 
 export const redisClient = new Redis({
 	host: process.env.REDIS_HOST || "localhost",

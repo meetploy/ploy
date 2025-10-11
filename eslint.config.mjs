@@ -73,7 +73,7 @@ export default [
 							position: "before",
 						},
 						{
-							pattern: "@doku/**",
+							pattern: "@ploy/**",
 							group: "internal",
 							position: "before",
 						},

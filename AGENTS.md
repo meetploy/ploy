@@ -74,9 +74,9 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ### Shared Packages
 
-- **@doku/db** - Database schema, migrations, and utilities (Drizzle ORM)
-- **@doku/models** - LLM provider definitions and model configurations
-- **@doku/auth** - Authentication utilities and session management
+- **@ploy/db** - Database schema, migrations, and utilities (Drizzle ORM)
+- **@ploy/models** - LLM provider definitions and model configurations
+- **@ploy/auth** - Authentication utilities and session management
 
 ## Technology Stack
 

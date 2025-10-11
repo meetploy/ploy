@@ -2,7 +2,7 @@
 
 import { cookies } from "next/headers";
 
-const COOKIE_NAME = "doku-last-used-project";
+const COOKIE_NAME = "ploy-last-used-project";
 
 /**
  * Server Action to set the last used project ID in cookies

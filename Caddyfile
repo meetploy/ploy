@@ -1,4 +1,4 @@
-*.doku.localtest.me {
+*.ploy.localtest.me {
 	tls internal
 
 	handle /* {

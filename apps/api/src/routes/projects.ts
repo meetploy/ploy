@@ -5,9 +5,9 @@ import { z } from "zod";
 
 import { createPendingDeployment } from "@/services/deployment.js";
 
-import { DEPLOYMENT_QUEUE, publishToQueue } from "@doku/cache";
-import { db, eq, and, tables } from "@doku/db";
-import { logger } from "@doku/logger";
+import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
+import { db, eq, and, tables } from "@ploy/db";
+import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 

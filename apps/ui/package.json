@@ -18,9 +18,9 @@
 	"dependencies": {
 		"@content-collections/core": "0.11.1",
 		"@content-collections/next": "0.2.1",
-		"@doku/db": "workspace:*",
 		"@hey-api/client-fetch": "0.13.1",
 		"@hookform/resolvers": "5.1.1",
+		"@ploy/db": "workspace:*",
 		"@radix-ui/react-accordion": "1.2.12",
 		"@radix-ui/react-alert-dialog": "1.1.15",
 		"@radix-ui/react-avatar": "1.1.10",

@@ -1,8 +1,8 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { z } from "zod";
 
-import { db, eq, and, desc, tables } from "@doku/db";
-import { logger } from "@doku/logger";
+import { db, eq, and, desc, tables } from "@ploy/db";
+import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 

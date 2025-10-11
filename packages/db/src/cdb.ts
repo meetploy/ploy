@@ -1,15 +1,15 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
-import { redisClient } from "@doku/cache";
-import { logger } from "@doku/logger";
+import { redisClient } from "@ploy/cache";
+import { logger } from "@ploy/logger";
 
 import { RedisCache } from "./redis-cache.js";
 import { relations } from "./relations.js";
 
 const cachedPool = new Pool({
 	connectionString:
-		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/doku",
+		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/ploy",
 });
 
 export const cdb = drizzle({

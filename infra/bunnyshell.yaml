@@ -16,7 +16,7 @@ components:
       environment:
         API_URL: "https://api-{{env.base_domain}}"
         COOKIE_DOMAIN: .bunnyenv.com
-        DATABASE_URL: "postgres://postgres:llmgateway_dev_password@postgres:5432/doku"
+        DATABASE_URL: "postgres://postgres:llmgateway_dev_password@postgres:5432/ploy"
         NODE_ENV: production
         ORIGIN_URLS: "https://ui-{{env.base_domain}}"
         PASSKEY_RP_ID: localhost
@@ -98,7 +98,7 @@ components:
     name: postgres
     dockerCompose:
       environment:
-        POSTGRES_DB: doku
+        POSTGRES_DB: ploy
         POSTGRES_PASSWORD: llmgateway_dev_password
         POSTGRES_USER: postgres
       healthcheck:

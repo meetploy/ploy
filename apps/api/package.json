@@ -16,11 +16,6 @@
 		"start": "node --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {
-		"@doku/cache": "workspace:*",
-		"@doku/db": "workspace:*",
-		"@doku/instrumentation": "workspace:*",
-		"@doku/logger": "workspace:*",
-		"@doku/shared": "workspace:*",
 		"@hono/node-server": "^1.19.0",
 		"@hono/swagger-ui": "^0.5.1",
 		"@hono/zod-openapi": "^0.19.6",
@@ -30,6 +25,11 @@
 		"@octokit/webhooks-types": "7.6.1",
 		"@opentelemetry/api": "1.9.0",
 		"@opentelemetry/sdk-node": "0.205.0",
+		"@ploy/cache": "workspace:*",
+		"@ploy/db": "workspace:*",
+		"@ploy/instrumentation": "workspace:*",
+		"@ploy/logger": "workspace:*",
+		"@ploy/shared": "workspace:*",
 		"bcrypt-ts": "7.0.0",
 		"better-auth": "1.2.7",
 		"dotenv": "16.5.0",

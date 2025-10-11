@@ -1,6 +1,6 @@
 import { logger as honoLogger } from "hono/logger";
 
-import { logger } from "@doku/logger";
+import { logger } from "@ploy/logger";
 
 export interface HonoRequestLoggerOptions {
 	service: string;

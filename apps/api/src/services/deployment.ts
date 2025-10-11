@@ -5,8 +5,8 @@ import {
 	NumberDictionary,
 } from "unique-names-generator";
 
-import { db, tables } from "@doku/db";
-import { logger } from "@doku/logger";
+import { db, tables } from "@ploy/db";
+import { logger } from "@ploy/logger";
 
 export function generateDeploymentUrl(): string {
 	const protocol = process.env.USE_LOCAL === "true" ? "http" : "https";
@@ -16,7 +16,7 @@ export function generateDeploymentUrl(): string {
 		separator: "-",
 		length: 3,
 	});
-	return `${protocol}://${name}.doku.localtest.me`;
+	return `${protocol}://${name}.ploy.localtest.me`;
 }
 
 export async function createPendingDeployment(

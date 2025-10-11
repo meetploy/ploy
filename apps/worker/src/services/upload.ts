@@ -5,7 +5,7 @@ import { promisify } from "util";
 
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
-import { logger } from "@doku/logger";
+import { logger } from "@ploy/logger";
 
 const execAsync = promisify(exec);
 
@@ -16,7 +16,7 @@ interface UploadResult {
 	error?: string;
 }
 
-const LOCAL_UPLOAD_DIR = "/tmp/doku/fs";
+const LOCAL_UPLOAD_DIR = "/tmp/ploy/fs";
 
 function getS3Client(): S3Client {
 	const endpoint = process.env.S3_ENDPOINT;

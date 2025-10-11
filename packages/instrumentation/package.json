@@ -1,5 +1,5 @@
 {
-	"name": "@doku/instrumentation",
+	"name": "@ploy/instrumentation",
 	"version": "1.0.0",
 	"private": true,
 	"license": "SEE LICENSE IN ../../LICENSE",
@@ -22,7 +22,6 @@
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
-		"@doku/logger": "workspace:*",
 		"@google-cloud/opentelemetry-cloud-trace-exporter": "3.0.0",
 		"@google-cloud/opentelemetry-cloud-trace-propagator": "0.21.0",
 		"@opentelemetry/api": "1.9.0",
@@ -31,6 +30,7 @@
 		"@opentelemetry/resources": "2.1.0",
 		"@opentelemetry/sdk-node": "0.205.0",
 		"@opentelemetry/sdk-trace-base": "2.1.0",
+		"@ploy/logger": "workspace:*",
 		"hono": "^4.9.7"
 	},
 	"devDependencies": {}

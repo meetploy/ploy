@@ -11,6 +11,6 @@ export default defineConfig({
 	},
 	dbCredentials: {
 		url:
-			process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/doku",
+			process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/ploy",
 	},
 });

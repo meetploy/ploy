@@ -30,7 +30,7 @@ class LLMGatewayLogger {
 
 	public constructor(options: LoggerOptions = {}) {
 		const {
-			name = "doku",
+			name = "ploy",
 			level = this.getDefaultLevel(),
 			prettyPrint = this.shouldPrettyPrint(),
 		} = options;
