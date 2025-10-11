@@ -13,7 +13,8 @@
 	"module": "./dist/index.js",
 	"types": "./dist/index.d.ts",
 	"files": [
-		"dist/"
+		"dist/",
+		"workerd.capnp"
 	],
 	"scripts": {
 		"build": "tsc && resolve-tspaths",
@@ -22,8 +23,7 @@
 		"lint": "eslint . && prettier --check .",
 		"start": "node --enable-source-maps dist/index.js"
 	},
-	"devDependencies": {
-		"workerd": "1.20251008.0",
-		"wrangler": "4.42.2"
+	"dependencies": {
+		"workerd": "1.20251008.0"
 	}
 }

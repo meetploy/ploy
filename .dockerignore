@@ -14,5 +14,6 @@
 **/.output
 **/.source
 
+infra
 packages/**/*.js
 apps/**/*.js
