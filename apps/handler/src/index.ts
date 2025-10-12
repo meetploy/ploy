@@ -33,6 +33,13 @@ export default {
 		const pathname = url.pathname;
 		const hostname = url.host;
 
+		if (hostname.startsWith("10.")) {
+			if (pathname === "") {
+				return new Response("OK");
+			}
+			return new Response("Not Found", { status: 404 });
+		}
+
 		const apiUrl = process.env.API_URL || "http://localhost:4002";
 		const fsBaseDir = process.env.FS_DIR || "/tmp/ploy/fs";
 		const fullUrl = `https://${hostname}`;
