@@ -27,18 +27,22 @@ interface Worker {
 // noinspection JSUnusedGlobalSymbols
 export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
-		console.log("request: ", event.url);
-
 		const url = new URL(event.url);
 		const pathname = url.pathname;
 		const hostname = url.host;
 
+		console.log("request: ", url);
+
 		if (hostname.startsWith("http://10.")) {
 			if (pathname === "") {
+				console.log("root request, returning OK");
 				return new Response("OK");
 			}
+			console.log("unknown request, returning 404");
 			return new Response("Not Found", { status: 404 });
 		}
+
+		console.log("routing...");
 
 		const apiUrl = process.env.API_URL || "http://localhost:4002";
 		const fsBaseDir = process.env.FS_DIR || "/tmp/ploy/fs";
@@ -48,6 +52,7 @@ export default {
 		);
 
 		if (!resolveResponse.ok) {
+			console.log(`Deployment not found for ${fullUrl}, returning 404`);
 			return new Response("Deployment not found", { status: 404 });
 		}
 
@@ -78,6 +83,8 @@ export default {
 				const headers = new Headers(content.headers);
 				headers.set("Content-Type", contentType);
 
+				console.log("Returning file content", contentType);
+
 				return new Response(content.body, {
 					status: content.status,
 					headers,
@@ -86,6 +93,7 @@ export default {
 		}
 
 		let worker = env.loader.get(id, async () => {
+			console.log("fetching worker", id);
 			const modules = await loadModulesFromFiles(
 				env.files,
 				fsDir,
