@@ -33,7 +33,7 @@ export default {
 
 		console.log("request: ", url);
 
-		if (hostname.startsWith("http://10.")) {
+		if (hostname.startsWith("10.")) {
 			if (pathname === "/") {
 				console.log("root request, returning OK");
 				return new Response("OK");
