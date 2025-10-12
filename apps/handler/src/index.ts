@@ -33,7 +33,7 @@ export default {
 		const pathname = url.pathname;
 		const hostname = url.host;
 
-		if (hostname.startsWith("10.")) {
+		if (hostname.startsWith("http://10.")) {
 			if (pathname === "") {
 				return new Response("OK");
 			}
