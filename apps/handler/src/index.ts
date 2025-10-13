@@ -1,7 +1,5 @@
 import { loadModulesFromFiles, MIME_TYPES } from "@/load.js";
 
-import { logger } from "@ploy/logger";
-
 interface Env {
 	files: {
 		fetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -33,57 +31,43 @@ export default {
 		const pathname = url.pathname;
 		const hostname = url.host;
 
-		logger.info("request", { url: url.toString() });
+		console.log("request: ", url);
 
 		if (hostname.startsWith("10.")) {
 			if (pathname === "/") {
-				logger.info("root request, returning OK");
+				console.log("root request, returning OK");
 				return new Response("OK");
 			}
-			logger.warn("unknown request, returning 404");
+			console.log("unknown request, returning 404");
 			return new Response("Not Found", { status: 404 });
 		}
 
-		logger.info("routing...");
+		console.log("routing...");
 
 		const apiUrl = process.env.API_URL || "http://localhost:4002";
 		const fsBaseDir = process.env.FS_DIR || "/tmp/ploy/fs";
 		const fullUrl = `https://${hostname}`;
-		let resolveResponse: Response;
+		const resolveResponse = await fetch(
+			`${apiUrl}/deployments/resolve?url=${encodeURIComponent(fullUrl)}`,
+		);
 
-		let resp: {
-			projectId?: string;
-			deploymentId?: string;
-		} = {};
-
-		try {
-			resolveResponse = await fetch(
-				`${apiUrl}/deployments/resolve?url=${encodeURIComponent(fullUrl)}`,
-			);
-
-			if (!resolveResponse.ok) {
-				logger.warn("Deployment not found, returning 404", { url: fullUrl });
-				return new Response("Deployment not found", { status: 404 });
-			}
-			resp = await resolveResponse.json();
-		} catch (error) {
-			logger.warn("Failed to resolve deployment, returning 500", {
-				url: fullUrl,
-				error,
-			});
-			return new Response(`Failed to resolve deployment: ${error}`, {
-				status: 500,
-			});
+		if (!resolveResponse.ok) {
+			console.log(`Deployment not found for ${fullUrl}, returning 404`);
+			return new Response("Deployment not found", { status: 404 });
 		}
 
-		const { projectId, deploymentId } = resp;
+		const { projectId, deploymentId } = (await resolveResponse.json()) as {
+			projectId: string;
+			deploymentId: string;
+		};
+
 		let id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `${fsBaseDir}/${projectId}/${deploymentId}/`;
 
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 
 		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
-			logger.info("routing to files", { pathname });
+			console.log(pathname, "routing to files");
 			const content = await env.files.fetch(
 				"http://dummy" + fsDir + "assets" + pathname,
 				{
@@ -98,7 +82,7 @@ export default {
 				const headers = new Headers(content.headers);
 				headers.set("Content-Type", contentType);
 
-				logger.debug("Returning file content", { contentType });
+				console.log("Returning file content", contentType);
 
 				return new Response(content.body, {
 					status: content.status,
@@ -108,17 +92,15 @@ export default {
 		}
 
 		let worker = env.loader.get(id, async () => {
-			logger.info("fetching worker", { id });
+			console.log("fetching worker", id);
 			const modules = await loadModulesFromFiles(
 				env.files,
 				fsDir,
 				// "sites/",
 			);
 
-			logger.info("Total modules loaded", {
-				count: Object.keys(modules).length,
-			});
-			logger.debug("Module paths", { paths: Object.keys(modules) });
+			console.log("Total modules loaded:", Object.keys(modules).length);
+			console.log("Module paths:", Object.keys(modules));
 
 			modules["entrypoint.js"] = {
 				js: `
@@ -158,7 +140,7 @@ export default {
 			};
 		});
 
-		logger.info("routing to worker", { pathname });
+		console.log(pathname, "routing to worker");
 		let defaultEntrypoint = worker.getEntrypoint();
 		return await defaultEntrypoint.fetch(event);
 	},
