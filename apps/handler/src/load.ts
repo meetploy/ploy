@@ -29,8 +29,7 @@ interface DirectoryEntry {
 
 export async function loadModulesFromFiles(
 	filesBinding: FilesBinding,
-	basePath = "",
-	modulePrefix = "",
+	basePath: string,
 ): Promise<Record<string, { js?: string; cjs?: string }>> {
 	const modules: Record<string, { js?: string; cjs?: string }> = {};
 
@@ -72,9 +71,6 @@ export async function loadModulesFromFiles(
 					let modulePath = fullPath.startsWith("/")
 						? fullPath.substring(1)
 						: fullPath;
-					if (modulePrefix) {
-						modulePath = modulePrefix + modulePath;
-					}
 
 					if (fullPath.endsWith(".cjs")) {
 						modules[modulePath] = { cjs: content };

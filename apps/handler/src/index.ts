@@ -47,7 +47,6 @@ export default {
 		logger.info("routing...");
 
 		const apiUrl = process.env.API_URL || "http://localhost:4002";
-		const fsBaseDir = process.env.FS_DIR || "/tmp/fs";
 		const fullUrl = `https://${hostname}`;
 		let resolveResponse: Response;
 
@@ -78,14 +77,14 @@ export default {
 
 		const { projectId, deploymentId } = resp;
 		let id = `d-${projectId}-${deploymentId}`;
-		const fsDir = `${fsBaseDir}/${projectId}/${deploymentId}/`;
+		const fsDir = `sites/${projectId}/${deploymentId}/`;
 
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 
 		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
 			logger.info("routing to files", { pathname });
 			const content = await env.files.fetch(
-				"http://dummy" + fsDir + "assets" + pathname,
+				"http://dummy/" + fsDir + "assets" + pathname,
 				{
 					method: event.method,
 				},
@@ -109,11 +108,7 @@ export default {
 
 		let worker = env.loader.get(id, async () => {
 			logger.info("fetching worker", { id });
-			const modules = await loadModulesFromFiles(
-				env.files,
-				fsDir,
-				// "sites/",
-			);
+			const modules = await loadModulesFromFiles(env.files, fsDir);
 
 			logger.info("Total modules loaded", {
 				count: Object.keys(modules).length,
@@ -126,7 +121,7 @@ export default {
 					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/ploy/ploy");
 					const originalConsoleLog = console.log;
 					console.log = (...args) => { originalConsoleLog({__log_source:"${projectId}",...args}); };
-					import worker from '.${fsDir}worker.js';
+					import worker from '${fsDir}worker.js';
 					export default {
 						fetch: worker.fetch,
 					}`,
