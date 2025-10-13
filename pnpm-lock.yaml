@@ -256,6 +256,9 @@ importers:
 
   apps/handler:
     dependencies:
+      '@ploy/logger':
+        specifier: workspace:*
+        version: link:../../packages/logger
       workerd:
         specifier: 1.20251008.0
         version: 1.20251008.0

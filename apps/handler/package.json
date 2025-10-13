@@ -24,6 +24,7 @@
 		"start": "node --enable-source-maps dist/index.js"
 	},
 	"dependencies": {
+		"@ploy/logger": "workspace:*",
 		"workerd": "1.20251008.0"
 	}
 }
