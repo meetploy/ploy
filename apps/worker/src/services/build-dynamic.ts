@@ -2,6 +2,7 @@ import { access, mkdir, rm, writeFile } from "fs/promises";
 import { join } from "path";
 
 import { execStream } from "@/utils/exec-stream.js";
+import { detectPackageManager } from "@/utils/lockfile-detector.js";
 
 import { and, db, eq, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
@@ -138,11 +139,16 @@ export default defineCloudflareConfig({});
 
 		logger.info("Created open-next.config.ts");
 
-		logger.info("Installing dependencies");
-		const installResult = await execStream("pnpm install", {
+		// Detect package manager and get install command
+		const packageManager = await detectPackageManager(projectDir);
+
+		logger.info("Installing dependencies", {
+			packageManager: packageManager.name,
+		});
+		const installResult = await execStream(packageManager.installCommand, {
 			cwd: projectDir,
 			deploymentId,
-			command: "pnpm install",
+			command: packageManager.installCommand,
 		});
 
 		if (installResult.exitCode !== 0) {
@@ -151,11 +157,21 @@ export default defineCloudflareConfig({});
 			);
 		}
 
-		logger.info("Adding @opennextjs/cloudflare");
-		const addResult = await execStream("pnpm add -D @opennextjs/cloudflare", {
+		// Determine the command to add @opennextjs/cloudflare based on package manager
+		const addCommand =
+			packageManager.name === "npm"
+				? "npm install --save-dev @opennextjs/cloudflare"
+				: packageManager.name === "yarn"
+					? "yarn add -D @opennextjs/cloudflare"
+					: "pnpm add -D @opennextjs/cloudflare";
+
+		logger.info("Adding @opennextjs/cloudflare", {
+			packageManager: packageManager.name,
+		});
+		const addResult = await execStream(addCommand, {
 			cwd: projectDir,
 			deploymentId,
-			command: "pnpm add -D @opennextjs/cloudflare",
+			command: addCommand,
 		});
 
 		if (addResult.exitCode !== 0) {
@@ -164,15 +180,25 @@ export default defineCloudflareConfig({});
 			);
 		}
 
-		logger.info("Running opennextjs-cloudflare build");
-		const buildResult = await execStream("pnpm opennextjs-cloudflare build", {
+		// Determine the command to run opennextjs-cloudflare build
+		const buildCommand =
+			packageManager.name === "npm"
+				? "npx opennextjs-cloudflare build"
+				: packageManager.name === "yarn"
+					? "yarn opennextjs-cloudflare build"
+					: "pnpm opennextjs-cloudflare build";
+
+		logger.info("Running opennextjs-cloudflare build", {
+			packageManager: packageManager.name,
+		});
+		const buildResult = await execStream(buildCommand, {
 			cwd: projectDir,
 			env: {
 				...process.env,
 				NODE_ENV: "production",
 			},
 			deploymentId,
-			command: "pnpm opennextjs-cloudflare build",
+			command: buildCommand,
 		});
 
 		if (buildResult.exitCode !== 0) {

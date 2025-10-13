@@ -79,6 +79,15 @@ RUN cat .tool-versions | cut -d' ' -f1 | grep "^[^\#]" | xargs -i asdf plugin ad
     node -v && \
     pnpm -v
 
+# Install additional package managers for worker runtime to support multiple lockfile types
+# This ensures the worker can build projects using npm, yarn, or pnpm
+RUN npm install -g yarn && \
+    # Verify all package managers are available
+    echo "Verifying package managers:" && \
+    npm -v && \
+    yarn -v && \
+    pnpm -v
+
 # Copy package files
 COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
 COPY --parents packages/*/package.json .

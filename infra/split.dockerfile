@@ -161,9 +161,16 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker
 
 # Worker runtime stage
 FROM runtime AS worker
-WORKDIR /app
-COPY --from=worker-prep /app/worker-dist ./
 COPY --from=base-builder /app/.tool-versions ./
+WORKDIR /app
+# Install additional package managers for worker runtime to support multiple lockfile types
+# This ensures the worker can build projects using npm, yarn, or pnpm
+RUN npm install -g yarn && \
+    echo "Verifying package managers:" && \
+    npm -v && \
+    yarn -v && \
+    pnpm -v \
+COPY --from=worker-prep /app/worker-dist ./
 ENV NODE_ENV=production
 CMD ["node", "--enable-source-maps", "dist/index.js"]
 

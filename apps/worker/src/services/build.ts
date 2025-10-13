@@ -4,6 +4,7 @@ import { join } from "path";
 import { Octokit } from "@octokit/rest";
 
 import { execStream } from "@/utils/exec-stream.js";
+import { detectPackageManager } from "@/utils/lockfile-detector.js";
 
 import { and, db, eq, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
@@ -173,11 +174,16 @@ export async function buildDocumentation(
 			}
 		}
 
-		logger.info("Installing dependencies");
-		const installResult = await execStream("pnpm install", {
+		// Detect package manager and get install command
+		const packageManager = await detectPackageManager(tempDir);
+
+		logger.info("Installing dependencies", {
+			packageManager: packageManager.name,
+		});
+		const installResult = await execStream(packageManager.installCommand, {
 			cwd: tempDir,
 			deploymentId,
-			command: "pnpm install",
+			command: packageManager.installCommand,
 		});
 
 		if (installResult.exitCode !== 0) {
@@ -186,15 +192,25 @@ export async function buildDocumentation(
 			);
 		}
 
-		logger.info("Running next build");
-		const buildResult = await execStream("pnpm run build", {
+		// Determine the build command based on package manager
+		const buildCommand =
+			packageManager.name === "npm"
+				? "npm run build"
+				: packageManager.name === "yarn"
+					? "yarn run build"
+					: "pnpm run build";
+
+		logger.info("Running next build", {
+			packageManager: packageManager.name,
+		});
+		const buildResult = await execStream(buildCommand, {
 			cwd: tempDir,
 			env: {
 				...process.env,
 				NODE_ENV: "production",
 			},
 			deploymentId,
-			command: "pnpm run build",
+			command: buildCommand,
 		});
 
 		if (buildResult.exitCode !== 0) {
