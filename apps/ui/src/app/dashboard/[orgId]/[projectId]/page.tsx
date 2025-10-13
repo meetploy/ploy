@@ -20,12 +20,14 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@/lib/components/card";
+import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
 export default function Dashboard() {
 	const { selectedProject } = useDashboardContext();
 	const api = useApi();
+	const config = useAppConfig();
 	const params = useParams();
 	const orgId = params.orgId as string;
 	const projectId = params.projectId as string;
@@ -189,7 +191,7 @@ export default function Dashboard() {
 								</div>
 								<Button asChild>
 									<a
-										href={`https://github.com/apps/${process.env.NEXT_PUBLIC_GITHUB_APP_NAME || "ploy-test"}/installations/new`}
+										href={`https://github.com/apps/${config.githubAppName}/installations/new`}
 										target="_blank"
 										rel="noopener noreferrer"
 									>

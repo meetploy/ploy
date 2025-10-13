@@ -3,6 +3,7 @@ export interface AppConfig {
 	apiUrl: string;
 	apiBackendUrl: string;
 	githubUrl: string;
+	githubAppName: string;
 	discordUrl: string;
 	twitterUrl: string;
 	docsUrl: string;
@@ -21,6 +22,7 @@ export function getConfig(): AppConfig {
 		apiBackendUrl: process.env.API_BACKEND_URL || apiUrl,
 		githubUrl:
 			process.env.GITHUB_URL || "https://github.com/theopenco/llmgateway",
+		githubAppName: process.env.GITHUB_APP_NAME || "ploy-test",
 		discordUrl: process.env.DISCORD_URL || "https://discord.gg/gcqcZeYWEz",
 		twitterUrl: process.env.TWITTER_URL || "https://x.com/ploy",
 		docsUrl: process.env.DOCS_URL || "http://localhost:3005",
