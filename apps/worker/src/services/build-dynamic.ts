@@ -86,7 +86,8 @@ export async function buildDynamicDocumentation(
 	repositoryId: string,
 	deploymentId?: string,
 ): Promise<BuildResult> {
-	const tempDir = join("/tmp", `ploy-dynamic-${repositoryId}-${Date.now()}`);
+	const buildDir = process.env.BUILD_DIR || "/tmp/build";
+	const tempDir = join(buildDir, `ploy-dynamic-${repositoryId}-${Date.now()}`);
 	const projectDir = join(tempDir, "project");
 
 	try {
