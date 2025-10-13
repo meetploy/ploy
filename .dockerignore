@@ -10,9 +10,12 @@
 **/.vinxi
 **/.next
 **/.next-dev
+**/.open-next
+**/.wrangler
 **/.vercel
 **/.output
 **/.source
 
+fs/
 packages/**/*.js
 apps/**/*.js
