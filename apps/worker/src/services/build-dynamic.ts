@@ -118,6 +118,23 @@ export default defineCloudflareConfig({});
 
 		logger.info("Created open-next.config.ts");
 
+		const wranglerConfig = `{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "next-app",
+	"main": ".open-next/worker.js",
+	"compatibility_flags": ["nodejs_compat"],
+	"compatibility_date": "2025-04-02",
+	"assets": {
+		"binding": "ASSETS",
+		"directory": ".open-next/assets"
+	}
+}
+`;
+
+		await writeFile(join(projectDir, "wrangler.json"), wranglerConfig, "utf-8");
+
+		logger.info("Created wrangler.json");
+
 		// Detect package manager and get install command
 		const packageManager = await detectPackageManager(projectDir);
 
