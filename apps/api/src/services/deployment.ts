@@ -8,6 +8,8 @@ import {
 import { db, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
+const domain = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+
 export function generateDeploymentUrl(): string {
 	const protocol = process.env.USE_LOCAL === "true" ? "http" : "https";
 	const numberDictionary = NumberDictionary.generate({ min: 100, max: 999 });
@@ -16,7 +18,7 @@ export function generateDeploymentUrl(): string {
 		separator: "-",
 		length: 3,
 	});
-	return `${protocol}://${name}.ploy.localtest.me`;
+	return `${protocol}://${name}.${domain}`;
 }
 
 export async function createPendingDeployment(
