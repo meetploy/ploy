@@ -38,7 +38,6 @@ COPY .tool-versions ./
 RUN cat .tool-versions | cut -d' ' -f1 | grep "^[^\#]" | xargs -i asdf plugin add  {} && \
     asdf install && \
     asdf reshim && \
-    # Verify installations
     echo "Final versions installed:" && \
     node -v && \
     pnpm -v
@@ -161,16 +160,9 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker
 
 # Worker runtime stage
 FROM runtime AS worker
-COPY --from=base-builder /app/.tool-versions ./
 WORKDIR /app
-# Install additional package managers for worker runtime to support multiple lockfile types
-# This ensures the worker can build projects using npm, yarn, or pnpm
-RUN npm install -g yarn && \
-    echo "Verifying package managers:" && \
-    npm -v && \
-    yarn -v && \
-    pnpm -v \
 COPY --from=worker-prep /app/worker-dist ./
+COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 CMD ["node", "--enable-source-maps", "dist/index.js"]
 
