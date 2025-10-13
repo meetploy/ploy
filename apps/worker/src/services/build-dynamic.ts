@@ -162,6 +162,7 @@ export default defineCloudflareConfig({});
 		const workerDir = process.cwd();
 		const openNextBin = join(
 			workerDir,
+			...(process.env.NODE_ENV === "production" ? ["/app"] : []),
 			"node_modules",
 			".bin",
 			"opennextjs-cloudflare",
