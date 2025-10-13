@@ -118,7 +118,7 @@ async function handleRequest(
 	logger.info("routing...");
 
 	const apiUrl = process.env.API_URL || "http://localhost:4002";
-	const fsBaseDir = process.env.FS_DIR || "/tmp/ploy/fs";
+	const fsBaseDir = process.env.FS_DIR || "/tmp/fs";
 	const fullUrl = `https://${hostname}`;
 	let resolveResponse: Response;
 

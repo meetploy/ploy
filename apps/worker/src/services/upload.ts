@@ -206,12 +206,7 @@ export async function uploadToS3(
 
 	if (!isProduction) {
 		logger.info("Using local upload (non-production environment)");
-		return await uploadToLocal(
-			outputDir,
-			projectId,
-			deploymentId,
-			"/tmp/ploy/fs",
-		);
+		return await uploadToLocal(outputDir, projectId, deploymentId, "/tmp/fs");
 	}
 
 	try {

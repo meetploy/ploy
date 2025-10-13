@@ -3,7 +3,7 @@ using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
   services = [
     (name = "main", worker = .worker),
-    (name = "files", disk = (path = "/mnt/gcs", allowDotfiles = true)),
+    (name = "files", disk = (path = "/tmp/fs", allowDotfiles = true)),
     (name = "internet",
       network = (
         allow = ["public", "private"], # TODO restrict this to the API service port

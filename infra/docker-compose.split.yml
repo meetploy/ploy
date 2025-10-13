@@ -115,7 +115,7 @@ services:
       - NODE_ENV=production
       - API_URL=${API_URL:-http://localhost:4002}
     volumes:
-      - handler_data:/tmp/ploy/fs
+      - handler_data:/tmp/fs
 
   # PostgreSQL Database
   postgres:
