@@ -66,10 +66,10 @@ export function Graph() {
 
 	return (
 		<div className="w-full bg-background py-16 px-4 text-center dark:text-white">
-			<h2 className="text-3xl font-semibold">Model Orchestration</h2>
+			<h2 className="text-3xl font-semibold">Deploy Anywhere</h2>
 			<p className="mt-2 text-muted-foreground dark:text-neutral-400 max-w-xl mx-auto">
-				We dynamically route requests from devices to the optimal AI
-				model—OpenAI, Anthropic, Google, and more.
+				Push your code and deploy to your own infrastructure or any cloud
+				provider—AWS, GCP, Azure, bare metal, and more.
 			</p>
 
 			<div
@@ -136,19 +136,19 @@ export function Graph() {
 
 			<div className="mt-12 flex justify-center space-x-6">
 				<Button asChild>
-					<Link href="/models" prefetch={true}>
-						View all models
+					<Link href="/dashboard" prefetch={true}>
+						View dashboard
 					</Link>
 				</Button>
 				<Button variant="outline" asChild>
 					<a
-						href="https://github.com/theopenco/llmgateway/issues/new?assignees=&labels=enhancement%2Cmodel-request&projects=&template=model-request.md&title=%5BModel+Request%5D+"
+						href="https://github.com/steebchen/ploy"
 						target="_blank"
 						rel="noopener noreferrer"
 						className="inline-flex items-center gap-2"
 					>
 						<Plus className="h-4 w-4" />
-						Request Model
+						View on GitHub
 					</a>
 				</Button>
 			</div>

@@ -39,7 +39,7 @@ export function Faq() {
 						<AccordionItem value="item-1" className="py-2">
 							<AccordionPrimitive.Header className="flex">
 								<AccordionPrimitive.Trigger className="focus-visible:border-ring focus-visible:ring-ring/50 flex flex-1 items-center justify-between gap-4 rounded-md py-2 text-left text-lg font-medium leading-6 transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&>svg>path:last-child]:origin-center [&>svg>path:last-child]:transition-all [&>svg>path:last-child]:duration-200 [&[data-state=open]>svg]:rotate-180 [&[data-state=open]>svg>path:last-child]:rotate-90 [&[data-state=open]>svg>path:last-child]:opacity-0 dark:text-gray-200">
-									What makes Ploy different from OpenRouter?
+									What makes Ploy different from Vercel?
 									<PlusIcon
 										size={18}
 										className="pointer-events-none shrink-0 opacity-60 transition-transform duration-200"
@@ -48,33 +48,33 @@ export function Faq() {
 								</AccordionPrimitive.Trigger>
 							</AccordionPrimitive.Header>
 							<AccordionContent className="overflow-hidden transition-all data-[state=open]:animate-accordion-down data-[state=closed]:animate-accordion-up text-gray-500 dark:text-gray-400 pb-2">
-								<p>Unlike OpenRouter, we offer:</p>
+								<p>Unlike Vercel, we offer:</p>
 								<ul className="list-disc pl-6 mt-2 space-y-1">
 									<li>
-										Full <strong>self‑hosting</strong> under an MIT license –
-										run the gateway entirely on your infra, free forever
+										Full <strong>self‑hosting</strong> capability – deploy on
+										your own infrastructure, free forever
 									</li>
 									<li>
-										Deeper, real‑time <strong>cost & latency analytics</strong>{" "}
-										for every request
+										<strong>No vendor lock-in</strong> – run on bare metal, AWS,
+										GCP, Azure, or any cloud of your choice
 									</li>
 									<li>
-										<strong>Zero gateway fee</strong> on the $50 Pro plan when
-										you bring your own provider keys
+										<strong>Cloudflare Workers API</strong> syntax for
+										serverless functions with familiar developer experience
 									</li>
 									<li>
-										Flexible <strong>enterprise add‑ons</strong> (dedicated
-										shard, custom SLAs)
+										<strong>True serverless</strong> infrastructure with
+										automatic scaling on any platform
 									</li>
 								</ul>
 							</AccordionContent>
 						</AccordionItem>
 
-						{/* Item 2 – models */}
+						{/* Item 2 – frameworks */}
 						<AccordionItem value="item-2" className="py-2">
 							<AccordionPrimitive.Header className="flex">
 								<AccordionPrimitive.Trigger className="focus-visible:border-ring focus-visible:ring-ring/50 flex flex-1 items-center justify-between gap-4 rounded-md py-2 text-left text-lg font-medium leading-6 transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&>svg>path:last-child]:origin-center [&>svg>path:last-child]:transition-all [&>svg>path:last-child]:duration-200 [&[data-state=open]>svg]:rotate-180 [&[data-state=open]>svg>path:last-child]:rotate-90 [&[data-state=open]>svg>path:last-child]:opacity-0 dark:text-gray-200">
-									What models do you support?
+									What frameworks do you support?
 									<PlusIcon
 										size={18}
 										className="pointer-events-none shrink-0 opacity-60 transition-transform duration-200"
@@ -83,22 +83,19 @@ export function Faq() {
 								</AccordionPrimitive.Trigger>
 							</AccordionPrimitive.Header>
 							<AccordionContent className="overflow-hidden transition-all data-[state=open]:animate-accordion-down data-[state=closed]:animate-accordion-up text-gray-500 dark:text-gray-400 pb-2">
-								We support a growing catalog of commercial and open‑source LLMs
-								across all major providers (OpenAI, Anthropic, Google and more).
-								Check the{" "}
-								<a href="/models" className="underline">
-									models page
-								</a>{" "}
-								for the up‑to‑date list – we typically add new releases within
-								48 hours.
+								We have first-class support for <strong>Next.js</strong> with
+								both Pages Router and App Router. API workers follow{" "}
+								<strong>Cloudflare Workers</strong> syntax, making it easy to
+								migrate or use familiar patterns. Support for other frameworks
+								like Remix, SvelteKit, and Astro is coming soon.
 							</AccordionContent>
 						</AccordionItem>
 
-						{/* Item 3 – uptime */}
+						{/* Item 3 – preview deployments */}
 						<AccordionItem value="item-3" className="py-2">
 							<AccordionPrimitive.Header className="flex">
 								<AccordionPrimitive.Trigger className="focus-visible:border-ring focus-visible:ring-ring/50 flex flex-1 items-center justify-between gap-4 rounded-md py-2 text-left text-lg font-medium leading-6 transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&>svg>path:last-child]:origin-center [&>svg>path:last-child]:transition-all [&>svg>path:last-child]:duration-200 [&[data-state=open]>svg]:rotate-180 [&[data-state=open]>svg>path:last-child]:rotate-90 [&[data-state=open]>svg>path:last-child]:opacity-0 dark:text-gray-200">
-									What is your uptime guarantee?
+									How do preview deployments work?
 									<PlusIcon
 										size={18}
 										className="pointer-events-none shrink-0 opacity-60 transition-transform duration-200"
@@ -107,10 +104,10 @@ export function Faq() {
 								</AccordionPrimitive.Trigger>
 							</AccordionPrimitive.Header>
 							<AccordionContent className="overflow-hidden transition-all data-[state=open]:animate-accordion-down data-[state=closed]:animate-accordion-up text-gray-500 dark:text-gray-400 pb-2">
-								Our public status page posts real‑time metrics. Managed Pro &
-								Enterprise instances come with a{" "}
-								<strong>99.9 % uptime SLA</strong>; self‑host installations
-								depend on your infrastructure.
+								Every pull request automatically gets its own unique preview
+								URL. Changes are deployed instantly, allowing you to test and
+								share your work before merging. Preview deployments are isolated
+								from production and can use separate environment variables.
 							</AccordionContent>
 						</AccordionItem>
 
@@ -130,25 +127,23 @@ export function Faq() {
 								<p>Our pricing is simple and transparent:</p>
 								<ul className="list-disc pl-6 mt-2 space-y-1">
 									<li>
-										<strong>Free – credits + 5% fee + Stripe:</strong>{" "}
-										Pay‑as‑you‑go credits to use any model; a flat 5% platform
-										fee is applied to each request, plus standard Stripe
-										processing fees (2.9% + $0.35) on purchases.
+										<strong>Free Tier:</strong> Perfect for small projects and
+										testing. Includes unlimited preview deployments and basic
+										analytics.
 									</li>
 									<li>
-										<strong>Pro – $50/month:</strong> Bring your own LLM
-										provider keys <em>or</em> use credits with{" "}
-										<strong>zero</strong> gateway fee. Includes premium
-										analytics, higher rate limits, and priority email support.
+										<strong>Pro – $20/month:</strong> For production apps with
+										higher traffic. Includes custom domains, advanced analytics,
+										and priority support.
 									</li>
 									<li>
-										<strong>Enterprise:</strong> Custom SLA, dedicated
-										infrastructure, bring-your-own cloud capacity, and volume
-										discounts. Contact sales for a tailored quote.
+										<strong>Enterprise:</strong> Custom infrastructure,
+										dedicated support, SLA guarantees, and volume pricing.
+										Contact us for a tailored quote.
 									</li>
 									<li>
-										<strong>Self‑host:</strong> Deploy the MIT‑licensed gateway
-										on your own infrastructure — free forever.
+										<strong>Self‑host:</strong> Deploy Ploy on your own
+										infrastructure — completely free and open source forever.
 									</li>
 								</ul>
 							</AccordionContent>

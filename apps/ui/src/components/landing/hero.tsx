@@ -40,23 +40,21 @@ const transitionVariants = {
 
 // TypeScript code example
 const typescriptExample = {
-	language: "typescript",
-	code: `import OpenAI from "openai";
+	language: "yaml",
+	code: `# ploy.yaml
+name: my-nextjs-app
+runtime: nextjs
 
-const client = new OpenAI({
-  apiKey: process.env.LLM_GATEWAY_API_KEY,
-  baseURL: "https://api.ploy.io/v1"
-});
+build:
+  command: pnpm build
+  output: .next
 
-const response = await client.chat.completions.create({
-  model: "gpt-5",
-  messages: [
-    { role: "user", content: "Hello, how are you?" }
-  ]
-});
+preview:
+  enabled: true
 
-console.log(response.choices[0].message.content);`,
-	highlightedLines: [4, 5], // Line 4 contains the apiKey
+env:
+  NODE_ENV: production`,
+	highlightedLines: [6, 7], // Build configuration
 };
 
 export function Hero({
@@ -79,8 +77,7 @@ export function Hero({
 			await navigator.clipboard.writeText(text);
 			toast({
 				title: "Copied to clipboard",
-				description:
-					"TypeScript code snippet has been copied to your clipboard.",
+				description: "Configuration snippet has been copied to your clipboard.",
 				duration: 3000,
 			});
 		} catch (err) {
@@ -147,12 +144,14 @@ export function Hero({
 									<div className="text-center lg:text-left">
 										<AnimatedGroup variants={transitionVariants}>
 											<h1 className="max-w-4xl mx-auto lg:mx-0 text-balance text-4xl md:text-6xl xl:text-6xl font-bold">
-												Use any model, from any provider
-												<br />— with just one API.
+												Deploy serverless apps
+												<br />
+												on your own infrastructure.
 											</h1>
 											<p className="mx-auto lg:mx-0 mt-8 max-w-2xl text-balance text-lg">
-												Route, manage, and analyze your LLM requests across
-												multiple providers with a unified API interface.
+												Self-hostable Vercel alternative with first-class
+												Next.js support, auto preview deploys, and API workers
+												following Cloudflare syntax.
 											</p>
 										</AnimatedGroup>
 
@@ -180,9 +179,7 @@ export function Hero({
 													className="rounded-xl px-5 text-base"
 												>
 													<AuthLink href="/signup">
-														<span className="text-nowrap">
-															Get your API key
-														</span>
+														<span className="text-nowrap">Start deploying</span>
 													</AuthLink>
 												</Button>
 											</div>

@@ -13,193 +13,101 @@ import type { Language } from "prism-react-renderer";
 import type { CSSProperties } from "react";
 
 const codeExamples = {
-	curl: {
-		label: "cURL",
-		language: "bash",
-		code: `curl -X POST https://api.ploy.io/v1/chat/completions \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer $LLM_GATEWAY_API_KEY" \\
-  -d '{
-  "model": "gpt-4o",
-  "messages": [
-    {"role": "user", "content": "Hello, how are you?"}
-  ]
-}'`,
-	},
-	typescript: {
-		label: "TypeScript",
-		language: "typescript",
-		code: `import OpenAI from "openai";
+	config: {
+		label: "ploy.yaml",
+		language: "yaml",
+		code: `# ploy.yaml - Configuration file
+name: my-nextjs-app
+runtime: nextjs
 
-const client = new OpenAI({
-  apiKey: process.env.LLM_GATEWAY_API_KEY, // or your API key string
-  baseURL: "https://api.ploy.io/v1/"
-});
+build:
+  command: pnpm build
+  output: .next
 
-const response = await client.chat.completions.create({
-  model: "gpt-4o",
-  messages: [
-    { role: "user", content: "Hello, how are you?" }
-  ]
-});
+preview:
+  enabled: true
 
-console.log(response.choices[0].message.content);`,
+env:
+  DATABASE_URL: \${{ secrets.DATABASE_URL }}
+  NODE_ENV: production`,
 	},
 	nextjs: {
-		label: "Next.js",
+		label: "Next.js App",
 		language: "typescript",
-		code: `import { createLLMGateway } from "@ploy/ai-sdk-provider";
-import { generateText } from 'ai';
-
-const ploy = createLLMGateway({ apiKey });
-
-const { text } = await generateText({
-  model: ploy('openai/gpt-4o'),
-  prompt: 'Write a vegetarian lasagna recipe for 4 people.',
-});`,
-	},
-	python: {
-		label: "Python",
-		language: "python",
-		code: `import openai
-
-client = openai.OpenAI(
-    api_key="YOUR_LLM_GATEWAY_API_KEY",
-    base_url="https://api.ploy.io/v1"
-)
-
-response = client.chat.completions.create(
-    model="gpt-4o",
-    messages=[{"role": "user", "content": "Hello, how are you?"}]
-)
-print(response.choices[0].message.content)
-`,
-	},
-	java: {
-		label: "Java",
-		language: "java",
-		code: `import com.theokanning.openai.OpenAiApi;
-import com.theokanning.openai.OpenAiService;
-import com.theokanning.openai.completion.chat.*;
-
-import java.util.List;
-
-public class Main {
-    public static void main(String[] args) {
-        String apiKey = System.getenv("LLM_GATEWAY_API_KEY");
-        OpenAiService service = new OpenAiService(apiKey, 60);
-        service.setOpenAiApiUrl("https://api.ploy.io/v1/");
-
-        ChatMessage message = new ChatMessage("user", "Hello, how are you?");
-        ChatCompletionRequest request = ChatCompletionRequest.builder()
-            .model("gpt-4o")
-            .messages(List.of(message))
-            .build();
-
-        ChatCompletionResult result = service.createChatCompletion(request);
-        System.out.println(result.getChoices().get(0).getMessage().getContent());
-    }
+		code: `// app/page.tsx
+export default function Home() {
+  return (
+    <div>
+      <h1>Welcome to Ploy</h1>
+      <p>Deploy with git push</p>
+    </div>
+  )
 }
-`,
+
+// Deployed instantly with:
+// git push origin main`,
 	},
-	rust: {
-		label: "Rust",
-		language: "rust",
-		code: `use openai_api_rs::v1::chat::{ChatCompletionMessage, ChatCompletionRequest, ChatCompletionResponse};
-use openai_api_rs::v1::OpenAI;
-use std::env;
-
-#[tokio::main]
-async fn main() {
-    let api_key = env::var("LLM_GATEWAY_API_KEY").unwrap();
-    let openai = OpenAI::new(&api_key).with_base_url("https://api.ploy.io/v1");
-
-    let request = ChatCompletionRequest::new(
-        "gpt-4o",
-        vec![ChatCompletionMessage::user("Hello, how are you?")]
-    );
-
-    let response: ChatCompletionResponse = openai.chat().create(request).await.unwrap();
-    println!("{}", response.choices[0].message.content);
-}
-`,
-	},
-	go: {
-		label: "Go",
-		language: "go",
-		code: `package main
-
-import (
-    "context"
-    "fmt"
-    "os"
-
-    openai "github.com/sashabaranov/go-openai"
-)
-
-func main() {
-    client := openai.NewClientWithConfig(openai.DefaultConfig(os.Getenv("LLM_GATEWAY_API_KEY"), "https://api.ploy.io/v1"))
-    resp, err := client.CreateChatCompletion(
-        context.Background(),
-        openai.ChatCompletionRequest{
-            Model: "gpt-4o",
-            Messages: []openai.ChatCompletionMessage{
-                {Role: openai.ChatMessageRoleUser, Content: "Hello, how are you?"},
-            },
-        },
+	worker: {
+		label: "API Worker",
+		language: "typescript",
+		code: `// api/hello.ts - Cloudflare Workers syntax
+export default {
+  async fetch(request: Request) {
+    return new Response(
+      JSON.stringify({ message: "Hello from Ploy!" }),
+      {
+        headers: { "Content-Type": "application/json" }
+      }
     )
-    if err != nil {
-        panic(err)
-    }
-    fmt.Println(resp.Choices[0].Message.Content)
-}
-`,
-	},
-	php: {
-		label: "PHP",
-		language: "php",
-		code: `<?php
-require 'vendor/autoload.php';
-
-$client = OpenAI::client('YOUR_LLM_GATEWAY_API_KEY', [
-    'base_uri' => 'https://api.ploy.io/v1',
-]);
-
-$response = $client->chat()->create([
-    'model' => 'gpt-4o',
-    'messages' => [
-        ['role' => 'user', 'content' => 'Hello, how are you?']
-    ],
-]);
-
-echo $response['choices'][0]['message']['content'];
-?>`,
-	},
-	ruby: {
-		label: "Ruby",
-		language: "ruby",
-		code: `require "openai"
-
-client = OpenAI::Client.new(
-  access_token: ENV["LLM_GATEWAY_API_KEY"],
-  uri_base: "https://api.ploy.io/v1"
-)
-
-response = client.chat(
-  parameters: {
-    model: "gpt-4o",
-    messages: [{ role: "user", content: "Hello, how are you?" }]
   }
-)
+}`,
+	},
+	cli: {
+		label: "CLI",
+		language: "bash",
+		code: `# Deploy with Ploy CLI
+ploy deploy
 
-puts response.dig("choices", 0, "message", "content")
-`,
+# View deployments
+ploy list
+
+# Get deployment URL
+ploy url
+
+# View logs
+ploy logs --tail`,
+	},
+	docker: {
+		label: "Docker",
+		language: "dockerfile",
+		code: `# Dockerfile (optional)
+FROM node:20-alpine
+
+WORKDIR /app
+COPY package*.json ./
+RUN npm install
+COPY . .
+
+RUN npm run build
+EXPOSE 3000
+CMD ["npm", "start"]`,
+	},
+	env: {
+		label: "Environment",
+		language: "bash",
+		code: `# .env.local
+DATABASE_URL=postgresql://...
+NEXT_PUBLIC_API_URL=https://api.example.com
+SECRET_KEY=your-secret-key
+
+# Secrets are encrypted and synced
+# across all deployments`,
 	},
 };
 
 export function CodeExample() {
 	const [activeTab, setActiveTab] =
-		useState<keyof typeof codeExamples>("python");
+		useState<keyof typeof codeExamples>("config");
 	const { resolvedTheme } = useTheme();
 	const [mounted, setMounted] = useState(false);
 
@@ -212,7 +120,7 @@ export function CodeExample() {
 			await navigator.clipboard.writeText(text);
 			toast({
 				title: "Copied to clipboard",
-				description: `${language} code snippet has been copied to your clipboard.`,
+				description: `${language} snippet has been copied to your clipboard.`,
 				duration: 3000,
 			});
 		} catch (err) {
@@ -233,12 +141,12 @@ export function CodeExample() {
 			<div className="container mx-auto px-4">
 				<div className="max-w-4xl mx-auto">
 					<h2 className="text-3xl font-bold tracking-tight mb-6 text-center text-zinc-900 dark:text-white">
-						Simple Integration
+						Simple Deployment
 					</h2>
 
 					<p className="text-zinc-600 dark:text-zinc-400 text-center mb-10">
-						Just change your API endpoint and keep your existing code. Works
-						with any language or framework.
+						Configure once, deploy everywhere. From simple Next.js apps to
+						complex API workers.
 					</p>
 
 					{/* Language Tabs */}
@@ -333,8 +241,8 @@ export function CodeExample() {
 					</div>
 
 					<p className="mt-6 text-center text-sm text-zinc-600 dark:text-zinc-400">
-						Ploy routes your request to the appropriate provider while tracking
-						usage and performance across all languages and frameworks.
+						Ploy handles building, deploying, and scaling your applications
+						automatically with zero configuration required.
 					</p>
 				</div>
 			</div>

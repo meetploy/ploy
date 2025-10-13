@@ -25,9 +25,9 @@ const features = [
 				/>
 			</svg>
 		),
-		title: "Unified API Interface",
+		title: "First-Class Next.js Support",
 		description:
-			"Compatible with the OpenAI API format for seamless migration and integration.",
+			"Built specifically for Next.js with support for App Router, API routes, and edge runtime.",
 	},
 	{
 		icon: (
@@ -50,8 +50,9 @@ const features = [
 				/>
 			</svg>
 		),
-		title: "Multi-provider Support",
-		description: "Connect to various LLM providers through a single gateway.",
+		title: "Auto Preview Deploys",
+		description:
+			"Automatic deployment previews for every pull request with unique URLs.",
 	},
 	{
 		icon: (
@@ -83,9 +84,9 @@ const features = [
 				/>
 			</svg>
 		),
-		title: "Usage Analytics",
+		title: "Serverless Infrastructure",
 		description:
-			"Track requests, tokens used, response times, and costs across all providers.",
+			"Truly serverless with automatic scaling, no servers to manage.",
 	},
 	{
 		icon: (
@@ -130,9 +131,9 @@ const features = [
 				</defs>
 			</svg>
 		),
-		title: "Performance Monitoring",
+		title: "Cloudflare Workers API",
 		description:
-			"Compare different models' performance and cost-effectiveness.",
+			"Write API workers using familiar Cloudflare Workers syntax for serverless functions.",
 	},
 	{
 		icon: (
@@ -170,8 +171,9 @@ const features = [
 				/>
 			</svg>
 		),
-		title: "Secure Key Management",
-		description: "Manage API keys for different providers in one secure place.",
+		title: "Edge Network",
+		description:
+			"Global edge network for fast deployments with low latency worldwide.",
 	},
 	{
 		icon: (
@@ -210,7 +212,8 @@ const features = [
 			</svg>
 		),
 		title: "Self-hosted or Cloud",
-		description: "Deploy on your own infrastructure or use our hosted version.",
+		description:
+			"Deploy on your own bare metal or cloud infrastructure, or use our hosted version.",
 	},
 ];
 
