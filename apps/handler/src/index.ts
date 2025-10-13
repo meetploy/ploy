@@ -61,8 +61,7 @@ export default {
 			deploymentId: string;
 		};
 
-		const version = "latest";
-		let id = `d-${projectId}-${deploymentId}-${version}`;
+		let id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `${fsBaseDir}/${projectId}/${deploymentId}/`;
 
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");

@@ -123,8 +123,8 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 - UI: http://localhost:3002
 - API: http://localhost:4002
-- PostgreSQL: localhost:5432
-- Redis: localhost:6379
+- PostgreSQL: localhost:5433
+- Redis: localhost:6380
 
 ## Key Features
 

@@ -9,7 +9,7 @@ import { relations } from "./relations.js";
 
 const cachedPool = new Pool({
 	connectionString:
-		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/ploy",
+		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5433/ploy",
 });
 
 export const cdb = drizzle({

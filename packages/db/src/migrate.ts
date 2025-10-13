@@ -9,7 +9,7 @@ import { logger } from "@ploy/logger";
  */
 export async function runMigrations(): Promise<void> {
 	const databaseUrl =
-		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5432/ploy";
+		process.env.DATABASE_URL || "postgres://postgres:pw@localhost:5433/ploy";
 
 	logger.info("Starting database migrations");
 

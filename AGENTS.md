@@ -137,8 +137,8 @@ NOTE: these commands can only be run in the root directory of the repository, no
 - API: http://localhost:4002
 - Gateway: http://localhost:4001
 - Docs: http://localhost:3005
-- PostgreSQL: localhost:5432
-- Redis: localhost:6379
+- PostgreSQL: localhost:5433
+- Redis: localhost:6380
 
 ## Key Features
 
