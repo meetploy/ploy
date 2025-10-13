@@ -26,6 +26,7 @@
 		"@aws-sdk/client-s3": "^3.712.1",
 		"@octokit/rest": "22.0.0",
 		"@octokit/webhooks-types": "7.6.1",
+		"@ploy/auth": "workspace:*",
 		"@ploy/cache": "workspace:*",
 		"@ploy/db": "workspace:*",
 		"@ploy/logger": "workspace:*",

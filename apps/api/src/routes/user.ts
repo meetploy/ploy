@@ -2,8 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { apiAuth as auth } from "@/auth/config.js";
-
+import { apiAuth as auth } from "@ploy/auth";
 import { db, eq, tables } from "@ploy/db";
 
 import type { ServerTypes } from "@/vars.js";
