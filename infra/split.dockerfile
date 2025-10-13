@@ -160,9 +160,11 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker
 
 # Worker runtime stage
 FROM runtime AS worker
+RUN apt update && apt install -y git
 WORKDIR /app
 COPY --from=worker-prep /app/worker-dist ./
 COPY --from=base-builder /app/.tool-versions ./
+COPY --from=base-builder /app/.tool-versions /tmp/.tool-versions
 ENV NODE_ENV=production
 CMD ["node", "--enable-source-maps", "dist/index.js"]
 
