@@ -25,6 +25,7 @@
 		"start": "node --enable-source-maps dist/index.js"
 	},
 	"dependencies": {
+		"@opentelemetry/api": "1.9.0",
 		"@ploy/logger": "workspace:*",
 		"workerd": "1.20251008.0"
 	},

@@ -256,6 +256,9 @@ importers:
 
   apps/handler:
     dependencies:
+      '@opentelemetry/api':
+        specifier: 1.9.0
+        version: 1.9.0
       '@ploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
