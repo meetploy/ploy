@@ -6,6 +6,7 @@ export interface AppConfig {
 	discordUrl: string;
 	twitterUrl: string;
 	docsUrl: string;
+	authCallbackUrl: string;
 	posthogKey?: string;
 	posthogHost?: string;
 	crispId?: string;
@@ -13,6 +14,7 @@ export interface AppConfig {
 
 export function getConfig(): AppConfig {
 	const apiUrl = process.env.API_URL || "http://localhost:4002";
+	const uiUrl = process.env.UI_URL || "http://localhost:3002";
 	return {
 		hosted: process.env.HOSTED === "true",
 		apiUrl,
@@ -22,6 +24,7 @@ export function getConfig(): AppConfig {
 		discordUrl: process.env.DISCORD_URL || "https://discord.gg/gcqcZeYWEz",
 		twitterUrl: process.env.TWITTER_URL || "https://x.com/ploy",
 		docsUrl: process.env.DOCS_URL || "http://localhost:3005",
+		authCallbackUrl: process.env.AUTH_CALLBACK_URL || `${uiUrl}/dashboard`,
 		posthogKey: process.env.POSTHOG_KEY,
 		posthogHost: process.env.POSTHOG_HOST,
 		crispId: process.env.CRISP_ID,

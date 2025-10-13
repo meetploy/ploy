@@ -15,6 +15,7 @@ import {
 	CardTitle,
 } from "@/lib/components/card";
 import { toast } from "@/lib/components/use-toast";
+import { useAppConfig } from "@/lib/config";
 
 interface GitHubConnectStepProps {
 	onComplete?: () => void;
@@ -30,6 +31,7 @@ export function GitHubConnectStep({
 	const { signIn } = useAuth();
 	const posthog = usePostHog();
 	const { user } = useUser();
+	const config = useAppConfig();
 
 	// Check if user is already authenticated with GitHub on component mount
 	useEffect(() => {
@@ -47,7 +49,7 @@ export function GitHubConnectStep({
 		try {
 			await signIn.social({
 				provider: "github",
-				callbackURL: "http://localhost:3002/dashboard",
+				callbackURL: config.authCallbackUrl,
 			});
 			posthog.capture("github_oauth_connected", { context: "onboarding" });
 			setStep("app");

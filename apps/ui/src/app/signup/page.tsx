@@ -23,6 +23,7 @@ import {
 } from "@/lib/components/form";
 import { Input } from "@/lib/components/input";
 import { toast } from "@/lib/components/use-toast";
+import { useAppConfig } from "@/lib/config";
 
 const formSchema = z.object({
 	name: z.string().min(2, { message: "Name is required" }),
@@ -38,6 +39,7 @@ export default function Signup() {
 	const posthog = usePostHog();
 	const [isLoading, setIsLoading] = useState(false);
 	const { signUp, signIn } = useAuth();
+	const config = useAppConfig();
 
 	// Redirect to dashboard if already authenticated
 	useUser({
@@ -110,7 +112,7 @@ export default function Signup() {
 		try {
 			await signIn.social({
 				provider: "github",
-				callbackURL: "http://localhost:3002/dashboard",
+				callbackURL: config.authCallbackUrl,
 			});
 			posthog.capture("user_signed_up", { method: "github" });
 		} catch (error: unknown) {
