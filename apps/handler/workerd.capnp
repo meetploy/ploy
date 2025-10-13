@@ -13,14 +13,13 @@ const config :Workerd.Config = (
   ],
   sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ],
   logging = (
-    structuredLogging = false
+    structuredLogging = true
   )
 );
 
 const worker :Workerd.Worker = (
   modules = [
-    (name = "index.js", esModule = embed "dist/index.js"),
-    (name = "load.js", esModule = embed "dist/load.js")
+    (name = "index.js", esModule = embed "dist/index.bundle.js")
   ],
   compatibilityDate = "2025-09-15",
   compatibilityFlags = [

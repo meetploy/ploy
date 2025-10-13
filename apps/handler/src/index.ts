@@ -1,6 +1,6 @@
 import { loadModulesFromFiles, MIME_TYPES } from "@/load.js";
 
-import { logger } from "@ploy/logger";
+import { logger } from "@ploy/logger/workerd";
 
 interface Env {
 	files: {
