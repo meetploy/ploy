@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/lib/components/button";
 import { Input } from "@/lib/components/input";
 import { Label } from "@/lib/components/label";
+import { useApi } from "@/lib/fetch-client";
 
 interface DeploymentUrlSettingsProps {
 	projectId: string;
@@ -21,7 +22,9 @@ export function DeploymentUrlSettings({
 	const [deploymentUrl, setDeploymentUrl] = useState(
 		currentDeploymentUrl || "",
 	);
-	const [isLoading, setIsLoading] = useState(false);
+
+	const api = useApi();
+	const updateProjectMutation = api.useMutation("patch", "/projects/{id}");
 
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
@@ -44,23 +47,17 @@ export function DeploymentUrlSettings({
 			return;
 		}
 
-		setIsLoading(true);
-
 		try {
-			const response = await fetch(`/api/v1/projects/${projectId}`, {
-				method: "PATCH",
-				headers: {
-					"Content-Type": "application/json",
+			await updateProjectMutation.mutateAsync({
+				params: {
+					path: {
+						id: projectId,
+					},
 				},
-				body: JSON.stringify({
+				body: {
 					deploymentUrl: deploymentUrl,
-				}),
+				},
 			});
-
-			if (!response.ok) {
-				const error = await response.json();
-				throw new Error(error.message || "Failed to update deployment URL");
-			}
 
 			toast.success("Deployment URL updated successfully");
 		} catch (error) {
@@ -69,8 +66,6 @@ export function DeploymentUrlSettings({
 					? error.message
 					: "Failed to update deployment URL",
 			);
-		} finally {
-			setIsLoading(false);
 		}
 	};
 
@@ -86,7 +81,7 @@ export function DeploymentUrlSettings({
 							onChange={(e) => setDeploymentUrl(e.target.value.toLowerCase())}
 							placeholder="my-project-123"
 							className="flex-1 font-mono"
-							disabled={isLoading}
+							disabled={updateProjectMutation.isPending}
 						/>
 						<span className="text-muted-foreground text-sm">.{domain}</span>
 					</div>
@@ -101,8 +96,10 @@ export function DeploymentUrlSettings({
 				</div>
 			</div>
 
-			<Button type="submit" disabled={isLoading}>
-				{isLoading ? "Updating..." : "Update Deployment URL"}
+			<Button type="submit" disabled={updateProjectMutation.isPending}>
+				{updateProjectMutation.isPending
+					? "Updating..."
+					: "Update Deployment URL"}
 			</Button>
 		</form>
 	);
