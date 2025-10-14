@@ -111,6 +111,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 - Use cookies for user-settings which are not saved in the database to ensure SSR works
 - Apply DRY principles for code reuse
 - No unnecessary code comments
+- NEVER edit v1.d.ts files, they are automatically generated. rebuild with `pnpm build`.
 
 ### Testing and Quality Assurance
 

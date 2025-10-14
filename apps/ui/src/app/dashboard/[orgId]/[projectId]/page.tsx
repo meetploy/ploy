@@ -33,6 +33,12 @@ export default function Dashboard() {
 	const projectId = params.projectId as string;
 
 	const repositoryId = selectedProject?.repositoryId;
+	const deploymentUrl = selectedProject?.deploymentUrl;
+	const protocol =
+		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
+	const fullDeploymentUrl = deploymentUrl
+		? `${protocol}://${deploymentUrl}.${config.customDomain}`
+		: null;
 
 	// Fetch repository details
 	const { data: repositoryData } = api.useQuery(
@@ -132,18 +138,16 @@ export default function Dashboard() {
 			<div className="flex-1 space-y-4 p-4 pt-6 md:p-8">
 				<div className="flex flex-col md:flex-row items-center justify-between space-y-2">
 					<div>
-						<h1 className="text-3xl font-bold tracking-tight">
-							Documentation Dashboard
-						</h1>
+						<h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
 						<p className="text-sm text-muted-foreground mt-1">
-							Manage your documentation projects and connected repositories
+							Manage your projects and connected repositories
 						</p>
 					</div>
 					<div className="flex items-center space-x-2">
-						{lastDeployment?.url && (
+						{fullDeploymentUrl && (
 							<Button asChild>
 								<a
-									href={lastDeployment.url}
+									href={fullDeploymentUrl}
 									target="_blank"
 									rel="noopener noreferrer"
 								>
@@ -161,7 +165,7 @@ export default function Dashboard() {
 						<AlertTitle>No Repository Connected</AlertTitle>
 						<AlertDescription>
 							This project is not connected to a GitHub repository. Connect a
-							repository to enable documentation syncing.
+							repository to enable syncing.
 						</AlertDescription>
 					</Alert>
 				)}
@@ -176,15 +180,15 @@ export default function Dashboard() {
 									GitHub App Installation Required
 								</CardTitle>
 								<CardDescription className="text-yellow-800 dark:text-yellow-200">
-									To enable automatic documentation syncing, you need to install
-									the Ploy GitHub App on this repository.
+									To enable automatic syncing, you need to install the Ploy
+									GitHub App on this repository.
 								</CardDescription>
 							</CardHeader>
 							<CardContent className="space-y-4">
 								<div className="text-sm text-yellow-800 dark:text-yellow-200">
 									<p className="mb-2">The GitHub App allows Ploy to:</p>
 									<ul className="list-disc list-inside space-y-1">
-										<li>Automatically sync your documentation files</li>
+										<li>Automatically sync your files</li>
 										<li>Trigger builds when you push changes</li>
 										<li>Monitor repository events for updates</li>
 									</ul>
@@ -209,8 +213,8 @@ export default function Dashboard() {
 						<AlertTitle>Repository Access Removed</AlertTitle>
 						<AlertDescription>
 							This repository has been removed from your GitHub App
-							installation. Documentation updates will no longer be synced.
-							Please reconnect the repository in your{" "}
+							installation. Updates will no longer be synced. Please reconnect
+							the repository in your{" "}
 							<a
 								href="https://github.com/settings/installations"
 								target="_blank"
@@ -235,16 +239,14 @@ export default function Dashboard() {
 						<CardContent>
 							<div className="text-2xl font-bold">0</div>
 							<p className="text-muted-foreground text-xs">
-								GitHub repositories syncing documentation
+								GitHub repositories syncing
 							</p>
 						</CardContent>
 					</Card>
 
 					<Card>
 						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">
-								Documentation Files
-							</CardTitle>
+							<CardTitle className="text-sm font-medium">Files</CardTitle>
 							<FileText className="text-muted-foreground h-4 w-4" />
 						</CardHeader>
 						<CardContent>
@@ -293,24 +295,22 @@ export default function Dashboard() {
 					<Card>
 						<CardHeader>
 							<CardTitle>Quick Actions</CardTitle>
-							<CardDescription>
-								Get started with your documentation platform
-							</CardDescription>
+							<CardDescription>Get started with Ploy</CardDescription>
 						</CardHeader>
 						<CardContent className="space-y-2">
-							{lastDeployment?.url && (
+							{fullDeploymentUrl && (
 								<Button
 									asChild
 									variant="outline"
 									className="w-full justify-start"
 								>
 									<a
-										href={lastDeployment.url}
+										href={fullDeploymentUrl}
 										target="_blank"
 										rel="noopener noreferrer"
 									>
 										<ExternalLink className="mr-2 h-4 w-4" />
-										Visit Documentation Site
+										Visit Site
 									</a>
 								</Button>
 							)}

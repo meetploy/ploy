@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { AnsiText } from "@/components/ansi-text";
 import { Button } from "@/lib/components/button";
+import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 
 const getStatusDisplay = (status: string) => {
@@ -50,6 +51,7 @@ export default function DeploymentDetailPage() {
 	const params = useParams();
 	const api = useApi();
 	const router = useRouter();
+	const config = useAppConfig();
 	const orgId = params.orgId as string;
 	const projectId = params.projectId as string;
 	const deploymentId = params.deploymentId as string;
@@ -280,12 +282,12 @@ export default function DeploymentDetailPage() {
 						<div className="border-t pt-4">
 							<h2 className="text-lg font-semibold mb-3">Deployment URL</h2>
 							<a
-								href={deployment.url}
+								href={`https://${deployment.url}.${config.customDomain}`}
 								target="_blank"
 								rel="noopener noreferrer"
 								className="text-blue-600 dark:text-blue-400 hover:underline break-all"
 							>
-								{deployment.url}
+								{deployment.url}.{config.customDomain}
 							</a>
 						</div>
 					)}

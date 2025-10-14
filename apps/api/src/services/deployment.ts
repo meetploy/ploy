@@ -8,32 +8,72 @@ import {
 import { db, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
-const domain = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-
 export function generateDeploymentUrl(): string {
-	const protocol = process.env.USE_LOCAL === "true" ? "http" : "https";
 	const numberDictionary = NumberDictionary.generate({ min: 100, max: 999 });
 	const name = uniqueNamesGenerator({
 		dictionaries: [adjectives, animals, numberDictionary],
 		separator: "-",
 		length: 3,
 	});
-	return `${protocol}://${name}.${domain}`;
+	return name;
+}
+
+function slugify(text: string): string {
+	return text
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+}
+
+export async function generateProjectDeploymentUrl(
+	repositoryName: string,
+): Promise<string> {
+	const slug = slugify(repositoryName);
+
+	// Try up to 100 times to find a unique deployment URL
+	for (let attempt = 0; attempt < 100; attempt++) {
+		const randomNumber = Math.floor(Math.random() * 900) + 100;
+		const deploymentName = `${slug}-${randomNumber}`;
+
+		// Check if this deployment URL is already taken by another project
+		const existingProject = await db.query.project.findFirst({
+			where: {
+				deploymentUrl: {
+					eq: deploymentName,
+				},
+			},
+		});
+
+		if (!existingProject) {
+			return deploymentName;
+		}
+	}
+
+	// Fallback to fully random name if we couldn't find a unique one
+	logger.warn("Could not generate unique project deployment URL with slug", {
+		repositoryName,
+		slug,
+	});
+	return generateDeploymentUrl();
 }
 
 export async function createPendingDeployment(
 	repositoryId: string,
 	commitSha: string,
+	baseDeploymentUrl: string,
 ): Promise<string> {
 	try {
-		const url = generateDeploymentUrl();
+		// Generate deployment-specific URL with short commit SHA
+		const shortCommitSha = commitSha.substring(0, 7);
+		const deploymentUrl = `${baseDeploymentUrl}-${shortCommitSha}`;
+
 		const [deployment] = await db
 			.insert(tables.deployment)
 			.values({
 				repositoryId,
 				commitSha,
 				status: "pending",
-				url,
+				url: deploymentUrl,
 				startedAt: new Date(),
 			})
 			.returning();
@@ -42,7 +82,7 @@ export async function createPendingDeployment(
 			deploymentId: deployment.id,
 			repositoryId,
 			commitSha,
-			url,
+			url: deploymentUrl,
 		});
 
 		return deployment.id;

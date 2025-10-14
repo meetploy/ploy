@@ -569,7 +569,7 @@ export function DashboardSidebar({
 		() => [
 			{
 				href: "https://docs.ploy.io",
-				label: "Documentation",
+				label: "Docs",
 				icon: ExternalLink,
 				internal: false,
 			},

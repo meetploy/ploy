@@ -118,7 +118,7 @@ export default function Footer() {
 										target="_blank"
 										className="text-sm hover:text-black dark:hover:text-white"
 									>
-										Documentation
+										Docs
 									</a>
 								</li>
 								<li>

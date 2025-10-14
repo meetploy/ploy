@@ -218,7 +218,7 @@ export function PricingPlans() {
 				"Community support",
 				"Regular updates",
 			],
-			cta: "View Documentation",
+			cta: "View Docs",
 			popular: false,
 			disabled: false,
 		},
@@ -436,8 +436,7 @@ export function PricingPlans() {
 
 				<div className="mt-12 text-center">
 					<p className="text-muted-foreground">
-						All plans include access to our API, documentation, and community
-						support.
+						All plans include access to our API, docs, and community support.
 						<br />
 						Need a custom solution?{" "}
 						<a

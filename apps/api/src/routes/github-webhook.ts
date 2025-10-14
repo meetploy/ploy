@@ -126,7 +126,7 @@ async function upsertRepository(
 	userId: string,
 	githubInstallationId?: string,
 ): Promise<string> {
-	const repositoryData = {
+	const baseRepositoryData = {
 		githubId: repoData.id,
 		name: repoData.name,
 		fullName: repoData.full_name,
@@ -143,7 +143,6 @@ async function upsertRepository(
 		sshUrl: repoData.ssh_url || `git@github.com:${repoData.full_name}.git`,
 		pushedAt: repoData.pushed_at ? new Date(repoData.pushed_at) : null,
 		userId,
-		githubInstallationId: githubInstallationId || null,
 		status: "active" as const,
 		lastSyncAt: new Date(),
 	};
@@ -158,16 +157,24 @@ async function upsertRepository(
 
 		if (existing) {
 			// Update existing repository
+			const updateData =
+				githubInstallationId !== undefined
+					? { ...baseRepositoryData, githubInstallationId }
+					: baseRepositoryData;
+
 			await db
 				.update(tables.repository)
-				.set(repositoryData)
+				.set(updateData)
 				.where(eq(tables.repository.id, existing.id));
 			return existing.id;
 		} else {
 			// Insert new repository
 			const [newRepo] = await db
 				.insert(tables.repository)
-				.values(repositoryData)
+				.values({
+					...baseRepositoryData,
+					githubInstallationId: githubInstallationId || null,
+				})
 				.returning();
 			return newRepo.id;
 		}
@@ -558,6 +565,26 @@ githubWebhook.post("/webhook", async (c) => {
 					const [owner, repo] = repository.fullName.split("/");
 					const commitSha = pushPayload.after;
 
+					// Find the project associated with this repository
+					const [project] = await db
+						.select()
+						.from(tables.project)
+						.where(
+							and(
+								eq(tables.project.repositoryId, repositoryId),
+								eq(tables.project.status, "active"),
+							),
+						)
+						.limit(1);
+
+					if (!project || !project.deploymentUrl) {
+						logger.warn("No active project found for push event", {
+							repositoryId,
+							commitSha,
+						});
+						break;
+					}
+
 					let deploymentId: string | undefined;
 
 					try {
@@ -565,6 +592,7 @@ githubWebhook.post("/webhook", async (c) => {
 						deploymentId = await createPendingDeployment(
 							repositoryId,
 							commitSha,
+							project.deploymentUrl,
 						);
 
 						// Create pending status check

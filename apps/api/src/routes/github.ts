@@ -2,9 +2,6 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
-import { createPendingDeployment } from "@/services/deployment.js";
-
-import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
 import { db, eq, getGitHubToken, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
@@ -277,41 +274,14 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 			.values(repositoryData)
 			.returning();
 
-		// Trigger initial deployment
-		try {
-			const { data: commits } = await octokit.rest.repos.listCommits({
-				owner: repo.owner.login,
-				repo: repo.name,
-				per_page: 1,
-			});
-
-			if (commits.length > 0) {
-				const commitSha = commits[0].sha;
-
-				// Create pending deployment
-				const deploymentId = await createPendingDeployment(
-					newRepo.id,
-					commitSha,
-				);
-
-				await publishToQueue(DEPLOYMENT_QUEUE, {
-					repositoryId: newRepo.id,
-					commitSha,
-					deploymentId,
-				});
-
-				logger.info("Initial deployment triggered", {
-					repositoryId: newRepo.id,
-					commitSha,
-					deploymentId,
-				});
-			}
-		} catch (deployError) {
-			logger.warn("Failed to trigger initial deployment", {
-				repository: repo.full_name,
-				error: deployError,
-			});
-		}
+		// Note: Deployment will be triggered when a project is created for this repository
+		logger.info(
+			"Repository created - deployment will be triggered when project is created",
+			{
+				repositoryId: newRepo.id,
+				fullName: repo.full_name,
+			},
+		);
 
 		return c.json(
 			{

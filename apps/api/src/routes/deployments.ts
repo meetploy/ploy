@@ -2,8 +2,6 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { generateDeploymentUrl } from "@/services/deployment.js";
-
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
 import { and, db, desc, eq, sql, tables } from "@ploy/db";
 
@@ -133,10 +131,11 @@ const resolveDeploymentRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						projectId: z.string(),
+						deploymentId: z.string(),
 					}),
 				},
 			},
-			description: "Project ID resolved from deployment URL",
+			description: "Project ID and deployment ID resolved from deployment URL",
 		},
 	},
 });
@@ -315,7 +314,15 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
 		with: {
-			repository: true,
+			repository: {
+				with: {
+					projects: {
+						where: {
+							status: { ne: "deleted" },
+						},
+					},
+				},
+			},
 		},
 		limit: 1,
 	});
@@ -329,14 +336,26 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
+	// Find the project associated with this repository
+	const project = deployment.repository.projects[0];
+	if (!project || !project.deploymentUrl) {
+		throw new HTTPException(404, {
+			message: "Project not found for this deployment",
+		});
+	}
+
 	// Create a new deployment with the same commit SHA
+	// Generate deployment-specific URL with short commit SHA
+	const shortCommitSha = deployment.commitSha.substring(0, 7);
+	const deploymentUrl = `${project.deploymentUrl}-${shortCommitSha}`;
+
 	const newDeployment = await db
 		.insert(tables.deployment)
 		.values({
 			repositoryId: deployment.repositoryId,
 			commitSha: deployment.commitSha,
 			status: "pending",
-			url: generateDeploymentUrl(),
+			url: deploymentUrl,
 		})
 		.returning();
 
@@ -360,6 +379,7 @@ deployments.openapi(resolveDeploymentRoute, async (c) => {
 	const result = await db
 		.select({
 			projectId: tables.project.id,
+			deploymentId: tables.deployment.id,
 		})
 		.from(tables.deployment)
 		.innerJoin(
@@ -381,6 +401,7 @@ deployments.openapi(resolveDeploymentRoute, async (c) => {
 
 	return c.json({
 		projectId: result[0]!.projectId,
+		deploymentId: result[0]!.deploymentId,
 	});
 });
 

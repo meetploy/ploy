@@ -123,7 +123,7 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 				name: repo.name,
 				organizationId: organizationToUse.id,
 				repositoryId: repo.id.toString(),
-				description: repo.description || `Documentation for ${repo.full_name}`,
+				description: repo.description || repo.full_name,
 				visibility: repo.private ? "private" : "public",
 				kind: deploymentKind,
 			};
@@ -142,15 +142,15 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 			await completeOnboardingMutation.mutateAsync({});
 
 			toast({
-				title: "Documentation project created!",
-				description: `${repo.full_name} documentation project has been created.`,
+				title: "Project created!",
+				description: `${repo.full_name} project has been created.`,
 			});
 
 			// Redirect to the project page
 			router.push(`/dashboard/${organizationToUse.id}/${result.project.id}`);
 		} catch (error) {
 			toast({
-				title: "Failed to create documentation project",
+				title: "Failed to create project",
 				description:
 					error instanceof Error ? error.message : "Unknown error occurred",
 				variant: "destructive",
@@ -168,8 +168,7 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 			<div className="text-center space-y-2">
 				<h2 className="text-2xl font-semibold">Choose a Repository</h2>
 				<p className="text-muted-foreground">
-					Select a repository to create a documentation project, or create a new
-					one
+					Select a repository to create a project, or create a new one
 				</p>
 			</div>
 
@@ -180,8 +179,8 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 						Your GitHub Repositories
 					</CardTitle>
 					<CardDescription>
-						Select an existing repository to create a documentation project or
-						create a new one
+						Select an existing repository to create a project or create a new
+						one
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-4">
@@ -198,7 +197,7 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 								<RadioGroupItem value="static" id="static" />
 								<div className="space-y-1 leading-none">
 									<Label htmlFor="static" className="cursor-pointer">
-										Static Documentation
+										Static
 									</Label>
 									<p className="text-sm text-muted-foreground">
 										Build static docs from .mdx files in your repository

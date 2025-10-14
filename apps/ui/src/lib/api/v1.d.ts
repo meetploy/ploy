@@ -143,7 +143,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Project ID resolved from deployment URL */
+                /** @description Project ID and deployment ID resolved from deployment URL */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -151,6 +151,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             projectId: string;
+                            deploymentId: string;
                         };
                     };
                 };
@@ -191,11 +192,8 @@ export interface paths {
                                 id: string;
                                 email: string;
                                 name: string | null;
-                                image: string | null;
                                 onboardingCompleted: boolean;
                                 emailVerified: boolean;
-                                createdAt: string;
-                                updatedAt: string;
                             };
                         };
                     };
@@ -278,11 +276,8 @@ export interface paths {
                                 id: string;
                                 email: string;
                                 name: string | null;
-                                image: string | null;
                                 onboardingCompleted: boolean;
                                 emailVerified: boolean;
-                                createdAt: string;
-                                updatedAt: string;
                             };
                             message: string;
                         };
@@ -452,11 +447,8 @@ export interface paths {
                                 id: string;
                                 email: string;
                                 name: string | null;
-                                image: string | null;
                                 onboardingCompleted: boolean;
                                 emailVerified: boolean;
-                                createdAt: string;
-                                updatedAt: string;
                             };
                             message: string;
                         };
@@ -529,8 +521,7 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                /** @enum {string} */
-                                kind: "static" | "dynamic";
+                                deploymentUrl: string | null;
                             };
                         };
                     };
@@ -603,6 +594,7 @@ export interface paths {
                         description?: string;
                         /** @enum {string} */
                         visibility?: "public" | "private";
+                        deploymentUrl?: string;
                     };
                 };
             };
@@ -627,8 +619,7 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                /** @enum {string} */
-                                kind: "static" | "dynamic";
+                                deploymentUrl: string | null;
                             };
                         };
                     };
@@ -707,8 +698,7 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                /** @enum {string} */
-                                kind: "static" | "dynamic";
+                                deploymentUrl: string | null;
                             };
                         };
                     };
@@ -793,8 +783,7 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                /** @enum {string} */
-                                kind: "static" | "dynamic";
+                                deploymentUrl: string | null;
                             };
                         };
                     };
@@ -1343,7 +1332,6 @@ export interface paths {
                                 name: string;
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                plan: string | null;
                             }[];
                         };
                     };
@@ -1380,7 +1368,6 @@ export interface paths {
                                 name: string;
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                plan: string | null;
                             };
                         };
                     };
@@ -1430,8 +1417,7 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                /** @enum {string} */
-                                kind: "static" | "dynamic";
+                                deploymentUrl: string | null;
                             }[];
                         };
                     };
@@ -1536,7 +1522,6 @@ export interface paths {
                                 name: string;
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                plan: string | null;
                             };
                         };
                     };

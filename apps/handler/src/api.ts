@@ -9,15 +9,16 @@ export async function resolveDeployment(
 	hostname: string,
 	apiUrl: string,
 ): Promise<ResolvedDeployment | null> {
-	const fullUrl = `https://${hostname}`;
+	// Extract just the subdomain (e.g., "my-repo-123-abc1234" from "my-repo-123-abc1234.ploy.localtest.me")
+	const subdomain = hostname.split(".")[0];
 
 	try {
 		const resolveResponse = await fetch(
-			`${apiUrl}/deployments/resolve?url=${encodeURIComponent(fullUrl)}`,
+			`${apiUrl}/deployments/resolve?url=${encodeURIComponent(subdomain)}`,
 		);
 
 		if (!resolveResponse.ok) {
-			logger.warn("Deployment not found", { url: fullUrl });
+			logger.warn("Deployment not found", { subdomain, hostname });
 			return null;
 		}
 
@@ -26,7 +27,8 @@ export async function resolveDeployment(
 	} catch (error) {
 		console.log("resolveDeployment raw error:", error);
 		logger.warn("Failed to resolve deployment", {
-			url: fullUrl,
+			subdomain,
+			hostname,
 			error,
 		});
 		return null;
