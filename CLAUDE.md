@@ -59,6 +59,10 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 **Ploy** is a monorepo containing an open-source LLM API gateway with deployment and analytics capabilities:
 
+### Core tools
+
+TypeScript code which gets compiled to .js files. Do not look or edit files in `dist` directories or .js files. The imports are always `.js` because the project uses ESM.
+
 ### Core Services
 
 - **API** (`apps/api`) - Backend API with GitHub integration, authentication, webhooks, and LLM routing (Hono + Zod + OpenAPI)
