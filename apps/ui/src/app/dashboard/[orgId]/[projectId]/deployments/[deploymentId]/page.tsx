@@ -328,49 +328,61 @@ export default function DeploymentDetailPage() {
 					)}
 
 					{/* Build Logs */}
-					{logsData && logsData.logs.length > 0 && (
+					{isInProgress && (!logsData || logsData.logs.length === 0) ? (
 						<div className="border-t pt-4">
-							<h2 className="text-lg font-semibold mb-3">
-								Build Logs ({logsData.total})
-							</h2>
-							<div
-								ref={logsContainerRef}
-								className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto"
-							>
-								{logsLoading ? (
-									<div className="text-sm text-gray-400">Loading logs...</div>
-								) : (
-									<div className="space-y-1">
-										{logsData.logs.map((log) => (
-											<div
-												key={log.id}
-												className="text-xs font-mono flex gap-3"
-											>
-												<span className="text-gray-500 shrink-0 w-32">
-													{new Date(log.createdAt).toLocaleTimeString()}
-												</span>
-												{log.command && (
-													<span className="text-blue-400 shrink-0 w-40 truncate">
-														[{log.command}]
-													</span>
-												)}
-												<span
-													className={`break-all ${
-														log.level === "error"
-															? "text-red-400"
-															: log.level === "warning"
-																? "text-yellow-400"
-																: "text-gray-300"
-													}`}
-												>
-													<AnsiText>{log.message}</AnsiText>
-												</span>
-											</div>
-										))}
-									</div>
-								)}
+							<h2 className="text-lg font-semibold mb-3">Build Logs</h2>
+							<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto">
+								<div className="text-sm text-gray-400">
+									Waiting for build runner...
+								</div>
 							</div>
 						</div>
+					) : (
+						logsData &&
+						logsData.logs.length > 0 && (
+							<div className="border-t pt-4">
+								<h2 className="text-lg font-semibold mb-3">
+									Build Logs ({logsData.total})
+								</h2>
+								<div
+									ref={logsContainerRef}
+									className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto"
+								>
+									{logsLoading ? (
+										<div className="text-sm text-gray-400">Loading logs...</div>
+									) : (
+										<div className="space-y-1">
+											{logsData.logs.map((log) => (
+												<div
+													key={log.id}
+													className="text-xs font-mono flex gap-3"
+												>
+													<span className="text-gray-500 shrink-0 w-32">
+														{new Date(log.createdAt).toLocaleTimeString()}
+													</span>
+													{log.command && (
+														<span className="text-blue-400 shrink-0 w-40 truncate">
+															[{log.command}]
+														</span>
+													)}
+													<span
+														className={`break-all ${
+															log.level === "error"
+																? "text-red-400"
+																: log.level === "warning"
+																	? "text-yellow-400"
+																	: "text-gray-300"
+														}`}
+													>
+														<AnsiText>{log.message}</AnsiText>
+													</span>
+												</div>
+											))}
+										</div>
+									)}
+								</div>
+							</div>
+						)
 					)}
 				</div>
 			</div>
