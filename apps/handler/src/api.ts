@@ -1,5 +1,3 @@
-import { createStaleWhileRevalidateCache } from "stale-while-revalidate-cache";
-
 import { logger } from "@ploy/logger/workerd";
 
 export interface ResolvedDeployment {
@@ -7,22 +5,7 @@ export interface ResolvedDeployment {
 	deploymentId: string;
 }
 
-const storage = new Map<string, string>();
-
-const deploymentCache = createStaleWhileRevalidateCache({
-	storage: {
-		getItem: (key: string) => storage.get(key),
-		setItem: (key: string, value: string) => {
-			storage.set(key, value);
-		},
-	},
-	minTimeToStale: 30_000,
-	maxTimeToLive: 60_000,
-	serialize: JSON.stringify,
-	deserialize: JSON.parse,
-});
-
-async function fetchDeployment(
+export async function resolveDeployment(
 	hostname: string,
 	apiUrl: string,
 ): Promise<ResolvedDeployment | null> {
@@ -47,14 +30,4 @@ async function fetchDeployment(
 		});
 		return null;
 	}
-}
-
-export async function resolveDeployment(
-	hostname: string,
-	apiUrl: string,
-): Promise<ResolvedDeployment | null> {
-	const result = await deploymentCache(hostname, () =>
-		fetchDeployment(hostname, apiUrl),
-	);
-	return result.value;
 }
