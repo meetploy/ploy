@@ -1,50 +1,17 @@
-export interface Organization {
-	id: string;
-	createdAt: string;
-	updatedAt: string;
-	name: string;
-	status: "active" | "inactive" | "deleted" | null;
-}
+import type {
+	Organization as DbOrganization,
+	Project as DbProject,
+	Repository as DbRepository,
+	User as DbUser,
+} from "@ploy/db";
 
-export interface Project {
-	id: string;
-	createdAt: string;
-	updatedAt: string;
-	name: string;
-	organizationId: string;
-	repositoryId: string | null;
-	description: string | null;
-	visibility: "public" | "private";
-	status: "active" | "inactive" | "deleted" | null;
-	deploymentUrl: string | null;
-}
+type SerializeDate<T> = T extends Date
+	? string
+	: T extends object
+		? { [K in keyof T]: SerializeDate<T[K]> }
+		: T;
 
-export interface Repository {
-	id: string;
-	createdAt: string;
-	updatedAt: string;
-	githubId: number;
-	name: string;
-	fullName: string;
-	description: string | null;
-	private: boolean;
-	defaultBranch: string;
-	language: string | null;
-	stargazersCount: number;
-	forksCount: number;
-	openIssuesCount: number;
-	url: string;
-	cloneUrl: string;
-	sshUrl: string;
-	pushedAt: string | null;
-	userId: string;
-	status: "active" | "archived" | "deleted";
-	syncEnabled: boolean;
-	lastSyncAt: string | null;
-}
-
-export type User = {
-	id: string;
-	email: string;
-	name: string | null;
-} | null;
+export type Organization = SerializeDate<DbOrganization>;
+export type Project = SerializeDate<DbProject>;
+export type Repository = SerializeDate<DbRepository>;
+export type User = SerializeDate<DbUser> | null;

@@ -192,8 +192,11 @@ export interface paths {
                                 id: string;
                                 email: string;
                                 name: string | null;
+                                image: string | null;
                                 onboardingCompleted: boolean;
                                 emailVerified: boolean;
+                                createdAt: string;
+                                updatedAt: string;
                             };
                         };
                     };
@@ -276,8 +279,11 @@ export interface paths {
                                 id: string;
                                 email: string;
                                 name: string | null;
+                                image: string | null;
                                 onboardingCompleted: boolean;
                                 emailVerified: boolean;
+                                createdAt: string;
+                                updatedAt: string;
                             };
                             message: string;
                         };
@@ -447,8 +453,11 @@ export interface paths {
                                 id: string;
                                 email: string;
                                 name: string | null;
+                                image: string | null;
                                 onboardingCompleted: boolean;
                                 emailVerified: boolean;
+                                createdAt: string;
+                                updatedAt: string;
                             };
                             message: string;
                         };
@@ -521,7 +530,9 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                deploymentUrl: string | null;
+                                /** @enum {string} */
+                                kind: "static" | "dynamic";
+                                deploymentUrl: string;
                             };
                         };
                     };
@@ -619,7 +630,9 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                deploymentUrl: string | null;
+                                /** @enum {string} */
+                                kind: "static" | "dynamic";
+                                deploymentUrl: string;
                             };
                         };
                     };
@@ -698,7 +711,9 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                deploymentUrl: string | null;
+                                /** @enum {string} */
+                                kind: "static" | "dynamic";
+                                deploymentUrl: string;
                             };
                         };
                     };
@@ -783,7 +798,9 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                deploymentUrl: string | null;
+                                /** @enum {string} */
+                                kind: "static" | "dynamic";
+                                deploymentUrl: string;
                             };
                         };
                     };
@@ -1332,6 +1349,7 @@ export interface paths {
                                 name: string;
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
+                                plan: string | null;
                             }[];
                         };
                     };
@@ -1368,6 +1386,7 @@ export interface paths {
                                 name: string;
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
+                                plan: string | null;
                             };
                         };
                     };
@@ -1417,7 +1436,9 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                deploymentUrl: string | null;
+                                /** @enum {string} */
+                                kind: "static" | "dynamic";
+                                deploymentUrl: string;
                             }[];
                         };
                     };
@@ -1522,6 +1543,7 @@ export interface paths {
                                 name: string;
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
+                                plan: string | null;
                             };
                         };
                     };

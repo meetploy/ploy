@@ -14,8 +14,11 @@ const publicUserSchema = z.object({
 	id: z.string(),
 	email: z.string(),
 	name: z.string().nullable(),
+	image: z.string().nullable(),
 	onboardingCompleted: z.boolean(),
 	emailVerified: z.boolean(),
+	createdAt: z.date(),
+	updatedAt: z.date(),
 });
 
 const get = createRoute({
@@ -61,8 +64,11 @@ user.openapi(get, async (c) => {
 			id: user.id,
 			email: user.email,
 			name: user.name,
+			image: user.image,
 			onboardingCompleted: user.onboardingCompleted,
 			emailVerified: user.emailVerified,
+			createdAt: user.createdAt,
+			updatedAt: user.updatedAt,
 		},
 	});
 });
@@ -204,8 +210,11 @@ user.openapi(updateUser, async (c) => {
 			id: updatedUser.id,
 			email: updatedUser.email,
 			name: updatedUser.name,
+			image: updatedUser.image,
 			onboardingCompleted: updatedUser.onboardingCompleted,
 			emailVerified: updatedUser.emailVerified,
+			createdAt: updatedUser.createdAt,
+			updatedAt: updatedUser.updatedAt,
 		},
 		message: "User updated successfully",
 	});
@@ -447,8 +456,11 @@ user.openapi(completeOnboarding, async (c) => {
 			id: updatedUser.id,
 			email: updatedUser.email,
 			name: updatedUser.name,
+			image: updatedUser.image,
 			onboardingCompleted: updatedUser.onboardingCompleted,
 			emailVerified: updatedUser.emailVerified,
+			createdAt: updatedUser.createdAt,
+			updatedAt: updatedUser.updatedAt,
 		},
 		message: "Onboarding completed successfully",
 	});
