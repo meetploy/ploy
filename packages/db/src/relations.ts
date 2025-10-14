@@ -41,6 +41,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.repositoryId,
 			to: r.repository.id,
 		}),
+		deployments: r.many.deployment({
+			from: r.project.id,
+			to: r.deployment.projectId,
+		}),
 	},
 	passkey: {
 		user: r.one.user({
@@ -65,10 +69,6 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.repository.id,
 			to: r.githubWebhook.repositoryId,
 		}),
-		deployments: r.many.deployment({
-			from: r.repository.id,
-			to: r.deployment.repositoryId,
-		}),
 	},
 	githubInstallation: {
 		user: r.one.user({
@@ -87,9 +87,9 @@ export const relations = defineRelations(schema, (r) => ({
 		}),
 	},
 	deployment: {
-		repository: r.one.repository({
-			from: r.deployment.repositoryId,
-			to: r.repository.id,
+		project: r.one.project({
+			from: r.deployment.projectId,
+			to: r.project.id,
 		}),
 		logs: r.many.deploymentLog({
 			from: r.deployment.id,

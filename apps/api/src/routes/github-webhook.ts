@@ -590,7 +590,7 @@ githubWebhook.post("/webhook", async (c) => {
 					try {
 						// Create pending deployment
 						deploymentId = await createPendingDeployment(
-							repositoryId,
+							project.id,
 							commitSha,
 							project.deploymentUrl,
 						);

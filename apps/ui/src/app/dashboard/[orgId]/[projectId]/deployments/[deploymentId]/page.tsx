@@ -210,11 +210,17 @@ export default function DeploymentDetailPage() {
 				<div className="flex items-start justify-between mb-6">
 					<div>
 						<p className="text-sm text-muted-foreground">
-							Repository:{" "}
-							<span className="font-medium">
-								{deployment.repository.fullName}
-							</span>
+							Project:{" "}
+							<span className="font-medium">{deployment.project.name}</span>
 						</p>
+						{deployment.repository && (
+							<p className="text-sm text-muted-foreground mt-1">
+								Repository:{" "}
+								<span className="font-medium">
+									{deployment.repository.fullName}
+								</span>
+							</p>
+						)}
 					</div>
 					<div
 						className={`flex items-center gap-2 px-4 py-2 rounded-full ${statusDisplay.color} ${statusDisplay.bgColor}`}

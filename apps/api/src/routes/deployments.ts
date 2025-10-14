@@ -25,9 +25,15 @@ const deploymentRepositorySchema = z.object({
 	fullName: z.string(),
 });
 
+const deploymentProjectSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	deploymentUrl: z.string(),
+});
+
 const deploymentSchema = z.object({
 	id: z.string(),
-	repositoryId: z.string(),
+	projectId: z.string(),
 	commitSha: z.string(),
 	status: deploymentStatusSchema,
 	errorMessage: z.string().nullable(),
@@ -40,7 +46,8 @@ const deploymentSchema = z.object({
 	updatedAt: z.string(),
 	startedAt: z.string().nullable(),
 	completedAt: z.string().nullable(),
-	repository: deploymentRepositorySchema,
+	project: deploymentProjectSchema,
+	repository: deploymentRepositorySchema.nullable(),
 });
 
 // Route definitions
@@ -185,24 +192,32 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
 		with: {
-			repository: true,
+			project: {
+				with: {
+					repository: true,
+					organization: true,
+				},
+			},
 		},
 		limit: 1,
 	});
 
-	if (!deployment || !deployment.repository) {
+	if (!deployment || !deployment.project) {
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
 
-	// Verify user has access to this deployment's repository
-	if (deployment.repository.userId !== user!.id) {
+	// Verify user has access to this deployment's project repository
+	if (
+		deployment.project.repository &&
+		deployment.project.repository.userId !== user!.id
+	) {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
 	return c.json({
 		deployment: {
 			id: deployment.id,
-			repositoryId: deployment.repositoryId,
+			projectId: deployment.projectId,
 			commitSha: deployment.commitSha,
 			status: deployment.status,
 			errorMessage: deployment.errorMessage,
@@ -215,11 +230,18 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 			updatedAt: deployment.updatedAt.toISOString(),
 			startedAt: deployment.startedAt?.toISOString() || null,
 			completedAt: deployment.completedAt?.toISOString() || null,
-			repository: {
-				id: deployment.repository.id,
-				name: deployment.repository.name,
-				fullName: deployment.repository.fullName,
+			project: {
+				id: deployment.project.id,
+				name: deployment.project.name,
+				deploymentUrl: deployment.project.deploymentUrl,
 			},
+			repository: deployment.project.repository
+				? {
+						id: deployment.project.repository.id,
+						name: deployment.project.repository.name,
+						fullName: deployment.project.repository.fullName,
+					}
+				: null,
 		},
 	});
 });
@@ -235,7 +257,7 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 	const limit = Math.min(parseInt(limitStr || "20", 10), 100);
 	const offset = parseInt(offsetStr || "0", 10);
 
-	// Get user's repositories
+	// Get user's repositories to filter projects
 	const userRepos = await db
 		.select({ id: tables.repository.id })
 		.from(tables.repository)
@@ -252,10 +274,10 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 		});
 	}
 
-	// Build where condition
+	// Build where condition - filter by project's repository if repositoryId is provided
 	const whereConditions = repositoryId
 		? and(
-				eq(tables.deployment.repositoryId, repositoryId),
+				eq(tables.project.repositoryId, repositoryId),
 				// Verify user owns this repository
 				eq(tables.repository.userId, user!.id),
 			)
@@ -264,12 +286,17 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 	const deploymentsQuery = db
 		.select({
 			deployment: tables.deployment,
+			project: tables.project,
 			repository: tables.repository,
 		})
 		.from(tables.deployment)
 		.innerJoin(
+			tables.project,
+			eq(tables.deployment.projectId, tables.project.id),
+		)
+		.leftJoin(
 			tables.repository,
-			eq(tables.deployment.repositoryId, tables.repository.id),
+			eq(tables.project.repositoryId, tables.repository.id),
 		)
 		.where(whereConditions)
 		.orderBy(desc(tables.deployment.createdAt))
@@ -281,7 +308,7 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 	return c.json({
 		deployments: deploymentsResult.map((d) => ({
 			id: d.deployment.id,
-			repositoryId: d.deployment.repositoryId,
+			projectId: d.deployment.projectId,
 			commitSha: d.deployment.commitSha,
 			status: d.deployment.status,
 			errorMessage: d.deployment.errorMessage,
@@ -294,11 +321,18 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 			updatedAt: d.deployment.updatedAt.toISOString(),
 			startedAt: d.deployment.startedAt?.toISOString() || null,
 			completedAt: d.deployment.completedAt?.toISOString() || null,
-			repository: {
-				id: d.repository.id,
-				name: d.repository.name,
-				fullName: d.repository.fullName,
+			project: {
+				id: d.project.id,
+				name: d.project.name,
+				deploymentUrl: d.project.deploymentUrl,
 			},
+			repository: d.repository
+				? {
+						id: d.repository.id,
+						name: d.repository.name,
+						fullName: d.repository.fullName,
+					}
+				: null,
 		})),
 		total: deploymentsResult.length,
 		limit,
@@ -314,45 +348,35 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
 		with: {
-			repository: {
+			project: {
 				with: {
-					projects: {
-						where: {
-							status: { ne: "deleted" },
-						},
-					},
+					repository: true,
 				},
 			},
 		},
 		limit: 1,
 	});
 
-	if (!deployment || !deployment.repository) {
+	if (!deployment || !deployment.project) {
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
 
-	// Verify user has access to this deployment's repository
-	if (deployment.repository.userId !== user!.id) {
+	// Verify user has access to this deployment's project repository
+	if (
+		deployment.project.repository &&
+		deployment.project.repository.userId !== user!.id
+	) {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
-	// Find the project associated with this repository
-	const project = deployment.repository.projects[0];
-	if (!project || !project.deploymentUrl) {
-		throw new HTTPException(404, {
-			message: "Project not found for this deployment",
-		});
-	}
-
-	// Create a new deployment with the same commit SHA
 	// Generate deployment-specific URL with short commit SHA
 	const shortCommitSha = deployment.commitSha.substring(0, 7);
-	const deploymentUrl = `${project.deploymentUrl}-${shortCommitSha}`;
+	const deploymentUrl = `${deployment.project.deploymentUrl}-${shortCommitSha}`;
 
 	const newDeployment = await db
 		.insert(tables.deployment)
 		.values({
-			repositoryId: deployment.repositoryId,
+			projectId: deployment.projectId,
 			commitSha: deployment.commitSha,
 			status: "pending",
 			url: deploymentUrl,
@@ -361,7 +385,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 
 	// Publish to deployment queue
 	await publishToQueue(DEPLOYMENT_QUEUE, {
-		repositoryId: deployment.repositoryId,
+		repositoryId: deployment.project.repositoryId,
 		commitSha: deployment.commitSha,
 		deploymentId: newDeployment[0]!.id,
 	});
@@ -383,12 +407,8 @@ deployments.openapi(resolveDeploymentRoute, async (c) => {
 		})
 		.from(tables.deployment)
 		.innerJoin(
-			tables.repository,
-			eq(tables.deployment.repositoryId, tables.repository.id),
-		)
-		.innerJoin(
 			tables.project,
-			eq(tables.repository.id, tables.project.repositoryId),
+			eq(tables.deployment.projectId, tables.project.id),
 		)
 		.where(eq(tables.deployment.url, url))
 		.limit(1);
@@ -417,17 +437,24 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
 		with: {
-			repository: true,
+			project: {
+				with: {
+					repository: true,
+				},
+			},
 		},
 		limit: 1,
 	});
 
-	if (!deployment || !deployment.repository) {
+	if (!deployment || !deployment.project) {
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
 
-	// Verify user has access to this deployment's repository
-	if (deployment.repository.userId !== user!.id) {
+	// Verify user has access to this deployment's project repository
+	if (
+		deployment.project.repository &&
+		deployment.project.repository.userId !== user!.id
+	) {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
