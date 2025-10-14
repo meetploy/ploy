@@ -55,7 +55,7 @@ deploymentsPublic.openapi(resolveDeploymentRoute, async (c) => {
 			.from(tables.deployment)
 			.where(
 				and(
-					eq(tables.deployment.repositoryId, project.repositoryId!),
+					eq(tables.deployment.projectId, project.projectId),
 					eq(tables.deployment.status, "success"),
 				),
 			)
@@ -82,12 +82,8 @@ deploymentsPublic.openapi(resolveDeploymentRoute, async (c) => {
 		})
 		.from(tables.deployment)
 		.innerJoin(
-			tables.repository,
-			eq(tables.deployment.repositoryId, tables.repository.id),
-		)
-		.innerJoin(
 			tables.project,
-			eq(tables.repository.id, tables.project.repositoryId),
+			eq(tables.deployment.projectId, tables.project.id),
 		)
 		.where(
 			and(

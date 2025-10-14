@@ -247,9 +247,9 @@ export const deployment = pgTable(
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		repositoryId: text()
+		projectId: text()
 			.notNull()
-			.references(() => repository.id, { onDelete: "cascade" }),
+			.references(() => project.id, { onDelete: "cascade" }),
 		commitSha: text().notNull(),
 		status: text({
 			enum: [
@@ -273,7 +273,7 @@ export const deployment = pgTable(
 		completedAt: timestamp(),
 	},
 	(table) => [
-		index("deployment_repository_id_idx").on(table.repositoryId),
+		index("deployment_project_id_idx").on(table.projectId),
 		index("deployment_commit_sha_idx").on(table.commitSha),
 		index("deployment_status_idx").on(table.status),
 		index("deployment_created_at_idx").on(table.createdAt),

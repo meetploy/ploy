@@ -172,9 +172,11 @@ export default function DeploymentsPage() {
 												{deployment.commitSha.substring(0, 7)}
 											</span>
 										</div>
-										<p className="mt-2 text-sm text-muted-foreground">
-											{deployment.repository.fullName}
-										</p>
+										{deployment.repository && (
+											<p className="mt-2 text-sm text-muted-foreground">
+												{deployment.repository.fullName}
+											</p>
+										)}
 										{deployment.errorMessage && (
 											<p className="mt-2 text-sm text-red-600 dark:text-red-400">
 												{deployment.errorMessage}

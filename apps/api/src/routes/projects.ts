@@ -257,33 +257,31 @@ projects.openapi(updateProject, async (c) => {
 		updateData.deploymentUrl = deploymentUrl;
 
 		// Update all deployments for this project to use the new URL
-		if (project.repositoryId) {
-			// Get all deployments for this repository
-			const deployments = await db.query.deployment.findMany({
-				where: {
-					repositoryId: {
-						eq: project.repositoryId,
-					},
+		// Get all deployments for this project
+		const deployments = await db.query.deployment.findMany({
+			where: {
+				projectId: {
+					eq: id,
 				},
-			});
+			},
+		});
 
-			// Update each deployment URL with the new base name + commit SHA
-			for (const dep of deployments) {
-				const shortCommitSha = dep.commitSha.substring(0, 7);
-				const newDeploymentUrl = `${deploymentUrl}-${shortCommitSha}`;
+		// Update each deployment URL with the new base name + commit SHA
+		for (const dep of deployments) {
+			const shortCommitSha = dep.commitSha.substring(0, 7);
+			const newDeploymentUrl = `${deploymentUrl}-${shortCommitSha}`;
 
-				await db
-					.update(tables.deployment)
-					.set({ url: newDeploymentUrl })
-					.where(eq(tables.deployment.id, dep.id));
-			}
-
-			logger.info("Updated deployment URLs for project", {
-				projectId: id,
-				newDeploymentUrl: deploymentUrl,
-				deploymentsUpdated: deployments.length,
-			});
+			await db
+				.update(tables.deployment)
+				.set({ url: newDeploymentUrl })
+				.where(eq(tables.deployment.id, dep.id));
 		}
+
+		logger.info("Updated deployment URLs for project", {
+			projectId: id,
+			newDeploymentUrl: deploymentUrl,
+			deploymentsUpdated: deployments.length,
+		});
 	}
 
 	const [updatedProject] = await db
@@ -506,7 +504,7 @@ projects.openapi(createProject, async (c) => {
 
 						// Create pending deployment
 						const deploymentId = await createPendingDeployment(
-							internalRepositoryId,
+							newProject.id,
 							commitSha,
 							deploymentUrl!,
 						);
@@ -921,7 +919,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 
 				// Create pending deployment
 				const deploymentId = await createPendingDeployment(
-					repository.id,
+					newProject.id,
 					commitSha,
 					deploymentUrl,
 				);

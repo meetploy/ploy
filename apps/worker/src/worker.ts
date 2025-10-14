@@ -73,22 +73,12 @@ async function createCommitStatus(
 async function performDeployment(
 	repositoryId: string,
 	deploymentId: string,
+	projectId: string,
+	projectKind: "static" | "dynamic",
 ): Promise<{ uploadedFiles: number; baseUrl: string }> {
 	logger.info("Starting deployment", { repositoryId });
 
-	const project = await db.query.project.findFirst({
-		where: {
-			repositoryId: {
-				eq: repositoryId,
-			},
-		},
-	});
-
-	if (!project) {
-		throw new Error(`Project not found for repository: ${repositoryId}`);
-	}
-
-	const isDynamic = project.kind === "dynamic";
+	const isDynamic = projectKind === "dynamic";
 
 	let buildResult;
 	if (isDynamic) {
@@ -126,7 +116,7 @@ async function performDeployment(
 
 	const uploadResult = await uploadToS3(
 		buildResult.outputDir,
-		project.id,
+		projectId,
 		deploymentId,
 	);
 
@@ -287,15 +277,27 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		logger.info("Lock acquired for deployment", { deploymentId });
 
-		// Get repository info
-		const [repository] = await db
-			.select()
-			.from(tables.repository)
-			.where(eq(tables.repository.id, repositoryId))
-			.limit(1);
+		// Get deployment and project info
+		const [deployment] = await db.query.deployment.findMany({
+			where: { id: { eq: deploymentId } },
+			with: {
+				project: {
+					with: {
+						repository: true,
+					},
+				},
+			},
+			limit: 1,
+		});
 
+		if (!deployment || !deployment.project) {
+			logger.error("Deployment or project not found", { deploymentId });
+			return;
+		}
+
+		const repository = deployment.project.repository;
 		if (!repository) {
-			logger.error("Repository not found for deployment", { repositoryId });
+			logger.error("Repository not found for deployment", { deploymentId });
 			return;
 		}
 
@@ -339,7 +341,12 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		await countRepositoryFiles(repositoryId, deploymentId);
 
 		// Perform deployment
-		await performDeployment(repositoryId, deploymentId);
+		await performDeployment(
+			repositoryId,
+			deploymentId,
+			deployment.project.id,
+			deployment.project.kind,
+		);
 
 		// Mark status check as successful
 		await createCommitStatus(

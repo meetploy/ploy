@@ -1036,7 +1036,7 @@ export interface paths {
                         "application/json": {
                             deployment: {
                                 id: string;
-                                repositoryId: string;
+                                projectId: string;
                                 commitSha: string;
                                 /** @enum {string} */
                                 status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure";
@@ -1050,11 +1050,16 @@ export interface paths {
                                 updatedAt: string;
                                 startedAt: string | null;
                                 completedAt: string | null;
+                                project: {
+                                    id: string;
+                                    name: string;
+                                    deploymentUrl: string;
+                                };
                                 repository: {
                                     id: string;
                                     name: string;
                                     fullName: string;
-                                };
+                                } | null;
                             };
                         };
                     };
@@ -1098,7 +1103,7 @@ export interface paths {
                         "application/json": {
                             deployments: {
                                 id: string;
-                                repositoryId: string;
+                                projectId: string;
                                 commitSha: string;
                                 /** @enum {string} */
                                 status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure";
@@ -1112,11 +1117,16 @@ export interface paths {
                                 updatedAt: string;
                                 startedAt: string | null;
                                 completedAt: string | null;
+                                project: {
+                                    id: string;
+                                    name: string;
+                                    deploymentUrl: string;
+                                };
                                 repository: {
                                     id: string;
                                     name: string;
                                     fullName: string;
-                                };
+                                } | null;
                             }[];
                             total: number;
                             limit: number;

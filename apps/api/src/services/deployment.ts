@@ -58,7 +58,7 @@ export async function generateProjectDeploymentUrl(
 }
 
 export async function createPendingDeployment(
-	repositoryId: string,
+	projectId: string,
 	commitSha: string,
 	baseDeploymentUrl: string,
 ): Promise<string> {
@@ -70,7 +70,7 @@ export async function createPendingDeployment(
 		const [deployment] = await db
 			.insert(tables.deployment)
 			.values({
-				repositoryId,
+				projectId,
 				commitSha,
 				status: "pending",
 				url: deploymentUrl,
@@ -80,7 +80,7 @@ export async function createPendingDeployment(
 
 		logger.info("Created pending deployment", {
 			deploymentId: deployment.id,
-			repositoryId,
+			projectId,
 			commitSha,
 			url: deploymentUrl,
 		});
