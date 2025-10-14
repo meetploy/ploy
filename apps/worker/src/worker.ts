@@ -24,7 +24,7 @@ import {
 import { buildDocumentation, cleanupBuildDirectory } from "./services/build.js";
 import { uploadToS3 } from "./services/upload.js";
 
-const LOCK_DURATION_MINUTES = 5;
+const LOCK_DURATION_MINUTES = 10;
 
 interface DeploymentJob {
 	repositoryId: string;
@@ -272,7 +272,21 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		deploymentId,
 	});
 
+	const lockKey = `deployment:${deploymentId}`;
+	let lockAcquired = false;
+
 	try {
+		// Try to acquire lock for this deployment
+		lockAcquired = await acquireLock(lockKey);
+		if (!lockAcquired) {
+			logger.info("Deployment is already being processed by another worker", {
+				deploymentId,
+			});
+			return;
+		}
+
+		logger.info("Lock acquired for deployment", { deploymentId });
+
 		// Get repository info
 		const [repository] = await db
 			.select()
@@ -423,6 +437,19 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		}
 
 		throw error;
+	} finally {
+		// Always release the lock if it was acquired
+		if (lockAcquired) {
+			try {
+				await releaseLock(lockKey);
+				logger.info("Lock released for deployment", { deploymentId });
+			} catch (lockError) {
+				logger.error(
+					"Failed to release lock for deployment",
+					lockError instanceof Error ? lockError : new Error(String(lockError)),
+				);
+			}
+		}
 	}
 }
 
@@ -474,7 +501,7 @@ export async function acquireLock(key: string): Promise<boolean> {
 	}
 }
 
-async function _releaseLock(key: string): Promise<void> {
+export async function releaseLock(key: string): Promise<void> {
 	await db.delete(tables.lock).where(eq(tables.lock.key, key));
 }
 
