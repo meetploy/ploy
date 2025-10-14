@@ -305,7 +305,7 @@ export default function Dashboard() {
 									className="w-full justify-start"
 								>
 									<a
-										href={lastDeployment.url}
+										href={`https://${lastDeployment.url}.ploy.localtest.me`}
 										target="_blank"
 										rel="noopener noreferrer"
 									>
