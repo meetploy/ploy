@@ -55,7 +55,7 @@ export default function DeploymentDetailPage() {
 	const [isRetrying, setIsRetrying] = useState(false);
 	const logsContainerRef = useRef<HTMLDivElement>(null);
 
-	// Fetch deployment with auto-refresh every 5s
+	// Fetch deployment with auto-refresh only when in progress
 	const { data, isLoading } = api.useQuery(
 		"get",
 		"/deployments/{deploymentId}",
@@ -67,11 +67,25 @@ export default function DeploymentDetailPage() {
 			},
 		},
 		{
-			refetchInterval: 5000,
+			refetchInterval: (query) => {
+				const status = query.state.data?.deployment.status;
+				const isInProgress =
+					status === "pending" ||
+					status === "syncing" ||
+					status === "building" ||
+					status === "uploading";
+				return isInProgress ? 1000 : false;
+			},
 		},
 	);
 
-	// Fetch deployment logs
+	const isInProgress =
+		data?.deployment.status === "pending" ||
+		data?.deployment.status === "syncing" ||
+		data?.deployment.status === "building" ||
+		data?.deployment.status === "uploading";
+
+	// Fetch deployment logs - refresh every 1s only if in progress
 	const { data: logsData, isLoading: logsLoading } = api.useQuery(
 		"get",
 		"/deployments/{deploymentId}/logs",
@@ -83,7 +97,7 @@ export default function DeploymentDetailPage() {
 			},
 		},
 		{
-			refetchInterval: 5000,
+			refetchInterval: isInProgress ? 1000 : false,
 		},
 	);
 
