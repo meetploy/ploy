@@ -558,6 +558,26 @@ githubWebhook.post("/webhook", async (c) => {
 					const [owner, repo] = repository.fullName.split("/");
 					const commitSha = pushPayload.after;
 
+					// Find the project associated with this repository
+					const [project] = await db
+						.select()
+						.from(tables.project)
+						.where(
+							and(
+								eq(tables.project.repositoryId, repositoryId),
+								eq(tables.project.status, "active"),
+							),
+						)
+						.limit(1);
+
+					if (!project || !project.deploymentUrl) {
+						logger.warn("No active project found for push event", {
+							repositoryId,
+							commitSha,
+						});
+						break;
+					}
+
 					let deploymentId: string | undefined;
 
 					try {
@@ -565,6 +585,7 @@ githubWebhook.post("/webhook", async (c) => {
 						deploymentId = await createPendingDeployment(
 							repositoryId,
 							commitSha,
+							project.deploymentUrl,
 						);
 
 						// Create pending status check

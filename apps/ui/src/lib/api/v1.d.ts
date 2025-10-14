@@ -143,7 +143,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Project ID resolved from deployment URL */
+                /** @description Project ID and deployment ID resolved from deployment URL */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -151,6 +151,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             projectId: string;
+                            deploymentId: string;
                         };
                     };
                 };
@@ -592,6 +593,7 @@ export interface paths {
                         description?: string;
                         /** @enum {string} */
                         visibility?: "public" | "private";
+                        deploymentUrl?: string;
                     };
                 };
             };

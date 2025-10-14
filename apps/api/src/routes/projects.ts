@@ -3,7 +3,10 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { createPendingDeployment } from "@/services/deployment.js";
+import {
+	createPendingDeployment,
+	generateProjectDeploymentUrl,
+} from "@/services/deployment.js";
 
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
 import { db, eq, getGitHubToken, tables } from "@ploy/db";
@@ -47,6 +50,15 @@ const updateProjectSchema = z.object({
 	name: z.string().min(1).max(255).optional(),
 	description: z.string().optional(),
 	visibility: z.enum(["public", "private"]).optional(),
+	deploymentUrl: z
+		.string()
+		.regex(
+			/^[a-z0-9-]+$/,
+			"Deployment URL must contain only lowercase letters, numbers, and hyphens",
+		)
+		.min(3)
+		.max(63)
+		.optional(),
 });
 
 const getProject = createRoute({
@@ -175,7 +187,7 @@ projects.openapi(updateProject, async (c) => {
 	}
 
 	const { id } = c.req.param();
-	const { name, description, visibility } = c.req.valid("json");
+	const { name, description, visibility, deploymentUrl } = c.req.valid("json");
 
 	const userOrgs = await db.query.userOrganization.findMany({
 		where: {
@@ -219,6 +231,57 @@ projects.openapi(updateProject, async (c) => {
 
 	if (visibility !== undefined) {
 		updateData.visibility = visibility;
+	}
+
+	if (deploymentUrl !== undefined) {
+		// Check if deployment URL is already taken by another project
+		const existingProject = await db.query.project.findFirst({
+			where: {
+				deploymentUrl: {
+					eq: deploymentUrl,
+				},
+				id: {
+					ne: id,
+				},
+			},
+		});
+
+		if (existingProject) {
+			throw new HTTPException(409, {
+				message: "This deployment URL is already taken by another project",
+			});
+		}
+
+		updateData.deploymentUrl = deploymentUrl;
+
+		// Update all deployments for this project to use the new URL
+		if (project.repositoryId) {
+			// Get all deployments for this repository
+			const deployments = await db.query.deployment.findMany({
+				where: {
+					repositoryId: {
+						eq: project.repositoryId,
+					},
+				},
+			});
+
+			// Update each deployment URL with the new base name + commit SHA
+			for (const dep of deployments) {
+				const shortCommitSha = dep.commitSha.substring(0, 7);
+				const newDeploymentUrl = `${deploymentUrl}-${shortCommitSha}`;
+
+				await db
+					.update(tables.deployment)
+					.set({ url: newDeploymentUrl })
+					.where(eq(tables.deployment.id, dep.id));
+			}
+
+			logger.info("Updated deployment URLs for project", {
+				projectId: id,
+				newDeploymentUrl: deploymentUrl,
+				deploymentsUpdated: deployments.length,
+			});
+		}
 	}
 
 	const [updatedProject] = await db
@@ -342,6 +405,7 @@ projects.openapi(createProject, async (c) => {
 
 	// Handle repository linking if repositoryId is provided
 	let internalRepositoryId = null;
+	let deploymentUrl = null;
 	if (repositoryId) {
 		// repositoryId is actually the GitHub repo ID, we need to find our internal ID
 		const repository = await db.query.repository.findFirst({
@@ -381,6 +445,8 @@ projects.openapi(createProject, async (c) => {
 		}
 
 		internalRepositoryId = repository.id;
+		// Generate deployment URL from repository name
+		deploymentUrl = await generateProjectDeploymentUrl(repository.name);
 	}
 
 	const [newProject] = await db
@@ -391,6 +457,7 @@ projects.openapi(createProject, async (c) => {
 			repositoryId: internalRepositoryId,
 			description: description || null,
 			visibility,
+			deploymentUrl,
 		})
 		.returning();
 
@@ -429,6 +496,7 @@ projects.openapi(createProject, async (c) => {
 						const deploymentId = await createPendingDeployment(
 							internalRepositoryId,
 							commitSha,
+							deploymentUrl!,
 						);
 
 						await publishToQueue(DEPLOYMENT_QUEUE, {
@@ -802,6 +870,9 @@ projects.openapi(createDocumentationProject, async (c) => {
 		});
 	}
 
+	// Generate deployment URL from repository name
+	const deploymentUrl = await generateProjectDeploymentUrl(repository.name);
+
 	const [newProject] = await db
 		.insert(tables.project)
 		.values({
@@ -811,6 +882,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 			description: description || null,
 			visibility,
 			kind,
+			deploymentUrl,
 		})
 		.returning();
 
@@ -839,6 +911,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 				const deploymentId = await createPendingDeployment(
 					repository.id,
 					commitSha,
+					deploymentUrl,
 				);
 
 				await publishToQueue(DEPLOYMENT_QUEUE, {
