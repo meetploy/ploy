@@ -22,18 +22,46 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 			.where(and(eq(account.userId, userId), eq(account.providerId, "github")))
 			.limit(1);
 
-		if (!accountRecord?.refreshToken) {
-			logger.error("No GitHub refresh token found for user", { userId });
-			return accountRecord?.accessToken || null;
+		if (!accountRecord?.accessToken) {
+			logger.error("No GitHub account found for user", { userId });
+			return null;
+		}
+
+		// Check if token is still valid (with 5 minute buffer)
+		const now = new Date();
+		const bufferMs = 5 * 60 * 1000; // 5 minutes
+		const isExpired =
+			accountRecord.accessTokenExpiresAt &&
+			accountRecord.accessTokenExpiresAt.getTime() - bufferMs < now.getTime();
+
+		// If token is not expired, return it
+		if (!isExpired && accountRecord.accessToken) {
+			return accountRecord.accessToken;
+		}
+
+		// Token is expired or about to expire, try to refresh
+		if (!accountRecord.refreshToken) {
+			logger.warn("GitHub token expired and no refresh token available", {
+				userId,
+			});
+			// Return the token anyway, GitHub might still accept it
+			return accountRecord.accessToken;
 		}
 
 		const clientId = process.env.GITHUB_CLIENT_ID;
 		const clientSecret = process.env.GITHUB_CLIENT_SECRET;
 
 		if (!clientId || !clientSecret) {
-			logger.error("GitHub OAuth credentials not configured");
-			return accountRecord?.accessToken || null;
+			logger.warn(
+				"GitHub OAuth credentials not configured, using existing token",
+				{
+					userId,
+				},
+			);
+			return accountRecord.accessToken;
 		}
+
+		logger.info("Refreshing expired GitHub token", { userId });
 
 		const response = await fetch(
 			"https://github.com/login/oauth/access_token",
@@ -53,18 +81,22 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 		);
 
 		if (!response.ok) {
+			const responseText = await response.text();
 			logger.error("Failed to refresh GitHub token", {
+				userId,
 				status: response.status,
 				statusText: response.statusText,
+				response: responseText,
 			});
-			return accountRecord?.accessToken || null;
+			// Return old token as fallback
+			return accountRecord.accessToken;
 		}
 
 		const data = (await response.json()) as GitHubTokenResponse;
 
 		if (!data.access_token) {
-			logger.error("No access token in refresh response");
-			return accountRecord?.accessToken || null;
+			logger.error("No access token in refresh response", { userId });
+			return accountRecord.accessToken;
 		}
 
 		const expiresAt = data.expires_in
