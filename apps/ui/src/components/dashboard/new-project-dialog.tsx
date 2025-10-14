@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Loader2 } from "lucide-react";
+import { Plus, Loader2, Settings } from "lucide-react";
 import { useState } from "react";
 
 import { RepositorySelector } from "@/components/repository/repository-selector";
@@ -16,6 +16,7 @@ import { Input } from "@/lib/components/input";
 import { Label } from "@/lib/components/label";
 import { Separator } from "@/lib/components/separator";
 import { toast } from "@/lib/components/use-toast";
+import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 
 import type { Organization, Project } from "@/lib/types";
@@ -58,6 +59,7 @@ export function NewProjectDialog({
 
 	const queryClient = useQueryClient();
 	const api = useApi();
+	const config = useAppConfig();
 	const createRepoMutation = api.useMutation("post", "/github/repositories");
 
 	const createProjectMutation = api.useMutation(
@@ -198,6 +200,10 @@ export function NewProjectDialog({
 		}
 	};
 
+	const getGitHubAppInstallUrl = () => {
+		return `https://github.com/apps/${config.githubAppName}/installations/new`;
+	};
+
 	return (
 		<Dialog
 			open={isOpen}
@@ -317,58 +323,72 @@ export function NewProjectDialog({
 					</div>
 
 					<DialogFooter className="pt-4 border-t mt-4">
-						{isCreatingNewRepo ? (
-							<>
-								<Button
-									type="button"
-									variant="ghost"
-									onClick={() => {
-										setIsCreatingNewRepo(false);
-										setNewRepoData({
-											name: "",
-											description: "",
-											private: false,
-										});
-									}}
-									disabled={
-										createRepoMutation.isPending ||
-										createProjectMutation.isPending
-									}
-								>
-									Back
-								</Button>
-								<Button
-									onClick={handleCreateNewRepo}
-									disabled={
-										createRepoMutation.isPending ||
-										createProjectMutation.isPending ||
-										!newRepoData.name.trim()
-									}
-								>
-									{createRepoMutation.isPending ||
-									createProjectMutation.isPending ? (
-										<>
-											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-											Creating...
-										</>
-									) : (
-										"Create Repository & Project"
-									)}
-								</Button>
-							</>
-						) : (
+						<div className="flex items-center justify-between w-full">
 							<Button
 								type="button"
 								variant="ghost"
-								onClick={() => {
-									setIsOpen(false);
-									setSelectedRepository(null);
-								}}
-								disabled={createProjectMutation.isPending}
+								size="sm"
+								onClick={() => window.open(getGitHubAppInstallUrl(), "_blank")}
+								className="text-muted-foreground hover:text-foreground"
 							>
-								Cancel
+								<Settings className="mr-2 h-4 w-4" />
+								Configure GitHub App
 							</Button>
-						)}
+							<div className="flex gap-2">
+								{isCreatingNewRepo ? (
+									<>
+										<Button
+											type="button"
+											variant="ghost"
+											onClick={() => {
+												setIsCreatingNewRepo(false);
+												setNewRepoData({
+													name: "",
+													description: "",
+													private: false,
+												});
+											}}
+											disabled={
+												createRepoMutation.isPending ||
+												createProjectMutation.isPending
+											}
+										>
+											Back
+										</Button>
+										<Button
+											onClick={handleCreateNewRepo}
+											disabled={
+												createRepoMutation.isPending ||
+												createProjectMutation.isPending ||
+												!newRepoData.name.trim()
+											}
+										>
+											{createRepoMutation.isPending ||
+											createProjectMutation.isPending ? (
+												<>
+													<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+													Creating...
+												</>
+											) : (
+												"Create Repository & Project"
+											)}
+										</Button>
+									</>
+								) : (
+									<Button
+										type="button"
+										variant="ghost"
+										onClick={() => {
+											setIsOpen(false);
+											setSelectedRepository(null);
+										}}
+										disabled={createProjectMutation.isPending}
+									>
+										Cancel
+									</Button>
+								)}
+							</div>
+						</div>
 					</DialogFooter>
 				</div>
 			</DialogContent>
