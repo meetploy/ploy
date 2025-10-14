@@ -521,6 +521,7 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
+                                deploymentUrl: string | null;
                             };
                         };
                     };
@@ -618,6 +619,7 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
+                                deploymentUrl: string | null;
                             };
                         };
                     };
@@ -696,6 +698,7 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
+                                deploymentUrl: string | null;
                             };
                         };
                     };
@@ -780,6 +783,7 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
+                                deploymentUrl: string | null;
                             };
                         };
                     };
@@ -1413,6 +1417,7 @@ export interface paths {
                                 visibility: "public" | "private";
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
+                                deploymentUrl: string | null;
                             }[];
                         };
                     };

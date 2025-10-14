@@ -280,7 +280,7 @@ export default function DeploymentDetailPage() {
 						<div className="border-t pt-4">
 							<h2 className="text-lg font-semibold mb-3">Deployment URL</h2>
 							<a
-								href={deployment.url}
+								href={`https://${deployment.url}`}
 								target="_blank"
 								rel="noopener noreferrer"
 								className="text-blue-600 dark:text-blue-400 hover:underline break-all"

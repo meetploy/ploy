@@ -9,10 +9,7 @@ import {
 } from "@/lib/components/card";
 
 import { ArchiveProjectSettingsRsc } from "./_components/archive-project-rsc";
-import { CachingSettingsRsc } from "./_components/caching-settings-rsc";
-import { ProjectModeSettingsRsc } from "./_components/project-mode-settings-rsc";
-import { CachingSettingsSkeleton } from "./_skeletons/caching-settings-skeleton";
-import { ProjectModeSkeleton } from "./_skeletons/project-mode-skeleton";
+import { DeploymentUrlSettingsRsc } from "./_components/deployment-url-settings-rsc";
 
 export default async function PreferencesPage({
 	params,
@@ -30,28 +27,14 @@ export default async function PreferencesPage({
 				<div className="space-y-6">
 					<Card>
 						<CardHeader>
-							<CardTitle>Project Mode</CardTitle>
+							<CardTitle>Deployment URL</CardTitle>
 							<CardDescription>
-								Configure how your organization handles projects
+								Configure the base URL for all deployments in this project
 							</CardDescription>
 						</CardHeader>
 						<CardContent>
-							<Suspense fallback={<ProjectModeSkeleton />}>
-								<ProjectModeSettingsRsc orgId={orgId} projectId={projectId} />
-							</Suspense>
-						</CardContent>
-					</Card>
-
-					<Card>
-						<CardHeader>
-							<CardTitle>Caching</CardTitle>
-							<CardDescription>
-								Configure caching settings for your API requests
-							</CardDescription>
-						</CardHeader>
-						<CardContent>
-							<Suspense fallback={<CachingSettingsSkeleton />}>
-								<CachingSettingsRsc _orgId={orgId} projectId={projectId} />
+							<Suspense fallback={<div>Loading...</div>}>
+								<DeploymentUrlSettingsRsc projectId={projectId} />
 							</Suspense>
 						</CardContent>
 					</Card>

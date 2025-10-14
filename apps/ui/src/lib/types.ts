@@ -16,6 +16,7 @@ export interface Project {
 	description: string | null;
 	visibility: "public" | "private";
 	status: "active" | "inactive" | "deleted" | null;
+	deploymentUrl: string | null;
 }
 
 export interface Repository {
