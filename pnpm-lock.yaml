@@ -488,6 +488,9 @@ importers:
       better-auth:
         specifier: 1.2.7
         version: 1.2.7
+      dotenv:
+        specifier: 16.5.0
+        version: 16.5.0
       ioredis:
         specifier: 5.8.0
         version: 5.8.0
