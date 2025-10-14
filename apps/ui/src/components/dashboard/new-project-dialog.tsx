@@ -124,9 +124,7 @@ export function NewProjectDialog({
 					name: repository.name,
 					organizationId: selectedOrganization.id,
 					repositoryId: repository.id.toString(),
-					description:
-						repository.description ||
-						`Documentation for ${repository.full_name}`,
+					description: repository.description || repository.full_name,
 					visibility: repository.private ? "private" : "public",
 				},
 			});
@@ -178,9 +176,7 @@ export function NewProjectDialog({
 						name: repoResult.name,
 						organizationId: selectedOrganization.id,
 						repositoryId: repoResult.githubId.toString(),
-						description:
-							repoResult.description ||
-							`Documentation for ${repoResult.fullName}`,
+						description: repoResult.description || repoResult.fullName,
 						visibility: repoResult.private ? "private" : "public",
 					},
 				});

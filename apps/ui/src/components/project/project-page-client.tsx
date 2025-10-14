@@ -140,10 +140,8 @@ export function ProjectPageClient({
 				{/* Documentation Status */}
 				<Card>
 					<CardHeader>
-						<CardTitle>Documentation Status</CardTitle>
-						<CardDescription>
-							Current status of your documentation project
-						</CardDescription>
+						<CardTitle>Status</CardTitle>
+						<CardDescription>Current status of your project</CardDescription>
 					</CardHeader>
 					<CardContent>
 						<div className="space-y-4">
@@ -171,9 +169,7 @@ export function ProjectPageClient({
 				<Card>
 					<CardHeader>
 						<CardTitle>Quick Actions</CardTitle>
-						<CardDescription>
-							Common tasks for your documentation project
-						</CardDescription>
+						<CardDescription>Common tasks for your project</CardDescription>
 					</CardHeader>
 					<CardContent>
 						<div className="space-y-2">
@@ -183,7 +179,7 @@ export function ProjectPageClient({
 								className="w-full justify-start"
 							>
 								<BookOpen className="h-4 w-4 mr-2" />
-								Browse Documentation
+								Browse
 							</Button>
 							<Button
 								variant="outline"
@@ -218,7 +214,7 @@ export function ProjectPageClient({
 			{/* Documentation Files */}
 			<Card className="mt-6">
 				<CardHeader>
-					<CardTitle>Documentation Files</CardTitle>
+					<CardTitle>Files</CardTitle>
 					<CardDescription>
 						Files from your connected repository
 					</CardDescription>
