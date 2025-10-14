@@ -1,9 +1,10 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 
-import { apiAuth } from "@ploy/auth";
+import { apiAuth } from "./config.js";
 
 import type { ServerTypes } from "@/vars.js";
 
+// Create a Hono app for auth routes
 export const authHandler = new OpenAPIHono<ServerTypes>();
 
 authHandler.use("*", async (c, next) => {

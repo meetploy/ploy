@@ -25,17 +25,19 @@
 		"@octokit/webhooks-types": "7.6.1",
 		"@opentelemetry/api": "1.9.0",
 		"@opentelemetry/sdk-node": "0.205.0",
-		"@ploy/auth": "workspace:*",
 		"@ploy/cache": "workspace:*",
 		"@ploy/db": "workspace:*",
 		"@ploy/instrumentation": "workspace:*",
 		"@ploy/logger": "workspace:*",
 		"@ploy/shared": "workspace:*",
 		"bcrypt-ts": "7.0.0",
+		"better-auth": "1.2.7",
 		"dotenv": "16.5.0",
 		"drizzle-zod": "0.7.1",
 		"hono": "^4.9.7",
 		"hono-openapi": "^0.4.6",
+		"ioredis": "5.8.0",
+		"nodemailer": "^7.0.5",
 		"openai": "^5.19.1",
 		"posthog-node": "5.8.2",
 		"stripe": "18.1.1",
@@ -43,5 +45,7 @@
 		"zod": "3.25.75",
 		"zod-openapi": "^4.2.4"
 	},
-	"devDependencies": {}
+	"devDependencies": {
+		"@types/nodemailer": "7.0.1"
+	}
 }

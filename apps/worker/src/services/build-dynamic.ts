@@ -4,8 +4,7 @@ import { join } from "path";
 import { execStream } from "@/utils/exec-stream.js";
 import { detectPackageManager } from "@/utils/lockfile-detector.js";
 
-import { getGitHubToken } from "@ploy/auth";
-import { db, eq, tables } from "@ploy/db";
+import { and, db, eq, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 async function addLogEntry(
@@ -33,6 +32,29 @@ interface BuildResult {
 	outputDir: string;
 	success: boolean;
 	error?: string;
+}
+
+async function getGitHubToken(userId: string): Promise<string | null> {
+	try {
+		const [account] = await db
+			.select()
+			.from(tables.account)
+			.where(
+				and(
+					eq(tables.account.userId, userId),
+					eq(tables.account.providerId, "github"),
+				),
+			)
+			.limit(1);
+
+		return account?.accessToken || null;
+	} catch (error) {
+		logger.error(
+			"Failed to get GitHub token",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return null;
+	}
 }
 
 async function detectNextJsProject(projectDir: string): Promise<boolean> {

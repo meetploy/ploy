@@ -1,6 +1,5 @@
 import { serve, type ServerType } from "@hono/node-server";
 
-import { redisClient } from "@ploy/auth";
 import { closeDatabase, runMigrations } from "@ploy/db";
 import {
 	initializeInstrumentation,
@@ -8,6 +7,7 @@ import {
 } from "@ploy/instrumentation";
 import { logger } from "@ploy/logger";
 
+import { redisClient } from "./auth/config.js";
 import { app } from "./index.js";
 import { sendInstallationBeacon } from "./lib/beacon.js";
 

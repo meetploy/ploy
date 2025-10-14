@@ -6,7 +6,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { createAuthMiddleware } from "better-auth/api";
 import { passkey } from "better-auth/plugins/passkey";
 import { Redis } from "ioredis";
-import * as nodemailer from "nodemailer";
+import nodemailer from "nodemailer";
 
 import { db, eq, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";

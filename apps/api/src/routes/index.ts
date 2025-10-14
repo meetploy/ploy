@@ -1,6 +1,6 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 
-import { apiAuth as auth } from "@ploy/auth";
+import { apiAuth as auth } from "@/auth/config.js";
 
 import { deployments } from "./deployments.js";
 import { github } from "./github.js";

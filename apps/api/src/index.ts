@@ -7,7 +7,6 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { redisClient } from "@ploy/auth";
 import { db } from "@ploy/db";
 import {
 	createHonoRequestLogger,
@@ -16,6 +15,7 @@ import {
 import { logger } from "@ploy/logger";
 import { HealthChecker } from "@ploy/shared";
 
+import { redisClient } from "./auth/config.js";
 import { authHandler } from "./auth/handler.js";
 import { tracingMiddleware } from "./middleware/tracing.js";
 import { beacon } from "./routes/beacon.js";
