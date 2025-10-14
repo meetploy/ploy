@@ -6,6 +6,7 @@ export * from "./schema.js";
 export * from "./types.js";
 export * from "./migrate.js";
 export * from "./relations.js";
+export * from "./github.js";
 
 export * from "drizzle-orm";
 

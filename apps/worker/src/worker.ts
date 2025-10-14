@@ -11,6 +11,7 @@ import {
 	closeDatabase,
 	db,
 	eq,
+	getGitHubToken,
 	lt,
 	tables,
 } from "@ploy/db";
@@ -30,29 +31,6 @@ interface DeploymentJob {
 	commitSha: string;
 	deploymentId: string;
 	commits?: any[];
-}
-
-async function getGitHubToken(userId: string): Promise<string | null> {
-	try {
-		const [account] = await db
-			.select()
-			.from(tables.account)
-			.where(
-				and(
-					eq(tables.account.userId, userId),
-					eq(tables.account.providerId, "github"),
-				),
-			)
-			.limit(1);
-
-		return account?.accessToken || null;
-	} catch (error) {
-		logger.error(
-			"Failed to get GitHub token",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-		return null;
-	}
 }
 
 async function createCommitStatus(

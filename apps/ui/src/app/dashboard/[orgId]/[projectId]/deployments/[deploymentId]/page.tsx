@@ -335,7 +335,7 @@ export default function DeploymentDetailPage() {
 							</h2>
 							<div
 								ref={logsContainerRef}
-								className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[600px] overflow-y-auto"
+								className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto"
 							>
 								{logsLoading ? (
 									<div className="text-sm text-gray-400">Loading logs...</div>
