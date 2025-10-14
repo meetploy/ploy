@@ -160,7 +160,7 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker
 
 # Worker runtime stage
 FROM runtime AS worker
-RUN apt update && apt install -y git
+RUN apt update && apt install -y git rsync
 WORKDIR /app
 COPY --from=worker-prep /app/worker-dist ./
 COPY --from=base-builder /app/.tool-versions ./
