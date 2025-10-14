@@ -4,6 +4,7 @@ import { Webhooks } from "@octokit/webhooks";
 
 import { createPendingDeployment } from "@/services/deployment.js";
 
+import { getGitHubToken } from "@ploy/auth";
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
 import { and, db, eq, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
@@ -21,29 +22,6 @@ const webhooks = new Webhooks({
 });
 
 export const githubWebhook = new OpenAPIHono<ServerTypes>();
-
-const getGitHubToken = async (userId: string): Promise<string | null> => {
-	try {
-		const [account] = await db
-			.select()
-			.from(tables.account)
-			.where(
-				and(
-					eq(tables.account.userId, userId),
-					eq(tables.account.providerId, "github"),
-				),
-			)
-			.limit(1);
-
-		return account?.accessToken || null;
-	} catch (error) {
-		logger.error(
-			"Failed to get GitHub token",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-		return null;
-	}
-};
 
 async function findUserByRepository(
 	repositoryId: number,
@@ -581,9 +559,11 @@ githubWebhook.post("/webhook", async (c) => {
 					const [owner, repo] = repository.fullName.split("/");
 					const commitSha = pushPayload.after;
 
+					let deploymentId: string | undefined;
+
 					try {
 						// Create pending deployment
-						const deploymentId = await createPendingDeployment(
+						deploymentId = await createPendingDeployment(
 							repositoryId,
 							commitSha,
 						);
@@ -637,6 +617,36 @@ githubWebhook.post("/webhook", async (c) => {
 									? statusError
 									: new Error(String(statusError)),
 							);
+
+							// Ensure deployment is marked as failure when commit status update fails
+							if (deploymentId) {
+								try {
+									await db
+										.update(tables.deployment)
+										.set({
+											status: "failure",
+											errorMessage:
+												error instanceof Error ? error.message : String(error),
+											completedAt: new Date(),
+										})
+										.where(eq(tables.deployment.id, deploymentId));
+
+									logger.info(
+										"Deployment marked as failure after commit status update failure",
+										{
+											deploymentId,
+											repositoryId,
+										},
+									);
+								} catch (dbError) {
+									logger.error(
+										"Failed to mark deployment as failure",
+										dbError instanceof Error
+											? dbError
+											: new Error(String(dbError)),
+									);
+								}
+							}
 						}
 					}
 				}

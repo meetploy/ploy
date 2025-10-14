@@ -8,6 +8,7 @@ import {
 	Loader2,
 	Star,
 	GitFork,
+	RefreshCw,
 } from "lucide-react";
 import { usePostHog } from "posthog-js/react";
 import { useState, useMemo } from "react";
@@ -74,6 +75,7 @@ export function RepositorySelector({
 		data: reposData,
 		isLoading: isLoadingRepos,
 		error: reposError,
+		refetch: refetchRepos,
 	} = api.useQuery(
 		"get",
 		"/github/repositories" as any,
@@ -113,6 +115,15 @@ export function RepositorySelector({
 	}, [reposData?.repositories, searchQuery]);
 
 	const displayRepos = filteredRepos.slice(0, maxDisplay);
+
+	const handleRefresh = async () => {
+		posthog.capture("repositories_refreshed");
+		await refetchRepos();
+		toast({
+			title: "Repositories refreshed",
+			description: "Repository list has been updated.",
+		});
+	};
 
 	const handleCreateRepository = async () => {
 		if (!newRepoData.name.trim()) {
@@ -184,6 +195,16 @@ export function RepositorySelector({
 						className="pl-10"
 					/>
 				</div>
+				<Button
+					variant="outline"
+					size="icon"
+					onClick={handleRefresh}
+					disabled={isLoadingRepos}
+				>
+					<RefreshCw
+						className={`h-4 w-4 ${isLoadingRepos ? "animate-spin" : ""}`}
+					/>
+				</Button>
 				{!hideCreateButton && (
 					<Dialog
 						open={isCreateDialogOpen}

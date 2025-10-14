@@ -394,6 +394,32 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 					? statusError
 					: new Error(String(statusError)),
 			);
+
+			// Ensure deployment is marked as failure when commit status update fails
+			try {
+				await db
+					.update(tables.deployment)
+					.set({
+						status: "failure",
+						errorMessage:
+							error instanceof Error ? error.message : String(error),
+						completedAt: new Date(),
+					})
+					.where(eq(tables.deployment.id, deploymentId));
+
+				logger.info(
+					"Deployment marked as failure after commit status update failure",
+					{
+						deploymentId,
+						repositoryId,
+					},
+				);
+			} catch (dbError) {
+				logger.error(
+					"Failed to mark deployment as failure",
+					dbError instanceof Error ? dbError : new Error(String(dbError)),
+				);
+			}
 		}
 
 		throw error;
