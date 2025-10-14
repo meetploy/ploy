@@ -8,6 +8,7 @@ export interface AppConfig {
 	twitterUrl: string;
 	docsUrl: string;
 	authCallbackUrl: string;
+	customDomain: string;
 	posthogKey?: string;
 	posthogHost?: string;
 	crispId?: string;
@@ -27,6 +28,7 @@ export function getConfig(): AppConfig {
 		twitterUrl: process.env.TWITTER_URL || "https://x.com/ploy",
 		docsUrl: process.env.DOCS_URL || "http://localhost:3005",
 		authCallbackUrl: process.env.AUTH_CALLBACK_URL || `${uiUrl}/dashboard`,
+		customDomain: process.env.CUSTOM_DOMAIN || "ploy.localtest.me",
 		posthogKey: process.env.POSTHOG_KEY,
 		posthogHost: process.env.POSTHOG_HOST,
 		crispId: process.env.CRISP_ID,

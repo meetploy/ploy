@@ -34,11 +34,10 @@ export default function Dashboard() {
 
 	const repositoryId = selectedProject?.repositoryId;
 	const deploymentUrl = selectedProject?.deploymentUrl;
-	const domain = process.env.NEXT_PUBLIC_CUSTOM_DOMAIN || "ploy.localtest.me";
 	const protocol =
 		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
 	const fullDeploymentUrl = deploymentUrl
-		? `${protocol}://${deploymentUrl}.${domain}`
+		? `${protocol}://${deploymentUrl}.${config.customDomain}`
 		: null;
 
 	// Fetch repository details

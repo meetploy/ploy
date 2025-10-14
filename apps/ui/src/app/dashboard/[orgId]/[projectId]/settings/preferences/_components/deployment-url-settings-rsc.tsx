@@ -1,3 +1,4 @@
+import { getConfig } from "@/lib/config-server";
 import { fetchServerData } from "@/lib/server-api";
 
 import { DeploymentUrlSettings } from "./deployment-url-settings";
@@ -36,13 +37,13 @@ export const DeploymentUrlSettingsRsc = async ({
 	}
 
 	const project = projectData.project;
-	const domain = process.env.NEXT_PUBLIC_CUSTOM_DOMAIN || "ploy.localtest.me";
+	const config = getConfig();
 
 	return (
 		<DeploymentUrlSettings
 			projectId={projectId}
 			currentDeploymentUrl={project.deploymentUrl || null}
-			domain={domain}
+			domain={config.customDomain}
 		/>
 	);
 };
