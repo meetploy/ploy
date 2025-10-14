@@ -215,10 +215,10 @@ export default defineCloudflareConfig({});
 		// Determine the command to add @opennextjs/cloudflare based on package manager
 		const addCommand =
 			packageManager.name === "npm"
-				? "npm install --save-dev @opennextjs/cloudflare"
+				? "npm install --save-dev @opennextjs/cloudflare@1.9.1"
 				: packageManager.name === "yarn"
-					? "yarn add -D @opennextjs/cloudflare"
-					: "pnpm add -D @opennextjs/cloudflare";
+					? "yarn add -D @opennextjs/cloudflare@1.9.1"
+					: "pnpm add -D @opennextjs/cloudflare@1.9.1";
 
 		if (deploymentId) {
 			await addLogEntry(
