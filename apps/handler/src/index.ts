@@ -1,3 +1,4 @@
+import { resolveDeployment } from "@/api.js";
 import { loadModulesFromFiles, MIME_TYPES } from "@/load.js";
 
 import { logger } from "@ploy/logger/workerd";
@@ -47,35 +48,13 @@ export default {
 		logger.info("routing...");
 
 		const apiUrl = process.env.API_URL || "http://localhost:4002";
-		const fullUrl = `https://${hostname}`;
-		let resolveResponse: Response;
+		const deployment = await resolveDeployment(hostname, apiUrl);
 
-		let resp: {
-			projectId?: string;
-			deploymentId?: string;
-		} = {};
-
-		try {
-			resolveResponse = await fetch(
-				`${apiUrl}/deployments/resolve?url=${encodeURIComponent(fullUrl)}`,
-			);
-
-			if (!resolveResponse.ok) {
-				logger.warn("Deployment not found, returning 404", { url: fullUrl });
-				return new Response("Deployment not found", { status: 404 });
-			}
-			resp = await resolveResponse.json();
-		} catch (error) {
-			logger.warn("Failed to resolve deployment, returning 500", {
-				url: fullUrl,
-				error,
-			});
-			return new Response(`Failed to resolve deployment: ${error}`, {
-				status: 500,
-			});
+		if (!deployment) {
+			return new Response("Deployment not found", { status: 404 });
 		}
 
-		const { projectId, deploymentId } = resp;
+		const { projectId, deploymentId } = deployment;
 		let id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
 
