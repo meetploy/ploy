@@ -269,7 +269,7 @@ projects.openapi(updateProject, async (c) => {
 		// Update each deployment URL with the new base name + commit SHA
 		for (const dep of deployments) {
 			const shortCommitSha = dep.commitSha.substring(0, 7);
-			const newDeploymentUrl = `${deploymentUrl}-${shortCommitSha}`;
+			const newDeploymentUrl = `${deploymentUrl}--${shortCommitSha}`;
 
 			await db
 				.update(tables.deployment)

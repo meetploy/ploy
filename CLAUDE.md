@@ -22,19 +22,20 @@ Ignore the `fs` directory. Do not read or modify files in this directory, as it 
 
 NOTE: these commands can only be run in the root directory of the repository, not in individual app directories.
 
-- `pnpm dev` - Start all development servers (UI on :3002, API on :4002)
+- `pnpm dev` - Start all development servers (UI on :3002, API on :4002, Docs on :3005)
 - `pnpm build` - Build all applications for production
+- `pnpm build:core` - Build all apps except UI and Docs
 - `pnpm clean` - Clean build artifacts and cache directories
 
 ### Code Quality
 
 NOTE: these commands can only be run in the root directory of the repository, not in individual app directories.
 
-Always run `pnpm format` before committing code. Run `pnpm generate` if API routes were modified.
+Always run `pnpm format` before committing code. Run `pnpm generate` (in apps/ui) if API routes were modified.
 
 - `pnpm format` - Format code and fix linting issues
 - `pnpm lint` - Check linting and formatting (without fixing)
-- `pnpm generate` - Regenerate OpenAPI schemas from API routes
+- `cd apps/ui && pnpm generate` - Regenerate OpenAPI TypeScript types from API schemas
 
 ### Testing
 
@@ -50,40 +51,58 @@ When running curl commands against the local API, you can use `test-token` as au
 NOTE: these commands can only be run in the root directory of the repository, not in individual app directories.
 
 - `pnpm run setup` – Reset db, sync schema, seed data (use this for development)
+- `pnpm sync` - Sync database schemas (dev and test)
+- `pnpm push-dev` - Push schema to development database
+- `pnpm seed` - Seed database with initial data
 
 ## Architecture Overview
 
-**Ploy** is a monorepo containing an open-source documentation platform with GitHub integration:
+**Ploy** is a monorepo containing an open-source LLM API gateway with deployment and analytics capabilities:
 
 ### Core Services
 
-- **API** (`apps/api`) - Backend API for user management, GitHub integration, repository sync (Hono + Zod + OpenAPI)
-- **UI** (`apps/ui`) - Documentation platform frontend with dashboard and dynamic MDX rendering (Next.js App Router)
+- **API** (`apps/api`) - Backend API with GitHub integration, authentication, webhooks, and LLM routing (Hono + Zod + OpenAPI)
+- **UI** (`apps/ui`) - Main dashboard and application frontend (Next.js App Router + TanStack Query)
+- **Docs** (`apps/docs`) - Documentation site (Next.js + Fumadocs)
+- **Worker** (`apps/worker`) - Background worker for GitHub repository syncing and processing
+- **Handler** (`apps/handler`) - Edge handler using Cloudflare workerd runtime
 
 ### Shared Packages
 
-- **@ploy/db** - Database schema, migrations, and utilities (Drizzle ORM)
-- **@ploy/auth** - Authentication utilities with GitHub OAuth via Better Auth
+- **@ploy/db** - Database schema, migrations, and utilities (Drizzle ORM + PostgreSQL)
+- **@ploy/cache** - Redis caching layer (ioredis)
+- **@ploy/logger** - Structured logging (Pino)
+- **@ploy/instrumentation** - OpenTelemetry instrumentation for tracing
+- **@ploy/shared** - Shared types and utilities
 
 ## Technology Stack
 
 ### Backend
 
-- **Framework**: Hono (lightweight web framework)
+- **Framework**: Hono (lightweight web framework with OpenAPI support)
 - **Database**: PostgreSQL with Drizzle ORM
-- **Caching**: Redis
-- **Authentication**: Better Auth with GitHub OAuth integration
-- **Validation**: Zod schemas
-- **API Documentation**: OpenAPI/Swagger
+- **Caching**: Redis (ioredis)
+- **Authentication**: Better Auth with GitHub OAuth, Passkey, and Email/Password support
+- **Validation**: Zod schemas with drizzle-zod integration
+- **API Documentation**: OpenAPI/Swagger via @hono/zod-openapi
+- **GitHub Integration**: @octokit/rest for GitHub API, webhooks support
+- **Payments**: Stripe integration
+- **Email**: Nodemailer
+- **AI**: OpenAI SDK integration
+- **Analytics**: PostHog
 
 ### Frontend
 
-- **Framework**: Next.js App Router (React Server Components)
-- **State Management**: TanStack Query
-- **UI Components**: Radix UI with Tailwind CSS
-- **Build Tool**: Next.js (Turbopack during dev; Node/Edge runtime)
+- **Framework**: Next.js 15 App Router (React 19 + Server Components)
+- **State Management**: TanStack Query for server state
+- **UI Components**: Radix UI with Tailwind CSS 4
+- **Build Tool**: Next.js with Turbopack in dev mode
 - **Navigation**: Use `next/link` for links and `next/navigation`'s router for programmatic navigation
-- **Content**: Dynamic MDX rendering for documentation files
+- **Forms**: React Hook Form with Zod validation
+- **Payments**: Stripe React SDK
+- **Charts**: Recharts
+- **Animations**: Framer Motion
+- **Content**: Fumadocs for documentation site with MDX support
 
 ### Development Tools
 
@@ -92,6 +111,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 - **Testing**: Vitest for unit and E2E tests
 - **Linting**: ESLint with custom configuration
 - **Formatting**: Prettier
+- **Git Hooks**: Husky with lint-staged and commitlint
 
 ## Development Guidelines
 
@@ -99,8 +119,9 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 - Use Drizzle ORM with latest object syntax
 - For reads: Use `db().query.<table>.findMany()` or `db().query.<table>.findFirst()`
-- For schema changes: Use `pnpm run setup` instead of writing migrations which will generate .sql files
+- For schema changes: Use `pnpm run setup` which will push schema and regenerate migrations
 - Always sync schema with `pnpm run setup` after table/column changes
+- Schema is defined in `packages/db/src/schema.ts`
 
 ### Code Standards
 
@@ -111,42 +132,70 @@ NOTE: these commands can only be run in the root directory of the repository, no
 - Use cookies for user-settings which are not saved in the database to ensure SSR works
 - Apply DRY principles for code reuse
 - No unnecessary code comments
-- NEVER edit v1.d.ts files, they are automatically generated. rebuild with `pnpm build`.
+- NEVER edit v1.d.ts files in apps/ui, they are automatically generated via `cd apps/ui && pnpm generate`
 
 ### Testing and Quality Assurance
 
 - Run `pnpm test:unit` and `pnpm test:e2e` after adding features
 - Run `pnpm build` to ensure production builds work
 - Run `pnpm format` after code changes
-- Run `pnpm generate` after API route changes to update OpenAPI schemas
+- Run `cd apps/ui && pnpm generate` after API route changes to update OpenAPI TypeScript types
 
 ### Service URLs (Development)
 
 - UI: http://localhost:3002
 - API: http://localhost:4002
+- Docs: http://localhost:3005
 - PostgreSQL: localhost:5433
 - Redis: localhost:6380
 
 ## Key Features
 
-### Documentation Platform
+### LLM API Gateway
 
-- GitHub OAuth authentication for seamless integration
-- Repository connection and synchronization
-- Dynamic MDX file rendering with beautiful layouts
-- Real-time documentation updates from GitHub repositories
-- User dashboard for managing connected repositories
+- Unified API interface compatible with OpenAI API format
+- Multi-provider routing (OpenAI, Anthropic, Google Vertex AI, etc.)
+- Usage tracking and analytics (requests, tokens, costs, response times)
+- Performance monitoring and comparison across models
+
+### Deployment Platform
+
+- Organizations and projects management
+- GitHub repository integration with automated deployments
+- Branch-based deployments with commit tracking
+- Deployment status tracking (pending, syncing, building, uploading, success, failure)
+- Deployment logs and error tracking
+- Both static and dynamic project types
+- Custom deployment URLs
 
 ### GitHub Integration
 
-- OAuth-based authentication with GitHub
-- Repository listing and selection for documentation projects
-- Automatic syncing of .mdx files from connected repositories
-- Database tracking of repository content and metadata
+- GitHub OAuth authentication
+- GitHub App installations for repository access
+- Webhook handling for push events and repository updates
+- Repository syncing with metadata tracking
+- Background workers for processing repository content
+
+### User Management
+
+- Multi-provider authentication (GitHub OAuth, Passkey, Email/Password)
+- Organization-based multi-tenancy
+- User roles and permissions
+- Session management with Better Auth
 
 ### Database Schema
 
-- Users with GitHub OAuth integration
-- Connected repositories and their metadata
-- Synchronized .mdx file content and structure
-- User sessions and authentication tokens
+Core tables:
+
+- `user` - User accounts with authentication
+- `session` - Active user sessions
+- `account` - OAuth provider accounts
+- `organization` - Multi-tenant organizations
+- `user_organization` - User membership in organizations
+- `project` - Projects with deployment configurations
+- `repository` - Connected GitHub repositories
+- `deployment` - Deployment records with status tracking
+- `deployment_log` - Detailed deployment logs
+- `github_installation` - GitHub App installations
+- `github_webhook` - Incoming GitHub webhook events
+- `passkey` - WebAuthn passkey credentials
