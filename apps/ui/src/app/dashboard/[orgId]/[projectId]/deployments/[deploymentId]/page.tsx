@@ -1,7 +1,7 @@
 "use client";
 
 import { formatDuration, intervalToDuration } from "date-fns";
-import { ArrowLeft, RotateCw } from "lucide-react";
+import { ArrowLeft, ExternalLink, RotateCw } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -283,18 +283,69 @@ export default function DeploymentDetailPage() {
 						</div>
 					</div>
 
-					{/* Deployment URL */}
-					{deployment.url && !isInProgress && (
+					{/* Preview URLs */}
+					{deployment.previewUrls && !isInProgress && (
 						<div className="border-t pt-4">
-							<h2 className="text-lg font-semibold mb-3">Deployment URL</h2>
-							<a
-								href={`https://${deployment.url}.${config.customDomain}`}
-								target="_blank"
-								rel="noopener noreferrer"
-								className="text-blue-600 dark:text-blue-400 hover:underline break-all"
-							>
-								{deployment.url}.{config.customDomain}
-							</a>
+							<h2 className="text-lg font-semibold mb-3">Preview Links</h2>
+							<div className="space-y-3">
+								{deployment.previewUrls.production && (
+									<div className="bg-muted rounded-lg p-3">
+										<div className="flex items-center justify-between">
+											<div>
+												<p className="text-sm font-medium mb-1">
+													Production (Latest on {deployment.branch})
+												</p>
+												<a
+													href={`https://${deployment.previewUrls.production}.${config.customDomain}`}
+													target="_blank"
+													rel="noopener noreferrer"
+													className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
+												>
+													{deployment.previewUrls.production}.
+													{config.customDomain}
+												</a>
+											</div>
+											<ExternalLink className="h-4 w-4 text-muted-foreground" />
+										</div>
+									</div>
+								)}
+								<div className="bg-muted rounded-lg p-3">
+									<div className="flex items-center justify-between">
+										<div>
+											<p className="text-sm font-medium mb-1">
+												SHA Preview (This Commit)
+											</p>
+											<a
+												href={`https://${deployment.previewUrls.sha}.${config.customDomain}`}
+												target="_blank"
+												rel="noopener noreferrer"
+												className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
+											>
+												{deployment.previewUrls.sha}.{config.customDomain}
+											</a>
+										</div>
+										<ExternalLink className="h-4 w-4 text-muted-foreground" />
+									</div>
+								</div>
+								<div className="bg-muted rounded-lg p-3">
+									<div className="flex items-center justify-between">
+										<div>
+											<p className="text-sm font-medium mb-1">
+												Branch Preview (Latest on {deployment.branch})
+											</p>
+											<a
+												href={`https://${deployment.previewUrls.branch}.${config.customDomain}`}
+												target="_blank"
+												rel="noopener noreferrer"
+												className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
+											>
+												{deployment.previewUrls.branch}.{config.customDomain}
+											</a>
+										</div>
+										<ExternalLink className="h-4 w-4 text-muted-foreground" />
+									</div>
+								</div>
+							</div>
 						</div>
 					)}
 

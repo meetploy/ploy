@@ -930,6 +930,96 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/repositories/{repositoryId}/default-branch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    repositoryId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        defaultBranch: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Default branch updated successfully */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            repository: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                githubId: number;
+                                name: string;
+                                fullName: string;
+                                description: string | null;
+                                private: boolean;
+                                defaultBranch: string;
+                                language: string | null;
+                                stargazersCount: number;
+                                forksCount: number;
+                                openIssuesCount: number;
+                                url: string;
+                                cloneUrl: string;
+                                sshUrl: string;
+                                pushedAt: string | null;
+                                userId: string;
+                                /** @enum {string} */
+                                status: "active" | "archived" | "removed";
+                                syncEnabled: boolean;
+                                lastSyncAt: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Repository not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/repositories/{repositoryId}/installation": {
         parameters: {
             query?: never;
@@ -1038,6 +1128,7 @@ export interface paths {
                                 id: string;
                                 projectId: string;
                                 commitSha: string;
+                                branch: string;
                                 /** @enum {string} */
                                 status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure";
                                 errorMessage: string | null;
@@ -1060,6 +1151,11 @@ export interface paths {
                                     name: string;
                                     fullName: string;
                                 } | null;
+                                previewUrls?: {
+                                    production: string | null;
+                                    sha: string;
+                                    branch: string;
+                                };
                             };
                         };
                     };
@@ -1085,6 +1181,7 @@ export interface paths {
             parameters: {
                 query?: {
                     repositoryId?: string;
+                    branch?: string;
                     limit?: string;
                     offset?: string;
                 };
@@ -1105,6 +1202,7 @@ export interface paths {
                                 id: string;
                                 projectId: string;
                                 commitSha: string;
+                                branch: string;
                                 /** @enum {string} */
                                 status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure";
                                 errorMessage: string | null;
@@ -1127,6 +1225,11 @@ export interface paths {
                                     name: string;
                                     fullName: string;
                                 } | null;
+                                previewUrls?: {
+                                    production: string | null;
+                                    sha: string;
+                                    branch: string;
+                                };
                             }[];
                             total: number;
                             limit: number;

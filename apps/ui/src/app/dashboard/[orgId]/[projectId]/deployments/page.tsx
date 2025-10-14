@@ -1,9 +1,9 @@
 "use client";
 
-import { GitCommit, ExternalLink, RotateCw } from "lucide-react";
+import { GitCommit, ExternalLink, RotateCw, GitBranch } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useState, useMemo } from "react";
 
 import { Button } from "@/lib/components/button";
 import { useDashboardContext } from "@/lib/dashboard-context";
@@ -52,6 +52,7 @@ export default function DeploymentsPage() {
 	const [retryingDeployments, setRetryingDeployments] = useState<Set<string>>(
 		new Set(),
 	);
+	const [selectedBranch, setSelectedBranch] = useState<string>("");
 
 	const repositoryId = selectedProject?.repositoryId;
 
@@ -63,6 +64,7 @@ export default function DeploymentsPage() {
 			params: {
 				query: {
 					repositoryId: repositoryId || "",
+					...(selectedBranch && { branch: selectedBranch }),
 					limit: "50",
 				},
 			},
@@ -72,6 +74,15 @@ export default function DeploymentsPage() {
 			refetchInterval: 5000,
 		},
 	);
+
+	// Extract unique branches from deployments
+	const branches = useMemo(() => {
+		if (!data?.deployments) {
+			return [];
+		}
+		const branchSet = new Set(data.deployments.map((d) => d.branch));
+		return Array.from(branchSet).sort();
+	}, [data?.deployments]);
 
 	const retryMutation = api.useMutation(
 		"post",
@@ -134,6 +145,29 @@ export default function DeploymentsPage() {
 		<div className="space-y-6">
 			<div className="flex items-center justify-between">
 				<h1 className="text-2xl font-bold">Deployments</h1>
+				{branches.length > 0 && (
+					<div className="flex items-center gap-2">
+						<label
+							htmlFor="branch-filter"
+							className="text-sm text-muted-foreground"
+						>
+							Branch:
+						</label>
+						<select
+							id="branch-filter"
+							value={selectedBranch}
+							onChange={(e) => setSelectedBranch(e.target.value)}
+							className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+						>
+							<option value="">All branches</option>
+							{branches.map((branch) => (
+								<option key={branch} value={branch}>
+									{branch}
+								</option>
+							))}
+						</select>
+					</div>
+				)}
 			</div>
 
 			{!data.deployments || data.deployments.length === 0 ? (
@@ -170,6 +204,10 @@ export default function DeploymentsPage() {
 											</span>
 											<span className="text-sm font-mono text-muted-foreground">
 												{deployment.commitSha.substring(0, 7)}
+											</span>
+											<span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
+												<GitBranch className="h-3 w-3" />
+												{deployment.branch}
 											</span>
 										</div>
 										{deployment.repository && (

@@ -506,6 +506,7 @@ projects.openapi(createProject, async (c) => {
 						const deploymentId = await createPendingDeployment(
 							newProject.id,
 							commitSha,
+							repoForDeploy.defaultBranch,
 							deploymentUrl!,
 						);
 
@@ -921,6 +922,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 				const deploymentId = await createPendingDeployment(
 					newProject.id,
 					commitSha,
+					repository.defaultBranch,
 					deploymentUrl,
 				);
 

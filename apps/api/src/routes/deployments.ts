@@ -35,6 +35,7 @@ const deploymentSchema = z.object({
 	id: z.string(),
 	projectId: z.string(),
 	commitSha: z.string(),
+	branch: z.string(),
 	status: deploymentStatusSchema,
 	errorMessage: z.string().nullable(),
 	filesProcessed: z.number(),
@@ -48,6 +49,13 @@ const deploymentSchema = z.object({
 	completedAt: z.string().nullable(),
 	project: deploymentProjectSchema,
 	repository: deploymentRepositorySchema.nullable(),
+	previewUrls: z
+		.object({
+			production: z.string().nullable(),
+			sha: z.string(),
+			branch: z.string(),
+		})
+		.optional(),
 });
 
 // Route definitions
@@ -79,6 +87,7 @@ const listDeploymentsRoute = createRoute({
 	request: {
 		query: z.object({
 			repositoryId: z.string().optional(),
+			branch: z.string().optional(),
 			limit: z.string().optional(),
 			offset: z.string().optional(),
 		}),
@@ -214,11 +223,47 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
+	// Calculate preview URLs
+	const shortCommitSha = deployment.commitSha.substring(0, 7);
+	const baseDeploymentUrl = deployment.project.deploymentUrl;
+
+	// SHA-based preview URL (direct link to this specific deployment)
+	const shaPreviewUrl = `${baseDeploymentUrl}--${shortCommitSha}`;
+
+	// Branch-based preview URL (latest successful deployment on this branch)
+	const branchPreviewUrl = `${baseDeploymentUrl}--${deployment.branch}`;
+
+	// Production URL: Only if this is on the default branch and is the latest successful deployment
+	let productionUrl: string | null = null;
+	if (
+		deployment.project.repository &&
+		deployment.branch === deployment.project.repository.defaultBranch
+	) {
+		// Check if this is the latest successful deployment on the default branch
+		const [latestDeployment] = await db
+			.select()
+			.from(tables.deployment)
+			.where(
+				and(
+					eq(tables.deployment.projectId, deployment.projectId),
+					eq(tables.deployment.branch, deployment.branch),
+					eq(tables.deployment.status, "success"),
+				),
+			)
+			.orderBy(desc(tables.deployment.createdAt))
+			.limit(1);
+
+		if (latestDeployment && latestDeployment.id === deployment.id) {
+			productionUrl = baseDeploymentUrl;
+		}
+	}
+
 	return c.json({
 		deployment: {
 			id: deployment.id,
 			projectId: deployment.projectId,
 			commitSha: deployment.commitSha,
+			branch: deployment.branch,
 			status: deployment.status,
 			errorMessage: deployment.errorMessage,
 			filesProcessed: deployment.filesProcessed,
@@ -242,6 +287,11 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 						fullName: deployment.project.repository.fullName,
 					}
 				: null,
+			previewUrls: {
+				production: productionUrl,
+				sha: shaPreviewUrl,
+				branch: branchPreviewUrl,
+			},
 		},
 	});
 });
@@ -250,6 +300,7 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 	const user = c.get("user");
 	const {
 		repositoryId,
+		branch,
 		limit: limitStr,
 		offset: offsetStr,
 	} = c.req.valid("query");
@@ -274,14 +325,18 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 		});
 	}
 
-	// Build where condition - filter by project's repository if repositoryId is provided
-	const whereConditions = repositoryId
-		? and(
-				eq(tables.project.repositoryId, repositoryId),
-				// Verify user owns this repository
-				eq(tables.repository.userId, user!.id),
-			)
-		: eq(tables.repository.userId, user!.id);
+	// Build where conditions
+	const conditions = [eq(tables.repository.userId, user!.id)];
+
+	if (repositoryId) {
+		conditions.push(eq(tables.project.repositoryId, repositoryId));
+	}
+
+	if (branch) {
+		conditions.push(eq(tables.deployment.branch, branch));
+	}
+
+	const whereConditions = and(...conditions);
 
 	const deploymentsQuery = db
 		.select({
@@ -310,6 +365,7 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 			id: d.deployment.id,
 			projectId: d.deployment.projectId,
 			commitSha: d.deployment.commitSha,
+			branch: d.deployment.branch,
 			status: d.deployment.status,
 			errorMessage: d.deployment.errorMessage,
 			filesProcessed: d.deployment.filesProcessed,
@@ -371,13 +427,14 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 
 	// Generate deployment-specific URL with short commit SHA
 	const shortCommitSha = deployment.commitSha.substring(0, 7);
-	const deploymentUrl = `${deployment.project.deploymentUrl}-${shortCommitSha}`;
+	const deploymentUrl = `${deployment.project.deploymentUrl}--${shortCommitSha}`;
 
 	const newDeployment = await db
 		.insert(tables.deployment)
 		.values({
 			projectId: deployment.projectId,
 			commitSha: deployment.commitSha,
+			branch: deployment.branch,
 			status: "pending",
 			url: deploymentUrl,
 		})
@@ -400,29 +457,107 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 deployments.openapi(resolveDeploymentRoute, async (c) => {
 	const { url } = c.req.valid("query");
 
-	const result = await db
-		.select({
-			projectId: tables.project.id,
-			deploymentId: tables.deployment.id,
-		})
-		.from(tables.deployment)
-		.innerJoin(
-			tables.project,
-			eq(tables.deployment.projectId, tables.project.id),
-		)
-		.where(eq(tables.deployment.url, url))
-		.limit(1);
+	// Check if URL contains --
+	if (url.includes("--")) {
+		const parts = url.split("--");
+		const baseUrl = parts[0]!;
+		const identifier = parts[1]!;
 
-	if (result.length === 0) {
-		throw new HTTPException(404, {
-			message: "Deployment or project not found",
+		// Check if identifier looks like a SHA (7 alphanumeric characters)
+		const isSha = /^[a-f0-9]{7}$/i.test(identifier);
+
+		if (isSha) {
+			// Look up by exact URL (SHA-based deployment)
+			const result = await db
+				.select({
+					projectId: tables.project.id,
+					deploymentId: tables.deployment.id,
+				})
+				.from(tables.deployment)
+				.innerJoin(
+					tables.project,
+					eq(tables.deployment.projectId, tables.project.id),
+				)
+				.where(eq(tables.deployment.url, url))
+				.limit(1);
+
+			if (result.length === 0) {
+				throw new HTTPException(404, {
+					message: "Deployment or project not found",
+				});
+			}
+
+			return c.json({
+				projectId: result[0]!.projectId,
+				deploymentId: result[0]!.deploymentId,
+			});
+		} else {
+			// Branch-based lookup - find project and get latest successful deployment on that branch
+			const branchName = identifier;
+
+			const [project] = await db
+				.select()
+				.from(tables.project)
+				.where(eq(tables.project.deploymentUrl, baseUrl))
+				.limit(1);
+
+			if (!project) {
+				throw new HTTPException(404, {
+					message: "Project not found",
+				});
+			}
+
+			// Get the latest successful deployment on this branch
+			const [deployment] = await db
+				.select()
+				.from(tables.deployment)
+				.where(
+					and(
+						eq(tables.deployment.projectId, project.id),
+						eq(tables.deployment.branch, branchName),
+						eq(tables.deployment.status, "success"),
+					),
+				)
+				.orderBy(desc(tables.deployment.createdAt))
+				.limit(1);
+
+			if (!deployment) {
+				throw new HTTPException(404, {
+					message: "No successful deployment found for this branch",
+				});
+			}
+
+			return c.json({
+				projectId: project.id,
+				deploymentId: deployment.id,
+			});
+		}
+	} else {
+		// Legacy format without --, try exact match
+		const result = await db
+			.select({
+				projectId: tables.project.id,
+				deploymentId: tables.deployment.id,
+			})
+			.from(tables.deployment)
+			.innerJoin(
+				tables.project,
+				eq(tables.deployment.projectId, tables.project.id),
+			)
+			.where(eq(tables.deployment.url, url))
+			.limit(1);
+
+		if (result.length === 0) {
+			throw new HTTPException(404, {
+				message: "Deployment or project not found",
+			});
+		}
+
+		return c.json({
+			projectId: result[0]!.projectId,
+			deploymentId: result[0]!.deploymentId,
 		});
 	}
-
-	return c.json({
-		projectId: result[0]!.projectId,
-		deploymentId: result[0]!.deploymentId,
-	});
 });
 
 deployments.openapi(getDeploymentLogsRoute, async (c) => {

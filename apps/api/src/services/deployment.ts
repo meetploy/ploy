@@ -60,18 +60,20 @@ export async function generateProjectDeploymentUrl(
 export async function createPendingDeployment(
 	projectId: string,
 	commitSha: string,
+	branch: string,
 	baseDeploymentUrl: string,
 ): Promise<string> {
 	try {
 		// Generate deployment-specific URL with short commit SHA
 		const shortCommitSha = commitSha.substring(0, 7);
-		const deploymentUrl = `${baseDeploymentUrl}-${shortCommitSha}`;
+		const deploymentUrl = `${baseDeploymentUrl}--${shortCommitSha}`;
 
 		const [deployment] = await db
 			.insert(tables.deployment)
 			.values({
 				projectId,
 				commitSha,
+				branch,
 				status: "pending",
 				url: deploymentUrl,
 				startedAt: new Date(),
@@ -82,6 +84,7 @@ export async function createPendingDeployment(
 			deploymentId: deployment.id,
 			projectId,
 			commitSha,
+			branch,
 			url: deploymentUrl,
 		});
 

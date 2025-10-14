@@ -251,6 +251,7 @@ export const deployment = pgTable(
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
 		commitSha: text().notNull(),
+		branch: text().notNull().default("main"),
 		status: text({
 			enum: [
 				"pending",
@@ -275,6 +276,7 @@ export const deployment = pgTable(
 	(table) => [
 		index("deployment_project_id_idx").on(table.projectId),
 		index("deployment_commit_sha_idx").on(table.commitSha),
+		index("deployment_branch_idx").on(table.branch),
 		index("deployment_status_idx").on(table.status),
 		index("deployment_created_at_idx").on(table.createdAt),
 		index("deployment_url_idx").on(table.url),

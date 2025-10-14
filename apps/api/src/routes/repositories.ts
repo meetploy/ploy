@@ -213,6 +213,105 @@ repositories.patch("/:repositoryId", async (c) => {
 	}
 });
 
+const updateDefaultBranchRoute = createRoute({
+	method: "patch",
+	path: "/{repositoryId}/default-branch",
+	request: {
+		params: z.object({
+			repositoryId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						defaultBranch: z.string(),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						repository: repositorySchema,
+					}),
+				},
+			},
+			description: "Default branch updated successfully",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						error: z.string(),
+					}),
+				},
+			},
+			description: "Repository not found",
+		},
+		500: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						error: z.string(),
+					}),
+				},
+			},
+			description: "Internal server error",
+		},
+	},
+});
+
+repositories.openapi(updateDefaultBranchRoute, async (c) => {
+	const user = c.get("user");
+	const { repositoryId } = c.req.valid("param");
+	const { defaultBranch } = c.req.valid("json");
+
+	try {
+		const [existingRepository] = await db
+			.select()
+			.from(tables.repository)
+			.where(
+				and(
+					eq(tables.repository.id, repositoryId),
+					eq(tables.repository.userId, user!.id),
+				),
+			)
+			.limit(1);
+
+		if (!existingRepository) {
+			return c.json({ error: "Repository not found" }, 404);
+		}
+
+		const [updatedRepository] = await db
+			.update(tables.repository)
+			.set({ defaultBranch })
+			.where(eq(tables.repository.id, repositoryId))
+			.returning();
+
+		return c.json(
+			{
+				repository: {
+					...updatedRepository,
+					createdAt: updatedRepository.createdAt.toISOString(),
+					updatedAt: updatedRepository.updatedAt.toISOString(),
+					pushedAt: updatedRepository.pushedAt?.toISOString() || null,
+					lastSyncAt: updatedRepository.lastSyncAt?.toISOString() || null,
+				},
+			},
+			200,
+		);
+	} catch (error) {
+		logger.error(
+			"Failed to update default branch",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return c.json({ error: "Internal server error" }, 500);
+	}
+});
+
 const getInstallationStatus = createRoute({
 	method: "get",
 	path: "/{repositoryId}/installation",
