@@ -72,6 +72,7 @@ async function seed() {
 		name: "Documentation Project",
 		organizationId: "test-org-id",
 		description: "A sample documentation project",
+		deploymentUrl: "test-example-project",
 	});
 
 	// Insert repository

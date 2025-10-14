@@ -450,6 +450,13 @@ projects.openapi(createProject, async (c) => {
 		deploymentUrl = await generateProjectDeploymentUrl(repository.name);
 	}
 
+	if (!deploymentUrl) {
+		// TODO handle for repo creation
+		throw new HTTPException(500, {
+			message: "Failed to generate deployment URL",
+		});
+	}
+
 	const [newProject] = await db
 		.insert(tables.project)
 		.values({
