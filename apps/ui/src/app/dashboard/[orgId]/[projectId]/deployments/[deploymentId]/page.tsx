@@ -3,7 +3,7 @@
 import { ArrowLeft, RotateCw } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { AnsiText } from "@/components/ansi-text";
 import { Button } from "@/lib/components/button";
@@ -53,6 +53,7 @@ export default function DeploymentDetailPage() {
 	const projectId = params.projectId as string;
 	const deploymentId = params.deploymentId as string;
 	const [isRetrying, setIsRetrying] = useState(false);
+	const logsContainerRef = useRef<HTMLDivElement>(null);
 
 	// Fetch deployment with auto-refresh every 5s
 	const { data, isLoading } = api.useQuery(
@@ -90,6 +91,13 @@ export default function DeploymentDetailPage() {
 		"post",
 		"/deployments/{deploymentId}/retry",
 	);
+
+	useEffect(() => {
+		if (logsContainerRef.current && logsData?.logs.length) {
+			logsContainerRef.current.scrollTop =
+				logsContainerRef.current.scrollHeight;
+		}
+	}, [logsData?.logs]);
 
 	const handleRetry = async () => {
 		setIsRetrying(true);
@@ -311,7 +319,10 @@ export default function DeploymentDetailPage() {
 							<h2 className="text-lg font-semibold mb-3">
 								Build Logs ({logsData.total})
 							</h2>
-							<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[600px] overflow-y-auto">
+							<div
+								ref={logsContainerRef}
+								className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[600px] overflow-y-auto"
+							>
 								{logsLoading ? (
 									<div className="text-sm text-gray-400">Loading logs...</div>
 								) : (
