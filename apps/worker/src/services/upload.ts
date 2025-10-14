@@ -221,7 +221,7 @@ async function uploadToLocal(
 		});
 
 		const copyStartTime = Date.now();
-		const copyCommand = `rsync -a --no-acls "${outputDir}/" "${destDir}/"`;
+		const copyCommand = `rsync -a "${outputDir}/" "${destDir}/"`;
 
 		const copyResult = await execStream(copyCommand, {
 			deploymentId,
