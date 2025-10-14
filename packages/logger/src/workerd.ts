@@ -117,6 +117,7 @@ class WorkerdLogger {
 				type: extra.name,
 				message: extra.message,
 				stack: extra.stack,
+				cause: extra.cause,
 			};
 		} else if (extra) {
 			Object.assign(logData, extra);

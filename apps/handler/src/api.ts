@@ -24,6 +24,7 @@ export async function resolveDeployment(
 		const resp = await resolveResponse.json();
 		return resp as ResolvedDeployment;
 	} catch (error) {
+		console.log("resolveDeployment raw error:", error);
 		logger.warn("Failed to resolve deployment", {
 			url: fullUrl,
 			error,
