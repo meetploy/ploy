@@ -1,8 +1,7 @@
 "use client";
 
 import { GitCommit, ExternalLink, RotateCw, GitBranch } from "lucide-react";
-import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useState, useMemo } from "react";
 
 import { Button } from "@/lib/components/button";
@@ -47,6 +46,7 @@ export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
 	const api = useApi();
 	const params = useParams();
+	const router = useRouter();
 	const orgId = params.orgId as string;
 	const projectId = params.projectId as string;
 	const [retryingDeployments, setRetryingDeployments] = useState<Set<string>>(
@@ -188,10 +188,14 @@ export default function DeploymentsPage() {
 							deployment.status === "success";
 
 						return (
-							<Link
+							<div
 								key={deployment.id}
-								href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
-								className="block rounded-lg border bg-card p-6 transition-shadow hover:shadow-md"
+								onClick={() =>
+									router.push(
+										`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`,
+									)
+								}
+								className="block cursor-pointer rounded-lg border bg-card p-6 transition-shadow hover:shadow-md"
 							>
 								<div className="flex items-start justify-between">
 									<div className="flex-1">
@@ -273,7 +277,7 @@ export default function DeploymentsPage() {
 										</span>
 									</div>
 								</div>
-							</Link>
+							</div>
 						);
 					})}
 				</div>
