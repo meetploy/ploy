@@ -3,6 +3,12 @@ import { Plus, Loader2, Settings } from "lucide-react";
 import { useState } from "react";
 
 import { RepositorySelector } from "@/components/repository/repository-selector";
+import {
+	Accordion,
+	AccordionContent,
+	AccordionItem,
+	AccordionTrigger,
+} from "@/lib/components/accordion";
 import { Button } from "@/lib/components/button";
 import {
 	Dialog,
@@ -14,6 +20,7 @@ import {
 } from "@/lib/components/dialog";
 import { Input } from "@/lib/components/input";
 import { Label } from "@/lib/components/label";
+import { RadioGroup, RadioGroupItem } from "@/lib/components/radio-group";
 import { Separator } from "@/lib/components/separator";
 import { toast } from "@/lib/components/use-toast";
 import { useAppConfig } from "@/lib/config";
@@ -51,6 +58,9 @@ export function NewProjectDialog({
 	const [selectedRepository, setSelectedRepository] =
 		useState<Repository | null>(null);
 	const [isCreatingNewRepo, setIsCreatingNewRepo] = useState(false);
+	const [deploymentKind, setDeploymentKind] = useState<"static" | "dynamic">(
+		"dynamic",
+	);
 	const [newRepoData, setNewRepoData] = useState({
 		name: "",
 		description: "",
@@ -128,6 +138,7 @@ export function NewProjectDialog({
 					repositoryId: repository.id.toString(),
 					description: repository.description || repository.full_name,
 					visibility: repository.private ? "private" : "public",
+					kind: deploymentKind,
 				},
 			});
 
@@ -180,6 +191,7 @@ export function NewProjectDialog({
 						repositoryId: repoResult.githubId.toString(),
 						description: repoResult.description || repoResult.fullName,
 						visibility: repoResult.private ? "private" : "public",
+						kind: deploymentKind,
 					},
 				});
 
@@ -211,6 +223,7 @@ export function NewProjectDialog({
 				setIsOpen(open);
 				if (!open) {
 					setIsCreatingNewRepo(false);
+					setDeploymentKind("dynamic");
 					setNewRepoData({ name: "", description: "", private: false });
 					setSelectedRepository(null);
 				}
@@ -239,6 +252,57 @@ export function NewProjectDialog({
 									isLoading={createProjectMutation.isPending}
 									hideCreateButton
 								/>
+
+								<Separator />
+
+								<Accordion type="single" collapsible>
+									<AccordionItem value="advanced">
+										<AccordionTrigger>Advanced Options</AccordionTrigger>
+										<AccordionContent>
+											<div className="space-y-3">
+												<Label>Project Type</Label>
+												<RadioGroup
+													value={deploymentKind}
+													onValueChange={(value) =>
+														setDeploymentKind(value as "static" | "dynamic")
+													}
+													className="flex flex-col space-y-2"
+												>
+													<div className="flex items-start space-x-3 space-y-0">
+														<RadioGroupItem value="dynamic" id="dynamic" />
+														<div className="space-y-1 leading-none">
+															<Label
+																htmlFor="dynamic"
+																className="cursor-pointer"
+															>
+																Dynamic Application
+															</Label>
+															<p className="text-sm text-muted-foreground">
+																Deploy Next.js applications with full SSR
+																support
+															</p>
+														</div>
+													</div>
+													<div className="flex items-start space-x-3 space-y-0">
+														<RadioGroupItem value="static" id="static" />
+														<div className="space-y-1 leading-none">
+															<Label
+																htmlFor="static"
+																className="cursor-pointer"
+															>
+																Static
+															</Label>
+															<p className="text-sm text-muted-foreground">
+																Build static docs from .mdx files in your
+																repository
+															</p>
+														</div>
+													</div>
+												</RadioGroup>
+											</div>
+										</AccordionContent>
+									</AccordionItem>
+								</Accordion>
 
 								<div className="relative">
 									<div className="absolute inset-0 flex items-center">

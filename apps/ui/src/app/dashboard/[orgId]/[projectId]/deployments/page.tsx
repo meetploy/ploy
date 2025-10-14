@@ -1,8 +1,7 @@
 "use client";
 
-import { GitCommit, ExternalLink, RotateCw, GitBranch } from "lucide-react";
-import { useParams, useRouter } from "next/navigation";
-import { useState, useMemo } from "react";
+import { GitBranch, GitCommit, RotateCw } from "lucide-react";
+import { useMemo, useState } from "react";
 
 import { Button } from "@/lib/components/button";
 import { useDashboardContext } from "@/lib/dashboard-context";
@@ -45,10 +44,6 @@ const getStatusDisplay = (status: string) => {
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
 	const api = useApi();
-	const params = useParams();
-	const router = useRouter();
-	const orgId = params.orgId as string;
-	const projectId = params.projectId as string;
 	const [retryingDeployments, setRetryingDeployments] = useState<Set<string>>(
 		new Set(),
 	);
@@ -190,12 +185,7 @@ export default function DeploymentsPage() {
 						return (
 							<div
 								key={deployment.id}
-								onClick={() =>
-									router.push(
-										`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`,
-									)
-								}
-								className="block cursor-pointer rounded-lg border bg-card p-6 transition-shadow hover:shadow-md"
+								className="rounded-lg border bg-card p-6"
 							>
 								<div className="flex items-start justify-between">
 									<div className="flex-1">
@@ -229,34 +219,20 @@ export default function DeploymentsPage() {
 										<span className="text-xs text-muted-foreground">
 											{new Date(deployment.createdAt).toLocaleString()}
 										</span>
-										<div className="flex items-center gap-2">
-											{deployment.url && (
-												<a
-													href={deployment.url}
-													target="_blank"
-													rel="noopener noreferrer"
-													className="flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
-													onClick={(e) => e.stopPropagation()}
-												>
-													<ExternalLink className="h-3 w-3" />
-													View Site
-												</a>
-											)}
-											{canRetry && (
-												<Button
-													variant="outline"
-													size="sm"
-													disabled={isRetrying}
-													onClick={(e) => handleRetry(deployment.id, e)}
-													className="h-7 text-xs"
-												>
-													<RotateCw
-														className={`h-3 w-3 mr-1 ${isRetrying ? "animate-spin" : ""}`}
-													/>
-													Retry
-												</Button>
-											)}
-										</div>
+										{canRetry && (
+											<Button
+												variant="outline"
+												size="sm"
+												disabled={isRetrying}
+												onClick={(e) => handleRetry(deployment.id, e)}
+												className="h-7 text-xs"
+											>
+												<RotateCw
+													className={`h-3 w-3 mr-1 ${isRetrying ? "animate-spin" : ""}`}
+												/>
+												Retry
+											</Button>
+										)}
 									</div>
 								</div>
 								<div className="mt-4 grid grid-cols-2 gap-4 text-sm">
