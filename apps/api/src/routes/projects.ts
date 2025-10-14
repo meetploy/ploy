@@ -5,36 +5,14 @@ import { z } from "zod";
 
 import { createPendingDeployment } from "@/services/deployment.js";
 
+import { getGitHubToken } from "@ploy/auth";
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
-import { db, eq, and, tables } from "@ploy/db";
+import { db, eq, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const projects = new OpenAPIHono<ServerTypes>();
-
-const getGitHubToken = async (userId: string): Promise<string | null> => {
-	try {
-		const [account] = await db
-			.select()
-			.from(tables.account)
-			.where(
-				and(
-					eq(tables.account.userId, userId),
-					eq(tables.account.providerId, "github"),
-				),
-			)
-			.limit(1);
-
-		return account?.accessToken || null;
-	} catch (error) {
-		logger.error(
-			"Failed to get GitHub token",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-		return null;
-	}
-};
 
 // Define schema directly with Zod instead of using createSelectSchema
 const projectSchema = z.object({
