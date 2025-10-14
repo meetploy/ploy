@@ -231,7 +231,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 	const shaPreviewUrl = `${baseDeploymentUrl}--${shortCommitSha}`;
 
 	// Branch-based preview URL (latest successful deployment on this branch)
-	const branchPreviewUrl = `${baseDeploymentUrl}--${deployment.branch}`;
+	const branchPreviewUrl = `${baseDeploymentUrl}---${deployment.branch}`;
 
 	// Production URL: Only if this is on the default branch and is the latest successful deployment
 	let productionUrl: string | null = null;
@@ -457,81 +457,74 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 deployments.openapi(resolveDeploymentRoute, async (c) => {
 	const { url } = c.req.valid("query");
 
-	// Check if URL contains --
-	if (url.includes("--")) {
-		const parts = url.split("--");
+	// Check for branch format first (---) then SHA format (--)
+	if (url.includes("---")) {
+		// Branch-based lookup: baseurl---branch
+		const parts = url.split("---");
 		const baseUrl = parts[0]!;
-		const identifier = parts[1]!;
+		const branchName = parts[1]!;
 
-		// Check if identifier looks like a SHA (7 alphanumeric characters)
-		const isSha = /^[a-f0-9]{7}$/i.test(identifier);
+		const [project] = await db
+			.select()
+			.from(tables.project)
+			.where(eq(tables.project.deploymentUrl, baseUrl))
+			.limit(1);
 
-		if (isSha) {
-			// Look up by exact URL (SHA-based deployment)
-			const result = await db
-				.select({
-					projectId: tables.project.id,
-					deploymentId: tables.deployment.id,
-				})
-				.from(tables.deployment)
-				.innerJoin(
-					tables.project,
-					eq(tables.deployment.projectId, tables.project.id),
-				)
-				.where(eq(tables.deployment.url, url))
-				.limit(1);
-
-			if (result.length === 0) {
-				throw new HTTPException(404, {
-					message: "Deployment or project not found",
-				});
-			}
-
-			return c.json({
-				projectId: result[0]!.projectId,
-				deploymentId: result[0]!.deploymentId,
-			});
-		} else {
-			// Branch-based lookup - find project and get latest successful deployment on that branch
-			const branchName = identifier;
-
-			const [project] = await db
-				.select()
-				.from(tables.project)
-				.where(eq(tables.project.deploymentUrl, baseUrl))
-				.limit(1);
-
-			if (!project) {
-				throw new HTTPException(404, {
-					message: "Project not found",
-				});
-			}
-
-			// Get the latest successful deployment on this branch
-			const [deployment] = await db
-				.select()
-				.from(tables.deployment)
-				.where(
-					and(
-						eq(tables.deployment.projectId, project.id),
-						eq(tables.deployment.branch, branchName),
-						eq(tables.deployment.status, "success"),
-					),
-				)
-				.orderBy(desc(tables.deployment.createdAt))
-				.limit(1);
-
-			if (!deployment) {
-				throw new HTTPException(404, {
-					message: "No successful deployment found for this branch",
-				});
-			}
-
-			return c.json({
-				projectId: project.id,
-				deploymentId: deployment.id,
+		if (!project) {
+			throw new HTTPException(404, {
+				message: "Project not found",
 			});
 		}
+
+		// Get the latest successful deployment on this branch
+		const [deployment] = await db
+			.select()
+			.from(tables.deployment)
+			.where(
+				and(
+					eq(tables.deployment.projectId, project.id),
+					eq(tables.deployment.branch, branchName),
+					eq(tables.deployment.status, "success"),
+				),
+			)
+			.orderBy(desc(tables.deployment.createdAt))
+			.limit(1);
+
+		if (!deployment) {
+			throw new HTTPException(404, {
+				message: "No successful deployment found for this branch",
+			});
+		}
+
+		return c.json({
+			projectId: project.id,
+			deploymentId: deployment.id,
+		});
+	} else if (url.includes("--")) {
+		// SHA-based lookup: baseurl--sha (exact URL match)
+		const result = await db
+			.select({
+				projectId: tables.project.id,
+				deploymentId: tables.deployment.id,
+			})
+			.from(tables.deployment)
+			.innerJoin(
+				tables.project,
+				eq(tables.deployment.projectId, tables.project.id),
+			)
+			.where(eq(tables.deployment.url, url))
+			.limit(1);
+
+		if (result.length === 0) {
+			throw new HTTPException(404, {
+				message: "Deployment or project not found",
+			});
+		}
+
+		return c.json({
+			projectId: result[0]!.projectId,
+			deploymentId: result[0]!.deploymentId,
+		});
 	} else {
 		// Legacy format without --, try exact match
 		const result = await db
