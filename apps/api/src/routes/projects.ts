@@ -407,7 +407,7 @@ projects.openapi(createProject, async (c) => {
 
 	// Handle repository linking if repositoryId is provided
 	let internalRepositoryId = null;
-	let deploymentUrl = null;
+	let deploymentUrl: string;
 	if (repositoryId) {
 		// repositoryId is actually the GitHub repo ID, we need to find our internal ID
 		const repository = await db.query.repository.findFirst({
@@ -449,6 +449,9 @@ projects.openapi(createProject, async (c) => {
 		internalRepositoryId = repository.id;
 		// Generate deployment URL from repository name
 		deploymentUrl = await generateProjectDeploymentUrl(repository.name);
+	} else {
+		// Generate deployment URL from project name
+		deploymentUrl = await generateProjectDeploymentUrl(name);
 	}
 
 	const [newProject] = await db
