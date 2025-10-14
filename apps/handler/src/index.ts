@@ -47,7 +47,8 @@ export default {
 
 		logger.info("routing...");
 
-		const apiUrl = process.env.API_URL || "http://localhost:4002";
+		const apiUrl =
+			process.env.API_URL || "http://ploy-api.default.svc.cluster.local:80";
 		const deployment = await resolveDeployment(hostname, apiUrl);
 
 		if (!deployment) {
