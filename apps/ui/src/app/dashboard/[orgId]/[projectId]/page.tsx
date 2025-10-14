@@ -33,6 +33,13 @@ export default function Dashboard() {
 	const projectId = params.projectId as string;
 
 	const repositoryId = selectedProject?.repositoryId;
+	const deploymentUrl = selectedProject?.deploymentUrl;
+	const domain = process.env.NEXT_PUBLIC_CUSTOM_DOMAIN || "ploy.localtest.me";
+	const protocol =
+		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
+	const fullDeploymentUrl = deploymentUrl
+		? `${protocol}://${deploymentUrl}.${domain}`
+		: null;
 
 	// Fetch repository details
 	const { data: repositoryData } = api.useQuery(
@@ -140,10 +147,10 @@ export default function Dashboard() {
 						</p>
 					</div>
 					<div className="flex items-center space-x-2">
-						{lastDeployment?.url && (
+						{fullDeploymentUrl && (
 							<Button asChild>
 								<a
-									href={lastDeployment.url}
+									href={fullDeploymentUrl}
 									target="_blank"
 									rel="noopener noreferrer"
 								>
@@ -298,14 +305,14 @@ export default function Dashboard() {
 							</CardDescription>
 						</CardHeader>
 						<CardContent className="space-y-2">
-							{lastDeployment?.url && (
+							{fullDeploymentUrl && (
 								<Button
 									asChild
 									variant="outline"
 									className="w-full justify-start"
 								>
 									<a
-										href={`https://${lastDeployment.url}.ploy.localtest.me`}
+										href={fullDeploymentUrl}
 										target="_blank"
 										rel="noopener noreferrer"
 									>
