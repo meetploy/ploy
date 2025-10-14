@@ -1,6 +1,6 @@
 {
-  "id": "6f88bb09-b350-4bd1-8194-f12c6d58f833",
-  "prevId": "6bebf72a-fcb5-45aa-ab3c-bd5b63e1f730",
+  "id": "ab58e4d5-5f42-4e2d-8c00-cab2058b6983",
+  "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -151,8 +151,8 @@
           "notNull": true,
           "default": "now()"
         },
-        "repository_id": {
-          "name": "repository_id",
+        "project_id": {
+          "name": "project_id",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -222,11 +222,11 @@
         }
       },
       "indexes": {
-        "deployment_repository_id_idx": {
-          "name": "deployment_repository_id_idx",
+        "deployment_project_id_idx": {
+          "name": "deployment_project_id_idx",
           "columns": [
             {
-              "expression": "repository_id",
+              "expression": "project_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -299,12 +299,12 @@
         }
       },
       "foreignKeys": {
-        "deployment_repository_id_repository_id_fk": {
-          "name": "deployment_repository_id_repository_id_fk",
+        "deployment_project_id_project_id_fk": {
+          "name": "deployment_project_id_project_id_fk",
           "tableFrom": "deployment",
-          "tableTo": "repository",
+          "tableTo": "project",
           "columnsFrom": [
-            "repository_id"
+            "project_id"
           ],
           "columnsTo": [
             "id"
@@ -314,15 +314,7 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "deployment_url_unique": {
-          "name": "deployment_url_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "url"
-          ]
-        }
-      },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -1082,7 +1074,7 @@
           "name": "deployment_url",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         }
       },
       "indexes": {

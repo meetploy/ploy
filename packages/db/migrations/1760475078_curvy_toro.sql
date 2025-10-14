@@ -18,7 +18,7 @@ CREATE TABLE "deployment" (
 	"id" text PRIMARY KEY NOT NULL,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	"updated_at" timestamp DEFAULT now() NOT NULL,
-	"repository_id" text NOT NULL,
+	"project_id" text NOT NULL,
 	"commit_sha" text NOT NULL,
 	"status" text DEFAULT 'pending' NOT NULL,
 	"error_message" text,
@@ -28,8 +28,7 @@ CREATE TABLE "deployment" (
 	"url" text NOT NULL,
 	"build_logs" text,
 	"started_at" timestamp,
-	"completed_at" timestamp,
-	CONSTRAINT "deployment_url_unique" UNIQUE("url")
+	"completed_at" timestamp
 );
 --> statement-breakpoint
 CREATE TABLE "deployment_log" (
@@ -125,7 +124,9 @@ CREATE TABLE "project" (
 	"description" text,
 	"visibility" text DEFAULT 'public' NOT NULL,
 	"status" text DEFAULT 'active',
-	"kind" text DEFAULT 'static' NOT NULL
+	"kind" text DEFAULT 'static' NOT NULL,
+	"deployment_url" text NOT NULL,
+	CONSTRAINT "project_deploymentUrl_unique" UNIQUE("deployment_url")
 );
 --> statement-breakpoint
 CREATE TABLE "repository" (
@@ -196,7 +197,7 @@ CREATE TABLE "verification" (
 );
 --> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "deployment" ADD CONSTRAINT "deployment_repository_id_repository_id_fk" FOREIGN KEY ("repository_id") REFERENCES "public"."repository"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "deployment" ADD CONSTRAINT "deployment_project_id_project_id_fk" FOREIGN KEY ("project_id") REFERENCES "public"."project"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "deployment_log" ADD CONSTRAINT "deployment_log_deployment_id_deployment_id_fk" FOREIGN KEY ("deployment_id") REFERENCES "public"."deployment"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "github_installation" ADD CONSTRAINT "github_installation_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "github_webhook" ADD CONSTRAINT "github_webhook_repository_id_repository_id_fk" FOREIGN KEY ("repository_id") REFERENCES "public"."repository"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -209,7 +210,7 @@ ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("
 ALTER TABLE "user_organization" ADD CONSTRAINT "user_organization_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "user_organization" ADD CONSTRAINT "user_organization_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "account_user_id_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
-CREATE INDEX "deployment_repository_id_idx" ON "deployment" USING btree ("repository_id");--> statement-breakpoint
+CREATE INDEX "deployment_project_id_idx" ON "deployment" USING btree ("project_id");--> statement-breakpoint
 CREATE INDEX "deployment_commit_sha_idx" ON "deployment" USING btree ("commit_sha");--> statement-breakpoint
 CREATE INDEX "deployment_status_idx" ON "deployment" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "deployment_created_at_idx" ON "deployment" USING btree ("created_at");--> statement-breakpoint
@@ -225,6 +226,7 @@ CREATE INDEX "github_webhook_processed_idx" ON "github_webhook" USING btree ("pr
 CREATE INDEX "passkey_user_id_idx" ON "passkey" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "project_organization_id_idx" ON "project" USING btree ("organization_id");--> statement-breakpoint
 CREATE INDEX "project_repository_id_idx" ON "project" USING btree ("repository_id");--> statement-breakpoint
+CREATE INDEX "project_deployment_url_idx" ON "project" USING btree ("deployment_url");--> statement-breakpoint
 CREATE INDEX "repository_user_id_idx" ON "repository" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "repository_github_id_idx" ON "repository" USING btree ("github_id");--> statement-breakpoint
 CREATE INDEX "repository_full_name_idx" ON "repository" USING btree ("full_name");--> statement-breakpoint
