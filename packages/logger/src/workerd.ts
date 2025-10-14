@@ -120,7 +120,20 @@ class WorkerdLogger {
 				cause: extra.cause,
 			};
 		} else if (extra) {
-			Object.assign(logData, extra);
+			const serializedExtra: Record<string, unknown> = {};
+			for (const [key, value] of Object.entries(extra)) {
+				if (value instanceof Error) {
+					serializedExtra[key] = {
+						type: value.name,
+						message: value.message,
+						stack: value.stack,
+						cause: value.cause,
+					};
+				} else {
+					serializedExtra[key] = value;
+				}
+			}
+			Object.assign(logData, serializedExtra);
 		}
 
 		// Use console with structured JSON output

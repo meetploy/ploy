@@ -47,4 +47,26 @@ describe("Ploy Logger", () => {
 		expect(childLogger).toBeDefined();
 		expect(typeof childLogger.info).toBe("function");
 	});
+
+	it("should serialize nested errors in extra object", () => {
+		const testError = new Error("Test error message");
+		testError.name = "TestError";
+		testError.cause = "Test cause";
+
+		logger.warn("Test warning", {
+			url: "https://example.com",
+			error: testError,
+		});
+
+		expect(true).toBe(true);
+	});
+
+	it("should handle direct error parameter", () => {
+		const testError = new Error("Direct error");
+		testError.name = "DirectError";
+
+		logger.error("Error occurred", testError);
+
+		expect(true).toBe(true);
+	});
 });

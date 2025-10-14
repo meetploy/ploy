@@ -129,33 +129,57 @@ class LLMGatewayLogger {
 		return {};
 	}
 
+	private serializeErrors(obj: object): object {
+		const serialized: Record<string, unknown> = {};
+		for (const [key, value] of Object.entries(obj)) {
+			if (value instanceof Error) {
+				serialized[key] = {
+					type: value.name,
+					message: value.message,
+					stack: value.stack,
+					cause: value.cause,
+				};
+			} else {
+				serialized[key] = value;
+			}
+		}
+		return serialized;
+	}
+
 	// Core logging methods
 	public trace(message: string, extra?: object): void {
 		const traceContext = this.getTraceContext();
-		this.logger.trace({ ...traceContext, ...extra }, message);
+		const serialized = extra ? this.serializeErrors(extra) : {};
+		this.logger.trace({ ...traceContext, ...serialized }, message);
 	}
 
 	public debug(message: string, extra?: object): void {
 		const traceContext = this.getTraceContext();
-		this.logger.debug({ ...traceContext, ...extra }, message);
+		const serialized = extra ? this.serializeErrors(extra) : {};
+		this.logger.debug({ ...traceContext, ...serialized }, message);
 	}
 
 	public info(message: string, extra?: object): void {
 		const traceContext = this.getTraceContext();
-		this.logger.info({ ...traceContext, ...extra }, message);
+		const serialized = extra ? this.serializeErrors(extra) : {};
+		this.logger.info({ ...traceContext, ...serialized }, message);
 	}
 
 	public warn(message: string, extra?: object): void {
 		const traceContext = this.getTraceContext();
-		this.logger.warn({ ...traceContext, ...extra }, message);
+		const serialized = extra ? this.serializeErrors(extra) : {};
+		this.logger.warn({ ...traceContext, ...serialized }, message);
 	}
 
 	public error(message: string, error?: Error | object): void {
 		const traceContext = this.getTraceContext();
 		if (error instanceof Error) {
 			this.logger.error({ ...traceContext, err: error }, message);
+		} else if (error) {
+			const serialized = this.serializeErrors(error);
+			this.logger.error({ ...traceContext, ...serialized }, message);
 		} else {
-			this.logger.error({ ...traceContext, ...error }, message);
+			this.logger.error({ ...traceContext }, message);
 		}
 	}
 
@@ -163,8 +187,11 @@ class LLMGatewayLogger {
 		const traceContext = this.getTraceContext();
 		if (error instanceof Error) {
 			this.logger.fatal({ ...traceContext, err: error }, message);
+		} else if (error) {
+			const serialized = this.serializeErrors(error);
+			this.logger.fatal({ ...traceContext, ...serialized }, message);
 		} else {
-			this.logger.fatal({ ...traceContext, ...error }, message);
+			this.logger.fatal({ ...traceContext }, message);
 		}
 	}
 
