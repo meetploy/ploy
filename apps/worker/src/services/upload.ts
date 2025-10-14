@@ -1,13 +1,33 @@
-import { exec } from "child_process";
 import { mkdir, readdir, readFile, stat } from "fs/promises";
 import { join, relative } from "path";
-import { promisify } from "util";
 
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
+import { execStream } from "@/utils/exec-stream.js";
+
+import { db, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
-const execAsync = promisify(exec);
+async function addLogEntry(
+	deploymentId: string,
+	level: "info" | "error" | "warning",
+	message: string,
+	command?: string,
+): Promise<void> {
+	try {
+		await db.insert(tables.deploymentLog).values({
+			deploymentId,
+			level,
+			message,
+			command,
+		});
+	} catch (error) {
+		logger.error(
+			"Failed to add log entry",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
 
 interface UploadResult {
 	success: boolean;
@@ -151,17 +171,54 @@ async function uploadToLocal(
 		const destDir = join(uploadDir, "sites", projectId, deploymentId);
 		await mkdir(destDir, { recursive: true });
 
-		await execAsync(`cp -R "${outputDir}/." "${destDir}/"`);
+		await addLogEntry(deploymentId, "info", "Uploading assets...");
+
+		logger.info("Uploading assets...", {
+			projectId,
+			deploymentId,
+		});
+
+		const copyStartTime = Date.now();
+		const copyCommand = `cp -R "${outputDir}/." "${destDir}/"`;
+
+		const copyResult = await execStream(copyCommand, {
+			deploymentId,
+			command: "cp -R",
+		});
+
+		if (copyResult.exitCode !== 0) {
+			throw new Error(`Failed to copy files: ${copyResult.stderr}`);
+		}
+
+		const copyDuration = Date.now() - copyStartTime;
+		logger.info("Copy command completed", {
+			projectId,
+			deploymentId,
+			duration: `${copyDuration}ms`,
+		});
+
+		await addLogEntry(
+			deploymentId,
+			"info",
+			`Copy completed in ${copyDuration}ms`,
+			"cp -R",
+		);
 
 		const uploadedFiles = await countFiles(destDir);
 		const baseUrl = `file://${uploadDir}/sites/${projectId}/${deploymentId}`;
 
-		logger.info("Local upload completed", {
+		logger.info("Upload done", {
 			projectId,
 			deploymentId,
 			uploadedFiles,
 			baseUrl,
 		});
+
+		await addLogEntry(
+			deploymentId,
+			"info",
+			`Upload done. ${uploadedFiles} files uploaded.`,
+		);
 
 		return {
 			success: true,
@@ -172,6 +229,12 @@ async function uploadToLocal(
 		logger.error(
 			"Local upload failed",
 			error instanceof Error ? error : new Error(String(error)),
+		);
+
+		await addLogEntry(
+			deploymentId,
+			"error",
+			`Upload failed: ${error instanceof Error ? error.message : String(error)}`,
 		);
 
 		return {
@@ -231,7 +294,16 @@ export async function uploadToS3(
 			throw new Error(`Output directory does not exist: ${outputDir}`);
 		}
 
+		await addLogEntry(deploymentId, "info", "Uploading assets...");
+
+		logger.info("Uploading assets...", {
+			projectId,
+			deploymentId,
+		});
+
 		const prefix = `sites/${projectId}/${deploymentId}`;
+
+		const uploadStartTime = Date.now();
 
 		const uploadedFiles = await uploadDirectory(
 			s3Client,
@@ -241,16 +313,37 @@ export async function uploadToS3(
 			outputDir,
 		);
 
+		const uploadDuration = Date.now() - uploadStartTime;
+		logger.info("S3 upload command completed", {
+			projectId,
+			deploymentId,
+			uploadedFiles,
+			duration: `${uploadDuration}ms`,
+		});
+
+		await addLogEntry(
+			deploymentId,
+			"info",
+			`S3 upload completed in ${uploadDuration}ms`,
+			"S3 PutObject",
+		);
+
 		const baseUrl = cdnUrl
 			? `${cdnUrl}/${prefix}`
 			: `https://${bucket}.s3.amazonaws.com/${prefix}`;
 
-		logger.info("S3 upload completed", {
+		logger.info("Upload done", {
 			projectId,
 			deploymentId,
 			uploadedFiles,
 			baseUrl,
 		});
+
+		await addLogEntry(
+			deploymentId,
+			"info",
+			`Upload done. ${uploadedFiles} files uploaded.`,
+		);
 
 		return {
 			success: true,
@@ -261,6 +354,12 @@ export async function uploadToS3(
 		logger.error(
 			"S3 upload failed",
 			error instanceof Error ? error : new Error(String(error)),
+		);
+
+		await addLogEntry(
+			deploymentId,
+			"error",
+			`Upload failed: ${error instanceof Error ? error.message : String(error)}`,
 		);
 
 		return {

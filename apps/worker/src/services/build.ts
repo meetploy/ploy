@@ -9,6 +9,27 @@ import { detectPackageManager } from "@/utils/lockfile-detector.js";
 import { and, db, eq, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
+async function addLogEntry(
+	deploymentId: string,
+	level: "info" | "error" | "warning",
+	message: string,
+	command?: string,
+): Promise<void> {
+	try {
+		await db.insert(tables.deploymentLog).values({
+			deploymentId,
+			level,
+			message,
+			command,
+		});
+	} catch (error) {
+		logger.error(
+			"Failed to add log entry",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
+
 interface BuildResult {
 	outputDir: string;
 	success: boolean;
@@ -133,6 +154,14 @@ export async function buildDocumentation(
 			fileCount: mdxFiles.length,
 		});
 
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				`Fetching ${mdxFiles.length} documentation files...`,
+			);
+		}
+
 		// Fetch and write each file
 		for (const file of mdxFiles) {
 			if (!file.path) {
@@ -174,12 +203,30 @@ export async function buildDocumentation(
 			}
 		}
 
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				`Fetched ${mdxFiles.length} files successfully`,
+			);
+		}
+
 		// Detect package manager and get install command
 		const packageManager = await detectPackageManager(tempDir);
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				`Installing dependencies with ${packageManager.name}...`,
+			);
+		}
 
 		logger.info("Installing dependencies", {
 			packageManager: packageManager.name,
 		});
+
+		const installStartTime = Date.now();
 		const installResult = await execStream(packageManager.installCommand, {
 			cwd: tempDir,
 			deploymentId,
@@ -192,6 +239,16 @@ export async function buildDocumentation(
 			);
 		}
 
+		const installDuration = Date.now() - installStartTime;
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				`Dependencies installed in ${installDuration}ms`,
+				packageManager.installCommand,
+			);
+		}
+
 		// Determine the build command based on package manager
 		const buildCommand =
 			packageManager.name === "npm"
@@ -200,9 +257,15 @@ export async function buildDocumentation(
 					? "yarn run build"
 					: "pnpm run build";
 
+		if (deploymentId) {
+			await addLogEntry(deploymentId, "info", "Running build...");
+		}
+
 		logger.info("Running next build", {
 			packageManager: packageManager.name,
 		});
+
+		const buildStartTime = Date.now();
 		const buildResult = await execStream(buildCommand, {
 			cwd: tempDir,
 			env: {
@@ -217,7 +280,17 @@ export async function buildDocumentation(
 			throw new Error(`Build failed: ${buildResult.stderr}`);
 		}
 
+		const buildDuration = Date.now() - buildStartTime;
 		logger.info("Build completed");
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				`Build completed in ${buildDuration}ms`,
+				buildCommand,
+			);
+		}
 
 		const outputDir = join(tempDir, "out");
 

@@ -8,6 +8,27 @@ import { getGitHubToken } from "@ploy/auth";
 import { db, eq, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
+async function addLogEntry(
+	deploymentId: string,
+	level: "info" | "error" | "warning",
+	message: string,
+	command?: string,
+): Promise<void> {
+	try {
+		await db.insert(tables.deploymentLog).values({
+			deploymentId,
+			level,
+			message,
+			command,
+		});
+	} catch (error) {
+		logger.error(
+			"Failed to add log entry",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
+
 interface BuildResult {
 	outputDir: string;
 	success: boolean;
@@ -45,6 +66,15 @@ async function cloneRepository(
 
 	logger.info("Cloning repository", { destDir, branch });
 
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			"info",
+			`Cloning repository (branch: ${branch})...`,
+		);
+	}
+
+	const cloneStartTime = Date.now();
 	const cloneResult = await execStream(
 		`git clone --depth 1 --branch ${branch} ${authenticatedUrl} ${destDir}`,
 		{
@@ -57,7 +87,17 @@ async function cloneRepository(
 		throw new Error(`Failed to clone repository: ${cloneResult.stderr}`);
 	}
 
+	const cloneDuration = Date.now() - cloneStartTime;
 	logger.info("Repository cloned successfully");
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			"info",
+			`Repository cloned in ${cloneDuration}ms`,
+			"git clone",
+		);
+	}
 }
 
 export async function buildDynamicDocumentation(
@@ -138,9 +178,19 @@ export default defineCloudflareConfig({});
 		// Detect package manager and get install command
 		const packageManager = await detectPackageManager(projectDir);
 
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				`Installing dependencies with ${packageManager.name}...`,
+			);
+		}
+
 		logger.info("Installing dependencies", {
 			packageManager: packageManager.name,
 		});
+
+		const installStartTime = Date.now();
 		const installResult = await execStream(packageManager.installCommand, {
 			cwd: projectDir,
 			deploymentId,
@@ -153,6 +203,16 @@ export default defineCloudflareConfig({});
 			);
 		}
 
+		const installDuration = Date.now() - installStartTime;
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				`Dependencies installed in ${installDuration}ms`,
+				packageManager.installCommand,
+			);
+		}
+
 		// Determine the command to add @opennextjs/cloudflare based on package manager
 		const addCommand =
 			packageManager.name === "npm"
@@ -161,9 +221,19 @@ export default defineCloudflareConfig({});
 					? "yarn add -D @opennextjs/cloudflare"
 					: "pnpm add -D @opennextjs/cloudflare";
 
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				"Adding @opennextjs/cloudflare...",
+			);
+		}
+
 		logger.info("Adding @opennextjs/cloudflare", {
 			packageManager: packageManager.name,
 		});
+
+		const addStartTime = Date.now();
 		const addResult = await execStream(addCommand, {
 			cwd: projectDir,
 			deploymentId,
@@ -176,6 +246,16 @@ export default defineCloudflareConfig({});
 			);
 		}
 
+		const addDuration = Date.now() - addStartTime;
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				`@opennextjs/cloudflare added in ${addDuration}ms`,
+				addCommand,
+			);
+		}
+
 		// Determine the command to run opennextjs-cloudflare build
 		const buildCommand =
 			packageManager.name === "npm"
@@ -184,9 +264,15 @@ export default defineCloudflareConfig({});
 					? "yarn opennextjs-cloudflare build"
 					: "pnpm opennextjs-cloudflare build";
 
+		if (deploymentId) {
+			await addLogEntry(deploymentId, "info", "Running build...");
+		}
+
 		logger.info("Running opennextjs-cloudflare build", {
 			packageManager: packageManager.name,
 		});
+
+		const buildStartTime = Date.now();
 		const buildResult = await execStream(buildCommand, {
 			cwd: projectDir,
 			env: {
@@ -201,7 +287,17 @@ export default defineCloudflareConfig({});
 			throw new Error(`Build failed: ${buildResult.stderr}`);
 		}
 
+		const buildDuration = Date.now() - buildStartTime;
 		logger.info("Build completed");
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				`Build completed in ${buildDuration}ms`,
+				buildCommand,
+			);
+		}
 
 		const outputDir = join(projectDir, ".open-next");
 
