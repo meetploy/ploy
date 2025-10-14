@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDuration, intervalToDuration } from "date-fns";
 import { ArrowLeft, RotateCw } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -259,41 +260,17 @@ export default function DeploymentDetailPage() {
 								</div>
 							)}
 							<div className="flex justify-between">
-								<span className="text-sm text-muted-foreground">
-									Duration (in seconds):
-								</span>
+								<span className="text-sm text-muted-foreground">Duration:</span>
 								<span className="text-sm">
 									{deployment.completedAt && deployment.createdAt
-										? Math.round(
-												(new Date(deployment.completedAt).getTime() -
-													new Date(deployment.createdAt).getTime()) /
-													1000,
+										? formatDuration(
+												intervalToDuration({
+													start: new Date(deployment.createdAt),
+													end: new Date(deployment.completedAt),
+												}),
 											)
 										: "N/A"}
 								</span>
-							</div>
-						</div>
-					</div>
-
-					{/* Build Statistics */}
-					<div className="border-t pt-4">
-						<h2 className="text-lg font-semibold mb-3">Build Statistics</h2>
-						<div className="grid grid-cols-2 gap-4">
-							<div className="bg-blue-50 dark:bg-blue-950 rounded-lg p-4">
-								<div className="text-sm text-blue-600 dark:text-blue-400 mb-1">
-									Files Processed
-								</div>
-								<div className="text-2xl font-bold text-blue-900 dark:text-blue-100">
-									{deployment.filesProcessed}
-								</div>
-							</div>
-							<div className="bg-green-50 dark:bg-green-950 rounded-lg p-4">
-								<div className="text-sm text-green-600 dark:text-green-400 mb-1">
-									Files Uploaded
-								</div>
-								<div className="text-2xl font-bold text-green-900 dark:text-green-100">
-									{deployment.uploadedFiles}
-								</div>
 							</div>
 						</div>
 					</div>
