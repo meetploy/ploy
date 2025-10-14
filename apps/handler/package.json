@@ -27,6 +27,7 @@
 	},
 	"dependencies": {
 		"@ploy/logger": "workspace:*",
+		"stale-while-revalidate-cache": "3.4.1",
 		"workerd": "1.20251008.0"
 	},
 	"devDependencies": {
