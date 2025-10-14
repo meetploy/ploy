@@ -299,7 +299,7 @@ export default function DeploymentDetailPage() {
 					</div>
 
 					{/* Deployment URL */}
-					{deployment.url && (
+					{deployment.url && !isInProgress && (
 						<div className="border-t pt-4">
 							<h2 className="text-lg font-semibold mb-3">Deployment URL</h2>
 							<a
