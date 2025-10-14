@@ -151,7 +151,7 @@ async function uploadToLocal(
 		const destDir = join(uploadDir, "sites", projectId, deploymentId);
 		await mkdir(destDir, { recursive: true });
 
-		await execAsync(`cp -a "${outputDir}/." "${destDir}/"`);
+		await execAsync(`cp -R "${outputDir}/." "${destDir}/"`);
 
 		const uploadedFiles = await countFiles(destDir);
 		const baseUrl = `file://${uploadDir}/sites/${projectId}/${deploymentId}`;
