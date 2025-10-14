@@ -159,7 +159,7 @@ export const project = pgTable(
 		})
 			.notNull()
 			.default("static"),
-		deploymentUrl: text().unique(),
+		deploymentUrl: text().unique().notNull(),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -267,7 +267,7 @@ export const deployment = pgTable(
 		filesProcessed: integer().notNull().default(0),
 		uploadedFiles: integer().notNull().default(0),
 		baseUrl: text(),
-		url: text().notNull().unique(),
+		url: text().notNull(),
 		buildLogs: text(),
 		startedAt: timestamp(),
 		completedAt: timestamp(),
