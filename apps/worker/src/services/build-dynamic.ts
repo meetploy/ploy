@@ -255,16 +255,85 @@ export default defineCloudflareConfig({});
 			);
 		}
 
+		// Run next build first
+		const nextBuildCommand =
+			packageManager.name === "npm"
+				? "npx next build"
+				: packageManager.name === "yarn"
+					? "yarn next build"
+					: "pnpm next build";
+
+		if (deploymentId) {
+			await addLogEntry(deploymentId, "info", "Running next build...");
+		}
+
+		logger.info("Running next build", {
+			packageManager: packageManager.name,
+		});
+
+		const nextBuildStartTime = Date.now();
+		const nextBuildResult = await execStream(nextBuildCommand, {
+			cwd: projectDir,
+			env: {
+				...process.env,
+				NODE_ENV: "production",
+			},
+			deploymentId,
+			command: nextBuildCommand,
+		});
+
+		if (nextBuildResult.exitCode !== 0) {
+			throw new Error(`Next build failed: ${nextBuildResult.stderr}`);
+		}
+
+		const nextBuildDuration = Date.now() - nextBuildStartTime;
+		logger.info("Next build completed");
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				`Next build completed in ${nextBuildDuration}ms`,
+				nextBuildCommand,
+			);
+		}
+
+		// Log .next directory size
+		const duCommand = "du -sh .next";
+		const duResult = await execStream(duCommand, {
+			cwd: projectDir,
+			deploymentId,
+			command: duCommand,
+		});
+
+		if (duResult.exitCode === 0) {
+			const sizeOutput = duResult.stdout.trim();
+			logger.info(".next directory size", { size: sizeOutput });
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					"info",
+					`.next directory size: ${sizeOutput}`,
+					duCommand,
+				);
+			}
+		}
+
 		// Determine the command to run opennextjs-cloudflare build
 		const buildCommand =
 			packageManager.name === "npm"
-				? "npx opennextjs-cloudflare build"
+				? "npx opennextjs-cloudflare build --skipNextBuild"
 				: packageManager.name === "yarn"
-					? "yarn opennextjs-cloudflare build"
-					: "pnpm opennextjs-cloudflare build";
+					? "yarn opennextjs-cloudflare build --skipNextBuild"
+					: "pnpm opennextjs-cloudflare build --skipNextBuild";
 
 		if (deploymentId) {
-			await addLogEntry(deploymentId, "info", "Running build...");
+			await addLogEntry(
+				deploymentId,
+				"info",
+				"Running opennextjs-cloudflare build...",
+			);
 		}
 
 		logger.info("Running opennextjs-cloudflare build", {
