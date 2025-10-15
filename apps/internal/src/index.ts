@@ -11,11 +11,11 @@ import { db } from "@ploy/db";
 import {
 	createHonoRequestLogger,
 	createRequestLifecycleMiddleware,
+	createTracingMiddleware,
 } from "@ploy/instrumentation";
 import { logger } from "@ploy/logger";
 import { HealthChecker } from "@ploy/shared";
 
-import { tracingMiddleware } from "./middleware/tracing.js";
 import { redisClient } from "./redis.js";
 import { resolveRoutes } from "./routes/deployment-resolver/resolve.js";
 
@@ -37,11 +37,15 @@ export const config = {
 export const app = new OpenAPIHono<ServerTypes>();
 
 const honoRequestLogger = createHonoRequestLogger({
-	service: "deployment-resolver",
+	service: "internal",
 });
 
 const requestLifecycleMiddleware = createRequestLifecycleMiddleware({
-	serviceName: "ploy-deployment-resolver-lifecycle",
+	serviceName: "ploy-internal-lifecycle",
+});
+
+const tracingMiddleware = createTracingMiddleware({
+	serviceName: "ploy-internal",
 });
 
 app.use("*", tracingMiddleware);
