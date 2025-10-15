@@ -87,10 +87,25 @@ export async function modifyNextConfigForStandalone(
 			// Add output: 'standalone' to the config
 			logger.info("Adding output: 'standalone' to config");
 
-			// Find the config object and add output
+			// Try to find opening brace and add the output property
+			// This regex handles various patterns:
+			// - const nextConfig: NextConfig = {
+			// - const nextConfig = {
+			// - export default {
+			// - defineNextConfig({
 			const modifiedConfig = originalConfig.replace(
-				/(const\s+\w+\s*[:=]\s*\{|export\s+default\s+\{|defineNextConfig\(\{)/,
-				"$1\n  output: 'standalone',",
+				/((?:const\s+\w+(?:\s*:\s*[^=]+)?\s*=|export\s+default|defineNextConfig\()\s*\{)(\s*)/,
+				(match, p1, p2) => {
+					// If there's whitespace after {, preserve it and add output
+					if (p2.includes("\n")) {
+						return `${p1}\n  output: 'standalone',${p2}`;
+					}
+					// If it's an empty object or inline, add output with newline and closing brace spacing
+					if (p2.trim() === "") {
+						return `${p1}\n  output: 'standalone',\n`;
+					}
+					return `${p1}\n  output: 'standalone',${p2}`;
+				},
 			);
 
 			await writeFile(configPath, modifiedConfig, "utf-8");
