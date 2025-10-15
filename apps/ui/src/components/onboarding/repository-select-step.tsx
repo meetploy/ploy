@@ -5,13 +5,7 @@ import { useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState } from "react";
 
-import { RepositorySelector } from "@/components/repository/repository-selector";
-import {
-	Accordion,
-	AccordionContent,
-	AccordionItem,
-	AccordionTrigger,
-} from "@/lib/components/accordion";
+import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
 import { Button } from "@/lib/components/button";
 import {
 	Card,
@@ -20,8 +14,6 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@/lib/components/card";
-import { Label } from "@/lib/components/label";
-import { RadioGroup, RadioGroupItem } from "@/lib/components/radio-group";
 import { Separator } from "@/lib/components/separator";
 import { toast } from "@/lib/components/use-toast";
 import { useDashboardContext } from "@/lib/dashboard-context";
@@ -59,9 +51,6 @@ interface CreateProjectData {
 export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 	const [selectedRepository, setSelectedRepository] =
 		useState<Repository | null>(null);
-	const [deploymentKind, setDeploymentKind] = useState<"static" | "dynamic">(
-		"dynamic",
-	);
 	const posthog = usePostHog();
 	const api = useApi();
 	const { selectedOrganization } = useDashboardContext();
@@ -91,11 +80,14 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 		setSelectedRepository(repo);
 
 		setTimeout(() => {
-			handleSelectRepository(repo);
+			handleSelectRepository(repo, "dynamic");
 		}, 500);
 	};
 
-	const handleSelectRepository = async (repo: Repository) => {
+	const handleSelectRepository = async (
+		repo: Repository,
+		kind: "static" | "dynamic",
+	) => {
 		let organizationToUse = currentOrganization;
 
 		// If no organization exists, create a default one
@@ -131,7 +123,7 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 				repositoryId: repo.id.toString(),
 				description: repo.description || repo.full_name,
 				visibility: repo.private ? "private" : "public",
-				kind: deploymentKind,
+				kind: kind,
 			};
 
 			const result = await createProjectMutation.mutateAsync({
@@ -190,56 +182,13 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-4">
-					<RepositorySelector
+					<RepositoryProjectCreator
 						onRepositorySelect={handleSelectRepository}
 						onRepositoryCreate={handleRepositoryCreate}
 						selectedRepositoryId={selectedRepository?.id}
 						maxDisplay={3}
 						isLoading={createProjectMutation.isPending}
 					/>
-
-					<Separator />
-
-					<Accordion type="single" collapsible>
-						<AccordionItem value="advanced">
-							<AccordionTrigger>Advanced Options</AccordionTrigger>
-							<AccordionContent>
-								<div className="space-y-3">
-									<Label>Project Type</Label>
-									<RadioGroup
-										value={deploymentKind}
-										onValueChange={(value) =>
-											setDeploymentKind(value as "static" | "dynamic")
-										}
-										className="flex flex-col space-y-2"
-									>
-										<div className="flex items-start space-x-3 space-y-0">
-											<RadioGroupItem value="dynamic" id="dynamic" />
-											<div className="space-y-1 leading-none">
-												<Label htmlFor="dynamic" className="cursor-pointer">
-													Dynamic Application
-												</Label>
-												<p className="text-sm text-muted-foreground">
-													Deploy Next.js applications with full SSR support
-												</p>
-											</div>
-										</div>
-										<div className="flex items-start space-x-3 space-y-0">
-											<RadioGroupItem value="static" id="static" />
-											<div className="space-y-1 leading-none">
-												<Label htmlFor="static" className="cursor-pointer">
-													Static
-												</Label>
-												<p className="text-sm text-muted-foreground">
-													Build static docs from .mdx files in your repository
-												</p>
-											</div>
-										</div>
-									</RadioGroup>
-								</div>
-							</AccordionContent>
-						</AccordionItem>
-					</Accordion>
 
 					<Separator />
 

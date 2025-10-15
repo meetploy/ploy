@@ -1,6 +1,8 @@
 "use client";
 
-import { GitBranch, GitCommit, RotateCw } from "lucide-react";
+import { Eye, GitBranch, GitCommit, RotateCw } from "lucide-react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { Button } from "@/lib/components/button";
@@ -44,6 +46,9 @@ const getStatusDisplay = (status: string) => {
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
 	const api = useApi();
+	const params = useParams();
+	const orgId = params.orgId as string;
+	const projectId = params.projectId as string;
 	const [retryingDeployments, setRetryingDeployments] = useState<Set<string>>(
 		new Set(),
 	);
@@ -219,38 +224,35 @@ export default function DeploymentsPage() {
 										<span className="text-xs text-muted-foreground">
 											{new Date(deployment.createdAt).toLocaleString()}
 										</span>
-										{canRetry && (
+										<div className="flex items-center gap-2">
 											<Button
 												variant="outline"
 												size="sm"
-												disabled={isRetrying}
-												onClick={(e) => handleRetry(deployment.id, e)}
 												className="h-7 text-xs"
+												asChild
 											>
-												<RotateCw
-													className={`h-3 w-3 mr-1 ${isRetrying ? "animate-spin" : ""}`}
-												/>
-												Retry
+												<Link
+													href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
+												>
+													<Eye className="h-3 w-3 mr-1" />
+													View Details
+												</Link>
 											</Button>
-										)}
-									</div>
-								</div>
-								<div className="mt-4 grid grid-cols-2 gap-4 text-sm">
-									<div>
-										<span className="text-muted-foreground">
-											Files Processed:
-										</span>
-										<span className="ml-2 font-medium">
-											{deployment.filesProcessed}
-										</span>
-									</div>
-									<div>
-										<span className="text-muted-foreground">
-											Files Uploaded:
-										</span>
-										<span className="ml-2 font-medium">
-											{deployment.uploadedFiles}
-										</span>
+											{canRetry && (
+												<Button
+													variant="outline"
+													size="sm"
+													disabled={isRetrying}
+													onClick={(e) => handleRetry(deployment.id, e)}
+													className="h-7 text-xs"
+												>
+													<RotateCw
+														className={`h-3 w-3 mr-1 ${isRetrying ? "animate-spin" : ""}`}
+													/>
+													Retry
+												</Button>
+											)}
+										</div>
 									</div>
 								</div>
 							</div>
