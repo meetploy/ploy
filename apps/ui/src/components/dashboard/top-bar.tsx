@@ -1,3 +1,11 @@
+"use client";
+
+import { ArrowLeft } from "lucide-react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+
+import { Button } from "@/lib/components/button";
+
 import { ProjectSwitcher } from "./project-switcher";
 
 import type { Organization, Project } from "@/lib/types";
@@ -17,9 +25,22 @@ export function TopBar({
 	selectedOrganization,
 	onProjectCreated,
 }: TopBarProps) {
+	const params = useParams();
+
+	// Check if we're on a project page by checking if projectId param exists
+	const isProjectPage = !!params.projectId;
+
 	return (
 		<header className="sticky md:top-0 top-13 z-40 flex h-16 flex-shrink-0 items-center gap-2 border-b border-border bg-background px-4 sm:px-6">
-			{selectedOrganization && (
+			{isProjectPage && selectedOrganization && (
+				<Button variant="ghost" size="sm" asChild>
+					<Link href={`/dashboard/${selectedOrganization.id}/overview`}>
+						<ArrowLeft className="h-4 w-4 mr-2" />
+						Back to Overview
+					</Link>
+				</Button>
+			)}
+			{isProjectPage && selectedOrganization && (
 				<ProjectSwitcher
 					projects={projects}
 					selectedProject={selectedProject}
