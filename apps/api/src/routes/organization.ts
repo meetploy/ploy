@@ -30,6 +30,22 @@ const projectSchema = z.object({
 	status: z.enum(["active", "inactive", "deleted"]).nullable(),
 	kind: z.enum(["static", "dynamic"]),
 	deploymentUrl: z.string(),
+	latestDeployment: z
+		.object({
+			id: z.string(),
+			status: z.enum([
+				"pending",
+				"syncing",
+				"building",
+				"uploading",
+				"success",
+				"failure",
+			]),
+			url: z.string(),
+			createdAt: z.date(),
+		})
+		.nullable()
+		.optional(),
 });
 
 const createOrganizationSchema = z.object({
@@ -142,10 +158,44 @@ organization.openapi(getProjects, async (c) => {
 				ne: "deleted",
 			},
 		},
+		with: {
+			repository: true,
+		},
 	});
 
+	const projectsWithDeployments = await Promise.all(
+		projects.map(async (project) => {
+			if (!project.repositoryId || !project.repository) {
+				return project;
+			}
+
+			const latestDeployment = await db.query.deployment.findFirst({
+				where: {
+					projectId: {
+						eq: project.id,
+					},
+					branch: {
+						eq: project.repository.defaultBranch,
+					},
+				},
+				orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+				columns: {
+					id: true,
+					status: true,
+					url: true,
+					createdAt: true,
+				},
+			});
+
+			return {
+				...project,
+				latestDeployment: latestDeployment || null,
+			};
+		}),
+	);
+
 	return c.json({
-		projects,
+		projects: projectsWithDeployments,
 	});
 });
 

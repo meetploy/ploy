@@ -62,6 +62,7 @@ export async function createPendingDeployment(
 	commitSha: string,
 	branch: string,
 	baseDeploymentUrl: string,
+	commitMessage?: string | null,
 ): Promise<string> {
 	try {
 		// Generate deployment-specific URL with short commit SHA
@@ -73,6 +74,7 @@ export async function createPendingDeployment(
 			.values({
 				projectId,
 				commitSha,
+				commitMessage: commitMessage || null,
 				branch,
 				status: "pending",
 				url: deploymentUrl,
@@ -84,6 +86,7 @@ export async function createPendingDeployment(
 			deploymentId: deployment.id,
 			projectId,
 			commitSha,
+			commitMessage: commitMessage || null,
 			branch,
 			url: deploymentUrl,
 		});

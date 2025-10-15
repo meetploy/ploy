@@ -68,34 +68,3 @@ export function buildDashboardUrl(
 	const basePath = `/dashboard/${orgId}/${projectId}`;
 	return subPath ? `${basePath}/${subPath}` : basePath;
 }
-
-/**
- * Extract orgId and projectId from current pathname
- */
-export function extractOrgAndProjectFromPath(pathname: string): {
-	orgId: string | null;
-	projectId: string | null;
-} {
-	// Try to match project-level route first
-	const projectMatch = pathname.match(/^\/dashboard\/([^\/]+)\/([^\/]+)/);
-	if (projectMatch) {
-		return {
-			orgId: projectMatch[1],
-			projectId: projectMatch[2],
-		};
-	}
-
-	// Try to match org-level route
-	const orgMatch = pathname.match(/^\/dashboard\/([^\/]+)/);
-	if (orgMatch) {
-		return {
-			orgId: orgMatch[1],
-			projectId: null,
-		};
-	}
-
-	return {
-		orgId: null,
-		projectId: null,
-	};
-}

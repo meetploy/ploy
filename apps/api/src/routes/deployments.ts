@@ -414,6 +414,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 		.values({
 			projectId: deployment.projectId,
 			commitSha: deployment.commitSha,
+			commitMessage: deployment.commitMessage,
 			branch: deployment.branch,
 			status: "pending",
 			url: deploymentUrl,

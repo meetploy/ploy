@@ -592,12 +592,16 @@ githubWebhook.post("/webhook", async (c) => {
 					let deploymentId: string | undefined;
 
 					try {
+						// Extract commit message from the head commit
+						const commitMessage = pushPayload.head_commit?.message || null;
+
 						// Create pending deployment
 						deploymentId = await createPendingDeployment(
 							project.id,
 							commitSha,
 							branch,
 							project.deploymentUrl,
+							commitMessage,
 						);
 
 						// Create pending status check

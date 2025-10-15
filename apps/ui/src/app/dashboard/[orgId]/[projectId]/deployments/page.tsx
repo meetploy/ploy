@@ -210,7 +210,7 @@ export default function DeploymentsPage() {
 											</span>
 										</div>
 										{deployment.commitMessage && (
-											<p className="mt-2 text-sm text-muted-foreground">
+											<p className="mt-2 text-sm text-muted-foreground truncate max-w-2xl">
 												{deployment.commitMessage}
 											</p>
 										)}

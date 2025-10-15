@@ -1514,6 +1514,13 @@ export interface paths {
                                 /** @enum {string} */
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
+                                latestDeployment?: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure";
+                                    url: string;
+                                    createdAt: string;
+                                } | null;
                             }[];
                         };
                     };
