@@ -7,14 +7,14 @@ export interface ResolvedDeployment {
 
 export async function resolveDeployment(
 	hostname: string,
-	apiUrl: string,
+	deploymentResolverUrl: string,
 ): Promise<ResolvedDeployment | null> {
 	// Extract just the subdomain (e.g., "my-repo-123-abc1234" from "my-repo-123-abc1234.ploy.localtest.me")
 	const subdomain = hostname.split(".")[0];
 
 	try {
 		const resolveResponse = await fetch(
-			`${apiUrl}/deployments/resolve?url=${encodeURIComponent(subdomain)}`,
+			`${deploymentResolverUrl}/resolve?url=${encodeURIComponent(subdomain)}`,
 		);
 
 		if (!resolveResponse.ok) {

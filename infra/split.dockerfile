@@ -95,6 +95,15 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handle
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=handler
 
+# Builder for Deployment Resolver
+FROM base-builder AS deployment-resolver-builder
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --parents packages/**/package.json .
+COPY --parents apps/**/package.json .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=deployment-resolver... install --frozen-lockfile
+COPY . .
+RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=deployment-resolver
+
 FROM debian:12-slim AS runtime
 
 # Install base runtime dependencies
@@ -198,3 +207,19 @@ COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 EXPOSE 8080
 CMD ["node_modules/.bin/workerd", "serve", "--experimental", "workerd.capnp"]
+
+# Deployment Resolver preparation stage
+FROM deployment-resolver-builder AS deployment-resolver-prep
+WORKDIR /app
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=deployment-resolver --prod deploy --legacy /app/deployment-resolver-dist
+
+# Deployment Resolver runtime stage
+FROM runtime AS deployment-resolver
+WORKDIR /app
+COPY --from=deployment-resolver-prep /app/deployment-resolver-dist ./
+COPY --from=base-builder /app/.tool-versions ./
+EXPOSE 80
+ENV PORT=80
+ENV NODE_ENV=production
+ENV TELEMETRY_ACTIVE=true
+CMD ["node", "--enable-source-maps", "dist/serve.js"]

@@ -47,9 +47,10 @@ export default {
 
 		logger.info("routing...");
 
-		const apiUrl =
-			process.env.API_URL || "http://ploy-api.default.svc.cluster.local:80";
-		const deployment = await resolveDeployment(hostname, apiUrl);
+		const deploymentResolverUrl =
+			process.env.DEPLOYMENT_RESOLVER_URL ||
+			"http://ploy-deployment-resolver.default.svc.cluster.local:80";
+		const deployment = await resolveDeployment(hostname, deploymentResolverUrl);
 
 		if (!deployment) {
 			return new Response("Deployment not found", { status: 404 });
