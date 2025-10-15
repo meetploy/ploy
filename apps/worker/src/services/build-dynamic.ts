@@ -1,4 +1,4 @@
-import { access, mkdir, rm, writeFile } from "fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "fs/promises";
 import { join } from "path";
 
 import { execStream } from "@/utils/exec-stream.js";
@@ -34,21 +34,84 @@ interface BuildResult {
 	error?: string;
 }
 
-async function detectNextJsProject(projectDir: string): Promise<boolean> {
+async function detectNextJsProject(projectDir: string): Promise<string | null> {
 	const configFiles = ["next.config.ts", "next.config.mjs", "next.config.js"];
 
 	for (const configFile of configFiles) {
 		try {
 			await access(join(projectDir, configFile));
 			logger.info("Detected Next.js project", { configFile });
-			return true;
+			return configFile;
 		} catch {
 			// File doesn't exist, continue checking
 		}
 	}
 
 	logger.info("No Next.js configuration found");
-	return false;
+	return null;
+}
+
+async function modifyNextConfigForStandalone(
+	projectDir: string,
+	configFileName: string,
+	deploymentId?: string,
+): Promise<void> {
+	const configPath = join(projectDir, configFileName);
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			"info",
+			"Modifying next.config to set output: 'standalone'...",
+		);
+	}
+
+	logger.info("Modifying next.config for standalone output", {
+		configFile: configFileName,
+	});
+
+	try {
+		const originalConfig = await readFile(configPath, "utf-8");
+
+		// Check if output is already set
+		if (originalConfig.includes("output:")) {
+			logger.info("Config already contains output setting, modifying...");
+
+			// Replace any existing output setting with 'standalone'
+			const modifiedConfig = originalConfig.replace(
+				/output:\s*['"].*?['"]/g,
+				"output: 'standalone'",
+			);
+			await writeFile(configPath, modifiedConfig, "utf-8");
+		} else {
+			// Add output: 'standalone' to the config
+			logger.info("Adding output: 'standalone' to config");
+
+			// Find the config object and add output
+			const modifiedConfig = originalConfig.replace(
+				/(const\s+\w+\s*[:=]\s*\{|export\s+default\s+\{|defineNextConfig\(\{)/,
+				"$1\n  output: 'standalone',",
+			);
+
+			await writeFile(configPath, modifiedConfig, "utf-8");
+		}
+
+		logger.info("Successfully modified next.config");
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				"next.config modified successfully",
+			);
+		}
+	} catch (error) {
+		logger.error(
+			"Failed to modify next.config",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw new Error(`Failed to modify next.config: ${error}`);
+	}
 }
 
 async function cloneRepository(
@@ -138,9 +201,9 @@ export async function buildDynamicDocumentation(
 			deploymentId,
 		);
 
-		const isNextJs = await detectNextJsProject(projectDir);
+		const nextConfigFile = await detectNextJsProject(projectDir);
 
-		if (!isNextJs) {
+		if (!nextConfigFile) {
 			throw new Error("Repository is not a Next.js project");
 		}
 
@@ -254,6 +317,13 @@ export default defineCloudflareConfig({});
 				addCommand,
 			);
 		}
+
+		// Modify next.config to set output: 'standalone'
+		await modifyNextConfigForStandalone(
+			projectDir,
+			nextConfigFile,
+			deploymentId,
+		);
 
 		// Run next build first
 		const nextBuildCommand =
