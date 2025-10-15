@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
-import { db, eq, getGitHubToken, tables } from "@ploy/db";
+import { and, db, eq, getGitHubToken, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
@@ -23,6 +23,9 @@ github.get("/repositories", async (c) => {
 					userId: user!.id,
 				},
 				orderBy: (repository, { desc }) => [desc(repository.updatedAt)],
+				with: {
+					projects: true,
+				},
 			});
 
 			const filteredRepos = search
@@ -47,7 +50,8 @@ github.get("/repositories", async (c) => {
 					forks_count: repo.forksCount,
 					updated_at: repo.updatedAt.toISOString(),
 					pushed_at: repo.pushedAt?.toISOString() || null,
-					connected: true,
+					connected:
+						repo.projects && repo.projects.some((p) => p.status === "active"),
 				})),
 				total: filteredRepos.length,
 				page,
@@ -78,14 +82,24 @@ github.get("/repositories", async (c) => {
 				)
 			: repos;
 
-		// Get existing connected repositories
-		const connectedRepos = await db
-			.select()
+		// Get repositories that have active projects
+		// Using a subquery to find repository IDs with active projects
+		const activeProjectRepos = await db
+			.selectDistinct({ githubId: tables.repository.githubId })
 			.from(tables.repository)
-			.where(eq(tables.repository.userId, user!.id));
+			.innerJoin(
+				tables.project,
+				eq(tables.project.repositoryId, tables.repository.id),
+			)
+			.where(
+				and(
+					eq(tables.repository.userId, user!.id),
+					eq(tables.project.status, "active"),
+				),
+			);
 
 		const connectedGithubIds = new Set(
-			connectedRepos.map((repo) => repo.githubId),
+			activeProjectRepos.map((repo) => repo.githubId),
 		);
 
 		return c.json({

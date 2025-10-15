@@ -52,6 +52,7 @@ export function OnboardingWizard() {
 			await completeOnboarding.mutateAsync({});
 			const queryKey = api.queryOptions("get", "/user/me").queryKey;
 			await queryClient.invalidateQueries({ queryKey });
+			await queryClient.refetchQueries({ queryKey });
 			router.push("/dashboard");
 			return;
 		}
