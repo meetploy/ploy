@@ -54,9 +54,15 @@ export function buildDashboardUrl(
 	projectId?: string | null,
 	subPath?: string,
 ): string {
-	if (!orgId || !projectId) {
+	if (!orgId) {
 		// Fallback to base dashboard (will redirect to proper structure)
 		return "/dashboard";
+	}
+
+	// If no projectId, build organization-level URL
+	if (!projectId) {
+		const basePath = `/dashboard/${orgId}`;
+		return subPath ? `${basePath}/${subPath}` : basePath;
 	}
 
 	const basePath = `/dashboard/${orgId}/${projectId}`;
@@ -70,13 +76,24 @@ export function extractOrgAndProjectFromPath(pathname: string): {
 	orgId: string | null;
 	projectId: string | null;
 } {
-	const match = pathname.match(/^\/dashboard\/([^\/]+)\/([^\/]+)/);
-	if (match) {
+	// Try to match project-level route first
+	const projectMatch = pathname.match(/^\/dashboard\/([^\/]+)\/([^\/]+)/);
+	if (projectMatch) {
 		return {
-			orgId: match[1],
-			projectId: match[2],
+			orgId: projectMatch[1],
+			projectId: projectMatch[2],
 		};
 	}
+
+	// Try to match org-level route
+	const orgMatch = pathname.match(/^\/dashboard\/([^\/]+)/);
+	if (orgMatch) {
+		return {
+			orgId: orgMatch[1],
+			projectId: null,
+		};
+	}
+
 	return {
 		orgId: null,
 		projectId: null,

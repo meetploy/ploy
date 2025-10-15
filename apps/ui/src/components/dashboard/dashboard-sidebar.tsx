@@ -6,6 +6,7 @@ import {
 	ComputerIcon,
 	CreditCard,
 	ExternalLink,
+	FolderKanban,
 	GitCommit,
 	LayoutDashboard,
 	MoonIcon,
@@ -13,6 +14,7 @@ import {
 	Shield,
 	SunIcon,
 	User as UserIcon,
+	Users,
 } from "lucide-react";
 import Link from "next/link";
 import {
@@ -86,6 +88,19 @@ const PROJECT_SETTINGS = [
 	{
 		href: "settings/preferences",
 		label: "Preferences",
+	},
+] as const;
+
+const ORGANIZATION_NAVIGATION = [
+	{
+		href: "overview",
+		label: "Overview",
+		icon: FolderKanban,
+	},
+	{
+		href: "team",
+		label: "Team",
+		icon: Users,
 	},
 ] as const;
 
@@ -259,7 +274,7 @@ function OrganizationSection({
 	toggleSidebar: () => void;
 	searchParams: ReadonlyURLSearchParams;
 }) {
-	const { buildUrl } = useDashboardNavigation();
+	const { orgId, buildUrl } = useDashboardNavigation();
 
 	return (
 		<SidebarGroup>
@@ -268,6 +283,28 @@ function OrganizationSection({
 			</SidebarGroupLabel>
 			<SidebarGroupContent className="mt-2">
 				<SidebarMenu>
+					{ORGANIZATION_NAVIGATION.map((item) => (
+						<SidebarMenuItem key={item.href}>
+							<Link
+								href={`/dashboard/${orgId}/${item.href}`}
+								className={cn(
+									"flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+									isActive(item.href)
+										? "bg-primary/10 text-primary"
+										: "text-foreground/70 hover:bg-accent hover:text-accent-foreground",
+								)}
+								onClick={() => {
+									if (isMobile) {
+										toggleSidebar();
+									}
+								}}
+								prefetch={true}
+							>
+								<item.icon className="h-4 w-4" />
+								<span>{item.label}</span>
+							</Link>
+						</SidebarMenuItem>
+					))}
 					<SidebarMenuItem>
 						<div
 							className={cn(
@@ -620,6 +657,12 @@ export function DashboardSidebar({
 		return null;
 	}
 
+	// Check if we're on a project page (has both orgId and projectId in path)
+	// Exclude organization-level routes like /dashboard/[orgId]/overview or /dashboard/[orgId]/team
+	const isProjectPage =
+		pathname.match(/^\/dashboard\/[^\/]+\/[^\/]+/) &&
+		!pathname.match(/^\/dashboard\/[^\/]+\/(overview|team)/);
+
 	return (
 		<Sidebar variant="inset" collapsible="icon">
 			<DashboardSidebarHeader
@@ -629,35 +672,39 @@ export function DashboardSidebar({
 				onOrganizationCreated={onOrganizationCreated}
 			/>
 			<SidebarContent>
-				<SidebarGroup>
-					<SidebarGroupLabel className="text-muted-foreground px-2 text-xs font-medium">
-						Project
-					</SidebarGroupLabel>
-					<SidebarGroupContent className="mt-2">
-						<SidebarMenu>
-							{PROJECT_NAVIGATION.map((item) => (
-								<NavigationItem
-									key={item.href}
-									item={item}
+				{isProjectPage && (
+					<SidebarGroup>
+						<SidebarGroupLabel className="text-muted-foreground px-2 text-xs font-medium">
+							Project
+						</SidebarGroupLabel>
+						<SidebarGroupContent className="mt-2">
+							<SidebarMenu>
+								{PROJECT_NAVIGATION.map((item) => (
+									<NavigationItem
+										key={item.href}
+										item={item}
+										isActive={isActive}
+										onClick={handleNavClick}
+									/>
+								))}
+								<ProjectSettingsSection
 									isActive={isActive}
-									onClick={handleNavClick}
+									isMobile={isMobile}
+									toggleSidebar={toggleSidebar}
 								/>
-							))}
-							<ProjectSettingsSection
-								isActive={isActive}
-								isMobile={isMobile}
-								toggleSidebar={toggleSidebar}
-							/>
-						</SidebarMenu>
-					</SidebarGroupContent>
-				</SidebarGroup>
+							</SidebarMenu>
+						</SidebarGroupContent>
+					</SidebarGroup>
+				)}
 
-				<OrganizationSection
-					isActive={isActive}
-					isMobile={isMobile}
-					toggleSidebar={toggleSidebar}
-					searchParams={searchParams}
-				/>
+				{!isProjectPage && (
+					<OrganizationSection
+						isActive={isActive}
+						isMobile={isMobile}
+						toggleSidebar={toggleSidebar}
+						searchParams={searchParams}
+					/>
+				)}
 
 				<ToolsResourcesSection
 					toolsResources={toolsResources}
