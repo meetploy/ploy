@@ -595,13 +595,13 @@ export function DashboardSidebar({
 	// selectedOrganization is now passed as a prop from the layout
 
 	// Update isActive function to work with new route structure
-	const isActive = (path: string) => {
+	const isActive = (path: string): boolean => {
 		if (path === "") {
 			// For dashboard home, check if we're at the base dashboard route
-			return (
+			return Boolean(
 				params.orgId &&
-				params.projectId &&
-				pathname === `/dashboard/${params.orgId}/${params.projectId}`
+					params.projectId &&
+					pathname === `/dashboard/${params.orgId}/${params.projectId}`,
 			);
 		}
 		// For other paths, check if pathname ends with the path

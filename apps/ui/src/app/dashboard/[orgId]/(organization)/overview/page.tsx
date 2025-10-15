@@ -1,6 +1,13 @@
 "use client";
 
-import { FolderGit2, Plus } from "lucide-react";
+import {
+	CheckCircle2,
+	Circle,
+	FolderGit2,
+	Loader2,
+	Plus,
+	XCircle,
+} from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
@@ -13,15 +20,35 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@/lib/components/card";
+import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
 import type { Project } from "@/lib/types";
 
+const getStatusIcon = (
+	status: string,
+): { Icon: React.ComponentType<{ className?: string }>; color: string } => {
+	switch (status) {
+		case "success":
+			return { Icon: CheckCircle2, color: "text-green-500" };
+		case "failure":
+			return { Icon: XCircle, color: "text-red-500" };
+		case "pending":
+		case "syncing":
+		case "building":
+		case "uploading":
+			return { Icon: Loader2, color: "text-blue-500" };
+		default:
+			return { Icon: Circle, color: "text-gray-500" };
+	}
+};
+
 export default function OrganizationOverview() {
 	const { selectedOrganization } = useDashboardContext();
 	const api = useApi();
 	const params = useParams();
+	const config = useAppConfig();
 	const router = useRouter();
 	const orgId = params.orgId as string;
 	const [isNewProjectDialogOpen, setIsNewProjectDialogOpen] = useState(false);
@@ -38,6 +65,7 @@ export default function OrganizationOverview() {
 		},
 		{
 			enabled: !!orgId,
+			refetchInterval: 5000,
 		},
 	);
 
@@ -97,13 +125,44 @@ export default function OrganizationOverview() {
 											</div>
 										</div>
 									</CardHeader>
-									{project.deploymentUrl && (
-										<CardContent>
-											<p className="text-xs text-muted-foreground truncate">
-												{project.deploymentUrl}
-											</p>
-										</CardContent>
-									)}
+									<CardContent className="space-y-2">
+										{project.latestDeployment && (
+											<div className="flex items-center gap-2">
+												{(() => {
+													const { Icon, color } = getStatusIcon(
+														project.latestDeployment.status,
+													);
+													return (
+														<Icon
+															className={`h-4 w-4 ${color} ${
+																project.latestDeployment.status ===
+																	"building" ||
+																project.latestDeployment.status === "syncing" ||
+																project.latestDeployment.status === "uploading"
+																	? "animate-spin"
+																	: ""
+															}`}
+														/>
+													);
+												})()}
+												<span className="text-xs text-muted-foreground capitalize">
+													{project.latestDeployment.status}
+												</span>
+											</div>
+										)}
+										{project.latestDeployment?.status === "success" &&
+											project.deploymentUrl && (
+												<a
+													href={`https://${project.deploymentUrl}.${config.customDomain}`}
+													target="_blank"
+													rel="noopener noreferrer"
+													className="text-xs text-primary hover:underline truncate block"
+													onClick={(e) => e.stopPropagation()}
+												>
+													{project.deploymentUrl}.{config.customDomain}
+												</a>
+											)}
+									</CardContent>
 								</Card>
 							</Link>
 						))
