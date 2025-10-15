@@ -2,7 +2,6 @@
 
 import {
 	Github,
-	FileText,
 	GitCommit,
 	Settings,
 	ExternalLink,
@@ -231,29 +230,24 @@ export default function Dashboard() {
 				<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
 					<Card>
 						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">
-								Connected Repositories
-							</CardTitle>
-							<Github className="text-muted-foreground h-4 w-4" />
+							<CardTitle className="text-sm font-medium">Live URLs</CardTitle>
+							<ExternalLink className="text-muted-foreground h-4 w-4" />
 						</CardHeader>
 						<CardContent>
-							<div className="text-2xl font-bold">0</div>
-							<p className="text-muted-foreground text-xs">
-								GitHub repositories syncing
-							</p>
-						</CardContent>
-					</Card>
-
-					<Card>
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">Files</CardTitle>
-							<FileText className="text-muted-foreground h-4 w-4" />
-						</CardHeader>
-						<CardContent>
-							<div className="text-2xl font-bold">0</div>
-							<p className="text-muted-foreground text-xs">
-								.mdx files synchronized from repositories
-							</p>
+							{fullDeploymentUrl ? (
+								<a
+									href={fullDeploymentUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+									className="text-blue-600 hover:underline break-all"
+								>
+									{fullDeploymentUrl}
+								</a>
+							) : (
+								<p className="text-muted-foreground text-sm">
+									No deployment URL available
+								</p>
+							)}
 						</CardContent>
 					</Card>
 
