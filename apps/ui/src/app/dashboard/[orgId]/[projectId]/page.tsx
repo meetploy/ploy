@@ -1,11 +1,13 @@
 "use client";
 
+import { formatDistanceToNow } from "date-fns";
 import {
 	Github,
 	GitCommit,
 	Settings,
 	ExternalLink,
 	AlertTriangle,
+	GitBranch,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -94,7 +96,9 @@ export default function Dashboard() {
 	const deployments = deploymentsData?.deployments || [];
 	const lastDeployment = deployments[0];
 	const lastBuildTime = lastDeployment
-		? new Date(lastDeployment.createdAt).toLocaleString()
+		? formatDistanceToNow(new Date(lastDeployment.createdAt), {
+				addSuffix: true,
+			})
 		: "Never";
 	const lastBuildStatus = lastDeployment?.status || "N/A";
 
@@ -253,6 +257,53 @@ export default function Dashboard() {
 
 					<Card>
 						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+							<CardTitle className="text-sm font-medium">
+								Current Deployment
+							</CardTitle>
+							<GitBranch className="text-muted-foreground h-4 w-4" />
+						</CardHeader>
+						<CardContent>
+							{lastDeployment ? (
+								<div className="space-y-2">
+									<div className="flex items-center gap-2">
+										<GitBranch className="h-3 w-3 text-muted-foreground" />
+										<span className="text-sm font-medium">
+											{lastDeployment.branch}
+										</span>
+									</div>
+									<div className="flex items-center gap-2">
+										<GitCommit className="h-3 w-3 text-muted-foreground" />
+										{repository?.url ? (
+											<a
+												href={`${repository.url}/commit/${lastDeployment.commitSha}`}
+												target="_blank"
+												rel="noopener noreferrer"
+												className="text-sm font-mono text-blue-600 hover:underline"
+											>
+												{lastDeployment.commitSha.substring(0, 7)}
+											</a>
+										) : (
+											<span className="text-sm font-mono text-muted-foreground">
+												{lastDeployment.commitSha.substring(0, 7)}
+											</span>
+										)}
+									</div>
+									{lastDeployment.commitMessage && (
+										<p className="text-xs text-muted-foreground truncate">
+											{lastDeployment.commitMessage}
+										</p>
+									)}
+								</div>
+							) : (
+								<p className="text-muted-foreground text-sm">
+									No deployments yet
+								</p>
+							)}
+						</CardContent>
+					</Card>
+
+					<Card>
+						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
 							<CardTitle className="text-sm font-medium">Last Build</CardTitle>
 							<GitCommit className="text-muted-foreground h-4 w-4" />
 						</CardHeader>
@@ -369,23 +420,34 @@ export default function Dashboard() {
 												href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
 												className="block rounded-lg border bg-card p-3 transition-colors hover:bg-accent"
 											>
-												<div className="flex items-center justify-between">
-													<div className="flex items-center gap-3 flex-1 min-w-0">
-														<span
-															className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ${statusDisplay.color}`}
-														>
-															<span>{statusDisplay.icon}</span>
-															{statusDisplay.label}
-														</span>
-														<span className="text-xs font-mono text-muted-foreground truncate">
-															{deployment.commitSha.substring(0, 7)}
+												<div className="space-y-2">
+													<div className="flex items-center justify-between">
+														<div className="flex items-center gap-2 flex-1 min-w-0">
+															<span
+																className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ${statusDisplay.color}`}
+															>
+																<span>{statusDisplay.icon}</span>
+																{statusDisplay.label}
+															</span>
+															<span className="text-xs text-muted-foreground">
+																{deployment.branch}
+															</span>
+															<span className="text-xs font-mono text-muted-foreground">
+																{deployment.commitSha.substring(0, 7)}
+															</span>
+														</div>
+														<span className="text-xs text-muted-foreground whitespace-nowrap ml-2">
+															{formatDistanceToNow(
+																new Date(deployment.createdAt),
+																{ addSuffix: true },
+															)}
 														</span>
 													</div>
-													<span className="text-xs text-muted-foreground whitespace-nowrap ml-2">
-														{new Date(
-															deployment.createdAt,
-														).toLocaleDateString()}
-													</span>
+													{deployment.commitMessage && (
+														<p className="text-xs text-muted-foreground truncate">
+															{deployment.commitMessage}
+														</p>
+													)}
 												</div>
 											</Link>
 										);
