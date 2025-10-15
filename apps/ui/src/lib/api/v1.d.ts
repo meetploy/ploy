@@ -1128,6 +1128,7 @@ export interface paths {
                                 id: string;
                                 projectId: string;
                                 commitSha: string;
+                                commitMessage: string | null;
                                 branch: string;
                                 /** @enum {string} */
                                 status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure";
@@ -1202,6 +1203,7 @@ export interface paths {
                                 id: string;
                                 projectId: string;
                                 commitSha: string;
+                                commitMessage: string | null;
                                 branch: string;
                                 /** @enum {string} */
                                 status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure";

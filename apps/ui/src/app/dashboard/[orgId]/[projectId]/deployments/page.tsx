@@ -209,9 +209,9 @@ export default function DeploymentsPage() {
 												{deployment.branch}
 											</span>
 										</div>
-										{deployment.repository && (
+										{deployment.commitMessage && (
 											<p className="mt-2 text-sm text-muted-foreground">
-												{deployment.repository.fullName}
+												{deployment.commitMessage}
 											</p>
 										)}
 										{deployment.errorMessage && (
