@@ -114,16 +114,16 @@ services:
       - POSTHOG_KEY=${POSTHOG_KEY}
       - POSTHOG_HOST=${POSTHOG_HOST}
 
-  # Deployment Resolver Service
-  deployment-resolver:
+  # Internal Service
+  internal:
     build:
       context: ..
       dockerfile: infra/split.dockerfile
-      target: deployment-resolver
-    container_name: ploy-deployment-resolver
+      target: internal
+    container_name: ploy-internal
     restart: unless-stopped
     ports:
-      - "${DEPLOYMENT_RESOLVER_PORT:-4003}:80"
+      - "${INTERNAL_PORT:-4003}:80"
     depends_on:
       postgres:
         condition: service_healthy
@@ -163,13 +163,13 @@ services:
     ports:
       - "${HANDLER_PORT:-8080}:8080"
     depends_on:
-      deployment-resolver:
+      internal:
         condition: service_healthy
     networks:
       - ploy-network
     environment:
       - NODE_ENV=production
-      - DEPLOYMENT_RESOLVER_URL=${DEPLOYMENT_RESOLVER_URL:-http://deployment-resolver:80}
+      - DEPLOYMENT_RESOLVER_URL=${DEPLOYMENT_RESOLVER_URL:-http://internal:80}
     volumes:
       - handler_data:/tmp/fs
 

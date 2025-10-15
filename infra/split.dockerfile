@@ -95,14 +95,14 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handle
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=handler
 
-# Builder for Deployment Resolver
-FROM base-builder AS deployment-resolver-builder
+# Builder for Internal
+FROM base-builder AS internal-builder
 COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=deployment-resolver... install --frozen-lockfile
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=internal... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=deployment-resolver
+RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=internal
 
 FROM debian:12-slim AS runtime
 
@@ -208,15 +208,15 @@ ENV NODE_ENV=production
 EXPOSE 8080
 CMD ["node_modules/.bin/workerd", "serve", "--experimental", "workerd.capnp"]
 
-# Deployment Resolver preparation stage
-FROM deployment-resolver-builder AS deployment-resolver-prep
+# Internal preparation stage
+FROM internal-builder AS internal-prep
 WORKDIR /app
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=deployment-resolver --prod deploy --legacy /app/deployment-resolver-dist
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=internal --prod deploy --legacy /app/internal-dist
 
-# Deployment Resolver runtime stage
-FROM runtime AS deployment-resolver
+# Internal runtime stage
+FROM runtime AS internal
 WORKDIR /app
-COPY --from=deployment-resolver-prep /app/deployment-resolver-dist ./
+COPY --from=internal-prep /app/internal-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 EXPOSE 80
 ENV PORT=80

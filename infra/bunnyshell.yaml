@@ -164,7 +164,7 @@ components:
         mount: /data
         subPath: ""
   - kind: Application
-    name: deployment-resolver
+    name: internal
     gitRepo: "https://github.com/theopenco/llmgateway.git"
     gitBranch: main
     gitApplicationPath: /
@@ -172,7 +172,7 @@ components:
       build:
         context: .
         dockerfile: infra/split.dockerfile
-        target: deployment-resolver
+        target: internal
       environment:
         DATABASE_URL: "postgres://postgres:llmgateway_dev_password@postgres:5432/ploy"
         NODE_ENV: production
@@ -205,7 +205,7 @@ components:
         - "4003:80"
       restart: unless-stopped
     hosts:
-      - hostname: "deployment-resolver-{{ env.base_domain }}"
+      - hostname: "internal-{{ env.base_domain }}"
         path: /
         servicePort: 4003
   - kind: Application

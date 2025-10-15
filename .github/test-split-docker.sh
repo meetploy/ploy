@@ -17,7 +17,7 @@ declare -A APP_ENDPOINTS
 APP_ENDPOINTS["api"]="http://localhost:4002"
 APP_ENDPOINTS["ui"]="http://localhost:3002"
 APP_ENDPOINTS["docs"]="http://localhost:3005"
-APP_ENDPOINTS["deployment-resolver"]="http://localhost:4003"
+APP_ENDPOINTS["internal"]="http://localhost:4003"
 
 # Health check routes for each app (optional)
 declare -A HEALTH_ROUTES
@@ -146,8 +146,8 @@ services:
     image: $IMAGE_PREFIX-handler:$IMAGE_TAG
     build: null
 
-  deployment-resolver:
-    image: $IMAGE_PREFIX-deployment-resolver:$IMAGE_TAG
+  internal:
+    image: $IMAGE_PREFIX-internal:$IMAGE_TAG
     build: null
 EOF
 

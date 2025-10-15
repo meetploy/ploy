@@ -17,7 +17,7 @@ import { HealthChecker } from "@ploy/shared";
 
 import { tracingMiddleware } from "./middleware/tracing.js";
 import { redisClient } from "./redis.js";
-import { resolveRoutes } from "./routes/resolve.js";
+import { resolveRoutes } from "./routes/deployment-resolver/resolve.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -30,7 +30,7 @@ export const config = {
 	openapi: "3.0.0",
 	info: {
 		version: "1.0.0",
-		title: "Deployment Resolver API",
+		title: "Internal API",
 	},
 };
 
@@ -167,7 +167,7 @@ app.openapi(root, async (c) => {
 	return c.json(response, statusCode as 200 | 503);
 });
 
-app.route("/", resolveRoutes);
+app.route("/deployment-resolver", resolveRoutes);
 
 app.doc("/json", config);
 

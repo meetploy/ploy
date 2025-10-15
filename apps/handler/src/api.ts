@@ -14,7 +14,7 @@ export async function resolveDeployment(
 
 	try {
 		const resolveResponse = await fetch(
-			`${deploymentResolverUrl}/resolve?url=${encodeURIComponent(subdomain)}`,
+			`${deploymentResolverUrl}/deployment-resolver/resolve?url=${encodeURIComponent(subdomain)}`,
 		);
 
 		if (!resolveResponse.ok) {
