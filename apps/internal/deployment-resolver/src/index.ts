@@ -106,6 +106,10 @@ const root = createRoute({
 							version: z.string(),
 							health: z.object({
 								status: z.string(),
+								redis: z.object({
+									connected: z.boolean(),
+									error: z.string().optional(),
+								}),
 								database: z.object({
 									connected: z.boolean(),
 									error: z.string().optional(),
@@ -126,6 +130,10 @@ const root = createRoute({
 							version: z.string(),
 							health: z.object({
 								status: z.string(),
+								redis: z.object({
+									connected: z.boolean(),
+									error: z.string().optional(),
+								}),
 								database: z.object({
 									connected: z.boolean(),
 									error: z.string().optional(),
@@ -144,12 +152,16 @@ app.openapi(root, async (c) => {
 	const TIMEOUT_MS = Number(process.env.TIMEOUT_MS) || 5000;
 
 	const healthChecker = new HealthChecker({
+		redisClient: {
+			ping: async () => "PONG",
+		},
 		db,
 		logger,
 	});
 
 	const health = await healthChecker.performHealthChecks({
 		timeoutMs: TIMEOUT_MS,
+		skipChecks: ["redis"],
 	});
 
 	const { response, statusCode } = healthChecker.createHealthResponse(health);
