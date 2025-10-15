@@ -10,7 +10,7 @@ export const redisClient = new Redis({
 
 redisClient.on("error", (err: unknown) =>
 	logger.error(
-		"Redis Client Error for deployment-resolver",
+		"Redis Client Error for internal",
 		err instanceof Error ? err : new Error(String(err)),
 	),
 );

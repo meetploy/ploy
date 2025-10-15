@@ -20,7 +20,7 @@ async function startServer() {
 
 	try {
 		sdk = await initializeInstrumentation({
-			serviceName: process.env.OTEL_SERVICE_NAME || "ploy-deployment-resolver",
+			serviceName: process.env.OTEL_SERVICE_NAME || "ploy-internal",
 			projectId: process.env.GOOGLE_CLOUD_PROJECT,
 		});
 	} catch (error) {

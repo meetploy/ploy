@@ -34,8 +34,6 @@ const resolveDeploymentRoute = createRoute({
 resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 	const { url } = c.req.valid("query");
 
-	console.log("Resolving deployment for URL:", url);
-
 	// Check for branch format first (---) then SHA format (--)
 	if (url.includes("---")) {
 		// Branch-based lookup: baseurl---branch

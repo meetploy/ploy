@@ -49,7 +49,7 @@ export default {
 
 		const deploymentResolverUrl =
 			process.env.DEPLOYMENT_RESOLVER_URL ||
-			"http://ploy-deployment-resolver.default.svc.cluster.local:80";
+			"http://ploy-internal.default.svc.cluster.local:80";
 		const deployment = await resolveDeployment(hostname, deploymentResolverUrl);
 
 		if (!deployment) {
