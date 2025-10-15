@@ -1,4 +1,4 @@
-import { access, mkdir, rm, writeFile } from "fs/promises";
+import { access, mkdir, readFile, rm, writeFile } from "fs/promises";
 import { join } from "path";
 
 import { execStream } from "@/utils/exec-stream.js";
@@ -34,21 +34,99 @@ interface BuildResult {
 	error?: string;
 }
 
-async function detectNextJsProject(projectDir: string): Promise<boolean> {
+async function detectNextJsProject(projectDir: string): Promise<string | null> {
 	const configFiles = ["next.config.ts", "next.config.mjs", "next.config.js"];
 
 	for (const configFile of configFiles) {
 		try {
 			await access(join(projectDir, configFile));
 			logger.info("Detected Next.js project", { configFile });
-			return true;
+			return configFile;
 		} catch {
 			// File doesn't exist, continue checking
 		}
 	}
 
 	logger.info("No Next.js configuration found");
-	return false;
+	return null;
+}
+
+export async function modifyNextConfigForStandalone(
+	projectDir: string,
+	configFileName: string,
+	deploymentId?: string,
+): Promise<void> {
+	const configPath = join(projectDir, configFileName);
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			"info",
+			"Modifying next.config to set output: 'standalone'...",
+		);
+	}
+
+	logger.info("Modifying next.config for standalone output", {
+		configFile: configFileName,
+	});
+
+	try {
+		const originalConfig = await readFile(configPath, "utf-8");
+
+		// Check if output is already set
+		if (originalConfig.includes("output:")) {
+			logger.info("Config already contains output setting, modifying...");
+
+			// Replace any existing output setting with 'standalone'
+			const modifiedConfig = originalConfig.replace(
+				/output:\s*['"].*?['"]/g,
+				"output: 'standalone'",
+			);
+			await writeFile(configPath, modifiedConfig, "utf-8");
+		} else {
+			// Add output: 'standalone' to the config
+			logger.info("Adding output: 'standalone' to config");
+
+			// Try to find opening brace and add the output property
+			// This regex handles various patterns:
+			// - const nextConfig: NextConfig = {
+			// - const nextConfig = {
+			// - export default {
+			// - defineNextConfig({
+			const modifiedConfig = originalConfig.replace(
+				/((?:const\s+\w+(?:\s*:\s*[^=]+)?\s*=|export\s+default|defineNextConfig\()\s*\{)(\s*)/,
+				(match, p1, p2) => {
+					// If there's whitespace after {, preserve it and add output
+					if (p2.includes("\n")) {
+						return `${p1}\n  output: 'standalone',${p2}`;
+					}
+					// If it's an empty object or inline, add output with newline and closing brace spacing
+					if (p2.trim() === "") {
+						return `${p1}\n  output: 'standalone',\n`;
+					}
+					return `${p1}\n  output: 'standalone',${p2}`;
+				},
+			);
+
+			await writeFile(configPath, modifiedConfig, "utf-8");
+		}
+
+		logger.info("Successfully modified next.config");
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				"next.config modified successfully",
+			);
+		}
+	} catch (error) {
+		logger.error(
+			"Failed to modify next.config",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw new Error(`Failed to modify next.config: ${error}`);
+	}
 }
 
 async function cloneRepository(
@@ -138,9 +216,9 @@ export async function buildDynamicDocumentation(
 			deploymentId,
 		);
 
-		const isNextJs = await detectNextJsProject(projectDir);
+		const nextConfigFile = await detectNextJsProject(projectDir);
 
-		if (!isNextJs) {
+		if (!nextConfigFile) {
 			throw new Error("Repository is not a Next.js project");
 		}
 
@@ -255,16 +333,92 @@ export default defineCloudflareConfig({});
 			);
 		}
 
+		// Modify next.config to set output: 'standalone'
+		await modifyNextConfigForStandalone(
+			projectDir,
+			nextConfigFile,
+			deploymentId,
+		);
+
+		// Run next build first
+		const nextBuildCommand =
+			packageManager.name === "npm"
+				? "npx next build"
+				: packageManager.name === "yarn"
+					? "yarn next build"
+					: "pnpm next build";
+
+		if (deploymentId) {
+			await addLogEntry(deploymentId, "info", "Running next build...");
+		}
+
+		logger.info("Running next build", {
+			packageManager: packageManager.name,
+		});
+
+		const nextBuildStartTime = Date.now();
+		const nextBuildResult = await execStream(nextBuildCommand, {
+			cwd: projectDir,
+			env: {
+				...process.env,
+				NODE_ENV: "production",
+			},
+			deploymentId,
+			command: nextBuildCommand,
+		});
+
+		if (nextBuildResult.exitCode !== 0) {
+			throw new Error(`Next build failed: ${nextBuildResult.stderr}`);
+		}
+
+		const nextBuildDuration = Date.now() - nextBuildStartTime;
+		logger.info("Next build completed");
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				"info",
+				`Next build completed in ${nextBuildDuration}ms`,
+				nextBuildCommand,
+			);
+		}
+
+		// Log .next directory size
+		const duCommand = "du -sh .next";
+		const duResult = await execStream(duCommand, {
+			cwd: projectDir,
+			deploymentId,
+			command: duCommand,
+		});
+
+		if (duResult.exitCode === 0) {
+			const sizeOutput = duResult.stdout.trim();
+			logger.info(".next directory size", { size: sizeOutput });
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					"info",
+					`.next directory size: ${sizeOutput}`,
+					duCommand,
+				);
+			}
+		}
+
 		// Determine the command to run opennextjs-cloudflare build
 		const buildCommand =
 			packageManager.name === "npm"
-				? "npx opennextjs-cloudflare build"
+				? "npx opennextjs-cloudflare build --skipNextBuild"
 				: packageManager.name === "yarn"
-					? "yarn opennextjs-cloudflare build"
-					: "pnpm opennextjs-cloudflare build";
+					? "yarn opennextjs-cloudflare build --skipNextBuild"
+					: "pnpm opennextjs-cloudflare build --skipNextBuild";
 
 		if (deploymentId) {
-			await addLogEntry(deploymentId, "info", "Running build...");
+			await addLogEntry(
+				deploymentId,
+				"info",
+				"Running opennextjs-cloudflare build...",
+			);
 		}
 
 		logger.info("Running opennextjs-cloudflare build", {
