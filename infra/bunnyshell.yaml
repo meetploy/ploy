@@ -179,6 +179,9 @@ components:
         PORT: "80"
         POSTHOG_HOST: ""
         POSTHOG_KEY: ""
+        REDIS_HOST: redis
+        REDIS_PORT: "6379"
+        REDIS_PASSWORD: redis_dev_password
       healthcheck:
         test:
           - CMD

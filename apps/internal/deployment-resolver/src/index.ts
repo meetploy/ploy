@@ -16,6 +16,7 @@ import { logger } from "@ploy/logger";
 import { HealthChecker } from "@ploy/shared";
 
 import { tracingMiddleware } from "./middleware/tracing.js";
+import { redisClient } from "./redis.js";
 import { resolveRoutes } from "./routes/resolve.js";
 
 import type { ServerTypes } from "./vars.js";
@@ -152,16 +153,13 @@ app.openapi(root, async (c) => {
 	const TIMEOUT_MS = Number(process.env.TIMEOUT_MS) || 5000;
 
 	const healthChecker = new HealthChecker({
-		redisClient: {
-			ping: async () => "PONG",
-		},
+		redisClient,
 		db,
 		logger,
 	});
 
 	const health = await healthChecker.performHealthChecks({
 		timeoutMs: TIMEOUT_MS,
-		skipChecks: ["redis"],
 	});
 
 	const { response, statusCode } = healthChecker.createHealthResponse(health);

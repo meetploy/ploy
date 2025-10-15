@@ -8,6 +8,7 @@ import {
 import { logger } from "@ploy/logger";
 
 import { app } from "./index.js";
+import { redisClient } from "./redis.js";
 
 import type { NodeSDK } from "@opentelemetry/sdk-node";
 
@@ -60,6 +61,10 @@ const gracefulShutdown = async (signal: string, server: ServerType) => {
 		logger.info("Closing HTTP server");
 		await closeServer(server);
 		logger.info("HTTP server closed");
+
+		logger.info("Closing Redis connection");
+		await redisClient.quit();
+		logger.info("Redis connection closed");
 
 		logger.info("Closing database connection");
 		await closeDatabase();
