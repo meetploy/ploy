@@ -16,6 +16,7 @@ let sdk: NodeSDK | null = null;
 
 async function startServer() {
 	const port = Number(process.env.DEPLOYMENT_RESOLVER_PORT) || 4003;
+	console.log("Starting server on port", port);
 
 	try {
 		sdk = await initializeInstrumentation({
@@ -85,8 +86,11 @@ const gracefulShutdown = async (signal: string, server: ServerType) => {
 	}
 };
 
+console.log("a");
+
 startServer()
 	.then((server) => {
+		console.log("b");
 		process.on("SIGTERM", () => gracefulShutdown("SIGTERM", server));
 		process.on("SIGINT", () => gracefulShutdown("SIGINT", server));
 
