@@ -13,6 +13,7 @@ services:
       - "3005:3005" # Docs
       - "4001:4001" # Gateway
       - "4002:4002" # API
+      - "4003:4003" # Internal
       - "5433:5432" # PostgreSQL
       - "6380:6379" # Redis
     volumes:
