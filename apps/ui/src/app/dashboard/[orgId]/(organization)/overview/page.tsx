@@ -91,7 +91,7 @@ export default function OrganizationOverview() {
 														{project.name}
 													</CardTitle>
 													<CardDescription className="text-xs mt-1">
-														{project.projectType || "Project"}
+														{project.kind || "Project"}
 													</CardDescription>
 												</div>
 											</div>
