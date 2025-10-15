@@ -34,6 +34,8 @@ const resolveDeploymentRoute = createRoute({
 resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 	const { url } = c.req.valid("query");
 
+	console.log("Resolving deployment for URL:", url);
+
 	// Check for branch format first (---) then SHA format (--)
 	if (url.includes("---")) {
 		// Branch-based lookup: baseurl---branch
@@ -103,29 +105,24 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 			deploymentId: result[0]!.deploymentId,
 		});
 	} else {
-		// Legacy format without --, try exact match
-		const result = await db
-			.select({
-				projectId: tables.project.id,
-				deploymentId: tables.deployment.id,
-			})
-			.from(tables.deployment)
-			.innerJoin(
-				tables.project,
-				eq(tables.deployment.projectId, tables.project.id),
-			)
-			.where(eq(tables.deployment.url, url))
-			.limit(1);
+		// exact format; production deployment
+		const deployment = await db.query.deployment.findFirst({
+			where: {
+				project: {
+					deploymentUrl: url,
+				},
+			},
+		});
 
-		if (result.length === 0) {
+		if (!deployment) {
 			throw new HTTPException(404, {
 				message: "Deployment or project not found",
 			});
 		}
 
 		return c.json({
-			projectId: result[0]!.projectId,
-			deploymentId: result[0]!.deploymentId,
+			projectId: deployment.projectId,
+			deploymentId: deployment.id,
 		});
 	}
 });
