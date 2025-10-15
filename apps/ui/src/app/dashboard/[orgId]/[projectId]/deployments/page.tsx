@@ -193,7 +193,7 @@ export default function DeploymentsPage() {
 								className="rounded-lg border bg-card p-6"
 							>
 								<div className="flex items-start justify-between">
-									<div className="flex-1">
+									<div className="flex-1 flex flex-col min-w-0">
 										<div className="flex items-center gap-3">
 											<span
 												className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${statusDisplay.color}`}
@@ -215,9 +215,9 @@ export default function DeploymentsPage() {
 											</p>
 										)}
 										{deployment.errorMessage && (
-											<p className="mt-2 text-sm text-red-600 dark:text-red-400">
+											<pre className="mt-2 text-sm text-red-600 dark:text-red-400 font-mono whitespace-pre overflow-auto max-h-48 max-w-lg">
 												{deployment.errorMessage}
-											</p>
+											</pre>
 										)}
 									</div>
 									<div className="flex flex-col items-end gap-2">

@@ -292,70 +292,72 @@ export default function DeploymentDetailPage() {
 					</div>
 
 					{/* Preview URLs */}
-					{deployment.previewUrls && !isInProgress && (
-						<div className="border-t pt-4">
-							<h2 className="text-lg font-semibold mb-3">Preview Links</h2>
-							<div className="space-y-3">
-								{deployment.previewUrls.production && (
+					{deployment.previewUrls &&
+						!isInProgress &&
+						deployment.status === "success" && (
+							<div className="border-t pt-4">
+								<h2 className="text-lg font-semibold mb-3">Preview Links</h2>
+								<div className="space-y-3">
+									{deployment.previewUrls.production && (
+										<div className="bg-muted rounded-lg p-3">
+											<div className="flex items-center justify-between">
+												<div>
+													<p className="text-sm font-medium mb-1">
+														Production (Latest on {deployment.branch})
+													</p>
+													<a
+														href={`https://${deployment.previewUrls.production}.${config.customDomain}`}
+														target="_blank"
+														rel="noopener noreferrer"
+														className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
+													>
+														{deployment.previewUrls.production}.
+														{config.customDomain}
+													</a>
+												</div>
+												<ExternalLink className="h-4 w-4 text-muted-foreground" />
+											</div>
+										</div>
+									)}
 									<div className="bg-muted rounded-lg p-3">
 										<div className="flex items-center justify-between">
 											<div>
 												<p className="text-sm font-medium mb-1">
-													Production (Latest on {deployment.branch})
+													SHA Preview (This Commit)
 												</p>
 												<a
-													href={`https://${deployment.previewUrls.production}.${config.customDomain}`}
+													href={`https://${deployment.previewUrls.sha}.${config.customDomain}`}
 													target="_blank"
 													rel="noopener noreferrer"
 													className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
 												>
-													{deployment.previewUrls.production}.
-													{config.customDomain}
+													{deployment.previewUrls.sha}.{config.customDomain}
 												</a>
 											</div>
 											<ExternalLink className="h-4 w-4 text-muted-foreground" />
 										</div>
 									</div>
-								)}
-								<div className="bg-muted rounded-lg p-3">
-									<div className="flex items-center justify-between">
-										<div>
-											<p className="text-sm font-medium mb-1">
-												SHA Preview (This Commit)
-											</p>
-											<a
-												href={`https://${deployment.previewUrls.sha}.${config.customDomain}`}
-												target="_blank"
-												rel="noopener noreferrer"
-												className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
-											>
-												{deployment.previewUrls.sha}.{config.customDomain}
-											</a>
+									<div className="bg-muted rounded-lg p-3">
+										<div className="flex items-center justify-between">
+											<div>
+												<p className="text-sm font-medium mb-1">
+													Branch Preview (Latest on {deployment.branch})
+												</p>
+												<a
+													href={`https://${deployment.previewUrls.branch}.${config.customDomain}`}
+													target="_blank"
+													rel="noopener noreferrer"
+													className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
+												>
+													{deployment.previewUrls.branch}.{config.customDomain}
+												</a>
+											</div>
+											<ExternalLink className="h-4 w-4 text-muted-foreground" />
 										</div>
-										<ExternalLink className="h-4 w-4 text-muted-foreground" />
-									</div>
-								</div>
-								<div className="bg-muted rounded-lg p-3">
-									<div className="flex items-center justify-between">
-										<div>
-											<p className="text-sm font-medium mb-1">
-												Branch Preview (Latest on {deployment.branch})
-											</p>
-											<a
-												href={`https://${deployment.previewUrls.branch}.${config.customDomain}`}
-												target="_blank"
-												rel="noopener noreferrer"
-												className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
-											>
-												{deployment.previewUrls.branch}.{config.customDomain}
-											</a>
-										</div>
-										<ExternalLink className="h-4 w-4 text-muted-foreground" />
 									</div>
 								</div>
 							</div>
-						</div>
-					)}
+						)}
 
 					{/* Error Message */}
 					{deployment.errorMessage && (
@@ -363,10 +365,10 @@ export default function DeploymentDetailPage() {
 							<h2 className="text-lg font-semibold text-red-900 dark:text-red-100 mb-3">
 								Error Details
 							</h2>
-							<div className="bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg p-4">
-								<p className="text-sm text-red-900 dark:text-red-100 font-mono">
+							<div className="bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg p-4 min-w-0">
+								<pre className="text-sm text-red-900 dark:text-red-100 font-mono whitespace-pre overflow-auto max-h-96 max-w-lg">
 									{deployment.errorMessage}
-								</p>
+								</pre>
 							</div>
 						</div>
 					)}
