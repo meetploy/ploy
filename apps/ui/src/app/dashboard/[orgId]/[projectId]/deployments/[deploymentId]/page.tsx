@@ -243,6 +243,14 @@ export default function DeploymentDetailPage() {
 									{deployment.commitSha.substring(0, 7)}
 								</span>
 							</div>
+							{deployment.commitMessage && (
+								<div className="flex justify-between">
+									<span className="text-sm text-muted-foreground">
+										Message:
+									</span>
+									<span className="text-sm">{deployment.commitMessage}</span>
+								</div>
+							)}
 							<div className="flex justify-between">
 								<span className="text-sm text-muted-foreground">Started:</span>
 								<span className="text-sm">

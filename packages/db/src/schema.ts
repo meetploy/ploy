@@ -251,6 +251,7 @@ export const deployment = pgTable(
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
 		commitSha: text().notNull(),
+		commitMessage: text(),
 		branch: text().notNull().default("main"),
 		status: text({
 			enum: [
