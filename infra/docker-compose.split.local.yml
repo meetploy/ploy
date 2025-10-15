@@ -125,6 +125,8 @@ services:
     ports:
       - "${INTERNAL_PORT:-4003}:80"
     depends_on:
+      api:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
