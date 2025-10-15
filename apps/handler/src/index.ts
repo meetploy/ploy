@@ -3,6 +3,8 @@ import { loadModulesFromFiles, MIME_TYPES } from "@/load.js";
 
 import { logger } from "@ploy/logger/workerd";
 
+import type { ResolvedDeployment } from "@/api.js";
+
 interface Env {
 	files: {
 		fetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -50,7 +52,17 @@ export default {
 		const deploymentResolverUrl =
 			process.env.DEPLOYMENT_RESOLVER_URL ||
 			"http://ploy-internal.default.svc.cluster.local:80";
-		const deployment = await resolveDeployment(hostname, deploymentResolverUrl);
+
+		let deployment: ResolvedDeployment | null;
+		try {
+			deployment = await resolveDeployment(hostname, deploymentResolverUrl);
+		} catch (error) {
+			logger.error("Failed to resolve deployment", {
+				hostname,
+				error,
+			});
+			throw new Error("Failed to resolve deployment", { cause: error });
+		}
 
 		if (!deployment) {
 			return new Response("Deployment not found", { status: 404 });
