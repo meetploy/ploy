@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import {
+	useParams,
 	usePathname,
 	useRouter,
 	useSearchParams,
@@ -556,6 +557,7 @@ export function DashboardSidebar({
 	const { isMobile, toggleSidebar } = useSidebar();
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
+	const params = useParams();
 	const router = useRouter();
 	const posthog = usePostHog();
 	const queryClient = useQueryClient();
@@ -657,11 +659,8 @@ export function DashboardSidebar({
 		return null;
 	}
 
-	// Check if we're on a project page (has both orgId and projectId in path)
-	// Exclude organization-level routes like /dashboard/[orgId]/overview or /dashboard/[orgId]/team
-	const isProjectPage =
-		pathname.match(/^\/dashboard\/[^\/]+\/[^\/]+/) &&
-		!pathname.match(/^\/dashboard\/[^\/]+\/(overview|team)/);
+	// Check if we're on a project page by checking if projectId param exists
+	const isProjectPage = !!params.projectId;
 
 	return (
 		<Sidebar variant="inset" collapsible="icon">

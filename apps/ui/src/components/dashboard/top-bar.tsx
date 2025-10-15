@@ -2,7 +2,7 @@
 
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { useParams } from "next/navigation";
 
 import { Button } from "@/lib/components/button";
 
@@ -25,13 +25,10 @@ export function TopBar({
 	selectedOrganization,
 	onProjectCreated,
 }: TopBarProps) {
-	const pathname = usePathname();
+	const params = useParams();
 
-	// Check if we're on a project page (has both orgId and projectId in path)
-	// Exclude organization-level routes like /dashboard/[orgId]/overview or /dashboard/[orgId]/team
-	const isProjectPage =
-		pathname.match(/^\/dashboard\/[^\/]+\/[^\/]+/) &&
-		!pathname.match(/^\/dashboard\/[^\/]+\/(overview|team)/);
+	// Check if we're on a project page by checking if projectId param exists
+	const isProjectPage = !!params.projectId;
 
 	return (
 		<header className="sticky md:top-0 top-13 z-40 flex h-16 flex-shrink-0 items-center gap-2 border-b border-border bg-background px-4 sm:px-6">
