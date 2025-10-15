@@ -6,7 +6,7 @@
 	}
 }
 
-http://ploy-api.default.svc.cluster.local {
+http://ploy-deployment-resolver.default.svc.cluster.local {
 	handle /* {
 		reverse_proxy http://localhost:4002
 	}
