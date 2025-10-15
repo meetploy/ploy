@@ -1,0 +1,481 @@
+"use client";
+
+import { formatDistanceToNow } from "date-fns";
+import {
+	Github,
+	GitCommit,
+	Settings,
+	ExternalLink,
+	AlertTriangle,
+	GitBranch,
+} from "lucide-react";
+import Link from "next/link";
+
+import { Alert, AlertDescription, AlertTitle } from "@/lib/components/alert";
+import { Button } from "@/lib/components/button";
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@/lib/components/card";
+import { useAppConfig } from "@/lib/config";
+import { useApi } from "@/lib/fetch-client";
+
+import type { Project, Repository } from "@/lib/types";
+
+interface DashboardContentProps {
+	orgId: string;
+	projectId: string;
+	project: Project | null;
+	repository: Repository | null;
+	hasInstallation: boolean | null;
+	deployments: Array<{
+		id: string;
+		status: string;
+		branch: string;
+		commitSha: string;
+		commitMessage: string | null;
+		createdAt: string;
+	}> | null;
+}
+
+export function DashboardContent({
+	orgId,
+	projectId,
+	project,
+	repository: initialRepository,
+	hasInstallation: initialHasInstallation,
+	deployments: initialDeployments,
+}: DashboardContentProps) {
+	const api = useApi();
+	const config = useAppConfig();
+
+	const repositoryId = project?.repositoryId;
+	const deploymentUrl = project?.deploymentUrl;
+	const protocol =
+		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
+	const fullDeploymentUrl = deploymentUrl
+		? `${protocol}://${deploymentUrl}.${config.customDomain}`
+		: null;
+
+	const { data: repositoryData } = api.useQuery(
+		"get",
+		"/repositories/{repositoryId}",
+		{
+			params: {
+				path: {
+					repositoryId: repositoryId || "",
+				},
+			},
+		},
+		{
+			enabled: !!repositoryId,
+		},
+	);
+
+	const repository = repositoryData?.repository ?? initialRepository;
+
+	const { data: installationData } = api.useQuery(
+		"get",
+		"/repositories/{repositoryId}/installation",
+		{
+			params: {
+				path: {
+					repositoryId: repositoryId || "",
+				},
+			},
+		},
+		{
+			enabled: !!repositoryId,
+		},
+	);
+
+	const hasInstallation =
+		installationData?.hasInstallation ?? initialHasInstallation;
+
+	const { data: deploymentsData } = api.useQuery(
+		"get",
+		"/deployments",
+		{
+			params: {
+				query: {
+					repositoryId: repositoryId || "",
+					limit: "3",
+				},
+			},
+		},
+		{
+			enabled: !!repositoryId,
+			refetchInterval: 5000,
+		},
+	);
+
+	const deployments = deploymentsData?.deployments ?? initialDeployments ?? [];
+	const lastDeployment = deployments[0];
+	const lastBuildTime = lastDeployment
+		? formatDistanceToNow(new Date(lastDeployment.createdAt), {
+				addSuffix: true,
+			})
+		: "Never";
+	const lastBuildStatus = lastDeployment?.status || "N/A";
+
+	const getStatusDisplay = (status: string) => {
+		switch (status) {
+			case "success":
+				return {
+					color:
+						"bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+					icon: "✓",
+					label: "Success",
+				};
+			case "failure":
+				return {
+					color: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
+					icon: "✗",
+					label: "Failed",
+				};
+			case "pending":
+			case "syncing":
+			case "building":
+			case "uploading":
+				return {
+					color:
+						"bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
+					icon: "⟳",
+					label: "Building",
+				};
+			default:
+				return {
+					color:
+						"bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200",
+					icon: "•",
+					label: status,
+				};
+		}
+	};
+
+	return (
+		<div className="flex flex-col">
+			<div className="flex-1 space-y-4 p-4 pt-6 md:p-8">
+				<div className="flex flex-col md:flex-row items-center justify-between space-y-2">
+					<div>
+						<h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
+						<p className="text-sm text-muted-foreground mt-1">
+							Manage your projects and connected repositories
+						</p>
+					</div>
+					<div className="flex items-center space-x-2">
+						{fullDeploymentUrl && (
+							<Button asChild>
+								<a
+									href={fullDeploymentUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+								>
+									<ExternalLink className="mr-2 h-4 w-4" />
+									Visit Site
+								</a>
+							</Button>
+						)}
+					</div>
+				</div>
+
+				{!repositoryId && (
+					<Alert>
+						<AlertTriangle className="h-4 w-4" />
+						<AlertTitle>No Repository Connected</AlertTitle>
+						<AlertDescription>
+							This project is not connected to a GitHub repository. Connect a
+							repository to enable syncing.
+						</AlertDescription>
+					</Alert>
+				)}
+
+				{repositoryId && hasInstallation === false && (
+					<Card className="border-yellow-500 bg-yellow-50 dark:bg-yellow-950">
+						<CardHeader>
+							<CardTitle className="flex items-center gap-2">
+								<AlertTriangle className="h-5 w-5 text-yellow-600" />
+								GitHub App Installation Required
+							</CardTitle>
+							<CardDescription className="text-yellow-800 dark:text-yellow-200">
+								To enable automatic syncing, you need to install the Ploy GitHub
+								App on this repository.
+							</CardDescription>
+						</CardHeader>
+						<CardContent className="space-y-4">
+							<div className="text-sm text-yellow-800 dark:text-yellow-200">
+								<p className="mb-2">The GitHub App allows Ploy to:</p>
+								<ul className="list-disc list-inside space-y-1">
+									<li>Automatically sync your files</li>
+									<li>Trigger builds when you push changes</li>
+									<li>Monitor repository events for updates</li>
+								</ul>
+							</div>
+							<Button asChild>
+								<a
+									href={`https://github.com/apps/${config.githubAppName}/installations/new`}
+									target="_blank"
+									rel="noopener noreferrer"
+								>
+									<Github className="mr-2 h-4 w-4" />
+									Install GitHub App
+								</a>
+							</Button>
+						</CardContent>
+					</Card>
+				)}
+
+				{repository?.status === "removed" && (
+					<Alert variant="destructive">
+						<AlertTriangle className="h-4 w-4" />
+						<AlertTitle>Repository Access Removed</AlertTitle>
+						<AlertDescription>
+							This repository has been removed from your GitHub App
+							installation. Updates will no longer be synced. Please reconnect
+							the repository in your{" "}
+							<a
+								href="https://github.com/settings/installations"
+								target="_blank"
+								rel="noopener noreferrer"
+								className="underline"
+							>
+								GitHub settings
+							</a>{" "}
+							to resume syncing.
+						</AlertDescription>
+					</Alert>
+				)}
+
+				<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+					<Card>
+						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+							<CardTitle className="text-sm font-medium">Live URLs</CardTitle>
+							<ExternalLink className="text-muted-foreground h-4 w-4" />
+						</CardHeader>
+						<CardContent>
+							{fullDeploymentUrl ? (
+								<a
+									href={fullDeploymentUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+									className="text-blue-600 hover:underline break-all"
+								>
+									{fullDeploymentUrl}
+								</a>
+							) : (
+								<p className="text-muted-foreground text-sm">
+									No deployment URL available
+								</p>
+							)}
+						</CardContent>
+					</Card>
+
+					<Card>
+						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+							<CardTitle className="text-sm font-medium">
+								Current Deployment
+							</CardTitle>
+							<GitBranch className="text-muted-foreground h-4 w-4" />
+						</CardHeader>
+						<CardContent>
+							{lastDeployment ? (
+								<div className="space-y-2">
+									<div className="flex items-center gap-2">
+										<GitBranch className="h-3 w-3 text-muted-foreground" />
+										<span className="text-sm font-medium">
+											{lastDeployment.branch}
+										</span>
+									</div>
+									<div className="flex items-center gap-2">
+										<GitCommit className="h-3 w-3 text-muted-foreground" />
+										{repository?.url ? (
+											<a
+												href={`${repository.url}/commit/${lastDeployment.commitSha}`}
+												target="_blank"
+												rel="noopener noreferrer"
+												className="text-sm font-mono text-blue-600 hover:underline"
+											>
+												{lastDeployment.commitSha.substring(0, 7)}
+											</a>
+										) : (
+											<span className="text-sm font-mono text-muted-foreground">
+												{lastDeployment.commitSha.substring(0, 7)}
+											</span>
+										)}
+									</div>
+									{lastDeployment.commitMessage && (
+										<p className="text-xs text-muted-foreground truncate">
+											{lastDeployment.commitMessage}
+										</p>
+									)}
+								</div>
+							) : (
+								<p className="text-muted-foreground text-sm">
+									No deployments yet
+								</p>
+							)}
+						</CardContent>
+					</Card>
+
+					<Card>
+						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+							<CardTitle className="text-sm font-medium">Last Build</CardTitle>
+							<GitCommit className="text-muted-foreground h-4 w-4" />
+						</CardHeader>
+						<CardContent>
+							<div className="text-2xl font-bold">
+								{lastDeployment ? (
+									<span
+										className={
+											lastBuildStatus === "success"
+												? "text-green-600"
+												: lastBuildStatus === "failure"
+													? "text-red-600"
+													: "text-yellow-600"
+										}
+									>
+										{lastBuildStatus === "success"
+											? "✓ Success"
+											: lastBuildStatus === "failure"
+												? "✗ Failed"
+												: "⟳ Building"}
+									</span>
+								) : (
+									"Never"
+								)}
+							</div>
+							<p className="text-muted-foreground text-xs">
+								{lastDeployment ? lastBuildTime : "No builds yet"}
+							</p>
+						</CardContent>
+					</Card>
+				</div>
+
+				<div className="grid gap-4 md:grid-cols-2">
+					<Card>
+						<CardHeader>
+							<CardTitle>Quick Actions</CardTitle>
+							<CardDescription>Get started with Ploy</CardDescription>
+						</CardHeader>
+						<CardContent className="space-y-2">
+							{fullDeploymentUrl && (
+								<Button
+									asChild
+									variant="outline"
+									className="w-full justify-start"
+								>
+									<a
+										href={fullDeploymentUrl}
+										target="_blank"
+										rel="noopener noreferrer"
+									>
+										<ExternalLink className="mr-2 h-4 w-4" />
+										Visit Site
+									</a>
+								</Button>
+							)}
+							{repository?.url && (
+								<Button
+									asChild
+									variant="outline"
+									className="w-full justify-start"
+								>
+									<a
+										href={repository.url}
+										target="_blank"
+										rel="noopener noreferrer"
+									>
+										<Github className="mr-2 h-4 w-4" />
+										View Repository
+									</a>
+								</Button>
+							)}
+							<Button
+								asChild
+								variant="outline"
+								className="w-full justify-start"
+							>
+								<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
+									<GitCommit className="mr-2 h-4 w-4" />
+									View All Deployments
+								</Link>
+							</Button>
+							<Button
+								asChild
+								variant="outline"
+								className="w-full justify-start"
+							>
+								<Link href={`/dashboard/${orgId}/${projectId}/settings`}>
+									<Settings className="mr-2 h-4 w-4" />
+									Project Settings
+								</Link>
+							</Button>
+						</CardContent>
+					</Card>
+
+					<Card>
+						<CardHeader>
+							<CardTitle>Recent Deployments</CardTitle>
+							<CardDescription>
+								Latest builds from your connected repository
+							</CardDescription>
+						</CardHeader>
+						<CardContent>
+							{deployments.length === 0 ? (
+								<div className="flex items-center justify-center h-32 text-muted-foreground">
+									No deployments yet
+								</div>
+							) : (
+								<div className="space-y-3">
+									{deployments.map((deployment) => {
+										const statusDisplay = getStatusDisplay(deployment.status);
+										return (
+											<Link
+												key={deployment.id}
+												href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
+												className="block rounded-lg border bg-card p-3 transition-colors hover:bg-accent"
+											>
+												<div className="space-y-2">
+													<div className="flex items-center justify-between">
+														<div className="flex items-center gap-2 flex-1 min-w-0">
+															<span
+																className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ${statusDisplay.color}`}
+															>
+																<span>{statusDisplay.icon}</span>
+																{statusDisplay.label}
+															</span>
+															<span className="text-xs text-muted-foreground">
+																{deployment.branch}
+															</span>
+															<span className="text-xs font-mono text-muted-foreground">
+																{deployment.commitSha.substring(0, 7)}
+															</span>
+														</div>
+														<span className="text-xs text-muted-foreground whitespace-nowrap ml-2">
+															{formatDistanceToNow(
+																new Date(deployment.createdAt),
+																{ addSuffix: true },
+															)}
+														</span>
+													</div>
+													{deployment.commitMessage && (
+														<p className="text-xs text-muted-foreground truncate">
+															{deployment.commitMessage}
+														</p>
+													)}
+												</div>
+											</Link>
+										);
+									})}
+								</div>
+							)}
+						</CardContent>
+					</Card>
+				</div>
+			</div>
+		</div>
+	);
+}
