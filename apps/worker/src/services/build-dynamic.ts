@@ -51,7 +51,7 @@ async function detectNextJsProject(projectDir: string): Promise<string | null> {
 	return null;
 }
 
-async function modifyNextConfigForStandalone(
+export async function modifyNextConfigForStandalone(
 	projectDir: string,
 	configFileName: string,
 	deploymentId?: string,
