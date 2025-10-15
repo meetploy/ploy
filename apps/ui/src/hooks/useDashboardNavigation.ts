@@ -1,21 +1,17 @@
 "use client";
 
-import { usePathname } from "next/navigation";
-import { useMemo } from "react";
+import { useParams } from "next/navigation";
 
 import { useDashboardState } from "@/lib/dashboard-state";
-import {
-	buildDashboardUrl,
-	extractOrgAndProjectFromPath,
-} from "@/lib/navigation-utils";
+import { buildDashboardUrl } from "@/lib/navigation-utils";
 
 export function useDashboardNavigation() {
-	const pathname = usePathname();
+	const params = useParams();
 
-	// Extract org and project IDs from current path
-	const { orgId, projectId } = useMemo(() => {
-		return extractOrgAndProjectFromPath(pathname);
-	}, [pathname]);
+	// Extract org and project IDs from URL params
+	const orgId = typeof params.orgId === "string" ? params.orgId : null;
+	const projectId =
+		typeof params.projectId === "string" ? params.projectId : null;
 
 	// Get the dashboard state with the route parameters
 	const { selectedOrganization, selectedProject } = useDashboardState({

@@ -501,6 +501,7 @@ projects.openapi(createProject, async (c) => {
 
 					if (commits.length > 0) {
 						const commitSha = commits[0].sha;
+						const commitMessage = commits[0].commit.message;
 
 						// Create pending deployment
 						const deploymentId = await createPendingDeployment(
@@ -508,6 +509,7 @@ projects.openapi(createProject, async (c) => {
 							commitSha,
 							repoForDeploy.defaultBranch,
 							deploymentUrl!,
+							commitMessage,
 						);
 
 						await publishToQueue(DEPLOYMENT_QUEUE, {
@@ -917,6 +919,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 
 			if (commits.length > 0) {
 				const commitSha = commits[0].sha;
+				const commitMessage = commits[0].commit.message;
 
 				// Create pending deployment
 				const deploymentId = await createPendingDeployment(
@@ -924,6 +927,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 					commitSha,
 					repository.defaultBranch,
 					deploymentUrl,
+					commitMessage,
 				);
 
 				await publishToQueue(DEPLOYMENT_QUEUE, {
