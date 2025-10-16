@@ -22,6 +22,7 @@ APP_ENDPOINTS["api"]="http://localhost:4002"
 APP_ENDPOINTS["ui"]="http://localhost:3002"
 APP_ENDPOINTS["docs"]="http://localhost:3005"
 APP_ENDPOINTS["internal"]="http://localhost:4003"
+APP_ENDPOINTS["handler"]="http://localhost:8080"
 
 # Health check routes for each app (optional)
 declare -A HEALTH_ROUTES
