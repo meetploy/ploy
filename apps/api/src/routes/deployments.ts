@@ -54,7 +54,7 @@ const deploymentSchema = z.object({
 		.object({
 			production: z.string().nullable(),
 			sha: z.string(),
-			branch: z.string(),
+			branch: z.string().nullable(),
 		})
 		.optional(),
 });
@@ -208,32 +208,31 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 	// SHA-based preview URL (direct link to this specific deployment)
 	const shaPreviewUrl = `${baseDeploymentUrl}--${shortCommitSha}`;
 
-	// Branch-based preview URL (latest successful deployment on this branch)
-	const branchPreviewUrl = `${baseDeploymentUrl}---${deployment.branch}`;
+	// Check if this is the latest successful deployment on this branch
+	const latestOnBranch = await db.query.deployment.findFirst({
+		where: {
+			projectId: deployment.projectId,
+			branch: deployment.branch,
+			status: "success",
+		},
+		orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+	});
+
+	// Branch-based preview URL: Only if this is the latest successful deployment on this branch
+	let branchPreviewUrl: string | null = null;
+	if (latestOnBranch && latestOnBranch.id === deployment.id) {
+		branchPreviewUrl = `${baseDeploymentUrl}---${deployment.branch}`;
+	}
 
 	// Production URL: Only if this is on the default branch and is the latest successful deployment
 	let productionUrl: string | null = null;
 	if (
 		deployment.project.repository &&
-		deployment.branch === deployment.project.repository.defaultBranch
+		deployment.branch === deployment.project.repository.defaultBranch &&
+		latestOnBranch &&
+		latestOnBranch.id === deployment.id
 	) {
-		// Check if this is the latest successful deployment on the default branch
-		const [latestDeployment] = await db
-			.select()
-			.from(tables.deployment)
-			.where(
-				and(
-					eq(tables.deployment.projectId, deployment.projectId),
-					eq(tables.deployment.branch, deployment.branch),
-					eq(tables.deployment.status, "success"),
-				),
-			)
-			.orderBy(desc(tables.deployment.createdAt))
-			.limit(1);
-
-		if (latestDeployment && latestDeployment.id === deployment.id) {
-			productionUrl = baseDeploymentUrl;
-		}
+		productionUrl = baseDeploymentUrl;
 	}
 
 	return c.json({
