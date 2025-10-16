@@ -86,11 +86,8 @@ const gracefulShutdown = async (signal: string, server: ServerType) => {
 	}
 };
 
-console.log("a");
-
 startServer()
 	.then((server) => {
-		console.log("b");
 		process.on("SIGTERM", () => gracefulShutdown("SIGTERM", server));
 		process.on("SIGINT", () => gracefulShutdown("SIGINT", server));
 

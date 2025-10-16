@@ -4,7 +4,6 @@
 	"license": "SEE LICENSE IN LICENSE",
 	"workspaces": [
 		"apps/*",
-		"apps/internal/*",
 		"packages/*"
 	],
 	"scripts": {
