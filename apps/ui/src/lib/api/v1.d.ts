@@ -1115,7 +1115,7 @@ export interface paths {
                                 previewUrls?: {
                                     production: string | null;
                                     sha: string;
-                                    branch: string;
+                                    branch: string | null;
                                 };
                             };
                         };
@@ -1190,7 +1190,7 @@ export interface paths {
                                 previewUrls?: {
                                     production: string | null;
                                     sha: string;
-                                    branch: string;
+                                    branch: string | null;
                                 };
                             }[];
                             total: number;
