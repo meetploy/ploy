@@ -15,7 +15,7 @@ import type { NodeSDK } from "@opentelemetry/sdk-node";
 let sdk: NodeSDK | null = null;
 
 async function startServer() {
-	const port = Number(process.env.DEPLOYMENT_RESOLVER_PORT) || 4003;
+	const port = Number(process.env.PORT) || 4003;
 	console.log("Starting server on port", port);
 
 	try {

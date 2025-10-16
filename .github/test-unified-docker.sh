@@ -47,6 +47,16 @@ cleanup() {
 
 trap cleanup EXIT
 
+# Function to dump container logs
+dump_container_logs() {
+  local service_name="$1"
+  local lines="${2:-500}"
+
+  echo -e "${RED}=== Container logs for $service_name (last $lines lines) ===${NC}"
+  docker compose -f infra/docker-compose.unified.local.yml -f "$TEMP_OVERRIDE_FILE" logs --tail="$lines" "$service_name" 2>&1 || echo "Failed to retrieve logs for $service_name"
+  echo -e "${RED}=== End of logs for $service_name ===${NC}"
+}
+
 # Function to perform health check on a specific route
 perform_health_check() {
   local endpoint="$1"
@@ -63,6 +73,7 @@ perform_health_check() {
     return 0
   else
     echo -e "${RED}✗ Health check failed for $app (HTTP $response_code)${NC}"
+    dump_container_logs "ploy"
     return 1
   fi
 }
@@ -102,6 +113,7 @@ wait_for_service() {
   done
 
   echo -e "${RED}✗ $service_name failed to become healthy within $timeout seconds${NC}"
+  dump_container_logs "ploy"
   return 1
 }
 
@@ -121,6 +133,7 @@ test_service() {
     return 0
   else
     echo -e "${RED}✗ $app endpoint test failed (HTTP $response_code)${NC}"
+    dump_container_logs "ploy"
     RESULTS["$app"]="FAIL"
     return 1
   fi
@@ -143,7 +156,48 @@ EOF
 echo -e "${YELLOW}Starting unified service using docker-compose...${NC}"
 
 # Start service using existing compose file with image override
+# Temporarily disable exit on error to capture docker-compose failures
+set +e
 docker compose -f infra/docker-compose.unified.local.yml -f "$TEMP_OVERRIDE_FILE" up -d
+compose_exit_code=$?
+set -e
+
+if [ $compose_exit_code -ne 0 ]; then
+  echo -e "${RED}Failed to start docker-compose services (exit code: $compose_exit_code)${NC}"
+
+  # Check container status
+  echo -e "${YELLOW}Container status:${NC}"
+  docker compose -f infra/docker-compose.unified.local.yml -f "$TEMP_OVERRIDE_FILE" ps -a
+
+  # Dump logs for all services
+  echo -e "${RED}Dumping logs for all services...${NC}"
+  for service in ploy postgres redis; do
+    echo -e "${RED}=== Logs for $service ===${NC}"
+    docker compose -f infra/docker-compose.unified.local.yml -f "$TEMP_OVERRIDE_FILE" logs --tail=100 "$service" 2>&1 || true
+  done
+
+  exit 1
+fi
+
+# Give containers a moment to initialize and check health
+sleep 10
+
+# Check for any unhealthy or exited containers
+echo -e "${YELLOW}Checking container health status...${NC}"
+docker compose -f infra/docker-compose.unified.local.yml -f "$TEMP_OVERRIDE_FILE" ps
+
+# Check for unhealthy containers specifically
+unhealthy_count=$(docker compose -f infra/docker-compose.unified.local.yml -f "$TEMP_OVERRIDE_FILE" ps | grep -c "unhealthy" || true)
+if [ "$unhealthy_count" -gt 0 ]; then
+  echo -e "${RED}Found $unhealthy_count unhealthy container(s)${NC}"
+
+  # Dump logs for all services when any container is unhealthy
+  for service in ploy postgres redis; do
+    dump_container_logs "$service" 100
+  done
+
+  exit 1
+fi
 
 echo -e "${YELLOW}Waiting for unified service to be ready...${NC}"
 

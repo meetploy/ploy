@@ -34,11 +34,17 @@ export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
 		const url = new URL(event.url);
 		const pathname = url.pathname;
-		const hostname = url.host;
+		const host = url.host;
+
+		console.log("hostname:", host);
 
 		logger.info("request", { url: url.toString() });
 
-		if (hostname.startsWith("10.")) {
+		if (
+			host.startsWith("10.") ||
+			host.startsWith("localhost") ||
+			host.startsWith("127.")
+		) {
 			if (pathname === "/") {
 				logger.info("root request, returning OK");
 				return new Response("OK");
@@ -49,16 +55,16 @@ export default {
 
 		logger.info("routing...");
 
-		const deploymentResolverUrl =
-			process.env.DEPLOYMENT_RESOLVER_URL ||
+		const internalUrl =
+			process.env.INTERNAL_URL ||
 			"http://ploy-internal.default.svc.cluster.local:80";
 
 		let deployment: ResolvedDeployment | null;
 		try {
-			deployment = await resolveDeployment(hostname, deploymentResolverUrl);
+			deployment = await resolveDeployment(host, internalUrl);
 		} catch (error) {
 			logger.error("Failed to resolve deployment", {
-				hostname,
+				hostname: host,
 				error,
 			});
 			throw new Error("Failed to resolve deployment", { cause: error });
