@@ -19,6 +19,9 @@ services:
       - llmgateway_postgres:/var/lib/postgresql/data
       - llmgateway_redis:/var/lib/redis
     environment:
+      # CI environment
+      - CI=${CI}
+
       # URLs (update for your domain in production)
       - UI_URL=${UI_URL:-http://localhost:3002}
       - API_URL=${API_URL:-http://localhost:4002}
