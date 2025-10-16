@@ -11,11 +11,14 @@ services:
       - "3005:3005" # Docs
       - "4001:4001" # Gateway
       - "4002:4002" # API
+      - "4003:4003" # Internal
       - "5433:5432" # PostgreSQL
       - "6380:6379" # Redis
+      - "8080:8080" # Handler
     volumes:
       - llmgateway_postgres:/var/lib/postgresql/data
       - llmgateway_redis:/var/lib/redis
+      - handler_data:/tmp/fs
     environment:
       # CI environment
       - CI=${CI}
@@ -25,6 +28,7 @@ services:
       - PLAYGROUND_URL=${PLAYGROUND_URL:-http://localhost:3003}
       - API_URL=${API_URL:-http://localhost:4002}
       - API_BACKEND_URL=${API_BACKEND_URL:-http://localhost:4002}
+      - INTERNAL_URL=${INTERNAL_URL:-http://localhost:4003}
       - ORIGIN_URLS=${ORIGIN_URLS:-http://localhost:3002,http://localhost:3003,http://localhost:4002}
       - COOKIE_DOMAIN=${COOKIE_DOMAIN:-localhost}
 
@@ -53,4 +57,6 @@ volumes:
   llmgateway_postgres:
     driver: local
   llmgateway_redis:
+    driver: local
+  handler_data:
     driver: local

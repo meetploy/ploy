@@ -7,30 +7,20 @@ export interface ResolvedDeployment {
 
 export async function resolveDeployment(
 	hostname: string,
-	apiUrl: string,
+	internalUrl: string,
 ): Promise<ResolvedDeployment | null> {
 	// Extract just the subdomain (e.g., "my-repo-123-abc1234" from "my-repo-123-abc1234.ploy.localtest.me")
 	const subdomain = hostname.split(".")[0];
 
-	try {
-		const resolveResponse = await fetch(
-			`${apiUrl}/deployments/resolve?url=${encodeURIComponent(subdomain)}`,
-		);
+	const resolveResponse = await fetch(
+		`${internalUrl}/deployment-resolver/resolve?url=${encodeURIComponent(subdomain)}`,
+	);
 
-		if (!resolveResponse.ok) {
-			logger.warn("Deployment not found", { subdomain, hostname });
-			return null;
-		}
-
-		const resp = await resolveResponse.json();
-		return resp as ResolvedDeployment;
-	} catch (error) {
-		console.log("resolveDeployment raw error:", error);
-		logger.warn("Failed to resolve deployment", {
-			subdomain,
-			hostname,
-			error,
-		});
+	if (!resolveResponse.ok) {
+		logger.warn("Deployment not found", { subdomain, hostname });
 		return null;
 	}
+
+	const resp = await resolveResponse.json();
+	return resp as ResolvedDeployment;
 }

@@ -3,6 +3,8 @@ import { loadModulesFromFiles, MIME_TYPES } from "@/load.js";
 
 import { logger } from "@ploy/logger/workerd";
 
+import type { ResolvedDeployment } from "@/api.js";
+
 interface Env {
 	files: {
 		fetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -32,11 +34,17 @@ export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
 		const url = new URL(event.url);
 		const pathname = url.pathname;
-		const hostname = url.host;
+		const host = url.host;
+
+		console.log("hostname:", host);
 
 		logger.info("request", { url: url.toString() });
 
-		if (hostname.startsWith("10.")) {
+		if (
+			host.startsWith("10.") ||
+			host.startsWith("localhost") ||
+			host.startsWith("127.")
+		) {
 			if (pathname === "/") {
 				logger.info("root request, returning OK");
 				return new Response("OK");
@@ -47,9 +55,20 @@ export default {
 
 		logger.info("routing...");
 
-		const apiUrl =
-			process.env.API_URL || "http://ploy-api.default.svc.cluster.local:80";
-		const deployment = await resolveDeployment(hostname, apiUrl);
+		const internalUrl =
+			process.env.INTERNAL_URL ||
+			"http://ploy-internal.default.svc.cluster.local:80";
+
+		let deployment: ResolvedDeployment | null;
+		try {
+			deployment = await resolveDeployment(host, internalUrl);
+		} catch (error) {
+			logger.error("Failed to resolve deployment", {
+				hostname: host,
+				error,
+			});
+			throw new Error("Failed to resolve deployment", { cause: error });
+		}
 
 		if (!deployment) {
 			return new Response("Deployment not found", { status: 404 });

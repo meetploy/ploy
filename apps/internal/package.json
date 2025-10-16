@@ -1,0 +1,36 @@
+{
+	"name": "internal",
+	"version": "0.0.0",
+	"private": true,
+	"license": "SEE LICENSE IN ../../../LICENSE",
+	"type": "module",
+	"files": [
+		"dist/"
+	],
+	"scripts": {
+		"build": "tsc && resolve-tspaths && pnpm run generate",
+		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --enable-source-maps --env-file=../../.env dist/serve.js\"",
+		"format": "eslint --fix . && prettier --write .",
+		"generate": "tsx ./src/scripts/generate-openapi.ts",
+		"lint": "eslint . && prettier --check .",
+		"start": "node --enable-source-maps dist/serve.js"
+	},
+	"dependencies": {
+		"@hono/node-server": "^1.19.0",
+		"@hono/swagger-ui": "^0.5.1",
+		"@hono/zod-openapi": "^0.19.6",
+		"@opentelemetry/api": "1.9.0",
+		"@opentelemetry/sdk-node": "0.205.0",
+		"@ploy/cache": "workspace:*",
+		"@ploy/db": "workspace:*",
+		"@ploy/instrumentation": "workspace:*",
+		"@ploy/logger": "workspace:*",
+		"@ploy/shared": "workspace:*",
+		"dotenv": "16.5.0",
+		"hono": "^4.9.7",
+		"hono-openapi": "^0.4.6",
+		"ioredis": "5.8.0",
+		"zod": "3.25.75",
+		"zod-openapi": "^4.2.4"
+	}
+}

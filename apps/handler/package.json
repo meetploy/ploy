@@ -22,7 +22,7 @@
 		"dev": "concurrently \"tsc-watch --onSuccess 'npm run trigger'\" \"workerd serve --experimental --watch workerd.capnp\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
-		"start": "node --enable-source-maps dist/index.js",
+		"start": "workerd serve --experimental workerd.capnp",
 		"trigger": "resolve-tspaths && npm run build:bundle"
 	},
 	"dependencies": {

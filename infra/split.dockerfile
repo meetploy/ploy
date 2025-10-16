@@ -95,6 +95,15 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handle
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=handler
 
+# Builder for Internal
+FROM base-builder AS internal-builder
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --parents packages/**/package.json .
+COPY --parents apps/**/package.json .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=internal... install --frozen-lockfile
+COPY . .
+RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=internal
+
 FROM debian:12-slim AS runtime
 
 # Install base runtime dependencies
@@ -198,3 +207,19 @@ COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 EXPOSE 8080
 CMD ["node_modules/.bin/workerd", "serve", "--experimental", "workerd.capnp"]
+
+# Internal preparation stage
+FROM internal-builder AS internal-prep
+WORKDIR /app
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=internal --prod deploy --legacy /app/internal-dist
+
+# Internal runtime stage
+FROM runtime AS internal
+WORKDIR /app
+COPY --from=internal-prep /app/internal-dist ./
+COPY --from=base-builder /app/.tool-versions ./
+EXPOSE 80
+ENV PORT=80
+ENV NODE_ENV=production
+ENV TELEMETRY_ACTIVE=true
+CMD ["node", "--enable-source-maps", "dist/serve.js"]
