@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { and, db, desc, eq, tables } from "@ploy/db";
+import { db } from "@ploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -41,11 +41,9 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		const baseUrl = parts[0]!;
 		const branchName = parts[1]!;
 
-		const [project] = await db
-			.select()
-			.from(tables.project)
-			.where(eq(tables.project.deploymentUrl, baseUrl))
-			.limit(1);
+		const project = await db.query.project.findFirst({
+			where: { deploymentUrl: baseUrl },
+		});
 
 		if (!project) {
 			throw new HTTPException(404, {
@@ -54,18 +52,14 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		}
 
 		// Get the latest successful deployment on this branch
-		const [deployment] = await db
-			.select()
-			.from(tables.deployment)
-			.where(
-				and(
-					eq(tables.deployment.projectId, project.id),
-					eq(tables.deployment.branch, branchName),
-					eq(tables.deployment.status, "success"),
-				),
-			)
-			.orderBy(desc(tables.deployment.createdAt))
-			.limit(1);
+		const deployment = await db.query.deployment.findFirst({
+			where: {
+				projectId: project.id,
+				branch: branchName,
+				status: "success",
+			},
+			orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+		});
 
 		if (!deployment) {
 			throw new HTTPException(404, {
@@ -79,37 +73,8 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		});
 	} else if (url.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match)
-		const result = await db
-			.select({
-				projectId: tables.project.id,
-				deploymentId: tables.deployment.id,
-			})
-			.from(tables.deployment)
-			.innerJoin(
-				tables.project,
-				eq(tables.deployment.projectId, tables.project.id),
-			)
-			.where(eq(tables.deployment.url, url))
-			.limit(1);
-
-		if (result.length === 0) {
-			throw new HTTPException(404, {
-				message: "Deployment or project not found",
-			});
-		}
-
-		return c.json({
-			projectId: result[0]!.projectId,
-			deploymentId: result[0]!.deploymentId,
-		});
-	} else {
-		// exact format; production deployment
 		const deployment = await db.query.deployment.findFirst({
-			where: {
-				project: {
-					deploymentUrl: url,
-				},
-			},
+			where: { url },
 		});
 
 		if (!deployment) {
@@ -120,6 +85,37 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 
 		return c.json({
 			projectId: deployment.projectId,
+			deploymentId: deployment.id,
+		});
+	} else {
+		// exact format; production deployment - get latest successful deployment
+		const project = await db.query.project.findFirst({
+			where: { deploymentUrl: url },
+		});
+
+		if (!project) {
+			throw new HTTPException(404, {
+				message: "Project not found",
+			});
+		}
+
+		// Get the latest successful deployment for this project
+		const deployment = await db.query.deployment.findFirst({
+			where: {
+				projectId: project.id,
+				status: "success",
+			},
+			orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+		});
+
+		if (!deployment) {
+			throw new HTTPException(404, {
+				message: "No successful deployment found for this project",
+			});
+		}
+
+		return c.json({
+			projectId: project.id,
 			deploymentId: deployment.id,
 		});
 	}
