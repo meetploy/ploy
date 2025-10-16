@@ -32,6 +32,7 @@ services:
     networks:
       - ploy-network
     environment:
+      - CI=${CI}
       - NODE_ENV=production
       - RUN_MIGRATIONS=true
       - PORT=80
@@ -78,6 +79,7 @@ services:
     networks:
       - ploy-network
     environment:
+      - CI=${CI}
       - API_URL=${API_URL:-http://localhost:4002}
       - API_BACKEND_URL=${API_BACKEND_URL:-http://api:80}
       - DOCS_URL=${DOCS_URL:-http://localhost:3005}
@@ -110,6 +112,7 @@ services:
     networks:
       - ploy-network
     environment:
+      - CI=${CI}
       - DOCS_URL=${DOCS_URL:-http://localhost:3005}
       - POSTHOG_KEY=${POSTHOG_KEY}
       - POSTHOG_HOST=${POSTHOG_HOST}
@@ -170,6 +173,7 @@ services:
     networks:
       - ploy-network
     environment:
+      - CI=${CI}
       - NODE_ENV=production
       - DEPLOYMENT_RESOLVER_URL=${DEPLOYMENT_RESOLVER_URL:-http://internal:80}
     volumes:
