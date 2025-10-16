@@ -12,6 +12,9 @@ interface Env {
 	loader: {
 		get: (id: string, factory: () => Promise<WorkerConfig>) => Worker;
 	};
+	internal: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	};
 }
 
 interface WorkerConfig {
@@ -32,6 +35,7 @@ interface Worker {
 // noinspection JSUnusedGlobalSymbols
 export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
+		console.log("env", env);
 		const url = new URL(event.url);
 		const pathname = url.pathname;
 		const host = url.host;
@@ -55,13 +59,9 @@ export default {
 
 		logger.info("routing...");
 
-		const internalUrl =
-			process.env.INTERNAL_URL ||
-			"http://ploy-internal.default.svc.cluster.local:80";
-
 		let deployment: ResolvedDeployment | null;
 		try {
-			deployment = await resolveDeployment(host, internalUrl);
+			deployment = await resolveDeployment(host, env.internal);
 		} catch (error) {
 			logger.error("Failed to resolve deployment", {
 				hostname: host,
@@ -69,6 +69,7 @@ export default {
 			});
 			throw new Error("Failed to resolve deployment", { cause: error });
 		}
+		console.log("deployment", deployment);
 
 		if (!deployment) {
 			return new Response("Deployment not found", { status: 404 });

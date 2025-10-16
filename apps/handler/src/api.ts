@@ -7,13 +7,15 @@ export interface ResolvedDeployment {
 
 export async function resolveDeployment(
 	hostname: string,
-	internalUrl: string,
+	ployInternalService: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	},
 ): Promise<ResolvedDeployment | null> {
 	// Extract just the subdomain (e.g., "my-repo-123-abc1234" from "my-repo-123-abc1234.ploy.localtest.me")
 	const subdomain = hostname.split(".")[0];
 
-	const resolveResponse = await fetch(
-		`${internalUrl}/deployment-resolver/resolve?url=${encodeURIComponent(subdomain)}`,
+	const resolveResponse = await ployInternalService.fetch(
+		`http://internal/deployment-resolver/resolve?url=${encodeURIComponent(subdomain)}`,
 	);
 
 	if (!resolveResponse.ok) {

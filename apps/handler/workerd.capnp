@@ -6,8 +6,13 @@ const config :Workerd.Config = (
     (name = "files", disk = (path = "/tmp/fs", allowDotfiles = true)),
     (name = "internet",
       network = (
-        allow = ["public", "private"], # TODO restrict this to the API service port
+        allow = ["public"],
         tlsOptions = (trustBrowserCas = false)
+      )
+    ),
+    (name = "internal",
+      external = (
+        http = ()
       )
     )
   ],
@@ -35,6 +40,7 @@ const worker :Workerd.Worker = (
   bindings = [
     (name = "files", service = "files"),
     (name = "loader", workerLoader = ()),
-    (name = "config", json = "{\"hideHtmlExtension\": true}")
+    (name = "config", json = "{\"hideHtmlExtension\": true}"),
+    (name = "internal", service = "internal")
   ],
 );
