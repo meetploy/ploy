@@ -51,9 +51,9 @@ services:
       - STRIPE_PRO_YEARLY_PRICE_ID=${STRIPE_PRO_YEARLY_PRICE_ID:-}
 
       # Database and Redis
-      - DATABASE_URL=postgres://postgres:ploy@localhost:5433/ploy
+      - DATABASE_URL=postgres://postgres:ploy@localhost:5432/ploy
       - REDIS_HOST=localhost
-      - REDIS_PORT=6380
+      - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
 
       # LLM Provider API Keys (add the ones you need)

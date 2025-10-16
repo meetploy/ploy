@@ -23,6 +23,12 @@ services:
       # CI environment
       - CI=${CI}
 
+      # Database and Redis
+      - DATABASE_URL=postgres://postgres:ploy@localhost:5432/ploy
+      - REDIS_HOST=localhost
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+
       # URLs (update for your domain in production)
       - UI_URL=${UI_URL:-http://localhost:3002}
       - PLAYGROUND_URL=${PLAYGROUND_URL:-http://localhost:3003}

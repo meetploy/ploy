@@ -44,7 +44,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /usr/src/redis* \
     && adduser --system --group --no-create-home redis \
     && \
-    # Install asdf version manager before cleanup
     ARCH=$(uname -m) && \
     if [ "$ARCH" = "aarch64" ]; then ARCH="arm64"; fi && \
     if [ "$ARCH" = "x86_64" ]; then ARCH="amd64"; fi && \
@@ -54,7 +53,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     mkdir -p $ASDF_DIR && \
     tar -xzf /tmp/asdf.tar.gz -C $ASDF_DIR && \
     rm /tmp/asdf.tar.gz && \
-    # Clean up after asdf installation
     apt-get remove -y build-essential wget gnupg lsb-release dpkg-dev gcc g++ libc6-dev libssl-dev make cmake \
     && apt-get autoremove -y \
     && apt-get clean \
@@ -74,7 +72,6 @@ COPY .tool-versions ./
 RUN cat .tool-versions | cut -d' ' -f1 | grep "^[^\#]" | xargs -i asdf plugin add  {} && \
     asdf install && \
     asdf reshim && \
-    # Verify installations
     echo "Final versions installed:" && \
     node -v && \
     pnpm -v
@@ -82,7 +79,6 @@ RUN cat .tool-versions | cut -d' ' -f1 | grep "^[^\#]" | xargs -i asdf plugin ad
 # Install additional package managers for worker runtime to support multiple lockfile types
 # This ensures the worker can build projects using npm, yarn, or pnpm
 RUN npm install -g yarn && \
-    # Verify all package managers are available
     echo "Verifying package managers:" && \
     npm -v && \
     yarn -v && \
@@ -95,6 +91,8 @@ COPY --parents apps/*/package.json .
 
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
+
+RUN mkdir -p /tmp/fs
 
 # Copy source code
 COPY . .
@@ -141,6 +139,7 @@ ENV REDIS_HOST=localhost
 ENV REDIS_PORT=6379
 ENV TELEMETRY_ACTIVE=true
 ENV RUN_MIGRATIONS=true
+ENV INTERNAL_URL=http://localhost:4003
 
 # Use tini as init system
 ENTRYPOINT ["/usr/bin/tini", "--"]
