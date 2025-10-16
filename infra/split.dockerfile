@@ -205,8 +205,9 @@ WORKDIR /app
 COPY --from=handler-prep /app/handler-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
+ENV INTERNAL_ADDR=handler:3000
 EXPOSE 8080
-CMD ["node_modules/.bin/workerd", "serve", "--experimental", "workerd.capnp"]
+CMD ["node_modules/.bin/workerd", "serve", "--experimental", "workerd.capnp", "--external-addr", "internal=$INTERNAL_ADDR"]
 
 # Internal preparation stage
 FROM internal-builder AS internal-prep
