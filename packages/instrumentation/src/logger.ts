@@ -1,7 +1,8 @@
-import type { MiddlewareHandler } from "hono";
 import { logger as honoLogger } from "hono/logger";
 
 import { logger } from "@ploy/logger";
+
+import type { MiddlewareHandler } from "hono";
 
 export interface HonoRequestLoggerOptions {
 	service: string;
