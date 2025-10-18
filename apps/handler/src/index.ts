@@ -35,12 +35,9 @@ interface Worker {
 // noinspection JSUnusedGlobalSymbols
 export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
-		console.log("env", env);
 		const url = new URL(event.url);
 		const pathname = url.pathname;
 		const host = url.host;
-
-		console.log("hostname:", host);
 
 		logger.info("request", { url: url.toString() });
 
@@ -69,7 +66,6 @@ export default {
 			});
 			throw new Error("Failed to resolve deployment", { cause: error });
 		}
-		console.log("deployment", deployment);
 
 		if (!deployment) {
 			return new Response("Deployment not found", { status: 404 });
@@ -97,8 +93,6 @@ export default {
 				const headers = new Headers(content.headers);
 				headers.set("Content-Type", contentType);
 
-				logger.debug("Returning file content", { contentType });
-
 				return new Response(content.body, {
 					status: content.status,
 					headers,
@@ -113,7 +107,6 @@ export default {
 			logger.info("Total modules loaded", {
 				count: Object.keys(modules).length,
 			});
-			logger.debug("Module paths", { paths: Object.keys(modules) });
 
 			modules["entrypoint.js"] = {
 				js: `

@@ -34,24 +34,16 @@ export async function loadModulesFromFiles(
 	const modules: Record<string, { js?: string; cjs?: string }> = {};
 
 	async function walkDirectory(dirPath: string): Promise<void> {
-		console.log("Fetching directory:", dirPath);
 		const response = await filesBinding.fetch("http://dummy/" + dirPath);
-
-		console.log("Response status:", response.status, "ok:", response.ok);
 
 		if (!response.ok) {
 			return;
 		}
 
 		const entries = (await response.json()) as DirectoryEntry[];
-		console.log("Found entries:", entries.length);
-		console.log("All entries:", entries.map((e) => e.name).join(", "));
 
 		for (const entry of entries) {
-			console.log("Entry:", entry.name, "Type:", entry.type);
-
 			if (entry.name === "assets" || entry.name === "node_modules") {
-				console.log("Skipping assets or node_modules directory");
 				continue;
 			}
 
@@ -60,13 +52,11 @@ export async function loadModulesFromFiles(
 			if (entry.type === "directory") {
 				await walkDirectory(fullPath + "/");
 			} else if (entry.type === "file") {
-				console.log("Fetching file:", fullPath);
 				const fileResponse = await filesBinding.fetch(
 					"http://dummy/" + fullPath,
 				);
 				if (fileResponse.ok) {
 					const content = await fileResponse.text();
-					console.log("Got file content, length:", content.length);
 
 					let modulePath = fullPath.startsWith("/")
 						? fullPath.substring(1)
