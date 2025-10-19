@@ -39,22 +39,16 @@ export default {
 		const pathname = url.pathname;
 		const host = url.host;
 
-		logger.info("request", { url: url.toString() });
-
 		if (
 			host.startsWith("10.") ||
 			host.startsWith("localhost") ||
 			host.startsWith("127.")
 		) {
 			if (pathname === "/") {
-				logger.info("root request, returning OK");
 				return new Response("OK");
 			}
-			logger.warn("unknown request, returning 404");
 			return new Response("Not Found", { status: 404 });
 		}
-
-		logger.info("routing...");
 
 		let deployment: ResolvedDeployment | null;
 		try {
@@ -78,7 +72,6 @@ export default {
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 
 		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
-			logger.info("routing to files", { pathname });
 			const content = await env.files.fetch(
 				"http://dummy/" + fsDir + "assets" + pathname,
 				{
@@ -101,12 +94,7 @@ export default {
 		}
 
 		let worker = env.loader.get(id, async () => {
-			logger.info("fetching worker", { id });
 			const modules = await loadModulesFromFiles(env.files, fsDir);
-
-			logger.info("Total modules loaded", {
-				count: Object.keys(modules).length,
-			});
 
 			modules["entrypoint.js"] = {
 				js: `
@@ -146,7 +134,6 @@ export default {
 			};
 		});
 
-		logger.info("routing to worker", { pathname });
 		let defaultEntrypoint = worker.getEntrypoint();
 		return await defaultEntrypoint.fetch(event);
 	},
