@@ -207,7 +207,7 @@ COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 ENV INTERNAL_URL=handler:3000
 EXPOSE 8080
-CMD ["node_modules/.bin/workerd", "serve", "--experimental", "workerd.capnp", "--external-addr", "internal=$INTERNAL_URL"]
+CMD node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=$INTERNAL_URL
 
 # Internal preparation stage
 FROM internal-builder AS internal-prep
