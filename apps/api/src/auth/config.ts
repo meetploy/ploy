@@ -571,14 +571,21 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 			return;
 		}),
 		after: createAuthMiddleware(async (ctx) => {
-			// Check if this is a signup event
-			if (ctx.path.startsWith("/sign-up")) {
-				const newSession = ctx.context.newSession;
+			const newSession = ctx.context.newSession;
 
-				// If we have a new session with a user, create default org and project
-				if (newSession?.user) {
-					const userId = newSession.user.id;
+			// If we have a new session with a user, ensure they have a default organization
+			if (newSession?.user) {
+				const userId = newSession.user.id;
 
+				// Check if user already has any organizations
+				const existingOrgs = await db.query.userOrganization.findFirst({
+					where: {
+						userId,
+					},
+				});
+
+				// Only create default organization if user has none
+				if (!existingOrgs) {
 					// Perform all DB operations in a single transaction for atomicity
 					await db.transaction(async (tx) => {
 						// For self-hosted installations, automatically verify the user's email
@@ -603,6 +610,11 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 
 						// Link user to organization
 						await tx.insert(tables.userOrganization).values({
+							userId,
+							organizationId: organization.id,
+						});
+
+						logger.info("Created default organization for new user", {
 							userId,
 							organizationId: organization.id,
 						});
