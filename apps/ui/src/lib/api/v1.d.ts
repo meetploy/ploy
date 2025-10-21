@@ -1424,7 +1424,8 @@ export interface paths {
                                 name: string;
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                plan: string | null;
+                                /** @enum {string} */
+                                plan: "free" | "pro";
                             }[];
                         };
                     };
@@ -1461,7 +1462,8 @@ export interface paths {
                                 name: string;
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                plan: string | null;
+                                /** @enum {string} */
+                                plan: "free" | "pro";
                             };
                         };
                     };
@@ -1625,7 +1627,8 @@ export interface paths {
                                 name: string;
                                 /** @enum {string|null} */
                                 status: "active" | "inactive" | "deleted" | null;
-                                plan: string | null;
+                                /** @enum {string} */
+                                plan: "free" | "pro";
                             };
                         };
                     };

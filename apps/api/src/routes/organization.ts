@@ -15,7 +15,7 @@ const organizationSchema = z.object({
 	updatedAt: z.date(),
 	name: z.string(),
 	status: z.enum(["active", "inactive", "deleted"]).nullable(),
-	plan: z.string().nullable(),
+	plan: z.enum(["free", "pro"]),
 });
 
 const projectSchema = z.object({

@@ -104,7 +104,11 @@ export const organization = pgTable("organization", {
 	status: text({
 		enum: ["active", "inactive", "deleted"],
 	}).default("active"),
-	plan: text(),
+	plan: text({
+		enum: ["free", "pro"],
+	})
+		.notNull()
+		.default("free"),
 });
 
 export const userOrganization = pgTable(

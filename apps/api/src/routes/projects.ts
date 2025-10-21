@@ -3,6 +3,7 @@ import { Octokit } from "@octokit/rest";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { PROJECT_LIMITS } from "@/constants.js";
 import {
 	createPendingDeployment,
 	generateProjectDeploymentUrl,
@@ -395,11 +396,12 @@ projects.openapi(createProject, async (c) => {
 	});
 
 	const projectCount = existingProjects.length;
-	const projectLimit = 10; // Simple limit for documentation platform
+	const plan = userOrganization.organization?.plan || "free";
+	const projectLimit = PROJECT_LIMITS[plan];
 
 	if (projectCount >= projectLimit) {
 		throw new HTTPException(403, {
-			message: `You have reached the limit of ${projectLimit} projects`,
+			message: `You have reached the limit of ${projectLimit} projects for the ${plan} plan`,
 		});
 	}
 
@@ -875,11 +877,12 @@ projects.openapi(createDocumentationProject, async (c) => {
 	});
 
 	const projectCount = existingProjects.length;
-	const projectLimit = 10; // Simple limit for documentation platform
+	const plan = userOrganization.organization?.plan || "free";
+	const projectLimit = PROJECT_LIMITS[plan];
 
 	if (projectCount >= projectLimit) {
 		throw new HTTPException(403, {
-			message: `You have reached the limit of ${projectLimit} projects`,
+			message: `You have reached the limit of ${projectLimit} projects for the ${plan} plan`,
 		});
 	}
 

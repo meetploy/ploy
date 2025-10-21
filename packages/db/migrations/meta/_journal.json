@@ -15,6 +15,13 @@
       "when": 1760487202981,
       "tag": "1760487202_ancient_marvel_boy",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1761048912251,
+      "tag": "1761048912_short_celestials",
+      "breakpoints": true
     }
   ]
 }
