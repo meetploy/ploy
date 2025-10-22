@@ -1410,6 +1410,7 @@ export interface paths {
                 query?: {
                     limit?: string;
                     offset?: string;
+                    since?: string;
                 };
                 header?: never;
                 path: {

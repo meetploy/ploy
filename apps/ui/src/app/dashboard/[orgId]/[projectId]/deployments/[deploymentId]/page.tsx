@@ -92,6 +92,42 @@ export default function DeploymentDetailPage() {
 	const [isRetrying, setIsRetrying] = useState(false);
 	const logsContainerRef = useRef<HTMLDivElement>(null);
 
+	// Live logs state
+	const [logMode, setLogMode] = useState<"live" | "historical">("live");
+	const [timeRange, setTimeRange] = useState<string>("30m");
+
+	// Time range options
+	const timeRanges = [
+		{ value: "30s", label: "30 seconds" },
+		{ value: "1m", label: "1 minute" },
+		{ value: "5m", label: "5 minutes" },
+		{ value: "30m", label: "30 minutes" },
+		{ value: "1h", label: "1 hour" },
+		{ value: "4h", label: "4 hours" },
+		{ value: "1d", label: "1 day" },
+		{ value: "7d", label: "7 days" },
+		{ value: "30d", label: "30 days" },
+	];
+
+	// Calculate timestamp for time range filter
+	const getTimestampForRange = (range: string): string => {
+		const now = new Date();
+		const duration =
+			{
+				"30s": 30 * 1000,
+				"1m": 60 * 1000,
+				"5m": 5 * 60 * 1000,
+				"30m": 30 * 60 * 1000,
+				"1h": 60 * 60 * 1000,
+				"4h": 4 * 60 * 60 * 1000,
+				"1d": 24 * 60 * 60 * 1000,
+				"7d": 7 * 24 * 60 * 60 * 1000,
+				"30d": 30 * 24 * 60 * 60 * 1000,
+			}[range] || 30 * 60 * 1000;
+
+		return new Date(now.getTime() - duration).toISOString();
+	};
+
 	// Fetch deployment with auto-refresh only when in progress
 	const { data, isLoading } = api.useQuery(
 		"get",
@@ -140,7 +176,7 @@ export default function DeploymentDetailPage() {
 		},
 	);
 
-	// Fetch live logs - refresh every 2s
+	// Fetch live logs - refresh based on mode
 	const { data: liveLogsData, isLoading: liveLogsLoading } = api.useQuery(
 		"get",
 		"/deployments/{deploymentId}/live-logs",
@@ -149,10 +185,17 @@ export default function DeploymentDetailPage() {
 				path: {
 					deploymentId,
 				},
+				query: {
+					since:
+						logMode === "historical"
+							? getTimestampForRange(timeRange)
+							: undefined,
+				},
 			},
 		},
 		{
-			refetchInterval: 2000,
+			refetchInterval: logMode === "live" ? 2000 : false,
+			enabled: activeTab === "live",
 		},
 	);
 
@@ -510,40 +553,90 @@ export default function DeploymentDetailPage() {
 								</div>
 							)
 						) : (
-							<div
-								ref={logsContainerRef}
-								className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto"
-							>
-								{liveLogsLoading ? (
-									<div className="text-sm text-gray-400">Loading logs...</div>
-								) : liveLogsData && liveLogsData.logs.length > 0 ? (
-									<div className="space-y-1">
-										{liveLogsData.logs.map((log) => (
-											<div
-												key={log.id}
-												className="text-xs font-mono flex gap-3"
-											>
-												<span className="text-gray-500 shrink-0 w-32">
-													{new Date(log.createdAt).toLocaleTimeString()}
-												</span>
-												<span
-													className={`shrink-0 w-16 ${getLogLevelColor(log.level)}`}
-												>
-													[{getLogLevelName(log.level)}]
-												</span>
-												<span
-													className={`break-all ${getLogLevelColor(log.level)}`}
-												>
-													{log.message}
-												</span>
-											</div>
-										))}
+							<div className="space-y-3">
+								{/* Log Mode and Time Range Controls */}
+								<div className="flex items-center gap-3 flex-wrap">
+									<div className="flex gap-2">
+										<button
+											onClick={() => setLogMode("live")}
+											className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${
+												logMode === "live"
+													? "bg-green-600 text-white"
+													: "bg-muted text-muted-foreground hover:bg-muted/80"
+											}`}
+										>
+											● Live
+										</button>
+										<button
+											onClick={() => setLogMode("historical")}
+											className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${
+												logMode === "historical"
+													? "bg-blue-600 text-white"
+													: "bg-muted text-muted-foreground hover:bg-muted/80"
+											}`}
+										>
+											Historical
+										</button>
 									</div>
-								) : (
-									<div className="text-sm text-gray-400">
-										No live logs available
-									</div>
-								)}
+
+									{logMode === "historical" && (
+										<select
+											value={timeRange}
+											onChange={(e) => setTimeRange(e.target.value)}
+											className="px-3 py-1.5 text-xs font-medium rounded bg-muted text-foreground border border-border"
+										>
+											{timeRanges.map((range) => (
+												<option key={range.value} value={range.value}>
+													Last {range.label}
+												</option>
+											))}
+										</select>
+									)}
+
+									{logMode === "live" && (
+										<span className="text-xs text-muted-foreground">
+											Auto-refreshing every 2 seconds
+										</span>
+									)}
+								</div>
+
+								{/* Logs Display */}
+								<div
+									ref={logsContainerRef}
+									className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto"
+								>
+									{liveLogsLoading ? (
+										<div className="text-sm text-gray-400">Loading logs...</div>
+									) : liveLogsData && liveLogsData.logs.length > 0 ? (
+										<div className="space-y-1">
+											{liveLogsData.logs.map((log) => (
+												<div
+													key={log.id}
+													className="text-xs font-mono flex gap-3"
+												>
+													<span className="text-gray-500 shrink-0 w-32">
+														{new Date(log.createdAt).toLocaleTimeString()}
+													</span>
+													<span
+														className={`shrink-0 w-16 ${getLogLevelColor(log.level)}`}
+													>
+														[{getLogLevelName(log.level)}]
+													</span>
+													<span
+														className={`break-all ${getLogLevelColor(log.level)}`}
+													>
+														{log.message}
+													</span>
+												</div>
+											))}
+										</div>
+									) : (
+										<div className="text-sm text-gray-400">
+											No live logs available
+											{logMode === "historical" && " in selected time range"}
+										</div>
+									)}
+								</div>
 							</div>
 						)}
 					</div>

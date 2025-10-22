@@ -188,6 +188,7 @@ const getLiveLogsRoute = createRoute({
 		query: z.object({
 			limit: z.string().optional(),
 			offset: z.string().optional(),
+			since: z.string().optional(),
 		}),
 	},
 	responses: {
@@ -557,7 +558,7 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 deployments.openapi(getLiveLogsRoute, async (c) => {
 	const user = c.get("user");
 	const { deploymentId } = c.req.valid("param");
-	const { limit: limitStr, offset: offsetStr } = c.req.valid("query");
+	const { limit: limitStr, offset: offsetStr, since } = c.req.valid("query");
 
 	const limit = Math.min(parseInt(limitStr || "1000", 10), 5000);
 	const offset = parseInt(offsetStr || "0", 10);
@@ -594,17 +595,31 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
-	const logs = await db.query.liveLogs.findMany({
-		where: { deploymentId: { eq: deploymentId } },
-		orderBy: (liveLogs, { asc }) => [asc(liveLogs.createdAt)],
-		limit,
-		offset,
-	});
+	// Build where conditions
+	const whereConditions = [];
+	whereConditions.push(eq(tables.liveLogs.deploymentId, deploymentId));
 
+	if (since) {
+		const sinceDate = new Date(since);
+		whereConditions.push(
+			sql`${tables.liveLogs.createdAt} >= ${sinceDate.toISOString()}`,
+		);
+	}
+
+	// Fetch logs with time filter
+	const logs = await db
+		.select()
+		.from(tables.liveLogs)
+		.where(and(...whereConditions))
+		.orderBy(tables.liveLogs.createdAt)
+		.limit(limit)
+		.offset(offset);
+
+	// Get total count with time filter
 	const [countResult] = await db
 		.select({ count: sql<number>`count(*)` })
 		.from(tables.liveLogs)
-		.where(eq(tables.liveLogs.deploymentId, deploymentId));
+		.where(and(...whereConditions));
 
 	return c.json({
 		logs: logs.map((log) => ({
