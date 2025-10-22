@@ -15,6 +15,9 @@ interface Env {
 	internal: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
+	log?: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	};
 }
 
 interface WorkerConfig {
@@ -24,7 +27,8 @@ interface WorkerConfig {
 	modules: Record<string, { js?: string; cjs?: string }>;
 	env: Record<string, unknown>;
 	globalOutbound: null;
-	tails?: string[];
+	bindings?: { name: string; service: { name: string } }[];
+	tails?: { name: string }[];
 }
 
 interface Worker {
@@ -127,10 +131,11 @@ export default {
 
 				env: {
 					SOME_ENV_VAR: 123,
+					log: env.log,
 				},
 
 				globalOutbound: null,
-				tails: ["log"],
+				tails: [{ name: "log" }],
 			};
 		});
 
