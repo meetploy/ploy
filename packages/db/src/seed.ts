@@ -88,6 +88,15 @@ async function seed() {
 		userId: "test-user-id",
 	});
 
+	await upsert(
+		tables.inviteCode,
+		{
+			id: "test-invite-code-id",
+			code: "555",
+		},
+		"code",
+	);
+
 	// Link repository to project
 	await db
 		.update(tables.project)
