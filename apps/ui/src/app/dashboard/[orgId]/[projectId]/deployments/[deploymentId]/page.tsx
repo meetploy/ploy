@@ -4,7 +4,7 @@ import { formatDuration, intervalToDuration } from "date-fns";
 import { ArrowLeft, ExternalLink, RotateCw } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { AnsiText } from "@/components/ansi-text";
 import { Button } from "@/lib/components/button";
@@ -109,8 +109,12 @@ export default function DeploymentDetailPage() {
 		{ value: "30d", label: "30 days" },
 	];
 
-	// Calculate timestamp for time range filter
-	const getTimestampForRange = (range: string): string => {
+	// Calculate timestamp for time range filter (memoized to prevent infinite loops)
+	const sinceTimestamp = useMemo(() => {
+		if (logMode !== "historical") {
+			return undefined;
+		}
+
 		const now = new Date();
 		const duration =
 			{
@@ -123,10 +127,10 @@ export default function DeploymentDetailPage() {
 				"1d": 24 * 60 * 60 * 1000,
 				"7d": 7 * 24 * 60 * 60 * 1000,
 				"30d": 30 * 24 * 60 * 60 * 1000,
-			}[range] || 30 * 60 * 1000;
+			}[timeRange] || 30 * 60 * 1000;
 
 		return new Date(now.getTime() - duration).toISOString();
-	};
+	}, [logMode, timeRange]);
 
 	// Fetch deployment with auto-refresh only when in progress
 	const { data, isLoading } = api.useQuery(
@@ -186,10 +190,7 @@ export default function DeploymentDetailPage() {
 					deploymentId,
 				},
 				query: {
-					since:
-						logMode === "historical"
-							? getTimestampForRange(timeRange)
-							: undefined,
+					since: sinceTimestamp,
 				},
 			},
 		},
