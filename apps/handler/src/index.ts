@@ -24,7 +24,6 @@ interface WorkerConfig {
 	modules: Record<string, { js?: string; cjs?: string }>;
 	env: Record<string, unknown>;
 	globalOutbound: null;
-	tails?: string[];
 }
 
 interface Worker {
@@ -130,7 +129,6 @@ export default {
 				},
 
 				globalOutbound: null,
-				tails: ["log"],
 			};
 		});
 
