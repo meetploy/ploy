@@ -50,6 +50,8 @@ describe("API auth configuration", () => {
 });
 
 describe("API auth hooks functionality", () => {
+	let testInviteCode: string;
+
 	beforeEach(async () => {
 		// Clean up any existing data
 		await Promise.all([
@@ -58,10 +60,24 @@ describe("API auth hooks functionality", () => {
 		]);
 
 		await Promise.all([
+			db.delete(tables.inviteCodeUsage),
 			db.delete(tables.organization),
 			db.delete(tables.user),
 			db.delete(tables.account),
 		]);
+
+		await db.delete(tables.inviteCode);
+
+		// Create a test invite code
+		const [inviteCode] = await db
+			.insert(tables.inviteCode)
+			.values({
+				code: `test-code-${Date.now()}`,
+				description: "Test invite code",
+			})
+			.returning();
+
+		testInviteCode = inviteCode.code;
 	});
 
 	afterEach(async () => {
@@ -72,10 +88,13 @@ describe("API auth hooks functionality", () => {
 		]);
 
 		await Promise.all([
+			db.delete(tables.inviteCodeUsage),
 			db.delete(tables.organization),
 			db.delete(tables.user),
 			db.delete(tables.account),
 		]);
+
+		await db.delete(tables.inviteCode);
 	});
 
 	test("should create default organization on signup", async () => {
@@ -89,6 +108,7 @@ describe("API auth hooks functionality", () => {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
+					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
 				body: JSON.stringify({ email, password }),
 			}),
@@ -142,6 +162,7 @@ describe("API auth hooks functionality", () => {
 				headers: {
 					"Content-Type": "application/json",
 					"CF-Connecting-IP": `192.168.10.${Math.floor(Math.random() * 255)}`,
+					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
 				body: JSON.stringify({ email, password }),
 			}),
@@ -167,6 +188,8 @@ describe("API auth hooks functionality", () => {
 });
 
 describe("Auth rate limiting", () => {
+	let testInviteCode: string;
+
 	beforeEach(async () => {
 		// Clean up any existing data
 		await Promise.all([
@@ -175,10 +198,24 @@ describe("Auth rate limiting", () => {
 		]);
 
 		await Promise.all([
+			db.delete(tables.inviteCodeUsage),
 			db.delete(tables.organization),
 			db.delete(tables.user),
 			db.delete(tables.account),
 		]);
+
+		await db.delete(tables.inviteCode);
+
+		// Create a test invite code
+		const [inviteCode] = await db
+			.insert(tables.inviteCode)
+			.values({
+				code: `test-code-${Date.now()}`,
+				description: "Test invite code for rate limiting",
+			})
+			.returning();
+
+		testInviteCode = inviteCode.code;
 
 		// Clear Redis rate limit data
 		await redisClient.flushdb();
@@ -192,10 +229,13 @@ describe("Auth rate limiting", () => {
 		]);
 
 		await Promise.all([
+			db.delete(tables.inviteCodeUsage),
 			db.delete(tables.organization),
 			db.delete(tables.user),
 			db.delete(tables.account),
 		]);
+
+		await db.delete(tables.inviteCode);
 
 		// Clear Redis rate limit data
 		await redisClient.flushdb();
@@ -213,6 +253,7 @@ describe("Auth rate limiting", () => {
 				headers: {
 					"Content-Type": "application/json",
 					"CF-Connecting-IP": ipAddress,
+					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
 				body: JSON.stringify({ email, password }),
 			}),
@@ -233,11 +274,21 @@ describe("Auth rate limiting", () => {
 				headers: {
 					"Content-Type": "application/json",
 					"CF-Connecting-IP": ipAddress,
+					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
 				body: JSON.stringify({ email: email1, password }),
 			}),
 		);
 		expect(firstResponse.status).toBe(200); // Should succeed
+
+		// Create a second invite code for the second attempt
+		const [inviteCode2] = await db
+			.insert(tables.inviteCode)
+			.values({
+				code: `test-code-2-${Date.now()}`,
+				description: "Second test invite code",
+			})
+			.returning();
 
 		// Second signup attempt should be rate limited for 1 minute
 		const email2 = `test2-${Date.now()}@example.com`;
@@ -247,6 +298,7 @@ describe("Auth rate limiting", () => {
 				headers: {
 					"Content-Type": "application/json",
 					"CF-Connecting-IP": ipAddress,
+					Cookie: `ploy_invite_code=${inviteCode2.code}`,
 				},
 				body: JSON.stringify({ email: email2, password }),
 			}),
@@ -260,6 +312,15 @@ describe("Auth rate limiting", () => {
 		expect(secondBody.retryAfter).toBeLessThan(70); // Allow some variance
 		expect(secondResponse.headers.get("Retry-After")).toBeDefined();
 
+		// Create a third invite code for the third attempt
+		const [inviteCode3] = await db
+			.insert(tables.inviteCode)
+			.values({
+				code: `test-code-3-${Date.now()}`,
+				description: "Third test invite code",
+			})
+			.returning();
+
 		// Third signup attempt should still be rate limited for same duration
 		// (the count doesn't increase because the IP is already blocked)
 		const email3 = `test3-${Date.now()}@example.com`;
@@ -269,6 +330,7 @@ describe("Auth rate limiting", () => {
 				headers: {
 					"Content-Type": "application/json",
 					"CF-Connecting-IP": ipAddress,
+					Cookie: `ploy_invite_code=${inviteCode3.code}`,
 				},
 				body: JSON.stringify({ email: email3, password }),
 			}),
@@ -294,11 +356,21 @@ describe("Auth rate limiting", () => {
 				headers: {
 					"Content-Type": "application/json",
 					"CF-Connecting-IP": ipAddress1,
+					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
 				body: JSON.stringify({ email: email1, password }),
 			}),
 		);
 		expect(firstResponse.status).toBe(200);
+
+		// Create a second invite code for the second attempt from IP1
+		const [inviteCode2] = await db
+			.insert(tables.inviteCode)
+			.values({
+				code: `test-code-ip1-2-${Date.now()}`,
+				description: "Second invite code for IP1",
+			})
+			.returning();
 
 		// Second request from first IP should be rate limited
 		const email2 = `test-ip1-2-${Date.now()}@example.com`;
@@ -308,11 +380,21 @@ describe("Auth rate limiting", () => {
 				headers: {
 					"Content-Type": "application/json",
 					"CF-Connecting-IP": ipAddress1,
+					Cookie: `ploy_invite_code=${inviteCode2.code}`,
 				},
 				body: JSON.stringify({ email: email2, password }),
 			}),
 		);
 		expect(secondResponse.status).toBe(429);
+
+		// Create a third invite code for the second IP
+		const [inviteCode3] = await db
+			.insert(tables.inviteCode)
+			.values({
+				code: `test-code-ip2-${Date.now()}`,
+				description: "Invite code for IP2",
+			})
+			.returning();
 
 		// But request from second IP should still work
 		const emailIp2 = `test-ip2-${Date.now()}@example.com`;
@@ -322,6 +404,7 @@ describe("Auth rate limiting", () => {
 				headers: {
 					"Content-Type": "application/json",
 					"CF-Connecting-IP": ipAddress2,
+					Cookie: `ploy_invite_code=${inviteCode3.code}`,
 				},
 				body: JSON.stringify({ email: emailIp2, password }),
 			}),
@@ -343,12 +426,22 @@ describe("Auth rate limiting", () => {
 					"Content-Type": "application/json",
 					"CF-Connecting-IP": cfIp,
 					"X-Forwarded-For": forwardedFor,
+					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
 				body: JSON.stringify({ email, password }),
 			}),
 		);
 
 		expect(response.status).toBe(200);
+
+		// Create a second invite code for the second attempt
+		const [inviteCode2] = await db
+			.insert(tables.inviteCode)
+			.values({
+				code: `test-code-cf-2-${Date.now()}`,
+				description: "Second invite code for CF test",
+			})
+			.returning();
 
 		// Second request should be rate limited (using CF-Connecting-IP, not X-Forwarded-For)
 		const email2 = `test2-${Date.now()}@example.com`;
@@ -359,6 +452,7 @@ describe("Auth rate limiting", () => {
 					"Content-Type": "application/json",
 					"CF-Connecting-IP": cfIp,
 					"X-Forwarded-For": forwardedFor,
+					Cookie: `ploy_invite_code=${inviteCode2.code}`,
 				},
 				body: JSON.stringify({ email: email2, password }),
 			}),
@@ -379,6 +473,7 @@ describe("Auth rate limiting", () => {
 				headers: {
 					"Content-Type": "application/json",
 					"X-Real-IP": ipAddress,
+					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
 				body: JSON.stringify({ email, password }),
 			}),
@@ -399,12 +494,22 @@ describe("Auth rate limiting", () => {
 				headers: {
 					"Content-Type": "application/json",
 					"X-Forwarded-For": forwardedFor,
+					Cookie: `ploy_invite_code=${testInviteCode}`,
 				},
 				body: JSON.stringify({ email, password }),
 			}),
 		);
 
 		expect(response.status).toBe(200);
+
+		// Create a second invite code for the second attempt
+		const [inviteCode2] = await db
+			.insert(tables.inviteCode)
+			.values({
+				code: `test-code-xff-2-${Date.now()}`,
+				description: "Second invite code for XFF test",
+			})
+			.returning();
 
 		// Second request should be rate limited
 		const email2 = `test2-${Date.now()}@example.com`;
@@ -414,6 +519,7 @@ describe("Auth rate limiting", () => {
 				headers: {
 					"Content-Type": "application/json",
 					"X-Forwarded-For": forwardedFor,
+					Cookie: `ploy_invite_code=${inviteCode2.code}`,
 				},
 				body: JSON.stringify({ email: email2, password }),
 			}),
