@@ -17,6 +17,7 @@ const publicUserSchema = z.object({
 	image: z.string().nullable(),
 	onboardingCompleted: z.boolean(),
 	emailVerified: z.boolean(),
+	hasOrganization: z.boolean(),
 	createdAt: z.date(),
 	updatedAt: z.date(),
 });
@@ -59,6 +60,13 @@ user.openapi(get, async (c) => {
 		});
 	}
 
+	// Check if user has any organizations
+	const userOrg = await db.query.userOrganization.findFirst({
+		where: {
+			userId: user.id,
+		},
+	});
+
 	return c.json({
 		user: {
 			id: user.id,
@@ -67,6 +75,7 @@ user.openapi(get, async (c) => {
 			image: user.image,
 			onboardingCompleted: user.onboardingCompleted,
 			emailVerified: user.emailVerified,
+			hasOrganization: !!userOrg,
 			createdAt: user.createdAt,
 			updatedAt: user.updatedAt,
 		},
@@ -205,6 +214,13 @@ user.openapi(updateUser, async (c) => {
 		.where(eq(tables.user.id, authUser.id))
 		.returning();
 
+	// Check if user has any organizations
+	const userOrg = await db.query.userOrganization.findFirst({
+		where: {
+			userId: updatedUser.id,
+		},
+	});
+
 	return c.json({
 		user: {
 			id: updatedUser.id,
@@ -213,6 +229,7 @@ user.openapi(updateUser, async (c) => {
 			image: updatedUser.image,
 			onboardingCompleted: updatedUser.onboardingCompleted,
 			emailVerified: updatedUser.emailVerified,
+			hasOrganization: !!userOrg,
 			createdAt: updatedUser.createdAt,
 			updatedAt: updatedUser.updatedAt,
 		},
@@ -451,6 +468,13 @@ user.openapi(completeOnboarding, async (c) => {
 		.where(eq(tables.user.id, authUser.id))
 		.returning();
 
+	// Check if user has any organizations
+	const userOrg = await db.query.userOrganization.findFirst({
+		where: {
+			userId: updatedUser.id,
+		},
+	});
+
 	return c.json({
 		user: {
 			id: updatedUser.id,
@@ -459,6 +483,7 @@ user.openapi(completeOnboarding, async (c) => {
 			image: updatedUser.image,
 			onboardingCompleted: updatedUser.onboardingCompleted,
 			emailVerified: updatedUser.emailVerified,
+			hasOrganization: !!userOrg,
 			createdAt: updatedUser.createdAt,
 			updatedAt: updatedUser.updatedAt,
 		},

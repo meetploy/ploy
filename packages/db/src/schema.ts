@@ -378,3 +378,37 @@ export const deploymentLog = pgTable(
 		index("deployment_log_created_at_idx").on(table.createdAt),
 	],
 );
+
+export const inviteCode = pgTable(
+	"invite_code",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		code: text().notNull().unique(),
+		description: text(),
+	},
+	(table) => [index("invite_code_code_idx").on(table.code)],
+);
+
+export const inviteCodeUsage = pgTable(
+	"invite_code_usage",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		inviteCodeId: text()
+			.notNull()
+			.references(() => inviteCode.id, { onDelete: "cascade" }),
+		userId: text()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		usedAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		index("invite_code_usage_invite_code_id_idx").on(table.inviteCodeId),
+		index("invite_code_usage_user_id_idx").on(table.userId),
+	],
+);

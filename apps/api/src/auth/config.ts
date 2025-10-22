@@ -511,8 +511,9 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 			},
 	hooks: {
 		before: createAuthMiddleware(async (ctx) => {
-			// Check and record rate limit for ALL signup attempts
-			if (ctx.path.startsWith("/sign-up")) {
+			// Only check invite code for email/password signups, not OAuth
+			// OAuth users will be redirected to /invite page if they don't have an org
+			if (ctx.path.startsWith("/sign-up/email")) {
 				// Get IP address from various possible headers, prioritizing CF-Connecting-IP
 				let ipAddress = ctx.headers?.get("cf-connecting-ip");
 				if (!ipAddress) {
@@ -567,13 +568,92 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 						},
 					);
 				}
+
+				// Check for invite code cookie
+				const cookieHeader = ctx.headers?.get("cookie");
+				const inviteCode = cookieHeader
+					?.split(";")
+					.map((c) => c.trim())
+					.find((c) => c.startsWith("ploy_invite_code="))
+					?.split("=")[1];
+
+				if (!inviteCode) {
+					logger.warn("Signup attempt without invite code", {
+						ip: ipAddress,
+					});
+
+					return new Response(
+						JSON.stringify({
+							error: "invite_code_required",
+							message:
+								"An invite code is required to sign up. Please enter a valid invite code.",
+						}),
+						{
+							status: 403,
+							headers: {
+								"Content-Type": "application/json",
+							},
+						},
+					);
+				}
+
+				// Validate the invite code
+				const inviteCodeRecord = await db.query.inviteCode.findFirst({
+					where: {
+						code: inviteCode,
+					},
+				});
+
+				if (!inviteCodeRecord) {
+					logger.warn("Signup attempt with invalid invite code", {
+						ip: ipAddress,
+						code: inviteCode,
+					});
+
+					return new Response(
+						JSON.stringify({
+							error: "invalid_invite_code",
+							message:
+								"The invite code is invalid. Please check and try again.",
+						}),
+						{
+							status: 403,
+							headers: {
+								"Content-Type": "application/json",
+							},
+						},
+					);
+				}
+
+				// Check if invite code has already been used
+				const usage = await db.query.inviteCodeUsage.findFirst({
+					where: {
+						inviteCodeId: inviteCodeRecord.id,
+					},
+				});
+
+				if (usage) {
+					return new Response(
+						JSON.stringify({
+							error: "invite_code_used",
+							message: "This invite code has already been used.",
+						}),
+						{
+							status: 403,
+							headers: {
+								"Content-Type": "application/json",
+							},
+						},
+					);
+				}
 			}
 			return;
 		}),
 		after: createAuthMiddleware(async (ctx) => {
 			const newSession = ctx.context.newSession;
+			const isNewUser = ctx.context.newUser;
 
-			// If we have a new session with a user, ensure they have a default organization
+			// If we have a new session with a user
 			if (newSession?.user) {
 				const userId = newSession.user.id;
 
@@ -584,41 +664,102 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 					},
 				});
 
-				// Only create default organization if user has none
+				// Only process if user has no organizations
 				if (!existingOrgs) {
-					// Perform all DB operations in a single transaction for atomicity
-					await db.transaction(async (tx) => {
-						// For self-hosted installations, automatically verify the user's email
-						if (!isHosted) {
-							await tx
-								.update(tables.user)
-								.set({ emailVerified: true })
-								.where(eq(tables.user.id, userId));
+					// Check for invite code
+					const cookieHeader = ctx.headers?.get("cookie");
+					const inviteCode = cookieHeader
+						?.split(";")
+						.map((c) => c.trim())
+						.find((c) => c.startsWith("ploy_invite_code="))
+						?.split("=")[1];
 
-							logger.info("Automatically verified email for self-hosted user", {
-								userId,
+					// Only create organization if there's a valid invite code
+					if (inviteCode) {
+						const inviteCodeRecord = await db.query.inviteCode.findFirst({
+							where: {
+								code: inviteCode,
+							},
+						});
+
+						// Check if invite code exists and hasn't been used
+						const usage = inviteCodeRecord
+							? await db.query.inviteCodeUsage.findFirst({
+									where: {
+										inviteCodeId: inviteCodeRecord.id,
+									},
+								})
+							: null;
+
+						const isValidCode = inviteCodeRecord && !usage;
+
+						if (isValidCode) {
+							// Perform all DB operations in a single transaction for atomicity
+							await db.transaction(async (tx) => {
+								// For self-hosted installations, automatically verify the user's email
+								if (!isHosted) {
+									await tx
+										.update(tables.user)
+										.set({ emailVerified: true })
+										.where(eq(tables.user.id, userId));
+
+									logger.info(
+										"Automatically verified email for self-hosted user",
+										{
+											userId,
+										},
+									);
+								}
+
+								// Create a default organization
+								const [organization] = await tx
+									.insert(tables.organization)
+									.values({
+										name: "Default Organization",
+									})
+									.returning();
+
+								// Link user to organization
+								await tx.insert(tables.userOrganization).values({
+									userId,
+									organizationId: organization.id,
+								});
+
+								logger.info("Created default organization for new user", {
+									userId,
+									organizationId: organization.id,
+								});
+
+								// Consume invite code
+								if (isNewUser && inviteCodeRecord) {
+									// Record the usage
+									await tx.insert(tables.inviteCodeUsage).values({
+										inviteCodeId: inviteCodeRecord.id,
+										userId,
+									});
+
+									logger.info("Invite code consumed", {
+										userId,
+										inviteCodeId: inviteCodeRecord.id,
+										code: inviteCode,
+									});
+								}
 							});
+						} else {
+							logger.info(
+								"User created but no organization - invalid/missing invite code",
+								{
+									userId,
+									hasCode: !!inviteCode,
+									codeValid: isValidCode,
+								},
+							);
 						}
-
-						// Create a default organization
-						const [organization] = await tx
-							.insert(tables.organization)
-							.values({
-								name: "Default Organization",
-							})
-							.returning();
-
-						// Link user to organization
-						await tx.insert(tables.userOrganization).values({
+					} else {
+						logger.info("User created but no organization - no invite code", {
 							userId,
-							organizationId: organization.id,
 						});
-
-						logger.info("Created default organization for new user", {
-							userId,
-							organizationId: organization.id,
-						});
-					});
+					}
 				}
 			}
 		}),

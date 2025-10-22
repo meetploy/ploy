@@ -46,20 +46,26 @@ export function useUser(options?: UseUserOptions) {
 		});
 	}
 
-	// Check for onboarding completion for all authenticated users
+	// Check for organization and onboarding completion for all authenticated users
 	useEffect(() => {
 		if (!data?.user || isLoading) {
 			return;
 		}
 
 		const currentPath = pathname;
-		const isAuthPage = ["/login", "/signup", "/onboarding"].includes(
+		const isAuthPage = ["/login", "/signup", "/onboarding", "/invite"].includes(
 			currentPath,
 		);
 		const isLandingPage = currentPath === "/";
 
 		// Don't redirect if already on auth pages
 		if (isAuthPage || isLandingPage) {
+			return;
+		}
+
+		// Redirect to invite page if user doesn't have an organization
+		if (!data.user.hasOrganization) {
+			router.push("/invite");
 			return;
 		}
 

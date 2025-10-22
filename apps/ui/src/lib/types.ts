@@ -14,4 +14,4 @@ type SerializeDate<T> = T extends Date
 export type Organization = SerializeDate<DbOrganization>;
 export type Project = SerializeDate<DbProject>;
 export type Repository = SerializeDate<DbRepository>;
-export type User = SerializeDate<DbUser> | null;
+export type User = SerializeDate<DbUser> & { hasOrganization: boolean };

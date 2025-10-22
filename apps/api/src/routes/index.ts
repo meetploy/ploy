@@ -4,6 +4,7 @@ import { apiAuth as auth } from "@/auth/config.js";
 
 import { deployments } from "./deployments.js";
 import { github } from "./github.js";
+import { inviteCodes } from "./invite-codes.js";
 import organization from "./organization.js";
 import projects from "./projects.js";
 import { repositories } from "./repositories.js";
@@ -33,3 +34,4 @@ routes.route("/repositories", repositories);
 routes.route("/deployments", deployments);
 routes.route("/github", github);
 routes.route("/orgs", organization);
+routes.route("/invite-codes", inviteCodes);
