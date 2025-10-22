@@ -21,6 +21,7 @@ import { tracingMiddleware } from "./middleware/tracing.js";
 import { beacon } from "./routes/beacon.js";
 import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
+import internal from "./routes/internal.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -173,6 +174,8 @@ app.openapi(root, async (c) => {
 app.route("/github", githubWebhook);
 
 app.route("/", beacon);
+
+app.route("/internal", internal);
 
 app.doc("/json", config);
 

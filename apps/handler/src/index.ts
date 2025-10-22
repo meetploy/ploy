@@ -100,8 +100,54 @@ export default {
 				js: `
 					import { createRequire as topLevelCreateRequire } from "module";
 					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/ploy/ploy");
+
+					const sendLog = async (level, args) => {
+						try {
+							const message = args.map(arg =>
+								typeof arg === 'object' ? JSON.stringify(arg) : String(arg)
+							).join(' ');
+
+							await fetch('http://internal/live-logs', {
+								method: 'POST',
+								headers: { 'Content-Type': 'application/json' },
+								body: JSON.stringify({
+									deploymentId: '${deploymentId}',
+									level,
+									message,
+								}),
+							});
+						} catch (error) {
+							// Silently fail to avoid breaking the application
+						}
+					};
+
 					const originalConsoleLog = console.log;
-					console.log = (...args) => { originalConsoleLog({__log_source:"${projectId}",...args}); };
+					const originalConsoleError = console.error;
+					const originalConsoleWarn = console.warn;
+					const originalConsoleInfo = console.info;
+					const originalConsoleDebug = console.debug;
+
+					console.log = (...args) => {
+						originalConsoleLog({__log_source:"${projectId}",...args});
+						sendLog(0, args);
+					};
+					console.info = (...args) => {
+						originalConsoleInfo({__log_source:"${projectId}",...args});
+						sendLog(10, args);
+					};
+					console.warn = (...args) => {
+						originalConsoleWarn({__log_source:"${projectId}",...args});
+						sendLog(20, args);
+					};
+					console.error = (...args) => {
+						originalConsoleError({__log_source:"${projectId}",...args});
+						sendLog(30, args);
+					};
+					console.debug = (...args) => {
+						originalConsoleDebug({__log_source:"${projectId}",...args});
+						sendLog(0, args);
+					};
+
 					import worker from '${fsDir}worker.js';
 					export default {
 						fetch: worker.fetch,

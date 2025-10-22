@@ -378,3 +378,21 @@ export const deploymentLog = pgTable(
 		index("deployment_log_created_at_idx").on(table.createdAt),
 	],
 );
+
+export const liveLogs = pgTable(
+	"live_logs",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		deploymentId: text()
+			.notNull()
+			.references(() => deployment.id, { onDelete: "cascade" }),
+		level: integer().notNull().default(0),
+		message: text().notNull(),
+	},
+	(table) => [
+		index("live_logs_deployment_id_idx").on(table.deploymentId),
+		index("live_logs_created_at_idx").on(table.createdAt),
+		index("live_logs_level_idx").on(table.level),
+	],
+);

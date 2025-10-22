@@ -88,6 +88,8 @@ export default function DeploymentDetailPage() {
 		data?.deployment.status === "building" ||
 		data?.deployment.status === "uploading";
 
+	const [activeTab, setActiveTab] = useState<"build" | "live">("build");
+
 	// Fetch deployment logs - refresh every 1s only if in progress
 	const { data: logsData, isLoading: logsLoading } = api.useQuery(
 		"get",
@@ -101,6 +103,22 @@ export default function DeploymentDetailPage() {
 		},
 		{
 			refetchInterval: isInProgress ? 1000 : false,
+		},
+	);
+
+	// Fetch live logs - refresh every 2s
+	const { data: liveLogsData, isLoading: liveLogsLoading } = api.useQuery(
+		"get",
+		"/deployments/{deploymentId}/live-logs",
+		{
+			params: {
+				path: {
+					deploymentId,
+				},
+			},
+		},
+		{
+			refetchInterval: 2000,
 		},
 	);
 
@@ -376,23 +394,43 @@ export default function DeploymentDetailPage() {
 						</div>
 					)}
 
-					{/* Build Logs */}
-					{isInProgress && (!logsData || logsData.logs.length === 0) ? (
-						<div className="border-t pt-4">
-							<h2 className="text-lg font-semibold mb-3">Build Logs</h2>
-							<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto">
-								<div className="text-sm text-gray-400">
-									Waiting for build runner...
-								</div>
+					{/* Logs Section with Tabs */}
+					<div className="border-t pt-4">
+						<div className="flex items-center justify-between mb-3">
+							<h2 className="text-lg font-semibold">Logs</h2>
+							<div className="flex gap-2">
+								<button
+									onClick={() => setActiveTab("build")}
+									className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+										activeTab === "build"
+											? "bg-primary text-primary-foreground"
+											: "bg-muted text-muted-foreground hover:bg-muted/80"
+									}`}
+								>
+									Build Logs {logsData?.total ? `(${logsData.total})` : ""}
+								</button>
+								<button
+									onClick={() => setActiveTab("live")}
+									className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+										activeTab === "live"
+											? "bg-primary text-primary-foreground"
+											: "bg-muted text-muted-foreground hover:bg-muted/80"
+									}`}
+								>
+									Live Logs{" "}
+									{liveLogsData?.total ? `(${liveLogsData.total})` : ""}
+								</button>
 							</div>
 						</div>
-					) : (
-						logsData &&
-						logsData.logs.length > 0 && (
-							<div className="border-t pt-4">
-								<h2 className="text-lg font-semibold mb-3">
-									Build Logs ({logsData.total})
-								</h2>
+
+						{activeTab === "build" ? (
+							isInProgress && (!logsData || logsData.logs.length === 0) ? (
+								<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto">
+									<div className="text-sm text-gray-400">
+										Waiting for build runner...
+									</div>
+								</div>
+							) : logsData && logsData.logs.length > 0 ? (
 								<div
 									ref={logsContainerRef}
 									className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto"
@@ -430,9 +468,79 @@ export default function DeploymentDetailPage() {
 										</div>
 									)}
 								</div>
+							) : (
+								<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto">
+									<div className="text-sm text-gray-400">
+										No build logs available
+									</div>
+								</div>
+							)
+						) : (
+							<div
+								ref={logsContainerRef}
+								className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto"
+							>
+								{liveLogsLoading ? (
+									<div className="text-sm text-gray-400">Loading logs...</div>
+								) : liveLogsData && liveLogsData.logs.length > 0 ? (
+									<div className="space-y-1">
+										{liveLogsData.logs.map((log) => {
+											const getLevelColor = (level: number) => {
+												if (level >= 30) {
+													return "text-red-400";
+												}
+												if (level >= 20) {
+													return "text-yellow-400";
+												}
+												if (level >= 10) {
+													return "text-blue-400";
+												}
+												return "text-gray-300";
+											};
+
+											const getLevelLabel = (level: number) => {
+												if (level >= 30) {
+													return "ERROR";
+												}
+												if (level >= 20) {
+													return "WARN";
+												}
+												if (level >= 10) {
+													return "INFO";
+												}
+												return "LOG";
+											};
+
+											return (
+												<div
+													key={log.id}
+													className="text-xs font-mono flex gap-3"
+												>
+													<span className="text-gray-500 shrink-0 w-32">
+														{new Date(log.createdAt).toLocaleTimeString()}
+													</span>
+													<span
+														className={`shrink-0 w-16 ${getLevelColor(log.level)}`}
+													>
+														[{getLevelLabel(log.level)}]
+													</span>
+													<span
+														className={`break-all ${getLevelColor(log.level)}`}
+													>
+														{log.message}
+													</span>
+												</div>
+											);
+										})}
+									</div>
+								) : (
+									<div className="text-sm text-gray-400">
+										No live logs available
+									</div>
+								)}
 							</div>
-						)
-					)}
+						)}
+					</div>
 				</div>
 			</div>
 		</div>

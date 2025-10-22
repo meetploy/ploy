@@ -171,6 +171,42 @@ const getDeploymentLogsRoute = createRoute({
 	},
 });
 
+const liveLogSchema = z.object({
+	id: z.string(),
+	createdAt: z.string(),
+	level: z.number(),
+	message: z.string(),
+});
+
+const getLiveLogsRoute = createRoute({
+	method: "get",
+	path: "/{deploymentId}/live-logs",
+	request: {
+		params: z.object({
+			deploymentId: z.string(),
+		}),
+		query: z.object({
+			limit: z.string().optional(),
+			offset: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						logs: z.array(liveLogSchema),
+						total: z.number(),
+						limit: z.number(),
+						offset: z.number(),
+					}),
+				},
+			},
+			description: "Live logs",
+		},
+	},
+});
+
 // Route handlers
 deployments.openapi(getDeploymentRoute, async (c) => {
 	const user = c.get("user");
@@ -488,6 +524,62 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 			level: log.level,
 			message: log.message,
 			command: log.command,
+		})),
+		total: Number(countResult?.count || 0),
+		limit,
+		offset,
+	});
+});
+
+deployments.openapi(getLiveLogsRoute, async (c) => {
+	const user = c.get("user");
+	const { deploymentId } = c.req.valid("param");
+	const { limit: limitStr, offset: offsetStr } = c.req.valid("query");
+
+	const limit = Math.min(parseInt(limitStr || "1000", 10), 5000);
+	const offset = parseInt(offsetStr || "0", 10);
+
+	const [deployment] = await db.query.deployment.findMany({
+		where: { id: { eq: deploymentId } },
+		with: {
+			project: {
+				with: {
+					repository: true,
+				},
+			},
+		},
+		limit: 1,
+	});
+
+	if (!deployment || !deployment.project) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
+
+	if (
+		deployment.project.repository &&
+		deployment.project.repository.userId !== user!.id
+	) {
+		throw new HTTPException(403, { message: "Unauthorized" });
+	}
+
+	const logs = await db.query.liveLogs.findMany({
+		where: { deploymentId: { eq: deploymentId } },
+		orderBy: (liveLogs, { asc }) => [asc(liveLogs.createdAt)],
+		limit,
+		offset,
+	});
+
+	const [countResult] = await db
+		.select({ count: sql<number>`count(*)` })
+		.from(tables.liveLogs)
+		.where(eq(tables.liveLogs.deploymentId, deploymentId));
+
+	return c.json({
+		logs: logs.map((log) => ({
+			id: log.id,
+			createdAt: log.createdAt.toISOString(),
+			level: log.level,
+			message: log.message,
 		})),
 		total: Number(countResult?.count || 0),
 		limit,
