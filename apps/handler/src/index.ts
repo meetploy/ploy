@@ -109,6 +109,12 @@ export default {
 					import { createRequire as topLevelCreateRequire } from "module";
 					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/ploy/ploy");
 
+					const originalConsoleLog = console.log;
+					const originalConsoleError = console.error;
+					const originalConsoleWarn = console.warn;
+					const originalConsoleInfo = console.info;
+					const originalConsoleDebug = console.debug;
+
 					const sendLog = (level, args) => {
 						const message = args.map(arg =>
 							typeof arg === 'object' ? JSON.stringify(arg) : String(arg)
@@ -123,15 +129,9 @@ export default {
 								message,
 							}),
 						}).catch(() => {
-							// Silently fail to avoid breaking the application
+							originalConsoleLog('Failed to send log to live-logs\\n');
 						});
 					};
-
-					const originalConsoleLog = console.log;
-					const originalConsoleError = console.error;
-					const originalConsoleWarn = console.warn;
-					const originalConsoleInfo = console.info;
-					const originalConsoleDebug = console.debug;
 
 					console.log = (...args) => {
 						originalConsoleLog({__log_source:"${projectId}",...args});
@@ -156,7 +156,9 @@ export default {
 
 					import worker from '${fsDir}worker.js';
 					export default {
-						fetch: worker.fetch,
+						fetch: (...args) => {
+							return worker.fetch(...args);
+						}
 					}`,
 			};
 
