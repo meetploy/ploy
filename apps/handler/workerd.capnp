@@ -52,5 +52,8 @@ const logWorker :Workerd.Worker = (
   modules = [
     (name = "tail.js", esModule = embed "dist/tail.bundle.js")
   ],
-  compatibilityDate = "2025-09-15"
+  compatibilityDate = "2025-09-15",
+  bindings = [
+    (name = "internal", service = "internal")
+  ]
 );

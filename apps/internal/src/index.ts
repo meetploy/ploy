@@ -18,6 +18,7 @@ import { HealthChecker } from "@ploy/shared";
 
 import { redisClient } from "./redis.js";
 import { resolveRoutes } from "./routes/deployment-resolver/resolve.js";
+import { logsRoutes } from "./routes/logs/ingest.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -172,6 +173,7 @@ app.openapi(root, async (c) => {
 });
 
 app.route("/deployment-resolver", resolveRoutes);
+app.route("/logs", logsRoutes);
 
 app.doc("/json", config);
 
