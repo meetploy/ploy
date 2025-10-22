@@ -15,6 +15,7 @@ interface Env {
 	internal: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
+	tail: any;
 }
 
 interface WorkerConfig {
@@ -35,6 +36,7 @@ interface Worker {
 // noinspection JSUnusedGlobalSymbols
 export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
+		console.log("env", env);
 		const url = new URL(event.url);
 		const pathname = url.pathname;
 		const host = url.host;
@@ -129,6 +131,8 @@ export default {
 				},
 
 				globalOutbound: null,
+
+				tails: [env.tail],
 			};
 		});
 

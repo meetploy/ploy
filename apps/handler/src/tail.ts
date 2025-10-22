@@ -1,5 +1,6 @@
 export default {
 	tail(events: TraceEvent[]) {
+		console.log("events", events);
 		for (const event of events) {
 			if (event.logs && event.logs.length > 0) {
 				for (const log of event.logs) {

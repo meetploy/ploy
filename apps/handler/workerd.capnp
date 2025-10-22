@@ -42,7 +42,8 @@ const worker :Workerd.Worker = (
     (name = "files", service = "files"),
     (name = "loader", workerLoader = ()),
     (name = "config", json = "{\"hideHtmlExtension\": true}"),
-    (name = "internal", service = "internal")
+    (name = "internal", service = "internal"),
+    (name = "tail", service = "log")
   ],
   tails = ["log"]
 );
