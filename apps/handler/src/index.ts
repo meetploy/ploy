@@ -100,8 +100,6 @@ export default {
 				js: `
 					import { createRequire as topLevelCreateRequire } from "module";
 					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/ploy/ploy");
-					const originalConsoleLog = console.log;
-					console.log = (...args) => { originalConsoleLog({__log_source:"${projectId}",...args}); };
 					import worker from '${fsDir}worker.js';
 					export default {
 						fetch: worker.fetch,

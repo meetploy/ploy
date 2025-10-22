@@ -3,6 +3,7 @@ using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
   services = [
     (name = "main", worker = .worker),
+    (name = "log", worker = .logWorker),
     (name = "files", disk = (path = "/tmp/fs", allowDotfiles = true)),
     (name = "internet",
       network = (
@@ -43,4 +44,12 @@ const worker :Workerd.Worker = (
     (name = "config", json = "{\"hideHtmlExtension\": true}"),
     (name = "internal", service = "internal")
   ],
+  tails = ["log"]
+);
+
+const logWorker :Workerd.Worker = (
+  modules = [
+    (name = "tail.js", esModule = embed "dist/tail.bundle.js")
+  ],
+  compatibilityDate = "2025-09-15"
 );
