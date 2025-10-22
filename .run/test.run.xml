@@ -1,0 +1,16 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="test" type="JavaScriptTestRunnerVitest">
+    <node-interpreter value="project" />
+    <vitest-package value="$PROJECT_DIR$/node_modules/vitest" />
+    <working-dir value="$PROJECT_DIR$" />
+    <envs>
+      <env name="S3_ENDPOINT" value="https://4d2c88979f064eaa52fed2d21cc26093.r2.cloudflarestorage.com" />
+      <env name="S3_BUCKET" value="doku" />
+      <env name="S3_REGION" value="auto" />
+      <env name="S3_ACCESS_KEY_ID" value="c0aadf118561e7890fcc1411e4d24413" />
+      <env name="S3_SECRET_ACCESS_KEY" value="b8d0bf09093cc225d59c6268bd2c8c34cd7a42491056f855bd2b492c4c4c9a07" />
+    </envs>
+    <scope-kind value="ALL" />
+    <method v="2" />
+  </configuration>
+</component>
