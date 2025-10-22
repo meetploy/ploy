@@ -11,6 +11,40 @@ import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 
+const LOG_LEVELS = {
+	DEBUG: 0,
+	LOG: 0,
+	INFO: 10,
+	WARN: 20,
+	ERROR: 30,
+} as const;
+
+function getLogLevelName(level: number): string {
+	if (level >= LOG_LEVELS.ERROR) {
+		return "ERROR";
+	}
+	if (level >= LOG_LEVELS.WARN) {
+		return "WARN";
+	}
+	if (level >= LOG_LEVELS.INFO) {
+		return "INFO";
+	}
+	return "LOG";
+}
+
+function getLogLevelColor(level: number): string {
+	if (level >= LOG_LEVELS.ERROR) {
+		return "text-red-400";
+	}
+	if (level >= LOG_LEVELS.WARN) {
+		return "text-yellow-400";
+	}
+	if (level >= LOG_LEVELS.INFO) {
+		return "text-blue-400";
+	}
+	return "text-gray-300";
+}
+
 const getStatusDisplay = (status: string) => {
 	switch (status) {
 		case "success":
@@ -484,54 +518,26 @@ export default function DeploymentDetailPage() {
 									<div className="text-sm text-gray-400">Loading logs...</div>
 								) : liveLogsData && liveLogsData.logs.length > 0 ? (
 									<div className="space-y-1">
-										{liveLogsData.logs.map((log) => {
-											const getLevelColor = (level: number) => {
-												if (level >= 30) {
-													return "text-red-400";
-												}
-												if (level >= 20) {
-													return "text-yellow-400";
-												}
-												if (level >= 10) {
-													return "text-blue-400";
-												}
-												return "text-gray-300";
-											};
-
-											const getLevelLabel = (level: number) => {
-												if (level >= 30) {
-													return "ERROR";
-												}
-												if (level >= 20) {
-													return "WARN";
-												}
-												if (level >= 10) {
-													return "INFO";
-												}
-												return "LOG";
-											};
-
-											return (
-												<div
-													key={log.id}
-													className="text-xs font-mono flex gap-3"
+										{liveLogsData.logs.map((log) => (
+											<div
+												key={log.id}
+												className="text-xs font-mono flex gap-3"
+											>
+												<span className="text-gray-500 shrink-0 w-32">
+													{new Date(log.createdAt).toLocaleTimeString()}
+												</span>
+												<span
+													className={`shrink-0 w-16 ${getLogLevelColor(log.level)}`}
 												>
-													<span className="text-gray-500 shrink-0 w-32">
-														{new Date(log.createdAt).toLocaleTimeString()}
-													</span>
-													<span
-														className={`shrink-0 w-16 ${getLevelColor(log.level)}`}
-													>
-														[{getLevelLabel(log.level)}]
-													</span>
-													<span
-														className={`break-all ${getLevelColor(log.level)}`}
-													>
-														{log.message}
-													</span>
-												</div>
-											);
-										})}
+													[{getLogLevelName(log.level)}]
+												</span>
+												<span
+													className={`break-all ${getLogLevelColor(log.level)}`}
+												>
+													{log.message}
+												</span>
+											</div>
+										))}
 									</div>
 								) : (
 									<div className="text-sm text-gray-400">

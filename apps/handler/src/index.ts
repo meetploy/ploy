@@ -5,6 +5,14 @@ import { logger } from "@ploy/logger/workerd";
 
 import type { ResolvedDeployment } from "@/api.js";
 
+const LOG_LEVELS = {
+	DEBUG: 0,
+	LOG: 0,
+	INFO: 10,
+	WARN: 20,
+	ERROR: 30,
+} as const;
+
 interface Env {
 	files: {
 		fetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -127,23 +135,23 @@ export default {
 
 					console.log = (...args) => {
 						originalConsoleLog({__log_source:"${projectId}",...args});
-						sendLog(0, args);
+						sendLog(${LOG_LEVELS.LOG}, args);
 					};
 					console.info = (...args) => {
 						originalConsoleInfo({__log_source:"${projectId}",...args});
-						sendLog(10, args);
+						sendLog(${LOG_LEVELS.INFO}, args);
 					};
 					console.warn = (...args) => {
 						originalConsoleWarn({__log_source:"${projectId}",...args});
-						sendLog(20, args);
+						sendLog(${LOG_LEVELS.WARN}, args);
 					};
 					console.error = (...args) => {
 						originalConsoleError({__log_source:"${projectId}",...args});
-						sendLog(30, args);
+						sendLog(${LOG_LEVELS.ERROR}, args);
 					};
 					console.debug = (...args) => {
 						originalConsoleDebug({__log_source:"${projectId}",...args});
-						sendLog(0, args);
+						sendLog(${LOG_LEVELS.DEBUG}, args);
 					};
 
 					import worker from '${fsDir}worker.js';

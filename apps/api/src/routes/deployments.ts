@@ -218,7 +218,11 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 			project: {
 				with: {
 					repository: true,
-					organization: true,
+					organization: {
+						with: {
+							userOrganizations: true,
+						},
+					},
 				},
 			},
 		},
@@ -229,11 +233,14 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
 
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
+	const hasAccess =
+		deployment.project.repository?.userId === user!.id ||
+		deployment.project.organization?.userOrganizations.some(
+			(uo) => uo.userId === user!.id,
+		) ||
+		false;
+
+	if (!hasAccess) {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
@@ -422,6 +429,11 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 			project: {
 				with: {
 					repository: true,
+					organization: {
+						with: {
+							userOrganizations: true,
+						},
+					},
 				},
 			},
 		},
@@ -432,11 +444,14 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
 
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
+	const hasAccess =
+		deployment.project.repository?.userId === user!.id ||
+		deployment.project.organization?.userOrganizations.some(
+			(uo) => uo.userId === user!.id,
+		) ||
+		false;
+
+	if (!hasAccess) {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
@@ -485,6 +500,11 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 			project: {
 				with: {
 					repository: true,
+					organization: {
+						with: {
+							userOrganizations: true,
+						},
+					},
 				},
 			},
 		},
@@ -495,11 +515,14 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
 
-	// Verify user has access to this deployment's project repository
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
+	const hasAccess =
+		deployment.project.repository?.userId === user!.id ||
+		deployment.project.organization?.userOrganizations.some(
+			(uo) => uo.userId === user!.id,
+		) ||
+		false;
+
+	if (!hasAccess) {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
@@ -545,6 +568,11 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 			project: {
 				with: {
 					repository: true,
+					organization: {
+						with: {
+							userOrganizations: true,
+						},
+					},
 				},
 			},
 		},
@@ -555,10 +583,14 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 		throw new HTTPException(404, { message: "Deployment not found" });
 	}
 
-	if (
-		deployment.project.repository &&
-		deployment.project.repository.userId !== user!.id
-	) {
+	const hasAccess =
+		deployment.project.repository?.userId === user!.id ||
+		deployment.project.organization?.userOrganizations.some(
+			(uo) => uo.userId === user!.id,
+		) ||
+		false;
+
+	if (!hasAccess) {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
