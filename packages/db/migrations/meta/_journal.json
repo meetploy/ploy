@@ -22,6 +22,13 @@
       "when": 1761048912251,
       "tag": "1761048912_short_celestials",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1761138588651,
+      "tag": "1761138588_gifted_elektra",
+      "breakpoints": true
     }
   ]
 }
