@@ -101,24 +101,22 @@ export default {
 					import { createRequire as topLevelCreateRequire } from "module";
 					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/ploy/ploy");
 
-					const sendLog = async (level, args) => {
-						try {
-							const message = args.map(arg =>
-								typeof arg === 'object' ? JSON.stringify(arg) : String(arg)
-							).join(' ');
+					const sendLog = (level, args) => {
+						const message = args.map(arg =>
+							typeof arg === 'object' ? JSON.stringify(arg) : String(arg)
+						).join(' ');
 
-							await fetch('http://internal/live-logs', {
-								method: 'POST',
-								headers: { 'Content-Type': 'application/json' },
-								body: JSON.stringify({
-									deploymentId: '${deploymentId}',
-									level,
-									message,
-								}),
-							});
-						} catch (error) {
+						fetch('http://internal/live-logs', {
+							method: 'POST',
+							headers: { 'Content-Type': 'application/json' },
+							body: JSON.stringify({
+								deploymentId: '${deploymentId}',
+								level,
+								message,
+							}),
+						}).catch(() => {
 							// Silently fail to avoid breaking the application
-						}
+						});
 					};
 
 					const originalConsoleLog = console.log;
