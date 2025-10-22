@@ -20,5 +20,15 @@ export default async function DashboardLayout({
 		return redirect("/login");
 	}
 
+	// Redirect to invite page if user doesn't have an organization
+	if (!user.hasOrganization) {
+		return redirect("/invite");
+	}
+
+	// Redirect to onboarding if not completed
+	if (!user.onboardingCompleted) {
+		return redirect("/onboarding");
+	}
+
 	return await children;
 }

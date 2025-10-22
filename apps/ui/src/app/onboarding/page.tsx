@@ -1,3 +1,5 @@
+import { redirect } from "next/navigation";
+
 import { UserProvider } from "@/components/providers/user-provider";
 import { fetchServerData } from "@/lib/server-api";
 
@@ -13,6 +15,11 @@ export default async function OnboardingPage() {
 		"GET",
 		"/user/me",
 	);
+
+	// Redirect to invite page if user doesn't have an organization
+	if (!initialUserData?.user?.hasOrganization) {
+		return redirect("/invite");
+	}
 
 	return (
 		<UserProvider initialUserData={initialUserData}>

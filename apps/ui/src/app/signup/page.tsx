@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Github } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
@@ -25,6 +25,10 @@ import { Input } from "@/lib/components/input";
 import { toast } from "@/lib/components/use-toast";
 import { useAppConfig } from "@/lib/config";
 
+const inviteCodeFormSchema = z.object({
+	inviteCode: z.string().min(1, { message: "Invite code is required" }),
+});
+
 const formSchema = z.object({
 	name: z.string().min(2, { message: "Name is required" }),
 	email: z.string().email({ message: "Please enter a valid email address" }),
@@ -36,8 +40,10 @@ const formSchema = z.object({
 export default function Signup() {
 	const queryClient = useQueryClient();
 	const router = useRouter();
+	const searchParams = useSearchParams();
 	const posthog = usePostHog();
 	const [isLoading, setIsLoading] = useState(false);
+	const [hasValidInviteCode, setHasValidInviteCode] = useState(false);
 	const { signUp, signIn } = useAuth();
 	const config = useAppConfig();
 
@@ -52,6 +58,13 @@ export default function Signup() {
 		posthog.capture("page_viewed_signup");
 	}, [posthog]);
 
+	const inviteCodeForm = useForm<z.infer<typeof inviteCodeFormSchema>>({
+		resolver: zodResolver(inviteCodeFormSchema),
+		defaultValues: {
+			inviteCode: "",
+		},
+	});
+
 	const form = useForm<z.infer<typeof formSchema>>({
 		resolver: zodResolver(formSchema),
 		defaultValues: {
@@ -60,6 +73,53 @@ export default function Signup() {
 			password: "",
 		},
 	});
+
+	useEffect(() => {
+		const codeParam = searchParams.get("code");
+		if (codeParam) {
+			inviteCodeForm.setValue("inviteCode", codeParam);
+			void handleInviteCodeSubmit({ inviteCode: codeParam });
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [searchParams]);
+
+	async function handleInviteCodeSubmit(
+		values: z.infer<typeof inviteCodeFormSchema>,
+	) {
+		setIsLoading(true);
+		try {
+			const response = await fetch(`${config.apiUrl}/invite-codes/validate`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+				},
+				credentials: "include",
+				body: JSON.stringify({ code: values.inviteCode }),
+			});
+
+			const data = await response.json();
+
+			if (response.ok && data.valid) {
+				setHasValidInviteCode(true);
+				toast({
+					title: "Invite code accepted",
+					description: "You can now proceed to sign up.",
+				});
+			} else {
+				toast({
+					title: data.message || "Invalid invite code",
+					variant: "destructive",
+				});
+			}
+		} catch {
+			toast({
+				title: "Failed to validate invite code",
+				variant: "destructive",
+			});
+		} finally {
+			setIsLoading(false);
+		}
+	}
 
 	async function onSubmit(values: z.infer<typeof formSchema>) {
 		setIsLoading(true);
@@ -133,92 +193,144 @@ export default function Signup() {
 						Create an account
 					</h1>
 					<p className="text-sm text-muted-foreground">
-						Enter your email below to create your account
+						{hasValidInviteCode
+							? "Enter your details to create your account"
+							: "Enter your invite code to get started"}
 					</p>
 				</div>
-				<Button
-					onClick={handleGitHubSignUp}
-					variant="outline"
-					className="w-full"
-					disabled={isLoading}
-				>
-					{isLoading ? (
-						<>
-							<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-							Signing up with GitHub...
-						</>
-					) : (
-						<>
-							<Github className="mr-2 h-4 w-4" />
-							Sign up with GitHub
-						</>
-					)}
-				</Button>
-				<div className="relative">
-					<div className="absolute inset-0 flex items-center">
-						<span className="w-full border-t" />
-					</div>
-					<div className="relative flex justify-center text-xs uppercase">
-						<span className="bg-background px-2 text-muted-foreground">Or</span>
-					</div>
-				</div>
-				<Form {...form}>
-					<form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-						<FormField
-							control={form.control}
-							name="name"
-							render={({ field }) => (
-								<FormItem>
-									<FormLabel>Name</FormLabel>
-									<FormControl>
-										<Input placeholder="John Doe" {...field} />
-									</FormControl>
-									<FormMessage />
-								</FormItem>
-							)}
-						/>
-						<FormField
-							control={form.control}
-							name="email"
-							render={({ field }) => (
-								<FormItem>
-									<FormLabel>Email</FormLabel>
-									<FormControl>
-										<Input
-											placeholder="name@example.com"
-											type="email"
-											{...field}
-										/>
-									</FormControl>
-									<FormMessage />
-								</FormItem>
-							)}
-						/>
-						<FormField
-							control={form.control}
-							name="password"
-							render={({ field }) => (
-								<FormItem>
-									<FormLabel>Password</FormLabel>
-									<FormControl>
-										<Input placeholder="••••••••" type="password" {...field} />
-									</FormControl>
-									<FormMessage />
-								</FormItem>
-							)}
-						/>
-						<Button type="submit" className="w-full" disabled={isLoading}>
+
+				{!hasValidInviteCode ? (
+					<Form {...inviteCodeForm}>
+						<form
+							onSubmit={inviteCodeForm.handleSubmit(handleInviteCodeSubmit)}
+							className="space-y-4"
+						>
+							<FormField
+								control={inviteCodeForm.control}
+								name="inviteCode"
+								render={({ field }) => (
+									<FormItem>
+										<FormLabel>Invite Code</FormLabel>
+										<FormControl>
+											<Input
+												placeholder="Enter your invite code"
+												{...field}
+												autoFocus
+											/>
+										</FormControl>
+										<FormMessage />
+									</FormItem>
+								)}
+							/>
+							<Button type="submit" className="w-full" disabled={isLoading}>
+								{isLoading ? (
+									<>
+										<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+										Validating...
+									</>
+								) : (
+									"Continue"
+								)}
+							</Button>
+						</form>
+					</Form>
+				) : (
+					<>
+						<Button
+							onClick={handleGitHubSignUp}
+							variant="outline"
+							className="w-full"
+							disabled={isLoading}
+						>
 							{isLoading ? (
 								<>
 									<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-									Creating account...
+									Signing up with GitHub...
 								</>
 							) : (
-								"Create account"
+								<>
+									<Github className="mr-2 h-4 w-4" />
+									Sign up with GitHub
+								</>
 							)}
 						</Button>
-					</form>
-				</Form>
+						<div className="relative">
+							<div className="absolute inset-0 flex items-center">
+								<span className="w-full border-t" />
+							</div>
+							<div className="relative flex justify-center text-xs uppercase">
+								<span className="bg-background px-2 text-muted-foreground">
+									Or
+								</span>
+							</div>
+						</div>
+						<Form {...form}>
+							<form
+								onSubmit={form.handleSubmit(onSubmit)}
+								className="space-y-4"
+							>
+								<FormField
+									control={form.control}
+									name="name"
+									render={({ field }) => (
+										<FormItem>
+											<FormLabel>Name</FormLabel>
+											<FormControl>
+												<Input placeholder="John Doe" {...field} />
+											</FormControl>
+											<FormMessage />
+										</FormItem>
+									)}
+								/>
+								<FormField
+									control={form.control}
+									name="email"
+									render={({ field }) => (
+										<FormItem>
+											<FormLabel>Email</FormLabel>
+											<FormControl>
+												<Input
+													placeholder="name@example.com"
+													type="email"
+													{...field}
+												/>
+											</FormControl>
+											<FormMessage />
+										</FormItem>
+									)}
+								/>
+								<FormField
+									control={form.control}
+									name="password"
+									render={({ field }) => (
+										<FormItem>
+											<FormLabel>Password</FormLabel>
+											<FormControl>
+												<Input
+													placeholder="••••••••"
+													type="password"
+													{...field}
+												/>
+											</FormControl>
+											<FormMessage />
+										</FormItem>
+									)}
+								/>
+								<Button type="submit" className="w-full" disabled={isLoading}>
+									{isLoading ? (
+										<>
+											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+											Creating account...
+										</>
+									) : (
+										"Create account"
+									)}
+								</Button>
+							</form>
+						</Form>
+					</>
+				)}
+
 				<p className="px-8 text-center text-sm text-muted-foreground">
 					<Link
 						href="/login"

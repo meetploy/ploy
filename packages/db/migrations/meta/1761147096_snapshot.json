@@ -1,5 +1,5 @@
 {
-  "id": "038768af-6bc4-41d2-bee7-9203ab8679db",
+  "id": "fa8f1afd-7536-4b86-8c00-28d05787aa0d",
   "prevId": "0d272c4b-092f-477a-b505-25ea58d08713",
   "version": "7",
   "dialect": "postgresql",
@@ -819,8 +819,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.live_logs": {
-      "name": "live_logs",
+    "public.invite_code": {
+      "name": "invite_code",
       "schema": "",
       "columns": {
         "id": {
@@ -836,32 +836,101 @@
           "notNull": true,
           "default": "now()"
         },
-        "deployment_id": {
-          "name": "deployment_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "level": {
-          "name": "level",
-          "type": "integer",
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
           "primaryKey": false,
           "notNull": true,
-          "default": 0
+          "default": "now()"
         },
-        "message": {
-          "name": "message",
+        "code": {
+          "name": "code",
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
-        "live_logs_deployment_id_idx": {
-          "name": "live_logs_deployment_id_idx",
+        "invite_code_code_idx": {
+          "name": "invite_code_code_idx",
           "columns": [
             {
-              "expression": "deployment_id",
+              "expression": "code",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "invite_code_code_unique": {
+          "name": "invite_code_code_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "code"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.invite_code_usage": {
+      "name": "invite_code_usage",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "invite_code_id": {
+          "name": "invite_code_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "used_at": {
+          "name": "used_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "invite_code_usage_invite_code_id_idx": {
+          "name": "invite_code_usage_invite_code_id_idx",
+          "columns": [
+            {
+              "expression": "invite_code_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -872,26 +941,11 @@
           "method": "btree",
           "with": {}
         },
-        "live_logs_created_at_idx": {
-          "name": "live_logs_created_at_idx",
+        "invite_code_usage_user_id_idx": {
+          "name": "invite_code_usage_user_id_idx",
           "columns": [
             {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "live_logs_level_idx": {
-          "name": "live_logs_level_idx",
-          "columns": [
-            {
-              "expression": "level",
+              "expression": "user_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -904,12 +958,25 @@
         }
       },
       "foreignKeys": {
-        "live_logs_deployment_id_deployment_id_fk": {
-          "name": "live_logs_deployment_id_deployment_id_fk",
-          "tableFrom": "live_logs",
-          "tableTo": "deployment",
+        "invite_code_usage_invite_code_id_invite_code_id_fk": {
+          "name": "invite_code_usage_invite_code_id_invite_code_id_fk",
+          "tableFrom": "invite_code_usage",
+          "tableTo": "invite_code",
           "columnsFrom": [
-            "deployment_id"
+            "invite_code_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "invite_code_usage_user_id_user_id_fk": {
+          "name": "invite_code_usage_user_id_user_id_fk",
+          "tableFrom": "invite_code_usage",
+          "tableTo": "user",
+          "columnsFrom": [
+            "user_id"
           ],
           "columnsTo": [
             "id"

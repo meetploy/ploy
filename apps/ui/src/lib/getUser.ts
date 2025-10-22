@@ -3,9 +3,9 @@ import { cookies } from "next/headers";
 import PostHogClient from "@/app/posthog";
 import { getConfig } from "@/lib/config-server";
 
-import type { User } from "better-auth/types";
+import type { User } from "@/lib/types";
 
-export async function getUser() {
+export async function getUser(): Promise<User | null> {
 	const posthog = PostHogClient();
 	const config = getConfig();
 	const cookieStore = await cookies();
@@ -30,7 +30,8 @@ export async function getUser() {
 		return null;
 	}
 
-	const user: User = await data.json();
+	const response = await data.json();
+	const user = response.user;
 
 	if (posthog) {
 		posthog.identify({

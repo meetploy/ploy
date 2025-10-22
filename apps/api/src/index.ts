@@ -22,6 +22,7 @@ import { beacon } from "./routes/beacon.js";
 import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
 import internal from "./routes/internal.js";
+import { inviteCodesPublic } from "./routes/invite-codes-public.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -176,6 +177,8 @@ app.route("/github", githubWebhook);
 app.route("/", beacon);
 
 app.route("/internal", internal);
+
+app.route("/invite-codes", inviteCodesPublic);
 
 app.doc("/json", config);
 
