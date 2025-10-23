@@ -210,6 +210,50 @@ const getLiveLogsRoute = createRoute({
 	},
 });
 
+const requestLogSchema = z.object({
+	id: z.string(),
+	createdAt: z.string(),
+	method: z.string(),
+	path: z.string(),
+	url: z.string(),
+	statusCode: z.number().nullable(),
+	clientIp: z.string().nullable(),
+	wallTime: z.number().nullable(),
+	cpuTime: z.number().nullable(),
+	outcome: z.string().nullable(),
+	timestamp: z.string(),
+});
+
+const getRequestLogsRoute = createRoute({
+	method: "get",
+	path: "/{deploymentId}/request-logs",
+	request: {
+		params: z.object({
+			deploymentId: z.string(),
+		}),
+		query: z.object({
+			limit: z.string().optional(),
+			timeRange: z
+				.enum(["1m", "30m", "1h", "4h", "12h", "24h", "7d", "30d"])
+				.optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						logs: z.array(requestLogSchema),
+						total: z.number(),
+						limit: z.number(),
+					}),
+				},
+			},
+			description: "HTTP request logs",
+		},
+	},
+});
+
 // Route handlers
 deployments.openapi(getDeploymentRoute, async (c) => {
 	const user = c.get("user");
@@ -613,6 +657,97 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 			requestUrl: log.requestUrl,
 			level: log.level,
 			message: log.message,
+			timestamp: log.timestamp.toISOString(),
+		})),
+		total: Number(countResult?.count || 0),
+		limit,
+	});
+});
+
+deployments.openapi(getRequestLogsRoute, async (c) => {
+	const user = c.get("user");
+	const { deploymentId } = c.req.valid("param");
+	const { limit: limitStr, timeRange } = c.req.valid("query");
+
+	const limit = Math.min(parseInt(limitStr || "20", 10), 100);
+
+	// Get deployment and verify access
+	const [deployment] = await db.query.deployment.findMany({
+		where: { id: { eq: deploymentId } },
+		with: {
+			project: {
+				with: {
+					repository: true,
+				},
+			},
+		},
+		limit: 1,
+	});
+
+	if (!deployment || !deployment.project) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
+
+	// Verify user has access to this deployment's project repository
+	if (
+		deployment.project.repository &&
+		deployment.project.repository.userId !== user!.id
+	) {
+		throw new HTTPException(403, { message: "Unauthorized" });
+	}
+
+	// Calculate time threshold based on timeRange
+	let timeThreshold: Date | null = null;
+	if (timeRange) {
+		const now = new Date();
+		const timeRangeMap: Record<string, number> = {
+			"1m": 1 * 60 * 1000,
+			"30m": 30 * 60 * 1000,
+			"1h": 1 * 60 * 60 * 1000,
+			"4h": 4 * 60 * 60 * 1000,
+			"12h": 12 * 60 * 60 * 1000,
+			"24h": 24 * 60 * 60 * 1000,
+			"7d": 7 * 24 * 60 * 60 * 1000,
+			"30d": 30 * 24 * 60 * 60 * 1000,
+		};
+		const timeMs = timeRangeMap[timeRange];
+		if (timeMs) {
+			timeThreshold = new Date(now.getTime() - timeMs);
+		}
+	}
+
+	// Build where conditions
+	const conditions = [eq(tables.requestLog.deploymentId, deploymentId)];
+	if (timeThreshold) {
+		conditions.push(gte(tables.requestLog.timestamp, timeThreshold));
+	}
+
+	// Fetch logs
+	const logs = await db
+		.select()
+		.from(tables.requestLog)
+		.where(and(...conditions))
+		.orderBy(desc(tables.requestLog.timestamp))
+		.limit(limit);
+
+	// Get total count
+	const [countResult] = await db
+		.select({ count: sql<number>`count(*)` })
+		.from(tables.requestLog)
+		.where(and(...conditions));
+
+	return c.json({
+		logs: logs.map((log) => ({
+			id: log.id,
+			createdAt: log.createdAt.toISOString(),
+			method: log.method,
+			path: log.path,
+			url: log.url,
+			statusCode: log.statusCode,
+			clientIp: log.clientIp,
+			wallTime: log.wallTime,
+			cpuTime: log.cpuTime,
+			outcome: log.outcome,
 			timestamp: log.timestamp.toISOString(),
 		})),
 		total: Number(countResult?.count || 0),

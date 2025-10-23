@@ -61,8 +61,12 @@ export default function DeploymentDetailPage() {
 	const [liveLogsTimeRange, setLiveLogsTimeRange] = useState<
 		TimeRange | undefined
 	>(undefined);
+	const [requestLogsTimeRange, setRequestLogsTimeRange] = useState<
+		TimeRange | undefined
+	>(undefined);
 	const logsContainerRef = useRef<HTMLDivElement>(null);
 	const liveLogsContainerRef = useRef<HTMLDivElement>(null);
+	const requestLogsContainerRef = useRef<HTMLDivElement>(null);
 
 	// Fetch deployment with auto-refresh only when in progress
 	const { data, isLoading } = api.useQuery(
@@ -114,6 +118,26 @@ export default function DeploymentDetailPage() {
 		},
 	);
 
+	// Fetch request logs
+	const { data: requestLogsData, isLoading: requestLogsLoading } = api.useQuery(
+		"get",
+		"/deployments/{deploymentId}/request-logs",
+		{
+			params: {
+				path: {
+					deploymentId,
+				},
+				query: {
+					timeRange: requestLogsTimeRange,
+					limit: "20",
+				},
+			},
+		},
+		{
+			refetchInterval: 5000, // Refresh every 5 seconds
+		},
+	);
+
 	// Fetch deployment logs - refresh every 1s only if in progress
 	const { data: logsData, isLoading: logsLoading } = api.useQuery(
 		"get",
@@ -141,6 +165,13 @@ export default function DeploymentDetailPage() {
 				liveLogsContainerRef.current.scrollHeight;
 		}
 	}, [liveLogsData?.logs]);
+
+	useEffect(() => {
+		if (requestLogsContainerRef.current && requestLogsData?.logs.length) {
+			requestLogsContainerRef.current.scrollTop =
+				requestLogsContainerRef.current.scrollHeight;
+		}
+	}, [requestLogsData?.logs]);
 
 	useEffect(() => {
 		if (logsContainerRef.current && logsData?.logs.length) {
@@ -480,6 +511,92 @@ export default function DeploymentDetailPage() {
 								<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto">
 									<div className="text-sm text-gray-400">
 										No runtime logs yet. Logs will appear here when the
+										deployment is accessed.
+									</div>
+								</div>
+							)}
+						</div>
+					)}
+
+					{/* Request Logs */}
+					{deployment.status === "success" && (
+						<div className="border-t pt-4">
+							<div className="flex items-center justify-between mb-3">
+								<h2 className="text-lg font-semibold">
+									Request Logs ({requestLogsData?.total || 0})
+								</h2>
+								<div className="flex gap-2">
+									<select
+										value={requestLogsTimeRange || ""}
+										onChange={(e) =>
+											setRequestLogsTimeRange(
+												(e.target.value as TimeRange) || undefined,
+											)
+										}
+										className="text-sm border rounded px-2 py-1 bg-background"
+									>
+										<option value="">Last 20 requests</option>
+										<option value="1m">Last 1 minute</option>
+										<option value="30m">Last 30 minutes</option>
+										<option value="1h">Last 1 hour</option>
+										<option value="4h">Last 4 hours</option>
+										<option value="12h">Last 12 hours</option>
+										<option value="24h">Last 24 hours</option>
+										<option value="7d">Last 7 days</option>
+										<option value="30d">Last 30 days</option>
+									</select>
+								</div>
+							</div>
+							{requestLogsLoading && !requestLogsData ? (
+								<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto">
+									<div className="text-sm text-gray-400">
+										Loading requests...
+									</div>
+								</div>
+							) : requestLogsData && requestLogsData.logs.length > 0 ? (
+								<div
+									ref={requestLogsContainerRef}
+									className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto"
+								>
+									<div className="space-y-1">
+										{requestLogsData.logs.map((log) => (
+											<div
+												key={log.id}
+												className="text-xs font-mono flex gap-3"
+											>
+												<span className="text-gray-500 shrink-0 w-32">
+													{new Date(log.timestamp).toLocaleTimeString()}
+												</span>
+												<span
+													className={`shrink-0 w-16 ${
+														log.statusCode && log.statusCode >= 400
+															? "text-red-400"
+															: log.statusCode && log.statusCode >= 300
+																? "text-yellow-400"
+																: "text-green-400"
+													}`}
+												>
+													{log.statusCode || "---"}
+												</span>
+												<span className="text-blue-400 shrink-0 w-12">
+													{log.method}
+												</span>
+												<span className="text-gray-300 break-all">
+													{log.path}
+												</span>
+												{log.wallTime !== null && (
+													<span className="text-purple-400 shrink-0 ml-auto">
+														{log.wallTime.toFixed(2)}ms
+													</span>
+												)}
+											</div>
+										))}
+									</div>
+								</div>
+							) : (
+								<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto">
+									<div className="text-sm text-gray-400">
+										No requests yet. Requests will appear here when the
 										deployment is accessed.
 									</div>
 								</div>

@@ -4,6 +4,7 @@ import {
 	integer,
 	jsonb,
 	pgTable,
+	real,
 	text,
 	timestamp,
 } from "drizzle-orm/pg-core";
@@ -435,5 +436,32 @@ export const liveLog = pgTable(
 		index("live_log_deployment_id_idx").on(table.deploymentId),
 		index("live_log_created_at_idx").on(table.createdAt),
 		index("live_log_timestamp_idx").on(table.timestamp),
+	],
+);
+
+export const requestLog = pgTable(
+	"request_log",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		deploymentId: text()
+			.notNull()
+			.references(() => deployment.id, { onDelete: "cascade" }),
+		method: text().notNull(),
+		path: text().notNull(),
+		url: text().notNull(),
+		headers: jsonb().notNull(),
+		statusCode: integer(),
+		clientIp: text(),
+		wallTime: real(),
+		cpuTime: real(),
+		outcome: text(),
+		timestamp: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		index("request_log_deployment_id_idx").on(table.deploymentId),
+		index("request_log_created_at_idx").on(table.createdAt),
+		index("request_log_timestamp_idx").on(table.timestamp),
+		index("request_log_method_idx").on(table.method),
 	],
 );
