@@ -29,6 +29,13 @@
       "when": 1761147096161,
       "tag": "1761147096_illegal_wolfpack",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1761183952781,
+      "tag": "1761183952_furry_marauders",
+      "breakpoints": true
     }
   ]
 }
