@@ -869,6 +869,172 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/live-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: string;
+                    timeRange?: "30s" | "1m" | "2m" | "5m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
+                    deploymentId?: string;
+                    level?: "log" | "warn" | "error" | "info" | "debug";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Live runtime logs for project */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            logs: {
+                                id: string;
+                                createdAt: string;
+                                requestUrl: string;
+                                /** @enum {string} */
+                                level: "log" | "warn" | "error" | "info" | "debug";
+                                message?: unknown;
+                                timestamp: string;
+                                deploymentId: string;
+                            }[];
+                            total: number;
+                            limit: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/request-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: string;
+                    timeRange?: "30s" | "1m" | "2m" | "5m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
+                    deploymentId?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description HTTP request logs for project */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            logs: {
+                                id: string;
+                                createdAt: string;
+                                method: string;
+                                path: string;
+                                url: string;
+                                statusCode: number | null;
+                                clientIp: string | null;
+                                wallTime: number | null;
+                                cpuTime: number | null;
+                                outcome: string | null;
+                                timestamp: string;
+                                deploymentId: string;
+                            }[];
+                            total: number;
+                            limit: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/build-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: string;
+                    deploymentId?: string;
+                    level?: "info" | "error" | "warning";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Build logs for project */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            logs: {
+                                id: string;
+                                createdAt: string;
+                                /** @enum {string} */
+                                level: "info" | "error" | "warning";
+                                message: string;
+                                command: string | null;
+                                deploymentId: string;
+                            }[];
+                            total: number;
+                            limit: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/repositories/{repositoryId}": {
         parameters: {
             query?: never;
