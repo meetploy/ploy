@@ -3,6 +3,7 @@ import {
 	index,
 	integer,
 	jsonb,
+	pgEnum,
 	pgTable,
 	real,
 	text,
@@ -15,6 +16,106 @@ const generate = customAlphabet(
 );
 
 export const shortid = (size = 20) => generate(size);
+
+export function enumToPgEnum<T extends Record<string, any>>(
+	myEnum: T,
+): [T[keyof T], ...T[keyof T][]] {
+	return Object.values(myEnum).map((value: any) => `${value}`) as any;
+}
+
+export enum OrganizationStatus {
+	ACTIVE = "active",
+	INACTIVE = "inactive",
+	DELETED = "deleted",
+}
+
+export enum OrganizationPlan {
+	FREE = "free",
+	PRO = "pro",
+}
+
+export enum ProjectVisibility {
+	PUBLIC = "public",
+	PRIVATE = "private",
+}
+
+export enum ProjectStatus {
+	ACTIVE = "active",
+	INACTIVE = "inactive",
+	DELETED = "deleted",
+}
+
+export enum ProjectKind {
+	STATIC = "static",
+	DYNAMIC = "dynamic",
+}
+
+export enum RepositoryStatus {
+	ACTIVE = "active",
+	ARCHIVED = "archived",
+	REMOVED = "removed",
+}
+
+export enum DeploymentStatus {
+	PENDING = "pending",
+	SYNCING = "syncing",
+	BUILDING = "building",
+	UPLOADING = "uploading",
+	SUCCESS = "success",
+	FAILURE = "failure",
+	TIMEOUT = "timeout",
+}
+
+export enum DeploymentLogLevel {
+	INFO = "info",
+	ERROR = "error",
+	WARNING = "warning",
+}
+
+export enum LiveLogLevel {
+	LOG = "log",
+	WARN = "warn",
+	ERROR = "error",
+	INFO = "info",
+	DEBUG = "debug",
+}
+
+export const organizationStatusEnum = pgEnum(
+	"organization_status",
+	enumToPgEnum(OrganizationStatus),
+);
+export const organizationPlanEnum = pgEnum(
+	"organization_plan",
+	enumToPgEnum(OrganizationPlan),
+);
+export const projectVisibilityEnum = pgEnum(
+	"project_visibility",
+	enumToPgEnum(ProjectVisibility),
+);
+export const projectStatusEnum = pgEnum(
+	"project_status",
+	enumToPgEnum(ProjectStatus),
+);
+export const projectKindEnum = pgEnum(
+	"project_kind",
+	enumToPgEnum(ProjectKind),
+);
+export const repositoryStatusEnum = pgEnum(
+	"repository_status",
+	enumToPgEnum(RepositoryStatus),
+);
+export const deploymentStatusEnum = pgEnum(
+	"deployment_status",
+	enumToPgEnum(DeploymentStatus),
+);
+export const deploymentLogLevelEnum = pgEnum(
+	"deployment_log_level",
+	enumToPgEnum(DeploymentLogLevel),
+);
+export const liveLogLevelEnum = pgEnum(
+	"live_log_level",
+	enumToPgEnum(LiveLogLevel),
+);
 
 export const lock = pgTable("lock", {
 	id: text().primaryKey().$defaultFn(shortid),
@@ -102,14 +203,8 @@ export const organization = pgTable("organization", {
 		.defaultNow()
 		.$onUpdate(() => new Date()),
 	name: text().notNull(),
-	status: text({
-		enum: ["active", "inactive", "deleted"],
-	}).default("active"),
-	plan: text({
-		enum: ["free", "pro"],
-	})
-		.notNull()
-		.default("free"),
+	status: organizationStatusEnum().default(OrganizationStatus.ACTIVE),
+	plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
 });
 
 export const userOrganization = pgTable(
@@ -151,19 +246,9 @@ export const project = pgTable(
 			onDelete: "cascade",
 		}),
 		description: text(),
-		visibility: text({
-			enum: ["public", "private"],
-		})
-			.notNull()
-			.default("public"),
-		status: text({
-			enum: ["active", "inactive", "deleted"],
-		}).default("active"),
-		kind: text({
-			enum: ["static", "dynamic"],
-		})
-			.notNull()
-			.default("static"),
+		visibility: projectVisibilityEnum().notNull().default(ProjectVisibility.PUBLIC),
+		status: projectStatusEnum().default(ProjectStatus.ACTIVE),
+		kind: projectKindEnum().notNull().default(ProjectKind.STATIC),
 		deploymentUrl: text().unique().notNull(),
 		latestDeploymentId: text(),
 	},
@@ -227,11 +312,7 @@ export const repository = pgTable(
 		githubInstallationId: text().references(() => githubInstallation.id, {
 			onDelete: "set null",
 		}),
-		status: text({
-			enum: ["active", "archived", "removed"],
-		})
-			.notNull()
-			.default("active"),
+		status: repositoryStatusEnum().notNull().default(RepositoryStatus.ACTIVE),
 		syncEnabled: boolean().notNull().default(true), // Whether to sync documentation
 		lastSyncAt: timestamp(), // Last successful sync
 	},
@@ -260,19 +341,7 @@ export const deployment = pgTable(
 		commitSha: text().notNull(),
 		commitMessage: text(),
 		branch: text().notNull().default("main"),
-		status: text({
-			enum: [
-				"pending",
-				"syncing",
-				"building",
-				"uploading",
-				"success",
-				"failure",
-				"timeout",
-			],
-		})
-			.notNull()
-			.default("pending"),
+		status: deploymentStatusEnum().notNull().default(DeploymentStatus.PENDING),
 		errorMessage: text(),
 		filesProcessed: integer().notNull().default(0),
 		uploadedFiles: integer().notNull().default(0),
@@ -369,11 +438,7 @@ export const deploymentLog = pgTable(
 		deploymentId: text()
 			.notNull()
 			.references(() => deployment.id, { onDelete: "cascade" }),
-		level: text({
-			enum: ["info", "error", "warning"],
-		})
-			.notNull()
-			.default("info"),
+		level: deploymentLogLevelEnum().notNull().default(DeploymentLogLevel.INFO),
 		message: text().notNull(),
 		command: text(),
 	},
@@ -426,11 +491,7 @@ export const liveLog = pgTable(
 			.notNull()
 			.references(() => deployment.id, { onDelete: "cascade" }),
 		requestUrl: text().notNull(),
-		level: text({
-			enum: ["log", "warn", "error", "info", "debug"],
-		})
-			.notNull()
-			.default("log"),
+		level: liveLogLevelEnum().notNull().default(LiveLogLevel.LOG),
 		message: jsonb().notNull(),
 		metadata: jsonb(),
 		timestamp: timestamp().notNull().defaultNow(),
