@@ -25,7 +25,7 @@ const config :Workerd.Config = (
 
 const worker :Workerd.Worker = (
   modules = [
-    (name = "index.js", esModule = embed "dist/index.bundle.js")
+    (name = "serve.js", esModule = embed "dist/serve.bundle.js")
   ],
   compatibilityDate = "2025-09-15",
   compatibilityFlags = [

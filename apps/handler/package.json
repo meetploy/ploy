@@ -4,21 +4,13 @@
 	"private": true,
 	"license": "SEE LICENSE IN ../../LICENSE",
 	"type": "module",
-	"exports": {
-		".": {
-			"types": "./dist/index.d.ts",
-			"import": "./dist/index.js"
-		}
-	},
-	"module": "./dist/index.js",
-	"types": "./dist/index.d.ts",
 	"files": [
 		"dist/",
 		"workerd.capnp"
 	],
 	"scripts": {
 		"build": "tsc && resolve-tspaths && pnpm run build:bundle",
-		"build:bundle": "esbuild dist/index.js --bundle --format=esm --platform=node --external:node:* --outfile=dist/index.bundle.js && esbuild dist/tail.js --bundle --format=esm --platform=node --outfile=dist/tail.bundle.js",
+		"build:bundle": "esbuild dist/serve.js --bundle --format=esm --platform=node --external:node:* --outfile=dist/serve.bundle.js && esbuild dist/tail.js --bundle --format=esm --platform=node --outfile=dist/tail.bundle.js",
 		"dev": "concurrently \"tsc-watch --onSuccess 'npm run trigger'\" \"workerd serve --experimental --watch --external-addr internal=${INTERNAL_URL:-localhost:4003} workerd.capnp\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
