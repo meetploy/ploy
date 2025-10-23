@@ -83,7 +83,7 @@ export async function resolveDeployment(
 		});
 
 		if (!project) {
-			logger.error("Project not found for hostname", { hostname });
+			logger.warn("Project not found for hostname", { hostname });
 			throw new HTTPException(404, {
 				message: "Project not found",
 			});
