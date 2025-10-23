@@ -18,6 +18,16 @@ export async function resolveDeployment(
 		logger.info("Using URL as hostname directly", { url, hostname });
 	}
 
+	// Strip custom domain suffix if present
+	const customDomain = process.env.CUSTOM_DOMAIN;
+	if (customDomain && hostname.endsWith(`.${customDomain}`)) {
+		hostname = hostname.slice(0, -customDomain.length - 1);
+		logger.info("Stripped custom domain from hostname", {
+			customDomain,
+			strippedHostname: hostname,
+		});
+	}
+
 	// Check for branch format first (---) then SHA format (--)
 	if (hostname.includes("---")) {
 		// Branch-based lookup: baseurl---branch
