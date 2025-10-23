@@ -266,6 +266,7 @@ export const deployment = pgTable(
 				"uploading",
 				"success",
 				"failure",
+				"timeout",
 			],
 		})
 			.notNull()
