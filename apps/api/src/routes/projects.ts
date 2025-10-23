@@ -11,17 +11,27 @@ import {
 
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
 import {
+	and,
 	db,
+	desc,
 	eq,
 	getGitHubToken,
+	gte,
+	inArray,
 	OrganizationStatus,
 	ProjectStatus,
+	sql,
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
-import type { ProjectKind, ProjectVisibility } from "@ploy/db";
+import type {
+	ProjectKind,
+	ProjectVisibility,
+	DeploymentLogLevel,
+	LiveLogLevel,
+} from "@ploy/db";
 
 export const projects = new OpenAPIHono<ServerTypes>();
 
@@ -970,6 +980,459 @@ projects.openapi(createDocumentationProject, async (c) => {
 		},
 		201,
 	);
+});
+
+const liveLogSchema = z.object({
+	id: z.string(),
+	createdAt: z.string(),
+	requestUrl: z.string(),
+	level: z.enum(["log", "warn", "error", "info", "debug"]),
+	message: z.any(),
+	timestamp: z.string(),
+	deploymentId: z.string(),
+});
+
+const requestLogSchema = z.object({
+	id: z.string(),
+	createdAt: z.string(),
+	method: z.string(),
+	path: z.string(),
+	url: z.string(),
+	statusCode: z.number().nullable(),
+	clientIp: z.string().nullable(),
+	wallTime: z.number().nullable(),
+	cpuTime: z.number().nullable(),
+	outcome: z.string().nullable(),
+	timestamp: z.string(),
+	deploymentId: z.string(),
+});
+
+const deploymentLogSchema = z.object({
+	id: z.string(),
+	createdAt: z.string(),
+	level: z.enum(["info", "error", "warning"]),
+	message: z.string(),
+	command: z.string().nullable(),
+	deploymentId: z.string(),
+});
+
+const getProjectLiveLogsRoute = createRoute({
+	method: "get",
+	path: "/{id}/live-logs",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		query: z.object({
+			limit: z.string().optional(),
+			timeRange: z
+				.enum([
+					"30s",
+					"1m",
+					"2m",
+					"5m",
+					"30m",
+					"1h",
+					"4h",
+					"12h",
+					"24h",
+					"7d",
+					"30d",
+				])
+				.optional(),
+			deploymentId: z.string().optional(),
+			level: z.enum(["log", "warn", "error", "info", "debug"]).optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						logs: z.array(liveLogSchema),
+						total: z.number(),
+						limit: z.number(),
+					}),
+				},
+			},
+			description: "Live runtime logs for project",
+		},
+	},
+});
+
+const getProjectRequestLogsRoute = createRoute({
+	method: "get",
+	path: "/{id}/request-logs",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		query: z.object({
+			limit: z.string().optional(),
+			timeRange: z
+				.enum([
+					"30s",
+					"1m",
+					"2m",
+					"5m",
+					"30m",
+					"1h",
+					"4h",
+					"12h",
+					"24h",
+					"7d",
+					"30d",
+				])
+				.optional(),
+			deploymentId: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						logs: z.array(requestLogSchema),
+						total: z.number(),
+						limit: z.number(),
+					}),
+				},
+			},
+			description: "HTTP request logs for project",
+		},
+	},
+});
+
+const getProjectBuildLogsRoute = createRoute({
+	method: "get",
+	path: "/{id}/build-logs",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		query: z.object({
+			limit: z.string().optional(),
+			deploymentId: z.string().optional(),
+			level: z.enum(["info", "error", "warning"]).optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						logs: z.array(deploymentLogSchema),
+						total: z.number(),
+						limit: z.number(),
+					}),
+				},
+			},
+			description: "Build logs for project",
+		},
+	},
+});
+
+projects.openapi(getProjectLiveLogsRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id: projectId } = c.req.param();
+	const {
+		limit: limitStr,
+		timeRange,
+		deploymentId: filterDeploymentId,
+		level: filterLevel,
+	} = c.req.valid("query");
+
+	const limit = Math.min(parseInt(limitStr || "100", 10), 1000);
+
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: { userId: { eq: user.id } },
+		with: { organization: true },
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+
+	const project = await db.query.project.findFirst({
+		where: { id: { eq: projectId }, organizationId: { in: orgIds } },
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, { message: "Project not found" });
+	}
+
+	let targetDeploymentId = filterDeploymentId;
+	if (!targetDeploymentId && project.latestDeploymentId) {
+		targetDeploymentId = project.latestDeploymentId;
+	}
+
+	const projectDeployments = await db.query.deployment.findMany({
+		where: { projectId: { eq: projectId } },
+		columns: { id: true },
+	});
+
+	const deploymentIds = projectDeployments.map((d) => d.id);
+
+	if (deploymentIds.length === 0) {
+		return c.json({ logs: [], total: 0, limit });
+	}
+
+	let timeThreshold: Date | null = null;
+	if (timeRange) {
+		const now = new Date();
+		const timeRangeMap: Record<string, number> = {
+			"30s": 30 * 1000,
+			"1m": 1 * 60 * 1000,
+			"2m": 2 * 60 * 1000,
+			"5m": 5 * 60 * 1000,
+			"30m": 30 * 60 * 1000,
+			"1h": 1 * 60 * 60 * 1000,
+			"4h": 4 * 60 * 60 * 1000,
+			"12h": 12 * 60 * 60 * 1000,
+			"24h": 24 * 60 * 60 * 1000,
+			"7d": 7 * 24 * 60 * 60 * 1000,
+			"30d": 30 * 24 * 60 * 60 * 1000,
+		};
+		const timeMs = timeRangeMap[timeRange];
+		if (timeMs) {
+			timeThreshold = new Date(now.getTime() - timeMs);
+		}
+	}
+
+	const conditions = [];
+	if (targetDeploymentId) {
+		conditions.push(eq(tables.liveLog.deploymentId, targetDeploymentId));
+	} else {
+		conditions.push(inArray(tables.liveLog.deploymentId, deploymentIds));
+	}
+	if (timeThreshold) {
+		conditions.push(gte(tables.liveLog.timestamp, timeThreshold));
+	}
+	if (filterLevel) {
+		conditions.push(eq(tables.liveLog.level, filterLevel as LiveLogLevel));
+	}
+
+	const logs = await db
+		.select()
+		.from(tables.liveLog)
+		.where(and(...conditions))
+		.orderBy(desc(tables.liveLog.timestamp))
+		.limit(limit);
+
+	const [countResult] = await db
+		.select({ count: sql<number>`count(*)` })
+		.from(tables.liveLog)
+		.where(and(...conditions));
+
+	return c.json({
+		logs: logs.map((log) => ({
+			id: log.id,
+			createdAt: log.createdAt.toISOString(),
+			requestUrl: log.requestUrl,
+			level: log.level,
+			message: log.message,
+			timestamp: log.timestamp.toISOString(),
+			deploymentId: log.deploymentId,
+		})),
+		total: Number(countResult?.count || 0),
+		limit,
+	});
+});
+
+projects.openapi(getProjectRequestLogsRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id: projectId } = c.req.param();
+	const {
+		limit: limitStr,
+		timeRange,
+		deploymentId: filterDeploymentId,
+	} = c.req.valid("query");
+
+	const limit = Math.min(parseInt(limitStr || "100", 10), 1000);
+
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: { userId: { eq: user.id } },
+		with: { organization: true },
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+
+	const project = await db.query.project.findFirst({
+		where: { id: { eq: projectId }, organizationId: { in: orgIds } },
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, { message: "Project not found" });
+	}
+
+	let targetDeploymentId = filterDeploymentId;
+	if (!targetDeploymentId && project.latestDeploymentId) {
+		targetDeploymentId = project.latestDeploymentId;
+	}
+
+	const projectDeployments = await db.query.deployment.findMany({
+		where: { projectId: { eq: projectId } },
+		columns: { id: true },
+	});
+
+	const deploymentIds = projectDeployments.map((d) => d.id);
+
+	if (deploymentIds.length === 0) {
+		return c.json({ logs: [], total: 0, limit });
+	}
+
+	let timeThreshold: Date | null = null;
+	if (timeRange) {
+		const now = new Date();
+		const timeRangeMap: Record<string, number> = {
+			"30s": 30 * 1000,
+			"1m": 1 * 60 * 1000,
+			"2m": 2 * 60 * 1000,
+			"5m": 5 * 60 * 1000,
+			"30m": 30 * 60 * 1000,
+			"1h": 1 * 60 * 60 * 1000,
+			"4h": 4 * 60 * 60 * 1000,
+			"12h": 12 * 60 * 60 * 1000,
+			"24h": 24 * 60 * 60 * 1000,
+			"7d": 7 * 24 * 60 * 60 * 1000,
+			"30d": 30 * 24 * 60 * 60 * 1000,
+		};
+		const timeMs = timeRangeMap[timeRange];
+		if (timeMs) {
+			timeThreshold = new Date(now.getTime() - timeMs);
+		}
+	}
+
+	const conditions = [];
+	if (targetDeploymentId) {
+		conditions.push(eq(tables.requestLog.deploymentId, targetDeploymentId));
+	} else {
+		conditions.push(inArray(tables.requestLog.deploymentId, deploymentIds));
+	}
+	if (timeThreshold) {
+		conditions.push(gte(tables.requestLog.timestamp, timeThreshold));
+	}
+
+	const logs = await db
+		.select()
+		.from(tables.requestLog)
+		.where(and(...conditions))
+		.orderBy(desc(tables.requestLog.timestamp))
+		.limit(limit);
+
+	const [countResult] = await db
+		.select({ count: sql<number>`count(*)` })
+		.from(tables.requestLog)
+		.where(and(...conditions));
+
+	return c.json({
+		logs: logs.map((log) => ({
+			id: log.id,
+			createdAt: log.createdAt.toISOString(),
+			method: log.method,
+			path: log.path,
+			url: log.url,
+			statusCode: log.statusCode,
+			clientIp: log.clientIp,
+			wallTime: log.wallTime,
+			cpuTime: log.cpuTime,
+			outcome: log.outcome,
+			timestamp: log.timestamp.toISOString(),
+			deploymentId: log.deploymentId,
+		})),
+		total: Number(countResult?.count || 0),
+		limit,
+	});
+});
+
+projects.openapi(getProjectBuildLogsRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id: projectId } = c.req.param();
+	const {
+		limit: limitStr,
+		deploymentId: filterDeploymentId,
+		level: filterLevel,
+	} = c.req.valid("query");
+
+	const limit = Math.min(parseInt(limitStr || "100", 10), 1000);
+
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: { userId: { eq: user.id } },
+		with: { organization: true },
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+
+	const project = await db.query.project.findFirst({
+		where: { id: { eq: projectId }, organizationId: { in: orgIds } },
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, { message: "Project not found" });
+	}
+
+	let targetDeploymentId = filterDeploymentId;
+	if (!targetDeploymentId && project.latestDeploymentId) {
+		targetDeploymentId = project.latestDeploymentId;
+	}
+
+	const projectDeployments = await db.query.deployment.findMany({
+		where: { projectId: { eq: projectId } },
+		columns: { id: true },
+	});
+
+	const deploymentIds = projectDeployments.map((d) => d.id);
+
+	if (deploymentIds.length === 0) {
+		return c.json({ logs: [], total: 0, limit });
+	}
+
+	const conditions = [];
+	if (targetDeploymentId) {
+		conditions.push(eq(tables.deploymentLog.deploymentId, targetDeploymentId));
+	} else {
+		conditions.push(inArray(tables.deploymentLog.deploymentId, deploymentIds));
+	}
+	if (filterLevel) {
+		conditions.push(
+			eq(tables.deploymentLog.level, filterLevel as DeploymentLogLevel),
+		);
+	}
+
+	const logs = await db
+		.select()
+		.from(tables.deploymentLog)
+		.where(and(...conditions))
+		.orderBy(desc(tables.deploymentLog.createdAt))
+		.limit(limit);
+
+	const [countResult] = await db
+		.select({ count: sql<number>`count(*)` })
+		.from(tables.deploymentLog)
+		.where(and(...conditions));
+
+	return c.json({
+		logs: logs.map((log) => ({
+			id: log.id,
+			createdAt: log.createdAt.toISOString(),
+			level: log.level,
+			message: log.message,
+			command: log.command,
+			deploymentId: log.deploymentId,
+		})),
+		total: Number(countResult?.count || 0),
+		limit,
+	});
 });
 
 export default projects;

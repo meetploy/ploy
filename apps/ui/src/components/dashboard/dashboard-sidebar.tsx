@@ -10,6 +10,7 @@ import {
 	GitCommit,
 	LayoutDashboard,
 	MoonIcon,
+	ScrollText,
 	Settings,
 	Shield,
 	SunIcon,
@@ -82,6 +83,11 @@ const PROJECT_NAVIGATION = [
 		href: "deployments",
 		label: "Deployments",
 		icon: GitCommit,
+	},
+	{
+		href: "logs",
+		label: "Logs",
+		icon: ScrollText,
 	},
 ] as const;
 
