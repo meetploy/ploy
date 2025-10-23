@@ -41,9 +41,21 @@ const ingestRoute = createRoute({
 logsRoutes.openapi(ingestRoute, async (c) => {
 	const { url, event } = c.req.valid("json");
 
+	logger.info("Ingest request received", {
+		url,
+		hasLogs: !!event.logs,
+		logCount: event.logs?.length || 0,
+	});
+
 	try {
 		// Resolve deployment from URL
 		const { projectId, deploymentId } = await resolveDeployment(url);
+
+		logger.info("Deployment resolved", {
+			url,
+			projectId,
+			deploymentId,
+		});
 
 		// Store logs in live_log table
 		if (event.logs && Array.isArray(event.logs)) {
@@ -69,12 +81,18 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 		return c.json({ success: true });
 	} catch (error) {
 		if (error instanceof HTTPException) {
+			logger.error("HTTPException during log ingestion", {
+				url,
+				status: error.status,
+				message: error.message,
+			});
 			throw error;
 		}
 
 		logger.error("Failed to ingest logs", {
 			url,
-			error,
+			error: error instanceof Error ? error.message : String(error),
+			stack: error instanceof Error ? error.stack : undefined,
 		});
 
 		throw new HTTPException(500, {

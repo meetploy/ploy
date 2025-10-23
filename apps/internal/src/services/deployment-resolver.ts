@@ -1,6 +1,7 @@
 import { HTTPException } from "hono/http-exception";
 
 import { db } from "@ploy/db";
+import { logger } from "@ploy/logger";
 
 export async function resolveDeployment(
 	url: string,
@@ -10,9 +11,11 @@ export async function resolveDeployment(
 	try {
 		const parsedUrl = new URL(url);
 		hostname = parsedUrl.hostname;
+		logger.info("Parsed URL to hostname", { url, hostname });
 	} catch {
 		// If it's not a valid URL, assume it's already a hostname
 		hostname = url;
+		logger.info("Using URL as hostname directly", { url, hostname });
 	}
 
 	// Check for branch format first (---) then SHA format (--)
