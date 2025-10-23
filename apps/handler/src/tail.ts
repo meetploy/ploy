@@ -1,3 +1,5 @@
+import type { TraceEvent } from "@ploy/shared";
+
 interface Env {
 	internal: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
@@ -64,34 +66,3 @@ export default {
 		}
 	},
 };
-
-interface TraceEvent {
-	logs?: {
-		level: string;
-		message: unknown[];
-		timestamp: number;
-	}[];
-	exceptions?: {
-		name: string;
-		message: string;
-		timestamp: number;
-	}[];
-	eventTimestamp?: number;
-	event?: {
-		request?: {
-			url: string;
-			method: string;
-			headers?: Record<string, string>;
-			cf?: {
-				clientIp?: string;
-			};
-		};
-		response?: {
-			status?: number;
-		};
-	};
-	outcome?: string;
-	scriptName?: string;
-	wallTime?: number;
-	cpuTime?: number;
-}

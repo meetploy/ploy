@@ -7,7 +7,56 @@ import { resolveDeployment } from "@/services/deployment-resolver.js";
 import { db, liveLog } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
+import type { TraceEvent } from "@ploy/shared";
+
 export const logsRoutes = new OpenAPIHono();
+
+const traceEventSchema = z.object({
+	logs: z
+		.array(
+			z.object({
+				level: z.string(),
+				message: z.unknown(),
+				timestamp: z.number(),
+			}),
+		)
+		.optional(),
+	exceptions: z
+		.array(
+			z.object({
+				name: z.string(),
+				message: z.string(),
+				timestamp: z.number(),
+			}),
+		)
+		.optional(),
+	eventTimestamp: z.number().optional(),
+	event: z
+		.object({
+			request: z
+				.object({
+					url: z.string(),
+					method: z.string(),
+					headers: z.record(z.string()).optional(),
+					cf: z
+						.object({
+							clientIp: z.string().optional(),
+						})
+						.optional(),
+				})
+				.optional(),
+			response: z
+				.object({
+					status: z.number().optional(),
+				})
+				.optional(),
+		})
+		.optional(),
+	outcome: z.string().optional(),
+	scriptName: z.string().optional(),
+	wallTime: z.number().optional(),
+	cpuTime: z.number().optional(),
+});
 
 const ingestRoute = createRoute({
 	method: "post",
@@ -18,7 +67,7 @@ const ingestRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						url: z.string(),
-						event: z.any(),
+						event: traceEventSchema,
 					}),
 				},
 			},
@@ -39,7 +88,10 @@ const ingestRoute = createRoute({
 });
 
 logsRoutes.openapi(ingestRoute, async (c) => {
-	const { url, event } = c.req.valid("json");
+	const { url, event } = c.req.valid("json") as {
+		url: string;
+		event: TraceEvent;
+	};
 
 	try {
 		// Resolve deployment from URL
@@ -48,10 +100,11 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 		// Store logs in live_log table
 		if (event.logs && Array.isArray(event.logs)) {
 			for (const log of event.logs) {
+				const level = log.level as "log" | "warn" | "error" | "info" | "debug";
 				await db.insert(liveLog).values({
 					deploymentId,
 					requestUrl: url,
-					level: log.level || "log",
+					level: level || "log",
 					message: log.message,
 					traceEvent: event,
 					timestamp: log.timestamp ? new Date(log.timestamp) : new Date(),

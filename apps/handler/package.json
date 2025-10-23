@@ -27,6 +27,7 @@
 	},
 	"dependencies": {
 		"@ploy/logger": "workspace:*",
+		"@ploy/shared": "workspace:*",
 		"workerd": "1.20251008.0"
 	},
 	"devDependencies": {
