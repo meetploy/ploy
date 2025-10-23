@@ -5,12 +5,12 @@ import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 import { execStream } from "@/utils/exec-stream.js";
 
-import { db, tables } from "@ploy/db";
+import { db, DeploymentLogLevel, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 async function addLogEntry(
 	deploymentId: string,
-	level: "info" | "error" | "warning",
+	level: DeploymentLogLevel,
 	message: string,
 	command?: string,
 ): Promise<void> {
@@ -192,7 +192,7 @@ async function uploadToLocal(
 		const destDir = join(uploadDir, "sites", projectId, deploymentId);
 		await mkdir(destDir, { recursive: true });
 
-		await addLogEntry(deploymentId, "info", "Removing node_modules...");
+		await addLogEntry(deploymentId, DeploymentLogLevel.INFO, "Removing node_modules...");
 
 		logger.info("Removing node_modules from output directory", {
 			outputDir,
@@ -209,11 +209,11 @@ async function uploadToLocal(
 
 		await addLogEntry(
 			deploymentId,
-			"info",
+			DeploymentLogLevel.INFO,
 			`Removed ${deletedCount} node_modules directories in ${deleteDuration}ms`,
 		);
 
-		await addLogEntry(deploymentId, "info", "Uploading assets...");
+		await addLogEntry(deploymentId, DeploymentLogLevel.INFO, "Uploading assets...");
 
 		logger.info("Uploading assets...", {
 			projectId,
@@ -241,7 +241,7 @@ async function uploadToLocal(
 
 		await addLogEntry(
 			deploymentId,
-			"info",
+			DeploymentLogLevel.INFO,
 			`Copy completed in ${copyDuration}ms`,
 			"cp -R",
 		);
@@ -258,7 +258,7 @@ async function uploadToLocal(
 
 		await addLogEntry(
 			deploymentId,
-			"info",
+			DeploymentLogLevel.INFO,
 			`Upload done. ${uploadedFiles} files uploaded.`,
 		);
 
@@ -275,7 +275,7 @@ async function uploadToLocal(
 
 		await addLogEntry(
 			deploymentId,
-			"error",
+			DeploymentLogLevel.ERROR,
 			`Upload failed: ${error instanceof Error ? error.message : String(error)}`,
 		);
 
@@ -336,7 +336,7 @@ export async function uploadToS3(
 			throw new Error(`Output directory does not exist: ${outputDir}`);
 		}
 
-		await addLogEntry(deploymentId, "info", "Removing node_modules...");
+		await addLogEntry(deploymentId, DeploymentLogLevel.INFO, "Removing node_modules...");
 
 		logger.info("Removing node_modules from output directory", {
 			outputDir,
@@ -353,11 +353,11 @@ export async function uploadToS3(
 
 		await addLogEntry(
 			deploymentId,
-			"info",
+			DeploymentLogLevel.INFO,
 			`Removed ${deletedCount} node_modules directories in ${deleteDuration}ms`,
 		);
 
-		await addLogEntry(deploymentId, "info", "Uploading assets...");
+		await addLogEntry(deploymentId, DeploymentLogLevel.INFO, "Uploading assets...");
 
 		logger.info("Uploading assets...", {
 			projectId,
@@ -386,7 +386,7 @@ export async function uploadToS3(
 
 		await addLogEntry(
 			deploymentId,
-			"info",
+			DeploymentLogLevel.INFO,
 			`S3 upload completed in ${uploadDuration}ms`,
 			"S3 PutObject",
 		);
@@ -404,7 +404,7 @@ export async function uploadToS3(
 
 		await addLogEntry(
 			deploymentId,
-			"info",
+			DeploymentLogLevel.INFO,
 			`Upload done. ${uploadedFiles} files uploaded.`,
 		);
 
@@ -421,7 +421,7 @@ export async function uploadToS3(
 
 		await addLogEntry(
 			deploymentId,
-			"error",
+			DeploymentLogLevel.ERROR,
 			`Upload failed: ${error instanceof Error ? error.message : String(error)}`,
 		);
 

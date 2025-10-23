@@ -10,6 +10,7 @@ import {
 	closeCachedDatabase,
 	closeDatabase,
 	db,
+	DeploymentStatus,
 	eq,
 	getGitHubToken,
 	inArray,
@@ -94,7 +95,7 @@ async function performDeployment(
 		await db
 			.update(tables.deployment)
 			.set({
-				status: "failure",
+				status: DeploymentStatus.FAILURE,
 				errorMessage: buildResult.error,
 				completedAt: new Date(),
 			})
@@ -111,7 +112,7 @@ async function performDeployment(
 	await db
 		.update(tables.deployment)
 		.set({
-			status: "uploading",
+			status: DeploymentStatus.UPLOADING,
 		})
 		.where(eq(tables.deployment.id, deploymentId));
 
@@ -131,7 +132,7 @@ async function performDeployment(
 		await db
 			.update(tables.deployment)
 			.set({
-				status: "failure",
+				status: DeploymentStatus.FAILURE,
 				errorMessage: uploadResult.error,
 				completedAt: new Date(),
 			})
@@ -149,7 +150,7 @@ async function performDeployment(
 	await db
 		.update(tables.deployment)
 		.set({
-			status: "success",
+			status: DeploymentStatus.SUCCESS,
 			uploadedFiles: uploadResult.uploadedFiles,
 			baseUrl: uploadResult.baseUrl,
 			completedAt: new Date(),
@@ -236,7 +237,7 @@ async function countRepositoryFiles(
 			.update(tables.deployment)
 			.set({
 				filesProcessed: mdxFiles.length,
-				status: "building",
+				status: DeploymentStatus.BUILDING,
 			})
 			.where(eq(tables.deployment.id, deploymentId));
 
@@ -251,7 +252,7 @@ async function countRepositoryFiles(
 		await db
 			.update(tables.deployment)
 			.set({
-				status: "failure",
+				status: DeploymentStatus.FAILURE,
 				errorMessage: error instanceof Error ? error.message : String(error),
 				completedAt: new Date(),
 			})
@@ -326,7 +327,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		await db
 			.update(tables.deployment)
 			.set({
-				status: "syncing",
+				status: DeploymentStatus.SYNCING,
 			})
 			.where(eq(tables.deployment.id, deploymentId));
 
@@ -429,7 +430,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				await db
 					.update(tables.deployment)
 					.set({
-						status: "failure",
+						status: DeploymentStatus.FAILURE,
 						errorMessage:
 							error instanceof Error ? error.message : String(error),
 						completedAt: new Date(),
@@ -532,9 +533,9 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 			.where(
 				and(
 					inArray(tables.deployment.status, [
-						"syncing",
-						"building",
-						"uploading",
+						DeploymentStatus.SYNCING,
+						DeploymentStatus.BUILDING,
+						DeploymentStatus.UPLOADING,
 					]),
 					lt(tables.deployment.createdAt, twentyMinutesAgo),
 				),
@@ -545,7 +546,7 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 			.from(tables.deployment)
 			.where(
 				and(
-					eq(tables.deployment.status, "pending"),
+					eq(tables.deployment.status, DeploymentStatus.PENDING),
 					lt(tables.deployment.createdAt, twentyFourHoursAgo),
 				),
 			);
@@ -562,18 +563,18 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 
 		for (const deployment of timedOutDeployments) {
 			const timeoutDuration =
-				deployment.status === "pending"
+				deployment.status === DeploymentStatus.PENDING
 					? "24 hours"
-					: deployment.status === "syncing" ||
-						  deployment.status === "building" ||
-						  deployment.status === "uploading"
+					: deployment.status === DeploymentStatus.SYNCING ||
+						  deployment.status === DeploymentStatus.BUILDING ||
+						  deployment.status === DeploymentStatus.UPLOADING
 						? "20 minutes"
 						: "an unknown period";
 
 			await db
 				.update(tables.deployment)
 				.set({
-					status: "timeout",
+					status: DeploymentStatus.TIMEOUT,
 					errorMessage: `Deployment timed out after ${timeoutDuration}`,
 					completedAt: now,
 				})
@@ -581,10 +582,10 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 					and(
 						eq(tables.deployment.id, deployment.id),
 						inArray(tables.deployment.status, [
-							"syncing",
-							"building",
-							"uploading",
-							"pending",
+							DeploymentStatus.SYNCING,
+							DeploymentStatus.BUILDING,
+							DeploymentStatus.UPLOADING,
+							DeploymentStatus.PENDING,
 						]),
 					),
 				);

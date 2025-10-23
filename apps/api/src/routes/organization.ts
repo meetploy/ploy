@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db, eq, tables } from "@ploy/db";
+import { db, eq, OrganizationStatus, tables } from "@ploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -95,7 +95,7 @@ organization.openapi(getOrganizations, async (c) => {
 
 	const organizations = userOrganizations
 		.map((uo) => uo.organization!)
-		.filter((org) => org.status !== "deleted");
+		.filter((org) => org.status !== OrganizationStatus.DELETED);
 
 	return c.json({
 		organizations,
@@ -249,7 +249,7 @@ organization.openapi(createOrganization, async (c) => {
 
 	// Filter out deleted organizations
 	const activeOrganizations = userOrganizations
-		.filter((uo) => uo.organization?.status !== "deleted")
+		.filter((uo) => uo.organization?.status !== OrganizationStatus.DELETED)
 		.map((uo) => uo.organization!);
 
 	const orgsLimit = 3;
@@ -355,7 +355,7 @@ organization.openapi(updateOrganization, async (c) => {
 
 	if (
 		!userOrganization ||
-		userOrganization.organization?.status === "deleted"
+		userOrganization.organization?.status === OrganizationStatus.DELETED
 	) {
 		throw new HTTPException(404, {
 			message: "Organization not found",
@@ -447,7 +447,7 @@ organization.openapi(deleteOrganization, async (c) => {
 
 	if (
 		!userOrganization ||
-		userOrganization.organization?.status === "deleted"
+		userOrganization.organization?.status === OrganizationStatus.DELETED
 	) {
 		throw new HTTPException(404, {
 			message: "Organization not found",
@@ -457,7 +457,7 @@ organization.openapi(deleteOrganization, async (c) => {
 	await db
 		.update(tables.organization)
 		.set({
-			status: "deleted",
+			status: OrganizationStatus.DELETED,
 		})
 		.where(eq(tables.organization.id, id));
 

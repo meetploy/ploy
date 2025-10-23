@@ -1,6 +1,6 @@
 import { spawn } from "child_process";
 
-import { db, tables } from "@ploy/db";
+import { db, DeploymentLogLevel, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 interface ExecStreamOptions {
@@ -18,7 +18,7 @@ interface ExecStreamResult {
 
 async function addLogEntry(
 	deploymentId: string,
-	level: "info" | "error" | "warning",
+	level: DeploymentLogLevel,
 	message: string,
 	command?: string,
 ): Promise<void> {
@@ -62,7 +62,7 @@ export async function execStream(
 			if (deploymentId) {
 				const lines = text.split("\n").filter((line) => line.trim());
 				for (const line of lines) {
-					addLogEntry(deploymentId, "info", line, commandName);
+					addLogEntry(deploymentId, DeploymentLogLevel.INFO, line, commandName);
 				}
 			}
 		});
@@ -75,7 +75,7 @@ export async function execStream(
 			if (deploymentId) {
 				const lines = text.split("\n").filter((line) => line.trim());
 				for (const line of lines) {
-					addLogEntry(deploymentId, "error", line, commandName);
+					addLogEntry(deploymentId, DeploymentLogLevel.ERROR, line, commandName);
 				}
 			}
 		});
@@ -92,7 +92,7 @@ export async function execStream(
 			if (deploymentId) {
 				addLogEntry(
 					deploymentId,
-					"error",
+					DeploymentLogLevel.ERROR,
 					`Command failed: ${error.message}`,
 					commandName,
 				);

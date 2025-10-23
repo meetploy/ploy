@@ -6,12 +6,12 @@ import { Octokit } from "@octokit/rest";
 import { execStream } from "@/utils/exec-stream.js";
 import { detectPackageManager } from "@/utils/lockfile-detector.js";
 
-import { db, eq, getGitHubToken, tables } from "@ploy/db";
+import { db, DeploymentLogLevel, eq, getGitHubToken, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 async function addLogEntry(
 	deploymentId: string,
-	level: "info" | "error" | "warning",
+	level: DeploymentLogLevel,
 	message: string,
 	command?: string,
 ): Promise<void> {
@@ -134,7 +134,7 @@ export async function buildDocumentation(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				`Fetching ${mdxFiles.length} documentation files...`,
 			);
 		}
@@ -183,7 +183,7 @@ export async function buildDocumentation(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				`Fetched ${mdxFiles.length} files successfully`,
 			);
 		}
@@ -194,7 +194,7 @@ export async function buildDocumentation(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				`Installing dependencies with ${packageManager.name}...`,
 			);
 		}
@@ -220,7 +220,7 @@ export async function buildDocumentation(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				`Dependencies installed in ${installDuration}ms`,
 				packageManager.installCommand,
 			);
@@ -235,7 +235,7 @@ export async function buildDocumentation(
 					: "pnpm run build";
 
 		if (deploymentId) {
-			await addLogEntry(deploymentId, "info", "Running build...");
+			await addLogEntry(deploymentId, DeploymentLogLevel.INFO, "Running build...");
 		}
 
 		logger.info("Running next build", {
@@ -263,7 +263,7 @@ export async function buildDocumentation(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				`Build completed in ${buildDuration}ms`,
 				buildCommand,
 			);
