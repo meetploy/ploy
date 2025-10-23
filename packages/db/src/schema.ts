@@ -17,10 +17,11 @@ const generate = customAlphabet(
 
 export const shortid = (size = 20) => generate(size);
 
-export function enumToPgEnum<T extends Record<string, any>>(
+export function enumToPgEnum<T extends Record<string, string>>(
 	myEnum: T,
 ): [T[keyof T], ...T[keyof T][]] {
-	return Object.values(myEnum).map((value: any) => `${value}`) as any;
+	const values = Object.values(myEnum) as T[keyof T][];
+	return values as [T[keyof T], ...T[keyof T][]];
 }
 
 export enum OrganizationStatus {
@@ -203,7 +204,7 @@ export const organization = pgTable("organization", {
 		.defaultNow()
 		.$onUpdate(() => new Date()),
 	name: text().notNull(),
-	status: organizationStatusEnum().default(OrganizationStatus.ACTIVE),
+	status: organizationStatusEnum().notNull().default(OrganizationStatus.ACTIVE),
 	plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
 });
 
@@ -247,7 +248,7 @@ export const project = pgTable(
 		}),
 		description: text(),
 		visibility: projectVisibilityEnum().notNull().default(ProjectVisibility.PUBLIC),
-		status: projectStatusEnum().default(ProjectStatus.ACTIVE),
+		status: projectStatusEnum().notNull().default(ProjectStatus.ACTIVE),
 		kind: projectKindEnum().notNull().default(ProjectKind.STATIC),
 		deploymentUrl: text().unique().notNull(),
 		latestDeploymentId: text(),
