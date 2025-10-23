@@ -1,6 +1,6 @@
 import { HTTPException } from "hono/http-exception";
 
-import { db } from "@ploy/db";
+import { db, DeploymentStatus } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 export async function resolveDeployment(
@@ -45,7 +45,7 @@ export async function resolveDeployment(
 			where: {
 				projectId: project.id,
 				branch: branchName,
-				status: "success",
+				status: DeploymentStatus.SUCCESS,
 			},
 			orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
 		});

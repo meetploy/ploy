@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { resolveDeployment } from "@/services/deployment-resolver.js";
 
-import { db, liveLog } from "@ploy/db";
+import { db, liveLog, LiveLogLevel } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { TraceEvent } from "@ploy/shared";
@@ -109,11 +109,18 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 		// Store logs in live_log table
 		if (event.logs && Array.isArray(event.logs)) {
 			for (const log of event.logs) {
-				const level = log.level as "log" | "warn" | "error" | "info" | "debug";
+				const levelMap: Record<string, LiveLogLevel> = {
+					log: LiveLogLevel.LOG,
+					warn: LiveLogLevel.WARN,
+					error: LiveLogLevel.ERROR,
+					info: LiveLogLevel.INFO,
+					debug: LiveLogLevel.DEBUG,
+				};
+				const level = levelMap[log.level] || LiveLogLevel.LOG;
 				await db.insert(liveLog).values({
 					deploymentId,
 					requestUrl: url,
-					level: level || "log",
+					level,
 					message: log.message,
 					metadata,
 					timestamp: log.timestamp ? new Date(log.timestamp) : new Date(),
