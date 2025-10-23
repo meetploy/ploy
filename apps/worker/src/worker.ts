@@ -554,16 +554,33 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 		});
 
 		for (const deployment of timedOutDeployments) {
+			const timeoutDuration =
+				deployment.status === "pending"
+					? "24 hours"
+					: deployment.status === "syncing" ||
+						  deployment.status === "building" ||
+						  deployment.status === "uploading"
+						? "20 minutes"
+						: "an unknown period";
+
 			await db
 				.update(tables.deployment)
 				.set({
 					status: "timeout",
-					errorMessage: `Deployment timed out after ${
-						deployment.status === "pending" ? "24 hours" : "20 minutes"
-					}`,
+					errorMessage: `Deployment timed out after ${timeoutDuration}`,
 					completedAt: now,
 				})
-				.where(eq(tables.deployment.id, deployment.id));
+				.where(
+					and(
+						eq(tables.deployment.id, deployment.id),
+						inArray(tables.deployment.status, [
+							"syncing",
+							"building",
+							"uploading",
+							"pending",
+						]),
+					),
+				);
 
 			logger.info("Marked deployment as timed out", {
 				deploymentId: deployment.id,
@@ -625,6 +642,16 @@ export async function startWorker() {
 	isWorkerRunning = true;
 	shouldStop = false;
 	logger.info("Starting worker application...");
+
+	try {
+		await checkDeploymentTimeouts();
+		logger.info("Initial timeout check completed successfully");
+	} catch (error) {
+		logger.error(
+			"Initial timeout check failed",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
 
 	timeoutCheckIntervalId = setInterval(() => {
 		checkDeploymentTimeouts().catch((error) => {
