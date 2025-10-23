@@ -14,7 +14,7 @@ const organizationSchema = z.object({
 	createdAt: z.date(),
 	updatedAt: z.date(),
 	name: z.string(),
-	status: z.enum(["active", "inactive", "deleted"]).nullable(),
+	status: z.enum(["active", "inactive", "deleted"]),
 	plan: z.enum(["free", "pro"]),
 });
 
@@ -27,7 +27,7 @@ const projectSchema = z.object({
 	repositoryId: z.string().nullable(),
 	description: z.string().nullable(),
 	visibility: z.enum(["public", "private"]),
-	status: z.enum(["active", "inactive", "deleted"]).nullable(),
+	status: z.enum(["active", "inactive", "deleted"]),
 	kind: z.enum(["static", "dynamic"]),
 	deploymentUrl: z.string(),
 	latestDeploymentId: z.string().nullable(),

@@ -75,7 +75,12 @@ export async function execStream(
 			if (deploymentId) {
 				const lines = text.split("\n").filter((line) => line.trim());
 				for (const line of lines) {
-					addLogEntry(deploymentId, DeploymentLogLevel.ERROR, line, commandName);
+					addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.ERROR,
+						line,
+						commandName,
+					);
 				}
 			}
 		});

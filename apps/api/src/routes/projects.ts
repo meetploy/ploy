@@ -35,7 +35,7 @@ const projectSchema = z.object({
 	repositoryId: z.string().nullable(),
 	description: z.string().nullable(),
 	visibility: z.enum(["public", "private"]),
-	status: z.enum(["active", "inactive", "deleted"]).nullable(),
+	status: z.enum(["active", "inactive", "deleted"]),
 	kind: z.enum(["static", "dynamic"]),
 	deploymentUrl: z.string(),
 	latestDeploymentId: z.string().nullable(),

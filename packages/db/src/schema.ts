@@ -1,3 +1,5 @@
+/* eslint-disable no-unused-vars */
+
 import {
 	boolean,
 	index,
@@ -247,7 +249,9 @@ export const project = pgTable(
 			onDelete: "cascade",
 		}),
 		description: text(),
-		visibility: projectVisibilityEnum().notNull().default(ProjectVisibility.PUBLIC),
+		visibility: projectVisibilityEnum()
+			.notNull()
+			.default(ProjectVisibility.PUBLIC),
 		status: projectStatusEnum().notNull().default(ProjectStatus.ACTIVE),
 		kind: projectKindEnum().notNull().default(ProjectKind.STATIC),
 		deploymentUrl: text().unique().notNull(),

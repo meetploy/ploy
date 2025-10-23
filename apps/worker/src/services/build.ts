@@ -235,7 +235,11 @@ export async function buildDocumentation(
 					: "pnpm run build";
 
 		if (deploymentId) {
-			await addLogEntry(deploymentId, DeploymentLogLevel.INFO, "Running build...");
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				"Running build...",
+			);
 		}
 
 		logger.info("Running next build", {

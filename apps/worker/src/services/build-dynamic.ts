@@ -4,13 +4,7 @@ import { join } from "path";
 import { execStream } from "@/utils/exec-stream.js";
 import { detectPackageManager } from "@/utils/lockfile-detector.js";
 
-import {
-	db,
-	DeploymentLogLevel,
-	eq,
-	getGitHubToken,
-	tables,
-} from "@ploy/db";
+import { db, DeploymentLogLevel, eq, getGitHubToken, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 async function addLogEntry(
@@ -355,7 +349,11 @@ export default defineCloudflareConfig({});
 					: "pnpm next build";
 
 		if (deploymentId) {
-			await addLogEntry(deploymentId, DeploymentLogLevel.INFO, "Running next build...");
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				"Running next build...",
+			);
 		}
 
 		logger.info("Running next build", {

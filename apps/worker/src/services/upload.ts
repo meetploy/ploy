@@ -192,7 +192,11 @@ async function uploadToLocal(
 		const destDir = join(uploadDir, "sites", projectId, deploymentId);
 		await mkdir(destDir, { recursive: true });
 
-		await addLogEntry(deploymentId, DeploymentLogLevel.INFO, "Removing node_modules...");
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			"Removing node_modules...",
+		);
 
 		logger.info("Removing node_modules from output directory", {
 			outputDir,
@@ -213,7 +217,11 @@ async function uploadToLocal(
 			`Removed ${deletedCount} node_modules directories in ${deleteDuration}ms`,
 		);
 
-		await addLogEntry(deploymentId, DeploymentLogLevel.INFO, "Uploading assets...");
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			"Uploading assets...",
+		);
 
 		logger.info("Uploading assets...", {
 			projectId,
@@ -336,7 +344,11 @@ export async function uploadToS3(
 			throw new Error(`Output directory does not exist: ${outputDir}`);
 		}
 
-		await addLogEntry(deploymentId, DeploymentLogLevel.INFO, "Removing node_modules...");
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			"Removing node_modules...",
+		);
 
 		logger.info("Removing node_modules from output directory", {
 			outputDir,
@@ -357,7 +369,11 @@ export async function uploadToS3(
 			`Removed ${deletedCount} node_modules directories in ${deleteDuration}ms`,
 		);
 
-		await addLogEntry(deploymentId, DeploymentLogLevel.INFO, "Uploading assets...");
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			"Uploading assets...",
+		);
 
 		logger.info("Uploading assets...", {
 			projectId,
