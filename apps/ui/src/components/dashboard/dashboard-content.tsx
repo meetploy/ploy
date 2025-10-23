@@ -440,11 +440,17 @@ export function DashboardContent({
 								<div className="space-y-3">
 									{deployments.map((deployment) => {
 										const statusDisplay = getStatusDisplay(deployment.status);
+										const isCurrent =
+											deployment.id === project?.latestDeploymentId;
 										return (
 											<Link
 												key={deployment.id}
 												href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
-												className="block rounded-lg border bg-card p-3 transition-colors hover:bg-accent"
+												className={`block rounded-lg border p-3 transition-colors hover:bg-accent ${
+													isCurrent
+														? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30"
+														: "bg-card"
+												}`}
 											>
 												<div className="space-y-2">
 													<div className="flex items-center justify-between">
@@ -455,6 +461,11 @@ export function DashboardContent({
 																<span>{statusDisplay.icon}</span>
 																{statusDisplay.label}
 															</span>
+															{isCurrent && (
+																<span className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+																	Production
+																</span>
+															)}
 															<span className="text-xs text-muted-foreground">
 																{deployment.branch}
 															</span>
