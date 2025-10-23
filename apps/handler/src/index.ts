@@ -36,7 +36,6 @@ interface Worker {
 // noinspection JSUnusedGlobalSymbols
 export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
-		console.log("env", env);
 		const url = new URL(event.url);
 		const pathname = url.pathname;
 		const host = url.host;

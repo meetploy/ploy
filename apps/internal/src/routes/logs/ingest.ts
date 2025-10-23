@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { resolveDeployment } from "@/services/deployment-resolver.js";
+
 import { db, liveLog } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
@@ -39,94 +41,9 @@ const ingestRoute = createRoute({
 logsRoutes.openapi(ingestRoute, async (c) => {
 	const { url, event } = c.req.valid("json");
 
-	// Extract hostname from URL
-	const parsedUrl = new URL(url);
-	const hostname = parsedUrl.hostname;
-
-	// Resolve deployment using the same logic as deployment resolver
-	let deploymentId: string;
-	let projectId: string;
-
 	try {
-		// Check for branch format first (---) then SHA format (--)
-		if (hostname.includes("---")) {
-			// Branch-based lookup: baseurl---branch
-			const parts = hostname.split("---");
-			const baseUrl = parts[0]!;
-			const branchName = parts[1]!;
-
-			const project = await db.query.project.findFirst({
-				where: { deploymentUrl: baseUrl },
-			});
-
-			if (!project) {
-				throw new HTTPException(404, {
-					message: "Project not found",
-				});
-			}
-
-			// Get the latest successful deployment on this branch
-			const deployment = await db.query.deployment.findFirst({
-				where: {
-					projectId: project.id,
-					branch: branchName,
-					status: "success",
-				},
-				orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-			});
-
-			if (!deployment) {
-				throw new HTTPException(404, {
-					message: "No successful deployment found for this branch",
-				});
-			}
-
-			projectId = project.id;
-			deploymentId = deployment.id;
-		} else if (hostname.includes("--")) {
-			// SHA-based lookup: baseurl--sha (exact URL match)
-			const deployment = await db.query.deployment.findFirst({
-				where: { url: hostname },
-			});
-
-			if (!deployment) {
-				throw new HTTPException(404, {
-					message: "Deployment not found",
-				});
-			}
-
-			projectId = deployment.projectId;
-			deploymentId = deployment.id;
-		} else {
-			// exact format; production deployment - get latest successful deployment
-			const project = await db.query.project.findFirst({
-				where: { deploymentUrl: hostname },
-			});
-
-			if (!project) {
-				throw new HTTPException(404, {
-					message: "Project not found",
-				});
-			}
-
-			// Get the latest successful deployment for this project
-			const deployment = await db.query.deployment.findFirst({
-				where: {
-					projectId: project.id,
-					status: "success",
-				},
-				orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-			});
-
-			if (!deployment) {
-				throw new HTTPException(404, {
-					message: "No successful deployment found for this project",
-				});
-			}
-
-			projectId = project.id;
-			deploymentId = deployment.id;
-		}
+		// Resolve deployment from URL
+		const { projectId, deploymentId } = await resolveDeployment(url);
 
 		// Store logs in live_log table
 		if (event.logs && Array.isArray(event.logs)) {
