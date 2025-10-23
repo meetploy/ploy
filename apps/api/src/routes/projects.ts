@@ -30,6 +30,7 @@ const projectSchema = z.object({
 	status: z.enum(["active", "inactive", "deleted"]).nullable(),
 	kind: z.enum(["static", "dynamic"]),
 	deploymentUrl: z.string(),
+	latestDeploymentId: z.string().nullable(),
 });
 
 const createProjectSchema = z.object({

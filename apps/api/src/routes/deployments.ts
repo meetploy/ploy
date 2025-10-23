@@ -134,6 +134,29 @@ const retryDeploymentRoute = createRoute({
 	},
 });
 
+const rollbackDeploymentRoute = createRoute({
+	method: "post",
+	path: "/{deploymentId}/rollback",
+	request: {
+		params: z.object({
+			deploymentId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						success: z.boolean(),
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Deployment rollback successful",
+		},
+	},
+});
+
 const deploymentLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
@@ -514,6 +537,56 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 		success: true,
 		message: "Deployment retry initiated",
 		newDeploymentId: newDeployment[0]!.id,
+	});
+});
+
+deployments.openapi(rollbackDeploymentRoute, async (c) => {
+	const user = c.get("user");
+	const { deploymentId } = c.req.valid("param");
+
+	// Get the deployment to rollback to
+	const [deployment] = await db.query.deployment.findMany({
+		where: { id: { eq: deploymentId } },
+		with: {
+			project: {
+				with: {
+					repository: true,
+				},
+			},
+		},
+		limit: 1,
+	});
+
+	if (!deployment || !deployment.project) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
+
+	// Verify user has access to this deployment's project repository
+	if (
+		deployment.project.repository &&
+		deployment.project.repository.userId !== user!.id
+	) {
+		throw new HTTPException(403, { message: "Unauthorized" });
+	}
+
+	// Verify deployment is successful
+	if (deployment.status !== "success") {
+		throw new HTTPException(400, {
+			message: "Can only rollback to successful deployments",
+		});
+	}
+
+	// Update project's latestDeploymentId to this deployment
+	await db
+		.update(tables.project)
+		.set({
+			latestDeploymentId: deploymentId,
+		})
+		.where(eq(tables.project.id, deployment.projectId));
+
+	return c.json({
+		success: true,
+		message: "Production deployment rolled back successfully",
 	});
 });
 

@@ -165,11 +165,13 @@ export const project = pgTable(
 			.notNull()
 			.default("static"),
 		deploymentUrl: text().unique().notNull(),
+		latestDeploymentId: text(),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
 		index("project_repository_id_idx").on(table.repositoryId),
 		index("project_deployment_url_idx").on(table.deploymentUrl),
+		index("project_latest_deployment_id_idx").on(table.latestDeploymentId),
 	],
 );
 

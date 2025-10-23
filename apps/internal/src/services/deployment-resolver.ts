@@ -77,7 +77,7 @@ export async function resolveDeployment(
 			deploymentId: deployment.id,
 		};
 	} else {
-		// exact format; production deployment - get latest successful deployment
+		// exact format; production deployment - use latestDeploymentId
 		const project = await db.query.project.findFirst({
 			where: { deploymentUrl: hostname },
 		});
@@ -89,24 +89,15 @@ export async function resolveDeployment(
 			});
 		}
 
-		// Get the latest successful deployment for this project
-		const deployment = await db.query.deployment.findFirst({
-			where: {
-				projectId: project.id,
-				status: "success",
-			},
-			orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-		});
-
-		if (!deployment) {
+		if (!project.latestDeploymentId) {
 			throw new HTTPException(404, {
-				message: "No successful deployment found for this project",
+				message: "No deployment found for this project",
 			});
 		}
 
 		return {
 			projectId: project.id,
-			deploymentId: deployment.id,
+			deploymentId: project.latestDeploymentId,
 		};
 	}
 }

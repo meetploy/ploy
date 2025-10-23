@@ -552,6 +552,7 @@ export interface paths {
                                 /** @enum {string} */
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
+                                latestDeploymentId: string | null;
                             };
                         };
                     };
@@ -652,6 +653,7 @@ export interface paths {
                                 /** @enum {string} */
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
+                                latestDeploymentId: string | null;
                             };
                         };
                     };
@@ -733,6 +735,7 @@ export interface paths {
                                 /** @enum {string} */
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
+                                latestDeploymentId: string | null;
                             };
                         };
                     };
@@ -820,6 +823,7 @@ export interface paths {
                                 /** @enum {string} */
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
+                                latestDeploymentId: string | null;
                             };
                         };
                     };
@@ -1309,6 +1313,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deployments/{deploymentId}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    deploymentId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deployment rollback successful */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/deployments/{deploymentId}/logs": {
         parameters: {
             query?: never;
@@ -1683,6 +1727,7 @@ export interface paths {
                                 /** @enum {string} */
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
+                                latestDeploymentId: string | null;
                                 latestDeployment?: {
                                     id: string;
                                     /** @enum {string} */

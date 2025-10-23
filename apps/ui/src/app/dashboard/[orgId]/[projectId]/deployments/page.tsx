@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, GitBranch, GitCommit, RotateCw } from "lucide-react";
+import { Eye, GitBranch, GitCommit, RotateCw, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -52,6 +52,12 @@ export default function DeploymentsPage() {
 	const [retryingDeployments, setRetryingDeployments] = useState<Set<string>>(
 		new Set(),
 	);
+	const [rollingBackDeployments, setRollingBackDeployments] = useState<
+		Set<string>
+	>(new Set());
+	const [rollbackConfirmId, setRollbackConfirmId] = useState<string | null>(
+		null,
+	);
 	const [selectedBranch, setSelectedBranch] = useState<string>("");
 
 	const repositoryId = selectedProject?.repositoryId;
@@ -89,6 +95,11 @@ export default function DeploymentsPage() {
 		"/deployments/{deploymentId}/retry",
 	);
 
+	const rollbackMutation = api.useMutation(
+		"post",
+		"/deployments/{deploymentId}/rollback",
+	);
+
 	const handleRetry = async (deploymentId: string, e: React.MouseEvent) => {
 		e.preventDefault();
 		e.stopPropagation();
@@ -110,6 +121,31 @@ export default function DeploymentsPage() {
 			console.error("Failed to retry deployment:", error);
 		} finally {
 			setRetryingDeployments((prev) => {
+				const next = new Set(prev);
+				next.delete(deploymentId);
+				return next;
+			});
+		}
+	};
+
+	const handleRollback = async (deploymentId: string) => {
+		setRollingBackDeployments((prev) => new Set(prev).add(deploymentId));
+		setRollbackConfirmId(null);
+
+		try {
+			await rollbackMutation.mutateAsync({
+				params: {
+					path: {
+						deploymentId,
+					},
+				},
+			});
+
+			await refetch();
+		} catch (error) {
+			console.error("Failed to rollback deployment:", error);
+		} finally {
+			setRollingBackDeployments((prev) => {
 				const next = new Set(prev);
 				next.delete(deploymentId);
 				return next;
@@ -143,6 +179,40 @@ export default function DeploymentsPage() {
 
 	return (
 		<div className="space-y-6">
+			{rollbackConfirmId && (
+				<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+					<div className="bg-card border rounded-lg p-6 max-w-md mx-4">
+						<h2 className="text-lg font-bold mb-2">Confirm Rollback</h2>
+						<p className="text-sm text-muted-foreground mb-4">
+							Are you sure you want to rollback production to this deployment?
+							This will make this deployment the active production deployment.
+						</p>
+						<div className="flex gap-3 justify-end">
+							<Button
+								variant="outline"
+								size="sm"
+								onClick={() => setRollbackConfirmId(null)}
+								disabled={rollingBackDeployments.has(rollbackConfirmId)}
+							>
+								Cancel
+							</Button>
+							<Button
+								variant="destructive"
+								size="sm"
+								onClick={() => handleRollback(rollbackConfirmId)}
+								disabled={rollingBackDeployments.has(rollbackConfirmId)}
+							>
+								<Undo2
+									className={`mr-2 h-4 w-4 ${rollingBackDeployments.has(rollbackConfirmId) ? "animate-spin" : ""}`}
+								/>
+								{rollingBackDeployments.has(rollbackConfirmId)
+									? "Rolling back..."
+									: "Rollback"}
+							</Button>
+						</div>
+					</div>
+				</div>
+			)}
 			<div className="flex items-center justify-between">
 				<h1 className="text-2xl font-bold">Deployments</h1>
 				{branches.length > 0 && (
@@ -183,9 +253,11 @@ export default function DeploymentsPage() {
 					{data.deployments.map((deployment) => {
 						const statusDisplay = getStatusDisplay(deployment.status);
 						const isRetrying = retryingDeployments.has(deployment.id);
+						const isRollingBack = rollingBackDeployments.has(deployment.id);
 						const canRetry =
 							deployment.status === "failure" ||
 							deployment.status === "success";
+						const canRollback = deployment.status === "success";
 
 						return (
 							<div
@@ -238,6 +310,24 @@ export default function DeploymentsPage() {
 													View Details
 												</Link>
 											</Button>
+											{canRollback && (
+												<Button
+													variant="outline"
+													size="sm"
+													disabled={isRollingBack}
+													onClick={(e) => {
+														e.preventDefault();
+														e.stopPropagation();
+														setRollbackConfirmId(deployment.id);
+													}}
+													className="h-7 text-xs"
+												>
+													<Undo2
+														className={`h-3 w-3 mr-1 ${isRollingBack ? "animate-spin" : ""}`}
+													/>
+													Rollback
+												</Button>
+											)}
 											{canRetry && (
 												<Button
 													variant="outline"
