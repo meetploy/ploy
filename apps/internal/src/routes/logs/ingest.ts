@@ -16,7 +16,7 @@ const traceEventSchema = z.object({
 		.array(
 			z.object({
 				level: z.string(),
-				message: z.unknown(),
+				message: z.array(z.unknown()),
 				timestamp: z.number(),
 			}),
 		)

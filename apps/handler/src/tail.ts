@@ -8,15 +8,7 @@ interface Env {
 
 export default {
 	async tail(events: TraceEvent[], env: Env) {
-		console.log("events", JSON.stringify(events));
-
 		for (const event of events) {
-			if (event.logs && event.logs.length > 0) {
-				for (const log of event.logs) {
-					console.log(log);
-				}
-			}
-
 			// Extract request URL if available
 			const requestUrl = event.event?.request?.url;
 			if (!requestUrl) {
