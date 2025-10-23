@@ -73,15 +73,23 @@ export async function resolveDeployment(
 		};
 	} else {
 		// exact format; production deployment - get latest successful deployment
+		logger.info("Looking for production deployment", { hostname });
+
 		const project = await db.query.project.findFirst({
 			where: { deploymentUrl: hostname },
 		});
 
 		if (!project) {
+			logger.error("Project not found for hostname", { hostname });
 			throw new HTTPException(404, {
 				message: "Project not found",
 			});
 		}
+
+		logger.info("Project found", {
+			projectId: project.id,
+			deploymentUrl: project.deploymentUrl,
+		});
 
 		// Get the latest successful deployment for this project
 		const deployment = await db.query.deployment.findFirst({
