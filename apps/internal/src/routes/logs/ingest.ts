@@ -11,15 +11,6 @@ import type { TraceEvent } from "@ploy/shared";
 
 export const logsRoutes = new OpenAPIHono();
 
-logsRoutes.onError((err, c) => {
-	logger.error("Error in logs routes", {
-		error: err.message,
-		path: c.req.path,
-		method: c.req.method,
-	});
-	throw err;
-});
-
 const traceEventSchema = z.object({
 	logs: z
 		.array(
