@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { getTimeThreshold } from "@/lib/time.js";
+
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
 import {
 	and,
@@ -693,25 +695,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
-	// Calculate time threshold based on timeRange
-	let timeThreshold: Date | null = null;
-	if (timeRange) {
-		const now = new Date();
-		const timeRangeMap: Record<string, number> = {
-			"1m": 1 * 60 * 1000,
-			"30m": 30 * 60 * 1000,
-			"1h": 1 * 60 * 60 * 1000,
-			"4h": 4 * 60 * 60 * 1000,
-			"12h": 12 * 60 * 60 * 1000,
-			"24h": 24 * 60 * 60 * 1000,
-			"7d": 7 * 24 * 60 * 60 * 1000,
-			"30d": 30 * 24 * 60 * 60 * 1000,
-		};
-		const timeMs = timeRangeMap[timeRange];
-		if (timeMs) {
-			timeThreshold = new Date(now.getTime() - timeMs);
-		}
-	}
+	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
 	// Build where conditions
 	const conditions = [eq(tables.liveLog.deploymentId, deploymentId)];
@@ -779,25 +763,7 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
-	// Calculate time threshold based on timeRange
-	let timeThreshold: Date | null = null;
-	if (timeRange) {
-		const now = new Date();
-		const timeRangeMap: Record<string, number> = {
-			"1m": 1 * 60 * 1000,
-			"30m": 30 * 60 * 1000,
-			"1h": 1 * 60 * 60 * 1000,
-			"4h": 4 * 60 * 60 * 1000,
-			"12h": 12 * 60 * 60 * 1000,
-			"24h": 24 * 60 * 60 * 1000,
-			"7d": 7 * 24 * 60 * 60 * 1000,
-			"30d": 30 * 24 * 60 * 60 * 1000,
-		};
-		const timeMs = timeRangeMap[timeRange];
-		if (timeMs) {
-			timeThreshold = new Date(now.getTime() - timeMs);
-		}
-	}
+	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
 	// Build where conditions
 	const conditions = [eq(tables.requestLog.deploymentId, deploymentId)];
