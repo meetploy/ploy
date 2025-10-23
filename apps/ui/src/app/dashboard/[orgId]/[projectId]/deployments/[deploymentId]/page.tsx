@@ -94,6 +94,22 @@ export default function DeploymentDetailPage() {
 		},
 	);
 
+	// Fetch project to get latestDeploymentId
+	const { data: projectData } = api.useQuery(
+		"get",
+		"/projects/{id}",
+		{
+			params: {
+				path: {
+					id: projectId,
+				},
+			},
+		},
+		{
+			refetchInterval: 5000,
+		},
+	);
+
 	const isInProgress =
 		data?.deployment.status === "pending" ||
 		data?.deployment.status === "syncing" ||
@@ -270,6 +286,7 @@ export default function DeploymentDetailPage() {
 	const canRetry =
 		deployment.status === "failure" || deployment.status === "success";
 	const canRollback = deployment.status === "success";
+	const isCurrent = projectData?.project.latestDeploymentId === deploymentId;
 
 	return (
 		<div className="space-y-6">
@@ -343,7 +360,9 @@ export default function DeploymentDetailPage() {
 				</div>
 			</div>
 
-			<div className="rounded-lg border bg-card p-8">
+			<div
+				className={`rounded-lg border p-8 ${isCurrent ? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30" : "bg-card"}`}
+			>
 				<div className="flex items-start justify-between mb-6">
 					<div>
 						<p className="text-sm text-muted-foreground">
@@ -359,11 +378,18 @@ export default function DeploymentDetailPage() {
 							</p>
 						)}
 					</div>
-					<div
-						className={`flex items-center gap-2 px-4 py-2 rounded-full ${statusDisplay.color} ${statusDisplay.bgColor}`}
-					>
-						<span className="text-lg">{statusDisplay.icon}</span>
-						<span className="font-semibold">{statusDisplay.label}</span>
+					<div className="flex items-center gap-2">
+						<div
+							className={`flex items-center gap-2 px-4 py-2 rounded-full ${statusDisplay.color} ${statusDisplay.bgColor}`}
+						>
+							<span className="text-lg">{statusDisplay.icon}</span>
+							<span className="font-semibold">{statusDisplay.label}</span>
+						</div>
+						{isCurrent && (
+							<span className="inline-flex items-center gap-1 rounded-full px-4 py-2 text-sm font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+								Production
+							</span>
+						)}
 					</div>
 				</div>
 

@@ -62,6 +62,24 @@ export default function DeploymentsPage() {
 
 	const repositoryId = selectedProject?.repositoryId;
 
+	// Fetch project to get latest latestDeploymentId
+	const { data: projectData, refetch: refetchProject } = api.useQuery(
+		"get",
+		"/projects/{id}",
+		{
+			params: {
+				path: {
+					id: projectId,
+				},
+			},
+		},
+		{
+			refetchInterval: 5000,
+		},
+	);
+
+	const latestDeploymentId = projectData?.project.latestDeploymentId;
+
 	// Fetch deployments with auto-refresh every 5s
 	const { data, isLoading, refetch } = api.useQuery(
 		"get",
@@ -141,7 +159,7 @@ export default function DeploymentsPage() {
 				},
 			});
 
-			await refetch();
+			await Promise.all([refetch(), refetchProject()]);
 		} catch (error) {
 			console.error("Failed to rollback deployment:", error);
 		} finally {
@@ -258,11 +276,12 @@ export default function DeploymentsPage() {
 							deployment.status === "failure" ||
 							deployment.status === "success";
 						const canRollback = deployment.status === "success";
+						const isCurrent = deployment.id === latestDeploymentId;
 
 						return (
 							<div
 								key={deployment.id}
-								className="rounded-lg border bg-card p-6"
+								className={`rounded-lg border p-6 ${isCurrent ? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30" : "bg-card"}`}
 							>
 								<div className="flex items-start justify-between">
 									<div className="flex-1 flex flex-col min-w-0">
@@ -273,6 +292,11 @@ export default function DeploymentsPage() {
 												<span>{statusDisplay.icon}</span>
 												{statusDisplay.label}
 											</span>
+											{isCurrent && (
+												<span className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+													Production
+												</span>
+											)}
 											<span className="text-sm font-mono text-muted-foreground">
 												{deployment.commitSha.substring(0, 7)}
 											</span>

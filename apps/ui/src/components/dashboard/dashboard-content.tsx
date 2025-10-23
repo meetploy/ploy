@@ -121,6 +121,11 @@ export function DashboardContent({
 		: "Never";
 	const lastBuildStatus = lastDeployment?.status || "N/A";
 
+	const currentDeployment = project?.latestDeploymentId
+		? deployments.find((d) => d.id === project.latestDeploymentId) ||
+			lastDeployment
+		: lastDeployment;
+
 	const getStatusDisplay = (status: string) => {
 		switch (status) {
 			case "success":
@@ -273,42 +278,45 @@ export function DashboardContent({
 						</CardContent>
 					</Card>
 
-					<Card>
+					<Card className="border-green-500/30 bg-green-50/50 dark:bg-green-950/20">
 						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">
+							<CardTitle className="text-sm font-medium flex items-center gap-2">
 								Current Deployment
+								<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+									Production
+								</span>
 							</CardTitle>
 							<GitBranch className="text-muted-foreground h-4 w-4" />
 						</CardHeader>
 						<CardContent>
-							{lastDeployment ? (
+							{currentDeployment ? (
 								<div className="space-y-2">
 									<div className="flex items-center gap-2">
 										<GitBranch className="h-3 w-3 text-muted-foreground" />
 										<span className="text-sm font-medium">
-											{lastDeployment.branch}
+											{currentDeployment.branch}
 										</span>
 									</div>
 									<div className="flex items-center gap-2">
 										<GitCommit className="h-3 w-3 text-muted-foreground" />
 										{repository?.url ? (
 											<a
-												href={`${repository.url}/commit/${lastDeployment.commitSha}`}
+												href={`${repository.url}/commit/${currentDeployment.commitSha}`}
 												target="_blank"
 												rel="noopener noreferrer"
 												className="text-sm font-mono text-blue-600 hover:underline"
 											>
-												{lastDeployment.commitSha.substring(0, 7)}
+												{currentDeployment.commitSha.substring(0, 7)}
 											</a>
 										) : (
 											<span className="text-sm font-mono text-muted-foreground">
-												{lastDeployment.commitSha.substring(0, 7)}
+												{currentDeployment.commitSha.substring(0, 7)}
 											</span>
 										)}
 									</div>
-									{lastDeployment.commitMessage && (
+									{currentDeployment.commitMessage && (
 										<p className="text-xs text-muted-foreground truncate">
-											{lastDeployment.commitMessage}
+											{currentDeployment.commitMessage}
 										</p>
 									)}
 								</div>
