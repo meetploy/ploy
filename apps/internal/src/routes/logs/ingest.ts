@@ -97,6 +97,12 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 		// Resolve deployment from URL
 		const { deploymentId } = await resolveDeployment(url);
 
+		// Extract user-agent from request headers
+		const userAgent = event.event?.request?.headers?.["user-agent"];
+		const metadata = userAgent
+			? { headers: { "user-agent": userAgent } }
+			: null;
+
 		// Store logs in live_log table
 		if (event.logs && Array.isArray(event.logs)) {
 			for (const log of event.logs) {
@@ -106,7 +112,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 					requestUrl: url,
 					level: level || "log",
 					message: log.message,
-					traceEvent: event,
+					metadata,
 					timestamp: log.timestamp ? new Date(log.timestamp) : new Date(),
 				});
 			}

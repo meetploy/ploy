@@ -429,7 +429,7 @@ export const liveLog = pgTable(
 			.notNull()
 			.default("log"),
 		message: jsonb().notNull(),
-		traceEvent: jsonb(),
+		metadata: jsonb(),
 		timestamp: timestamp().notNull().defaultNow(),
 	},
 	(table) => [
