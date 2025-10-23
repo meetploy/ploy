@@ -43,6 +43,13 @@
       "when": 1761231358116,
       "tag": "1761231358_public_living_lightning",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1761236824306,
+      "tag": "1761236824_rich_mariko_yashida",
+      "breakpoints": true
     }
   ]
 }
