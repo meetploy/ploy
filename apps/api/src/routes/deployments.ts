@@ -17,6 +17,7 @@ const deploymentStatusSchema = z.enum([
 	"uploading",
 	"success",
 	"failure",
+	"timeout",
 ]);
 
 const deploymentRepositorySchema = z.object({

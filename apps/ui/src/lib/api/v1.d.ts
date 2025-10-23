@@ -1154,7 +1154,7 @@ export interface paths {
                                 commitMessage: string | null;
                                 branch: string;
                                 /** @enum {string} */
-                                status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure";
+                                status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure" | "timeout";
                                 errorMessage: string | null;
                                 filesProcessed: number;
                                 uploadedFiles: number;
@@ -1229,7 +1229,7 @@ export interface paths {
                                 commitMessage: string | null;
                                 branch: string;
                                 /** @enum {string} */
-                                status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure";
+                                status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure" | "timeout";
                                 errorMessage: string | null;
                                 filesProcessed: number;
                                 uploadedFiles: number;
@@ -1731,7 +1731,7 @@ export interface paths {
                                 latestDeployment?: {
                                     id: string;
                                     /** @enum {string} */
-                                    status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure";
+                                    status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure" | "timeout";
                                     url: string;
                                     createdAt: string;
                                 } | null;

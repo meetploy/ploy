@@ -24,6 +24,13 @@ const getStatusDisplay = (status: string) => {
 				label: "Failed",
 				icon: "✗",
 			};
+		case "timeout":
+			return {
+				color:
+					"bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200",
+				label: "Timeout",
+				icon: "⏱",
+			};
 		case "pending":
 		case "syncing":
 		case "building":
@@ -274,7 +281,8 @@ export default function DeploymentsPage() {
 						const isRollingBack = rollingBackDeployments.has(deployment.id);
 						const canRetry =
 							deployment.status === "failure" ||
-							deployment.status === "success";
+							deployment.status === "success" ||
+							deployment.status === "timeout";
 						const canRollback = deployment.status === "success";
 						const isCurrent = deployment.id === latestDeploymentId;
 
