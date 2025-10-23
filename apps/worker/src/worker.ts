@@ -12,6 +12,7 @@ import {
 	db,
 	eq,
 	getGitHubToken,
+	inArray,
 	lt,
 	tables,
 } from "@ploy/db";
@@ -512,6 +513,88 @@ export async function releaseLock(key: string): Promise<void> {
 	await db.delete(tables.lock).where(eq(tables.lock.key, key));
 }
 
+export async function checkDeploymentTimeouts(): Promise<void> {
+	try {
+		const now = new Date();
+		const twentyMinutesAgo = new Date(now.getTime() - 20 * 60 * 1000);
+		const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
+		const buildingDeployments = await db
+			.select()
+			.from(tables.deployment)
+			.where(
+				and(
+					inArray(tables.deployment.status, [
+						"syncing",
+						"building",
+						"uploading",
+					]),
+					lt(tables.deployment.createdAt, twentyMinutesAgo),
+				),
+			);
+
+		const pendingDeployments = await db
+			.select()
+			.from(tables.deployment)
+			.where(
+				and(
+					eq(tables.deployment.status, "pending"),
+					lt(tables.deployment.createdAt, twentyFourHoursAgo),
+				),
+			);
+
+		const timedOutDeployments = [...buildingDeployments, ...pendingDeployments];
+
+		if (timedOutDeployments.length === 0) {
+			return;
+		}
+
+		logger.info("Found timed out deployments", {
+			count: timedOutDeployments.length,
+		});
+
+		for (const deployment of timedOutDeployments) {
+			const timeoutDuration =
+				deployment.status === "pending"
+					? "24 hours"
+					: deployment.status === "syncing" ||
+						  deployment.status === "building" ||
+						  deployment.status === "uploading"
+						? "20 minutes"
+						: "an unknown period";
+
+			await db
+				.update(tables.deployment)
+				.set({
+					status: "timeout",
+					errorMessage: `Deployment timed out after ${timeoutDuration}`,
+					completedAt: now,
+				})
+				.where(
+					and(
+						eq(tables.deployment.id, deployment.id),
+						inArray(tables.deployment.status, [
+							"syncing",
+							"building",
+							"uploading",
+							"pending",
+						]),
+					),
+				);
+
+			logger.info("Marked deployment as timed out", {
+				deploymentId: deployment.id,
+				status: deployment.status,
+			});
+		}
+	} catch (error) {
+		logger.error(
+			"Error checking deployment timeouts",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
+
 export async function processQueue(): Promise<void> {
 	try {
 		const messages = await consumeFromQueue(DEPLOYMENT_QUEUE);
@@ -548,6 +631,7 @@ let isWorkerRunning = false;
 let shouldStop = false;
 let minutelyIntervalId: NodeJS.Timeout | null = null;
 let aggregatedIntervalId: NodeJS.Timeout | null = null;
+let timeoutCheckIntervalId: NodeJS.Timeout | null = null;
 
 export async function startWorker() {
 	if (isWorkerRunning) {
@@ -558,6 +642,27 @@ export async function startWorker() {
 	isWorkerRunning = true;
 	shouldStop = false;
 	logger.info("Starting worker application...");
+
+	try {
+		await checkDeploymentTimeouts();
+		logger.info("Initial timeout check completed successfully");
+	} catch (error) {
+		logger.error(
+			"Initial timeout check failed",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+
+	timeoutCheckIntervalId = setInterval(() => {
+		checkDeploymentTimeouts().catch((error) => {
+			logger.error(
+				"Error in timeout checker",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+		});
+	}, 60000);
+
+	logger.info("Timeout checker started");
 
 	// eslint-disable-next-line no-unmodified-loop-condition
 	while (!shouldStop) {
@@ -606,6 +711,12 @@ export async function stopWorker(): Promise<void> {
 		clearInterval(aggregatedIntervalId);
 		aggregatedIntervalId = null;
 		logger.info("Aggregated statistics calculator stopped");
+	}
+
+	if (timeoutCheckIntervalId) {
+		clearInterval(timeoutCheckIntervalId);
+		timeoutCheckIntervalId = null;
+		logger.info("Timeout checker stopped");
 	}
 
 	const pollInterval = 100;

@@ -40,6 +40,7 @@ const projectSchema = z.object({
 				"uploading",
 				"success",
 				"failure",
+				"timeout",
 			]),
 			url: z.string(),
 			createdAt: z.date(),
