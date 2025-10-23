@@ -3,7 +3,16 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
-import { and, db, desc, eq, gte, sql, tables } from "@ploy/db";
+import {
+	and,
+	db,
+	DeploymentStatus,
+	desc,
+	eq,
+	gte,
+	sql,
+	tables,
+} from "@ploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -320,7 +329,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 		where: {
 			projectId: deployment.projectId,
 			branch: deployment.branch,
-			status: "success",
+			status: DeploymentStatus.SUCCESS,
 		},
 		orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
 	});
@@ -522,7 +531,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 			commitSha: deployment.commitSha,
 			commitMessage: deployment.commitMessage,
 			branch: deployment.branch,
-			status: "pending",
+			status: DeploymentStatus.PENDING,
 			url: deploymentUrl,
 		})
 		.returning();
@@ -571,7 +580,7 @@ deployments.openapi(rollbackDeploymentRoute, async (c) => {
 	}
 
 	// Verify deployment is successful
-	if (deployment.status !== "success") {
+	if (deployment.status !== DeploymentStatus.SUCCESS) {
 		throw new HTTPException(400, {
 			message: "Can only rollback to successful deployments",
 		});

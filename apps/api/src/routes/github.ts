@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
-import { and, db, eq, getGitHubToken, tables } from "@ploy/db";
+import { and, db, eq, getGitHubToken, ProjectStatus, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
@@ -51,7 +51,8 @@ github.get("/repositories", async (c) => {
 					updated_at: repo.updatedAt.toISOString(),
 					pushed_at: repo.pushedAt?.toISOString() || null,
 					connected:
-						repo.projects && repo.projects.some((p) => p.status === "active"),
+						repo.projects &&
+						repo.projects.some((p) => p.status === ProjectStatus.ACTIVE),
 				})),
 				total: filteredRepos.length,
 				page,
@@ -94,7 +95,7 @@ github.get("/repositories", async (c) => {
 			.where(
 				and(
 					eq(tables.repository.userId, user!.id),
-					eq(tables.project.status, "active"),
+					eq(tables.project.status, ProjectStatus.ACTIVE),
 				),
 			);
 

@@ -10,10 +10,18 @@ import {
 } from "@/services/deployment.js";
 
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
-import { db, eq, getGitHubToken, tables } from "@ploy/db";
+import {
+	db,
+	eq,
+	getGitHubToken,
+	OrganizationStatus,
+	ProjectStatus,
+	tables,
+} from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
+import type { ProjectKind, ProjectVisibility } from "@ploy/db";
 
 export const projects = new OpenAPIHono<ServerTypes>();
 
@@ -27,7 +35,7 @@ const projectSchema = z.object({
 	repositoryId: z.string().nullable(),
 	description: z.string().nullable(),
 	visibility: z.enum(["public", "private"]),
-	status: z.enum(["active", "inactive", "deleted"]).nullable(),
+	status: z.enum(["active", "inactive", "deleted"]),
 	kind: z.enum(["static", "dynamic"]),
 	deploymentUrl: z.string(),
 	latestDeploymentId: z.string().nullable(),
@@ -171,7 +179,7 @@ projects.openapi(getProject, async (c) => {
 		},
 	});
 
-	if (!project || project.status === "deleted") {
+	if (!project || project.status === ProjectStatus.DELETED) {
 		throw new HTTPException(404, {
 			message: "Project not found",
 		});
@@ -217,7 +225,7 @@ projects.openapi(updateProject, async (c) => {
 		},
 	});
 
-	if (!project || project.status === "deleted") {
+	if (!project || project.status === ProjectStatus.DELETED) {
 		throw new HTTPException(404, {
 			message: "Project not found",
 		});
@@ -377,7 +385,7 @@ projects.openapi(createProject, async (c) => {
 
 	if (
 		!userOrganization ||
-		userOrganization.organization?.status === "deleted"
+		userOrganization.organization?.status === OrganizationStatus.DELETED
 	) {
 		throw new HTTPException(403, {
 			message: "You do not have access to this organization",
@@ -391,7 +399,7 @@ projects.openapi(createProject, async (c) => {
 				eq: organizationId,
 			},
 			status: {
-				ne: "deleted",
+				ne: ProjectStatus.DELETED,
 			},
 		},
 	});
@@ -436,7 +444,7 @@ projects.openapi(createProject, async (c) => {
 					eq: repository.id,
 				},
 				status: {
-					ne: "deleted",
+					ne: ProjectStatus.DELETED,
 				},
 			},
 		});
@@ -469,7 +477,7 @@ projects.openapi(createProject, async (c) => {
 			organizationId,
 			repositoryId: internalRepositoryId,
 			description: description || null,
-			visibility,
+			visibility: visibility as ProjectVisibility,
 			deploymentUrl,
 		})
 		.returning();
@@ -623,7 +631,7 @@ projects.openapi(deleteProject, async (c) => {
 		},
 	});
 
-	if (!project || project.status === "deleted") {
+	if (!project || project.status === ProjectStatus.DELETED) {
 		throw new HTTPException(404, {
 			message: "Project not found",
 		});
@@ -632,7 +640,7 @@ projects.openapi(deleteProject, async (c) => {
 	await db
 		.update(tables.project)
 		.set({
-			status: "deleted",
+			status: ProjectStatus.DELETED,
 		})
 		.where(eq(tables.project.id, id));
 
@@ -731,7 +739,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 
 	if (
 		!userOrganization ||
-		userOrganization.organization?.status === "deleted"
+		userOrganization.organization?.status === OrganizationStatus.DELETED
 	) {
 		throw new HTTPException(403, {
 			message: "You do not have access to this organization",
@@ -854,7 +862,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 				eq: repository.id,
 			},
 			status: {
-				ne: "deleted",
+				ne: ProjectStatus.DELETED,
 			},
 		},
 	});
@@ -872,7 +880,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 				eq: organizationId,
 			},
 			status: {
-				ne: "deleted",
+				ne: ProjectStatus.DELETED,
 			},
 		},
 	});
@@ -897,8 +905,8 @@ projects.openapi(createDocumentationProject, async (c) => {
 			organizationId,
 			repositoryId: repository.id, // Use our internal repository ID
 			description: description || null,
-			visibility,
-			kind,
+			visibility: visibility as ProjectVisibility,
+			kind: kind as ProjectKind,
 			deploymentUrl,
 		})
 		.returning();

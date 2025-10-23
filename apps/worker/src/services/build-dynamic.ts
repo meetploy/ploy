@@ -4,12 +4,12 @@ import { join } from "path";
 import { execStream } from "@/utils/exec-stream.js";
 import { detectPackageManager } from "@/utils/lockfile-detector.js";
 
-import { db, eq, getGitHubToken, tables } from "@ploy/db";
+import { db, DeploymentLogLevel, eq, getGitHubToken, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 async function addLogEntry(
 	deploymentId: string,
-	level: "info" | "error" | "warning",
+	level: DeploymentLogLevel,
 	message: string,
 	command?: string,
 ): Promise<void> {
@@ -61,7 +61,7 @@ export async function modifyNextConfigForStandalone(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			"info",
+			DeploymentLogLevel.INFO,
 			"Modifying next.config to set output: 'standalone'...",
 		);
 	}
@@ -116,7 +116,7 @@ export async function modifyNextConfigForStandalone(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				"next.config modified successfully",
 			);
 		}
@@ -146,7 +146,7 @@ async function cloneRepository(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			"info",
+			DeploymentLogLevel.INFO,
 			`Cloning repository (branch: ${branch})...`,
 		);
 	}
@@ -170,7 +170,7 @@ async function cloneRepository(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			"info",
+			DeploymentLogLevel.INFO,
 			`Repository cloned in ${cloneDuration}ms`,
 			"git clone",
 		);
@@ -258,7 +258,7 @@ export default defineCloudflareConfig({});
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				`Installing dependencies with ${packageManager.name}...`,
 			);
 		}
@@ -284,7 +284,7 @@ export default defineCloudflareConfig({});
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				`Dependencies installed in ${installDuration}ms`,
 				packageManager.installCommand,
 			);
@@ -301,7 +301,7 @@ export default defineCloudflareConfig({});
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				"Adding @opennextjs/cloudflare...",
 			);
 		}
@@ -327,7 +327,7 @@ export default defineCloudflareConfig({});
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				`@opennextjs/cloudflare added in ${addDuration}ms`,
 				addCommand,
 			);
@@ -349,7 +349,11 @@ export default defineCloudflareConfig({});
 					: "pnpm next build";
 
 		if (deploymentId) {
-			await addLogEntry(deploymentId, "info", "Running next build...");
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				"Running next build...",
+			);
 		}
 
 		logger.info("Running next build", {
@@ -377,7 +381,7 @@ export default defineCloudflareConfig({});
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				`Next build completed in ${nextBuildDuration}ms`,
 				nextBuildCommand,
 			);
@@ -398,7 +402,7 @@ export default defineCloudflareConfig({});
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
-					"info",
+					DeploymentLogLevel.INFO,
 					`.next directory size: ${sizeOutput}`,
 					duCommand,
 				);
@@ -416,7 +420,7 @@ export default defineCloudflareConfig({});
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				"Running opennextjs-cloudflare build...",
 			);
 		}
@@ -446,7 +450,7 @@ export default defineCloudflareConfig({});
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				"info",
+				DeploymentLogLevel.INFO,
 				`Build completed in ${buildDuration}ms`,
 				buildCommand,
 			);

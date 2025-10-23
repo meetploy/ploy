@@ -1,17 +1,37 @@
 import type {
 	Organization as DbOrganization,
+	OrganizationStatus,
+	OrganizationPlan,
 	Project as DbProject,
+	ProjectStatus,
+	ProjectVisibility,
+	ProjectKind,
 	Repository as DbRepository,
+	RepositoryStatus,
 	User as DbUser,
 } from "@ploy/db";
 
-type SerializeDate<T> = T extends Date
+type SerializeEnum<T> = T extends OrganizationStatus
+	? `${OrganizationStatus}`
+	: T extends OrganizationPlan
+		? `${OrganizationPlan}`
+		: T extends ProjectStatus
+			? `${ProjectStatus}`
+			: T extends ProjectVisibility
+				? `${ProjectVisibility}`
+				: T extends ProjectKind
+					? `${ProjectKind}`
+					: T extends RepositoryStatus
+						? `${RepositoryStatus}`
+						: T;
+
+type Serialize<T> = T extends Date
 	? string
 	: T extends object
-		? { [K in keyof T]: SerializeDate<T[K]> }
-		: T;
+		? { [K in keyof T]: Serialize<T[K]> }
+		: SerializeEnum<T>;
 
-export type Organization = SerializeDate<DbOrganization>;
-export type Project = SerializeDate<DbProject>;
-export type Repository = SerializeDate<DbRepository>;
-export type User = SerializeDate<DbUser> & { hasOrganization: boolean };
+export type Organization = Serialize<DbOrganization>;
+export type Project = Serialize<DbProject>;
+export type Repository = Serialize<DbRepository>;
+export type User = Serialize<DbUser> & { hasOrganization: boolean };

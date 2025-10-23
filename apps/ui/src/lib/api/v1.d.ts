@@ -547,8 +547,8 @@ export interface paths {
                                 description: string | null;
                                 /** @enum {string} */
                                 visibility: "public" | "private";
-                                /** @enum {string|null} */
-                                status: "active" | "inactive" | "deleted" | null;
+                                /** @enum {string} */
+                                status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
@@ -648,8 +648,8 @@ export interface paths {
                                 description: string | null;
                                 /** @enum {string} */
                                 visibility: "public" | "private";
-                                /** @enum {string|null} */
-                                status: "active" | "inactive" | "deleted" | null;
+                                /** @enum {string} */
+                                status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
@@ -730,8 +730,8 @@ export interface paths {
                                 description: string | null;
                                 /** @enum {string} */
                                 visibility: "public" | "private";
-                                /** @enum {string|null} */
-                                status: "active" | "inactive" | "deleted" | null;
+                                /** @enum {string} */
+                                status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
@@ -818,8 +818,8 @@ export interface paths {
                                 description: string | null;
                                 /** @enum {string} */
                                 visibility: "public" | "private";
-                                /** @enum {string|null} */
-                                status: "active" | "inactive" | "deleted" | null;
+                                /** @enum {string} */
+                                status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
@@ -1633,8 +1633,8 @@ export interface paths {
                                 createdAt: string;
                                 updatedAt: string;
                                 name: string;
-                                /** @enum {string|null} */
-                                status: "active" | "inactive" | "deleted" | null;
+                                /** @enum {string} */
+                                status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                             }[];
@@ -1671,8 +1671,8 @@ export interface paths {
                                 createdAt: string;
                                 updatedAt: string;
                                 name: string;
-                                /** @enum {string|null} */
-                                status: "active" | "inactive" | "deleted" | null;
+                                /** @enum {string} */
+                                status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                             };
@@ -1722,8 +1722,8 @@ export interface paths {
                                 description: string | null;
                                 /** @enum {string} */
                                 visibility: "public" | "private";
-                                /** @enum {string|null} */
-                                status: "active" | "inactive" | "deleted" | null;
+                                /** @enum {string} */
+                                status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
@@ -1837,8 +1837,8 @@ export interface paths {
                                 createdAt: string;
                                 updatedAt: string;
                                 name: string;
-                                /** @enum {string|null} */
-                                status: "active" | "inactive" | "deleted" | null;
+                                /** @enum {string} */
+                                status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                             };

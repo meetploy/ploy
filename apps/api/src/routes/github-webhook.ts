@@ -5,7 +5,16 @@ import { Webhooks } from "@octokit/webhooks";
 import { createPendingDeployment } from "@/services/deployment.js";
 
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
-import { and, db, eq, getGitHubToken, tables } from "@ploy/db";
+import {
+	and,
+	db,
+	DeploymentStatus,
+	eq,
+	getGitHubToken,
+	ProjectStatus,
+	RepositoryStatus,
+	tables,
+} from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
@@ -143,7 +152,7 @@ async function upsertRepository(
 		sshUrl: repoData.ssh_url || `git@github.com:${repoData.full_name}.git`,
 		pushedAt: repoData.pushed_at ? new Date(repoData.pushed_at) : null,
 		userId,
-		status: "active" as const,
+		status: RepositoryStatus.ACTIVE,
 		lastSyncAt: new Date(),
 	};
 
@@ -368,7 +377,7 @@ githubWebhook.post("/webhook", async (c) => {
 							await db
 								.update(tables.repository)
 								.set({
-									status: "removed",
+									status: RepositoryStatus.REMOVED,
 									lastSyncAt: new Date(),
 									githubInstallationId: null,
 								})
@@ -478,7 +487,7 @@ githubWebhook.post("/webhook", async (c) => {
 						await db
 							.update(tables.repository)
 							.set({
-								status: "removed",
+								status: RepositoryStatus.REMOVED,
 								lastSyncAt: new Date(),
 								githubInstallationId: null,
 							})
@@ -575,7 +584,7 @@ githubWebhook.post("/webhook", async (c) => {
 						.where(
 							and(
 								eq(tables.project.repositoryId, repositoryId),
-								eq(tables.project.status, "active"),
+								eq(tables.project.status, ProjectStatus.ACTIVE),
 							),
 						)
 						.limit(1);
@@ -660,7 +669,7 @@ githubWebhook.post("/webhook", async (c) => {
 									await db
 										.update(tables.deployment)
 										.set({
-											status: "failure",
+											status: DeploymentStatus.FAILURE,
 											errorMessage:
 												error instanceof Error ? error.message : String(error),
 											completedAt: new Date(),
