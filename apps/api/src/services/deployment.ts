@@ -5,7 +5,7 @@ import {
 	NumberDictionary,
 } from "unique-names-generator";
 
-import { db, tables } from "@ploy/db";
+import { db, DeploymentStatus, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 export function generateDeploymentUrl(): string {
@@ -76,7 +76,7 @@ export async function createPendingDeployment(
 				commitSha,
 				commitMessage: commitMessage || null,
 				branch,
-				status: "pending",
+				status: DeploymentStatus.PENDING,
 				url: deploymentUrl,
 				startedAt: new Date(),
 			})

@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db, eq, OrganizationStatus, tables } from "@ploy/db";
+import { db, eq, OrganizationStatus, ProjectStatus, tables } from "@ploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -157,7 +157,7 @@ organization.openapi(getProjects, async (c) => {
 				eq: id,
 			},
 			status: {
-				ne: "deleted",
+				ne: ProjectStatus.DELETED,
 			},
 		},
 		with: {

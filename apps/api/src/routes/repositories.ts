@@ -5,6 +5,7 @@ import { db, eq, and, desc, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
+import type { RepositoryStatus } from "@ploy/db";
 
 export const repositories = new OpenAPIHono<ServerTypes>();
 
@@ -78,11 +79,7 @@ repositories.get("/", async (c) => {
 	const user = c.get("user");
 	const limitStr = c.req.query("limit") || "50";
 	const offsetStr = c.req.query("offset") || "0";
-	const status = c.req.query("status") as
-		| "active"
-		| "archived"
-		| "removed"
-		| undefined;
+	const status = c.req.query("status") as RepositoryStatus | undefined;
 
 	const limit = Math.min(parseInt(limitStr, 10), 100);
 	const offset = parseInt(offsetStr, 10);

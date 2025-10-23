@@ -21,6 +21,7 @@ import {
 import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
+import type { ProjectKind, ProjectVisibility } from "@ploy/db";
 
 export const projects = new OpenAPIHono<ServerTypes>();
 
@@ -476,7 +477,7 @@ projects.openapi(createProject, async (c) => {
 			organizationId,
 			repositoryId: internalRepositoryId,
 			description: description || null,
-			visibility,
+			visibility: visibility as ProjectVisibility,
 			deploymentUrl,
 		})
 		.returning();
@@ -904,8 +905,8 @@ projects.openapi(createDocumentationProject, async (c) => {
 			organizationId,
 			repositoryId: repository.id, // Use our internal repository ID
 			description: description || null,
-			visibility,
-			kind,
+			visibility: visibility as ProjectVisibility,
+			kind: kind as ProjectKind,
 			deploymentUrl,
 		})
 		.returning();
