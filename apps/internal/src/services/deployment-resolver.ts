@@ -11,21 +11,15 @@ export async function resolveDeployment(
 	try {
 		const parsedUrl = new URL(url);
 		hostname = parsedUrl.hostname;
-		logger.info("Parsed URL to hostname", { url, hostname });
 	} catch {
 		// If it's not a valid URL, assume it's already a hostname
 		hostname = url;
-		logger.info("Using URL as hostname directly", { url, hostname });
 	}
 
 	// Strip custom domain suffix if present
-	const customDomain = process.env.CUSTOM_DOMAIN;
+	const customDomain = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
 	if (customDomain && hostname.endsWith(`.${customDomain}`)) {
 		hostname = hostname.slice(0, -customDomain.length - 1);
-		logger.info("Stripped custom domain from hostname", {
-			customDomain,
-			strippedHostname: hostname,
-		});
 	}
 
 	// Check for branch format first (---) then SHA format (--)
@@ -83,8 +77,6 @@ export async function resolveDeployment(
 		};
 	} else {
 		// exact format; production deployment - get latest successful deployment
-		logger.info("Looking for production deployment", { hostname });
-
 		const project = await db.query.project.findFirst({
 			where: { deploymentUrl: hostname },
 		});
@@ -95,11 +87,6 @@ export async function resolveDeployment(
 				message: "Project not found",
 			});
 		}
-
-		logger.info("Project found", {
-			projectId: project.id,
-			deploymentUrl: project.deploymentUrl,
-		});
 
 		// Get the latest successful deployment for this project
 		const deployment = await db.query.deployment.findFirst({

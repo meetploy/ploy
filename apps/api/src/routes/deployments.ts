@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
-import { and, db, desc, eq, sql, tables } from "@ploy/db";
+import { and, db, desc, eq, gte, sql, tables } from "@ploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -167,6 +167,45 @@ const getDeploymentLogsRoute = createRoute({
 				},
 			},
 			description: "Deployment logs",
+		},
+	},
+});
+
+const liveLogSchema = z.object({
+	id: z.string(),
+	createdAt: z.string(),
+	requestUrl: z.string(),
+	level: z.enum(["log", "warn", "error", "info", "debug"]),
+	message: z.any(),
+	timestamp: z.string(),
+});
+
+const getLiveLogsRoute = createRoute({
+	method: "get",
+	path: "/{deploymentId}/live-logs",
+	request: {
+		params: z.object({
+			deploymentId: z.string(),
+		}),
+		query: z.object({
+			limit: z.string().optional(),
+			timeRange: z
+				.enum(["1m", "30m", "1h", "4h", "12h", "24h", "7d", "30d"])
+				.optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						logs: z.array(liveLogSchema),
+						total: z.number(),
+						limit: z.number(),
+					}),
+				},
+			},
+			description: "Live runtime logs",
 		},
 	},
 });
@@ -492,5 +531,91 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 		total: Number(countResult?.count || 0),
 		limit,
 		offset,
+	});
+});
+
+deployments.openapi(getLiveLogsRoute, async (c) => {
+	const user = c.get("user");
+	const { deploymentId } = c.req.valid("param");
+	const { limit: limitStr, timeRange } = c.req.valid("query");
+
+	const limit = Math.min(parseInt(limitStr || "20", 10), 100);
+
+	// Get deployment and verify access
+	const [deployment] = await db.query.deployment.findMany({
+		where: { id: { eq: deploymentId } },
+		with: {
+			project: {
+				with: {
+					repository: true,
+				},
+			},
+		},
+		limit: 1,
+	});
+
+	if (!deployment || !deployment.project) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
+
+	// Verify user has access to this deployment's project repository
+	if (
+		deployment.project.repository &&
+		deployment.project.repository.userId !== user!.id
+	) {
+		throw new HTTPException(403, { message: "Unauthorized" });
+	}
+
+	// Calculate time threshold based on timeRange
+	let timeThreshold: Date | null = null;
+	if (timeRange) {
+		const now = new Date();
+		const timeRangeMap: Record<string, number> = {
+			"1m": 1 * 60 * 1000,
+			"30m": 30 * 60 * 1000,
+			"1h": 1 * 60 * 60 * 1000,
+			"4h": 4 * 60 * 60 * 1000,
+			"12h": 12 * 60 * 60 * 1000,
+			"24h": 24 * 60 * 60 * 1000,
+			"7d": 7 * 24 * 60 * 60 * 1000,
+			"30d": 30 * 24 * 60 * 60 * 1000,
+		};
+		const timeMs = timeRangeMap[timeRange];
+		if (timeMs) {
+			timeThreshold = new Date(now.getTime() - timeMs);
+		}
+	}
+
+	// Build where conditions
+	const conditions = [eq(tables.liveLog.deploymentId, deploymentId)];
+	if (timeThreshold) {
+		conditions.push(gte(tables.liveLog.timestamp, timeThreshold));
+	}
+
+	// Fetch logs
+	const logs = await db
+		.select()
+		.from(tables.liveLog)
+		.where(and(...conditions))
+		.orderBy(desc(tables.liveLog.timestamp))
+		.limit(limit);
+
+	// Get total count
+	const [countResult] = await db
+		.select({ count: sql<number>`count(*)` })
+		.from(tables.liveLog)
+		.where(and(...conditions));
+
+	return c.json({
+		logs: logs.map((log) => ({
+			id: log.id,
+			createdAt: log.createdAt.toISOString(),
+			requestUrl: log.requestUrl,
+			level: log.level,
+			message: log.message,
+			timestamp: log.timestamp.toISOString(),
+		})),
+		total: Number(countResult?.count || 0),
+		limit,
 	});
 });

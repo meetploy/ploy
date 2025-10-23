@@ -41,21 +41,9 @@ const ingestRoute = createRoute({
 logsRoutes.openapi(ingestRoute, async (c) => {
 	const { url, event } = c.req.valid("json");
 
-	logger.info("Ingest request received", {
-		url,
-		hasLogs: !!event.logs,
-		logCount: event.logs?.length || 0,
-	});
-
 	try {
 		// Resolve deployment from URL
-		const { projectId, deploymentId } = await resolveDeployment(url);
-
-		logger.info("Deployment resolved", {
-			url,
-			projectId,
-			deploymentId,
-		});
+		const { deploymentId } = await resolveDeployment(url);
 
 		// Store logs in live_log table
 		if (event.logs && Array.isArray(event.logs)) {
@@ -70,13 +58,6 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 				});
 			}
 		}
-
-		logger.info("Logs ingested successfully", {
-			url,
-			projectId,
-			deploymentId,
-			logCount: event.logs?.length || 0,
-		});
 
 		return c.json({ success: true });
 	} catch (error) {
