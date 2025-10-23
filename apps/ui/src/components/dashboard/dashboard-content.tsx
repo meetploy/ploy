@@ -462,7 +462,9 @@ export function DashboardContent({
 																{statusDisplay.label}
 															</span>
 															{isCurrent && (
-																<span className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+																<span
+																	className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ${getStatusDisplay("success").color}`}
+																>
 																	Production
 																</span>
 															)}
