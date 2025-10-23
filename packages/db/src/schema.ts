@@ -412,3 +412,28 @@ export const inviteCodeUsage = pgTable(
 		index("invite_code_usage_user_id_idx").on(table.userId),
 	],
 );
+
+export const liveLog = pgTable(
+	"live_log",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		deploymentId: text()
+			.notNull()
+			.references(() => deployment.id, { onDelete: "cascade" }),
+		requestUrl: text().notNull(),
+		level: text({
+			enum: ["log", "warn", "error", "info", "debug"],
+		})
+			.notNull()
+			.default("log"),
+		message: jsonb().notNull(),
+		traceEvent: jsonb(),
+		timestamp: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		index("live_log_deployment_id_idx").on(table.deploymentId),
+		index("live_log_created_at_idx").on(table.createdAt),
+		index("live_log_timestamp_idx").on(table.timestamp),
+	],
+);

@@ -95,10 +95,20 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.deployment.id,
 			to: r.deploymentLog.deploymentId,
 		}),
+		liveLogs: r.many.liveLog({
+			from: r.deployment.id,
+			to: r.liveLog.deploymentId,
+		}),
 	},
 	deploymentLog: {
 		deployment: r.one.deployment({
 			from: r.deploymentLog.deploymentId,
+			to: r.deployment.id,
+		}),
+	},
+	liveLog: {
+		deployment: r.one.deployment({
+			from: r.liveLog.deploymentId,
 			to: r.deployment.id,
 		}),
 	},
