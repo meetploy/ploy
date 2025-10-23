@@ -15,6 +15,14 @@ export default {
 				continue;
 			}
 
+			if (
+				requestUrl.startsWith("http://internal") ||
+				new URL(requestUrl).port
+			) {
+				// Skip internal requests
+				continue;
+			}
+
 			// Send logs to internal API
 			try {
 				await env.internal.fetch("http://internal/logs/ingest", {
