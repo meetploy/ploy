@@ -24,7 +24,10 @@ export interface TraceEvent {
 		};
 	};
 	outcome?: string;
-	scriptName?: string;
+	scriptName?: string | null;
 	wallTime?: number;
 	cpuTime?: number;
+	truncated?: boolean;
+	executionModel?: string;
+	diagnosticsChannelEvents?: unknown[];
 }

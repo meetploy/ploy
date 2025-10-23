@@ -11,6 +11,15 @@ import type { TraceEvent } from "@ploy/shared";
 
 export const logsRoutes = new OpenAPIHono();
 
+logsRoutes.onError((err, c) => {
+	logger.error("Error in logs routes", {
+		error: err.message,
+		path: c.req.path,
+		method: c.req.method,
+	});
+	throw err;
+});
+
 const traceEventSchema = z.object({
 	logs: z
 		.array(
@@ -53,9 +62,12 @@ const traceEventSchema = z.object({
 		})
 		.optional(),
 	outcome: z.string().optional(),
-	scriptName: z.string().optional(),
+	scriptName: z.string().nullable().optional(),
 	wallTime: z.number().optional(),
 	cpuTime: z.number().optional(),
+	truncated: z.boolean().optional(),
+	executionModel: z.string().optional(),
+	diagnosticsChannelEvents: z.array(z.unknown()).optional(),
 });
 
 const ingestRoute = createRoute({
