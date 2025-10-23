@@ -259,6 +259,9 @@ importers:
       '@ploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      '@ploy/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       workerd:
         specifier: 1.20251008.0
         version: 1.20251008.0

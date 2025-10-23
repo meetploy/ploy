@@ -1361,6 +1361,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deployments/{deploymentId}/live-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: string;
+                    timeRange?: "1m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
+                };
+                header?: never;
+                path: {
+                    deploymentId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Live runtime logs */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            logs: {
+                                id: string;
+                                createdAt: string;
+                                requestUrl: string;
+                                /** @enum {string} */
+                                level: "log" | "warn" | "error" | "info" | "debug";
+                                message?: unknown;
+                                timestamp: string;
+                            }[];
+                            total: number;
+                            limit: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deployments/{deploymentId}/request-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: string;
+                    timeRange?: "1m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
+                };
+                header?: never;
+                path: {
+                    deploymentId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description HTTP request logs */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            logs: {
+                                id: string;
+                                createdAt: string;
+                                method: string;
+                                path: string;
+                                url: string;
+                                statusCode: number | null;
+                                clientIp: string | null;
+                                wallTime: number | null;
+                                cpuTime: number | null;
+                                outcome: string | null;
+                                timestamp: string;
+                            }[];
+                            total: number;
+                            limit: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/github/repositories": {
         parameters: {
             query?: never;

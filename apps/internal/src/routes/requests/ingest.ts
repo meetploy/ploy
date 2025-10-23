@@ -1,0 +1,96 @@
+import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { HTTPException } from "hono/http-exception";
+import { z } from "zod";
+
+import { resolveDeployment } from "@/services/deployment-resolver.js";
+
+import { db, requestLog } from "@ploy/db";
+import { logger } from "@ploy/logger";
+
+export const requestsRoutes = new OpenAPIHono();
+
+const ingestRoute = createRoute({
+	method: "post",
+	path: "/ingest",
+	request: {
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						url: z.string(),
+						method: z.string(),
+						headers: z.record(z.string()).optional(),
+						statusCode: z.number().optional(),
+						clientIp: z.string().optional(),
+						wallTime: z.number().optional(),
+						cpuTime: z.number().optional(),
+						outcome: z.string().optional(),
+						eventTimestamp: z.number().optional(),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						success: z.boolean(),
+					}),
+				},
+			},
+			description: "Request log ingestion successful",
+		},
+	},
+});
+
+requestsRoutes.openapi(ingestRoute, async (c) => {
+	const payload = c.req.valid("json");
+
+	try {
+		// Resolve deployment from URL
+		const { deploymentId } = await resolveDeployment(payload.url);
+
+		// Extract path from URL
+		const parsedUrl = new URL(payload.url);
+		const path = parsedUrl.pathname + parsedUrl.search;
+
+		// Store request log
+		await db.insert(requestLog).values({
+			deploymentId,
+			method: payload.method,
+			path,
+			url: payload.url,
+			headers: payload.headers || {},
+			statusCode: payload.statusCode,
+			clientIp: payload.clientIp,
+			wallTime: payload.wallTime,
+			cpuTime: payload.cpuTime,
+			outcome: payload.outcome,
+			timestamp: payload.eventTimestamp
+				? new Date(payload.eventTimestamp)
+				: new Date(),
+		});
+
+		return c.json({ success: true });
+	} catch (error) {
+		if (error instanceof HTTPException) {
+			logger.error("HTTPException during request log ingestion", {
+				url: payload.url,
+				status: error.status,
+				message: error.message,
+			});
+			throw error;
+		}
+
+		logger.error("Failed to ingest request log", {
+			url: payload.url,
+			error: error instanceof Error ? error.message : String(error),
+		});
+
+		throw new HTTPException(500, {
+			message: "Failed to ingest request log",
+		});
+	}
+});
