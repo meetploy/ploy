@@ -156,6 +156,13 @@ async function performDeployment(
 		})
 		.where(eq(tables.deployment.id, deploymentId));
 
+	await db
+		.update(tables.project)
+		.set({
+			latestDeploymentId: deploymentId,
+		})
+		.where(eq(tables.project.id, projectId));
+
 	return {
 		uploadedFiles: uploadResult.uploadedFiles,
 		baseUrl: uploadResult.baseUrl,

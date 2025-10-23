@@ -1,7 +1,7 @@
 "use client";
 
 import { formatDuration, intervalToDuration } from "date-fns";
-import { ArrowLeft, ExternalLink, RotateCw } from "lucide-react";
+import { ArrowLeft, ExternalLink, RotateCw, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -58,6 +58,8 @@ export default function DeploymentDetailPage() {
 	const projectId = params.projectId as string;
 	const deploymentId = params.deploymentId as string;
 	const [isRetrying, setIsRetrying] = useState(false);
+	const [isRollingBack, setIsRollingBack] = useState(false);
+	const [showRollbackConfirm, setShowRollbackConfirm] = useState(false);
 	const [liveLogsTimeRange, setLiveLogsTimeRange] = useState<
 		TimeRange | undefined
 	>(undefined);
@@ -89,6 +91,22 @@ export default function DeploymentDetailPage() {
 					status === "uploading";
 				return isInProgress ? 1000 : false;
 			},
+		},
+	);
+
+	// Fetch project to get latestDeploymentId
+	const { data: projectData } = api.useQuery(
+		"get",
+		"/projects/{id}",
+		{
+			params: {
+				path: {
+					id: projectId,
+				},
+			},
+		},
+		{
+			refetchInterval: 5000,
 		},
 	);
 
@@ -159,6 +177,11 @@ export default function DeploymentDetailPage() {
 		"/deployments/{deploymentId}/retry",
 	);
 
+	const rollbackMutation = api.useMutation(
+		"post",
+		"/deployments/{deploymentId}/rollback",
+	);
+
 	useEffect(() => {
 		if (liveLogsContainerRef.current && liveLogsData?.logs.length) {
 			liveLogsContainerRef.current.scrollTop =
@@ -202,6 +225,26 @@ export default function DeploymentDetailPage() {
 		}
 	};
 
+	const handleRollback = async () => {
+		setIsRollingBack(true);
+		setShowRollbackConfirm(false);
+
+		try {
+			await rollbackMutation.mutateAsync({
+				params: {
+					path: {
+						deploymentId,
+					},
+				},
+			});
+
+			router.push(`/dashboard/${orgId}/${projectId}`);
+		} catch (error) {
+			console.error("Failed to rollback deployment:", error);
+			setIsRollingBack(false);
+		}
+	};
+
 	if (isLoading) {
 		return (
 			<div className="space-y-6">
@@ -242,9 +285,43 @@ export default function DeploymentDetailPage() {
 	const statusDisplay = getStatusDisplay(deployment.status);
 	const canRetry =
 		deployment.status === "failure" || deployment.status === "success";
+	const canRollback = deployment.status === "success";
+	const isCurrent = projectData?.project.latestDeploymentId === deploymentId;
 
 	return (
 		<div className="space-y-6">
+			{showRollbackConfirm && (
+				<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+					<div className="bg-card border rounded-lg p-6 max-w-md mx-4">
+						<h2 className="text-lg font-bold mb-2">Confirm Rollback</h2>
+						<p className="text-sm text-muted-foreground mb-4">
+							Are you sure you want to rollback production to this deployment?
+							This will make this deployment the active production deployment.
+						</p>
+						<div className="flex gap-3 justify-end">
+							<Button
+								variant="outline"
+								size="sm"
+								onClick={() => setShowRollbackConfirm(false)}
+								disabled={isRollingBack}
+							>
+								Cancel
+							</Button>
+							<Button
+								variant="destructive"
+								size="sm"
+								onClick={handleRollback}
+								disabled={isRollingBack}
+							>
+								<Undo2
+									className={`mr-2 h-4 w-4 ${isRollingBack ? "animate-spin" : ""}`}
+								/>
+								{isRollingBack ? "Rolling back..." : "Rollback"}
+							</Button>
+						</div>
+					</div>
+				</div>
+			)}
 			<div className="flex items-center justify-between mb-4">
 				<div className="flex items-center gap-4">
 					<Button asChild variant="outline" size="sm">
@@ -255,22 +332,37 @@ export default function DeploymentDetailPage() {
 					</Button>
 					<h1 className="text-2xl font-bold">Build Details</h1>
 				</div>
-				{canRetry && (
-					<Button
-						variant="default"
-						size="sm"
-						disabled={isRetrying}
-						onClick={handleRetry}
-					>
-						<RotateCw
-							className={`mr-2 h-4 w-4 ${isRetrying ? "animate-spin" : ""}`}
-						/>
-						Retry Deployment
-					</Button>
-				)}
+				<div className="flex gap-2">
+					{canRollback && (
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={isRollingBack}
+							onClick={() => setShowRollbackConfirm(true)}
+						>
+							<Undo2 className="mr-2 h-4 w-4" />
+							Rollback to This
+						</Button>
+					)}
+					{canRetry && (
+						<Button
+							variant="default"
+							size="sm"
+							disabled={isRetrying}
+							onClick={handleRetry}
+						>
+							<RotateCw
+								className={`mr-2 h-4 w-4 ${isRetrying ? "animate-spin" : ""}`}
+							/>
+							Retry Deployment
+						</Button>
+					)}
+				</div>
 			</div>
 
-			<div className="rounded-lg border bg-card p-8">
+			<div
+				className={`rounded-lg border p-8 ${isCurrent ? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30" : "bg-card"}`}
+			>
 				<div className="flex items-start justify-between mb-6">
 					<div>
 						<p className="text-sm text-muted-foreground">
@@ -286,11 +378,18 @@ export default function DeploymentDetailPage() {
 							</p>
 						)}
 					</div>
-					<div
-						className={`flex items-center gap-2 px-4 py-2 rounded-full ${statusDisplay.color} ${statusDisplay.bgColor}`}
-					>
-						<span className="text-lg">{statusDisplay.icon}</span>
-						<span className="font-semibold">{statusDisplay.label}</span>
+					<div className="flex items-center gap-2">
+						<div
+							className={`flex items-center gap-2 px-4 py-2 rounded-full ${statusDisplay.color} ${statusDisplay.bgColor}`}
+						>
+							<span className="text-lg">{statusDisplay.icon}</span>
+							<span className="font-semibold">{statusDisplay.label}</span>
+						</div>
+						{isCurrent && (
+							<span className="inline-flex items-center gap-1 rounded-full px-4 py-2 text-sm font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+								Production
+							</span>
+						)}
 					</div>
 				</div>
 

@@ -45,6 +45,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.deployment.projectId,
 		}),
+		latestDeployment: r.one.deployment({
+			from: r.project.latestDeploymentId,
+			to: r.deployment.id,
+		}),
 	},
 	passkey: {
 		user: r.one.user({
