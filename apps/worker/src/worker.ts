@@ -18,6 +18,7 @@ import {
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
+import { updatePrComment } from "@ploy/tools";
 
 import {
 	buildDynamicDocumentation,
@@ -72,85 +73,6 @@ async function createCommitStatus(
 			error instanceof Error ? error : new Error(String(error)),
 		);
 		throw error;
-	}
-}
-
-function formatPrCommentBody(
-	state: "pending" | "success" | "failure",
-	branchPreviewUrl: string,
-	shaPreviewUrl: string,
-): string {
-	let emoji: string;
-	let statusText: string;
-
-	switch (state) {
-		case "pending":
-			emoji = "🚀";
-			statusText = "Deploying preview...";
-			break;
-		case "success":
-			emoji = "✅";
-			statusText = "Deployment successful!";
-			break;
-		case "failure":
-			emoji = "❌";
-			statusText = "Deployment failed";
-			break;
-	}
-
-	return `## ${emoji} ${statusText}
-
-### Preview URLs
-- **Branch Preview:** [${branchPreviewUrl}](https://${branchPreviewUrl})
-- **Commit Preview:** [${shaPreviewUrl}](https://${shaPreviewUrl})
-
----
-*Deployed with [Ploy](https://github.com)*`;
-}
-
-async function updatePrComment(
-	octokit: Octokit,
-	owner: string,
-	repo: string,
-	deploymentId: string,
-	state: "pending" | "success" | "failure",
-	branchPreviewUrl: string,
-	shaPreviewUrl: string,
-): Promise<void> {
-	try {
-		const [prComment] = await db.query.githubPrComment.findMany({
-			where: {
-				deploymentId: { eq: deploymentId },
-			},
-			limit: 1,
-		});
-
-		if (!prComment) {
-			logger.debug("No PR comment found for deployment", { deploymentId });
-			return;
-		}
-
-		const body = formatPrCommentBody(state, branchPreviewUrl, shaPreviewUrl);
-
-		await octokit.rest.issues.updateComment({
-			owner,
-			repo,
-			comment_id: prComment.commentId,
-			body,
-		});
-
-		logger.info("Updated PR comment", {
-			owner,
-			repo,
-			deploymentId,
-			commentId: prComment.commentId,
-			state,
-		});
-	} catch (error) {
-		logger.error(
-			"Failed to update PR comment",
-			error instanceof Error ? error : new Error(String(error)),
-		);
 	}
 }
 

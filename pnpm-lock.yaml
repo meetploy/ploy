@@ -137,6 +137,9 @@ importers:
       '@ploy/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@ploy/tools':
+        specifier: workspace:*
+        version: link:../../packages/tools
       bcrypt-ts:
         specifier: 7.0.0
         version: 7.0.0
@@ -534,6 +537,9 @@ importers:
       '@ploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      '@ploy/tools':
+        specifier: workspace:*
+        version: link:../../packages/tools
       zod:
         specifier: 3.25.75
         version: 3.25.75
@@ -632,6 +638,18 @@ importers:
       zod:
         specifier: 3.25.75
         version: 3.25.75
+
+  packages/tools:
+    dependencies:
+      '@octokit/rest':
+        specifier: 22.0.0
+        version: 22.0.0
+      '@ploy/db':
+        specifier: workspace:*
+        version: link:../db
+      '@ploy/logger':
+        specifier: workspace:*
+        version: link:../logger
 
 packages:
 
