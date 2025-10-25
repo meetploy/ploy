@@ -1,3 +1,4 @@
+import { createAppAuth } from "@octokit/auth-app";
 import { and, eq } from "drizzle-orm";
 
 import { logger } from "@ploy/logger";
@@ -124,6 +125,68 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 	} catch (error) {
 		logger.error(
 			"Failed to get GitHub token",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return null;
+	}
+}
+
+export async function getGitHubAppInstallationToken(
+	repositoryId: string,
+): Promise<string | null> {
+	try {
+		const repository = await db.query.repository.findFirst({
+			where: {
+				id: {
+					eq: repositoryId,
+				},
+			},
+		});
+
+		if (!repository?.githubInstallationId) {
+			logger.error("No GitHub installation found for repository", {
+				repositoryId,
+			});
+			return null;
+		}
+
+		const installation = await db.query.githubInstallation.findFirst({
+			where: {
+				id: {
+					eq: repository.githubInstallationId,
+				},
+			},
+		});
+
+		if (!installation) {
+			logger.error("GitHub installation not found", {
+				installationId: repository.githubInstallationId,
+			});
+			return null;
+		}
+
+		const appId = process.env.GITHUB_APP_ID;
+		const privateKey = process.env.GITHUB_APP_PRIVATE_KEY;
+
+		if (!appId || !privateKey) {
+			logger.error("GitHub App credentials not configured");
+			return null;
+		}
+
+		const auth = createAppAuth({
+			appId,
+			privateKey: privateKey.replace(/\\n/g, "\n"),
+		});
+
+		const { token } = await auth({
+			type: "installation",
+			installationId: installation.githubInstallationId,
+		});
+
+		return token;
+	} catch (error) {
+		logger.error(
+			"Failed to get GitHub App installation token",
 			error instanceof Error ? error : new Error(String(error)),
 		);
 		return null;

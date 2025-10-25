@@ -12,6 +12,7 @@ import {
 	db,
 	DeploymentStatus,
 	eq,
+	getGitHubAppInstallationToken,
 	getGitHubToken,
 	inArray,
 	lt,
@@ -520,6 +521,9 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		const octokit = new Octokit({ auth: token });
 		const [owner, repo] = repository.fullName.split("/");
 
+		const appToken = await getGitHubAppInstallationToken(repositoryId);
+		const appOctokit = appToken ? new Octokit({ auth: appToken }) : octokit;
+
 		// Determine if this is a production deployment
 		const isProduction = deployment.branch === repository.defaultBranch;
 
@@ -619,7 +623,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		const shaPreviewUrl = `${deployment.project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
 
 		await updatePrComment(
-			octokit,
+			appOctokit,
 			owner,
 			repo,
 			deploymentId,
@@ -653,6 +657,11 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				if (token) {
 					const octokit = new Octokit({ auth: token });
 					const [owner, repo] = repository.fullName.split("/");
+
+					const appToken = await getGitHubAppInstallationToken(repositoryId);
+					const appOctokit = appToken
+						? new Octokit({ auth: appToken })
+						: octokit;
 
 					// Extract error message and truncate if needed (GitHub limit is 140 chars)
 					const errorMessage =
@@ -727,7 +736,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
 
 							await updatePrComment(
-								octokit,
+								appOctokit,
 								owner,
 								repo,
 								deploymentId,
