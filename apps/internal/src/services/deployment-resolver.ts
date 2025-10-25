@@ -3,9 +3,11 @@ import { HTTPException } from "hono/http-exception";
 import { db, DeploymentStatus } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
-export async function resolveDeployment(
-	url: string,
-): Promise<{ projectId: string; deploymentId: string }> {
+export async function resolveDeployment(url: string): Promise<{
+	projectId: string;
+	deploymentId: string;
+	customDomainId?: string;
+}> {
 	// Extract hostname from URL if it's a full URL
 	let hostname: string;
 	try {
@@ -14,6 +16,50 @@ export async function resolveDeployment(
 	} catch {
 		// If it's not a valid URL, assume it's already a hostname
 		hostname = url;
+	}
+
+	// Check if this is a custom domain first (before stripping the platform domain)
+	const customDomainRecord = await db.query.customDomain.findFirst({
+		where: { domain: hostname.toLowerCase() },
+	});
+
+	if (customDomainRecord) {
+		// This is a custom domain request
+		// Get the project for this custom domain
+		const project = await db.query.project.findFirst({
+			where: { id: customDomainRecord.projectId },
+		});
+
+		if (!project) {
+			logger.error("Project not found for custom domain", {
+				domain: hostname,
+			});
+			throw new HTTPException(404, {
+				message: "Project not found",
+			});
+		}
+
+		// Get the latest successful deployment on the branch specified for this custom domain
+		const deployment = await db.query.deployment.findFirst({
+			where: {
+				projectId: project.id,
+				branch: customDomainRecord.branch,
+				status: DeploymentStatus.SUCCESS,
+			},
+			orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+		});
+
+		if (!deployment) {
+			throw new HTTPException(404, {
+				message: "No successful deployment found for this custom domain",
+			});
+		}
+
+		return {
+			projectId: project.id,
+			deploymentId: deployment.id,
+			customDomainId: customDomainRecord.id,
+		};
 	}
 
 	// Strip custom domain suffix if present
