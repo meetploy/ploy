@@ -26,6 +26,7 @@ import {
 } from "./services/build-dynamic.js";
 import { buildDocumentation, cleanupBuildDirectory } from "./services/build.js";
 import { uploadToS3 } from "./services/upload.js";
+import { killAllActiveProcesses } from "./utils/exec-stream.js";
 
 const LOCK_DURATION_MINUTES = 10;
 const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
@@ -423,6 +424,12 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		logger.info("Lock acquired for deployment", { deploymentId });
 
+		runningDeployments.set(deploymentId, {
+			deploymentId,
+			lockKey,
+			branchLockKey: null,
+		});
+
 		// Get deployment and project info
 		const [deployment] = await db.query.deployment.findMany({
 			where: { id: { eq: deploymentId } },
@@ -466,6 +473,10 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 					branch: deployment.branch,
 					projectId: deployment.project.id,
 				});
+				const runningDeployment = runningDeployments.get(deploymentId);
+				if (runningDeployment) {
+					runningDeployment.branchLockKey = branchLockKey;
+				}
 				break;
 			}
 
@@ -776,6 +787,8 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		throw error;
 	} finally {
+		runningDeployments.delete(deploymentId);
+
 		// Always release the branch lock first if it was acquired
 		if (branchLockAcquired && branchLockKey) {
 			try {
@@ -1046,6 +1059,77 @@ let minutelyIntervalId: NodeJS.Timeout | null = null;
 let aggregatedIntervalId: NodeJS.Timeout | null = null;
 let timeoutCheckIntervalId: NodeJS.Timeout | null = null;
 
+interface RunningDeployment {
+	deploymentId: string;
+	lockKey: string;
+	branchLockKey: string | null;
+}
+
+const runningDeployments = new Map<string, RunningDeployment>();
+
+async function cancelRunningBuilds(): Promise<void> {
+	logger.info("Cancelling all running builds", {
+		count: runningDeployments.size,
+	});
+
+	killAllActiveProcesses();
+
+	const deploymentsToCancel = Array.from(runningDeployments.values());
+
+	for (const deployment of deploymentsToCancel) {
+		try {
+			logger.info("Cancelling deployment", {
+				deploymentId: deployment.deploymentId,
+			});
+
+			await db
+				.update(tables.deployment)
+				.set({
+					status: DeploymentStatus.PENDING,
+					errorMessage: "Build cancelled due to worker shutdown",
+				})
+				.where(eq(tables.deployment.id, deployment.deploymentId));
+
+			if (deployment.branchLockKey) {
+				try {
+					await releaseLock(deployment.branchLockKey);
+					logger.info("Released branch lock for cancelled deployment", {
+						deploymentId: deployment.deploymentId,
+						branchLockKey: deployment.branchLockKey,
+					});
+				} catch (error) {
+					logger.error(
+						"Failed to release branch lock for cancelled deployment",
+						error instanceof Error ? error : new Error(String(error)),
+					);
+				}
+			}
+
+			try {
+				await releaseLock(deployment.lockKey);
+				logger.info("Released deployment lock for cancelled deployment", {
+					deploymentId: deployment.deploymentId,
+					lockKey: deployment.lockKey,
+				});
+			} catch (error) {
+				logger.error(
+					"Failed to release deployment lock for cancelled deployment",
+					error instanceof Error ? error : new Error(String(error)),
+				);
+			}
+		} catch (error) {
+			logger.error(
+				"Failed to cancel deployment",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+		}
+	}
+
+	runningDeployments.clear();
+
+	logger.info("All running builds cancelled");
+}
+
 export async function startWorker() {
 	if (isWorkerRunning) {
 		logger.info("Worker is already running");
@@ -1130,6 +1214,15 @@ export async function stopWorker(): Promise<void> {
 		clearInterval(timeoutCheckIntervalId);
 		timeoutCheckIntervalId = null;
 		logger.info("Timeout checker stopped");
+	}
+
+	try {
+		await cancelRunningBuilds();
+	} catch (error) {
+		logger.error(
+			"Error cancelling running builds",
+			error instanceof Error ? error : new Error(String(error)),
+		);
 	}
 
 	const pollInterval = 100;

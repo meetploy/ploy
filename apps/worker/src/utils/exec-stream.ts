@@ -3,6 +3,8 @@ import { spawn } from "child_process";
 import { db, DeploymentLogLevel, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
+import type { ChildProcess } from "child_process";
+
 interface ExecStreamOptions {
 	cwd?: string;
 	env?: NodeJS.ProcessEnv;
@@ -14,6 +16,28 @@ interface ExecStreamResult {
 	stdout: string;
 	stderr: string;
 	exitCode: number;
+}
+
+const activeProcesses = new Map<string, ChildProcess>();
+
+export function killAllActiveProcesses(): void {
+	logger.info("Killing all active processes", {
+		count: activeProcesses.size,
+	});
+
+	for (const [deploymentId, process] of activeProcesses.entries()) {
+		try {
+			logger.info("Killing process for deployment", { deploymentId });
+			process.kill("SIGTERM");
+		} catch (error) {
+			logger.error(
+				"Failed to kill process",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+		}
+	}
+
+	activeProcesses.clear();
 }
 
 async function addLogEntry(
@@ -53,6 +77,10 @@ export async function execStream(
 			shell: false,
 		});
 
+		if (deploymentId) {
+			activeProcesses.set(deploymentId, child);
+		}
+
 		let stdout = "";
 		let stderr = "";
 
@@ -88,6 +116,9 @@ export async function execStream(
 		});
 
 		child.on("close", (code) => {
+			if (deploymentId) {
+				activeProcesses.delete(deploymentId);
+			}
 			resolve({
 				stdout,
 				stderr,
@@ -97,6 +128,7 @@ export async function execStream(
 
 		child.on("error", (error) => {
 			if (deploymentId) {
+				activeProcesses.delete(deploymentId);
 				addLogEntry(
 					deploymentId,
 					DeploymentLogLevel.ERROR,
