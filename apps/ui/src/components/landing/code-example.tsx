@@ -41,15 +41,10 @@ export default function Home() {
 	worker: {
 		label: "API Worker",
 		language: "typescript",
-		code: `// api/hello.ts - Cloudflare Workers syntax
+		code: `// index.ts - Cloudflare Workers syntax
 export default {
   async fetch(request: Request) {
-    return new Response(
-      JSON.stringify({ message: "Hello from Ploy!" }),
-      {
-        headers: { "Content-Type": "application/json" }
-      }
-    )
+    return new Response("Hello from Ploy!");
   }
 }`,
 	},
@@ -67,32 +62,6 @@ ploy url
 
 # View logs
 ploy logs --tail`,
-	},
-	docker: {
-		label: "Docker",
-		language: "dockerfile",
-		code: `# Dockerfile (optional)
-FROM node:20-alpine
-
-WORKDIR /app
-COPY package*.json ./
-RUN npm install
-COPY . .
-
-RUN npm run build
-EXPOSE 3000
-CMD ["npm", "start"]`,
-	},
-	env: {
-		label: "Environment",
-		language: "bash",
-		code: `# .env.local
-DATABASE_URL=postgresql://...
-NEXT_PUBLIC_API_URL=https://api.example.com
-SECRET_KEY=your-secret-key
-
-# Secrets are encrypted and synced
-# across all deployments`,
 	},
 };
 
