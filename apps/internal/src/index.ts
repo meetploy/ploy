@@ -17,6 +17,7 @@ import { logger } from "@ploy/logger";
 import { HealthChecker } from "@ploy/shared";
 
 import { redisClient } from "./redis.js";
+import { caddyRoutes } from "./routes/caddy/verify.js";
 import { resolveRoutes } from "./routes/deployment-resolver/resolve.js";
 import { logsRoutes } from "./routes/logs/ingest.js";
 import { requestsRoutes } from "./routes/requests/ingest.js";
@@ -173,6 +174,7 @@ app.openapi(root, async (c) => {
 	return c.json(response, statusCode as 200 | 503);
 });
 
+app.route("/", caddyRoutes);
 app.route("/deployment-resolver", resolveRoutes);
 app.route("/logs", logsRoutes);
 app.route("/requests", requestsRoutes);
