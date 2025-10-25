@@ -27,6 +27,9 @@ import { buildDocumentation, cleanupBuildDirectory } from "./services/build.js";
 import { uploadToS3 } from "./services/upload.js";
 
 const LOCK_DURATION_MINUTES = 10;
+const BRANCH_LOCK_MAX_WAIT_MS = 30 * 60 * 1000; // 30 minutes
+const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
+const BRANCH_LOCK_MAX_RETRY_DELAY_MS = 60000; // 60 seconds
 
 interface DeploymentJob {
 	repositoryId: string;
@@ -320,9 +323,9 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			projectId: deployment.project.id,
 		});
 
-		// Wait for branch lock to become available
-		const maxWaitTime = 30 * 60 * 1000; // 30 minutes
+		// Wait for branch lock to become available with exponential backoff
 		const startWaitTime = Date.now();
+		let retryDelay = BRANCH_LOCK_INITIAL_RETRY_DELAY_MS;
 		while (!branchLockAcquired) {
 			branchLockAcquired = await acquireLock(branchLockKey);
 			if (branchLockAcquired) {
@@ -335,7 +338,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			}
 
 			// Check if we've exceeded max wait time
-			if (Date.now() - startWaitTime > maxWaitTime) {
+			if (Date.now() - startWaitTime > BRANCH_LOCK_MAX_WAIT_MS) {
 				logger.error("Timed out waiting for branch lock", {
 					branchLockKey,
 					branch: deployment.branch,
@@ -356,16 +359,20 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				return;
 			}
 
-			// Wait before retrying
+			// Wait before retrying with exponential backoff
 			logger.info("Branch lock not available, waiting...", {
 				branchLockKey,
 				branch: deployment.branch,
 				projectId: deployment.project.id,
 				waitTime: Date.now() - startWaitTime,
+				retryDelay,
 			});
 			await new Promise<void>((resolve) => {
-				setTimeout(() => resolve(), 5000);
-			}); // Wait 5 seconds before retry
+				setTimeout(() => resolve(), retryDelay);
+			});
+
+			// Exponential backoff: double the delay, but cap at max
+			retryDelay = Math.min(retryDelay * 2, BRANCH_LOCK_MAX_RETRY_DELAY_MS);
 		}
 
 		// Get GitHub token for the user
