@@ -4,7 +4,6 @@ import { Webhooks } from "@octokit/webhooks";
 
 import { createPendingDeployment } from "@/services/deployment.js";
 
-import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
 import {
 	db,
 	DeploymentStatus,
@@ -295,13 +294,6 @@ async function findPullRequestForCommit(
 		);
 		return null;
 	}
-}
-
-export interface DeploymentJob {
-	repositoryId: string;
-	commitSha: string;
-	deploymentId: string;
-	commits?: any[];
 }
 
 githubWebhook.post("/webhook", async (c) => {
@@ -710,21 +702,10 @@ githubWebhook.post("/webhook", async (c) => {
 							);
 						}
 
-						// Enqueue deployment job for worker processing
-						const job: DeploymentJob = {
+						logger.info("Deployment created", {
 							repositoryId,
 							commitSha,
 							deploymentId,
-							commits: pushPayload.commits,
-						};
-
-						await publishToQueue(DEPLOYMENT_QUEUE, job);
-
-						logger.info("Deployment job enqueued", {
-							repositoryId,
-							commitSha,
-							deploymentId,
-							queue: DEPLOYMENT_QUEUE,
 						});
 					} catch (error) {
 						logger.error(

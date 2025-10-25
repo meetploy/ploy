@@ -1,10 +1,6 @@
 import { Octokit } from "@octokit/rest";
 
-import {
-	closeRedisClient,
-	consumeFromQueue,
-	DEPLOYMENT_QUEUE,
-} from "@ploy/cache";
+import { closeRedisClient } from "@ploy/cache";
 import {
 	and,
 	closeCachedDatabase,
@@ -1030,33 +1026,59 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 	}
 }
 
-export async function processQueue(): Promise<void> {
+export async function processPendingDeployments(): Promise<void> {
 	try {
-		const messages = await consumeFromQueue(DEPLOYMENT_QUEUE);
+		const pendingDeployments = await db.query.deployment.findMany({
+			where: { status: { eq: DeploymentStatus.PENDING } },
+			orderBy: (deployment, { asc }) => [asc(deployment.createdAt)],
+			with: {
+				project: {
+					with: {
+						repository: true,
+					},
+				},
+			},
+		});
 
-		if (!messages || messages.length === 0) {
+		if (!pendingDeployments || pendingDeployments.length === 0) {
 			return;
 		}
 
-		logger.info("Consumed messages from deployment queue", {
-			count: messages.length,
-			queue: DEPLOYMENT_QUEUE,
+		logger.info("Found pending deployments to process", {
+			count: pendingDeployments.length,
 		});
 
-		for (const message of messages) {
+		for (const deployment of pendingDeployments) {
 			try {
-				const job = JSON.parse(message) as DeploymentJob;
+				if (
+					!deployment.project ||
+					!deployment.project.repositoryId ||
+					!deployment.project.repository
+				) {
+					logger.error("Deployment has no project or repository", {
+						deploymentId: deployment.id,
+						projectId: deployment.projectId,
+					});
+					continue;
+				}
+
+				const job: DeploymentJob = {
+					repositoryId: deployment.project.repositoryId,
+					commitSha: deployment.commitSha,
+					deploymentId: deployment.id,
+				};
+
 				await processDeploymentJob(job);
 			} catch (error) {
 				logger.error(
-					`Failed to process deployment job: ${message}`,
+					`Failed to process deployment: ${deployment.id}`,
 					error instanceof Error ? error : new Error(String(error)),
 				);
 			}
 		}
 	} catch (error) {
 		logger.error(
-			"Error in processQueue",
+			"Error in processPendingDeployments",
 			error instanceof Error ? error : new Error(String(error)),
 		);
 	}
@@ -1173,7 +1195,7 @@ export async function startWorker() {
 	// eslint-disable-next-line no-unmodified-loop-condition
 	while (!shouldStop) {
 		try {
-			await processQueue();
+			await processPendingDeployments();
 
 			if (!shouldStop) {
 				await new Promise((resolve) => {
@@ -1182,7 +1204,7 @@ export async function startWorker() {
 			}
 		} catch (error) {
 			logger.error(
-				"Error in log queue worker",
+				"Error in deployment processor",
 				error instanceof Error ? error : new Error(String(error)),
 			);
 			if (!shouldStop) {
