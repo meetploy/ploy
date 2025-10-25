@@ -1,6 +1,31 @@
 # Copilot Instructions
 
-## Writing or reviewing code
+## Drizzle ORM Queries
 
-Drizzle should always prefer .findFirst/.findMany for read queries where possible (unless the query is complex).
-Also prefer using the object syntax instead of raw SQL strings or using imported methods from drizzle-orm/sql.
+Always use `.findFirst()` / `.findMany()` for read queries with inline object syntax.
+
+NEVER use imported helpers like `eq()`, `and()`, `or()` from `drizzle-orm`.
+
+**Correct:**
+
+```typescript
+const installation = await db.query.githubInstallation.findFirst({
+  where: {
+    id: { eq: repository.githubInstallationId },
+    deleted: false,
+  },
+});
+```
+
+**Wrong:**
+
+```typescript
+import { eq, and } from "drizzle-orm";
+
+const installation = await db.query.githubInstallation.findFirst({
+  where: and(
+    eq(githubInstallation.id, repository.githubInstallationId),
+    eq(githubInstallation.deleted, false),
+  ),
+});
+```
