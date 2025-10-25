@@ -27,6 +27,9 @@ import { buildDocumentation, cleanupBuildDirectory } from "./services/build.js";
 import { uploadToS3 } from "./services/upload.js";
 
 const LOCK_DURATION_MINUTES = 10;
+const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
+const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
+const BRANCH_LOCK_MAX_RETRY_DELAY_MS = 60000; // 60 seconds
 
 interface DeploymentJob {
 	repositoryId: string;
@@ -390,6 +393,8 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 	const lockKey = `deployment:${deploymentId}`;
 	let lockAcquired = false;
+	let branchLockKey: string | null = null;
+	let branchLockAcquired = false;
 
 	try {
 		// Try to acquire lock for this deployment
@@ -425,6 +430,66 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		if (!repository) {
 			logger.error("Repository not found for deployment", { deploymentId });
 			return;
+		}
+
+		// Acquire branch-based lock to ensure sequential processing per branch
+		branchLockKey = `deployment:branch:${deployment.project.id}:${deployment.branch}`;
+		logger.info("Attempting to acquire branch lock", {
+			branchLockKey,
+			branch: deployment.branch,
+			projectId: deployment.project.id,
+		});
+
+		// Wait for branch lock to become available with exponential backoff
+		const startWaitTime = Date.now();
+		let retryDelay = BRANCH_LOCK_INITIAL_RETRY_DELAY_MS;
+		while (!branchLockAcquired) {
+			branchLockAcquired = await acquireLock(branchLockKey);
+			if (branchLockAcquired) {
+				logger.info("Branch lock acquired", {
+					branchLockKey,
+					branch: deployment.branch,
+					projectId: deployment.project.id,
+				});
+				break;
+			}
+
+			// Check if we've exceeded max wait time
+			if (Date.now() - startWaitTime > BRANCH_LOCK_MAX_WAIT_MS) {
+				logger.error("Timed out waiting for branch lock", {
+					branchLockKey,
+					branch: deployment.branch,
+					projectId: deployment.project.id,
+					waitTime: Date.now() - startWaitTime,
+				});
+
+				await db
+					.update(tables.deployment)
+					.set({
+						status: DeploymentStatus.FAILURE,
+						errorMessage:
+							"Deployment timed out waiting for previous deployment on the same branch to complete",
+						completedAt: new Date(),
+					})
+					.where(eq(tables.deployment.id, deploymentId));
+
+				return;
+			}
+
+			// Wait before retrying with exponential backoff
+			logger.info("Branch lock not available, waiting...", {
+				branchLockKey,
+				branch: deployment.branch,
+				projectId: deployment.project.id,
+				waitTime: Date.now() - startWaitTime,
+				retryDelay,
+			});
+			await new Promise<void>((resolve) => {
+				setTimeout(() => resolve(), retryDelay);
+			});
+
+			// Exponential backoff: double the delay, but cap at max
+			retryDelay = Math.min(retryDelay * 2, BRANCH_LOCK_MAX_RETRY_DELAY_MS);
 		}
 
 		// Get GitHub token for the user
@@ -651,7 +716,20 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		throw error;
 	} finally {
-		// Always release the lock if it was acquired
+		// Always release the branch lock first if it was acquired
+		if (branchLockAcquired && branchLockKey) {
+			try {
+				await releaseLock(branchLockKey);
+				logger.info("Branch lock released", { branchLockKey });
+			} catch (lockError) {
+				logger.error(
+					"Failed to release branch lock",
+					lockError instanceof Error ? lockError : new Error(String(lockError)),
+				);
+			}
+		}
+
+		// Always release the deployment lock if it was acquired
 		if (lockAcquired) {
 			try {
 				await releaseLock(lockKey);
@@ -791,6 +869,76 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 				deploymentId: deployment.id,
 				status: deployment.status,
 			});
+
+			// Release branch lock for timed out deployment if it exists
+			try {
+				const branchLockKey = `deployment:branch:${deployment.projectId}:${deployment.branch}`;
+				await releaseLock(branchLockKey);
+				logger.info("Released branch lock for timed out deployment", {
+					deploymentId: deployment.id,
+					branchLockKey,
+				});
+			} catch (error) {
+				// Lock may not exist, which is fine, but log unexpected errors at warn level
+				const isLockNotFound =
+					error &&
+					typeof error === "object" &&
+					"message" in error &&
+					typeof (error as any).message === "string" &&
+					((error as any).message.includes("lock not found") ||
+						(error as any).message.includes("does not exist"));
+				if (isLockNotFound) {
+					logger.debug(
+						"Could not release branch lock for timed out deployment (lock not found)",
+						{
+							deploymentId: deployment.id,
+						},
+					);
+				} else {
+					logger.warn(
+						"Unexpected error releasing branch lock for timed out deployment",
+						{
+							deploymentId: deployment.id,
+							error: error instanceof Error ? error : new Error(String(error)),
+						},
+					);
+				}
+			}
+
+			// Release deployment lock for timed out deployment if it exists
+			try {
+				const deploymentLockKey = `deployment:${deployment.id}`;
+				await releaseLock(deploymentLockKey);
+				logger.info("Released deployment lock for timed out deployment", {
+					deploymentId: deployment.id,
+					deploymentLockKey,
+				});
+			} catch (error) {
+				// Lock may not exist, which is fine, but log unexpected errors at warn level
+				const isLockNotFound =
+					error &&
+					typeof error === "object" &&
+					"message" in error &&
+					typeof (error as any).message === "string" &&
+					((error as any).message.includes("lock not found") ||
+						(error as any).message.includes("does not exist"));
+				if (isLockNotFound) {
+					logger.debug(
+						"Could not release deployment lock for timed out deployment (lock not found)",
+						{
+							deploymentId: deployment.id,
+						},
+					);
+				} else {
+					logger.warn(
+						"Unexpected error releasing deployment lock for timed out deployment",
+						{
+							deploymentId: deployment.id,
+							error: error instanceof Error ? error : new Error(String(error)),
+						},
+					);
+				}
+			}
 		}
 	} catch (error) {
 		logger.error(
