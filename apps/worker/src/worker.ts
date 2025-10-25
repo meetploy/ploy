@@ -27,7 +27,7 @@ import { buildDocumentation, cleanupBuildDirectory } from "./services/build.js";
 import { uploadToS3 } from "./services/upload.js";
 
 const LOCK_DURATION_MINUTES = 10;
-const BRANCH_LOCK_MAX_WAIT_MS = 30 * 60 * 1000; // 30 minutes
+const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
 const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
 const BRANCH_LOCK_MAX_RETRY_DELAY_MS = 60000; // 60 seconds
 
