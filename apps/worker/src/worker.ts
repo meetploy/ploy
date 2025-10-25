@@ -7,7 +7,6 @@ import {
 	closeDatabase,
 	db,
 	DeploymentStatus,
-	EnvironmentVariableEnvironment,
 	eq,
 	getGitHubAppInstallationToken,
 	getGitHubToken,
@@ -203,17 +202,11 @@ async function performDeployment(
 	logger.info("Starting deployment", { repositoryId, commitSha });
 
 	// Fetch environment variables for the project
-	const envVarEnvironment = isProduction
-		? EnvironmentVariableEnvironment.PRODUCTION
-		: EnvironmentVariableEnvironment.PREVIEW;
 	const environmentVariablesRecords =
 		await db.query.environmentVariable.findMany({
 			where: {
 				projectId: {
 					eq: projectId,
-				},
-				environment: {
-					eq: envVarEnvironment,
 				},
 			},
 		});
@@ -228,7 +221,6 @@ async function performDeployment(
 
 	logger.info("Fetched environment variables for deployment", {
 		projectId,
-		environment: envVarEnvironment,
 		count: Object.keys(environmentVariables).length,
 	});
 

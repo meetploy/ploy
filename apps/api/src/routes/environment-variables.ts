@@ -5,7 +5,6 @@ import { z } from "zod";
 import {
 	db,
 	eq,
-	EnvironmentVariableEnvironment,
 	EnvironmentVariableKind,
 	ProjectStatus,
 	tables,
@@ -24,7 +23,6 @@ const publicEnvironmentVariableSchema = z.object({
 	key: z.string(),
 	value: z.string().optional(),
 	kind: z.enum(["secret", "plaintext"]),
-	environment: z.enum(["production", "preview"]),
 });
 
 const createEnvironmentVariableSchema = z.object({
@@ -37,7 +35,6 @@ const createEnvironmentVariableSchema = z.object({
 		),
 	value: z.string(),
 	kind: z.enum(["secret", "plaintext"]).optional(),
-	environment: z.enum(["production", "preview"]).optional(),
 });
 
 const updateEnvironmentVariableSchema = z.object({
@@ -51,7 +48,6 @@ const updateEnvironmentVariableSchema = z.object({
 		.optional(),
 	value: z.string().optional(),
 	kind: z.enum(["secret", "plaintext"]).optional(),
-	environment: z.enum(["production", "preview"]).optional(),
 });
 
 const listEnvironmentVariablesRoute = createRoute({
@@ -300,7 +296,6 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 		key,
 		value,
 		kind = "secret" as "secret" | "plaintext",
-		environment = "production" as "production" | "preview",
 	} = c.req.valid("json");
 
 	const userOrgs = await db.query.userOrganization.findMany({
@@ -333,12 +328,7 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 		});
 	}
 
-	const envValue =
-		environment === "production"
-			? EnvironmentVariableEnvironment.PRODUCTION
-			: EnvironmentVariableEnvironment.PREVIEW;
-
-	const existingVariables = await db.query.environmentVariable.findMany({
+	const existingVariable = await db.query.environmentVariable.findFirst({
 		where: {
 			projectId: {
 				eq: projectId,
@@ -349,14 +339,9 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 		},
 	});
 
-	const existingVariable = existingVariables.find(
-		(v) => v.environment === envValue,
-	);
-
 	if (existingVariable) {
 		throw new HTTPException(409, {
-			message:
-				"An environment variable with this key already exists for this environment",
+			message: "An environment variable with this key already exists",
 		});
 	}
 
@@ -370,10 +355,6 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 				kind === "secret"
 					? EnvironmentVariableKind.SECRET
 					: EnvironmentVariableKind.PLAINTEXT,
-			environment:
-				environment === "production"
-					? EnvironmentVariableEnvironment.PRODUCTION
-					: EnvironmentVariableEnvironment.PREVIEW,
 		})
 		.returning();
 
@@ -381,7 +362,6 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 		projectId,
 		key,
 		kind,
-		environment,
 	});
 
 	const publicVariable = {
@@ -406,7 +386,7 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 	}
 
 	const { projectId, variableId } = c.req.param();
-	const { key, value, kind, environment } = c.req.valid("json");
+	const { key, value, kind } = c.req.valid("json");
 
 	const userOrgs = await db.query.userOrganization.findMany({
 		where: {
@@ -467,12 +447,6 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 			kind === "secret"
 				? EnvironmentVariableKind.SECRET
 				: EnvironmentVariableKind.PLAINTEXT;
-	}
-	if (environment !== undefined) {
-		updateData.environment =
-			environment === "production"
-				? EnvironmentVariableEnvironment.PRODUCTION
-				: EnvironmentVariableEnvironment.PREVIEW;
 	}
 
 	const [updatedVariable] = await db

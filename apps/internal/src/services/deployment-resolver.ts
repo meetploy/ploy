@@ -1,20 +1,14 @@
 import { HTTPException } from "hono/http-exception";
 
-import { db, DeploymentStatus, EnvironmentVariableEnvironment } from "@ploy/db";
+import { db, DeploymentStatus } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 async function getEnvironmentVariables(
 	projectId: string,
-	isProduction: boolean,
 ): Promise<Record<string, string>> {
-	const environment = isProduction
-		? EnvironmentVariableEnvironment.PRODUCTION
-		: EnvironmentVariableEnvironment.PREVIEW;
-
 	const variables = await db.query.environmentVariable.findMany({
 		where: {
 			projectId,
-			environment,
 		},
 	});
 
@@ -70,10 +64,7 @@ export async function resolveDeployment(url: string): Promise<{
 			});
 		}
 
-		const environmentVariables = await getEnvironmentVariables(
-			project.id,
-			true,
-		);
+		const environmentVariables = await getEnvironmentVariables(project.id);
 
 		return {
 			projectId: project.id,
@@ -123,10 +114,7 @@ export async function resolveDeployment(url: string): Promise<{
 			});
 		}
 
-		const environmentVariables = await getEnvironmentVariables(
-			project.id,
-			false,
-		);
+		const environmentVariables = await getEnvironmentVariables(project.id);
 
 		return {
 			projectId: project.id,
@@ -147,7 +135,6 @@ export async function resolveDeployment(url: string): Promise<{
 
 		const environmentVariables = await getEnvironmentVariables(
 			deployment.projectId,
-			false,
 		);
 
 		return {
@@ -174,10 +161,7 @@ export async function resolveDeployment(url: string): Promise<{
 			});
 		}
 
-		const environmentVariables = await getEnvironmentVariables(
-			project.id,
-			true,
-		);
+		const environmentVariables = await getEnvironmentVariables(project.id);
 
 		return {
 			projectId: project.id,

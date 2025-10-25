@@ -18,13 +18,6 @@ import {
 import { Input } from "@/lib/components/input";
 import { Label } from "@/lib/components/label";
 import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@/lib/components/select";
-import {
 	Tabs,
 	TabsContent,
 	TabsList,
@@ -41,7 +34,6 @@ interface EnvironmentVariable {
 	key: string;
 	value?: string;
 	kind: "secret" | "plaintext";
-	environment: "production" | "preview";
 }
 
 interface EnvironmentVariablesSettingsProps {
@@ -61,9 +53,6 @@ export function EnvironmentVariablesSettings({
 	const [newKey, setNewKey] = useState("");
 	const [newValue, setNewValue] = useState("");
 	const [newKind, setNewKind] = useState<"secret" | "plaintext">("secret");
-	const [newEnvironment, setNewEnvironment] = useState<
-		"production" | "preview"
-	>("production");
 	const [bulkPasteValue, setBulkPasteValue] = useState("");
 
 	const api = useApi();
@@ -102,13 +91,11 @@ export function EnvironmentVariablesSettings({
 			setNewKey(variable.key);
 			setNewValue("");
 			setNewKind(variable.kind);
-			setNewEnvironment(variable.environment);
 		} else {
 			setEditingVariable(null);
 			setNewKey("");
 			setNewValue("");
 			setNewKind("secret");
-			setNewEnvironment("production");
 		}
 		setBulkPasteValue("");
 		setIsDialogOpen(true);
@@ -120,7 +107,6 @@ export function EnvironmentVariablesSettings({
 		setNewKey("");
 		setNewValue("");
 		setNewKind("secret");
-		setNewEnvironment("production");
 		setBulkPasteValue("");
 	};
 
@@ -185,7 +171,6 @@ export function EnvironmentVariablesSettings({
 						key,
 						value,
 						kind: newKind,
-						environment: newEnvironment,
 					},
 				});
 
@@ -229,7 +214,6 @@ export function EnvironmentVariablesSettings({
 				const updateData: any = {
 					key: newKey,
 					kind: newKind,
-					environment: newEnvironment,
 				};
 
 				if (newValue.trim()) {
@@ -266,7 +250,6 @@ export function EnvironmentVariablesSettings({
 						key: newKey,
 						value: newValue,
 						kind: newKind,
-						environment: newEnvironment,
 					},
 				});
 
@@ -317,26 +300,18 @@ export function EnvironmentVariablesSettings({
 		}
 	};
 
-	const groupedVariables = {
-		production: variables.filter((v) => v.environment === "production"),
-		preview: variables.filter((v) => v.environment === "preview"),
-	};
-
-	const renderVariablesList = (
-		envVariables: EnvironmentVariable[],
-		envType: "production" | "preview",
-	) => {
-		if (envVariables.length === 0) {
+	const renderVariablesList = () => {
+		if (variables.length === 0) {
 			return (
 				<p className="text-muted-foreground text-sm">
-					No {envType} environment variables configured
+					No environment variables configured
 				</p>
 			);
 		}
 
 		return (
 			<div className="space-y-2">
-				{envVariables.map((variable) => (
+				{variables.map((variable) => (
 					<div
 						key={variable.id}
 						className="flex items-center justify-between rounded-md border p-3"
@@ -394,20 +369,12 @@ export function EnvironmentVariablesSettings({
 		<div className="space-y-6">
 			<div className="space-y-4">
 				<div className="flex items-center justify-between">
-					<h3 className="text-lg font-medium">Production</h3>
 					<Button size="sm" onClick={() => handleOpenDialog()}>
 						<Plus className="mr-2 h-4 w-4" />
 						Add Variable
 					</Button>
 				</div>
-				{renderVariablesList(groupedVariables.production, "production")}
-			</div>
-
-			<div className="space-y-4">
-				<div className="flex items-center justify-between">
-					<h3 className="text-lg font-medium">Preview</h3>
-				</div>
-				{renderVariablesList(groupedVariables.preview, "preview")}
+				{renderVariablesList()}
 			</div>
 
 			<Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
@@ -451,23 +418,6 @@ export function EnvironmentVariablesSettings({
 											Leave empty to keep the current value
 										</p>
 									)}
-								</div>
-								<div className="space-y-2">
-									<Label htmlFor="environment">Environment</Label>
-									<Select
-										value={newEnvironment}
-										onValueChange={(value: "production" | "preview") =>
-											setNewEnvironment(value)
-										}
-									>
-										<SelectTrigger>
-											<SelectValue />
-										</SelectTrigger>
-										<SelectContent>
-											<SelectItem value="production">Production</SelectItem>
-											<SelectItem value="preview">Preview</SelectItem>
-										</SelectContent>
-									</Select>
 								</div>
 								<div className="flex items-center space-x-2">
 									<Checkbox
@@ -547,23 +497,6 @@ export function EnvironmentVariablesSettings({
 												required
 											/>
 										</div>
-										<div className="space-y-2">
-											<Label htmlFor="environment">Environment</Label>
-											<Select
-												value={newEnvironment}
-												onValueChange={(value: "production" | "preview") =>
-													setNewEnvironment(value)
-												}
-											>
-												<SelectTrigger>
-													<SelectValue />
-												</SelectTrigger>
-												<SelectContent>
-													<SelectItem value="production">Production</SelectItem>
-													<SelectItem value="preview">Preview</SelectItem>
-												</SelectContent>
-											</Select>
-										</div>
 										<div className="flex items-center space-x-2">
 											<Checkbox
 												id="secret"
@@ -617,23 +550,6 @@ ANOTHER_VAR=123`}
 												Format: KEY=value (one per line). Empty lines and lines
 												starting with # are ignored.
 											</p>
-										</div>
-										<div className="space-y-2">
-											<Label htmlFor="bulkEnvironment">Environment</Label>
-											<Select
-												value={newEnvironment}
-												onValueChange={(value: "production" | "preview") =>
-													setNewEnvironment(value)
-												}
-											>
-												<SelectTrigger>
-													<SelectValue />
-												</SelectTrigger>
-												<SelectContent>
-													<SelectItem value="production">Production</SelectItem>
-													<SelectItem value="preview">Preview</SelectItem>
-												</SelectContent>
-											</Select>
 										</div>
 										<div className="flex items-center space-x-2">
 											<Checkbox

@@ -89,11 +89,6 @@ export enum EnvironmentVariableKind {
 	PLAINTEXT = "plaintext",
 }
 
-export enum EnvironmentVariableEnvironment {
-	PRODUCTION = "production",
-	PREVIEW = "preview",
-}
-
 export const organizationStatusEnum = pgEnum(
 	"organization_status",
 	enumToPgEnum(OrganizationStatus),
@@ -133,10 +128,6 @@ export const liveLogLevelEnum = pgEnum(
 export const environmentVariableKindEnum = pgEnum(
 	"environment_variable_kind",
 	enumToPgEnum(EnvironmentVariableKind),
-);
-export const environmentVariableEnvironmentEnum = pgEnum(
-	"environment_variable_environment",
-	enumToPgEnum(EnvironmentVariableEnvironment),
 );
 
 export const lock = pgTable("lock", {
@@ -623,12 +614,6 @@ export const environmentVariable = pgTable(
 		kind: environmentVariableKindEnum()
 			.notNull()
 			.default(EnvironmentVariableKind.PLAINTEXT),
-		environment: environmentVariableEnvironmentEnum()
-			.notNull()
-			.default(EnvironmentVariableEnvironment.PRODUCTION),
 	},
-	(table) => [
-		index("environment_variable_project_id_idx").on(table.projectId),
-		index("environment_variable_environment_idx").on(table.environment),
-	],
+	(table) => [index("environment_variable_project_id_idx").on(table.projectId)],
 );
