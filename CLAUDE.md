@@ -61,7 +61,19 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ### Guidelines
 
-- Always prefer drizzle findMany/findFirst with the new object syntax for reads
+- Always prefer drizzle findMany/findFirst with the inline object syntax for reads.
+  NEVER use imported helpers like `eq()`, `and()`, `or()` from `drizzle-orm` or `@ploy/db`.
+
+e.g.
+
+```typescript
+const installation = await db.query.githubInstallation.findFirst({
+  where: {
+    id: { eq: repository.githubInstallationId },
+    deleted: false,
+  },
+});
+```
 
 ### Core tools
 

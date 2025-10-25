@@ -4,7 +4,7 @@
 
 Always use `.findFirst()` / `.findMany()` for read queries with inline object syntax.
 
-NEVER use imported helpers like `eq()`, `and()`, `or()` from `drizzle-orm`.
+NEVER use imported helpers like `eq()`, `and()`, `or()` from `drizzle-orm` or `@ploy/db`.
 
 **Correct:**
 
