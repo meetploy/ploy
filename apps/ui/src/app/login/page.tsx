@@ -1,40 +1,17 @@
 "use client";
 
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient } from "@tanstack/react-query";
-import { Loader2, KeySquare, Github } from "lucide-react";
+import { Loader2, Github } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState, useEffect } from "react";
-import { useForm } from "react-hook-form";
-import { z } from "zod";
 
 import { useUser } from "@/hooks/useUser";
 import { useAuth } from "@/lib/auth-client";
 import { Button } from "@/lib/components/button";
-import {
-	Form,
-	FormControl,
-	FormField,
-	FormItem,
-	FormLabel,
-	FormMessage,
-} from "@/lib/components/form";
-import { Input } from "@/lib/components/input";
 import { toast } from "@/lib/components/use-toast";
 import { useAppConfig } from "@/lib/config";
 
-const formSchema = z.object({
-	email: z.string().email({ message: "Please enter a valid email address" }),
-	password: z
-		.string()
-		.min(8, { message: "Password must be at least 8 characters" }),
-});
-
 export default function Login() {
-	const queryClient = useQueryClient();
-	const router = useRouter();
 	const posthog = usePostHog();
 	const [isLoading, setIsLoading] = useState(false);
 	const { signIn } = useAuth();
@@ -50,85 +27,6 @@ export default function Login() {
 	useEffect(() => {
 		posthog.capture("page_viewed_login");
 	}, [posthog]);
-
-	const form = useForm<z.infer<typeof formSchema>>({
-		resolver: zodResolver(formSchema),
-		defaultValues: {
-			email: "",
-			password: "",
-		},
-	});
-
-	useEffect(() => {
-		if (window.PublicKeyCredential) {
-			void signIn.passkey({ autoFill: true });
-		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []); // Only run once on mount for autofill
-
-	async function onSubmit(values: z.infer<typeof formSchema>) {
-		setIsLoading(true);
-		const { error } = await signIn.email(
-			{
-				email: values.email,
-				password: values.password,
-			},
-			{
-				onSuccess: (ctx) => {
-					queryClient.clear();
-					posthog.identify(ctx.data.user.id, {
-						email: ctx.data.user.email,
-						name: ctx.data.user.name,
-					});
-					posthog.capture("user_logged_in", {
-						method: "email",
-						email: values.email,
-					});
-					toast({ title: "Login successful" });
-					router.push("/dashboard");
-				},
-				onError: (ctx) => {
-					toast({
-						title: ctx.error.message || "An unknown error occurred",
-						variant: "destructive",
-					});
-				},
-			},
-		);
-
-		if (error) {
-			toast({
-				title: error.message || "An unknown error occurred",
-				variant: "destructive",
-			});
-		}
-
-		setIsLoading(false);
-	}
-
-	async function handlePasskeySignIn() {
-		setIsLoading(true);
-		try {
-			const res = await signIn.passkey();
-			if (res?.error) {
-				toast({
-					title: res.error.message || "Failed to sign in with passkey",
-					variant: "destructive",
-				});
-				return;
-			}
-			posthog.capture("user_logged_in", { method: "passkey" });
-			toast({ title: "Login successful" });
-			router.push("/dashboard");
-		} catch (error: unknown) {
-			toast({
-				title: (error as Error)?.message || "Failed to sign in with passkey",
-				variant: "destructive",
-			});
-		} finally {
-			setIsLoading(false);
-		}
-	}
 
 	async function handleGitHubSignIn() {
 		setIsLoading(true);
@@ -156,66 +54,8 @@ export default function Login() {
 						Welcome back
 					</h1>
 					<p className="text-sm text-muted-foreground">
-						Enter your email and password to sign in to your account
+						Sign in to your account with GitHub
 					</p>
-				</div>
-				<Form {...form}>
-					<form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-						<FormField
-							control={form.control}
-							name="email"
-							render={({ field }) => (
-								<FormItem>
-									<FormLabel>Email</FormLabel>
-									<FormControl>
-										<Input
-											placeholder="name@example.com"
-											type="email"
-											autoComplete="username webauthn"
-											{...field}
-										/>
-									</FormControl>
-									<FormMessage />
-								</FormItem>
-							)}
-						/>
-						<FormField
-							control={form.control}
-							name="password"
-							render={({ field }) => (
-								<FormItem>
-									<FormLabel>Password</FormLabel>
-									<FormControl>
-										<Input
-											placeholder="••••••••"
-											type="password"
-											autoComplete="current-password webauthn"
-											{...field}
-										/>
-									</FormControl>
-									<FormMessage />
-								</FormItem>
-							)}
-						/>
-						<Button type="submit" className="w-full" disabled={isLoading}>
-							{isLoading ? (
-								<>
-									<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-									Signing in...
-								</>
-							) : (
-								"Sign in"
-							)}
-						</Button>
-					</form>
-				</Form>
-				<div className="relative">
-					<div className="absolute inset-0 flex items-center">
-						<span className="w-full border-t" />
-					</div>
-					<div className="relative flex justify-center text-xs uppercase">
-						<span className="bg-background px-2 text-muted-foreground">Or</span>
-					</div>
 				</div>
 				<Button
 					onClick={handleGitHubSignIn}
@@ -229,19 +69,6 @@ export default function Login() {
 						<Github className="mr-2 h-4 w-4" />
 					)}
 					Sign in with GitHub
-				</Button>
-				<Button
-					onClick={handlePasskeySignIn}
-					variant="outline"
-					className="w-full"
-					disabled={isLoading}
-				>
-					{isLoading ? (
-						<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-					) : (
-						<KeySquare className="mr-2 h-4 w-4" />
-					)}
-					Sign in with passkey
 				</Button>
 				<p className="px-8 text-center text-sm text-muted-foreground">
 					<Link
