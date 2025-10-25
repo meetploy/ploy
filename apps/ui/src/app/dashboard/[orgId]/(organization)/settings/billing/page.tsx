@@ -95,7 +95,7 @@ export default function BillingPage() {
 							<CardContent>
 								<div className="space-y-4">
 									<div>
-										<p className="text-3xl font-bold">$29</p>
+										<p className="text-3xl font-bold">$10</p>
 										<p className="text-sm text-muted-foreground">per month</p>
 									</div>
 									<ul className="space-y-2">
