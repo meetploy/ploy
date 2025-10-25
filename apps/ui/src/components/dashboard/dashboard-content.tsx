@@ -22,6 +22,7 @@ import {
 } from "@/lib/components/card";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
+import { getStatusDisplay } from "@/lib/status-utils";
 
 import type { Project, Repository } from "@/lib/types";
 
@@ -144,47 +145,6 @@ export function DashboardContent({
 		? deployments.find((d) => d.id === project.latestDeploymentId) ||
 			lastDeployment
 		: lastDeployment;
-
-	const getStatusDisplay = (status: string) => {
-		switch (status) {
-			case "success":
-				return {
-					color:
-						"bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
-					icon: "✓",
-					label: "Success",
-				};
-			case "failure":
-				return {
-					color: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
-					icon: "✗",
-					label: "Failed",
-				};
-			case "pending":
-				return {
-					color:
-						"bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
-					icon: "○",
-					label: "Pending",
-				};
-			case "syncing":
-			case "building":
-			case "uploading":
-				return {
-					color:
-						"bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
-					icon: "⟳",
-					label: "Building",
-				};
-			default:
-				return {
-					color:
-						"bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200",
-					icon: "•",
-					label: status,
-				};
-		}
-	};
 
 	return (
 		<div className="flex flex-col">

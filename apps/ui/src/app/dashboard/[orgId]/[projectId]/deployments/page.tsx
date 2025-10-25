@@ -8,52 +8,7 @@ import { useMemo, useState } from "react";
 import { Button } from "@/lib/components/button";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
-
-const getStatusDisplay = (status: string) => {
-	switch (status) {
-		case "success":
-			return {
-				color:
-					"bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
-				label: "Success",
-				icon: "✓",
-			};
-		case "failure":
-			return {
-				color: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
-				label: "Failed",
-				icon: "✗",
-			};
-		case "timeout":
-			return {
-				color:
-					"bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200",
-				label: "Timeout",
-				icon: "⏱",
-			};
-		case "pending":
-			return {
-				color: "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
-				label: "Pending",
-				icon: "○",
-			};
-		case "syncing":
-		case "building":
-		case "uploading":
-			return {
-				color:
-					"bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
-				label: "In Progress",
-				icon: "⟳",
-			};
-		default:
-			return {
-				color: "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200",
-				label: status,
-				icon: "•",
-			};
-	}
-};
+import { getStatusDisplay } from "@/lib/status-utils";
 
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
