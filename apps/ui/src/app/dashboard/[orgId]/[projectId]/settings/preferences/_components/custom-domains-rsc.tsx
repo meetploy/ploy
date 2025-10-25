@@ -3,7 +3,7 @@ import { fetchServerData } from "@/lib/server-api";
 
 import { CustomDomainsSettings } from "./custom-domains";
 
-import type { Project } from "@/lib/types";
+import type { Organization, Project } from "@/lib/types";
 
 interface ProjectData {
 	project: Project;
@@ -53,10 +53,16 @@ interface RepositoryData {
 	repository: Repository;
 }
 
+interface OrganizationData {
+	organization: Organization;
+}
+
 export const CustomDomainsSettingsRsc = async ({
 	projectId,
+	orgId,
 }: {
 	projectId: string;
+	orgId: string;
 }) => {
 	const projectData = await fetchServerData<ProjectData>(
 		"GET",
@@ -81,6 +87,20 @@ export const CustomDomainsSettingsRsc = async ({
 	}
 
 	const project = projectData.project;
+
+	const organizationData = await fetchServerData<OrganizationData>(
+		"GET",
+		"/orgs/{id}",
+		{
+			params: {
+				path: {
+					id: orgId,
+				},
+			},
+		},
+	);
+
+	const organizationPlan = organizationData?.organization?.plan || "free";
 
 	let defaultBranch = "main";
 	if (project.repositoryId) {
@@ -119,6 +139,7 @@ export const CustomDomainsSettingsRsc = async ({
 			initialDomains={domains}
 			defaultBranch={defaultBranch}
 			customDomainTarget={config.customDomain}
+			organizationPlan={organizationPlan}
 		/>
 	);
 };
