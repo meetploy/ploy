@@ -137,6 +137,11 @@ async function cloneRepository(
 	commitSha: string,
 	deploymentId?: string,
 ): Promise<void> {
+	// Validate commitSha format (40-character hex string)
+	if (!/^[0-9a-f]{40}$/i.test(commitSha)) {
+		throw new Error(`Invalid commit SHA format: ${commitSha}`);
+	}
+
 	const authenticatedUrl = cloneUrl.replace(
 		"https://",
 		`https://x-access-token:${token}@`,
@@ -154,7 +159,7 @@ async function cloneRepository(
 
 	const cloneStartTime = Date.now();
 	const cloneResult = await execStream(
-		`git clone --branch ${branch} ${authenticatedUrl} ${destDir}`,
+		["git", "clone", "--branch", branch, authenticatedUrl, destDir],
 		{
 			deploymentId,
 			command: "git clone",
@@ -186,7 +191,7 @@ async function cloneRepository(
 		);
 	}
 
-	const checkoutResult = await execStream(`git checkout ${commitSha}`, {
+	const checkoutResult = await execStream(["git", "checkout", commitSha], {
 		cwd: destDir,
 		deploymentId,
 		command: "git checkout",
