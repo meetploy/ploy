@@ -9,6 +9,7 @@ import {
 	db,
 	DeploymentStatus,
 	eq,
+	getGitHubAppInstallationToken,
 	getGitHubToken,
 	ProjectStatus,
 	RepositoryStatus,
@@ -625,6 +626,11 @@ githubWebhook.post("/webhook", async (c) => {
 					const [owner, repo] = repository.fullName.split("/");
 					const commitSha = pushPayload.after;
 
+					const appToken = await getGitHubAppInstallationToken(repositoryId);
+					const appOctokit = appToken
+						? new Octokit({ auth: appToken })
+						: octokit;
+
 					// Extract branch name from ref (e.g., "refs/heads/main" -> "main")
 					const branch = pushPayload.ref.replace("refs/heads/", "");
 
@@ -690,7 +696,7 @@ githubWebhook.post("/webhook", async (c) => {
 							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
 
 							await createOrUpdatePrComment(
-								octokit,
+								appOctokit,
 								owner,
 								repo,
 								prNumber,
@@ -827,6 +833,9 @@ githubWebhook.post("/webhook", async (c) => {
 				const branch = prPayload.pull_request.head.ref;
 				const commitSha = prPayload.pull_request.head.sha;
 
+				const appToken = await getGitHubAppInstallationToken(repositoryId);
+				const appOctokit = appToken ? new Octokit({ auth: appToken }) : octokit;
+
 				// Find the project associated with this repository
 				const project = await db.query.project.findFirst({
 					where: {
@@ -882,7 +891,7 @@ githubWebhook.post("/webhook", async (c) => {
 					}
 
 					await createOrUpdatePrComment(
-						octokit,
+						appOctokit,
 						owner,
 						repo,
 						prNumber,
