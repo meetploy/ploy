@@ -22,9 +22,6 @@
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
-		"@octokit/rest": "22.0.0",
-		"@ploy/db": "workspace:*",
-		"@ploy/logger": "workspace:*",
 		"zod": "3.25.75"
 	}
 }

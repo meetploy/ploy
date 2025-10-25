@@ -30,6 +30,7 @@
 		"@ploy/instrumentation": "workspace:*",
 		"@ploy/logger": "workspace:*",
 		"@ploy/shared": "workspace:*",
+		"@ploy/tools": "workspace:*",
 		"bcrypt-ts": "7.0.0",
 		"better-auth": "1.2.7",
 		"dotenv": "16.5.0",

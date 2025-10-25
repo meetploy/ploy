@@ -16,7 +16,7 @@ import {
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
-import { createOrUpdatePrComment } from "@ploy/shared";
+import { createOrUpdatePrComment } from "@ploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
 import type {

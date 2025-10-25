@@ -29,7 +29,7 @@
 		"@ploy/cache": "workspace:*",
 		"@ploy/db": "workspace:*",
 		"@ploy/logger": "workspace:*",
-		"@ploy/shared": "workspace:*",
+		"@ploy/tools": "workspace:*",
 		"zod": "3.25.75"
 	}
 }

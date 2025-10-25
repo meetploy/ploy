@@ -18,7 +18,7 @@ import {
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
-import { updatePrComment } from "@ploy/shared";
+import { updatePrComment } from "@ploy/tools";
 
 import {
 	buildDynamicDocumentation,
