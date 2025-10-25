@@ -9,17 +9,8 @@ jobs:
     if: ${{ github.actor == 'steebchen' || github.actor == 'smakosh' }}
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.GH_TOKEN }}
-          fetch-depth: 0
-
-      - name: Fetch main branch
-        run: git fetch origin main:main
-
       - name: Autofix
-        uses: steebchen/actions/autofix@v0.14.1
+        uses: steebchen/actions/autofix@v0.17.0
         with:
           token: ${{ secrets.GH_TOKEN }}
           skip-checkout: true
