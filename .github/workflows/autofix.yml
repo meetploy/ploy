@@ -13,5 +13,4 @@ jobs:
         uses: steebchen/actions/autofix@v0.17.0
         with:
           token: ${{ secrets.GH_TOKEN }}
-          skip-checkout: true
           format-command: git restore --source=origin/main packages/db/migrations/ && pnpm migrations && pnpm format
