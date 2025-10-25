@@ -64,7 +64,7 @@ export default async function PreferencesPage({
 						</CardHeader>
 						<CardContent>
 							<Suspense fallback={<div>Loading...</div>}>
-								<CustomDomainsSettingsRsc projectId={projectId} />
+								<CustomDomainsSettingsRsc projectId={projectId} orgId={orgId} />
 							</Suspense>
 						</CardContent>
 					</Card>

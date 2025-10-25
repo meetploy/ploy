@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2, Plus, Info, AlertCircle } from "lucide-react";
+import { Trash2, Plus, Info, AlertCircle, Crown } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -34,6 +34,7 @@ interface CustomDomainsSettingsProps {
 	initialDomains: CustomDomain[];
 	defaultBranch: string;
 	customDomainTarget: string;
+	organizationPlan: string;
 }
 
 export function CustomDomainsSettings({
@@ -41,6 +42,7 @@ export function CustomDomainsSettings({
 	initialDomains,
 	defaultBranch,
 	customDomainTarget,
+	organizationPlan,
 }: CustomDomainsSettingsProps) {
 	const [domains, setDomains] = useState<CustomDomain[]>(initialDomains);
 	const [newDomain, setNewDomain] = useState("");
@@ -159,8 +161,21 @@ export function CustomDomainsSettings({
 		}
 	};
 
+	const isProPlan = organizationPlan === "pro";
+
 	return (
 		<div className="space-y-4">
+			{!isProPlan && (
+				<Alert>
+					<Crown className="h-4 w-4" />
+					<AlertTitle>Pro Plan Required</AlertTitle>
+					<AlertDescription>
+						Custom domains are available on the Pro plan. Upgrade your
+						organization to add custom domains to your projects.
+					</AlertDescription>
+				</Alert>
+			)}
+
 			{domains.length === 0 ? (
 				<p className="text-muted-foreground text-sm">
 					No custom domains configured. Add one to get started.
@@ -278,7 +293,7 @@ export function CustomDomainsSettings({
 						}}
 						placeholder="example.com"
 						className="font-mono"
-						disabled={createDomainMutation.isPending}
+						disabled={!isProPlan || createDomainMutation.isPending}
 					/>
 					<p className="text-muted-foreground text-xs">
 						Enter your domain without http:// or https://. Protocol will be
@@ -293,7 +308,7 @@ export function CustomDomainsSettings({
 						value={newBranch}
 						onChange={(e) => setNewBranch(e.target.value)}
 						placeholder={defaultBranch}
-						disabled={createDomainMutation.isPending}
+						disabled={!isProPlan || createDomainMutation.isPending}
 					/>
 					<p className="text-muted-foreground text-xs">
 						The branch that will be deployed to this domain. Defaults to the
@@ -303,7 +318,7 @@ export function CustomDomainsSettings({
 
 				<Button
 					type="submit"
-					disabled={createDomainMutation.isPending}
+					disabled={!isProPlan || createDomainMutation.isPending}
 					className="w-full"
 				>
 					<Plus className="mr-2 h-4 w-4" />
