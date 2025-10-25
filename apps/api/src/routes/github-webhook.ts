@@ -9,7 +9,6 @@ import {
 	and,
 	db,
 	DeploymentStatus,
-	desc,
 	eq,
 	getGitHubToken,
 	ProjectStatus,
@@ -274,14 +273,15 @@ async function findPullRequestForCommit(
 				commit_sha: sha,
 			});
 
-		if (prs.length > 0 && prs[0].state === "open") {
+		const openPr = prs.find((pr) => pr.state === "open");
+		if (openPr) {
 			logger.info("Found open PR for commit", {
 				owner,
 				repo,
 				sha,
-				prNumber: prs[0].number,
+				prNumber: openPr.number,
 			});
-			return prs[0].number;
+			return openPr.number;
 		}
 
 		return null;
@@ -343,18 +343,13 @@ async function createOrUpdatePrComment(
 	try {
 		const body = formatPrCommentBody(state, branchPreviewUrl, shaPreviewUrl);
 
-		const [existingComment] = await db
-			.select()
-			.from(tables.githubPrComment)
-			.where(
-				and(
-					eq(tables.githubPrComment.repositoryId, repositoryId),
-					eq(tables.githubPrComment.prNumber, prNumber),
-					eq(tables.githubPrComment.branch, branch),
-				),
-			)
-			.orderBy(desc(tables.githubPrComment.createdAt))
-			.limit(1);
+		const existingComment = await db.query.githubPrComment.findFirst({
+			where: {
+				repositoryId: { eq: repositoryId },
+				prNumber: { eq: prNumber },
+				branch: { eq: branch },
+			},
+		});
 
 		if (existingComment) {
 			await octokit.rest.issues.updateComment({
