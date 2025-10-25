@@ -443,6 +443,17 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 		updateData.value = value;
 	}
 	if (kind !== undefined) {
+		// Prevent changing a secret to plaintext
+		if (
+			variable.kind === EnvironmentVariableKind.SECRET &&
+			kind === "plaintext"
+		) {
+			throw new HTTPException(400, {
+				message:
+					"Cannot change a secret variable to plaintext. Delete and recreate the variable instead.",
+			});
+		}
+
 		updateData.kind =
 			kind === "secret"
 				? EnvironmentVariableKind.SECRET

@@ -209,6 +209,18 @@ export function EnvironmentVariablesSettings({
 			return;
 		}
 
+		// Prevent changing a secret to plaintext
+		if (
+			editingVariable &&
+			editingVariable.kind === "secret" &&
+			newKind === "plaintext"
+		) {
+			toast.error(
+				"Cannot change a secret to plaintext. Delete and recreate instead.",
+			);
+			return;
+		}
+
 		try {
 			if (editingVariable) {
 				const updateData: any = {
@@ -423,17 +435,24 @@ export function EnvironmentVariablesSettings({
 									<Checkbox
 										id="secret"
 										checked={newKind === "secret"}
+										disabled={editingVariable?.kind === "secret"}
 										onCheckedChange={(checked) =>
 											setNewKind(checked ? "secret" : "plaintext")
 										}
 									/>
 									<Label
 										htmlFor="secret"
-										className="text-sm font-normal cursor-pointer"
+										className={`text-sm font-normal ${editingVariable?.kind === "secret" ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
 									>
 										Secret (value will be hidden after creation)
 									</Label>
 								</div>
+								{editingVariable?.kind === "secret" && (
+									<p className="text-xs text-muted-foreground">
+										Cannot change a secret to plaintext. Delete and recreate
+										instead.
+									</p>
+								)}
 							</div>
 							<DialogFooter>
 								<Button
