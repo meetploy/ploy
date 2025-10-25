@@ -482,6 +482,26 @@ export default function DeploymentDetailPage() {
 											</div>
 										</div>
 									)}
+									{deployment.previewUrls.customDomain && (
+										<div className="bg-muted rounded-lg p-3">
+											<div className="flex items-center justify-between">
+												<div>
+													<p className="text-sm font-medium mb-1">
+														Custom Domain (Latest on {deployment.branch})
+													</p>
+													<a
+														href={`https://${deployment.previewUrls.customDomain}`}
+														target="_blank"
+														rel="noopener noreferrer"
+														className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
+													>
+														{deployment.previewUrls.customDomain}
+													</a>
+												</div>
+												<ExternalLink className="h-4 w-4 text-muted-foreground" />
+											</div>
+										</div>
+									)}
 									<div className="bg-muted rounded-lg p-3">
 										<div className="flex items-center justify-between">
 											<div>

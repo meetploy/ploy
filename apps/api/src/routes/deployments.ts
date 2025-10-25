@@ -67,6 +67,7 @@ const deploymentSchema = z.object({
 			production: z.string().nullable(),
 			sha: z.string(),
 			branch: z.string().nullable(),
+			customDomain: z.string().nullable(),
 		})
 		.optional(),
 });
@@ -353,6 +354,21 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 		productionUrl = baseDeploymentUrl;
 	}
 
+	// Custom domain URL: Only if there's a verified custom domain pointing to this branch and this is the latest deployment on that branch
+	let customDomainUrl: string | null = null;
+	if (latestOnBranch && latestOnBranch.id === deployment.id) {
+		const verifiedCustomDomain = await db.query.customDomain.findFirst({
+			where: {
+				projectId: deployment.projectId,
+				branch: deployment.branch,
+				verified: true,
+			},
+		});
+		if (verifiedCustomDomain) {
+			customDomainUrl = verifiedCustomDomain.domain;
+		}
+	}
+
 	return c.json({
 		deployment: {
 			id: deployment.id,
@@ -387,6 +403,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 				production: productionUrl,
 				sha: shaPreviewUrl,
 				branch: branchPreviewUrl,
+				customDomain: customDomainUrl,
 			},
 		},
 	});

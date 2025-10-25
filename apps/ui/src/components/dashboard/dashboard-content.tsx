@@ -112,6 +112,25 @@ export function DashboardContent({
 		},
 	);
 
+	const { data: customDomainsData } = api.useQuery(
+		"get",
+		"/custom-domains/{projectId}",
+		{
+			params: {
+				path: {
+					projectId: projectId || "",
+				},
+			},
+		},
+		{
+			enabled: !!projectId,
+		},
+	);
+
+	const verifiedCustomDomain = customDomainsData?.domains?.find(
+		(d) => d.verified && repository && d.branch === repository.defaultBranch,
+	);
+
 	const deployments = deploymentsData?.deployments ?? initialDeployments ?? [];
 	const lastDeployment = deployments[0];
 	const lastBuildTime = lastDeployment
@@ -261,15 +280,29 @@ export function DashboardContent({
 							<ExternalLink className="text-muted-foreground h-4 w-4" />
 						</CardHeader>
 						<CardContent>
-							{fullDeploymentUrl ? (
-								<a
-									href={fullDeploymentUrl}
-									target="_blank"
-									rel="noopener noreferrer"
-									className="text-blue-600 hover:underline break-all"
-								>
-									{fullDeploymentUrl}
-								</a>
+							{fullDeploymentUrl || verifiedCustomDomain ? (
+								<div className="space-y-2">
+									{fullDeploymentUrl && (
+										<a
+											href={fullDeploymentUrl}
+											target="_blank"
+											rel="noopener noreferrer"
+											className="text-blue-600 hover:underline break-all block"
+										>
+											{fullDeploymentUrl}
+										</a>
+									)}
+									{verifiedCustomDomain && (
+										<a
+											href={`${protocol}://${verifiedCustomDomain.domain}`}
+											target="_blank"
+											rel="noopener noreferrer"
+											className="text-blue-600 hover:underline break-all block"
+										>
+											{protocol}://{verifiedCustomDomain.domain}
+										</a>
+									)}
+								</div>
 							) : (
 								<p className="text-muted-foreground text-sm">
 									No deployment URL available

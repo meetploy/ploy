@@ -1345,6 +1345,7 @@ export interface paths {
                                     production: string | null;
                                     sha: string;
                                     branch: string | null;
+                                    customDomain: string | null;
                                 };
                             };
                         };
@@ -1420,6 +1421,7 @@ export interface paths {
                                     production: string | null;
                                     sha: string;
                                     branch: string | null;
+                                    customDomain: string | null;
                                 };
                             }[];
                             total: number;
