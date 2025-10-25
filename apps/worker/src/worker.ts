@@ -273,6 +273,8 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 	const lockKey = `deployment:${deploymentId}`;
 	let lockAcquired = false;
+	let branchLockKey: string | null = null;
+	let branchLockAcquired = false;
 
 	try {
 		// Try to acquire lock for this deployment
@@ -308,6 +310,62 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		if (!repository) {
 			logger.error("Repository not found for deployment", { deploymentId });
 			return;
+		}
+
+		// Acquire branch-based lock to ensure sequential processing per branch
+		branchLockKey = `deployment:branch:${deployment.project.id}:${deployment.branch}`;
+		logger.info("Attempting to acquire branch lock", {
+			branchLockKey,
+			branch: deployment.branch,
+			projectId: deployment.project.id,
+		});
+
+		// Wait for branch lock to become available
+		const maxWaitTime = 30 * 60 * 1000; // 30 minutes
+		const startWaitTime = Date.now();
+		while (!branchLockAcquired) {
+			branchLockAcquired = await acquireLock(branchLockKey);
+			if (branchLockAcquired) {
+				logger.info("Branch lock acquired", {
+					branchLockKey,
+					branch: deployment.branch,
+					projectId: deployment.project.id,
+				});
+				break;
+			}
+
+			// Check if we've exceeded max wait time
+			if (Date.now() - startWaitTime > maxWaitTime) {
+				logger.error("Timed out waiting for branch lock", {
+					branchLockKey,
+					branch: deployment.branch,
+					projectId: deployment.project.id,
+					waitTime: Date.now() - startWaitTime,
+				});
+
+				await db
+					.update(tables.deployment)
+					.set({
+						status: DeploymentStatus.FAILURE,
+						errorMessage:
+							"Deployment timed out waiting for previous deployment on the same branch to complete",
+						completedAt: new Date(),
+					})
+					.where(eq(tables.deployment.id, deploymentId));
+
+				return;
+			}
+
+			// Wait before retrying
+			logger.info("Branch lock not available, waiting...", {
+				branchLockKey,
+				branch: deployment.branch,
+				projectId: deployment.project.id,
+				waitTime: Date.now() - startWaitTime,
+			});
+			await new Promise<void>((resolve) => {
+				setTimeout(() => resolve(), 5000);
+			}); // Wait 5 seconds before retry
 		}
 
 		// Get GitHub token for the user
@@ -454,7 +512,20 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		throw error;
 	} finally {
-		// Always release the lock if it was acquired
+		// Always release the branch lock first if it was acquired
+		if (branchLockAcquired && branchLockKey) {
+			try {
+				await releaseLock(branchLockKey);
+				logger.info("Branch lock released", { branchLockKey });
+			} catch (lockError) {
+				logger.error(
+					"Failed to release branch lock",
+					lockError instanceof Error ? lockError : new Error(String(lockError)),
+				);
+			}
+		}
+
+		// Always release the deployment lock if it was acquired
 		if (lockAcquired) {
 			try {
 				await releaseLock(lockKey);
@@ -594,6 +665,39 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 				deploymentId: deployment.id,
 				status: deployment.status,
 			});
+
+			// Release branch lock for timed out deployment if it exists
+			try {
+				const branchLockKey = `deployment:branch:${deployment.projectId}:${deployment.branch}`;
+				await releaseLock(branchLockKey);
+				logger.info("Released branch lock for timed out deployment", {
+					deploymentId: deployment.id,
+					branchLockKey,
+				});
+			} catch {
+				// Lock may not exist, which is fine
+				logger.debug("Could not release branch lock for timed out deployment", {
+					deploymentId: deployment.id,
+				});
+			}
+
+			// Release deployment lock for timed out deployment if it exists
+			try {
+				const deploymentLockKey = `deployment:${deployment.id}`;
+				await releaseLock(deploymentLockKey);
+				logger.info("Released deployment lock for timed out deployment", {
+					deploymentId: deployment.id,
+					deploymentLockKey,
+				});
+			} catch {
+				// Lock may not exist, which is fine
+				logger.debug(
+					"Could not release deployment lock for timed out deployment",
+					{
+						deploymentId: deployment.id,
+					},
+				);
+			}
 		}
 	} catch (error) {
 		logger.error(
