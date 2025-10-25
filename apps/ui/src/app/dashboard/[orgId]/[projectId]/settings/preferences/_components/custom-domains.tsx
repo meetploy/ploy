@@ -168,52 +168,97 @@ export function CustomDomainsSettings({
 			) : (
 				<div className="space-y-2">
 					{domains.map((domain) => (
-						<div
-							key={domain.id}
-							className="flex items-center justify-between rounded-lg border p-3"
-						>
-							<div className="flex-1">
-								<div className="flex items-center gap-2">
-									<p className="font-mono text-sm font-medium">
-										{domain.domain}
+						<div key={domain.id} className="rounded-lg border">
+							<div className="flex items-center justify-between p-3">
+								<div className="flex-1">
+									<div className="flex items-center gap-2">
+										<p className="font-mono text-sm font-medium">
+											{domain.domain}
+										</p>
+										{domain.verified ? (
+											<span className="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700 dark:bg-green-900 dark:text-green-300">
+												Verified
+											</span>
+										) : (
+											<span className="rounded-full bg-yellow-100 px-2 py-0.5 text-xs text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300">
+												Pending
+											</span>
+										)}
+									</div>
+									<p className="text-muted-foreground text-xs">
+										Branch:{" "}
+										<code className="rounded bg-muted px-1 py-0.5">
+											{domain.branch}
+										</code>
 									</p>
-									{domain.verified ? (
-										<span className="rounded-full bg-green-100 px-2 py-0.5 text-xs text-green-700 dark:bg-green-900 dark:text-green-300">
-											Verified
-										</span>
-									) : (
-										<span className="rounded-full bg-yellow-100 px-2 py-0.5 text-xs text-yellow-700 dark:bg-yellow-900 dark:text-yellow-300">
-											Pending
-										</span>
-									)}
 								</div>
-								<p className="text-muted-foreground text-xs">
-									Branch:{" "}
-									<code className="rounded bg-muted px-1 py-0.5">
-										{domain.branch}
-									</code>
-								</p>
+								<div className="flex items-center gap-2">
+									<Button
+										variant="outline"
+										size="sm"
+										onClick={() => {
+											setSelectedDomain(domain);
+											setIsDialogOpen(true);
+										}}
+									>
+										<ExternalLink className="h-4 w-4" />
+									</Button>
+									<Button
+										variant="destructive"
+										size="sm"
+										onClick={() => handleDeleteDomain(domain.id)}
+										disabled={deleteDomainMutation.isPending}
+									>
+										<Trash2 className="h-4 w-4" />
+									</Button>
+								</div>
 							</div>
-							<div className="flex items-center gap-2">
-								<Button
-									variant="outline"
-									size="sm"
-									onClick={() => {
-										setSelectedDomain(domain);
-										setIsDialogOpen(true);
-									}}
-								>
-									<ExternalLink className="h-4 w-4" />
-								</Button>
-								<Button
-									variant="destructive"
-									size="sm"
-									onClick={() => handleDeleteDomain(domain.id)}
-									disabled={deleteDomainMutation.isPending}
-								>
-									<Trash2 className="h-4 w-4" />
-								</Button>
-							</div>
+							{!domain.verified && (
+								<div className="border-t bg-muted/30 p-3">
+									<div className="mb-2 flex items-start gap-2">
+										<AlertCircle className="text-muted-foreground mt-0.5 h-4 w-4 shrink-0" />
+										<div className="flex-1">
+											<p className="text-sm font-medium">
+												DNS Configuration Required
+											</p>
+											<p className="text-muted-foreground text-xs mt-0.5">
+												Add this CNAME record to your DNS provider to verify
+												your domain:
+											</p>
+										</div>
+									</div>
+									<div className="mt-3 space-y-1.5 rounded-md bg-muted p-3 font-mono text-xs">
+										<div className="flex gap-2">
+											<span className="text-muted-foreground w-16 shrink-0 font-semibold">
+												TYPE:
+											</span>
+											<span>CNAME</span>
+										</div>
+										<div className="flex gap-2">
+											<span className="text-muted-foreground w-16 shrink-0 font-semibold">
+												NAME:
+											</span>
+											<span className="break-all">{domain.domain}</span>
+										</div>
+										<div className="flex gap-2">
+											<span className="text-muted-foreground w-16 shrink-0 font-semibold">
+												VALUE:
+											</span>
+											<span className="break-all">{customDomainTarget}</span>
+										</div>
+										<div className="flex gap-2">
+											<span className="text-muted-foreground w-16 shrink-0 font-semibold">
+												TTL:
+											</span>
+											<span>3600</span>
+										</div>
+									</div>
+									<p className="text-muted-foreground mt-2 text-xs">
+										DNS propagation can take up to 48 hours. Your domain will be
+										automatically verified once configured.
+									</p>
+								</div>
+							)}
 						</div>
 					))}
 				</div>
