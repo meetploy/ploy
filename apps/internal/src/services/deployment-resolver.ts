@@ -19,26 +19,9 @@ export async function resolveDeployment(url: string): Promise<{
 	}
 
 	// Check if this is a custom domain first (before stripping the platform domain)
-	// First try exact match
-	let customDomainRecord = await db.query.customDomain.findFirst({
+	const customDomainRecord = await db.query.customDomain.findFirst({
 		where: { domain: hostname.toLowerCase() },
 	});
-
-	// If no exact match, check if hostname is a subdomain of any custom domain
-	if (!customDomainRecord) {
-		// Get all custom domains and check if hostname ends with any of them
-		const allCustomDomains = await db.query.customDomain.findMany();
-		for (const domain of allCustomDomains) {
-			// Check if hostname is exactly the domain or is a subdomain of it
-			if (
-				hostname.toLowerCase() === domain.domain.toLowerCase() ||
-				hostname.toLowerCase().endsWith(`.${domain.domain.toLowerCase()}`)
-			) {
-				customDomainRecord = domain;
-				break;
-			}
-		}
-	}
 
 	if (customDomainRecord) {
 		// This is a custom domain request
@@ -56,25 +39,15 @@ export async function resolveDeployment(url: string): Promise<{
 			});
 		}
 
-		// Get the latest successful deployment on the branch specified for this custom domain
-		const deployment = await db.query.deployment.findFirst({
-			where: {
-				projectId: project.id,
-				branch: customDomainRecord.branch,
-				status: DeploymentStatus.SUCCESS,
-			},
-			orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-		});
-
-		if (!deployment) {
+		if (!project.latestDeploymentId) {
 			throw new HTTPException(404, {
-				message: "No successful deployment found for this custom domain",
+				message: "No deployment found for this custom domain",
 			});
 		}
 
 		return {
 			projectId: project.id,
-			deploymentId: deployment.id,
+			deploymentId: project.latestDeploymentId,
 			customDomainId: customDomainRecord.id,
 		};
 	}
