@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, rm, writeFile } from "fs/promises";
+import { access, mkdir, readdir, readFile, rm, writeFile } from "fs/promises";
 import { join } from "path";
 
 import { execStream } from "@/utils/exec-stream.js";
@@ -516,12 +516,47 @@ export default defineCloudflareConfig({});
 			);
 		}
 
+		const projectDirContents = await readdir(projectDir);
+		logger.info("Project directory contents after build", {
+			projectDir,
+			contents: projectDirContents,
+			count: projectDirContents.length,
+		});
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`Project directory contains ${projectDirContents.length} items: ${projectDirContents.join(", ")}`,
+			);
+		}
+
 		const outputDir = join(projectDir, ".open-next");
 
 		try {
 			await access(outputDir);
-		} catch {
-			throw new Error(".open-next output directory not found");
+			const openNextContents = await readdir(outputDir);
+			logger.info(".open-next directory contents", {
+				outputDir,
+				contents: openNextContents,
+				count: openNextContents.length,
+			});
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					`.open-next directory contains ${openNextContents.length} items: ${openNextContents.join(", ")}`,
+				);
+			}
+		} catch (error) {
+			logger.error(
+				".open-next directory not found or not accessible",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+			throw new Error(
+				`.open-next output directory not found at ${outputDir}: ${error}`,
+			);
 		}
 
 		logger.info("Dynamic build completed successfully", {

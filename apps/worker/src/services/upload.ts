@@ -228,6 +228,19 @@ async function uploadToLocal(
 			deploymentId,
 		});
 
+		const outputDirContents = await readdir(outputDir);
+		logger.info("Output directory contents", {
+			outputDir,
+			contents: outputDirContents,
+			count: outputDirContents.length,
+		});
+
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			`Output directory contains ${outputDirContents.length} items: ${outputDirContents.join(", ")}`,
+		);
+
 		const copyStartTime = Date.now();
 		const copyCommand = `rsync -a "${outputDir}/" "${destDir}/"`;
 
