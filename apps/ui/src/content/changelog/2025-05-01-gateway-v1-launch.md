@@ -31,4 +31,4 @@ Today we're launching Ploy v1.0, a complete serverless deployment platform that 
 - **Self-Host** - 100% free forever with full control
 - **Enterprise** - Custom solutions with 24/7 support
 
-Start deploying today at [ploy.io](https://ploy.io) or view our [documentation](https://docs.ploy.io).
+Start deploying today at [meetploy.com](https://meetploy.com) or view our [documentation](https://docs.meetploy.com).

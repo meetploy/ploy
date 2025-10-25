@@ -79,7 +79,7 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 		{ name: "Playground", href: "/playground" },
 		{ name: "Providers", href: "/providers" },
 		{ name: "Docs", href: config.docsUrl ?? "", external: true },
-		{ name: "Contact Us", href: "mailto:contact@ploy.io" },
+		{ name: "Contact Us", href: "mailto:contact@meetploy.com" },
 	];
 
 	const resourcesLinks: Array<{

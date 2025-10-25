@@ -66,7 +66,7 @@ const defaultContent: HeroContent = {
 		},
 		secondary: {
 			text: "View Docomentation",
-			href: "https://docs.ploy.io",
+			href: "https://docs.meetploy.com",
 			external: true,
 		},
 	},

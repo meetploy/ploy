@@ -26,4 +26,4 @@ We're excited to announce **Ploy**, a self-hostable Vercel alternative with full
 
 Deploy on your own infrastructure for complete control, or use our hosted version. Ploy is MIT-licensed and free to self-host forever.
 
-Get started today at [ploy.io](https://ploy.io)
+Get started today at [meetploy.com](https://meetploy.com)

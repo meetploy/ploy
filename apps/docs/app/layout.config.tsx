@@ -34,7 +34,7 @@ export const baseOptions: BaseLayoutProps = {
 	links: [
 		{
 			text: "Dashboard",
-			url: "https://ploy.io/dashboard",
+			url: "https://meetploy.com/dashboard",
 			active: "none",
 		},
 	],

@@ -132,7 +132,7 @@ export default function Footer() {
 								</li>
 								<li>
 									<a
-										href="mailto:contact@ploy.io"
+										href="mailto:contact@meetploy.com"
 										target="_blank"
 										className="text-sm hover:text-black dark:hover:text-white"
 									>

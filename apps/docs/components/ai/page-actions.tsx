@@ -144,7 +144,7 @@ export function ViewOptions({
 			// 			? `http://localhost:3003?${new URLSearchParams({
 			// 					q,
 			// 				})}`
-			// 			: `https://ploy.io/chat?${new URLSearchParams({
+			// 			: `https://meetploy.com/chat?${new URLSearchParams({
 			// 					q,
 			// 				})}`,
 			// 	icon: <Logo />,

@@ -31,7 +31,7 @@ export async function generateMetadata({
 	const image = ["/docs-og", ...slug, "image.png"].join("/");
 
 	return {
-		metadataBase: new URL(process.env.DOCS_URL || "https://docs.ploy.io"),
+		metadataBase: new URL(process.env.DOCS_URL || "https://docs.meetploy.com"),
 		title: page.data.title,
 		description: page.data.description,
 		openGraph: {

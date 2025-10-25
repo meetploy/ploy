@@ -1,52 +1,67 @@
 ---
 title: Overview
-description: Introduction to Ploy, an open-source API gateway for LLMs.
+description: Introduction to Ploy, an open-source serverless deployment platform.
 icon: Notebook
 ---
 
 # Ploy
 
-Ploy is an open-source API gateway for Large Language Models (LLMs). It acts as a middleware between your applications and various LLM providers, allowing you to:
+Ploy is an open-source, self-hostable serverless deployment platform and Vercel alternative. It enables you to deploy and host web applications with GitHub integration, automatic builds, and continuous deployment, all on your own infrastructure.
 
-- Route requests to multiple LLM providers (OpenAI, Anthropic, Google AI Studio, and others)
-- Manage API keys for different providers in one place
-- Track token usage and costs across all your LLM interactions
-- Analyze performance metrics to optimize your LLM usage
+## Key Features
 
-## Analyzing Your LLM Requests
+- **GitHub Integration**: Connect your repositories and deploy automatically on every push
+- **Branch Deployments**: Each branch gets its own deployment URL for easy testing
+- **Automatic Builds**: Zero-config deployments for popular frameworks (Next.js, React, Vue, and more)
+- **Custom Domains**: Connect your own domains to your deployments
+- **Build Logs**: Real-time build logs and deployment status tracking
+- **Organization Management**: Multi-tenant support with teams and projects
+- **Self-Hosted**: Complete control over your infrastructure and data
 
-Ploy provides detailed insights into your LLM usage:
+## Why Ploy?
 
-- **Usage Metrics**: Track the number of requests, tokens used, and response times
-- **Cost Analysis**: Monitor spending across different models and providers
-- **Performance Tracking**: Identify patterns and optimize your prompts based on actual usage data
-- **Breakdown by Model**: Compare different models' performance and cost-effectiveness
+Unlike hosted platforms like Vercel, Ploy gives you:
 
-All this data is automatically collected and presented in an intuitive dashboard, helping you make informed decisions about your LLM strategy.
+- **Full Ownership**: Your code, your infrastructure, your data
+- **No Vendor Lock-in**: Deploy anywhere you want
+- **Cost Control**: No surprise bills or usage limits
+- **Privacy**: Keep everything within your own infrastructure
+- **Customization**: Modify and extend the platform to fit your needs
+
+## Deployment Workflow
+
+1. **Connect GitHub**: Authenticate with GitHub and select repositories
+2. **Configure Project**: Set build commands and environment variables
+3. **Deploy**: Push to your repository and Ploy handles the rest
+4. **Monitor**: Track build progress and view deployment logs
+5. **Share**: Access your deployed application via auto-generated URLs
+
+## Architecture
+
+Ploy consists of several components working together:
+
+- **UI Dashboard**: Manage projects, deployments, and view analytics
+- **API Server**: Handles authentication, GitHub webhooks, and deployment management
+- **Worker**: Processes repository syncing and background jobs
+- **Handler**: Serves deployed applications with edge routing
+- **Database**: PostgreSQL for persistent storage
+- **Cache**: Redis for session management and caching
 
 ## Getting Started
 
-Using Ploy is simple. Just swap out your current LLM provider URL with the Ploy API endpoint:
+Using Ploy is straightforward:
 
-```bash
-curl -X POST https://api.ploy.io/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $LLM_GATEWAY_API_KEY" \
-  -d '{
-  "model": "gpt-4o",
-  "messages": [
-    {"role": "user", "content": "Hello, how are you?"}
-  ]
-}'
-```
-
-Ploy maintains compatibility with the OpenAI API format, making migration seamless.
+1. **Sign in** with your GitHub account
+2. **Create an organization** and project
+3. **Connect a repository** from GitHub
+4. **Push code** to trigger automatic deployments
+5. **Access your app** via the generated deployment URL
 
 ## Hosted vs. Self-Hosted
 
 You can use Ploy in two ways:
 
-- **Hosted Version**: For immediate use without setup, visit [ploy.io](https://ploy.io) to create an account and get an API key.
-- **Self-Hosted**: Deploy Ploy on your own infrastructure for complete control over your data and configuration.
+- **Hosted Version**: For immediate use without setup, visit [meetploy.com](https://meetploy.com) to create an account
+- **Self-Hosted**: Deploy Ploy on your own infrastructure for complete control
 
-The self-hosted version offers additional customization options and ensures your LLM traffic never leaves your infrastructure if desired.
+The self-hosted version offers full customization and ensures your code and deployments stay within your infrastructure.
