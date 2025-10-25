@@ -1903,6 +1903,7 @@ export interface paths {
                                     url: string;
                                     createdAt: string;
                                 } | null;
+                                defaultBranchCustomDomain?: string | null;
                             }[];
                         };
                     };

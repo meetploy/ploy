@@ -48,6 +48,7 @@ const projectSchema = z.object({
 		})
 		.nullable()
 		.optional(),
+	defaultBranchCustomDomain: z.string().nullable().optional(),
 });
 
 const createOrganizationSchema = z.object({
@@ -189,9 +190,27 @@ organization.openapi(getProjects, async (c) => {
 				},
 			});
 
+			const defaultBranchCustomDomain = await db.query.customDomain.findFirst({
+				where: {
+					projectId: {
+						eq: project.id,
+					},
+					branch: {
+						eq: project.repository.defaultBranch,
+					},
+					verified: {
+						eq: true,
+					},
+				},
+				columns: {
+					domain: true,
+				},
+			});
+
 			return {
 				...project,
 				latestDeployment: latestDeployment || null,
+				defaultBranchCustomDomain: defaultBranchCustomDomain?.domain || null,
 			};
 		}),
 	);

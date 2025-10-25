@@ -151,15 +151,21 @@ export default function OrganizationOverview() {
 											</div>
 										)}
 										{project.latestDeployment?.status === "success" &&
-											project.deploymentUrl && (
+											(project.defaultBranchCustomDomain ||
+												project.deploymentUrl) && (
 												<a
-													href={`https://${project.deploymentUrl}.${config.customDomain}`}
+													href={
+														project.defaultBranchCustomDomain
+															? `https://${project.defaultBranchCustomDomain}`
+															: `https://${project.deploymentUrl}.${config.customDomain}`
+													}
 													target="_blank"
 													rel="noopener noreferrer"
 													className="text-xs text-primary hover:underline truncate block"
 													onClick={(e) => e.stopPropagation()}
 												>
-													{project.deploymentUrl}.{config.customDomain}
+													{project.defaultBranchCustomDomain ||
+														`${project.deploymentUrl}.${config.customDomain}`}
 												</a>
 											)}
 									</CardContent>
