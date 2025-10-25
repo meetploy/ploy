@@ -1,5 +1,5 @@
 {
-  "id": "5b20e8c5-fe95-46ad-be88-5a1c7af9b444",
+  "id": "7bba90f1-00fd-4c5b-a092-272f756c0977",
   "prevId": "ae218a55-82ff-4fc7-81b8-85aedc584a5d",
   "version": "7",
   "dialect": "postgresql",
@@ -353,7 +353,7 @@
         },
         "github_deployment_id": {
           "name": "github_deployment_id",
-          "type": "integer",
+          "type": "bigint",
           "primaryKey": false,
           "notNull": false
         }

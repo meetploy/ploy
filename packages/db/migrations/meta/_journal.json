@@ -61,15 +61,8 @@
     {
       "idx": 8,
       "version": "7",
-      "when": 1761400931088,
-      "tag": "1761400931_freezing_lucky_pierre",
-      "breakpoints": true
-    },
-    {
-      "idx": 9,
-      "version": "7",
-      "when": 1761403887362,
-      "tag": "1761403887_complete_prowler",
+      "when": 1761406572669,
+      "tag": "1761406572_chunky_midnight",
       "breakpoints": true
     }
   ]

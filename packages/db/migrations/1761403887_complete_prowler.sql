@@ -1,1 +1,0 @@
-ALTER TABLE "deployment" ALTER COLUMN "github_deployment_id" SET DATA TYPE bigint;
