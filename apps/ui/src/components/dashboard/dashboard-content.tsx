@@ -161,6 +161,12 @@ export function DashboardContent({
 					label: "Failed",
 				};
 			case "pending":
+				return {
+					color:
+						"bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
+					icon: "○",
+					label: "Pending",
+				};
 			case "syncing":
 			case "building":
 			case "uploading":
@@ -375,14 +381,18 @@ export function DashboardContent({
 												? "text-green-600"
 												: lastBuildStatus === "failure"
 													? "text-red-600"
-													: "text-yellow-600"
+													: lastBuildStatus === "pending"
+														? "text-blue-600"
+														: "text-yellow-600"
 										}
 									>
 										{lastBuildStatus === "success"
 											? "✓ Success"
 											: lastBuildStatus === "failure"
 												? "✗ Failed"
-												: "⟳ Building"}
+												: lastBuildStatus === "pending"
+													? "○ Pending"
+													: "⟳ Building"}
 									</span>
 								) : (
 									"Never"

@@ -28,6 +28,12 @@ const getStatusDisplay = (status: string) => {
 				icon: "✗",
 			};
 		case "pending":
+			return {
+				color: "text-blue-600 dark:text-blue-400",
+				bgColor: "bg-blue-50 dark:bg-blue-950",
+				label: "Pending",
+				icon: "○",
+			};
 		case "syncing":
 		case "building":
 		case "uploading":
