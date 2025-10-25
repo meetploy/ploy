@@ -211,6 +211,48 @@ async function cloneRepository(
 			"git checkout",
 		);
 	}
+
+	const resetResult = await execStream(["git", "reset", "--hard", commitSha], {
+		cwd: destDir,
+		deploymentId,
+		command: "git reset",
+	});
+
+	if (resetResult.exitCode !== 0) {
+		throw new Error(`Failed to reset repository: ${resetResult.stderr}`);
+	}
+
+	logger.info("Reset repository to clean state", { commitSha });
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			"Reset repository to clean state",
+			"git reset",
+		);
+	}
+
+	const cleanResult = await execStream(["git", "clean", "-fd"], {
+		cwd: destDir,
+		deploymentId,
+		command: "git clean",
+	});
+
+	if (cleanResult.exitCode !== 0) {
+		throw new Error(`Failed to clean repository: ${cleanResult.stderr}`);
+	}
+
+	logger.info("Cleaned untracked files from repository");
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			"Cleaned untracked files from repository",
+			"git clean",
+		);
+	}
 }
 
 export async function buildDynamicDocumentation(
