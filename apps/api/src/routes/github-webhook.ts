@@ -543,11 +543,9 @@ githubWebhook.post("/webhook", async (c) => {
 					deliveryId,
 				});
 
-				// Sync files if this is a push to the default branch
-				if (
-					pushPayload.ref ===
-					`refs/heads/${pushPayload.repository.default_branch}`
-				) {
+				// Sync files and deploy for all branch pushes
+				// Only process push events to branches (not tags)
+				if (pushPayload.ref.startsWith("refs/heads/")) {
 					const [repository] = await db
 						.select()
 						.from(tables.repository)
