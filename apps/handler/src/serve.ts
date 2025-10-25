@@ -66,7 +66,7 @@ export default {
 			return new Response("Deployment not found", { status: 404 });
 		}
 
-		const { projectId, deploymentId } = deployment;
+		const { projectId, deploymentId, environmentVariables } = deployment;
 		let id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
 
@@ -125,9 +125,7 @@ export default {
 
 				modules,
 
-				env: {
-					SOME_ENV_VAR: 123,
-				},
+				env: environmentVariables || {},
 
 				globalOutbound: null,
 

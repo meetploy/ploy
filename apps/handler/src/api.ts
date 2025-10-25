@@ -3,6 +3,7 @@ import { logger } from "@ploy/logger/workerd";
 export interface ResolvedDeployment {
 	projectId: string;
 	deploymentId: string;
+	environmentVariables?: Record<string, string>;
 }
 
 export async function resolveDeployment(

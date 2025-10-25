@@ -1,12 +1,37 @@
 import { HTTPException } from "hono/http-exception";
 
-import { db, DeploymentStatus } from "@ploy/db";
+import { db, DeploymentStatus, EnvironmentVariableEnvironment } from "@ploy/db";
 import { logger } from "@ploy/logger";
+
+async function getEnvironmentVariables(
+	projectId: string,
+	isProduction: boolean,
+): Promise<Record<string, string>> {
+	const environment = isProduction
+		? EnvironmentVariableEnvironment.PRODUCTION
+		: EnvironmentVariableEnvironment.PREVIEW;
+
+	const variables = await db.query.environmentVariable.findMany({
+		where: {
+			projectId,
+			environment,
+		},
+	});
+
+	return variables.reduce(
+		(acc, variable) => {
+			acc[variable.key] = variable.value;
+			return acc;
+		},
+		{} as Record<string, string>,
+	);
+}
 
 export async function resolveDeployment(url: string): Promise<{
 	projectId: string;
 	deploymentId: string;
 	customDomainId?: string;
+	environmentVariables?: Record<string, string>;
 }> {
 	// Extract hostname from URL if it's a full URL
 	let hostname: string;
@@ -45,10 +70,16 @@ export async function resolveDeployment(url: string): Promise<{
 			});
 		}
 
+		const environmentVariables = await getEnvironmentVariables(
+			project.id,
+			true,
+		);
+
 		return {
 			projectId: project.id,
 			deploymentId: project.latestDeploymentId,
 			customDomainId: customDomainRecord.id,
+			environmentVariables,
 		};
 	}
 
@@ -92,9 +123,15 @@ export async function resolveDeployment(url: string): Promise<{
 			});
 		}
 
+		const environmentVariables = await getEnvironmentVariables(
+			project.id,
+			false,
+		);
+
 		return {
 			projectId: project.id,
 			deploymentId: deployment.id,
+			environmentVariables,
 		};
 	} else if (hostname.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match)
@@ -108,9 +145,15 @@ export async function resolveDeployment(url: string): Promise<{
 			});
 		}
 
+		const environmentVariables = await getEnvironmentVariables(
+			deployment.projectId,
+			false,
+		);
+
 		return {
 			projectId: deployment.projectId,
 			deploymentId: deployment.id,
+			environmentVariables,
 		};
 	} else {
 		// exact format; production deployment - use latestDeploymentId
@@ -131,9 +174,15 @@ export async function resolveDeployment(url: string): Promise<{
 			});
 		}
 
+		const environmentVariables = await getEnvironmentVariables(
+			project.id,
+			true,
+		);
+
 		return {
 			projectId: project.id,
 			deploymentId: project.latestDeploymentId,
+			environmentVariables,
 		};
 	}
 }

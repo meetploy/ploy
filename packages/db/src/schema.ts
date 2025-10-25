@@ -84,6 +84,16 @@ export enum LiveLogLevel {
 	DEBUG = "debug",
 }
 
+export enum EnvironmentVariableKind {
+	SECRET = "secret",
+	PLAINTEXT = "plaintext",
+}
+
+export enum EnvironmentVariableEnvironment {
+	PRODUCTION = "production",
+	PREVIEW = "preview",
+}
+
 export const organizationStatusEnum = pgEnum(
 	"organization_status",
 	enumToPgEnum(OrganizationStatus),
@@ -119,6 +129,14 @@ export const deploymentLogLevelEnum = pgEnum(
 export const liveLogLevelEnum = pgEnum(
 	"live_log_level",
 	enumToPgEnum(LiveLogLevel),
+);
+export const environmentVariableKindEnum = pgEnum(
+	"environment_variable_kind",
+	enumToPgEnum(EnvironmentVariableKind),
+);
+export const environmentVariableEnvironmentEnum = pgEnum(
+	"environment_variable_environment",
+	enumToPgEnum(EnvironmentVariableEnvironment),
 );
 
 export const lock = pgTable("lock", {
@@ -585,5 +603,32 @@ export const githubPrComment = pgTable(
 		index("github_pr_comment_repository_id_idx").on(table.repositoryId),
 		index("github_pr_comment_pr_number_idx").on(table.prNumber),
 		index("github_pr_comment_branch_idx").on(table.branch),
+	],
+);
+
+export const environmentVariable = pgTable(
+	"environment_variable",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		key: text().notNull(),
+		value: text().notNull(),
+		kind: environmentVariableKindEnum()
+			.notNull()
+			.default(EnvironmentVariableKind.PLAINTEXT),
+		environment: environmentVariableEnvironmentEnum()
+			.notNull()
+			.default(EnvironmentVariableEnvironment.PRODUCTION),
+	},
+	(table) => [
+		index("environment_variable_project_id_idx").on(table.projectId),
+		index("environment_variable_environment_idx").on(table.environment),
 	],
 );
