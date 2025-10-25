@@ -10,48 +10,7 @@ import { AnsiText } from "@/components/ansi-text";
 import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
-
-const getStatusDisplay = (status: string) => {
-	switch (status) {
-		case "success":
-			return {
-				color: "text-green-600 dark:text-green-400",
-				bgColor: "bg-green-50 dark:bg-green-950",
-				label: "Success",
-				icon: "✓",
-			};
-		case "failure":
-			return {
-				color: "text-red-600 dark:text-red-400",
-				bgColor: "bg-red-50 dark:bg-red-950",
-				label: "Failed",
-				icon: "✗",
-			};
-		case "pending":
-			return {
-				color: "text-blue-600 dark:text-blue-400",
-				bgColor: "bg-blue-50 dark:bg-blue-950",
-				label: "Pending",
-				icon: "○",
-			};
-		case "syncing":
-		case "building":
-		case "uploading":
-			return {
-				color: "text-yellow-600 dark:text-yellow-400",
-				bgColor: "bg-yellow-50 dark:bg-yellow-950",
-				label: "In Progress",
-				icon: "⟳",
-			};
-		default:
-			return {
-				color: "text-muted-foreground",
-				bgColor: "bg-muted",
-				label: status,
-				icon: "•",
-			};
-	}
-};
+import { getStatusDisplay } from "@/lib/status-utils";
 
 type TimeRange = "1m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
 
@@ -288,7 +247,9 @@ export default function DeploymentDetailPage() {
 	}
 
 	const { deployment } = data;
-	const statusDisplay = getStatusDisplay(deployment.status);
+	const statusDisplay = getStatusDisplay(deployment.status, {
+		separateColors: true,
+	});
 	const canRetry =
 		deployment.status === "failure" || deployment.status === "success";
 	const canRollback = deployment.status === "success";
