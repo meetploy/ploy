@@ -259,6 +259,7 @@ export async function buildDynamicDocumentation(
 	repositoryId: string,
 	deploymentId?: string,
 	commitSha?: string,
+	environmentVariables?: Record<string, string>,
 ): Promise<BuildResult> {
 	const buildDir = process.env.BUILD_DIR || "/tmp/build";
 	const tempDir = join(buildDir, `ploy-dynamic-${repositoryId}-${Date.now()}`);
@@ -536,6 +537,7 @@ export default defineCloudflareConfig({});
 			cwd: projectDir,
 			env: {
 				...process.env,
+				...(environmentVariables || {}),
 				NODE_ENV: "production",
 			},
 			deploymentId,

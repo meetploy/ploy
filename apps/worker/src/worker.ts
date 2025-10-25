@@ -7,6 +7,7 @@ import {
 	closeDatabase,
 	db,
 	DeploymentStatus,
+	EnvironmentVariableEnvironment,
 	eq,
 	getGitHubAppInstallationToken,
 	getGitHubToken,
@@ -201,6 +202,36 @@ async function performDeployment(
 ): Promise<{ uploadedFiles: number; baseUrl: string }> {
 	logger.info("Starting deployment", { repositoryId, commitSha });
 
+	// Fetch environment variables for the project
+	const envVarEnvironment = isProduction
+		? EnvironmentVariableEnvironment.PRODUCTION
+		: EnvironmentVariableEnvironment.PREVIEW;
+	const environmentVariablesRecords =
+		await db.query.environmentVariable.findMany({
+			where: {
+				projectId: {
+					eq: projectId,
+				},
+				environment: {
+					eq: envVarEnvironment,
+				},
+			},
+		});
+
+	const environmentVariables = environmentVariablesRecords.reduce(
+		(acc, variable) => {
+			acc[variable.key] = variable.value;
+			return acc;
+		},
+		{} as Record<string, string>,
+	);
+
+	logger.info("Fetched environment variables for deployment", {
+		projectId,
+		environment: envVarEnvironment,
+		count: Object.keys(environmentVariables).length,
+	});
+
 	const isDynamic = projectKind === "dynamic";
 
 	let buildResult;
@@ -210,6 +241,7 @@ async function performDeployment(
 			repositoryId,
 			deploymentId,
 			commitSha,
+			environmentVariables,
 		);
 	} else {
 		logger.info("Using static builder", { repositoryId, commitSha });
@@ -217,6 +249,7 @@ async function performDeployment(
 			repositoryId,
 			deploymentId,
 			commitSha,
+			environmentVariables,
 		);
 	}
 
