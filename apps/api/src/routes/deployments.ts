@@ -4,7 +4,6 @@ import { z } from "zod";
 
 import { getTimeThreshold } from "@/lib/time.js";
 
-import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
 import {
 	and,
 	db,
@@ -554,13 +553,6 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 			url: deploymentUrl,
 		})
 		.returning();
-
-	// Publish to deployment queue
-	await publishToQueue(DEPLOYMENT_QUEUE, {
-		repositoryId: deployment.project.repositoryId,
-		commitSha: deployment.commitSha,
-		deploymentId: newDeployment[0]!.id,
-	});
 
 	return c.json({
 		success: true,

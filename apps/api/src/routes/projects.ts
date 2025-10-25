@@ -10,7 +10,6 @@ import {
 	generateProjectDeploymentUrl,
 } from "@/services/deployment.js";
 
-import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
 import {
 	and,
 	db,
@@ -534,13 +533,7 @@ projects.openapi(createProject, async (c) => {
 							commitMessage,
 						);
 
-						await publishToQueue(DEPLOYMENT_QUEUE, {
-							repositoryId: internalRepositoryId,
-							commitSha,
-							deploymentId,
-						});
-
-						logger.info("Initial deployment triggered for project", {
+						logger.info("Initial deployment created for project", {
 							projectId: newProject.id,
 							repositoryId: internalRepositoryId,
 							commitSha,
@@ -953,13 +946,7 @@ projects.openapi(createDocumentationProject, async (c) => {
 					commitMessage,
 				);
 
-				await publishToQueue(DEPLOYMENT_QUEUE, {
-					repositoryId: repository.id,
-					commitSha,
-					deploymentId,
-				});
-
-				logger.info("Initial deployment triggered for project", {
+				logger.info("Initial deployment created for project", {
 					projectId: newProject.id,
 					repositoryId: repository.id,
 					commitSha,

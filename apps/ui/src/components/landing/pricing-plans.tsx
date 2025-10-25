@@ -185,10 +185,10 @@ export function PricingPlans() {
 	const handlePlanSelection = (planName: string) => {
 		switch (planName) {
 			case "Self-Host":
-				router.push("https://docs.ploy.io");
+				router.push("https://docs.meetploy.com");
 				return;
 			case "Enterprise":
-				router.push("mailto:contact@ploy.io");
+				router.push("mailto:contact@meetploy.com");
 				return;
 			case "Pro":
 				handleCreateProSubscription();
@@ -440,7 +440,7 @@ export function PricingPlans() {
 						<br />
 						Need a custom solution?{" "}
 						<a
-							href="mailto:contact@ploy.io"
+							href="mailto:contact@meetploy.com"
 							className="text-primary hover:underline"
 						>
 							Contact our sales team
