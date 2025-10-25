@@ -599,6 +599,27 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			commitSha,
 		);
 
+		// Remove from running deployments immediately after success
+		// This prevents the shutdown handler from overwriting the SUCCESS status
+		runningDeployments.delete(deploymentId);
+
+		// Release locks immediately after successful deployment
+		// This ensures locks are released as soon as possible and not held during GitHub API calls
+		if (branchLockAcquired && branchLockKey) {
+			try {
+				await releaseLock(branchLockKey);
+				logger.info("Branch lock released after successful deployment", {
+					branchLockKey,
+				});
+				branchLockAcquired = false;
+			} catch (lockError) {
+				logger.error(
+					"Failed to release branch lock after successful deployment",
+					lockError instanceof Error ? lockError : new Error(String(lockError)),
+				);
+			}
+		}
+
 		// Mark status check as successful
 		await createCommitStatus(
 			octokit,
