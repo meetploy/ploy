@@ -20,7 +20,7 @@ const comparisonData = [
 			{
 				title: "Pro plan pricing",
 				description: "Monthly subscription cost",
-				ploy: "$50/month — zero gateway fee with credits or own API key",
+				ploy: "$10/month — zero gateway fee with credits or own API key",
 				openrouter: "No subscription — always pay 5% fee",
 			},
 			{

@@ -244,8 +244,8 @@ export function PricingPlans() {
 			name: "Pro",
 			description: "For professionals and growing teams",
 			price: {
-				monthly: "$50",
-				annual: "$500",
+				monthly: "$10",
+				annual: "$100",
 			},
 			features: [
 				"Use your own API keys without surcharges",
