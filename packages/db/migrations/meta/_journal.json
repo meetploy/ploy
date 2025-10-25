@@ -78,6 +78,13 @@
       "when": 1761431824595,
       "tag": "1761431824_steep_baron_zemo",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1761434866085,
+      "tag": "1761434866_illegal_winter_soldier",
+      "breakpoints": true
     }
   ]
 }
