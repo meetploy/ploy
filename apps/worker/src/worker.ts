@@ -937,8 +937,8 @@ export async function releaseLock(key: string): Promise<void> {
 export async function checkDeploymentTimeouts(): Promise<void> {
 	try {
 		const now = new Date();
-		const twentyMinutesAgo = new Date(now.getTime() - 20 * 60 * 1000);
-		const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+		const basicTimeout = new Date(now.getTime() - 5 * 60 * 1000);
+		const scheduleTimeout = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 
 		const buildingDeployments = await db
 			.select()
@@ -950,7 +950,7 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 						DeploymentStatus.BUILDING,
 						DeploymentStatus.UPLOADING,
 					]),
-					lt(tables.deployment.createdAt, twentyMinutesAgo),
+					lt(tables.deployment.createdAt, basicTimeout),
 				),
 			);
 
@@ -960,7 +960,7 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 			.where(
 				and(
 					eq(tables.deployment.status, DeploymentStatus.PENDING),
-					lt(tables.deployment.createdAt, twentyFourHoursAgo),
+					lt(tables.deployment.createdAt, scheduleTimeout),
 				),
 			);
 

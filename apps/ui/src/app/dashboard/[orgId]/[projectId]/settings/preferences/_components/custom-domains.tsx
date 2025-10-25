@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2, Plus, ExternalLink, AlertCircle } from "lucide-react";
+import { Trash2, Plus, Info, AlertCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -201,7 +201,7 @@ export function CustomDomainsSettings({
 											setIsDialogOpen(true);
 										}}
 									>
-										<ExternalLink className="h-4 w-4" />
+										<Info className="h-4 w-4" />
 									</Button>
 									<Button
 										variant="destructive"
@@ -312,7 +312,7 @@ export function CustomDomainsSettings({
 			</form>
 
 			<Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-				<DialogContent className="max-w-2xl">
+				<DialogContent className="max-w-2xl!">
 					<DialogHeader>
 						<DialogTitle>DNS Configuration</DialogTitle>
 						<DialogDescription>

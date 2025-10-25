@@ -242,12 +242,10 @@ async function uploadToLocal(
 		);
 
 		const copyStartTime = Date.now();
-		const copyCommand = `rsync -a "${outputDir}/" "${destDir}/"`;
 
 		logger.info("About to execute rsync", {
 			outputDir,
 			destDir,
-			command: copyCommand,
 		});
 
 		try {
@@ -272,10 +270,13 @@ async function uploadToLocal(
 			);
 		}
 
-		const copyResult = await execStream(copyCommand, {
-			deploymentId,
-			command: "cp -R",
-		});
+		const copyResult = await execStream(
+			["rsync", "-a", `${outputDir}/`, `${destDir}/`],
+			{
+				deploymentId,
+				command: "cp -R",
+			},
+		);
 
 		if (copyResult.exitCode !== 0) {
 			throw new Error(`Failed to copy files: ${copyResult.stderr}`);
