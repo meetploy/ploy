@@ -99,8 +99,8 @@ export default {
 
 			modules["entrypoint.js"] = {
 				js: `
-					import { createRequire as topLevelCreateRequire } from "module";
-					globalThis.require = topLevelCreateRequire("/Users/steebchen/projects/ploy/ploy");
+					import { createRequire } from "module";
+					globalThis.require = createRequire(process.cwd());
 					import worker from '${fsDir}worker.js';
 					export default {
 						fetch: worker.fetch,
