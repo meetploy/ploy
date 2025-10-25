@@ -9,6 +9,7 @@ import {
 	and,
 	db,
 	DeploymentStatus,
+	desc,
 	eq,
 	getGitHubToken,
 	ProjectStatus,
@@ -256,6 +257,159 @@ async function createCommitStatus(
 			error instanceof Error ? error : new Error(String(error)),
 		);
 		throw error;
+	}
+}
+
+async function findPullRequestForCommit(
+	octokit: Octokit,
+	owner: string,
+	repo: string,
+	sha: string,
+): Promise<number | null> {
+	try {
+		const { data: prs } =
+			await octokit.rest.repos.listPullRequestsAssociatedWithCommit({
+				owner,
+				repo,
+				commit_sha: sha,
+			});
+
+		if (prs.length > 0 && prs[0].state === "open") {
+			logger.info("Found open PR for commit", {
+				owner,
+				repo,
+				sha,
+				prNumber: prs[0].number,
+			});
+			return prs[0].number;
+		}
+
+		return null;
+	} catch (error) {
+		logger.error(
+			"Failed to find PR for commit",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return null;
+	}
+}
+
+function formatPrCommentBody(
+	state: "pending" | "success" | "failure",
+	branchPreviewUrl: string,
+	shaPreviewUrl: string,
+): string {
+	let emoji: string;
+	let statusText: string;
+
+	switch (state) {
+		case "pending":
+			emoji = "🚀";
+			statusText = "Deploying preview...";
+			break;
+		case "success":
+			emoji = "✅";
+			statusText = "Deployment successful!";
+			break;
+		case "failure":
+			emoji = "❌";
+			statusText = "Deployment failed";
+			break;
+	}
+
+	return `## ${emoji} ${statusText}
+
+### Preview URLs
+- **Branch Preview:** [${branchPreviewUrl}](https://${branchPreviewUrl})
+- **Commit Preview:** [${shaPreviewUrl}](https://${shaPreviewUrl})
+
+---
+*Deployed with [Ploy](https://github.com)*`;
+}
+
+async function createOrUpdatePrComment(
+	octokit: Octokit,
+	owner: string,
+	repo: string,
+	prNumber: number,
+	repositoryId: string,
+	deploymentId: string,
+	branch: string,
+	commitSha: string,
+	state: "pending" | "success" | "failure",
+	branchPreviewUrl: string,
+	shaPreviewUrl: string,
+): Promise<void> {
+	try {
+		const body = formatPrCommentBody(state, branchPreviewUrl, shaPreviewUrl);
+
+		const [existingComment] = await db
+			.select()
+			.from(tables.githubPrComment)
+			.where(
+				and(
+					eq(tables.githubPrComment.repositoryId, repositoryId),
+					eq(tables.githubPrComment.prNumber, prNumber),
+					eq(tables.githubPrComment.branch, branch),
+				),
+			)
+			.orderBy(desc(tables.githubPrComment.createdAt))
+			.limit(1);
+
+		if (existingComment) {
+			await octokit.rest.issues.updateComment({
+				owner,
+				repo,
+				comment_id: existingComment.commentId,
+				body,
+			});
+
+			await db
+				.update(tables.githubPrComment)
+				.set({
+					deploymentId,
+					commitSha,
+					updatedAt: new Date(),
+				})
+				.where(eq(tables.githubPrComment.id, existingComment.id));
+
+			logger.info("Updated PR comment", {
+				owner,
+				repo,
+				prNumber,
+				commentId: existingComment.commentId,
+				state,
+			});
+		} else {
+			const { data: comment } = await octokit.rest.issues.createComment({
+				owner,
+				repo,
+				issue_number: prNumber,
+				body,
+			});
+
+			await db.insert(tables.githubPrComment).values({
+				deploymentId,
+				repositoryId,
+				prNumber,
+				commentId: comment.id,
+				branch,
+				commitSha,
+			});
+
+			logger.info("Created PR comment", {
+				owner,
+				repo,
+				prNumber,
+				commentId: comment.id,
+				state,
+			});
+		}
+	} catch (error) {
+		logger.error(
+			"Failed to create/update PR comment",
+			error instanceof Error ? error : new Error(String(error)),
+		);
 	}
 }
 
@@ -620,6 +774,36 @@ githubWebhook.post("/webhook", async (c) => {
 							"pending",
 							"Deploying documentation...",
 						);
+
+						// Check if this commit is part of an open PR and create/update comment
+						const prNumber = await findPullRequestForCommit(
+							octokit,
+							owner,
+							repo,
+							commitSha,
+						);
+
+						if (prNumber) {
+							const customDomainSuffix =
+								process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+							const shortCommitSha = commitSha.substring(0, 7);
+							const branchPreviewUrl = `${project.deploymentUrl}---${branch}.${customDomainSuffix}`;
+							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+
+							await createOrUpdatePrComment(
+								octokit,
+								owner,
+								repo,
+								prNumber,
+								repositoryId,
+								deploymentId,
+								branch,
+								commitSha,
+								"pending",
+								branchPreviewUrl,
+								shaPreviewUrl,
+							);
+						}
 
 						// Enqueue deployment job for worker processing
 						const job: DeploymentJob = {

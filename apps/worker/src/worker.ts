@@ -75,6 +75,85 @@ async function createCommitStatus(
 	}
 }
 
+function formatPrCommentBody(
+	state: "pending" | "success" | "failure",
+	branchPreviewUrl: string,
+	shaPreviewUrl: string,
+): string {
+	let emoji: string;
+	let statusText: string;
+
+	switch (state) {
+		case "pending":
+			emoji = "🚀";
+			statusText = "Deploying preview...";
+			break;
+		case "success":
+			emoji = "✅";
+			statusText = "Deployment successful!";
+			break;
+		case "failure":
+			emoji = "❌";
+			statusText = "Deployment failed";
+			break;
+	}
+
+	return `## ${emoji} ${statusText}
+
+### Preview URLs
+- **Branch Preview:** [${branchPreviewUrl}](https://${branchPreviewUrl})
+- **Commit Preview:** [${shaPreviewUrl}](https://${shaPreviewUrl})
+
+---
+*Deployed with [Ploy](https://github.com)*`;
+}
+
+async function updatePrComment(
+	octokit: Octokit,
+	owner: string,
+	repo: string,
+	deploymentId: string,
+	state: "pending" | "success" | "failure",
+	branchPreviewUrl: string,
+	shaPreviewUrl: string,
+): Promise<void> {
+	try {
+		const [prComment] = await db.query.githubPrComment.findMany({
+			where: {
+				deploymentId: { eq: deploymentId },
+			},
+			limit: 1,
+		});
+
+		if (!prComment) {
+			logger.debug("No PR comment found for deployment", { deploymentId });
+			return;
+		}
+
+		const body = formatPrCommentBody(state, branchPreviewUrl, shaPreviewUrl);
+
+		await octokit.rest.issues.updateComment({
+			owner,
+			repo,
+			comment_id: prComment.commentId,
+			body,
+		});
+
+		logger.info("Updated PR comment", {
+			owner,
+			repo,
+			deploymentId,
+			commentId: prComment.commentId,
+			state,
+		});
+	} catch (error) {
+		logger.error(
+			"Failed to update PR comment",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
+
 async function createGitHubDeployment(
 	octokit: Octokit,
 	owner: string,
@@ -595,6 +674,22 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			);
 		}
 
+		// Update PR comment if exists
+		const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+		const shortCommitSha = commitSha.substring(0, 7);
+		const branchPreviewUrl = `${deployment.project.deploymentUrl}---${deployment.branch}.${customDomainSuffix}`;
+		const shaPreviewUrl = `${deployment.project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+
+		await updatePrComment(
+			octokit,
+			owner,
+			repo,
+			deploymentId,
+			"success",
+			branchPreviewUrl,
+			shaPreviewUrl,
+		);
+
 		logger.info("Deployment job completed successfully", {
 			repositoryId,
 			commitSha,
@@ -676,6 +771,33 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							environmentUrl,
 							`Deployment failed: ${truncatedError}`,
 						);
+					}
+
+					// Update PR comment if exists
+					if (failedDeployment) {
+						const [project] = await db
+							.select()
+							.from(tables.project)
+							.where(eq(tables.project.id, failedDeployment.projectId))
+							.limit(1);
+
+						if (project) {
+							const customDomainSuffix =
+								process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+							const shortCommitSha = commitSha.substring(0, 7);
+							const branchPreviewUrl = `${project.deploymentUrl}---${failedDeployment.branch}.${customDomainSuffix}`;
+							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+
+							await updatePrComment(
+								octokit,
+								owner,
+								repo,
+								deploymentId,
+								"failure",
+								branchPreviewUrl,
+								shaPreviewUrl,
+							);
+						}
 					}
 				}
 			}

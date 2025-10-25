@@ -559,3 +559,31 @@ export const customDomain = pgTable(
 		index("custom_domain_domain_idx").on(table.domain),
 	],
 );
+
+export const githubPrComment = pgTable(
+	"github_pr_comment",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		deploymentId: text()
+			.notNull()
+			.references(() => deployment.id, { onDelete: "cascade" }),
+		repositoryId: text()
+			.notNull()
+			.references(() => repository.id, { onDelete: "cascade" }),
+		prNumber: integer().notNull(),
+		commentId: bigint({ mode: "number" }).notNull(),
+		branch: text().notNull(),
+		commitSha: text().notNull(),
+	},
+	(table) => [
+		index("github_pr_comment_deployment_id_idx").on(table.deploymentId),
+		index("github_pr_comment_repository_id_idx").on(table.repositoryId),
+		index("github_pr_comment_pr_number_idx").on(table.prNumber),
+		index("github_pr_comment_branch_idx").on(table.branch),
+	],
+);
