@@ -277,18 +277,27 @@ async function performDeployment(
 	projectId: string,
 	projectKind: "static" | "dynamic",
 	isProduction: boolean,
+	commitSha: string,
 ): Promise<{ uploadedFiles: number; baseUrl: string }> {
-	logger.info("Starting deployment", { repositoryId });
+	logger.info("Starting deployment", { repositoryId, commitSha });
 
 	const isDynamic = projectKind === "dynamic";
 
 	let buildResult;
 	if (isDynamic) {
-		logger.info("Using dynamic builder", { repositoryId });
-		buildResult = await buildDynamicDocumentation(repositoryId, deploymentId);
+		logger.info("Using dynamic builder", { repositoryId, commitSha });
+		buildResult = await buildDynamicDocumentation(
+			repositoryId,
+			deploymentId,
+			commitSha,
+		);
 	} else {
-		logger.info("Using static builder", { repositoryId });
-		buildResult = await buildDocumentation(repositoryId, deploymentId);
+		logger.info("Using static builder", { repositoryId, commitSha });
+		buildResult = await buildDocumentation(
+			repositoryId,
+			deploymentId,
+			commitSha,
+		);
 	}
 
 	if (!buildResult.success) {
@@ -376,9 +385,10 @@ async function performDeployment(
 async function countRepositoryFiles(
 	repositoryId: string,
 	deploymentId: string,
+	commitSha: string,
 ): Promise<number> {
 	try {
-		logger.info("Counting repository files", { repositoryId });
+		logger.info("Counting repository files", { repositoryId, commitSha });
 
 		// Get repository info
 		const [repository] = await db
@@ -407,11 +417,11 @@ async function countRepositoryFiles(
 		// Parse owner and repo name from full name (e.g., "owner/repo")
 		const [owner, repo] = repository.fullName.split("/");
 
-		// Get all .mdx files from the repository
+		// Get all .mdx files from the repository at the specific commit
 		const { data: tree } = await octokit.rest.git.getTree({
 			owner,
 			repo,
-			tree_sha: repository.defaultBranch,
+			tree_sha: commitSha,
 			recursive: "true",
 		});
 
@@ -644,7 +654,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		}
 
 		// Count files
-		await countRepositoryFiles(repositoryId, deploymentId);
+		await countRepositoryFiles(repositoryId, deploymentId, commitSha);
 
 		// Perform deployment
 		await performDeployment(
@@ -653,6 +663,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			deployment.project.id,
 			deployment.project.kind,
 			isProduction,
+			commitSha,
 		);
 
 		// Mark status check as successful

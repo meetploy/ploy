@@ -134,26 +134,32 @@ async function cloneRepository(
 	token: string,
 	destDir: string,
 	branch: string,
+	commitSha: string,
 	deploymentId?: string,
 ): Promise<void> {
+	// Validate commitSha format (40-character hex string)
+	if (!/^[0-9a-f]{40}$/i.test(commitSha)) {
+		throw new Error(`Invalid commit SHA format: ${commitSha}`);
+	}
+
 	const authenticatedUrl = cloneUrl.replace(
 		"https://",
 		`https://x-access-token:${token}@`,
 	);
 
-	logger.info("Cloning repository", { destDir, branch });
+	logger.info("Cloning repository", { destDir, branch, commitSha });
 
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
 			DeploymentLogLevel.INFO,
-			`Cloning repository (branch: ${branch})...`,
+			`Cloning repository (commit: ${commitSha.substring(0, 7)})...`,
 		);
 	}
 
 	const cloneStartTime = Date.now();
 	const cloneResult = await execStream(
-		`git clone --depth 1 --branch ${branch} ${authenticatedUrl} ${destDir}`,
+		["git", "clone", "--branch", branch, authenticatedUrl, destDir],
 		{
 			deploymentId,
 			command: "git clone",
@@ -175,11 +181,42 @@ async function cloneRepository(
 			"git clone",
 		);
 	}
+
+	// Checkout the specific commit
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			`Checking out commit ${commitSha.substring(0, 7)}...`,
+		);
+	}
+
+	const checkoutResult = await execStream(["git", "checkout", commitSha], {
+		cwd: destDir,
+		deploymentId,
+		command: "git checkout",
+	});
+
+	if (checkoutResult.exitCode !== 0) {
+		throw new Error(`Failed to checkout commit: ${checkoutResult.stderr}`);
+	}
+
+	logger.info("Checked out commit successfully", { commitSha });
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			`Checked out commit ${commitSha.substring(0, 7)}`,
+			"git checkout",
+		);
+	}
 }
 
 export async function buildDynamicDocumentation(
 	repositoryId: string,
 	deploymentId?: string,
+	commitSha?: string,
 ): Promise<BuildResult> {
 	const buildDir = process.env.BUILD_DIR || "/tmp/build";
 	const tempDir = join(buildDir, `ploy-dynamic-${repositoryId}-${Date.now()}`);
@@ -189,6 +226,7 @@ export async function buildDynamicDocumentation(
 		logger.info("Starting dynamic documentation build", {
 			repositoryId,
 			tempDir,
+			commitSha,
 		});
 
 		await mkdir(tempDir, { recursive: true });
@@ -208,11 +246,33 @@ export async function buildDynamicDocumentation(
 			throw new Error("No GitHub token found for user");
 		}
 
+		// Get the deployment to get the branch and commitSha if not provided
+		let branch = repository.defaultBranch;
+		let finalCommitSha = commitSha;
+
+		if (deploymentId && !commitSha) {
+			const deployment = await db.query.deployment.findFirst({
+				where: {
+					id: { eq: deploymentId },
+				},
+			});
+
+			if (deployment) {
+				branch = deployment.branch;
+				finalCommitSha = deployment.commitSha;
+			}
+		}
+
+		if (!finalCommitSha) {
+			throw new Error("Commit SHA is required for deployment");
+		}
+
 		await cloneRepository(
 			repository.cloneUrl,
 			token,
 			projectDir,
-			repository.defaultBranch,
+			branch,
+			finalCommitSha,
 			deploymentId,
 		);
 

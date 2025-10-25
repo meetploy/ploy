@@ -38,17 +38,19 @@ async function addLogEntry(
 }
 
 export async function execStream(
-	command: string,
+	command: string | string[],
 	options: ExecStreamOptions = {},
 ): Promise<ExecStreamResult> {
 	const { cwd, env, deploymentId, command: commandName } = options;
 
 	return await new Promise((resolve, reject) => {
-		const [cmd, ...args] = command.split(" ");
+		const [cmd, ...args] = Array.isArray(command)
+			? command
+			: command.split(" ");
 		const child = spawn(cmd, args, {
 			cwd,
 			env: { ...process.env, ...env },
-			shell: true,
+			shell: false,
 		});
 
 		let stdout = "";

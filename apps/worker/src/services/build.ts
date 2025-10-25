@@ -63,6 +63,7 @@ async function copyDirectory(src: string, dest: string): Promise<void> {
 export async function buildDocumentation(
 	repositoryId: string,
 	deploymentId?: string,
+	commitSha?: string,
 ): Promise<BuildResult> {
 	const tempDir = join("/tmp", `ploy-build-${repositoryId}-${Date.now()}`);
 	const builderDir = join(process.cwd(), "../../builder");
@@ -72,6 +73,7 @@ export async function buildDocumentation(
 		logger.info("Starting documentation build", {
 			repositoryId,
 			tempDir,
+			commitSha,
 		});
 
 		await mkdir(tempDir, { recursive: true });
@@ -103,11 +105,14 @@ export async function buildDocumentation(
 		// Parse owner and repo name from full name (e.g., "owner/repo")
 		const [owner, repo] = repository.fullName.split("/");
 
-		// Get all .mdx files from the repository
+		// Determine which commit to use (provided commitSha or default branch)
+		const treeSha = commitSha || repository.defaultBranch;
+
+		// Get all .mdx files from the repository at the specific commit
 		const { data: tree } = await octokit.rest.git.getTree({
 			owner,
 			repo,
-			tree_sha: repository.defaultBranch,
+			tree_sha: treeSha,
 			recursive: "true",
 		});
 
@@ -146,12 +151,12 @@ export async function buildDocumentation(
 			}
 
 			try {
-				// Get file content from GitHub
+				// Get file content from GitHub at the specific commit
 				const { data: fileData } = await octokit.rest.repos.getContent({
 					owner,
 					repo,
 					path: file.path,
-					ref: repository.defaultBranch,
+					ref: treeSha,
 				});
 
 				// Ensure it's a file (not a directory)
