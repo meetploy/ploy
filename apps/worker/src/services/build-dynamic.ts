@@ -467,7 +467,7 @@ export default defineCloudflareConfig({});
 		const nextBuildResult = await execStream(nextBuildCommand, {
 			cwd: projectDir,
 			env: {
-				...process.env,
+				...(environmentVariables || {}),
 				NODE_ENV: "production",
 			},
 			deploymentId,
@@ -536,7 +536,6 @@ export default defineCloudflareConfig({});
 		const buildResult = await execStream(buildCommand, {
 			cwd: projectDir,
 			env: {
-				...process.env,
 				...(environmentVariables || {}),
 				NODE_ENV: "production",
 			},
