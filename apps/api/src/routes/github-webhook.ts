@@ -6,10 +6,8 @@ import { createPendingDeployment } from "@/services/deployment.js";
 
 import { DEPLOYMENT_QUEUE, publishToQueue } from "@ploy/cache";
 import {
-	and,
 	db,
 	DeploymentStatus,
-	desc,
 	eq,
 	getGitHubToken,
 	ProjectStatus,
@@ -38,11 +36,13 @@ async function findUserByRepository(
 	repositoryId: number,
 ): Promise<string | null> {
 	try {
-		const [repository] = await db
-			.select()
-			.from(tables.repository)
-			.where(eq(tables.repository.githubId, repositoryId))
-			.limit(1);
+		const repository = await db.query.repository.findFirst({
+			where: {
+				githubId: {
+					eq: repositoryId,
+				},
+			},
+		});
 
 		return repository?.userId || null;
 	} catch (error) {
@@ -58,16 +58,16 @@ async function findUserByGitHubAccount(
 	githubAccountId: number,
 ): Promise<string | null> {
 	try {
-		const [account] = await db
-			.select()
-			.from(tables.account)
-			.where(
-				and(
-					eq(tables.account.providerId, "github"),
-					eq(tables.account.accountId, githubAccountId.toString()),
-				),
-			)
-			.limit(1);
+		const account = await db.query.account.findFirst({
+			where: {
+				providerId: {
+					eq: "github",
+				},
+				accountId: {
+					eq: githubAccountId.toString(),
+				},
+			},
+		});
 
 		return account?.userId || null;
 	} catch (error) {
@@ -84,16 +84,13 @@ async function upsertGitHubInstallation(
 	userId: string,
 ): Promise<string> {
 	try {
-		const [existing] = await db
-			.select()
-			.from(tables.githubInstallation)
-			.where(
-				eq(
-					tables.githubInstallation.githubInstallationId,
-					installationData.id || installationData.installation.id,
-				),
-			)
-			.limit(1);
+		const existing = await db.query.githubInstallation.findFirst({
+			where: {
+				githubInstallationId: {
+					eq: installationData.id || installationData.installation.id,
+				},
+			},
+		});
 
 		const installation = installationData.installation || installationData;
 		const installationRecord = {
@@ -161,11 +158,13 @@ async function upsertRepository(
 
 	try {
 		// Try to find existing repository
-		const [existing] = await db
-			.select()
-			.from(tables.repository)
-			.where(eq(tables.repository.githubId, repoData.id))
-			.limit(1);
+		const existing = await db.query.repository.findFirst({
+			where: {
+				githubId: {
+					eq: repoData.id,
+				},
+			},
+		});
 
 		if (existing) {
 			// Update existing repository
@@ -326,11 +325,13 @@ githubWebhook.post("/webhook", async (c) => {
 		}
 
 		// Check if we already processed this webhook (deduplication)
-		const [existingWebhook] = await db
-			.select()
-			.from(tables.githubWebhook)
-			.where(eq(tables.githubWebhook.deliveryId, deliveryId))
-			.limit(1);
+		const existingWebhook = await db.query.githubWebhook.findFirst({
+			where: {
+				deliveryId: {
+					eq: deliveryId,
+				},
+			},
+		});
 
 		if (existingWebhook) {
 			logger.info("Webhook already processed", { deliveryId, eventType });
@@ -405,11 +406,13 @@ githubWebhook.post("/webhook", async (c) => {
 			) {
 				for (const repo of instPayload.repositories_removed) {
 					try {
-						const [existingRepo] = await db
-							.select()
-							.from(tables.repository)
-							.where(eq(tables.repository.githubId, repo.id))
-							.limit(1);
+						const existingRepo = await db.query.repository.findFirst({
+							where: {
+								githubId: {
+									eq: repo.id,
+								},
+							},
+						});
 
 						if (existingRepo) {
 							await db
@@ -510,16 +513,13 @@ githubWebhook.post("/webhook", async (c) => {
 					}
 				} else if (action === "deleted") {
 					// Mark all repositories as removed
-					const [installation] = await db
-						.select()
-						.from(tables.githubInstallation)
-						.where(
-							eq(
-								tables.githubInstallation.githubInstallationId,
-								installationPayload.installation.id,
-							),
-						)
-						.limit(1);
+					const installation = await db.query.githubInstallation.findFirst({
+						where: {
+							githubInstallationId: {
+								eq: installationPayload.installation.id,
+							},
+						},
+					});
 
 					if (installation) {
 						await db
@@ -597,11 +597,13 @@ githubWebhook.post("/webhook", async (c) => {
 				// Sync files and deploy for all branch pushes
 				// Only process push events to branches (not tags)
 				if (pushPayload.ref.startsWith("refs/heads/")) {
-					const [repository] = await db
-						.select()
-						.from(tables.repository)
-						.where(eq(tables.repository.id, repositoryId))
-						.limit(1);
+					const repository = await db.query.repository.findFirst({
+						where: {
+							id: {
+								eq: repositoryId,
+							},
+						},
+					});
 
 					if (!repository) {
 						logger.error("Repository not found for push event", {
@@ -627,16 +629,16 @@ githubWebhook.post("/webhook", async (c) => {
 					const branch = pushPayload.ref.replace("refs/heads/", "");
 
 					// Find the project associated with this repository
-					const [project] = await db
-						.select()
-						.from(tables.project)
-						.where(
-							and(
-								eq(tables.project.repositoryId, repositoryId),
-								eq(tables.project.status, ProjectStatus.ACTIVE),
-							),
-						)
-						.limit(1);
+					const project = await db.query.project.findFirst({
+						where: {
+							repositoryId: {
+								eq: repositoryId,
+							},
+							status: {
+								eq: ProjectStatus.ACTIVE,
+							},
+						},
+					});
 
 					if (!project || !project.deploymentUrl) {
 						logger.warn("No active project found for push event", {
@@ -847,18 +849,20 @@ githubWebhook.post("/webhook", async (c) => {
 				}
 
 				// Look for the most recent deployment for this branch and commit
-				const [existingDeployment] = await db
-					.select()
-					.from(tables.deployment)
-					.where(
-						and(
-							eq(tables.deployment.projectId, project.id),
-							eq(tables.deployment.branch, branch),
-							eq(tables.deployment.commitSha, commitSha),
-						),
-					)
-					.orderBy(desc(tables.deployment.createdAt))
-					.limit(1);
+				const existingDeployment = await db.query.deployment.findFirst({
+					where: {
+						projectId: {
+							eq: project.id,
+						},
+						branch: {
+							eq: branch,
+						},
+						commitSha: {
+							eq: commitSha,
+						},
+					},
+					orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+				});
 
 				if (existingDeployment) {
 					const customDomainSuffix =
