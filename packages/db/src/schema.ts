@@ -1,6 +1,7 @@
 /* eslint-disable no-unused-vars */
 
 import {
+	bigint,
 	boolean,
 	index,
 	integer,
@@ -355,6 +356,7 @@ export const deployment = pgTable(
 		buildLogs: text(),
 		startedAt: timestamp(),
 		completedAt: timestamp(),
+		githubDeploymentId: bigint({ mode: "number" }),
 	},
 	(table) => [
 		index("deployment_project_id_idx").on(table.projectId),

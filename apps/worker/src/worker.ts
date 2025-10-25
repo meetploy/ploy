@@ -72,6 +72,123 @@ async function createCommitStatus(
 	}
 }
 
+async function createGitHubDeployment(
+	octokit: Octokit,
+	owner: string,
+	repo: string,
+	sha: string,
+	branch: string,
+	isProduction: boolean,
+): Promise<number | null> {
+	try {
+		const environment = isProduction ? "production" : "preview";
+
+		const { data: deployment } = await octokit.rest.repos.createDeployment({
+			owner,
+			repo,
+			ref: sha,
+			environment,
+			auto_merge: false,
+			required_contexts: [],
+			description: `Deploy ${branch} to ${environment}`,
+		});
+
+		if ("id" in deployment) {
+			logger.info("Created GitHub deployment", {
+				owner,
+				repo,
+				sha,
+				branch,
+				environment,
+				deploymentId: deployment.id,
+			});
+
+			return deployment.id;
+		}
+
+		logger.warn("GitHub deployment creation returned unexpected response", {
+			owner,
+			repo,
+			sha,
+			branch,
+			environment,
+			response: deployment,
+		});
+		return null;
+	} catch (error) {
+		logger.error(
+			"Failed to create GitHub deployment",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return null;
+	}
+}
+
+async function updateGitHubDeploymentStatus(
+	octokit: Octokit,
+	owner: string,
+	repo: string,
+	deploymentId: number,
+	state: "pending" | "success" | "failure" | "error",
+	environmentUrl?: string,
+	description?: string,
+): Promise<void> {
+	try {
+		await octokit.rest.repos.createDeploymentStatus({
+			owner,
+			repo,
+			deployment_id: deploymentId,
+			state,
+			...(environmentUrl && { environment_url: environmentUrl }),
+			...(description && { description }),
+		});
+
+		logger.info("Updated GitHub deployment status", {
+			owner,
+			repo,
+			deploymentId,
+			state,
+			environmentUrl,
+			description,
+		});
+	} catch (error) {
+		logger.error(
+			"Failed to update GitHub deployment status",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
+
+async function getDeploymentEnvironmentUrl(
+	projectId: string,
+	commitSha: string,
+	branch: string,
+	defaultBranch: string,
+	baseDeploymentUrl: string,
+): Promise<string> {
+	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+	const isProduction = branch === defaultBranch;
+
+	if (isProduction) {
+		const customDomain = await db.query.customDomain.findFirst({
+			where: {
+				projectId: { eq: projectId },
+				branch: { eq: branch },
+				verified: { eq: true },
+			},
+		});
+
+		if (customDomain) {
+			return `https://${customDomain.domain}`;
+		}
+
+		return `https://${baseDeploymentUrl}.${customDomainSuffix}`;
+	}
+
+	const shortCommitSha = commitSha.substring(0, 7);
+	return `https://${baseDeploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+}
+
 async function performDeployment(
 	repositoryId: string,
 	deploymentId: string,
@@ -323,19 +440,38 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		const octokit = new Octokit({ auth: token });
 		const [owner, repo] = repository.fullName.split("/");
 
-		// Update deployment status to syncing
+		// Determine if this is a production deployment
+		const isProduction = deployment.branch === repository.defaultBranch;
+
+		// Create GitHub deployment
+		const githubDeploymentId = await createGitHubDeployment(
+			octokit,
+			owner,
+			repo,
+			commitSha,
+			deployment.branch,
+			isProduction,
+		);
+
+		// Update deployment status to syncing and save GitHub deployment ID
 		await db
 			.update(tables.deployment)
 			.set({
 				status: DeploymentStatus.SYNCING,
+				...(githubDeploymentId && { githubDeploymentId }),
 			})
 			.where(eq(tables.deployment.id, deploymentId));
 
-		// Build deployment URL
-		const uiUrl = process.env.UI_URL || "http://localhost:3002";
-		const deploymentUrl = `${uiUrl}/deployment/${deploymentId}`;
+		// Get the deployment environment URL (custom domain or preview URL)
+		const environmentUrl = await getDeploymentEnvironmentUrl(
+			deployment.project.id,
+			commitSha,
+			deployment.branch,
+			repository.defaultBranch,
+			deployment.project.deploymentUrl,
+		);
 
-		// Create pending status check
+		// Create pending status check with environment URL
 		await createCommitStatus(
 			octokit,
 			owner,
@@ -343,8 +479,21 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			commitSha,
 			"pending",
 			"Building documentation...",
-			deploymentUrl,
+			environmentUrl,
 		);
+
+		// Update GitHub deployment status to pending with environment URL
+		if (githubDeploymentId) {
+			await updateGitHubDeploymentStatus(
+				octokit,
+				owner,
+				repo,
+				githubDeploymentId,
+				"pending",
+				environmentUrl,
+				"Building documentation...",
+			);
+		}
 
 		// Count files
 		await countRepositoryFiles(repositoryId, deploymentId);
@@ -365,13 +514,27 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			commitSha,
 			"success",
 			"Documentation deployed successfully",
-			deploymentUrl,
+			environmentUrl,
 		);
+
+		// Update GitHub deployment status to success
+		if (githubDeploymentId) {
+			await updateGitHubDeploymentStatus(
+				octokit,
+				owner,
+				repo,
+				githubDeploymentId,
+				"success",
+				environmentUrl,
+				"Documentation deployed successfully",
+			);
+		}
 
 		logger.info("Deployment job completed successfully", {
 			repositoryId,
 			commitSha,
 			deploymentId,
+			environmentUrl,
 		});
 	} catch (error) {
 		logger.error(
@@ -401,10 +564,31 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							? `${errorMessage.substring(0, 97)}...`
 							: errorMessage;
 
-					const uiUrl = process.env.UI_URL || "http://localhost:3002";
-					const deploymentUrl = deploymentId
-						? `${uiUrl}/deployment/${deploymentId}`
-						: undefined;
+					// Get deployment details to construct environment URL
+					const [failedDeployment] = await db
+						.select()
+						.from(tables.deployment)
+						.where(eq(tables.deployment.id, deploymentId))
+						.limit(1);
+
+					let environmentUrl: string | undefined;
+					if (failedDeployment) {
+						const [project] = await db
+							.select()
+							.from(tables.project)
+							.where(eq(tables.project.id, failedDeployment.projectId))
+							.limit(1);
+
+						if (project) {
+							environmentUrl = await getDeploymentEnvironmentUrl(
+								project.id,
+								commitSha,
+								failedDeployment.branch,
+								repository.defaultBranch,
+								project.deploymentUrl,
+							);
+						}
+					}
 
 					await createCommitStatus(
 						octokit,
@@ -413,8 +597,21 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 						commitSha,
 						"failure",
 						`Deployment failed: ${truncatedError}`,
-						deploymentUrl,
+						environmentUrl,
 					);
+
+					// Update GitHub deployment status to failure
+					if (failedDeployment?.githubDeploymentId) {
+						await updateGitHubDeploymentStatus(
+							octokit,
+							owner,
+							repo,
+							failedDeployment.githubDeploymentId,
+							"failure",
+							environmentUrl,
+							`Deployment failed: ${truncatedError}`,
+						);
+					}
 				}
 			}
 		} catch (statusError) {
