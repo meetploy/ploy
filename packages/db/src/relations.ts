@@ -49,6 +49,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.latestDeploymentId,
 			to: r.deployment.id,
 		}),
+		customDomains: r.many.customDomain({
+			from: r.project.id,
+			to: r.customDomain.projectId,
+		}),
 	},
 	passkey: {
 		user: r.one.user({
@@ -124,6 +128,12 @@ export const relations = defineRelations(schema, (r) => ({
 		deployment: r.one.deployment({
 			from: r.requestLog.deploymentId,
 			to: r.deployment.id,
+		}),
+	},
+	customDomain: {
+		project: r.one.project({
+			from: r.customDomain.projectId,
+			to: r.project.id,
 		}),
 	},
 }));

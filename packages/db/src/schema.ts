@@ -534,3 +534,26 @@ export const requestLog = pgTable(
 		index("request_log_method_idx").on(table.method),
 	],
 );
+
+export const customDomain = pgTable(
+	"custom_domain",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		domain: text().notNull().unique(),
+		branch: text().notNull(),
+		verified: boolean().notNull().default(false),
+		verifiedAt: timestamp(),
+	},
+	(table) => [
+		index("custom_domain_project_id_idx").on(table.projectId),
+		index("custom_domain_domain_idx").on(table.domain),
+	],
+);

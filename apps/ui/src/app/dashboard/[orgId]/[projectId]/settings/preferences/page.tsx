@@ -9,6 +9,7 @@ import {
 } from "@/lib/components/card";
 
 import { ArchiveProjectSettingsRsc } from "./_components/archive-project-rsc";
+import { CustomDomainsSettingsRsc } from "./_components/custom-domains-rsc";
 import { DefaultBranchSettingsRsc } from "./_components/default-branch-settings-rsc";
 import { DeploymentUrlSettingsRsc } from "./_components/deployment-url-settings-rsc";
 
@@ -50,6 +51,20 @@ export default async function PreferencesPage({
 						<CardContent>
 							<Suspense fallback={<div>Loading...</div>}>
 								<DefaultBranchSettingsRsc projectId={projectId} />
+							</Suspense>
+						</CardContent>
+					</Card>
+
+					<Card>
+						<CardHeader>
+							<CardTitle>Custom Domains</CardTitle>
+							<CardDescription>
+								Add custom domains to serve your project from your own domain
+							</CardDescription>
+						</CardHeader>
+						<CardContent>
+							<Suspense fallback={<div>Loading...</div>}>
+								<CustomDomainsSettingsRsc projectId={projectId} />
 							</Suspense>
 						</CardContent>
 					</Card>
