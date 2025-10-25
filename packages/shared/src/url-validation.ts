@@ -16,7 +16,7 @@ export function shouldLogRequest(url: string): boolean {
 		const parsedUrl = new URL(url);
 		const hostname = parsedUrl.hostname;
 
-		if (hostname === "localhost" || hostname === "127.0.0.1") {
+		if (hostname === "localhost") {
 			return false;
 		}
 
