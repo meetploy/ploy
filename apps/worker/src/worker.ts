@@ -166,6 +166,7 @@ async function getDeploymentEnvironmentUrl(
 	defaultBranch: string,
 	baseDeploymentUrl: string,
 ): Promise<string> {
+	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
 	const isProduction = branch === defaultBranch;
 
 	if (isProduction) {
@@ -181,11 +182,11 @@ async function getDeploymentEnvironmentUrl(
 			return `https://${customDomain.domain}`;
 		}
 
-		return `https://${baseDeploymentUrl}`;
+		return `https://${baseDeploymentUrl}.${customDomainSuffix}`;
 	}
 
 	const shortCommitSha = commitSha.substring(0, 7);
-	return `https://${baseDeploymentUrl}--${shortCommitSha}`;
+	return `https://${baseDeploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
 }
 
 async function performDeployment(
@@ -461,11 +462,16 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			})
 			.where(eq(tables.deployment.id, deploymentId));
 
-		// Build deployment URL
-		const uiUrl = process.env.UI_URL || "http://localhost:3002";
-		const deploymentUrl = `${uiUrl}/deployment/${deploymentId}`;
+		// Get the deployment environment URL (custom domain or preview URL)
+		const environmentUrl = await getDeploymentEnvironmentUrl(
+			deployment.project.id,
+			commitSha,
+			deployment.branch,
+			repository.defaultBranch,
+			deployment.project.deploymentUrl,
+		);
 
-		// Create pending status check
+		// Create pending status check with environment URL
 		await createCommitStatus(
 			octokit,
 			owner,
@@ -473,10 +479,10 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			commitSha,
 			"pending",
 			"Building documentation...",
-			deploymentUrl,
+			environmentUrl,
 		);
 
-		// Update GitHub deployment status to pending
+		// Update GitHub deployment status to pending with environment URL
 		if (githubDeploymentId) {
 			await updateGitHubDeploymentStatus(
 				octokit,
@@ -484,7 +490,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				repo,
 				githubDeploymentId,
 				"pending",
-				deploymentUrl,
+				environmentUrl,
 				"Building documentation...",
 			);
 		}
@@ -498,15 +504,6 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			deploymentId,
 			deployment.project.id,
 			deployment.project.kind,
-		);
-
-		// Get the deployment environment URL (custom domain or preview URL)
-		const environmentUrl = await getDeploymentEnvironmentUrl(
-			deployment.project.id,
-			commitSha,
-			deployment.branch,
-			repository.defaultBranch,
-			deployment.project.deploymentUrl,
 		);
 
 		// Mark status check as successful
@@ -567,10 +564,31 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							? `${errorMessage.substring(0, 97)}...`
 							: errorMessage;
 
-					const uiUrl = process.env.UI_URL || "http://localhost:3002";
-					const deploymentUrl = deploymentId
-						? `${uiUrl}/deployment/${deploymentId}`
-						: undefined;
+					// Get deployment details to construct environment URL
+					const [failedDeployment] = await db
+						.select()
+						.from(tables.deployment)
+						.where(eq(tables.deployment.id, deploymentId))
+						.limit(1);
+
+					let environmentUrl: string | undefined;
+					if (failedDeployment) {
+						const [project] = await db
+							.select()
+							.from(tables.project)
+							.where(eq(tables.project.id, failedDeployment.projectId))
+							.limit(1);
+
+						if (project) {
+							environmentUrl = await getDeploymentEnvironmentUrl(
+								project.id,
+								commitSha,
+								failedDeployment.branch,
+								repository.defaultBranch,
+								project.deploymentUrl,
+							);
+						}
+					}
 
 					await createCommitStatus(
 						octokit,
@@ -579,16 +597,10 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 						commitSha,
 						"failure",
 						`Deployment failed: ${truncatedError}`,
-						deploymentUrl,
+						environmentUrl,
 					);
 
 					// Update GitHub deployment status to failure
-					const [failedDeployment] = await db
-						.select()
-						.from(tables.deployment)
-						.where(eq(tables.deployment.id, deploymentId))
-						.limit(1);
-
 					if (failedDeployment?.githubDeploymentId) {
 						await updateGitHubDeploymentStatus(
 							octokit,
@@ -596,7 +608,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							repo,
 							failedDeployment.githubDeploymentId,
 							"failure",
-							deploymentUrl,
+							environmentUrl,
 							`Deployment failed: ${truncatedError}`,
 						);
 					}
