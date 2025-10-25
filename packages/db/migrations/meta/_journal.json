@@ -57,6 +57,13 @@
       "when": 1761394768638,
       "tag": "1761394768_milky_grandmaster",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1761400931088,
+      "tag": "1761400931_freezing_lucky_pierre",
+      "breakpoints": true
     }
   ]
 }
