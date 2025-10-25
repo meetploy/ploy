@@ -795,11 +795,13 @@ githubWebhook.post("/webhook", async (c) => {
 				}
 
 				// Find the repository
-				const [repository] = await db
-					.select()
-					.from(tables.repository)
-					.where(eq(tables.repository.id, repositoryId))
-					.limit(1);
+				const repository = await db.query.repository.findFirst({
+					where: {
+						id: {
+							eq: repositoryId,
+						},
+					},
+				});
 
 				if (!repository) {
 					logger.error("Repository not found for pull_request event", {
@@ -824,16 +826,16 @@ githubWebhook.post("/webhook", async (c) => {
 				const commitSha = prPayload.pull_request.head.sha;
 
 				// Find the project associated with this repository
-				const [project] = await db
-					.select()
-					.from(tables.project)
-					.where(
-						and(
-							eq(tables.project.repositoryId, repositoryId),
-							eq(tables.project.status, ProjectStatus.ACTIVE),
-						),
-					)
-					.limit(1);
+				const project = await db.query.project.findFirst({
+					where: {
+						repositoryId: {
+							eq: repositoryId,
+						},
+						status: {
+							eq: ProjectStatus.ACTIVE,
+						},
+					},
+				});
 
 				if (!project || !project.deploymentUrl) {
 					logger.debug("No active project found for pull_request event", {
