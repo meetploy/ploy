@@ -355,6 +355,7 @@ export const deployment = pgTable(
 		buildLogs: text(),
 		startedAt: timestamp(),
 		completedAt: timestamp(),
+		githubDeploymentId: integer(),
 	},
 	(table) => [
 		index("deployment_project_id_idx").on(table.projectId),
