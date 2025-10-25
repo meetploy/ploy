@@ -41,20 +41,18 @@ const transitionVariants = {
 // TypeScript code example
 const typescriptExample = {
 	language: "yaml",
-	code: `# ploy.yaml
-name: my-nextjs-app
-runtime: nextjs
+	code: `# ploy.yaml - https://docs.meetploy.com
+# ploy detects your framework automatically,
+# but you can specify it manually like this:
+kind: nextjs
 
-build:
-  command: pnpm build
-  output: .next
-
+# PR & commit preview deploys
 preview:
   enabled: true
 
-env:
-  NODE_ENV: production`,
-	highlightedLines: [6, 7], // Build configuration
+config:
+  domain: myapp.example.com`,
+	highlightedLines: [4], // Build configuration
 };
 
 export function Hero({
@@ -143,15 +141,15 @@ export function Hero({
 									{/* Column 1: Content */}
 									<div className="text-center lg:text-left">
 										<AnimatedGroup variants={transitionVariants}>
-											<h1 className="max-w-4xl mx-auto lg:mx-0 text-balance text-4xl md:text-6xl xl:text-6xl font-bold">
+											<h1 className="max-w-4xl mx-auto lg:mx-0 text-balance text-4xl md:text-4xl xl:text-5xl font-bold leading-tight">
 												Deploy serverless apps
 												<br />
-												on your own infrastructure.
+												on your infrastructure
 											</h1>
 											<p className="mx-auto lg:mx-0 mt-8 max-w-2xl text-balance text-lg">
-												Self-hostable Vercel alternative with first-class
-												Next.js support, auto preview deploys, and API workers
-												following Cloudflare syntax.
+												Self-hostable Vercel alternative with full serverless
+												powers. Push to deploy, auto PR previews, scale to 0,
+												instant rollbacks, and more.
 											</p>
 										</AnimatedGroup>
 

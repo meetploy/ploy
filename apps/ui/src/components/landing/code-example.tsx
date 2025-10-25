@@ -16,20 +16,11 @@ const codeExamples = {
 	config: {
 		label: "ploy.yaml",
 		language: "yaml",
-		code: `# ploy.yaml - Configuration file
-name: my-nextjs-app
-runtime: nextjs
-
-build:
-  command: pnpm build
-  output: .next
+		code: `# ploy.yaml - https://docs.meetploy.com
+kind: nextjs
 
 preview:
-  enabled: true
-
-env:
-  DATABASE_URL: \${{ secrets.DATABASE_URL }}
-  NODE_ENV: production`,
+  enabled: true`,
 	},
 	nextjs: {
 		label: "Next.js App",
