@@ -13,4 +13,9 @@ jobs:
         uses: steebchen/actions/autofix@v0.17.0
         with:
           token: ${{ secrets.GH_TOKEN }}
-          format-command: git restore --source=origin/main packages/db/migrations/ && pnpm migrations && pnpm format
+          format-command: |
+            CHANGED_MIGRATIONS=$(git diff --name-only origin/main HEAD -- 'packages/db/migrations/*.sql' | wc -l)
+            if [ "$CHANGED_MIGRATIONS" -gt 1 ]; then
+              git restore --source=origin/main packages/db/migrations/
+            fi
+            pnpm migrations && pnpm format
