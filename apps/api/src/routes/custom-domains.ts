@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db, eq, ProjectStatus, tables } from "@ploy/db";
+import { db, eq, OrganizationPlan, ProjectStatus, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
@@ -104,6 +104,16 @@ const createCustomDomainRoute = createRoute({
 				},
 			},
 			description: "Unauthorized.",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Pro plan required for custom domains.",
 		},
 		404: {
 			content: {
@@ -316,6 +326,18 @@ customDomains.openapi(createCustomDomainRoute, async (c) => {
 	if (!project || project.status === ProjectStatus.DELETED) {
 		throw new HTTPException(404, {
 			message: "Project not found",
+		});
+	}
+
+	const userOrganization = userOrgs.find(
+		(uo) => uo.organization?.id === project.organizationId,
+	);
+
+	const plan = userOrganization?.organization?.plan || OrganizationPlan.FREE;
+
+	if (plan !== OrganizationPlan.PRO) {
+		throw new HTTPException(403, {
+			message: "Custom domains require a Pro plan",
 		});
 	}
 

@@ -334,29 +334,16 @@ export function DashboardContent({
 						</CardHeader>
 						<CardContent>
 							<div className="text-2xl font-bold">
-								{lastDeployment ? (
-									<span
-										className={
-											lastBuildStatus === "success"
-												? "text-green-600"
-												: lastBuildStatus === "failure"
-													? "text-red-600"
-													: lastBuildStatus === "pending"
-														? "text-blue-600"
-														: "text-yellow-600"
-										}
-									>
-										{lastBuildStatus === "success"
-											? "✓ Success"
-											: lastBuildStatus === "failure"
-												? "✗ Failed"
-												: lastBuildStatus === "pending"
-													? "○ Pending"
-													: "⟳ Building"}
-									</span>
-								) : (
-									"Never"
-								)}
+								{lastDeployment
+									? (() => {
+											const statusDisplay = getStatusDisplay(lastBuildStatus);
+											return (
+												<span className={statusDisplay.color}>
+													{statusDisplay.icon} {statusDisplay.label}
+												</span>
+											);
+										})()
+									: "Never"}
 							</div>
 							<p className="text-muted-foreground text-xs">
 								{lastDeployment ? lastBuildTime : "No builds yet"}

@@ -2297,6 +2297,17 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Pro plan required for custom domains. */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
                 /** @description Project not found. */
                 404: {
                     headers: {
