@@ -336,6 +336,40 @@ customDomains.openapi(createCustomDomainRoute, async (c) => {
 	const defaultBranch = project.repository?.defaultBranch || "main";
 	const targetBranch = branch || defaultBranch;
 
+	const existingDomainInProject = await db.query.customDomain.findFirst({
+		where: {
+			projectId: {
+				eq: projectId,
+			},
+			domain: {
+				eq: domain.toLowerCase(),
+			},
+		},
+	});
+
+	if (existingDomainInProject) {
+		throw new HTTPException(409, {
+			message: "This domain is already configured for this project",
+		});
+	}
+
+	const existingBranchDomain = await db.query.customDomain.findFirst({
+		where: {
+			projectId: {
+				eq: projectId,
+			},
+			branch: {
+				eq: targetBranch,
+			},
+		},
+	});
+
+	if (existingBranchDomain) {
+		throw new HTTPException(409, {
+			message: "A custom domain is already configured for this branch",
+		});
+	}
+
 	const [newDomain] = await db
 		.insert(tables.customDomain)
 		.values({
