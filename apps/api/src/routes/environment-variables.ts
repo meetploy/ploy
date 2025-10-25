@@ -299,7 +299,7 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 	const {
 		key,
 		value,
-		kind = "plaintext" as "secret" | "plaintext",
+		kind = "secret" as "secret" | "plaintext",
 		environment = "production" as "production" | "preview",
 	} = c.req.valid("json");
 

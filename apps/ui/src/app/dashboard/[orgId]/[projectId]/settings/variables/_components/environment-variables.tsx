@@ -24,6 +24,13 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/lib/components/select";
+import {
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
+} from "@/lib/components/tabs";
+import { Textarea } from "@/lib/components/textarea";
 import { useApi } from "@/lib/fetch-client";
 
 interface EnvironmentVariable {
@@ -53,10 +60,11 @@ export function EnvironmentVariablesSettings({
 		useState<EnvironmentVariable | null>(null);
 	const [newKey, setNewKey] = useState("");
 	const [newValue, setNewValue] = useState("");
-	const [newKind, setNewKind] = useState<"secret" | "plaintext">("plaintext");
+	const [newKind, setNewKind] = useState<"secret" | "plaintext">("secret");
 	const [newEnvironment, setNewEnvironment] = useState<
 		"production" | "preview"
 	>("production");
+	const [bulkPasteValue, setBulkPasteValue] = useState("");
 
 	const api = useApi();
 	const createVariableMutation = api.useMutation(
@@ -99,9 +107,10 @@ export function EnvironmentVariablesSettings({
 			setEditingVariable(null);
 			setNewKey("");
 			setNewValue("");
-			setNewKind("plaintext");
+			setNewKind("secret");
 			setNewEnvironment("production");
 		}
+		setBulkPasteValue("");
 		setIsDialogOpen(true);
 	};
 
@@ -110,8 +119,97 @@ export function EnvironmentVariablesSettings({
 		setEditingVariable(null);
 		setNewKey("");
 		setNewValue("");
-		setNewKind("plaintext");
+		setNewKind("secret");
 		setNewEnvironment("production");
+		setBulkPasteValue("");
+	};
+
+	const parseBulkEnvVars = (
+		text: string,
+	): Array<{ key: string; value: string }> => {
+		const lines = text.split("\n");
+		const parsed: Array<{ key: string; value: string }> = [];
+
+		for (const line of lines) {
+			const trimmedLine = line.trim();
+			if (!trimmedLine || trimmedLine.startsWith("#")) {
+				continue;
+			}
+
+			const equalIndex = trimmedLine.indexOf("=");
+			if (equalIndex === -1) {
+				continue;
+			}
+
+			const key = trimmedLine.substring(0, equalIndex).trim();
+			const value = trimmedLine.substring(equalIndex + 1).trim();
+
+			if (key && value) {
+				parsed.push({ key, value });
+			}
+		}
+
+		return parsed;
+	};
+
+	const handleBulkPaste = async () => {
+		if (!bulkPasteValue.trim()) {
+			toast.error("Please paste environment variables");
+			return;
+		}
+
+		const parsedVars = parseBulkEnvVars(bulkPasteValue);
+
+		if (parsedVars.length === 0) {
+			toast.error("No valid environment variables found");
+			return;
+		}
+
+		let successCount = 0;
+		let failCount = 0;
+
+		for (const { key, value } of parsedVars) {
+			if (!validateKey(key)) {
+				failCount++;
+				continue;
+			}
+
+			try {
+				const response = await createVariableMutation.mutateAsync({
+					params: {
+						path: {
+							projectId,
+						},
+					},
+					body: {
+						key,
+						value,
+						kind: newKind,
+						environment: newEnvironment,
+					},
+				});
+
+				const newVariable = response.variable;
+				if (newVariable) {
+					setVariables((prev) => [...prev, newVariable]);
+					successCount++;
+				}
+			} catch (error) {
+				console.error(`Failed to create ${key}:`, error);
+				failCount++;
+			}
+		}
+
+		if (successCount > 0) {
+			toast.success(`Added ${successCount} environment variable(s)`);
+		}
+		if (failCount > 0) {
+			toast.error(`Failed to add ${failCount} environment variable(s)`);
+		}
+
+		if (successCount > 0) {
+			handleCloseDialog();
+		}
 	};
 
 	const handleSubmit = async (e: React.FormEvent) => {
@@ -313,103 +411,267 @@ export function EnvironmentVariablesSettings({
 			</div>
 
 			<Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-				<DialogContent>
-					<form onSubmit={handleSubmit}>
-						<DialogHeader>
-							<DialogTitle>
-								{editingVariable
-									? "Edit Environment Variable"
-									: "Add Environment Variable"}
-							</DialogTitle>
-							<DialogDescription>
-								{editingVariable
-									? "Update the environment variable. Leave value empty to keep the current value."
-									: "Add a new environment variable to your project."}
-							</DialogDescription>
-						</DialogHeader>
-						<div className="space-y-4 py-4">
-							<div className="space-y-2">
-								<Label htmlFor="key">Key</Label>
-								<Input
-									id="key"
-									value={newKey}
-									onChange={(e) => setNewKey(e.target.value.toUpperCase())}
-									placeholder="DATABASE_URL"
-									required={!editingVariable}
-								/>
-								<p className="text-xs text-muted-foreground">
-									Must start with uppercase letter or underscore, and contain
-									only uppercase letters, numbers, and underscores
-								</p>
-							</div>
-							<div className="space-y-2">
-								<Label htmlFor="value">Value</Label>
-								<Input
-									id="value"
-									type="text"
-									value={newValue}
-									onChange={(e) => setNewValue(e.target.value)}
-									placeholder="postgres://..."
-									required={!editingVariable}
-								/>
-								{editingVariable && (
+				<DialogContent className="max-w-2xl">
+					{editingVariable ? (
+						<form onSubmit={handleSubmit}>
+							<DialogHeader>
+								<DialogTitle>Edit Environment Variable</DialogTitle>
+								<DialogDescription>
+									Update the environment variable. Leave value empty to keep the
+									current value.
+								</DialogDescription>
+							</DialogHeader>
+							<div className="space-y-4 py-4">
+								<div className="space-y-2">
+									<Label htmlFor="key">Key</Label>
+									<Input
+										id="key"
+										value={newKey}
+										onChange={(e) => setNewKey(e.target.value.toUpperCase())}
+										placeholder="DATABASE_URL"
+										required={!editingVariable}
+									/>
 									<p className="text-xs text-muted-foreground">
-										Leave empty to keep the current value
+										Must start with uppercase letter or underscore, and contain
+										only uppercase letters, numbers, and underscores
 									</p>
-								)}
+								</div>
+								<div className="space-y-2">
+									<Label htmlFor="value">Value</Label>
+									<Input
+										id="value"
+										type="text"
+										value={newValue}
+										onChange={(e) => setNewValue(e.target.value)}
+										placeholder="postgres://..."
+										required={!editingVariable}
+									/>
+									{editingVariable && (
+										<p className="text-xs text-muted-foreground">
+											Leave empty to keep the current value
+										</p>
+									)}
+								</div>
+								<div className="space-y-2">
+									<Label htmlFor="environment">Environment</Label>
+									<Select
+										value={newEnvironment}
+										onValueChange={(value: "production" | "preview") =>
+											setNewEnvironment(value)
+										}
+									>
+										<SelectTrigger>
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											<SelectItem value="production">Production</SelectItem>
+											<SelectItem value="preview">Preview</SelectItem>
+										</SelectContent>
+									</Select>
+								</div>
+								<div className="flex items-center space-x-2">
+									<Checkbox
+										id="secret"
+										checked={newKind === "secret"}
+										onCheckedChange={(checked) =>
+											setNewKind(checked ? "secret" : "plaintext")
+										}
+									/>
+									<Label
+										htmlFor="secret"
+										className="text-sm font-normal cursor-pointer"
+									>
+										Secret (value will be hidden after creation)
+									</Label>
+								</div>
 							</div>
-							<div className="space-y-2">
-								<Label htmlFor="environment">Environment</Label>
-								<Select
-									value={newEnvironment}
-									onValueChange={(value: "production" | "preview") =>
-										setNewEnvironment(value)
+							<DialogFooter>
+								<Button
+									type="button"
+									variant="outline"
+									onClick={handleCloseDialog}
+								>
+									Cancel
+								</Button>
+								<Button
+									type="submit"
+									disabled={
+										createVariableMutation.isPending ||
+										updateVariableMutation.isPending
 									}
 								>
-									<SelectTrigger>
-										<SelectValue />
-									</SelectTrigger>
-									<SelectContent>
-										<SelectItem value="production">Production</SelectItem>
-										<SelectItem value="preview">Preview</SelectItem>
-									</SelectContent>
-								</Select>
-							</div>
-							<div className="flex items-center space-x-2">
-								<Checkbox
-									id="secret"
-									checked={newKind === "secret"}
-									onCheckedChange={(checked) =>
-										setNewKind(checked ? "secret" : "plaintext")
-									}
-								/>
-								<Label
-									htmlFor="secret"
-									className="text-sm font-normal cursor-pointer"
-								>
-									Secret (value will be hidden after creation)
-								</Label>
-							</div>
-						</div>
-						<DialogFooter>
-							<Button
-								type="button"
-								variant="outline"
-								onClick={handleCloseDialog}
-							>
-								Cancel
-							</Button>
-							<Button
-								type="submit"
-								disabled={
-									createVariableMutation.isPending ||
-									updateVariableMutation.isPending
-								}
-							>
-								{editingVariable ? "Update" : "Add"}
-							</Button>
-						</DialogFooter>
-					</form>
+									Update
+								</Button>
+							</DialogFooter>
+						</form>
+					) : (
+						<>
+							<DialogHeader>
+								<DialogTitle>Add Environment Variables</DialogTitle>
+								<DialogDescription>
+									Add environment variables to your project. You can add them
+									one at a time or paste multiple variables.
+								</DialogDescription>
+							</DialogHeader>
+							<Tabs defaultValue="single" className="w-full">
+								<TabsList className="grid w-full grid-cols-2">
+									<TabsTrigger value="single">Single</TabsTrigger>
+									<TabsTrigger value="bulk">Bulk Paste</TabsTrigger>
+								</TabsList>
+								<TabsContent value="single" className="space-y-4 py-4">
+									<form onSubmit={handleSubmit} className="space-y-4">
+										<div className="space-y-2">
+											<Label htmlFor="key">Key</Label>
+											<Input
+												id="key"
+												value={newKey}
+												onChange={(e) =>
+													setNewKey(e.target.value.toUpperCase())
+												}
+												placeholder="DATABASE_URL"
+												required
+											/>
+											<p className="text-xs text-muted-foreground">
+												Must start with uppercase letter or underscore, and
+												contain only uppercase letters, numbers, and underscores
+											</p>
+										</div>
+										<div className="space-y-2">
+											<Label htmlFor="value">Value</Label>
+											<Input
+												id="value"
+												type="text"
+												value={newValue}
+												onChange={(e) => setNewValue(e.target.value)}
+												placeholder="postgres://..."
+												required
+											/>
+										</div>
+										<div className="space-y-2">
+											<Label htmlFor="environment">Environment</Label>
+											<Select
+												value={newEnvironment}
+												onValueChange={(value: "production" | "preview") =>
+													setNewEnvironment(value)
+												}
+											>
+												<SelectTrigger>
+													<SelectValue />
+												</SelectTrigger>
+												<SelectContent>
+													<SelectItem value="production">Production</SelectItem>
+													<SelectItem value="preview">Preview</SelectItem>
+												</SelectContent>
+											</Select>
+										</div>
+										<div className="flex items-center space-x-2">
+											<Checkbox
+												id="secret"
+												checked={newKind === "secret"}
+												onCheckedChange={(checked) =>
+													setNewKind(checked ? "secret" : "plaintext")
+												}
+											/>
+											<Label
+												htmlFor="secret"
+												className="text-sm font-normal cursor-pointer"
+											>
+												Secret (value will be hidden after creation)
+											</Label>
+										</div>
+										<DialogFooter>
+											<Button
+												type="button"
+												variant="outline"
+												onClick={handleCloseDialog}
+											>
+												Cancel
+											</Button>
+											<Button
+												type="submit"
+												disabled={createVariableMutation.isPending}
+											>
+												Add
+											</Button>
+										</DialogFooter>
+									</form>
+								</TabsContent>
+								<TabsContent value="bulk" className="space-y-4 py-4">
+									<div className="space-y-4">
+										<div className="space-y-2">
+											<Label htmlFor="bulkPaste">
+												Paste Environment Variables
+											</Label>
+											<Textarea
+												id="bulkPaste"
+												value={bulkPasteValue}
+												onChange={(e) => setBulkPasteValue(e.target.value)}
+												placeholder={`NEXT_PUBLIC_TEST_ENV_VAR=public-var
+TEST_ENV_VAR=private-var
+
+ANOTHER_VAR=123`}
+												rows={10}
+												className="font-mono text-sm"
+											/>
+											<p className="text-xs text-muted-foreground">
+												Format: KEY=value (one per line). Empty lines and lines
+												starting with # are ignored.
+											</p>
+										</div>
+										<div className="space-y-2">
+											<Label htmlFor="bulkEnvironment">Environment</Label>
+											<Select
+												value={newEnvironment}
+												onValueChange={(value: "production" | "preview") =>
+													setNewEnvironment(value)
+												}
+											>
+												<SelectTrigger>
+													<SelectValue />
+												</SelectTrigger>
+												<SelectContent>
+													<SelectItem value="production">Production</SelectItem>
+													<SelectItem value="preview">Preview</SelectItem>
+												</SelectContent>
+											</Select>
+										</div>
+										<div className="flex items-center space-x-2">
+											<Checkbox
+												id="bulkSecret"
+												checked={newKind === "secret"}
+												onCheckedChange={(checked) =>
+													setNewKind(checked ? "secret" : "plaintext")
+												}
+											/>
+											<Label
+												htmlFor="bulkSecret"
+												className="text-sm font-normal cursor-pointer"
+											>
+												Mark all as secrets (values will be hidden after
+												creation)
+											</Label>
+										</div>
+										<DialogFooter>
+											<Button
+												type="button"
+												variant="outline"
+												onClick={handleCloseDialog}
+											>
+												Cancel
+											</Button>
+											<Button
+												type="button"
+												onClick={handleBulkPaste}
+												disabled={createVariableMutation.isPending}
+											>
+												Add All
+											</Button>
+										</DialogFooter>
+									</div>
+								</TabsContent>
+							</Tabs>
+						</>
+					)}
 				</DialogContent>
 			</Dialog>
 		</div>
