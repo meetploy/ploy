@@ -534,6 +534,9 @@ importers:
       '@ploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      '@ploy/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       zod:
         specifier: 3.25.75
         version: 3.25.75
