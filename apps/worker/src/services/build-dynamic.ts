@@ -246,11 +246,11 @@ export async function buildDynamicDocumentation(
 		let finalCommitSha = commitSha;
 
 		if (deploymentId && !commitSha) {
-			const [deployment] = await db
-				.select()
-				.from(tables.deployment)
-				.where(eq(tables.deployment.id, deploymentId))
-				.limit(1);
+			const deployment = await db.query.deployment.findFirst({
+				where: {
+					id: { eq: deploymentId },
+				},
+			});
 
 			if (deployment) {
 				branch = deployment.branch;
