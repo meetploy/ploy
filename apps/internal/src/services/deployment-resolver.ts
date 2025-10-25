@@ -19,9 +19,26 @@ export async function resolveDeployment(url: string): Promise<{
 	}
 
 	// Check if this is a custom domain first (before stripping the platform domain)
-	const customDomainRecord = await db.query.customDomain.findFirst({
+	// First try exact match
+	let customDomainRecord = await db.query.customDomain.findFirst({
 		where: { domain: hostname.toLowerCase() },
 	});
+
+	// If no exact match, check if hostname is a subdomain of any custom domain
+	if (!customDomainRecord) {
+		// Get all custom domains and check if hostname ends with any of them
+		const allCustomDomains = await db.query.customDomain.findMany();
+		for (const domain of allCustomDomains) {
+			// Check if hostname is exactly the domain or is a subdomain of it
+			if (
+				hostname.toLowerCase() === domain.domain.toLowerCase() ||
+				hostname.toLowerCase().endsWith(`.${domain.domain.toLowerCase()}`)
+			) {
+				customDomainRecord = domain;
+				break;
+			}
+		}
+	}
 
 	if (customDomainRecord) {
 		// This is a custom domain request
