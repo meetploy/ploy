@@ -692,6 +692,19 @@ githubWebhook.post("/webhook", async (c) => {
 					deliveryId,
 				});
 
+				// Skip events with null SHA (branch/PR deletion)
+				if (
+					pushPayload.after === "0000000000000000000000000000000000000000" ||
+					!pushPayload.after
+				) {
+					logger.info("Skipping push event for branch deletion", {
+						repository: pushPayload.repository.full_name,
+						ref: pushPayload.ref,
+						deliveryId,
+					});
+					break;
+				}
+
 				// Sync files and deploy for all branch pushes
 				// Only process push events to branches (not tags)
 				if (pushPayload.ref.startsWith("refs/heads/")) {
