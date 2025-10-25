@@ -96,6 +96,10 @@ const PROJECT_SETTINGS = [
 		href: "settings/preferences",
 		label: "Preferences",
 	},
+	{
+		href: "settings/variables",
+		label: "Variables",
+	},
 ] as const;
 
 const ORGANIZATION_NAVIGATION = [
