@@ -1,5 +1,5 @@
 {
-  "id": "aea368ba-1128-4ce7-9a06-74090d7b2af3",
+  "id": "2e2dc95f-70f2-45a9-bf81-12741547a9b2",
   "prevId": "54b137ea-f300-4a8d-a805-b1c608c9eacf",
   "version": "7",
   "dialect": "postgresql",
@@ -617,14 +617,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'plaintext'"
-        },
-        "environment": {
-          "name": "environment",
-          "type": "environment_variable_environment",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'production'"
         }
       },
       "indexes": {
@@ -633,21 +625,6 @@
           "columns": [
             {
               "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "environment_variable_environment_idx": {
-          "name": "environment_variable_environment_idx",
-          "columns": [
-            {
-              "expression": "environment",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2681,14 +2658,6 @@
         "success",
         "failure",
         "timeout"
-      ]
-    },
-    "public.environment_variable_environment": {
-      "name": "environment_variable_environment",
-      "schema": "public",
-      "values": [
-        "production",
-        "preview"
       ]
     },
     "public.environment_variable_kind": {
