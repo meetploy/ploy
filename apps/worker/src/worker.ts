@@ -674,11 +674,31 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 					deploymentId: deployment.id,
 					branchLockKey,
 				});
-			} catch {
-				// Lock may not exist, which is fine
-				logger.debug("Could not release branch lock for timed out deployment", {
-					deploymentId: deployment.id,
-				});
+			} catch (error) {
+				// Lock may not exist, which is fine, but log unexpected errors at warn level
+				const isLockNotFound =
+					error &&
+					typeof error === "object" &&
+					"message" in error &&
+					typeof (error as any).message === "string" &&
+					((error as any).message.includes("lock not found") ||
+						(error as any).message.includes("does not exist"));
+				if (isLockNotFound) {
+					logger.debug(
+						"Could not release branch lock for timed out deployment (lock not found)",
+						{
+							deploymentId: deployment.id,
+						},
+					);
+				} else {
+					logger.warn(
+						"Unexpected error releasing branch lock for timed out deployment",
+						{
+							deploymentId: deployment.id,
+							error: error instanceof Error ? error : new Error(String(error)),
+						},
+					);
+				}
 			}
 
 			// Release deployment lock for timed out deployment if it exists
@@ -689,14 +709,31 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 					deploymentId: deployment.id,
 					deploymentLockKey,
 				});
-			} catch {
-				// Lock may not exist, which is fine
-				logger.debug(
-					"Could not release deployment lock for timed out deployment",
-					{
-						deploymentId: deployment.id,
-					},
-				);
+			} catch (error) {
+				// Lock may not exist, which is fine, but log unexpected errors at warn level
+				const isLockNotFound =
+					error &&
+					typeof error === "object" &&
+					"message" in error &&
+					typeof (error as any).message === "string" &&
+					((error as any).message.includes("lock not found") ||
+						(error as any).message.includes("does not exist"));
+				if (isLockNotFound) {
+					logger.debug(
+						"Could not release deployment lock for timed out deployment (lock not found)",
+						{
+							deploymentId: deployment.id,
+						},
+					);
+				} else {
+					logger.warn(
+						"Unexpected error releasing deployment lock for timed out deployment",
+						{
+							deploymentId: deployment.id,
+							error: error instanceof Error ? error : new Error(String(error)),
+						},
+					);
+				}
 			}
 		}
 	} catch (error) {
