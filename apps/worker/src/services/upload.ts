@@ -244,6 +244,34 @@ async function uploadToLocal(
 		const copyStartTime = Date.now();
 		const copyCommand = `rsync -a "${outputDir}/" "${destDir}/"`;
 
+		logger.info("About to execute rsync", {
+			outputDir,
+			destDir,
+			command: copyCommand,
+		});
+
+		try {
+			const preRsyncCheck = await stat(outputDir);
+			logger.info("Pre-rsync directory check passed", {
+				isDirectory: preRsyncCheck.isDirectory(),
+			});
+
+			const verifyContents = await readdir(outputDir);
+			logger.info("Verified directory contents right before rsync", {
+				outputDir,
+				contents: verifyContents,
+				count: verifyContents.length,
+			});
+		} catch (error) {
+			logger.error(
+				"Output directory disappeared before rsync",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+			throw new Error(
+				`Output directory not accessible before rsync: ${outputDir}`,
+			);
+		}
+
 		const copyResult = await execStream(copyCommand, {
 			deploymentId,
 			command: "cp -R",
