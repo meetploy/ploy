@@ -1,3 +1,5 @@
+import { shouldLogRequest } from "@ploy/shared";
+
 import type { TraceEvent } from "@ploy/shared";
 
 interface Env {
@@ -15,11 +17,8 @@ export default {
 				continue;
 			}
 
-			if (
-				requestUrl.startsWith("http://internal") ||
-				new URL(requestUrl).port
-			) {
-				// Skip internal requests
+			if (!shouldLogRequest(requestUrl)) {
+				// Skip internal requests, localhost, and IP addresses
 				continue;
 			}
 
