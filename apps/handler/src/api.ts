@@ -11,15 +11,13 @@ export async function resolveDeployment(
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
 ): Promise<ResolvedDeployment | null> {
-	// Extract just the subdomain (e.g., "my-repo-123-abc1234" from "my-repo-123-abc1234.ploy.localtest.me")
-	const subdomain = hostname.split(".")[0];
-
+	// Send the full hostname to support both platform domains and custom domains
 	const resolveResponse = await ployInternalService.fetch(
-		`http://internal/deployment-resolver/resolve?url=${encodeURIComponent(subdomain)}`,
+		`http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}`,
 	);
 
 	if (!resolveResponse.ok) {
-		logger.warn("Deployment not found", { subdomain, hostname });
+		logger.warn("Deployment not found", { hostname });
 		return null;
 	}
 
