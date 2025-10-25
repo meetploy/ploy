@@ -197,6 +197,7 @@ async function performDeployment(
 	deploymentId: string,
 	projectId: string,
 	projectKind: "static" | "dynamic",
+	isProduction: boolean,
 ): Promise<{ uploadedFiles: number; baseUrl: string }> {
 	logger.info("Starting deployment", { repositoryId });
 
@@ -277,12 +278,15 @@ async function performDeployment(
 		})
 		.where(eq(tables.deployment.id, deploymentId));
 
-	await db
-		.update(tables.project)
-		.set({
-			latestDeploymentId: deploymentId,
-		})
-		.where(eq(tables.project.id, projectId));
+	// Only update latestDeploymentId for production deployments (default branch)
+	if (isProduction) {
+		await db
+			.update(tables.project)
+			.set({
+				latestDeploymentId: deploymentId,
+			})
+			.where(eq(tables.project.id, projectId));
+	}
 
 	return {
 		uploadedFiles: uploadResult.uploadedFiles,
@@ -569,6 +573,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			deploymentId,
 			deployment.project.id,
 			deployment.project.kind,
+			isProduction,
 		);
 
 		// Mark status check as successful
