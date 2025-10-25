@@ -60,6 +60,36 @@ export function CustomDomainsSettings({
 		"/custom-domains/{projectId}/{domainId}",
 	);
 
+	const validateDomain = (domain: string): boolean => {
+		if (domain.startsWith("http://") || domain.startsWith("https://")) {
+			toast.error("Domain must not include http:// or https:// protocol");
+			return false;
+		}
+
+		if (!/^[a-zA-Z0-9][a-zA-Z0-9.-]*\.[a-zA-Z]{2,}$/.test(domain)) {
+			toast.error(
+				"Invalid domain format. Domain must contain only letters, numbers, dots, and hyphens",
+			);
+			return false;
+		}
+
+		return true;
+	};
+
+	const handleDomainChange = (value: string) => {
+		let cleanedValue = value.trim();
+
+		if (cleanedValue.startsWith("http://")) {
+			cleanedValue = cleanedValue.substring(7);
+		} else if (cleanedValue.startsWith("https://")) {
+			cleanedValue = cleanedValue.substring(8);
+		}
+
+		cleanedValue = cleanedValue.toLowerCase();
+
+		setNewDomain(cleanedValue);
+	};
+
 	const handleAddDomain = async (e: React.FormEvent) => {
 		e.preventDefault();
 
@@ -68,9 +98,7 @@ export function CustomDomainsSettings({
 			return;
 		}
 
-		// Validate domain format
-		if (!/^[a-z0-9]+([\-\.]{1}[a-z0-9]+)*\.[a-z]{2,}$/i.test(newDomain)) {
-			toast.error("Invalid domain format");
+		if (!validateDomain(newDomain)) {
 			return;
 		}
 
@@ -197,11 +225,20 @@ export function CustomDomainsSettings({
 					<Input
 						id="domain"
 						value={newDomain}
-						onChange={(e) => setNewDomain(e.target.value.toLowerCase())}
+						onChange={(e) => handleDomainChange(e.target.value)}
+						onPaste={(e) => {
+							e.preventDefault();
+							const pastedText = e.clipboardData.getData("text");
+							handleDomainChange(pastedText);
+						}}
 						placeholder="example.com"
 						className="font-mono"
 						disabled={createDomainMutation.isPending}
 					/>
+					<p className="text-muted-foreground text-xs">
+						Enter your domain without http:// or https://. Protocol will be
+						removed automatically.
+					</p>
 				</div>
 
 				<div className="space-y-2">

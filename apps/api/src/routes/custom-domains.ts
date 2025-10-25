@@ -24,10 +24,16 @@ const createCustomDomainSchema = z.object({
 	domain: z
 		.string()
 		.min(1)
-		.regex(
-			/^[a-z0-9]+([\-\.]{1}[a-z0-9]+)*\.[a-z]{2,}$/i,
-			"Invalid domain format",
-		),
+		.refine(
+			(val) => !val.startsWith("http://") && !val.startsWith("https://"),
+			{
+				message: "Domain must not include http:// or https:// protocol",
+			},
+		)
+		.refine((val) => /^[a-zA-Z0-9][a-zA-Z0-9.-]*\.[a-zA-Z]{2,}$/.test(val), {
+			message:
+				"Invalid domain format. Domain must contain only letters, numbers, dots, and hyphens",
+		}),
 	branch: z.string().optional(),
 });
 
