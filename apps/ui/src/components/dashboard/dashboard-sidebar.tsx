@@ -121,14 +121,6 @@ const ORGANIZATION_SETTINGS = [
 		label: "Billing",
 		search: { success: undefined, canceled: undefined },
 	},
-	{
-		href: "settings/transactions",
-		label: "Transactions",
-	},
-	{
-		href: "settings/policies",
-		label: "Policies",
-	},
 ] as const;
 
 // TOOLS_RESOURCES will be created dynamically inside the component
@@ -285,7 +277,7 @@ function OrganizationSection({
 	toggleSidebar: () => void;
 	searchParams: ReadonlyURLSearchParams;
 }) {
-	const { orgId, buildUrl } = useDashboardNavigation();
+	const { orgId } = useDashboardNavigation();
 
 	return (
 		<SidebarGroup>
@@ -335,15 +327,7 @@ function OrganizationSection({
 								<SidebarMenuSubItem key={item.href}>
 									<SidebarMenuSubButton asChild isActive={isActive(item.href)}>
 										<Link
-											href={
-												"search" in item
-													? buildUrlWithParams(
-															buildUrl(item.href),
-															searchParams,
-															item.search,
-														)
-													: buildUrl(item.href)
-											}
+											href={`/dashboard/${orgId}/${item.href}`}
 											onClick={() => {
 												if (isMobile) {
 													toggleSidebar();
