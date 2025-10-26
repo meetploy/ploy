@@ -22,6 +22,10 @@ import {
 	cleanupDynamicBuildDirectory,
 } from "./services/build-dynamic.js";
 import { buildStatic, cleanupBuildDirectory } from "./services/build-static.js";
+import {
+	readPloyConfig,
+	mapKindToProjectKind,
+} from "./services/ploy-config.js";
 import { uploadToS3 } from "./services/upload.js";
 import { killAllActiveProcesses } from "./utils/exec-stream.js";
 
@@ -201,6 +205,58 @@ async function performDeployment(
 ): Promise<{ uploadedFiles: number; baseUrl: string }> {
 	logger.info("Starting deployment", { repositoryId, commitSha });
 
+	// Fetch repository info to get GitHub token
+	const [repository] = await db
+		.select()
+		.from(tables.repository)
+		.where(eq(tables.repository.id, repositoryId))
+		.limit(1);
+
+	if (!repository) {
+		throw new Error(`Repository not found: ${repositoryId}`);
+	}
+
+	// Get GitHub token for the user
+	const token = await getGitHubToken(repository.userId);
+	if (!token) {
+		throw new Error("No GitHub token found for user");
+	}
+
+	const octokit = new Octokit({ auth: token });
+
+	// Parse owner and repo name from full name (e.g., "owner/repo")
+	const [owner, repo] = repository.fullName.split("/");
+
+	// Read ploy.yaml if it exists
+	const ployConfig = await readPloyConfig(octokit, owner, repo, commitSha);
+
+	// Update project kind based on ploy.yaml if specified
+	let effectiveProjectKind = projectKind;
+	let customBuildCommand: string | undefined;
+
+	if (ployConfig?.kind) {
+		effectiveProjectKind = mapKindToProjectKind(ployConfig.kind);
+		logger.info("Updated project kind from ploy.yaml", {
+			originalKind: projectKind,
+			newKind: effectiveProjectKind,
+		});
+
+		// Update the project kind in the database
+		await db
+			.update(tables.project)
+			.set({
+				kind: effectiveProjectKind,
+			})
+			.where(eq(tables.project.id, projectId));
+	}
+
+	if (ployConfig?.build) {
+		customBuildCommand = ployConfig.build;
+		logger.info("Using custom build command from ploy.yaml", {
+			buildCommand: customBuildCommand,
+		});
+	}
+
 	// Fetch environment variables for the project
 	const environmentVariablesRecords =
 		await db.query.environmentVariable.findMany({
@@ -224,7 +280,7 @@ async function performDeployment(
 		count: Object.keys(environmentVariables).length,
 	});
 
-	const isDynamic = projectKind === "dynamic";
+	const isDynamic = effectiveProjectKind === "dynamic";
 
 	let buildResult;
 	if (isDynamic) {
@@ -242,6 +298,7 @@ async function performDeployment(
 			deploymentId,
 			commitSha,
 			environmentVariables,
+			customBuildCommand,
 		);
 	}
 
