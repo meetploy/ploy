@@ -136,6 +136,7 @@ export const CustomDomainsSettingsRsc = async ({
 	return (
 		<CustomDomainsSettings
 			projectId={projectId}
+			orgId={orgId}
 			initialDomains={domains}
 			defaultBranch={defaultBranch}
 			customDomainTarget={config.customDomain}
