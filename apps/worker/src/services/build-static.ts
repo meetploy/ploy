@@ -254,7 +254,7 @@ export async function buildStatic(
 
 		logger.info("Running build", {
 			packageManager: packageManager.name,
-			customBuildCommand: customBuildCommand || null,
+			customBuildCommand: customBuildCommand,
 		});
 
 		const buildStartTime = Date.now();
