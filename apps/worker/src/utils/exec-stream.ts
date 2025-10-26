@@ -66,6 +66,7 @@ export async function execStream(
 	options: ExecStreamOptions = {},
 ): Promise<ExecStreamResult> {
 	const { cwd, env, deploymentId, command: commandName } = options;
+	const isDevelopment = process.env.NODE_ENV !== "production";
 
 	return await new Promise((resolve, reject) => {
 		const [cmd, ...args] = Array.isArray(command)
@@ -87,7 +88,10 @@ export async function execStream(
 		child.stdout?.on("data", (data: Buffer) => {
 			const text = data.toString();
 			stdout += text;
-			process.stdout.write(text);
+
+			if (isDevelopment) {
+				process.stdout.write(text);
+			}
 
 			if (deploymentId) {
 				const lines = text.split("\n").filter((line) => line.trim());
@@ -100,7 +104,10 @@ export async function execStream(
 		child.stderr?.on("data", (data: Buffer) => {
 			const text = data.toString();
 			stderr += text;
-			process.stderr.write(text);
+
+			if (isDevelopment) {
+				process.stderr.write(text);
+			}
 
 			if (deploymentId) {
 				const lines = text.split("\n").filter((line) => line.trim());
