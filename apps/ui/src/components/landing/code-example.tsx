@@ -48,6 +48,18 @@ export default {
   }
 }`,
 	},
+	hono: {
+		label: "Hono.js",
+		language: "typescript",
+		code: `// index.ts
+import { Hono } from "hono";
+
+const app = new Hono();
+
+app.get("/", (c) => c.text("Hello Ploy!"));
+
+export default app;`,
+	},
 	cli: {
 		label: "CLI",
 		language: "bash",
