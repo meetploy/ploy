@@ -171,7 +171,6 @@ export async function buildStatic(
 		const buildResult = await execStream(buildCommand, {
 			cwd: tempDir,
 			env: {
-				...process.env,
 				...(environmentVariables || {}),
 				NODE_ENV: "production",
 			},
