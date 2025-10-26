@@ -8,7 +8,7 @@ import { passkey } from "better-auth/plugins/passkey";
 import { Redis } from "ioredis";
 import nodemailer from "nodemailer";
 
-import { db, eq, tables } from "@ploy/db";
+import { db, eq, OrganizationRole, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 const apiUrl = process.env.API_URL || "http://localhost:4002";
@@ -728,6 +728,7 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 								await tx.insert(tables.userOrganization).values({
 									userId,
 									organizationId: organization.id,
+									role: OrganizationRole.OWNER,
 								});
 
 								logger.info("Created default organization for new user", {

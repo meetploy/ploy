@@ -96,26 +96,14 @@ export function NewProjectDialog({
 					description: `${data.project.name} has been created.`,
 				});
 			},
-			onError: (error) => {
-				if (
-					error.message?.includes("maximum") ||
-					error.message?.includes("limit")
-				) {
-					toast({
-						title: "Project limit reached",
-						description:
-							"You've reached the maximum number of projects for your plan. Please contact us to upgrade to Enterprise.",
-						variant: "destructive",
-					});
-				} else {
-					toast({
-						title: "Failed to create project",
-						description:
-							error.message ||
-							"An unexpected error occurred. Please try again.",
-						variant: "destructive",
-					});
-				}
+			onError: (error: any) => {
+				const errorMessage =
+					error?.error?.message ||
+					error?.message ||
+					(error instanceof Error
+						? error.message
+						: "An unknown error occurred.");
+				toast({ title: errorMessage, variant: "destructive" });
 			},
 		},
 	);

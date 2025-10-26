@@ -2,7 +2,13 @@ import { eq } from "drizzle-orm";
 
 import { redisClient } from "@ploy/cache";
 
-import { closeCachedDatabase, closeDatabase, db, tables } from "./index.js";
+import {
+	closeCachedDatabase,
+	closeDatabase,
+	db,
+	OrganizationRole,
+	tables,
+} from "./index.js";
 
 import type { PgTable } from "drizzle-orm/pg-core";
 
@@ -64,6 +70,7 @@ async function seed() {
 		id: "test-user-org-id",
 		userId: "test-user-id",
 		organizationId: "test-org-id",
+		role: OrganizationRole.OWNER,
 	});
 
 	// Insert project

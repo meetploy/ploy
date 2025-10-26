@@ -89,6 +89,13 @@ export enum EnvironmentVariableKind {
 	PLAINTEXT = "plaintext",
 }
 
+export enum OrganizationRole {
+	OWNER = "owner",
+	ADMIN = "admin",
+	DEVELOPER = "developer",
+	VIEWER = "viewer",
+}
+
 export const organizationStatusEnum = pgEnum(
 	"organization_status",
 	enumToPgEnum(OrganizationStatus),
@@ -128,6 +135,10 @@ export const liveLogLevelEnum = pgEnum(
 export const environmentVariableKindEnum = pgEnum(
 	"environment_variable_kind",
 	enumToPgEnum(EnvironmentVariableKind),
+);
+export const organizationRoleEnum = pgEnum(
+	"organization_role",
+	enumToPgEnum(OrganizationRole),
 );
 
 export const lock = pgTable("lock", {
@@ -235,6 +246,7 @@ export const userOrganization = pgTable(
 		organizationId: text()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
+		role: organizationRoleEnum().notNull().default(OrganizationRole.OWNER),
 	},
 	(table) => [
 		index("user_organization_user_id_idx").on(table.userId),
