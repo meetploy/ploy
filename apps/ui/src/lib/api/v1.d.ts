@@ -212,6 +212,7 @@ export interface paths {
                                 onboardingCompleted: boolean;
                                 emailVerified: boolean;
                                 hasOrganization: boolean;
+                                hasGitHubAccount: boolean;
                                 createdAt: string;
                                 updatedAt: string;
                             };
@@ -300,6 +301,7 @@ export interface paths {
                                 onboardingCompleted: boolean;
                                 emailVerified: boolean;
                                 hasOrganization: boolean;
+                                hasGitHubAccount: boolean;
                                 createdAt: string;
                                 updatedAt: string;
                             };
@@ -475,6 +477,7 @@ export interface paths {
                                 onboardingCompleted: boolean;
                                 emailVerified: boolean;
                                 hasOrganization: boolean;
+                                hasGitHubAccount: boolean;
                                 createdAt: string;
                                 updatedAt: string;
                             };

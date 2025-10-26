@@ -61,12 +61,9 @@ export function WelcomeStep() {
 								In this onboarding process, we'll help you:
 							</p>
 							<ul className="mt-2 list-inside list-disc text-sm">
-								<li>Create your first API key to access the Ploy</li>
-								<li>
-									Choose between buying credits or bringing your own API keys
-								</li>
-								<li>Set up your preferred payment method or provider keys</li>
-								<li>Get you ready to start making requests</li>
+								<li>Connect your GitHub account and install the Ploy app</li>
+								<li>Select or create a repository for your first project</li>
+								<li>Get you ready to start deploying</li>
 							</ul>
 						</div>
 					</CardContent>

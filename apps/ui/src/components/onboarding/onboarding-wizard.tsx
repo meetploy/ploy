@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState } from "react";
 
+import { useUser } from "@/hooks/useUser";
 import { Card, CardContent } from "@/lib/components/card";
 import { Stepper } from "@/lib/components/stepper";
 import { useApi } from "@/lib/fetch-client";
@@ -18,8 +19,13 @@ const getSteps = () => [
 		title: "Welcome",
 	},
 	{
-		id: "github",
-		title: "Connect GitHub",
+		id: "github-auth",
+		title: "GitHub Login",
+		optional: true,
+	},
+	{
+		id: "github-app",
+		title: "Install App",
 		optional: true,
 	},
 	{
@@ -35,6 +41,7 @@ export function OnboardingWizard() {
 	const posthog = usePostHog();
 	const queryClient = useQueryClient();
 	const api = useApi();
+	const { user } = useUser();
 	// Note: /user/me/complete-onboarding endpoint not implemented yet
 	const completeOnboarding = (api.useMutation as any)(
 		"post",
@@ -59,15 +66,33 @@ export function OnboardingWizard() {
 		setActiveStep(step);
 	};
 
-	const handleGitHubConnected = async () => {
+	const handleGitHubAuthComplete = async () => {
 		await handleStepChange(activeStep + 1);
 	};
 
-	const handleSkipGitHub = async () => {
+	const handleGitHubAppComplete = async () => {
+		await handleStepChange(activeStep + 1);
+	};
+
+	const handleSkipGitHubAuth = async () => {
+		await handleStepChange(activeStep + 1);
+	};
+
+	const handleSkipGitHubApp = async () => {
 		await handleStepChange(activeStep + 1);
 	};
 
 	const handleSkipRepository = async () => {
+		// If user doesn't have GitHub connected at the last step, skip onboarding
+		if (!user?.hasGitHubAccount) {
+			posthog.capture("onboarding_skipped_no_github");
+			await completeOnboarding.mutateAsync({});
+			const queryKey = api.queryOptions("get", "/user/me").queryKey;
+			await queryClient.invalidateQueries({ queryKey });
+			await queryClient.refetchQueries({ queryKey });
+			router.push("/dashboard");
+			return;
+		}
 		await handleStepChange(activeStep + 1);
 	};
 
@@ -79,13 +104,24 @@ export function OnboardingWizard() {
 		if (activeStep === 1) {
 			return (
 				<GitHubConnectStep
-					onComplete={handleGitHubConnected}
-					onSkip={handleSkipGitHub}
+					showAuthOnly={true}
+					onComplete={handleGitHubAuthComplete}
+					onSkip={handleSkipGitHubAuth}
 				/>
 			);
 		}
 
 		if (activeStep === 2) {
+			return (
+				<GitHubConnectStep
+					showAuthOnly={false}
+					onComplete={handleGitHubAppComplete}
+					onSkip={handleSkipGitHubApp}
+				/>
+			);
+		}
+
+		if (activeStep === 3) {
 			return <RepositorySelectStep onSkip={handleSkipRepository} />;
 		}
 

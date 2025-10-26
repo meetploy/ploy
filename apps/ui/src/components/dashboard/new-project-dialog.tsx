@@ -1,8 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Loader2, Settings } from "lucide-react";
+import { Plus, Loader2, Settings, Github } from "lucide-react";
 import { useState } from "react";
 
 import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
+import { useUser } from "@/hooks/useUser";
+import { useAuth } from "@/lib/auth-client";
 import { Button } from "@/lib/components/button";
 import {
 	Dialog,
@@ -56,10 +58,13 @@ export function NewProjectDialog({
 		description: "",
 		private: false,
 	});
+	const [isConnectingGitHub, setIsConnectingGitHub] = useState(false);
 
 	const queryClient = useQueryClient();
 	const api = useApi();
 	const config = useAppConfig();
+	const { user } = useUser();
+	const { signIn } = useAuth();
 	const createRepoMutation = api.useMutation("post", "/github/repositories");
 
 	const createProjectMutation = api.useMutation(
@@ -209,6 +214,23 @@ export function NewProjectDialog({
 		return `https://github.com/apps/${config.githubAppName}/installations/new`;
 	};
 
+	const handleConnectGitHub = async () => {
+		setIsConnectingGitHub(true);
+		try {
+			await signIn.social({
+				provider: "github",
+				callbackURL: config.authCallbackUrl,
+			});
+		} catch (error: unknown) {
+			toast({
+				title: (error as Error)?.message || "Failed to connect to GitHub",
+				variant: "destructive",
+			});
+		} finally {
+			setIsConnectingGitHub(false);
+		}
+	};
+
 	return (
 		<Dialog
 			open={isOpen}
@@ -225,16 +247,52 @@ export function NewProjectDialog({
 				<DialogHeader>
 					<DialogTitle>Create New Project</DialogTitle>
 					<DialogDescription>
-						Projects are connected to GitHub repositories.{" "}
-						{isCreatingNewRepo
-							? "Create a new repository to get started."
-							: "Select an existing repository or create a new one."}
+						{!user?.hasGitHubAccount
+							? "Connect your GitHub account to create projects."
+							: `Projects are connected to GitHub repositories. ${
+									isCreatingNewRepo
+										? "Create a new repository to get started."
+										: "Select an existing repository or create a new one."
+								}`}
 					</DialogDescription>
 				</DialogHeader>
 
 				<div className="flex flex-col flex-1 overflow-hidden">
 					<div className="space-y-4 py-4 overflow-y-auto flex-1">
-						{!isCreatingNewRepo ? (
+						{!user?.hasGitHubAccount ? (
+							<div className="space-y-4">
+								<div className="rounded-md bg-muted p-4">
+									<p className="text-sm">
+										You need to connect your GitHub account to create projects.
+										This will allow Ploy to:
+									</p>
+									<ul className="mt-2 list-inside list-disc text-sm text-muted-foreground">
+										<li>Access your repositories</li>
+										<li>Deploy your code automatically</li>
+										<li>Listen for push events to update deployments</li>
+									</ul>
+								</div>
+								<div className="flex justify-center">
+									<Button
+										onClick={handleConnectGitHub}
+										disabled={isConnectingGitHub}
+										size="lg"
+									>
+										{isConnectingGitHub ? (
+											<>
+												<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+												Connecting...
+											</>
+										) : (
+											<>
+												<Github className="mr-2 h-4 w-4" />
+												Connect GitHub Account
+											</>
+										)}
+									</Button>
+								</div>
+							</div>
+						) : !isCreatingNewRepo ? (
 							<>
 								<RepositoryProjectCreator
 									onRepositorySelect={handleRepositorySelect}
@@ -329,18 +387,32 @@ export function NewProjectDialog({
 
 					<DialogFooter className="pt-4 border-t mt-4">
 						<div className="flex items-center justify-between w-full">
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								onClick={() => window.open(getGitHubAppInstallUrl(), "_blank")}
-								className="text-muted-foreground hover:text-foreground"
-							>
-								<Settings className="mr-2 h-4 w-4" />
-								Configure GitHub App
-							</Button>
-							<div className="flex gap-2">
-								{isCreatingNewRepo ? (
+							{user?.hasGitHubAccount && (
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									onClick={() =>
+										window.open(getGitHubAppInstallUrl(), "_blank")
+									}
+									className="text-muted-foreground hover:text-foreground"
+								>
+									<Settings className="mr-2 h-4 w-4" />
+									Configure GitHub App
+								</Button>
+							)}
+							<div className="flex gap-2 ml-auto">
+								{!user?.hasGitHubAccount ? (
+									<Button
+										type="button"
+										variant="ghost"
+										onClick={() => {
+											setIsOpen(false);
+										}}
+									>
+										Cancel
+									</Button>
+								) : isCreatingNewRepo ? (
 									<>
 										<Button
 											type="button"
