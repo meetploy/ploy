@@ -380,6 +380,9 @@ async function createBrevoContact(email: string, name?: string): Promise<void> {
 	}
 }
 
+// Ensure baseURL doesn't have trailing slash for OAuth compatibility
+const normalizedApiUrl = (apiUrl || "http://localhost:4002").replace(/\/$/, "");
+
 // Base auth configuration (previously from @ploy/auth)
 const authConfig = {
 	advanced: {
@@ -413,12 +416,13 @@ const authConfig = {
 			clientId: process.env.GITHUB_CLIENT_ID || "",
 			clientSecret: process.env.GITHUB_CLIENT_SECRET || "",
 			scope: ["repo", "user:email", "read:user"],
+			redirectURI: `${normalizedApiUrl}/auth/callback/github`,
 		},
 	},
 	emailAndPassword: {
 		enabled: true,
 	},
-	baseURL: apiUrl || "http://localhost:4002",
+	baseURL: normalizedApiUrl,
 };
 
 export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
