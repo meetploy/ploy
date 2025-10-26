@@ -3,6 +3,7 @@ import { logger } from "@ploy/logger/workerd";
 export interface ResolvedDeployment {
 	projectId: string;
 	deploymentId: string;
+	projectKind: "static" | "dynamic";
 	environmentVariables?: Record<string, string>;
 }
 

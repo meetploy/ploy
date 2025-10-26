@@ -24,6 +24,7 @@ async function getEnvironmentVariables(
 export async function resolveDeployment(url: string): Promise<{
 	projectId: string;
 	deploymentId: string;
+	projectKind: "static" | "dynamic";
 	customDomainId?: string;
 	environmentVariables?: Record<string, string>;
 }> {
@@ -69,6 +70,7 @@ export async function resolveDeployment(url: string): Promise<{
 		return {
 			projectId: project.id,
 			deploymentId: project.latestDeploymentId,
+			projectKind: project.kind,
 			customDomainId: customDomainRecord.id,
 			environmentVariables,
 		};
@@ -119,6 +121,7 @@ export async function resolveDeployment(url: string): Promise<{
 		return {
 			projectId: project.id,
 			deploymentId: deployment.id,
+			projectKind: project.kind,
 			environmentVariables,
 		};
 	} else if (hostname.includes("--")) {
@@ -133,6 +136,16 @@ export async function resolveDeployment(url: string): Promise<{
 			});
 		}
 
+		const project = await db.query.project.findFirst({
+			where: { id: deployment.projectId },
+		});
+
+		if (!project) {
+			throw new HTTPException(404, {
+				message: "Project not found",
+			});
+		}
+
 		const environmentVariables = await getEnvironmentVariables(
 			deployment.projectId,
 		);
@@ -140,6 +153,7 @@ export async function resolveDeployment(url: string): Promise<{
 		return {
 			projectId: deployment.projectId,
 			deploymentId: deployment.id,
+			projectKind: project.kind,
 			environmentVariables,
 		};
 	} else {
@@ -166,6 +180,7 @@ export async function resolveDeployment(url: string): Promise<{
 		return {
 			projectId: project.id,
 			deploymentId: project.latestDeploymentId,
+			projectKind: project.kind,
 			environmentVariables,
 		};
 	}

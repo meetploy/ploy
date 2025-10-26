@@ -25,6 +25,7 @@ const resolveDeploymentRoute = createRoute({
 					schema: z.object({
 						projectId: z.string(),
 						deploymentId: z.string(),
+						projectKind: z.enum(["static", "dynamic"]),
 						environmentVariables: z.record(z.string()).optional(),
 					}),
 				},
@@ -73,6 +74,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 	return c.json({
 		projectId: result.projectId,
 		deploymentId: result.deploymentId,
+		projectKind: result.projectKind,
 		environmentVariables: result.environmentVariables,
 	});
 });
