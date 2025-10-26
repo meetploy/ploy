@@ -260,16 +260,24 @@ export async function buildDynamic(
 	deploymentId?: string,
 	commitSha?: string,
 	environmentVariables?: Record<string, string>,
+	projectKind?: "static" | "dynamic",
+	customBuildCommand?: string,
+	customOutDir?: string,
 ): Promise<BuildResult> {
 	const buildDir = process.env.BUILD_DIR || "/tmp/build";
-	const tempDir = join(buildDir, `ploy-dynamic-${repositoryId}-${Date.now()}`);
+	const isDynamic = projectKind === "dynamic";
+	const tempDir = join(
+		buildDir,
+		`ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${Date.now()}`,
+	);
 	const projectDir = join(tempDir, "project");
 
 	try {
-		logger.info("Starting dynamic documentation build", {
+		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {
 			repositoryId,
 			tempDir,
 			commitSha,
+			projectKind,
 		});
 
 		await mkdir(tempDir, { recursive: true });
@@ -319,42 +327,6 @@ export async function buildDynamic(
 			deploymentId,
 		);
 
-		const nextConfigFile = await detectNextJsProject(projectDir);
-
-		if (!nextConfigFile) {
-			throw new Error("Repository is not a Next.js project");
-		}
-
-		const openNextConfig = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
-
-export default defineCloudflareConfig({});
-`;
-
-		await writeFile(
-			join(projectDir, "open-next.config.ts"),
-			openNextConfig,
-			"utf-8",
-		);
-
-		logger.info("Created open-next.config.ts");
-
-		const wranglerConfig = `{
-	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "next-app",
-	"main": ".open-next/worker.js",
-	"compatibility_flags": ["nodejs_compat"],
-	"compatibility_date": "2025-04-02",
-	"assets": {
-		"binding": "ASSETS",
-		"directory": ".open-next/assets"
-	}
-}
-`;
-
-		await writeFile(join(projectDir, "wrangler.json"), wranglerConfig, "utf-8");
-
-		logger.info("Created wrangler.json");
-
 		// Detect package manager and get install command
 		const packageManager = await detectPackageManager(projectDir);
 
@@ -393,170 +365,297 @@ export default defineCloudflareConfig({});
 			);
 		}
 
-		// Determine the command to add @opennextjs/cloudflare based on package manager
-		const addCommand =
-			packageManager.name === "npm"
-				? "npm install --save-dev @opennextjs/cloudflare@1.9.1"
-				: packageManager.name === "yarn"
-					? "yarn add -D @opennextjs/cloudflare@1.9.1"
-					: "pnpm add -D @opennextjs/cloudflare@1.9.1";
+		if (isDynamic) {
+			const nextConfigFile = await detectNextJsProject(projectDir);
 
-		if (deploymentId) {
-			await addLogEntry(
-				deploymentId,
-				DeploymentLogLevel.INFO,
-				"Adding @opennextjs/cloudflare...",
+			if (!nextConfigFile) {
+				throw new Error("Repository is not a Next.js project");
+			}
+
+			const openNextConfig = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+
+export default defineCloudflareConfig({});
+`;
+
+			await writeFile(
+				join(projectDir, "open-next.config.ts"),
+				openNextConfig,
+				"utf-8",
 			);
-		}
 
-		logger.info("Adding @opennextjs/cloudflare", {
-			packageManager: packageManager.name,
-		});
+			logger.info("Created open-next.config.ts");
 
-		const addStartTime = Date.now();
-		const addResult = await execStream(addCommand, {
-			cwd: projectDir,
-			deploymentId,
-			command: addCommand,
-		});
+			const wranglerConfig = `{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "next-app",
+	"main": ".open-next/worker.js",
+	"compatibility_flags": ["nodejs_compat"],
+	"compatibility_date": "2025-04-02",
+	"assets": {
+		"binding": "ASSETS",
+		"directory": ".open-next/assets"
+	}
+}
+`;
 
-		if (addResult.exitCode !== 0) {
-			throw new Error(
-				`Failed to add @opennextjs/cloudflare: ${addResult.stderr}`,
+			await writeFile(
+				join(projectDir, "wrangler.json"),
+				wranglerConfig,
+				"utf-8",
 			);
-		}
 
-		const addDuration = Date.now() - addStartTime;
-		if (deploymentId) {
-			await addLogEntry(
-				deploymentId,
-				DeploymentLogLevel.INFO,
-				`@opennextjs/cloudflare added in ${addDuration}ms`,
-				addCommand,
-			);
-		}
+			logger.info("Created wrangler.json");
 
-		// Modify next.config to set output: 'standalone'
-		await modifyNextConfigForStandalone(
-			projectDir,
-			nextConfigFile,
-			deploymentId,
-		);
-
-		// Run next build first
-		const nextBuildCommand =
-			packageManager.name === "npm"
-				? "npx next build"
-				: packageManager.name === "yarn"
-					? "yarn next build"
-					: "pnpm next build";
-
-		if (deploymentId) {
-			await addLogEntry(
-				deploymentId,
-				DeploymentLogLevel.INFO,
-				"Running next build...",
-			);
-		}
-
-		logger.info("Running next build", {
-			packageManager: packageManager.name,
-		});
-
-		const nextBuildStartTime = Date.now();
-		const nextBuildResult = await execStream(nextBuildCommand, {
-			cwd: projectDir,
-			env: {
-				...(environmentVariables || {}),
-				NODE_ENV: "production",
-			},
-			deploymentId,
-			command: nextBuildCommand,
-		});
-
-		if (nextBuildResult.exitCode !== 0) {
-			throw new Error(`Next build failed: ${nextBuildResult.stderr}`);
-		}
-
-		const nextBuildDuration = Date.now() - nextBuildStartTime;
-		logger.info("Next build completed");
-
-		if (deploymentId) {
-			await addLogEntry(
-				deploymentId,
-				DeploymentLogLevel.INFO,
-				`Next build completed in ${nextBuildDuration}ms`,
-				nextBuildCommand,
-			);
-		}
-
-		// Log .next directory size
-		const duCommand = "du -sh .next";
-		const duResult = await execStream(duCommand, {
-			cwd: projectDir,
-			deploymentId,
-			command: duCommand,
-		});
-
-		if (duResult.exitCode === 0) {
-			const sizeOutput = duResult.stdout.trim();
-			logger.info(".next directory size", { size: sizeOutput });
+			// Determine the command to add @opennextjs/cloudflare based on package manager
+			const addCommand =
+				packageManager.name === "npm"
+					? "npm install --save-dev @opennextjs/cloudflare@1.9.1"
+					: packageManager.name === "yarn"
+						? "yarn add -D @opennextjs/cloudflare@1.9.1"
+						: "pnpm add -D @opennextjs/cloudflare@1.9.1";
 
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
 					DeploymentLogLevel.INFO,
-					`.next directory size: ${sizeOutput}`,
-					duCommand,
+					"Adding @opennextjs/cloudflare...",
 				);
 			}
-		}
 
-		// Determine the command to run opennextjs-cloudflare build
-		const buildCommand =
-			packageManager.name === "npm"
-				? "npx opennextjs-cloudflare build --skipNextBuild"
-				: packageManager.name === "yarn"
-					? "yarn opennextjs-cloudflare build --skipNextBuild"
-					: "pnpm opennextjs-cloudflare build --skipNextBuild";
+			logger.info("Adding @opennextjs/cloudflare", {
+				packageManager: packageManager.name,
+			});
 
-		if (deploymentId) {
-			await addLogEntry(
+			const addStartTime = Date.now();
+			const addResult = await execStream(addCommand, {
+				cwd: projectDir,
 				deploymentId,
-				DeploymentLogLevel.INFO,
-				"Running opennextjs-cloudflare build...",
+				command: addCommand,
+			});
+
+			if (addResult.exitCode !== 0) {
+				throw new Error(
+					`Failed to add @opennextjs/cloudflare: ${addResult.stderr}`,
+				);
+			}
+
+			const addDuration = Date.now() - addStartTime;
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					`@opennextjs/cloudflare added in ${addDuration}ms`,
+					addCommand,
+				);
+			}
+
+			// Modify next.config to set output: 'standalone'
+			await modifyNextConfigForStandalone(
+				projectDir,
+				nextConfigFile,
+				deploymentId,
 			);
 		}
 
-		logger.info("Running opennextjs-cloudflare build", {
-			packageManager: packageManager.name,
-		});
+		let outputDir: string;
 
-		const buildStartTime = Date.now();
-		const buildResult = await execStream(buildCommand, {
-			cwd: projectDir,
-			env: {
-				...(environmentVariables || {}),
-				NODE_ENV: "production",
-			},
-			deploymentId,
-			command: buildCommand,
-		});
+		if (isDynamic) {
+			// Run next build first
+			const nextBuildCommand =
+				packageManager.name === "npm"
+					? "npx next build"
+					: packageManager.name === "yarn"
+						? "yarn next build"
+						: "pnpm next build";
 
-		if (buildResult.exitCode !== 0) {
-			throw new Error(`Build failed: ${buildResult.stderr}`);
-		}
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					"Running next build...",
+				);
+			}
 
-		const buildDuration = Date.now() - buildStartTime;
-		logger.info("Build completed");
+			logger.info("Running next build", {
+				packageManager: packageManager.name,
+			});
 
-		if (deploymentId) {
-			await addLogEntry(
+			const nextBuildStartTime = Date.now();
+			const nextBuildResult = await execStream(nextBuildCommand, {
+				cwd: projectDir,
+				env: {
+					...(environmentVariables || {}),
+					NODE_ENV: "production",
+				},
 				deploymentId,
-				DeploymentLogLevel.INFO,
-				`Build completed in ${buildDuration}ms`,
-				buildCommand,
-			);
+				command: nextBuildCommand,
+			});
+
+			if (nextBuildResult.exitCode !== 0) {
+				throw new Error(`Next build failed: ${nextBuildResult.stderr}`);
+			}
+
+			const nextBuildDuration = Date.now() - nextBuildStartTime;
+			logger.info("Next build completed");
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					`Next build completed in ${nextBuildDuration}ms`,
+					nextBuildCommand,
+				);
+			}
+
+			// Log .next directory size
+			const duCommand = "du -sh .next";
+			const duResult = await execStream(duCommand, {
+				cwd: projectDir,
+				deploymentId,
+				command: duCommand,
+			});
+
+			if (duResult.exitCode === 0) {
+				const sizeOutput = duResult.stdout.trim();
+				logger.info(".next directory size", { size: sizeOutput });
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						`.next directory size: ${sizeOutput}`,
+						duCommand,
+					);
+				}
+			}
+
+			// Determine the command to run opennextjs-cloudflare build
+			const buildCommand =
+				packageManager.name === "npm"
+					? "npx opennextjs-cloudflare build --skipNextBuild"
+					: packageManager.name === "yarn"
+						? "yarn opennextjs-cloudflare build --skipNextBuild"
+						: "pnpm opennextjs-cloudflare build --skipNextBuild";
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					"Running opennextjs-cloudflare build...",
+				);
+			}
+
+			logger.info("Running opennextjs-cloudflare build", {
+				packageManager: packageManager.name,
+			});
+
+			const buildStartTime = Date.now();
+			const buildResult = await execStream(buildCommand, {
+				cwd: projectDir,
+				env: {
+					...(environmentVariables || {}),
+					NODE_ENV: "production",
+				},
+				deploymentId,
+				command: buildCommand,
+			});
+
+			if (buildResult.exitCode !== 0) {
+				throw new Error(`Build failed: ${buildResult.stderr}`);
+			}
+
+			const buildDuration = Date.now() - buildStartTime;
+			logger.info("Build completed");
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					`Build completed in ${buildDuration}ms`,
+					buildCommand,
+				);
+			}
+
+			outputDir = join(projectDir, ".open-next");
+
+			try {
+				await access(outputDir);
+				const openNextContents = await readdir(outputDir);
+				logger.info(".open-next directory contents", {
+					outputDir,
+					contents: openNextContents,
+					count: openNextContents.length,
+				});
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						`.open-next directory contains ${openNextContents.length} items: ${openNextContents.join(", ")}`,
+					);
+				}
+			} catch (error) {
+				logger.error(
+					".open-next directory not found or not accessible",
+					error instanceof Error ? error : new Error(String(error)),
+				);
+				throw new Error(
+					`.open-next output directory not found at ${outputDir}: ${error}`,
+				);
+			}
+		} else {
+			// Static build
+			const buildCommand = customBuildCommand
+				? customBuildCommand
+				: packageManager.name === "npm"
+					? "npm run build"
+					: packageManager.name === "yarn"
+						? "yarn run build"
+						: "pnpm run build";
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					customBuildCommand
+						? `Running custom build command: ${customBuildCommand}...`
+						: "Running build...",
+				);
+			}
+
+			logger.info("Running build", {
+				packageManager: packageManager.name,
+				customBuildCommand: customBuildCommand,
+			});
+
+			const buildStartTime = Date.now();
+			const buildResult = await execStream(buildCommand, {
+				cwd: projectDir,
+				env: {
+					...(environmentVariables || {}),
+					NODE_ENV: "production",
+				},
+				deploymentId,
+				command: buildCommand,
+			});
+
+			if (buildResult.exitCode !== 0) {
+				throw new Error(`Build failed: ${buildResult.stderr}`);
+			}
+
+			const buildDuration = Date.now() - buildStartTime;
+			logger.info("Build completed");
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					`Build completed in ${buildDuration}ms`,
+					buildCommand,
+				);
+			}
+
+			outputDir = join(projectDir, customOutDir || "out");
 		}
 
 		const projectDirContents = await readdir(projectDir);
@@ -574,38 +673,13 @@ export default defineCloudflareConfig({});
 			);
 		}
 
-		const outputDir = join(projectDir, ".open-next");
-
-		try {
-			await access(outputDir);
-			const openNextContents = await readdir(outputDir);
-			logger.info(".open-next directory contents", {
+		logger.info(
+			`${isDynamic ? "Dynamic" : "Static"} build completed successfully`,
+			{
+				repositoryId,
 				outputDir,
-				contents: openNextContents,
-				count: openNextContents.length,
-			});
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					`.open-next directory contains ${openNextContents.length} items: ${openNextContents.join(", ")}`,
-				);
-			}
-		} catch (error) {
-			logger.error(
-				".open-next directory not found or not accessible",
-				error instanceof Error ? error : new Error(String(error)),
-			);
-			throw new Error(
-				`.open-next output directory not found at ${outputDir}: ${error}`,
-			);
-		}
-
-		logger.info("Dynamic build completed successfully", {
-			repositoryId,
-			outputDir,
-		});
+			},
+		);
 
 		return {
 			outputDir,
@@ -642,12 +716,13 @@ export async function cleanupDynamicBuildDirectory(
 	try {
 		const tempDir = outputDir
 			.replace("/.open-next", "")
+			.replace("/out", "")
 			.replace("/project", "");
 		await rm(tempDir, { recursive: true, force: true });
-		logger.info("Cleaned up dynamic build directory", { tempDir });
+		logger.info("Cleaned up build directory", { tempDir });
 	} catch (error) {
 		logger.error(
-			"Failed to cleanup dynamic build directory",
+			"Failed to cleanup build directory",
 			error instanceof Error ? error : new Error(String(error)),
 		);
 	}

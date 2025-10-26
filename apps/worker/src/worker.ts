@@ -22,7 +22,6 @@ import {
 	buildDynamic,
 	cleanupDynamicBuildDirectory,
 } from "./services/build-dynamic.js";
-import { buildStatic, cleanupBuildDirectory } from "./services/build-static.js";
 import {
 	readPloyConfig,
 	mapKindToProjectKind,
@@ -294,26 +293,22 @@ async function performDeployment(
 
 	const isDynamic = effectiveProjectKind === "dynamic";
 
-	let buildResult;
-	if (isDynamic) {
-		logger.info("Using dynamic builder", { repositoryId, commitSha });
-		buildResult = await buildDynamic(
-			repositoryId,
-			deploymentId,
-			commitSha,
-			environmentVariables,
-		);
-	} else {
-		logger.info("Using static builder", { repositoryId, commitSha });
-		buildResult = await buildStatic(
-			repositoryId,
-			deploymentId,
-			commitSha,
-			environmentVariables,
-			customBuildCommand,
-			customOutDir,
-		);
-	}
+	logger.info(`Using ${isDynamic ? "dynamic" : "static"} builder`, {
+		repositoryId,
+		commitSha,
+		customBuildCommand,
+		customOutDir,
+	});
+
+	const buildResult = await buildDynamic(
+		repositoryId,
+		deploymentId,
+		commitSha,
+		environmentVariables,
+		effectiveProjectKind,
+		customBuildCommand,
+		customOutDir,
+	);
 
 	if (!buildResult.success) {
 		await db
@@ -346,11 +341,7 @@ async function performDeployment(
 		deploymentId,
 	);
 
-	if (isDynamic) {
-		await cleanupDynamicBuildDirectory(buildResult.outputDir);
-	} else {
-		await cleanupBuildDirectory(buildResult.outputDir);
-	}
+	await cleanupDynamicBuildDirectory(buildResult.outputDir);
 
 	if (!uploadResult.success) {
 		await db
