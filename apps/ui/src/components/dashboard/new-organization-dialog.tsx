@@ -71,13 +71,6 @@ export function NewOrganizationDialog({
 				description: `${data.organization.name} has been created.`,
 			});
 		},
-		onError: (error: any) => {
-			const errorMessage =
-				error?.error?.message ||
-				error?.message ||
-				(error instanceof Error ? error.message : "An unknown error occurred.");
-			toast({ title: errorMessage, variant: "destructive" });
-		},
 	});
 
 	const handleSubmit = async (e: React.FormEvent) => {

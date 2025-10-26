@@ -40,12 +40,6 @@ export function PasskeyList() {
 
 			void refetch();
 		},
-		onError: () => {
-			toast({
-				title: "Error deleting passkey",
-				variant: "destructive",
-			});
-		},
 	});
 
 	if (isLoading) {

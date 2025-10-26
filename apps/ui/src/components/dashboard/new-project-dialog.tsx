@@ -96,15 +96,6 @@ export function NewProjectDialog({
 					description: `${data.project.name} has been created.`,
 				});
 			},
-			onError: (error: any) => {
-				const errorMessage =
-					error?.error?.message ||
-					error?.message ||
-					(error instanceof Error
-						? error.message
-						: "An unknown error occurred.");
-				toast({ title: errorMessage, variant: "destructive" });
-			},
 		},
 	);
 
