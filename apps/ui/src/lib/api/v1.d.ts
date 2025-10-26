@@ -2496,8 +2496,6 @@ export interface paths {
                                 value?: string;
                                 /** @enum {string} */
                                 kind: "secret" | "plaintext";
-                                /** @enum {string} */
-                                environment: "production" | "preview";
                             }[];
                         };
                     };
@@ -2521,8 +2519,6 @@ export interface paths {
                         value: string;
                         /** @enum {string} */
                         kind?: "secret" | "plaintext";
-                        /** @enum {string} */
-                        environment?: "production" | "preview";
                     };
                 };
             };
@@ -2543,8 +2539,6 @@ export interface paths {
                                 value?: string;
                                 /** @enum {string} */
                                 kind: "secret" | "plaintext";
-                                /** @enum {string} */
-                                environment: "production" | "preview";
                             };
                         };
                     };
@@ -2666,8 +2660,6 @@ export interface paths {
                         value?: string;
                         /** @enum {string} */
                         kind?: "secret" | "plaintext";
-                        /** @enum {string} */
-                        environment?: "production" | "preview";
                     };
                 };
             };
@@ -2689,8 +2681,6 @@ export interface paths {
                                 value?: string;
                                 /** @enum {string} */
                                 kind: "secret" | "plaintext";
-                                /** @enum {string} */
-                                environment: "production" | "preview";
                             };
                         };
                     };
