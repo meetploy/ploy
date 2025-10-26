@@ -73,6 +73,11 @@ export default function OrganizationTeam() {
 	const [isAddMemberOpen, setIsAddMemberOpen] = useState(false);
 	const [newMemberEmail, setNewMemberEmail] = useState("");
 	const [newMemberRole, setNewMemberRole] = useState<Role>("developer");
+	const [isChangeRoleOpen, setIsChangeRoleOpen] = useState(false);
+	const [selectedMember, setSelectedMember] = useState<
+		NonNullable<typeof data>["members"][0] | null
+	>(null);
+	const [newRole, setNewRole] = useState<Role>("developer");
 
 	const { data, isLoading } = api.useQuery(
 		"get",
@@ -204,6 +209,33 @@ export default function OrganizationTeam() {
 			return true;
 		}
 		return false;
+	};
+
+	const handleOpenChangeRole = (
+		member: NonNullable<typeof data>["members"][0],
+	) => {
+		setSelectedMember(member);
+		setNewRole(member.role);
+		setIsChangeRoleOpen(true);
+	};
+
+	const handleChangeRole = () => {
+		if (!selectedMember || !selectedOrganization?.id) {
+			return;
+		}
+
+		updateMemberMutation.mutate({
+			params: {
+				path: {
+					id: selectedOrganization.id,
+					memberId: selectedMember.id,
+				},
+			},
+			body: {
+				role: newRole,
+			},
+		});
+		setIsChangeRoleOpen(false);
 	};
 
 	const getInitials = (name: string | null, email: string) => {
@@ -366,33 +398,7 @@ export default function OrganizationTeam() {
 															</DropdownMenuTrigger>
 															<DropdownMenuContent align="end">
 																<DropdownMenuItem
-																	onClick={() => {
-																		const newRole = prompt(
-																			"Select role: owner, admin, developer, viewer",
-																			member.role,
-																		);
-																		if (
-																			newRole &&
-																			[
-																				"owner",
-																				"admin",
-																				"developer",
-																				"viewer",
-																			].includes(newRole)
-																		) {
-																			updateMemberMutation.mutate({
-																				params: {
-																					path: {
-																						id: selectedOrganization?.id ?? "",
-																						memberId: member.id,
-																					},
-																				},
-																				body: {
-																					role: newRole as Role,
-																				},
-																			});
-																		}
-																	}}
+																	onClick={() => handleOpenChangeRole(member)}
 																>
 																	<UserCog className="mr-2 h-4 w-4" />
 																	Change Role
@@ -432,6 +438,57 @@ export default function OrganizationTeam() {
 					</CardContent>
 				</Card>
 			</div>
+
+			{/* Change Role Dialog */}
+			<Dialog open={isChangeRoleOpen} onOpenChange={setIsChangeRoleOpen}>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>Change Member Role</DialogTitle>
+						<DialogDescription>
+							Update the role for{" "}
+							{selectedMember?.user.name || selectedMember?.user.email}
+						</DialogDescription>
+					</DialogHeader>
+					<div className="space-y-4 py-4">
+						<div className="space-y-2">
+							<Label htmlFor="change-role">Role</Label>
+							<Select
+								value={newRole}
+								onValueChange={(value) => setNewRole(value as Role)}
+							>
+								<SelectTrigger>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									{currentUserRole === "owner" && (
+										<SelectItem value="owner">Owner</SelectItem>
+									)}
+									{(currentUserRole === "owner" ||
+										currentUserRole === "admin") && (
+										<SelectItem value="admin">Admin</SelectItem>
+									)}
+									<SelectItem value="developer">Developer</SelectItem>
+									<SelectItem value="viewer">Viewer</SelectItem>
+								</SelectContent>
+							</Select>
+						</div>
+					</div>
+					<DialogFooter>
+						<Button
+							variant="outline"
+							onClick={() => setIsChangeRoleOpen(false)}
+						>
+							Cancel
+						</Button>
+						<Button
+							onClick={handleChangeRole}
+							disabled={updateMemberMutation.isPending}
+						>
+							{updateMemberMutation.isPending ? "Updating..." : "Update Role"}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
 }
