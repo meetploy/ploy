@@ -2,7 +2,14 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db, eq, OrganizationStatus, ProjectStatus, tables } from "@ploy/db";
+import {
+	db,
+	eq,
+	OrganizationRole,
+	OrganizationStatus,
+	ProjectStatus,
+	tables,
+} from "@ploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -16,6 +23,21 @@ const organizationSchema = z.object({
 	name: z.string(),
 	status: z.enum(["active", "inactive", "deleted"]),
 	plan: z.enum(["free", "pro"]),
+});
+
+const organizationMemberSchema = z.object({
+	id: z.string(),
+	userId: z.string(),
+	organizationId: z.string(),
+	role: z.nativeEnum(OrganizationRole),
+	createdAt: z.date(),
+	updatedAt: z.date(),
+	user: z.object({
+		id: z.string(),
+		name: z.string().nullable(),
+		email: z.string(),
+		image: z.string().nullable(),
+	}),
 });
 
 const projectSchema = z.object({
@@ -95,7 +117,10 @@ organization.openapi(getOrganizations, async (c) => {
 	});
 
 	const organizations = userOrganizations
-		.map((uo) => uo.organization!)
+		.map((uo) => ({
+			...uo.organization!,
+			userRole: uo.role,
+		}))
 		.filter((org) => org.status !== OrganizationStatus.DELETED);
 
 	return c.json({
@@ -290,6 +315,7 @@ organization.openapi(createOrganization, async (c) => {
 	await db.insert(tables.userOrganization).values({
 		userId: user.id,
 		organizationId: newOrganization.id,
+		role: OrganizationRole.OWNER,
 	});
 
 	return c.json({
@@ -378,6 +404,15 @@ organization.openapi(updateOrganization, async (c) => {
 	) {
 		throw new HTTPException(404, {
 			message: "Organization not found",
+		});
+	}
+
+	if (
+		userOrganization.role !== OrganizationRole.OWNER &&
+		userOrganization.role !== OrganizationRole.ADMIN
+	) {
+		throw new HTTPException(403, {
+			message: "Only owners and admins can update organization settings",
 		});
 	}
 
@@ -473,6 +508,12 @@ organization.openapi(deleteOrganization, async (c) => {
 		});
 	}
 
+	if (userOrganization.role !== OrganizationRole.OWNER) {
+		throw new HTTPException(403, {
+			message: "Only owners can delete organizations",
+		});
+	}
+
 	await db
 		.update(tables.organization)
 		.set({
@@ -482,6 +523,471 @@ organization.openapi(deleteOrganization, async (c) => {
 
 	return c.json({
 		message: "Organization deleted successfully",
+	});
+});
+
+const getOrganizationMembers = createRoute({
+	method: "get",
+	path: "/{id}/members",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						members: z.array(organizationMemberSchema).openapi({}),
+					}),
+				},
+			},
+			description: "List of organization members",
+		},
+	},
+});
+
+organization.openapi(getOrganizationMembers, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+			organizationId: {
+				eq: id,
+			},
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	const members = await db.query.userOrganization.findMany({
+		where: {
+			organizationId: {
+				eq: id,
+			},
+		},
+		with: {
+			user: true,
+		},
+		orderBy: (userOrganization, { desc }) => [desc(userOrganization.createdAt)],
+	});
+
+	return c.json({
+		members: members.map((member) => ({
+			id: member.id,
+			userId: member.userId,
+			organizationId: member.organizationId,
+			role: member.role,
+			createdAt: member.createdAt,
+			updatedAt: member.updatedAt,
+			user: {
+				id: member.user!.id,
+				name: member.user!.name,
+				email: member.user!.email,
+				image: member.user!.image,
+			},
+		})),
+	});
+});
+
+const addOrganizationMember = createRoute({
+	method: "post",
+	path: "/{id}/members",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						email: z.string().email(),
+						role: z.nativeEnum(OrganizationRole),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						member: organizationMemberSchema.openapi({}),
+					}),
+				},
+			},
+			description: "Member added successfully",
+		},
+	},
+});
+
+organization.openapi(addOrganizationMember, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+	const { email, role } = c.req.valid("json") as {
+		email: string;
+		role: OrganizationRole;
+	};
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+			organizationId: {
+				eq: id,
+			},
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	if (
+		userOrganization.role !== OrganizationRole.OWNER &&
+		userOrganization.role !== OrganizationRole.ADMIN
+	) {
+		throw new HTTPException(403, {
+			message: "Only owners and admins can add members",
+		});
+	}
+
+	if (
+		role === OrganizationRole.OWNER &&
+		userOrganization.role !== OrganizationRole.OWNER
+	) {
+		throw new HTTPException(403, {
+			message: "Only owners can add other owners",
+		});
+	}
+
+	const invitedUser = await db.query.user.findFirst({
+		where: {
+			email: {
+				eq: email,
+			},
+		},
+	});
+
+	if (!invitedUser) {
+		throw new HTTPException(404, {
+			message: "User not found. The user must have an existing account.",
+		});
+	}
+
+	const existingMember = await db.query.userOrganization.findFirst({
+		where: {
+			userId: {
+				eq: invitedUser.id,
+			},
+			organizationId: {
+				eq: id,
+			},
+		},
+	});
+
+	if (existingMember) {
+		throw new HTTPException(400, {
+			message: "User is already a member of this organization",
+		});
+	}
+
+	const [newMember] = await db
+		.insert(tables.userOrganization)
+		.values({
+			userId: invitedUser.id,
+			organizationId: id,
+			role,
+		})
+		.returning();
+
+	const memberWithUser = await db.query.userOrganization.findFirst({
+		where: {
+			id: {
+				eq: newMember.id,
+			},
+		},
+		with: {
+			user: true,
+		},
+	});
+
+	return c.json({
+		message: "Member added successfully",
+		member: {
+			id: memberWithUser!.id,
+			userId: memberWithUser!.userId,
+			organizationId: memberWithUser!.organizationId,
+			role: memberWithUser!.role,
+			createdAt: memberWithUser!.createdAt,
+			updatedAt: memberWithUser!.updatedAt,
+			user: {
+				id: memberWithUser!.user!.id,
+				name: memberWithUser!.user!.name,
+				email: memberWithUser!.user!.email,
+				image: memberWithUser!.user!.image,
+			},
+		},
+	});
+});
+
+const updateOrganizationMember = createRoute({
+	method: "patch",
+	path: "/{id}/members/{memberId}",
+	request: {
+		params: z.object({
+			id: z.string(),
+			memberId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						role: z.nativeEnum(OrganizationRole),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						member: organizationMemberSchema.openapi({}),
+					}),
+				},
+			},
+			description: "Member role updated successfully",
+		},
+	},
+});
+
+organization.openapi(updateOrganizationMember, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id, memberId } = c.req.param();
+	const { role } = c.req.valid("json") as { role: OrganizationRole };
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+			organizationId: {
+				eq: id,
+			},
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	const targetMember = await db.query.userOrganization.findFirst({
+		where: {
+			id: {
+				eq: memberId,
+			},
+			organizationId: {
+				eq: id,
+			},
+		},
+	});
+
+	if (!targetMember) {
+		throw new HTTPException(404, {
+			message: "Member not found",
+		});
+	}
+
+	if (
+		userOrganization.role !== OrganizationRole.OWNER &&
+		userOrganization.role !== OrganizationRole.ADMIN
+	) {
+		throw new HTTPException(403, {
+			message: "Only owners and admins can manage members",
+		});
+	}
+
+	if (
+		targetMember.role === OrganizationRole.OWNER &&
+		userOrganization.role !== OrganizationRole.OWNER
+	) {
+		throw new HTTPException(403, {
+			message: "Only owners can modify owner permissions",
+		});
+	}
+
+	if (
+		role === OrganizationRole.OWNER &&
+		userOrganization.role !== OrganizationRole.OWNER
+	) {
+		throw new HTTPException(403, {
+			message: "Only owners can grant owner permissions",
+		});
+	}
+
+	await db
+		.update(tables.userOrganization)
+		.set({ role })
+		.where(eq(tables.userOrganization.id, memberId));
+
+	const updatedMember = await db.query.userOrganization.findFirst({
+		where: {
+			id: {
+				eq: memberId,
+			},
+		},
+		with: {
+			user: true,
+		},
+	});
+
+	return c.json({
+		message: "Member role updated successfully",
+		member: {
+			id: updatedMember!.id,
+			userId: updatedMember!.userId,
+			organizationId: updatedMember!.organizationId,
+			role: updatedMember!.role,
+			createdAt: updatedMember!.createdAt,
+			updatedAt: updatedMember!.updatedAt,
+			user: {
+				id: updatedMember!.user!.id,
+				name: updatedMember!.user!.name,
+				email: updatedMember!.user!.email,
+				image: updatedMember!.user!.image,
+			},
+		},
+	});
+});
+
+const removeOrganizationMember = createRoute({
+	method: "delete",
+	path: "/{id}/members/{memberId}",
+	request: {
+		params: z.object({
+			id: z.string(),
+			memberId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Member removed successfully",
+		},
+	},
+});
+
+organization.openapi(removeOrganizationMember, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id, memberId } = c.req.param();
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+			organizationId: {
+				eq: id,
+			},
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	const targetMember = await db.query.userOrganization.findFirst({
+		where: {
+			id: {
+				eq: memberId,
+			},
+			organizationId: {
+				eq: id,
+			},
+		},
+	});
+
+	if (!targetMember) {
+		throw new HTTPException(404, {
+			message: "Member not found",
+		});
+	}
+
+	if (
+		userOrganization.role !== OrganizationRole.OWNER &&
+		userOrganization.role !== OrganizationRole.ADMIN
+	) {
+		throw new HTTPException(403, {
+			message: "Only owners and admins can remove members",
+		});
+	}
+
+	if (
+		targetMember.role === OrganizationRole.OWNER &&
+		userOrganization.role !== OrganizationRole.OWNER
+	) {
+		throw new HTTPException(403, {
+			message: "Only owners can remove other owners",
+		});
+	}
+
+	await db
+		.delete(tables.userOrganization)
+		.where(eq(tables.userOrganization.id, memberId));
+
+	return c.json({
+		message: "Member removed successfully",
 	});
 });
 

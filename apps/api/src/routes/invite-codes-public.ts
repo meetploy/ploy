@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { apiAuth as auth } from "@/auth/config.js";
 
-import { db, tables } from "@ploy/db";
+import { db, OrganizationRole, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
@@ -166,6 +166,7 @@ inviteCodesPublic.openapi(validateInviteCode, async (c) => {
 			await tx.insert(tables.userOrganization).values({
 				userId,
 				organizationId: organization.id,
+				role: OrganizationRole.OWNER,
 			});
 
 			// Record the usage
