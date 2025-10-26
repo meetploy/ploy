@@ -261,70 +261,68 @@ export default function OrganizationTeam() {
 							{selectedOrganization?.name || "your organization"}
 						</p>
 					</div>
-					{canManageMembers && (
-						<Dialog open={isAddMemberOpen} onOpenChange={setIsAddMemberOpen}>
-							<DialogTrigger asChild>
-								<Button>
-									<Plus className="mr-2 h-4 w-4" />
-									Add Member
-								</Button>
-							</DialogTrigger>
-							<DialogContent>
-								<DialogHeader>
-									<DialogTitle>Add Team Member</DialogTitle>
-									<DialogDescription>
-										Invite a user to join your organization. They must have an
-										existing account.
-									</DialogDescription>
-								</DialogHeader>
-								<div className="space-y-4 py-4">
-									<div className="space-y-2">
-										<Label htmlFor="email">Email</Label>
-										<Input
-											id="email"
-											type="email"
-											placeholder="user@example.com"
-											value={newMemberEmail}
-											onChange={(e) => setNewMemberEmail(e.target.value)}
-										/>
-									</div>
-									<div className="space-y-2">
-										<Label htmlFor="role">Role</Label>
-										<Select
-											value={newMemberRole}
-											onValueChange={(value) => setNewMemberRole(value as Role)}
-										>
-											<SelectTrigger>
-												<SelectValue />
-											</SelectTrigger>
-											<SelectContent>
-												{currentUserRole === "owner" && (
-													<SelectItem value="owner">Owner</SelectItem>
-												)}
-												<SelectItem value="admin">Admin</SelectItem>
-												<SelectItem value="developer">Developer</SelectItem>
-												<SelectItem value="viewer">Viewer</SelectItem>
-											</SelectContent>
-										</Select>
-									</div>
+					<Dialog open={isAddMemberOpen} onOpenChange={setIsAddMemberOpen}>
+						<DialogTrigger asChild>
+							<Button disabled={!canManageMembers}>
+								<Plus className="mr-2 h-4 w-4" />
+								Add Member
+							</Button>
+						</DialogTrigger>
+						<DialogContent>
+							<DialogHeader>
+								<DialogTitle>Add Team Member</DialogTitle>
+								<DialogDescription>
+									Invite a user to join your organization. They must have an
+									existing account.
+								</DialogDescription>
+							</DialogHeader>
+							<div className="space-y-4 py-4">
+								<div className="space-y-2">
+									<Label htmlFor="email">Email</Label>
+									<Input
+										id="email"
+										type="email"
+										placeholder="user@example.com"
+										value={newMemberEmail}
+										onChange={(e) => setNewMemberEmail(e.target.value)}
+									/>
 								</div>
-								<DialogFooter>
-									<Button
-										variant="outline"
-										onClick={() => setIsAddMemberOpen(false)}
+								<div className="space-y-2">
+									<Label htmlFor="role">Role</Label>
+									<Select
+										value={newMemberRole}
+										onValueChange={(value) => setNewMemberRole(value as Role)}
 									>
-										Cancel
-									</Button>
-									<Button
-										onClick={handleAddMember}
-										disabled={addMemberMutation.isPending}
-									>
-										{addMemberMutation.isPending ? "Adding..." : "Add Member"}
-									</Button>
-								</DialogFooter>
-							</DialogContent>
-						</Dialog>
-					)}
+										<SelectTrigger>
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											{currentUserRole === "owner" && (
+												<SelectItem value="owner">Owner</SelectItem>
+											)}
+											<SelectItem value="admin">Admin</SelectItem>
+											<SelectItem value="developer">Developer</SelectItem>
+											<SelectItem value="viewer">Viewer</SelectItem>
+										</SelectContent>
+									</Select>
+								</div>
+							</div>
+							<DialogFooter>
+								<Button
+									variant="outline"
+									onClick={() => setIsAddMemberOpen(false)}
+								>
+									Cancel
+								</Button>
+								<Button
+									onClick={handleAddMember}
+									disabled={addMemberMutation.isPending}
+								>
+									{addMemberMutation.isPending ? "Adding..." : "Add Member"}
+								</Button>
+							</DialogFooter>
+						</DialogContent>
+					</Dialog>
 				</div>
 
 				<Card>
@@ -350,7 +348,7 @@ export default function OrganizationTeam() {
 										<TableHead>Member</TableHead>
 										<TableHead>Role</TableHead>
 										<TableHead>Joined</TableHead>
-										{canManageMembers && <TableHead className="w-[50px]" />}
+										<TableHead className="w-[50px]" />
 									</TableRow>
 								</TableHeader>
 								<TableBody>
@@ -387,49 +385,51 @@ export default function OrganizationTeam() {
 											<TableCell className="text-muted-foreground">
 												{new Date(member.createdAt).toLocaleDateString()}
 											</TableCell>
-											{canManageMembers && (
-												<TableCell>
-													{canModifyMember(member) && (
-														<DropdownMenu>
-															<DropdownMenuTrigger asChild>
-																<Button variant="ghost" size="icon">
-																	<MoreHorizontal className="h-4 w-4" />
-																</Button>
-															</DropdownMenuTrigger>
-															<DropdownMenuContent align="end">
-																<DropdownMenuItem
-																	onClick={() => handleOpenChangeRole(member)}
-																>
-																	<UserCog className="mr-2 h-4 w-4" />
-																	Change Role
-																</DropdownMenuItem>
-																<DropdownMenuItem
-																	className="text-destructive"
-																	onClick={() => {
-																		if (
-																			confirm(
-																				`Are you sure you want to remove ${member.user.name || member.user.email}?`,
-																			)
-																		) {
-																			removeMemberMutation.mutate({
-																				params: {
-																					path: {
-																						id: selectedOrganization?.id ?? "",
-																						memberId: member.id,
-																					},
-																				},
-																			});
-																		}
-																	}}
-																>
-																	<Trash2 className="mr-2 h-4 w-4" />
-																	Remove
-																</DropdownMenuItem>
-															</DropdownMenuContent>
-														</DropdownMenu>
-													)}
-												</TableCell>
-											)}
+											<TableCell>
+												<DropdownMenu>
+													<DropdownMenuTrigger asChild>
+														<Button
+															variant="ghost"
+															size="icon"
+															disabled={
+																!canManageMembers || !canModifyMember(member)
+															}
+														>
+															<MoreHorizontal className="h-4 w-4" />
+														</Button>
+													</DropdownMenuTrigger>
+													<DropdownMenuContent align="end">
+														<DropdownMenuItem
+															onClick={() => handleOpenChangeRole(member)}
+														>
+															<UserCog className="mr-2 h-4 w-4" />
+															Change Role
+														</DropdownMenuItem>
+														<DropdownMenuItem
+															className="text-destructive"
+															onClick={() => {
+																if (
+																	confirm(
+																		`Are you sure you want to remove ${member.user.name || member.user.email}?`,
+																	)
+																) {
+																	removeMemberMutation.mutate({
+																		params: {
+																			path: {
+																				id: selectedOrganization?.id ?? "",
+																				memberId: member.id,
+																			},
+																		},
+																	});
+																}
+															}}
+														>
+															<Trash2 className="mr-2 h-4 w-4" />
+															Remove
+														</DropdownMenuItem>
+													</DropdownMenuContent>
+												</DropdownMenu>
+											</TableCell>
 										</TableRow>
 									))}
 								</TableBody>
