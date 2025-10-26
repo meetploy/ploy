@@ -66,10 +66,68 @@ export default {
 			return new Response("Deployment not found", { status: 404 });
 		}
 
-		const { projectId, deploymentId, environmentVariables } = deployment;
+		const { projectId, deploymentId, projectKind, environmentVariables } =
+			deployment;
 		let id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
 
+		// For static projects, serve files directly from the assets directory
+		if (projectKind === "static") {
+			// Try to serve the requested file
+			let filePath = pathname;
+
+			// If no extension, try index.html
+			const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
+			if (!hasExtension) {
+				filePath = pathname.endsWith("/")
+					? pathname + "index.html"
+					: pathname + "/index.html";
+			}
+
+			const content = await env.files.fetch(
+				"http://dummy/" + fsDir + "assets" + filePath,
+				{
+					method: event.method,
+				},
+			);
+
+			if (content.ok) {
+				const ext = filePath.substring(filePath.lastIndexOf("."));
+				const contentType = MIME_TYPES[ext] || "application/octet-stream";
+
+				const headers = new Headers(content.headers);
+				headers.set("Content-Type", contentType);
+
+				return new Response(content.body, {
+					status: content.status,
+					headers,
+				});
+			}
+
+			// If the file is not found and no extension, fallback to root index.html (for SPAs)
+			if (!hasExtension) {
+				const fallbackContent = await env.files.fetch(
+					"http://dummy/" + fsDir + "assets/index.html",
+					{
+						method: event.method,
+					},
+				);
+
+				if (fallbackContent.ok) {
+					const headers = new Headers(fallbackContent.headers);
+					headers.set("Content-Type", "text/html");
+
+					return new Response(fallbackContent.body, {
+						status: fallbackContent.status,
+						headers,
+					});
+				}
+			}
+
+			return new Response("Not Found", { status: 404 });
+		}
+
+		// For dynamic projects, serve assets if they match specific patterns
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 
 		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
