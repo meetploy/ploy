@@ -1,7 +1,5 @@
-import { copyFile, mkdir, readdir, rm, writeFile } from "fs/promises";
+import { copyFile, mkdir, readdir, rm } from "fs/promises";
 import { join } from "path";
-
-import { Octokit } from "@octokit/rest";
 
 import { execStream } from "@/utils/exec-stream.js";
 import { detectPackageManager } from "@/utils/lockfile-detector.js";
@@ -73,7 +71,7 @@ export async function buildStatic(
 	const contentDir = join(tempDir, "content");
 
 	try {
-		logger.info("Starting documentation build", {
+		logger.info("Starting static build", {
 			repositoryId,
 			tempDir,
 			commitSha,
@@ -101,99 +99,6 @@ export async function buildStatic(
 		const token = await getGitHubToken(repository.userId);
 		if (!token) {
 			throw new Error("No GitHub token found for user");
-		}
-
-		const octokit = new Octokit({ auth: token });
-
-		// Parse owner and repo name from full name (e.g., "owner/repo")
-		const [owner, repo] = repository.fullName.split("/");
-
-		// Determine which commit to use (provided commitSha or default branch)
-		const treeSha = commitSha || repository.defaultBranch;
-
-		// Get all .mdx files from the repository at the specific commit
-		const { data: tree } = await octokit.rest.git.getTree({
-			owner,
-			repo,
-			tree_sha: treeSha,
-			recursive: "true",
-		});
-
-		// Filter for .mdx and .md files only, excluding README.md
-		const mdxFiles = tree.tree.filter(
-			(file) =>
-				file.type === "blob" &&
-				file.path &&
-				(file.path.endsWith(".mdx") || file.path.endsWith(".md")) &&
-				!file.path.toLowerCase().endsWith("readme.md"),
-		);
-
-		if (mdxFiles.length === 0) {
-			logger.warn("No documentation files found for repository", {
-				repositoryId,
-			});
-			throw new Error("No documentation files found to build");
-		}
-
-		logger.info("Fetching and writing documentation files", {
-			fileCount: mdxFiles.length,
-		});
-
-		if (deploymentId) {
-			await addLogEntry(
-				deploymentId,
-				DeploymentLogLevel.INFO,
-				`Fetching ${mdxFiles.length} documentation files...`,
-			);
-		}
-
-		// Fetch and write each file
-		for (const file of mdxFiles) {
-			if (!file.path) {
-				continue;
-			}
-
-			try {
-				// Get file content from GitHub at the specific commit
-				const { data: fileData } = await octokit.rest.repos.getContent({
-					owner,
-					repo,
-					path: file.path,
-					ref: treeSha,
-				});
-
-				// Ensure it's a file (not a directory)
-				if ("content" in fileData && fileData.type === "file") {
-					const content = Buffer.from(fileData.content, "base64").toString(
-						"utf-8",
-					);
-
-					const filePath = join(contentDir, file.path);
-					const fileDir = join(
-						contentDir,
-						file.path.split("/").slice(0, -1).join("/"),
-					);
-
-					await mkdir(fileDir, { recursive: true });
-					await writeFile(filePath, content, "utf-8");
-
-					logger.debug("Fetched and wrote file", { path: file.path });
-				}
-			} catch (fileError) {
-				logger.error(
-					`Failed to fetch file ${file.path}`,
-					fileError instanceof Error ? fileError : new Error(String(fileError)),
-				);
-				throw fileError;
-			}
-		}
-
-		if (deploymentId) {
-			await addLogEntry(
-				deploymentId,
-				DeploymentLogLevel.INFO,
-				`Fetched ${mdxFiles.length} files successfully`,
-			);
 		}
 
 		// Detect package manager and get install command
