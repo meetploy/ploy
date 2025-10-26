@@ -253,10 +253,19 @@ async function performDeployment(
 			.where(eq(tables.project.id, projectId));
 	}
 
+	let customOutDir: string | undefined;
+
 	if (ployConfig?.build) {
 		customBuildCommand = ployConfig.build;
 		logger.info("Using custom build command from ploy.yaml", {
 			buildCommand: customBuildCommand,
+		});
+	}
+
+	if (ployConfig?.out) {
+		customOutDir = ployConfig.out;
+		logger.info("Using custom output directory from ploy.yaml", {
+			outDir: customOutDir,
 		});
 	}
 
@@ -302,6 +311,7 @@ async function performDeployment(
 			commitSha,
 			environmentVariables,
 			customBuildCommand,
+			customOutDir,
 		);
 	}
 

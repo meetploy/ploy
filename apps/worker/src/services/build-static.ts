@@ -66,6 +66,7 @@ export async function buildStatic(
 	commitSha?: string,
 	environmentVariables?: Record<string, string>,
 	customBuildCommand?: string,
+	customOutDir?: string,
 ): Promise<BuildResult> {
 	const tempDir = join("/tmp", `ploy-build-${repositoryId}-${Date.now()}`);
 	const builderDir = join(process.cwd(), "../../builder");
@@ -285,11 +286,12 @@ export async function buildStatic(
 			);
 		}
 
-		const outputDir = join(tempDir, "out");
+		const outputDir = join(tempDir, customOutDir || "out");
 
 		logger.info("Build completed successfully", {
 			repositoryId,
 			outputDir,
+			customOutDir: customOutDir || null,
 		});
 
 		return {

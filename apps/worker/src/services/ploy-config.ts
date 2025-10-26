@@ -8,6 +8,7 @@ import type { Octokit } from "@octokit/rest";
 export interface PloyConfig {
 	kind?: "nextjs" | "static";
 	build?: string;
+	out?: string;
 }
 
 export async function readPloyConfig(
@@ -46,6 +47,28 @@ export async function readPloyConfig(
 					"ploy.yaml: build command is required when kind is 'static'",
 				);
 				throw new Error("Build command is required when kind is 'static'");
+			}
+
+			// Validate out path is relative if provided
+			if (config.out) {
+				// Normalize the path (remove trailing slash)
+				config.out = config.out.replace(/\/+$/, "");
+
+				// Check if it's an absolute path
+				if (config.out.startsWith("/")) {
+					logger.error("ploy.yaml: out path must be relative, not absolute", {
+						out: config.out,
+					});
+					throw new Error("Out path must be relative, not absolute");
+				}
+
+				// Check for path traversal attempts
+				if (config.out.includes("..")) {
+					logger.error("ploy.yaml: out path cannot contain '..'", {
+						out: config.out,
+					});
+					throw new Error("Out path cannot contain '..'");
+				}
 			}
 
 			return config;
