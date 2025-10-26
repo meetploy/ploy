@@ -1,5 +1,5 @@
 {
-  "id": "db3c9ea5-426f-4f34-8a50-cacaaf40c7ed",
+  "id": "635ca64f-9f96-4691-ab61-b1dcb30c6037",
   "prevId": "2e2dc95f-70f2-45a9-bf81-12741547a9b2",
   "version": "7",
   "dialect": "postgresql",
@@ -2525,7 +2525,7 @@
           "typeSchema": "public",
           "primaryKey": false,
           "notNull": true,
-          "default": "'developer'"
+          "default": "'owner'"
         }
       },
       "indexes": {

@@ -1,2 +1,2 @@
 CREATE TYPE "public"."organization_role" AS ENUM('owner', 'admin', 'developer', 'viewer');--> statement-breakpoint
-ALTER TABLE "user_organization" ADD COLUMN "role" "organization_role" DEFAULT 'developer' NOT NULL;
+ALTER TABLE "user_organization" ADD COLUMN "role" "organization_role" DEFAULT 'owner' NOT NULL;

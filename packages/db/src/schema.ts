@@ -246,7 +246,7 @@ export const userOrganization = pgTable(
 		organizationId: text()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
-		role: organizationRoleEnum().notNull().default(OrganizationRole.DEVELOPER),
+		role: organizationRoleEnum().notNull().default(OrganizationRole.OWNER),
 	},
 	(table) => [
 		index("user_organization_user_id_idx").on(table.userId),
