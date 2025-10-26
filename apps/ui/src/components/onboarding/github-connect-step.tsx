@@ -1,8 +1,8 @@
 "use client";
 
-import { Github, Loader2, ExternalLink } from "lucide-react";
+import { Github, Loader2, ExternalLink, CheckCircle } from "lucide-react";
 import { usePostHog } from "posthog-js/react";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 
 import { useUser } from "@/hooks/useUser";
 import { useAuth } from "@/lib/auth-client";
@@ -20,26 +20,19 @@ import { useAppConfig } from "@/lib/config";
 interface GitHubConnectStepProps {
 	onComplete?: () => void;
 	onSkip?: () => void;
+	showAuthOnly?: boolean;
 }
 
 export function GitHubConnectStep({
 	onComplete,
 	onSkip,
+	showAuthOnly = false,
 }: GitHubConnectStepProps) {
 	const [isLoading, setIsLoading] = useState(false);
-	const [step, setStep] = useState<"auth" | "app">("auth");
 	const { signIn } = useAuth();
 	const posthog = usePostHog();
 	const { user } = useUser();
 	const config = useAppConfig();
-
-	// Check if user is already authenticated with GitHub on component mount
-	useEffect(() => {
-		// If user has GitHub account linked, skip to app installation
-		if (user?.hasGitHubAccount) {
-			setStep("app");
-		}
-	}, [user]);
 
 	const handleConnectGitHub = async () => {
 		setIsLoading(true);
@@ -49,7 +42,7 @@ export function GitHubConnectStep({
 				callbackURL: config.authCallbackUrl,
 			});
 			posthog.capture("github_oauth_connected", { context: "onboarding" });
-			setStep("app");
+			onComplete?.();
 		} catch (error: unknown) {
 			toast({
 				title: (error as Error)?.message || "Failed to connect to GitHub",
@@ -84,17 +77,18 @@ export function GitHubConnectStep({
 		}, 2000);
 	};
 
-	const handleSkipAuth = () => {
-		posthog.capture("github_connection_skipped", { context: "onboarding" });
+	const handleSkip = () => {
+		const eventName = showAuthOnly
+			? "github_connection_skipped"
+			: "github_app_install_skipped";
+		posthog.capture(eventName, { context: "onboarding" });
 		onSkip?.();
 	};
 
-	const handleSkipApp = () => {
-		posthog.capture("github_app_install_skipped", { context: "onboarding" });
-		onComplete?.();
-	};
+	// Show GitHub OAuth authentication step
+	if (showAuthOnly) {
+		const isAlreadyConnected = user?.hasGitHubAccount;
 
-	if (step === "auth") {
 		return (
 			<div className="space-y-6">
 				<div className="text-center space-y-2">
@@ -102,7 +96,7 @@ export function GitHubConnectStep({
 						Connect your GitHub account
 					</h2>
 					<p className="text-muted-foreground">
-						First, sign in with GitHub to authenticate your account
+						Sign in with GitHub to authenticate your account
 					</p>
 				</div>
 
@@ -110,63 +104,82 @@ export function GitHubConnectStep({
 					<CardHeader>
 						<CardTitle className="flex items-center gap-2">
 							<Github className="h-5 w-5" />
-							Step 1: GitHub Authentication
+							GitHub Authentication
 						</CardTitle>
 						<CardDescription>
-							Sign in to your GitHub account to get started
+							{isAlreadyConnected
+								? "Your GitHub account is connected"
+								: "Sign in to your GitHub account to get started"}
 						</CardDescription>
 					</CardHeader>
 					<CardContent className="space-y-4">
-						<div className="space-y-2">
-							<p className="text-sm text-muted-foreground">
-								This will allow Ploy to:
-							</p>
-							<ul className="text-sm space-y-1 text-muted-foreground">
-								<li>• Verify your GitHub identity</li>
-								<li>• Access your basic profile information</li>
-								<li>• Prepare for repository integration</li>
-							</ul>
-						</div>
+						{isAlreadyConnected ? (
+							<div className="space-y-4">
+								<div className="flex items-center gap-2 p-4 bg-green-50 dark:bg-green-950 rounded-lg border border-green-200 dark:border-green-800">
+									<CheckCircle className="h-5 w-5 text-green-600 dark:text-green-400" />
+									<p className="text-sm text-green-900 dark:text-green-100">
+										GitHub account successfully connected
+									</p>
+								</div>
+								<Button onClick={onComplete} className="w-full">
+									Continue
+								</Button>
+							</div>
+						) : (
+							<>
+								<div className="space-y-2">
+									<p className="text-sm text-muted-foreground">
+										This will allow Ploy to:
+									</p>
+									<ul className="text-sm space-y-1 text-muted-foreground">
+										<li>• Verify your GitHub identity</li>
+										<li>• Access your basic profile information</li>
+										<li>• Prepare for repository integration</li>
+									</ul>
+								</div>
 
-						<div className="flex gap-3">
-							<Button
-								onClick={handleConnectGitHub}
-								className="flex-1"
-								disabled={isLoading}
-							>
-								{isLoading ? (
-									<>
-										<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-										Connecting...
-									</>
-								) : (
-									<>
-										<Github className="mr-2 h-4 w-4" />
-										Sign in with GitHub
-									</>
-								)}
-							</Button>
-							<Button
-								variant="outline"
-								onClick={handleSkipAuth}
-								disabled={isLoading}
-							>
-								Skip for now
-							</Button>
-						</div>
+								<div className="flex gap-3">
+									<Button
+										onClick={handleConnectGitHub}
+										className="flex-1"
+										disabled={isLoading}
+									>
+										{isLoading ? (
+											<>
+												<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+												Connecting...
+											</>
+										) : (
+											<>
+												<Github className="mr-2 h-4 w-4" />
+												Sign in with GitHub
+											</>
+										)}
+									</Button>
+									<Button
+										variant="outline"
+										onClick={handleSkip}
+										disabled={isLoading}
+									>
+										Skip for now
+									</Button>
+								</div>
+							</>
+						)}
 					</CardContent>
 				</Card>
 			</div>
 		);
 	}
 
+	// Show GitHub App installation step
 	return (
 		<div className="space-y-6">
 			<div className="text-center space-y-2">
 				<h2 className="text-2xl font-semibold">Install the Ploy GitHub App</h2>
 				<p className="text-muted-foreground">
 					Install our GitHub App to sync repositories and enable automatic
-					documentation updates
+					deployments
 				</p>
 			</div>
 
@@ -174,10 +187,10 @@ export function GitHubConnectStep({
 				<CardHeader>
 					<CardTitle className="flex items-center gap-2">
 						<Github className="h-5 w-5" />
-						Step 2: Repository Access
+						Repository Access
 					</CardTitle>
 					<CardDescription>
-						Grant Ploy access to your repositories for documentation syncing
+						Grant Ploy access to your repositories for deployments
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-4">
@@ -186,9 +199,9 @@ export function GitHubConnectStep({
 							The Ploy GitHub App will:
 						</p>
 						<ul className="text-sm space-y-1 text-muted-foreground">
-							<li>• Read your repositories and their .mdx files</li>
-							<li>• Sync documentation content automatically</li>
-							<li>• Listen for push events to update docs</li>
+							<li>• Read your repositories and their content</li>
+							<li>• Deploy your code automatically</li>
+							<li>• Listen for push events to trigger new deployments</li>
 							<li>
 								• Only access repositories you specifically grant access to
 							</li>
@@ -212,11 +225,7 @@ export function GitHubConnectStep({
 							<ExternalLink className="mr-2 h-4 w-4" />
 							Install GitHub App
 						</Button>
-						<Button
-							variant="outline"
-							onClick={handleSkipApp}
-							disabled={isLoading}
-						>
+						<Button variant="outline" onClick={handleSkip} disabled={isLoading}>
 							Skip for now
 						</Button>
 					</div>

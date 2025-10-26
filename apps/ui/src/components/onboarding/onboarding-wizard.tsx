@@ -19,8 +19,13 @@ const getSteps = () => [
 		title: "Welcome",
 	},
 	{
-		id: "github",
-		title: "Connect GitHub",
+		id: "github-auth",
+		title: "GitHub Login",
+		optional: true,
+	},
+	{
+		id: "github-app",
+		title: "Install App",
 		optional: true,
 	},
 	{
@@ -61,11 +66,19 @@ export function OnboardingWizard() {
 		setActiveStep(step);
 	};
 
-	const handleGitHubConnected = async () => {
+	const handleGitHubAuthComplete = async () => {
 		await handleStepChange(activeStep + 1);
 	};
 
-	const handleSkipGitHub = async () => {
+	const handleGitHubAppComplete = async () => {
+		await handleStepChange(activeStep + 1);
+	};
+
+	const handleSkipGitHubAuth = async () => {
+		await handleStepChange(activeStep + 1);
+	};
+
+	const handleSkipGitHubApp = async () => {
 		await handleStepChange(activeStep + 1);
 	};
 
@@ -91,13 +104,24 @@ export function OnboardingWizard() {
 		if (activeStep === 1) {
 			return (
 				<GitHubConnectStep
-					onComplete={handleGitHubConnected}
-					onSkip={handleSkipGitHub}
+					showAuthOnly={true}
+					onComplete={handleGitHubAuthComplete}
+					onSkip={handleSkipGitHubAuth}
 				/>
 			);
 		}
 
 		if (activeStep === 2) {
+			return (
+				<GitHubConnectStep
+					showAuthOnly={false}
+					onComplete={handleGitHubAppComplete}
+					onSkip={handleSkipGitHubApp}
+				/>
+			);
+		}
+
+		if (activeStep === 3) {
 			return <RepositorySelectStep onSkip={handleSkipRepository} />;
 		}
 
