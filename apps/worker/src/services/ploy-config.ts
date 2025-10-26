@@ -73,6 +73,6 @@ export async function readPloyConfig(
 
 export function mapKindToProjectKind(
 	kind: "nextjs" | "static",
-): "static" | "dynamic" {
+): ProjectKind {
 	return kind === "nextjs" ? ProjectKind.DYNAMIC : ProjectKind.STATIC;
 }
