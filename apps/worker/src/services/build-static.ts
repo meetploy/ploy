@@ -60,7 +60,7 @@ async function copyDirectory(src: string, dest: string): Promise<void> {
 	}
 }
 
-export async function buildDocumentation(
+export async function buildStatic(
 	repositoryId: string,
 	deploymentId?: string,
 	commitSha?: string,

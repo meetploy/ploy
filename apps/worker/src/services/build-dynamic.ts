@@ -255,7 +255,7 @@ async function cloneRepository(
 	}
 }
 
-export async function buildDynamicDocumentation(
+export async function buildDynamic(
 	repositoryId: string,
 	deploymentId?: string,
 	commitSha?: string,

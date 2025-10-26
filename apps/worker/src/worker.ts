@@ -18,10 +18,10 @@ import { logger } from "@ploy/logger";
 import { updatePrComment } from "@ploy/tools";
 
 import {
-	buildDynamicDocumentation,
+	buildDynamic,
 	cleanupDynamicBuildDirectory,
 } from "./services/build-dynamic.js";
-import { buildDocumentation, cleanupBuildDirectory } from "./services/build.js";
+import { buildStatic, cleanupBuildDirectory } from "./services/build-static.js";
 import { uploadToS3 } from "./services/upload.js";
 import { killAllActiveProcesses } from "./utils/exec-stream.js";
 
@@ -229,7 +229,7 @@ async function performDeployment(
 	let buildResult;
 	if (isDynamic) {
 		logger.info("Using dynamic builder", { repositoryId, commitSha });
-		buildResult = await buildDynamicDocumentation(
+		buildResult = await buildDynamic(
 			repositoryId,
 			deploymentId,
 			commitSha,
@@ -237,7 +237,7 @@ async function performDeployment(
 		);
 	} else {
 		logger.info("Using static builder", { repositoryId, commitSha });
-		buildResult = await buildDocumentation(
+		buildResult = await buildStatic(
 			repositoryId,
 			deploymentId,
 			commitSha,
