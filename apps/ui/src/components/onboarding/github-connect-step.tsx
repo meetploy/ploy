@@ -35,11 +35,8 @@ export function GitHubConnectStep({
 
 	// Check if user is already authenticated with GitHub on component mount
 	useEffect(() => {
-		// If user exists and has GitHub connection, skip to app installation
-		if (user) {
-			// TODO: Check if user has GitHub account linked
-			// For now, if user exists, we assume they might have GitHub auth
-			// This could be enhanced to check for actual GitHub provider in user data
+		// If user has GitHub account linked, skip to app installation
+		if (user?.hasGitHubAccount) {
 			setStep("app");
 		}
 	}, [user]);

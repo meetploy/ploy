@@ -34,4 +34,7 @@ type Serialize<T> = T extends Date
 export type Organization = Serialize<DbOrganization>;
 export type Project = Serialize<DbProject>;
 export type Repository = Serialize<DbRepository>;
-export type User = Serialize<DbUser> & { hasOrganization: boolean };
+export type User = Serialize<DbUser> & {
+	hasOrganization: boolean;
+	hasGitHubAccount: boolean;
+};

@@ -18,6 +18,7 @@ const publicUserSchema = z.object({
 	onboardingCompleted: z.boolean(),
 	emailVerified: z.boolean(),
 	hasOrganization: z.boolean(),
+	hasGitHubAccount: z.boolean(),
 	createdAt: z.date(),
 	updatedAt: z.date(),
 });
@@ -67,6 +68,14 @@ user.openapi(get, async (c) => {
 		},
 	});
 
+	// Check if user has a GitHub account linked
+	const githubAccount = await db.query.account.findFirst({
+		where: {
+			userId: user.id,
+			providerId: "github",
+		},
+	});
+
 	return c.json({
 		user: {
 			id: user.id,
@@ -76,6 +85,7 @@ user.openapi(get, async (c) => {
 			onboardingCompleted: user.onboardingCompleted,
 			emailVerified: user.emailVerified,
 			hasOrganization: !!userOrg,
+			hasGitHubAccount: !!githubAccount,
 			createdAt: user.createdAt,
 			updatedAt: user.updatedAt,
 		},
@@ -221,6 +231,14 @@ user.openapi(updateUser, async (c) => {
 		},
 	});
 
+	// Check if user has a GitHub account linked
+	const githubAccount = await db.query.account.findFirst({
+		where: {
+			userId: updatedUser.id,
+			providerId: "github",
+		},
+	});
+
 	return c.json({
 		user: {
 			id: updatedUser.id,
@@ -230,6 +248,7 @@ user.openapi(updateUser, async (c) => {
 			onboardingCompleted: updatedUser.onboardingCompleted,
 			emailVerified: updatedUser.emailVerified,
 			hasOrganization: !!userOrg,
+			hasGitHubAccount: !!githubAccount,
 			createdAt: updatedUser.createdAt,
 			updatedAt: updatedUser.updatedAt,
 		},
@@ -475,6 +494,14 @@ user.openapi(completeOnboarding, async (c) => {
 		},
 	});
 
+	// Check if user has a GitHub account linked
+	const githubAccount = await db.query.account.findFirst({
+		where: {
+			userId: updatedUser.id,
+			providerId: "github",
+		},
+	});
+
 	return c.json({
 		user: {
 			id: updatedUser.id,
@@ -484,6 +511,7 @@ user.openapi(completeOnboarding, async (c) => {
 			onboardingCompleted: updatedUser.onboardingCompleted,
 			emailVerified: updatedUser.emailVerified,
 			hasOrganization: !!userOrg,
+			hasGitHubAccount: !!githubAccount,
 			createdAt: updatedUser.createdAt,
 			updatedAt: updatedUser.updatedAt,
 		},
