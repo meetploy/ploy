@@ -1,6 +1,7 @@
 "use client";
 
-import { CreditCard, Check } from "lucide-react";
+import { CreditCard, Check, Loader2 } from "lucide-react";
+import { useState } from "react";
 
 import { Button } from "@/lib/components/button";
 import {
@@ -11,6 +12,7 @@ import {
 	CardTitle,
 } from "@/lib/components/card";
 import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
 
 const PRO_FEATURES = [
 	"Custom domains",
@@ -22,18 +24,87 @@ const PRO_FEATURES = [
 
 export default function BillingPage() {
 	const { selectedOrganization } = useDashboardContext();
+	const api = useApi();
+	const [isCheckoutLoading, setIsCheckoutLoading] = useState(false);
+	const [isPortalLoading, setIsPortalLoading] = useState(false);
 
 	const isPro = selectedOrganization?.plan === "pro";
 	const isFree = selectedOrganization?.plan === "free";
 
-	const handleCheckout = () => {
-		// TODO: Implement Stripe checkout
-		console.log("Redirect to Stripe checkout");
+	const handleCheckout = async () => {
+		if (!selectedOrganization?.id) {
+			return;
+		}
+
+		setIsCheckoutLoading(true);
+		try {
+			const baseUrl = window.location.origin;
+			const currentPath = window.location.pathname;
+			const successUrl = `${baseUrl}${currentPath}?success=true`;
+			const cancelUrl = `${baseUrl}${currentPath}?canceled=true`;
+
+			const { data, error } = await api.POST("/billing/{orgId}/checkout", {
+				params: {
+					path: {
+						orgId: selectedOrganization.id,
+					},
+				},
+				body: {
+					successUrl,
+					cancelUrl,
+				},
+			});
+
+			if (error) {
+				console.error("Failed to create checkout session:", error);
+				return;
+			}
+
+			if (data?.url) {
+				window.location.href = data.url;
+			}
+		} catch (error) {
+			console.error("Failed to create checkout session:", error);
+		} finally {
+			setIsCheckoutLoading(false);
+		}
 	};
 
-	const handleManageSubscription = () => {
-		// TODO: Implement Stripe customer portal
-		console.log("Redirect to Stripe customer portal");
+	const handleManageSubscription = async () => {
+		if (!selectedOrganization?.id) {
+			return;
+		}
+
+		setIsPortalLoading(true);
+		try {
+			const baseUrl = window.location.origin;
+			const currentPath = window.location.pathname;
+			const returnUrl = `${baseUrl}${currentPath}`;
+
+			const { data, error } = await api.POST("/billing/{orgId}/portal", {
+				params: {
+					path: {
+						orgId: selectedOrganization.id,
+					},
+				},
+				body: {
+					returnUrl,
+				},
+			});
+
+			if (error) {
+				console.error("Failed to create portal session:", error);
+				return;
+			}
+
+			if (data?.url) {
+				window.location.href = data.url;
+			}
+		} catch (error) {
+			console.error("Failed to create portal session:", error);
+		} finally {
+			setIsPortalLoading(false);
+		}
 	};
 
 	return (
@@ -76,7 +147,11 @@ export default function BillingPage() {
 										onClick={handleManageSubscription}
 										variant="outline"
 										className="w-full"
+										disabled={isPortalLoading}
 									>
+										{isPortalLoading && (
+											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+										)}
 										Manage Subscription
 									</Button>
 								)}
@@ -106,7 +181,14 @@ export default function BillingPage() {
 											</li>
 										))}
 									</ul>
-									<Button onClick={handleCheckout} className="w-full">
+									<Button
+										onClick={handleCheckout}
+										className="w-full"
+										disabled={isCheckoutLoading}
+									>
+										{isCheckoutLoading && (
+											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+										)}
 										Upgrade to Pro
 									</Button>
 								</div>

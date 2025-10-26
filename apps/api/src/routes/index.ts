@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 
 import { apiAuth as auth } from "@/auth/config.js";
 
+import billing from "./billing.js";
 import customDomains from "./custom-domains.js";
 import { deployments } from "./deployments.js";
 import { github } from "./github.js";
@@ -37,3 +38,4 @@ routes.route("/github", github);
 routes.route("/orgs", organization);
 routes.route("/invite-codes", inviteCodes);
 routes.route("/custom-domains", customDomains);
+routes.route("/billing", billing);
