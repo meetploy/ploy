@@ -36,7 +36,7 @@ export function TopBar({
 				<Button variant="ghost" size="sm" asChild>
 					<Link href={`/dashboard/${selectedOrganization.id}/overview`}>
 						<ArrowLeft className="h-4 w-4 mr-2" />
-						Back to Overview
+						Back to Organization
 					</Link>
 				</Button>
 			)}
