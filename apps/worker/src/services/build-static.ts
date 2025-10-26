@@ -119,6 +119,10 @@ export async function buildStatic(
 		const installStartTime = Date.now();
 		const installResult = await execStream(packageManager.installCommand, {
 			cwd: tempDir,
+			env: {
+				...process.env,
+				...(environmentVariables || {}),
+			},
 			deploymentId,
 			command: packageManager.installCommand,
 		});
