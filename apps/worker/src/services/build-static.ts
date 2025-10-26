@@ -65,6 +65,8 @@ export async function buildStatic(
 	deploymentId?: string,
 	commitSha?: string,
 	environmentVariables?: Record<string, string>,
+	customBuildCommand?: string,
+	customOutDir?: string,
 ): Promise<BuildResult> {
 	const tempDir = join("/tmp", `ploy-build-${repositoryId}-${Date.now()}`);
 	const builderDir = join(process.cwd(), "../../builder");
@@ -232,9 +234,10 @@ export async function buildStatic(
 			);
 		}
 
-		// Determine the build command based on package manager
-		const buildCommand =
-			packageManager.name === "npm"
+		// Determine the build command based on custom command or package manager
+		const buildCommand = customBuildCommand
+			? customBuildCommand
+			: packageManager.name === "npm"
 				? "npm run build"
 				: packageManager.name === "yarn"
 					? "yarn run build"
@@ -244,12 +247,15 @@ export async function buildStatic(
 			await addLogEntry(
 				deploymentId,
 				DeploymentLogLevel.INFO,
-				"Running build...",
+				customBuildCommand
+					? `Running custom build command: ${customBuildCommand}...`
+					: "Running build...",
 			);
 		}
 
-		logger.info("Running next build", {
+		logger.info("Running build", {
 			packageManager: packageManager.name,
+			customBuildCommand: customBuildCommand,
 		});
 
 		const buildStartTime = Date.now();
@@ -280,11 +286,12 @@ export async function buildStatic(
 			);
 		}
 
-		const outputDir = join(tempDir, "out");
+		const outputDir = join(tempDir, customOutDir || "out");
 
 		logger.info("Build completed successfully", {
 			repositoryId,
 			outputDir,
+			customOutDir: customOutDir || null,
 		});
 
 		return {

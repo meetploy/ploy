@@ -30,6 +30,7 @@
 		"@ploy/db": "workspace:*",
 		"@ploy/logger": "workspace:*",
 		"@ploy/tools": "workspace:*",
+		"yaml": "2.8.1",
 		"zod": "3.25.75"
 	}
 }
