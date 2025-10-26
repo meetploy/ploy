@@ -12,6 +12,7 @@ import {
 	getGitHubToken,
 	inArray,
 	lt,
+	ProjectKind,
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
@@ -235,7 +236,9 @@ async function performDeployment(
 	let customBuildCommand: string | undefined;
 
 	if (ployConfig?.kind) {
-		effectiveProjectKind = mapKindToProjectKind(ployConfig.kind);
+		const newProjectKind = mapKindToProjectKind(ployConfig.kind);
+		effectiveProjectKind =
+			newProjectKind === ProjectKind.DYNAMIC ? "dynamic" : "static";
 		logger.info("Updated project kind from ploy.yaml", {
 			originalKind: projectKind,
 			newKind: effectiveProjectKind,
@@ -245,7 +248,7 @@ async function performDeployment(
 		await db
 			.update(tables.project)
 			.set({
-				kind: effectiveProjectKind,
+				kind: newProjectKind,
 			})
 			.where(eq(tables.project.id, projectId));
 	}
