@@ -13,14 +13,14 @@ export const metadata: Metadata = {
 	metadataBase: new URL("https://meetploy.com"),
 	title: "Ploy",
 	description:
-		"Route, manage, and analyze your LLM requests across multiple providers with a unified API interface.",
+		"Self-hostable Vercel alternative with full serverless powers. Push to deploy, auto PR previews, scale to 0, instant rollbacks, and more.",
 	icons: {
 		icon: "/favicon/favicon.ico?v=1",
 	},
 	openGraph: {
 		title: "Ploy",
 		description:
-			"Route, manage, and analyze your LLM requests across multiple providers with a unified API interface.",
+			"Self-hostable Vercel alternative with full serverless powers. Push to deploy, auto PR previews, scale to 0, instant rollbacks, and more.",
 		images: ["/opengraph.png?v=1"],
 		type: "website",
 		url: "https://meetploy.com",
@@ -29,7 +29,7 @@ export const metadata: Metadata = {
 		card: "summary_large_image",
 		title: "Ploy",
 		description:
-			"Route, manage, and analyze your LLM requests across multiple providers with a unified API interface.",
+			"Self-hostable Vercel alternative with full serverless powers. Push to deploy, auto PR previews, scale to 0, instant rollbacks, and more.",
 		images: ["/opengraph.png?v=1"],
 	},
 };
