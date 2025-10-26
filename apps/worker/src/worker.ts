@@ -1163,7 +1163,6 @@ async function cancelRunningBuilds(): Promise<void> {
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.PENDING,
-					errorMessage: "Build cancelled due to worker shutdown",
 				})
 				.where(eq(tables.deployment.id, deployment.deploymentId));
 
