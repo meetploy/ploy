@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, Plus, Trash2, UserCog } from "lucide-react";
 import { useState } from "react";
 
@@ -48,27 +48,9 @@ import {
 } from "@/lib/components/table";
 import { toast } from "@/lib/components/use-toast";
 import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
 
 type Role = "owner" | "admin" | "developer" | "viewer";
-
-interface Member {
-	id: string;
-	userId: string;
-	organizationId: string;
-	role: Role;
-	createdAt: string;
-	updatedAt: string;
-	user: {
-		id: string;
-		name: string | null;
-		email: string;
-		image: string | null;
-	};
-}
-
-interface MembersResponse {
-	members: Member[];
-}
 
 const roleColors: Record<Role, string> = {
 	owner: "bg-purple-100 text-purple-800",
@@ -86,53 +68,40 @@ const roleLabels: Record<Role, string> = {
 
 export default function OrganizationTeam() {
 	const { selectedOrganization } = useDashboardContext();
+	const api = useApi();
 	const queryClient = useQueryClient();
 	const [isAddMemberOpen, setIsAddMemberOpen] = useState(false);
 	const [newMemberEmail, setNewMemberEmail] = useState("");
 	const [newMemberRole, setNewMemberRole] = useState<Role>("developer");
 
-	const { data, isLoading } = useQuery<MembersResponse>({
-		queryKey: ["organization-members", selectedOrganization?.id],
-		queryFn: async () => {
-			const response = await fetch(
-				`/api/organization/${selectedOrganization?.id}/members`,
-			);
-			if (!response.ok) {
-				throw new Error("Failed to fetch members");
-			}
-			return await response.json();
+	const { data, isLoading } = api.useQuery(
+		"get",
+		"/orgs/{id}/members",
+		{
+			params: {
+				path: {
+					id: selectedOrganization?.id ?? "",
+				},
+			},
 		},
-		enabled: !!selectedOrganization?.id,
-	});
+		{
+			enabled: !!selectedOrganization?.id,
+		},
+	);
 
 	const currentUserRole = selectedOrganization?.userRole;
 
 	const canManageMembers =
 		currentUserRole === "owner" || currentUserRole === "admin";
 
-	const addMemberMutation = useMutation({
-		mutationFn: async ({ email, role }: { email: string; role: Role }) => {
-			const response = await fetch(
-				`/api/organization/${selectedOrganization?.id}/members`,
-				{
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-					},
-					body: JSON.stringify({ email, role }),
-				},
-			);
-
-			if (!response.ok) {
-				const error = await response.json();
-				throw new Error(error.message || "Failed to add member");
-			}
-
-			return await response.json();
-		},
+	const addMemberMutation = api.useMutation("post", "/orgs/{id}/members", {
 		onSuccess: () => {
-			queryClient.invalidateQueries({
-				queryKey: ["organization-members", selectedOrganization?.id],
+			void queryClient.invalidateQueries({
+				queryKey: [
+					"get",
+					"/orgs/{id}/members",
+					{ params: { path: { id: selectedOrganization?.id ?? "" } } },
+				],
 			});
 			setIsAddMemberOpen(false);
 			setNewMemberEmail("");
@@ -142,95 +111,71 @@ export default function OrganizationTeam() {
 				description: "Member added successfully",
 			});
 		},
-		onError: (error: Error) => {
+		onError: (error) => {
 			toast({
 				title: "Error",
-				description: error.message,
+				description: String(error),
 				variant: "destructive",
 			});
 		},
 	});
 
-	const updateMemberMutation = useMutation({
-		mutationFn: async ({
-			memberId,
-			role,
-		}: {
-			memberId: string;
-			role: Role;
-		}) => {
-			const response = await fetch(
-				`/api/organization/${selectedOrganization?.id}/members/${memberId}`,
-				{
-					method: "PATCH",
-					headers: {
-						"Content-Type": "application/json",
-					},
-					body: JSON.stringify({ role }),
-				},
-			);
+	const updateMemberMutation = api.useMutation(
+		"patch",
+		"/orgs/{id}/members/{memberId}",
+		{
+			onSuccess: () => {
+				void queryClient.invalidateQueries({
+					queryKey: [
+						"get",
+						"/orgs/{id}/members",
+						{ params: { path: { id: selectedOrganization?.id ?? "" } } },
+					],
+				});
+				toast({
+					title: "Success",
+					description: "Member role updated successfully",
+				});
+			},
+			onError: (error) => {
+				toast({
+					title: "Error",
+					description: String(error),
+					variant: "destructive",
+				});
+			},
+		},
+	);
 
-			if (!response.ok) {
-				const error = await response.json();
-				throw new Error(error.message || "Failed to update member");
-			}
-
-			return await response.json();
+	const removeMemberMutation = api.useMutation(
+		"delete",
+		"/orgs/{id}/members/{memberId}",
+		{
+			onSuccess: () => {
+				void queryClient.invalidateQueries({
+					queryKey: [
+						"get",
+						"/orgs/{id}/members",
+						{ params: { path: { id: selectedOrganization?.id ?? "" } } },
+					],
+				});
+				toast({
+					title: "Success",
+					description: "Member removed successfully",
+				});
+			},
+			onError: (error) => {
+				toast({
+					title: "Error",
+					description: String(error),
+					variant: "destructive",
+				});
+			},
 		},
-		onSuccess: () => {
-			queryClient.invalidateQueries({
-				queryKey: ["organization-members", selectedOrganization?.id],
-			});
-			toast({
-				title: "Success",
-				description: "Member role updated successfully",
-			});
-		},
-		onError: (error: Error) => {
-			toast({
-				title: "Error",
-				description: error.message,
-				variant: "destructive",
-			});
-		},
-	});
-
-	const removeMemberMutation = useMutation({
-		mutationFn: async (memberId: string) => {
-			const response = await fetch(
-				`/api/organization/${selectedOrganization?.id}/members/${memberId}`,
-				{
-					method: "DELETE",
-				},
-			);
-
-			if (!response.ok) {
-				const error = await response.json();
-				throw new Error(error.message || "Failed to remove member");
-			}
-
-			return await response.json();
-		},
-		onSuccess: () => {
-			queryClient.invalidateQueries({
-				queryKey: ["organization-members", selectedOrganization?.id],
-			});
-			toast({
-				title: "Success",
-				description: "Member removed successfully",
-			});
-		},
-		onError: (error: Error) => {
-			toast({
-				title: "Error",
-				description: error.message,
-				variant: "destructive",
-			});
-		},
-	});
+	);
 
 	const handleAddMember = () => {
-		if (!newMemberEmail) {
+		if (!newMemberEmail || !selectedOrganization?.id) {
 			toast({
 				title: "Error",
 				description: "Please enter an email address",
@@ -238,10 +183,20 @@ export default function OrganizationTeam() {
 			});
 			return;
 		}
-		addMemberMutation.mutate({ email: newMemberEmail, role: newMemberRole });
+		addMemberMutation.mutate({
+			params: {
+				path: {
+					id: selectedOrganization.id,
+				},
+			},
+			body: {
+				email: newMemberEmail,
+				role: newMemberRole,
+			},
+		});
 	};
 
-	const canModifyMember = (member: Member) => {
+	const canModifyMember = (member: NonNullable<typeof data>["members"][0]) => {
 		if (currentUserRole === "owner") {
 			return true;
 		}
@@ -426,8 +381,15 @@ export default function OrganizationTeam() {
 																			].includes(newRole)
 																		) {
 																			updateMemberMutation.mutate({
-																				memberId: member.id,
-																				role: newRole as Role,
+																				params: {
+																					path: {
+																						id: selectedOrganization?.id ?? "",
+																						memberId: member.id,
+																					},
+																				},
+																				body: {
+																					role: newRole as Role,
+																				},
 																			});
 																		}
 																	}}
@@ -443,7 +405,14 @@ export default function OrganizationTeam() {
 																				`Are you sure you want to remove ${member.user.name || member.user.email}?`,
 																			)
 																		) {
-																			removeMemberMutation.mutate(member.id);
+																			removeMemberMutation.mutate({
+																				params: {
+																					path: {
+																						id: selectedOrganization?.id ?? "",
+																						memberId: member.id,
+																					},
+																				},
+																			});
 																		}
 																	}}
 																>
