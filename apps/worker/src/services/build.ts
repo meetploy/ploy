@@ -64,6 +64,7 @@ export async function buildDocumentation(
 	repositoryId: string,
 	deploymentId?: string,
 	commitSha?: string,
+	environmentVariables?: Record<string, string>,
 ): Promise<BuildResult> {
 	const tempDir = join("/tmp", `ploy-build-${repositoryId}-${Date.now()}`);
 	const builderDir = join(process.cwd(), "../../builder");
@@ -256,6 +257,7 @@ export async function buildDocumentation(
 			cwd: tempDir,
 			env: {
 				...process.env,
+				...(environmentVariables || {}),
 				NODE_ENV: "production",
 			},
 			deploymentId,

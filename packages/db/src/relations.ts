@@ -53,6 +53,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.customDomain.projectId,
 		}),
+		environmentVariables: r.many.environmentVariable({
+			from: r.project.id,
+			to: r.environmentVariable.projectId,
+		}),
 	},
 	passkey: {
 		user: r.one.user({
@@ -133,6 +137,12 @@ export const relations = defineRelations(schema, (r) => ({
 	customDomain: {
 		project: r.one.project({
 			from: r.customDomain.projectId,
+			to: r.project.id,
+		}),
+	},
+	environmentVariable: {
+		project: r.one.project({
+			from: r.environmentVariable.projectId,
 			to: r.project.id,
 		}),
 	},

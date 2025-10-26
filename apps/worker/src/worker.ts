@@ -201,6 +201,29 @@ async function performDeployment(
 ): Promise<{ uploadedFiles: number; baseUrl: string }> {
 	logger.info("Starting deployment", { repositoryId, commitSha });
 
+	// Fetch environment variables for the project
+	const environmentVariablesRecords =
+		await db.query.environmentVariable.findMany({
+			where: {
+				projectId: {
+					eq: projectId,
+				},
+			},
+		});
+
+	const environmentVariables = environmentVariablesRecords.reduce(
+		(acc, variable) => {
+			acc[variable.key] = variable.value;
+			return acc;
+		},
+		{} as Record<string, string>,
+	);
+
+	logger.info("Fetched environment variables for deployment", {
+		projectId,
+		count: Object.keys(environmentVariables).length,
+	});
+
 	const isDynamic = projectKind === "dynamic";
 
 	let buildResult;
@@ -210,6 +233,7 @@ async function performDeployment(
 			repositoryId,
 			deploymentId,
 			commitSha,
+			environmentVariables,
 		);
 	} else {
 		logger.info("Using static builder", { repositoryId, commitSha });
@@ -217,6 +241,7 @@ async function performDeployment(
 			repositoryId,
 			deploymentId,
 			commitSha,
+			environmentVariables,
 		);
 	}
 
