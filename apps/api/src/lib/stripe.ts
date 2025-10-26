@@ -1,11 +1,22 @@
 import Stripe from "stripe";
 
-const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY;
+let stripeInstance: Stripe | null = null;
 
-if (!STRIPE_SECRET_KEY) {
-	throw new Error("STRIPE_SECRET_KEY is not set");
+function getStripe(): Stripe {
+	if (!stripeInstance) {
+		const STRIPE_SECRET_KEY = process.env.STRIPE_SECRET_KEY;
+		if (!STRIPE_SECRET_KEY) {
+			throw new Error("STRIPE_SECRET_KEY is not set");
+		}
+		stripeInstance = new Stripe(STRIPE_SECRET_KEY, {
+			apiVersion: "2025-04-30.basil",
+		});
+	}
+	return stripeInstance;
 }
 
-export const stripe = new Stripe(STRIPE_SECRET_KEY, {
-	apiVersion: "2024-12-18.acacia",
+export const stripe = new Proxy({} as Stripe, {
+	get: (_, prop) => {
+		return getStripe()[prop as keyof Stripe];
+	},
 });

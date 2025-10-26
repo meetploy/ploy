@@ -12,10 +12,6 @@ export const billing = new OpenAPIHono<ServerTypes>();
 
 const STRIPE_PRO_MONTHLY_PRICE_ID = process.env.STRIPE_PRO_MONTHLY_PRICE_ID;
 
-if (!STRIPE_PRO_MONTHLY_PRICE_ID) {
-	throw new Error("STRIPE_PRO_MONTHLY_PRICE_ID is not set");
-}
-
 const createCheckoutSession = createRoute({
 	method: "post",
 	path: "/{orgId}/checkout",
@@ -44,26 +40,6 @@ const createCheckoutSession = createRoute({
 				},
 			},
 			description: "Stripe checkout session created successfully",
-		},
-		401: {
-			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
-			},
-			description: "Unauthorized",
-		},
-		403: {
-			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
-			},
-			description: "Forbidden",
 		},
 	},
 });
@@ -164,36 +140,6 @@ const createPortalSession = createRoute({
 				},
 			},
 			description: "Stripe customer portal session created successfully",
-		},
-		401: {
-			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
-			},
-			description: "Unauthorized",
-		},
-		403: {
-			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
-			},
-			description: "Forbidden",
-		},
-		404: {
-			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
-			},
-			description: "No Stripe customer found",
 		},
 	},
 });

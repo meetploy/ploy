@@ -1,7 +1,6 @@
 "use client";
 
 import { CreditCard, Check, Loader2 } from "lucide-react";
-import { useState } from "react";
 
 import { Button } from "@/lib/components/button";
 import {
@@ -25,25 +24,25 @@ const PRO_FEATURES = [
 export default function BillingPage() {
 	const { selectedOrganization } = useDashboardContext();
 	const api = useApi();
-	const [isCheckoutLoading, setIsCheckoutLoading] = useState(false);
-	const [isPortalLoading, setIsPortalLoading] = useState(false);
 
 	const isPro = selectedOrganization?.plan === "pro";
 	const isFree = selectedOrganization?.plan === "free";
+
+	const checkoutMutation = api.useMutation("post", "/billing/{orgId}/checkout");
+	const portalMutation = api.useMutation("post", "/billing/{orgId}/portal");
 
 	const handleCheckout = async () => {
 		if (!selectedOrganization?.id) {
 			return;
 		}
 
-		setIsCheckoutLoading(true);
-		try {
-			const baseUrl = window.location.origin;
-			const currentPath = window.location.pathname;
-			const successUrl = `${baseUrl}${currentPath}?success=true`;
-			const cancelUrl = `${baseUrl}${currentPath}?canceled=true`;
+		const baseUrl = window.location.origin;
+		const currentPath = window.location.pathname;
+		const successUrl = `${baseUrl}${currentPath}?success=true`;
+		const cancelUrl = `${baseUrl}${currentPath}?canceled=true`;
 
-			const { data, error } = await api.POST("/billing/{orgId}/checkout", {
+		try {
+			const data = await checkoutMutation.mutateAsync({
 				params: {
 					path: {
 						orgId: selectedOrganization.id,
@@ -55,18 +54,11 @@ export default function BillingPage() {
 				},
 			});
 
-			if (error) {
-				console.error("Failed to create checkout session:", error);
-				return;
-			}
-
 			if (data?.url) {
 				window.location.href = data.url;
 			}
 		} catch (error) {
 			console.error("Failed to create checkout session:", error);
-		} finally {
-			setIsCheckoutLoading(false);
 		}
 	};
 
@@ -75,13 +67,12 @@ export default function BillingPage() {
 			return;
 		}
 
-		setIsPortalLoading(true);
-		try {
-			const baseUrl = window.location.origin;
-			const currentPath = window.location.pathname;
-			const returnUrl = `${baseUrl}${currentPath}`;
+		const baseUrl = window.location.origin;
+		const currentPath = window.location.pathname;
+		const returnUrl = `${baseUrl}${currentPath}`;
 
-			const { data, error } = await api.POST("/billing/{orgId}/portal", {
+		try {
+			const data = await portalMutation.mutateAsync({
 				params: {
 					path: {
 						orgId: selectedOrganization.id,
@@ -92,18 +83,11 @@ export default function BillingPage() {
 				},
 			});
 
-			if (error) {
-				console.error("Failed to create portal session:", error);
-				return;
-			}
-
 			if (data?.url) {
 				window.location.href = data.url;
 			}
 		} catch (error) {
 			console.error("Failed to create portal session:", error);
-		} finally {
-			setIsPortalLoading(false);
 		}
 	};
 
@@ -147,9 +131,9 @@ export default function BillingPage() {
 										onClick={handleManageSubscription}
 										variant="outline"
 										className="w-full"
-										disabled={isPortalLoading}
+										disabled={portalMutation.isPending}
 									>
-										{isPortalLoading && (
+										{portalMutation.isPending && (
 											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
 										)}
 										Manage Subscription
@@ -184,9 +168,9 @@ export default function BillingPage() {
 									<Button
 										onClick={handleCheckout}
 										className="w-full"
-										disabled={isCheckoutLoading}
+										disabled={checkoutMutation.isPending}
 									>
-										{isCheckoutLoading && (
+										{checkoutMutation.isPending && (
 											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
 										)}
 										Upgrade to Pro
