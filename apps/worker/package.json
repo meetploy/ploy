@@ -16,7 +16,7 @@
 		"dist/"
 	],
 	"scripts": {
-		"build": "tsc && resolve-tspaths",
+		"build": "NODE_ENV=production node build.mjs",
 		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --enable-source-maps --env-file=../../.env dist/index.js\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
@@ -31,5 +31,9 @@
 		"@ploy/logger": "workspace:*",
 		"@ploy/tools": "workspace:*",
 		"zod": "3.25.75"
+	},
+	"devDependencies": {
+		"esbuild": "^0.24.2",
+		"glob": "^11.0.0"
 	}
 }
