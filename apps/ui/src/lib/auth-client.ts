@@ -9,8 +9,10 @@ export function useAuthClient() {
 	const config = useAppConfig();
 
 	return useMemo(() => {
+		// Ensure apiUrl doesn't have trailing slash for OAuth compatibility
+		const normalizedApiUrl = config.apiUrl.replace(/\/$/, "");
 		return createAuthClient({
-			baseURL: config.apiUrl + "/auth",
+			baseURL: `${normalizedApiUrl}/auth`,
 			plugins: [passkeyClient()],
 		});
 	}, [config.apiUrl]);

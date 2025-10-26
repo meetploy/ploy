@@ -15,18 +15,22 @@ export interface AppConfig {
 }
 
 export function getConfig(): AppConfig {
-	const apiUrl = process.env.API_URL || "http://localhost:4002";
-	const uiUrl = process.env.UI_URL || "http://localhost:3002";
+	// Normalize URLs by removing trailing slashes for OAuth compatibility
+	const normalizeUrl = (url: string) => url.replace(/\/$/, "");
+
+	const apiUrl = normalizeUrl(process.env.API_URL || "http://localhost:4002");
+	const uiUrl = normalizeUrl(process.env.UI_URL || "http://localhost:3002");
+
 	return {
 		hosted: process.env.HOSTED === "true",
 		apiUrl,
-		apiBackendUrl: process.env.API_BACKEND_URL || apiUrl,
+		apiBackendUrl: normalizeUrl(process.env.API_BACKEND_URL || apiUrl),
 		githubUrl:
 			process.env.GITHUB_URL || "https://github.com/theopenco/llmgateway",
 		githubAppName: process.env.GITHUB_APP_NAME || "ploy-test",
 		discordUrl: process.env.DISCORD_URL || "https://discord.gg/gcqcZeYWEz",
 		twitterUrl: process.env.TWITTER_URL || "https://x.com/ploy",
-		docsUrl: process.env.DOCS_URL || "http://localhost:3005",
+		docsUrl: normalizeUrl(process.env.DOCS_URL || "http://localhost:3005"),
 		authCallbackUrl: process.env.AUTH_CALLBACK_URL || `${uiUrl}/dashboard`,
 		customDomain: process.env.CUSTOM_DOMAIN || "ploy.localtest.me",
 		posthogKey: process.env.POSTHOG_KEY,
