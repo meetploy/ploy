@@ -2,6 +2,7 @@ import type {
 	Organization as DbOrganization,
 	OrganizationStatus,
 	OrganizationPlan,
+	OrganizationRole,
 	Project as DbProject,
 	ProjectStatus,
 	ProjectVisibility,
@@ -31,7 +32,9 @@ type Serialize<T> = T extends Date
 		? { [K in keyof T]: Serialize<T[K]> }
 		: SerializeEnum<T>;
 
-export type Organization = Serialize<DbOrganization>;
+export type Organization = Serialize<DbOrganization> & {
+	userRole: `${OrganizationRole}`;
+};
 export type Project = Serialize<DbProject>;
 export type Repository = Serialize<DbRepository>;
 export type User = Serialize<DbUser> & { hasOrganization: boolean };

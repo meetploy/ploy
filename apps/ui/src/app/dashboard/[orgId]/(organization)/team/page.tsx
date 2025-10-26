@@ -38,7 +38,6 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/lib/components/select";
-import { toast } from "@/lib/components/sonner";
 import {
 	Table,
 	TableBody,
@@ -47,6 +46,7 @@ import {
 	TableHeader,
 	TableRow,
 } from "@/lib/components/table";
+import { toast } from "@/lib/components/use-toast";
 import { useDashboardContext } from "@/lib/dashboard-context";
 
 type Role = "owner" | "admin" | "developer" | "viewer";
@@ -85,7 +85,7 @@ const roleLabels: Record<Role, string> = {
 };
 
 export default function OrganizationTeam() {
-	const { selectedOrganization, session } = useDashboardContext();
+	const { selectedOrganization } = useDashboardContext();
 	const queryClient = useQueryClient();
 	const [isAddMemberOpen, setIsAddMemberOpen] = useState(false);
 	const [newMemberEmail, setNewMemberEmail] = useState("");
@@ -105,10 +105,7 @@ export default function OrganizationTeam() {
 		enabled: !!selectedOrganization?.id,
 	});
 
-	const currentUserMember = data?.members.find(
-		(m) => m.userId === session?.user?.id,
-	);
-	const currentUserRole = currentUserMember?.role;
+	const currentUserRole = selectedOrganization?.userRole;
 
 	const canManageMembers =
 		currentUserRole === "owner" || currentUserRole === "admin";
@@ -140,10 +137,17 @@ export default function OrganizationTeam() {
 			setIsAddMemberOpen(false);
 			setNewMemberEmail("");
 			setNewMemberRole("developer");
-			toast.success("Member added successfully");
+			toast({
+				title: "Success",
+				description: "Member added successfully",
+			});
 		},
 		onError: (error: Error) => {
-			toast.error(error.message);
+			toast({
+				title: "Error",
+				description: error.message,
+				variant: "destructive",
+			});
 		},
 	});
 
@@ -177,10 +181,17 @@ export default function OrganizationTeam() {
 			queryClient.invalidateQueries({
 				queryKey: ["organization-members", selectedOrganization?.id],
 			});
-			toast.success("Member role updated successfully");
+			toast({
+				title: "Success",
+				description: "Member role updated successfully",
+			});
 		},
 		onError: (error: Error) => {
-			toast.error(error.message);
+			toast({
+				title: "Error",
+				description: error.message,
+				variant: "destructive",
+			});
 		},
 	});
 
@@ -204,16 +215,27 @@ export default function OrganizationTeam() {
 			queryClient.invalidateQueries({
 				queryKey: ["organization-members", selectedOrganization?.id],
 			});
-			toast.success("Member removed successfully");
+			toast({
+				title: "Success",
+				description: "Member removed successfully",
+			});
 		},
 		onError: (error: Error) => {
-			toast.error(error.message);
+			toast({
+				title: "Error",
+				description: error.message,
+				variant: "destructive",
+			});
 		},
 	});
 
 	const handleAddMember = () => {
 		if (!newMemberEmail) {
-			toast.error("Please enter an email address");
+			toast({
+				title: "Error",
+				description: "Please enter an email address",
+				variant: "destructive",
+			});
 			return;
 		}
 		addMemberMutation.mutate({ email: newMemberEmail, role: newMemberRole });
@@ -380,58 +402,57 @@ export default function OrganizationTeam() {
 											</TableCell>
 											{canManageMembers && (
 												<TableCell>
-													{canModifyMember(member) &&
-														member.userId !== session?.user?.id && (
-															<DropdownMenu>
-																<DropdownMenuTrigger asChild>
-																	<Button variant="ghost" size="icon">
-																		<MoreHorizontal className="h-4 w-4" />
-																	</Button>
-																</DropdownMenuTrigger>
-																<DropdownMenuContent align="end">
-																	<DropdownMenuItem
-																		onClick={() => {
-																			const newRole = prompt(
-																				"Select role: owner, admin, developer, viewer",
-																				member.role,
-																			);
-																			if (
-																				newRole &&
-																				[
-																					"owner",
-																					"admin",
-																					"developer",
-																					"viewer",
-																				].includes(newRole)
-																			) {
-																				updateMemberMutation.mutate({
-																					memberId: member.id,
-																					role: newRole as Role,
-																				});
-																			}
-																		}}
-																	>
-																		<UserCog className="mr-2 h-4 w-4" />
-																		Change Role
-																	</DropdownMenuItem>
-																	<DropdownMenuItem
-																		className="text-destructive"
-																		onClick={() => {
-																			if (
-																				confirm(
-																					`Are you sure you want to remove ${member.user.name || member.user.email}?`,
-																				)
-																			) {
-																				removeMemberMutation.mutate(member.id);
-																			}
-																		}}
-																	>
-																		<Trash2 className="mr-2 h-4 w-4" />
-																		Remove
-																	</DropdownMenuItem>
-																</DropdownMenuContent>
-															</DropdownMenu>
-														)}
+													{canModifyMember(member) && (
+														<DropdownMenu>
+															<DropdownMenuTrigger asChild>
+																<Button variant="ghost" size="icon">
+																	<MoreHorizontal className="h-4 w-4" />
+																</Button>
+															</DropdownMenuTrigger>
+															<DropdownMenuContent align="end">
+																<DropdownMenuItem
+																	onClick={() => {
+																		const newRole = prompt(
+																			"Select role: owner, admin, developer, viewer",
+																			member.role,
+																		);
+																		if (
+																			newRole &&
+																			[
+																				"owner",
+																				"admin",
+																				"developer",
+																				"viewer",
+																			].includes(newRole)
+																		) {
+																			updateMemberMutation.mutate({
+																				memberId: member.id,
+																				role: newRole as Role,
+																			});
+																		}
+																	}}
+																>
+																	<UserCog className="mr-2 h-4 w-4" />
+																	Change Role
+																</DropdownMenuItem>
+																<DropdownMenuItem
+																	className="text-destructive"
+																	onClick={() => {
+																		if (
+																			confirm(
+																				`Are you sure you want to remove ${member.user.name || member.user.email}?`,
+																			)
+																		) {
+																			removeMemberMutation.mutate(member.id);
+																		}
+																	}}
+																>
+																	<Trash2 className="mr-2 h-4 w-4" />
+																	Remove
+																</DropdownMenuItem>
+															</DropdownMenuContent>
+														</DropdownMenu>
+													)}
 												</TableCell>
 											)}
 										</TableRow>

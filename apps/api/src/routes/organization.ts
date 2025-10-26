@@ -23,6 +23,7 @@ const organizationSchema = z.object({
 	name: z.string(),
 	status: z.enum(["active", "inactive", "deleted"]),
 	plan: z.enum(["free", "pro"]),
+	userRole: z.nativeEnum(OrganizationRole),
 });
 
 const organizationMemberSchema = z.object({
@@ -319,7 +320,10 @@ organization.openapi(createOrganization, async (c) => {
 	});
 
 	return c.json({
-		organization: newOrganization,
+		organization: {
+			...newOrganization,
+			userRole: OrganizationRole.OWNER,
+		},
 	});
 });
 
@@ -429,7 +433,10 @@ organization.openapi(updateOrganization, async (c) => {
 
 	return c.json({
 		message: "Organization updated successfully",
-		organization: updatedOrganization,
+		organization: {
+			...updatedOrganization,
+			userRole: userOrganization.role,
+		},
 	});
 });
 

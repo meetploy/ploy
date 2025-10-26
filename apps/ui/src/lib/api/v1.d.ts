@@ -1805,6 +1805,8 @@ export interface paths {
                                 status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 plan: "free" | "pro";
+                                /** @enum {string} */
+                                userRole: "owner" | "admin" | "developer" | "viewer";
                             }[];
                         };
                     };
@@ -1843,6 +1845,8 @@ export interface paths {
                                 status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 plan: "free" | "pro";
+                                /** @enum {string} */
+                                userRole: "owner" | "admin" | "developer" | "viewer";
                             };
                         };
                     };
@@ -2010,6 +2014,8 @@ export interface paths {
                                 status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 plan: "free" | "pro";
+                                /** @enum {string} */
+                                userRole: "owner" | "admin" | "developer" | "viewer";
                             };
                         };
                     };
@@ -2033,6 +2039,192 @@ export interface paths {
                     content: {
                         "application/json": {
                             message: string;
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/orgs/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of organization members */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            members: {
+                                id: string;
+                                userId: string;
+                                organizationId: string;
+                                /** @enum {string} */
+                                role: "owner" | "admin" | "developer" | "viewer";
+                                createdAt: string;
+                                updatedAt: string;
+                                user: {
+                                    id: string;
+                                    name: string | null;
+                                    email: string;
+                                    image: string | null;
+                                };
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** Format: email */
+                        email: string;
+                        /** @enum {string} */
+                        role: "owner" | "admin" | "developer" | "viewer";
+                    };
+                };
+            };
+            responses: {
+                /** @description Member added successfully */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            member: {
+                                id: string;
+                                userId: string;
+                                organizationId: string;
+                                /** @enum {string} */
+                                role: "owner" | "admin" | "developer" | "viewer";
+                                createdAt: string;
+                                updatedAt: string;
+                                user: {
+                                    id: string;
+                                    name: string | null;
+                                    email: string;
+                                    image: string | null;
+                                };
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{id}/members/{memberId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    memberId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Member removed successfully */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    memberId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        role: "owner" | "admin" | "developer" | "viewer";
+                    };
+                };
+            };
+            responses: {
+                /** @description Member role updated successfully */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            member: {
+                                id: string;
+                                userId: string;
+                                organizationId: string;
+                                /** @enum {string} */
+                                role: "owner" | "admin" | "developer" | "viewer";
+                                createdAt: string;
+                                updatedAt: string;
+                                user: {
+                                    id: string;
+                                    name: string | null;
+                                    email: string;
+                                    image: string | null;
+                                };
+                            };
                         };
                     };
                 };
