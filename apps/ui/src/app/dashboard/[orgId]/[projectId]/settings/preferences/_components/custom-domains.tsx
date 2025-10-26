@@ -1,9 +1,10 @@
 "use client";
 
-import { Trash2, Plus, Info, AlertCircle, Crown } from "lucide-react";
+import { Trash2, Plus, Info, AlertCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { ProPlanRequiredCard } from "@/components/shared/pro-plan-required-card";
 import { Alert, AlertDescription, AlertTitle } from "@/lib/components/alert";
 import { Button } from "@/lib/components/button";
 import {
@@ -31,6 +32,7 @@ interface CustomDomain {
 
 interface CustomDomainsSettingsProps {
 	projectId: string;
+	orgId: string;
 	initialDomains: CustomDomain[];
 	defaultBranch: string;
 	customDomainTarget: string;
@@ -39,6 +41,7 @@ interface CustomDomainsSettingsProps {
 
 export function CustomDomainsSettings({
 	projectId,
+	orgId,
 	initialDomains,
 	defaultBranch,
 	customDomainTarget,
@@ -166,14 +169,11 @@ export function CustomDomainsSettings({
 	return (
 		<div className="space-y-4">
 			{!isProPlan && (
-				<Alert>
-					<Crown className="h-4 w-4" />
-					<AlertTitle>Pro Plan Required</AlertTitle>
-					<AlertDescription>
-						Custom domains are available on the Pro plan. Upgrade your
-						organization to add custom domains to your projects.
-					</AlertDescription>
-				</Alert>
+				<ProPlanRequiredCard
+					orgId={orgId}
+					feature="Custom domains"
+					description="Custom domains are available on the Pro plan. Upgrade your organization to add custom domains to your projects."
+				/>
 			)}
 
 			{domains.length === 0 ? (
