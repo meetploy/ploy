@@ -7,6 +7,7 @@ import { PostHogProvider } from "posthog-js/react";
 import { useMemo, useEffect } from "react";
 
 import { Toaster } from "@/lib/components/toaster";
+import { toast } from "@/lib/components/use-toast";
 import { AppConfigProvider } from "@/lib/config";
 
 import type { AppConfig } from "@/lib/config-server";
@@ -27,6 +28,17 @@ export function Providers({ children, config }: ProvidersProps) {
 						refetchOnWindowFocus: false,
 						staleTime: 5 * 60 * 1000, // 5 minutes
 						retry: false,
+					},
+					mutations: {
+						onError: (error: any) => {
+							const errorMessage =
+								error?.error?.message ||
+								error?.message ||
+								(error instanceof Error
+									? error.message
+									: "An unknown error occurred.");
+							toast({ title: errorMessage, variant: "destructive" });
+						},
 					},
 				},
 			}),

@@ -116,13 +116,6 @@ export default function OrganizationTeam() {
 				description: "Member added successfully",
 			});
 		},
-		onError: (error: any) => {
-			const errorMessage =
-				error?.error?.message ||
-				error?.message ||
-				(error instanceof Error ? error.message : "An unknown error occurred.");
-			toast({ title: errorMessage, variant: "destructive" });
-		},
 	});
 
 	const updateMemberMutation = api.useMutation(
@@ -141,15 +134,6 @@ export default function OrganizationTeam() {
 					title: "Success",
 					description: "Member role updated successfully",
 				});
-			},
-			onError: (error: any) => {
-				const errorMessage =
-					error?.error?.message ||
-					error?.message ||
-					(error instanceof Error
-						? error.message
-						: "An unknown error occurred.");
-				toast({ title: errorMessage, variant: "destructive" });
 			},
 		},
 	);
@@ -170,15 +154,6 @@ export default function OrganizationTeam() {
 					title: "Success",
 					description: "Member removed successfully",
 				});
-			},
-			onError: (error: any) => {
-				const errorMessage =
-					error?.error?.message ||
-					error?.message ||
-					(error instanceof Error
-						? error.message
-						: "An unknown error occurred.");
-				toast({ title: errorMessage, variant: "destructive" });
 			},
 		},
 	);

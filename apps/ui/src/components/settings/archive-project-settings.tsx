@@ -50,13 +50,6 @@ export function ArchiveProjectSettings({
 			// Redirect to organization dashboard
 			router.push(`/dashboard/${orgId}`);
 		},
-		onError: () => {
-			toast({
-				title: "Error",
-				description: "Failed to archive the project. Please try again.",
-				variant: "destructive",
-			});
-		},
 	});
 
 	const handleArchiveProject = async () => {
