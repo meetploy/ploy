@@ -13,6 +13,7 @@
 		"clean:node_modules": "find . -type d -name \"node_modules\" -exec rm -rf {} +",
 		"dev": "pnpm build:core && turbo run dev",
 		"format": "turbo run format 2>&1",
+		"generate": "turbo run generate",
 		"postinstall": "husky",
 		"lint": "turbo run lint",
 		"migrate": "pnpm --filter db migrate",

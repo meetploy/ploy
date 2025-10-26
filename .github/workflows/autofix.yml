@@ -14,8 +14,9 @@ jobs:
         with:
           token: ${{ secrets.GH_TOKEN }}
           format-command: |
-            CHANGED_MIGRATIONS=$(git diff --name-only origin/main HEAD -- 'packages/db/migrations/*.sql' | wc -l)
-            if [ "$CHANGED_MIGRATIONS" -gt 1 ]; then
+            changed_migrations=$(git diff --name-only origin/main HEAD -- 'packages/db/migrations/*.sql' | wc -l)
+            echo "Changed migrations: $changed_migrations"
+            if [ "$changed_migrations" -gt 1 ]; then
               git restore --source=origin/main packages/db/migrations/
             fi
-            pnpm migrations && pnpm format
+            pnpm migrations && pnpm generate && pnpm format
