@@ -41,7 +41,6 @@ const worker :Workerd.Worker = (
   bindings = [
     (name = "files", service = "files"),
     (name = "loader", workerLoader = ()),
-    (name = "config", json = "{\"hideHtmlExtension\": true}"),
     (name = "internal", service = "internal"),
     (name = "tail", service = "log"),
     (name = "memoryCache", memoryCache = (

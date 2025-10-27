@@ -61,11 +61,9 @@ export default {
 		let deployment: ResolvedDeployment | null;
 		try {
 			// Cache the deployment resolution for 5 seconds
-			console.log("🔄 Resolving deployment for host:", host);
 			deployment = await env.memoryCache.read(
 				`deployment:${host}`,
 				async () => {
-					console.log("❌ Cache miss, resolving deployment for host:", host);
 					const resolved = await resolveDeployment(host, env.internal);
 					return {
 						value: resolved,
