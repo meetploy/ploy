@@ -5,6 +5,7 @@ import { Webhooks } from "@octokit/webhooks";
 import { createPendingDeployment } from "@/services/deployment.js";
 
 import {
+	and,
 	db,
 	DeploymentStatus,
 	eq,
@@ -653,6 +654,14 @@ githubWebhook.post("/webhook", async (c) => {
 						// Extract commit message from the head commit
 						const commitMessage = pushPayload.head_commit?.message || null;
 
+						// Check if this commit is part of an open PR
+						const prNumber = await findPullRequestForCommit(
+							octokit,
+							owner,
+							repo,
+							commitSha,
+						);
+
 						// Create pending deployment
 						deploymentId = await createPendingDeployment(
 							project.id,
@@ -660,6 +669,7 @@ githubWebhook.post("/webhook", async (c) => {
 							branch,
 							project.deploymentUrl,
 							commitMessage,
+							prNumber,
 						);
 
 						// Create pending status check
@@ -670,14 +680,6 @@ githubWebhook.post("/webhook", async (c) => {
 							commitSha,
 							"pending",
 							"Deploying documentation...",
-						);
-
-						// Check if this commit is part of an open PR and create/update comment
-						const prNumber = await findPullRequestForCommit(
-							octokit,
-							owner,
-							repo,
-							commitSha,
 						);
 
 						if (prNumber) {
@@ -777,8 +779,13 @@ githubWebhook.post("/webhook", async (c) => {
 					deliveryId,
 				});
 
-				// Only handle opened and reopened actions
-				if (action !== "opened" && action !== "reopened") {
+				// Only handle opened, reopened, synchronize, and closed actions
+				if (
+					action !== "opened" &&
+					action !== "reopened" &&
+					action !== "synchronize" &&
+					action !== "closed"
+				) {
 					logger.debug("Skipping pull_request event for action", { action });
 					break;
 				}
@@ -838,6 +845,27 @@ githubWebhook.post("/webhook", async (c) => {
 					break;
 				}
 
+				// Handle PR closure - update all deployments for this branch to clear PR number
+				if (action === "closed") {
+					await db
+						.update(tables.deployment)
+						.set({ prNumber: null })
+						.where(
+							and(
+								eq(tables.deployment.projectId, project.id),
+								eq(tables.deployment.branch, branch),
+								eq(tables.deployment.prNumber, prNumber),
+							),
+						);
+
+					logger.info("Cleared PR number from deployments on PR close", {
+						repositoryId,
+						prNumber,
+						branch,
+					});
+					break;
+				}
+
 				// Look for the most recent deployment for this branch and commit
 				const existingDeployment = await db.query.deployment.findFirst({
 					where: {
@@ -855,6 +883,19 @@ githubWebhook.post("/webhook", async (c) => {
 				});
 
 				if (existingDeployment) {
+					// Update PR number if not set
+					if (!existingDeployment.prNumber) {
+						await db
+							.update(tables.deployment)
+							.set({ prNumber })
+							.where(eq(tables.deployment.id, existingDeployment.id));
+
+						logger.info("Updated deployment with PR number", {
+							deploymentId: existingDeployment.id,
+							prNumber,
+						});
+					}
+
 					const customDomainSuffix =
 						process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
 					const shortCommitSha = commitSha.substring(0, 7);
@@ -886,7 +927,7 @@ githubWebhook.post("/webhook", async (c) => {
 					);
 
 					logger.info(
-						"Created PR comment for existing deployment on PR opened/reopened",
+						"Created PR comment for existing deployment on PR opened/reopened/synchronize",
 						{
 							repositoryId,
 							prNumber,
@@ -898,7 +939,7 @@ githubWebhook.post("/webhook", async (c) => {
 					);
 				} else {
 					logger.debug(
-						"No existing deployment found for PR opened/reopened event",
+						"No existing deployment found for PR opened/reopened/synchronize event",
 						{
 							repositoryId,
 							prNumber,

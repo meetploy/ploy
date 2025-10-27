@@ -272,6 +272,17 @@ export default function DeploymentsPage() {
 												<GitBranch className="h-3 w-3" />
 												{deployment.branch}
 											</span>
+											{deployment.prNumber && deployment.repository && (
+												<a
+													href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
+													target="_blank"
+													rel="noopener noreferrer"
+													className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
+													onClick={(e) => e.stopPropagation()}
+												>
+													PR #{deployment.prNumber}
+												</a>
+											)}
 										</div>
 										{deployment.commitMessage && (
 											<p className="mt-2 text-sm text-muted-foreground truncate max-w-2xl">

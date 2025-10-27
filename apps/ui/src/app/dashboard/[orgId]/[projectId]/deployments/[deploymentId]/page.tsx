@@ -381,6 +381,21 @@ export default function DeploymentDetailPage() {
 									<span className="text-sm">{deployment.commitMessage}</span>
 								</div>
 							)}
+							{deployment.prNumber && deployment.repository && (
+								<div className="flex justify-between">
+									<span className="text-sm text-muted-foreground">
+										Pull Request:
+									</span>
+									<a
+										href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
+										target="_blank"
+										rel="noopener noreferrer"
+										className="text-sm text-purple-600 dark:text-purple-400 hover:underline"
+									>
+										#{deployment.prNumber}
+									</a>
+								</div>
+							)}
 							<div className="flex justify-between">
 								<span className="text-sm text-muted-foreground">Started:</span>
 								<span className="text-sm">

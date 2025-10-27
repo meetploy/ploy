@@ -1330,6 +1330,7 @@ export interface paths {
                                 commitSha: string;
                                 commitMessage: string | null;
                                 branch: string;
+                                prNumber: number | null;
                                 /** @enum {string} */
                                 status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure" | "timeout";
                                 errorMessage: string | null;
@@ -1406,6 +1407,7 @@ export interface paths {
                                 commitSha: string;
                                 commitMessage: string | null;
                                 branch: string;
+                                prNumber: number | null;
                                 /** @enum {string} */
                                 status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure" | "timeout";
                                 errorMessage: string | null;
