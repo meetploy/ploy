@@ -39,6 +39,12 @@ interface DashboardContentProps {
 		commitSha: string;
 		commitMessage: string | null;
 		createdAt: string;
+		prNumber?: number | null;
+		repository?: {
+			id: string;
+			name: string;
+			fullName: string;
+		} | null;
 	}> | null;
 }
 

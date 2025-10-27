@@ -552,6 +552,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 			commitSha: deployment.commitSha,
 			commitMessage: deployment.commitMessage,
 			branch: deployment.branch,
+			prNumber: deployment.prNumber,
 			status: DeploymentStatus.PENDING,
 			url: deploymentUrl,
 		})
