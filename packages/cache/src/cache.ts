@@ -104,6 +104,8 @@ interface SWRCacheEntry<T> {
 	cachedAt: number;
 }
 
+const inflightRequests = new Map<string, Promise<any>>();
+
 export async function getSWRCache<T>(
 	key: string,
 	factory: () => Promise<T>,
@@ -128,22 +130,35 @@ export async function getSWRCache<T>(
 			}
 
 			if (age < options.freshSeconds + options.staleSeconds) {
-				void refreshSWRCache(
-					key,
-					factory,
-					options.freshSeconds + options.staleSeconds,
-				);
+				if (!inflightRequests.has(key)) {
+					void refreshSWRCache(
+						key,
+						factory,
+						options.freshSeconds + options.staleSeconds,
+					);
+				}
 				return entry.data;
 			}
 		}
 
-		const freshData = await factory();
-		await setSWRCache(
-			key,
-			freshData,
-			options.freshSeconds + options.staleSeconds,
-		);
-		return freshData;
+		if (inflightRequests.has(key)) {
+			return await inflightRequests.get(key);
+		}
+
+		const promise = factory();
+		inflightRequests.set(key, promise);
+
+		try {
+			const freshData = await promise;
+			await setSWRCache(
+				key,
+				freshData,
+				options.freshSeconds + options.staleSeconds,
+			);
+			return freshData;
+		} finally {
+			inflightRequests.delete(key);
+		}
 	} catch (error) {
 		logger.error("Error in SWR cache:", error as Error);
 		return await factory();
@@ -176,5 +191,7 @@ async function refreshSWRCache<T>(
 		await setSWRCache(key, freshData, expirationSeconds);
 	} catch (error) {
 		logger.error("Error refreshing SWR cache:", error as Error);
+	} finally {
+		inflightRequests.delete(key);
 	}
 }
