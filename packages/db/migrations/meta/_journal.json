@@ -85,6 +85,13 @@
       "when": 1761497061219,
       "tag": "1761497061_perpetual_eddie_brock",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1761524336553,
+      "tag": "1761524336_lethal_wendigo",
+      "breakpoints": true
     }
   ]
 }
