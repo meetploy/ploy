@@ -131,6 +131,12 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 		return c.json({ success: true });
 	} catch (error) {
 		if (error instanceof HTTPException) {
+			if (error.message?.includes("not found")) {
+				logger.warn("Deployment not found during log ingestion", { url });
+				throw new HTTPException(404, {
+					message: "Deployment not found",
+				});
+			}
 			logger.error("HTTPException during log ingestion", {
 				url,
 				status: error.status,
