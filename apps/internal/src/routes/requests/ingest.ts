@@ -50,7 +50,8 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 
 	try {
 		// Resolve deployment from URL
-		const { deploymentId } = await resolveDeployment(payload.url);
+		const host = new URL(payload.url).host;
+		const { deploymentId } = await resolveDeployment(host);
 
 		// Extract path from URL
 		const parsedUrl = new URL(payload.url);

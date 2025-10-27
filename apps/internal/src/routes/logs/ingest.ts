@@ -98,7 +98,8 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 
 	try {
 		// Resolve deployment from URL
-		const { deploymentId } = await resolveDeployment(url);
+		const host = new URL(url).hostname;
+		const { deploymentId } = await resolveDeployment(host);
 
 		// Extract user-agent from request headers
 		const userAgent = event.event?.request?.headers?.["user-agent"];

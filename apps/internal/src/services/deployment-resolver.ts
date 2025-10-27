@@ -29,19 +29,9 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	customDomainId?: string;
 	environmentVariables?: Record<string, string>;
 }> {
-	// Extract hostname from URL if it's a full URL
-	let hostname: string;
-	try {
-		const parsedUrl = new URL(url);
-		hostname = parsedUrl.hostname;
-	} catch {
-		// If it's not a valid URL, assume it's already a hostname
-		hostname = url;
-	}
-
 	// Check if this is a custom domain first (before stripping the platform domain)
 	const customDomainRecord = await db.query.customDomain.findFirst({
-		where: { domain: hostname.toLowerCase() },
+		where: { domain: url.toLowerCase() },
 	});
 
 	if (customDomainRecord) {
@@ -76,7 +66,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 
 		if (!project) {
 			logger.error("Project not found for custom domain", {
-				domain: hostname,
+				domain: url,
 			});
 			throw new HTTPException(404, {
 				message: "Project not found",
@@ -102,14 +92,15 @@ async function resolveDeploymentUncached(url: string): Promise<{
 
 	// Strip custom domain suffix if present
 	const customDomain = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-	if (customDomain && hostname.endsWith(`.${customDomain}`)) {
-		hostname = hostname.slice(0, -customDomain.length - 1);
+	if (customDomain && url.endsWith(`.${customDomain}`)) {
+		// eslint-disable-next-line no-param-reassign
+		url = url.slice(0, -customDomain.length - 1);
 	}
 
 	// Check for branch format first (---) then SHA format (--)
-	if (hostname.includes("---")) {
+	if (url.includes("---")) {
 		// Branch-based lookup: baseurl---branch
-		const parts = hostname.split("---");
+		const parts = url.split("---");
 		const baseUrl = parts[0]!;
 		const branchName = parts[1]!;
 
@@ -148,10 +139,10 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			projectKind: project.kind,
 			environmentVariables,
 		};
-	} else if (hostname.includes("--")) {
+	} else if (url.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
 		const deployment = await db.query.deployment.findFirst({
-			where: { url: hostname, status: DeploymentStatus.SUCCESS },
+			where: { url: url, status: DeploymentStatus.SUCCESS },
 		});
 
 		if (!deployment) {
@@ -183,11 +174,11 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	} else {
 		// exact format; production deployment - use latestDeploymentId
 		const project = await db.query.project.findFirst({
-			where: { deploymentUrl: hostname },
+			where: { deploymentUrl: url },
 		});
 
 		if (!project) {
-			logger.warn("Project not found for hostname", { hostname });
+			logger.warn("Project not found for hostname", { hostname: url });
 			throw new HTTPException(404, {
 				message: "Project not found",
 			});
@@ -217,6 +208,13 @@ export async function resolveDeployment(url: string): Promise<{
 	customDomainId?: string;
 	environmentVariables?: Record<string, string>;
 }> {
+	try {
+		const _ = new URL("https://" + url);
+	} catch {
+		throw new HTTPException(400, {
+			message: "Invalid URL for resolve deployment, expects hostname",
+		});
+	}
 	return await getSWRCache(
 		`deployment-resolver:${url.toLowerCase()}`,
 		() => resolveDeploymentUncached(url),
