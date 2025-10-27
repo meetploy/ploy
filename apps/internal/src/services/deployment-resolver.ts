@@ -112,7 +112,7 @@ export async function resolveDeployment(url: string): Promise<{
 
 		if (!deployment) {
 			throw new HTTPException(404, {
-				message: "No successful deployment found for this branch",
+				message: "Deployment not found",
 			});
 		}
 
