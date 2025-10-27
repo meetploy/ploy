@@ -464,6 +464,11 @@ export function DashboardContent({
 															<span className="text-xs font-mono text-muted-foreground">
 																{deployment.commitSha.substring(0, 7)}
 															</span>
+															{deployment.prNumber && deployment.repository && (
+																<span className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
+																	PR #{deployment.prNumber}
+																</span>
+															)}
 														</div>
 														<span className="text-xs text-muted-foreground whitespace-nowrap ml-2">
 															{formatDistanceToNow(
