@@ -2,6 +2,7 @@
 
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { Button } from "@/lib/components/button";
 import {
@@ -13,7 +14,6 @@ import {
 } from "@/lib/components/card";
 import { Input } from "@/lib/components/input";
 import { Label } from "@/lib/components/label";
-import { toast } from "@/lib/components/use-toast";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
@@ -24,7 +24,7 @@ export default function PreferencesPage() {
 		selectedOrganization?.name || "",
 	);
 
-	const updateOrgMutation = api.useMutation("patch", "/organization/{id}");
+	const updateOrgMutation = api.useMutation("patch", "/orgs/{id}");
 
 	const handleSave = async () => {
 		if (!selectedOrganization?.id) {
