@@ -268,6 +268,50 @@ async function performDeployment(
 		});
 	}
 
+	if (ployConfig?.base) {
+		logger.info("Updating project base path from ploy.yaml", {
+			base: ployConfig.base,
+		});
+
+		// Update the project base in the database
+		await db
+			.update(tables.project)
+			.set({
+				base: ployConfig.base,
+			})
+			.where(eq(tables.project.id, projectId));
+	}
+
+	if (ployConfig?.monorepo !== undefined) {
+		logger.info("Updating project monorepo flag from ploy.yaml", {
+			monorepo: ployConfig.monorepo,
+		});
+
+		// Update the project monorepo flag in the database
+		await db
+			.update(tables.project)
+			.set({
+				monorepo: ployConfig.monorepo,
+			})
+			.where(eq(tables.project.id, projectId));
+	}
+
+	// Fetch the project to get the base path and monorepo flag
+	const project = await db.query.project.findFirst({
+		where: {
+			id: {
+				eq: projectId,
+			},
+		},
+	});
+
+	if (!project) {
+		throw new Error(`Project not found: ${projectId}`);
+	}
+
+	const basePath = project.base || undefined;
+	const isMonorepo = project.monorepo;
+
 	// Fetch environment variables for the project
 	const environmentVariablesRecords =
 		await db.query.environmentVariable.findMany({
@@ -298,6 +342,8 @@ async function performDeployment(
 		commitSha,
 		customBuildCommand,
 		customOutDir,
+		basePath,
+		isMonorepo,
 	});
 
 	const buildResult = await buildDynamic(
@@ -308,6 +354,8 @@ async function performDeployment(
 		effectiveProjectKind,
 		customBuildCommand,
 		customOutDir,
+		basePath,
+		isMonorepo,
 	);
 
 	if (!buildResult.success) {

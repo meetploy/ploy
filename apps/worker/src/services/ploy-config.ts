@@ -9,6 +9,8 @@ export interface PloyConfig {
 	kind?: "nextjs" | "static";
 	build?: string;
 	out?: string;
+	base?: string;
+	monorepo?: boolean;
 }
 
 export async function readPloyConfig(
@@ -68,6 +70,28 @@ export async function readPloyConfig(
 						out: config.out,
 					});
 					throw new Error("Out path cannot contain '..'");
+				}
+			}
+
+			// Validate base path is relative if provided
+			if (config.base) {
+				// Normalize the path (remove trailing slash)
+				config.base = config.base.replace(/\/+$/, "");
+
+				// Check if it's an absolute path
+				if (config.base.startsWith("/")) {
+					logger.error("ploy.yaml: base path must be relative, not absolute", {
+						base: config.base,
+					});
+					throw new Error("Base path must be relative, not absolute");
+				}
+
+				// Check for path traversal attempts
+				if (config.base.includes("..")) {
+					logger.error("ploy.yaml: base path cannot contain '..'", {
+						base: config.base,
+					});
+					throw new Error("Base path cannot contain '..'");
 				}
 			}
 
