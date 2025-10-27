@@ -97,6 +97,10 @@ const PROJECT_SETTINGS = [
 		label: "Preferences",
 	},
 	{
+		href: "settings/domains",
+		label: "Custom Domains",
+	},
+	{
 		href: "settings/variables",
 		label: "Variables",
 	},
