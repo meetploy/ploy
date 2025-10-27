@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -20,11 +21,17 @@ import { useApi } from "@/lib/fetch-client";
 export default function PreferencesPage() {
 	const { selectedOrganization } = useDashboardContext();
 	const api = useApi();
+	const queryClient = useQueryClient();
 	const [organizationName, setOrganizationName] = useState(
 		selectedOrganization?.name || "",
 	);
 
-	const updateOrgMutation = api.useMutation("patch", "/orgs/{id}");
+	const updateOrgMutation = api.useMutation("patch", "/orgs/{id}", {
+		onSuccess: () => {
+			const queryKey = api.queryOptions("get", "/orgs").queryKey;
+			void queryClient.invalidateQueries({ queryKey });
+		},
+	});
 
 	const handleSave = async () => {
 		if (!selectedOrganization?.id) {
@@ -55,7 +62,7 @@ export default function PreferencesPage() {
 		}
 	};
 
-	const hasChanges = organizationName !== selectedOrganization?.name;
+	const hasChanges = organizationName.trim() !== selectedOrganization?.name;
 
 	return (
 		<div className="flex flex-col">
