@@ -1,3 +1,5 @@
+import { Inter } from "next/font/google";
+
 // eslint-disable-next-line import/order
 import "./globals.css";
 
@@ -6,6 +8,12 @@ import { getConfig } from "@/lib/config-server";
 
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+
+const inter = Inter({
+	subsets: ["latin"],
+	variable: "--font-sans",
+	display: "swap",
+});
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +47,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 
 	return (
 		<html lang="en" suppressHydrationWarning>
-			<body className="min-h-screen font-sans antialiased">
+			<body className={`${inter.variable} min-h-screen font-sans antialiased`}>
 				<Providers config={config}>{children}</Providers>
 			</body>
 		</html>
