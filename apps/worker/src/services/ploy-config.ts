@@ -45,7 +45,7 @@ export async function readPloyConfig(
 
 			// Validate that build command is provided for static kind
 			if (config.kind === "static" && !config.build) {
-				logger.error(
+				logger.warn(
 					"ploy.yaml: build command is required when kind is 'static'",
 				);
 				throw new Error("Build command is required when kind is 'static'");
@@ -58,7 +58,7 @@ export async function readPloyConfig(
 
 				// Check if it's an absolute path
 				if (config.out.startsWith("/")) {
-					logger.error("ploy.yaml: out path must be relative, not absolute", {
+					logger.warn("ploy.yaml: out path must be relative, not absolute", {
 						out: config.out,
 					});
 					throw new Error("Out path must be relative, not absolute");
@@ -66,7 +66,7 @@ export async function readPloyConfig(
 
 				// Check for path traversal attempts
 				if (config.out.includes("..")) {
-					logger.error("ploy.yaml: out path cannot contain '..'", {
+					logger.warn("ploy.yaml: out path cannot contain '..'", {
 						out: config.out,
 					});
 					throw new Error("Out path cannot contain '..'");
@@ -80,7 +80,7 @@ export async function readPloyConfig(
 
 				// Check if it's an absolute path
 				if (config.base.startsWith("/")) {
-					logger.error("ploy.yaml: base path must be relative, not absolute", {
+					logger.warn("ploy.yaml: base path must be relative, not absolute", {
 						base: config.base,
 					});
 					throw new Error("Base path must be relative, not absolute");
@@ -88,7 +88,7 @@ export async function readPloyConfig(
 
 				// Check for path traversal attempts
 				if (config.base.includes("..")) {
-					logger.error("ploy.yaml: base path cannot contain '..'", {
+					logger.warn("ploy.yaml: base path cannot contain '..'", {
 						base: config.base,
 					});
 					throw new Error("Base path cannot contain '..'");
@@ -113,7 +113,7 @@ export async function readPloyConfig(
 		}
 
 		// For other errors, log and rethrow
-		logger.error("Error reading ploy.yaml", { error });
+		logger.warn("Error reading ploy.yaml", { error });
 		throw error;
 	}
 }
