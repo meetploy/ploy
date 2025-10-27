@@ -1241,6 +1241,11 @@ export async function processPendingDeployments(): Promise<void> {
 
 let isWorkerRunning = false;
 let shouldStop = false;
+let isShuttingDown = false;
+
+export function getIsShuttingDown(): boolean {
+	return isShuttingDown;
+}
 let minutelyIntervalId: NodeJS.Timeout | null = null;
 let aggregatedIntervalId: NodeJS.Timeout | null = null;
 let timeoutCheckIntervalId: NodeJS.Timeout | null = null;
@@ -1258,6 +1263,7 @@ async function cancelRunningBuilds(): Promise<void> {
 		count: runningDeployments.size,
 	});
 
+	isShuttingDown = true;
 	killAllActiveProcesses();
 
 	const deploymentsToCancel = Array.from(runningDeployments.values());

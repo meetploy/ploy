@@ -1,5 +1,7 @@
 import { spawn } from "child_process";
 
+import { getIsShuttingDown } from "@/worker.js";
+
 import { db, DeploymentLogLevel, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
@@ -16,6 +18,7 @@ interface ExecStreamResult {
 	stdout: string;
 	stderr: string;
 	exitCode: number;
+	isShutdown?: boolean;
 }
 
 const activeProcesses = new Map<string, ChildProcess>();
@@ -126,10 +129,21 @@ export async function execStream(
 			if (deploymentId) {
 				activeProcesses.delete(deploymentId);
 			}
+
+			const isRsyncShutdownError =
+				(code === 19 || code === 20) &&
+				(stderr.includes("SIGINT") ||
+					stderr.includes("SIGTERM") ||
+					stderr.includes("SIGHUP") ||
+					stderr.includes("SIGUSR1"));
+
+			const isShutdown = getIsShuttingDown() && isRsyncShutdownError;
+
 			resolve({
 				stdout,
 				stderr,
 				exitCode: code || 0,
+				isShutdown,
 			});
 		});
 

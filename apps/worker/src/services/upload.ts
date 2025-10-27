@@ -232,6 +232,16 @@ async function uploadToLocal(
 			},
 		);
 
+		if (copyResult.isShutdown) {
+			logger.info(
+				"Rsync interrupted by worker shutdown, deployment will retry",
+				{
+					deploymentId,
+				},
+			);
+			throw new Error("Worker shutdown in progress");
+		}
+
 		if (copyResult.exitCode !== 0) {
 			throw new Error(`Failed to copy files: ${copyResult.stderr}`);
 		}
