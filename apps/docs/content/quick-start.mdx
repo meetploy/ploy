@@ -56,9 +56,28 @@ Ploy automatically detects and configures:
 - **Angular** - Static site generation
 - **Static HTML** - Plain HTML, CSS, and JavaScript
 
-### Custom Configuration
+### Using ploy.yaml (Recommended)
 
-If needed, you can override the default settings:
+The recommended way to configure your project is by adding a `ploy.yaml` file to the root of your repository:
+
+```yaml
+# ploy.yaml
+kind: static
+build: npm run build
+out: dist
+```
+
+Basic configuration options:
+
+- **kind**: Project type (`static` or `nextjs`)
+- **build**: Build command (e.g., `npm run build`)
+- **out**: Output directory for built files (e.g., `dist`, `build`, `.next`)
+
+For advanced configuration options including monorepo and base path support, see the [Configuration](/configuration) guide.
+
+### Dashboard Configuration
+
+If needed, you can also override settings in the Ploy dashboard:
 
 ```bash
 # Build Command (optional - auto-detected)
