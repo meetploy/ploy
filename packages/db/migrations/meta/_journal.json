@@ -92,6 +92,13 @@
       "when": 1761524336553,
       "tag": "1761524336_lethal_wendigo",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1761525645492,
+      "tag": "1761525645_supreme_tenebrous",
+      "breakpoints": true
     }
   ]
 }

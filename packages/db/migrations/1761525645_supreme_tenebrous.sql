@@ -1,0 +1,1 @@
+ALTER TABLE "project" ADD COLUMN "monorepo" boolean DEFAULT false NOT NULL;
