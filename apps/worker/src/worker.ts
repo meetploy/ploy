@@ -29,6 +29,24 @@ import {
 import { uploadToS3 } from "./services/upload.js";
 import { killAllActiveProcesses } from "./utils/exec-stream.js";
 
+function createOctokit(auth: string): Octokit {
+	return new Octokit({
+		auth,
+		log: {
+			debug: () => {},
+			info: () => {},
+			warn: (message: string) => logger.warn(message),
+			error: (message: string) => {
+				if (message.includes("404")) {
+					logger.warn(message);
+				} else {
+					logger.error(message);
+				}
+			},
+		},
+	});
+}
+
 const LOCK_DURATION_MINUTES = 10;
 const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
 const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
@@ -222,7 +240,7 @@ async function performDeployment(
 		throw new Error("No GitHub token found for user");
 	}
 
-	const octokit = new Octokit({ auth: token });
+	const octokit = createOctokit(token);
 
 	// Parse owner and repo name from full name (e.g., "owner/repo")
 	const [owner, repo] = repository.fullName.split("/");
@@ -466,7 +484,7 @@ async function countRepositoryFiles(
 			return 0;
 		}
 
-		const octokit = new Octokit({ auth: token });
+		const octokit = createOctokit(token);
 
 		// Parse owner and repo name from full name (e.g., "owner/repo")
 		const [owner, repo] = repository.fullName.split("/");
@@ -659,11 +677,11 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			return;
 		}
 
-		const octokit = new Octokit({ auth: token });
+		const octokit = createOctokit(token);
 		const [owner, repo] = repository.fullName.split("/");
 
 		const appToken = await getGitHubAppInstallationToken(repositoryId);
-		const appOctokit = appToken ? new Octokit({ auth: appToken }) : octokit;
+		const appOctokit = appToken ? createOctokit(appToken) : octokit;
 
 		// Determine if this is a production deployment
 		const isProduction = deployment.branch === repository.defaultBranch;
@@ -817,13 +835,11 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			if (repository) {
 				const token = await getGitHubToken(repository.userId);
 				if (token) {
-					const octokit = new Octokit({ auth: token });
+					const octokit = createOctokit(token);
 					const [owner, repo] = repository.fullName.split("/");
 
 					const appToken = await getGitHubAppInstallationToken(repositoryId);
-					const appOctokit = appToken
-						? new Octokit({ auth: appToken })
-						: octokit;
+					const appOctokit = appToken ? createOctokit(appToken) : octokit;
 
 					// Extract error message and truncate if needed (GitHub limit is 140 chars)
 					const errorMessage =
