@@ -3,5 +3,11 @@
 	"description": "Ploy Documentation",
 	"icon": "Building",
 	"root": true,
-	"pages": ["---Developer Docs---", "index", "quick-start", "self-host"]
+	"pages": [
+		"---Developer Docs---",
+		"index",
+		"quick-start",
+		"configuration",
+		"self-host"
+	]
 }
