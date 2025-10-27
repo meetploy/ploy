@@ -264,6 +264,7 @@ export async function buildDynamic(
 	customBuildCommand?: string,
 	customOutDir?: string,
 	basePath?: string,
+	isMonorepo?: boolean,
 ): Promise<BuildResult> {
 	const buildDir = process.env.BUILD_DIR || "/tmp/build";
 	const isDynamic = projectKind === "dynamic";
@@ -273,6 +274,7 @@ export async function buildDynamic(
 	);
 	const projectDir = join(tempDir, "project");
 	const workingDir = basePath ? join(projectDir, basePath) : projectDir;
+	const installDir = isMonorepo ? projectDir : workingDir;
 
 	try {
 		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {
@@ -282,6 +284,8 @@ export async function buildDynamic(
 			projectKind,
 			basePath,
 			workingDir,
+			installDir,
+			isMonorepo,
 		});
 
 		await mkdir(tempDir, { recursive: true });
@@ -332,23 +336,25 @@ export async function buildDynamic(
 		);
 
 		// Detect package manager and get install command
-		const packageManager = await detectPackageManager(workingDir);
+		// For monorepo, detect from root but for others from working dir
+		const packageManager = await detectPackageManager(installDir);
 
 		if (deploymentId) {
-			await addLogEntry(
-				deploymentId,
-				DeploymentLogLevel.INFO,
-				`Installing dependencies with ${packageManager.name}...`,
-			);
+			const installMessage = isMonorepo
+				? `Installing dependencies with ${packageManager.name} in monorepo root...`
+				: `Installing dependencies with ${packageManager.name}...`;
+			await addLogEntry(deploymentId, DeploymentLogLevel.INFO, installMessage);
 		}
 
 		logger.info("Installing dependencies", {
 			packageManager: packageManager.name,
+			installDir,
+			isMonorepo,
 		});
 
 		const installStartTime = Date.now();
 		const installResult = await execStream(packageManager.installCommand, {
-			cwd: workingDir,
+			cwd: installDir,
 			deploymentId,
 			command: packageManager.installCommand,
 		});

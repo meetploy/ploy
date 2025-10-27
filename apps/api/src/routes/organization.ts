@@ -55,6 +55,7 @@ const projectSchema = z.object({
 	deploymentUrl: z.string(),
 	latestDeploymentId: z.string().nullable(),
 	base: z.string().nullable(),
+	monorepo: z.boolean(),
 	latestDeployment: z
 		.object({
 			id: z.string(),

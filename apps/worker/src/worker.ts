@@ -282,7 +282,21 @@ async function performDeployment(
 			.where(eq(tables.project.id, projectId));
 	}
 
-	// Fetch the project to get the base path
+	if (ployConfig?.monorepo !== undefined) {
+		logger.info("Updating project monorepo flag from ploy.yaml", {
+			monorepo: ployConfig.monorepo,
+		});
+
+		// Update the project monorepo flag in the database
+		await db
+			.update(tables.project)
+			.set({
+				monorepo: ployConfig.monorepo,
+			})
+			.where(eq(tables.project.id, projectId));
+	}
+
+	// Fetch the project to get the base path and monorepo flag
 	const project = await db.query.project.findFirst({
 		where: {
 			id: {
@@ -296,6 +310,7 @@ async function performDeployment(
 	}
 
 	const basePath = project.base || undefined;
+	const isMonorepo = project.monorepo;
 
 	// Fetch environment variables for the project
 	const environmentVariablesRecords =
@@ -328,6 +343,7 @@ async function performDeployment(
 		customBuildCommand,
 		customOutDir,
 		basePath,
+		isMonorepo,
 	});
 
 	const buildResult = await buildDynamic(
@@ -339,6 +355,7 @@ async function performDeployment(
 		customBuildCommand,
 		customOutDir,
 		basePath,
+		isMonorepo,
 	);
 
 	if (!buildResult.success) {

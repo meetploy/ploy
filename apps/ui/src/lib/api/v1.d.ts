@@ -557,6 +557,7 @@ export interface paths {
                                 deploymentUrl: string;
                                 latestDeploymentId: string | null;
                                 base: string | null;
+                                monorepo: boolean;
                             };
                         };
                     };
@@ -659,6 +660,7 @@ export interface paths {
                                 deploymentUrl: string;
                                 latestDeploymentId: string | null;
                                 base: string | null;
+                                monorepo: boolean;
                             };
                         };
                     };
@@ -742,6 +744,7 @@ export interface paths {
                                 deploymentUrl: string;
                                 latestDeploymentId: string | null;
                                 base: string | null;
+                                monorepo: boolean;
                             };
                         };
                     };
@@ -831,6 +834,7 @@ export interface paths {
                                 deploymentUrl: string;
                                 latestDeploymentId: string | null;
                                 base: string | null;
+                                monorepo: boolean;
                             };
                         };
                     };
@@ -1908,6 +1912,7 @@ export interface paths {
                                 deploymentUrl: string;
                                 latestDeploymentId: string | null;
                                 base: string | null;
+                                monorepo: boolean;
                                 latestDeployment?: {
                                     id: string;
                                     /** @enum {string} */

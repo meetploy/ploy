@@ -10,6 +10,7 @@ export interface PloyConfig {
 	build?: string;
 	out?: string;
 	base?: string;
+	monorepo?: boolean;
 }
 
 export async function readPloyConfig(
