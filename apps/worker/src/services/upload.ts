@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm, stat } from "fs/promises";
+import { mkdir, readdir, readFile, stat } from "fs/promises";
 import { join, relative } from "path";
 
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
@@ -149,27 +149,6 @@ async function countFiles(dirPath: string): Promise<number> {
 	return count;
 }
 
-async function deleteNodeModules(dirPath: string): Promise<number> {
-	let deletedCount = 0;
-	const entries = await readdir(dirPath, { withFileTypes: true });
-
-	for (const entry of entries) {
-		const fullPath = join(dirPath, entry.name);
-
-		if (entry.isDirectory()) {
-			if (entry.name === "node_modules") {
-				await rm(fullPath, { recursive: true, force: true });
-				deletedCount++;
-				logger.debug("Deleted node_modules directory", { path: fullPath });
-			} else {
-				deletedCount += await deleteNodeModules(fullPath);
-			}
-		}
-	}
-
-	return deletedCount;
-}
-
 async function uploadToLocal(
 	outputDir: string,
 	projectId: string,
@@ -191,31 +170,6 @@ async function uploadToLocal(
 
 		const destDir = join(uploadDir, "sites", projectId, deploymentId);
 		await mkdir(destDir, { recursive: true });
-
-		await addLogEntry(
-			deploymentId,
-			DeploymentLogLevel.INFO,
-			"Removing node_modules...",
-		);
-
-		logger.info("Removing node_modules from output directory", {
-			outputDir,
-		});
-
-		const deleteStartTime = Date.now();
-		const deletedCount = await deleteNodeModules(outputDir);
-		const deleteDuration = Date.now() - deleteStartTime;
-
-		logger.info("Removed node_modules directories", {
-			count: deletedCount,
-			duration: `${deleteDuration}ms`,
-		});
-
-		await addLogEntry(
-			deploymentId,
-			DeploymentLogLevel.INFO,
-			`Removed ${deletedCount} node_modules directories in ${deleteDuration}ms`,
-		);
 
 		await addLogEntry(
 			deploymentId,
@@ -385,31 +339,6 @@ export async function uploadToS3(
 		if (!dirStats.isDirectory()) {
 			throw new Error(`Output directory does not exist: ${outputDir}`);
 		}
-
-		await addLogEntry(
-			deploymentId,
-			DeploymentLogLevel.INFO,
-			"Removing node_modules...",
-		);
-
-		logger.info("Removing node_modules from output directory", {
-			outputDir,
-		});
-
-		const deleteStartTime = Date.now();
-		const deletedCount = await deleteNodeModules(outputDir);
-		const deleteDuration = Date.now() - deleteStartTime;
-
-		logger.info("Removed node_modules directories", {
-			count: deletedCount,
-			duration: `${deleteDuration}ms`,
-		});
-
-		await addLogEntry(
-			deploymentId,
-			DeploymentLogLevel.INFO,
-			`Removed ${deletedCount} node_modules directories in ${deleteDuration}ms`,
-		);
 
 		await addLogEntry(
 			deploymentId,
