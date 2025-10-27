@@ -5,6 +5,11 @@ import { logger } from "@ploy/logger/workerd";
 
 import type { ResolvedDeployment } from "@/api.js";
 
+interface CachedValue<T> {
+	value: T;
+	expiration: number;
+}
+
 interface Env {
 	files: {
 		fetch: (url: string, init?: RequestInit) => Promise<Response>;
@@ -16,6 +21,12 @@ interface Env {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
 	tail: any;
+	memoryCache: {
+		read: <T>(
+			key: string,
+			factory: (key: string) => Promise<CachedValue<T>>,
+		) => Promise<T>;
+	};
 }
 
 interface WorkerConfig {
@@ -49,7 +60,19 @@ export default {
 
 		let deployment: ResolvedDeployment | null;
 		try {
-			deployment = await resolveDeployment(host, env.internal);
+			// Cache the deployment resolution for 5 seconds
+			console.log("🔄 Resolving deployment for host:", host);
+			deployment = await env.memoryCache.read(
+				`deployment:${host}`,
+				async () => {
+					console.log("❌ Cache miss, resolving deployment for host:", host);
+					const resolved = await resolveDeployment(host, env.internal);
+					return {
+						value: resolved,
+						expiration: Date.now() + 5000, // 5 seconds TTL
+					};
+				},
+			);
 		} catch (error) {
 			logger.error("Failed to resolve deployment", {
 				hostname: host,

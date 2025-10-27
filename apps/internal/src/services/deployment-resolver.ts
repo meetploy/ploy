@@ -219,8 +219,8 @@ export async function resolveDeployment(url: string): Promise<{
 		`deployment-resolver:${url.toLowerCase()}`,
 		() => resolveDeploymentUncached(url),
 		{
-			freshSeconds: 15,
-			staleSeconds: 30,
+			freshSeconds: 10,
+			staleSeconds: 20,
 		},
 	);
 }

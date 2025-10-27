@@ -43,7 +43,15 @@ const worker :Workerd.Worker = (
     (name = "loader", workerLoader = ()),
     (name = "config", json = "{\"hideHtmlExtension\": true}"),
     (name = "internal", service = "internal"),
-    (name = "tail", service = "log")
+    (name = "tail", service = "log"),
+    (name = "memoryCache", memoryCache = (
+      id = "deployment-cache",
+      limits = (
+        maxKeys = 10000,
+        maxValueSize = 10485760,
+        maxTotalValueSize = 104857600
+      )
+    ))
   ],
   tails = ["log"]
 );
