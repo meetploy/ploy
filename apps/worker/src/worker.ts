@@ -384,7 +384,17 @@ async function performDeployment(
 				errorMessage: buildResult.error,
 				completedAt: new Date(),
 			})
-			.where(eq(tables.deployment.id, deploymentId));
+			.where(
+				and(
+					eq(tables.deployment.id, deploymentId),
+					inArray(tables.deployment.status, [
+						DeploymentStatus.PENDING,
+						DeploymentStatus.SYNCING,
+						DeploymentStatus.BUILDING,
+						DeploymentStatus.UPLOADING,
+					]),
+				),
+			);
 
 		throw new Error(`Build failed: ${buildResult.error}`);
 	}
@@ -417,7 +427,17 @@ async function performDeployment(
 				errorMessage: uploadResult.error,
 				completedAt: new Date(),
 			})
-			.where(eq(tables.deployment.id, deploymentId));
+			.where(
+				and(
+					eq(tables.deployment.id, deploymentId),
+					inArray(tables.deployment.status, [
+						DeploymentStatus.PENDING,
+						DeploymentStatus.SYNCING,
+						DeploymentStatus.BUILDING,
+						DeploymentStatus.UPLOADING,
+					]),
+				),
+			);
 
 		throw new Error(`Upload failed: ${uploadResult.error}`);
 	}
@@ -436,7 +456,17 @@ async function performDeployment(
 			baseUrl: uploadResult.baseUrl,
 			completedAt: new Date(),
 		})
-		.where(eq(tables.deployment.id, deploymentId));
+		.where(
+			and(
+				eq(tables.deployment.id, deploymentId),
+				inArray(tables.deployment.status, [
+					DeploymentStatus.PENDING,
+					DeploymentStatus.SYNCING,
+					DeploymentStatus.BUILDING,
+					DeploymentStatus.UPLOADING,
+				]),
+			),
+		);
 
 	// Only update latestDeploymentId for production deployments (default branch)
 	if (isProduction) {
@@ -541,7 +571,17 @@ async function countRepositoryFiles(
 				errorMessage: error instanceof Error ? error.message : String(error),
 				completedAt: new Date(),
 			})
-			.where(eq(tables.deployment.id, deploymentId));
+			.where(
+				and(
+					eq(tables.deployment.id, deploymentId),
+					inArray(tables.deployment.status, [
+						DeploymentStatus.PENDING,
+						DeploymentStatus.SYNCING,
+						DeploymentStatus.BUILDING,
+						DeploymentStatus.UPLOADING,
+					]),
+				),
+			);
 
 		throw error;
 	}
@@ -646,7 +686,17 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							"Deployment timed out waiting for previous deployment on the same branch to complete",
 						completedAt: new Date(),
 					})
-					.where(eq(tables.deployment.id, deploymentId));
+					.where(
+						and(
+							eq(tables.deployment.id, deploymentId),
+							inArray(tables.deployment.status, [
+								DeploymentStatus.PENDING,
+								DeploymentStatus.SYNCING,
+								DeploymentStatus.BUILDING,
+								DeploymentStatus.UPLOADING,
+							]),
+						),
+					);
 
 				return;
 			}
@@ -944,7 +994,17 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							error instanceof Error ? error.message : String(error),
 						completedAt: new Date(),
 					})
-					.where(eq(tables.deployment.id, deploymentId));
+					.where(
+						and(
+							eq(tables.deployment.id, deploymentId),
+							inArray(tables.deployment.status, [
+								DeploymentStatus.PENDING,
+								DeploymentStatus.SYNCING,
+								DeploymentStatus.BUILDING,
+								DeploymentStatus.UPLOADING,
+							]),
+						),
+					);
 
 				logger.info(
 					"Deployment marked as failure after commit status update failure",
