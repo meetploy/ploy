@@ -117,6 +117,10 @@ const ORGANIZATION_NAVIGATION = [
 
 const ORGANIZATION_SETTINGS = [
 	{
+		href: "settings/preferences",
+		label: "Preferences",
+	},
+	{
 		href: "settings/billing",
 		label: "Billing",
 		search: { success: undefined, canceled: undefined },
@@ -312,7 +316,8 @@ function OrganizationSection({
 						<div
 							className={cn(
 								"flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors cursor-pointer",
-								isActive("settings/billing") ||
+								isActive("settings/preferences") ||
+									isActive("settings/billing") ||
 									isActive("settings/transactions") ||
 									isActive("settings/policies")
 									? "bg-primary/10 text-primary"
@@ -327,7 +332,15 @@ function OrganizationSection({
 								<SidebarMenuSubItem key={item.href}>
 									<SidebarMenuSubButton asChild isActive={isActive(item.href)}>
 										<Link
-											href={`/dashboard/${orgId}/${item.href}`}
+											href={
+												"search" in item
+													? buildUrlWithParams(
+															`/dashboard/${orgId}/${item.href}`,
+															searchParams,
+															item.search,
+														)
+													: `/dashboard/${orgId}/${item.href}`
+											}
 											onClick={() => {
 												if (isMobile) {
 													toggleSidebar();
