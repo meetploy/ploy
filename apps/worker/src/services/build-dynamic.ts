@@ -263,6 +263,7 @@ export async function buildDynamic(
 	projectKind?: "static" | "dynamic",
 	customBuildCommand?: string,
 	customOutDir?: string,
+	basePath?: string,
 ): Promise<BuildResult> {
 	const buildDir = process.env.BUILD_DIR || "/tmp/build";
 	const isDynamic = projectKind === "dynamic";
@@ -271,6 +272,7 @@ export async function buildDynamic(
 		`ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${Date.now()}`,
 	);
 	const projectDir = join(tempDir, "project");
+	const workingDir = basePath ? join(projectDir, basePath) : projectDir;
 
 	try {
 		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {
@@ -278,6 +280,8 @@ export async function buildDynamic(
 			tempDir,
 			commitSha,
 			projectKind,
+			basePath,
+			workingDir,
 		});
 
 		await mkdir(tempDir, { recursive: true });
@@ -328,7 +332,7 @@ export async function buildDynamic(
 		);
 
 		// Detect package manager and get install command
-		const packageManager = await detectPackageManager(projectDir);
+		const packageManager = await detectPackageManager(workingDir);
 
 		if (deploymentId) {
 			await addLogEntry(
@@ -344,7 +348,7 @@ export async function buildDynamic(
 
 		const installStartTime = Date.now();
 		const installResult = await execStream(packageManager.installCommand, {
-			cwd: projectDir,
+			cwd: workingDir,
 			deploymentId,
 			command: packageManager.installCommand,
 		});
@@ -366,7 +370,7 @@ export async function buildDynamic(
 		}
 
 		if (isDynamic) {
-			const nextConfigFile = await detectNextJsProject(projectDir);
+			const nextConfigFile = await detectNextJsProject(workingDir);
 
 			if (!nextConfigFile) {
 				throw new Error("Repository is not a Next.js project");
@@ -378,7 +382,7 @@ export default defineCloudflareConfig({});
 `;
 
 			await writeFile(
-				join(projectDir, "open-next.config.ts"),
+				join(workingDir, "open-next.config.ts"),
 				openNextConfig,
 				"utf-8",
 			);
@@ -399,7 +403,7 @@ export default defineCloudflareConfig({});
 `;
 
 			await writeFile(
-				join(projectDir, "wrangler.json"),
+				join(workingDir, "wrangler.json"),
 				wranglerConfig,
 				"utf-8",
 			);
@@ -428,7 +432,7 @@ export default defineCloudflareConfig({});
 
 			const addStartTime = Date.now();
 			const addResult = await execStream(addCommand, {
-				cwd: projectDir,
+				cwd: workingDir,
 				deploymentId,
 				command: addCommand,
 			});
@@ -482,7 +486,7 @@ export default defineCloudflareConfig({});
 
 			const nextBuildStartTime = Date.now();
 			const nextBuildResult = await execStream(nextBuildCommand, {
-				cwd: projectDir,
+				cwd: workingDir,
 				env: {
 					...(environmentVariables || {}),
 					NODE_ENV: "production",
@@ -510,7 +514,7 @@ export default defineCloudflareConfig({});
 			// Log .next directory size
 			const duCommand = "du -sh .next";
 			const duResult = await execStream(duCommand, {
-				cwd: projectDir,
+				cwd: workingDir,
 				deploymentId,
 				command: duCommand,
 			});
@@ -551,7 +555,7 @@ export default defineCloudflareConfig({});
 
 			const buildStartTime = Date.now();
 			const buildResult = await execStream(buildCommand, {
-				cwd: projectDir,
+				cwd: workingDir,
 				env: {
 					...(environmentVariables || {}),
 					NODE_ENV: "production",
@@ -576,7 +580,7 @@ export default defineCloudflareConfig({});
 				);
 			}
 
-			outputDir = join(projectDir, ".open-next");
+			outputDir = join(workingDir, ".open-next");
 
 			try {
 				await access(outputDir);
@@ -630,7 +634,7 @@ export default defineCloudflareConfig({});
 
 			const buildStartTime = Date.now();
 			const buildResult = await execStream(buildCommand, {
-				cwd: projectDir,
+				cwd: workingDir,
 				env: {
 					...(environmentVariables || {}),
 					NODE_ENV: "production",
@@ -655,21 +659,21 @@ export default defineCloudflareConfig({});
 				);
 			}
 
-			outputDir = join(projectDir, customOutDir || "out");
+			outputDir = join(workingDir, customOutDir || "out");
 		}
 
-		const projectDirContents = await readdir(projectDir);
-		logger.info("Project directory contents after build", {
-			projectDir,
-			contents: projectDirContents,
-			count: projectDirContents.length,
+		const workingDirContents = await readdir(workingDir);
+		logger.info("Working directory contents after build", {
+			workingDir,
+			contents: workingDirContents,
+			count: workingDirContents.length,
 		});
 
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
 				DeploymentLogLevel.INFO,
-				`Project directory contains ${projectDirContents.length} items: ${projectDirContents.join(", ")}`,
+				`Working directory contains ${workingDirContents.length} items: ${workingDirContents.join(", ")}`,
 			);
 		}
 

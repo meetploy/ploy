@@ -556,6 +556,7 @@ export interface paths {
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
                                 latestDeploymentId: string | null;
+                                base: string | null;
                             };
                         };
                     };
@@ -657,6 +658,7 @@ export interface paths {
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
                                 latestDeploymentId: string | null;
+                                base: string | null;
                             };
                         };
                     };
@@ -739,6 +741,7 @@ export interface paths {
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
                                 latestDeploymentId: string | null;
+                                base: string | null;
                             };
                         };
                     };
@@ -827,6 +830,7 @@ export interface paths {
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
                                 latestDeploymentId: string | null;
+                                base: string | null;
                             };
                         };
                     };
@@ -1903,6 +1907,7 @@ export interface paths {
                                 kind: "static" | "dynamic";
                                 deploymentUrl: string;
                                 latestDeploymentId: string | null;
+                                base: string | null;
                                 latestDeployment?: {
                                     id: string;
                                     /** @enum {string} */

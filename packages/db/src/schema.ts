@@ -278,6 +278,7 @@ export const project = pgTable(
 		kind: projectKindEnum().notNull().default(ProjectKind.STATIC),
 		deploymentUrl: text().unique().notNull(),
 		latestDeploymentId: text(),
+		base: text(),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),

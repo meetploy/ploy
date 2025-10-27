@@ -49,6 +49,7 @@ const projectSchema = z.object({
 	kind: z.enum(["static", "dynamic"]),
 	deploymentUrl: z.string(),
 	latestDeploymentId: z.string().nullable(),
+	base: z.string().nullable(),
 });
 
 const createProjectSchema = z.object({
