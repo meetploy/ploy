@@ -40,11 +40,7 @@ export default {
 		const pathname = url.pathname;
 		const host = url.host;
 
-		if (
-			host.startsWith("10.") ||
-			host.startsWith("localhost") ||
-			host.startsWith("127.")
-		) {
+		if (host.startsWith("localhost")) {
 			if (pathname === "/") {
 				return new Response("OK");
 			}

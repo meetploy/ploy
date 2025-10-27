@@ -1,6 +1,7 @@
 import { HTTPException } from "hono/http-exception";
 
-import { db, DeploymentStatus } from "@ploy/db";
+import { getSWRCache } from "@ploy/cache";
+import { db, DeploymentStatus, eq, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 async function getEnvironmentVariables(
@@ -21,7 +22,7 @@ async function getEnvironmentVariables(
 	);
 }
 
-export async function resolveDeployment(url: string): Promise<{
+async function resolveDeploymentUncached(url: string): Promise<{
 	projectId: string;
 	deploymentId: string;
 	projectKind: "static" | "dynamic";
@@ -45,6 +46,29 @@ export async function resolveDeployment(url: string): Promise<{
 
 	if (customDomainRecord) {
 		// This is a custom domain request
+		// Verify the custom domain if not already verified
+		if (!customDomainRecord.verified) {
+			try {
+				await db
+					.update(tables.customDomain)
+					.set({
+						verified: true,
+						verifiedAt: new Date(),
+					})
+					.where(eq(tables.customDomain.id, customDomainRecord.id));
+
+				logger.info("Custom domain verified", {
+					customDomainId: customDomainRecord.id,
+					domain: customDomainRecord.domain,
+				});
+			} catch (error) {
+				logger.error(
+					"Failed to verify custom domain",
+					error instanceof Error ? error : new Error(String(error)),
+				);
+			}
+		}
+
 		// Get the project for this custom domain
 		const project = await db.query.project.findFirst({
 			where: { id: customDomainRecord.projectId },
@@ -184,4 +208,21 @@ export async function resolveDeployment(url: string): Promise<{
 			environmentVariables,
 		};
 	}
+}
+
+export async function resolveDeployment(url: string): Promise<{
+	projectId: string;
+	deploymentId: string;
+	projectKind: "static" | "dynamic";
+	customDomainId?: string;
+	environmentVariables?: Record<string, string>;
+}> {
+	return await getSWRCache(
+		`deployment-resolver:${url.toLowerCase()}`,
+		() => resolveDeploymentUncached(url),
+		{
+			freshSeconds: 15,
+			staleSeconds: 30,
+		},
+	);
 }

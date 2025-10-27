@@ -98,3 +98,83 @@ export async function getStreamingCache(
 		return null;
 	}
 }
+
+interface SWRCacheEntry<T> {
+	data: T;
+	cachedAt: number;
+}
+
+export async function getSWRCache<T>(
+	key: string,
+	factory: () => Promise<T>,
+	options: {
+		freshSeconds: number;
+		staleSeconds: number;
+	},
+): Promise<T> {
+	if (process.env.NODE_ENV === "test") {
+		return await factory();
+	}
+
+	try {
+		const cachedValue = await redisClient.get(key);
+
+		if (cachedValue) {
+			const entry: SWRCacheEntry<T> = JSON.parse(cachedValue);
+			const age = (Date.now() - entry.cachedAt) / 1000;
+
+			if (age < options.freshSeconds) {
+				return entry.data;
+			}
+
+			if (age < options.freshSeconds + options.staleSeconds) {
+				void refreshSWRCache(
+					key,
+					factory,
+					options.freshSeconds + options.staleSeconds,
+				);
+				return entry.data;
+			}
+		}
+
+		const freshData = await factory();
+		await setSWRCache(
+			key,
+			freshData,
+			options.freshSeconds + options.staleSeconds,
+		);
+		return freshData;
+	} catch (error) {
+		logger.error("Error in SWR cache:", error as Error);
+		return await factory();
+	}
+}
+
+async function setSWRCache<T>(
+	key: string,
+	data: T,
+	expirationSeconds: number,
+): Promise<void> {
+	try {
+		const entry: SWRCacheEntry<T> = {
+			data,
+			cachedAt: Date.now(),
+		};
+		await redisClient.set(key, JSON.stringify(entry), "EX", expirationSeconds);
+	} catch (error) {
+		logger.error("Error setting SWR cache:", error as Error);
+	}
+}
+
+async function refreshSWRCache<T>(
+	key: string,
+	factory: () => Promise<T>,
+	expirationSeconds: number,
+): Promise<void> {
+	try {
+		const freshData = await factory();
+		await setSWRCache(key, freshData, expirationSeconds);
+	} catch (error) {
+		logger.error("Error refreshing SWR cache:", error as Error);
+	}
+}
