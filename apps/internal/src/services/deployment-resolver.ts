@@ -125,14 +125,14 @@ export async function resolveDeployment(url: string): Promise<{
 			environmentVariables,
 		};
 	} else if (hostname.includes("--")) {
-		// SHA-based lookup: baseurl--sha (exact URL match)
+		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
 		const deployment = await db.query.deployment.findFirst({
-			where: { url: hostname },
+			where: { url: hostname, status: DeploymentStatus.SUCCESS },
 		});
 
 		if (!deployment) {
 			throw new HTTPException(404, {
-				message: "Deployment not found",
+				message: "Deployment not found or not ready yet",
 			});
 		}
 
