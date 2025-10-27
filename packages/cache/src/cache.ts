@@ -131,11 +131,12 @@ export async function getSWRCache<T>(
 
 			if (age < options.freshSeconds + options.staleSeconds) {
 				if (!inflightRequests.has(key)) {
-					void refreshSWRCache(
+					const refreshPromise = refreshSWRCache(
 						key,
 						factory,
 						options.freshSeconds + options.staleSeconds,
 					);
+					inflightRequests.set(key, refreshPromise);
 				}
 				return entry.data;
 			}
@@ -185,12 +186,14 @@ async function refreshSWRCache<T>(
 	key: string,
 	factory: () => Promise<T>,
 	expirationSeconds: number,
-): Promise<void> {
+): Promise<T | undefined> {
 	try {
 		const freshData = await factory();
 		await setSWRCache(key, freshData, expirationSeconds);
+		return freshData;
 	} catch (error) {
 		logger.error("Error refreshing SWR cache:", error as Error);
+		return undefined;
 	} finally {
 		inflightRequests.delete(key);
 	}
