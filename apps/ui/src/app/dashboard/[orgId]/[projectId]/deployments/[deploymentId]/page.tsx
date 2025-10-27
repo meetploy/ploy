@@ -47,6 +47,7 @@ export default function DeploymentDetailPage() {
 			},
 		},
 		{
+			refetchOnMount: true,
 			refetchInterval: (query) => {
 				const status = query.state.data?.deployment.status;
 				const isInProgress =
@@ -71,6 +72,7 @@ export default function DeploymentDetailPage() {
 			},
 		},
 		{
+			refetchOnMount: true,
 			refetchInterval: 5000,
 		},
 	);
@@ -97,6 +99,7 @@ export default function DeploymentDetailPage() {
 			},
 		},
 		{
+			refetchOnMount: true,
 			refetchInterval: 5000, // Refresh every 5 seconds
 		},
 	);
@@ -117,6 +120,7 @@ export default function DeploymentDetailPage() {
 			},
 		},
 		{
+			refetchOnMount: true,
 			refetchInterval: 5000, // Refresh every 5 seconds
 		},
 	);
@@ -133,6 +137,7 @@ export default function DeploymentDetailPage() {
 			},
 		},
 		{
+			refetchOnMount: true,
 			refetchInterval: isInProgress ? 1000 : false,
 		},
 	);

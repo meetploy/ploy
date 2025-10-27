@@ -41,6 +41,7 @@ export default function DeploymentsPage() {
 			},
 		},
 		{
+			refetchOnMount: true,
 			refetchInterval: 5000,
 		},
 	);
@@ -62,6 +63,7 @@ export default function DeploymentsPage() {
 		},
 		{
 			enabled: !!repositoryId,
+			refetchOnMount: true,
 			refetchInterval: 5000,
 		},
 	);
