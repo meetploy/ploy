@@ -12,14 +12,15 @@ on:
 
 jobs:
   compress:
-    name: calibreapp/image-actions
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
       - name: Compress PR images
-        uses: calibreapp/image-actions@1.4.1
+        uses: steebchen/image-actions@v1.0.0
+        with:
+          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }} # use custom token so actions get triggered on push
