@@ -83,12 +83,10 @@ export function createS3Client(
 	const endpoint = config.endpoint
 		? `${config.endpoint}/${config.bucket}`
 		: `https://${config.bucket}.s3.${config.region}.amazonaws.com`;
-	console.log("endpoint", endpoint);
 
 	// Only use service bindings for localhost (local development with MinIO)
 	// For production S3 endpoints, use native fetch (global outbound)
 	const isLocalhost = config.endpoint?.includes("localhost");
-	console.log("isLocalhost", isLocalhost);
 
 	let customFetch:
 		| ((url: RequestInfo | URL, init?: RequestInit) => Promise<Response>)
@@ -98,18 +96,15 @@ export function createS3Client(
 		// Determine which service binding to use based on protocol
 		const isHttps = endpoint.startsWith("https://");
 		const serviceBinding = isHttps ? s3HttpsService : s3HttpService;
-		console.log("using service binding, isHttps:", isHttps);
 
 		customFetch = serviceBinding
 			? async (url: RequestInfo | URL, init?: RequestInit) => {
 					const fullUrl =
 						typeof url === "string" ? url : (url as any).url || url.toString();
-					console.log("service binding fetch:", fullUrl);
 					return await serviceBinding.fetch(fullUrl, init);
 				}
 			: undefined;
 	} else {
-		console.log("using native fetch for production S3");
 		// Use native fetch for production endpoints
 		customFetch = undefined;
 	}
@@ -133,17 +128,12 @@ async function loadModulesFromS3(
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
 ): Promise<Record<string, { js?: string; cjs?: string }>> {
-	console.log("loadModulesFromS3", s3Config, basePath);
-	console.log("s3HttpsService, s3HttpService", s3HttpsService, s3HttpService);
 	const modules: Record<string, { js?: string; cjs?: string }> = {};
 	const s3Client = createS3Client(s3Config, s3HttpsService, s3HttpService);
-	console.log("s3Client created", s3Client);
 
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
 
-	console.log("Loading objects from S3 with prefix:", prefix);
 	const objects = await s3Client.listObjects("/", prefix);
-	console.log("objects", objects);
 
 	if (!objects || objects.length === 0) {
 		throw new Error(`No modules found in S3 bucket at ${prefix}`);
@@ -249,10 +239,8 @@ export async function loadModulesFromFiles(
 	const s3Config = env ? getS3Config(env) : null;
 
 	if (s3Config) {
-		console.log("Loading modules from S3 bucket:", s3Config.bucket);
 		return await loadModulesFromS3(s3Config, basePath, env?.s3, env?.s3Http);
 	}
 
-	console.log("Loading modules from Files binding at path:", basePath);
 	return await loadModulesFromFilesBinding(filesBinding, basePath);
 }

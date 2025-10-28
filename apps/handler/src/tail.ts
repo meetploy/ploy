@@ -1,3 +1,4 @@
+import { logger } from "@ploy/logger/workerd";
 import { shouldLogRequest } from "@ploy/shared";
 
 import type { TraceEvent } from "@ploy/shared";
@@ -35,7 +36,7 @@ export default {
 					}),
 				});
 			} catch (error) {
-				console.error("Failed to send logs to internal API", error);
+				logger.error("Failed to send logs to internal API", { error });
 			}
 
 			// Send request log to internal API
@@ -59,7 +60,7 @@ export default {
 						}),
 					});
 				} catch (error) {
-					console.error("Failed to send request log to internal API", error);
+					logger.error("Failed to send request log to internal API", { error });
 				}
 			}
 		}

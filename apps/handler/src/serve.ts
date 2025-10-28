@@ -72,7 +72,7 @@ async function fetchAssetFromS3(
 		}
 		return await response.arrayBuffer();
 	} catch (error) {
-		console.error("fetchAssetFromS3 error:", error);
+		logger.error("fetchAssetFromS3 error:", { error });
 		return null;
 	}
 }
