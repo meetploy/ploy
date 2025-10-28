@@ -29,6 +29,9 @@ interface Env {
 	s3: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
+	s3Http: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	};
 	tail: any;
 	memoryCache: {
 		read: <T>(
@@ -135,7 +138,7 @@ export default {
 
 			const s3Config = getS3Config(env);
 			if (s3Config) {
-				const s3Client = createS3Client(s3Config, env.s3);
+				const s3Client = createS3Client(s3Config, env.s3, env.s3Http);
 				const assetPath = fsDir + "assets" + filePath;
 				content = await fetchAssetFromS3(s3Client, assetPath);
 			} else {
@@ -168,7 +171,7 @@ export default {
 
 				const s3Config = getS3Config(env);
 				if (s3Config) {
-					const s3Client = createS3Client(s3Config, env.s3);
+					const s3Client = createS3Client(s3Config, env.s3, env.s3Http);
 					const assetPath = fsDir + "assets/index.html";
 					fallbackContent = await fetchAssetFromS3(s3Client, assetPath);
 				} else {
@@ -204,7 +207,7 @@ export default {
 
 			const s3Config = getS3Config(env);
 			if (s3Config) {
-				const s3Client = createS3Client(s3Config, env.s3);
+				const s3Client = createS3Client(s3Config, env.s3, env.s3Http);
 				const assetPath = fsDir + "assets" + pathname;
 				content = await fetchAssetFromS3(s3Client, assetPath);
 			} else if (env.files) {

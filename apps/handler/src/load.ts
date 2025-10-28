@@ -46,6 +46,9 @@ export interface S3EnvBindings {
 	s3?: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
+	s3Http?: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	};
 }
 
 export function getS3Config(env: S3EnvBindings): S3Config | null {
@@ -70,7 +73,10 @@ export function getS3Config(env: S3EnvBindings): S3Config | null {
 
 export function createS3Client(
 	config: S3Config,
-	s3Service?: {
+	s3HttpsService?: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	},
+	s3HttpService?: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
 ): S3mini {
@@ -78,13 +84,16 @@ export function createS3Client(
 		? `${config.endpoint}/${config.bucket}`
 		: `https://${config.bucket}.s3.${config.region}.amazonaws.com`;
 
-	// Create a custom fetch function that uses the s3 service binding
-	const customFetch = s3Service
+	// Determine which service binding to use based on protocol
+	const isHttps = endpoint.startsWith("https://");
+	const serviceBinding = isHttps ? s3HttpsService : s3HttpService;
+
+	const customFetch = serviceBinding
 		? async (url: RequestInfo | URL, init?: RequestInit) => {
 				// Pass the full URL through the service binding
 				const fullUrl =
 					typeof url === "string" ? url : (url as any).url || url.toString();
-				return await s3Service.fetch(fullUrl, init);
+				return await serviceBinding.fetch(fullUrl, init);
 			}
 		: undefined;
 
@@ -100,13 +109,16 @@ export function createS3Client(
 async function loadModulesFromS3(
 	s3Config: S3Config,
 	basePath: string,
-	s3Service?: {
+	s3HttpsService?: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	},
+	s3HttpService?: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
 ): Promise<Record<string, { js?: string; cjs?: string }>> {
 	console.log("loadModulesFromS3", s3Config, basePath);
 	const modules: Record<string, { js?: string; cjs?: string }> = {};
-	const s3Client = createS3Client(s3Config, s3Service);
+	const s3Client = createS3Client(s3Config, s3HttpsService, s3HttpService);
 
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
 
@@ -217,7 +229,7 @@ export async function loadModulesFromFiles(
 
 	if (s3Config) {
 		console.log("Loading modules from S3 bucket:", s3Config.bucket);
-		return await loadModulesFromS3(s3Config, basePath, env?.s3);
+		return await loadModulesFromS3(s3Config, basePath, env?.s3, env?.s3Http);
 	}
 
 	console.log("Loading modules from Files binding at path:", basePath);
