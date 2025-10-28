@@ -49,6 +49,7 @@ const worker :Workerd.Worker = (
     (name = "loader", workerLoader = ()),
     (name = "internal", service = "internal"),
     (name = "s3", service = "s3"),
+    (name = "internet", service = "internet"),
     (name = "tail", service = "log"),
     (name = "memoryCache", memoryCache = (
       id = "deployment-cache",

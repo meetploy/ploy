@@ -27,6 +27,9 @@ interface Env {
 	s3: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
+	internet: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	};
 	tail: any;
 	memoryCache: {
 		read: <T>(
@@ -47,7 +50,9 @@ interface WorkerConfig {
 	mainModule: string;
 	modules: Record<string, { js?: string; cjs?: string }>;
 	env: Record<string, unknown>;
-	globalOutbound: string | null;
+	globalOutbound: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	} | null;
 }
 
 interface Worker {
@@ -273,9 +278,8 @@ export default {
 
 				env: environmentVariables || {},
 
-				// Dynamically loaded workers inherit globalOutbound from parent
-				// Setting to null allows inheritance
-				globalOutbound: null,
+				// Allow internet access for fetch() calls
+				globalOutbound: env.internet,
 
 				tails: [env.tail],
 			};
