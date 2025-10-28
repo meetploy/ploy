@@ -8,7 +8,7 @@ import {
 	CardTitle,
 } from "@/lib/components/card";
 
-import { ArchiveProjectSettingsRsc } from "./_components/archive-project-rsc";
+import { DeleteProjectSettingsRsc } from "./_components/archive-project-rsc";
 import { BaseDirectorySettingsRsc } from "./_components/base-directory-settings-rsc";
 import { BuildCommandSettingsRsc } from "./_components/build-command-settings-rsc";
 import { DefaultBranchSettingsRsc } from "./_components/default-branch-settings-rsc";
@@ -94,10 +94,7 @@ export default async function PreferencesPage({
 						</CardHeader>
 						<CardContent>
 							<Suspense fallback={<div>Loading...</div>}>
-								<ArchiveProjectSettingsRsc
-									orgId={orgId}
-									projectId={projectId}
-								/>
+								<DeleteProjectSettingsRsc orgId={orgId} projectId={projectId} />
 							</Suspense>
 						</CardContent>
 					</Card>

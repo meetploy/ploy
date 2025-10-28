@@ -880,12 +880,7 @@ projects.openapi(deleteProject, async (c) => {
 		});
 	}
 
-	await db
-		.update(tables.project)
-		.set({
-			status: ProjectStatus.DELETED,
-		})
-		.where(eq(tables.project.id, id));
+	await db.delete(tables.project).where(eq(tables.project.id, id));
 
 	return c.json({
 		message: "Project deleted successfully",
