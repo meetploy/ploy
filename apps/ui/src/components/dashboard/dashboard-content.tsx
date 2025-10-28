@@ -152,6 +152,8 @@ export function DashboardContent({
 			lastDeployment
 		: lastDeployment;
 
+	const isProduction = currentDeployment?.id === project?.latestDeploymentId;
+
 	return (
 		<div className="flex flex-col">
 			<div className="flex-1 space-y-4 p-4 pt-6 md:p-8">
@@ -283,13 +285,21 @@ export function DashboardContent({
 						</CardContent>
 					</Card>
 
-					<Card className="border-green-500/30 bg-green-50/50 dark:bg-green-950/20">
+					<Card
+						className={
+							isProduction
+								? "border-green-500/30 bg-green-50/50 dark:bg-green-950/20"
+								: ""
+						}
+					>
 						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
 							<CardTitle className="text-sm font-medium flex items-center gap-2">
 								Current Deployment
-								<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
-									Production
-								</span>
+								{isProduction && (
+									<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+										Production
+									</span>
+								)}
 							</CardTitle>
 							<GitBranch className="text-muted-foreground h-4 w-4" />
 						</CardHeader>
