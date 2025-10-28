@@ -102,6 +102,8 @@ export function DashboardContent({
 	const hasInstallation =
 		installationData?.hasInstallation ?? initialHasInstallation;
 
+	const installationDeleted = installationData?.installation?.deleted ?? false;
+
 	const { data: deploymentsData } = api.useQuery(
 		"get",
 		"/deployments",
@@ -224,6 +226,27 @@ export function DashboardContent({
 							</Button>
 						</CardContent>
 					</Card>
+				)}
+
+				{repositoryId && installationDeleted && (
+					<Alert variant="destructive">
+						<AlertTriangle className="h-4 w-4" />
+						<AlertTitle>GitHub App Installation Deleted</AlertTitle>
+						<AlertDescription>
+							The GitHub App installation for this repository has been deleted.
+							To resume automatic syncing and deployments, please reinstall the
+							app in your{" "}
+							<a
+								href={`https://github.com/apps/${config.githubAppName}/installations/new`}
+								target="_blank"
+								rel="noopener noreferrer"
+								className="underline"
+							>
+								GitHub settings
+							</a>
+							.
+						</AlertDescription>
+					</Alert>
 				)}
 
 				{repository?.status === "removed" && (

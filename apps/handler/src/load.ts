@@ -46,9 +46,6 @@ export interface S3EnvBindings {
 	s3?: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
-	s3Http?: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	};
 }
 
 export function getS3Config(env: S3EnvBindings): S3Config | null {
@@ -73,10 +70,7 @@ export function getS3Config(env: S3EnvBindings): S3Config | null {
 
 export function createS3Client(
 	config: S3Config,
-	s3HttpsService?: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	},
-	s3HttpService?: {
+	s3Service?: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
 ): S3mini {
@@ -105,24 +99,20 @@ export function createS3Client(
 		| ((url: RequestInfo | URL, init?: RequestInit) => Promise<Response>)
 		| undefined;
 
-	if (isLocalhost) {
-		// Determine which service binding to use based on protocol
-		const isHttps = endpoint.startsWith("https://");
-		const serviceBinding = isHttps ? s3HttpsService : s3HttpService;
+	if (isLocalhost && s3Service) {
+		// Use s3 service binding for local/internal S3
+		customFetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+			const fullUrl =
+				typeof url === "string" ? url : (url as any).url || url.toString();
 
-		customFetch = serviceBinding
-			? async (url: RequestInfo | URL, init?: RequestInit) => {
-					const fullUrl =
-						typeof url === "string" ? url : (url as any).url || url.toString();
-					return await serviceBinding.fetch(fullUrl, init);
-				}
-			: undefined;
+			return await s3Service.fetch(fullUrl, init);
+		};
 	} else {
 		// Use native fetch for production endpoints with proper binding
 		customFetch = async (url: RequestInfo | URL, init?: RequestInit) => {
 			const urlString = typeof url === "string" ? url : url.toString();
 			// eslint-disable-next-line no-console
-			console.log("Fetching URL:", urlString, "method:", init?.method || "GET");
+			console.log("Fetching URL:", urlString, "init:", init);
 			try {
 				const response = await fetch(url, init);
 				// eslint-disable-next-line no-console
@@ -158,15 +148,12 @@ export function createS3Client(
 async function loadModulesFromS3(
 	s3Config: S3Config,
 	basePath: string,
-	s3HttpsService?: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	},
-	s3HttpService?: {
+	s3Service?: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
 ): Promise<Record<string, { js?: string; cjs?: string }>> {
 	const modules: Record<string, { js?: string; cjs?: string }> = {};
-	const s3Client = createS3Client(s3Config, s3HttpsService, s3HttpService);
+	const s3Client = createS3Client(s3Config, s3Service);
 
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
 
@@ -292,7 +279,7 @@ export async function loadModulesFromFiles(
 	const s3Config = env ? getS3Config(env) : null;
 
 	if (s3Config) {
-		return await loadModulesFromS3(s3Config, basePath, env?.s3, env?.s3Http);
+		return await loadModulesFromS3(s3Config, basePath, env?.s3);
 	}
 
 	return await loadModulesFromFilesBinding(filesBinding, basePath);

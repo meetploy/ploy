@@ -330,6 +330,7 @@ const getInstallationStatus = createRoute({
 								id: z.string(),
 								githubInstallationId: z.number().nullable(),
 								suspended: z.boolean(),
+								deleted: z.boolean(),
 							})
 							.nullable(),
 					}),
@@ -396,14 +397,18 @@ repositories.openapi(getInstallationStatus, async (c) => {
 				.select()
 				.from(tables.githubInstallation)
 				.where(
-					eq(tables.githubInstallation.id, repository.githubInstallationId),
+					and(
+						eq(tables.githubInstallation.id, repository.githubInstallationId),
+						eq(tables.githubInstallation.deleted, false),
+					),
 				)
 				.limit(1);
 			installation = result[0];
 		}
 
 		const hasInstallation = !!repository.githubInstallationId && !!installation;
-		const installationActive = hasInstallation && !installation?.suspendedAt;
+		const installationActive =
+			hasInstallation && !installation?.suspendedAt && !installation?.deleted;
 
 		return c.json(
 			{
@@ -415,6 +420,7 @@ repositories.openapi(getInstallationStatus, async (c) => {
 							id: installation.id,
 							githubInstallationId: installation.githubInstallationId,
 							suspended: !!installation.suspendedAt,
+							deleted: !!installation.deleted,
 						}
 					: null,
 			},

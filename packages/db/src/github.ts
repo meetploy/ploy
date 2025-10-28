@@ -155,6 +155,7 @@ export async function getGitHubAppInstallationToken(
 				id: {
 					eq: repository.githubInstallationId,
 				},
+				deleted: false,
 			},
 		});
 

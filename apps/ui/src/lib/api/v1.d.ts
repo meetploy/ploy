@@ -1349,6 +1349,7 @@ export interface paths {
                                 id: string;
                                 githubInstallationId: number | null;
                                 suspended: boolean;
+                                deleted: boolean;
                             } | null;
                         };
                     };
