@@ -81,16 +81,6 @@ export function createS3Client(
 		? `${config.endpoint}/${config.bucket}`
 		: `https://${config.bucket}.s3.${config.region}.amazonaws.com`;
 
-	// eslint-disable-next-line no-console
-	console.log(
-		"Creating S3 client with endpoint:",
-		endpoint,
-		"bucket:",
-		config.bucket,
-		"region:",
-		config.region,
-	);
-
 	let customFetch:
 		| ((url: RequestInfo | URL, init?: RequestInit) => Promise<Response>)
 		| undefined;
@@ -128,8 +118,6 @@ async function loadModulesFromS3(
 	let objects;
 	try {
 		objects = await s3Client.listObjects("/", prefix);
-		// eslint-disable-next-line no-console
-		console.log("listObjects success, count:", objects?.length);
 	} catch (error) {
 		// eslint-disable-next-line no-console
 		console.error(
