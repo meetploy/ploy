@@ -1,4 +1,4 @@
-import { S3mini } from "s3mini-with-fetch";
+import { S3mini } from "@steebchen/s3mini";
 
 import { resolveDeployment } from "@/api.js";
 import {

@@ -1,4 +1,4 @@
-import { S3mini } from "s3mini-with-fetch";
+import { S3mini } from "@steebchen/s3mini";
 
 export const MIME_TYPES: Record<string, string> = {
 	".js": "application/javascript",
