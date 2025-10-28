@@ -47,7 +47,11 @@ function createOctokit(auth: string): Octokit {
 	});
 }
 
-const LOCK_DURATION_MINUTES = process.env.NODE_ENV === "production" ? 10 : 2;
+// Deployment timeout configuration (in minutes)
+const DEPLOYMENT_TIMEOUT_MINUTES =
+	process.env.NODE_ENV === "production" ? 5 : 2;
+const PENDING_DEPLOYMENT_TIMEOUT_HOURS = 24;
+
 const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
 const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
 const BRANCH_LOCK_MAX_RETRY_DELAY_MS = 60000; // 60 seconds
@@ -1063,7 +1067,9 @@ export function hasErrorCode(error: unknown): error is { code: string } {
 }
 
 export async function acquireLock(key: string): Promise<boolean> {
-	const lockExpiry = new Date(Date.now() - LOCK_DURATION_MINUTES * 60 * 1000);
+	const lockExpiry = new Date(
+		Date.now() - DEPLOYMENT_TIMEOUT_MINUTES * 60 * 1000,
+	);
 
 	try {
 		await db.transaction(async (tx) => {
@@ -1108,9 +1114,12 @@ export async function releaseLock(key: string): Promise<void> {
 export async function checkDeploymentTimeouts(): Promise<void> {
 	try {
 		const now = new Date();
-		const minutes = process.env.NODE_ENV === "production" ? 5 : 2;
-		const basicTimeout = new Date(now.getTime() - minutes * 60 * 1000);
-		const scheduleTimeout = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+		const basicTimeout = new Date(
+			now.getTime() - DEPLOYMENT_TIMEOUT_MINUTES * 60 * 1000,
+		);
+		const scheduleTimeout = new Date(
+			now.getTime() - PENDING_DEPLOYMENT_TIMEOUT_HOURS * 60 * 60 * 1000,
+		);
 
 		const buildingDeployments = await db
 			.select()
