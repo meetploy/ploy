@@ -2012,6 +2012,8 @@ export interface paths {
                                 latestDeploymentId: string | null;
                                 base: string | null;
                                 monorepo: boolean;
+                                baseDirectory: string | null;
+                                installBase: string | null;
                                 latestDeployment?: {
                                     id: string;
                                     /** @enum {string} */
