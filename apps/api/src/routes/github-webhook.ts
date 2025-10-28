@@ -358,19 +358,20 @@ githubWebhook.post("/webhook", async (c) => {
 		if (eventType === "installation" && payload.installation) {
 			const installationPayload = payload as InstallationEvent;
 
-			// Find user by GitHub account
-			userId = await findUserByGitHubAccount(
-				installationPayload.installation.account.id,
-			);
+			// Find user by the sender who performed the installation action
+			// This works for both personal and organization installations
+			userId = await findUserByGitHubAccount(installationPayload.sender.id);
 
 			if (!userId) {
-				logger.warn("Installation account not found", {
+				logger.warn("Installation sender not found", {
+					senderId: installationPayload.sender.id,
+					senderLogin: installationPayload.sender.login,
 					accountId: installationPayload.installation.account.id,
-					login: installationPayload.installation.account.login,
+					accountLogin: installationPayload.installation.account.login,
 					deliveryId,
 					eventType,
 				});
-				return c.json({ error: "Installation account not found" }, 404);
+				return c.json({ error: "Installation sender not found" }, 404);
 			}
 
 			// Upsert installation record
@@ -396,22 +397,23 @@ githubWebhook.post("/webhook", async (c) => {
 		// For installation_repositories events, handle multiple repositories
 		if (eventType === "installation_repositories" && payload.installation) {
 			const instPayload = payload as InstallationRepositoriesEvent;
-			// Find user by GitHub installation account
-			userId = await findUserByGitHubAccount(
-				instPayload.installation.account.id,
-			);
+			// Find user by the sender who performed the installation action
+			// This works for both personal and organization installations
+			userId = await findUserByGitHubAccount(instPayload.sender.id);
 
 			if (!userId) {
 				logger.warn(
-					"Installation account not found or not associated with user",
+					"Installation sender not found or not associated with user",
 					{
+						senderId: instPayload.sender.id,
+						senderLogin: instPayload.sender.login,
 						accountId: instPayload.installation.account.id,
-						login: instPayload.installation.account.login,
+						accountLogin: instPayload.installation.account.login,
 						deliveryId,
 						eventType,
 					},
 				);
-				return c.json({ error: "Installation account not found" }, 404);
+				return c.json({ error: "Installation sender not found" }, 404);
 			}
 
 			// Upsert installation record
