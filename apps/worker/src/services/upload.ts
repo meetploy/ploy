@@ -321,13 +321,6 @@ export async function uploadToS3(
 		);
 	}
 
-	const isProduction = process.env.NODE_ENV === "production";
-
-	if (!isProduction) {
-		logger.info("Using local upload (non-production environment)");
-		return await uploadToLocal(outputDir, projectId, deploymentId, "/tmp/fs");
-	}
-
 	try {
 		const bucket = process.env.S3_BUCKET;
 		const cdnUrl = process.env.CDN_URL || process.env.S3_ENDPOINT;

@@ -20,6 +20,7 @@
 	"dependencies": {
 		"@ploy/logger": "workspace:*",
 		"@ploy/shared": "workspace:*",
+		"s3mini": "0.6.0",
 		"workerd": "1.20251008.0"
 	},
 	"devDependencies": {
