@@ -6,6 +6,7 @@ import { getTimeThreshold } from "@/lib/time.js";
 
 import {
 	and,
+	asc,
 	db,
 	DeploymentStatus,
 	desc,
@@ -721,7 +722,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 		.select()
 		.from(tables.liveLog)
 		.where(and(...conditions))
-		.orderBy(desc(tables.liveLog.timestamp))
+		.orderBy(asc(tables.liveLog.timestamp))
 		.limit(limit);
 
 	// Get total count
@@ -789,7 +790,7 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 		.select()
 		.from(tables.requestLog)
 		.where(and(...conditions))
-		.orderBy(desc(tables.requestLog.timestamp))
+		.orderBy(asc(tables.requestLog.timestamp))
 		.limit(limit);
 
 	// Get total count

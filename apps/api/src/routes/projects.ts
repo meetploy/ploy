@@ -12,8 +12,8 @@ import {
 
 import {
 	and,
+	asc,
 	db,
-	desc,
 	eq,
 	getGitHubToken,
 	gte,
@@ -1188,7 +1188,7 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 		.select()
 		.from(tables.liveLog)
 		.where(and(...conditions))
-		.orderBy(desc(tables.liveLog.timestamp))
+		.orderBy(asc(tables.liveLog.timestamp))
 		.limit(limit);
 
 	const [countResult] = await db
@@ -1273,7 +1273,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 		.select()
 		.from(tables.requestLog)
 		.where(and(...conditions))
-		.orderBy(desc(tables.requestLog.timestamp))
+		.orderBy(asc(tables.requestLog.timestamp))
 		.limit(limit);
 
 	const [countResult] = await db
@@ -1363,7 +1363,7 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 		.select()
 		.from(tables.deploymentLog)
 		.where(and(...conditions))
-		.orderBy(desc(tables.deploymentLog.createdAt))
+		.orderBy(asc(tables.deploymentLog.createdAt))
 		.limit(limit);
 
 	const [countResult] = await db
