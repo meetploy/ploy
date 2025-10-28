@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import { AnsiText } from "@/components/ansi-text";
+import { formatLogTime } from "@/lib/utils";
 
 type LogLevel = "info" | "error" | "warning" | "log" | "warn" | "debug";
 
@@ -76,10 +77,7 @@ export function LogsViewer({
 
 	const formatTimestamp = (log: BuildLog | LiveLog | RequestLog): string => {
 		const timestamp = log.timestamp || log.createdAt;
-		if (!timestamp) {
-			return "";
-		}
-		return new Date(timestamp).toLocaleTimeString();
+		return formatLogTime(timestamp);
 	};
 
 	const renderBuildLog = (log: BuildLog) => (

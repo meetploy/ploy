@@ -11,6 +11,7 @@ import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
+import { formatLogDateTime, formatLogTime } from "@/lib/utils";
 
 type TimeRange = "1m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
 
@@ -405,14 +406,14 @@ export default function DeploymentDetailPage() {
 								<span className="text-sm text-muted-foreground">Started:</span>
 								<span className="text-sm">
 									{deployment.startedAt
-										? new Date(deployment.startedAt).toLocaleString()
+										? formatLogDateTime(deployment.startedAt)
 										: "N/A"}
 								</span>
 							</div>
 							<div className="flex justify-between">
 								<span className="text-sm text-muted-foreground">Created:</span>
 								<span className="text-sm">
-									{new Date(deployment.createdAt).toLocaleString()}
+									{formatLogDateTime(deployment.createdAt)}
 								</span>
 							</div>
 							{deployment.completedAt && (
@@ -421,7 +422,7 @@ export default function DeploymentDetailPage() {
 										Completed:
 									</span>
 									<span className="text-sm">
-										{new Date(deployment.completedAt).toLocaleString()}
+										{formatLogDateTime(deployment.completedAt)}
 									</span>
 								</div>
 							)}
@@ -591,7 +592,7 @@ export default function DeploymentDetailPage() {
 												className="text-xs font-mono flex gap-3"
 											>
 												<span className="text-gray-500 shrink-0 w-32">
-													{new Date(log.timestamp).toLocaleTimeString()}
+													{formatLogTime(log.timestamp)}
 												</span>
 												<span className="text-blue-400 shrink-0 w-48 truncate">
 													{log.requestUrl}
@@ -671,7 +672,7 @@ export default function DeploymentDetailPage() {
 												className="text-xs font-mono flex gap-3"
 											>
 												<span className="text-gray-500 shrink-0 w-32">
-													{new Date(log.timestamp).toLocaleTimeString()}
+													{formatLogTime(log.timestamp)}
 												</span>
 												<span
 													className={`shrink-0 w-16 ${
@@ -741,7 +742,7 @@ export default function DeploymentDetailPage() {
 													className="text-xs font-mono flex gap-3"
 												>
 													<span className="text-gray-500 shrink-0 w-32">
-														{new Date(log.createdAt).toLocaleTimeString()}
+														{formatLogTime(log.createdAt)}
 													</span>
 													{log.command && (
 														<span className="text-blue-400 shrink-0 w-40 truncate">

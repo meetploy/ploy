@@ -17,6 +17,7 @@ import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
+import { formatLogDateTime } from "@/lib/utils";
 
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
@@ -337,7 +338,7 @@ export default function DeploymentsPage() {
 									</div>
 									<div className="flex flex-col items-end gap-2">
 										<span className="text-xs text-muted-foreground">
-											{new Date(deployment.createdAt).toLocaleString()}
+											{formatLogDateTime(deployment.createdAt)}
 										</span>
 										<div className="flex items-center gap-2">
 											<Button
