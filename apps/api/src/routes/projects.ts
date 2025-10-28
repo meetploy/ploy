@@ -14,6 +14,7 @@ import {
 	and,
 	asc,
 	db,
+	desc,
 	eq,
 	getGitHubToken,
 	gte,
@@ -1188,7 +1189,11 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 		.select()
 		.from(tables.liveLog)
 		.where(and(...conditions))
-		.orderBy(asc(tables.liveLog.timestamp))
+		.orderBy(
+			timeRange
+				? asc(tables.liveLog.timestamp)
+				: desc(tables.liveLog.timestamp),
+		)
 		.limit(limit);
 
 	const [countResult] = await db
@@ -1196,8 +1201,10 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 		.from(tables.liveLog)
 		.where(and(...conditions));
 
+	const orderedLogs = timeRange ? logs : logs.reverse();
+
 	return c.json({
-		logs: logs.map((log) => ({
+		logs: orderedLogs.map((log) => ({
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
 			requestUrl: log.requestUrl,
@@ -1273,7 +1280,11 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 		.select()
 		.from(tables.requestLog)
 		.where(and(...conditions))
-		.orderBy(asc(tables.requestLog.timestamp))
+		.orderBy(
+			timeRange
+				? asc(tables.requestLog.timestamp)
+				: desc(tables.requestLog.timestamp),
+		)
 		.limit(limit);
 
 	const [countResult] = await db
@@ -1281,8 +1292,10 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 		.from(tables.requestLog)
 		.where(and(...conditions));
 
+	const orderedLogs = timeRange ? logs : logs.reverse();
+
 	return c.json({
-		logs: logs.map((log) => ({
+		logs: orderedLogs.map((log) => ({
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
 			method: log.method,
@@ -1363,7 +1376,7 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 		.select()
 		.from(tables.deploymentLog)
 		.where(and(...conditions))
-		.orderBy(asc(tables.deploymentLog.createdAt))
+		.orderBy(desc(tables.deploymentLog.createdAt))
 		.limit(limit);
 
 	const [countResult] = await db
@@ -1372,7 +1385,7 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 		.where(and(...conditions));
 
 	return c.json({
-		logs: logs.map((log) => ({
+		logs: logs.reverse().map((log) => ({
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
 			level: log.level,
