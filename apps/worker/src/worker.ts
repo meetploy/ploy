@@ -47,7 +47,7 @@ function createOctokit(auth: string): Octokit {
 	});
 }
 
-const LOCK_DURATION_MINUTES = 10;
+const LOCK_DURATION_MINUTES = process.env.NODE_ENV === "production" ? 10 : 2;
 const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
 const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
 const BRANCH_LOCK_MAX_RETRY_DELAY_MS = 60000; // 60 seconds
@@ -1108,7 +1108,8 @@ export async function releaseLock(key: string): Promise<void> {
 export async function checkDeploymentTimeouts(): Promise<void> {
 	try {
 		const now = new Date();
-		const basicTimeout = new Date(now.getTime() - 5 * 60 * 1000);
+		const minutes = process.env.NODE_ENV === "production" ? 5 : 2;
+		const basicTimeout = new Date(now.getTime() - minutes * 60 * 1000);
 		const scheduleTimeout = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 
 		const buildingDeployments = await db
