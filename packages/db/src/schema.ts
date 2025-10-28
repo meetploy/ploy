@@ -280,6 +280,10 @@ export const project = pgTable(
 		latestDeploymentId: text(),
 		base: text(),
 		monorepo: boolean().notNull().default(false),
+		baseDirectory: text(),
+		installBase: text(),
+		buildCommand: text(),
+		buildCommandInInstallBase: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),

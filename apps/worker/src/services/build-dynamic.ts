@@ -286,6 +286,9 @@ export async function buildDynamic(
 	customOutDir?: string,
 	basePath?: string,
 	isMonorepo?: boolean,
+	baseDirectory?: string,
+	installBase?: string,
+	buildCommandInInstallBase?: boolean,
 ): Promise<BuildResult> {
 	const buildDir = process.env.BUILD_DIR || "/tmp/build";
 	const isDynamic = projectKind === "dynamic";
@@ -294,8 +297,25 @@ export async function buildDynamic(
 		`ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${Date.now()}`,
 	);
 	const projectDir = join(tempDir, "project");
-	const workingDir = basePath ? join(projectDir, basePath) : projectDir;
-	const installDir = isMonorepo ? projectDir : workingDir;
+
+	// Use baseDirectory for the build working directory, fallback to basePath for backward compatibility
+	const effectiveBaseDir = baseDirectory || basePath;
+	const workingDir = effectiveBaseDir
+		? join(projectDir, effectiveBaseDir)
+		: projectDir;
+
+	// Use installBase for the install directory, fallback to monorepo logic
+	const installDir = installBase
+		? join(projectDir, installBase)
+		: isMonorepo
+			? projectDir
+			: workingDir;
+
+	// Determine the directory for running the build command
+	// If buildCommandInInstallBase is true and there's a custom build command, use installDir
+	// Otherwise use workingDir (default behavior)
+	const buildCommandDir =
+		buildCommandInInstallBase && customBuildCommand ? installDir : workingDir;
 
 	try {
 		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {
@@ -482,7 +502,7 @@ export default defineCloudflareConfig({});
 
 			// Modify next.config to set output: 'standalone'
 			await modifyNextConfigForStandalone(
-				projectDir,
+				workingDir,
 				nextConfigFile,
 				deploymentId,
 			);
@@ -491,9 +511,10 @@ export default defineCloudflareConfig({});
 		let outputDir: string;
 
 		if (isDynamic) {
-			// Run next build first
-			const nextBuildCommand =
-				packageManager.name === "npm"
+			// Run next build first (or custom build command if provided)
+			const nextBuildCommand = customBuildCommand
+				? customBuildCommand
+				: packageManager.name === "npm"
 					? "npx next build"
 					: packageManager.name === "yarn"
 						? "yarn next build"
@@ -503,17 +524,26 @@ export default defineCloudflareConfig({});
 				await addLogEntry(
 					deploymentId,
 					DeploymentLogLevel.INFO,
-					"Running next build...",
+					customBuildCommand
+						? `Running custom build command: ${customBuildCommand}...`
+						: "Running next build...",
 				);
 			}
 
-			logger.info("Running next build", {
-				packageManager: packageManager.name,
-			});
+			logger.info(
+				customBuildCommand
+					? "Running custom build command"
+					: "Running next build",
+				{
+					packageManager: packageManager.name,
+					buildCommand: nextBuildCommand,
+					buildCommandDir,
+				},
+			);
 
 			const nextBuildStartTime = Date.now();
 			const nextBuildResult = await execStream(nextBuildCommand, {
-				cwd: workingDir,
+				cwd: buildCommandDir,
 				env: {
 					...(environmentVariables || {}),
 					NODE_ENV: "production",
@@ -523,17 +553,21 @@ export default defineCloudflareConfig({});
 			});
 
 			if (nextBuildResult.exitCode !== 0) {
-				throw new Error(`Next build failed: ${nextBuildResult.stderr}`);
+				throw new Error(
+					`${customBuildCommand ? "Custom build" : "Next build"} failed: ${nextBuildResult.stderr}`,
+				);
 			}
 
 			const nextBuildDuration = Date.now() - nextBuildStartTime;
-			logger.info("Next build completed");
+			logger.info(
+				customBuildCommand ? "Custom build completed" : "Next build completed",
+			);
 
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
 					DeploymentLogLevel.INFO,
-					`Next build completed in ${nextBuildDuration}ms`,
+					`${customBuildCommand ? "Custom build" : "Next build"} completed in ${nextBuildDuration}ms`,
 					nextBuildCommand,
 				);
 			}

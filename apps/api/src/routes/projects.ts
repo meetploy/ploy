@@ -52,6 +52,10 @@ const projectSchema = z.object({
 	latestDeploymentId: z.string().nullable(),
 	base: z.string().nullable(),
 	monorepo: z.boolean(),
+	baseDirectory: z.string().nullable(),
+	installBase: z.string().nullable(),
+	buildCommand: z.string().nullable(),
+	buildCommandInInstallBase: z.boolean(),
 });
 
 const createProjectSchema = z.object({
@@ -315,6 +319,238 @@ projects.openapi(updateProject, async (c) => {
 
 	return c.json({
 		message: "Project settings updated successfully",
+		project: updatedProject,
+	});
+});
+
+const updateProjectBaseDirectories = createRoute({
+	method: "patch",
+	path: "/{id}/base-directories",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						baseDirectory: z.string().optional(),
+						installBase: z.string().optional(),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						project: projectSchema.openapi({}),
+					}),
+				},
+			},
+			description: "Base directories updated successfully.",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Unauthorized.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Project not found.",
+		},
+	},
+});
+
+projects.openapi(updateProjectBaseDirectories, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+	const { baseDirectory, installBase } = c.req.valid("json");
+
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+
+	const project = await db.query.project.findFirst({
+		where: {
+			id: {
+				eq: id,
+			},
+			organizationId: {
+				in: orgIds,
+			},
+		},
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, {
+			message: "Project not found",
+		});
+	}
+
+	const updateData: any = {};
+
+	if (baseDirectory !== undefined) {
+		updateData.baseDirectory = baseDirectory || null;
+	}
+
+	if (installBase !== undefined) {
+		updateData.installBase = installBase || null;
+	}
+
+	const [updatedProject] = await db
+		.update(tables.project)
+		.set(updateData)
+		.where(eq(tables.project.id, id))
+		.returning();
+
+	return c.json({
+		message: "Base directories updated successfully",
+		project: updatedProject,
+	});
+});
+
+const updateProjectBuildCommand = createRoute({
+	method: "patch",
+	path: "/{id}/build-command",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						buildCommand: z.string().optional(),
+						buildCommandInInstallBase: z.boolean().optional(),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						project: projectSchema.openapi({}),
+					}),
+				},
+			},
+			description: "Build command updated successfully.",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Unauthorized.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Project not found.",
+		},
+	},
+});
+
+projects.openapi(updateProjectBuildCommand, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+	const { buildCommand, buildCommandInInstallBase } = c.req.valid("json");
+
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+
+	const project = await db.query.project.findFirst({
+		where: {
+			id: {
+				eq: id,
+			},
+			organizationId: {
+				in: orgIds,
+			},
+		},
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, {
+			message: "Project not found",
+		});
+	}
+
+	const updateData: any = {};
+
+	if (buildCommand !== undefined) {
+		updateData.buildCommand = buildCommand || null;
+	}
+
+	if (buildCommandInInstallBase !== undefined) {
+		updateData.buildCommandInInstallBase = buildCommandInInstallBase;
+	}
+
+	const [updatedProject] = await db
+		.update(tables.project)
+		.set(updateData)
+		.where(eq(tables.project.id, id))
+		.returning();
+
+	return c.json({
+		message: "Build command updated successfully",
 		project: updatedProject,
 	});
 });
