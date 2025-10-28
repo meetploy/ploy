@@ -91,48 +91,16 @@ export function createS3Client(
 		config.region,
 	);
 
-	// Only use service bindings for localhost (local development with MinIO)
-	// For production S3 endpoints, use native fetch (global outbound)
-	const isLocalhost = config.endpoint?.includes("localhost");
-
 	let customFetch:
 		| ((url: RequestInfo | URL, init?: RequestInit) => Promise<Response>)
 		| undefined;
 
-	if (isLocalhost && s3Service) {
-		// Use s3 service binding for local/internal S3
+	if (s3Service) {
 		customFetch = async (url: RequestInfo | URL, init?: RequestInit) => {
 			const fullUrl =
 				typeof url === "string" ? url : (url as any).url || url.toString();
 
 			return await s3Service.fetch(fullUrl, init);
-		};
-	} else {
-		// Use native fetch for production endpoints with proper binding
-		customFetch = async (url: RequestInfo | URL, init?: RequestInit) => {
-			const urlString = typeof url === "string" ? url : url.toString();
-			// eslint-disable-next-line no-console
-			console.log("Fetching URL:", urlString, "init:", init);
-			try {
-				const response = await fetch(url, init);
-				// eslint-disable-next-line no-console
-				console.log(
-					"Response status:",
-					response.status,
-					"statusText:",
-					response.statusText,
-				);
-				return response;
-			} catch (error) {
-				// eslint-disable-next-line no-console
-				console.error(
-					"Fetch error:",
-					error,
-					"message:",
-					(error as Error)?.message,
-				);
-				throw error;
-			}
 		};
 	}
 
