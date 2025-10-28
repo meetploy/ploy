@@ -7,8 +7,8 @@ const config :Workerd.Config = (
     (name = "files", disk = (path = "/tmp/fs", allowDotfiles = true)),
     (name = "internet",
       network = (
-        allow = ["public"],
-        tlsOptions = (trustBrowserCas = false)
+        allow = ["public", "private"],
+        tlsOptions = (trustBrowserCas = true)
       )
     ),
     (name = "internal",
@@ -50,7 +50,12 @@ const worker :Workerd.Worker = (
         maxValueSize = 10485760,
         maxTotalValueSize = 104857600
       )
-    ))
+    )),
+    (name = "S3_BUCKET", fromEnvironment = "S3_BUCKET"),
+    (name = "S3_ENDPOINT", fromEnvironment = "S3_ENDPOINT"),
+    (name = "S3_REGION", fromEnvironment = "S3_REGION"),
+    (name = "S3_ACCESS_KEY_ID", fromEnvironment = "S3_ACCESS_KEY_ID"),
+    (name = "S3_SECRET_ACCESS_KEY", fromEnvironment = "S3_SECRET_ACCESS_KEY")
   ],
   tails = ["log"]
 );

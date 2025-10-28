@@ -37,12 +37,20 @@ interface S3Config {
 	secretAccessKey: string;
 }
 
-function getS3Config(): S3Config | null {
-	const bucket = process.env.S3_BUCKET;
-	const endpoint = process.env.S3_ENDPOINT;
-	const region = process.env.S3_REGION || "us-east-1";
-	const accessKeyId = process.env.S3_ACCESS_KEY_ID;
-	const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY;
+export interface S3EnvBindings {
+	S3_BUCKET?: string;
+	S3_ENDPOINT?: string;
+	S3_REGION?: string;
+	S3_ACCESS_KEY_ID?: string;
+	S3_SECRET_ACCESS_KEY?: string;
+}
+
+function getS3Config(env: S3EnvBindings): S3Config | null {
+	const bucket = env.S3_BUCKET;
+	const endpoint = env.S3_ENDPOINT;
+	const region = env.S3_REGION || "us-east-1";
+	const accessKeyId = env.S3_ACCESS_KEY_ID;
+	const secretAccessKey = env.S3_SECRET_ACCESS_KEY;
 
 	if (!bucket || !accessKeyId || !secretAccessKey) {
 		return null;
@@ -105,10 +113,10 @@ async function loadModulesFromS3(
 			const content = await s3Client.getObject(obj.Key);
 
 			if (content) {
-				if (fileName.endsWith(".cjs")) {
-					modules[fileName] = { cjs: content };
-				} else if (fileName.endsWith(".js") || fileName.endsWith(".mjs")) {
-					modules[fileName] = { js: content };
+				if (obj.Key.endsWith(".cjs")) {
+					modules[obj.Key] = { cjs: content };
+				} else if (obj.Key.endsWith(".js") || obj.Key.endsWith(".mjs")) {
+					modules[obj.Key] = { js: content };
 				}
 			}
 		}
@@ -178,12 +186,15 @@ async function loadModulesFromFilesBinding(
 export async function loadModulesFromFiles(
 	filesBinding: FilesBinding,
 	basePath: string,
+	env?: S3EnvBindings,
 ): Promise<Record<string, { js?: string; cjs?: string }>> {
-	const s3Config = getS3Config();
+	const s3Config = env ? getS3Config(env) : null;
 
 	if (s3Config) {
+		console.log("Loading modules from S3 bucket:", s3Config.bucket);
 		return await loadModulesFromS3(s3Config, basePath);
 	}
 
+	console.log("Loading modules from Files binding at path:", basePath);
 	return await loadModulesFromFilesBinding(filesBinding, basePath);
 }

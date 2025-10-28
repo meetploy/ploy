@@ -6,7 +6,13 @@
       <script value="dev" />
     </scripts>
     <node-interpreter value="project" />
-    <envs />
+    <envs>
+      <env name="S3_BUCKET" value="ploy" />
+      <env name="S3_ENDPOINT" value="http://localhost:9000" />
+      <env name="S3_REGION" value="us-east-1" />
+      <env name="S3_ACCESS_KEY_ID" value="minioadmin" />
+      <env name="S3_SECRET_ACCESS_KEY" value="minioadmin" />
+    </envs>
     <method v="2" />
   </configuration>
 </component>
