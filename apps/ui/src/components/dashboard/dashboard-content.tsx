@@ -301,6 +301,17 @@ export function DashboardContent({
 										<span className="text-sm font-medium">
 											{currentDeployment.branch}
 										</span>
+										{deploymentUrl && (
+											<a
+												href={`${protocol}://${deploymentUrl}---${currentDeployment.branch}.${config.customDomain}`}
+												target="_blank"
+												rel="noopener noreferrer"
+												className="text-muted-foreground hover:text-blue-600 transition-colors"
+												title="View branch deployment"
+											>
+												<ExternalLink className="h-3 w-3" />
+											</a>
+										)}
 									</div>
 									<div className="flex items-center gap-2">
 										<GitCommit className="h-3 w-3 text-muted-foreground" />
@@ -317,6 +328,17 @@ export function DashboardContent({
 											<span className="text-sm font-mono text-muted-foreground">
 												{currentDeployment.commitSha.substring(0, 7)}
 											</span>
+										)}
+										{deploymentUrl && (
+											<a
+												href={`${protocol}://${deploymentUrl}--${currentDeployment.commitSha.substring(0, 7)}.${config.customDomain}`}
+												target="_blank"
+												rel="noopener noreferrer"
+												className="text-muted-foreground hover:text-blue-600 transition-colors"
+												title="View SHA preview deployment"
+											>
+												<ExternalLink className="h-3 w-3" />
+											</a>
 										)}
 									</div>
 									{currentDeployment.commitMessage && (
