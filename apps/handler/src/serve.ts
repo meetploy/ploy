@@ -26,6 +26,9 @@ interface Env {
 	internal: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
+	s3: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	};
 	tail: any;
 	memoryCache: {
 		read: <T>(
@@ -59,16 +62,36 @@ function isS3Configured(env: S3EnvBindings): boolean {
 	return !!(env.S3_BUCKET && env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY);
 }
 
-function createS3Client(env: S3EnvBindings): S3mini {
-	const endpoint = env.S3_ENDPOINT
-		? `${env.S3_ENDPOINT}/${env.S3_BUCKET}`
-		: `https://${env.S3_BUCKET}.s3.${env.S3_REGION || "us-east-1"}.amazonaws.com`;
+interface S3Service {
+	fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+}
+
+function createS3Client(
+	envBindings: S3EnvBindings,
+	s3Service?: S3Service,
+): S3mini {
+	const endpoint = envBindings.S3_ENDPOINT
+		? `${envBindings.S3_ENDPOINT}/${envBindings.S3_BUCKET}`
+		: `https://${envBindings.S3_BUCKET}.s3.${envBindings.S3_REGION || "us-east-1"}.amazonaws.com`;
+
+	// Create a custom fetch function that uses the s3 service binding
+	const customFetch = s3Service
+		? async (url: string | Request, init?: RequestInit) => {
+				// Extract path from URL and construct request for s3 service
+				const urlObj =
+					typeof url === "string" ? new URL(url) : new URL(url.url);
+				const path = urlObj.pathname + urlObj.search;
+				return await s3Service.fetch(`http://s3${path}`, init);
+			}
+		: undefined;
 
 	return new S3mini({
-		accessKeyId: env.S3_ACCESS_KEY_ID!,
-		secretAccessKey: env.S3_SECRET_ACCESS_KEY!,
+		accessKeyId: envBindings.S3_ACCESS_KEY_ID!,
+		secretAccessKey: envBindings.S3_SECRET_ACCESS_KEY!,
 		endpoint,
-		region: env.S3_REGION || "us-east-1",
+		region: envBindings.S3_REGION || "us-east-1",
+		// @ts-expect-error - s3mini doesn't have fetch option in types, but it uses global fetch by default
+		fetch: customFetch,
 	});
 }
 
@@ -147,7 +170,7 @@ export default {
 			let content: ArrayBuffer | null = null;
 
 			if (isS3Configured(env)) {
-				const s3Client = createS3Client(env);
+				const s3Client = createS3Client(env, env.s3);
 				const assetPath = fsDir + "assets" + filePath;
 				content = await fetchAssetFromS3(s3Client, assetPath);
 			} else {
@@ -179,7 +202,7 @@ export default {
 				let fallbackContent: ArrayBuffer | null = null;
 
 				if (isS3Configured(env)) {
-					const s3Client = createS3Client(env);
+					const s3Client = createS3Client(env, env.s3);
 					const assetPath = fsDir + "assets/index.html";
 					fallbackContent = await fetchAssetFromS3(s3Client, assetPath);
 				} else {
@@ -214,7 +237,7 @@ export default {
 			let content: ArrayBuffer | null = null;
 
 			if (isS3Configured(env)) {
-				const s3Client = createS3Client(env);
+				const s3Client = createS3Client(env, env.s3);
 				const assetPath = fsDir + "assets" + pathname;
 				content = await fetchAssetFromS3(s3Client, assetPath);
 			} else if (env.files) {

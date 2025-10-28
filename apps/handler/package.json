@@ -11,10 +11,10 @@
 	"scripts": {
 		"build": "tsc && resolve-tspaths && pnpm run build:bundle",
 		"build:bundle": "esbuild dist/serve.js --bundle --format=esm --platform=node --external:node:* --outfile=dist/serve.bundle.js && esbuild dist/tail.js --bundle --format=esm --platform=node --outfile=dist/tail.bundle.js",
-		"dev": "concurrently \"tsc-watch --onSuccess 'npm run trigger'\" \"S3_BUCKET=ploy S3_ENDPOINT=http://localhost:9000 S3_REGION=us-east-1 S3_ACCESS_KEY_ID=minioadmin S3_SECRET_ACCESS_KEY=minioadmin workerd serve --experimental --watch --external-addr internal=${INTERNAL_URL:-localhost:4003} workerd.capnp\"",
+		"dev": "concurrently \"tsc-watch --onSuccess 'npm run trigger'\" \"S3_BUCKET=ploy S3_ENDPOINT=http://localhost:9000 S3_REGION=us-east-1 S3_ACCESS_KEY_ID=minioadmin S3_SECRET_ACCESS_KEY=minioadmin workerd serve --experimental --watch --external-addr internal=${INTERNAL_URL:-localhost:4003} --external-addr s3=${S3_URL:-localhost:9000} workerd.capnp\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
-		"start": "workerd serve --experimental --external-addr internal=${INTERNAL_URL:-localhost:4003} workerd.capnp",
+		"start": "workerd serve --experimental --external-addr internal=${INTERNAL_URL:-localhost:4003} --external-addr s3=${S3_URL:-localhost:9000} workerd.capnp",
 		"trigger": "resolve-tspaths && npm run build:bundle"
 	},
 	"dependencies": {

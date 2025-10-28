@@ -7,11 +7,16 @@ const config :Workerd.Config = (
     (name = "files", disk = (path = "/tmp/fs", allowDotfiles = true)),
     (name = "internet",
       network = (
-        allow = ["public", "private"],
+        allow = ["public"],
         tlsOptions = (trustBrowserCas = true)
       )
     ),
     (name = "internal",
+      external = (
+        http = ()
+      )
+    ),
+    (name = "s3",
       external = (
         http = ()
       )
@@ -42,6 +47,7 @@ const worker :Workerd.Worker = (
     (name = "files", service = "files"),
     (name = "loader", workerLoader = ()),
     (name = "internal", service = "internal"),
+    (name = "s3", service = "s3"),
     (name = "tail", service = "log"),
     (name = "memoryCache", memoryCache = (
       id = "deployment-cache",
