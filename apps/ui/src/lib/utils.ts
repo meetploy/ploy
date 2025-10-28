@@ -22,3 +22,27 @@ export function formatContextSize(contextSize?: number): string {
 	}
 	return contextSize.toString();
 }
+
+/**
+ * Formats a timestamp to show time in the user's browser timezone
+ * @param timestamp - ISO timestamp string or Date object
+ * @returns Formatted time string (e.g., "2:30:45 PM")
+ */
+export function formatLogTime(timestamp?: string | Date | null): string {
+	if (!timestamp) {
+		return "";
+	}
+	return new Date(timestamp).toLocaleTimeString();
+}
+
+/**
+ * Formats a timestamp to show date and time in the user's browser timezone
+ * @param timestamp - ISO timestamp string or Date object
+ * @returns Formatted date and time string (e.g., "1/28/2025, 2:30:45 PM")
+ */
+export function formatLogDateTime(timestamp?: string | Date | null): string {
+	if (!timestamp) {
+		return "";
+	}
+	return new Date(timestamp).toLocaleString();
+}
