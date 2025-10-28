@@ -1,15 +1,15 @@
-import { S3mini } from "@steebchen/s3mini";
-
 import { resolveDeployment } from "@/api.js";
 import {
+	createS3Client,
+	getS3Config,
 	loadModulesFromFiles,
 	MIME_TYPES,
-	type S3EnvBindings,
 } from "@/load.js";
 
 import { logger } from "@ploy/logger/workerd";
 
 import type { ResolvedDeployment } from "@/api.js";
+import type { S3mini } from "@steebchen/s3mini";
 
 interface CachedValue<T> {
 	value: T;
@@ -56,41 +56,6 @@ interface Worker {
 	getEntrypoint: () => {
 		fetch: (request: Request) => Promise<Response>;
 	};
-}
-
-function isS3Configured(env: S3EnvBindings): boolean {
-	return !!(env.S3_BUCKET && env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY);
-}
-
-interface S3Service {
-	fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-}
-
-function createS3Client(
-	envBindings: S3EnvBindings,
-	s3Service?: S3Service,
-): S3mini {
-	const endpoint = envBindings.S3_ENDPOINT
-		? `${envBindings.S3_ENDPOINT}/${envBindings.S3_BUCKET}`
-		: `https://${envBindings.S3_BUCKET}.s3.${envBindings.S3_REGION || "us-east-1"}.amazonaws.com`;
-
-	// Create a custom fetch function that uses the s3 service binding
-	const customFetch = s3Service
-		? async (url: RequestInfo | URL, init?: RequestInit) => {
-				// Pass the full URL through the service binding
-				const fullUrl =
-					typeof url === "string" ? url : (url as any).url || url.toString();
-				return await s3Service.fetch(fullUrl, init);
-			}
-		: undefined;
-
-	return new S3mini({
-		accessKeyId: envBindings.S3_ACCESS_KEY_ID!,
-		secretAccessKey: envBindings.S3_SECRET_ACCESS_KEY!,
-		endpoint,
-		region: envBindings.S3_REGION || "us-east-1",
-		fetch: customFetch,
-	});
 }
 
 async function fetchAssetFromS3(
@@ -168,8 +133,9 @@ export default {
 
 			let content: ArrayBuffer | null = null;
 
-			if (isS3Configured(env)) {
-				const s3Client = createS3Client(env, env.s3);
+			const s3Config = getS3Config(env);
+			if (s3Config) {
+				const s3Client = createS3Client(s3Config, env.s3);
 				const assetPath = fsDir + "assets" + filePath;
 				content = await fetchAssetFromS3(s3Client, assetPath);
 			} else {
@@ -200,8 +166,9 @@ export default {
 			if (!hasExtension) {
 				let fallbackContent: ArrayBuffer | null = null;
 
-				if (isS3Configured(env)) {
-					const s3Client = createS3Client(env, env.s3);
+				const s3Config = getS3Config(env);
+				if (s3Config) {
+					const s3Client = createS3Client(s3Config, env.s3);
 					const assetPath = fsDir + "assets/index.html";
 					fallbackContent = await fetchAssetFromS3(s3Client, assetPath);
 				} else {
@@ -235,8 +202,9 @@ export default {
 		if (pathname.startsWith("/_next/") || hasExtension) {
 			let content: ArrayBuffer | null = null;
 
-			if (isS3Configured(env)) {
-				const s3Client = createS3Client(env, env.s3);
+			const s3Config = getS3Config(env);
+			if (s3Config) {
+				const s3Client = createS3Client(s3Config, env.s3);
 				const assetPath = fsDir + "assets" + pathname;
 				content = await fetchAssetFromS3(s3Client, assetPath);
 			} else if (env.files) {

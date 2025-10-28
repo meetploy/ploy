@@ -29,7 +29,7 @@ interface DirectoryEntry {
 	type: "file" | "directory";
 }
 
-interface S3Config {
+export interface S3Config {
 	bucket: string;
 	endpoint?: string;
 	region: string;
@@ -48,7 +48,7 @@ export interface S3EnvBindings {
 	};
 }
 
-function getS3Config(env: S3EnvBindings): S3Config | null {
+export function getS3Config(env: S3EnvBindings): S3Config | null {
 	const bucket = env.S3_BUCKET;
 	const endpoint = env.S3_ENDPOINT;
 	const region = env.S3_REGION || "us-east-1";
@@ -68,7 +68,7 @@ function getS3Config(env: S3EnvBindings): S3Config | null {
 	};
 }
 
-function createS3Client(
+export function createS3Client(
 	config: S3Config,
 	s3Service?: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
