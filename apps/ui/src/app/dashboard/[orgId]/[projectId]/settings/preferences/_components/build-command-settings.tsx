@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/lib/components/button";
 import { Checkbox } from "@/lib/components/checkbox";
@@ -17,11 +18,21 @@ export function BuildCommandSettings({
 	currentBuildCommandInInstallBase: boolean;
 }) {
 	const api = useApi();
+	const router = useRouter();
 	const [buildCommand, setBuildCommand] = useState(currentBuildCommand);
 	const [buildCommandInInstallBase, setBuildCommandInInstallBase] = useState(
 		currentBuildCommandInInstallBase,
 	);
 	const [isSaving, setIsSaving] = useState(false);
+
+	// Sync local state with props when they change (after successful save)
+	useEffect(() => {
+		setBuildCommand(currentBuildCommand);
+	}, [currentBuildCommand]);
+
+	useEffect(() => {
+		setBuildCommandInInstallBase(currentBuildCommandInInstallBase);
+	}, [currentBuildCommandInInstallBase]);
 
 	const updateMutation = api.useMutation(
 		"patch",
@@ -43,6 +54,8 @@ export function BuildCommandSettings({
 					buildCommandInInstallBase,
 				},
 			});
+			// Refresh the page to get updated data from the server
+			router.refresh();
 		} catch (error) {
 			console.error("Failed to update build command:", error);
 		} finally {

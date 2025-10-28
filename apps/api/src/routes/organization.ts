@@ -58,6 +58,8 @@ const projectSchema = z.object({
 	monorepo: z.boolean(),
 	baseDirectory: z.string().nullable(),
 	installBase: z.string().nullable(),
+	buildCommand: z.string().nullable(),
+	buildCommandInInstallBase: z.boolean(),
 	latestDeployment: z
 		.object({
 			id: z.string(),

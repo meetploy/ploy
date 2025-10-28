@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 
 import { Button } from "@/lib/components/button";
 import { Input } from "@/lib/components/input";
@@ -16,9 +17,19 @@ export function BaseDirectorySettings({
 	currentInstallBase: string;
 }) {
 	const api = useApi();
+	const router = useRouter();
 	const [baseDirectory, setBaseDirectory] = useState(currentBaseDirectory);
 	const [installBase, setInstallBase] = useState(currentInstallBase);
 	const [isSaving, setIsSaving] = useState(false);
+
+	// Sync local state with props when they change (after successful save)
+	useEffect(() => {
+		setBaseDirectory(currentBaseDirectory);
+	}, [currentBaseDirectory]);
+
+	useEffect(() => {
+		setInstallBase(currentInstallBase);
+	}, [currentInstallBase]);
 
 	const updateMutation = api.useMutation(
 		"patch",
@@ -40,6 +51,8 @@ export function BaseDirectorySettings({
 					installBase: installBase.trim() || undefined,
 				},
 			});
+			// Refresh the page to get updated data from the server
+			router.refresh();
 		} catch (error) {
 			console.error("Failed to update base directories:", error);
 		} finally {

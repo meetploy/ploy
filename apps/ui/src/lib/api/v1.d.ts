@@ -560,6 +560,8 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                buildCommand: string | null;
+                                buildCommandInInstallBase: boolean;
                             };
                         };
                     };
@@ -665,6 +667,8 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                buildCommand: string | null;
+                                buildCommandInInstallBase: boolean;
                             };
                         };
                     };
@@ -754,6 +758,99 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                buildCommand: string | null;
+                                buildCommandInInstallBase: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Unauthorized. */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Project not found. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/projects/{id}/build-command": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        buildCommand?: string;
+                        buildCommandInInstallBase?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Build command updated successfully. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            project: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                name: string;
+                                organizationId: string;
+                                repositoryId: string | null;
+                                description: string | null;
+                                /** @enum {string} */
+                                visibility: "public" | "private";
+                                /** @enum {string} */
+                                status: "active" | "inactive" | "deleted";
+                                /** @enum {string} */
+                                kind: "static" | "dynamic";
+                                deploymentUrl: string;
+                                latestDeploymentId: string | null;
+                                base: string | null;
+                                monorepo: boolean;
+                                baseDirectory: string | null;
+                                installBase: string | null;
+                                buildCommand: string | null;
+                                buildCommandInInstallBase: boolean;
                             };
                         };
                     };
@@ -840,6 +937,8 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                buildCommand: string | null;
+                                buildCommandInInstallBase: boolean;
                             };
                         };
                     };
@@ -932,6 +1031,8 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                buildCommand: string | null;
+                                buildCommandInInstallBase: boolean;
                             };
                         };
                     };
@@ -2015,6 +2116,8 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                buildCommand: string | null;
+                                buildCommandInInstallBase: boolean;
                                 latestDeployment?: {
                                     id: string;
                                     /** @enum {string} */
