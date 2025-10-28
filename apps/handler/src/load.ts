@@ -105,8 +105,10 @@ export function createS3Client(
 				}
 			: undefined;
 	} else {
-		// Use native fetch for production endpoints
-		customFetch = undefined;
+		// Use native fetch for production endpoints with proper binding
+		customFetch = async (url: RequestInfo | URL, init?: RequestInit) => {
+			return await fetch(url, init);
+		};
 	}
 
 	return new S3mini({
