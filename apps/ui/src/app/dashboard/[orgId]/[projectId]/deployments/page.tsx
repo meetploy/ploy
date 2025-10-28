@@ -1,11 +1,19 @@
 "use client";
 
-import { Eye, GitBranch, GitCommit, RotateCw, Undo2 } from "lucide-react";
+import {
+	Eye,
+	ExternalLink,
+	GitBranch,
+	GitCommit,
+	RotateCw,
+	Undo2,
+} from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { Button } from "@/lib/components/button";
+import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
@@ -13,6 +21,7 @@ import { getStatusDisplay } from "@/lib/status-utils";
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
 	const api = useApi();
+	const config = useAppConfig();
 	const params = useParams();
 	const orgId = params.orgId as string;
 	const projectId = params.projectId as string;
@@ -28,6 +37,9 @@ export default function DeploymentsPage() {
 	const [selectedBranch, setSelectedBranch] = useState<string>("");
 
 	const repositoryId = selectedProject?.repositoryId;
+	const deploymentUrl = selectedProject?.deploymentUrl;
+	const protocol =
+		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
 
 	// Fetch project to get latest latestDeploymentId
 	const { data: projectData, refetch: refetchProject } = api.useQuery(
@@ -267,13 +279,39 @@ export default function DeploymentsPage() {
 													Production
 												</span>
 											)}
-											<span className="text-sm font-mono text-muted-foreground">
-												{deployment.commitSha.substring(0, 7)}
-											</span>
-											<span className="inline-flex items-center gap-1 text-sm text-muted-foreground">
+											<div className="inline-flex items-center gap-1">
+												<span className="text-sm font-mono text-muted-foreground">
+													{deployment.commitSha.substring(0, 7)}
+												</span>
+												{deploymentUrl && (
+													<a
+														href={`${protocol}://${projectId}-${deployment.commitSha.substring(0, 7)}.${config.customDomain}`}
+														target="_blank"
+														rel="noopener noreferrer"
+														className="text-muted-foreground hover:text-blue-600 transition-colors"
+														title="View SHA preview deployment"
+														onClick={(e) => e.stopPropagation()}
+													>
+														<ExternalLink className="h-3 w-3" />
+													</a>
+												)}
+											</div>
+											<div className="inline-flex items-center gap-1 text-sm text-muted-foreground">
 												<GitBranch className="h-3 w-3" />
 												{deployment.branch}
-											</span>
+												{deploymentUrl && (
+													<a
+														href={`${protocol}://${deploymentUrl}.${config.customDomain}`}
+														target="_blank"
+														rel="noopener noreferrer"
+														className="text-muted-foreground hover:text-blue-600 transition-colors"
+														title="View branch deployment"
+														onClick={(e) => e.stopPropagation()}
+													>
+														<ExternalLink className="h-3 w-3" />
+													</a>
+												)}
+											</div>
 											{deployment.prNumber && deployment.repository && (
 												<a
 													href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
