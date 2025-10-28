@@ -504,9 +504,10 @@ export default defineCloudflareConfig({});
 		let outputDir: string;
 
 		if (isDynamic) {
-			// Run next build first
-			const nextBuildCommand =
-				packageManager.name === "npm"
+			// Run next build first (or custom build command if provided)
+			const nextBuildCommand = customBuildCommand
+				? customBuildCommand
+				: packageManager.name === "npm"
 					? "npx next build"
 					: packageManager.name === "yarn"
 						? "yarn next build"
@@ -516,13 +517,21 @@ export default defineCloudflareConfig({});
 				await addLogEntry(
 					deploymentId,
 					DeploymentLogLevel.INFO,
-					"Running next build...",
+					customBuildCommand
+						? `Running custom build command: ${customBuildCommand}...`
+						: "Running next build...",
 				);
 			}
 
-			logger.info("Running next build", {
-				packageManager: packageManager.name,
-			});
+			logger.info(
+				customBuildCommand
+					? "Running custom build command"
+					: "Running next build",
+				{
+					packageManager: packageManager.name,
+					buildCommand: nextBuildCommand,
+				},
+			);
 
 			const nextBuildStartTime = Date.now();
 			const nextBuildResult = await execStream(nextBuildCommand, {
@@ -536,17 +545,21 @@ export default defineCloudflareConfig({});
 			});
 
 			if (nextBuildResult.exitCode !== 0) {
-				throw new Error(`Next build failed: ${nextBuildResult.stderr}`);
+				throw new Error(
+					`${customBuildCommand ? "Custom build" : "Next build"} failed: ${nextBuildResult.stderr}`,
+				);
 			}
 
 			const nextBuildDuration = Date.now() - nextBuildStartTime;
-			logger.info("Next build completed");
+			logger.info(
+				customBuildCommand ? "Custom build completed" : "Next build completed",
+			);
 
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
 					DeploymentLogLevel.INFO,
-					`Next build completed in ${nextBuildDuration}ms`,
+					`${customBuildCommand ? "Custom build" : "Next build"} completed in ${nextBuildDuration}ms`,
 					nextBuildCommand,
 				);
 			}

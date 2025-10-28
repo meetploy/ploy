@@ -281,6 +281,14 @@ async function performDeployment(
 		logger.info("Using custom build command from ploy.yaml", {
 			buildCommand: customBuildCommand,
 		});
+
+		// Update the project build command in the database
+		await db
+			.update(tables.project)
+			.set({
+				buildCommand: ployConfig.build,
+			})
+			.where(eq(tables.project.id, projectId));
 	}
 
 	if (ployConfig?.out) {
@@ -336,6 +344,14 @@ async function performDeployment(
 	const isMonorepo = project.monorepo;
 	const baseDirectory = project.baseDirectory || undefined;
 	const installBase = project.installBase || undefined;
+
+	// Use build command from ploy.yaml if set, otherwise use from database
+	if (!customBuildCommand && project.buildCommand) {
+		customBuildCommand = project.buildCommand;
+		logger.info("Using build command from database", {
+			buildCommand: customBuildCommand,
+		});
+	}
 
 	// Fetch environment variables for the project
 	const environmentVariablesRecords =

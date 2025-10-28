@@ -282,6 +282,7 @@ export const project = pgTable(
 		monorepo: boolean().notNull().default(false),
 		baseDirectory: text(),
 		installBase: text(),
+		buildCommand: text(),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
