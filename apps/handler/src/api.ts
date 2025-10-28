@@ -1,5 +1,3 @@
-import { logger } from "@ploy/logger/workerd";
-
 export interface ResolvedDeployment {
 	projectId: string;
 	deploymentId: string;
@@ -19,7 +17,8 @@ export async function resolveDeployment(
 	);
 
 	if (!resolveResponse.ok) {
-		logger.warn("Deployment not found", { hostname });
+		// eslint-disable-next-line no-console
+		console.warn("Deployment not found", { hostname });
 		return null;
 	}
 

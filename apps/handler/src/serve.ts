@@ -6,8 +6,6 @@ import {
 	MIME_TYPES,
 } from "@/load.js";
 
-import { logger } from "@ploy/logger/workerd";
-
 import type { ResolvedDeployment } from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
 
@@ -72,7 +70,8 @@ async function fetchAssetFromS3(
 		}
 		return await response.arrayBuffer();
 	} catch (error) {
-		logger.error("fetchAssetFromS3 error:", { error });
+		// eslint-disable-next-line no-console
+		console.error("fetchAssetFromS3 error:", { error });
 		return null;
 	}
 }
@@ -105,7 +104,8 @@ export default {
 				},
 			);
 		} catch (error) {
-			logger.error("Failed to resolve deployment", {
+			// eslint-disable-next-line no-console
+			console.error("Failed to resolve deployment", {
 				hostname: host,
 				error,
 			});
