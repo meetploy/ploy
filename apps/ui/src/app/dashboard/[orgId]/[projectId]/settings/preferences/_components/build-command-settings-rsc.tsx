@@ -39,6 +39,9 @@ export const BuildCommandSettingsRsc = async ({
 		<BuildCommandSettings
 			projectId={projectId}
 			currentBuildCommand={projectData.project.buildCommand || ""}
+			currentBuildCommandInInstallBase={
+				projectData.project.buildCommandInInstallBase || false
+			}
 		/>
 	);
 };

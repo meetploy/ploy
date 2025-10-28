@@ -3,18 +3,24 @@
 import { useState } from "react";
 
 import { Button } from "@/lib/components/button";
+import { Checkbox } from "@/lib/components/checkbox";
 import { Input } from "@/lib/components/input";
 import { useApi } from "@/lib/fetch-client";
 
 export function BuildCommandSettings({
 	projectId,
 	currentBuildCommand,
+	currentBuildCommandInInstallBase,
 }: {
 	projectId: string;
 	currentBuildCommand: string;
+	currentBuildCommandInInstallBase: boolean;
 }) {
 	const api = useApi();
 	const [buildCommand, setBuildCommand] = useState(currentBuildCommand);
+	const [buildCommandInInstallBase, setBuildCommandInInstallBase] = useState(
+		currentBuildCommandInInstallBase,
+	);
 	const [isSaving, setIsSaving] = useState(false);
 
 	const updateMutation = api.useMutation(
@@ -34,6 +40,7 @@ export function BuildCommandSettings({
 				},
 				body: {
 					buildCommand: buildCommand.trim() || undefined,
+					buildCommandInInstallBase,
 				},
 			});
 		} catch (error) {
@@ -43,7 +50,9 @@ export function BuildCommandSettings({
 		}
 	};
 
-	const hasChanges = buildCommand !== currentBuildCommand;
+	const hasChanges =
+		buildCommand !== currentBuildCommand ||
+		buildCommandInInstallBase !== currentBuildCommandInInstallBase;
 
 	return (
 		<div className="space-y-4">
@@ -64,6 +73,28 @@ export function BuildCommandSettings({
 					className="max-w-md"
 				/>
 			</div>
+
+			<div className="flex items-center space-x-2">
+				<Checkbox
+					id="build-command-in-install-base"
+					checked={buildCommandInInstallBase}
+					onCheckedChange={(checked) =>
+						setBuildCommandInInstallBase(checked as boolean)
+					}
+				/>
+				<label
+					htmlFor="build-command-in-install-base"
+					className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+				>
+					Run build command in Install Base Directory
+				</label>
+			</div>
+			<p className="text-sm text-muted-foreground">
+				When enabled, the build command will run in the Install Base Directory
+				instead of the Base Directory. This is useful for monorepos where you
+				want to run a build command from the root (e.g., &quot;pnpm turbo
+				build&quot;).
+			</p>
 
 			<div className="flex gap-2">
 				<Button

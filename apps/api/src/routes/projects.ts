@@ -449,6 +449,7 @@ const updateProjectBuildCommand = createRoute({
 				"application/json": {
 					schema: z.object({
 						buildCommand: z.string().optional(),
+						buildCommandInInstallBase: z.boolean().optional(),
 					}),
 				},
 			},
@@ -498,7 +499,7 @@ projects.openapi(updateProjectBuildCommand, async (c) => {
 	}
 
 	const { id } = c.req.param();
-	const { buildCommand } = c.req.valid("json");
+	const { buildCommand, buildCommandInInstallBase } = c.req.valid("json");
 
 	const userOrgs = await db.query.userOrganization.findMany({
 		where: {
@@ -530,11 +531,19 @@ projects.openapi(updateProjectBuildCommand, async (c) => {
 		});
 	}
 
+	const updateData: any = {};
+
+	if (buildCommand !== undefined) {
+		updateData.buildCommand = buildCommand || null;
+	}
+
+	if (buildCommandInInstallBase !== undefined) {
+		updateData.buildCommandInInstallBase = buildCommandInInstallBase;
+	}
+
 	const [updatedProject] = await db
 		.update(tables.project)
-		.set({
-			buildCommand: buildCommand || null,
-		})
+		.set(updateData)
 		.where(eq(tables.project.id, id))
 		.returning();
 

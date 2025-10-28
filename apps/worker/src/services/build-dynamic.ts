@@ -288,6 +288,7 @@ export async function buildDynamic(
 	isMonorepo?: boolean,
 	baseDirectory?: string,
 	installBase?: string,
+	buildCommandInInstallBase?: boolean,
 ): Promise<BuildResult> {
 	const buildDir = process.env.BUILD_DIR || "/tmp/build";
 	const isDynamic = projectKind === "dynamic";
@@ -309,6 +310,12 @@ export async function buildDynamic(
 		: isMonorepo
 			? projectDir
 			: workingDir;
+
+	// Determine the directory for running the build command
+	// If buildCommandInInstallBase is true and there's a custom build command, use installDir
+	// Otherwise use workingDir (default behavior)
+	const buildCommandDir =
+		buildCommandInInstallBase && customBuildCommand ? installDir : workingDir;
 
 	try {
 		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {
@@ -530,12 +537,13 @@ export default defineCloudflareConfig({});
 				{
 					packageManager: packageManager.name,
 					buildCommand: nextBuildCommand,
+					buildCommandDir,
 				},
 			);
 
 			const nextBuildStartTime = Date.now();
 			const nextBuildResult = await execStream(nextBuildCommand, {
-				cwd: workingDir,
+				cwd: buildCommandDir,
 				env: {
 					...(environmentVariables || {}),
 					NODE_ENV: "production",

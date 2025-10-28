@@ -344,6 +344,7 @@ async function performDeployment(
 	const isMonorepo = project.monorepo;
 	const baseDirectory = project.baseDirectory || undefined;
 	const installBase = project.installBase || undefined;
+	const buildCommandInInstallBase = project.buildCommandInInstallBase || false;
 
 	// Use build command from ploy.yaml if set, otherwise use from database
 	if (!customBuildCommand && project.buildCommand) {
@@ -399,6 +400,7 @@ async function performDeployment(
 		isMonorepo,
 		baseDirectory,
 		installBase,
+		buildCommandInInstallBase,
 	);
 
 	if (!buildResult.success) {

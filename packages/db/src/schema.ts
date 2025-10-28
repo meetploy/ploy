@@ -283,6 +283,7 @@ export const project = pgTable(
 		baseDirectory: text(),
 		installBase: text(),
 		buildCommand: text(),
+		buildCommandInInstallBase: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
