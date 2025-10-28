@@ -20,11 +20,7 @@ export interface HealthCheckDependencies {
 		ping: () => Promise<string>;
 	};
 	db: {
-		query: {
-			user: {
-				findFirst: (config?: object) => Promise<unknown>;
-			};
-		};
+		execute: (query: string) => Promise<unknown>;
 	};
 	logger: {
 		error: (message: string, error?: object | Error | undefined) => void;
@@ -73,12 +69,12 @@ export class HealthChecker {
 							.then(() => ({ type: "redis" as const, success: true })),
 						timeoutMs,
 					),
-			// Database check
+			// Database check - using lightweight SELECT 1 query instead of querying user table
 			skipChecks.includes("database")
 				? Promise.resolve({ type: "database" as const, skipped: true })
 				: this.withTimeout(
-						db.query.user
-							.findFirst({})
+						db
+							.execute("SELECT 1")
 							.then(() => ({ type: "database" as const, success: true })),
 						timeoutMs,
 					),
