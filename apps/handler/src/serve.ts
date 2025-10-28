@@ -1,5 +1,11 @@
+import { S3mini } from "s3mini";
+
 import { resolveDeployment } from "@/api.js";
-import { loadModulesFromFiles, MIME_TYPES } from "@/load.js";
+import {
+	loadModulesFromFiles,
+	MIME_TYPES,
+	type S3EnvBindings,
+} from "@/load.js";
 
 import { logger } from "@ploy/logger/workerd";
 
@@ -47,6 +53,38 @@ interface Worker {
 	getEntrypoint: () => {
 		fetch: (request: Request) => Promise<Response>;
 	};
+}
+
+function isS3Configured(env: S3EnvBindings): boolean {
+	return !!(env.S3_BUCKET && env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY);
+}
+
+function createS3Client(env: S3EnvBindings): S3mini {
+	const endpoint = env.S3_ENDPOINT
+		? `${env.S3_ENDPOINT}/${env.S3_BUCKET}`
+		: `https://${env.S3_BUCKET}.s3.${env.S3_REGION || "us-east-1"}.amazonaws.com`;
+
+	return new S3mini({
+		accessKeyId: env.S3_ACCESS_KEY_ID!,
+		secretAccessKey: env.S3_SECRET_ACCESS_KEY!,
+		endpoint,
+		region: env.S3_REGION || "us-east-1",
+	});
+}
+
+async function fetchAssetFromS3(
+	s3Client: S3mini,
+	assetPath: string,
+): Promise<ArrayBuffer | null> {
+	try {
+		const response = await s3Client.getObjectResponse(assetPath);
+		if (!response) {
+			return null;
+		}
+		return await response.arrayBuffer();
+	} catch (_error) {
+		return null;
+	}
 }
 
 // noinspection JSUnusedGlobalSymbols
@@ -106,42 +144,62 @@ export default {
 					: pathname + "/index.html";
 			}
 
-			const content = await env.files.fetch(
-				"http://dummy/" + fsDir + "assets" + filePath,
-				{
-					method: event.method,
-				},
-			);
+			let content: ArrayBuffer | null = null;
 
-			if (content.ok) {
+			if (isS3Configured(env)) {
+				const s3Client = createS3Client(env);
+				const assetPath = fsDir + "assets" + filePath;
+				content = await fetchAssetFromS3(s3Client, assetPath);
+			} else {
+				const response = await env.files.fetch(
+					"http://dummy/" + fsDir + "assets" + filePath,
+					{
+						method: event.method,
+					},
+				);
+				if (response.ok) {
+					content = await response.arrayBuffer();
+				}
+			}
+
+			if (content) {
 				const ext = filePath.substring(filePath.lastIndexOf("."));
 				const contentType = MIME_TYPES[ext] || "application/octet-stream";
 
-				const headers = new Headers(content.headers);
-				headers.set("Content-Type", contentType);
-
-				return new Response(content.body, {
-					status: content.status,
-					headers,
+				return new Response(content, {
+					status: 200,
+					headers: {
+						"Content-Type": contentType,
+					},
 				});
 			}
 
 			// If the file is not found and no extension, fallback to root index.html (for SPAs)
 			if (!hasExtension) {
-				const fallbackContent = await env.files.fetch(
-					"http://dummy/" + fsDir + "assets/index.html",
-					{
-						method: event.method,
-					},
-				);
+				let fallbackContent: ArrayBuffer | null = null;
 
-				if (fallbackContent.ok) {
-					const headers = new Headers(fallbackContent.headers);
-					headers.set("Content-Type", "text/html");
+				if (isS3Configured(env)) {
+					const s3Client = createS3Client(env);
+					const assetPath = fsDir + "assets/index.html";
+					fallbackContent = await fetchAssetFromS3(s3Client, assetPath);
+				} else {
+					const response = await env.files.fetch(
+						"http://dummy/" + fsDir + "assets/index.html",
+						{
+							method: event.method,
+						},
+					);
+					if (response.ok) {
+						fallbackContent = await response.arrayBuffer();
+					}
+				}
 
-					return new Response(fallbackContent.body, {
-						status: fallbackContent.status,
-						headers,
+				if (fallbackContent) {
+					return new Response(fallbackContent, {
+						status: 200,
+						headers: {
+							"Content-Type": "text/html",
+						},
 					});
 				}
 			}
@@ -152,24 +210,34 @@ export default {
 		// For dynamic projects, serve assets if they match specific patterns
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 
-		if (env.files && (pathname.startsWith("/_next/") || hasExtension)) {
-			const content = await env.files.fetch(
-				"http://dummy/" + fsDir + "assets" + pathname,
-				{
-					method: event.method,
-				},
-			);
+		if (pathname.startsWith("/_next/") || hasExtension) {
+			let content: ArrayBuffer | null = null;
 
-			if (content.ok) {
+			if (isS3Configured(env)) {
+				const s3Client = createS3Client(env);
+				const assetPath = fsDir + "assets" + pathname;
+				content = await fetchAssetFromS3(s3Client, assetPath);
+			} else if (env.files) {
+				const response = await env.files.fetch(
+					"http://dummy/" + fsDir + "assets" + pathname,
+					{
+						method: event.method,
+					},
+				);
+				if (response.ok) {
+					content = await response.arrayBuffer();
+				}
+			}
+
+			if (content) {
 				const ext = pathname.substring(pathname.lastIndexOf("."));
 				const contentType = MIME_TYPES[ext] || "application/octet-stream";
 
-				const headers = new Headers(content.headers);
-				headers.set("Content-Type", contentType);
-
-				return new Response(content.body, {
-					status: content.status,
-					headers,
+				return new Response(content, {
+					status: 200,
+					headers: {
+						"Content-Type": contentType,
+					},
 				});
 			}
 		}
