@@ -140,6 +140,7 @@ ENV REDIS_PORT=6379
 ENV TELEMETRY_ACTIVE=true
 ENV RUN_MIGRATIONS=true
 ENV INTERNAL_URL=http://localhost:4003
+ENV S3_HTTP_URL=http://localhost:9000
 
 # Use tini as init system
 ENTRYPOINT ["/usr/bin/tini", "--"]
