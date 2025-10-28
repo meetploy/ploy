@@ -18,14 +18,6 @@ const config :Workerd.Config = (
     ),
     (name = "s3",
       external = (
-        https = (
-          options = (),
-          tlsOptions = (trustBrowserCas = true)
-        )
-      )
-    ),
-    (name = "s3-http",
-      external = (
         http = ()
       )
     )
@@ -57,7 +49,6 @@ const worker :Workerd.Worker = (
     (name = "loader", workerLoader = ()),
     (name = "internal", service = "internal"),
     (name = "s3", service = "s3"),
-    (name = "s3Http", service = "s3-http"),
     (name = "tail", service = "log"),
     (name = "memoryCache", memoryCache = (
       id = "deployment-cache",

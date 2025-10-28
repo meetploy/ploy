@@ -210,7 +210,7 @@ ENV NODE_ENV=production
 ENV INTERNAL_HOST=ploy-internal.default.svc.cluster.local
 ENV INTERNAL_PORT=80
 EXPOSE 8080
-CMD sh -c 'RESOLVED_IP=$(getent ahostsv4 "$INTERNAL_HOST" | head -n1 | awk "{print \$1}") && echo "Resolved $INTERNAL_HOST to $RESOLVED_IP" && node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=${RESOLVED_IP}:${INTERNAL_PORT} --external-addr s3=${S3_HTTPS_URL:-storage.googleapis.com:443} --external-addr s3-http=${S3_HTTP_URL:-localhost:9000}'
+CMD sh -c 'RESOLVED_IP=$(getent ahostsv4 "$INTERNAL_HOST" | head -n1 | awk "{print \$1}") && echo "Resolved $INTERNAL_HOST to $RESOLVED_IP" && node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=${RESOLVED_IP}:${INTERNAL_PORT} --external-addr s3=${S3_URL:-storage.googleapis.com:443}'
 
 # Internal preparation stage
 FROM internal-builder AS internal-prep
