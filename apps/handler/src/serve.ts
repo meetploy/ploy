@@ -240,11 +240,6 @@ export default {
 		}
 
 		let worker = env.loader.get(id, async () => {
-			// todo test fetch
-			const x = await fetch("https://storage.googleapis.com");
-			// eslint-disable-next-line no-console
-			console.log("test storage.googleapis.com res", await x.text());
-
 			const modules = await loadModulesFromFiles(env.files, fsDir, env);
 
 			modules["entrypoint.js"] = {
@@ -278,9 +273,8 @@ export default {
 
 				env: environmentVariables || {},
 
-				// Dynamically loaded workers inherit globalOutbound from parent
-				// Setting to null allows inheritance
-				globalOutbound: null,
+				// Explicitly set globalOutbound to enable fetch() in dynamically loaded workers
+				globalOutbound: "internet",
 
 				tails: [env.tail],
 			};
