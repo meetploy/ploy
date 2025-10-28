@@ -80,11 +80,11 @@ export function createS3Client(
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
 ): S3mini {
-	// For custom endpoints (GCS, MinIO), use the endpoint directly without bucket
-	// s3mini will add the bucket to the path automatically
-	// For AWS S3, use subdomain format: bucket.s3.region.amazonaws.com
+	// For custom endpoints (GCS, MinIO), include bucket in path: endpoint/bucket
+	// s3mini will append object keys after the endpoint
+	// For AWS S3 (no custom endpoint), use subdomain format: bucket.s3.region.amazonaws.com
 	const endpoint = config.endpoint
-		? config.endpoint
+		? `${config.endpoint}/${config.bucket}`
 		: `https://${config.bucket}.s3.${config.region}.amazonaws.com`;
 
 	// eslint-disable-next-line no-console
