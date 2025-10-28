@@ -90,6 +90,7 @@ async function upsertGitHubInstallation(
 				githubInstallationId: {
 					eq: installationData.id || installationData.installation.id,
 				},
+				deleted: false,
 			},
 		});
 
@@ -512,6 +513,7 @@ githubWebhook.post("/webhook", async (c) => {
 							githubInstallationId: {
 								eq: installationPayload.installation.id,
 							},
+							deleted: false,
 						},
 					});
 
@@ -527,13 +529,14 @@ githubWebhook.post("/webhook", async (c) => {
 								eq(tables.repository.githubInstallationId, installation.id),
 							);
 
-						// Delete installation record
+						// Soft-delete installation record
 						await db
-							.delete(tables.githubInstallation)
+							.update(tables.githubInstallation)
+							.set({ deleted: true })
 							.where(eq(tables.githubInstallation.id, installation.id));
 
 						logger.info(
-							"Installation deleted and repositories marked as removed",
+							"Installation soft-deleted and repositories marked as removed",
 							{
 								installationId: installation.id,
 								githubInstallationId: installationPayload.installation.id,
