@@ -83,9 +83,11 @@ export function createS3Client(
 	const endpoint = config.endpoint
 		? `${config.endpoint}/${config.bucket}`
 		: `https://${config.bucket}.s3.${config.region}.amazonaws.com`;
+	console.log("endpoint', endpoint");
 
 	// Determine which service binding to use based on protocol
 	const isHttps = endpoint.startsWith("https://");
+	console.log("isHttps", isHttps);
 	const serviceBinding = isHttps ? s3HttpsService : s3HttpService;
 
 	const customFetch = serviceBinding
@@ -93,6 +95,7 @@ export function createS3Client(
 				// Pass the full URL through the service binding
 				const fullUrl =
 					typeof url === "string" ? url : (url as any).url || url.toString();
+				console.log("fullUrl', fullUrl");
 				return await serviceBinding.fetch(fullUrl, init);
 			}
 		: undefined;
@@ -117,12 +120,15 @@ async function loadModulesFromS3(
 	},
 ): Promise<Record<string, { js?: string; cjs?: string }>> {
 	console.log("loadModulesFromS3", s3Config, basePath);
+	console.log("s3HttpsService, s3HttpService", s3HttpsService, s3HttpService);
 	const modules: Record<string, { js?: string; cjs?: string }> = {};
 	const s3Client = createS3Client(s3Config, s3HttpsService, s3HttpService);
+	console.log("s3Client created", s3Client);
 
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
 
 	const objects = await s3Client.listObjects("/", prefix);
+	console.log("objects", objects);
 
 	if (!objects || objects.length === 0) {
 		throw new Error(`No modules found in S3 bucket at ${prefix}`);
