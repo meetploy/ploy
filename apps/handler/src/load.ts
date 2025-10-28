@@ -74,7 +74,6 @@ function createS3Client(
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
 ): S3mini {
-	console.log("createS3Client", config, s3Service);
 	const endpoint = config.endpoint
 		? `${config.endpoint}/${config.bucket}`
 		: `https://${config.bucket}.s3.${config.region}.amazonaws.com`;
@@ -82,12 +81,10 @@ function createS3Client(
 	// Create a custom fetch function that uses the s3 service binding
 	const customFetch = s3Service
 		? async (url: RequestInfo | URL, init?: RequestInit) => {
-				console.log("inner url", url);
-				// Extract path from URL and construct request for s3 service
-				const urlObj =
-					typeof url === "string" ? new URL(url) : new URL(url as any);
-				const path = urlObj.pathname + urlObj.search;
-				return await s3Service.fetch(`http://s3${path}`, init);
+				// Pass the full URL through the service binding
+				const fullUrl =
+					typeof url === "string" ? url : (url as any).url || url.toString();
+				return await s3Service.fetch(fullUrl, init);
 			}
 		: undefined;
 
