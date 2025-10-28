@@ -354,6 +354,45 @@ githubWebhook.post("/webhook", async (c) => {
 			repositoryId = await upsertRepository(payload.repository, userId);
 		}
 
+		// For installation events, handle installation setup
+		if (eventType === "installation" && payload.installation) {
+			const installationPayload = payload as InstallationEvent;
+
+			// Find user by GitHub account
+			userId = await findUserByGitHubAccount(
+				installationPayload.installation.account.id,
+			);
+
+			if (!userId) {
+				logger.warn("Installation account not found", {
+					accountId: installationPayload.installation.account.id,
+					login: installationPayload.installation.account.login,
+					deliveryId,
+					eventType,
+				});
+				return c.json({ error: "Installation account not found" }, 404);
+			}
+
+			// Upsert installation record
+			const installationId = await upsertGitHubInstallation(
+				installationPayload,
+				userId,
+			);
+
+			// Process all repositories in the installation
+			if (
+				installationPayload.repositories &&
+				installationPayload.repositories.length > 0
+			) {
+				for (const repo of installationPayload.repositories) {
+					const repoId = await upsertRepository(repo, userId, installationId);
+					if (!repositoryId) {
+						repositoryId = repoId;
+					}
+				}
+			}
+		}
+
 		// For installation_repositories events, handle multiple repositories
 		if (eventType === "installation_repositories" && payload.installation) {
 			const instPayload = payload as InstallationRepositoriesEvent;
@@ -470,43 +509,8 @@ githubWebhook.post("/webhook", async (c) => {
 					deliveryId,
 				});
 
-				// Find user by GitHub account
-				userId = await findUserByGitHubAccount(
-					installationPayload.installation.account.id,
-				);
-
-				if (!userId) {
-					logger.warn("Installation account not found", {
-						accountId: installationPayload.installation.account.id,
-						login: installationPayload.installation.account.login,
-					});
-					return c.json({ error: "Installation account not found" }, 404);
-				}
-
-				if (action === "created") {
-					// Create installation record
-					const installationId = await upsertGitHubInstallation(
-						installationPayload,
-						userId,
-					);
-
-					// Process all repositories in the installation
-					if (
-						installationPayload.repositories &&
-						installationPayload.repositories.length > 0
-					) {
-						for (const repo of installationPayload.repositories) {
-							const repoId = await upsertRepository(
-								repo,
-								userId,
-								installationId,
-							);
-							if (!repositoryId) {
-								repositoryId = repoId;
-							}
-						}
-					}
-				} else if (action === "deleted") {
+				// Installation and repositories were already handled above for "created" action
+				if (action === "deleted") {
 					// Mark all repositories as removed
 					const installation = await db.query.githubInstallation.findFirst({
 						where: {
