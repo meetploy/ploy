@@ -495,7 +495,7 @@ export default defineCloudflareConfig({});
 
 			// Modify next.config to set output: 'standalone'
 			await modifyNextConfigForStandalone(
-				projectDir,
+				workingDir,
 				nextConfigFile,
 				deploymentId,
 			);

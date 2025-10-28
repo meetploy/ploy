@@ -77,7 +77,9 @@ export function BaseDirectorySettings({
 				</label>
 				<p className="text-sm text-muted-foreground">
 					The directory where dependencies will be installed. Leave empty to use
-					the same as base directory (or repository root for monorepos).
+					the same as base directory (or repository root for monorepos). Use "."
+					to configure the root path (if you have a single lock file in the repo
+					root).
 				</p>
 				<Input
 					id="install-base"
