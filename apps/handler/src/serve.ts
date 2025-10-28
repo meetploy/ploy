@@ -71,7 +71,14 @@ async function fetchAssetFromS3(
 		return await response.arrayBuffer();
 	} catch (error) {
 		// eslint-disable-next-line no-console
-		console.error("fetchAssetFromS3 error:", { error });
+		console.error(
+			"fetchAssetFromS3 error:",
+			error,
+			"message:",
+			(error as Error)?.message,
+			"stack:",
+			(error as Error)?.stack,
+		);
 		return null;
 	}
 }

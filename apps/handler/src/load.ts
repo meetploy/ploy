@@ -135,7 +135,23 @@ async function loadModulesFromS3(
 
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
 
-	const objects = await s3Client.listObjects("/", prefix);
+	let objects;
+	try {
+		objects = await s3Client.listObjects("/", prefix);
+		// eslint-disable-next-line no-console
+		console.log("listObjects success, count:", objects?.length);
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.error(
+			"listObjects error:",
+			error,
+			"message:",
+			(error as Error)?.message,
+			"stack:",
+			(error as Error)?.stack,
+		);
+		throw error;
+	}
 
 	if (!objects || objects.length === 0) {
 		throw new Error(`No modules found in S3 bucket at ${prefix}`);
