@@ -87,6 +87,16 @@ export function createS3Client(
 		? config.endpoint
 		: `https://${config.bucket}.s3.${config.region}.amazonaws.com`;
 
+	// eslint-disable-next-line no-console
+	console.log(
+		"Creating S3 client with endpoint:",
+		endpoint,
+		"bucket:",
+		config.bucket,
+		"region:",
+		config.region,
+	);
+
 	// Only use service bindings for localhost (local development with MinIO)
 	// For production S3 endpoints, use native fetch (global outbound)
 	const isLocalhost = config.endpoint?.includes("localhost");
@@ -110,7 +120,29 @@ export function createS3Client(
 	} else {
 		// Use native fetch for production endpoints with proper binding
 		customFetch = async (url: RequestInfo | URL, init?: RequestInit) => {
-			return await fetch(url, init);
+			const urlString = typeof url === "string" ? url : url.toString();
+			// eslint-disable-next-line no-console
+			console.log("Fetching URL:", urlString, "method:", init?.method || "GET");
+			try {
+				const response = await fetch(url, init);
+				// eslint-disable-next-line no-console
+				console.log(
+					"Response status:",
+					response.status,
+					"statusText:",
+					response.statusText,
+				);
+				return response;
+			} catch (error) {
+				// eslint-disable-next-line no-console
+				console.error(
+					"Fetch error:",
+					error,
+					"message:",
+					(error as Error)?.message,
+				);
+				throw error;
+			}
 		};
 	}
 
