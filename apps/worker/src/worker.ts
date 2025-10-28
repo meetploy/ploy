@@ -47,7 +47,6 @@ function createOctokit(auth: string): Octokit {
 	});
 }
 
-const LOCK_DURATION_MINUTES = process.env.NODE_ENV === "production" ? 10 : 2;
 const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
 const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
 const BRANCH_LOCK_MAX_RETRY_DELAY_MS = 60000; // 60 seconds
@@ -1063,7 +1062,8 @@ export function hasErrorCode(error: unknown): error is { code: string } {
 }
 
 export async function acquireLock(key: string): Promise<boolean> {
-	const lockExpiry = new Date(Date.now() - LOCK_DURATION_MINUTES * 60 * 1000);
+	const minutes = process.env.NODE_ENV === "production" ? 5 : 2;
+	const lockExpiry = new Date(Date.now() - minutes * 60 * 1000);
 
 	try {
 		await db.transaction(async (tx) => {
