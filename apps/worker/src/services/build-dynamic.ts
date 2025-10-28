@@ -286,6 +286,8 @@ export async function buildDynamic(
 	customOutDir?: string,
 	basePath?: string,
 	isMonorepo?: boolean,
+	baseDirectory?: string,
+	installBase?: string,
 ): Promise<BuildResult> {
 	const buildDir = process.env.BUILD_DIR || "/tmp/build";
 	const isDynamic = projectKind === "dynamic";
@@ -294,8 +296,19 @@ export async function buildDynamic(
 		`ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${Date.now()}`,
 	);
 	const projectDir = join(tempDir, "project");
-	const workingDir = basePath ? join(projectDir, basePath) : projectDir;
-	const installDir = isMonorepo ? projectDir : workingDir;
+
+	// Use baseDirectory for the build working directory, fallback to basePath for backward compatibility
+	const effectiveBaseDir = baseDirectory || basePath;
+	const workingDir = effectiveBaseDir
+		? join(projectDir, effectiveBaseDir)
+		: projectDir;
+
+	// Use installBase for the install directory, fallback to monorepo logic
+	const installDir = installBase
+		? join(projectDir, installBase)
+		: isMonorepo
+			? projectDir
+			: workingDir;
 
 	try {
 		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {

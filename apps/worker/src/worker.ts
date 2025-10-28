@@ -295,11 +295,12 @@ async function performDeployment(
 			base: ployConfig.base,
 		});
 
-		// Update the project base in the database
+		// Update the project base in the database (this overrides baseDirectory from the database)
 		await db
 			.update(tables.project)
 			.set({
 				base: ployConfig.base,
+				baseDirectory: ployConfig.base,
 			})
 			.where(eq(tables.project.id, projectId));
 	}
@@ -318,7 +319,7 @@ async function performDeployment(
 			.where(eq(tables.project.id, projectId));
 	}
 
-	// Fetch the project to get the base path and monorepo flag
+	// Fetch the project to get the base path, base directories, and monorepo flag
 	const project = await db.query.project.findFirst({
 		where: {
 			id: {
@@ -333,6 +334,8 @@ async function performDeployment(
 
 	const basePath = project.base || undefined;
 	const isMonorepo = project.monorepo;
+	const baseDirectory = project.baseDirectory || undefined;
+	const installBase = project.installBase || undefined;
 
 	// Fetch environment variables for the project
 	const environmentVariablesRecords =
@@ -378,6 +381,8 @@ async function performDeployment(
 		customOutDir,
 		basePath,
 		isMonorepo,
+		baseDirectory,
+		installBase,
 	);
 
 	if (!buildResult.success) {
