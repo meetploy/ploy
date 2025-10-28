@@ -83,19 +83,20 @@ export function createS3Client(
 	const endpoint = config.endpoint
 		? `${config.endpoint}/${config.bucket}`
 		: `https://${config.bucket}.s3.${config.region}.amazonaws.com`;
-	console.log("endpoint', endpoint");
+	console.log("endpoint", endpoint);
 
 	// Determine which service binding to use based on protocol
 	const isHttps = endpoint.startsWith("https://");
 	console.log("isHttps", isHttps);
 	const serviceBinding = isHttps ? s3HttpsService : s3HttpService;
+	console.log("serviceBinding", serviceBinding);
 
 	const customFetch = serviceBinding
 		? async (url: RequestInfo | URL, init?: RequestInit) => {
 				// Pass the full URL through the service binding
 				const fullUrl =
 					typeof url === "string" ? url : (url as any).url || url.toString();
-				console.log("fullUrl', fullUrl");
+				console.log("fullUrl", fullUrl);
 				return await serviceBinding.fetch(fullUrl, init);
 			}
 		: undefined;
@@ -127,6 +128,7 @@ async function loadModulesFromS3(
 
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
 
+	console.log("Loading objects from S3 with prefix:", prefix);
 	const objects = await s3Client.listObjects("/", prefix);
 	console.log("objects", objects);
 
