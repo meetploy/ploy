@@ -51,6 +51,7 @@ const worker :Workerd.Worker = (
     "enable_nodejs_tty_module",
     "enable_nodejs_process_v2"
   ],
+  globalOutbound = "internet",
   bindings = [
     (name = "files", service = "files"),
     (name = "loader", workerLoader = ()),

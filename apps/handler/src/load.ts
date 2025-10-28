@@ -85,21 +85,34 @@ export function createS3Client(
 		: `https://${config.bucket}.s3.${config.region}.amazonaws.com`;
 	console.log("endpoint", endpoint);
 
-	// Determine which service binding to use based on protocol
-	const isHttps = endpoint.startsWith("https://");
-	console.log("isHttps", isHttps);
-	const serviceBinding = isHttps ? s3HttpsService : s3HttpService;
-	console.log("serviceBinding", serviceBinding);
+	// Only use service bindings for localhost (local development with MinIO)
+	// For production S3 endpoints, use native fetch (global outbound)
+	const isLocalhost = config.endpoint?.includes("localhost");
+	console.log("isLocalhost", isLocalhost);
 
-	const customFetch = serviceBinding
-		? async (url: RequestInfo | URL, init?: RequestInit) => {
-				// Pass the full URL through the service binding
-				const fullUrl =
-					typeof url === "string" ? url : (url as any).url || url.toString();
-				console.log("fullUrl", fullUrl);
-				return await serviceBinding.fetch(fullUrl, init);
-			}
-		: undefined;
+	let customFetch:
+		| ((url: RequestInfo | URL, init?: RequestInit) => Promise<Response>)
+		| undefined;
+
+	if (isLocalhost) {
+		// Determine which service binding to use based on protocol
+		const isHttps = endpoint.startsWith("https://");
+		const serviceBinding = isHttps ? s3HttpsService : s3HttpService;
+		console.log("using service binding, isHttps:", isHttps);
+
+		customFetch = serviceBinding
+			? async (url: RequestInfo | URL, init?: RequestInit) => {
+					const fullUrl =
+						typeof url === "string" ? url : (url as any).url || url.toString();
+					console.log("service binding fetch:", fullUrl);
+					return await serviceBinding.fetch(fullUrl, init);
+				}
+			: undefined;
+	} else {
+		console.log("using native fetch for production S3");
+		// Use native fetch for production endpoints
+		customFetch = undefined;
+	}
 
 	return new S3mini({
 		accessKeyId: config.accessKeyId,

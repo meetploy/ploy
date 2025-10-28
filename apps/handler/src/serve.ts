@@ -52,7 +52,7 @@ interface WorkerConfig {
 	mainModule: string;
 	modules: Record<string, { js?: string; cjs?: string }>;
 	env: Record<string, unknown>;
-	globalOutbound: null;
+	globalOutbound: string | null;
 }
 
 interface Worker {
@@ -269,6 +269,8 @@ export default {
 
 				env: environmentVariables || {},
 
+				// Dynamically loaded workers inherit globalOutbound from parent
+				// Setting to null allows inheritance
 				globalOutbound: null,
 
 				tails: [env.tail],
