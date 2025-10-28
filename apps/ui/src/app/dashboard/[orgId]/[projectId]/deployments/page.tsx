@@ -285,7 +285,7 @@ export default function DeploymentsPage() {
 												</span>
 												{deploymentUrl && (
 													<a
-														href={`${protocol}://${projectId}-${deployment.commitSha.substring(0, 7)}.${config.customDomain}`}
+														href={`${protocol}://${deploymentUrl}--${deployment.commitSha.substring(0, 7)}.${config.customDomain}`}
 														target="_blank"
 														rel="noopener noreferrer"
 														className="text-muted-foreground hover:text-blue-600 transition-colors"
@@ -301,7 +301,7 @@ export default function DeploymentsPage() {
 												{deployment.branch}
 												{deploymentUrl && (
 													<a
-														href={`${protocol}://${deploymentUrl}.${config.customDomain}`}
+														href={`${protocol}://${deploymentUrl}---${deployment.branch}.${config.customDomain}`}
 														target="_blank"
 														rel="noopener noreferrer"
 														className="text-muted-foreground hover:text-blue-600 transition-colors"

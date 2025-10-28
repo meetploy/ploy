@@ -303,7 +303,7 @@ export function DashboardContent({
 										</span>
 										{deploymentUrl && (
 											<a
-												href={`${protocol}://${deploymentUrl}.${config.customDomain}`}
+												href={`${protocol}://${deploymentUrl}---${currentDeployment.branch}.${config.customDomain}`}
 												target="_blank"
 												rel="noopener noreferrer"
 												className="text-muted-foreground hover:text-blue-600 transition-colors"
@@ -331,7 +331,7 @@ export function DashboardContent({
 										)}
 										{deploymentUrl && (
 											<a
-												href={`${protocol}://${project?.id}-${currentDeployment.commitSha.substring(0, 7)}.${config.customDomain}`}
+												href={`${protocol}://${deploymentUrl}--${currentDeployment.commitSha.substring(0, 7)}.${config.customDomain}`}
 												target="_blank"
 												rel="noopener noreferrer"
 												className="text-muted-foreground hover:text-blue-600 transition-colors"
