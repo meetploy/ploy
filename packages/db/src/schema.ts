@@ -455,6 +455,7 @@ export const githubInstallation = pgTable(
 		permissions: jsonb(),
 		events: jsonb(),
 		suspendedAt: timestamp(),
+		deleted: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("github_installation_user_id_idx").on(table.userId),
