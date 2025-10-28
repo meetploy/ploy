@@ -69,7 +69,7 @@ export class HealthChecker {
 							.then(() => ({ type: "redis" as const, success: true })),
 						timeoutMs,
 					),
-			// Database check - using lightweight SELECT 1 query instead of querying user table
+			// Database check - using lightweight SELECT 1
 			skipChecks.includes("database")
 				? Promise.resolve({ type: "database" as const, skipped: true })
 				: this.withTimeout(
