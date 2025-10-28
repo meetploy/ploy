@@ -114,6 +114,12 @@ export function createS3Client(
 			? async (url: RequestInfo | URL, init?: RequestInit) => {
 					const fullUrl =
 						typeof url === "string" ? url : (url as any).url || url.toString();
+
+					// If the URL starts with https://, use global fetch directly
+					if (fullUrl.startsWith("https://")) {
+						return await fetch(url, init);
+					}
+
 					return await serviceBinding.fetch(fullUrl, init);
 				}
 			: undefined;
