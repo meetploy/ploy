@@ -1,4 +1,4 @@
-import { S3mini } from "s3mini";
+import { S3mini } from "s3mini-with-fetch";
 
 import { resolveDeployment } from "@/api.js";
 import {
@@ -70,27 +70,31 @@ function createS3Client(
 	envBindings: S3EnvBindings,
 	s3Service?: S3Service,
 ): S3mini {
+	console.log("createS3Client", envBindings, s3Service);
 	const endpoint = envBindings.S3_ENDPOINT
-		? `${envBindings.S3_ENDPOINT}/${envBindings.S3_BUCKET}`
+		? `http://${envBindings.S3_ENDPOINT}/${envBindings.S3_BUCKET}`
 		: `https://${envBindings.S3_BUCKET}.s3.${envBindings.S3_REGION || "us-east-1"}.amazonaws.com`;
+	console.log("endpoint", endpoint);
 
 	// Create a custom fetch function that uses the s3 service binding
 	const customFetch = s3Service
-		? async (url: string | Request, init?: RequestInit) => {
+		? async (url: RequestInfo | URL, init?: RequestInit) => {
+				console.log("inner url", url);
 				// Extract path from URL and construct request for s3 service
 				const urlObj =
-					typeof url === "string" ? new URL(url) : new URL(url.url);
+					typeof url === "string" ? new URL(url) : new URL(url as any);
 				const path = urlObj.pathname + urlObj.search;
 				return await s3Service.fetch(`http://s3${path}`, init);
 			}
 		: undefined;
+
+	console.log("envBindings", envBindings);
 
 	return new S3mini({
 		accessKeyId: envBindings.S3_ACCESS_KEY_ID!,
 		secretAccessKey: envBindings.S3_SECRET_ACCESS_KEY!,
 		endpoint,
 		region: envBindings.S3_REGION || "us-east-1",
-		// @ts-expect-error - s3mini doesn't have fetch option in types, but it uses global fetch by default
 		fetch: customFetch,
 	});
 }
