@@ -24,6 +24,19 @@ export default {
 
 			// Send logs to internal API
 			try {
+				// Add exceptions as error-level logs
+				const eventWithExceptions = { ...event };
+				if (event.exceptions && event.exceptions.length > 0) {
+					eventWithExceptions.logs = [
+						...(event.logs || []),
+						...event.exceptions.map((exception) => ({
+							level: "error",
+							message: [exception.name, exception.message],
+							timestamp: exception.timestamp,
+						})),
+					];
+				}
+
 				await env.internal.fetch("http://internal/logs/ingest", {
 					method: "POST",
 					headers: {
@@ -31,7 +44,7 @@ export default {
 					},
 					body: JSON.stringify({
 						url: requestUrl,
-						event,
+						event: eventWithExceptions,
 					}),
 				});
 			} catch (error) {
