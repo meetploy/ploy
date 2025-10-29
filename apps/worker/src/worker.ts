@@ -66,7 +66,7 @@ function getUiUrl(): string {
 
 // Deployment timeout configuration (in minutes)
 const DEPLOYMENT_TIMEOUT_MINUTES =
-	process.env.NODE_ENV === "production" ? 5 : 2;
+	process.env.NODE_ENV === "production" ? 10 : 2;
 const PENDING_DEPLOYMENT_TIMEOUT_HOURS = 24;
 
 const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
