@@ -1,5 +1,6 @@
 /* eslint-disable no-unused-vars */
 
+import { id } from "@steebchen/id";
 import {
 	bigint,
 	boolean,
@@ -12,13 +13,8 @@ import {
 	text,
 	timestamp,
 } from "drizzle-orm/pg-core";
-import { customAlphabet } from "nanoid";
 
-const generate = customAlphabet(
-	"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
-);
-
-export const shortid = (size = 20) => generate(size);
+export const shortid = () => id();
 
 export function enumToPgEnum<T extends Record<string, string>>(
 	myEnum: T,
