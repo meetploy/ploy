@@ -1,0 +1,2 @@
+ALTER TABLE "deployment" ADD COLUMN "sanitized_branch" text DEFAULT 'main' NOT NULL;--> statement-breakpoint
+CREATE INDEX "deployment_sanitized_branch_idx" ON "deployment" USING btree ("sanitized_branch");
