@@ -16,7 +16,7 @@ import {
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
-import { getUiUrl } from "@ploy/shared";
+import { constructPloyUrls, getUiUrl } from "@ploy/shared";
 import { updatePrComment } from "@ploy/tools";
 
 import {
@@ -50,8 +50,13 @@ function createOctokit(auth: string): Octokit {
 
 // Deployment timeout configuration (in minutes)
 const DEPLOYMENT_TIMEOUT_MINUTES =
-	process.env.NODE_ENV === "production" ? 5 : 2;
+	process.env.NODE_ENV === "production" ? 10 : 2;
 const PENDING_DEPLOYMENT_TIMEOUT_HOURS = 24;
+
+// Max concurrent deployments configuration
+const MAX_CONCURRENT_DEPLOYMENTS = process.env.MAX_CONCURRENT_DEPLOYMENTS
+	? parseInt(process.env.MAX_CONCURRENT_DEPLOYMENTS, 3)
+	: 1;
 
 const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
 const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
@@ -365,7 +370,7 @@ async function performDeployment(
 			},
 		});
 
-	const environmentVariables = environmentVariablesRecords.reduce(
+	const userEnvironmentVariables = environmentVariablesRecords.reduce(
 		(acc, variable) => {
 			acc[variable.key] = variable.value;
 			return acc;
@@ -373,9 +378,56 @@ async function performDeployment(
 		{} as Record<string, string>,
 	);
 
+	// Fetch deployment info to enrich with PLOY URLs
+	const deployment = await db.query.deployment.findFirst({
+		where: {
+			id: {
+				eq: deploymentId,
+			},
+		},
+	});
+
+	if (!deployment) {
+		throw new Error(`Deployment not found: ${deploymentId}`);
+	}
+
+	// Check for custom domain
+	const customDomainRecord = await db.query.customDomain.findFirst({
+		where: {
+			projectId: {
+				eq: projectId,
+			},
+			branch: {
+				eq: deployment.branch,
+			},
+			verified: {
+				eq: true,
+			},
+		},
+	});
+
+	// Construct PLOY URLs
+	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+	const { shaUrl, branchUrl, previewUrl } = constructPloyUrls(
+		project.deploymentUrl,
+		deployment.commitSha,
+		deployment.branch,
+		customDomainSuffix,
+		customDomainRecord?.domain,
+	);
+
+	// Enrich environment variables with PLOY URLs
+	const environmentVariables = {
+		...userEnvironmentVariables,
+		PLOY_URL_SHA_URL: shaUrl,
+		PLOY_BRANCH_URL: branchUrl,
+		PLOY_PREVIEW_URL: previewUrl,
+	};
+
 	logger.info("Fetched environment variables for deployment", {
 		projectId,
-		count: Object.keys(environmentVariables).length,
+		count: Object.keys(userEnvironmentVariables).length,
+		ployUrlsAdded: 3,
 	});
 
 	const isDynamic = effectiveProjectKind === "dynamic";
@@ -662,6 +714,20 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		if (!deployment || !deployment.project) {
 			logger.error("Deployment or project not found", { deploymentId });
+			return;
+		}
+
+		// Skip if deployment is not in a processable state
+		if (
+			deployment.status !== DeploymentStatus.PENDING &&
+			deployment.status !== DeploymentStatus.SYNCING &&
+			deployment.status !== DeploymentStatus.BUILDING &&
+			deployment.status !== DeploymentStatus.UPLOADING
+		) {
+			logger.info("Deployment is not in a processable state, skipping", {
+				deploymentId,
+				status: deployment.status,
+			});
 			return;
 		}
 
@@ -1299,9 +1365,26 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 
 export async function processPendingDeployments(): Promise<void> {
 	try {
-		const pendingDeployments = await db.query.deployment.findMany({
-			where: { status: { eq: DeploymentStatus.PENDING } },
+		if (!deploymentSemaphore) {
+			logger.warn(
+				"Deployment semaphore not initialized, skipping pending deployments",
+			);
+			return;
+		}
+
+		// Check if we have available slots
+		if (deploymentSemaphore.getAvailablePermits() === 0) {
+			return;
+		}
+
+		// Fetch pending deployments up to the number of available slots
+		const availableSlots = deploymentSemaphore.getAvailablePermits();
+		const deployments = await db.query.deployment.findMany({
+			where: {
+				status: { eq: DeploymentStatus.PENDING },
+			},
 			orderBy: (deployment, { asc }) => [asc(deployment.createdAt)],
+			limit: availableSlots,
 			with: {
 				project: {
 					with: {
@@ -1311,15 +1394,24 @@ export async function processPendingDeployments(): Promise<void> {
 			},
 		});
 
-		if (!pendingDeployments || pendingDeployments.length === 0) {
+		if (deployments.length === 0) {
 			return;
 		}
 
 		logger.info("Found pending deployments to process", {
-			count: pendingDeployments.length,
+			count: deployments.length,
+			availableSlots,
 		});
 
-		for (const deployment of pendingDeployments) {
+		// Process each deployment concurrently
+		const promises = deployments.map(async (deployment) => {
+			if (!deploymentSemaphore) {
+				return;
+			}
+
+			// Acquire semaphore slot
+			await deploymentSemaphore.acquire();
+
 			try {
 				if (
 					!deployment.project ||
@@ -1330,7 +1422,7 @@ export async function processPendingDeployments(): Promise<void> {
 						deploymentId: deployment.id,
 						projectId: deployment.projectId,
 					});
-					continue;
+					return;
 				}
 
 				const job: DeploymentJob = {
@@ -1345,8 +1437,20 @@ export async function processPendingDeployments(): Promise<void> {
 					`Failed to process deployment: ${deployment.id}`,
 					error instanceof Error ? error : new Error(String(error)),
 				);
+			} finally {
+				// Release semaphore slot
+				deploymentSemaphore.release();
 			}
-		}
+		});
+
+		// Don't await here - let deployments run in background
+		// The semaphore will control concurrency
+		Promise.all(promises).catch((error) => {
+			logger.error(
+				"Error in concurrent deployment processing",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+		});
 	} catch (error) {
 		logger.error(
 			"Error in processPendingDeployments",
@@ -1373,6 +1477,41 @@ interface RunningDeployment {
 }
 
 const runningDeployments = new Map<string, RunningDeployment>();
+
+class Semaphore {
+	private permits: number;
+	private waiting: Array<() => void> = [];
+
+	public constructor(permits: number) {
+		this.permits = permits;
+	}
+
+	public async acquire(): Promise<void> {
+		if (this.permits > 0) {
+			this.permits--;
+			return;
+		}
+
+		return await new Promise<void>((resolve) => {
+			this.waiting.push(resolve);
+		});
+	}
+
+	public release(): void {
+		this.permits++;
+		const nextResolve = this.waiting.shift();
+		if (nextResolve) {
+			this.permits--;
+			nextResolve();
+		}
+	}
+
+	public getAvailablePermits(): number {
+		return this.permits;
+	}
+}
+
+let deploymentSemaphore: Semaphore | null = null;
 
 async function cancelRunningBuilds(): Promise<void> {
 	logger.info("Cancelling all running builds", {
@@ -1445,7 +1584,10 @@ export async function startWorker() {
 
 	isWorkerRunning = true;
 	shouldStop = false;
-	logger.info("Starting worker application...");
+	deploymentSemaphore = new Semaphore(MAX_CONCURRENT_DEPLOYMENTS);
+	logger.info("Starting worker application...", {
+		maxConcurrentDeployments: MAX_CONCURRENT_DEPLOYMENTS,
+	});
 
 	try {
 		await checkDeploymentTimeouts();
@@ -1546,6 +1688,9 @@ export async function stopWorker(): Promise<void> {
 			setTimeout(resolve, pollInterval);
 		});
 	}
+
+	// Reset semaphore
+	deploymentSemaphore = null;
 
 	// Close database and Redis connections
 	try {

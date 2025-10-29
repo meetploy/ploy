@@ -341,7 +341,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 	// Branch-based preview URL: Only if this is the latest successful deployment on this branch
 	let branchPreviewUrl: string | null = null;
 	if (latestOnBranch && latestOnBranch.id === deployment.id) {
-		branchPreviewUrl = `${baseDeploymentUrl}---${deployment.branch}`;
+		branchPreviewUrl = `${baseDeploymentUrl}---${deployment.sanitizedBranch}`;
 	}
 
 	// Production URL: Only if this is on the default branch and is the latest successful deployment
@@ -652,7 +652,7 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	// Fetch logs
 	const logs = await db.query.deploymentLog.findMany({
 		where: { deploymentId: { eq: deploymentId } },
-		orderBy: (deploymentLog, { asc }) => [asc(deploymentLog.createdAt)],
+		orderBy: (deploymentLog, { asc }) => [asc(deploymentLog.id)],
 		limit,
 		offset,
 	});

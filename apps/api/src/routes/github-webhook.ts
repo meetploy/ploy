@@ -16,7 +16,7 @@ import {
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
-import { getUiUrl } from "@ploy/shared";
+import { getUiUrl, sanitizeBranchForUrl } from "@ploy/shared";
 import { createOrUpdatePrComment } from "@ploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
@@ -696,7 +696,8 @@ githubWebhook.post("/webhook", async (c) => {
 							const customDomainSuffix =
 								process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
 							const shortCommitSha = commitSha.substring(0, 7);
-							const branchPreviewUrl = `${project.deploymentUrl}---${branch}.${customDomainSuffix}`;
+							const sanitizedBranch = sanitizeBranchForUrl(branch);
+							const branchPreviewUrl = `${project.deploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
 							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
 							const uiUrl = getUiUrl(logger);
 							const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
@@ -912,7 +913,7 @@ githubWebhook.post("/webhook", async (c) => {
 					const customDomainSuffix =
 						process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
 					const shortCommitSha = commitSha.substring(0, 7);
-					const branchPreviewUrl = `${project.deploymentUrl}---${branch}.${customDomainSuffix}`;
+					const branchPreviewUrl = `${project.deploymentUrl}---${existingDeployment.sanitizedBranch}.${customDomainSuffix}`;
 					const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
 					const uiUrl = getUiUrl(logger);
 					const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${existingDeployment.id}`;
