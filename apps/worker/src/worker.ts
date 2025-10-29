@@ -16,6 +16,7 @@ import {
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
+import { constructPloyUrls } from "@ploy/shared";
 import { updatePrComment } from "@ploy/tools";
 
 import {
@@ -386,7 +387,7 @@ async function performDeployment(
 			},
 		});
 
-	const environmentVariables = environmentVariablesRecords.reduce(
+	const userEnvironmentVariables = environmentVariablesRecords.reduce(
 		(acc, variable) => {
 			acc[variable.key] = variable.value;
 			return acc;
@@ -394,9 +395,56 @@ async function performDeployment(
 		{} as Record<string, string>,
 	);
 
+	// Fetch deployment info to enrich with PLOY URLs
+	const deployment = await db.query.deployment.findFirst({
+		where: {
+			id: {
+				eq: deploymentId,
+			},
+		},
+	});
+
+	if (!deployment) {
+		throw new Error(`Deployment not found: ${deploymentId}`);
+	}
+
+	// Check for custom domain
+	const customDomainRecord = await db.query.customDomain.findFirst({
+		where: {
+			projectId: {
+				eq: projectId,
+			},
+			branch: {
+				eq: deployment.branch,
+			},
+			verified: {
+				eq: true,
+			},
+		},
+	});
+
+	// Construct PLOY URLs
+	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+	const { shaUrl, branchUrl, previewUrl } = constructPloyUrls(
+		project.deploymentUrl,
+		deployment.commitSha,
+		deployment.branch,
+		customDomainSuffix,
+		customDomainRecord?.domain,
+	);
+
+	// Enrich environment variables with PLOY URLs
+	const environmentVariables = {
+		...userEnvironmentVariables,
+		PLOY_URL_SHA_URL: shaUrl,
+		PLOY_BRANCH_URL: branchUrl,
+		PLOY_PREVIEW_URL: previewUrl,
+	};
+
 	logger.info("Fetched environment variables for deployment", {
 		projectId,
-		count: Object.keys(environmentVariables).length,
+		count: Object.keys(userEnvironmentVariables).length,
+		ployUrlsAdded: 3,
 	});
 
 	const isDynamic = effectiveProjectKind === "dynamic";

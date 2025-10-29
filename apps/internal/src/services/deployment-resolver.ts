@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { getSWRCache } from "@ploy/cache";
 import { db, DeploymentStatus, eq, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
+import { constructPloyUrls } from "@ploy/shared";
 
 async function getEnvironmentVariables(
 	projectId: string,
@@ -20,6 +21,41 @@ async function getEnvironmentVariables(
 		},
 		{} as Record<string, string>,
 	);
+}
+
+async function enrichWithPloyUrls(
+	environmentVariables: Record<string, string>,
+	projectId: string,
+	deploymentId: string,
+	customDomain?: string,
+): Promise<Record<string, string>> {
+	const project = await db.query.project.findFirst({
+		where: { id: projectId },
+	});
+
+	const deployment = await db.query.deployment.findFirst({
+		where: { id: deploymentId },
+	});
+
+	if (!project || !deployment) {
+		return environmentVariables;
+	}
+
+	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+	const { shaUrl, branchUrl, previewUrl } = constructPloyUrls(
+		project.deploymentUrl,
+		deployment.commitSha,
+		deployment.branch,
+		customDomainSuffix,
+		customDomain,
+	);
+
+	return {
+		...environmentVariables,
+		PLOY_URL_SHA_URL: shaUrl,
+		PLOY_BRANCH_URL: branchUrl,
+		PLOY_PREVIEW_URL: previewUrl,
+	};
 }
 
 async function resolveDeploymentUncached(url: string): Promise<{
@@ -80,13 +116,19 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		}
 
 		const environmentVariables = await getEnvironmentVariables(project.id);
+		const enrichedEnvVars = await enrichWithPloyUrls(
+			environmentVariables,
+			project.id,
+			project.latestDeploymentId,
+			customDomainRecord.domain,
+		);
 
 		return {
 			projectId: project.id,
 			deploymentId: project.latestDeploymentId,
 			projectKind: project.kind,
 			customDomainId: customDomainRecord.id,
-			environmentVariables,
+			environmentVariables: enrichedEnvVars,
 		};
 	}
 
@@ -131,13 +173,27 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			});
 		}
 
+		const customDomainRecord = await db.query.customDomain.findFirst({
+			where: {
+				projectId: project.id,
+				branch: deployment.branch,
+				verified: true,
+			},
+		});
+
 		const environmentVariables = await getEnvironmentVariables(project.id);
+		const enrichedEnvVars = await enrichWithPloyUrls(
+			environmentVariables,
+			project.id,
+			deployment.id,
+			customDomainRecord?.domain,
+		);
 
 		return {
 			projectId: project.id,
 			deploymentId: deployment.id,
 			projectKind: project.kind,
-			environmentVariables,
+			environmentVariables: enrichedEnvVars,
 		};
 	} else if (url.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
@@ -161,15 +217,29 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			});
 		}
 
+		const customDomainRecord = await db.query.customDomain.findFirst({
+			where: {
+				projectId: project.id,
+				branch: deployment.branch,
+				verified: true,
+			},
+		});
+
 		const environmentVariables = await getEnvironmentVariables(
 			deployment.projectId,
+		);
+		const enrichedEnvVars = await enrichWithPloyUrls(
+			environmentVariables,
+			deployment.projectId,
+			deployment.id,
+			customDomainRecord?.domain,
 		);
 
 		return {
 			projectId: deployment.projectId,
 			deploymentId: deployment.id,
 			projectKind: project.kind,
-			environmentVariables,
+			environmentVariables: enrichedEnvVars,
 		};
 	} else {
 		// exact format; production deployment - use latestDeploymentId
@@ -190,13 +260,37 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			});
 		}
 
+		const deployment = await db.query.deployment.findFirst({
+			where: { id: project.latestDeploymentId },
+		});
+
+		if (!deployment) {
+			throw new HTTPException(404, {
+				message: "Deployment not found",
+			});
+		}
+
+		const customDomainRecord = await db.query.customDomain.findFirst({
+			where: {
+				projectId: project.id,
+				branch: deployment.branch,
+				verified: true,
+			},
+		});
+
 		const environmentVariables = await getEnvironmentVariables(project.id);
+		const enrichedEnvVars = await enrichWithPloyUrls(
+			environmentVariables,
+			project.id,
+			project.latestDeploymentId,
+			customDomainRecord?.domain,
+		);
 
 		return {
 			projectId: project.id,
 			deploymentId: project.latestDeploymentId,
 			projectKind: project.kind,
-			environmentVariables,
+			environmentVariables: enrichedEnvVars,
 		};
 	}
 }
