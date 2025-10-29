@@ -24,6 +24,7 @@ export function formatPrCommentBody(
 	state: PrCommentState,
 	branchPreviewUrl: string,
 	shaPreviewUrl: string,
+	deploymentPageUrl?: string,
 ): string {
 	let emoji: string;
 	let statusText: string;
@@ -43,12 +44,16 @@ export function formatPrCommentBody(
 			break;
 	}
 
+	const deploymentPageLink = deploymentPageUrl
+		? `- **Deployment Page:** [View on Ploy](${deploymentPageUrl})\n`
+		: "";
+
 	return `## ${emoji} ${statusText}
 
 ### Preview URLs
 - **Branch Preview:** [${branchPreviewUrl}](https://${branchPreviewUrl})
 - **Commit Preview:** [${shaPreviewUrl}](https://${shaPreviewUrl})
-
+${deploymentPageLink}
 ---
 *Deployed with [Ploy](https://meetploy.com)*`;
 }
@@ -61,6 +66,7 @@ export async function updatePrComment(
 	state: PrCommentState,
 	branchPreviewUrl: string,
 	shaPreviewUrl: string,
+	deploymentPageUrl?: string,
 ): Promise<void> {
 	try {
 		const [prComment] = await db.query.githubPrComment.findMany({
@@ -75,7 +81,12 @@ export async function updatePrComment(
 			return;
 		}
 
-		const body = formatPrCommentBody(state, branchPreviewUrl, shaPreviewUrl);
+		const body = formatPrCommentBody(
+			state,
+			branchPreviewUrl,
+			shaPreviewUrl,
+			deploymentPageUrl,
+		);
 
 		await octokit.rest.issues.updateComment({
 			owner,
@@ -111,6 +122,7 @@ export async function createOrUpdatePrComment(
 	state: PrCommentState,
 	branchPreviewUrl: string,
 	shaPreviewUrl: string,
+	deploymentPageUrl?: string,
 ): Promise<void> {
 	const lockId = generateLockId(repositoryId, prNumber, branch);
 
@@ -118,7 +130,12 @@ export async function createOrUpdatePrComment(
 		await db.execute(sql`SELECT pg_advisory_lock(${lockId})`);
 
 		try {
-			const body = formatPrCommentBody(state, branchPreviewUrl, shaPreviewUrl);
+			const body = formatPrCommentBody(
+				state,
+				branchPreviewUrl,
+				shaPreviewUrl,
+				deploymentPageUrl,
+			);
 
 			const existingComment = await db.query.githubPrComment.findFirst({
 				where: {

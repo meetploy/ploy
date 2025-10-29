@@ -878,6 +878,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		const shortCommitSha = commitSha.substring(0, 7);
 		const branchPreviewUrl = `${deployment.project.deploymentUrl}---${deployment.branch}.${customDomainSuffix}`;
 		const shaPreviewUrl = `${deployment.project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+		const deploymentPageUrl = `${process.env.UI_URL}/dashboard/${deployment.project.organizationId}/${deployment.project.id}/deployments/${deploymentId}`;
 
 		await updatePrComment(
 			appOctokit,
@@ -887,6 +888,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			"success",
 			branchPreviewUrl,
 			shaPreviewUrl,
+			deploymentPageUrl,
 		);
 
 		logger.info("Deployment job completed successfully", {
@@ -989,6 +991,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							const shortCommitSha = commitSha.substring(0, 7);
 							const branchPreviewUrl = `${project.deploymentUrl}---${failedDeployment.branch}.${customDomainSuffix}`;
 							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+							const deploymentPageUrl = `${process.env.UI_URL}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
 
 							await updatePrComment(
 								appOctokit,
@@ -998,6 +1001,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 								"failure",
 								branchPreviewUrl,
 								shaPreviewUrl,
+								deploymentPageUrl,
 							);
 						}
 					}

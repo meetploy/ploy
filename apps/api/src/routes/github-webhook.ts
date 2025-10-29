@@ -699,6 +699,7 @@ githubWebhook.post("/webhook", async (c) => {
 							const sanitizedBranch = sanitizeBranchForUrl(branch);
 							const branchPreviewUrl = `${project.deploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
 							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+							const deploymentPageUrl = `${process.env.UI_URL}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
 
 							await createOrUpdatePrComment(
 								appOctokit,
@@ -712,6 +713,7 @@ githubWebhook.post("/webhook", async (c) => {
 								"pending",
 								branchPreviewUrl,
 								shaPreviewUrl,
+								deploymentPageUrl,
 							);
 						}
 
@@ -912,6 +914,7 @@ githubWebhook.post("/webhook", async (c) => {
 					const shortCommitSha = commitSha.substring(0, 7);
 					const branchPreviewUrl = `${project.deploymentUrl}---${existingDeployment.sanitizedBranch}.${customDomainSuffix}`;
 					const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+					const deploymentPageUrl = `${process.env.UI_URL}/dashboard/${project.organizationId}/${project.id}/deployments/${existingDeployment.id}`;
 
 					// Determine the state based on deployment status
 					let state: "pending" | "success" | "failure";
@@ -935,6 +938,7 @@ githubWebhook.post("/webhook", async (c) => {
 						state,
 						branchPreviewUrl,
 						shaPreviewUrl,
+						deploymentPageUrl,
 					);
 
 					logger.info(
