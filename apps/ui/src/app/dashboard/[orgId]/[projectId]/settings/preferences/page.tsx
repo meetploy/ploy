@@ -13,6 +13,7 @@ import { BaseDirectorySettingsRsc } from "./_components/base-directory-settings-
 import { BuildCommandSettingsRsc } from "./_components/build-command-settings-rsc";
 import { DefaultBranchSettingsRsc } from "./_components/default-branch-settings-rsc";
 import { DeploymentUrlSettingsRsc } from "./_components/deployment-url-settings-rsc";
+import { ProjectKindSettingsRsc } from "./_components/project-kind-settings-rsc";
 
 export default async function PreferencesPage({
 	params,
@@ -81,6 +82,20 @@ export default async function PreferencesPage({
 						<CardContent>
 							<Suspense fallback={<div>Loading...</div>}>
 								<BuildCommandSettingsRsc projectId={projectId} />
+							</Suspense>
+						</CardContent>
+					</Card>
+
+					<Card>
+						<CardHeader>
+							<CardTitle>Project Kind</CardTitle>
+							<CardDescription>
+								Choose whether this project is static or dynamic
+							</CardDescription>
+						</CardHeader>
+						<CardContent>
+							<Suspense fallback={<div>Loading...</div>}>
+								<ProjectKindSettingsRsc projectId={projectId} />
 							</Suspense>
 						</CardContent>
 					</Card>
