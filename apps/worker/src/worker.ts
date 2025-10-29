@@ -681,6 +681,20 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			return;
 		}
 
+		// Skip if deployment is not in a processable state
+		if (
+			deployment.status !== DeploymentStatus.PENDING &&
+			deployment.status !== DeploymentStatus.SYNCING &&
+			deployment.status !== DeploymentStatus.BUILDING &&
+			deployment.status !== DeploymentStatus.UPLOADING
+		) {
+			logger.info("Deployment is not in a processable state, skipping", {
+				deploymentId,
+				status: deployment.status,
+			});
+			return;
+		}
+
 		const repository = deployment.project.repository;
 		if (!repository) {
 			logger.error("Repository not found for deployment", { deploymentId });
@@ -1315,8 +1329,12 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 
 export async function processPendingDeployments(): Promise<void> {
 	try {
-		const pendingDeployments = await db.query.deployment.findMany({
-			where: { status: { eq: DeploymentStatus.PENDING } },
+		// Only fetch the oldest pending deployment to avoid stale data issues
+		// when multiple workers are processing deployments concurrently
+		const deployment = await db.query.deployment.findFirst({
+			where: {
+				status: { eq: DeploymentStatus.PENDING },
+			},
 			orderBy: (deployment, { asc }) => [asc(deployment.createdAt)],
 			with: {
 				project: {
@@ -1327,41 +1345,39 @@ export async function processPendingDeployments(): Promise<void> {
 			},
 		});
 
-		if (!pendingDeployments || pendingDeployments.length === 0) {
+		if (!deployment) {
 			return;
 		}
 
-		logger.info("Found pending deployments to process", {
-			count: pendingDeployments.length,
+		logger.info("Found pending deployment to process", {
+			deploymentId: deployment.id,
 		});
 
-		for (const deployment of pendingDeployments) {
-			try {
-				if (
-					!deployment.project ||
-					!deployment.project.repositoryId ||
-					!deployment.project.repository
-				) {
-					logger.error("Deployment has no project or repository", {
-						deploymentId: deployment.id,
-						projectId: deployment.projectId,
-					});
-					continue;
-				}
-
-				const job: DeploymentJob = {
-					repositoryId: deployment.project.repositoryId,
-					commitSha: deployment.commitSha,
+		try {
+			if (
+				!deployment.project ||
+				!deployment.project.repositoryId ||
+				!deployment.project.repository
+			) {
+				logger.error("Deployment has no project or repository", {
 					deploymentId: deployment.id,
-				};
-
-				await processDeploymentJob(job);
-			} catch (error) {
-				logger.error(
-					`Failed to process deployment: ${deployment.id}`,
-					error instanceof Error ? error : new Error(String(error)),
-				);
+					projectId: deployment.projectId,
+				});
+				return;
 			}
+
+			const job: DeploymentJob = {
+				repositoryId: deployment.project.repositoryId,
+				commitSha: deployment.commitSha,
+				deploymentId: deployment.id,
+			};
+
+			await processDeploymentJob(job);
+		} catch (error) {
+			logger.error(
+				`Failed to process deployment: ${deployment.id}`,
+				error instanceof Error ? error : new Error(String(error)),
+			);
 		}
 	} catch (error) {
 		logger.error(
