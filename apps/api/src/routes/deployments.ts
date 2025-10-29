@@ -652,7 +652,7 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	// Fetch logs
 	const logs = await db.query.deploymentLog.findMany({
 		where: { deploymentId: { eq: deploymentId } },
-		orderBy: (deploymentLog, { asc }) => [asc(deploymentLog.createdAt)],
+		orderBy: (deploymentLog, { asc }) => [asc(deploymentLog.id)],
 		limit,
 		offset,
 	});
