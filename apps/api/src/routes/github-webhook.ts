@@ -33,6 +33,23 @@ const webhooks = new Webhooks({
 
 export const githubWebhook = new OpenAPIHono<ServerTypes>();
 
+function getUiUrl(): string {
+	const uiUrl = process.env.UI_URL;
+	if (!uiUrl) {
+		logger.warn("UI_URL environment variable is not set, using fallback");
+		return "http://localhost:3002";
+	}
+	try {
+		const validatedUrl = new URL(uiUrl);
+		return validatedUrl.origin;
+	} catch (err) {
+		logger.warn(
+			`Invalid UI_URL environment variable: ${err instanceof Error ? err.message : String(err)}. Using fallback.`,
+		);
+		return "http://localhost:3002";
+	}
+}
+
 async function findUserByRepository(
 	repositoryId: number,
 ): Promise<string | null> {
@@ -697,7 +714,8 @@ githubWebhook.post("/webhook", async (c) => {
 							const shortCommitSha = commitSha.substring(0, 7);
 							const branchPreviewUrl = `${project.deploymentUrl}---${branch}.${customDomainSuffix}`;
 							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-							const deploymentPageUrl = `${process.env.UI_URL}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
+							const uiUrl = getUiUrl();
+							const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
 
 							await createOrUpdatePrComment(
 								appOctokit,
@@ -912,7 +930,8 @@ githubWebhook.post("/webhook", async (c) => {
 					const shortCommitSha = commitSha.substring(0, 7);
 					const branchPreviewUrl = `${project.deploymentUrl}---${branch}.${customDomainSuffix}`;
 					const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-					const deploymentPageUrl = `${process.env.UI_URL}/dashboard/${project.organizationId}/${project.id}/deployments/${existingDeployment.id}`;
+					const uiUrl = getUiUrl();
+					const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${existingDeployment.id}`;
 
 					// Determine the state based on deployment status
 					let state: "pending" | "success" | "failure";
