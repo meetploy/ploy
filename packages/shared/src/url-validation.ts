@@ -57,8 +57,9 @@ export function constructPloyUrls(
 
 	const shaUrl = `${baseDeploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
 	const branchUrl = `${baseDeploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
+	const baseUrl = `${baseDeploymentUrl}.${customDomainSuffix}`;
 
-	const previewUrl = customDomain || branchUrl;
+	const previewUrl = customDomain || baseUrl;
 
 	return {
 		shaUrl,
