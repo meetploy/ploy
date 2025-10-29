@@ -31,7 +31,10 @@ export function shouldLogRequest(url: string): boolean {
 }
 
 export function sanitizeBranchForUrl(branch: string): string {
-	return branch.replace(/[^a-zA-Z0-9._-]/g, "-");
+	return branch
+		.replace(/[^a-zA-Z0-9._-]/g, "-")
+		.replace(/-+/g, "-")
+		.replace(/^-+|-+$/g, "");
 }
 
 export function isValidUrlSafeBranch(branchName: string): boolean {
