@@ -61,10 +61,7 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 	const currentOrganization = selectedOrganization || fallbackOrganization;
 
 	const createOrgMutation = api.useMutation("post", "/orgs");
-	const createProjectMutation = api.useMutation(
-		"post",
-		"/projects/documentation",
-	);
+	const createProjectMutation = api.useMutation("post", "/projects");
 	const completeOnboardingMutation = api.useMutation(
 		"post",
 		"/user/me/complete-onboarding",
