@@ -99,10 +99,10 @@ async function resolveDeploymentUncached(url: string): Promise<{
 
 	// Check for branch format first (---) then SHA format (--)
 	if (url.includes("---")) {
-		// Branch-based lookup: baseurl---branch
+		// Branch-based lookup: baseurl---sanitizedBranch
 		const parts = url.split("---");
 		const baseUrl = parts[0]!;
-		const branchName = parts[1]!;
+		const sanitizedBranchFromUrl = parts[1]!;
 
 		const project = await db.query.project.findFirst({
 			where: { deploymentUrl: baseUrl },
@@ -115,11 +115,11 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			});
 		}
 
-		// Get the latest successful deployment on this branch
+		// Get the latest successful deployment on this sanitized branch
 		const deployment = await db.query.deployment.findFirst({
 			where: {
 				projectId: project.id,
-				branch: branchName,
+				sanitizedBranch: sanitizedBranchFromUrl,
 				status: DeploymentStatus.SUCCESS,
 			},
 			orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],

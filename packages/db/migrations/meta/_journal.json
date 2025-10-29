@@ -113,6 +113,13 @@
       "when": 1761692783812,
       "tag": "1761692783_handy_paibok",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1761700446698,
+      "tag": "1761700446_open_fenris",
+      "breakpoints": true
     }
   ]
 }

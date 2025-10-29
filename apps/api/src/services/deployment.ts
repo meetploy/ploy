@@ -7,6 +7,7 @@ import {
 
 import { db, DeploymentStatus, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
+import { sanitizeBranchForUrl } from "@ploy/shared";
 
 export function generateDeploymentUrl(): string {
 	const numberDictionary = NumberDictionary.generate({ min: 100, max: 999 });
@@ -70,6 +71,8 @@ export async function createPendingDeployment(
 		const shortCommitSha = commitSha.substring(0, 7);
 		const deploymentUrl = `${baseDeploymentUrl}--${shortCommitSha}`;
 
+		const sanitizedBranch = sanitizeBranchForUrl(branch);
+
 		const [deployment] = await db
 			.insert(tables.deployment)
 			.values({
@@ -77,6 +80,7 @@ export async function createPendingDeployment(
 				commitSha,
 				commitMessage: commitMessage || null,
 				branch,
+				sanitizedBranch,
 				prNumber: prNumber || null,
 				status: DeploymentStatus.PENDING,
 				url: deploymentUrl,
