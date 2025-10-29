@@ -471,6 +471,7 @@ async function performDeployment(
 		baseDirectory,
 		installBase,
 		buildCommandInInstallBase,
+		projectId,
 	);
 
 	if (!buildResult.success) {
