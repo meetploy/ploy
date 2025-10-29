@@ -458,12 +458,26 @@ export default defineCloudflareConfig({});
 			logger.info("Created wrangler.json");
 
 			// Determine the command to add @opennextjs/cloudflare based on package manager
+			// Check if pnpm-workspace.yaml exists to determine if we need the -w flag
+			let isPnpmWorkspace = false;
+			if (packageManager.name === "pnpm") {
+				try {
+					await access(join(projectDir, "pnpm-workspace.yaml"));
+					isPnpmWorkspace = true;
+					logger.debug("Detected pnpm workspace");
+				} catch {
+					// Not a pnpm workspace
+				}
+			}
+
 			const addCommand =
 				packageManager.name === "npm"
 					? "npm install --save-dev @opennextjs/cloudflare@1.9.1"
 					: packageManager.name === "yarn"
 						? "yarn add -D @opennextjs/cloudflare@1.9.1"
-						: "pnpm add -D @opennextjs/cloudflare@1.9.1";
+						: isPnpmWorkspace
+							? "pnpm add -w -D @opennextjs/cloudflare@1.9.1"
+							: "pnpm add -D @opennextjs/cloudflare@1.9.1";
 
 			if (deploymentId) {
 				await addLogEntry(
@@ -475,11 +489,12 @@ export default defineCloudflareConfig({});
 
 			logger.info("Adding @opennextjs/cloudflare", {
 				packageManager: packageManager.name,
+				isPnpmWorkspace,
 			});
 
 			const addStartTime = Date.now();
 			const addResult = await execStream(addCommand, {
-				cwd: workingDir,
+				cwd: projectDir,
 				deploymentId,
 				command: addCommand,
 			});

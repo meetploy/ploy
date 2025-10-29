@@ -1,5 +1,6 @@
 /* eslint-disable no-unused-vars */
 
+import { id } from "@steebchen/id";
 import {
 	bigint,
 	boolean,
@@ -12,13 +13,8 @@ import {
 	text,
 	timestamp,
 } from "drizzle-orm/pg-core";
-import { customAlphabet } from "nanoid";
 
-const generate = customAlphabet(
-	"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
-);
-
-export const shortid = (size = 20) => generate(size);
+export const shortid = () => id();
 
 export function enumToPgEnum<T extends Record<string, string>>(
 	myEnum: T,
@@ -374,6 +370,7 @@ export const deployment = pgTable(
 		commitSha: text().notNull(),
 		commitMessage: text(),
 		branch: text().notNull().default("main"),
+		sanitizedBranch: text().notNull().default("main"),
 		prNumber: integer(),
 		status: deploymentStatusEnum().notNull().default(DeploymentStatus.PENDING),
 		errorMessage: text(),
@@ -390,6 +387,7 @@ export const deployment = pgTable(
 		index("deployment_project_id_idx").on(table.projectId),
 		index("deployment_commit_sha_idx").on(table.commitSha),
 		index("deployment_branch_idx").on(table.branch),
+		index("deployment_sanitized_branch_idx").on(table.sanitizedBranch),
 		index("deployment_pr_number_idx").on(table.prNumber),
 		index("deployment_status_idx").on(table.status),
 		index("deployment_created_at_idx").on(table.createdAt),

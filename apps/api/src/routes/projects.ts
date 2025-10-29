@@ -880,12 +880,7 @@ projects.openapi(deleteProject, async (c) => {
 		});
 	}
 
-	await db
-		.update(tables.project)
-		.set({
-			status: ProjectStatus.DELETED,
-		})
-		.where(eq(tables.project.id, id));
+	await db.delete(tables.project).where(eq(tables.project.id, id));
 
 	return c.json({
 		message: "Project deleted successfully",
@@ -1612,7 +1607,7 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 		.select()
 		.from(tables.deploymentLog)
 		.where(and(...conditions))
-		.orderBy(desc(tables.deploymentLog.createdAt))
+		.orderBy(desc(tables.deploymentLog.id))
 		.limit(limit);
 
 	const [countResult] = await db

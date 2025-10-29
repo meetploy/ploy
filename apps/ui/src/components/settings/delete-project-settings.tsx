@@ -19,17 +19,17 @@ import { Separator } from "@/lib/components/separator";
 import { useToast } from "@/lib/components/use-toast";
 import { useApi } from "@/lib/fetch-client";
 
-interface ArchiveProjectSettingsProps {
+interface DeleteProjectSettingsProps {
 	orgId: string;
 	projectId: string;
 	projectName: string;
 }
 
-export function ArchiveProjectSettings({
+export function DeleteProjectSettings({
 	orgId,
 	projectId,
 	projectName,
-}: ArchiveProjectSettingsProps) {
+}: DeleteProjectSettingsProps) {
 	const { toast } = useToast();
 	const queryClient = useQueryClient();
 	const router = useRouter();
@@ -43,8 +43,8 @@ export function ArchiveProjectSettings({
 			void queryClient.invalidateQueries({ queryKey });
 
 			toast({
-				title: "Project archived",
-				description: "The project has been successfully archived.",
+				title: "Project deleted",
+				description: "The project has been successfully deleted.",
 			});
 
 			// Redirect to organization dashboard
@@ -52,7 +52,7 @@ export function ArchiveProjectSettings({
 		},
 	});
 
-	const handleArchiveProject = async () => {
+	const handleDeleteProject = async () => {
 		try {
 			await deleteProject.mutateAsync({
 				params: { path: { id: projectId } },
@@ -65,9 +65,9 @@ export function ArchiveProjectSettings({
 	return (
 		<div className="space-y-4">
 			<div>
-				<h3 className="text-lg font-medium">Archive Project</h3>
+				<h3 className="text-lg font-medium">Delete Project</h3>
 				<p className="text-muted-foreground text-sm">
-					Permanently archive this project and all its data
+					Permanently delete this project and all its data
 				</p>
 				<p className="text-muted-foreground text-sm mt-1">
 					Project: {projectName}
@@ -84,43 +84,36 @@ export function ArchiveProjectSettings({
 								This action cannot be undone
 							</h4>
 							<p className="text-sm text-muted-foreground mt-1">
-								Archiving this project will:
+								Deleting this project will permanently delete all project
+								settings and related deployments, including any live
+								deployments.
 							</p>
 						</div>
-						<ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside ml-2">
-							<li>Remove the project from your project selector</li>
-							<li>Disable all API keys associated with this project</li>
-							<li>
-								Preserve all historical data and logs for compliance purposes
-							</li>
-						</ul>
 					</div>
 				</div>
 
 				<AlertDialog>
 					<AlertDialogTrigger asChild>
 						<Button variant="destructive" disabled={deleteProject.isPending}>
-							Archive Project
+							Delete Project
 						</Button>
 					</AlertDialogTrigger>
 					<AlertDialogContent>
 						<AlertDialogHeader>
 							<AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
 							<AlertDialogDescription>
-								This will archive "{projectName}" and remove it from your
-								project selector. All API keys for this project will be
-								disabled. While historical data will be preserved, the project
-								will no longer be accessible.
+								This will permanently delete "{projectName}". This action is
+								irreversible.
 							</AlertDialogDescription>
 						</AlertDialogHeader>
 						<AlertDialogFooter>
 							<AlertDialogCancel>Cancel</AlertDialogCancel>
 							<AlertDialogAction
-								onClick={handleArchiveProject}
+								onClick={handleDeleteProject}
 								disabled={deleteProject.isPending}
 								className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
 							>
-								{deleteProject.isPending ? "Archiving..." : "Archive Project"}
+								{deleteProject.isPending ? "Deleting..." : "Delete Project"}
 							</AlertDialogAction>
 						</AlertDialogFooter>
 					</AlertDialogContent>

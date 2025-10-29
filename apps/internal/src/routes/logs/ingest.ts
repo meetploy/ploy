@@ -108,25 +108,25 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 			: null;
 
 		// Store logs in live_log table
-		if (event.logs && Array.isArray(event.logs)) {
-			for (const log of event.logs) {
-				const levelMap: Record<string, LiveLogLevel> = {
-					log: LiveLogLevel.LOG,
-					warn: LiveLogLevel.WARN,
-					error: LiveLogLevel.ERROR,
-					info: LiveLogLevel.INFO,
-					debug: LiveLogLevel.DEBUG,
-				};
-				const level = levelMap[log.level] || LiveLogLevel.LOG;
-				await db.insert(liveLog).values({
-					deploymentId,
-					requestUrl: url,
-					level,
-					message: log.message,
-					metadata,
-					timestamp: log.timestamp ? new Date(log.timestamp) : new Date(),
-				});
-			}
+		if (event.logs && Array.isArray(event.logs) && event.logs.length > 0) {
+			const levelMap: Record<string, LiveLogLevel> = {
+				log: LiveLogLevel.LOG,
+				warn: LiveLogLevel.WARN,
+				error: LiveLogLevel.ERROR,
+				info: LiveLogLevel.INFO,
+				debug: LiveLogLevel.DEBUG,
+			};
+
+			const logValues = event.logs.map((log) => ({
+				deploymentId,
+				requestUrl: url,
+				level: levelMap[log.level] || LiveLogLevel.LOG,
+				message: log.message,
+				metadata,
+				timestamp: log.timestamp ? new Date(log.timestamp) : new Date(),
+			}));
+
+			await db.insert(liveLog).values(logValues);
 		}
 
 		return c.json({ success: true });
