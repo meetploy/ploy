@@ -328,10 +328,10 @@ export function DashboardContent({
 						</CardHeader>
 						<CardContent>
 							{currentDeployment ? (
-								<div className="space-y-2">
+								<div className="space-y-2 min-w-0">
 									<div className="flex items-center gap-2">
-										<GitBranch className="h-3 w-3 text-muted-foreground" />
-										<span className="text-sm font-medium">
+										<GitBranch className="h-3 w-3 text-muted-foreground flex-shrink-0" />
+										<span className="text-sm font-medium truncate">
 											{currentDeployment.branch}
 										</span>
 										{deploymentUrl && (
@@ -339,7 +339,7 @@ export function DashboardContent({
 												href={`${protocol}://${deploymentUrl}---${currentDeployment.branch}.${config.customDomain}`}
 												target="_blank"
 												rel="noopener noreferrer"
-												className="text-muted-foreground hover:text-blue-600 transition-colors"
+												className="text-muted-foreground hover:text-blue-600 transition-colors flex-shrink-0"
 												title="View branch deployment"
 											>
 												<ExternalLink className="h-3 w-3" />
@@ -347,7 +347,7 @@ export function DashboardContent({
 										)}
 									</div>
 									<div className="flex items-center gap-2">
-										<GitCommit className="h-3 w-3 text-muted-foreground" />
+										<GitCommit className="h-3 w-3 text-muted-foreground flex-shrink-0" />
 										{repository?.url ? (
 											<a
 												href={`${repository.url}/commit/${currentDeployment.commitSha}`}
@@ -367,7 +367,7 @@ export function DashboardContent({
 												href={`${protocol}://${deploymentUrl}--${currentDeployment.commitSha.substring(0, 7)}.${config.customDomain}`}
 												target="_blank"
 												rel="noopener noreferrer"
-												className="text-muted-foreground hover:text-blue-600 transition-colors"
+												className="text-muted-foreground hover:text-blue-600 transition-colors flex-shrink-0"
 												title="View SHA preview deployment"
 											>
 												<ExternalLink className="h-3 w-3" />
@@ -375,7 +375,10 @@ export function DashboardContent({
 										)}
 									</div>
 									{currentDeployment.commitMessage && (
-										<p className="text-xs text-muted-foreground truncate">
+										<p
+											className="text-xs text-muted-foreground truncate"
+											title={currentDeployment.commitMessage}
+										>
 											{currentDeployment.commitMessage}
 										</p>
 									)}
@@ -503,35 +506,35 @@ export function DashboardContent({
 														: "bg-card"
 												}`}
 											>
-												<div className="space-y-2">
-													<div className="flex items-center justify-between">
-														<div className="flex items-center gap-2 flex-1 min-w-0">
+												<div className="space-y-2 min-w-0">
+													<div className="flex items-center justify-between gap-2 min-w-0">
+														<div className="flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
 															<span
-																className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ${statusDisplay.color}`}
+																className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold flex-shrink-0 ${statusDisplay.color}`}
 															>
 																<span>{statusDisplay.icon}</span>
 																{statusDisplay.label}
 															</span>
 															{isCurrent && (
 																<span
-																	className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold ${getStatusDisplay("success").color}`}
+																	className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold flex-shrink-0 ${getStatusDisplay("success").color}`}
 																>
 																	Production
 																</span>
 															)}
-															<span className="text-xs text-muted-foreground">
+															<span className="text-xs text-muted-foreground truncate">
 																{deployment.branch}
 															</span>
-															<span className="text-xs font-mono text-muted-foreground">
+															<span className="text-xs font-mono text-muted-foreground flex-shrink-0">
 																{deployment.commitSha.substring(0, 7)}
 															</span>
 															{deployment.prNumber && deployment.repository && (
-																<span className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200">
+																<span className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 flex-shrink-0">
 																	PR #{deployment.prNumber}
 																</span>
 															)}
 														</div>
-														<span className="text-xs text-muted-foreground whitespace-nowrap ml-2">
+														<span className="text-xs text-muted-foreground whitespace-nowrap flex-shrink-0">
 															{formatDistanceToNow(
 																new Date(deployment.createdAt),
 																{ addSuffix: true },
@@ -539,7 +542,10 @@ export function DashboardContent({
 														</span>
 													</div>
 													{deployment.commitMessage && (
-														<p className="text-xs text-muted-foreground truncate">
+														<p
+															className="text-xs text-muted-foreground truncate"
+															title={deployment.commitMessage}
+														>
 															{deployment.commitMessage}
 														</p>
 													)}

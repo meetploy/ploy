@@ -266,21 +266,21 @@ export default function DeploymentsPage() {
 								key={deployment.id}
 								className={`rounded-lg border p-6 ${isCurrent ? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30" : "bg-card"}`}
 							>
-								<div className="flex items-start justify-between">
+								<div className="flex items-start justify-between gap-4">
 									<div className="flex-1 flex flex-col min-w-0">
-										<div className="flex items-center gap-3">
+										<div className="flex items-center gap-3 flex-wrap">
 											<span
-												className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold ${statusDisplay.color}`}
+												className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold flex-shrink-0 ${statusDisplay.color}`}
 											>
 												<span>{statusDisplay.icon}</span>
 												{statusDisplay.label}
 											</span>
 											{isCurrent && (
-												<span className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
+												<span className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 flex-shrink-0">
 													Production
 												</span>
 											)}
-											<div className="inline-flex items-center gap-1">
+											<div className="inline-flex items-center gap-1 flex-shrink-0">
 												<span className="text-sm font-mono text-muted-foreground">
 													{deployment.commitSha.substring(0, 7)}
 												</span>
@@ -297,15 +297,15 @@ export default function DeploymentsPage() {
 													</a>
 												)}
 											</div>
-											<div className="inline-flex items-center gap-1 text-sm text-muted-foreground">
-												<GitBranch className="h-3 w-3" />
-												{deployment.branch}
+											<div className="inline-flex items-center gap-1 text-sm text-muted-foreground min-w-0">
+												<GitBranch className="h-3 w-3 flex-shrink-0" />
+												<span className="truncate">{deployment.branch}</span>
 												{deploymentUrl && (
 													<a
 														href={`${protocol}://${deploymentUrl}---${deployment.branch}.${config.customDomain}`}
 														target="_blank"
 														rel="noopener noreferrer"
-														className="text-muted-foreground hover:text-blue-600 transition-colors"
+														className="text-muted-foreground hover:text-blue-600 transition-colors flex-shrink-0"
 														title="View branch deployment"
 														onClick={(e) => e.stopPropagation()}
 													>
@@ -318,7 +318,7 @@ export default function DeploymentsPage() {
 													href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
 													target="_blank"
 													rel="noopener noreferrer"
-													className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
+													className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors flex-shrink-0"
 													onClick={(e) => e.stopPropagation()}
 												>
 													PR #{deployment.prNumber}
@@ -326,12 +326,15 @@ export default function DeploymentsPage() {
 											)}
 										</div>
 										{deployment.commitMessage && (
-											<p className="mt-2 text-sm text-muted-foreground truncate max-w-2xl">
+											<p
+												className="mt-2 text-sm text-muted-foreground truncate"
+												title={deployment.commitMessage}
+											>
 												{deployment.commitMessage}
 											</p>
 										)}
 										{deployment.errorMessage && (
-											<pre className="mt-2 text-sm text-red-600 dark:text-red-400 font-mono whitespace-pre overflow-auto max-h-48 max-w-lg">
+											<pre className="mt-2 text-sm text-red-600 dark:text-red-400 font-mono whitespace-pre overflow-auto max-h-48">
 												{deployment.errorMessage}
 											</pre>
 										)}
