@@ -1,7 +1,22 @@
-import { db, eq, tables } from "@ploy/db";
+import { db, eq, sql, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { Octokit } from "@octokit/rest";
+
+function generateLockId(
+	repositoryId: string,
+	prNumber: number,
+	branch: string,
+): number {
+	const str = `${repositoryId}-${prNumber}-${branch}`;
+	let hash = 0;
+	for (let i = 0; i < str.length; i++) {
+		const char = str.charCodeAt(i);
+		hash = (hash << 5) - hash + char;
+		hash = hash & hash;
+	}
+	return Math.abs(hash);
+}
 
 export type PrCommentState = "pending" | "success" | "failure";
 
@@ -97,65 +112,73 @@ export async function createOrUpdatePrComment(
 	branchPreviewUrl: string,
 	shaPreviewUrl: string,
 ): Promise<void> {
+	const lockId = generateLockId(repositoryId, prNumber, branch);
+
 	try {
-		const body = formatPrCommentBody(state, branchPreviewUrl, shaPreviewUrl);
+		await db.execute(sql`SELECT pg_advisory_lock(${lockId})`);
 
-		const existingComment = await db.query.githubPrComment.findFirst({
-			where: {
-				repositoryId: { eq: repositoryId },
-				prNumber: { eq: prNumber },
-				branch: { eq: branch },
-			},
-		});
+		try {
+			const body = formatPrCommentBody(state, branchPreviewUrl, shaPreviewUrl);
 
-		if (existingComment) {
-			await octokit.rest.issues.updateComment({
-				owner,
-				repo,
-				comment_id: existingComment.commentId,
-				body,
+			const existingComment = await db.query.githubPrComment.findFirst({
+				where: {
+					repositoryId: { eq: repositoryId },
+					prNumber: { eq: prNumber },
+					branch: { eq: branch },
+				},
 			});
 
-			await db
-				.update(tables.githubPrComment)
-				.set({
+			if (existingComment) {
+				await octokit.rest.issues.updateComment({
+					owner,
+					repo,
+					comment_id: existingComment.commentId,
+					body,
+				});
+
+				await db
+					.update(tables.githubPrComment)
+					.set({
+						deploymentId,
+						commitSha,
+						updatedAt: new Date(),
+					})
+					.where(eq(tables.githubPrComment.id, existingComment.id));
+
+				logger.info("Updated PR comment", {
+					owner,
+					repo,
+					prNumber,
+					commentId: existingComment.commentId,
+					state,
+				});
+			} else {
+				const { data: comment } = await octokit.rest.issues.createComment({
+					owner,
+					repo,
+					issue_number: prNumber,
+					body,
+				});
+
+				await db.insert(tables.githubPrComment).values({
 					deploymentId,
+					repositoryId,
+					prNumber,
+					commentId: comment.id,
+					branch,
 					commitSha,
-					updatedAt: new Date(),
-				})
-				.where(eq(tables.githubPrComment.id, existingComment.id));
+				});
 
-			logger.info("Updated PR comment", {
-				owner,
-				repo,
-				prNumber,
-				commentId: existingComment.commentId,
-				state,
-			});
-		} else {
-			const { data: comment } = await octokit.rest.issues.createComment({
-				owner,
-				repo,
-				issue_number: prNumber,
-				body,
-			});
-
-			await db.insert(tables.githubPrComment).values({
-				deploymentId,
-				repositoryId,
-				prNumber,
-				commentId: comment.id,
-				branch,
-				commitSha,
-			});
-
-			logger.info("Created PR comment", {
-				owner,
-				repo,
-				prNumber,
-				commentId: comment.id,
-				state,
-			});
+				logger.info("Created PR comment", {
+					owner,
+					repo,
+					prNumber,
+					commentId: comment.id,
+					state,
+				});
+			}
+		} finally {
+			await db.execute(sql`SELECT pg_advisory_unlock(${lockId})`);
 		}
 	} catch (error) {
 		logger.error(
