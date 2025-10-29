@@ -1,6 +1,6 @@
 {
-  "id": "08cb79c3-c54f-4ace-8957-1d188fedc242",
-  "prevId": "18b57863-58bc-4c5b-ac03-7a89cf8f429f",
+  "id": "2ced1442-71ec-4cee-9007-b18ed82f18c5",
+  "prevId": "4fe9a2af-5237-49fc-b727-3db53edb03f9",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -761,6 +761,13 @@
           "type": "timestamp",
           "primaryKey": false,
           "notNull": false
+        },
+        "deleted": {
+          "name": "deleted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
@@ -1829,6 +1836,19 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "build_command": {
+          "name": "build_command",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "build_command_in_install_base": {
+          "name": "build_command_in_install_base",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {
