@@ -29,3 +29,20 @@ export function shouldLogRequest(url: string): boolean {
 		return false;
 	}
 }
+
+export function getUiUrl(logger?: { warn: (message: string) => void }): string {
+	const uiUrl = process.env.UI_URL;
+	if (!uiUrl) {
+		logger?.warn("UI_URL environment variable is not set, using fallback");
+		return "http://localhost:3002";
+	}
+	try {
+		const validatedUrl = new URL(uiUrl);
+		return validatedUrl.origin;
+	} catch (err) {
+		logger?.warn(
+			`Invalid UI_URL environment variable: ${err instanceof Error ? err.message : String(err)}. Using fallback.`,
+		);
+		return "http://localhost:3002";
+	}
+}

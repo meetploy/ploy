@@ -547,6 +547,9 @@ importers:
       '@ploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      '@ploy/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@ploy/tools':
         specifier: workspace:*
         version: link:../../packages/tools

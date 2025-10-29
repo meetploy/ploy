@@ -16,6 +16,7 @@ import {
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
+import { getUiUrl } from "@ploy/shared";
 import { createOrUpdatePrComment } from "@ploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
@@ -32,23 +33,6 @@ const webhooks = new Webhooks({
 });
 
 export const githubWebhook = new OpenAPIHono<ServerTypes>();
-
-function getUiUrl(): string {
-	const uiUrl = process.env.UI_URL;
-	if (!uiUrl) {
-		logger.warn("UI_URL environment variable is not set, using fallback");
-		return "http://localhost:3002";
-	}
-	try {
-		const validatedUrl = new URL(uiUrl);
-		return validatedUrl.origin;
-	} catch (err) {
-		logger.warn(
-			`Invalid UI_URL environment variable: ${err instanceof Error ? err.message : String(err)}. Using fallback.`,
-		);
-		return "http://localhost:3002";
-	}
-}
 
 async function findUserByRepository(
 	repositoryId: number,
@@ -714,7 +698,7 @@ githubWebhook.post("/webhook", async (c) => {
 							const shortCommitSha = commitSha.substring(0, 7);
 							const branchPreviewUrl = `${project.deploymentUrl}---${branch}.${customDomainSuffix}`;
 							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-							const uiUrl = getUiUrl();
+							const uiUrl = getUiUrl(logger);
 							const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
 
 							await createOrUpdatePrComment(
@@ -930,7 +914,7 @@ githubWebhook.post("/webhook", async (c) => {
 					const shortCommitSha = commitSha.substring(0, 7);
 					const branchPreviewUrl = `${project.deploymentUrl}---${branch}.${customDomainSuffix}`;
 					const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-					const uiUrl = getUiUrl();
+					const uiUrl = getUiUrl(logger);
 					const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${existingDeployment.id}`;
 
 					// Determine the state based on deployment status
