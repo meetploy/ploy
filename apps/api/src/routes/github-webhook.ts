@@ -34,6 +34,16 @@ const webhooks = new Webhooks({
 
 export const githubWebhook = new OpenAPIHono<ServerTypes>();
 
+function getUiUrl(): string {
+	const uiUrl = process.env.UI_URL;
+	if (!uiUrl) {
+		logger.warn("UI_URL environment variable is not set, using fallback");
+		return "http://localhost:3002";
+	}
+	const validatedUrl = new URL(uiUrl);
+	return validatedUrl.origin;
+}
+
 async function findUserByRepository(
 	repositoryId: number,
 ): Promise<string | null> {
@@ -699,7 +709,8 @@ githubWebhook.post("/webhook", async (c) => {
 							const sanitizedBranch = sanitizeBranchForUrl(branch);
 							const branchPreviewUrl = `${project.deploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
 							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-							const deploymentPageUrl = `${process.env.UI_URL}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
+							const uiUrl = getUiUrl();
+							const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
 
 							await createOrUpdatePrComment(
 								appOctokit,
@@ -914,7 +925,8 @@ githubWebhook.post("/webhook", async (c) => {
 					const shortCommitSha = commitSha.substring(0, 7);
 					const branchPreviewUrl = `${project.deploymentUrl}---${existingDeployment.sanitizedBranch}.${customDomainSuffix}`;
 					const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-					const deploymentPageUrl = `${process.env.UI_URL}/dashboard/${project.organizationId}/${project.id}/deployments/${existingDeployment.id}`;
+					const uiUrl = getUiUrl();
+					const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${existingDeployment.id}`;
 
 					// Determine the state based on deployment status
 					let state: "pending" | "success" | "failure";
