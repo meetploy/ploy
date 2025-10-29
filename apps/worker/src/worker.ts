@@ -16,7 +16,7 @@ import {
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
-import { constructPloyUrls } from "@ploy/shared";
+import { constructPloyUrls, getUiUrl } from "@ploy/shared";
 import { updatePrComment } from "@ploy/tools";
 
 import {
@@ -46,23 +46,6 @@ function createOctokit(auth: string): Octokit {
 			},
 		},
 	});
-}
-
-function getUiUrl(): string {
-	const uiUrl = process.env.UI_URL;
-	if (!uiUrl) {
-		logger.warn("UI_URL environment variable is not set, using fallback");
-		return "http://localhost:3002";
-	}
-	try {
-		const validatedUrl = new URL(uiUrl);
-		return validatedUrl.origin;
-	} catch (err) {
-		logger.warn(
-			`Invalid UI_URL environment variable: ${err instanceof Error ? err.message : String(err)}. Using fallback.`,
-		);
-		return "http://localhost:3002";
-	}
 }
 
 // Deployment timeout configuration (in minutes)
@@ -962,7 +945,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		const shortCommitSha = commitSha.substring(0, 7);
 		const branchPreviewUrl = `${deployment.project.deploymentUrl}---${deployment.branch}.${customDomainSuffix}`;
 		const shaPreviewUrl = `${deployment.project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-		const uiUrl = getUiUrl();
+		const uiUrl = getUiUrl(logger);
 		const deploymentPageUrl = `${uiUrl}/dashboard/${deployment.project.organizationId}/${deployment.project.id}/deployments/${deploymentId}`;
 
 		await updatePrComment(
@@ -1076,7 +1059,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							const shortCommitSha = commitSha.substring(0, 7);
 							const branchPreviewUrl = `${project.deploymentUrl}---${failedDeployment.branch}.${customDomainSuffix}`;
 							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-							const uiUrl = getUiUrl();
+							const uiUrl = getUiUrl(logger);
 							const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
 
 							await updatePrComment(
