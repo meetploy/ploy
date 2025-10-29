@@ -3,7 +3,6 @@ import { HTTPException } from "hono/http-exception";
 import { getSWRCache } from "@ploy/cache";
 import { db, DeploymentStatus, eq, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
-import { sanitizeBranchForUrl } from "@ploy/shared";
 
 async function getEnvironmentVariables(
 	projectId: string,
@@ -100,7 +99,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 
 	// Check for branch format first (---) then SHA format (--)
 	if (url.includes("---")) {
-		// Branch-based lookup: baseurl---branch
+		// Branch-based lookup: baseurl---sanitizedBranch
 		const parts = url.split("---");
 		const baseUrl = parts[0]!;
 		const sanitizedBranchFromUrl = parts[1]!;
@@ -116,18 +115,15 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			});
 		}
 
-		// Get all successful deployments for this project and find the one with matching sanitized branch
-		const deployments = await db.query.deployment.findMany({
+		// Get the latest successful deployment on this sanitized branch
+		const deployment = await db.query.deployment.findFirst({
 			where: {
 				projectId: project.id,
+				sanitizedBranch: sanitizedBranchFromUrl,
 				status: DeploymentStatus.SUCCESS,
 			},
 			orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
 		});
-
-		const deployment = deployments.find(
-			(d) => sanitizeBranchForUrl(d.branch) === sanitizedBranchFromUrl,
-		);
 
 		if (!deployment) {
 			throw new HTTPException(404, {

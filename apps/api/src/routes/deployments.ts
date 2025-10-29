@@ -15,7 +15,6 @@ import {
 	sql,
 	tables,
 } from "@ploy/db";
-import { sanitizeBranchForUrl } from "@ploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -342,8 +341,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 	// Branch-based preview URL: Only if this is the latest successful deployment on this branch
 	let branchPreviewUrl: string | null = null;
 	if (latestOnBranch && latestOnBranch.id === deployment.id) {
-		const sanitizedBranch = sanitizeBranchForUrl(deployment.branch);
-		branchPreviewUrl = `${baseDeploymentUrl}---${sanitizedBranch}`;
+		branchPreviewUrl = `${baseDeploymentUrl}---${deployment.sanitizedBranch}`;
 	}
 
 	// Production URL: Only if this is on the default branch and is the latest successful deployment
