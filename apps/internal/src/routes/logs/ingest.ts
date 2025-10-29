@@ -109,6 +109,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 
 		// Store logs in live_log table
 		if (event.logs && Array.isArray(event.logs)) {
+			const createdAt = new Date();
 			for (const log of event.logs) {
 				const levelMap: Record<string, LiveLogLevel> = {
 					log: LiveLogLevel.LOG,
@@ -125,6 +126,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 					message: log.message,
 					metadata,
 					timestamp: log.timestamp ? new Date(log.timestamp) : new Date(),
+					createdAt,
 				});
 			}
 		}
