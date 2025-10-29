@@ -1,0 +1,11 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "next-app",
+	"main": ".open-next/worker.js",
+	"compatibility_flags": ["nodejs_compat"],
+	"compatibility_date": "2025-04-02",
+	"assets": {
+		"binding": "ASSETS",
+		"directory": ".open-next/assets"
+	}
+}
