@@ -29,3 +29,11 @@ export function shouldLogRequest(url: string): boolean {
 		return false;
 	}
 }
+
+export function sanitizeBranchForUrl(branch: string): string {
+	return branch.replace(/[^a-zA-Z0-9._-]/g, "-");
+}
+
+export function isValidUrlSafeBranch(branchName: string): boolean {
+	return /^[a-zA-Z0-9._-]+$/.test(branchName);
+}
