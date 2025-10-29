@@ -5,7 +5,7 @@ import {
 	NumberDictionary,
 } from "unique-names-generator";
 
-import { db, DeploymentStatus, tables } from "@ploy/db";
+import { db, DeploymentStatus, ProjectStatus, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 import { sanitizeBranchForUrl } from "@ploy/shared";
 
@@ -56,6 +56,76 @@ export async function generateProjectDeploymentUrl(
 		slug,
 	});
 	return generateDeploymentUrl();
+}
+
+export async function generateUniqueProjectName(
+	baseName: string,
+	organizationId: string,
+): Promise<string> {
+	// Check if the base name already has a suffix like "-1", "-2", etc.
+	const suffixMatch = baseName.match(/^(.+)-(\d+)$/);
+	let nameWithoutSuffix = baseName;
+	let startingSuffix = 0;
+
+	if (suffixMatch) {
+		nameWithoutSuffix = suffixMatch[1];
+		startingSuffix = parseInt(suffixMatch[2], 10);
+	}
+
+	// First, check if the base name is available
+	const existingWithBaseName = await db.query.project.findFirst({
+		where: {
+			organizationId: {
+				eq: organizationId,
+			},
+			name: {
+				eq: baseName,
+			},
+			status: {
+				ne: ProjectStatus.DELETED,
+			},
+		},
+	});
+
+	if (!existingWithBaseName) {
+		return baseName;
+	}
+
+	// If base name exists, find the next available suffix
+	// Start from the detected suffix (or 1 if none) and increment
+	let suffix = startingSuffix > 0 ? startingSuffix + 1 : 1;
+	const maxAttempts = 1000;
+
+	for (let attempt = 0; attempt < maxAttempts; attempt++) {
+		const candidateName = `${nameWithoutSuffix}-${suffix}`;
+
+		const existing = await db.query.project.findFirst({
+			where: {
+				organizationId: {
+					eq: organizationId,
+				},
+				name: {
+					eq: candidateName,
+				},
+				status: {
+					ne: ProjectStatus.DELETED,
+				},
+			},
+		});
+
+		if (!existing) {
+			return candidateName;
+		}
+
+		suffix++;
+	}
+
+	// Fallback: append timestamp if we somehow can't find a unique name
+	logger.warn("Could not generate unique project name with suffix", {
+		baseName,
+		organizationId,
+	});
+	return `${nameWithoutSuffix}-${Date.now()}`;
 }
 
 export async function createPendingDeployment(
