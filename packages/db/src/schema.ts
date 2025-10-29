@@ -12,6 +12,7 @@ import {
 	real,
 	text,
 	timestamp,
+	unique,
 } from "drizzle-orm/pg-core";
 
 export const shortid = () => id();
@@ -597,9 +598,6 @@ export const githubPrComment = pgTable(
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		deploymentId: text()
-			.notNull()
-			.references(() => deployment.id, { onDelete: "cascade" }),
 		repositoryId: text()
 			.notNull()
 			.references(() => repository.id, { onDelete: "cascade" }),
@@ -609,10 +607,14 @@ export const githubPrComment = pgTable(
 		commitSha: text().notNull(),
 	},
 	(table) => [
-		index("github_pr_comment_deployment_id_idx").on(table.deploymentId),
 		index("github_pr_comment_repository_id_idx").on(table.repositoryId),
 		index("github_pr_comment_pr_number_idx").on(table.prNumber),
 		index("github_pr_comment_branch_idx").on(table.branch),
+		unique("github_pr_comment_repo_pr_branch_unique").on(
+			table.repositoryId,
+			table.prNumber,
+			table.branch,
+		),
 	],
 );
 

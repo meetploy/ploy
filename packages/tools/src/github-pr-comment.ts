@@ -1,4 +1,4 @@
-import { db, eq, sql, tables } from "@ploy/db";
+import { db, DeploymentStatus, eq, sql, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { Octokit } from "@octokit/rest";
@@ -20,73 +20,194 @@ function generateLockId(
 
 export type PrCommentState = "pending" | "success" | "failure";
 
-export function formatPrCommentBody(
-	state: PrCommentState,
-	branchPreviewUrl: string,
-	shaPreviewUrl: string,
-	deploymentPageUrl?: string,
-): string {
-	let emoji: string;
-	let statusText: string;
+interface DeploymentInfo {
+	projectName: string;
+	status: DeploymentStatus;
+	branchPreviewUrl: string;
+	shaPreviewUrl: string;
+	deploymentPageUrl?: string;
+}
 
-	switch (state) {
-		case "pending":
-			emoji = "🚀";
-			statusText = "Deploying preview...";
-			break;
-		case "success":
-			emoji = "✅";
-			statusText = "Deployment successful!";
-			break;
-		case "failure":
-			emoji = "❌";
-			statusText = "Deployment failed";
-			break;
+function getStatusEmoji(status: DeploymentStatus): string {
+	switch (status) {
+		case DeploymentStatus.SUCCESS:
+			return "✅";
+		case DeploymentStatus.FAILURE:
+			return "❌";
+		case DeploymentStatus.PENDING:
+		case DeploymentStatus.SYNCING:
+		case DeploymentStatus.BUILDING:
+		case DeploymentStatus.UPLOADING:
+			return "🚀";
+		default:
+			return "⏳";
 	}
+}
 
-	const deploymentPageLink = deploymentPageUrl
-		? `- **Deployment Page:** [View on Ploy](${deploymentPageUrl})\n`
-		: "";
+function getStatusText(status: DeploymentStatus): string {
+	switch (status) {
+		case DeploymentStatus.SUCCESS:
+			return "Success";
+		case DeploymentStatus.FAILURE:
+			return "Failed";
+		case DeploymentStatus.PENDING:
+			return "Pending";
+		case DeploymentStatus.SYNCING:
+			return "Syncing";
+		case DeploymentStatus.BUILDING:
+			return "Building";
+		case DeploymentStatus.UPLOADING:
+			return "Uploading";
+		default:
+			return status;
+	}
+}
 
-	return `## ${emoji} ${statusText}
+export function formatPrCommentBody(deployments: DeploymentInfo[]): string {
+	if (deployments.length === 0) {
+		return `## 🚀 Ploy Deployments
 
-### Preview URLs
-- **Branch Preview:** [${branchPreviewUrl}](https://${branchPreviewUrl})
-- **Commit Preview:** [${shaPreviewUrl}](https://${shaPreviewUrl})
-${deploymentPageLink}
+No deployments found for this PR.
+
 ---
 *Deployed with [Ploy](https://meetploy.com)*`;
+	}
+
+	const allSuccessful = deployments.every(
+		(d) => d.status === DeploymentStatus.SUCCESS,
+	);
+	const anyFailed = deployments.some(
+		(d) => d.status === DeploymentStatus.FAILURE,
+	);
+	const anyPending = deployments.some((d) =>
+		[
+			DeploymentStatus.PENDING,
+			DeploymentStatus.SYNCING,
+			DeploymentStatus.BUILDING,
+			DeploymentStatus.UPLOADING,
+		].includes(d.status),
+	);
+
+	let headerEmoji = "🚀";
+	let headerText = "Deploying previews...";
+
+	if (allSuccessful) {
+		headerEmoji = "✅";
+		headerText = "All deployments successful!";
+	} else if (anyFailed) {
+		headerEmoji = "⚠️";
+		headerText = "Some deployments have issues";
+	} else if (anyPending) {
+		headerEmoji = "🚀";
+		headerText = "Deploying previews...";
+	}
+
+	const tableRows = deployments
+		.map((deployment) => {
+			const emoji = getStatusEmoji(deployment.status);
+			const statusText = getStatusText(deployment.status);
+			const branchLink = `[Preview](https://${deployment.branchPreviewUrl})`;
+			const shaLink = `[Preview](https://${deployment.shaPreviewUrl})`;
+			const deploymentLink = deployment.deploymentPageUrl
+				? `[Details](${deployment.deploymentPageUrl})`
+				: "-";
+
+			return `| ${emoji} ${deployment.projectName} | ${statusText} | ${branchLink} | ${shaLink} | ${deploymentLink} |`;
+		})
+		.join("\n");
+
+	return `## ${headerEmoji} ${headerText}
+
+| Project | Status | Branch Preview | Commit Preview | Details |
+|---------|--------|----------------|----------------|---------|
+${tableRows}
+
+---
+*Deployed with [Ploy](https://meetploy.com)*`;
+}
+
+async function getAllDeploymentsForPr(
+	repositoryId: string,
+	prNumber: number,
+	branch: string,
+	commitSha: string,
+): Promise<DeploymentInfo[]> {
+	const deployments = await db.query.deployment.findMany({
+		where: {
+			commitSha: { eq: commitSha },
+			branch: { eq: branch },
+			prNumber: { eq: prNumber },
+		},
+		with: {
+			project: {
+				columns: {
+					name: true,
+					deploymentUrl: true,
+				},
+				with: {
+					repository: {
+						columns: {
+							id: true,
+						},
+					},
+				},
+			},
+		},
+	});
+
+	const relevantDeployments = deployments.filter(
+		(d) => d.project?.repository?.id === repositoryId,
+	);
+
+	return relevantDeployments
+		.filter((d) => d.project !== null)
+		.map((deployment) => {
+			const baseUrl = deployment.project!.deploymentUrl;
+			const branchPreviewUrl = `${deployment.sanitizedBranch}.${baseUrl}`;
+			const shaPreviewUrl = `${deployment.commitSha.substring(0, 7)}.${baseUrl}`;
+			const deploymentPageUrl = deployment.url;
+
+			return {
+				projectName: deployment.project!.name,
+				status: deployment.status,
+				branchPreviewUrl,
+				shaPreviewUrl,
+				deploymentPageUrl,
+			};
+		});
 }
 
 export async function updatePrComment(
 	octokit: Octokit,
 	owner: string,
 	repo: string,
-	deploymentId: string,
-	state: PrCommentState,
-	branchPreviewUrl: string,
-	shaPreviewUrl: string,
-	deploymentPageUrl?: string,
+	repositoryId: string,
+	prNumber: number,
+	branch: string,
+	commitSha: string,
 ): Promise<void> {
 	try {
-		const [prComment] = await db.query.githubPrComment.findMany({
+		const prComment = await db.query.githubPrComment.findFirst({
 			where: {
-				deploymentId: { eq: deploymentId },
+				repositoryId: { eq: repositoryId },
+				prNumber: { eq: prNumber },
+				branch: { eq: branch },
 			},
-			limit: 1,
 		});
 
 		if (!prComment) {
-			logger.debug("No PR comment found for deployment", { deploymentId });
+			logger.debug("No PR comment found", { repositoryId, prNumber, branch });
 			return;
 		}
 
-		const body = formatPrCommentBody(
-			state,
-			branchPreviewUrl,
-			shaPreviewUrl,
-			deploymentPageUrl,
+		const deployments = await getAllDeploymentsForPr(
+			repositoryId,
+			prNumber,
+			branch,
+			commitSha,
 		);
+
+		const body = formatPrCommentBody(deployments);
 
 		await octokit.rest.issues.updateComment({
 			owner,
@@ -95,12 +216,22 @@ export async function updatePrComment(
 			body,
 		});
 
+		await db
+			.update(tables.githubPrComment)
+			.set({
+				commitSha,
+				updatedAt: new Date(),
+			})
+			.where(eq(tables.githubPrComment.id, prComment.id));
+
 		logger.info("Updated PR comment", {
 			owner,
 			repo,
-			deploymentId,
+			repositoryId,
+			prNumber,
+			branch,
 			commentId: prComment.commentId,
-			state,
+			deploymentsCount: deployments.length,
 		});
 	} catch (error) {
 		logger.error(
@@ -116,13 +247,8 @@ export async function createOrUpdatePrComment(
 	repo: string,
 	prNumber: number,
 	repositoryId: string,
-	deploymentId: string,
 	branch: string,
 	commitSha: string,
-	state: PrCommentState,
-	branchPreviewUrl: string,
-	shaPreviewUrl: string,
-	deploymentPageUrl?: string,
 ): Promise<void> {
 	const lockId = generateLockId(repositoryId, prNumber, branch);
 
@@ -130,12 +256,14 @@ export async function createOrUpdatePrComment(
 		await db.execute(sql`SELECT pg_advisory_lock(${lockId})`);
 
 		try {
-			const body = formatPrCommentBody(
-				state,
-				branchPreviewUrl,
-				shaPreviewUrl,
-				deploymentPageUrl,
+			const deployments = await getAllDeploymentsForPr(
+				repositoryId,
+				prNumber,
+				branch,
+				commitSha,
 			);
+
+			const body = formatPrCommentBody(deployments);
 
 			const existingComment = await db.query.githubPrComment.findFirst({
 				where: {
@@ -156,7 +284,6 @@ export async function createOrUpdatePrComment(
 				await db
 					.update(tables.githubPrComment)
 					.set({
-						deploymentId,
 						commitSha,
 						updatedAt: new Date(),
 					})
@@ -167,7 +294,7 @@ export async function createOrUpdatePrComment(
 					repo,
 					prNumber,
 					commentId: existingComment.commentId,
-					state,
+					deploymentsCount: deployments.length,
 				});
 			} else {
 				const { data: comment } = await octokit.rest.issues.createComment({
@@ -178,7 +305,6 @@ export async function createOrUpdatePrComment(
 				});
 
 				await db.insert(tables.githubPrComment).values({
-					deploymentId,
 					repositoryId,
 					prNumber,
 					commentId: comment.id,
@@ -191,7 +317,7 @@ export async function createOrUpdatePrComment(
 					repo,
 					prNumber,
 					commentId: comment.id,
-					state,
+					deploymentsCount: deployments.length,
 				});
 			}
 		} finally {

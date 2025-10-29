@@ -16,7 +16,7 @@ import {
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
-import { constructPloyUrls, getUiUrl } from "@ploy/shared";
+import { constructPloyUrls } from "@ploy/shared";
 import { updatePrComment } from "@ploy/tools";
 
 import {
@@ -942,23 +942,17 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		}
 
 		// Update PR comment if exists
-		const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-		const shortCommitSha = commitSha.substring(0, 7);
-		const branchPreviewUrl = `${deployment.project.deploymentUrl}---${deployment.branch}.${customDomainSuffix}`;
-		const shaPreviewUrl = `${deployment.project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-		const uiUrl = getUiUrl(logger);
-		const deploymentPageUrl = `${uiUrl}/dashboard/${deployment.project.organizationId}/${deployment.project.id}/deployments/${deploymentId}`;
-
-		await updatePrComment(
-			appOctokit,
-			owner,
-			repo,
-			deploymentId,
-			"success",
-			branchPreviewUrl,
-			shaPreviewUrl,
-			deploymentPageUrl,
-		);
+		if (deployment.prNumber) {
+			await updatePrComment(
+				appOctokit,
+				owner,
+				repo,
+				repositoryId,
+				deployment.prNumber,
+				deployment.branch,
+				commitSha,
+			);
+		}
 
 		logger.info("Deployment job completed successfully", {
 			repositoryId,
@@ -1047,33 +1041,16 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 					}
 
 					// Update PR comment if exists
-					if (failedDeployment) {
-						const [project] = await db
-							.select()
-							.from(tables.project)
-							.where(eq(tables.project.id, failedDeployment.projectId))
-							.limit(1);
-
-						if (project) {
-							const customDomainSuffix =
-								process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-							const shortCommitSha = commitSha.substring(0, 7);
-							const branchPreviewUrl = `${project.deploymentUrl}---${failedDeployment.branch}.${customDomainSuffix}`;
-							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-							const uiUrl = getUiUrl(logger);
-							const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
-
-							await updatePrComment(
-								appOctokit,
-								owner,
-								repo,
-								deploymentId,
-								"failure",
-								branchPreviewUrl,
-								shaPreviewUrl,
-								deploymentPageUrl,
-							);
-						}
+					if (failedDeployment && failedDeployment.prNumber) {
+						await updatePrComment(
+							appOctokit,
+							owner,
+							repo,
+							repositoryId,
+							failedDeployment.prNumber,
+							failedDeployment.branch,
+							commitSha,
+						);
 					}
 				}
 			}

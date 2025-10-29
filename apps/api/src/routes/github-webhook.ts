@@ -16,7 +16,6 @@ import {
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
-import { getUiUrl, sanitizeBranchForUrl } from "@ploy/shared";
 import { createOrUpdatePrComment } from "@ploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
@@ -693,28 +692,14 @@ githubWebhook.post("/webhook", async (c) => {
 						);
 
 						if (prNumber) {
-							const customDomainSuffix =
-								process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-							const shortCommitSha = commitSha.substring(0, 7);
-							const sanitizedBranch = sanitizeBranchForUrl(branch);
-							const branchPreviewUrl = `${project.deploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
-							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-							const uiUrl = getUiUrl(logger);
-							const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
-
 							await createOrUpdatePrComment(
 								appOctokit,
 								owner,
 								repo,
 								prNumber,
 								repositoryId,
-								deploymentId,
 								branch,
 								commitSha,
-								"pending",
-								branchPreviewUrl,
-								shaPreviewUrl,
-								deploymentPageUrl,
 							);
 						}
 
@@ -910,37 +895,14 @@ githubWebhook.post("/webhook", async (c) => {
 						});
 					}
 
-					const customDomainSuffix =
-						process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-					const shortCommitSha = commitSha.substring(0, 7);
-					const branchPreviewUrl = `${project.deploymentUrl}---${existingDeployment.sanitizedBranch}.${customDomainSuffix}`;
-					const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-					const uiUrl = getUiUrl(logger);
-					const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${existingDeployment.id}`;
-
-					// Determine the state based on deployment status
-					let state: "pending" | "success" | "failure";
-					if (existingDeployment.status === DeploymentStatus.SUCCESS) {
-						state = "success";
-					} else if (existingDeployment.status === DeploymentStatus.FAILURE) {
-						state = "failure";
-					} else {
-						state = "pending";
-					}
-
 					await createOrUpdatePrComment(
 						appOctokit,
 						owner,
 						repo,
 						prNumber,
 						repositoryId,
-						existingDeployment.id,
 						branch,
 						commitSha,
-						state,
-						branchPreviewUrl,
-						shaPreviewUrl,
-						deploymentPageUrl,
 					);
 
 					logger.info(
@@ -951,7 +913,6 @@ githubWebhook.post("/webhook", async (c) => {
 							deploymentId: existingDeployment.id,
 							branch,
 							commitSha,
-							state,
 						},
 					);
 				} else {
