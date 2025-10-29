@@ -150,7 +150,7 @@ export async function modifyNextConfigForStandalone(
 	}
 }
 
-async function cloneRepository(
+async function cloneOrUpdateRepository(
 	cloneUrl: string,
 	token: string,
 	destDir: string,
@@ -168,39 +168,85 @@ async function cloneRepository(
 		`https://x-access-token:${token}@`,
 	);
 
-	logger.info("Cloning repository", { destDir, branch, commitSha });
-
-	if (deploymentId) {
-		await addLogEntry(
-			deploymentId,
-			DeploymentLogLevel.INFO,
-			`Cloning repository (commit: ${commitSha.substring(0, 7)})...`,
-		);
+	// Check if directory already exists
+	let dirExists = false;
+	try {
+		await access(destDir);
+		dirExists = true;
+		logger.info("Repository directory already exists, fetching latest data", {
+			destDir,
+		});
+	} catch {
+		// Directory doesn't exist, will clone
+		logger.info("Repository directory does not exist, will clone", { destDir });
 	}
 
-	const cloneStartTime = Date.now();
-	const cloneResult = await execStream(
-		["git", "clone", "--branch", branch, authenticatedUrl, destDir],
-		{
+	const startTime = Date.now();
+
+	if (dirExists) {
+		// Directory exists, fetch latest data
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`Fetching latest data (commit: ${commitSha.substring(0, 7)})...`,
+			);
+		}
+
+		const fetchResult = await execStream(["git", "fetch", "origin"], {
+			cwd: destDir,
 			deploymentId,
-			command: "git clone",
-		},
-	);
+			command: "git fetch",
+		});
 
-	if (cloneResult.exitCode !== 0) {
-		throw new Error(`Failed to clone repository: ${cloneResult.stderr}`);
-	}
+		if (fetchResult.exitCode !== 0) {
+			throw new Error(`Failed to fetch repository: ${fetchResult.stderr}`);
+		}
 
-	const cloneDuration = Date.now() - cloneStartTime;
-	logger.info("Repository cloned successfully");
+		const duration = Date.now() - startTime;
+		logger.info("Repository fetched successfully");
 
-	if (deploymentId) {
-		await addLogEntry(
-			deploymentId,
-			DeploymentLogLevel.INFO,
-			`Repository cloned in ${cloneDuration}ms`,
-			"git clone",
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`Repository fetched in ${duration}ms`,
+				"git fetch",
+			);
+		}
+	} else {
+		// Directory doesn't exist, clone it
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`Cloning repository (commit: ${commitSha.substring(0, 7)})...`,
+			);
+		}
+
+		const cloneResult = await execStream(
+			["git", "clone", "--branch", branch, authenticatedUrl, destDir],
+			{
+				deploymentId,
+				command: "git clone",
+			},
 		);
+
+		if (cloneResult.exitCode !== 0) {
+			throw new Error(`Failed to clone repository: ${cloneResult.stderr}`);
+		}
+
+		const duration = Date.now() - startTime;
+		logger.info("Repository cloned successfully");
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`Repository cloned in ${duration}ms`,
+				"git clone",
+			);
+		}
 	}
 
 	// Checkout the specific commit
@@ -289,13 +335,30 @@ export async function buildDynamic(
 	baseDirectory?: string,
 	installBase?: string,
 	buildCommandInInstallBase?: boolean,
+	projectId?: string,
 ): Promise<BuildResult> {
 	const buildDir = process.env.BUILD_DIR || "/tmp/build";
 	const isDynamic = projectKind === "dynamic";
-	const tempDir = join(
-		buildDir,
-		`ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${Date.now()}`,
-	);
+
+	// Get projectId from deployment if not provided
+	let effectiveProjectId = projectId;
+	if (!effectiveProjectId && deploymentId) {
+		const deployment = await db.query.deployment.findFirst({
+			where: {
+				id: { eq: deploymentId },
+			},
+		});
+		if (deployment) {
+			effectiveProjectId = deployment.projectId;
+		}
+	}
+
+	// Use projectId for directory if available, otherwise fall back to repositoryId with timestamp
+	const dirName = effectiveProjectId
+		? `ploy-${isDynamic ? "dynamic" : "static"}-${effectiveProjectId}`
+		: `ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${Date.now()}`;
+
+	const tempDir = join(buildDir, dirName);
 	const projectDir = join(tempDir, "project");
 
 	// Use baseDirectory for the build working directory, fallback to basePath for backward compatibility
@@ -367,7 +430,7 @@ export async function buildDynamic(
 			throw new Error("Commit SHA is required for deployment");
 		}
 
-		await cloneRepository(
+		await cloneOrUpdateRepository(
 			repository.cloneUrl,
 			token,
 			projectDir,
@@ -870,15 +933,21 @@ export default defineCloudflareConfig({});
 			error instanceof Error ? error : new Error(String(error)),
 		);
 
-		try {
-			await rm(tempDir, { recursive: true, force: true });
-		} catch (cleanupError) {
-			logger.error(
-				"Failed to cleanup temp directory",
-				cleanupError instanceof Error
-					? cleanupError
-					: new Error(String(cleanupError)),
-			);
+		// Only cleanup if we don't have a projectId (temporary build)
+		// For projectId-based builds, preserve the directory for reuse
+		if (!effectiveProjectId) {
+			try {
+				await rm(tempDir, { recursive: true, force: true });
+			} catch (cleanupError) {
+				logger.error(
+					"Failed to cleanup temp directory",
+					cleanupError instanceof Error
+						? cleanupError
+						: new Error(String(cleanupError)),
+				);
+			}
+		} else {
+			logger.info("Preserving build directory for reuse", { tempDir });
 		}
 
 		return {
@@ -897,8 +966,26 @@ export async function cleanupDynamicBuildDirectory(
 			.replace("/.open-next", "")
 			.replace("/out", "")
 			.replace("/project", "");
+
+		// Check if this is a projectId-based directory (doesn't have timestamp)
+		// Format: ploy-{dynamic|static}-{projectId} vs ploy-{dynamic|static}-{repositoryId}-{timestamp}
+		const dirName = tempDir.split("/").pop() || "";
+		const parts = dirName.split("-");
+
+		// If directory name has exactly 3 parts (ploy-{type}-{id}), it's projectId-based
+		// If it has 4+ parts (ploy-{type}-{id}-{timestamp}), it's temporary
+		const isProjectIdBased = parts.length === 3;
+
+		if (isProjectIdBased) {
+			logger.info("Preserving projectId-based build directory", { tempDir });
+			// For projectId-based builds, only clean build artifacts, not the entire directory
+			// This preserves the git repository for faster subsequent builds
+			return;
+		}
+
+		// For temporary builds, delete the entire directory
 		await rm(tempDir, { recursive: true, force: true });
-		logger.info("Cleaned up build directory", { tempDir });
+		logger.info("Cleaned up temporary build directory", { tempDir });
 	} catch (error) {
 		logger.error(
 			"Failed to cleanup build directory",
