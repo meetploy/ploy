@@ -40,3 +40,29 @@ export function sanitizeBranchForUrl(branch: string): string {
 export function isValidUrlSafeBranch(branchName: string): boolean {
 	return /^[a-zA-Z0-9._-]+$/.test(branchName);
 }
+
+export function constructPloyUrls(
+	baseDeploymentUrl: string,
+	commitSha: string,
+	branch: string,
+	customDomainSuffix: string,
+	customDomain?: string | null,
+): {
+	shaUrl: string;
+	branchUrl: string;
+	previewUrl: string;
+} {
+	const shortCommitSha = commitSha.substring(0, 7);
+	const sanitizedBranch = sanitizeBranchForUrl(branch);
+
+	const shaUrl = `${baseDeploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+	const branchUrl = `${baseDeploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
+
+	const previewUrl = customDomain || branchUrl;
+
+	return {
+		shaUrl,
+		branchUrl,
+		previewUrl,
+	};
+}
