@@ -41,7 +41,10 @@ export default function Home() {
 	worker: {
 		label: "API Worker",
 		language: "typescript",
-		code: `// index.ts - Cloudflare Workers syntax
+		code: `// ploy.yaml
+kind: worker
+
+// index.ts - Cloudflare Workers syntax
 export default {
   async fetch(request: Request) {
     return new Response("Hello from Ploy!");

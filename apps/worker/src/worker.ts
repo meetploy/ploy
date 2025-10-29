@@ -447,6 +447,7 @@ async function performDeployment(
 		commitSha,
 		environmentVariables,
 		effectiveProjectKind,
+		ployConfig?.kind,
 		customBuildCommand,
 		customOutDir,
 		basePath,

@@ -6,7 +6,7 @@ import { logger } from "@ploy/logger";
 import type { Octokit } from "@octokit/rest";
 
 export interface PloyConfig {
-	kind?: "nextjs" | "static";
+	kind?: "nextjs" | "worker" | "static";
 	build?: string;
 	out?: string;
 	base?: string;
@@ -32,11 +32,15 @@ export async function readPloyConfig(
 		if ("content" in fileData && fileData.content) {
 			const content = Buffer.from(fileData.content, "base64").toString("utf-8");
 			const config = parseYaml(content) as PloyConfig;
+			// TODO use zod object for parsing config
 
 			logger.info("Successfully read ploy.yaml", { config });
 
 			// Validate config
-			if (config.kind && !["nextjs", "static"].includes(config.kind)) {
+			if (
+				config.kind &&
+				!["workers", "nextjs", "static"].includes(config.kind)
+			) {
 				logger.warn("Invalid kind in ploy.yaml, ignoring", {
 					kind: config.kind,
 				});
@@ -118,6 +122,8 @@ export async function readPloyConfig(
 	}
 }
 
-export function mapKindToProjectKind(kind: "nextjs" | "static"): ProjectKind {
-	return kind === "nextjs" ? ProjectKind.DYNAMIC : ProjectKind.STATIC;
+export function mapKindToProjectKind(
+	kind: "worker" | "nextjs" | "static",
+): ProjectKind {
+	return kind === "static" ? ProjectKind.STATIC : ProjectKind.DYNAMIC;
 }
