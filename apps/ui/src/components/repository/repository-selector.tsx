@@ -303,9 +303,7 @@ export function RepositorySelector({
 					{displayRepos.map((repo: Repository) => (
 						<div
 							key={repo.id}
-							className={`flex items-center justify-between p-4 border rounded-lg ${
-								repo.connected ? "bg-muted/30 opacity-60" : "hover:bg-muted/50"
-							} ${selectedRepositoryId === repo.id ? "bg-muted" : ""}`}
+							className={`flex items-center justify-between p-4 border rounded-lg hover:bg-muted/50 ${selectedRepositoryId === repo.id ? "bg-muted" : ""}`}
 						>
 							<div className="flex-1 min-w-0">
 								<div className="flex items-center gap-2">
@@ -349,7 +347,7 @@ export function RepositorySelector({
 								<Button
 									size="sm"
 									onClick={() => onRepositorySelect(repo)}
-									disabled={externalIsLoading || repo.connected}
+									disabled={externalIsLoading}
 									variant={
 										selectedRepositoryId === repo.id ? "default" : "outline"
 									}
@@ -358,8 +356,6 @@ export function RepositorySelector({
 										<Loader2 className="h-4 w-4 animate-spin" />
 									) : selectedRepositoryId === repo.id ? (
 										"Selected"
-									) : repo.connected ? (
-										"Connected"
 									) : (
 										"Select"
 									)}
