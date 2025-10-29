@@ -686,24 +686,6 @@ projects.openapi(createProject, async (c) => {
 			});
 		}
 
-		// Check if a project already exists for this repository
-		const existingProject = await db.query.project.findFirst({
-			where: {
-				repositoryId: {
-					eq: repository.id,
-				},
-				status: {
-					ne: ProjectStatus.DELETED,
-				},
-			},
-		});
-
-		if (existingProject) {
-			throw new HTTPException(409, {
-				message: "A project already exists for this repository",
-			});
-		}
-
 		internalRepositoryId = repository.id;
 		// Generate deployment URL from repository name
 		deploymentUrl = await generateProjectDeploymentUrl(repository.name);
@@ -1091,24 +1073,6 @@ projects.openapi(createDocumentationProject, async (c) => {
 				message: "Failed to fetch repository from GitHub",
 			});
 		}
-	}
-
-	// Check if a project already exists for this repository
-	const existingProject = await db.query.project.findFirst({
-		where: {
-			repositoryId: {
-				eq: repository.id,
-			},
-			status: {
-				ne: ProjectStatus.DELETED,
-			},
-		},
-	});
-
-	if (existingProject) {
-		throw new HTTPException(409, {
-			message: "A project already exists for this repository",
-		});
 	}
 
 	// Check project limits based on plan
