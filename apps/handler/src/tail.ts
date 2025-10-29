@@ -25,7 +25,7 @@ export default {
 			// Send logs to internal API
 			try {
 				// Add exceptions as error-level logs
-				const eventWithExceptions = { ...event };
+				const eventWithExceptions = structuredClone(event);
 				if (event.exceptions && event.exceptions.length > 0) {
 					eventWithExceptions.logs = [
 						...(event.logs || []),
