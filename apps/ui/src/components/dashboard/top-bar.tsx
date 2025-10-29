@@ -31,12 +31,13 @@ export function TopBar({
 	const isProjectPage = !!params.projectId;
 
 	return (
-		<header className="sticky md:top-0 top-13 z-40 flex h-16 flex-shrink-0 items-center gap-2 border-b border-border bg-background px-4 sm:px-6">
+		<header className="sticky md:top-0 top-13 z-40 flex min-h-16 flex-shrink-0 flex-wrap items-center gap-2 border-b border-border bg-background px-4 py-2 sm:px-6">
 			{isProjectPage && selectedOrganization && (
-				<Button variant="ghost" size="sm" asChild>
+				<Button variant="ghost" size="sm" asChild className="shrink-0">
 					<Link href={`/dashboard/${selectedOrganization.id}/overview`}>
 						<ArrowLeft className="h-4 w-4 mr-2" />
-						Back to Organization
+						<span className="hidden sm:inline">Back to Organization</span>
+						<span className="sm:hidden">Back</span>
 					</Link>
 				</Button>
 			)}
