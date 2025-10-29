@@ -71,8 +71,8 @@ const PENDING_DEPLOYMENT_TIMEOUT_HOURS = 24;
 
 // Max concurrent deployments configuration
 const MAX_CONCURRENT_DEPLOYMENTS = process.env.MAX_CONCURRENT_DEPLOYMENTS
-	? parseInt(process.env.MAX_CONCURRENT_DEPLOYMENTS, 3)
-	: 1;
+	? parseInt(process.env.MAX_CONCURRENT_DEPLOYMENTS, 10)
+	: 3;
 
 const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
 const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
@@ -1378,22 +1378,23 @@ export async function processPendingDeployments(): Promise<void> {
 				return;
 			}
 
+			// Validate deployment before acquiring semaphore
+			if (
+				!deployment.project ||
+				!deployment.project.repositoryId ||
+				!deployment.project.repository
+			) {
+				logger.error("Deployment has no project or repository", {
+					deploymentId: deployment.id,
+					projectId: deployment.projectId,
+				});
+				return;
+			}
+
 			// Acquire semaphore slot
 			await deploymentSemaphore.acquire();
 
 			try {
-				if (
-					!deployment.project ||
-					!deployment.project.repositoryId ||
-					!deployment.project.repository
-				) {
-					logger.error("Deployment has no project or repository", {
-						deploymentId: deployment.id,
-						projectId: deployment.projectId,
-					});
-					return;
-				}
-
 				const job: DeploymentJob = {
 					repositoryId: deployment.project.repositoryId,
 					commitSha: deployment.commitSha,
@@ -1414,12 +1415,7 @@ export async function processPendingDeployments(): Promise<void> {
 
 		// Don't await here - let deployments run in background
 		// The semaphore will control concurrency
-		Promise.all(promises).catch((error) => {
-			logger.error(
-				"Error in concurrent deployment processing",
-				error instanceof Error ? error : new Error(String(error)),
-			);
-		});
+		Promise.all(promises);
 	} catch (error) {
 		logger.error(
 			"Error in processPendingDeployments",
@@ -1467,11 +1463,11 @@ class Semaphore {
 	}
 
 	public release(): void {
-		this.permits++;
 		const nextResolve = this.waiting.shift();
 		if (nextResolve) {
-			this.permits--;
 			nextResolve();
+		} else {
+			this.permits++;
 		}
 	}
 
