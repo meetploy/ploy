@@ -69,6 +69,11 @@ const DEPLOYMENT_TIMEOUT_MINUTES =
 	process.env.NODE_ENV === "production" ? 10 : 2;
 const PENDING_DEPLOYMENT_TIMEOUT_HOURS = 24;
 
+// Max concurrent deployments configuration
+const MAX_CONCURRENT_DEPLOYMENTS = process.env.MAX_CONCURRENT_DEPLOYMENTS
+	? parseInt(process.env.MAX_CONCURRENT_DEPLOYMENTS, 3)
+	: 1;
+
 const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
 const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
 const BRANCH_LOCK_MAX_RETRY_DELAY_MS = 60000; // 60 seconds
@@ -1329,13 +1334,26 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 
 export async function processPendingDeployments(): Promise<void> {
 	try {
-		// Only fetch the oldest pending deployment to avoid stale data issues
-		// when multiple workers are processing deployments concurrently
-		const deployment = await db.query.deployment.findFirst({
+		if (!deploymentSemaphore) {
+			logger.warn(
+				"Deployment semaphore not initialized, skipping pending deployments",
+			);
+			return;
+		}
+
+		// Check if we have available slots
+		if (deploymentSemaphore.getAvailablePermits() === 0) {
+			return;
+		}
+
+		// Fetch pending deployments up to the number of available slots
+		const availableSlots = deploymentSemaphore.getAvailablePermits();
+		const deployments = await db.query.deployment.findMany({
 			where: {
 				status: { eq: DeploymentStatus.PENDING },
 			},
 			orderBy: (deployment, { asc }) => [asc(deployment.createdAt)],
+			limit: availableSlots,
 			with: {
 				project: {
 					with: {
@@ -1345,40 +1363,63 @@ export async function processPendingDeployments(): Promise<void> {
 			},
 		});
 
-		if (!deployment) {
+		if (deployments.length === 0) {
 			return;
 		}
 
-		logger.info("Found pending deployment to process", {
-			deploymentId: deployment.id,
+		logger.info("Found pending deployments to process", {
+			count: deployments.length,
+			availableSlots,
 		});
 
-		try {
-			if (
-				!deployment.project ||
-				!deployment.project.repositoryId ||
-				!deployment.project.repository
-			) {
-				logger.error("Deployment has no project or repository", {
-					deploymentId: deployment.id,
-					projectId: deployment.projectId,
-				});
+		// Process each deployment concurrently
+		const promises = deployments.map(async (deployment) => {
+			if (!deploymentSemaphore) {
 				return;
 			}
 
-			const job: DeploymentJob = {
-				repositoryId: deployment.project.repositoryId,
-				commitSha: deployment.commitSha,
-				deploymentId: deployment.id,
-			};
+			// Acquire semaphore slot
+			await deploymentSemaphore.acquire();
 
-			await processDeploymentJob(job);
-		} catch (error) {
+			try {
+				if (
+					!deployment.project ||
+					!deployment.project.repositoryId ||
+					!deployment.project.repository
+				) {
+					logger.error("Deployment has no project or repository", {
+						deploymentId: deployment.id,
+						projectId: deployment.projectId,
+					});
+					return;
+				}
+
+				const job: DeploymentJob = {
+					repositoryId: deployment.project.repositoryId,
+					commitSha: deployment.commitSha,
+					deploymentId: deployment.id,
+				};
+
+				await processDeploymentJob(job);
+			} catch (error) {
+				logger.error(
+					`Failed to process deployment: ${deployment.id}`,
+					error instanceof Error ? error : new Error(String(error)),
+				);
+			} finally {
+				// Release semaphore slot
+				deploymentSemaphore.release();
+			}
+		});
+
+		// Don't await here - let deployments run in background
+		// The semaphore will control concurrency
+		Promise.all(promises).catch((error) => {
 			logger.error(
-				`Failed to process deployment: ${deployment.id}`,
+				"Error in concurrent deployment processing",
 				error instanceof Error ? error : new Error(String(error)),
 			);
-		}
+		});
 	} catch (error) {
 		logger.error(
 			"Error in processPendingDeployments",
@@ -1405,6 +1446,41 @@ interface RunningDeployment {
 }
 
 const runningDeployments = new Map<string, RunningDeployment>();
+
+class Semaphore {
+	private permits: number;
+	private waiting: Array<() => void> = [];
+
+	public constructor(permits: number) {
+		this.permits = permits;
+	}
+
+	public async acquire(): Promise<void> {
+		if (this.permits > 0) {
+			this.permits--;
+			return;
+		}
+
+		return await new Promise<void>((resolve) => {
+			this.waiting.push(resolve);
+		});
+	}
+
+	public release(): void {
+		this.permits++;
+		const nextResolve = this.waiting.shift();
+		if (nextResolve) {
+			this.permits--;
+			nextResolve();
+		}
+	}
+
+	public getAvailablePermits(): number {
+		return this.permits;
+	}
+}
+
+let deploymentSemaphore: Semaphore | null = null;
 
 async function cancelRunningBuilds(): Promise<void> {
 	logger.info("Cancelling all running builds", {
@@ -1477,7 +1553,10 @@ export async function startWorker() {
 
 	isWorkerRunning = true;
 	shouldStop = false;
-	logger.info("Starting worker application...");
+	deploymentSemaphore = new Semaphore(MAX_CONCURRENT_DEPLOYMENTS);
+	logger.info("Starting worker application...", {
+		maxConcurrentDeployments: MAX_CONCURRENT_DEPLOYMENTS,
+	});
 
 	try {
 		await checkDeploymentTimeouts();
@@ -1578,6 +1657,9 @@ export async function stopWorker(): Promise<void> {
 			setTimeout(resolve, pollInterval);
 		});
 	}
+
+	// Reset semaphore
+	deploymentSemaphore = null;
 
 	// Close database and Redis connections
 	try {
