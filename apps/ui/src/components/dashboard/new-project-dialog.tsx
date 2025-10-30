@@ -67,37 +67,33 @@ export function NewProjectDialog({
 	const { signIn } = useAuth();
 	const createRepoMutation = api.useMutation("post", "/github/repositories");
 
-	const createProjectMutation = api.useMutation(
-		"post",
-		"/projects/documentation",
-		{
-			onSuccess: (data) => {
-				if (selectedOrganization) {
-					const queryKey = api.queryOptions("get", "/orgs/{id}/projects", {
-						params: { path: { id: selectedOrganization.id } },
-					}).queryKey;
+	const createProjectMutation = api.useMutation("post", "/projects", {
+		onSuccess: (data) => {
+			if (selectedOrganization) {
+				const queryKey = api.queryOptions("get", "/orgs/{id}/projects", {
+					params: { path: { id: selectedOrganization.id } },
+				}).queryKey;
 
-					queryClient.setQueryData(
-						queryKey,
-						(oldData: ProjectsQueryData | undefined) => {
-							if (!oldData) {
-								return { projects: [data.project] };
-							}
-							return {
-								...oldData,
-								projects: [...oldData.projects, data.project],
-							};
-						},
-					);
-				}
+				queryClient.setQueryData(
+					queryKey,
+					(oldData: ProjectsQueryData | undefined) => {
+						if (!oldData) {
+							return { projects: [data.project] };
+						}
+						return {
+							...oldData,
+							projects: [...oldData.projects, data.project],
+						};
+					},
+				);
+			}
 
-				toast({
-					title: "Project created successfully",
-					description: `${data.project.name} has been created.`,
-				});
-			},
+			toast({
+				title: "Project created successfully",
+				description: `${data.project.name} has been created.`,
+			});
 		},
-	);
+	});
 
 	const handleRepositorySelect = async (
 		repository: Repository,

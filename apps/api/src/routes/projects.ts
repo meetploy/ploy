@@ -62,14 +62,6 @@ const projectSchema = z.object({
 const createProjectSchema = z.object({
 	name: z.string().min(1).max(255),
 	organizationId: z.string().min(1),
-	repositoryId: z.string().optional(),
-	description: z.string().optional(),
-	visibility: z.enum(["public", "private"]).optional(),
-});
-
-const createDocumentationProjectSchema = z.object({
-	name: z.string().min(1).max(255),
-	organizationId: z.string().min(1),
 	repositoryId: z.string().min(1),
 	description: z.string().optional(),
 	visibility: z.enum(["public", "private"]).optional(),
@@ -597,323 +589,6 @@ const createProject = createRoute({
 					}),
 				},
 			},
-			description: "You do not have access to this organization.",
-		},
-	},
-});
-
-projects.openapi(createProject, async (c) => {
-	const user = c.get("user");
-	if (!user) {
-		throw new HTTPException(401, {
-			message: "Unauthorized",
-		});
-	}
-
-	const body = c.req.valid("json");
-	let {
-		name,
-		organizationId,
-		repositoryId,
-		description,
-		visibility = "public",
-	} = body;
-
-	const userOrganization = await db.query.userOrganization.findFirst({
-		where: {
-			userId: {
-				eq: user.id,
-			},
-			organizationId: {
-				eq: organizationId,
-			},
-		},
-		with: {
-			organization: true,
-		},
-	});
-
-	if (
-		!userOrganization ||
-		userOrganization.organization?.status === OrganizationStatus.DELETED
-	) {
-		throw new HTTPException(403, {
-			message: "You do not have access to this organization",
-		});
-	}
-
-	// Check project limits based on plan
-	const existingProjects = await db.query.project.findMany({
-		where: {
-			organizationId: {
-				eq: organizationId,
-			},
-			status: {
-				ne: ProjectStatus.DELETED,
-			},
-		},
-	});
-
-	const projectCount = existingProjects.length;
-	const plan = userOrganization.organization?.plan || "free";
-	const projectLimit = PROJECT_LIMITS[plan];
-
-	if (projectCount >= projectLimit) {
-		throw new HTTPException(403, {
-			message: `You have reached the limit of ${projectLimit} projects for the ${plan} plan`,
-		});
-	}
-
-	// Handle repository linking if repositoryId is provided
-	let internalRepositoryId = null;
-	let deploymentUrl: string;
-	if (repositoryId) {
-		// repositoryId is actually the GitHub repo ID, we need to find our internal ID
-		const repository = await db.query.repository.findFirst({
-			where: {
-				githubId: {
-					eq: parseInt(repositoryId, 10),
-				},
-				userId: {
-					eq: user.id,
-				},
-			},
-		});
-
-		if (!repository) {
-			throw new HTTPException(404, {
-				message:
-					"Repository not found in our system. Please connect it first through GitHub integration.",
-			});
-		}
-
-		internalRepositoryId = repository.id;
-		// Generate deployment URL from repository name
-		deploymentUrl = await generateProjectDeploymentUrl(repository.name);
-	} else {
-		// Generate deployment URL from project name
-		deploymentUrl = await generateProjectDeploymentUrl(name);
-	}
-
-	if (!deploymentUrl) {
-		// TODO handle for repo creation
-		throw new HTTPException(500, {
-			message: "Failed to generate deployment URL",
-		});
-	}
-
-	// Generate unique project name if there's a conflict
-	name = await generateUniqueProjectName(name, organizationId);
-
-	const [newProject] = await db
-		.insert(tables.project)
-		.values({
-			name,
-			organizationId,
-			repositoryId: internalRepositoryId,
-			description: description || null,
-			visibility: visibility as ProjectVisibility,
-			deploymentUrl,
-		})
-		.returning();
-
-	// Trigger initial deployment if repository is linked
-	if (internalRepositoryId) {
-		try {
-			const repoForDeploy = await db.query.repository.findFirst({
-				where: {
-					id: {
-						eq: internalRepositoryId,
-					},
-				},
-			});
-
-			if (repoForDeploy) {
-				const token = await getGitHubToken(user.id);
-				if (!token) {
-					logger.warn("No GitHub token found for initial deployment", {
-						userId: user.id,
-						repositoryId: internalRepositoryId,
-					});
-				} else {
-					const octokit = new Octokit({ auth: token });
-					const [owner, repo] = repoForDeploy.fullName.split("/");
-
-					const { data: commits } = await octokit.rest.repos.listCommits({
-						owner,
-						repo,
-						per_page: 1,
-					});
-
-					if (commits.length > 0) {
-						const commitSha = commits[0].sha;
-						const commitMessage = commits[0].commit.message;
-
-						// Create pending deployment
-						const deploymentId = await createPendingDeployment(
-							newProject.id,
-							commitSha,
-							repoForDeploy.defaultBranch,
-							deploymentUrl!,
-							commitMessage,
-						);
-
-						logger.info("Initial deployment created for project", {
-							projectId: newProject.id,
-							repositoryId: internalRepositoryId,
-							commitSha,
-							deploymentId,
-						});
-					}
-				}
-			}
-		} catch (deployError) {
-			logger.warn("Failed to trigger initial deployment for project", {
-				projectId: newProject.id,
-				repositoryId: internalRepositoryId,
-				error: deployError,
-			});
-		}
-	}
-
-	return c.json(
-		{
-			project: newProject,
-		},
-		201,
-	);
-});
-
-const deleteProject = createRoute({
-	method: "delete",
-	path: "/{id}",
-	request: {
-		params: z.object({
-			id: z.string(),
-		}),
-	},
-	responses: {
-		200: {
-			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
-			},
-			description: "Project deleted successfully.",
-		},
-		401: {
-			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
-			},
-			description: "Unauthorized.",
-		},
-		404: {
-			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
-			},
-			description: "Project not found.",
-		},
-	},
-});
-
-projects.openapi(deleteProject, async (c) => {
-	const user = c.get("user");
-	if (!user) {
-		throw new HTTPException(401, {
-			message: "Unauthorized",
-		});
-	}
-
-	const { id } = c.req.param();
-
-	const userOrgs = await db.query.userOrganization.findMany({
-		where: {
-			userId: {
-				eq: user.id,
-			},
-		},
-		with: {
-			organization: true,
-		},
-	});
-
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
-
-	const project = await db.query.project.findFirst({
-		where: {
-			id: {
-				eq: id,
-			},
-			organizationId: {
-				in: orgIds,
-			},
-		},
-	});
-
-	if (!project || project.status === ProjectStatus.DELETED) {
-		throw new HTTPException(404, {
-			message: "Project not found",
-		});
-	}
-
-	await db.delete(tables.project).where(eq(tables.project.id, id));
-
-	return c.json({
-		message: "Project deleted successfully",
-	});
-});
-
-const createDocumentationProject = createRoute({
-	method: "post",
-	path: "/documentation",
-	request: {
-		body: {
-			content: {
-				"application/json": {
-					schema: createDocumentationProjectSchema,
-				},
-			},
-		},
-	},
-	responses: {
-		201: {
-			content: {
-				"application/json": {
-					schema: z.object({
-						project: projectSchema.openapi({}),
-					}),
-				},
-			},
-			description: "Documentation project created successfully.",
-		},
-		401: {
-			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
-			},
-			description: "Unauthorized.",
-		},
-		403: {
-			content: {
-				"application/json": {
-					schema: z.object({
-						message: z.string(),
-					}),
-				},
-			},
 			description: "You do not have access to this organization or repository.",
 		},
 		404: {
@@ -929,7 +604,7 @@ const createDocumentationProject = createRoute({
 	},
 });
 
-projects.openapi(createDocumentationProject, async (c) => {
+projects.openapi(createProject, async (c) => {
 	const user = c.get("user");
 	if (!user) {
 		throw new HTTPException(401, {
@@ -1079,6 +754,24 @@ projects.openapi(createDocumentationProject, async (c) => {
 		}
 	}
 
+	// Check if a project already exists for this repository
+	const existingProject = await db.query.project.findFirst({
+		where: {
+			repositoryId: {
+				eq: repository.id,
+			},
+			status: {
+				ne: ProjectStatus.DELETED,
+			},
+		},
+	});
+
+	if (existingProject) {
+		throw new HTTPException(409, {
+			message: "A project already exists for this repository",
+		});
+	}
+
 	// Check project limits based on plan
 	const existingProjects = await db.query.project.findMany({
 		where: {
@@ -1173,6 +866,95 @@ projects.openapi(createDocumentationProject, async (c) => {
 		},
 		201,
 	);
+});
+
+const deleteProject = createRoute({
+	method: "delete",
+	path: "/{id}",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Project deleted successfully.",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Unauthorized.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Project not found.",
+		},
+	},
+});
+
+projects.openapi(deleteProject, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+
+	const project = await db.query.project.findFirst({
+		where: {
+			id: {
+				eq: id,
+			},
+			organizationId: {
+				in: orgIds,
+			},
+		},
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, {
+			message: "Project not found",
+		});
+	}
+
+	await db.delete(tables.project).where(eq(tables.project.id, id));
+
+	return c.json({
+		message: "Project deleted successfully",
+	});
 });
 
 const liveLogSchema = z.object({

@@ -902,98 +902,6 @@ export interface paths {
                     "application/json": {
                         name: string;
                         organizationId: string;
-                        repositoryId?: string;
-                        description?: string;
-                        /** @enum {string} */
-                        visibility?: "public" | "private";
-                    };
-                };
-            };
-            responses: {
-                /** @description Project created successfully. */
-                201: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            project: {
-                                id: string;
-                                createdAt: string;
-                                updatedAt: string;
-                                name: string;
-                                organizationId: string;
-                                repositoryId: string | null;
-                                description: string | null;
-                                /** @enum {string} */
-                                visibility: "public" | "private";
-                                /** @enum {string} */
-                                status: "active" | "inactive" | "deleted";
-                                /** @enum {string} */
-                                kind: "static" | "dynamic";
-                                deploymentUrl: string;
-                                latestDeploymentId: string | null;
-                                base: string | null;
-                                monorepo: boolean;
-                                baseDirectory: string | null;
-                                installBase: string | null;
-                                buildCommand: string | null;
-                                buildCommandInInstallBase: boolean;
-                            };
-                        };
-                    };
-                };
-                /** @description Unauthorized. */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            message: string;
-                        };
-                    };
-                };
-                /** @description You do not have access to this organization. */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            message: string;
-                        };
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/projects/documentation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        name: string;
-                        organizationId: string;
                         repositoryId: string;
                         description?: string;
                         /** @enum {string} */
@@ -1004,7 +912,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Documentation project created successfully. */
+                /** @description Project created successfully. */
                 201: {
                     headers: {
                         [name: string]: unknown;
