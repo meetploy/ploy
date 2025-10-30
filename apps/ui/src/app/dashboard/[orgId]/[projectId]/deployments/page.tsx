@@ -37,7 +37,6 @@ export default function DeploymentsPage() {
 	);
 	const [selectedBranch, setSelectedBranch] = useState<string>("");
 
-	const repositoryId = selectedProject?.repositoryId;
 	const deploymentUrl = selectedProject?.deploymentUrl;
 	const protocol =
 		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
@@ -61,21 +60,21 @@ export default function DeploymentsPage() {
 
 	const latestDeploymentId = projectData?.project.latestDeploymentId;
 
-	// Fetch deployments with auto-refresh every 5s
+	// Fetch deployments with auto-refresh every 5s, filtered by projectId
 	const { data, isLoading, refetch } = api.useQuery(
 		"get",
 		"/deployments",
 		{
 			params: {
 				query: {
-					repositoryId: repositoryId || "",
+					projectId: projectId || "",
 					...(selectedBranch && { branch: selectedBranch }),
 					limit: "50",
 				},
 			},
 		},
 		{
-			enabled: !!repositoryId,
+			enabled: !!projectId,
 			refetchOnMount: true,
 			refetchInterval: 5000,
 		},

@@ -637,8 +637,8 @@ githubWebhook.post("/webhook", async (c) => {
 					// Extract branch name from ref (e.g., "refs/heads/main" -> "main")
 					const branch = pushPayload.ref.replace("refs/heads/", "");
 
-					// Find the project associated with this repository
-					const project = await db.query.project.findFirst({
+					// Find ALL active projects associated with this repository
+					const projects = await db.query.project.findMany({
 						where: {
 							repositoryId: {
 								eq: repositoryId,
@@ -649,8 +649,8 @@ githubWebhook.post("/webhook", async (c) => {
 						},
 					});
 
-					if (!project || !project.deploymentUrl) {
-						logger.warn("No active project found for push event", {
+					if (projects.length === 0) {
+						logger.warn("No active projects found for push event", {
 							repositoryId,
 							commitSha,
 							branch,
@@ -658,96 +658,99 @@ githubWebhook.post("/webhook", async (c) => {
 						break;
 					}
 
-					let deploymentId: string | undefined;
+					logger.info("Creating deployments for all projects", {
+						repositoryId,
+						commitSha,
+						branch,
+						projectCount: projects.length,
+					});
 
-					try {
-						// Extract commit message from the head commit
-						const commitMessage = pushPayload.head_commit?.message || null;
+					// Extract commit message from the head commit
+					const commitMessage = pushPayload.head_commit?.message || null;
 
-						// Check if this commit is part of an open PR
-						const prNumber = await findPullRequestForCommit(
-							octokit,
-							owner,
-							repo,
-							commitSha,
-						);
+					// Check if this commit is part of an open PR
+					const prNumber = await findPullRequestForCommit(
+						octokit,
+						owner,
+						repo,
+						commitSha,
+					);
 
-						// Create pending deployment
-						deploymentId = await createPendingDeployment(
-							project.id,
-							commitSha,
-							branch,
-							project.deploymentUrl,
-							commitMessage,
-							prNumber,
-						);
-
-						// Create pending status check
-						await createCommitStatus(
-							octokit,
-							owner,
-							repo,
-							commitSha,
-							"pending",
-							"Deploying documentation...",
-						);
-
-						if (prNumber) {
-							const customDomainSuffix =
-								process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-							const shortCommitSha = commitSha.substring(0, 7);
-							const sanitizedBranch = sanitizeBranchForUrl(branch);
-							const branchPreviewUrl = `${project.deploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
-							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-							const uiUrl = getUiUrl(logger);
-							const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
-
-							await createOrUpdatePrComment(
-								appOctokit,
-								owner,
-								repo,
-								prNumber,
-								repositoryId,
-								deploymentId,
-								branch,
-								commitSha,
-								"pending",
-								branchPreviewUrl,
-								shaPreviewUrl,
-								deploymentPageUrl,
-							);
+					// Create deployments for each project
+					for (const project of projects) {
+						if (!project.deploymentUrl) {
+							logger.warn("Project missing deployment URL, skipping", {
+								projectId: project.id,
+								projectName: project.name,
+							});
+							continue;
 						}
 
-						logger.info("Deployment created", {
-							repositoryId,
-							commitSha,
-							deploymentId,
-						});
-					} catch (error) {
-						logger.error(
-							"Push event processing failed",
-							error instanceof Error ? error : new Error(String(error)),
-						);
+						let deploymentId: string | undefined;
 
-						// Mark status check as failed
 						try {
-							await createCommitStatus(
-								octokit,
-								owner,
-								repo,
+							// Create pending deployment for this project
+							deploymentId = await createPendingDeployment(
+								project.id,
 								commitSha,
-								"failure",
-								"Documentation deployment failed",
-							);
-						} catch (statusError) {
-							logger.error(
-								"Failed to update commit status to failure",
-								statusError instanceof Error
-									? statusError
-									: new Error(String(statusError)),
+								branch,
+								project.deploymentUrl,
+								commitMessage,
+								prNumber,
 							);
 
-							// Ensure deployment is marked as failure when commit status update fails
+							// Only create status check once for the first project
+							if (deploymentId === projects[0]?.id) {
+								await createCommitStatus(
+									octokit,
+									owner,
+									repo,
+									commitSha,
+									"pending",
+									`Deploying ${projects.length} project${projects.length > 1 ? "s" : ""}...`,
+								);
+							}
+
+							if (prNumber) {
+								const customDomainSuffix =
+									process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+								const shortCommitSha = commitSha.substring(0, 7);
+								const sanitizedBranch = sanitizeBranchForUrl(branch);
+								const branchPreviewUrl = `${project.deploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
+								const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+								const uiUrl = getUiUrl(logger);
+								const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
+
+								await createOrUpdatePrComment(
+									appOctokit,
+									owner,
+									repo,
+									prNumber,
+									repositoryId,
+									deploymentId,
+									branch,
+									commitSha,
+									"pending",
+									branchPreviewUrl,
+									shaPreviewUrl,
+									deploymentPageUrl,
+								);
+							}
+
+							logger.info("Deployment created for project", {
+								repositoryId,
+								projectId: project.id,
+								projectName: project.name,
+								commitSha,
+								deploymentId,
+							});
+						} catch (error) {
+							logger.error(
+								`Push event processing failed for project ${project.name} (${project.id})`,
+								error instanceof Error ? error : new Error(String(error)),
+							);
+
+							// Ensure deployment is marked as failure
 							if (deploymentId) {
 								try {
 									await db
@@ -760,13 +763,11 @@ githubWebhook.post("/webhook", async (c) => {
 										})
 										.where(eq(tables.deployment.id, deploymentId));
 
-									logger.info(
-										"Deployment marked as failure after commit status update failure",
-										{
-											deploymentId,
-											repositoryId,
-										},
-									);
+									logger.info("Deployment marked as failure", {
+										deploymentId,
+										projectId: project.id,
+										repositoryId,
+									});
 								} catch (dbError) {
 									logger.error(
 										"Failed to mark deployment as failure",
@@ -838,8 +839,8 @@ githubWebhook.post("/webhook", async (c) => {
 				const appToken = await getGitHubAppInstallationToken(repositoryId);
 				const appOctokit = appToken ? new Octokit({ auth: appToken }) : octokit;
 
-				// Find the project associated with this repository
-				const project = await db.query.project.findFirst({
+				// Find ALL active projects associated with this repository
+				const projects = await db.query.project.findMany({
 					where: {
 						repositoryId: {
 							eq: repositoryId,
@@ -850,8 +851,8 @@ githubWebhook.post("/webhook", async (c) => {
 					},
 				});
 
-				if (!project || !project.deploymentUrl) {
-					logger.debug("No active project found for pull_request event", {
+				if (projects.length === 0) {
+					logger.debug("No active projects found for pull_request event", {
 						repositoryId,
 						prNumber,
 						branch,
@@ -859,111 +860,128 @@ githubWebhook.post("/webhook", async (c) => {
 					break;
 				}
 
-				// Handle PR closure - update all deployments for this branch to clear PR number
+				// Handle PR closure - update all deployments for all projects
 				if (action === "closed") {
-					await db
-						.update(tables.deployment)
-						.set({ prNumber: null })
-						.where(
-							and(
-								eq(tables.deployment.projectId, project.id),
-								eq(tables.deployment.branch, branch),
-								eq(tables.deployment.prNumber, prNumber),
-							),
-						);
-
-					logger.info("Cleared PR number from deployments on PR close", {
-						repositoryId,
-						prNumber,
-						branch,
-					});
-					break;
-				}
-
-				// Look for the most recent deployment for this branch and commit
-				const existingDeployment = await db.query.deployment.findFirst({
-					where: {
-						projectId: {
-							eq: project.id,
-						},
-						branch: {
-							eq: branch,
-						},
-						commitSha: {
-							eq: commitSha,
-						},
-					},
-					orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-				});
-
-				if (existingDeployment) {
-					// Update PR number if not set
-					if (!existingDeployment.prNumber) {
+					for (const project of projects) {
 						await db
 							.update(tables.deployment)
-							.set({ prNumber })
-							.where(eq(tables.deployment.id, existingDeployment.id));
+							.set({ prNumber: null })
+							.where(
+								and(
+									eq(tables.deployment.projectId, project.id),
+									eq(tables.deployment.branch, branch),
+									eq(tables.deployment.prNumber, prNumber),
+								),
+							);
 
-						logger.info("Updated deployment with PR number", {
-							deploymentId: existingDeployment.id,
+						logger.info("Cleared PR number from deployments on PR close", {
+							repositoryId,
+							projectId: project.id,
 							prNumber,
+							branch,
 						});
 					}
+					break;
+				}
 
-					const customDomainSuffix =
-						process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-					const shortCommitSha = commitSha.substring(0, 7);
-					const branchPreviewUrl = `${project.deploymentUrl}---${existingDeployment.sanitizedBranch}.${customDomainSuffix}`;
-					const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-					const uiUrl = getUiUrl(logger);
-					const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${existingDeployment.id}`;
-
-					// Determine the state based on deployment status
-					let state: "pending" | "success" | "failure";
-					if (existingDeployment.status === DeploymentStatus.SUCCESS) {
-						state = "success";
-					} else if (existingDeployment.status === DeploymentStatus.FAILURE) {
-						state = "failure";
-					} else {
-						state = "pending";
+				// Process PR comment updates for each project
+				for (const project of projects) {
+					if (!project.deploymentUrl) {
+						logger.warn("Project missing deployment URL, skipping", {
+							projectId: project.id,
+							projectName: project.name,
+						});
+						continue;
 					}
 
-					await createOrUpdatePrComment(
-						appOctokit,
-						owner,
-						repo,
-						prNumber,
-						repositoryId,
-						existingDeployment.id,
-						branch,
-						commitSha,
-						state,
-						branchPreviewUrl,
-						shaPreviewUrl,
-						deploymentPageUrl,
-					);
+					// Look for the most recent deployment for this branch and commit for this project
+					const existingDeployment = await db.query.deployment.findFirst({
+						where: {
+							projectId: {
+								eq: project.id,
+							},
+							branch: {
+								eq: branch,
+							},
+							commitSha: {
+								eq: commitSha,
+							},
+						},
+						orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+					});
 
-					logger.info(
-						"Created PR comment for existing deployment on PR opened/reopened/synchronize",
-						{
-							repositoryId,
+					if (existingDeployment) {
+						// Update PR number if not set
+						if (!existingDeployment.prNumber) {
+							await db
+								.update(tables.deployment)
+								.set({ prNumber })
+								.where(eq(tables.deployment.id, existingDeployment.id));
+
+							logger.info("Updated deployment with PR number", {
+								deploymentId: existingDeployment.id,
+								projectId: project.id,
+								prNumber,
+							});
+						}
+
+						const customDomainSuffix =
+							process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+						const shortCommitSha = commitSha.substring(0, 7);
+						const branchPreviewUrl = `${project.deploymentUrl}---${existingDeployment.sanitizedBranch}.${customDomainSuffix}`;
+						const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+						const uiUrl = getUiUrl(logger);
+						const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${existingDeployment.id}`;
+
+						// Determine the state based on deployment status
+						let state: "pending" | "success" | "failure";
+						if (existingDeployment.status === DeploymentStatus.SUCCESS) {
+							state = "success";
+						} else if (existingDeployment.status === DeploymentStatus.FAILURE) {
+							state = "failure";
+						} else {
+							state = "pending";
+						}
+
+						await createOrUpdatePrComment(
+							appOctokit,
+							owner,
+							repo,
 							prNumber,
-							deploymentId: existingDeployment.id,
+							repositoryId,
+							existingDeployment.id,
 							branch,
 							commitSha,
 							state,
-						},
-					);
-				} else {
-					logger.debug(
-						"No existing deployment found for PR opened/reopened/synchronize event",
-						{
-							repositoryId,
-							prNumber,
-							branch,
-							commitSha,
-						},
-					);
+							branchPreviewUrl,
+							shaPreviewUrl,
+							deploymentPageUrl,
+						);
+
+						logger.info(
+							"Created PR comment for existing deployment on PR opened/reopened/synchronize",
+							{
+								repositoryId,
+								projectId: project.id,
+								prNumber,
+								deploymentId: existingDeployment.id,
+								branch,
+								commitSha,
+								state,
+							},
+						);
+					} else {
+						logger.debug(
+							"No existing deployment found for PR opened/reopened/synchronize event",
+							{
+								repositoryId,
+								projectId: project.id,
+								prNumber,
+								branch,
+								commitSha,
+							},
+						);
+					}
 				}
 				break;
 			}

@@ -101,6 +101,7 @@ const listDeploymentsRoute = createRoute({
 	path: "/",
 	request: {
 		query: z.object({
+			projectId: z.string().optional(),
 			repositoryId: z.string().optional(),
 			branch: z.string().optional(),
 			limit: z.string().optional(),
@@ -414,6 +415,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 deployments.openapi(listDeploymentsRoute, async (c) => {
 	const user = c.get("user");
 	const {
+		projectId,
 		repositoryId,
 		branch,
 		limit: limitStr,
@@ -442,6 +444,10 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 
 	// Build where conditions
 	const conditions = [eq(tables.repository.userId, user!.id)];
+
+	if (projectId) {
+		conditions.push(eq(tables.deployment.projectId, projectId));
+	}
 
 	if (repositoryId) {
 		conditions.push(eq(tables.project.repositoryId, repositoryId));

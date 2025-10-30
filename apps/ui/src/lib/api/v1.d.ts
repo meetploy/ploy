@@ -1581,6 +1581,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    projectId?: string;
                     repositoryId?: string;
                     branch?: string;
                     limit?: string;
