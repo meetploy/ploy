@@ -1,4 +1,6 @@
 import lint from "../../eslint.config.mjs";
 
 /** @type {import("eslint").Linter.Config[]} */
-export default [...lint];
+export default [...lint, {
+	ignores: ["./src/test/**"],
+}];
