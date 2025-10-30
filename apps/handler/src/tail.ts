@@ -25,17 +25,27 @@ export default {
 			// Send logs to internal API
 			try {
 				// Add exceptions as error-level logs
-				const eventWithExceptions = structuredClone(event);
-				if (event.exceptions && event.exceptions.length > 0) {
-					eventWithExceptions.logs = [
-						...(event.logs || []),
-						...event.exceptions.map((exception) => ({
-							level: "error",
-							message: [exception.name, exception.message],
-							timestamp: exception.timestamp,
-						})),
-					];
-				}
+				const logs = [
+					...(event.logs || []),
+					...(event.exceptions?.map((exception) => ({
+						level: "error",
+						message: [exception.name, exception.message],
+						timestamp: exception.timestamp,
+					})) || []),
+				];
+
+				// Create a plain object copy to avoid serialization issues
+				const eventWithExceptions: TraceEvent = {
+					logs,
+					eventTimestamp: event.eventTimestamp,
+					event: event.event,
+					outcome: event.outcome,
+					scriptName: event.scriptName,
+					wallTime: event.wallTime,
+					cpuTime: event.cpuTime,
+					truncated: event.truncated,
+					executionModel: event.executionModel,
+				};
 
 				await env.internal.fetch("http://internal/logs/ingest", {
 					method: "POST",
