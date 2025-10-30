@@ -158,7 +158,7 @@ export function DashboardContent({
 
 	return (
 		<div className="flex flex-col">
-			<div className="flex-1 space-y-4 p-4 pt-6 md:p-8">
+			<div className="flex-1 space-y-4 pt-6">
 				<div className="flex flex-col md:flex-row items-center justify-between space-y-2">
 					<div>
 						<h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
@@ -270,21 +270,21 @@ export function DashboardContent({
 					</Alert>
 				)}
 
-				<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-					<Card>
+				<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 min-w-0">
+					<Card className="min-w-0 overflow-hidden">
 						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
 							<CardTitle className="text-sm font-medium">Live URLs</CardTitle>
-							<ExternalLink className="text-muted-foreground h-4 w-4" />
+							<ExternalLink className="text-muted-foreground h-4 w-4 flex-shrink-0" />
 						</CardHeader>
-						<CardContent>
+						<CardContent className="min-w-0">
 							{fullDeploymentUrl || verifiedCustomDomain ? (
-								<div className="space-y-2">
+								<div className="space-y-2 min-w-0">
 									{fullDeploymentUrl && (
 										<a
 											href={fullDeploymentUrl}
 											target="_blank"
 											rel="noopener noreferrer"
-											className="text-blue-600 hover:underline break-all block"
+											className="text-blue-600 hover:underline break-words block"
 										>
 											{fullDeploymentUrl}
 										</a>
@@ -309,11 +309,11 @@ export function DashboardContent({
 					</Card>
 
 					<Card
-						className={
+						className={`min-w-0 overflow-hidden ${
 							isProduction
 								? "border-green-500/30 bg-green-50/50 dark:bg-green-950/20"
 								: ""
-						}
+						}`}
 					>
 						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
 							<CardTitle className="text-sm font-medium flex items-center gap-2">
@@ -324,12 +324,12 @@ export function DashboardContent({
 									</span>
 								)}
 							</CardTitle>
-							<GitBranch className="text-muted-foreground h-4 w-4" />
+							<GitBranch className="text-muted-foreground h-4 w-4 flex-shrink-0" />
 						</CardHeader>
-						<CardContent>
+						<CardContent className="min-w-0">
 							{currentDeployment ? (
-								<div className="space-y-2 min-w-0">
-									<div className="flex items-center gap-2">
+								<div className="space-y-2 min-w-0 overflow-hidden">
+									<div className="flex items-center gap-2 min-w-0">
 										<GitBranch className="h-3 w-3 text-muted-foreground flex-shrink-0" />
 										<span className="text-sm font-medium truncate">
 											{currentDeployment.branch}
@@ -346,19 +346,19 @@ export function DashboardContent({
 											</a>
 										)}
 									</div>
-									<div className="flex items-center gap-2">
+									<div className="flex items-center gap-2 min-w-0">
 										<GitCommit className="h-3 w-3 text-muted-foreground flex-shrink-0" />
 										{repository?.url ? (
 											<a
 												href={`${repository.url}/commit/${currentDeployment.commitSha}`}
 												target="_blank"
 												rel="noopener noreferrer"
-												className="text-sm font-mono text-blue-600 hover:underline"
+												className="text-sm font-mono text-blue-600 hover:underline flex-shrink-0"
 											>
 												{currentDeployment.commitSha.substring(0, 7)}
 											</a>
 										) : (
-											<span className="text-sm font-mono text-muted-foreground">
+											<span className="text-sm font-mono text-muted-foreground flex-shrink-0">
 												{currentDeployment.commitSha.substring(0, 7)}
 											</span>
 										)}
@@ -376,7 +376,7 @@ export function DashboardContent({
 									</div>
 									{currentDeployment.commitMessage && (
 										<p
-											className="text-xs text-muted-foreground truncate"
+											className="text-xs text-muted-foreground truncate w-full"
 											title={currentDeployment.commitMessage}
 										>
 											{currentDeployment.commitMessage}
@@ -391,12 +391,12 @@ export function DashboardContent({
 						</CardContent>
 					</Card>
 
-					<Card>
+					<Card className="min-w-0 overflow-hidden">
 						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
 							<CardTitle className="text-sm font-medium">Last Build</CardTitle>
-							<GitCommit className="text-muted-foreground h-4 w-4" />
+							<GitCommit className="text-muted-foreground h-4 w-4 flex-shrink-0" />
 						</CardHeader>
-						<CardContent>
+						<CardContent className="min-w-0">
 							<div className="text-2xl font-bold">
 								{lastDeployment
 									? (() => {
@@ -416,13 +416,13 @@ export function DashboardContent({
 					</Card>
 				</div>
 
-				<div className="grid gap-4 md:grid-cols-2">
-					<Card>
+				<div className="grid gap-4 md:grid-cols-2 min-w-0">
+					<Card className="min-w-0 overflow-hidden">
 						<CardHeader>
 							<CardTitle>Quick Actions</CardTitle>
 							<CardDescription>Get started with Ploy</CardDescription>
 						</CardHeader>
-						<CardContent className="space-y-2">
+						<CardContent className="space-y-2 min-w-0">
 							{fullDeploymentUrl && (
 								<Button
 									asChild
@@ -478,14 +478,14 @@ export function DashboardContent({
 						</CardContent>
 					</Card>
 
-					<Card>
+					<Card className="min-w-0 overflow-hidden">
 						<CardHeader>
 							<CardTitle>Recent Deployments</CardTitle>
 							<CardDescription>
 								Latest builds from your connected repository
 							</CardDescription>
 						</CardHeader>
-						<CardContent>
+						<CardContent className="min-w-0">
 							{deployments.length === 0 ? (
 								<div className="flex items-center justify-center h-32 text-muted-foreground">
 									No deployments yet
@@ -506,7 +506,7 @@ export function DashboardContent({
 														: "bg-card"
 												}`}
 											>
-												<div className="space-y-2 min-w-0">
+												<div className="space-y-2 min-w-0 overflow-hidden w-full">
 													<div className="flex items-center justify-between gap-2 min-w-0">
 														<div className="flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
 															<span
@@ -543,7 +543,7 @@ export function DashboardContent({
 													</div>
 													{deployment.commitMessage && (
 														<p
-															className="text-xs text-muted-foreground truncate"
+															className="text-xs text-muted-foreground truncate w-full"
 															title={deployment.commitMessage}
 														>
 															{deployment.commitMessage}

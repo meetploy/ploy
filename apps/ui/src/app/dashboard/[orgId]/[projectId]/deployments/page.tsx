@@ -178,7 +178,7 @@ export default function DeploymentsPage() {
 	}
 
 	return (
-		<div className="space-y-6">
+		<div className="space-y-6 min-w-0 overflow-hidden">
 			{rollbackConfirmId && (
 				<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
 					<div className="bg-card border rounded-lg p-6 max-w-md mx-4">
@@ -249,7 +249,7 @@ export default function DeploymentsPage() {
 					</p>
 				</div>
 			) : (
-				<div className="space-y-4">
+				<div className="space-y-4 min-w-0">
 					{data.deployments.map((deployment) => {
 						const statusDisplay = getStatusDisplay(deployment.status);
 						const isRetrying = retryingDeployments.has(deployment.id);
@@ -264,10 +264,10 @@ export default function DeploymentsPage() {
 						return (
 							<div
 								key={deployment.id}
-								className={`rounded-lg border p-6 ${isCurrent ? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30" : "bg-card"}`}
+								className={`rounded-lg border p-6 min-w-0 overflow-hidden ${isCurrent ? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30" : "bg-card"}`}
 							>
-								<div className="flex items-start justify-between gap-4">
-									<div className="flex-1 flex flex-col min-w-0">
+								<div className="flex items-start justify-between gap-4 min-w-0">
+									<div className="flex-1 flex flex-col min-w-0 overflow-hidden">
 										<div className="flex items-center gap-3 flex-wrap">
 											<span
 												className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold flex-shrink-0 ${statusDisplay.color}`}
@@ -327,7 +327,7 @@ export default function DeploymentsPage() {
 										</div>
 										{deployment.commitMessage && (
 											<p
-												className="mt-2 text-sm text-muted-foreground truncate"
+												className="mt-2 text-sm text-muted-foreground truncate w-full"
 												title={deployment.commitMessage}
 											>
 												{deployment.commitMessage}
