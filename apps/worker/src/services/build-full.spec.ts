@@ -4,7 +4,7 @@ import { ProjectKind } from "@ploy/db";
 
 import { buildDynamic } from "./build-dynamic.js";
 
-async function testDynamic() {
+async function _testDynamic() {
 	const repositoryId = "";
 	const deploymentId = "";
 	const commitSha = "";
@@ -18,7 +18,21 @@ async function testDynamic() {
 	const baseDirectory = "";
 	const installBase = "";
 	const buildCommandInInstallBase = false;
-	await buildDynamic(repositoryId, deploymentId, commitSha, environmentVariables, projectKind, exactProjectKind, customBuildCommand, customOutDir, basePath, isMonorepo, baseDirectory, installBase, buildCommandInInstallBase);
+	await buildDynamic(
+		repositoryId,
+		deploymentId,
+		commitSha,
+		environmentVariables,
+		projectKind,
+		exactProjectKind,
+		customBuildCommand,
+		customOutDir,
+		basePath,
+		isMonorepo,
+		baseDirectory,
+		installBase,
+		buildCommandInInstallBase,
+	);
 }
 
 describe("modifyNextConfigForStandalone", () => {
