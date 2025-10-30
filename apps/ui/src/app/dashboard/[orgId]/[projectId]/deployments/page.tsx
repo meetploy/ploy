@@ -266,9 +266,9 @@ export default function DeploymentsPage() {
 								key={deployment.id}
 								className={`rounded-lg border p-6 min-w-0 overflow-hidden ${isCurrent ? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30" : "bg-card"}`}
 							>
-								<div className="flex items-start justify-between gap-4 min-w-0">
+								<div className="flex items-start justify-between gap-4 min-w-0 overflow-hidden">
 									<div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-										<div className="flex items-center gap-3 flex-wrap">
+										<div className="flex items-center gap-3 flex-wrap min-w-0">
 											<span
 												className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold flex-shrink-0 ${statusDisplay.color}`}
 											>
