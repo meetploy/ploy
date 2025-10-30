@@ -4,15 +4,21 @@ import { db } from "@ploy/db";
 
 import { generateUniqueProjectName } from "./deployment.js";
 
-vi.mock("@ploy/db", () => ({
-	db: {
-		query: {
-			project: {
-				findFirst: vi.fn(),
+import type * as PloyDb from "@ploy/db";
+
+vi.mock("@ploy/db", async (importOriginal) => {
+	const actual = (await importOriginal()) as typeof PloyDb;
+	return {
+		...actual,
+		db: {
+			query: {
+				project: {
+					findFirst: vi.fn(),
+				},
 			},
 		},
-	},
-}));
+	};
+});
 
 describe("generateUniqueProjectName", () => {
 	const mockOrganizationId = "org-123";
