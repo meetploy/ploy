@@ -266,7 +266,7 @@ export default function DeploymentsPage() {
 								key={deployment.id}
 								className={`rounded-lg border p-6 min-w-0 overflow-hidden ${isCurrent ? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30" : "bg-card"}`}
 							>
-								<div className="flex items-start justify-between gap-4 min-w-0 overflow-hidden">
+								<div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4 min-w-0 overflow-hidden">
 									<div className="flex-1 flex flex-col min-w-0 overflow-hidden">
 										<div className="flex items-center gap-3 flex-wrap min-w-0">
 											<span
@@ -339,15 +339,15 @@ export default function DeploymentsPage() {
 											</pre>
 										)}
 									</div>
-									<div className="flex flex-col items-end gap-2">
+									<div className="flex flex-col md:items-end gap-2 flex-shrink-0">
 										<span className="text-xs text-muted-foreground">
 											{formatLogDateTime(deployment.createdAt)}
 										</span>
-										<div className="flex items-center gap-2">
+										<div className="flex flex-col md:flex-row items-stretch md:items-center gap-2 w-full md:w-auto">
 											<Button
 												variant="outline"
 												size="sm"
-												className="h-7 text-xs"
+												className="h-7 text-xs justify-start md:justify-center"
 												asChild
 											>
 												<Link
@@ -367,7 +367,7 @@ export default function DeploymentsPage() {
 														e.stopPropagation();
 														setRollbackConfirmId(deployment.id);
 													}}
-													className="h-7 text-xs"
+													className="h-7 text-xs justify-start md:justify-center"
 												>
 													<Undo2
 														className={`h-3 w-3 mr-1 ${isRollingBack ? "animate-spin" : ""}`}
@@ -381,7 +381,7 @@ export default function DeploymentsPage() {
 													size="sm"
 													disabled={isRetrying}
 													onClick={(e) => handleRetry(deployment.id, e)}
-													className="h-7 text-xs"
+													className="h-7 text-xs justify-start md:justify-center"
 												>
 													<RotateCw
 														className={`h-3 w-3 mr-1 ${isRetrying ? "animate-spin" : ""}`}
