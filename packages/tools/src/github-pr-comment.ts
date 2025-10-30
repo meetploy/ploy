@@ -33,6 +33,7 @@ function getStatusEmoji(status: DeploymentStatus): string {
 		case DeploymentStatus.SUCCESS:
 			return "✅";
 		case DeploymentStatus.FAILURE:
+		case DeploymentStatus.TIMEOUT:
 			return "❌";
 		case DeploymentStatus.PENDING:
 		case DeploymentStatus.SYNCING:
@@ -50,6 +51,8 @@ function getStatusText(status: DeploymentStatus): string {
 			return "Success";
 		case DeploymentStatus.FAILURE:
 			return "Failed";
+		case DeploymentStatus.TIMEOUT:
+			return "Timeout";
 		case DeploymentStatus.PENDING:
 			return "Pending";
 		case DeploymentStatus.SYNCING:
@@ -77,7 +80,9 @@ No deployments found for this PR.
 		(d) => d.status === DeploymentStatus.SUCCESS,
 	);
 	const anyFailed = deployments.some(
-		(d) => d.status === DeploymentStatus.FAILURE,
+		(d) =>
+			d.status === DeploymentStatus.FAILURE ||
+			d.status === DeploymentStatus.TIMEOUT,
 	);
 	const anyPending = deployments.some((d) =>
 		[
@@ -140,26 +145,18 @@ async function getAllDeploymentsForPr(
 		},
 		with: {
 			project: {
+				where: {
+					repositoryId: { eq: repositoryId },
+				},
 				columns: {
 					name: true,
 					deploymentUrl: true,
-				},
-				with: {
-					repository: {
-						columns: {
-							id: true,
-						},
-					},
 				},
 			},
 		},
 	});
 
-	const relevantDeployments = deployments.filter(
-		(d) => d.project?.repository?.id === repositoryId,
-	);
-
-	return relevantDeployments
+	return deployments
 		.filter((d) => d.project !== null)
 		.map((deployment) => {
 			const baseUrl = deployment.project!.deploymentUrl;
