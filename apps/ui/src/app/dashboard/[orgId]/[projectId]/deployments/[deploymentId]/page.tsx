@@ -334,16 +334,16 @@ export default function DeploymentDetailPage() {
 			</div>
 
 			<div
-				className={`rounded-lg border p-8 ${isCurrent ? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30" : "bg-card"}`}
+				className={`rounded-lg border p-8 min-w-0 overflow-hidden ${isCurrent ? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30" : "bg-card"}`}
 			>
-				<div className="flex items-start justify-between mb-6">
-					<div>
-						<p className="text-sm text-muted-foreground">
+				<div className="flex items-start justify-between mb-6 gap-4 min-w-0">
+					<div className="min-w-0 flex-1">
+						<p className="text-sm text-muted-foreground truncate">
 							Project:{" "}
 							<span className="font-medium">{deployment.project.name}</span>
 						</p>
 						{deployment.repository && (
-							<p className="text-sm text-muted-foreground mt-1">
+							<p className="text-sm text-muted-foreground mt-1 truncate">
 								Repository:{" "}
 								<span className="font-medium">
 									{deployment.repository.fullName}
@@ -351,7 +351,7 @@ export default function DeploymentDetailPage() {
 							</p>
 						)}
 					</div>
-					<div className="flex items-center gap-2">
+					<div className="flex items-center gap-2 flex-shrink-0">
 						<div
 							className={`flex items-center gap-2 px-4 py-2 rounded-full ${statusDisplay.color} ${statusDisplay.bgColor}`}
 						>
@@ -366,25 +366,30 @@ export default function DeploymentDetailPage() {
 					</div>
 				</div>
 
-				<div className="space-y-6">
+				<div className="space-y-6 min-w-0">
 					{/* Commit Information */}
-					<div className="border-t pt-4">
+					<div className="border-t pt-4 min-w-0">
 						<h2 className="text-lg font-semibold mb-3">Commit Information</h2>
-						<div className="bg-muted rounded-lg p-4 space-y-2">
-							<div className="flex justify-between">
-								<span className="text-sm text-muted-foreground">
+						<div className="bg-muted rounded-lg p-4 space-y-2 min-w-0">
+							<div className="flex justify-between gap-4">
+								<span className="text-sm text-muted-foreground flex-shrink-0">
 									Commit SHA:
 								</span>
-								<span className="text-sm font-mono">
+								<span className="text-sm font-mono flex-shrink-0">
 									{deployment.commitSha.substring(0, 7)}
 								</span>
 							</div>
 							{deployment.commitMessage && (
-								<div className="flex justify-between">
-									<span className="text-sm text-muted-foreground">
+								<div className="flex justify-between gap-4 min-w-0">
+									<span className="text-sm text-muted-foreground flex-shrink-0">
 										Message:
 									</span>
-									<span className="text-sm">{deployment.commitMessage}</span>
+									<span
+										className="text-sm truncate"
+										title={deployment.commitMessage}
+									>
+										{deployment.commitMessage}
+									</span>
 								</div>
 							)}
 							{deployment.prNumber && deployment.repository && (
@@ -446,13 +451,13 @@ export default function DeploymentDetailPage() {
 					{deployment.previewUrls &&
 						!isInProgress &&
 						deployment.status === "success" && (
-							<div className="border-t pt-4">
+							<div className="border-t pt-4 min-w-0">
 								<h2 className="text-lg font-semibold mb-3">Preview Links</h2>
-								<div className="space-y-3">
+								<div className="space-y-3 min-w-0">
 									{deployment.previewUrls.production && (
-										<div className="bg-muted rounded-lg p-3">
-											<div className="flex items-center justify-between">
-												<div>
+										<div className="bg-muted rounded-lg p-3 min-w-0 overflow-hidden">
+											<div className="flex items-center justify-between gap-2 min-w-0">
+												<div className="min-w-0 flex-1">
 													<p className="text-sm font-medium mb-1">
 														Production (Latest on {deployment.branch})
 													</p>
@@ -460,20 +465,20 @@ export default function DeploymentDetailPage() {
 														href={`https://${deployment.previewUrls.production}.${config.customDomain}`}
 														target="_blank"
 														rel="noopener noreferrer"
-														className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
+														className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-words block"
 													>
 														{deployment.previewUrls.production}.
 														{config.customDomain}
 													</a>
 												</div>
-												<ExternalLink className="h-4 w-4 text-muted-foreground" />
+												<ExternalLink className="h-4 w-4 text-muted-foreground flex-shrink-0" />
 											</div>
 										</div>
 									)}
 									{deployment.previewUrls.customDomain && (
-										<div className="bg-muted rounded-lg p-3">
-											<div className="flex items-center justify-between">
-												<div>
+										<div className="bg-muted rounded-lg p-3 min-w-0 overflow-hidden">
+											<div className="flex items-center justify-between gap-2 min-w-0">
+												<div className="min-w-0 flex-1">
 													<p className="text-sm font-medium mb-1">
 														Custom Domain (Latest on {deployment.branch})
 													</p>
@@ -481,18 +486,18 @@ export default function DeploymentDetailPage() {
 														href={`https://${deployment.previewUrls.customDomain}`}
 														target="_blank"
 														rel="noopener noreferrer"
-														className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
+														className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-words block"
 													>
 														{deployment.previewUrls.customDomain}
 													</a>
 												</div>
-												<ExternalLink className="h-4 w-4 text-muted-foreground" />
+												<ExternalLink className="h-4 w-4 text-muted-foreground flex-shrink-0" />
 											</div>
 										</div>
 									)}
-									<div className="bg-muted rounded-lg p-3">
-										<div className="flex items-center justify-between">
-											<div>
+									<div className="bg-muted rounded-lg p-3 min-w-0 overflow-hidden">
+										<div className="flex items-center justify-between gap-2 min-w-0">
+											<div className="min-w-0 flex-1">
 												<p className="text-sm font-medium mb-1">
 													SHA Preview (This Commit)
 												</p>
@@ -500,18 +505,18 @@ export default function DeploymentDetailPage() {
 													href={`https://${deployment.previewUrls.sha}.${config.customDomain}`}
 													target="_blank"
 													rel="noopener noreferrer"
-													className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
+													className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-words block"
 												>
 													{deployment.previewUrls.sha}.{config.customDomain}
 												</a>
 											</div>
-											<ExternalLink className="h-4 w-4 text-muted-foreground" />
+											<ExternalLink className="h-4 w-4 text-muted-foreground flex-shrink-0" />
 										</div>
 									</div>
 									{deployment.previewUrls.branch && (
-										<div className="bg-muted rounded-lg p-3">
-											<div className="flex items-center justify-between">
-												<div>
+										<div className="bg-muted rounded-lg p-3 min-w-0 overflow-hidden">
+											<div className="flex items-center justify-between gap-2 min-w-0">
+												<div className="min-w-0 flex-1">
 													<p className="text-sm font-medium mb-1">
 														Branch Preview (Latest on {deployment.branch})
 													</p>
@@ -519,13 +524,13 @@ export default function DeploymentDetailPage() {
 														href={`https://${deployment.previewUrls.branch}.${config.customDomain}`}
 														target="_blank"
 														rel="noopener noreferrer"
-														className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-all"
+														className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-words block"
 													>
 														{deployment.previewUrls.branch}.
 														{config.customDomain}
 													</a>
 												</div>
-												<ExternalLink className="h-4 w-4 text-muted-foreground" />
+												<ExternalLink className="h-4 w-4 text-muted-foreground flex-shrink-0" />
 											</div>
 										</div>
 									)}
