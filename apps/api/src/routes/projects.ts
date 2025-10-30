@@ -8,6 +8,7 @@ import { getTimeThreshold } from "@/lib/time.js";
 import {
 	createPendingDeployment,
 	generateProjectDeploymentUrl,
+	generateUniqueProjectName,
 } from "@/services/deployment.js";
 
 import {
@@ -612,7 +613,7 @@ projects.openapi(createProject, async (c) => {
 	}
 
 	const body = c.req.valid("json");
-	const {
+	let {
 		name,
 		organizationId,
 		repositoryId,
@@ -795,6 +796,9 @@ projects.openapi(createProject, async (c) => {
 
 	// Generate deployment URL from repository name
 	const deploymentUrl = await generateProjectDeploymentUrl(repository.name);
+
+	// Generate unique project name if there's a conflict
+	name = await generateUniqueProjectName(name, organizationId);
 
 	const [newProject] = await db
 		.insert(tables.project)
