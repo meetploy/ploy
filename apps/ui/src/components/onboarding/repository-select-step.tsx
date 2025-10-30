@@ -189,11 +189,15 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 
 					<Separator />
 
-					<div className="flex justify-between">
-						<Button variant="outline" onClick={handleSkip}>
+					<div className="flex flex-col sm:flex-row justify-between gap-3 sm:items-center">
+						<Button
+							variant="outline"
+							onClick={handleSkip}
+							className="w-full sm:w-auto"
+						>
 							Skip for now
 						</Button>
-						<div className="text-sm text-muted-foreground">
+						<div className="text-sm text-muted-foreground text-center sm:text-left">
 							You can connect repositories later from your dashboard
 						</div>
 					</div>

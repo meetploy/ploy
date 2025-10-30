@@ -185,7 +185,7 @@ export function RepositorySelector({
 
 	return (
 		<div className="space-y-4">
-			<div className="flex gap-2">
+			<div className="flex flex-col sm:flex-row gap-2">
 				<div className="relative flex-1">
 					<Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
 					<Input
@@ -195,102 +195,107 @@ export function RepositorySelector({
 						className="pl-10"
 					/>
 				</div>
-				<Button
-					variant="outline"
-					size="icon"
-					onClick={handleRefresh}
-					disabled={isLoadingRepos}
-				>
-					<RefreshCw
-						className={`h-4 w-4 ${isLoadingRepos ? "animate-spin" : ""}`}
-					/>
-				</Button>
-				{!hideCreateButton && (
-					<Dialog
-						open={isCreateDialogOpen}
-						onOpenChange={setIsCreateDialogOpen}
+				<div className="flex gap-2">
+					<Button
+						variant="outline"
+						size="icon"
+						onClick={handleRefresh}
+						disabled={isLoadingRepos}
+						className="shrink-0"
 					>
-						<DialogTrigger asChild>
-							<Button variant="outline">
-								<Plus className="h-4 w-4 mr-2" />
-								Create New
-							</Button>
-						</DialogTrigger>
-						<DialogContent>
-							<DialogHeader>
-								<DialogTitle>Create New Repository</DialogTitle>
-								<DialogDescription>
-									Create a new GitHub repository with documentation setup
-								</DialogDescription>
-							</DialogHeader>
-							<div className="space-y-4">
-								<div>
-									<Label htmlFor="repo-name">Repository Name</Label>
-									<Input
-										id="repo-name"
-										placeholder="my-awesome-project"
-										value={newRepoData.name}
-										onChange={(e) =>
-											setNewRepoData({ ...newRepoData, name: e.target.value })
-										}
-									/>
-								</div>
-								<div>
-									<Label htmlFor="repo-description">
-										Description (optional)
-									</Label>
-									<Input
-										id="repo-description"
-										placeholder="A brief description of your project"
-										value={newRepoData.description}
-										onChange={(e) =>
-											setNewRepoData({
-												...newRepoData,
-												description: e.target.value,
-											})
-										}
-									/>
-								</div>
-								<div className="flex items-center space-x-2">
-									<input
-										type="checkbox"
-										id="private-repo"
-										checked={newRepoData.private}
-										onChange={(e) =>
-											setNewRepoData({
-												...newRepoData,
-												private: e.target.checked,
-											})
-										}
-										className="rounded"
-									/>
-									<Label htmlFor="private-repo">Make repository private</Label>
-								</div>
-							</div>
-							<DialogFooter>
-								<Button
-									variant="outline"
-									onClick={() => setIsCreateDialogOpen(false)}
-								>
-									Cancel
+						<RefreshCw
+							className={`h-4 w-4 ${isLoadingRepos ? "animate-spin" : ""}`}
+						/>
+					</Button>
+					{!hideCreateButton && (
+						<Dialog
+							open={isCreateDialogOpen}
+							onOpenChange={setIsCreateDialogOpen}
+						>
+							<DialogTrigger asChild>
+								<Button variant="outline" className="shrink-0">
+									<Plus className="h-4 w-4 mr-2" />
+									Create New
 								</Button>
-								<Button
-									onClick={handleCreateRepository}
-									disabled={createRepoMutation.isPending}
-								>
-									{createRepoMutation.isPending ? (
-										<>
-											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-											Creating...
-										</>
-									) : (
-										"Create Repository"
-									)}
-								</Button>
-							</DialogFooter>
-						</DialogContent>
-					</Dialog>
-				)}
+							</DialogTrigger>
+							<DialogContent>
+								<DialogHeader>
+									<DialogTitle>Create New Repository</DialogTitle>
+									<DialogDescription>
+										Create a new GitHub repository with documentation setup
+									</DialogDescription>
+								</DialogHeader>
+								<div className="space-y-4">
+									<div>
+										<Label htmlFor="repo-name">Repository Name</Label>
+										<Input
+											id="repo-name"
+											placeholder="my-awesome-project"
+											value={newRepoData.name}
+											onChange={(e) =>
+												setNewRepoData({ ...newRepoData, name: e.target.value })
+											}
+										/>
+									</div>
+									<div>
+										<Label htmlFor="repo-description">
+											Description (optional)
+										</Label>
+										<Input
+											id="repo-description"
+											placeholder="A brief description of your project"
+											value={newRepoData.description}
+											onChange={(e) =>
+												setNewRepoData({
+													...newRepoData,
+													description: e.target.value,
+												})
+											}
+										/>
+									</div>
+									<div className="flex items-center space-x-2">
+										<input
+											type="checkbox"
+											id="private-repo"
+											checked={newRepoData.private}
+											onChange={(e) =>
+												setNewRepoData({
+													...newRepoData,
+													private: e.target.checked,
+												})
+											}
+											className="rounded"
+										/>
+										<Label htmlFor="private-repo">
+											Make repository private
+										</Label>
+									</div>
+								</div>
+								<DialogFooter>
+									<Button
+										variant="outline"
+										onClick={() => setIsCreateDialogOpen(false)}
+									>
+										Cancel
+									</Button>
+									<Button
+										onClick={handleCreateRepository}
+										disabled={createRepoMutation.isPending}
+									>
+										{createRepoMutation.isPending ? (
+											<>
+												<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+												Creating...
+											</>
+										) : (
+											"Create Repository"
+										)}
+									</Button>
+								</DialogFooter>
+							</DialogContent>
+						</Dialog>
+					)}
+				</div>
 			</div>
 
 			{isLoadingRepos ? (
@@ -303,28 +308,28 @@ export function RepositorySelector({
 					{displayRepos.map((repo: Repository) => (
 						<div
 							key={repo.id}
-							className={`flex items-center justify-between p-4 border rounded-lg hover:bg-muted/50 ${selectedRepositoryId === repo.id ? "bg-muted" : ""}`}
+							className={`flex flex-col sm:flex-row sm:items-center sm:justify-between p-4 border rounded-lg hover:bg-muted/50 gap-3 ${selectedRepositoryId === repo.id ? "bg-muted" : ""}`}
 						>
 							<div className="flex-1 min-w-0">
-								<div className="flex items-center gap-2">
+								<div className="flex items-center gap-2 flex-wrap">
 									<h4 className="font-medium truncate">{repo.full_name}</h4>
 									{repo.private && (
-										<span className="text-xs bg-muted px-2 py-1 rounded">
+										<span className="text-xs bg-muted px-2 py-1 rounded whitespace-nowrap">
 											Private
 										</span>
 									)}
 									{repo.connected && (
-										<span className="text-xs bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 px-2 py-1 rounded">
+										<span className="text-xs bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 px-2 py-1 rounded whitespace-nowrap">
 											In Use
 										</span>
 									)}
 								</div>
 								{repo.description && (
-									<p className="text-sm text-muted-foreground mt-1 truncate">
+									<p className="text-sm text-muted-foreground mt-1 line-clamp-2 sm:truncate">
 										{repo.description}
 									</p>
 								)}
-								<div className="flex items-center gap-4 mt-2 text-xs text-muted-foreground">
+								<div className="flex items-center gap-3 sm:gap-4 mt-2 text-xs text-muted-foreground flex-wrap">
 									{repo.language && <span>{repo.language}</span>}
 									<div className="flex items-center gap-1">
 										<Star className="h-3 w-3" />
@@ -336,7 +341,7 @@ export function RepositorySelector({
 									</div>
 								</div>
 							</div>
-							<div className="flex items-center gap-2 ml-4">
+							<div className="flex items-center gap-2 sm:ml-4 self-end sm:self-auto">
 								<Button
 									variant="outline"
 									size="sm"
