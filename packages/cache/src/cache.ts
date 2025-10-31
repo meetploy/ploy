@@ -161,6 +161,9 @@ export async function getSWRCache<T>(
 			inflightRequests.delete(key);
 		}
 	} catch (error) {
+		if (error && typeof error === "object" && "status" in error) {
+			throw error;
+		}
 		logger.error("Error in SWR cache:", error as Error);
 		return await factory();
 	}
