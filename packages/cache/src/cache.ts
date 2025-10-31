@@ -157,7 +157,6 @@ export async function getSWRCache<T>(
 		);
 		return freshData;
 	} catch (error) {
-		inflightRequests.delete(key);
 		throw error;
 	} finally {
 		inflightRequests.delete(key);
