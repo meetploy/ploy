@@ -569,14 +569,27 @@ export default defineCloudflareConfig({});
 		let outputDir = customOutDir;
 
 		if (isDynamic) {
-			// Run next build first (or custom build command if provided)
-			const runBuildCommand = customBuildCommand
-				? customBuildCommand
-				: packageManager.name === "npm"
-					? "npx next build"
-					: packageManager.name === "yarn"
-						? "yarn next build"
-						: "pnpm next build";
+			// Determine the build command based on project kind
+			let runBuildCommand: string;
+			if (customBuildCommand) {
+				runBuildCommand = customBuildCommand;
+			} else if (exactProjectKind === "worker") {
+				// For workers, use wrangler deploy with dry-run to build
+				runBuildCommand =
+					packageManager.name === "npm"
+						? "npx wrangler deploy --dry-run --outdir dist"
+						: packageManager.name === "yarn"
+							? "yarn wrangler deploy --dry-run --outdir dist"
+							: "pnpm wrangler deploy --dry-run --outdir dist";
+			} else {
+				// Default to Next.js build
+				runBuildCommand =
+					packageManager.name === "npm"
+						? "npx next build"
+						: packageManager.name === "yarn"
+							? "yarn next build"
+							: "pnpm next build";
+			}
 
 			if (deploymentId) {
 				await addLogEntry(
@@ -586,16 +599,17 @@ export default defineCloudflareConfig({});
 				);
 			}
 
-			logger.info(
-				customBuildCommand
-					? "Running custom build command"
-					: "Running next build",
-				{
-					packageManager: packageManager.name,
-					buildCommand: runBuildCommand,
-					buildCommandDir,
-				},
-			);
+			const buildType = customBuildCommand
+				? "custom build"
+				: exactProjectKind === "worker"
+					? "worker build"
+					: "Next.js build";
+
+			logger.info(`Running ${buildType}`, {
+				packageManager: packageManager.name,
+				buildCommand: runBuildCommand,
+				buildCommandDir,
+			});
 
 			const buildStartTime = Date.now();
 			const buildResult = await execStream(runBuildCommand, {
@@ -610,7 +624,7 @@ export default defineCloudflareConfig({});
 
 			if (buildResult.exitCode !== 0) {
 				throw new Error(
-					`${customBuildCommand ? "Custom build" : "Next build"} failed: ${buildResult.stderr}`,
+					`${buildType.charAt(0).toUpperCase() + buildType.slice(1)} failed: ${buildResult.stderr}`,
 				);
 			}
 
@@ -621,7 +635,7 @@ export default defineCloudflareConfig({});
 				await addLogEntry(
 					deploymentId,
 					DeploymentLogLevel.INFO,
-					`${customBuildCommand ? "Custom build" : "Next build"} completed in ${buildDuration}ms`,
+					`${buildType.charAt(0).toUpperCase() + buildType.slice(1)} completed in ${buildDuration}ms`,
 					runBuildCommand,
 				);
 			}
@@ -747,6 +761,51 @@ export default defineCloudflareConfig({});
 					);
 					throw new Error(
 						`.open-next output directory not found at ${outputDir}: ${error}`,
+					);
+				}
+			} else if (exactProjectKind === "worker") {
+				// Worker build - output directory is typically 'dist' or custom out directory
+				if (!outputDir) {
+					// Default to 'dist' for workers if no custom output directory specified
+					outputDir = join(workingDir, "dist");
+				}
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						`Worker build output directory: ${outputDir}`,
+					);
+				}
+
+				logger.info("Worker build completed", {
+					outputDir,
+				});
+
+				// Verify output directory exists
+				try {
+					await access(outputDir);
+					const workerContents = await readdir(outputDir);
+					logger.info("Worker output directory contents", {
+						outputDir,
+						contents: workerContents,
+						count: workerContents.length,
+					});
+
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.INFO,
+							`Worker output directory contains ${workerContents.length} items: ${workerContents.join(", ")}`,
+						);
+					}
+				} catch (error) {
+					logger.error(
+						"Worker output directory not found or not accessible",
+						error instanceof Error ? error : new Error(String(error)),
+					);
+					throw new Error(
+						`Worker output directory not found at ${outputDir}: ${error}`,
 					);
 				}
 			}

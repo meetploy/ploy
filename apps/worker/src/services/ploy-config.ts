@@ -39,7 +39,7 @@ export async function readPloyConfig(
 			// Validate config
 			if (
 				config.kind &&
-				!["workers", "nextjs", "static"].includes(config.kind)
+				!["worker", "nextjs", "static"].includes(config.kind)
 			) {
 				logger.warn("Invalid kind in ploy.yaml, ignoring", {
 					kind: config.kind,
