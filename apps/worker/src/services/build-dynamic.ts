@@ -574,13 +574,13 @@ export default defineCloudflareConfig({});
 			if (customBuildCommand) {
 				runBuildCommand = customBuildCommand;
 			} else if (exactProjectKind === "worker") {
-				// For workers, use wrangler deploy with dry-run to build
+				// For workers, use wrangler build
 				runBuildCommand =
 					packageManager.name === "npm"
-						? "npx wrangler deploy --dry-run --outdir dist"
+						? "npx wrangler build"
 						: packageManager.name === "yarn"
-							? "yarn wrangler deploy --dry-run --outdir dist"
-							: "pnpm wrangler deploy --dry-run --outdir dist";
+							? "yarn wrangler build"
+							: "pnpm wrangler build";
 			} else {
 				// Default to Next.js build
 				runBuildCommand =
