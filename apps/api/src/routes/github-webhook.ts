@@ -677,6 +677,7 @@ githubWebhook.post("/webhook", async (c) => {
 					);
 
 					// Create deployments for each project
+					let statusCheckCreated = false;
 					for (const project of projects) {
 						if (!project.deploymentUrl) {
 							logger.warn("Project missing deployment URL, skipping", {
@@ -700,7 +701,7 @@ githubWebhook.post("/webhook", async (c) => {
 							);
 
 							// Only create status check once for the first project
-							if (deploymentId === projects[0]?.id) {
+							if (!statusCheckCreated) {
 								await createCommitStatus(
 									octokit,
 									owner,
@@ -709,6 +710,7 @@ githubWebhook.post("/webhook", async (c) => {
 									"pending",
 									`Deploying ${projects.length} project${projects.length > 1 ? "s" : ""}...`,
 								);
+								statusCheckCreated = true;
 							}
 
 							if (prNumber) {
