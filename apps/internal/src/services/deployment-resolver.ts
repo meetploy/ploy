@@ -101,7 +101,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		});
 
 		if (!project) {
-			logger.error("Project not found for custom domain", {
+			logger.warn("Project not found for custom domain", {
 				domain: url,
 			});
 			throw new HTTPException(404, {
@@ -151,7 +151,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		});
 
 		if (!project) {
-			logger.error("Project not found for baseUrl", { baseUrl });
+			logger.warn("Project not found for baseUrl", { baseUrl });
 			throw new HTTPException(404, {
 				message: "Project not found",
 			});
