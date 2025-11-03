@@ -35,17 +35,20 @@ export default {
 				];
 
 				// Create a plain object copy to avoid serialization issues
-				const eventWithExceptions: TraceEvent = {
-					logs,
-					eventTimestamp: event.eventTimestamp,
-					event: event.event,
-					outcome: event.outcome,
-					scriptName: event.scriptName,
-					wallTime: event.wallTime,
-					cpuTime: event.cpuTime,
-					truncated: event.truncated,
-					executionModel: event.executionModel,
-				};
+				// Parse and stringify to ensure all nested objects are serializable
+				const eventWithExceptions: TraceEvent = JSON.parse(
+					JSON.stringify({
+						logs,
+						eventTimestamp: event.eventTimestamp,
+						event: event.event,
+						outcome: event.outcome,
+						scriptName: event.scriptName,
+						wallTime: event.wallTime,
+						cpuTime: event.cpuTime,
+						truncated: event.truncated,
+						executionModel: event.executionModel,
+					}),
+				);
 
 				await env.internal.fetch("http://internal/logs/ingest", {
 					method: "POST",
