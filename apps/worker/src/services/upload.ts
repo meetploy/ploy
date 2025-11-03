@@ -111,7 +111,10 @@ async function uploadDirectory(
 	for (const entry of entries) {
 		const fullPath = join(dirPath, entry.name);
 
-		if (entry.isDirectory()) {
+		// Use stat to properly handle symlinks
+		const stats = await stat(fullPath);
+
+		if (stats.isDirectory()) {
 			uploadedCount += await uploadDirectory(
 				s3Client,
 				bucket,
@@ -119,7 +122,7 @@ async function uploadDirectory(
 				fullPath,
 				baseDir,
 			);
-		} else {
+		} else if (stats.isFile()) {
 			const relativePath = relative(baseDir, fullPath);
 			const s3Key = join(prefix, relativePath).replace(/\\/g, "/");
 			const contentType = getContentType(fullPath);
