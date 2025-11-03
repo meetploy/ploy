@@ -6,6 +6,8 @@ import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { db, DeploymentLogLevel, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
+import { bundleOutput } from "./bundle.js";
+
 async function addLogEntry(
 	deploymentId: string,
 	level: DeploymentLogLevel,
@@ -162,13 +164,21 @@ export async function uploadToS3(
 			throw new Error(`Output directory does not exist: ${outputDir}`);
 		}
 
+		// Bundle the output before uploading
+		const bundleResult = await bundleOutput(outputDir, projectId, deploymentId);
+		if (!bundleResult.success || !bundleResult.bundlePath) {
+			throw new Error(
+				`Bundling failed: ${bundleResult.error || "Unknown error"}`,
+			);
+		}
+
 		await addLogEntry(
 			deploymentId,
 			DeploymentLogLevel.INFO,
-			"Uploading assets...",
+			"Uploading bundled worker and assets...",
 		);
 
-		logger.info("Uploading assets...", {
+		logger.info("Uploading bundled worker and assets...", {
 			projectId,
 			deploymentId,
 		});
@@ -176,14 +186,38 @@ export async function uploadToS3(
 		const prefix = `sites/${projectId}/${deploymentId}`;
 
 		const uploadStartTime = Date.now();
+		let uploadedFiles = 0;
 
-		const uploadedFiles = await uploadDirectory(
+		// Upload the bundled worker.js file
+		const workerKey = `${prefix}/worker.js`;
+		await uploadFile(
 			s3Client,
 			bucket,
-			prefix,
-			outputDir,
-			outputDir,
+			workerKey,
+			bundleResult.bundlePath,
+			"application/javascript",
 		);
+		uploadedFiles++;
+
+		logger.info("Uploaded bundled worker", { key: workerKey });
+
+		// Upload assets directory if it exists
+		const assetsDir = join(outputDir, "assets");
+		try {
+			await stat(assetsDir);
+			const assetsPrefix = `${prefix}/assets`;
+			const assetsCount = await uploadDirectory(
+				s3Client,
+				bucket,
+				assetsPrefix,
+				assetsDir,
+				assetsDir,
+			);
+			uploadedFiles += assetsCount;
+			logger.info("Uploaded assets", { count: assetsCount });
+		} catch {
+			logger.info("No assets directory found, skipping assets upload");
+		}
 
 		const uploadDuration = Date.now() - uploadStartTime;
 		logger.info("S3 upload command completed", {

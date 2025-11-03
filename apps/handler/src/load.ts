@@ -24,11 +24,6 @@ interface FilesBinding {
 	fetch: (url: string, init?: RequestInit) => Promise<Response>;
 }
 
-interface DirectoryEntry {
-	name: string;
-	type: "file" | "directory";
-}
-
 export interface S3Config {
 	bucket: string;
 	endpoint?: string;
@@ -115,59 +110,30 @@ async function loadModulesFromS3(
 
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
 
-	let objects;
+	// Load the bundled worker.js file directly
+	const workerKey = `${prefix}worker.js`;
+
 	try {
-		objects = await s3Client.listObjects("/", prefix);
+		const content = await s3Client.getObject(workerKey);
+
+		if (!content) {
+			throw new Error(`Worker file not found at ${workerKey}`);
+		}
+
+		modules[workerKey] = { js: content };
 	} catch (error) {
 		// eslint-disable-next-line no-console
 		console.error(
-			"listObjects error:",
+			"Failed to load worker.js:",
 			error,
 			"message:",
 			(error as Error)?.message,
 			"stack:",
 			(error as Error)?.stack,
 		);
-		throw error;
-	}
-
-	if (!objects || objects.length === 0) {
-		throw new Error(`No modules found in S3 bucket at ${prefix}`);
-	}
-
-	for (const obj of objects) {
-		if (!obj.Key) {
-			continue;
-		}
-
-		const fileName = obj.Key.substring(prefix.length);
-
-		if (
-			fileName.startsWith("assets/") ||
-			fileName.startsWith("node_modules/")
-		) {
-			continue;
-		}
-
-		if (
-			fileName.endsWith(".js") ||
-			fileName.endsWith(".mjs") ||
-			fileName.endsWith(".cjs")
-		) {
-			const content = await s3Client.getObject(obj.Key);
-
-			if (content) {
-				if (obj.Key.endsWith(".cjs")) {
-					modules[obj.Key] = { cjs: content };
-				} else if (obj.Key.endsWith(".js") || obj.Key.endsWith(".mjs")) {
-					modules[obj.Key] = { js: content };
-				}
-			}
-		}
-	}
-
-	if (Object.keys(modules).length === 0) {
-		throw new Error(`No modules found in S3 bucket at ${prefix}`);
+		throw new Error(
+			`Failed to load bundled worker: ${(error as Error)?.message || error}`,
+		);
 	}
 
 	return modules;
@@ -179,50 +145,22 @@ async function loadModulesFromFilesBinding(
 ): Promise<Record<string, { js?: string; cjs?: string }>> {
 	const modules: Record<string, { js?: string; cjs?: string }> = {};
 
-	async function walkDirectory(dirPath: string): Promise<void> {
-		const response = await filesBinding.fetch("http://dummy/" + dirPath);
+	// Load the bundled worker.js file directly
+	const workerPath = `${basePath}worker.js`;
+	const fileResponse = await filesBinding.fetch("http://dummy/" + workerPath);
 
-		if (!response.ok) {
-			return;
-		}
-
-		const entries = (await response.json()) as DirectoryEntry[];
-
-		for (const entry of entries) {
-			if (entry.name === "assets" || entry.name === "node_modules") {
-				continue;
-			}
-
-			const fullPath = dirPath ? `${dirPath}${entry.name}` : entry.name;
-
-			if (entry.type === "directory") {
-				await walkDirectory(fullPath + "/");
-			} else if (entry.type === "file") {
-				const fileResponse = await filesBinding.fetch(
-					"http://dummy/" + fullPath,
-				);
-				if (fileResponse.ok) {
-					const content = await fileResponse.text();
-
-					let modulePath = fullPath.startsWith("/")
-						? fullPath.substring(1)
-						: fullPath;
-
-					if (fullPath.endsWith(".cjs")) {
-						modules[modulePath] = { cjs: content };
-					} else if (fullPath.endsWith(".js") || fullPath.endsWith(".mjs")) {
-						modules[modulePath] = { js: content };
-					}
-				}
-			}
-		}
+	if (!fileResponse.ok) {
+		throw new Error(
+			`Failed to load bundled worker at ${workerPath}: ${fileResponse.status} ${fileResponse.statusText}`,
+		);
 	}
 
-	await walkDirectory(basePath);
+	const content = await fileResponse.text();
+	const modulePath = workerPath.startsWith("/")
+		? workerPath.substring(1)
+		: workerPath;
 
-	if (Object.keys(modules).length === 0) {
-		throw new Error(`No modules found in ${basePath}`);
-	}
+	modules[modulePath] = { js: content };
 
 	return modules;
 }

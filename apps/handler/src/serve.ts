@@ -247,15 +247,15 @@ export default {
 		let worker = env.loader.get(id, async () => {
 			const modules = await loadModulesFromFiles(env.files, fsDir, env);
 
-			modules["entrypoint.js"] = {
-				js: `
-					import { createRequire } from "module";
-					globalThis.require = createRequire(process.cwd());
-					import worker from '${fsDir}worker.js';
-					export default {
-						fetch: worker.fetch,
-					}`,
-			};
+			// The bundled worker.js is now loaded directly
+			// Find the worker.js module key
+			const workerKey = Object.keys(modules).find((key) =>
+				key.endsWith("worker.js"),
+			);
+
+			if (!workerKey) {
+				throw new Error("Bundled worker.js not found in modules");
+			}
 
 			return {
 				compatibilityDate: "2025-09-15",
@@ -272,7 +272,7 @@ export default {
 				],
 
 				allowExperimental: true,
-				mainModule: "entrypoint.js",
+				mainModule: workerKey,
 
 				modules,
 
