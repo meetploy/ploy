@@ -28,27 +28,6 @@ async function addLogEntry(
 	}
 }
 
-async function deleteNodeModulesFromDir(dirPath: string): Promise<number> {
-	let deletedCount = 0;
-	const entries = await readdir(dirPath, { withFileTypes: true });
-
-	for (const entry of entries) {
-		const fullPath = join(dirPath, entry.name);
-
-		if (entry.isDirectory()) {
-			if (entry.name === "node_modules") {
-				await rm(fullPath, { recursive: true, force: true });
-				deletedCount++;
-				logger.debug("Deleted node_modules directory", { path: fullPath });
-			} else {
-				deletedCount += await deleteNodeModulesFromDir(fullPath);
-			}
-		}
-	}
-
-	return deletedCount;
-}
-
 interface BuildResult {
 	outputDir: string;
 	success: boolean;
@@ -739,83 +718,6 @@ export default defineCloudflareConfig({});
 						DeploymentLogLevel.INFO,
 						`.open-next directory size: ${openNextSizeOutput}`,
 						openNextDuCommand,
-					);
-				}
-			}
-
-			// Remove node_modules from .open-next directory
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					"Removing node_modules from .open-next...",
-				);
-			}
-
-			logger.info("Removing node_modules from .open-next directory", {
-				outputDir,
-			});
-
-			const deleteStartTime = Date.now();
-			const deletedCount = await deleteNodeModulesFromDir(outputDir);
-			const deleteDuration = Date.now() - deleteStartTime;
-
-			logger.info("Removed node_modules directories from .open-next", {
-				count: deletedCount,
-				duration: `${deleteDuration}ms`,
-			});
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					`Removed ${deletedCount} node_modules directories in ${deleteDuration}ms`,
-				);
-			}
-
-			// Log folder sizes after node_modules removal
-			const nextDuAfterCommand = "du -sh .next";
-			const nextDuAfterResult = await execStream(nextDuAfterCommand, {
-				cwd: workingDir,
-				deploymentId,
-				command: nextDuAfterCommand,
-			});
-
-			if (nextDuAfterResult.exitCode === 0) {
-				const nextSizeAfter = nextDuAfterResult.stdout.trim();
-				logger.info(".next directory size after node_modules removal", {
-					size: nextSizeAfter,
-				});
-
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						DeploymentLogLevel.INFO,
-						`.next directory size after cleanup: ${nextSizeAfter}`,
-						nextDuAfterCommand,
-					);
-				}
-			}
-
-			const openNextDuAfterCommand = "du -sh .open-next";
-			const openNextDuAfterResult = await execStream(openNextDuAfterCommand, {
-				cwd: workingDir,
-				deploymentId,
-				command: openNextDuAfterCommand,
-			});
-
-			if (openNextDuAfterResult.exitCode === 0) {
-				const openNextSizeAfter = openNextDuAfterResult.stdout.trim();
-				logger.info(".open-next directory size after node_modules removal", {
-					size: openNextSizeAfter,
-				});
-
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						DeploymentLogLevel.INFO,
-						`.open-next directory size after cleanup: ${openNextSizeAfter}`,
-						openNextDuAfterCommand,
 					);
 				}
 			}
