@@ -165,10 +165,10 @@ export async function uploadToS3(
 		await addLogEntry(
 			deploymentId,
 			DeploymentLogLevel.INFO,
-			"Uploading assets...",
+			"Uploading worker and assets...",
 		);
 
-		logger.info("Uploading assets...", {
+		logger.info("Uploading worker and assets...", {
 			projectId,
 			deploymentId,
 		});
@@ -176,14 +176,49 @@ export async function uploadToS3(
 		const prefix = `sites/${projectId}/${deploymentId}`;
 
 		const uploadStartTime = Date.now();
+		let uploadedFiles = 0;
 
-		const uploadedFiles = await uploadDirectory(
-			s3Client,
-			bucket,
-			prefix,
-			outputDir,
-			outputDir,
-		);
+		// Upload the worker.js file from dist directory
+		const workerJsPath = join(outputDir, "worker.js");
+		try {
+			await stat(workerJsPath);
+			const workerKey = `${prefix}/worker.js`;
+			await uploadFile(
+				s3Client,
+				bucket,
+				workerKey,
+				workerJsPath,
+				"application/javascript",
+			);
+			uploadedFiles++;
+			logger.info("Uploaded worker.js", { key: workerKey });
+		} catch {
+			throw new Error(`worker.js not found at ${workerJsPath}`);
+		}
+
+		// Upload assets directory if it exists
+		// Note: wrangler doesn't copy assets to dist/, so we need to upload from .open-next/assets
+		// The outputDir is 'dist', so we need to go up one level and look in .open-next/assets
+		const openNextAssetsDir = join(outputDir, "..", ".open-next", "assets");
+		try {
+			await stat(openNextAssetsDir);
+			const assetsPrefix = `${prefix}/assets`;
+			const assetsCount = await uploadDirectory(
+				s3Client,
+				bucket,
+				assetsPrefix,
+				openNextAssetsDir,
+				openNextAssetsDir,
+			);
+			uploadedFiles += assetsCount;
+			logger.info("Uploaded assets from .open-next/assets", {
+				count: assetsCount,
+			});
+		} catch {
+			logger.info(
+				"No .open-next/assets directory found, skipping assets upload",
+			);
+		}
 
 		const uploadDuration = Date.now() - uploadStartTime;
 		logger.info("S3 upload command completed", {

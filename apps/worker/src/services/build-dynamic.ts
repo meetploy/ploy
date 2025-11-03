@@ -698,53 +698,129 @@ export default defineCloudflareConfig({});
 				);
 			}
 
-			outputDir = join(workingDir, ".open-next");
+			// Run wrangler build to bundle the worker
+			const wranglerBuildCommand =
+				packageManager.name === "npm"
+					? "npx wrangler build"
+					: packageManager.name === "yarn"
+						? "yarn wrangler build"
+						: "pnpm wrangler build";
 
-			// Log .open-next directory size
-			const openNextDuCommand = "du -sh .open-next";
-			const openNextDuResult = await execStream(openNextDuCommand, {
-				cwd: workingDir,
-				deploymentId,
-				command: openNextDuCommand,
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					"Running wrangler build to bundle worker...",
+				);
+			}
+
+			logger.info("Running wrangler build", {
+				packageManager: packageManager.name,
 			});
 
-			if (openNextDuResult.exitCode === 0) {
-				const openNextSizeOutput = openNextDuResult.stdout.trim();
-				logger.info(".open-next directory size", { size: openNextSizeOutput });
+			const wranglerBuildStartTime = Date.now();
+			const wranglerBuildResult = await execStream(wranglerBuildCommand, {
+				cwd: workingDir,
+				env: {
+					...(environmentVariables || {}),
+					NODE_ENV: "production",
+				},
+				deploymentId,
+				command: wranglerBuildCommand,
+			});
+
+			if (wranglerBuildResult.exitCode !== 0) {
+				throw new Error(`Wrangler build failed: ${wranglerBuildResult.stderr}`);
+			}
+
+			const wranglerBuildDuration = Date.now() - wranglerBuildStartTime;
+			logger.info("Wrangler build completed");
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					`Wrangler build completed in ${wranglerBuildDuration}ms`,
+					wranglerBuildCommand,
+				);
+			}
+
+			outputDir = join(workingDir, "dist");
+
+			// Log dist directory size
+			const distDuCommand = "du -sh dist";
+			const distDuResult = await execStream(distDuCommand, {
+				cwd: workingDir,
+				deploymentId,
+				command: distDuCommand,
+			});
+
+			if (distDuResult.exitCode === 0) {
+				const distSizeOutput = distDuResult.stdout.trim();
+				logger.info("dist directory size", { size: distSizeOutput });
 
 				if (deploymentId) {
 					await addLogEntry(
 						deploymentId,
 						DeploymentLogLevel.INFO,
-						`.open-next directory size: ${openNextSizeOutput}`,
-						openNextDuCommand,
+						`dist directory size: ${distSizeOutput}`,
+						distDuCommand,
 					);
 				}
 			}
 
 			try {
 				await access(outputDir);
-				const openNextContents = await readdir(outputDir);
-				logger.info(".open-next directory contents", {
+				const distContents = await readdir(outputDir);
+				logger.info("dist directory contents", {
 					outputDir,
-					contents: openNextContents,
-					count: openNextContents.length,
+					contents: distContents,
+					count: distContents.length,
 				});
 
 				if (deploymentId) {
 					await addLogEntry(
 						deploymentId,
 						DeploymentLogLevel.INFO,
-						`.open-next directory contains ${openNextContents.length} items: ${openNextContents.join(", ")}`,
+						`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
 					);
+				}
+
+				// Check assets directory
+				const assetsDir = join(outputDir, "assets");
+				try {
+					await access(assetsDir);
+					const assetsContents = await readdir(assetsDir);
+					logger.info("dist/assets directory contents", {
+						assetsDir,
+						contents: assetsContents.slice(0, 20), // First 20 items
+						count: assetsContents.length,
+					});
+
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.INFO,
+							`dist/assets directory contains ${assetsContents.length} items`,
+						);
+					}
+				} catch {
+					logger.warn("dist/assets directory not found");
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.WARNING,
+							"dist/assets directory not found - assets may not be available",
+						);
+					}
 				}
 			} catch (error) {
 				logger.error(
-					".open-next directory not found or not accessible",
+					"dist directory not found or not accessible",
 					error instanceof Error ? error : new Error(String(error)),
 				);
 				throw new Error(
-					`.open-next output directory not found at ${outputDir}: ${error}`,
+					`dist output directory not found at ${outputDir}: ${error}`,
 				);
 			}
 		} else {
@@ -865,6 +941,7 @@ export async function cleanupDynamicBuildDirectory(
 ): Promise<void> {
 	try {
 		const tempDir = outputDir
+			.replace("/dist", "")
 			.replace("/.open-next", "")
 			.replace("/out", "")
 			.replace("/project", "");
