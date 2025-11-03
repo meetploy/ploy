@@ -228,6 +228,37 @@ async function cloneOrUpdateRepository(
 		}
 	}
 
+	// Discard local changes before checkout to avoid conflicts
+	if (dirExists) {
+		const resetBeforeCheckoutResult = await execStream(
+			["git", "reset", "--hard", "HEAD"],
+			{
+				cwd: destDir,
+			},
+		);
+
+		if (resetBeforeCheckoutResult.exitCode !== 0) {
+			throw new Error(
+				`Failed to reset local changes: ${resetBeforeCheckoutResult.stderr}`,
+			);
+		}
+
+		const cleanBeforeCheckoutResult = await execStream(
+			["git", "clean", "-fd"],
+			{
+				cwd: destDir,
+			},
+		);
+
+		if (cleanBeforeCheckoutResult.exitCode !== 0) {
+			throw new Error(
+				`Failed to clean untracked files: ${cleanBeforeCheckoutResult.stderr}`,
+			);
+		}
+
+		logger.info("Discarded local changes before checkout");
+	}
+
 	// Checkout the specific commit
 	if (deploymentId) {
 		await addLogEntry(
