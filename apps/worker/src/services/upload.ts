@@ -3,29 +3,10 @@ import { join, relative } from "path";
 
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
-import { db, DeploymentLogLevel, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { addLogEntry } from "@/utils/add-log-entry.js";
 
-async function addLogEntry(
-	deploymentId: string,
-	level: DeploymentLogLevel,
-	message: string,
-	command?: string,
-): Promise<void> {
-	try {
-		await db.insert(tables.deploymentLog).values({
-			deploymentId,
-			level,
-			message,
-			command,
-		});
-	} catch (error) {
-		logger.error(
-			"Failed to add log entry",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-	}
-}
+import { DeploymentLogLevel } from "@ploy/db";
+import { logger } from "@ploy/logger";
 
 interface UploadResult {
 	success: boolean;

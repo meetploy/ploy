@@ -1,32 +1,12 @@
 import { access, mkdir, readdir, readFile, rm, writeFile } from "fs/promises";
 import { join } from "path";
 
+import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 import { detectPackageManager } from "@/utils/lockfile-detector.js";
 
 import { db, DeploymentLogLevel, eq, getGitHubToken, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
-
-async function addLogEntry(
-	deploymentId: string,
-	level: DeploymentLogLevel,
-	message: string,
-	command?: string,
-): Promise<void> {
-	try {
-		await db.insert(tables.deploymentLog).values({
-			deploymentId,
-			level,
-			message,
-			command,
-		});
-	} catch (error) {
-		logger.error(
-			"Failed to add log entry",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-	}
-}
 
 interface BuildResult {
 	outputDir: string;
