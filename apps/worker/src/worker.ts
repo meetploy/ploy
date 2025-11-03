@@ -17,7 +17,7 @@ import {
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
 import { constructPloyUrls, getUiUrl } from "@ploy/shared";
-import { updatePrComment } from "@ploy/tools";
+import { createOrUpdateConsolidatedPrComment } from "@ploy/tools";
 
 import {
 	buildDynamic,
@@ -29,6 +29,8 @@ import {
 } from "./services/ploy-config.js";
 import { uploadToS3 } from "./services/upload.js";
 import { killAllActiveProcesses } from "./utils/exec-stream.js";
+
+import type { ProjectDeploymentInfo } from "@ploy/tools";
 
 function createOctokit(auth: string): Octokit {
 	return new Octokit({
@@ -103,6 +105,128 @@ async function createCommitStatus(
 			error instanceof Error ? error : new Error(String(error)),
 		);
 		throw error;
+	}
+}
+
+async function updateConsolidatedPrCommentForCommit(
+	appOctokit: Octokit,
+	repositoryId: string,
+	commitSha: string,
+	branch: string,
+): Promise<void> {
+	try {
+		// Get repository info
+		const [repository] = await db
+			.select()
+			.from(tables.repository)
+			.where(eq(tables.repository.id, repositoryId))
+			.limit(1);
+
+		if (!repository) {
+			logger.warn("Repository not found for PR comment update", {
+				repositoryId,
+			});
+			return;
+		}
+
+		const [owner, repo] = repository.fullName.split("/");
+
+		// Find all deployments for this commit across all projects
+		const deployments = await db.query.deployment.findMany({
+			where: {
+				commitSha: { eq: commitSha },
+				branch: { eq: branch },
+			},
+			with: {
+				project: true,
+			},
+		});
+
+		if (deployments.length === 0) {
+			logger.debug("No deployments found for PR comment update", {
+				repositoryId,
+				commitSha,
+				branch,
+			});
+			return;
+		}
+
+		// Check if any deployment has a PR number
+		const prNumber = deployments.find((d) => d.prNumber)?.prNumber;
+		if (!prNumber) {
+			logger.debug("No PR number found for deployments", {
+				repositoryId,
+				commitSha,
+				branch,
+			});
+			return;
+		}
+
+		// Build project deployment info array
+		const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+		const shortCommitSha = commitSha.substring(0, 7);
+		const uiUrl = getUiUrl(logger);
+
+		const projectDeployments: ProjectDeploymentInfo[] = deployments
+			.filter((d) => d.project.deploymentUrl) // Only include projects with deployment URLs
+			.map((d) => {
+				const branchPreviewUrl = `${d.project.deploymentUrl}---${d.sanitizedBranch}.${customDomainSuffix}`;
+				const shaPreviewUrl = `${d.project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+				const deploymentPageUrl = `${uiUrl}/dashboard/${d.project.organizationId}/${d.project.id}/deployments/${d.id}`;
+
+				let state: "pending" | "success" | "failure";
+				if (d.status === DeploymentStatus.SUCCESS) {
+					state = "success";
+				} else if (d.status === DeploymentStatus.FAILURE) {
+					state = "failure";
+				} else {
+					state = "pending";
+				}
+
+				return {
+					projectName: d.project.name,
+					state,
+					branchPreviewUrl,
+					shaPreviewUrl,
+					deploymentPageUrl,
+					deploymentId: d.id,
+				};
+			});
+
+		if (projectDeployments.length === 0) {
+			logger.warn("No valid project deployments found for PR comment", {
+				repositoryId,
+				commitSha,
+				branch,
+			});
+			return;
+		}
+
+		// Update the consolidated PR comment
+		await createOrUpdateConsolidatedPrComment(
+			appOctokit,
+			owner,
+			repo,
+			prNumber,
+			repositoryId,
+			branch,
+			commitSha,
+			projectDeployments,
+		);
+
+		logger.info("Updated consolidated PR comment", {
+			repositoryId,
+			commitSha,
+			branch,
+			prNumber,
+			projectCount: projectDeployments.length,
+		});
+	} catch (error) {
+		logger.error(
+			"Failed to update consolidated PR comment",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		// Don't throw - PR comment update failures shouldn't fail the deployment
 	}
 }
 
@@ -941,23 +1065,12 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			);
 		}
 
-		// Update PR comment if exists
-		const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-		const shortCommitSha = commitSha.substring(0, 7);
-		const branchPreviewUrl = `${deployment.project.deploymentUrl}---${deployment.branch}.${customDomainSuffix}`;
-		const shaPreviewUrl = `${deployment.project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-		const uiUrl = getUiUrl(logger);
-		const deploymentPageUrl = `${uiUrl}/dashboard/${deployment.project.organizationId}/${deployment.project.id}/deployments/${deploymentId}`;
-
-		await updatePrComment(
+		// Update consolidated PR comment with all deployments for this commit
+		await updateConsolidatedPrCommentForCommit(
 			appOctokit,
-			owner,
-			repo,
-			deploymentId,
-			"success",
-			branchPreviewUrl,
-			shaPreviewUrl,
-			deploymentPageUrl,
+			repositoryId,
+			commitSha,
+			deployment.branch,
 		);
 
 		logger.info("Deployment job completed successfully", {
@@ -1046,34 +1159,14 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 						);
 					}
 
-					// Update PR comment if exists
+					// Update consolidated PR comment with all deployments for this commit
 					if (failedDeployment) {
-						const [project] = await db
-							.select()
-							.from(tables.project)
-							.where(eq(tables.project.id, failedDeployment.projectId))
-							.limit(1);
-
-						if (project) {
-							const customDomainSuffix =
-								process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-							const shortCommitSha = commitSha.substring(0, 7);
-							const branchPreviewUrl = `${project.deploymentUrl}---${failedDeployment.branch}.${customDomainSuffix}`;
-							const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-							const uiUrl = getUiUrl(logger);
-							const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
-
-							await updatePrComment(
-								appOctokit,
-								owner,
-								repo,
-								deploymentId,
-								"failure",
-								branchPreviewUrl,
-								shaPreviewUrl,
-								deploymentPageUrl,
-							);
-						}
+						await updateConsolidatedPrCommentForCommit(
+							appOctokit,
+							repositoryId,
+							commitSha,
+							failedDeployment.branch,
+						);
 					}
 				}
 			}
