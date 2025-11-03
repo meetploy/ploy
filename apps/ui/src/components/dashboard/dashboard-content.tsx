@@ -110,13 +110,13 @@ export function DashboardContent({
 		{
 			params: {
 				query: {
-					repositoryId: repositoryId || "",
+					projectId: projectId || "",
 					limit: "3",
 				},
 			},
 		},
 		{
-			enabled: !!repositoryId,
+			enabled: !!projectId,
 			refetchInterval: 5000,
 		},
 	);

@@ -76,7 +76,7 @@ export default async function Dashboard({ params }: DashboardPageProps) {
 			}>("GET", "/deployments", {
 				params: {
 					query: {
-						repositoryId,
+						projectId,
 						limit: "3",
 					},
 				},

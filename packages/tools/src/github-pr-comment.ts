@@ -20,6 +20,15 @@ function generateLockId(
 
 export type PrCommentState = "pending" | "success" | "failure";
 
+export interface ProjectDeploymentInfo {
+	projectName: string;
+	state: PrCommentState;
+	branchPreviewUrl: string;
+	shaPreviewUrl: string;
+	deploymentPageUrl?: string;
+	deploymentId: string;
+}
+
 export function formatPrCommentBody(
 	state: PrCommentState,
 	branchPreviewUrl: string,
@@ -56,6 +65,76 @@ export function formatPrCommentBody(
 ${deploymentPageLink}
 ---
 *Deployed with [Ploy](https://meetploy.com)*`;
+}
+
+export function formatConsolidatedPrCommentBody(
+	projects: ProjectDeploymentInfo[],
+): string {
+	if (projects.length === 0) {
+		return "";
+	}
+
+	// Determine overall status
+	const allSuccess = projects.every((p) => p.state === "success");
+	const anyFailure = projects.some((p) => p.state === "failure");
+	const allPending = projects.every((p) => p.state === "pending");
+
+	let overallEmoji: string;
+	let overallStatus: string;
+
+	if (allSuccess) {
+		overallEmoji = "✅";
+		overallStatus = "All deployments successful!";
+	} else if (anyFailure) {
+		overallEmoji = "❌";
+		overallStatus = "Some deployments failed";
+	} else if (allPending) {
+		overallEmoji = "🚀";
+		overallStatus = "Deploying previews...";
+	} else {
+		overallEmoji = "⏳";
+		overallStatus = "Deployments in progress...";
+	}
+
+	let body = `## ${overallEmoji} ${overallStatus}\n\n`;
+
+	if (projects.length === 1) {
+		const project = projects[0];
+		body += `### Preview URLs\n`;
+		body += `- **Branch Preview:** [${project.branchPreviewUrl}](https://${project.branchPreviewUrl})\n`;
+		body += `- **Commit Preview:** [${project.shaPreviewUrl}](https://${project.shaPreviewUrl})\n`;
+		if (project.deploymentPageUrl) {
+			body += `- **Deployment Page:** [View on Ploy](${project.deploymentPageUrl})\n`;
+		}
+	} else {
+		body += `### Projects (${projects.length})\n\n`;
+		for (const project of projects) {
+			let emoji: string;
+			switch (project.state) {
+				case "pending":
+					emoji = "🚀";
+					break;
+				case "success":
+					emoji = "✅";
+					break;
+				case "failure":
+					emoji = "❌";
+					break;
+			}
+
+			body += `#### ${emoji} ${project.projectName}\n`;
+			body += `- **Branch Preview:** [${project.branchPreviewUrl}](https://${project.branchPreviewUrl})\n`;
+			body += `- **Commit Preview:** [${project.shaPreviewUrl}](https://${project.shaPreviewUrl})\n`;
+			if (project.deploymentPageUrl) {
+				body += `- **Deployment Page:** [View on Ploy](${project.deploymentPageUrl})\n`;
+			}
+			body += `\n`;
+		}
+	}
+
+	body += `---\n*Deployed with [Ploy](https://meetploy.com)*`;
+
+	return body;
 }
 
 export async function updatePrComment(
@@ -200,6 +279,104 @@ export async function createOrUpdatePrComment(
 	} catch (error) {
 		logger.error(
 			"Failed to create/update PR comment",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
+
+export async function createOrUpdateConsolidatedPrComment(
+	octokit: Octokit,
+	owner: string,
+	repo: string,
+	prNumber: number,
+	repositoryId: string,
+	branch: string,
+	commitSha: string,
+	projects: ProjectDeploymentInfo[],
+): Promise<void> {
+	const lockId = generateLockId(repositoryId, prNumber, branch);
+
+	try {
+		await db.execute(sql`SELECT pg_advisory_lock(${lockId})`);
+
+		try {
+			const body = formatConsolidatedPrCommentBody(projects);
+
+			if (!body) {
+				logger.warn("No body generated for PR comment", {
+					repositoryId,
+					prNumber,
+					branch,
+					projectCount: projects.length,
+				});
+				return;
+			}
+
+			const existingComment = await db.query.githubPrComment.findFirst({
+				where: {
+					repositoryId: { eq: repositoryId },
+					prNumber: { eq: prNumber },
+					branch: { eq: branch },
+				},
+			});
+
+			if (existingComment) {
+				await octokit.rest.issues.updateComment({
+					owner,
+					repo,
+					comment_id: existingComment.commentId,
+					body,
+				});
+
+				// Update with the first deployment ID (maintaining DB constraint)
+				await db
+					.update(tables.githubPrComment)
+					.set({
+						deploymentId: projects[0].deploymentId,
+						commitSha,
+						updatedAt: new Date(),
+					})
+					.where(eq(tables.githubPrComment.id, existingComment.id));
+
+				logger.info("Updated consolidated PR comment", {
+					owner,
+					repo,
+					prNumber,
+					commentId: existingComment.commentId,
+					projectCount: projects.length,
+				});
+			} else {
+				const { data: comment } = await octokit.rest.issues.createComment({
+					owner,
+					repo,
+					issue_number: prNumber,
+					body,
+				});
+
+				// Store with the first deployment ID (maintaining DB constraint)
+				await db.insert(tables.githubPrComment).values({
+					deploymentId: projects[0].deploymentId,
+					repositoryId,
+					prNumber,
+					commentId: comment.id,
+					branch,
+					commitSha,
+				});
+
+				logger.info("Created consolidated PR comment", {
+					owner,
+					repo,
+					prNumber,
+					commentId: comment.id,
+					projectCount: projects.length,
+				});
+			}
+		} finally {
+			await db.execute(sql`SELECT pg_advisory_unlock(${lockId})`);
+		}
+	} catch (error) {
+		logger.error(
+			"Failed to create/update consolidated PR comment",
 			error instanceof Error ? error : new Error(String(error)),
 		);
 	}
