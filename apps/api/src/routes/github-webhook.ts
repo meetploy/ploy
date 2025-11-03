@@ -17,7 +17,7 @@ import {
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
 import { getUiUrl, sanitizeBranchForUrl } from "@ploy/shared";
-import { createOrUpdatePrComment } from "@ploy/tools";
+import { createOrUpdateConsolidatedPrComment } from "@ploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
 import type {
@@ -27,6 +27,7 @@ import type {
 	PushEvent,
 	RepositoryEvent,
 } from "@octokit/webhooks-types";
+import type { ProjectDeploymentInfo } from "@ploy/tools";
 
 const webhooks = new Webhooks({
 	secret: process.env.GITHUB_WEBHOOK_SECRET || "your-webhook-secret",
@@ -678,6 +679,8 @@ githubWebhook.post("/webhook", async (c) => {
 
 					// Create deployments for each project
 					let statusCheckCreated = false;
+					const projectDeployments: ProjectDeploymentInfo[] = [];
+
 					for (const project of projects) {
 						if (!project.deploymentUrl) {
 							logger.warn("Project missing deployment URL, skipping", {
@@ -713,7 +716,8 @@ githubWebhook.post("/webhook", async (c) => {
 								statusCheckCreated = true;
 							}
 
-							if (prNumber) {
+							// Collect project deployment info for consolidated PR comment
+							if (prNumber && deploymentId) {
 								const customDomainSuffix =
 									process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
 								const shortCommitSha = commitSha.substring(0, 7);
@@ -723,20 +727,14 @@ githubWebhook.post("/webhook", async (c) => {
 								const uiUrl = getUiUrl(logger);
 								const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deploymentId}`;
 
-								await createOrUpdatePrComment(
-									appOctokit,
-									owner,
-									repo,
-									prNumber,
-									repositoryId,
-									deploymentId,
-									branch,
-									commitSha,
-									"pending",
+								projectDeployments.push({
+									projectName: project.name,
+									state: "pending",
 									branchPreviewUrl,
 									shaPreviewUrl,
 									deploymentPageUrl,
-								);
+									deploymentId,
+								});
 							}
 
 							logger.info("Deployment created for project", {
@@ -780,6 +778,20 @@ githubWebhook.post("/webhook", async (c) => {
 								}
 							}
 						}
+					}
+
+					// Create consolidated PR comment after all deployments are created
+					if (prNumber && projectDeployments.length > 0) {
+						await createOrUpdateConsolidatedPrComment(
+							appOctokit,
+							owner,
+							repo,
+							prNumber,
+							repositoryId,
+							branch,
+							commitSha,
+							projectDeployments,
+						);
 					}
 				}
 				break;
@@ -887,6 +899,8 @@ githubWebhook.post("/webhook", async (c) => {
 				}
 
 				// Process PR comment updates for each project
+				const projectDeployments: ProjectDeploymentInfo[] = [];
+
 				for (const project of projects) {
 					if (!project.deploymentUrl) {
 						logger.warn("Project missing deployment URL, skipping", {
@@ -945,33 +959,24 @@ githubWebhook.post("/webhook", async (c) => {
 							state = "pending";
 						}
 
-						await createOrUpdatePrComment(
-							appOctokit,
-							owner,
-							repo,
-							prNumber,
-							repositoryId,
-							existingDeployment.id,
-							branch,
-							commitSha,
+						projectDeployments.push({
+							projectName: project.name,
 							state,
 							branchPreviewUrl,
 							shaPreviewUrl,
 							deploymentPageUrl,
-						);
+							deploymentId: existingDeployment.id,
+						});
 
-						logger.info(
-							"Created PR comment for existing deployment on PR opened/reopened/synchronize",
-							{
-								repositoryId,
-								projectId: project.id,
-								prNumber,
-								deploymentId: existingDeployment.id,
-								branch,
-								commitSha,
-								state,
-							},
-						);
+						logger.info("Found deployment for PR opened/reopened/synchronize", {
+							repositoryId,
+							projectId: project.id,
+							prNumber,
+							deploymentId: existingDeployment.id,
+							branch,
+							commitSha,
+							state,
+						});
 					} else {
 						logger.debug(
 							"No existing deployment found for PR opened/reopened/synchronize event",
@@ -984,6 +989,20 @@ githubWebhook.post("/webhook", async (c) => {
 							},
 						);
 					}
+				}
+
+				// Create consolidated PR comment after collecting all deployments
+				if (projectDeployments.length > 0) {
+					await createOrUpdateConsolidatedPrComment(
+						appOctokit,
+						owner,
+						repo,
+						prNumber,
+						repositoryId,
+						branch,
+						commitSha,
+						projectDeployments,
+					);
 				}
 				break;
 			}
