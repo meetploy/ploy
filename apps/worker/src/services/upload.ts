@@ -6,8 +6,6 @@ import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { db, DeploymentLogLevel, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
-import { bundleOutput } from "./bundle.js";
-
 async function addLogEntry(
 	deploymentId: string,
 	level: DeploymentLogLevel,
@@ -164,21 +162,13 @@ export async function uploadToS3(
 			throw new Error(`Output directory does not exist: ${outputDir}`);
 		}
 
-		// Bundle the output before uploading
-		const bundleResult = await bundleOutput(outputDir, projectId, deploymentId);
-		if (!bundleResult.success || !bundleResult.bundlePath) {
-			throw new Error(
-				`Bundling failed: ${bundleResult.error || "Unknown error"}`,
-			);
-		}
-
 		await addLogEntry(
 			deploymentId,
 			DeploymentLogLevel.INFO,
-			"Uploading bundled worker and assets...",
+			"Uploading worker and assets...",
 		);
 
-		logger.info("Uploading bundled worker and assets...", {
+		logger.info("Uploading worker and assets...", {
 			projectId,
 			deploymentId,
 		});
@@ -188,18 +178,23 @@ export async function uploadToS3(
 		const uploadStartTime = Date.now();
 		let uploadedFiles = 0;
 
-		// Upload the bundled worker.js file
-		const workerKey = `${prefix}/worker.js`;
-		await uploadFile(
-			s3Client,
-			bucket,
-			workerKey,
-			bundleResult.bundlePath,
-			"application/javascript",
-		);
-		uploadedFiles++;
-
-		logger.info("Uploaded bundled worker", { key: workerKey });
+		// Upload the worker.js file from dist directory
+		const workerJsPath = join(outputDir, "worker.js");
+		try {
+			await stat(workerJsPath);
+			const workerKey = `${prefix}/worker.js`;
+			await uploadFile(
+				s3Client,
+				bucket,
+				workerKey,
+				workerJsPath,
+				"application/javascript",
+			);
+			uploadedFiles++;
+			logger.info("Uploaded worker.js", { key: workerKey });
+		} catch {
+			throw new Error(`worker.js not found at ${workerJsPath}`);
+		}
 
 		// Upload assets directory if it exists
 		const assetsDir = join(outputDir, "assets");

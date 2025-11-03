@@ -553,9 +553,6 @@ importers:
       '@ploy/tools':
         specifier: workspace:*
         version: link:../../packages/tools
-      esbuild:
-        specifier: ^0.24.0
-        version: 0.24.2
       yaml:
         specifier: 2.8.1
         version: 2.8.1

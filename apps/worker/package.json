@@ -31,7 +31,6 @@
 		"@ploy/logger": "workspace:*",
 		"@ploy/shared": "workspace:*",
 		"@ploy/tools": "workspace:*",
-		"esbuild": "^0.24.0",
 		"yaml": "2.8.1",
 		"zod": "3.25.75"
 	}
