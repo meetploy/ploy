@@ -244,10 +244,19 @@ async function performDeployment(
 		throw new Error(`Repository not found: ${repositoryId}`);
 	}
 
-	// Get GitHub token for the user
-	const token = await getGitHubToken(repository.userId);
+	// Try to get GitHub App installation token first, fall back to user token
+	let token = await getGitHubAppInstallationToken(repositoryId);
 	if (!token) {
-		throw new Error("No GitHub token found for user");
+		logger.warn(
+			"No GitHub App installation token available, falling back to user token",
+			{
+				repositoryId,
+			},
+		);
+		token = await getGitHubToken(repository.userId);
+		if (!token) {
+			throw new Error("No GitHub token found for user");
+		}
 	}
 
 	const octokit = createOctokit(token);

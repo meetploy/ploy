@@ -4,7 +4,14 @@ import { join } from "path";
 import { execStream } from "@/utils/exec-stream.js";
 import { detectPackageManager } from "@/utils/lockfile-detector.js";
 
-import { db, DeploymentLogLevel, eq, getGitHubToken, tables } from "@ploy/db";
+import {
+	db,
+	DeploymentLogLevel,
+	eq,
+	getGitHubAppInstallationToken,
+	getGitHubToken,
+	tables,
+} from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 async function addLogEntry(
@@ -404,9 +411,19 @@ export async function buildDynamic(
 			throw new Error(`Repository not found: ${repositoryId}`);
 		}
 
-		const token = await getGitHubToken(repository.userId);
+		// Try to get GitHub App installation token first, fall back to user token
+		let token = await getGitHubAppInstallationToken(repositoryId);
 		if (!token) {
-			throw new Error("No GitHub token found for user");
+			logger.warn(
+				"No GitHub App installation token available, falling back to user token",
+				{
+					repositoryId,
+				},
+			);
+			token = await getGitHubToken(repository.userId);
+			if (!token) {
+				throw new Error("No GitHub token found for user");
+			}
 		}
 
 		// Get the deployment to get the branch and commitSha if not provided
