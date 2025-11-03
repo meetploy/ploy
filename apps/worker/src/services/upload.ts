@@ -197,21 +197,27 @@ export async function uploadToS3(
 		}
 
 		// Upload assets directory if it exists
-		const assetsDir = join(outputDir, "assets");
+		// Note: wrangler doesn't copy assets to dist/, so we need to upload from .open-next/assets
+		// The outputDir is 'dist', so we need to go up one level and look in .open-next/assets
+		const openNextAssetsDir = join(outputDir, "..", ".open-next", "assets");
 		try {
-			await stat(assetsDir);
+			await stat(openNextAssetsDir);
 			const assetsPrefix = `${prefix}/assets`;
 			const assetsCount = await uploadDirectory(
 				s3Client,
 				bucket,
 				assetsPrefix,
-				assetsDir,
-				assetsDir,
+				openNextAssetsDir,
+				openNextAssetsDir,
 			);
 			uploadedFiles += assetsCount;
-			logger.info("Uploaded assets", { count: assetsCount });
+			logger.info("Uploaded assets from .open-next/assets", {
+				count: assetsCount,
+			});
 		} catch {
-			logger.info("No assets directory found, skipping assets upload");
+			logger.info(
+				"No .open-next/assets directory found, skipping assets upload",
+			);
 		}
 
 		const uploadDuration = Date.now() - uploadStartTime;

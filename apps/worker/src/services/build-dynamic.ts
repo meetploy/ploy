@@ -785,6 +785,35 @@ export default defineCloudflareConfig({});
 						`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
 					);
 				}
+
+				// Check assets directory
+				const assetsDir = join(outputDir, "assets");
+				try {
+					await access(assetsDir);
+					const assetsContents = await readdir(assetsDir);
+					logger.info("dist/assets directory contents", {
+						assetsDir,
+						contents: assetsContents.slice(0, 20), // First 20 items
+						count: assetsContents.length,
+					});
+
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.INFO,
+							`dist/assets directory contains ${assetsContents.length} items`,
+						);
+					}
+				} catch {
+					logger.warn("dist/assets directory not found");
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.WARNING,
+							"dist/assets directory not found - assets may not be available",
+						);
+					}
+				}
 			} catch (error) {
 				logger.error(
 					"dist directory not found or not accessible",
