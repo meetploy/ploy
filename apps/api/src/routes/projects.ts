@@ -859,24 +859,6 @@ projects.openapi(createProject, async (c) => {
 		}
 	}
 
-	// Check if a project already exists for this repository
-	const existingProject = await db.query.project.findFirst({
-		where: {
-			repositoryId: {
-				eq: repository.id,
-			},
-			status: {
-				ne: ProjectStatus.DELETED,
-			},
-		},
-	});
-
-	if (existingProject) {
-		throw new HTTPException(409, {
-			message: "A project already exists for this repository",
-		});
-	}
-
 	// Check project limits based on plan
 	const existingProjects = await db.query.project.findMany({
 		where: {

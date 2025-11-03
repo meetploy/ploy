@@ -14,6 +14,7 @@ import { BuildCommandSettingsRsc } from "./_components/build-command-settings-rs
 import { DefaultBranchSettingsRsc } from "./_components/default-branch-settings-rsc";
 import { DeploymentUrlSettingsRsc } from "./_components/deployment-url-settings-rsc";
 import { ProjectKindSettingsRsc } from "./_components/project-kind-settings-rsc";
+import { ProjectNameSettingsRsc } from "./_components/project-name-settings-rsc";
 
 export default async function PreferencesPage({
 	params,
@@ -29,6 +30,20 @@ export default async function PreferencesPage({
 					<h2 className="text-3xl font-bold tracking-tight">Preferences</h2>
 				</div>
 				<div className="space-y-6">
+					<Card>
+						<CardHeader>
+							<CardTitle>Project Name</CardTitle>
+							<CardDescription>
+								Change the display name of your project
+							</CardDescription>
+						</CardHeader>
+						<CardContent>
+							<Suspense fallback={<div>Loading...</div>}>
+								<ProjectNameSettingsRsc projectId={projectId} />
+							</Suspense>
+						</CardContent>
+					</Card>
+
 					<Card>
 						<CardHeader>
 							<CardTitle>Deployment URL</CardTitle>

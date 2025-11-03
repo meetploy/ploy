@@ -118,51 +118,46 @@ export async function getSWRCache<T>(
 		return await factory();
 	}
 
+	const cachedValue = await redisClient.get(key);
+
+	if (cachedValue) {
+		const entry: SWRCacheEntry<T> = JSON.parse(cachedValue);
+		const age = (Date.now() - entry.cachedAt) / 1000;
+
+		if (age < options.freshSeconds) {
+			return entry.data;
+		}
+
+		if (age < options.freshSeconds + options.staleSeconds) {
+			if (!inflightRequests.has(key)) {
+				const refreshPromise = refreshSWRCache(
+					key,
+					factory,
+					options.freshSeconds + options.staleSeconds,
+				);
+				inflightRequests.set(key, refreshPromise);
+			}
+			return entry.data;
+		}
+	}
+
+	if (inflightRequests.has(key)) {
+		return await inflightRequests.get(key);
+	}
+
+	const promise = factory();
+	inflightRequests.set(key, promise);
+
 	try {
-		const cachedValue = await redisClient.get(key);
-
-		if (cachedValue) {
-			const entry: SWRCacheEntry<T> = JSON.parse(cachedValue);
-			const age = (Date.now() - entry.cachedAt) / 1000;
-
-			if (age < options.freshSeconds) {
-				return entry.data;
-			}
-
-			if (age < options.freshSeconds + options.staleSeconds) {
-				if (!inflightRequests.has(key)) {
-					const refreshPromise = refreshSWRCache(
-						key,
-						factory,
-						options.freshSeconds + options.staleSeconds,
-					);
-					inflightRequests.set(key, refreshPromise);
-				}
-				return entry.data;
-			}
-		}
-
-		if (inflightRequests.has(key)) {
-			return await inflightRequests.get(key);
-		}
-
-		const promise = factory();
-		inflightRequests.set(key, promise);
-
-		try {
-			const freshData = await promise;
-			await setSWRCache(
-				key,
-				freshData,
-				options.freshSeconds + options.staleSeconds,
-			);
-			return freshData;
-		} finally {
-			inflightRequests.delete(key);
-		}
-	} catch (error) {
-		logger.error("Error in SWR cache:", error as Error);
-		return await factory();
+		const freshData = await promise;
+		await setSWRCache(
+			key,
+			freshData,
+			options.freshSeconds + options.staleSeconds,
+		);
+		return freshData;
+	} finally {
+		inflightRequests.delete(key);
 	}
 }
 
