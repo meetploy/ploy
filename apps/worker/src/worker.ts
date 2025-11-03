@@ -168,11 +168,13 @@ async function updateConsolidatedPrCommentForCommit(
 		const uiUrl = getUiUrl(logger);
 
 		const projectDeployments: ProjectDeploymentInfo[] = deployments
-			.filter((d) => d.project.deploymentUrl) // Only include projects with deployment URLs
+			.filter((d) => d.project && d.project.deploymentUrl) // Only include projects with deployment URLs
 			.map((d) => {
-				const branchPreviewUrl = `${d.project.deploymentUrl}---${d.sanitizedBranch}.${customDomainSuffix}`;
-				const shaPreviewUrl = `${d.project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-				const deploymentPageUrl = `${uiUrl}/dashboard/${d.project.organizationId}/${d.project.id}/deployments/${d.id}`;
+				// TypeScript now knows project is not null due to filter above
+				const project = d.project!;
+				const branchPreviewUrl = `${project.deploymentUrl}---${d.sanitizedBranch}.${customDomainSuffix}`;
+				const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+				const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${d.id}`;
 
 				let state: "pending" | "success" | "failure";
 				if (d.status === DeploymentStatus.SUCCESS) {
@@ -184,7 +186,7 @@ async function updateConsolidatedPrCommentForCommit(
 				}
 
 				return {
-					projectName: d.project.name,
+					projectName: project.name,
 					state,
 					branchPreviewUrl,
 					shaPreviewUrl,
