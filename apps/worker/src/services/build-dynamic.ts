@@ -673,11 +673,11 @@ export default defineCloudflareConfig({});
 					}
 				}
 
-
-
 				try {
 					await access(outputDir);
+
 					const openNextContents = await readdir(outputDir);
+
 					logger.info(".open-next directory contents", {
 						outputDir,
 						contents: openNextContents,
@@ -720,6 +720,7 @@ export default defineCloudflareConfig({});
 				});
 
 				// Verify output directory exists
+
 				try {
 					await access(outputDir);
 					const workerContents = await readdir(outputDir);
