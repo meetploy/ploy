@@ -40,6 +40,7 @@ export const BaseDirectorySettingsRsc = async ({
 			projectId={projectId}
 			currentBaseDirectory={projectData.project.baseDirectory || ""}
 			currentInstallBase={projectData.project.installBase || ""}
+			currentOutputDirectory={projectData.project.outputDirectory || ""}
 		/>
 	);
 };

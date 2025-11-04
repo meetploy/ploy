@@ -55,6 +55,7 @@ const projectSchema = z.object({
 	monorepo: z.boolean(),
 	baseDirectory: z.string().nullable(),
 	installBase: z.string().nullable(),
+	outputDirectory: z.string().nullable(),
 	buildCommand: z.string().nullable(),
 	buildCommandInInstallBase: z.boolean(),
 });
@@ -329,6 +330,7 @@ const updateProjectBaseDirectories = createRoute({
 					schema: z.object({
 						baseDirectory: z.string().optional(),
 						installBase: z.string().optional(),
+						outputDirectory: z.string().optional(),
 					}),
 				},
 			},
@@ -378,7 +380,7 @@ projects.openapi(updateProjectBaseDirectories, async (c) => {
 	}
 
 	const { id } = c.req.param();
-	const { baseDirectory, installBase } = c.req.valid("json");
+	const { baseDirectory, installBase, outputDirectory } = c.req.valid("json");
 
 	const userOrgs = await db.query.userOrganization.findMany({
 		where: {
@@ -418,6 +420,10 @@ projects.openapi(updateProjectBaseDirectories, async (c) => {
 
 	if (installBase !== undefined) {
 		updateData.installBase = installBase || null;
+	}
+
+	if (outputDirectory !== undefined) {
+		updateData.outputDirectory = outputDirectory || null;
 	}
 
 	const [updatedProject] = await db
