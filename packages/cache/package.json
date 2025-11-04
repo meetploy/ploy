@@ -23,6 +23,7 @@
 	},
 	"dependencies": {
 		"@ploy/logger": "workspace:*",
+		"hono": "^4.9.7",
 		"ioredis": "5.8.0"
 	},
 	"devDependencies": {

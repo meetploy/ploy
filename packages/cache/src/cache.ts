@@ -1,5 +1,7 @@
 import crypto from "crypto";
 
+import { HTTPException } from "hono/http-exception";
+
 import { logger } from "@ploy/logger";
 
 import { redisClient } from "./redis.js";
@@ -187,6 +189,12 @@ async function refreshSWRCache<T>(
 		await setSWRCache(key, freshData, expirationSeconds);
 		return freshData;
 	} catch (error) {
+		if (
+			error instanceof HTTPException &&
+			(error as HTTPException).status === 404
+		) {
+			return undefined;
+		}
 		logger.error("Error refreshing SWR cache:", error as Error);
 		return undefined;
 	} finally {
