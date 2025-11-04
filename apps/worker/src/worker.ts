@@ -622,6 +622,7 @@ async function performDeployment(
 		buildResult.outputDir,
 		projectId,
 		deploymentId,
+		effectiveProjectKind,
 	);
 
 	await cleanupDynamicBuildDirectory(buildResult.outputDir);

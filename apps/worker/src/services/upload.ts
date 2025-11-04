@@ -120,6 +120,7 @@ export async function uploadToS3(
 	outputDir: string,
 	projectId: string,
 	deploymentId: string,
+	projectKind?: "static" | "dynamic",
 ): Promise<UploadResult> {
 	try {
 		const bucket = process.env.S3_BUCKET;
@@ -159,45 +160,61 @@ export async function uploadToS3(
 		const uploadStartTime = Date.now();
 		let uploadedFiles = 0;
 
-		// Upload the worker.js file from dist directory
-		const workerJsPath = join(outputDir, "worker.js");
-		try {
-			await stat(workerJsPath);
-			const workerKey = `${prefix}/worker.js`;
-			await uploadFile(
-				s3Client,
-				bucket,
-				workerKey,
-				workerJsPath,
-				"application/javascript",
-			);
-			uploadedFiles++;
-			logger.info("Uploaded worker.js", { key: workerKey });
-		} catch {
-			throw new Error(`worker.js not found at ${workerJsPath}`);
+		// Upload the worker.js file from dist directory (only for dynamic builds)
+		const isDynamic = projectKind === "dynamic";
+		if (isDynamic) {
+			const workerJsPath = join(outputDir, "worker.js");
+			try {
+				await stat(workerJsPath);
+				const workerKey = `${prefix}/worker.js`;
+				await uploadFile(
+					s3Client,
+					bucket,
+					workerKey,
+					workerJsPath,
+					"application/javascript",
+				);
+				uploadedFiles++;
+				logger.info("Uploaded worker.js", { key: workerKey });
+			} catch {
+				throw new Error(`worker.js not found at ${workerJsPath}`);
+			}
 		}
 
-		// Upload assets directory if it exists
-		// Note: wrangler doesn't copy assets to dist/, so we need to upload from .open-next/assets
-		// The outputDir is 'dist', so we need to go up one level and look in .open-next/assets
-		const openNextAssetsDir = join(outputDir, "..", ".open-next", "assets");
+		// Upload assets directory
+		// For dynamic builds: assets are in .open-next/assets (go up from dist directory)
+		// For static builds: assets are directly in the outputDir (the out directory)
+		let assetsDir: string;
+		if (isDynamic) {
+			// The outputDir is 'dist', so we need to go up one level and look in .open-next/assets
+			assetsDir = join(outputDir, "..", ".open-next", "assets");
+		} else {
+			// For static builds, the outputDir itself is the assets directory
+			assetsDir = outputDir;
+		}
+
 		try {
-			await stat(openNextAssetsDir);
+			await stat(assetsDir);
 			const assetsPrefix = `${prefix}/assets`;
 			const assetsCount = await uploadDirectory(
 				s3Client,
 				bucket,
 				assetsPrefix,
-				openNextAssetsDir,
-				openNextAssetsDir,
+				assetsDir,
+				assetsDir,
 			);
 			uploadedFiles += assetsCount;
-			logger.info("Uploaded assets from .open-next/assets", {
-				count: assetsCount,
-			});
+			logger.info(
+				isDynamic
+					? "Uploaded assets from .open-next/assets"
+					: "Uploaded static assets",
+				{
+					count: assetsCount,
+				},
+			);
 		} catch {
 			logger.info(
-				"No .open-next/assets directory found, skipping assets upload",
+				`No assets directory found at ${assetsDir}, skipping assets upload`,
 			);
 		}
 
