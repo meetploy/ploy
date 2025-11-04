@@ -278,6 +278,7 @@ export const project = pgTable(
 		monorepo: boolean().notNull().default(false),
 		baseDirectory: text(),
 		installBase: text(),
+		outputDirectory: text(),
 		buildCommand: text(),
 		buildCommandInInstallBase: boolean().notNull().default(false),
 	},

@@ -11,15 +11,20 @@ export function BaseDirectorySettings({
 	projectId,
 	currentBaseDirectory,
 	currentInstallBase,
+	currentOutputDirectory,
 }: {
 	projectId: string;
 	currentBaseDirectory: string;
 	currentInstallBase: string;
+	currentOutputDirectory: string;
 }) {
 	const api = useApi();
 	const router = useRouter();
 	const [baseDirectory, setBaseDirectory] = useState(currentBaseDirectory);
 	const [installBase, setInstallBase] = useState(currentInstallBase);
+	const [outputDirectory, setOutputDirectory] = useState(
+		currentOutputDirectory,
+	);
 	const [isSaving, setIsSaving] = useState(false);
 
 	// Sync local state with props when they change (after successful save)
@@ -30,6 +35,10 @@ export function BaseDirectorySettings({
 	useEffect(() => {
 		setInstallBase(currentInstallBase);
 	}, [currentInstallBase]);
+
+	useEffect(() => {
+		setOutputDirectory(currentOutputDirectory);
+	}, [currentOutputDirectory]);
 
 	const updateMutation = api.useMutation(
 		"patch",
@@ -49,6 +58,7 @@ export function BaseDirectorySettings({
 				body: {
 					baseDirectory: baseDirectory.trim() || undefined,
 					installBase: installBase.trim() || undefined,
+					outputDirectory: outputDirectory.trim() || undefined,
 				},
 			});
 			// Refresh the page to get updated data from the server
@@ -62,7 +72,8 @@ export function BaseDirectorySettings({
 
 	const hasChanges =
 		baseDirectory !== currentBaseDirectory ||
-		installBase !== currentInstallBase;
+		installBase !== currentInstallBase ||
+		outputDirectory !== currentOutputDirectory;
 
 	return (
 		<div className="space-y-4">
@@ -100,6 +111,24 @@ export function BaseDirectorySettings({
 					value={installBase}
 					onChange={(e) => setInstallBase(e.target.value)}
 					placeholder="e.g., apps/web"
+					className="max-w-md"
+				/>
+			</div>
+
+			<div className="space-y-2">
+				<label htmlFor="output-directory" className="text-sm font-medium">
+					Output Directory
+				</label>
+				<p className="text-sm text-muted-foreground">
+					The directory where build output will be generated. Leave empty to use
+					the default "out" directory.
+				</p>
+				<Input
+					id="output-directory"
+					type="text"
+					value={outputDirectory}
+					onChange={(e) => setOutputDirectory(e.target.value)}
+					placeholder="out"
 					className="max-w-md"
 				/>
 			</div>

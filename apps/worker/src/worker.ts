@@ -486,6 +486,14 @@ async function performDeployment(
 		});
 	}
 
+	// Use output directory from ploy.yaml if set, otherwise use from database
+	if (!customOutDir && project.outputDirectory) {
+		customOutDir = project.outputDirectory;
+		logger.info("Using output directory from database", {
+			outputDirectory: customOutDir,
+		});
+	}
+
 	// Fetch environment variables for the project
 	const environmentVariablesRecords =
 		await db.query.environmentVariable.findMany({

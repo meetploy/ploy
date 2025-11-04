@@ -560,6 +560,7 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                             };
@@ -667,6 +668,7 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                             };
@@ -726,6 +728,7 @@ export interface paths {
                     "application/json": {
                         baseDirectory?: string;
                         installBase?: string;
+                        outputDirectory?: string;
                     };
                 };
             };
@@ -758,6 +761,7 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                             };
@@ -849,6 +853,7 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                             };
@@ -940,6 +945,7 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                             };
@@ -1030,6 +1036,7 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                             };
@@ -2116,6 +2123,7 @@ export interface paths {
                                 monorepo: boolean;
                                 baseDirectory: string | null;
                                 installBase: string | null;
+                                outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 latestDeployment?: {
