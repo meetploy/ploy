@@ -20,9 +20,9 @@ import { constructPloyUrls, getUiUrl } from "@ploy/shared";
 import { createOrUpdateConsolidatedPrComment } from "@ploy/tools";
 
 import {
-	buildDynamic,
+	buildProject,
 	cleanupDynamicBuildDirectory,
-} from "./services/build-dynamic.js";
+} from "./services/build.js";
 import {
 	readPloyConfig,
 	mapKindToProjectKind,
@@ -567,7 +567,7 @@ async function performDeployment(
 		isMonorepo,
 	});
 
-	const buildResult = await buildDynamic(
+	const buildResult = await buildProject(
 		repositoryId,
 		deploymentId,
 		commitSha,

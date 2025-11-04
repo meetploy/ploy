@@ -4,7 +4,7 @@ import { join } from "path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { modifyNextConfigForStandalone } from "./build-dynamic.js";
+import { modifyNextConfigForStandalone } from "./build.js";
 
 describe("modifyNextConfigForStandalone", () => {
 	let testDir: string;

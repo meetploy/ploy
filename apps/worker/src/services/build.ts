@@ -312,7 +312,7 @@ async function cloneOrUpdateRepository(
 	}
 }
 
-export async function buildDynamic(
+export async function buildProject(
 	repositoryId: string,
 	deploymentId?: string,
 	commitSha?: string,
