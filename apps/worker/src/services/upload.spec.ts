@@ -53,11 +53,12 @@ describe("upload service", () => {
 			await mkdir(assetsDir);
 			await writeFile(join(assetsDir, "test.txt"), "Test content");
 
-			// Upload to S3
+			// Upload to S3 as static build
 			const result = await uploadToS3(
 				testDir,
 				testRepositoryId,
 				testDeploymentId,
+				"static",
 			);
 			console.log("result", result);
 
