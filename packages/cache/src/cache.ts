@@ -189,10 +189,7 @@ async function refreshSWRCache<T>(
 		await setSWRCache(key, freshData, expirationSeconds);
 		return freshData;
 	} catch (error) {
-		if (
-			error instanceof HTTPException &&
-			error.status === 404
-		) {
+		if (error instanceof HTTPException && error.status === 404) {
 			return undefined;
 		}
 		logger.error("Error refreshing SWR cache:", error as Error);
