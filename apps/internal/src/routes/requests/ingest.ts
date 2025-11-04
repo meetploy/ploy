@@ -77,11 +77,14 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		return c.json({ success: true });
 	} catch (error) {
 		if (error instanceof HTTPException) {
-			logger.error("HTTPException during request log ingestion", {
-				url: payload.url,
-				status: error.status,
-				message: error.message,
-			});
+			// log error except if 404 as it happens for unrelated or old deployment urls
+			if (error.status !== 404) {
+				logger.error("HTTPException during request log ingestion", {
+					url: payload.url,
+					status: error.status,
+					message: error.message,
+				});
+			}
 			throw error;
 		}
 
