@@ -486,7 +486,7 @@ async function performDeployment(
 		});
 	}
 
-	// Use output directory from ploy.yaml if set, otherwise use from database
+	// Use output directory from database if not set in ploy.yaml
 	if (!customOutDir && project.outputDirectory) {
 		customOutDir = project.outputDirectory;
 		logger.info("Using output directory from database", {
