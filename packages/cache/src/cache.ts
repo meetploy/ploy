@@ -191,7 +191,7 @@ async function refreshSWRCache<T>(
 	} catch (error) {
 		if (
 			error instanceof HTTPException &&
-			(error as HTTPException).status === 404
+			error.status === 404
 		) {
 			return undefined;
 		}
