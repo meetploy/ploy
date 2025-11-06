@@ -27,7 +27,7 @@ Today we're launching Ploy v1.0, a complete serverless deployment platform that 
 ## Pricing
 
 - **Free tier** - Perfect for trying out the platform
-- **Pro ($10/month)** - Zero gateway fees, 90-day data retention, priority support
+- **Pro ($10/month)** - Advanced features, 90-day data retention, priority support
 - **Self-Host** - 100% free forever with full control
 - **Enterprise** - Custom solutions with 24/7 support
 

@@ -10,10 +10,11 @@ export default function CallToAction() {
 			<div className="container mx-auto px-4">
 				<div className="max-w-3xl mx-auto text-center">
 					<h2 className="text-3xl font-bold tracking-tight mb-6 text-zinc-900 dark:text-white">
-						Ready to Simplify Your LLM Integration?
+						Ready to Deploy Your Next.js Apps?
 					</h2>
 					<p className="text-zinc-600 dark:text-zinc-400 mb-10">
-						Start using Ploy today and take control of your AI infrastructure.
+						Start using Ploy today and deploy with confidence on your own
+						infrastructure.
 					</p>
 
 					<div className="flex flex-col sm:flex-row items-center justify-center gap-4">

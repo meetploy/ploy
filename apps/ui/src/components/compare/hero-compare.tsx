@@ -50,15 +50,10 @@ interface HeroCompareProps {
 }
 
 const defaultContent: HeroContent = {
-	heading: "Why Choose Ploy Over OpenRouter?",
+	heading: "Why Choose Ploy?",
 	description:
-		"Compare our unified API gateway with advanced routing, analytics, and cost optimization against OpenRouter's basic proxy service.",
-	badges: [
-		"Advanced Analytics",
-		"Smart Routing",
-		"Cost Optimization",
-		"Enterprise Ready",
-	],
+		"A serverless self-hostable deployment platform that gives you Vercel-like features on your own infrastructure.",
+	badges: ["Serverless", "Self-Hosted", "Auto Previews", "Next.js First"],
 	cta: {
 		primary: {
 			text: "Start for Free",
