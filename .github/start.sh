@@ -25,7 +25,6 @@ declare -A HEALTH_ROUTES
 # HEALTH_ROUTES["docs"]="/v1_chat_completions"
 # Add more health check routes for other apps as needed
 # HEALTH_ROUTES["api"]="/health"
-# HEALTH_ROUTES["gateway"]="/health"
 
 rm -rf dist/
 

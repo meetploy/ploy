@@ -1,18 +1,21 @@
 # Ploy
 
-Ploy is an open-source API gateway for Large Language Models (LLMs). It acts as a middleware between your applications and various LLM providers, allowing you to:
+Ploy is an open-source serverless deployment platform that lets you deploy Next.js applications with Vercel-like features on your own infrastructure:
 
-- Route requests to multiple LLM providers (OpenAI, Anthropic, Google Vertex AI, and others)
-- Manage API keys for different providers in one place
-- Track token usage and costs across all your LLM interactions
-- Analyze performance metrics to optimize your LLM usage
+- Push to deploy with automatic builds from GitHub
+- Auto-preview deployments for every pull request
+- Serverless architecture with scale to zero
+- GitHub integration with webhook support
+- Deployment logs and status tracking
+- Custom domain support
 
 ## Features
 
-- **Unified API Interface**: Compatible with the OpenAI API format for seamless migration
-- **Usage Analytics**: Track requests, tokens used, response times, and costs
-- **Multi-provider Support**: Connect to various LLM providers through a single gateway
-- **Performance Monitoring**: Compare different models' performance and cost-effectiveness
+- **Next.js First**: Full support for App Router, API routes, and edge runtime
+- **Auto Preview Deploys**: Every PR gets a unique deployment URL
+- **Serverless by Default**: Automatic scaling with scale to zero capabilities
+- **GitHub Integration**: Seamless repository syncing and automated deployments
+- **Self-Hosted**: Deploy on your own infrastructure for complete control
 
 ## Getting Started
 
@@ -21,19 +24,13 @@ You can use Ploy in two ways:
 - **Hosted Version**: For immediate use without setup, visit [meetploy.com](https://meetploy.com) to create an account and get an API key.
 - **Self-Hosted**: Deploy Ploy on your own infrastructure for complete control over your data and configuration.
 
-### Using Ploy API
+### Quick Start
 
-```bash
-curl -X POST https://api.meetploy.com/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $LLM_GATEWAY_API_KEY" \
-  -d '{
-  "model": "gpt-4o",
-  "messages": [
-    {"role": "user", "content": "Hello, how are you?"}
-  ]
-}'
-```
+1. Connect your GitHub repository
+2. Configure your project settings
+3. Push your code - Ploy handles the rest
+
+Your deployments will be automatically built and deployed with instant previews for every pull request.
 
 ## Development Setup
 
@@ -56,12 +53,12 @@ curl -X POST https://api.meetploy.com/v1/chat/completions \
 
 ## Folder Structure
 
-- `apps/ui`: Vite + React frontend
-- `apps/api`: Hono backend
-- `apps/gateway`: API gateway for routing LLM requests
+- `apps/ui`: Next.js frontend dashboard
+- `apps/api`: Hono backend API
+- `apps/handler`: Edge handler for deployment serving
+- `apps/worker`: Background worker for repository syncing and builds
 - `apps/docs`: Documentation site
 - `packages/db`: Drizzle ORM schema and migrations
-- `packages/models`: Model and provider definitions
 - `packages/shared`: Shared types and utilities
 
 ## License
@@ -74,10 +71,10 @@ Ploy is available under a dual license:
 ### Enterprise features include:
 
 - Advanced billing and subscription management
-- Extended data retention (90 days vs 3 days)
-- Provider API key management (Pro plan)
+- Extended deployment logs retention (90 days vs 3 days)
+- Advanced deployment analytics
 - Team and organization management
 - Priority support
-- And more to be defined
+- Custom deployment configurations
 
 For enterprise licensing, please contact us at contact@meetploy.com

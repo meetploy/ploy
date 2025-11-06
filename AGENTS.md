@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This file provides guidance to AI agents when working with code in this repository.
+This file provides guidance to agents when working with code in this repository.
 
 ## Development Commands
 
@@ -14,7 +14,7 @@ This file provides guidance to AI agents when working with code in this reposito
 
 NOTE: these commands can only be run in the root directory of the repository, not in individual app directories.
 
-- `pnpm dev` - Start all development servers (UI on :3002, API on :4002, Gateway on :4001, Docs on :3005)
+- `pnpm dev` - Start all development servers (UI on :3002, API on :4002, Docs on :3005)
 - `pnpm build` - Build all applications for production
 - `pnpm clean` - Clean build artifacts and cache directories
 
@@ -63,20 +63,22 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ## Architecture Overview
 
-**Ploy** is a monorepo containing a full-stack LLM API gateway with multiple services:
+**Ploy** is a monorepo containing a full-stack serverless deployment platform with multiple services:
 
 ### Core Services
 
-- **Gateway** (`apps/gateway`) - LLM request routing and provider management (Hono + Zod + OpenAPI)
-- **API** (`apps/api`) - Backend API for user management, billing, analytics (Hono + Zod + OpenAPI)
+- **API** (`apps/api`) - Backend API for user management, billing, deployments (Hono + Zod + OpenAPI)
+- **Worker** (`apps/worker`) - Background worker for GitHub repository syncing and builds
+- **Handler** (`apps/handler`) - Edge handler for serving deployments (Cloudflare workerd runtime)
 - **UI** (`apps/ui`) - Frontend dashboard (Next.js App Router)
 - **Docs** (`apps/docs`) - Documentation site (Next.js + Fumadocs)
 
 ### Shared Packages
 
 - **@ploy/db** - Database schema, migrations, and utilities (Drizzle ORM)
-- **@ploy/models** - LLM provider definitions and model configurations
-- **@ploy/auth** - Authentication utilities and session management
+- **@ploy/cache** - Redis caching layer (ioredis)
+- **@ploy/logger** - Structured logging (Pino)
+- **@ploy/shared** - Shared types and utilities
 
 ## Technology Stack
 
@@ -135,33 +137,23 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 - UI: http://localhost:3002
 - API: http://localhost:4002
-- Gateway: http://localhost:4001
 - Docs: http://localhost:3005
 - PostgreSQL: localhost:5433
 - Redis: localhost:6380
 
 ## Key Features
 
-### Ploy
-
-- Multi-provider support (OpenAI, Anthropic, Google Vertex AI, etc.)
-- OpenAI-compatible API interface
-- Request routing and load balancing
-- Response caching with Redis
-- Usage tracking and cost analytics
-
-### Management Platform
-
-- User authentication with passkey support
-- API key management
+- User authentication with GitHub OAuth and passkey support
+- GitHub repository integration with automated deployments
+- Branch-based deployments with commit tracking
 - Project and organization management
 - Billing integration with Stripe
-- Real-time usage monitoring
-- Provider key management
+- Deployment logs and status tracking
+- Custom domain support
 
 ### Database Schema
 
 - Users, organizations, and projects
-- API keys and provider configurations
-- Usage tracking and billing records
-- Analytics and performance metrics
+- GitHub repositories and installations
+- Deployments with logs and status tracking
+- Billing and subscription records

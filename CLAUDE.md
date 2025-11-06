@@ -57,7 +57,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ## Architecture Overview
 
-**Ploy** is a monorepo containing an open-source LLM API gateway with deployment and analytics capabilities:
+**Ploy** is a monorepo containing an open-source serverless deployment platform with GitHub integration and automated deployments:
 
 ### Guidelines
 
@@ -81,7 +81,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 
 ### Core Services
 
-- **API** (`apps/api`) - Backend API with GitHub integration, authentication, webhooks, and LLM routing (Hono + Zod + OpenAPI)
+- **API** (`apps/api`) - Backend API with GitHub integration, authentication, and webhooks (Hono + Zod + OpenAPI)
 - **UI** (`apps/ui`) - Main dashboard and application frontend (Next.js App Router + TanStack Query)
 - **Docs** (`apps/docs`) - Documentation site (Next.js + Fumadocs)
 - **Worker** (`apps/worker`) - Background worker for GitHub repository syncing and processing
@@ -108,7 +108,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - **GitHub Integration**: @octokit/rest for GitHub API, webhooks support
 - **Payments**: Stripe integration
 - **Email**: Nodemailer
-- **AI**: OpenAI SDK integration
+- **Build System**: Docker-based build environment for Next.js applications
 - **Analytics**: PostHog
 
 ### Frontend
@@ -170,13 +170,6 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Redis: localhost:6380
 
 ## Key Features
-
-### LLM API Gateway
-
-- Unified API interface compatible with OpenAI API format
-- Multi-provider routing (OpenAI, Anthropic, Google Vertex AI, etc.)
-- Usage tracking and analytics (requests, tokens, costs, response times)
-- Performance monitoring and comparison across models
 
 ### Deployment Platform
 
