@@ -16,6 +16,7 @@ import {
 } from "@/lib/components/card";
 import { Separator } from "@/lib/components/separator";
 import { toast } from "@/lib/components/use-toast";
+import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
@@ -35,10 +36,6 @@ interface Repository {
 	connected: boolean;
 }
 
-interface RepositorySelectStepProps {
-	onSkip?: () => void;
-}
-
 interface CreateProjectData {
 	name: string;
 	organizationId: string;
@@ -48,11 +45,12 @@ interface CreateProjectData {
 	kind?: "static" | "dynamic";
 }
 
-export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
+export function RepositorySelectStep() {
 	const [selectedRepository, setSelectedRepository] =
 		useState<Repository | null>(null);
 	const posthog = usePostHog();
 	const api = useApi();
+	const config = useAppConfig();
 	const { selectedOrganization } = useDashboardContext();
 	const router = useRouter();
 
@@ -153,11 +151,6 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 		}
 	};
 
-	const handleSkip = () => {
-		posthog.capture("repository_selection_skipped", { context: "onboarding" });
-		onSkip?.();
-	};
-
 	return (
 		<div className="space-y-6">
 			<div className="text-center space-y-2">
@@ -192,13 +185,22 @@ export function RepositorySelectStep({ onSkip }: RepositorySelectStepProps) {
 					<div className="flex flex-col sm:flex-row justify-between gap-3 sm:items-center">
 						<Button
 							variant="outline"
-							onClick={handleSkip}
+							onClick={() => {
+								posthog.capture("github_app_configure_clicked", {
+									context: "onboarding",
+								});
+								window.open(
+									`https://github.com/apps/${config.githubAppName}/installations/new`,
+									"_blank",
+								);
+							}}
 							className="w-full sm:w-auto"
 						>
-							Skip for now
+							<Github className="mr-2 h-4 w-4" />
+							Configure GitHub App
 						</Button>
 						<div className="text-sm text-muted-foreground text-center sm:text-left">
-							You can connect repositories later from your dashboard
+							Configure the app to sync your existing repositories
 						</div>
 					</div>
 				</CardContent>
