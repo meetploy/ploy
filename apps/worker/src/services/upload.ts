@@ -74,6 +74,7 @@ function getContentType(filePath: string): string {
 		woff2: "font/woff2",
 		ttf: "font/ttf",
 		ico: "image/x-icon",
+		wasm: "application/wasm",
 	};
 
 	return contentTypes[ext || ""] || "application/octet-stream";
@@ -105,8 +106,20 @@ async function uploadDirectory(
 			);
 		} else if (stats.isFile()) {
 			const relativePath = relative(baseDir, fullPath);
-			const s3Key = join(prefix, relativePath).replace(/\\/g, "/");
-			const contentType = getContentType(fullPath);
+			let s3Key = join(prefix, relativePath).replace(/\\/g, "/");
+
+			// Remove ?module suffix from S3 key for WASM files
+			// Wrangler creates files like "xxx.wasm?module" but we upload them as "xxx.wasm"
+			// and register both paths in the handler
+			if (s3Key.includes("?module")) {
+				s3Key = s3Key.replace("?module", "");
+				logger.debug("Uploading WASM file without ?module suffix", {
+					originalName: entry.name,
+					s3Key,
+				});
+			}
+
+			const contentType = getContentType(s3Key);
 
 			await uploadFile(s3Client, bucket, s3Key, fullPath, contentType);
 			uploadedCount++;
@@ -160,24 +173,25 @@ export async function uploadToS3(
 		const uploadStartTime = Date.now();
 		let uploadedFiles = 0;
 
-		// Upload the worker.js file from dist directory (only for dynamic builds)
+		// Upload all files from dist directory (for dynamic builds)
+		// This includes worker.js, WASM files, and any other bundled assets
 		const isDynamic = projectKind === "dynamic";
 		if (isDynamic) {
-			const workerJsPath = join(outputDir, "worker.js");
 			try {
-				await stat(workerJsPath);
-				const workerKey = `${prefix}/worker.js`;
-				await uploadFile(
+				await stat(outputDir);
+				const distCount = await uploadDirectory(
 					s3Client,
 					bucket,
-					workerKey,
-					workerJsPath,
-					"application/javascript",
+					prefix,
+					outputDir,
+					outputDir,
 				);
-				uploadedFiles++;
-				logger.info("Uploaded worker.js", { key: workerKey });
+				uploadedFiles += distCount;
+				logger.info("Uploaded all files from dist directory", {
+					count: distCount,
+				});
 			} catch {
-				throw new Error(`worker.js not found at ${workerJsPath}`);
+				throw new Error(`dist directory not found at ${outputDir}`);
 			}
 		}
 

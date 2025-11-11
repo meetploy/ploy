@@ -49,7 +49,7 @@ interface WorkerConfig {
 	compatibilityDate: string;
 	compatibilityFlags: string[];
 	mainModule: string;
-	modules: Record<string, { js?: string; cjs?: string }>;
+	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
 	env: Record<string, unknown>;
 	globalOutbound: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;

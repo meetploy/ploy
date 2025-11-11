@@ -1,4 +1,12 @@
-import { access, mkdir, readdir, readFile, rm, writeFile } from "fs/promises";
+import {
+	access,
+	copyFile,
+	mkdir,
+	readdir,
+	readFile,
+	rm,
+	writeFile,
+} from "fs/promises";
 import { join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
@@ -757,6 +765,41 @@ export default defineCloudflareConfig({});
 			}
 
 			outputDir = join(workingDir, "dist");
+
+			// Copy WASM files from .open-next to dist
+			// Wrangler doesn't automatically copy WASM files when bundling
+			const openNextDir = join(workingDir, ".open-next");
+			try {
+				const copyWasmFiles = async (sourceDir: string, targetDir: string) => {
+					const entries = await readdir(sourceDir, { withFileTypes: true });
+					for (const entry of entries) {
+						const sourcePath = join(sourceDir, entry.name);
+						if (entry.isDirectory()) {
+							await copyWasmFiles(sourcePath, targetDir);
+						} else if (entry.isFile() && entry.name.endsWith(".wasm")) {
+							const targetPath = join(targetDir, entry.name);
+							await copyFile(sourcePath, targetPath);
+							logger.info("Copied WASM file", {
+								from: sourcePath,
+								to: targetPath,
+							});
+							if (deploymentId) {
+								await addLogEntry(
+									deploymentId,
+									DeploymentLogLevel.INFO,
+									`Copied WASM file: ${entry.name}`,
+								);
+							}
+						}
+					}
+				};
+
+				await copyWasmFiles(openNextDir, outputDir);
+			} catch (error) {
+				logger.warn("Failed to copy WASM files", {
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
 
 			// Log dist directory size
 			const distDuCommand = "du -sh dist";
