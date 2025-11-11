@@ -209,11 +209,51 @@ export default {
 		}
 
 		// For dynamic projects, serve assets if they match specific patterns
-		// Exception: /_next/image routes need to be handled by the worker for image optimization
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
-		const isNextImageRoute = pathname.startsWith("/_next/image");
 
-		if (!isNextImageRoute && (pathname.startsWith("/_next/") || hasExtension)) {
+		// Handle Next.js image optimization requests with pass-through proxy
+		if (pathname === "/_next/image") {
+			const imageUrl = url.searchParams.get("url");
+			if (!imageUrl) {
+				return new Response("Missing url parameter", { status: 400 });
+			}
+
+			let content: ArrayBuffer | null = null;
+
+			const s3Config = getS3Config(env);
+			if (s3Config) {
+				const s3Client = createS3Client(s3Config, env.s3);
+				const assetPath = fsDir + "assets" + imageUrl;
+				content = await fetchAssetFromS3(s3Client, assetPath);
+			} else if (env.files) {
+				const response = await env.files.fetch(
+					"http://dummy/" + fsDir + "assets" + imageUrl,
+					{
+						method: event.method,
+					},
+				);
+				if (response.ok) {
+					content = await response.arrayBuffer();
+				}
+			}
+
+			if (content) {
+				const ext = imageUrl.substring(imageUrl.lastIndexOf("."));
+				const contentType = MIME_TYPES[ext] || "application/octet-stream";
+
+				return new Response(content, {
+					status: 200,
+					headers: {
+						"Content-Type": contentType,
+						"Cache-Control": "public, max-age=31536000, immutable",
+					},
+				});
+			}
+
+			return new Response("Image not found", { status: 404 });
+		}
+
+		if (pathname.startsWith("/_next/") || hasExtension) {
 			let content: ArrayBuffer | null = null;
 
 			const s3Config = getS3Config(env);
