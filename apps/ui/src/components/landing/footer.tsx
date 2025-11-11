@@ -184,15 +184,6 @@ export default function Footer() {
 										Vercel
 									</Link>
 								</li>
-								<li>
-									<Link
-										href="/compare/open-router"
-										className="text-sm hover:text-black dark:hover:text-white"
-										prefetch={true}
-									>
-										OpenRouter
-									</Link>
-								</li>
 							</ul>
 						</div>
 					</div>
