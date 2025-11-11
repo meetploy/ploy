@@ -107,29 +107,42 @@ export function formatConsolidatedPrCommentBody(
 			body += `- **Deployment Page:** [View on Ploy](${project.deploymentPageUrl})\n`;
 		}
 	} else {
-		body += `### Projects (${projects.length})\n\n`;
+		body += `| Project | Deployment | Branch Preview | Commit Preview |\n`;
+		body += `| :--- | :----- | :------ | :------ |\n`;
+
 		for (const project of projects) {
-			let emoji: string;
+			let statusBadge: string;
+			let statusText: string;
+
 			switch (project.state) {
 				case "pending":
-					emoji = "🚀";
+					statusBadge = "🚀";
+					statusText = "Deploying";
 					break;
 				case "success":
-					emoji = "✅";
+					statusBadge = "✅";
+					statusText = "Ready";
 					break;
 				case "failure":
-					emoji = "❌";
+					statusBadge = "❌";
+					statusText = "Failed";
 					break;
 			}
 
-			body += `#### ${emoji} ${project.projectName}\n`;
-			body += `- **Branch Preview:** [${project.branchPreviewUrl}](https://${project.branchPreviewUrl})\n`;
-			body += `- **Commit Preview:** [${project.shaPreviewUrl}](https://${project.shaPreviewUrl})\n`;
-			if (project.deploymentPageUrl) {
-				body += `- **Deployment Page:** [View on Ploy](${project.deploymentPageUrl})\n`;
-			}
-			body += `\n`;
+			const projectLink = project.deploymentPageUrl
+				? `[${project.projectName}](${project.deploymentPageUrl})`
+				: project.projectName;
+
+			const deploymentLink = project.deploymentPageUrl
+				? `${statusBadge} [${statusText}](${project.deploymentPageUrl})`
+				: `${statusBadge} ${statusText}`;
+
+			const branchPreviewLink = `[Preview](https://${project.branchPreviewUrl})`;
+			const commitPreviewLink = `[Preview](https://${project.shaPreviewUrl})`;
+
+			body += `| ${projectLink} | ${deploymentLink} | ${branchPreviewLink} | ${commitPreviewLink} |\n`;
 		}
+		body += `\n`;
 	}
 
 	body += `---\n*Deployed with [Ploy](https://meetploy.com)*`;
