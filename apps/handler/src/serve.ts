@@ -90,7 +90,7 @@ async function fetchAssetFromS3(
 export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
 		const url = new URL(event.url);
-		const pathname = url.pathname;
+		const pathname = decodeURIComponent(url.pathname);
 		const host = url.host;
 
 		if (host.startsWith("localhost")) {
