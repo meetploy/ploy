@@ -239,9 +239,11 @@ async function createGitHubDeployment(
 	sha: string,
 	branch: string,
 	isProduction: boolean,
+	deploymentUrl: string,
 ): Promise<number | null> {
 	try {
-		const environment = isProduction ? "production" : "preview";
+		const baseEnvironment = isProduction ? "production" : "preview";
+		const environment = `${deploymentUrl}--${baseEnvironment}`;
 
 		const { data: deployment } = await octokit.rest.repos.createDeployment({
 			owner,
@@ -250,7 +252,7 @@ async function createGitHubDeployment(
 			environment,
 			auto_merge: false,
 			required_contexts: [],
-			description: `Deploy ${branch} to ${environment}`,
+			description: `Deploy ${branch} to ${baseEnvironment}`,
 		});
 
 		if ("id" in deployment) {
@@ -974,6 +976,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			commitSha,
 			deployment.branch,
 			isProduction,
+			deployment.project.deploymentUrl,
 		);
 
 		// Update deployment status to syncing and save GitHub deployment ID
