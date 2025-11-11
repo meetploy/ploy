@@ -177,6 +177,15 @@ export default function Footer() {
 							<ul className="space-y-2">
 								<li>
 									<Link
+										href="/compare/vercel"
+										className="text-sm hover:text-black dark:hover:text-white"
+										prefetch={true}
+									>
+										Vercel
+									</Link>
+								</li>
+								<li>
+									<Link
 										href="/compare/open-router"
 										className="text-sm hover:text-black dark:hover:text-white"
 										prefetch={true}
