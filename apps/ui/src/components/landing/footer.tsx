@@ -177,11 +177,11 @@ export default function Footer() {
 							<ul className="space-y-2">
 								<li>
 									<Link
-										href="/compare/open-router"
+										href="/compare/vercel"
 										className="text-sm hover:text-black dark:hover:text-white"
 										prefetch={true}
 									>
-										OpenRouter
+										Vercel
 									</Link>
 								</li>
 							</ul>
