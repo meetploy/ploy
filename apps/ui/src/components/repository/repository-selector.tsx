@@ -26,6 +26,7 @@ import {
 import { Input } from "@/lib/components/input";
 import { Label } from "@/lib/components/label";
 import { toast } from "@/lib/components/use-toast";
+import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 
 interface Repository {
@@ -70,6 +71,7 @@ export function RepositorySelector({
 	});
 	const posthog = usePostHog();
 	const api = useApi();
+	const config = useAppConfig();
 
 	const {
 		data: reposData,
@@ -378,7 +380,25 @@ export function RepositorySelector({
 				<div className="text-center py-8 text-muted-foreground">
 					<Github className="h-12 w-12 mx-auto mb-4 opacity-50" />
 					<p>No repositories found</p>
-					<p className="text-sm">Create a new repository to get started</p>
+					<p className="text-sm mb-4">
+						Create a new repository or configure the GitHub App to sync your
+						existing repositories
+					</p>
+					<Button
+						variant="outline"
+						onClick={() => {
+							posthog.capture("github_app_configure_clicked", {
+								context: "repository_selector",
+							});
+							window.open(
+								`https://github.com/apps/${config.githubAppName}/installations/new`,
+								"_blank",
+							);
+						}}
+					>
+						<Github className="mr-2 h-4 w-4" />
+						Configure GitHub App
+					</Button>
 				</div>
 			)}
 		</div>
