@@ -209,9 +209,11 @@ export default {
 		}
 
 		// For dynamic projects, serve assets if they match specific patterns
+		// Exception: /_next/image routes need to be handled by the worker for image optimization
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
+		const isNextImageRoute = pathname.startsWith("/_next/image");
 
-		if (pathname.startsWith("/_next/") || hasExtension) {
+		if (!isNextImageRoute && (pathname.startsWith("/_next/") || hasExtension)) {
 			let content: ArrayBuffer | null = null;
 
 			const s3Config = getS3Config(env);
