@@ -1,4 +1,5 @@
 import { resolveDeployment } from "@/api.js";
+import { handleImageProxy } from "@/image-proxy.js";
 import {
 	createS3Client,
 	getS3Config,
@@ -209,11 +210,24 @@ export default {
 		}
 
 		// For dynamic projects, serve assets if they match specific patterns
-		// Exception: /_next/image routes need to be handled by the worker for image optimization
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
-		const isNextImageRoute = pathname.startsWith("/_next/image");
 
-		if (!isNextImageRoute && (pathname.startsWith("/_next/") || hasExtension)) {
+		// Handle Next.js image optimization requests with pass-through proxy
+		if (pathname === "/_next/image") {
+			const imageUrl = url.searchParams.get("url");
+			if (!imageUrl) {
+				return new Response("Missing url parameter", { status: 400 });
+			}
+
+			return await handleImageProxy({
+				imageUrl,
+				fsDir,
+				env,
+				method: event.method,
+			});
+		}
+
+		if (pathname.startsWith("/_next/") || hasExtension) {
 			let content: ArrayBuffer | null = null;
 
 			const s3Config = getS3Config(env);
