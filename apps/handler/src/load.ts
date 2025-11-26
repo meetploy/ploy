@@ -113,31 +113,44 @@ async function loadModulesFromS3(
 
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
 
-	// Load the bundled worker.js file directly
-	const workerKey = `${prefix}worker.js`;
+	// Load the bundled worker.js file directly, fallback to index.js for simple workers
+	let workerKey = `${prefix}worker.js`;
+	let content: string | null = null;
 
 	try {
-		const content = await s3Client.getObject(workerKey);
+		content = await s3Client.getObject(workerKey);
+	} catch {
+		// worker.js not found, will try index.js
+	}
 
-		if (!content) {
-			throw new Error(`Worker file not found at ${workerKey}`);
+	if (!content) {
+		// Fallback to index.js for simple workers
+		workerKey = `${prefix}index.js`;
+		try {
+			content = await s3Client.getObject(workerKey);
+		} catch (error) {
+			// eslint-disable-next-line no-console
+			console.error(
+				"Failed to load worker.js and index.js:",
+				error,
+				"message:",
+				(error as Error)?.message,
+				"stack:",
+				(error as Error)?.stack,
+			);
+			throw new Error(
+				`Failed to load bundled worker (tried worker.js and index.js): ${(error as Error)?.message || error}`,
+			);
 		}
+	}
 
-		modules[workerKey] = { js: content };
-	} catch (error) {
-		// eslint-disable-next-line no-console
-		console.error(
-			"Failed to load worker.js:",
-			error,
-			"message:",
-			(error as Error)?.message,
-			"stack:",
-			(error as Error)?.stack,
-		);
+	if (!content) {
 		throw new Error(
-			`Failed to load bundled worker: ${(error as Error)?.message || error}`,
+			`Worker file not found at ${prefix} (tried worker.js and index.js)`,
 		);
 	}
+
+	modules[workerKey] = { js: content };
 
 	// Load all WASM files in the deployment directory
 	try {
@@ -186,13 +199,19 @@ async function loadModulesFromFilesBinding(
 		{ js?: string; cjs?: string; data?: ArrayBuffer }
 	> = {};
 
-	// Load the bundled worker.js file directly
-	const workerPath = `${basePath}worker.js`;
-	const fileResponse = await filesBinding.fetch("http://dummy/" + workerPath);
+	// Load the bundled worker.js file directly, fallback to index.js for simple workers
+	let workerPath = `${basePath}worker.js`;
+	let fileResponse = await filesBinding.fetch("http://dummy/" + workerPath);
+
+	if (!fileResponse.ok) {
+		// Fallback to index.js for simple workers
+		workerPath = `${basePath}index.js`;
+		fileResponse = await filesBinding.fetch("http://dummy/" + workerPath);
+	}
 
 	if (!fileResponse.ok) {
 		throw new Error(
-			`Failed to load bundled worker at ${workerPath}: ${fileResponse.status} ${fileResponse.statusText}`,
+			`Failed to load bundled worker (tried worker.js and index.js) at ${basePath}: ${fileResponse.status} ${fileResponse.statusText}`,
 		);
 	}
 

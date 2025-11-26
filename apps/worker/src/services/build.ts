@@ -39,6 +39,23 @@ async function detectNextJsProject(projectDir: string): Promise<string | null> {
 	return null;
 }
 
+async function detectSimpleWorker(projectDir: string): Promise<string | null> {
+	const entrypoints = ["index.ts", "src/index.ts"];
+
+	for (const entrypoint of entrypoints) {
+		try {
+			await access(join(projectDir, entrypoint));
+			logger.info("Detected simple worker project", { entrypoint });
+			return entrypoint;
+		} catch {
+			// File doesn't exist, continue checking
+		}
+	}
+
+	logger.info("No simple worker entrypoint found");
+	return null;
+}
+
 export async function modifyNextConfigForStandalone(
 	projectDir: string,
 	configFileName: string,
@@ -477,27 +494,31 @@ export async function buildProject(
 			);
 		}
 
+		// Track which project type we detected for the build phase
+		let isNextJsProject = false;
+		let isSimpleWorker = false;
+		let simpleWorkerEntrypoint: string | null = null;
+
 		if (isDynamic) {
 			const nextConfigFile = await detectNextJsProject(workingDir);
 
-			if (!nextConfigFile) {
-				throw new Error("Repository is not a Next.js project");
-			}
+			if (nextConfigFile) {
+				isNextJsProject = true;
 
-			const openNextConfig = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+				const openNextConfig = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
 
 export default defineCloudflareConfig({});
 `;
 
-			await writeFile(
-				join(workingDir, "open-next.config.ts"),
-				openNextConfig,
-				"utf-8",
-			);
+				await writeFile(
+					join(workingDir, "open-next.config.ts"),
+					openNextConfig,
+					"utf-8",
+				);
 
-			logger.info("Created open-next.config.ts");
+				logger.info("Created open-next.config.ts");
 
-			const wranglerConfig = `{
+				const wranglerConfig = `{
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "next-app",
 	"main": ".open-next/worker.js",
@@ -510,83 +531,187 @@ export default defineCloudflareConfig({});
 }
 `;
 
-			await writeFile(
-				join(workingDir, "wrangler.json"),
-				wranglerConfig,
-				"utf-8",
-			);
+				await writeFile(
+					join(workingDir, "wrangler.json"),
+					wranglerConfig,
+					"utf-8",
+				);
 
-			logger.info("Created wrangler.json");
+				logger.info("Created wrangler.json");
 
-			// Determine the command to add @opennextjs/cloudflare based on package manager
-			// Check if pnpm-workspace.yaml exists to determine if we need the -w flag
-			let isPnpmWorkspace = false;
-			if (packageManager.name === "pnpm") {
-				try {
-					await access(join(projectDir, "pnpm-workspace.yaml"));
-					isPnpmWorkspace = true;
-					logger.debug("Detected pnpm workspace");
-				} catch {
-					// Not a pnpm workspace
+				// Determine the command to add @opennextjs/cloudflare based on package manager
+				// Check if pnpm-workspace.yaml exists to determine if we need the -w flag
+				let isPnpmWorkspace = false;
+				if (packageManager.name === "pnpm") {
+					try {
+						await access(join(projectDir, "pnpm-workspace.yaml"));
+						isPnpmWorkspace = true;
+						logger.debug("Detected pnpm workspace");
+					} catch {
+						// Not a pnpm workspace
+					}
+				}
+
+				const addCommand =
+					packageManager.name === "npm"
+						? "npm install --save-dev @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
+						: packageManager.name === "yarn"
+							? "yarn add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
+							: isPnpmWorkspace
+								? "pnpm add -w -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
+								: "pnpm add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1";
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						"Adding @opennextjs/cloudflare...",
+					);
+				}
+
+				logger.info("Adding @opennextjs/cloudflare", {
+					packageManager: packageManager.name,
+					isPnpmWorkspace,
+				});
+
+				const addStartTime = Date.now();
+				const addResult = await execStream(addCommand, {
+					cwd: projectDir,
+					deploymentId,
+					command: addCommand,
+				});
+
+				if (addResult.exitCode !== 0) {
+					throw new Error(
+						`Failed to add @opennextjs/cloudflare: ${addResult.stderr}`,
+					);
+				}
+
+				const addDuration = Date.now() - addStartTime;
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						`@opennextjs/cloudflare added in ${addDuration}ms`,
+						addCommand,
+					);
+				}
+
+				// Modify next.config to set output: 'standalone'
+				await modifyNextConfigForStandalone(
+					workingDir,
+					nextConfigFile,
+					deploymentId,
+				);
+			} else {
+				// Not a Next.js project, check for simple worker
+				simpleWorkerEntrypoint = await detectSimpleWorker(workingDir);
+
+				if (simpleWorkerEntrypoint) {
+					isSimpleWorker = true;
+
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.INFO,
+							`Detected simple worker with entrypoint: ${simpleWorkerEntrypoint}`,
+						);
+					}
+
+					// Create wrangler.json for simple worker
+					const wranglerConfig = `{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "worker",
+	"main": "${simpleWorkerEntrypoint}",
+	"compatibility_flags": ["nodejs_compat"],
+	"compatibility_date": "2025-04-02"
+}
+`;
+
+					await writeFile(
+						join(workingDir, "wrangler.json"),
+						wranglerConfig,
+						"utf-8",
+					);
+
+					logger.info("Created wrangler.json for simple worker", {
+						entrypoint: simpleWorkerEntrypoint,
+					});
+
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.INFO,
+							"Created wrangler.json for simple worker",
+						);
+					}
+
+					// Add wrangler as a dev dependency
+					let isPnpmWorkspace = false;
+					if (packageManager.name === "pnpm") {
+						try {
+							await access(join(projectDir, "pnpm-workspace.yaml"));
+							isPnpmWorkspace = true;
+							logger.debug("Detected pnpm workspace");
+						} catch {
+							// Not a pnpm workspace
+						}
+					}
+
+					const addCommand =
+						packageManager.name === "npm"
+							? "npm install --save-dev wrangler@4.45.1"
+							: packageManager.name === "yarn"
+								? "yarn add -D wrangler@4.45.1"
+								: isPnpmWorkspace
+									? "pnpm add -w -D wrangler@4.45.1"
+									: "pnpm add -D wrangler@4.45.1";
+
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.INFO,
+							"Adding wrangler...",
+						);
+					}
+
+					logger.info("Adding wrangler", {
+						packageManager: packageManager.name,
+						isPnpmWorkspace,
+					});
+
+					const addStartTime = Date.now();
+					const addResult = await execStream(addCommand, {
+						cwd: projectDir,
+						deploymentId,
+						command: addCommand,
+					});
+
+					if (addResult.exitCode !== 0) {
+						throw new Error(`Failed to add wrangler: ${addResult.stderr}`);
+					}
+
+					const addDuration = Date.now() - addStartTime;
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.INFO,
+							`wrangler added in ${addDuration}ms`,
+							addCommand,
+						);
+					}
+				} else {
+					throw new Error(
+						"Repository is not a Next.js project or simple worker (no next.config.*, index.ts, or src/index.ts found)",
+					);
 				}
 			}
-
-			const addCommand =
-				packageManager.name === "npm"
-					? "npm install --save-dev @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
-					: packageManager.name === "yarn"
-						? "yarn add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
-						: isPnpmWorkspace
-							? "pnpm add -w -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
-							: "pnpm add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1";
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					"Adding @opennextjs/cloudflare...",
-				);
-			}
-
-			logger.info("Adding @opennextjs/cloudflare", {
-				packageManager: packageManager.name,
-				isPnpmWorkspace,
-			});
-
-			const addStartTime = Date.now();
-			const addResult = await execStream(addCommand, {
-				cwd: projectDir,
-				deploymentId,
-				command: addCommand,
-			});
-
-			if (addResult.exitCode !== 0) {
-				throw new Error(
-					`Failed to add @opennextjs/cloudflare: ${addResult.stderr}`,
-				);
-			}
-
-			const addDuration = Date.now() - addStartTime;
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					`@opennextjs/cloudflare added in ${addDuration}ms`,
-					addCommand,
-				);
-			}
-
-			// Modify next.config to set output: 'standalone'
-			await modifyNextConfigForStandalone(
-				workingDir,
-				nextConfigFile,
-				deploymentId,
-			);
 		}
 
 		let outputDir: string;
 
-		if (isDynamic) {
+		if (isDynamic && isNextJsProject) {
+			// Next.js build path
 			// Run next build first (or custom build command if provided)
 			const nextBuildCommand = customBuildCommand
 				? customBuildCommand
@@ -867,6 +992,148 @@ export default defineCloudflareConfig({});
 							"dist/assets directory not found - assets may not be available",
 						);
 					}
+				}
+			} catch (error) {
+				logger.error(
+					"dist directory not found or not accessible",
+					error instanceof Error ? error : new Error(String(error)),
+				);
+				throw new Error(
+					`dist output directory not found at ${outputDir}: ${error}`,
+				);
+			}
+		} else if (isDynamic && isSimpleWorker) {
+			// Simple worker build path
+			// Run custom build command if provided
+			if (customBuildCommand) {
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						`Running custom build command: ${customBuildCommand}...`,
+					);
+				}
+
+				logger.info("Running custom build command for simple worker", {
+					packageManager: packageManager.name,
+					buildCommand: customBuildCommand,
+					buildCommandDir,
+				});
+
+				const customBuildStartTime = Date.now();
+				const customBuildResult = await execStream(customBuildCommand, {
+					cwd: buildCommandDir,
+					env: {
+						...(environmentVariables || {}),
+						NODE_ENV: "production",
+					},
+					deploymentId,
+					command: customBuildCommand,
+				});
+
+				if (customBuildResult.exitCode !== 0) {
+					throw new Error(`Custom build failed: ${customBuildResult.stderr}`);
+				}
+
+				const customBuildDuration = Date.now() - customBuildStartTime;
+				logger.info("Custom build completed");
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						`Custom build completed in ${customBuildDuration}ms`,
+						customBuildCommand,
+					);
+				}
+			}
+
+			// Run wrangler build to bundle the worker
+			const wranglerBuildCommand =
+				packageManager.name === "npm"
+					? "npx wrangler build"
+					: packageManager.name === "yarn"
+						? "yarn wrangler build"
+						: "pnpm wrangler build";
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					"Running wrangler build to bundle worker...",
+				);
+			}
+
+			logger.info("Running wrangler build for simple worker", {
+				packageManager: packageManager.name,
+			});
+
+			const wranglerBuildStartTime = Date.now();
+			const wranglerBuildResult = await execStream(wranglerBuildCommand, {
+				cwd: workingDir,
+				env: {
+					...(environmentVariables || {}),
+					NODE_ENV: "production",
+				},
+				deploymentId,
+				command: wranglerBuildCommand,
+			});
+
+			if (wranglerBuildResult.exitCode !== 0) {
+				throw new Error(`Wrangler build failed: ${wranglerBuildResult.stderr}`);
+			}
+
+			const wranglerBuildDuration = Date.now() - wranglerBuildStartTime;
+			logger.info("Wrangler build completed");
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					`Wrangler build completed in ${wranglerBuildDuration}ms`,
+					wranglerBuildCommand,
+				);
+			}
+
+			outputDir = join(workingDir, "dist");
+
+			// Log dist directory size
+			const distDuCommand = "du -sh dist";
+			const distDuResult = await execStream(distDuCommand, {
+				cwd: workingDir,
+				deploymentId,
+				command: distDuCommand,
+			});
+
+			if (distDuResult.exitCode === 0) {
+				const distSizeOutput = distDuResult.stdout.trim();
+				logger.info("dist directory size", { size: distSizeOutput });
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						`dist directory size: ${distSizeOutput}`,
+						distDuCommand,
+					);
+				}
+			}
+
+			try {
+				await access(outputDir);
+				const distContents = await readdir(outputDir);
+				logger.info("dist directory contents", {
+					outputDir,
+					contents: distContents,
+					count: distContents.length,
+				});
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
+					);
 				}
 			} catch (error) {
 				logger.error(

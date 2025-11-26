@@ -264,13 +264,13 @@ export default {
 			const modules = await loadModulesFromFiles(env.files, fsDir, env);
 
 			// The bundled worker.js is now loaded directly
-			// Find the worker.js module key
-			const workerKey = Object.keys(modules).find((key) =>
-				key.endsWith("worker.js"),
-			);
+			// Find the worker.js module key, fallback to index.js for simple workers
+			const workerKey =
+				Object.keys(modules).find((key) => key.endsWith("worker.js")) ||
+				Object.keys(modules).find((key) => key.endsWith("index.js"));
 
 			if (!workerKey) {
-				throw new Error("Bundled worker.js not found in modules");
+				throw new Error("Bundled worker.js or index.js not found in modules");
 			}
 
 			return {
