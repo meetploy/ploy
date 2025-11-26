@@ -204,8 +204,6 @@ volumes:
     driver: local
   redis_data:
     driver: local
-  handler_data:
-    driver: local
 
 networks:
   ploy-network:

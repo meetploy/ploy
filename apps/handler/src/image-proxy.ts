@@ -5,10 +5,6 @@ import {
 	type S3EnvBindings,
 } from "@/load.js";
 
-interface FilesBinding {
-	fetch: (url: string, init?: RequestInit) => Promise<Response>;
-}
-
 interface InternetBinding {
 	fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 }
@@ -17,13 +13,11 @@ interface ImageProxyOptions {
 	imageUrl: string;
 	fsDir: string;
 	env: S3EnvBindings & {
-		files?: FilesBinding;
 		internet?: InternetBinding;
 		s3?: {
 			fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 		};
 	};
-	method?: string;
 }
 
 /**
@@ -33,7 +27,7 @@ interface ImageProxyOptions {
 export async function handleImageProxy(
 	options: ImageProxyOptions,
 ): Promise<Response> {
-	const { imageUrl, fsDir, env, method = "GET" } = options;
+	const { imageUrl, fsDir, env } = options;
 
 	// Check if the URL is absolute (external image)
 	const isAbsoluteUrl =
@@ -72,35 +66,23 @@ export async function handleImageProxy(
 	}
 
 	// For internal images, fetch from assets
-	let content: ArrayBuffer | null = null;
-
 	const s3Config = getS3Config(env);
-	if (s3Config) {
-		const s3Client = createS3Client(s3Config, env.s3);
-		const assetPath = fsDir + "assets" + imageUrl;
+	if (!s3Config) {
+		throw new Error("S3 configuration is required");
+	}
 
-		try {
-			const response = await s3Client.getObjectResponse(assetPath);
-			if (response) {
-				content = await response.arrayBuffer();
-			}
-		} catch (error) {
-			// eslint-disable-next-line no-console
-			console.error("Failed to fetch image from S3:", error);
+	const s3Client = createS3Client(s3Config, env.s3);
+	const assetPath = fsDir + "assets" + imageUrl;
+
+	let content: ArrayBuffer | null = null;
+	try {
+		const response = await s3Client.getObjectResponse(assetPath);
+		if (response) {
+			content = await response.arrayBuffer();
 		}
-	} else if (env.files) {
-		try {
-			const response = await env.files.fetch(
-				"http://dummy/" + fsDir + "assets" + imageUrl,
-				{ method },
-			);
-			if (response.ok) {
-				content = await response.arrayBuffer();
-			}
-		} catch (error) {
-			// eslint-disable-next-line no-console
-			console.error("Failed to fetch image from files:", error);
-		}
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.error("Failed to fetch image from S3:", error);
 	}
 
 	if (!content) {

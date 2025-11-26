@@ -59,5 +59,3 @@ volumes:
     driver: local
   ploy_redis:
     driver: local
-  handler_data:
-    driver: local
