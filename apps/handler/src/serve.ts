@@ -91,7 +91,7 @@ export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
 		const url = new URL(event.url);
 		const pathname = decodeURIComponent(url.pathname);
-		const host = url.host;
+		const host = url.hostname;
 
 		if (host.startsWith("localhost")) {
 			if (pathname === "/") {

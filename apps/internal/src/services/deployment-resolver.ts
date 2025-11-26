@@ -310,8 +310,8 @@ export async function resolveDeployment(url: string): Promise<{
 		});
 	}
 
-	// Disable caching in test mode
-	if (process.env.NODE_ENV === "test") {
+	// Disable caching in E2E tests to ensure fresh data
+	if (process.env.E2E_TEST === "true") {
 		return await resolveDeploymentUncached(url);
 	}
 

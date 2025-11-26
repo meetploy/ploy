@@ -1,22 +1,123 @@
+import { spawn } from "child_process";
 import { access, readFile, rm } from "fs/promises";
 import { join } from "path";
 
-import { afterAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { buildFromDirectory } from "../../apps/worker/src/services/build.js";
 import { uploadToS3 } from "../../apps/worker/src/services/upload.js";
-import { db, tables } from "../../packages/db/src/index.js";
+import { db, eq, tables } from "../../packages/db/src/index.js";
 
 // Test constants
+const TEST_ORG_ID = "e2e-simple-worker-org";
 const TEST_PROJECT_ID = "e2e-simple-worker-project";
 const TEST_DEPLOYMENT_ID = "e2e-simple-worker-deployment";
 const TEST_DEPLOYMENT_URL = "e2e-simple-worker";
 
+// Helper to wait for service to be ready
+async function waitForService(url: string, timeout = 30000): Promise<boolean> {
+	const start = Date.now();
+	while (Date.now() - start < timeout) {
+		try {
+			const response = await fetch(url);
+			if (response.ok) {
+				return true;
+			}
+		} catch {
+			// Service not ready yet
+		}
+		await new Promise((resolve) => {
+			setTimeout(resolve, 500);
+		});
+	}
+	return false;
+}
+
 describe("simple-worker build", () => {
 	const projectDir = join(import.meta.dirname, ".");
 	const distDir = join(projectDir, "dist");
+	const repoRoot = join(import.meta.dirname, "../..");
+
+	let internalProcess: ReturnType<typeof spawn> | null = null;
+	let handlerProcess: ReturnType<typeof spawn> | null = null;
+
+	beforeAll(async () => {
+		// Start internal service
+		console.log("Starting internal service...");
+		internalProcess = spawn("pnpm", ["--filter", "internal", "run", "start"], {
+			cwd: repoRoot,
+			env: { ...process.env, NODE_ENV: "test" },
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+
+		internalProcess.stdout?.on("data", (data) => {
+			console.log(`[internal] ${data.toString().trim()}`);
+		});
+
+		internalProcess.stderr?.on("data", (data) => {
+			console.error(`[internal] ${data.toString().trim()}`);
+		});
+
+		// Start handler service
+		console.log("Starting handler service...");
+		handlerProcess = spawn("pnpm", ["--filter", "handler", "run", "start"], {
+			cwd: repoRoot,
+			env: {
+				...process.env,
+				NODE_ENV: "test",
+				S3_BUCKET: "ploy",
+				S3_ENDPOINT: "http://localhost:9000",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "minioadmin",
+				S3_SECRET_ACCESS_KEY: "minioadmin",
+			},
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+
+		handlerProcess.stdout?.on("data", (data) => {
+			console.log(`[handler] ${data.toString().trim()}`);
+		});
+
+		handlerProcess.stderr?.on("data", (data) => {
+			console.error(`[handler] ${data.toString().trim()}`);
+		});
+
+		// Wait for services to be ready
+		console.log("Waiting for internal service...");
+		const internalReady = await waitForService("http://localhost:4003/");
+		expect(internalReady).toBe(true);
+
+		console.log("Waiting for handler service...");
+		const handlerReady = await waitForService("http://localhost:8080/");
+		expect(handlerReady).toBe(true);
+
+		console.log("Services are ready!");
+	}, 60000);
 
 	afterAll(async () => {
+		// Stop services
+		if (handlerProcess) {
+			console.log("Stopping handler service...");
+			handlerProcess.kill("SIGTERM");
+			await new Promise((resolve) => {
+				setTimeout(resolve, 1000);
+			});
+			if (!handlerProcess.killed) {
+				handlerProcess.kill("SIGKILL");
+			}
+		}
+
+		if (internalProcess) {
+			console.log("Stopping internal service...");
+			internalProcess.kill("SIGTERM");
+			await new Promise((resolve) => {
+				setTimeout(resolve, 1000);
+			});
+			if (!internalProcess.killed) {
+				internalProcess.kill("SIGKILL");
+			}
+		}
+
 		// Clean up build artifacts
 		try {
 			await rm(distDir, { recursive: true, force: true });
@@ -26,12 +127,15 @@ describe("simple-worker build", () => {
 
 		// Clean up database entries
 		try {
-			// await db
-			// 	.delete(tables.deployment)
-			// 	.where(eq(tables.deployment.id, TEST_DEPLOYMENT_ID));
-			// await db
-			// 	.delete(tables.project)
-			// 	.where(eq(tables.project.id, TEST_PROJECT_ID));
+			await db
+				.delete(tables.deployment)
+				.where(eq(tables.deployment.id, TEST_DEPLOYMENT_ID));
+			await db
+				.delete(tables.project)
+				.where(eq(tables.project.id, TEST_PROJECT_ID));
+			await db
+				.delete(tables.organization)
+				.where(eq(tables.organization.id, TEST_ORG_ID));
 		} catch {
 			// Ignore cleanup errors
 		}
@@ -80,16 +184,14 @@ describe("simple-worker build", () => {
 		expect(result.error).toBeUndefined();
 		expect(result.success).toBe(true);
 
-		// Upload to S3
-		const uploadResult = await uploadToS3(
-			distDir,
-			TEST_PROJECT_ID,
-			TEST_DEPLOYMENT_ID,
-			"dynamic",
-		);
-		console.log("Upload result:", uploadResult);
-		expect(uploadResult.success).toBe(true);
-		expect(uploadResult.uploadedFiles).toBeGreaterThan(0);
+		// Insert organization record
+		await db
+			.insert(tables.organization)
+			.values({
+				id: TEST_ORG_ID,
+				name: "E2E Test Organization",
+			})
+			.onConflictDoNothing();
 
 		// Insert project record
 		await db
@@ -97,7 +199,7 @@ describe("simple-worker build", () => {
 			.values({
 				id: TEST_PROJECT_ID,
 				name: "E2E Simple Worker",
-				organizationId: "test-org-id",
+				organizationId: TEST_ORG_ID,
 				kind: "dynamic",
 				deploymentUrl: TEST_DEPLOYMENT_URL,
 				latestDeploymentId: TEST_DEPLOYMENT_ID,
@@ -128,9 +230,19 @@ describe("simple-worker build", () => {
 				},
 			});
 
+		// Upload to S3 (now that deployment record exists for logs)
+		const uploadResult = await uploadToS3(
+			distDir,
+			TEST_PROJECT_ID,
+			TEST_DEPLOYMENT_ID,
+			"dynamic",
+		);
+
+		expect(uploadResult.success).toBe(true);
+		expect(uploadResult.uploadedFiles).toBeGreaterThan(0);
+
 		// Make HTTP request to handler
-		const url = `http://${TEST_DEPLOYMENT_URL}.ploy.localtest.me`;
-		console.log("url:", url);
+		const url = `http://${TEST_DEPLOYMENT_URL}.ploy.localtest.me:8080`;
 		const response = await fetch(url);
 
 		expect(response.status).toBe(200);

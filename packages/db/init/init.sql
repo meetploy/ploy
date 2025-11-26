@@ -1,1 +1,1 @@
-CREATE DATABASE dokutest;
+CREATE DATABASE ploytest;
