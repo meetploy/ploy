@@ -1,10 +1,11 @@
-import { access, cp, mkdir, readFile, rm } from "fs/promises";
+import { access, readFile, rm } from "fs/promises";
 import { join } from "path";
 
 import { afterAll, describe, expect, test } from "vitest";
 
 import { buildFromDirectory } from "../../apps/worker/src/services/build.js";
-import { db, eq, tables } from "../../packages/db/src/index.js";
+import { uploadToS3 } from "../../apps/worker/src/services/upload.js";
+import { db, tables } from "../../packages/db/src/index.js";
 
 // Test constants
 const TEST_PROJECT_ID = "e2e-simple-worker-project";
@@ -14,7 +15,6 @@ const TEST_DEPLOYMENT_URL = "e2e-simple-worker";
 describe("simple-worker build", () => {
 	const projectDir = join(import.meta.dirname, ".");
 	const distDir = join(projectDir, "dist");
-	const handlerFsDir = `/tmp/fs/sites/${TEST_PROJECT_ID}/${TEST_DEPLOYMENT_ID}`;
 
 	afterAll(async () => {
 		// Clean up build artifacts
@@ -24,21 +24,14 @@ describe("simple-worker build", () => {
 			// Ignore cleanup errors
 		}
 
-		// Clean up handler files
-		try {
-			await rm(handlerFsDir, { recursive: true, force: true });
-		} catch {
-			// Ignore cleanup errors
-		}
-
 		// Clean up database entries
 		try {
-			await db
-				.delete(tables.deployment)
-				.where(eq(tables.deployment.id, TEST_DEPLOYMENT_ID));
-			await db
-				.delete(tables.project)
-				.where(eq(tables.project.id, TEST_PROJECT_ID));
+			// await db
+			// 	.delete(tables.deployment)
+			// 	.where(eq(tables.deployment.id, TEST_DEPLOYMENT_ID));
+			// await db
+			// 	.delete(tables.project)
+			// 	.where(eq(tables.project.id, TEST_PROJECT_ID));
 		} catch {
 			// Ignore cleanup errors
 		}
@@ -87,6 +80,17 @@ describe("simple-worker build", () => {
 		expect(result.error).toBeUndefined();
 		expect(result.success).toBe(true);
 
+		// Upload to S3
+		const uploadResult = await uploadToS3(
+			distDir,
+			TEST_PROJECT_ID,
+			TEST_DEPLOYMENT_ID,
+			"dynamic",
+		);
+		console.log("Upload result:", uploadResult);
+		expect(uploadResult.success).toBe(true);
+		expect(uploadResult.uploadedFiles).toBeGreaterThan(0);
+
 		// Insert project record
 		await db
 			.insert(tables.project)
@@ -124,14 +128,10 @@ describe("simple-worker build", () => {
 				},
 			});
 
-		// Copy built files to handler's file system
-		await mkdir(handlerFsDir, { recursive: true });
-		await cp(join(distDir, "index.js"), join(handlerFsDir, "index.js"));
-
 		// Make HTTP request to handler
-		const hostname = `https://${TEST_DEPLOYMENT_URL}.ploy.localtest.me`;
-		console.log("Making request to", hostname);
-		const response = await fetch(hostname);
+		const url = `http://${TEST_DEPLOYMENT_URL}.ploy.localtest.me`;
+		console.log("url:", url);
+		const response = await fetch(url);
 
 		expect(response.status).toBe(200);
 		const text = await response.text();

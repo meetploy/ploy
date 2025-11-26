@@ -16,10 +16,18 @@ interface UploadResult {
 }
 
 function getS3Client(): S3Client {
-	const endpoint = process.env.S3_ENDPOINT;
+	const isProduction = process.env.NODE_ENV === "production";
+
+	// Use defaults in development/test, require explicit config in production
+	const endpoint =
+		process.env.S3_ENDPOINT ||
+		(!isProduction ? "http://localhost:9000" : undefined);
 	const region = process.env.S3_REGION || "us-east-1";
-	const accessKeyId = process.env.S3_ACCESS_KEY_ID;
-	const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY;
+	const accessKeyId =
+		process.env.S3_ACCESS_KEY_ID || (!isProduction ? "minioadmin" : undefined);
+	const secretAccessKey =
+		process.env.S3_SECRET_ACCESS_KEY ||
+		(!isProduction ? "minioadmin" : undefined);
 
 	if (!accessKeyId || !secretAccessKey) {
 		throw new Error("S3 credentials not configured");
@@ -136,7 +144,9 @@ export async function uploadToS3(
 	projectKind?: "static" | "dynamic",
 ): Promise<UploadResult> {
 	try {
-		const bucket = process.env.S3_BUCKET;
+		const isProduction = process.env.NODE_ENV === "production";
+		const bucket =
+			process.env.S3_BUCKET || (!isProduction ? "ploy" : undefined);
 		const cdnUrl = process.env.CDN_URL || process.env.S3_ENDPOINT;
 
 		if (!bucket) {

@@ -309,6 +309,12 @@ export async function resolveDeployment(url: string): Promise<{
 			message: "Invalid URL for resolve deployment, expects hostname",
 		});
 	}
+
+	// Disable caching in test mode
+	if (process.env.NODE_ENV === "test") {
+		return await resolveDeploymentUncached(url);
+	}
+
 	return await getSWRCache(
 		`deployment-resolver:${url.toLowerCase()}`,
 		() => resolveDeploymentUncached(url),
