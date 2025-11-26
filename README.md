@@ -1,4 +1,4 @@
-# Ploy
+# Ploy x
 
 Ploy is an open-source serverless deployment platform that lets you deploy Next.js applications with Vercel-like features on your own infrastructure:
 
