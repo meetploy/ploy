@@ -16,10 +16,31 @@ import { detectPackageManager } from "@/utils/lockfile-detector.js";
 import { db, DeploymentLogLevel, eq, getGitHubToken, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
-interface BuildResult {
+import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
+
+export interface BuildResult {
 	outputDir: string;
 	success: boolean;
 	error?: string;
+}
+
+export interface BuildFromDirectoryOptions {
+	/** The directory containing the project to build */
+	projectDir: string;
+	/** Whether this is a dynamic (worker) or static build */
+	projectKind: "static" | "dynamic";
+	/** Custom build command to run instead of the default */
+	customBuildCommand?: string;
+	/** Custom output directory for static builds (default: "out") */
+	customOutDir?: string;
+	/** Environment variables to pass to the build */
+	environmentVariables?: Record<string, string>;
+	/** Optional deployment ID for logging */
+	deploymentId?: string;
+	/** The directory to install dependencies in (for monorepos) */
+	installDir?: string;
+	/** The directory to run the build command in (for monorepos with buildCommandInInstallBase) */
+	buildCommandDir?: string;
 }
 
 async function detectNextJsProject(projectDir: string): Promise<string | null> {
@@ -337,6 +358,965 @@ async function cloneOrUpdateRepository(
 	}
 }
 
+/**
+ * Builds a project from a directory on disk.
+ * This is the pure build function without any GitHub/deployment dependencies.
+ * Use this for e2e tests or when you already have the source code on disk.
+ */
+export async function buildFromDirectory(
+	options: BuildFromDirectoryOptions,
+): Promise<BuildResult> {
+	const {
+		projectDir,
+		projectKind,
+		customBuildCommand,
+		customOutDir,
+		environmentVariables,
+		deploymentId,
+		installDir: customInstallDir,
+		buildCommandDir: customBuildCommandDir,
+	} = options;
+
+	const isDynamic = projectKind === "dynamic";
+
+	// Default install and build directories to projectDir
+	const installDir = customInstallDir || projectDir;
+	const workingDir = projectDir;
+	const buildCommandDir = customBuildCommandDir || workingDir;
+
+	try {
+		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {
+			projectDir,
+			projectKind,
+			workingDir,
+			installDir,
+		});
+
+		// Detect package manager and get install command
+		const packageManager = await detectPackageManager(installDir);
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`Installing dependencies with ${packageManager.name}...`,
+			);
+		}
+
+		logger.info("Installing dependencies", {
+			packageManager: packageManager.name,
+			installDir,
+		});
+
+		const installStartTime = Date.now();
+		const installResult = await execStream(packageManager.installCommand, {
+			cwd: installDir,
+			deploymentId,
+			command: packageManager.installCommand,
+		});
+
+		if (installResult.exitCode !== 0) {
+			throw new Error(
+				`Failed to install dependencies: ${installResult.stderr}`,
+			);
+		}
+
+		const installDuration = Date.now() - installStartTime;
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`Dependencies installed in ${installDuration}ms`,
+				packageManager.installCommand,
+			);
+		}
+
+		// Run the actual build
+		const buildResult = await runBuild({
+			workingDir,
+			buildCommandDir,
+			projectDir,
+			isDynamic,
+			packageManager,
+			customBuildCommand,
+			customOutDir,
+			environmentVariables,
+			deploymentId,
+		});
+
+		return buildResult;
+	} catch (error) {
+		logger.error(
+			"Build failed",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+
+		return {
+			outputDir: "",
+			success: false,
+			error: error instanceof Error ? error.message : String(error),
+		};
+	}
+}
+
+interface RunBuildOptions {
+	workingDir: string;
+	buildCommandDir: string;
+	projectDir: string;
+	isDynamic: boolean;
+	packageManager: PackageManagerConfig;
+	customBuildCommand?: string;
+	customOutDir?: string;
+	environmentVariables?: Record<string, string>;
+	deploymentId?: string;
+}
+
+/**
+ * Runs the build process for a project.
+ * This is the core build logic extracted from buildProject.
+ */
+async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
+	const {
+		workingDir,
+		buildCommandDir,
+		projectDir,
+		isDynamic,
+		packageManager,
+		customBuildCommand,
+		customOutDir,
+		environmentVariables,
+		deploymentId,
+	} = options;
+
+	// Track which project type we detected for the build phase
+	let isNextJsProject = false;
+	let isSimpleWorker = false;
+	let simpleWorkerEntrypoint: string | null = null;
+
+	if (isDynamic) {
+		const nextConfigFile = await detectNextJsProject(workingDir);
+
+		if (nextConfigFile) {
+			isNextJsProject = true;
+
+			const openNextConfig = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
+
+export default defineCloudflareConfig({});
+`;
+
+			await writeFile(
+				join(workingDir, "open-next.config.ts"),
+				openNextConfig,
+				"utf-8",
+			);
+
+			logger.info("Created open-next.config.ts");
+
+			const wranglerConfig = `{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "next-app",
+	"main": ".open-next/worker.js",
+	"compatibility_flags": ["nodejs_compat"],
+	"compatibility_date": "2025-04-02",
+	"assets": {
+		"binding": "ASSETS",
+		"directory": ".open-next/assets"
+	}
+}
+`;
+
+			await writeFile(
+				join(workingDir, "wrangler.json"),
+				wranglerConfig,
+				"utf-8",
+			);
+
+			logger.info("Created wrangler.json");
+
+			// Determine the command to add @opennextjs/cloudflare based on package manager
+			// Check if pnpm-workspace.yaml exists to determine if we need the -w flag
+			let isPnpmWorkspace = false;
+			if (packageManager.name === "pnpm") {
+				try {
+					await access(join(projectDir, "pnpm-workspace.yaml"));
+					isPnpmWorkspace = true;
+					logger.debug("Detected pnpm workspace");
+				} catch {
+					// Not a pnpm workspace
+				}
+			}
+
+			const addCommand =
+				packageManager.name === "npm"
+					? "npm install --save-dev @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
+					: packageManager.name === "yarn"
+						? "yarn add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
+						: isPnpmWorkspace
+							? "pnpm add -w -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
+							: "pnpm add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1";
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					"Adding @opennextjs/cloudflare...",
+				);
+			}
+
+			logger.info("Adding @opennextjs/cloudflare", {
+				packageManager: packageManager.name,
+				isPnpmWorkspace,
+			});
+
+			const addStartTime = Date.now();
+			const addResult = await execStream(addCommand, {
+				cwd: projectDir,
+				deploymentId,
+				command: addCommand,
+			});
+
+			if (addResult.exitCode !== 0) {
+				throw new Error(
+					`Failed to add @opennextjs/cloudflare: ${addResult.stderr}`,
+				);
+			}
+
+			const addDuration = Date.now() - addStartTime;
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					`@opennextjs/cloudflare added in ${addDuration}ms`,
+					addCommand,
+				);
+			}
+
+			// Modify next.config to set output: 'standalone'
+			await modifyNextConfigForStandalone(
+				workingDir,
+				nextConfigFile,
+				deploymentId,
+			);
+		} else {
+			// Not a Next.js project, check for simple worker
+			simpleWorkerEntrypoint = await detectSimpleWorker(workingDir);
+
+			if (simpleWorkerEntrypoint) {
+				isSimpleWorker = true;
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						`Detected simple worker with entrypoint: ${simpleWorkerEntrypoint}`,
+					);
+				}
+
+				// Create wrangler.json for simple worker
+				const wranglerConfig = `{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "worker",
+	"main": "${simpleWorkerEntrypoint}",
+	"compatibility_flags": ["nodejs_compat"],
+	"compatibility_date": "2025-04-02"
+}
+`;
+
+				await writeFile(
+					join(workingDir, "wrangler.json"),
+					wranglerConfig,
+					"utf-8",
+				);
+
+				logger.info("Created wrangler.json for simple worker", {
+					entrypoint: simpleWorkerEntrypoint,
+				});
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						"Created wrangler.json for simple worker",
+					);
+				}
+
+				// Add wrangler as a dev dependency
+				let isPnpmWorkspace = false;
+				if (packageManager.name === "pnpm") {
+					try {
+						await access(join(projectDir, "pnpm-workspace.yaml"));
+						isPnpmWorkspace = true;
+						logger.debug("Detected pnpm workspace");
+					} catch {
+						// Not a pnpm workspace
+					}
+				}
+
+				const addCommand =
+					packageManager.name === "npm"
+						? "npm install --save-dev wrangler@4.45.1"
+						: packageManager.name === "yarn"
+							? "yarn add -D wrangler@4.45.1"
+							: isPnpmWorkspace
+								? "pnpm add -w -D wrangler@4.45.1"
+								: "pnpm add -D wrangler@4.45.1";
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						"Adding wrangler...",
+					);
+				}
+
+				logger.info("Adding wrangler", {
+					packageManager: packageManager.name,
+					isPnpmWorkspace,
+				});
+
+				const addStartTime = Date.now();
+				const addResult = await execStream(addCommand, {
+					cwd: projectDir,
+					deploymentId,
+					command: addCommand,
+				});
+
+				if (addResult.exitCode !== 0) {
+					throw new Error(`Failed to add wrangler: ${addResult.stderr}`);
+				}
+
+				const addDuration = Date.now() - addStartTime;
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						`wrangler added in ${addDuration}ms`,
+						addCommand,
+					);
+				}
+			} else {
+				throw new Error(
+					"Repository is not a Next.js project or simple worker (no next.config.*, index.ts, or src/index.ts found)",
+				);
+			}
+		}
+	}
+
+	let outputDir: string;
+
+	if (isDynamic && isNextJsProject) {
+		outputDir = await buildNextJsProject({
+			workingDir,
+			buildCommandDir,
+			packageManager,
+			customBuildCommand,
+			environmentVariables,
+			deploymentId,
+		});
+	} else if (isDynamic && isSimpleWorker) {
+		outputDir = await buildSimpleWorker({
+			workingDir,
+			buildCommandDir,
+			packageManager,
+			customBuildCommand,
+			environmentVariables,
+			deploymentId,
+		});
+	} else {
+		outputDir = await buildStaticProject({
+			workingDir,
+			packageManager,
+			customBuildCommand,
+			customOutDir,
+			environmentVariables,
+			deploymentId,
+		});
+	}
+
+	const workingDirContents = await readdir(workingDir);
+	logger.info("Working directory contents after build", {
+		workingDir,
+		contents: workingDirContents,
+		count: workingDirContents.length,
+	});
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			`Working directory contains ${workingDirContents.length} items: ${workingDirContents.join(", ")}`,
+		);
+	}
+
+	logger.info(
+		`${isDynamic ? "Dynamic" : "Static"} build completed successfully`,
+		{
+			outputDir,
+		},
+	);
+
+	return {
+		outputDir,
+		success: true,
+	};
+}
+
+interface BuildNextJsOptions {
+	workingDir: string;
+	buildCommandDir: string;
+	packageManager: PackageManagerConfig;
+	customBuildCommand?: string;
+	environmentVariables?: Record<string, string>;
+	deploymentId?: string;
+}
+
+async function buildNextJsProject(
+	options: BuildNextJsOptions,
+): Promise<string> {
+	const {
+		workingDir,
+		buildCommandDir,
+		packageManager,
+		customBuildCommand,
+		environmentVariables,
+		deploymentId,
+	} = options;
+
+	// Run next build first (or custom build command if provided)
+	const nextBuildCommand = customBuildCommand
+		? customBuildCommand
+		: packageManager.name === "npm"
+			? "npx next build"
+			: packageManager.name === "yarn"
+				? "yarn next build"
+				: "pnpm next build";
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			customBuildCommand
+				? `Running custom build command: ${customBuildCommand}...`
+				: "Running next build...",
+		);
+	}
+
+	logger.info(
+		customBuildCommand ? "Running custom build command" : "Running next build",
+		{
+			packageManager: packageManager.name,
+			buildCommand: nextBuildCommand,
+			buildCommandDir,
+		},
+	);
+
+	const nextBuildStartTime = Date.now();
+	const nextBuildResult = await execStream(nextBuildCommand, {
+		cwd: buildCommandDir,
+		env: {
+			...(environmentVariables || {}),
+			NODE_ENV: "production",
+		},
+		deploymentId,
+		command: nextBuildCommand,
+	});
+
+	if (nextBuildResult.exitCode !== 0) {
+		throw new Error(
+			`${customBuildCommand ? "Custom build" : "Next build"} failed: ${nextBuildResult.stderr}`,
+		);
+	}
+
+	const nextBuildDuration = Date.now() - nextBuildStartTime;
+	logger.info(
+		customBuildCommand ? "Custom build completed" : "Next build completed",
+	);
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			`${customBuildCommand ? "Custom build" : "Next build"} completed in ${nextBuildDuration}ms`,
+			nextBuildCommand,
+		);
+	}
+
+	// Log .next directory size
+	const duCommand = "du -sh .next";
+	const duResult = await execStream(duCommand, {
+		cwd: workingDir,
+		deploymentId,
+		command: duCommand,
+	});
+
+	if (duResult.exitCode === 0) {
+		const sizeOutput = duResult.stdout.trim();
+		logger.info(".next directory size", { size: sizeOutput });
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`.next directory size: ${sizeOutput}`,
+				duCommand,
+			);
+		}
+	}
+
+	// Determine the command to run opennextjs-cloudflare build
+	const buildCommand =
+		packageManager.name === "npm"
+			? "npx opennextjs-cloudflare build --skipNextBuild"
+			: packageManager.name === "yarn"
+				? "yarn opennextjs-cloudflare build --skipNextBuild"
+				: "pnpm opennextjs-cloudflare build --skipNextBuild";
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			"Running opennextjs-cloudflare build...",
+		);
+	}
+
+	logger.info("Running opennextjs-cloudflare build", {
+		packageManager: packageManager.name,
+	});
+
+	const buildStartTime = Date.now();
+	const buildResult = await execStream(buildCommand, {
+		cwd: workingDir,
+		env: {
+			...(environmentVariables || {}),
+			NODE_ENV: "production",
+		},
+		deploymentId,
+		command: buildCommand,
+	});
+
+	if (buildResult.exitCode !== 0) {
+		throw new Error(`Build failed: ${buildResult.stderr}`);
+	}
+
+	const buildDuration = Date.now() - buildStartTime;
+	logger.info("Build completed");
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			`Build completed in ${buildDuration}ms`,
+			buildCommand,
+		);
+	}
+
+	// Run wrangler build to bundle the worker
+	const wranglerBuildCommand =
+		packageManager.name === "npm"
+			? "npx wrangler build"
+			: packageManager.name === "yarn"
+				? "yarn wrangler build"
+				: "pnpm wrangler build";
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			"Running wrangler build to bundle worker...",
+		);
+	}
+
+	logger.info("Running wrangler build", {
+		packageManager: packageManager.name,
+	});
+
+	const wranglerBuildStartTime = Date.now();
+	const wranglerBuildResult = await execStream(wranglerBuildCommand, {
+		cwd: workingDir,
+		env: {
+			...(environmentVariables || {}),
+			NODE_ENV: "production",
+		},
+		deploymentId,
+		command: wranglerBuildCommand,
+	});
+
+	if (wranglerBuildResult.exitCode !== 0) {
+		throw new Error(`Wrangler build failed: ${wranglerBuildResult.stderr}`);
+	}
+
+	const wranglerBuildDuration = Date.now() - wranglerBuildStartTime;
+	logger.info("Wrangler build completed");
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			`Wrangler build completed in ${wranglerBuildDuration}ms`,
+			wranglerBuildCommand,
+		);
+	}
+
+	const outputDir = join(workingDir, "dist");
+
+	// Copy WASM files from .open-next to dist
+	// Wrangler doesn't automatically copy WASM files when bundling
+	const openNextDir = join(workingDir, ".open-next");
+	try {
+		const copyWasmFiles = async (sourceDir: string, targetDir: string) => {
+			const entries = await readdir(sourceDir, { withFileTypes: true });
+			for (const entry of entries) {
+				const sourcePath = join(sourceDir, entry.name);
+				if (entry.isDirectory()) {
+					await copyWasmFiles(sourcePath, targetDir);
+				} else if (entry.isFile() && entry.name.endsWith(".wasm")) {
+					const targetPath = join(targetDir, entry.name);
+					await copyFile(sourcePath, targetPath);
+					logger.info("Copied WASM file", {
+						from: sourcePath,
+						to: targetPath,
+					});
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.INFO,
+							`Copied WASM file: ${entry.name}`,
+						);
+					}
+				}
+			}
+		};
+
+		await copyWasmFiles(openNextDir, outputDir);
+	} catch (error) {
+		logger.warn("Failed to copy WASM files", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+
+	// Log dist directory size
+	const distDuCommand = "du -sh dist";
+	const distDuResult = await execStream(distDuCommand, {
+		cwd: workingDir,
+		deploymentId,
+		command: distDuCommand,
+	});
+
+	if (distDuResult.exitCode === 0) {
+		const distSizeOutput = distDuResult.stdout.trim();
+		logger.info("dist directory size", { size: distSizeOutput });
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`dist directory size: ${distSizeOutput}`,
+				distDuCommand,
+			);
+		}
+	}
+
+	try {
+		await access(outputDir);
+		const distContents = await readdir(outputDir);
+		logger.info("dist directory contents", {
+			outputDir,
+			contents: distContents,
+			count: distContents.length,
+		});
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
+			);
+		}
+
+		// Check assets directory
+		const assetsDir = join(outputDir, "assets");
+		try {
+			await access(assetsDir);
+			const assetsContents = await readdir(assetsDir);
+			logger.info("dist/assets directory contents", {
+				assetsDir,
+				contents: assetsContents.slice(0, 20), // First 20 items
+				count: assetsContents.length,
+			});
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					`dist/assets directory contains ${assetsContents.length} items`,
+				);
+			}
+		} catch {
+			logger.warn("dist/assets directory not found");
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.WARNING,
+					"dist/assets directory not found - assets may not be available",
+				);
+			}
+		}
+	} catch (error) {
+		logger.error(
+			"dist directory not found or not accessible",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw new Error(
+			`dist output directory not found at ${outputDir}: ${error}`,
+		);
+	}
+
+	return outputDir;
+}
+
+interface BuildSimpleWorkerOptions {
+	workingDir: string;
+	buildCommandDir: string;
+	packageManager: PackageManagerConfig;
+	customBuildCommand?: string;
+	environmentVariables?: Record<string, string>;
+	deploymentId?: string;
+}
+
+async function buildSimpleWorker(
+	options: BuildSimpleWorkerOptions,
+): Promise<string> {
+	const {
+		workingDir,
+		buildCommandDir,
+		packageManager,
+		customBuildCommand,
+		environmentVariables,
+		deploymentId,
+	} = options;
+
+	// Run custom build command if provided
+	if (customBuildCommand) {
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`Running custom build command: ${customBuildCommand}...`,
+			);
+		}
+
+		logger.info("Running custom build command for simple worker", {
+			packageManager: packageManager.name,
+			buildCommand: customBuildCommand,
+			buildCommandDir,
+		});
+
+		const customBuildStartTime = Date.now();
+		const customBuildResult = await execStream(customBuildCommand, {
+			cwd: buildCommandDir,
+			env: {
+				...(environmentVariables || {}),
+				NODE_ENV: "production",
+			},
+			deploymentId,
+			command: customBuildCommand,
+		});
+
+		if (customBuildResult.exitCode !== 0) {
+			throw new Error(`Custom build failed: ${customBuildResult.stderr}`);
+		}
+
+		const customBuildDuration = Date.now() - customBuildStartTime;
+		logger.info("Custom build completed");
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`Custom build completed in ${customBuildDuration}ms`,
+				customBuildCommand,
+			);
+		}
+	}
+
+	// Run wrangler build to bundle the worker
+	const wranglerBuildCommand =
+		packageManager.name === "npm"
+			? "npx wrangler build"
+			: packageManager.name === "yarn"
+				? "yarn wrangler build"
+				: "pnpm wrangler build";
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			"Running wrangler build to bundle worker...",
+		);
+	}
+
+	logger.info("Running wrangler build for simple worker", {
+		packageManager: packageManager.name,
+	});
+
+	const wranglerBuildStartTime = Date.now();
+	const wranglerBuildResult = await execStream(wranglerBuildCommand, {
+		cwd: workingDir,
+		env: {
+			...(environmentVariables || {}),
+			NODE_ENV: "production",
+		},
+		deploymentId,
+		command: wranglerBuildCommand,
+	});
+
+	if (wranglerBuildResult.exitCode !== 0) {
+		throw new Error(`Wrangler build failed: ${wranglerBuildResult.stderr}`);
+	}
+
+	const wranglerBuildDuration = Date.now() - wranglerBuildStartTime;
+	logger.info("Wrangler build completed");
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			`Wrangler build completed in ${wranglerBuildDuration}ms`,
+			wranglerBuildCommand,
+		);
+	}
+
+	const outputDir = join(workingDir, "dist");
+
+	// Log dist directory size
+	const distDuCommand = "du -sh dist";
+	const distDuResult = await execStream(distDuCommand, {
+		cwd: workingDir,
+		deploymentId,
+		command: distDuCommand,
+	});
+
+	if (distDuResult.exitCode === 0) {
+		const distSizeOutput = distDuResult.stdout.trim();
+		logger.info("dist directory size", { size: distSizeOutput });
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`dist directory size: ${distSizeOutput}`,
+				distDuCommand,
+			);
+		}
+	}
+
+	try {
+		await access(outputDir);
+		const distContents = await readdir(outputDir);
+		logger.info("dist directory contents", {
+			outputDir,
+			contents: distContents,
+			count: distContents.length,
+		});
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
+			);
+		}
+	} catch (error) {
+		logger.error(
+			"dist directory not found or not accessible",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw new Error(
+			`dist output directory not found at ${outputDir}: ${error}`,
+		);
+	}
+
+	return outputDir;
+}
+
+interface BuildStaticOptions {
+	workingDir: string;
+	packageManager: PackageManagerConfig;
+	customBuildCommand?: string;
+	customOutDir?: string;
+	environmentVariables?: Record<string, string>;
+	deploymentId?: string;
+}
+
+async function buildStaticProject(
+	options: BuildStaticOptions,
+): Promise<string> {
+	const {
+		workingDir,
+		packageManager,
+		customBuildCommand,
+		customOutDir,
+		environmentVariables,
+		deploymentId,
+	} = options;
+
+	const buildCommand = customBuildCommand
+		? customBuildCommand
+		: packageManager.name === "npm"
+			? "npm run build"
+			: packageManager.name === "yarn"
+				? "yarn run build"
+				: "pnpm run build";
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			customBuildCommand
+				? `Running custom build command: ${customBuildCommand}...`
+				: "Running build...",
+		);
+	}
+
+	logger.info("Running build", {
+		packageManager: packageManager.name,
+		customBuildCommand: customBuildCommand,
+	});
+
+	const buildStartTime = Date.now();
+	const buildResult = await execStream(buildCommand, {
+		cwd: workingDir,
+		env: {
+			...(environmentVariables || {}),
+			NODE_ENV: "production",
+		},
+		deploymentId,
+		command: buildCommand,
+	});
+
+	if (buildResult.exitCode !== 0) {
+		throw new Error(`Build failed: ${buildResult.stderr}`);
+	}
+
+	const buildDuration = Date.now() - buildStartTime;
+	logger.info("Build completed");
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			`Build completed in ${buildDuration}ms`,
+			buildCommand,
+		);
+	}
+
+	return join(workingDir, customOutDir || "out");
+}
+
+/**
+ * Builds a project from a GitHub repository.
+ * This is the main entry point for deployments that clones the repo and then builds it.
+ */
 export async function buildProject(
 	repositoryId: string,
 	deploymentId?: string,
@@ -454,781 +1434,34 @@ export async function buildProject(
 			deploymentId,
 		);
 
-		// Detect package manager and get install command
-		// For monorepo, detect from root but for others from working dir
-		const packageManager = await detectPackageManager(installDir);
-
-		if (deploymentId) {
-			const installMessage = isMonorepo
-				? `Installing dependencies with ${packageManager.name} in monorepo root...`
-				: `Installing dependencies with ${packageManager.name}...`;
-			await addLogEntry(deploymentId, DeploymentLogLevel.INFO, installMessage);
-		}
-
-		logger.info("Installing dependencies", {
-			packageManager: packageManager.name,
-			installDir,
-			isMonorepo,
-		});
-
-		const installStartTime = Date.now();
-		const installResult = await execStream(packageManager.installCommand, {
-			cwd: installDir,
+		// Delegate to buildFromDirectory for the actual build
+		const result = await buildFromDirectory({
+			projectDir: workingDir,
+			projectKind: projectKind || "static",
+			customBuildCommand,
+			customOutDir,
+			environmentVariables,
 			deploymentId,
-			command: packageManager.installCommand,
+			installDir,
+			buildCommandDir,
 		});
 
-		if (installResult.exitCode !== 0) {
-			throw new Error(
-				`Failed to install dependencies: ${installResult.stderr}`,
-			);
-		}
-
-		const installDuration = Date.now() - installStartTime;
-		if (deploymentId) {
-			await addLogEntry(
-				deploymentId,
-				DeploymentLogLevel.INFO,
-				`Dependencies installed in ${installDuration}ms`,
-				packageManager.installCommand,
-			);
-		}
-
-		// Track which project type we detected for the build phase
-		let isNextJsProject = false;
-		let isSimpleWorker = false;
-		let simpleWorkerEntrypoint: string | null = null;
-
-		if (isDynamic) {
-			const nextConfigFile = await detectNextJsProject(workingDir);
-
-			if (nextConfigFile) {
-				isNextJsProject = true;
-
-				const openNextConfig = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
-
-export default defineCloudflareConfig({});
-`;
-
-				await writeFile(
-					join(workingDir, "open-next.config.ts"),
-					openNextConfig,
-					"utf-8",
-				);
-
-				logger.info("Created open-next.config.ts");
-
-				const wranglerConfig = `{
-	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "next-app",
-	"main": ".open-next/worker.js",
-	"compatibility_flags": ["nodejs_compat"],
-	"compatibility_date": "2025-04-02",
-	"assets": {
-		"binding": "ASSETS",
-		"directory": ".open-next/assets"
-	}
-}
-`;
-
-				await writeFile(
-					join(workingDir, "wrangler.json"),
-					wranglerConfig,
-					"utf-8",
-				);
-
-				logger.info("Created wrangler.json");
-
-				// Determine the command to add @opennextjs/cloudflare based on package manager
-				// Check if pnpm-workspace.yaml exists to determine if we need the -w flag
-				let isPnpmWorkspace = false;
-				if (packageManager.name === "pnpm") {
-					try {
-						await access(join(projectDir, "pnpm-workspace.yaml"));
-						isPnpmWorkspace = true;
-						logger.debug("Detected pnpm workspace");
-					} catch {
-						// Not a pnpm workspace
-					}
-				}
-
-				const addCommand =
-					packageManager.name === "npm"
-						? "npm install --save-dev @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
-						: packageManager.name === "yarn"
-							? "yarn add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
-							: isPnpmWorkspace
-								? "pnpm add -w -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
-								: "pnpm add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1";
-
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						DeploymentLogLevel.INFO,
-						"Adding @opennextjs/cloudflare...",
-					);
-				}
-
-				logger.info("Adding @opennextjs/cloudflare", {
-					packageManager: packageManager.name,
-					isPnpmWorkspace,
-				});
-
-				const addStartTime = Date.now();
-				const addResult = await execStream(addCommand, {
-					cwd: projectDir,
-					deploymentId,
-					command: addCommand,
-				});
-
-				if (addResult.exitCode !== 0) {
-					throw new Error(
-						`Failed to add @opennextjs/cloudflare: ${addResult.stderr}`,
-					);
-				}
-
-				const addDuration = Date.now() - addStartTime;
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						DeploymentLogLevel.INFO,
-						`@opennextjs/cloudflare added in ${addDuration}ms`,
-						addCommand,
-					);
-				}
-
-				// Modify next.config to set output: 'standalone'
-				await modifyNextConfigForStandalone(
-					workingDir,
-					nextConfigFile,
-					deploymentId,
-				);
-			} else {
-				// Not a Next.js project, check for simple worker
-				simpleWorkerEntrypoint = await detectSimpleWorker(workingDir);
-
-				if (simpleWorkerEntrypoint) {
-					isSimpleWorker = true;
-
-					if (deploymentId) {
-						await addLogEntry(
-							deploymentId,
-							DeploymentLogLevel.INFO,
-							`Detected simple worker with entrypoint: ${simpleWorkerEntrypoint}`,
-						);
-					}
-
-					// Create wrangler.json for simple worker
-					const wranglerConfig = `{
-	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "worker",
-	"main": "${simpleWorkerEntrypoint}",
-	"compatibility_flags": ["nodejs_compat"],
-	"compatibility_date": "2025-04-02"
-}
-`;
-
-					await writeFile(
-						join(workingDir, "wrangler.json"),
-						wranglerConfig,
-						"utf-8",
-					);
-
-					logger.info("Created wrangler.json for simple worker", {
-						entrypoint: simpleWorkerEntrypoint,
-					});
-
-					if (deploymentId) {
-						await addLogEntry(
-							deploymentId,
-							DeploymentLogLevel.INFO,
-							"Created wrangler.json for simple worker",
-						);
-					}
-
-					// Add wrangler as a dev dependency
-					let isPnpmWorkspace = false;
-					if (packageManager.name === "pnpm") {
-						try {
-							await access(join(projectDir, "pnpm-workspace.yaml"));
-							isPnpmWorkspace = true;
-							logger.debug("Detected pnpm workspace");
-						} catch {
-							// Not a pnpm workspace
-						}
-					}
-
-					const addCommand =
-						packageManager.name === "npm"
-							? "npm install --save-dev wrangler@4.45.1"
-							: packageManager.name === "yarn"
-								? "yarn add -D wrangler@4.45.1"
-								: isPnpmWorkspace
-									? "pnpm add -w -D wrangler@4.45.1"
-									: "pnpm add -D wrangler@4.45.1";
-
-					if (deploymentId) {
-						await addLogEntry(
-							deploymentId,
-							DeploymentLogLevel.INFO,
-							"Adding wrangler...",
-						);
-					}
-
-					logger.info("Adding wrangler", {
-						packageManager: packageManager.name,
-						isPnpmWorkspace,
-					});
-
-					const addStartTime = Date.now();
-					const addResult = await execStream(addCommand, {
-						cwd: projectDir,
-						deploymentId,
-						command: addCommand,
-					});
-
-					if (addResult.exitCode !== 0) {
-						throw new Error(`Failed to add wrangler: ${addResult.stderr}`);
-					}
-
-					const addDuration = Date.now() - addStartTime;
-					if (deploymentId) {
-						await addLogEntry(
-							deploymentId,
-							DeploymentLogLevel.INFO,
-							`wrangler added in ${addDuration}ms`,
-							addCommand,
-						);
-					}
-				} else {
-					throw new Error(
-						"Repository is not a Next.js project or simple worker (no next.config.*, index.ts, or src/index.ts found)",
-					);
-				}
-			}
-		}
-
-		let outputDir: string;
-
-		if (isDynamic && isNextJsProject) {
-			// Next.js build path
-			// Run next build first (or custom build command if provided)
-			const nextBuildCommand = customBuildCommand
-				? customBuildCommand
-				: packageManager.name === "npm"
-					? "npx next build"
-					: packageManager.name === "yarn"
-						? "yarn next build"
-						: "pnpm next build";
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					customBuildCommand
-						? `Running custom build command: ${customBuildCommand}...`
-						: "Running next build...",
-				);
-			}
-
-			logger.info(
-				customBuildCommand
-					? "Running custom build command"
-					: "Running next build",
-				{
-					packageManager: packageManager.name,
-					buildCommand: nextBuildCommand,
-					buildCommandDir,
-				},
-			);
-
-			const nextBuildStartTime = Date.now();
-			const nextBuildResult = await execStream(nextBuildCommand, {
-				cwd: buildCommandDir,
-				env: {
-					...(environmentVariables || {}),
-					NODE_ENV: "production",
-				},
-				deploymentId,
-				command: nextBuildCommand,
-			});
-
-			if (nextBuildResult.exitCode !== 0) {
-				throw new Error(
-					`${customBuildCommand ? "Custom build" : "Next build"} failed: ${nextBuildResult.stderr}`,
-				);
-			}
-
-			const nextBuildDuration = Date.now() - nextBuildStartTime;
-			logger.info(
-				customBuildCommand ? "Custom build completed" : "Next build completed",
-			);
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					`${customBuildCommand ? "Custom build" : "Next build"} completed in ${nextBuildDuration}ms`,
-					nextBuildCommand,
-				);
-			}
-
-			// Log .next directory size
-			const duCommand = "du -sh .next";
-			const duResult = await execStream(duCommand, {
-				cwd: workingDir,
-				deploymentId,
-				command: duCommand,
-			});
-
-			if (duResult.exitCode === 0) {
-				const sizeOutput = duResult.stdout.trim();
-				logger.info(".next directory size", { size: sizeOutput });
-
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						DeploymentLogLevel.INFO,
-						`.next directory size: ${sizeOutput}`,
-						duCommand,
-					);
-				}
-			}
-
-			// Determine the command to run opennextjs-cloudflare build
-			const buildCommand =
-				packageManager.name === "npm"
-					? "npx opennextjs-cloudflare build --skipNextBuild"
-					: packageManager.name === "yarn"
-						? "yarn opennextjs-cloudflare build --skipNextBuild"
-						: "pnpm opennextjs-cloudflare build --skipNextBuild";
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					"Running opennextjs-cloudflare build...",
-				);
-			}
-
-			logger.info("Running opennextjs-cloudflare build", {
-				packageManager: packageManager.name,
-			});
-
-			const buildStartTime = Date.now();
-			const buildResult = await execStream(buildCommand, {
-				cwd: workingDir,
-				env: {
-					...(environmentVariables || {}),
-					NODE_ENV: "production",
-				},
-				deploymentId,
-				command: buildCommand,
-			});
-
-			if (buildResult.exitCode !== 0) {
-				throw new Error(`Build failed: ${buildResult.stderr}`);
-			}
-
-			const buildDuration = Date.now() - buildStartTime;
-			logger.info("Build completed");
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					`Build completed in ${buildDuration}ms`,
-					buildCommand,
-				);
-			}
-
-			// Run wrangler build to bundle the worker
-			const wranglerBuildCommand =
-				packageManager.name === "npm"
-					? "npx wrangler build"
-					: packageManager.name === "yarn"
-						? "yarn wrangler build"
-						: "pnpm wrangler build";
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					"Running wrangler build to bundle worker...",
-				);
-			}
-
-			logger.info("Running wrangler build", {
-				packageManager: packageManager.name,
-			});
-
-			const wranglerBuildStartTime = Date.now();
-			const wranglerBuildResult = await execStream(wranglerBuildCommand, {
-				cwd: workingDir,
-				env: {
-					...(environmentVariables || {}),
-					NODE_ENV: "production",
-				},
-				deploymentId,
-				command: wranglerBuildCommand,
-			});
-
-			if (wranglerBuildResult.exitCode !== 0) {
-				throw new Error(`Wrangler build failed: ${wranglerBuildResult.stderr}`);
-			}
-
-			const wranglerBuildDuration = Date.now() - wranglerBuildStartTime;
-			logger.info("Wrangler build completed");
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					`Wrangler build completed in ${wranglerBuildDuration}ms`,
-					wranglerBuildCommand,
-				);
-			}
-
-			outputDir = join(workingDir, "dist");
-
-			// Copy WASM files from .open-next to dist
-			// Wrangler doesn't automatically copy WASM files when bundling
-			const openNextDir = join(workingDir, ".open-next");
-			try {
-				const copyWasmFiles = async (sourceDir: string, targetDir: string) => {
-					const entries = await readdir(sourceDir, { withFileTypes: true });
-					for (const entry of entries) {
-						const sourcePath = join(sourceDir, entry.name);
-						if (entry.isDirectory()) {
-							await copyWasmFiles(sourcePath, targetDir);
-						} else if (entry.isFile() && entry.name.endsWith(".wasm")) {
-							const targetPath = join(targetDir, entry.name);
-							await copyFile(sourcePath, targetPath);
-							logger.info("Copied WASM file", {
-								from: sourcePath,
-								to: targetPath,
-							});
-							if (deploymentId) {
-								await addLogEntry(
-									deploymentId,
-									DeploymentLogLevel.INFO,
-									`Copied WASM file: ${entry.name}`,
-								);
-							}
-						}
-					}
-				};
-
-				await copyWasmFiles(openNextDir, outputDir);
-			} catch (error) {
-				logger.warn("Failed to copy WASM files", {
-					error: error instanceof Error ? error.message : String(error),
-				});
-			}
-
-			// Log dist directory size
-			const distDuCommand = "du -sh dist";
-			const distDuResult = await execStream(distDuCommand, {
-				cwd: workingDir,
-				deploymentId,
-				command: distDuCommand,
-			});
-
-			if (distDuResult.exitCode === 0) {
-				const distSizeOutput = distDuResult.stdout.trim();
-				logger.info("dist directory size", { size: distSizeOutput });
-
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						DeploymentLogLevel.INFO,
-						`dist directory size: ${distSizeOutput}`,
-						distDuCommand,
-					);
-				}
-			}
-
-			try {
-				await access(outputDir);
-				const distContents = await readdir(outputDir);
-				logger.info("dist directory contents", {
-					outputDir,
-					contents: distContents,
-					count: distContents.length,
-				});
-
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						DeploymentLogLevel.INFO,
-						`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
-					);
-				}
-
-				// Check assets directory
-				const assetsDir = join(outputDir, "assets");
-				try {
-					await access(assetsDir);
-					const assetsContents = await readdir(assetsDir);
-					logger.info("dist/assets directory contents", {
-						assetsDir,
-						contents: assetsContents.slice(0, 20), // First 20 items
-						count: assetsContents.length,
-					});
-
-					if (deploymentId) {
-						await addLogEntry(
-							deploymentId,
-							DeploymentLogLevel.INFO,
-							`dist/assets directory contains ${assetsContents.length} items`,
-						);
-					}
-				} catch {
-					logger.warn("dist/assets directory not found");
-					if (deploymentId) {
-						await addLogEntry(
-							deploymentId,
-							DeploymentLogLevel.WARNING,
-							"dist/assets directory not found - assets may not be available",
-						);
-					}
-				}
-			} catch (error) {
-				logger.error(
-					"dist directory not found or not accessible",
-					error instanceof Error ? error : new Error(String(error)),
-				);
-				throw new Error(
-					`dist output directory not found at ${outputDir}: ${error}`,
-				);
-			}
-		} else if (isDynamic && isSimpleWorker) {
-			// Simple worker build path
-			// Run custom build command if provided
-			if (customBuildCommand) {
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						DeploymentLogLevel.INFO,
-						`Running custom build command: ${customBuildCommand}...`,
-					);
-				}
-
-				logger.info("Running custom build command for simple worker", {
-					packageManager: packageManager.name,
-					buildCommand: customBuildCommand,
-					buildCommandDir,
-				});
-
-				const customBuildStartTime = Date.now();
-				const customBuildResult = await execStream(customBuildCommand, {
-					cwd: buildCommandDir,
-					env: {
-						...(environmentVariables || {}),
-						NODE_ENV: "production",
-					},
-					deploymentId,
-					command: customBuildCommand,
-				});
-
-				if (customBuildResult.exitCode !== 0) {
-					throw new Error(`Custom build failed: ${customBuildResult.stderr}`);
-				}
-
-				const customBuildDuration = Date.now() - customBuildStartTime;
-				logger.info("Custom build completed");
-
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						DeploymentLogLevel.INFO,
-						`Custom build completed in ${customBuildDuration}ms`,
-						customBuildCommand,
-					);
-				}
-			}
-
-			// Run wrangler build to bundle the worker
-			const wranglerBuildCommand =
-				packageManager.name === "npm"
-					? "npx wrangler build"
-					: packageManager.name === "yarn"
-						? "yarn wrangler build"
-						: "pnpm wrangler build";
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					"Running wrangler build to bundle worker...",
-				);
-			}
-
-			logger.info("Running wrangler build for simple worker", {
-				packageManager: packageManager.name,
-			});
-
-			const wranglerBuildStartTime = Date.now();
-			const wranglerBuildResult = await execStream(wranglerBuildCommand, {
-				cwd: workingDir,
-				env: {
-					...(environmentVariables || {}),
-					NODE_ENV: "production",
-				},
-				deploymentId,
-				command: wranglerBuildCommand,
-			});
-
-			if (wranglerBuildResult.exitCode !== 0) {
-				throw new Error(`Wrangler build failed: ${wranglerBuildResult.stderr}`);
-			}
-
-			const wranglerBuildDuration = Date.now() - wranglerBuildStartTime;
-			logger.info("Wrangler build completed");
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					`Wrangler build completed in ${wranglerBuildDuration}ms`,
-					wranglerBuildCommand,
-				);
-			}
-
-			outputDir = join(workingDir, "dist");
-
-			// Log dist directory size
-			const distDuCommand = "du -sh dist";
-			const distDuResult = await execStream(distDuCommand, {
-				cwd: workingDir,
-				deploymentId,
-				command: distDuCommand,
-			});
-
-			if (distDuResult.exitCode === 0) {
-				const distSizeOutput = distDuResult.stdout.trim();
-				logger.info("dist directory size", { size: distSizeOutput });
-
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						DeploymentLogLevel.INFO,
-						`dist directory size: ${distSizeOutput}`,
-						distDuCommand,
-					);
-				}
-			}
-
-			try {
-				await access(outputDir);
-				const distContents = await readdir(outputDir);
-				logger.info("dist directory contents", {
-					outputDir,
-					contents: distContents,
-					count: distContents.length,
-				});
-
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						DeploymentLogLevel.INFO,
-						`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
-					);
-				}
-			} catch (error) {
-				logger.error(
-					"dist directory not found or not accessible",
-					error instanceof Error ? error : new Error(String(error)),
-				);
-				throw new Error(
-					`dist output directory not found at ${outputDir}: ${error}`,
-				);
-			}
-		} else {
-			// Static build
-			const buildCommand = customBuildCommand
-				? customBuildCommand
-				: packageManager.name === "npm"
-					? "npm run build"
-					: packageManager.name === "yarn"
-						? "yarn run build"
-						: "pnpm run build";
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					customBuildCommand
-						? `Running custom build command: ${customBuildCommand}...`
-						: "Running build...",
-				);
-			}
-
-			logger.info("Running build", {
-				packageManager: packageManager.name,
-				customBuildCommand: customBuildCommand,
-			});
-
-			const buildStartTime = Date.now();
-			const buildResult = await execStream(buildCommand, {
-				cwd: workingDir,
-				env: {
-					...(environmentVariables || {}),
-					NODE_ENV: "production",
-				},
-				deploymentId,
-				command: buildCommand,
-			});
-
-			if (buildResult.exitCode !== 0) {
-				throw new Error(`Build failed: ${buildResult.stderr}`);
-			}
-
-			const buildDuration = Date.now() - buildStartTime;
-			logger.info("Build completed");
-
-			if (deploymentId) {
-				await addLogEntry(
-					deploymentId,
-					DeploymentLogLevel.INFO,
-					`Build completed in ${buildDuration}ms`,
-					buildCommand,
-				);
-			}
-
-			outputDir = join(workingDir, customOutDir || "out");
-		}
-
-		const workingDirContents = await readdir(workingDir);
-		logger.info("Working directory contents after build", {
-			workingDir,
-			contents: workingDirContents,
-			count: workingDirContents.length,
-		});
-
-		if (deploymentId) {
-			await addLogEntry(
-				deploymentId,
-				DeploymentLogLevel.INFO,
-				`Working directory contains ${workingDirContents.length} items: ${workingDirContents.join(", ")}`,
-			);
+		if (!result.success) {
+			throw new Error(result.error || "Build failed");
 		}
 
 		logger.info(
 			`${isDynamic ? "Dynamic" : "Static"} build completed successfully`,
 			{
 				repositoryId,
-				outputDir,
+				outputDir: result.outputDir,
 			},
 		);
 
-		return {
-			outputDir,
-			success: true,
-		};
+		return result;
 	} catch (error) {
 		logger.error(
-			"Dynamic build failed",
+			"Build failed",
 			error instanceof Error ? error : new Error(String(error)),
 		);
 
