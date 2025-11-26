@@ -231,6 +231,13 @@ describe("simple-worker build", () => {
 			});
 
 		// Upload to S3 (now that deployment record exists for logs)
+		// Set S3 environment variables for upload
+		process.env.S3_BUCKET = "ploy";
+		process.env.S3_ENDPOINT = "http://localhost:9000";
+		process.env.S3_REGION = "us-east-1";
+		process.env.S3_ACCESS_KEY_ID = "minioadmin";
+		process.env.S3_SECRET_ACCESS_KEY = "minioadmin";
+
 		const uploadResult = await uploadToS3(
 			distDir,
 			TEST_PROJECT_ID,
