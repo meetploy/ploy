@@ -4,7 +4,6 @@ const config :Workerd.Config = (
   services = [
     (name = "main", worker = .worker),
     (name = "log", worker = .logWorker),
-    (name = "files", disk = (path = "/tmp/fs", allowDotfiles = true)),
     (name = "internet",
       network = (
         allow = ["public"],
@@ -45,7 +44,6 @@ const worker :Workerd.Worker = (
   ],
   globalOutbound = "internet",
   bindings = [
-    (name = "files", service = "files"),
     (name = "loader", workerLoader = ()),
     (name = "internal", service = "internal"),
     (name = "s3", service = "s3"),

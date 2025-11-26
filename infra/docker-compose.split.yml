@@ -149,8 +149,6 @@ services:
       - CI=${CI}
       - NODE_ENV=production
       - INTERNAL_URL=${INTERNAL_URL:-http://internal:80}
-    volumes:
-      - handler_data:/tmp/fs
 
   # PostgreSQL Database
   postgres:
@@ -205,8 +203,6 @@ volumes:
   postgres_data:
     driver: local
   redis_data:
-    driver: local
-  handler_data:
     driver: local
 
 networks:

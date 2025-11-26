@@ -92,8 +92,6 @@ COPY --parents apps/*/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 
-RUN mkdir -p /tmp/fs
-
 # Copy source code
 COPY . .
 
