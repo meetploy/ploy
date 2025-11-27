@@ -221,6 +221,36 @@ export default {
 			}
 		}
 
+		// Create a wrapper that intercepts AI requests and injects project context
+		const outboundWithContext: Fetcher = {
+			fetch: async (
+				url: string | Request,
+				init?: RequestInit,
+			): Promise<Response> => {
+				const urlString = typeof url === "string" ? url : url.url;
+				const urlObj = new URL(urlString);
+
+				// For AI requests, inject project/deployment headers
+				if (urlObj.hostname === "ai") {
+					const headers = new Headers(
+						init?.headers || (url instanceof Request ? url.headers : {}),
+					);
+					headers.set("X-Ploy-Project-Id", projectId);
+					headers.set("X-Ploy-Deployment-Id", deploymentId);
+
+					const newRequest =
+						url instanceof Request
+							? new Request(url, { ...init, headers })
+							: new Request(urlString, { ...init, headers });
+
+					return await env.outbound.fetch(newRequest);
+				}
+
+				// All other requests pass through unchanged
+				return await env.outbound.fetch(url, init);
+			},
+		};
+
 		let worker = env.loader.get(id, async () => {
 			const modules = await loadModulesFromFiles(fsDir, env);
 
@@ -255,8 +285,8 @@ export default {
 
 				env: environmentVariables || {},
 
-				// Outbound worker handles AI routing and internet access
-				globalOutbound: env.outbound,
+				// Outbound with project context injection for AI requests
+				globalOutbound: outboundWithContext,
 
 				tails: [env.tail],
 			};

@@ -16,9 +16,8 @@ export default {
 						"Content-Type": "application/json",
 					},
 					body: JSON.stringify({
-						model: "auto",
+						model: "glm-4.5-flash",
 						messages: [{ role: "user", content: "just reply 'OK'" }],
-						free_models_only: true,
 					}),
 				});
 

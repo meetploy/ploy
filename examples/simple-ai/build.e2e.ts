@@ -326,15 +326,18 @@ describe("simple-ai build", () => {
 		expect(uploadResult.success).toBe(true);
 
 		// Make HTTP request to AI endpoint
-		// Without LLM_GATEWAY_API_KEY configured, we expect a 503 response
-		// This verifies the routing is working correctly
 		const url = `http://${TEST_DEPLOYMENT_URL}.ploy.localtest.me:8080/ai`;
 		const response = await fetch(url);
-
-		// The AI service returns 503 when API key is not configured
-		// This confirms the request was routed correctly through outbound -> ai -> internal
-		expect(response.status).toBe(503);
 		const data = await response.json();
-		expect(data).toHaveProperty("message", "AI service not configured");
+
+		// Log response for debugging
+		console.log("AI response:", { status: response.status, data });
+
+		// Expect successful response from AI service
+		expect(response.status).toBe(200);
+		// Verify we got a valid chat completion response
+		expect(data).toHaveProperty("choices");
+		expect(data.choices).toBeInstanceOf(Array);
+		expect(data.choices.length).toBeGreaterThan(0);
 	}, 120000);
 });

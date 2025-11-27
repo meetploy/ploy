@@ -23,7 +23,7 @@
 		"seed": "pnpm --filter db seed",
 		"setup": "pnpm build --filter=@ploy/* && docker compose down -v && docker compose up -d && sleep 5 && pnpm push-test && pnpm push-dev && pnpm seed",
 		"sync": "pnpm push-dev; pnpm push-test",
-		"test:e2e": "pnpm build --filter=@ploy/* && E2E_TEST=true vitest run -c vitest/vitest.e2e.config.mts --no-file-parallelism",
+		"test:e2e": "pnpm build --filter=@ploy/* && LLM_GATEWAY_API_KEY=llmgtwy_zx2bKxlW3HSfZlE6kUilFnsUfJQKcGDTsn84DWVP E2E_TEST=true vitest run -c vitest/vitest.e2e.config.mts --no-file-parallelism",
 		"test:unit": "pnpm build --filter=@ploy/* && cross-env-shell \"DATABASE_URL=${DATABASE_URL:-postgres://postgres:pw@localhost:5433/ploytest}\" vitest run --no-file-parallelism"
 	},
 	"commitlint": {
