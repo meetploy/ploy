@@ -198,6 +198,18 @@ async function cloneOrUpdateRepository(
 			);
 		}
 
+		// Update remote URL with fresh token to handle token expiration
+		const setUrlResult = await execStream(
+			["git", "remote", "set-url", "origin", authenticatedUrl],
+			{
+				cwd: destDir,
+			},
+		);
+
+		if (setUrlResult.exitCode !== 0) {
+			throw new Error(`Failed to update remote URL: ${setUrlResult.stderr}`);
+		}
+
 		const fetchResult = await execStream(["git", "fetch", "origin"], {
 			cwd: destDir,
 			deploymentId,
