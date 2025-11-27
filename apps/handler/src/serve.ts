@@ -253,7 +253,14 @@ export default {
 
 				modules,
 
-				env: environmentVariables || {},
+				env: {
+					...environmentVariables,
+					// AI service binding - users call env.AI.fetch() for LLM requests
+					AI: env.ai,
+					// Pass project context as env vars for user code to optionally use
+					__PLOY_PROJECT_ID: projectId,
+					__PLOY_DEPLOYMENT_ID: deploymentId,
+				},
 
 				// Outbound worker handles AI routing and internet access
 				globalOutbound: env.outbound,
