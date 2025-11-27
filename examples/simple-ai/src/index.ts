@@ -1,10 +1,5 @@
-interface Env {
-	PLOY_PROJECT_ID: string;
-	PLOY_DEPLOYMENT_ID: string;
-}
-
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
 
 		// Health check endpoint
@@ -19,13 +14,11 @@ export default {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
-						"X-Ploy-Project-Id": env.PLOY_PROJECT_ID || "",
-						"X-Ploy-Deployment-Id": env.PLOY_DEPLOYMENT_ID || "",
 					},
 					body: JSON.stringify({
-						model: "gpt-4o-mini",
-						messages: [{ role: "user", content: "Say hello in one word" }],
-						max_tokens: 10,
+						model: "auto",
+						messages: [{ role: "user", content: "just reply 'OK'" }],
+						free_models_only: true,
 					}),
 				});
 

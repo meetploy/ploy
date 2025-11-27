@@ -253,12 +253,7 @@ export default {
 
 				modules,
 
-				env: {
-					...environmentVariables,
-					// Inject project/deployment IDs for AI service tracking
-					PLOY_PROJECT_ID: projectId,
-					PLOY_DEPLOYMENT_ID: deploymentId,
-				},
+				env: environmentVariables || {},
 
 				// Outbound worker handles AI routing and internet access
 				globalOutbound: env.outbound,

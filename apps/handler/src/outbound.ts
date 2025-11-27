@@ -3,8 +3,6 @@
  * Routes http://ai/* requests to the AI service, all others to the internet.
  *
  * User code should call fetch("http://ai/v1/chat/completions", ...) to use the AI service.
- * The X-Ploy-Project-Id and X-Ploy-Deployment-Id headers should be included for billing tracking.
- * These are available in the user worker's env as PLOY_PROJECT_ID and PLOY_DEPLOYMENT_ID.
  */
 
 interface Env {
