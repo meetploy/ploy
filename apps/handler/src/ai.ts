@@ -1,3 +1,10 @@
+/**
+ * AI worker that forwards requests to the internal AI proxy service.
+ *
+ * Expects X-Ploy-Project-Id header for billing tracking.
+ * User code should include this header when calling http://ai/*
+ */
+
 interface Env {
 	internal: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
@@ -9,28 +16,10 @@ export default {
 		const url = new URL(request.url);
 		const path = url.pathname + url.search;
 
-		const projectId = request.headers.get("X-Ploy-Project-Id");
-		const deploymentId = request.headers.get("X-Ploy-Deployment-Id");
-
-		if (!projectId) {
-			return new Response(
-				JSON.stringify({ error: "Missing X-Ploy-Project-Id header" }),
-				{
-					status: 400,
-					headers: { "Content-Type": "application/json" },
-				},
-			);
-		}
-
-		const headers = new Headers(request.headers);
-		headers.set("X-Ploy-Project-Id", projectId);
-		if (deploymentId) {
-			headers.set("X-Ploy-Deployment-Id", deploymentId);
-		}
-
+		// Forward to internal AI proxy service
 		return await env.internal.fetch(`http://internal/ai${path}`, {
 			method: request.method,
-			headers,
+			headers: request.headers,
 			body: request.body,
 		});
 	},

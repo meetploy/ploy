@@ -5,6 +5,7 @@ const config :Workerd.Config = (
     (name = "main", worker = .worker),
     (name = "log", worker = .logWorker),
     (name = "ai", worker = .aiWorker),
+    (name = "outbound", worker = .outboundWorker),
     (name = "internet",
       network = (
         allow = ["public"],
@@ -48,6 +49,7 @@ const worker :Workerd.Worker = (
     (name = "loader", workerLoader = ()),
     (name = "internal", service = "internal"),
     (name = "ai", service = "ai"),
+    (name = "outbound", service = "outbound"),
     (name = "s3", service = "s3"),
     (name = "internet", service = "internet"),
     (name = "tail", service = "log"),
@@ -85,5 +87,16 @@ const aiWorker :Workerd.Worker = (
   compatibilityDate = "2025-09-15",
   bindings = [
     (name = "internal", service = "internal")
+  ]
+);
+
+const outboundWorker :Workerd.Worker = (
+  modules = [
+    (name = "outbound.js", esModule = embed "dist/outbound.bundle.js")
+  ],
+  compatibilityDate = "2025-09-15",
+  bindings = [
+    (name = "ai", service = "ai"),
+    (name = "internet", service = "internet")
   ]
 );

@@ -15,22 +15,19 @@ interface CachedValue<T> {
 	expiration: number;
 }
 
+interface Fetcher {
+	fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+}
+
 interface Env {
 	loader: {
 		get: (id: string, factory: () => Promise<WorkerConfig>) => Worker;
 	};
-	internal: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	};
-	ai: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	};
-	s3: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	};
-	internet: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	};
+	internal: Fetcher;
+	ai: Fetcher;
+	outbound: Fetcher;
+	s3: Fetcher;
+	internet: Fetcher;
 	tail: any;
 	memoryCache: {
 		read: <T>(
@@ -51,9 +48,7 @@ interface WorkerConfig {
 	mainModule: string;
 	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
 	env: Record<string, unknown>;
-	globalOutbound: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	} | null;
+	globalOutbound: Fetcher;
 }
 
 interface Worker {
@@ -226,26 +221,6 @@ export default {
 			}
 		}
 
-		const createAiBinding = (projectId: string, deploymentId: string) => ({
-			fetch: async (
-				url: string | Request,
-				init?: RequestInit,
-			): Promise<Response> => {
-				const urlString = typeof url === "string" ? url : url.url;
-				const urlObj = new URL(urlString, "http://ai");
-				const path = urlObj.pathname + urlObj.search;
-
-				const headers = new Headers(init?.headers);
-				headers.set("X-Ploy-Project-Id", projectId);
-				headers.set("X-Ploy-Deployment-Id", deploymentId);
-
-				return await env.ai.fetch(`http://ai${path}`, {
-					...init,
-					headers,
-				});
-			},
-		});
-
 		let worker = env.loader.get(id, async () => {
 			const modules = await loadModulesFromFiles(fsDir, env);
 
@@ -280,11 +255,13 @@ export default {
 
 				env: {
 					...environmentVariables,
-					ai: createAiBinding(projectId, deploymentId),
+					// Inject project/deployment IDs for AI service tracking
+					PLOY_PROJECT_ID: projectId,
+					PLOY_DEPLOYMENT_ID: deploymentId,
 				},
 
-				// Allow internet access for fetch() calls
-				globalOutbound: env.internet,
+				// Outbound worker handles AI routing and internet access
+				globalOutbound: env.outbound,
 
 				tails: [env.tail],
 			};

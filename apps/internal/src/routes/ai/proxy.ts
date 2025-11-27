@@ -22,23 +22,21 @@ aiRoutes.all("/*", async (c) => {
 	const projectId = c.req.header("X-Ploy-Project-Id");
 	const deploymentId = c.req.header("X-Ploy-Deployment-Id");
 
-	if (!projectId) {
-		throw new HTTPException(400, {
-			message: "Missing X-Ploy-Project-Id header",
-		});
-	}
-
 	let organizationId: string | null = null;
-	try {
-		const project = await db.query.project.findFirst({
-			where: { id: projectId },
-		});
-		organizationId = project?.organizationId ?? null;
-	} catch (error) {
-		logger.warn("Failed to lookup organization for AI request", {
-			projectId,
-			error: error instanceof Error ? error.message : String(error),
-		});
+	if (projectId) {
+		try {
+			const project = await db.query.project.findFirst({
+				where: { id: projectId },
+			});
+			organizationId = project?.organizationId ?? null;
+		} catch (error) {
+			logger.warn("Failed to lookup organization for AI request", {
+				projectId,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	} else {
+		logger.warn("AI request without project ID - billing tracking unavailable");
 	}
 
 	const path = c.req.path.replace(/^\/ai/, "");
