@@ -1,5 +1,6 @@
 interface Env {
 	AI_URL: string;
+	AI_TOKEN: string;
 }
 
 export default {
@@ -11,13 +12,14 @@ export default {
 			return new Response("ok");
 		}
 
-		// AI test endpoint - uses env.AI_URL which has the signed token
+		// AI test endpoint - uses env.AI_URL and env.AI_TOKEN
 		if (url.pathname === "/ai") {
 			try {
 				const response = await fetch(env.AI_URL, {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
+						Authorization: `Bearer ${env.AI_TOKEN}`,
 					},
 					body: JSON.stringify({
 						model: "glm-4.5-flash",
