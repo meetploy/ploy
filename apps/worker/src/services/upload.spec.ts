@@ -60,7 +60,6 @@ describe("upload service", () => {
 				testDeploymentId,
 				"static",
 			);
-			console.log("result", result);
 
 			// Verify upload result
 			expect(result.success).toBe(true);

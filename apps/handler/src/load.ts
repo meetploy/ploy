@@ -20,10 +20,6 @@ export const MIME_TYPES: Record<string, string> = {
 	".html": "text/html",
 };
 
-interface FilesBinding {
-	fetch: (url: string, init?: RequestInit) => Promise<Response>;
-}
-
 export interface S3Config {
 	bucket: string;
 	endpoint?: string;
@@ -113,31 +109,44 @@ async function loadModulesFromS3(
 
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
 
-	// Load the bundled worker.js file directly
-	const workerKey = `${prefix}worker.js`;
+	// Load the bundled worker.js file directly, fallback to index.js for simple workers
+	let workerKey = `${prefix}worker.js`;
+	let content: string | null = null;
 
 	try {
-		const content = await s3Client.getObject(workerKey);
+		content = await s3Client.getObject(workerKey);
+	} catch {
+		// worker.js not found, will try index.js
+	}
 
-		if (!content) {
-			throw new Error(`Worker file not found at ${workerKey}`);
+	if (!content) {
+		// Fallback to index.js for simple workers
+		workerKey = `${prefix}index.js`;
+		try {
+			content = await s3Client.getObject(workerKey);
+		} catch (error) {
+			// eslint-disable-next-line no-console
+			console.error(
+				"Failed to load worker.js and index.js:",
+				error,
+				"message:",
+				(error as Error)?.message,
+				"stack:",
+				(error as Error)?.stack,
+			);
+			throw new Error(
+				`Failed to load bundled worker (tried worker.js and index.js): ${(error as Error)?.message || error}`,
+			);
 		}
+	}
 
-		modules[workerKey] = { js: content };
-	} catch (error) {
-		// eslint-disable-next-line no-console
-		console.error(
-			"Failed to load worker.js:",
-			error,
-			"message:",
-			(error as Error)?.message,
-			"stack:",
-			(error as Error)?.stack,
-		);
+	if (!content) {
 		throw new Error(
-			`Failed to load bundled worker: ${(error as Error)?.message || error}`,
+			`Worker file not found at ${prefix} (tried worker.js and index.js)`,
 		);
 	}
+
+	modules[workerKey] = { js: content };
 
 	// Load all WASM files in the deployment directory
 	try {
@@ -177,90 +186,15 @@ async function loadModulesFromS3(
 	return modules;
 }
 
-async function loadModulesFromFilesBinding(
-	filesBinding: FilesBinding,
-	basePath: string,
-): Promise<Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>> {
-	const modules: Record<
-		string,
-		{ js?: string; cjs?: string; data?: ArrayBuffer }
-	> = {};
-
-	// Load the bundled worker.js file directly
-	const workerPath = `${basePath}worker.js`;
-	const fileResponse = await filesBinding.fetch("http://dummy/" + workerPath);
-
-	if (!fileResponse.ok) {
-		throw new Error(
-			`Failed to load bundled worker at ${workerPath}: ${fileResponse.status} ${fileResponse.statusText}`,
-		);
-	}
-
-	const content = await fileResponse.text();
-	const modulePath = workerPath.startsWith("/")
-		? workerPath.substring(1)
-		: workerPath;
-
-	modules[modulePath] = { js: content };
-
-	// Try to load WASM files by checking common patterns
-	// We need to scan the directory for .wasm files
-	try {
-		// Try to list files in the directory using the fetch API
-		// This is a bit tricky with the files binding, so we'll parse the worker.js
-		// to find WASM imports
-		const wasmImports = content.match(/["']([^"']+\.wasm(\?[^"']*)?)["']/g);
-
-		if (wasmImports) {
-			for (const wasmImport of wasmImports) {
-				// Extract the actual path from the quoted string (including ?module if present)
-				const fullImportPath = wasmImport.slice(1, -1);
-				const wasmPath = fullImportPath.split("?")[0];
-
-				// Try to load the WASM file
-				const fullWasmPath = `${basePath}${wasmPath}`;
-				try {
-					const wasmResponse = await filesBinding.fetch(
-						"http://dummy/" + fullWasmPath,
-					);
-					if (wasmResponse.ok) {
-						const wasmContent = await wasmResponse.arrayBuffer();
-						const wasmModulePath = fullWasmPath.startsWith("/")
-							? fullWasmPath.substring(1)
-							: fullWasmPath;
-						// Register with 'data' property for binary modules
-						modules[wasmModulePath] = { data: wasmContent };
-						// Also register with the full import path (including ?module)
-						const fullModulePath = `${basePath}${fullImportPath}`;
-						const normalizedFullPath = fullModulePath.startsWith("/")
-							? fullModulePath.substring(1)
-							: fullModulePath;
-						modules[normalizedFullPath] = { data: wasmContent };
-					}
-				} catch (error) {
-					// eslint-disable-next-line no-console
-					console.error(`Failed to load WASM file ${fullWasmPath}:`, error);
-				}
-			}
-		}
-	} catch (error) {
-		// eslint-disable-next-line no-console
-		console.error("Failed to parse WASM imports:", error);
-	}
-
-	return modules;
-}
-
 export async function loadModulesFromFiles(
-	filesBinding: FilesBinding,
 	basePath: string,
-	env?: S3EnvBindings,
+	env: S3EnvBindings,
 ): Promise<Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>> {
-	const s3Config = env ? getS3Config(env) : null;
+	const s3Config = getS3Config(env);
 
-	if (s3Config) {
-		return await loadModulesFromS3(s3Config, basePath, env?.s3);
+	if (!s3Config) {
+		throw new Error("S3 configuration is required");
 	}
 
-	return await loadModulesFromFilesBinding(filesBinding, basePath);
+	return await loadModulesFromS3(s3Config, basePath, env.s3);
 }

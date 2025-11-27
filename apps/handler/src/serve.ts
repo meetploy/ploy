@@ -16,9 +16,6 @@ interface CachedValue<T> {
 }
 
 interface Env {
-	files: {
-		fetch: (url: string, init?: RequestInit) => Promise<Response>;
-	};
 	loader: {
 		get: (id: string, factory: () => Promise<WorkerConfig>) => Worker;
 	};
@@ -94,7 +91,7 @@ export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
 		const url = new URL(event.url);
 		const pathname = decodeURIComponent(url.pathname);
-		const host = url.host;
+		const host = url.hostname;
 
 		if (host.startsWith("localhost")) {
 			if (pathname === "/") {
@@ -147,24 +144,14 @@ export default {
 					: pathname + "/index.html";
 			}
 
-			let content: ArrayBuffer | null = null;
-
 			const s3Config = getS3Config(env);
-			if (s3Config) {
-				const s3Client = createS3Client(s3Config, env.s3);
-				const assetPath = fsDir + "assets" + filePath;
-				content = await fetchAssetFromS3(s3Client, assetPath);
-			} else {
-				const response = await env.files.fetch(
-					"http://dummy/" + fsDir + "assets" + filePath,
-					{
-						method: event.method,
-					},
-				);
-				if (response.ok) {
-					content = await response.arrayBuffer();
-				}
+			if (!s3Config) {
+				throw new Error("S3 configuration is required");
 			}
+
+			const s3Client = createS3Client(s3Config, env.s3);
+			const assetPath = fsDir + "assets" + filePath;
+			const content = await fetchAssetFromS3(s3Client, assetPath);
 
 			if (content) {
 				const ext = filePath.substring(filePath.lastIndexOf("."));
@@ -180,24 +167,11 @@ export default {
 
 			// If the file is not found and no extension, fallback to root index.html (for SPAs)
 			if (!hasExtension) {
-				let fallbackContent: ArrayBuffer | null = null;
-
-				const s3Config = getS3Config(env);
-				if (s3Config) {
-					const s3Client = createS3Client(s3Config, env.s3);
-					const assetPath = fsDir + "assets/index.html";
-					fallbackContent = await fetchAssetFromS3(s3Client, assetPath);
-				} else {
-					const response = await env.files.fetch(
-						"http://dummy/" + fsDir + "assets/index.html",
-						{
-							method: event.method,
-						},
-					);
-					if (response.ok) {
-						fallbackContent = await response.arrayBuffer();
-					}
-				}
+				const fallbackAssetPath = fsDir + "assets/index.html";
+				const fallbackContent = await fetchAssetFromS3(
+					s3Client,
+					fallbackAssetPath,
+				);
 
 				if (fallbackContent) {
 					return new Response(fallbackContent, {
@@ -226,29 +200,18 @@ export default {
 				imageUrl,
 				fsDir,
 				env,
-				method: event.method,
 			});
 		}
 
 		if (pathname.startsWith("/_next/") || hasExtension) {
-			let content: ArrayBuffer | null = null;
-
 			const s3Config = getS3Config(env);
-			if (s3Config) {
-				const s3Client = createS3Client(s3Config, env.s3);
-				const assetPath = fsDir + "assets" + pathname;
-				content = await fetchAssetFromS3(s3Client, assetPath);
-			} else if (env.files) {
-				const response = await env.files.fetch(
-					"http://dummy/" + fsDir + "assets" + pathname,
-					{
-						method: event.method,
-					},
-				);
-				if (response.ok) {
-					content = await response.arrayBuffer();
-				}
+			if (!s3Config) {
+				throw new Error("S3 configuration is required");
 			}
+
+			const s3Client = createS3Client(s3Config, env.s3);
+			const assetPath = fsDir + "assets" + pathname;
+			const content = await fetchAssetFromS3(s3Client, assetPath);
 
 			if (content) {
 				const ext = pathname.substring(pathname.lastIndexOf("."));
@@ -284,16 +247,16 @@ export default {
 		});
 
 		let worker = env.loader.get(id, async () => {
-			const modules = await loadModulesFromFiles(env.files, fsDir, env);
+			const modules = await loadModulesFromFiles(fsDir, env);
 
 			// The bundled worker.js is now loaded directly
-			// Find the worker.js module key
-			const workerKey = Object.keys(modules).find((key) =>
-				key.endsWith("worker.js"),
-			);
+			// Find the worker.js module key, fallback to index.js for simple workers
+			const workerKey =
+				Object.keys(modules).find((key) => key.endsWith("worker.js")) ||
+				Object.keys(modules).find((key) => key.endsWith("index.js"));
 
 			if (!workerKey) {
-				throw new Error("Bundled worker.js not found in modules");
+				throw new Error("Bundled worker.js or index.js not found in modules");
 			}
 
 			return {

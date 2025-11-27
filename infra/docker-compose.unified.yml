@@ -17,7 +17,6 @@ services:
     volumes:
       - ploy_postgres:/var/lib/postgresql/data
       - ploy_redis:/var/lib/redis
-      - handler_data:/tmp/fs
     environment:
       # CI environment
       - CI=${CI}
@@ -58,6 +57,4 @@ volumes:
   ploy_postgres:
     driver: local
   ploy_redis:
-    driver: local
-  handler_data:
     driver: local

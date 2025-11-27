@@ -1,4 +1,4 @@
-*.ploy.localtest.me {
+https://*.ploy.localtest.me http://*.ploy.localtest.me {
 	tls internal
 
 	handle /* {
