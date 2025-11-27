@@ -121,9 +121,16 @@ describe("simple-ai build", () => {
 			}
 		}
 
-		// Kill any remaining workerd processes on port 8080
+		// Kill any remaining workerd processes
 		try {
 			await execAsync("pgrep -f workerd | xargs kill -9 2>/dev/null || true");
+		} catch {
+			// Ignore errors - process might already be dead
+		}
+
+		// Kill any remaining processes on port 4003 (internal service)
+		try {
+			await execAsync("lsof -ti:4003 | xargs kill -9 2>/dev/null || true");
 		} catch {
 			// Ignore errors - process might already be dead
 		}
