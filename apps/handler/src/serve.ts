@@ -221,6 +221,41 @@ export default {
 			}
 		}
 
+		// Create a per-deployment AI wrapper service that auto-injects headers
+		const aiWrapperId = `ai-${projectId}-${deploymentId}`;
+		const aiWrapper = env.loader.get(aiWrapperId, async () => {
+			const aiWrapperCode = `
+				export default {
+					async fetch(request, env) {
+						// Clone headers and add project context
+						const headers = new Headers(request.headers);
+						headers.set("X-Ploy-Project-Id", ${JSON.stringify(projectId)});
+						headers.set("X-Ploy-Deployment-Id", ${JSON.stringify(deploymentId)});
+
+						// Forward to the internal AI service
+						return env.ai.fetch(new Request(request.url, {
+							method: request.method,
+							headers,
+							body: request.body,
+						}));
+					}
+				};
+			`;
+
+			return {
+				compatibilityDate: "2025-09-15",
+				compatibilityFlags: [],
+				mainModule: "ai-wrapper.js",
+				modules: {
+					"ai-wrapper.js": { js: aiWrapperCode },
+				},
+				env: {
+					ai: env.ai,
+				},
+				globalOutbound: env.internet,
+			};
+		});
+
 		let worker = env.loader.get(id, async () => {
 			const modules = await loadModulesFromFiles(fsDir, env);
 
@@ -255,11 +290,8 @@ export default {
 
 				env: {
 					...environmentVariables,
-					// AI service binding - users call env.AI.fetch() for LLM requests
-					AI: env.ai,
-					// Pass project context as env vars for user code to optionally use
-					__PLOY_PROJECT_ID: projectId,
-					__PLOY_DEPLOYMENT_ID: deploymentId,
+					// AI service binding with auto-injected project headers
+					AI: aiWrapper,
 				},
 
 				// Outbound worker handles AI routing and internet access

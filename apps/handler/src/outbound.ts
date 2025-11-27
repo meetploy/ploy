@@ -20,10 +20,10 @@ export default {
 
 		// Intercept requests to http://ai/* and route to the AI service
 		if (url.hostname === "ai") {
-			return env.ai.fetch(request);
+			return await env.ai.fetch(request);
 		}
 
 		// All other requests go to the internet
-		return env.internet.fetch(request);
+		return await env.internet.fetch(request);
 	},
 };
