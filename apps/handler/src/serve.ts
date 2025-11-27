@@ -6,6 +6,7 @@ import {
 	loadModulesFromFiles,
 	MIME_TYPES,
 } from "@/load.js";
+import { createToken } from "@/token.js";
 
 import type { ResolvedDeployment } from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
@@ -15,19 +16,19 @@ interface CachedValue<T> {
 	expiration: number;
 }
 
+interface Fetcher {
+	fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+}
+
 interface Env {
 	loader: {
 		get: (id: string, factory: () => Promise<WorkerConfig>) => Worker;
 	};
-	internal: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	};
-	s3: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	};
-	internet: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	};
+	internal: Fetcher;
+	ai: Fetcher;
+	outbound: Fetcher;
+	s3: Fetcher;
+	internet: Fetcher;
 	tail: any;
 	memoryCache: {
 		read: <T>(
@@ -48,9 +49,7 @@ interface WorkerConfig {
 	mainModule: string;
 	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
 	env: Record<string, unknown>;
-	globalOutbound: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	} | null;
+	globalOutbound: Fetcher;
 }
 
 interface Worker {
@@ -255,10 +254,14 @@ export default {
 
 				modules,
 
-				env: environmentVariables || {},
+				env: {
+					...environmentVariables,
+					// Signed AI URL with token for secure billing context
+					AI_URL: `http://ai/v1/chat/completions?token=${await createToken(projectId, deploymentId)}`,
+				},
 
-				// Allow internet access for fetch() calls
-				globalOutbound: env.internet,
+				// Outbound worker handles AI routing and internet access
+				globalOutbound: env.outbound,
 
 				tails: [env.tail],
 			};

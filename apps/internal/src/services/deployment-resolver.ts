@@ -62,6 +62,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	projectId: string;
 	deploymentId: string;
 	projectKind: "static" | "dynamic";
+	organizationId: string;
 	customDomainId?: string;
 	environmentVariables?: Record<string, string>;
 }> {
@@ -127,6 +128,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			projectId: project.id,
 			deploymentId: project.latestDeploymentId,
 			projectKind: project.kind,
+			organizationId: project.organizationId,
 			customDomainId: customDomainRecord.id,
 			environmentVariables: enrichedEnvVars,
 		};
@@ -193,6 +195,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			projectId: project.id,
 			deploymentId: deployment.id,
 			projectKind: project.kind,
+			organizationId: project.organizationId,
 			environmentVariables: enrichedEnvVars,
 		};
 	} else if (url.includes("--")) {
@@ -239,6 +242,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			projectId: deployment.projectId,
 			deploymentId: deployment.id,
 			projectKind: project.kind,
+			organizationId: project.organizationId,
 			environmentVariables: enrichedEnvVars,
 		};
 	} else {
@@ -290,6 +294,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			projectId: project.id,
 			deploymentId: project.latestDeploymentId,
 			projectKind: project.kind,
+			organizationId: project.organizationId,
 			environmentVariables: enrichedEnvVars,
 		};
 	}
@@ -299,6 +304,7 @@ export async function resolveDeployment(url: string): Promise<{
 	projectId: string;
 	deploymentId: string;
 	projectKind: "static" | "dynamic";
+	organizationId: string;
 	customDomainId?: string;
 	environmentVariables?: Record<string, string>;
 }> {

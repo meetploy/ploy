@@ -1,12 +1,15 @@
-import { spawn } from "child_process";
+import { exec, spawn } from "child_process";
 import { access, readFile, rm } from "fs/promises";
 import { join } from "path";
+import { promisify } from "util";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { buildFromDirectory } from "../../apps/worker/src/services/build.js";
 import { uploadToS3 } from "../../apps/worker/src/services/upload.js";
 import { db, eq, tables } from "../../packages/db/src/index.js";
+
+const execAsync = promisify(exec);
 
 // Test constants
 const TEST_ORG_ID = "e2e-simple-worker-org";
@@ -116,6 +119,20 @@ describe("simple-worker build", () => {
 			if (!internalProcess.killed) {
 				internalProcess.kill("SIGKILL");
 			}
+		}
+
+		// Kill any remaining workerd processes
+		try {
+			await execAsync("pgrep -f workerd | xargs kill -9 2>/dev/null || true");
+		} catch {
+			// Ignore errors - process might already be dead
+		}
+
+		// Kill any remaining processes on port 4003 (internal service)
+		try {
+			await execAsync("lsof -ti:4003 | xargs kill -9 2>/dev/null || true");
+		} catch {
+			// Ignore errors - process might already be dead
 		}
 
 		// Clean up build artifacts

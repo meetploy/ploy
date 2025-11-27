@@ -1,0 +1,172 @@
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { HTTPException } from "hono/http-exception";
+
+import { db } from "@ploy/db";
+import { logger } from "@ploy/logger";
+
+import type { ServerTypes } from "@/vars.js";
+
+export const aiRoutes = new OpenAPIHono<ServerTypes>();
+
+const LLM_GATEWAY_BASE_URL =
+	process.env.LLM_GATEWAY_BASE_URL || "https://api.llmgateway.io";
+
+const SECRET_KEY = "ploy-ai-token-secret-key-change-in-production";
+
+interface TokenPayload {
+	projectId: string;
+	deploymentId: string;
+	exp: number;
+}
+
+// URL-safe base64 decode
+function base64UrlDecode(str: string): string {
+	// Add back padding
+	const padded = str + "=".repeat((4 - (str.length % 4)) % 4);
+	return atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+}
+
+async function verifyToken(token: string): Promise<TokenPayload | null> {
+	try {
+		const [payloadB64, signatureB64] = token.split(".");
+		if (!payloadB64 || !signatureB64) {
+			return null;
+		}
+
+		const encoder = new TextEncoder();
+		const key = await crypto.subtle.importKey(
+			"raw",
+			encoder.encode(SECRET_KEY),
+			{ name: "HMAC", hash: "SHA-256" },
+			false,
+			["verify"],
+		);
+
+		const signatureBytes = Uint8Array.from(base64UrlDecode(signatureB64), (c) =>
+			c.charCodeAt(0),
+		);
+
+		const isValid = await crypto.subtle.verify(
+			"HMAC",
+			key,
+			signatureBytes,
+			encoder.encode(payloadB64),
+		);
+
+		if (!isValid) {
+			return null;
+		}
+
+		const payloadStr = base64UrlDecode(payloadB64);
+		const payload: TokenPayload = JSON.parse(payloadStr);
+
+		if (payload.exp < Date.now()) {
+			return null;
+		}
+
+		return payload;
+	} catch {
+		return null;
+	}
+}
+
+aiRoutes.all("/*", async (c) => {
+	const apiKey = process.env.LLM_GATEWAY_API_KEY;
+	if (!apiKey) {
+		throw new HTTPException(503, {
+			message: "AI service not configured",
+		});
+	}
+
+	const url = new URL(c.req.url);
+	const token = url.searchParams.get("token");
+
+	let projectId: string | undefined;
+	let deploymentId: string | undefined;
+
+	if (token) {
+		const payload = await verifyToken(token);
+		if (!payload) {
+			throw new HTTPException(401, {
+				message: "Invalid or expired token",
+			});
+		}
+		projectId = payload.projectId;
+		deploymentId = payload.deploymentId;
+	}
+
+	let organizationId: string | null = null;
+	if (projectId) {
+		try {
+			const project = await db.query.project.findFirst({
+				where: { id: projectId },
+			});
+			organizationId = project?.organizationId ?? null;
+		} catch (error) {
+			logger.warn("Failed to lookup organization for AI request", {
+				projectId,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	} else {
+		logger.warn("AI request without project ID - billing tracking unavailable");
+	}
+
+	const path = c.req.path.replace(/^\/ai/, "");
+	const targetUrl = `${LLM_GATEWAY_BASE_URL}${path}`;
+
+	const headers = new Headers();
+	headers.set("Authorization", `Bearer ${apiKey}`);
+	headers.set("Content-Type", "application/json");
+
+	const requestBody = c.req.method !== "GET" ? await c.req.text() : undefined;
+
+	console.log("AI proxy request", {
+		organizationId,
+		projectId,
+		deploymentId,
+		method: c.req.method,
+		path,
+		targetUrl,
+	});
+
+	try {
+		const response = await fetch(targetUrl, {
+			method: c.req.method,
+			headers,
+			body: requestBody,
+		});
+
+		const responseHeaders = new Headers();
+		responseHeaders.set(
+			"Content-Type",
+			response.headers.get("Content-Type") || "application/json",
+		);
+
+		const responseBody = await response.text();
+
+		console.log("AI proxy response", {
+			organizationId,
+			projectId,
+			status: response.status,
+			path,
+		});
+
+		return new Response(responseBody, {
+			status: response.status,
+			headers: responseHeaders,
+		});
+	} catch (error) {
+		logger.error("AI proxy request failed", {
+			organizationId,
+			projectId,
+			deploymentId,
+			path,
+			error: error instanceof Error ? error.message : String(error),
+		});
+
+		throw new HTTPException(502, {
+			message: "Failed to proxy AI request",
+		});
+	}
+});
