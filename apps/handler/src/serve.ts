@@ -25,6 +25,9 @@ interface Env {
 	internal: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
+	ai: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	};
 	s3: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
@@ -260,6 +263,26 @@ export default {
 			}
 		}
 
+		const createAiBinding = (projectId: string, deploymentId: string) => ({
+			fetch: async (
+				url: string | Request,
+				init?: RequestInit,
+			): Promise<Response> => {
+				const urlString = typeof url === "string" ? url : url.url;
+				const urlObj = new URL(urlString, "http://ai");
+				const path = urlObj.pathname + urlObj.search;
+
+				const headers = new Headers(init?.headers);
+				headers.set("X-Ploy-Project-Id", projectId);
+				headers.set("X-Ploy-Deployment-Id", deploymentId);
+
+				return await env.ai.fetch(`http://ai${path}`, {
+					...init,
+					headers,
+				});
+			},
+		});
+
 		let worker = env.loader.get(id, async () => {
 			const modules = await loadModulesFromFiles(env.files, fsDir, env);
 
@@ -292,7 +315,10 @@ export default {
 
 				modules,
 
-				env: environmentVariables || {},
+				env: {
+					...environmentVariables,
+					ai: createAiBinding(projectId, deploymentId),
+				},
 
 				// Allow internet access for fetch() calls
 				globalOutbound: env.internet,

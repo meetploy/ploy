@@ -4,6 +4,7 @@ const config :Workerd.Config = (
   services = [
     (name = "main", worker = .worker),
     (name = "log", worker = .logWorker),
+    (name = "ai", worker = .aiWorker),
     (name = "files", disk = (path = "/tmp/fs", allowDotfiles = true)),
     (name = "internet",
       network = (
@@ -48,6 +49,7 @@ const worker :Workerd.Worker = (
     (name = "files", service = "files"),
     (name = "loader", workerLoader = ()),
     (name = "internal", service = "internal"),
+    (name = "ai", service = "ai"),
     (name = "s3", service = "s3"),
     (name = "internet", service = "internet"),
     (name = "tail", service = "log"),
@@ -71,6 +73,16 @@ const worker :Workerd.Worker = (
 const logWorker :Workerd.Worker = (
   modules = [
     (name = "tail.js", esModule = embed "dist/tail.bundle.js")
+  ],
+  compatibilityDate = "2025-09-15",
+  bindings = [
+    (name = "internal", service = "internal")
+  ]
+);
+
+const aiWorker :Workerd.Worker = (
+  modules = [
+    (name = "ai.js", esModule = embed "dist/ai.bundle.js")
   ],
   compatibilityDate = "2025-09-15",
   bindings = [

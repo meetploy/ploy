@@ -17,6 +17,7 @@ import { logger } from "@ploy/logger";
 import { HealthChecker } from "@ploy/shared";
 
 import { redisClient } from "./redis.js";
+import { aiRoutes } from "./routes/ai/proxy.js";
 import { caddyRoutes } from "./routes/caddy/verify.js";
 import { resolveRoutes } from "./routes/deployment-resolver/resolve.js";
 import { logsRoutes } from "./routes/logs/ingest.js";
@@ -175,6 +176,7 @@ app.openapi(root, async (c) => {
 });
 
 app.route("/", caddyRoutes);
+app.route("/ai", aiRoutes);
 app.route("/deployment-resolver", resolveRoutes);
 app.route("/logs", logsRoutes);
 app.route("/requests", requestsRoutes);

@@ -2,6 +2,7 @@ export interface ResolvedDeployment {
 	projectId: string;
 	deploymentId: string;
 	projectKind: "static" | "dynamic";
+	organizationId: string;
 	environmentVariables?: Record<string, string>;
 }
 
