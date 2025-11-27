@@ -255,9 +255,7 @@ export default {
 
 				env: {
 					...environmentVariables,
-					// AI service binding - users call env.AI.fetch() for LLM requests
-					AI: env.ai,
-					// Project context for billing tracking (automatically used by AI service)
+					// Project context for billing - platform injects headers via outbound
 					__PLOY_PROJECT_ID: projectId,
 					__PLOY_DEPLOYMENT_ID: deploymentId,
 				},

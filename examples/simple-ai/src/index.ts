@@ -1,7 +1,4 @@
 interface Env {
-	AI: {
-		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
-	};
 	__PLOY_PROJECT_ID?: string;
 	__PLOY_DEPLOYMENT_ID?: string;
 }
@@ -15,10 +12,10 @@ export default {
 			return new Response("ok");
 		}
 
-		// AI test endpoint - uses env.AI binding for LLM requests
+		// AI test endpoint - uses fetch("http://ai/...") for LLM requests
+		// Project context headers must be included for billing
 		if (url.pathname === "/ai") {
 			try {
-				// Build headers with project context for billing tracking
 				const headers: Record<string, string> = {
 					"Content-Type": "application/json",
 				};
@@ -29,7 +26,7 @@ export default {
 					headers["X-Ploy-Deployment-Id"] = env.__PLOY_DEPLOYMENT_ID;
 				}
 
-				const response = await env.AI.fetch("http://ai/v1/chat/completions", {
+				const response = await fetch("http://ai/v1/chat/completions", {
 					method: "POST",
 					headers,
 					body: JSON.stringify({
