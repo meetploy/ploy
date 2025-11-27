@@ -1,6 +1,5 @@
 interface Env {
-	__PLOY_PROJECT_ID?: string;
-	__PLOY_DEPLOYMENT_ID?: string;
+	AI_URL: string;
 }
 
 export default {
@@ -12,23 +11,14 @@ export default {
 			return new Response("ok");
 		}
 
-		// AI test endpoint - uses fetch("http://ai/...") for LLM requests
-		// Project context headers must be included for billing
+		// AI test endpoint - uses env.AI_URL which has the signed token
 		if (url.pathname === "/ai") {
 			try {
-				const headers: Record<string, string> = {
-					"Content-Type": "application/json",
-				};
-				if (env.__PLOY_PROJECT_ID) {
-					headers["X-Ploy-Project-Id"] = env.__PLOY_PROJECT_ID;
-				}
-				if (env.__PLOY_DEPLOYMENT_ID) {
-					headers["X-Ploy-Deployment-Id"] = env.__PLOY_DEPLOYMENT_ID;
-				}
-
-				const response = await fetch("http://ai/v1/chat/completions", {
+				const response = await fetch(env.AI_URL, {
 					method: "POST",
-					headers,
+					headers: {
+						"Content-Type": "application/json",
+					},
 					body: JSON.stringify({
 						model: "glm-4.5-flash",
 						messages: [{ role: "user", content: "just reply 'OK'" }],

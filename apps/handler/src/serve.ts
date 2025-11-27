@@ -6,6 +6,7 @@ import {
 	loadModulesFromFiles,
 	MIME_TYPES,
 } from "@/load.js";
+import { createToken } from "@/token.js";
 
 import type { ResolvedDeployment } from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
@@ -255,9 +256,8 @@ export default {
 
 				env: {
 					...environmentVariables,
-					// Project context for billing - platform injects headers via outbound
-					__PLOY_PROJECT_ID: projectId,
-					__PLOY_DEPLOYMENT_ID: deploymentId,
+					// Signed AI URL with token for secure billing context
+					AI_URL: `http://ai/v1/chat/completions?token=${await createToken(projectId, deploymentId)}`,
 				},
 
 				// Outbound worker handles AI routing and internet access

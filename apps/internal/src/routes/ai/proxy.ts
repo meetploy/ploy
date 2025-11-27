@@ -11,6 +11,65 @@ export const aiRoutes = new OpenAPIHono<ServerTypes>();
 const LLM_GATEWAY_BASE_URL =
 	process.env.LLM_GATEWAY_BASE_URL || "https://api.llmgateway.io";
 
+const SECRET_KEY = "ploy-ai-token-secret-key-change-in-production";
+
+interface TokenPayload {
+	projectId: string;
+	deploymentId: string;
+	exp: number;
+}
+
+// URL-safe base64 decode
+function base64UrlDecode(str: string): string {
+	// Add back padding
+	const padded = str + "=".repeat((4 - (str.length % 4)) % 4);
+	return atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+}
+
+async function verifyToken(token: string): Promise<TokenPayload | null> {
+	try {
+		const [payloadB64, signatureB64] = token.split(".");
+		if (!payloadB64 || !signatureB64) {
+			return null;
+		}
+
+		const encoder = new TextEncoder();
+		const key = await crypto.subtle.importKey(
+			"raw",
+			encoder.encode(SECRET_KEY),
+			{ name: "HMAC", hash: "SHA-256" },
+			false,
+			["verify"],
+		);
+
+		const signatureBytes = Uint8Array.from(base64UrlDecode(signatureB64), (c) =>
+			c.charCodeAt(0),
+		);
+
+		const isValid = await crypto.subtle.verify(
+			"HMAC",
+			key,
+			signatureBytes,
+			encoder.encode(payloadB64),
+		);
+
+		if (!isValid) {
+			return null;
+		}
+
+		const payloadStr = base64UrlDecode(payloadB64);
+		const payload: TokenPayload = JSON.parse(payloadStr);
+
+		if (payload.exp < Date.now()) {
+			return null;
+		}
+
+		return payload;
+	} catch {
+		return null;
+	}
+}
+
 aiRoutes.all("/*", async (c) => {
 	const apiKey = process.env.LLM_GATEWAY_API_KEY;
 	if (!apiKey) {
@@ -19,8 +78,22 @@ aiRoutes.all("/*", async (c) => {
 		});
 	}
 
-	const projectId = c.req.header("X-Ploy-Project-Id");
-	const deploymentId = c.req.header("X-Ploy-Deployment-Id");
+	const url = new URL(c.req.url);
+	const token = url.searchParams.get("token");
+
+	let projectId: string | undefined;
+	let deploymentId: string | undefined;
+
+	if (token) {
+		const payload = await verifyToken(token);
+		if (!payload) {
+			throw new HTTPException(401, {
+				message: "Invalid or expired token",
+			});
+		}
+		projectId = payload.projectId;
+		deploymentId = payload.deploymentId;
+	}
 
 	let organizationId: string | null = null;
 	if (projectId) {

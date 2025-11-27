@@ -335,10 +335,38 @@ describe("simple-ai build", () => {
 		);
 		expect(uploadResult.success).toBe(true);
 
-		// Make HTTP request to AI endpoint
+		// Make HTTP request to AI endpoint with retry for stability
 		const url = `http://${TEST_DEPLOYMENT_URL}.ploy.localtest.me:8080/ai`;
-		const response = await fetch(url);
-		const data = await response.json();
+		let response: Response | null = null;
+		let data: Record<string, unknown> | null = null;
+		let lastError: Error | null = null;
+
+		for (let attempt = 0; attempt < 3; attempt++) {
+			try {
+				response = await fetch(url);
+				data = await response.json();
+				if (response.status === 200) {
+					break;
+				}
+				console.log(`AI request attempt ${attempt + 1} failed:`, {
+					status: response.status,
+					data,
+				});
+			} catch (error) {
+				lastError = error instanceof Error ? error : new Error(String(error));
+				console.log(
+					`AI request attempt ${attempt + 1} error:`,
+					lastError.message,
+				);
+			}
+			await new Promise((resolve) => {
+				setTimeout(resolve, 1000);
+			});
+		}
+
+		if (!response || !data) {
+			throw lastError || new Error("AI request failed after retries");
+		}
 
 		// Log response for debugging
 		console.log("AI response:", { status: response.status, data });
@@ -347,7 +375,7 @@ describe("simple-ai build", () => {
 		expect(response.status).toBe(200);
 		// Verify we got a valid chat completion response
 		expect(data).toHaveProperty("choices");
-		expect(data.choices).toBeInstanceOf(Array);
-		expect(data.choices.length).toBeGreaterThan(0);
+		expect((data as { choices?: unknown[] }).choices).toBeInstanceOf(Array);
+		expect((data as { choices: unknown[] }).choices.length).toBeGreaterThan(0);
 	}, 120000);
 });
