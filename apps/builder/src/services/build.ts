@@ -1326,6 +1326,19 @@ async function buildStaticProject(
 }
 
 /**
+ * Sanitizes a branch name for use in directory paths.
+ * Replaces special characters with hyphens and ensures the name is safe for filesystem use.
+ */
+function sanitizeBranchName(branch: string): string {
+	return branch
+		.replace(/[/\\:*?"<>|]/g, "-") // Replace filesystem-unsafe characters
+		.replace(/\s+/g, "-") // Replace whitespace
+		.replace(/-+/g, "-") // Collapse multiple hyphens
+		.replace(/^-|-$/g, "") // Remove leading/trailing hyphens
+		.toLowerCase();
+}
+
+/**
  * Builds a project from a GitHub repository.
  * This is the main entry point for deployments that clones the repo and then builds it.
  */
@@ -1347,22 +1360,47 @@ export async function buildProject(
 	const buildDir = process.env.BUILD_DIR || "/tmp/build";
 	const isDynamic = projectKind === "dynamic";
 
-	// Get projectId from deployment if not provided
+	// Fetch repository first to get default branch
+	const [repository] = await db
+		.select()
+		.from(tables.repository)
+		.where(eq(tables.repository.id, repositoryId))
+		.limit(1);
+
+	if (!repository) {
+		throw new Error(`Repository not found: ${repositoryId}`);
+	}
+
+	// Get projectId and branch from deployment if not provided
 	let effectiveProjectId = projectId;
-	if (!effectiveProjectId && deploymentId) {
+	let branch = repository.defaultBranch;
+	let finalCommitSha = commitSha;
+
+	if (deploymentId) {
 		const deployment = await db.query.deployment.findFirst({
 			where: {
 				id: { eq: deploymentId },
 			},
 		});
 		if (deployment) {
-			effectiveProjectId = deployment.projectId;
+			if (!effectiveProjectId) {
+				effectiveProjectId = deployment.projectId;
+			}
+			branch = deployment.branch;
+			if (!commitSha) {
+				finalCommitSha = deployment.commitSha;
+			}
 		}
 	}
 
-	// Use projectId for directory if available, otherwise fall back to repositoryId with timestamp
+	if (!finalCommitSha) {
+		throw new Error("Commit SHA is required for deployment");
+	}
+
+	// Use projectId + branch for directory to allow concurrent builds of different branches
+	const sanitizedBranch = sanitizeBranchName(branch);
 	const dirName = effectiveProjectId
-		? `ploy-${isDynamic ? "dynamic" : "static"}-${effectiveProjectId}`
+		? `ploy-${isDynamic ? "dynamic" : "static"}-${effectiveProjectId}-${sanitizedBranch}`
 		: `ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${Date.now()}`;
 
 	const tempDir = join(buildDir, dirName);
@@ -1397,44 +1435,14 @@ export async function buildProject(
 			workingDir,
 			installDir,
 			isMonorepo,
+			branch,
 		});
 
 		await mkdir(tempDir, { recursive: true });
 
-		const [repository] = await db
-			.select()
-			.from(tables.repository)
-			.where(eq(tables.repository.id, repositoryId))
-			.limit(1);
-
-		if (!repository) {
-			throw new Error(`Repository not found: ${repositoryId}`);
-		}
-
 		const token = await getGitHubToken(repository.userId);
 		if (!token) {
 			throw new Error("No GitHub token found for user");
-		}
-
-		// Get the deployment to get the branch and commitSha if not provided
-		let branch = repository.defaultBranch;
-		let finalCommitSha = commitSha;
-
-		if (deploymentId && !commitSha) {
-			const deployment = await db.query.deployment.findFirst({
-				where: {
-					id: { eq: deploymentId },
-				},
-			});
-
-			if (deployment) {
-				branch = deployment.branch;
-				finalCommitSha = deployment.commitSha;
-			}
-		}
-
-		if (!finalCommitSha) {
-			throw new Error("Commit SHA is required for deployment");
 		}
 
 		await cloneOrUpdateRepository(
@@ -1513,15 +1521,16 @@ export async function cleanupDynamicBuildDirectory(
 			.replace("/project", "");
 
 		// Check if this is a projectId-based directory (doesn't have timestamp)
-		// Format: ploy-{dynamic|static}-{projectId} vs ploy-{dynamic|static}-{repositoryId}-{timestamp}
+		// Format: ploy-{dynamic|static}-{projectId}-{branch} vs ploy-{dynamic|static}-{repositoryId}-{timestamp}
 		const dirName = tempDir.split("/").pop() || "";
 		const parts = dirName.split("-");
 
-		// If directory name has exactly 3 parts (ploy-{type}-{id}), it's projectId-based
-		// If it has 4+ parts (ploy-{type}-{id}-{timestamp}), it's temporary
-		const isProjectIdBased = parts.length === 3;
+		// Temporary builds have timestamps as the last part (numeric)
+		// ProjectId-based builds have branch names as the last part (not purely numeric)
+		const lastPart = parts[parts.length - 1];
+		const isTemporary = parts.length >= 4 && /^\d+$/.test(lastPart);
 
-		if (isProjectIdBased) {
+		if (!isTemporary) {
 			logger.info("Preserving projectId-based build directory", { tempDir });
 			// For projectId-based builds, only clean build artifacts, not the entire directory
 			// This preserves the git repository for faster subsequent builds

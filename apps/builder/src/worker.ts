@@ -60,10 +60,6 @@ const MAX_CONCURRENT_DEPLOYMENTS = process.env.MAX_CONCURRENT_DEPLOYMENTS
 	? parseInt(process.env.MAX_CONCURRENT_DEPLOYMENTS, 10)
 	: 3;
 
-const BRANCH_LOCK_MAX_WAIT_MS = 60 * 60 * 1000; // 1 hour
-const BRANCH_LOCK_INITIAL_RETRY_DELAY_MS = 5000; // 5 seconds
-const BRANCH_LOCK_MAX_RETRY_DELAY_MS = 60000; // 60 seconds
-
 interface DeploymentJob {
 	repositoryId: string;
 	commitSha: string;
@@ -816,10 +812,6 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 	const lockKey = `deployment:${deploymentId}`;
 	let lockAcquired = false;
-	let branchLockKey: string | null = null;
-	let branchLockAcquired = false;
-	let projectLockKey: string | null = null;
-	let projectLockAcquired = false;
 
 	try {
 		// Try to acquire lock for this deployment
@@ -836,8 +828,6 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		runningDeployments.set(deploymentId, {
 			deploymentId,
 			lockKey,
-			branchLockKey: null,
-			projectLockKey: null,
 		});
 
 		// Get deployment and project info
@@ -876,154 +866,6 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		if (!repository) {
 			logger.error("Repository not found for deployment", { deploymentId });
 			return;
-		}
-
-		// Acquire branch-based lock to ensure sequential processing per branch
-		branchLockKey = `deployment:branch:${deployment.project.id}:${deployment.branch}`;
-		logger.info("Attempting to acquire branch lock", {
-			branchLockKey,
-			branch: deployment.branch,
-			projectId: deployment.project.id,
-		});
-
-		// Wait for branch lock to become available with exponential backoff
-		const startWaitTime = Date.now();
-		let retryDelay = BRANCH_LOCK_INITIAL_RETRY_DELAY_MS;
-		while (!branchLockAcquired) {
-			branchLockAcquired = await acquireLock(branchLockKey);
-			if (branchLockAcquired) {
-				logger.info("Branch lock acquired", {
-					branchLockKey,
-					branch: deployment.branch,
-					projectId: deployment.project.id,
-				});
-				const runningDeployment = runningDeployments.get(deploymentId);
-				if (runningDeployment) {
-					runningDeployment.branchLockKey = branchLockKey;
-				}
-				break;
-			}
-
-			// Check if we've exceeded max wait time
-			if (Date.now() - startWaitTime > BRANCH_LOCK_MAX_WAIT_MS) {
-				logger.error("Timed out waiting for branch lock", {
-					branchLockKey,
-					branch: deployment.branch,
-					projectId: deployment.project.id,
-					waitTime: Date.now() - startWaitTime,
-				});
-
-				await db
-					.update(tables.deployment)
-					.set({
-						status: DeploymentStatus.FAILURE,
-						errorMessage:
-							"Deployment timed out waiting for previous deployment on the same branch to complete",
-						completedAt: new Date(),
-					})
-					.where(
-						and(
-							eq(tables.deployment.id, deploymentId),
-							inArray(tables.deployment.status, [
-								DeploymentStatus.PENDING,
-								DeploymentStatus.SYNCING,
-								DeploymentStatus.BUILDING,
-								DeploymentStatus.UPLOADING,
-							]),
-						),
-					);
-
-				return;
-			}
-
-			// Wait before retrying with exponential backoff
-			logger.info("Branch lock not available, waiting...", {
-				branchLockKey,
-				branch: deployment.branch,
-				projectId: deployment.project.id,
-				waitTime: Date.now() - startWaitTime,
-				retryDelay,
-			});
-			await new Promise<void>((resolve) => {
-				setTimeout(() => resolve(), retryDelay);
-			});
-
-			// Exponential backoff: double the delay, but cap at max
-			retryDelay = Math.min(retryDelay * 2, BRANCH_LOCK_MAX_RETRY_DELAY_MS);
-		}
-
-		// Acquire project-level lock to prevent concurrent git operations across branches
-		// This is necessary because different branches share the same git directory
-		projectLockKey = `deployment:project:${deployment.project.id}`;
-		logger.info("Attempting to acquire project lock", {
-			projectLockKey,
-			projectId: deployment.project.id,
-		});
-
-		// Wait for project lock to become available with exponential backoff
-		const projectStartWaitTime = Date.now();
-		let projectRetryDelay = BRANCH_LOCK_INITIAL_RETRY_DELAY_MS;
-		while (!projectLockAcquired) {
-			projectLockAcquired = await acquireLock(projectLockKey);
-			if (projectLockAcquired) {
-				logger.info("Project lock acquired", {
-					projectLockKey,
-					projectId: deployment.project.id,
-				});
-				const runningDeployment = runningDeployments.get(deploymentId);
-				if (runningDeployment) {
-					runningDeployment.projectLockKey = projectLockKey;
-				}
-				break;
-			}
-
-			// Check if we've exceeded max wait time
-			if (Date.now() - projectStartWaitTime > BRANCH_LOCK_MAX_WAIT_MS) {
-				logger.error("Timed out waiting for project lock", {
-					projectLockKey,
-					projectId: deployment.project.id,
-					waitTime: Date.now() - projectStartWaitTime,
-				});
-
-				await db
-					.update(tables.deployment)
-					.set({
-						status: DeploymentStatus.FAILURE,
-						errorMessage:
-							"Deployment timed out waiting for another deployment on the same project to complete",
-						completedAt: new Date(),
-					})
-					.where(
-						and(
-							eq(tables.deployment.id, deploymentId),
-							inArray(tables.deployment.status, [
-								DeploymentStatus.PENDING,
-								DeploymentStatus.SYNCING,
-								DeploymentStatus.BUILDING,
-								DeploymentStatus.UPLOADING,
-							]),
-						),
-					);
-
-				return;
-			}
-
-			// Wait before retrying with exponential backoff
-			logger.info("Project lock not available, waiting...", {
-				projectLockKey,
-				projectId: deployment.project.id,
-				waitTime: Date.now() - projectStartWaitTime,
-				projectRetryDelay,
-			});
-			await new Promise<void>((resolve) => {
-				setTimeout(() => resolve(), projectRetryDelay);
-			});
-
-			// Exponential backoff: double the delay, but cap at max
-			projectRetryDelay = Math.min(
-				projectRetryDelay * 2,
-				BRANCH_LOCK_MAX_RETRY_DELAY_MS,
-			);
 		}
 
 		// Get GitHub token for the user
@@ -1114,39 +956,6 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		// Remove from running deployments immediately after success
 		// This prevents the shutdown handler from overwriting the SUCCESS status
 		runningDeployments.delete(deploymentId);
-
-		// Release locks immediately after successful deployment
-		// This ensures locks are released as soon as possible and not held during GitHub API calls
-		// Release project lock first (reverse order of acquisition)
-		if (projectLockAcquired && projectLockKey) {
-			try {
-				await releaseLock(projectLockKey);
-				logger.info("Project lock released after successful deployment", {
-					projectLockKey,
-				});
-				projectLockAcquired = false;
-			} catch (lockError) {
-				logger.error(
-					"Failed to release project lock after successful deployment",
-					lockError instanceof Error ? lockError : new Error(String(lockError)),
-				);
-			}
-		}
-
-		if (branchLockAcquired && branchLockKey) {
-			try {
-				await releaseLock(branchLockKey);
-				logger.info("Branch lock released after successful deployment", {
-					branchLockKey,
-				});
-				branchLockAcquired = false;
-			} catch (lockError) {
-				logger.error(
-					"Failed to release branch lock after successful deployment",
-					lockError instanceof Error ? lockError : new Error(String(lockError)),
-				);
-			}
-		}
 
 		// Mark status check as successful
 		await createCommitStatus(
@@ -1326,32 +1135,6 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 	} finally {
 		runningDeployments.delete(deploymentId);
 
-		// Always release the project lock first if it was acquired
-		if (projectLockAcquired && projectLockKey) {
-			try {
-				await releaseLock(projectLockKey);
-				logger.info("Project lock released", { projectLockKey });
-			} catch (lockError) {
-				logger.error(
-					"Failed to release project lock",
-					lockError instanceof Error ? lockError : new Error(String(lockError)),
-				);
-			}
-		}
-
-		// Release the branch lock if it was acquired
-		if (branchLockAcquired && branchLockKey) {
-			try {
-				await releaseLock(branchLockKey);
-				logger.info("Branch lock released", { branchLockKey });
-			} catch (lockError) {
-				logger.error(
-					"Failed to release branch lock",
-					lockError instanceof Error ? lockError : new Error(String(lockError)),
-				);
-			}
-		}
-
 		// Always release the deployment lock if it was acquired
 		if (lockAcquired) {
 			try {
@@ -1498,41 +1281,6 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 				deploymentId: deployment.id,
 				status: deployment.status,
 			});
-
-			// Release branch lock for timed out deployment if it exists
-			try {
-				const branchLockKey = `deployment:branch:${deployment.projectId}:${deployment.branch}`;
-				await releaseLock(branchLockKey);
-				logger.info("Released branch lock for timed out deployment", {
-					deploymentId: deployment.id,
-					branchLockKey,
-				});
-			} catch (error) {
-				// Lock may not exist, which is fine, but log unexpected errors at warn level
-				const isLockNotFound =
-					error &&
-					typeof error === "object" &&
-					"message" in error &&
-					typeof (error as any).message === "string" &&
-					((error as any).message.includes("lock not found") ||
-						(error as any).message.includes("does not exist"));
-				if (isLockNotFound) {
-					logger.debug(
-						"Could not release branch lock for timed out deployment (lock not found)",
-						{
-							deploymentId: deployment.id,
-						},
-					);
-				} else {
-					logger.warn(
-						"Unexpected error releasing branch lock for timed out deployment",
-						{
-							deploymentId: deployment.id,
-							error: error instanceof Error ? error : new Error(String(error)),
-						},
-					);
-				}
-			}
 
 			// Release deployment lock for timed out deployment if it exists
 			try {
@@ -1683,8 +1431,6 @@ let timeoutCheckIntervalId: NodeJS.Timeout | null = null;
 interface RunningDeployment {
 	deploymentId: string;
 	lockKey: string;
-	branchLockKey: string | null;
-	projectLockKey: string | null;
 }
 
 const runningDeployments = new Map<string, RunningDeployment>();
@@ -1746,21 +1492,6 @@ async function cancelRunningBuilds(): Promise<void> {
 					status: DeploymentStatus.PENDING,
 				})
 				.where(eq(tables.deployment.id, deployment.deploymentId));
-
-			if (deployment.branchLockKey) {
-				try {
-					await releaseLock(deployment.branchLockKey);
-					logger.info("Released branch lock for cancelled deployment", {
-						deploymentId: deployment.deploymentId,
-						branchLockKey: deployment.branchLockKey,
-					});
-				} catch (error) {
-					logger.error(
-						"Failed to release branch lock for cancelled deployment",
-						error instanceof Error ? error : new Error(String(error)),
-					);
-				}
-			}
 
 			try {
 				await releaseLock(deployment.lockKey);
