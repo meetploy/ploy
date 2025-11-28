@@ -79,7 +79,9 @@ aiRoutes.all("/*", async (c) => {
 	}
 
 	const url = new URL(c.req.url);
-	const token = url.searchParams.get("token");
+	const token =
+		url.searchParams.get("token") ||
+		c.req.header("Authorization")?.replace("Bearer ", "");
 
 	let projectId: string | undefined;
 	let deploymentId: string | undefined;

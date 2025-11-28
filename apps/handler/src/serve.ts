@@ -256,8 +256,9 @@ export default {
 
 				env: {
 					...environmentVariables,
-					// Signed AI URL with token for secure billing context
-					AI_URL: `http://ai/v1/chat/completions?token=${await createToken(projectId, deploymentId)}`,
+					// Base AI URL and separate token for secure billing context
+					AI_URL: "http://ai/v1",
+					AI_TOKEN: await createToken(projectId, deploymentId),
 				},
 
 				// Outbound worker handles AI routing and internet access

@@ -11,9 +11,9 @@ import {
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
 
-describe("simple-ai build", () => {
+describe("ai-langchain build", () => {
 	const ctx = createE2EContext({
-		testSuiteName: "simple-ai",
+		testSuiteName: "ai-langchain",
 		projectDirname: import.meta.dirname,
 	});
 
@@ -25,7 +25,7 @@ describe("simple-ai build", () => {
 		await teardownE2EServices(ctx);
 	});
 
-	test("builds simple worker project", async () => {
+	test("builds LangChain worker project", async () => {
 		try {
 			await rm(ctx.distDir, { recursive: true, force: true });
 		} catch {
@@ -48,7 +48,7 @@ describe("simple-ai build", () => {
 
 		const content = await readFile(indexPath, "utf-8");
 		expect(content).toContain("fetch");
-		expect(content).toContain("hi!");
+		expect(content).toContain("LangChain");
 	}, 120000);
 
 	test("runs worker via handler", async () => {
@@ -73,10 +73,10 @@ describe("simple-ai build", () => {
 
 		expect(response.status).toBe(200);
 		const text = await response.text();
-		expect(text).toBe("hi!");
+		expect(text).toBe("LangChain agent example!");
 	}, 120000);
 
-	test("routes AI requests through proxy", async () => {
+	test("routes AI requests through LangChain", async () => {
 		const result = await buildFromDirectory({
 			projectDir: ctx.projectDir,
 			projectKind: "dynamic",
