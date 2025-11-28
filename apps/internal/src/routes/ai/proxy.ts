@@ -1,7 +1,13 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 
-import { db, LiveLogKind, LiveLogLevel, tables } from "@ploy/db";
+import {
+	db,
+	LiveLogKind,
+	LiveLogLevel,
+	OrganizationPlan,
+	tables,
+} from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
@@ -96,12 +102,17 @@ aiRoutes.all("/*", async (c) => {
 	}
 
 	let organizationId: string | null = null;
+	let organizationPlan: string | null = null;
 	if (projectId) {
 		try {
 			const project = await db.query.project.findFirst({
 				where: { id: projectId },
+				with: {
+					organization: true,
+				},
 			});
 			organizationId = project?.organizationId ?? null;
+			organizationPlan = project?.organization?.plan ?? null;
 		} catch (error) {
 			logger.warn("Failed to lookup organization for AI request", {
 				projectId,
@@ -110,6 +121,25 @@ aiRoutes.all("/*", async (c) => {
 		}
 	} else {
 		logger.warn("AI request without project ID - billing tracking unavailable");
+	}
+
+	// Require Pro plan to use AI service
+	if (organizationPlan !== OrganizationPlan.PRO) {
+		logger.info("AI request blocked - Pro plan required", {
+			organizationId,
+			projectId,
+			plan: organizationPlan,
+		});
+
+		return c.json(
+			{
+				error: "Pro plan required",
+				message:
+					"AI service requires a Pro plan. Please upgrade to use this feature.",
+				upgrade_url: "http://upgrade-to-ploy-pro-to-use",
+			},
+			403,
+		);
 	}
 
 	const path = c.req.path.replace(/^\/ai/, "");
