@@ -560,6 +560,24 @@ importers:
         specifier: 3.25.75
         version: 3.25.75
 
+  apps/worker:
+    dependencies:
+      '@ploy/cache':
+        specifier: workspace:*
+        version: link:../../packages/cache
+      '@ploy/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@ploy/logger':
+        specifier: workspace:*
+        version: link:../../packages/logger
+      '@ploy/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      '@ploy/tools':
+        specifier: workspace:*
+        version: link:../../packages/tools
+
   packages/cache:
     dependencies:
       '@ploy/logger':
