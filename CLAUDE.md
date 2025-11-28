@@ -84,7 +84,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - **API** (`apps/api`) - Backend API with GitHub integration, authentication, and webhooks (Hono + Zod + OpenAPI)
 - **UI** (`apps/ui`) - Main dashboard and application frontend (Next.js App Router + TanStack Query)
 - **Docs** (`apps/docs`) - Documentation site (Next.js + Fumadocs)
-- **Worker** (`apps/worker`) - Background worker for GitHub repository syncing and processing
+- **Builder** (`apps/builder`) - Background builder for GitHub repository syncing and processing
 - **Handler** (`apps/handler`) - Edge handler using Cloudflare workerd runtime
 
 ### Shared Packages

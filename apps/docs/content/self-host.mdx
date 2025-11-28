@@ -105,7 +105,7 @@ The split deployment includes:
 - **redis** - Redis cache and session store
 - **api** - REST API server
 - **ui** - Web dashboard (Next.js)
-- **worker** - Background job processor
+- **builder** - Background job processor
 - **handler** - Deployment handler (serves deployed apps)
 - **docs** - Documentation site
 
@@ -367,13 +367,13 @@ docker compose ps postgres
 
 ```bash
 # Check worker logs
-docker compose logs -f worker
+docker compose logs -f builder
 
 # Check handler logs
 docker compose logs -f handler
 
 # Verify FS_PATH volume is writable
-docker exec ploy-worker ls -la /app/fs
+docker exec ploy-builder ls -la /app/fs
 ```
 
 ### Debug Mode

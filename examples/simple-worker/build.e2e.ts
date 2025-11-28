@@ -3,8 +3,8 @@ import { join } from "path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
-import { buildFromDirectory } from "../../apps/worker/src/services/build.js";
-import { uploadToS3 } from "../../apps/worker/src/services/upload.js";
+import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
+import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
 import {
 	createE2EContext,
 	setupE2EServices,

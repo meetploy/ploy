@@ -56,7 +56,7 @@ Your deployments will be automatically built and deployed with instant previews 
 - `apps/ui`: Next.js frontend dashboard
 - `apps/api`: Hono backend API
 - `apps/handler`: Edge handler for deployment serving
-- `apps/worker`: Background worker for repository syncing and builds
+- `apps/builder`: Background builder for repository syncing and builds
 - `apps/docs`: Documentation site
 - `packages/db`: Drizzle ORM schema and migrations
 - `packages/shared`: Shared types and utilities
