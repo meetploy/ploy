@@ -15,6 +15,10 @@ export default {
 		// AI test endpoint - uses env.AI_URL and env.AI_TOKEN
 		if (url.pathname === "/ai") {
 			try {
+				// Get model and prompt from query parameters
+				const model = url.searchParams.get("model") || "glm-4.5-flash";
+				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
+
 				const response = await fetch(env.AI_URL, {
 					method: "POST",
 					headers: {
@@ -22,8 +26,8 @@ export default {
 						Authorization: `Bearer ${env.AI_TOKEN}`,
 					},
 					body: JSON.stringify({
-						model: "glm-4.5-flash",
-						messages: [{ role: "user", content: "just reply 'OK'" }],
+						model: model,
+						messages: [{ role: "user", content: prompt }],
 					}),
 				});
 
