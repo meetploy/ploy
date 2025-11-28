@@ -1,0 +1,21 @@
+export interface WorkerJob {
+	name: string;
+	lockKey: string;
+	intervalMs: number;
+	execute: () => Promise<void>;
+}
+
+export interface BillingStats {
+	projectsProcessed: number;
+	requestLogsProcessed: number;
+	liveLogsProcessed: number;
+	totalCreditsDeducted: string;
+	organizationsUpdated: number;
+}
+
+export interface BatchStats {
+	requestLogsProcessed: number;
+	liveLogsProcessed: number;
+	creditsDeducted: string;
+	organizationUpdated: boolean;
+}

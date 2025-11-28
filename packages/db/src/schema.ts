@@ -225,6 +225,7 @@ export const organization = pgTable("organization", {
 	name: text().notNull(),
 	status: organizationStatusEnum().notNull().default(OrganizationStatus.ACTIVE),
 	plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
+	credits: text().notNull().default("0"),
 });
 
 export const userOrganization = pgTable(
@@ -531,11 +532,13 @@ export const liveLog = pgTable(
 		message: jsonb().notNull(),
 		metadata: jsonb(),
 		timestamp: timestamp().notNull().defaultNow(),
+		processedAt: timestamp(),
 	},
 	(table) => [
 		index("live_log_deployment_id_idx").on(table.deploymentId),
 		index("live_log_created_at_idx").on(table.createdAt),
 		index("live_log_timestamp_idx").on(table.timestamp),
+		index("live_log_processed_at_idx").on(table.processedAt),
 	],
 );
 
@@ -557,12 +560,14 @@ export const requestLog = pgTable(
 		cpuTime: real(),
 		outcome: text(),
 		timestamp: timestamp().notNull().defaultNow(),
+		processedAt: timestamp(),
 	},
 	(table) => [
 		index("request_log_deployment_id_idx").on(table.deploymentId),
 		index("request_log_created_at_idx").on(table.createdAt),
 		index("request_log_timestamp_idx").on(table.timestamp),
 		index("request_log_method_idx").on(table.method),
+		index("request_log_processed_at_idx").on(table.processedAt),
 	],
 );
 

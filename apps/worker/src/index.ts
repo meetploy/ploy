@@ -2,8 +2,6 @@ import { logger } from "@ploy/logger";
 
 import { startWorker, stopWorker } from "./worker.js";
 
-export { processPendingDeployments } from "./worker.js";
-
 let isShuttingDown = false;
 
 async function gracefulShutdown(): Promise<void> {

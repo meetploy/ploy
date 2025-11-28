@@ -577,6 +577,9 @@ importers:
       '@ploy/tools':
         specifier: workspace:*
         version: link:../../packages/tools
+      decimal.js-light:
+        specifier: 2.5.1
+        version: 2.5.1
 
   packages/cache:
     dependencies:

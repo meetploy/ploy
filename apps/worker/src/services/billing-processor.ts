@@ -1,0 +1,134 @@
+import { Decimal } from "decimal.js-light";
+
+import {
+	calculateLiveLogCost,
+	calculateRequestLogCost,
+} from "@/config/pricing.js";
+
+import { db, eq, inArray, tables } from "@ploy/db";
+import { logger } from "@ploy/logger";
+
+import type { BatchStats } from "@/jobs/types.js";
+
+export async function processProjectBillingBatch(
+	projectId: string,
+	organizationId: string,
+	batchSize: number,
+): Promise<BatchStats> {
+	return await db.transaction(async (tx) => {
+		const now = new Date();
+		let totalCost = new Decimal(0);
+
+		const requestLogs = await tx.query.requestLog.findMany({
+			where: {
+				processedAt: { isNull: true },
+			},
+			with: {
+				deployment: {
+					columns: {
+						projectId: true,
+					},
+				},
+			},
+			limit: batchSize,
+		});
+
+		const projectRequestLogs = requestLogs.filter(
+			(log) => log.deployment?.projectId === projectId,
+		);
+
+		let requestLogCost = new Decimal(0);
+		const requestLogIds: string[] = [];
+
+		for (const log of projectRequestLogs) {
+			const cpuTimeMs = log.cpuTime ?? 0;
+			const cost = calculateRequestLogCost(cpuTimeMs);
+			requestLogCost = requestLogCost.plus(cost);
+			requestLogIds.push(log.id);
+		}
+
+		if (requestLogIds.length > 0) {
+			await tx
+				.update(tables.requestLog)
+				.set({ processedAt: now })
+				.where(inArray(tables.requestLog.id, requestLogIds));
+		}
+
+		totalCost = totalCost.plus(requestLogCost);
+
+		const remainingBatchSize = batchSize - projectRequestLogs.length;
+		let liveLogCost = new Decimal(0);
+		const liveLogIds: string[] = [];
+
+		if (remainingBatchSize > 0) {
+			const liveLogs = await tx.query.liveLog.findMany({
+				where: {
+					processedAt: { isNull: true },
+				},
+				with: {
+					deployment: {
+						columns: {
+							projectId: true,
+						},
+					},
+				},
+				limit: remainingBatchSize,
+			});
+
+			const projectLiveLogs = liveLogs.filter(
+				(log) => log.deployment?.projectId === projectId,
+			);
+
+			for (const log of projectLiveLogs) {
+				const cost = calculateLiveLogCost();
+				liveLogCost = liveLogCost.plus(cost);
+				liveLogIds.push(log.id);
+			}
+
+			if (liveLogIds.length > 0) {
+				await tx
+					.update(tables.liveLog)
+					.set({ processedAt: now })
+					.where(inArray(tables.liveLog.id, liveLogIds));
+			}
+
+			totalCost = totalCost.plus(liveLogCost);
+		}
+
+		if (totalCost.greaterThan(0)) {
+			const org = await tx.query.organization.findFirst({
+				where: {
+					id: { eq: organizationId },
+				},
+			});
+
+			if (!org) {
+				throw new Error(`Organization ${organizationId} not found`);
+			}
+
+			const currentCredits = new Decimal(org.credits || "0");
+			const newCredits = currentCredits.minus(totalCost);
+
+			await tx
+				.update(tables.organization)
+				.set({
+					credits: newCredits.toString(),
+				})
+				.where(eq(tables.organization.id, organizationId));
+
+			logger.info("Updated organization credits", {
+				organizationId,
+				previousCredits: currentCredits.toString(),
+				deducted: totalCost.toString(),
+				newCredits: newCredits.toString(),
+			});
+		}
+
+		return {
+			requestLogsProcessed: requestLogIds.length,
+			liveLogsProcessed: liveLogIds.length,
+			creditsDeducted: totalCost.toString(),
+			organizationUpdated: totalCost.greaterThan(0),
+		};
+	});
+}

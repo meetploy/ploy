@@ -27,6 +27,7 @@
 		"@ploy/db": "workspace:*",
 		"@ploy/logger": "workspace:*",
 		"@ploy/shared": "workspace:*",
-		"@ploy/tools": "workspace:*"
+		"@ploy/tools": "workspace:*",
+		"decimal.js-light": "2.5.1"
 	}
 }
