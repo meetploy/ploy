@@ -1347,23 +1347,47 @@ export async function buildProject(
 	const buildDir = process.env.BUILD_DIR || "/tmp/build";
 	const isDynamic = projectKind === "dynamic";
 
-	// Get projectId from deployment if not provided
+	// Fetch repository first to get default branch
+	const [repository] = await db
+		.select()
+		.from(tables.repository)
+		.where(eq(tables.repository.id, repositoryId))
+		.limit(1);
+
+	if (!repository) {
+		throw new Error(`Repository not found: ${repositoryId}`);
+	}
+
+	// Get projectId and branch from deployment if available
 	let effectiveProjectId = projectId;
-	if (!effectiveProjectId && deploymentId) {
+	let branch = repository.defaultBranch;
+	let finalCommitSha = commitSha;
+
+	if (deploymentId) {
 		const deployment = await db.query.deployment.findFirst({
 			where: {
 				id: { eq: deploymentId },
 			},
 		});
 		if (deployment) {
-			effectiveProjectId = deployment.projectId;
+			if (!effectiveProjectId) {
+				effectiveProjectId = deployment.projectId;
+			}
+			branch = deployment.branch;
+			if (!finalCommitSha) {
+				finalCommitSha = deployment.commitSha;
+			}
 		}
 	}
 
+	// Sanitize branch name for use in directory path (replace non-alphanumeric chars with hyphens)
+	const sanitizedBranch = branch.replace(/[^a-zA-Z0-9]/g, "-").toLowerCase();
+
 	// Use projectId for directory if available, otherwise fall back to repositoryId with timestamp
+	// Include branch name to ensure separate directories per branch
 	const dirName = effectiveProjectId
-		? `ploy-${isDynamic ? "dynamic" : "static"}-${effectiveProjectId}`
-		: `ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${Date.now()}`;
+		? `ploy-${isDynamic ? "dynamic" : "static"}-${effectiveProjectId}-${sanitizedBranch}`
+		: `ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${sanitizedBranch}-${Date.now()}`;
 
 	const tempDir = join(buildDir, dirName);
 	const projectDir = join(tempDir, "project");
@@ -1401,36 +1425,9 @@ export async function buildProject(
 
 		await mkdir(tempDir, { recursive: true });
 
-		const [repository] = await db
-			.select()
-			.from(tables.repository)
-			.where(eq(tables.repository.id, repositoryId))
-			.limit(1);
-
-		if (!repository) {
-			throw new Error(`Repository not found: ${repositoryId}`);
-		}
-
 		const token = await getGitHubToken(repository.userId);
 		if (!token) {
 			throw new Error("No GitHub token found for user");
-		}
-
-		// Get the deployment to get the branch and commitSha if not provided
-		let branch = repository.defaultBranch;
-		let finalCommitSha = commitSha;
-
-		if (deploymentId && !commitSha) {
-			const deployment = await db.query.deployment.findFirst({
-				where: {
-					id: { eq: deploymentId },
-				},
-			});
-
-			if (deployment) {
-				branch = deployment.branch;
-				finalCommitSha = deployment.commitSha;
-			}
 		}
 
 		if (!finalCommitSha) {
@@ -1513,15 +1510,16 @@ export async function cleanupDynamicBuildDirectory(
 			.replace("/project", "");
 
 		// Check if this is a projectId-based directory (doesn't have timestamp)
-		// Format: ploy-{dynamic|static}-{projectId} vs ploy-{dynamic|static}-{repositoryId}-{timestamp}
+		// Format: ploy-{dynamic|static}-{projectId}-{branch} vs ploy-{dynamic|static}-{repositoryId}-{branch}-{timestamp}
 		const dirName = tempDir.split("/").pop() || "";
 		const parts = dirName.split("-");
 
-		// If directory name has exactly 3 parts (ploy-{type}-{id}), it's projectId-based
-		// If it has 4+ parts (ploy-{type}-{id}-{timestamp}), it's temporary
-		const isProjectIdBased = parts.length === 3;
+		// Temporary directories end with a timestamp (pure numeric value)
+		// Project-based directories end with branch name (not purely numeric)
+		const lastPart = parts[parts.length - 1];
+		const isTemporary = /^\d+$/.test(lastPart);
 
-		if (isProjectIdBased) {
+		if (!isTemporary) {
 			logger.info("Preserving projectId-based build directory", { tempDir });
 			// For projectId-based builds, only clean build artifacts, not the entire directory
 			// This preserves the git repository for faster subsequent builds
