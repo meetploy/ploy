@@ -19,7 +19,7 @@ export default {
 				const model = url.searchParams.get("model") || "glm-4.5-flash";
 				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
 
-				const response = await fetch(env.AI_URL, {
+				const response = await fetch(`${env.AI_URL}/chat/completions`, {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
