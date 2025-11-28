@@ -1,7 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 
-import { db } from "@ploy/db";
+import { db, LiveLogKind, LiveLogLevel, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
@@ -151,6 +151,46 @@ aiRoutes.all("/*", async (c) => {
 			status: response.status,
 			path,
 		});
+
+		// Create live log entry with AI cost if deployment ID is available
+		if (deploymentId && response.ok) {
+			try {
+				const responseData = JSON.parse(responseBody);
+				const aiCost = responseData?.usage?.cost_usd_total;
+
+				await db.insert(tables.liveLog).values({
+					deploymentId,
+					requestUrl: c.req.url,
+					level: LiveLogLevel.INFO,
+					kind: LiveLogKind.AI,
+					message: {
+						type: "ai-request",
+						method: c.req.method,
+						path,
+						status: response.status,
+					},
+					metadata: {
+						organizationId,
+						projectId,
+						hasUsageData: aiCost !== undefined && aiCost !== null,
+					},
+					price:
+						aiCost !== undefined && aiCost !== null ? String(aiCost) : null,
+				});
+
+				logger.info("Created AI live log", {
+					deploymentId,
+					projectId,
+					aiCost: aiCost || "none",
+				});
+			} catch (error) {
+				logger.warn("Failed to create AI live log", {
+					deploymentId,
+					projectId,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}
 
 		return new Response(responseBody, {
 			status: response.status,
