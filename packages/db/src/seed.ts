@@ -76,9 +76,9 @@ async function seed() {
 	// Insert project
 	await upsert(tables.project, {
 		id: "test-project-id",
-		name: "Documentation Project",
+		name: "Sample Project",
 		organizationId: "test-org-id",
-		description: "A sample documentation project",
+		description: "A sample project",
 		deploymentUrl: "test-example-project",
 	});
 

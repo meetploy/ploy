@@ -137,7 +137,7 @@ export function ProjectPageClient({
 					</Card>
 				)}
 
-				{/* Documentation Status */}
+				{/* Project Status */}
 				<Card>
 					<CardHeader>
 						<CardTitle>Status</CardTitle>
@@ -211,7 +211,7 @@ export function ProjectPageClient({
 				</Card>
 			</div>
 
-			{/* Documentation Files */}
+			{/* Project Files */}
 			<Card className="mt-6">
 				<CardHeader>
 					<CardTitle>Files</CardTitle>
