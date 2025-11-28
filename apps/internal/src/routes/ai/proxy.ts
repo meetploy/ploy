@@ -158,6 +158,9 @@ aiRoutes.all("/*", async (c) => {
 				const responseData = JSON.parse(responseBody);
 				const aiCost = responseData?.usage?.cost_usd_total;
 
+				// Extract response metadata without the choices field for privacy
+				const { choices: _choices, ...responseMetadata } = responseData;
+
 				await db.insert(tables.liveLog).values({
 					deploymentId,
 					requestUrl: c.req.url,
@@ -173,6 +176,7 @@ aiRoutes.all("/*", async (c) => {
 						organizationId,
 						projectId,
 						hasUsageData: aiCost !== undefined && aiCost !== null,
+						response: responseMetadata,
 					},
 					price:
 						aiCost !== undefined && aiCost !== null ? String(aiCost) : null,
