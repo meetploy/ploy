@@ -1062,7 +1062,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			repo,
 			commitSha,
 			"success",
-			"Documentation deployed successfully",
+			"Project deployed successfully",
 			environmentUrl,
 		);
 
@@ -1075,7 +1075,7 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				githubDeploymentId,
 				"success",
 				environmentUrl,
-				"Documentation deployed successfully",
+				"Project deployed successfully",
 			);
 		}
 
