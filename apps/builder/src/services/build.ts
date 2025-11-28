@@ -4,7 +4,6 @@ import {
 	mkdir,
 	readdir,
 	readFile,
-	rm,
 	writeFile,
 } from "fs/promises";
 import { join } from "path";
@@ -1399,9 +1398,8 @@ export async function buildProject(
 
 	// Use projectId + branch for directory to allow concurrent builds of different branches
 	const sanitizedBranch = sanitizeBranchName(branch);
-	const dirName = effectiveProjectId
-		? `ploy-${isDynamic ? "dynamic" : "static"}-${effectiveProjectId}-${sanitizedBranch}`
-		: `ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${Date.now()}`;
+	const id = effectiveProjectId || repositoryId;
+	const dirName = `ploy-${isDynamic ? "dynamic" : "static"}-${id}-${sanitizedBranch}`;
 
 	const tempDir = join(buildDir, dirName);
 	const projectDir = join(tempDir, "project");
@@ -1485,22 +1483,8 @@ export async function buildProject(
 			error instanceof Error ? error : new Error(String(error)),
 		);
 
-		// Only cleanup if we don't have a projectId (temporary build)
-		// For projectId-based builds, preserve the directory for reuse
-		if (!effectiveProjectId) {
-			try {
-				await rm(tempDir, { recursive: true, force: true });
-			} catch (cleanupError) {
-				logger.error(
-					"Failed to cleanup temp directory",
-					cleanupError instanceof Error
-						? cleanupError
-						: new Error(String(cleanupError)),
-				);
-			}
-		} else {
-			logger.info("Preserving build directory for reuse", { tempDir });
-		}
+		// Preserve build directory for reuse (contains git repo for faster subsequent builds)
+		logger.info("Preserving build directory for reuse", { tempDir });
 
 		return {
 			outputDir: "",
@@ -1513,37 +1497,13 @@ export async function buildProject(
 export async function cleanupDynamicBuildDirectory(
 	outputDir: string,
 ): Promise<void> {
-	try {
-		const tempDir = outputDir
-			.replace("/dist", "")
-			.replace("/.open-next", "")
-			.replace("/out", "")
-			.replace("/project", "");
+	// Build directories are now always branch-based (ploy-{type}-{id}-{branch})
+	// We preserve them to reuse the git repository for faster subsequent builds
+	const tempDir = outputDir
+		.replace("/dist", "")
+		.replace("/.open-next", "")
+		.replace("/out", "")
+		.replace("/project", "");
 
-		// Check if this is a projectId-based directory (doesn't have timestamp)
-		// Format: ploy-{dynamic|static}-{projectId}-{branch} vs ploy-{dynamic|static}-{repositoryId}-{timestamp}
-		const dirName = tempDir.split("/").pop() || "";
-		const parts = dirName.split("-");
-
-		// Temporary builds have timestamps as the last part (numeric)
-		// ProjectId-based builds have branch names as the last part (not purely numeric)
-		const lastPart = parts[parts.length - 1];
-		const isTemporary = parts.length >= 4 && /^\d+$/.test(lastPart);
-
-		if (!isTemporary) {
-			logger.info("Preserving projectId-based build directory", { tempDir });
-			// For projectId-based builds, only clean build artifacts, not the entire directory
-			// This preserves the git repository for faster subsequent builds
-			return;
-		}
-
-		// For temporary builds, delete the entire directory
-		await rm(tempDir, { recursive: true, force: true });
-		logger.info("Cleaned up temporary build directory", { tempDir });
-	} catch (error) {
-		logger.error(
-			"Failed to cleanup build directory",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-	}
+	logger.info("Preserving build directory for reuse", { tempDir });
 }
