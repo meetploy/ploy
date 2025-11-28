@@ -1,0 +1,286 @@
+/* eslint-disable no-console */
+import { exec, spawn, type ChildProcess } from "child_process";
+import { rm } from "fs/promises";
+import { join } from "path";
+import { promisify } from "util";
+
+import { expect } from "vitest";
+
+import { db, eq, tables } from "../../packages/db/src/index.js";
+
+const execAsync = promisify(exec);
+
+export interface ServiceConfig {
+	filter: string;
+	cwd: string;
+	env?: Record<string, string>;
+	logPrefix: string;
+}
+
+export interface TestDatabaseConfig {
+	organizationId: string;
+	projectId: string;
+	deploymentId: string;
+	organizationName?: string;
+	projectName?: string;
+	projectKind?: "static" | "dynamic";
+	deploymentUrl: string;
+	deploymentBaseUrl: string;
+	branch?: string;
+	commitSha?: string;
+}
+
+export interface E2ETestContext {
+	projectDir: string;
+	distDir: string;
+	repoRoot: string;
+	internalProcess: ReturnType<typeof spawn> | null;
+	handlerProcess: ReturnType<typeof spawn> | null;
+	testConfig: TestDatabaseConfig;
+}
+
+export function waitForService(url: string, timeout = 30000): Promise<boolean> {
+	const start = Date.now();
+	return new Promise((resolve) => {
+		const check = async () => {
+			if (Date.now() - start >= timeout) {
+				resolve(false);
+				return;
+			}
+			try {
+				const response = await fetch(url);
+				if (response.ok) {
+					resolve(true);
+					return;
+				}
+			} catch {
+				// Service not ready yet
+			}
+			setTimeout(check, 500);
+		};
+		check();
+	});
+}
+
+export function startService(config: ServiceConfig): ChildProcess {
+	const childProcess = spawn(
+		"pnpm",
+		["--filter", config.filter, "run", "start"],
+		{
+			cwd: config.cwd,
+			env: { ...process.env, ...config.env },
+			stdio: ["ignore", "pipe", "pipe"],
+		},
+	);
+
+	childProcess.stdout?.on("data", (data) => {
+		console.log(`${config.logPrefix} ${data.toString().trim()}`);
+	});
+
+	childProcess.stderr?.on("data", (data) => {
+		console.error(`${config.logPrefix} ${data.toString().trim()}`);
+	});
+
+	return childProcess;
+}
+
+export async function stopService(process: ChildProcess | null): Promise<void> {
+	if (!process) {
+		return;
+	}
+
+	process.kill("SIGTERM");
+	await new Promise((resolve) => {
+		setTimeout(resolve, 1000);
+	});
+
+	if (!process.killed) {
+		process.kill("SIGKILL");
+	}
+}
+
+export function setupS3Environment(): void {
+	process.env.S3_BUCKET = "ploy";
+	process.env.S3_ENDPOINT = "http://localhost:9000";
+	process.env.S3_REGION = "us-east-1";
+	process.env.S3_ACCESS_KEY_ID = "minioadmin";
+	process.env.S3_SECRET_ACCESS_KEY = "minioadmin";
+}
+
+export async function setupTestDatabase(
+	config: TestDatabaseConfig,
+): Promise<void> {
+	await db
+		.insert(tables.organization)
+		.values({
+			id: config.organizationId,
+			name: config.organizationName || "E2E Test Organization",
+		})
+		.onConflictDoNothing();
+
+	await db
+		.insert(tables.project)
+		.values({
+			id: config.projectId,
+			name: config.projectName || "E2E Test Project",
+			organizationId: config.organizationId,
+			kind: config.projectKind || "dynamic",
+			deploymentUrl: config.deploymentUrl,
+			latestDeploymentId: config.deploymentId,
+		})
+		.onConflictDoUpdate({
+			target: tables.project.id,
+			set: {
+				latestDeploymentId: config.deploymentId,
+			},
+		});
+
+	await db
+		.insert(tables.deployment)
+		.values({
+			id: config.deploymentId,
+			projectId: config.projectId,
+			status: "success",
+			branch: config.branch || "main",
+			sanitizedBranch: config.branch || "main",
+			commitSha: config.commitSha || "e2e0000000000000000000000000000000000000",
+			url: `${config.deploymentUrl}--e2e0000.ploy.localtest.me`,
+		})
+		.onConflictDoUpdate({
+			target: tables.deployment.id,
+			set: {
+				status: "success",
+			},
+		});
+}
+
+export async function cleanupTestDatabase(
+	config: TestDatabaseConfig,
+): Promise<void> {
+	try {
+		await db
+			.delete(tables.deployment)
+			.where(eq(tables.deployment.id, config.deploymentId));
+		await db
+			.delete(tables.project)
+			.where(eq(tables.project.id, config.projectId));
+		await db
+			.delete(tables.organization)
+			.where(eq(tables.organization.id, config.organizationId));
+	} catch {
+		// Ignore cleanup errors
+	}
+}
+
+export async function cleanupBuildArtifacts(distDir: string): Promise<void> {
+	try {
+		await rm(distDir, { recursive: true, force: true });
+	} catch {
+		// Ignore cleanup errors
+	}
+}
+
+export async function killRemainingProcesses(ports: number[]): Promise<void> {
+	try {
+		await execAsync("pgrep -f workerd | xargs kill -9 2>/dev/null || true");
+	} catch {
+		// Ignore errors - process might already be dead
+	}
+
+	for (const port of ports) {
+		try {
+			await execAsync(`lsof -ti:${port} | xargs kill -9 2>/dev/null || true`);
+		} catch {
+			// Ignore errors - port might already be free
+		}
+	}
+}
+
+export function createE2EContext(options: {
+	testSuiteName: string;
+	projectDirname: string;
+}): E2ETestContext {
+	const projectDir = options.projectDirname;
+	const distDir = join(projectDir, "dist");
+	const repoRoot = join(projectDir, "../..");
+
+	const deploymentUrl = `e2e-${options.testSuiteName}`;
+	const testConfig: TestDatabaseConfig = {
+		organizationId: `e2e-${options.testSuiteName}-org`,
+		projectId: `e2e-${options.testSuiteName}-project`,
+		deploymentId: `e2e-${options.testSuiteName}-deployment`,
+		deploymentUrl,
+		deploymentBaseUrl: `http://${deploymentUrl}.ploy.localtest.me:8080`,
+		organizationName: "E2E Test Organization",
+		projectName: `E2E ${options.testSuiteName
+			.split("-")
+			.map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+			.join(" ")}`,
+		projectKind: "dynamic",
+		branch: "main",
+		commitSha: "e2e0000000000000000000000000000000000000",
+	};
+
+	return {
+		projectDir,
+		distDir,
+		repoRoot,
+		internalProcess: null,
+		handlerProcess: null,
+		testConfig,
+	};
+}
+
+export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
+	console.log("Starting internal service...");
+	ctx.internalProcess = startService({
+		filter: "internal",
+		cwd: ctx.repoRoot,
+		env: { NODE_ENV: "test" },
+		logPrefix: "[internal]",
+	});
+
+	console.log("Starting handler service...");
+	ctx.handlerProcess = startService({
+		filter: "handler",
+		cwd: ctx.repoRoot,
+		env: {
+			NODE_ENV: "test",
+			S3_BUCKET: "ploy",
+			S3_ENDPOINT: "http://localhost:9000",
+			S3_REGION: "us-east-1",
+			S3_ACCESS_KEY_ID: "minioadmin",
+			S3_SECRET_ACCESS_KEY: "minioadmin",
+		},
+		logPrefix: "[handler]",
+	});
+
+	console.log("Waiting for internal service...");
+	const internalReady = await waitForService("http://localhost:4003/");
+	expect(internalReady).toBe(true);
+
+	console.log("Waiting for handler service...");
+	const handlerReady = await waitForService("http://localhost:8080/");
+	expect(handlerReady).toBe(true);
+
+	console.log("Services are ready!");
+
+	setupS3Environment();
+	await setupTestDatabase(ctx.testConfig);
+}
+
+export async function teardownE2EServices(ctx: E2ETestContext): Promise<void> {
+	if (ctx.handlerProcess) {
+		console.log("Stopping handler service...");
+		await stopService(ctx.handlerProcess);
+	}
+
+	if (ctx.internalProcess) {
+		console.log("Stopping internal service...");
+		await stopService(ctx.internalProcess);
+	}
+
+	await killRemainingProcesses([4003]);
+	await cleanupBuildArtifacts(ctx.distDir);
+	await cleanupTestDatabase(ctx.testConfig);
+}
