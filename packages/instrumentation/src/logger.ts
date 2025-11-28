@@ -9,14 +9,14 @@ export interface HonoRequestLoggerOptions {
 }
 
 export function createHonoRequestLogger(
-	options: HonoRequestLoggerOptions,
+	_options: HonoRequestLoggerOptions,
 ): MiddlewareHandler {
 	// Only enable hono-logger in development
 	if (process.env.NODE_ENV === "production") {
 		return async (c, next) => await next();
 	}
 
-	return honoLogger((message: string, ...args: any) => {
+	return honoLogger((message: string) => {
 		logger.info(message, undefined);
 	});
 }

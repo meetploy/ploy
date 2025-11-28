@@ -2024,6 +2024,7 @@ export interface paths {
                                 status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 plan: "free" | "pro";
+                                credits: string;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             }[];
@@ -2064,6 +2065,7 @@ export interface paths {
                                 status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 plan: "free" | "pro";
+                                credits: string;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             };
@@ -2240,6 +2242,7 @@ export interface paths {
                                 status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
                                 plan: "free" | "pro";
+                                credits: string;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             };

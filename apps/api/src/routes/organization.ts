@@ -23,6 +23,7 @@ const organizationSchema = z.object({
 	name: z.string(),
 	status: z.enum(["active", "inactive", "deleted"]),
 	plan: z.enum(["free", "pro"]),
+	credits: z.string(),
 	userRole: z.nativeEnum(OrganizationRole),
 });
 
