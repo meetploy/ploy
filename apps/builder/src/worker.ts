@@ -812,6 +812,8 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 	const lockKey = `deployment:${deploymentId}`;
 	let lockAcquired = false;
+	let branchLockKey: string | undefined;
+	let branchLockAcquired = false;
 
 	try {
 		// Try to acquire lock for this deployment
@@ -824,11 +826,6 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		}
 
 		logger.info("Lock acquired for deployment", { deploymentId });
-
-		runningDeployments.set(deploymentId, {
-			deploymentId,
-			lockKey,
-		});
 
 		// Get deployment and project info
 		const [deployment] = await db.query.deployment.findMany({
@@ -847,6 +844,32 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			logger.error("Deployment or project not found", { deploymentId });
 			return;
 		}
+
+		// Acquire branch lock to prevent concurrent builds of the same branch
+		branchLockKey = `branch:${deployment.project.id}:${deployment.branch}`;
+		branchLockAcquired = await acquireLock(branchLockKey);
+		if (!branchLockAcquired) {
+			logger.info(
+				"Branch is already being built by another deployment, skipping",
+				{
+					deploymentId,
+					projectId: deployment.project.id,
+					branch: deployment.branch,
+				},
+			);
+			return;
+		}
+
+		logger.info("Branch lock acquired", {
+			deploymentId,
+			branchLockKey,
+		});
+
+		runningDeployments.set(deploymentId, {
+			deploymentId,
+			lockKey,
+			branchLockKey,
+		});
 
 		// Skip if deployment is not in a processable state
 		if (
@@ -1135,6 +1158,19 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 	} finally {
 		runningDeployments.delete(deploymentId);
 
+		// Always release the branch lock if it was acquired
+		if (branchLockAcquired && branchLockKey) {
+			try {
+				await releaseLock(branchLockKey);
+				logger.info("Branch lock released", { deploymentId, branchLockKey });
+			} catch (lockError) {
+				logger.error(
+					"Failed to release branch lock",
+					lockError instanceof Error ? lockError : new Error(String(lockError)),
+				);
+			}
+		}
+
 		// Always release the deployment lock if it was acquired
 		if (lockAcquired) {
 			try {
@@ -1281,6 +1317,21 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 				deploymentId: deployment.id,
 				status: deployment.status,
 			});
+
+			// Release branch lock for timed out deployment if it exists
+			try {
+				const branchLockKey = `branch:${deployment.projectId}:${deployment.branch}`;
+				await releaseLock(branchLockKey);
+				logger.info("Released branch lock for timed out deployment", {
+					deploymentId: deployment.id,
+					branchLockKey,
+				});
+			} catch {
+				// Lock may not exist, which is fine
+				logger.debug("Could not release branch lock for timed out deployment", {
+					deploymentId: deployment.id,
+				});
+			}
 
 			// Release deployment lock for timed out deployment if it exists
 			try {
@@ -1431,6 +1482,7 @@ let timeoutCheckIntervalId: NodeJS.Timeout | null = null;
 interface RunningDeployment {
 	deploymentId: string;
 	lockKey: string;
+	branchLockKey?: string;
 }
 
 const runningDeployments = new Map<string, RunningDeployment>();
@@ -1492,6 +1544,22 @@ async function cancelRunningBuilds(): Promise<void> {
 					status: DeploymentStatus.PENDING,
 				})
 				.where(eq(tables.deployment.id, deployment.deploymentId));
+
+			// Release branch lock if it exists
+			if (deployment.branchLockKey) {
+				try {
+					await releaseLock(deployment.branchLockKey);
+					logger.info("Released branch lock for cancelled deployment", {
+						deploymentId: deployment.deploymentId,
+						branchLockKey: deployment.branchLockKey,
+					});
+				} catch (error) {
+					logger.error(
+						"Failed to release branch lock for cancelled deployment",
+						error instanceof Error ? error : new Error(String(error)),
+					);
+				}
+			}
 
 			try {
 				await releaseLock(deployment.lockKey);
