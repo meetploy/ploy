@@ -80,7 +80,13 @@ export async function processProjectBillingBatch(
 			);
 
 			for (const log of projectLiveLogs) {
-				const cost = calculateLiveLogCost();
+				let cost = calculateLiveLogCost();
+
+				if (log.price) {
+					const aiCost = new Decimal(log.price);
+					cost = cost.plus(aiCost);
+				}
+
 				liveLogCost = liveLogCost.plus(cost);
 				liveLogIds.push(log.id);
 			}

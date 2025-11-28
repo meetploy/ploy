@@ -80,6 +80,11 @@ export enum LiveLogLevel {
 	DEBUG = "debug",
 }
 
+export enum LiveLogKind {
+	STANDARD = "standard",
+	AI = "ai",
+}
+
 export enum EnvironmentVariableKind {
 	SECRET = "secret",
 	PLAINTEXT = "plaintext",
@@ -127,6 +132,10 @@ export const deploymentLogLevelEnum = pgEnum(
 export const liveLogLevelEnum = pgEnum(
 	"live_log_level",
 	enumToPgEnum(LiveLogLevel),
+);
+export const liveLogKindEnum = pgEnum(
+	"live_log_kind",
+	enumToPgEnum(LiveLogKind),
 );
 export const environmentVariableKindEnum = pgEnum(
 	"environment_variable_kind",
@@ -529,16 +538,19 @@ export const liveLog = pgTable(
 			.references(() => deployment.id, { onDelete: "cascade" }),
 		requestUrl: text().notNull(),
 		level: liveLogLevelEnum().notNull().default(LiveLogLevel.LOG),
+		kind: liveLogKindEnum().notNull().default(LiveLogKind.STANDARD),
 		message: jsonb().notNull(),
 		metadata: jsonb(),
 		timestamp: timestamp().notNull().defaultNow(),
 		processedAt: timestamp(),
+		price: text(),
 	},
 	(table) => [
 		index("live_log_deployment_id_idx").on(table.deploymentId),
 		index("live_log_created_at_idx").on(table.createdAt),
 		index("live_log_timestamp_idx").on(table.timestamp),
 		index("live_log_processed_at_idx").on(table.processedAt),
+		index("live_log_kind_idx").on(table.kind),
 	],
 );
 
