@@ -163,6 +163,10 @@ services:
   internal:
     image: $IMAGE_PREFIX-internal:$IMAGE_TAG
     build: null
+
+  worker:
+    image: $IMAGE_PREFIX-worker:$IMAGE_TAG
+    build: null
 EOF
 
 echo -e "${YELLOW}Starting services using docker-compose...${NC}"
@@ -183,7 +187,7 @@ if [ $compose_exit_code -ne 0 ]; then
 
   # Dump logs for all services
   echo -e "${RED}Dumping logs for all services...${NC}"
-  for service in api ui docs handler internal postgres redis; do
+  for service in api ui docs handler internal worker postgres redis; do
     echo -e "${RED}=== Logs for $service ===${NC}"
     docker compose -f infra/docker-compose.split.local.yml -f "$TEMP_OVERRIDE_FILE" logs --tail=100 "$service" 2>&1 || true
   done
@@ -204,7 +208,7 @@ if [ "$unhealthy_count" -gt 0 ]; then
   echo -e "${RED}Found $unhealthy_count unhealthy container(s)${NC}"
 
   # Dump logs for all services when any container is unhealthy
-  for service in api ui docs handler internal postgres redis; do
+  for service in api ui docs handler internal worker postgres redis; do
     dump_container_logs "$service" 100
   done
 

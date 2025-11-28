@@ -58,7 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [api, ui, docs, builder, handler, internal]
+        app: [api, ui, docs, builder, handler, internal, worker]
         # ARM builds disabled - to re-enable, uncomment line below and comment out the line after it
         # platform: ${{ github.event_name == 'pull_request' && fromJSON('["linux/amd64"]') || fromJSON('["linux/amd64", "linux/arm64"]') }}
         platform: ["linux/amd64"]
@@ -131,7 +131,7 @@ jobs:
     if: needs.setup.result == 'success' && github.event_name != 'pull_request'
     strategy:
       matrix:
-        app: [api, ui, docs, builder, handler, internal]
+        app: [api, ui, docs, builder, handler, internal, worker]
     permissions:
       contents: read
       packages: write
@@ -222,7 +222,7 @@ jobs:
       - name: Build all split Docker images for testing
         run: |
           # Build all split images sequentially
-          for app in api ui docs builder handler internal; do
+          for app in api ui docs builder handler internal worker; do
             echo "Building $app image..."
             docker build \
               -f infra/split.dockerfile \

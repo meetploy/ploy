@@ -173,6 +173,29 @@ services:
       - NODE_ENV=production
       - INTERNAL_URL=${INTERNAL_URL:-http://internal:80}
 
+  # Worker Service
+  worker:
+    build:
+      context: ..
+      dockerfile: infra/split.dockerfile
+      target: worker
+    container_name: ploy-worker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - ploy-network
+    environment:
+      - CI=${CI}
+      - NODE_ENV=production
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
+
   # PostgreSQL Database
   postgres:
     platform: linux/amd64

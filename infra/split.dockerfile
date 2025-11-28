@@ -104,6 +104,15 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=intern
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=internal
 
+# Builder for Worker
+FROM base-builder AS worker-builder
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --parents packages/**/package.json .
+COPY --parents apps/**/package.json .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker... install --frozen-lockfile
+COPY . .
+RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=worker
+
 FROM debian:12-slim AS runtime
 
 # Install base runtime dependencies
@@ -227,3 +236,16 @@ ENV PORT=80
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
 CMD ["node", "--enable-source-maps", "dist/serve.js"]
+
+# Worker preparation stage
+FROM worker-builder AS worker-prep
+WORKDIR /app
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker --prod deploy --legacy /app/worker-dist
+
+# Worker runtime stage
+FROM runtime AS worker
+WORKDIR /app
+COPY --from=worker-prep /app/worker-dist ./
+COPY --from=base-builder /app/.tool-versions ./
+ENV NODE_ENV=production
+CMD ["node", "--enable-source-maps", "dist/index.js"]
