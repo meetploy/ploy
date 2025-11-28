@@ -31,8 +31,8 @@ export default {
 					}),
 				});
 
-				const data = await response.text();
-				return new Response(data, {
+				const data = await response.json();
+				return new Response(JSON.stringify(data), {
 					status: response.status,
 					headers: { "Content-Type": "application/json" },
 				});
