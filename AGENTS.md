@@ -68,7 +68,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 ### Core Services
 
 - **API** (`apps/api`) - Backend API for user management, billing, deployments (Hono + Zod + OpenAPI)
-- **Worker** (`apps/worker`) - Background worker for GitHub repository syncing and builds
+- **Builder** (`apps/builder`) - Background builder for GitHub repository syncing and builds
 - **Handler** (`apps/handler`) - Edge handler for serving deployments (Cloudflare workerd runtime)
 - **UI** (`apps/ui`) - Frontend dashboard (Next.js App Router)
 - **Docs** (`apps/docs`) - Documentation site (Next.js + Fumadocs)

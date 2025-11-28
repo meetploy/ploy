@@ -68,14 +68,14 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=ui... 
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=ui
 
-# Builder for Worker
-FROM base-builder AS worker-builder
+# Builder for Builder
+FROM base-builder AS builder-builder
 COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker... install --frozen-lockfile
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=builder... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=worker
+RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=builder
 
 # Builder for Docs
 FROM base-builder AS docs-builder
@@ -162,17 +162,17 @@ ENV HOSTNAME="0.0.0.0"
 WORKDIR /app/apps/ui
 CMD ["node", "server.js"]
 
-# Worker preparation stage
-FROM worker-builder AS worker-prep
+# Builder preparation stage
+FROM builder-builder AS builder-prep
 WORKDIR /app
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker --prod deploy --legacy /app/worker-dist
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=builder --prod deploy --legacy /app/builder-dist
 
-# Worker runtime stage
-FROM runtime AS worker
+# Builder runtime stage
+FROM runtime AS builder
 RUN apt update && apt install -y git rsync
 RUN git config --global advice.detachedHead false
 WORKDIR /app
-COPY --from=worker-prep /app/worker-dist ./
+COPY --from=builder-prep /app/builder-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 COPY --from=base-builder /app/.tool-versions /tmp/.tool-versions
 ENV NODE_ENV=production
