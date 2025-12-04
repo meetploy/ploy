@@ -12,6 +12,7 @@ import { join } from "path";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 import { detectPackageManager } from "@/utils/lockfile-detector.js";
+import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
 import { db, DeploymentLogLevel, eq, getGitHubToken, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
@@ -403,6 +404,9 @@ export async function buildFromDirectory(
 			workingDir,
 			installDir,
 		});
+
+		// Ensure .tool-versions exists with pnpm version
+		await setDefaultToolVersion(installDir);
 
 		// Detect package manager and get install command
 		const packageManager = await detectPackageManager(installDir);
