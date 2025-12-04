@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tini \
     wget \
     git \
+    gpg \
     && rm -rf /var/lib/apt/lists/* \
     && /usr/bin/tini --version
 
