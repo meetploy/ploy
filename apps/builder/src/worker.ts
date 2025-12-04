@@ -108,6 +108,102 @@ async function createCommitStatus(
 	}
 }
 
+async function updateAggregatedCommitStatus(
+	octokit: Octokit,
+	owner: string,
+	repo: string,
+	commitSha: string,
+	branch: string,
+	targetUrl?: string,
+): Promise<void> {
+	try {
+		// Find all deployments for this commit across all projects
+		const deployments = await db.query.deployment.findMany({
+			where: {
+				commitSha: { eq: commitSha },
+				branch: { eq: branch },
+			},
+		});
+
+		if (deployments.length === 0) {
+			logger.debug("No deployments found for aggregated commit status", {
+				commitSha,
+				branch,
+			});
+			return;
+		}
+
+		// Determine aggregate status based on all deployments
+		const allSuccess = deployments.every(
+			(d) => d.status === DeploymentStatus.SUCCESS,
+		);
+		const anyFailure = deployments.some(
+			(d) => d.status === DeploymentStatus.FAILURE,
+		);
+		const allCompleted = deployments.every(
+			(d) =>
+				d.status === DeploymentStatus.SUCCESS ||
+				d.status === DeploymentStatus.FAILURE,
+		);
+
+		let state: "pending" | "success" | "failure";
+		let description: string;
+
+		if (allSuccess) {
+			state = "success";
+			description =
+				deployments.length === 1
+					? "Project deployed successfully"
+					: `All ${deployments.length} projects deployed successfully`;
+		} else if (anyFailure && allCompleted) {
+			state = "failure";
+			const failedCount = deployments.filter(
+				(d) => d.status === DeploymentStatus.FAILURE,
+			).length;
+			description =
+				deployments.length === 1
+					? "Deployment failed"
+					: `${failedCount} of ${deployments.length} deployments failed`;
+		} else {
+			// Still pending - some deployments are in progress
+			state = "pending";
+			const completedCount = deployments.filter(
+				(d) =>
+					d.status === DeploymentStatus.SUCCESS ||
+					d.status === DeploymentStatus.FAILURE,
+			).length;
+			description =
+				deployments.length === 1
+					? "Building documentation..."
+					: `Deploying ${deployments.length} project(s)... (${completedCount}/${deployments.length} complete)`;
+		}
+
+		await createCommitStatus(
+			octokit,
+			owner,
+			repo,
+			commitSha,
+			state,
+			description,
+			targetUrl,
+		);
+
+		logger.info("Updated aggregated commit status", {
+			owner,
+			repo,
+			commitSha,
+			state,
+			description,
+			deploymentCount: deployments.length,
+		});
+	} catch (error) {
+		logger.error(
+			"Failed to update aggregated commit status",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
+
 async function updateConsolidatedPrCommentForCommit(
 	appOctokit: Octokit,
 	repositoryId: string,
@@ -997,14 +1093,13 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			deployment.project.deploymentUrl,
 		);
 
-		// Create pending status check with environment URL
-		await createCommitStatus(
+		// Update aggregated commit status (considers all projects for this commit)
+		await updateAggregatedCommitStatus(
 			octokit,
 			owner,
 			repo,
 			commitSha,
-			"pending",
-			"Building documentation...",
+			deployment.branch,
 			environmentUrl,
 		);
 
@@ -1055,14 +1150,13 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			}
 		}
 
-		// Mark status check as successful
-		await createCommitStatus(
+		// Update aggregated commit status (considers all projects for this commit)
+		await updateAggregatedCommitStatus(
 			octokit,
 			owner,
 			repo,
 			commitSha,
-			"success",
-			"Project deployed successfully",
+			deployment.branch,
 			environmentUrl,
 		);
 
@@ -1150,15 +1244,17 @@ async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 						}
 					}
 
-					await createCommitStatus(
-						octokit,
-						owner,
-						repo,
-						commitSha,
-						"failure",
-						`Deployment failed: ${truncatedError}`,
-						environmentUrl,
-					);
+					// Update aggregated commit status (considers all projects for this commit)
+					if (failedDeployment) {
+						await updateAggregatedCommitStatus(
+							octokit,
+							owner,
+							repo,
+							commitSha,
+							failedDeployment.branch,
+							environmentUrl,
+						);
+					}
 
 					// Update GitHub deployment status to failure
 					if (failedDeployment?.githubDeploymentId) {
