@@ -1,0 +1,635 @@
+---
+title: AI Integration
+description: Build AI-powered applications with OpenAI-compatible models in your Ploy workers.
+icon: Bot
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# AI Integration
+
+Ploy provides built-in AI integration for workers, allowing you to easily build AI-powered applications using OpenAI-compatible APIs. Workers can access AI models through environment variables without additional setup.
+
+## AI Environment Variables
+
+Every Ploy worker automatically receives two environment variables:
+
+- `AI_URL` - Base URL for AI API requests (e.g., `http://ai/v1`)
+- `AI_TOKEN` - Authentication token for AI requests (automatically managed per deployment)
+
+<Callout type="info">
+	These variables are injected automatically by Ploy. You don't need to
+	configure them manually.
+</Callout>
+
+## Basic AI Example
+
+Here's a simple worker that calls an AI model:
+
+```typescript title="src/index.ts"
+interface Env {
+	AI_URL: string;
+	AI_TOKEN: string;
+}
+
+export default {
+	async fetch(request: Request, env: Env): Promise<Response> {
+		const url = new URL(request.url);
+
+		// Health check endpoint
+		if (url.pathname === "/health") {
+			return new Response("ok");
+		}
+
+		// AI endpoint
+		if (url.pathname === "/ai") {
+			try {
+				// Get parameters from query string
+				const model = url.searchParams.get("model") || "glm-4.5-flash";
+				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
+
+				// Call AI API
+				const response = await fetch(`${env.AI_URL}/chat/completions`, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Authorization: `Bearer ${env.AI_TOKEN}`,
+					},
+					body: JSON.stringify({
+						model: model,
+						messages: [{ role: "user", content: prompt }],
+					}),
+				});
+
+				const data = await response.json();
+				return new Response(JSON.stringify(data), {
+					status: response.status,
+					headers: { "Content-Type": "application/json" },
+				});
+			} catch (error) {
+				return new Response(
+					JSON.stringify({
+						error: error instanceof Error ? error.message : String(error),
+					}),
+					{
+						status: 500,
+						headers: { "Content-Type": "application/json" },
+					},
+				);
+			}
+		}
+
+		return new Response("hi!");
+	},
+};
+```
+
+### Usage
+
+```bash
+# Basic request
+curl https://your-deployment.ploy.app/ai
+
+# Custom prompt
+curl "https://your-deployment.ploy.app/ai?prompt=What is TypeScript?"
+
+# Different model
+curl "https://your-deployment.ploy.app/ai?model=gpt-4&prompt=Hello"
+```
+
+## OpenAI-Compatible API
+
+Ploy's AI integration uses the OpenAI chat completions format:
+
+### Request Format
+
+```typescript
+{
+  model: string;           // Model name (e.g., "glm-4.5-flash", "gpt-4")
+  messages: Array<{        // Conversation messages
+    role: "system" | "user" | "assistant";
+    content: string;
+  }>;
+  temperature?: number;    // Randomness (0-2, default: 1)
+  max_tokens?: number;     // Maximum response length
+  top_p?: number;         // Nucleus sampling (0-1, default: 1)
+  stream?: boolean;       // Enable streaming responses
+}
+```
+
+### Response Format
+
+```typescript
+{
+	id: string;
+	object: "chat.completion";
+	created: number;
+	model: string;
+	choices: Array<{
+		index: number;
+		message: {
+			role: "assistant";
+			content: string;
+		};
+		finish_reason: string;
+	}>;
+	usage: {
+		prompt_tokens: number;
+		completion_tokens: number;
+		total_tokens: number;
+	}
+}
+```
+
+## Conversation Context
+
+Build conversational applications by maintaining message history:
+
+```typescript
+interface Message {
+	role: "system" | "user" | "assistant";
+	content: string;
+}
+
+export default {
+	async fetch(request: Request, env: Env): Promise<Response> {
+		if (request.method !== "POST") {
+			return new Response("Method Not Allowed", { status: 405 });
+		}
+
+		try {
+			const { messages, model = "glm-4.5-flash" } = await request.json();
+
+			// Add system prompt
+			const fullMessages: Message[] = [
+				{
+					role: "system",
+					content: "You are a helpful assistant that provides concise answers.",
+				},
+				...messages,
+			];
+
+			const response = await fetch(`${env.AI_URL}/chat/completions`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bearer ${env.AI_TOKEN}`,
+				},
+				body: JSON.stringify({
+					model,
+					messages: fullMessages,
+				}),
+			});
+
+			const data = await response.json();
+			return new Response(JSON.stringify(data), {
+				headers: { "Content-Type": "application/json" },
+			});
+		} catch (error) {
+			return new Response(
+				JSON.stringify({
+					error: error instanceof Error ? error.message : String(error),
+				}),
+				{
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				},
+			);
+		}
+	},
+};
+```
+
+### Usage
+
+```bash
+curl -X POST https://your-deployment.ploy.app/ai \
+  -H "Content-Type: application/json" \
+  -d '{
+    "messages": [
+      {"role": "user", "content": "What is JavaScript?"},
+      {"role": "assistant", "content": "JavaScript is a programming language..."},
+      {"role": "user", "content": "How do I use async/await?"}
+    ]
+  }'
+```
+
+## LangChain Integration
+
+Use [LangChain](https://js.langchain.com/) for advanced AI features like agents and tools:
+
+### Installation
+
+```json title="package.json"
+{
+	"dependencies": {
+		"@langchain/core": "^1.1.0",
+		"@langchain/openai": "^1.1.3",
+		"langchain": "^1.1.1",
+		"zod": "^3.24.1"
+	}
+}
+```
+
+### Creating Tools
+
+Define tools that the AI can use:
+
+```typescript title="src/index.ts"
+import { ChatOpenAI } from "@langchain/openai";
+import { createAgent, tool } from "langchain";
+import * as z from "zod";
+
+interface Env {
+	AI_URL: string;
+	AI_TOKEN: string;
+}
+
+// Define a tool for getting weather information
+const getWeather = tool((input) => `It's always sunny in ${input.city}!`, {
+	name: "get_weather",
+	description: "Get the weather for a given city",
+	schema: z.object({
+		city: z.string().describe("The city to get the weather for"),
+	}),
+});
+
+export default {
+	async fetch(request: Request, env: Env): Promise<Response> {
+		const url = new URL(request.url);
+
+		if (url.pathname === "/health") {
+			return new Response("ok");
+		}
+
+		if (url.pathname === "/ai") {
+			try {
+				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
+
+				// Initialize OpenAI-compatible model
+				const model = new ChatOpenAI({
+					model: "glm-4.5-flash",
+					apiKey: env.AI_TOKEN,
+					configuration: {
+						baseURL: env.AI_URL,
+					},
+				});
+
+				// Create agent with tools
+				const agent = createAgent({
+					model,
+					tools: [getWeather],
+				});
+
+				// Invoke agent
+				const result = await agent.invoke({
+					messages: [{ role: "user", content: prompt }],
+				});
+
+				// Extract response
+				const lastMessage = result.messages[result.messages.length - 1];
+				const content =
+					typeof lastMessage.content === "string"
+						? lastMessage.content
+						: JSON.stringify(lastMessage.content);
+
+				// Return in OpenAI format
+				return new Response(
+					JSON.stringify({
+						choices: [
+							{
+								message: {
+									role: "assistant",
+									content: content,
+								},
+							},
+						],
+					}),
+					{
+						status: 200,
+						headers: { "Content-Type": "application/json" },
+					},
+				);
+			} catch (error) {
+				return new Response(
+					JSON.stringify({
+						error: error instanceof Error ? error.message : String(error),
+					}),
+					{
+						status: 500,
+						headers: { "Content-Type": "application/json" },
+					},
+				);
+			}
+		}
+
+		return new Response("LangChain agent example!");
+	},
+};
+```
+
+### Usage
+
+```bash
+# Agent will automatically use the weather tool when needed
+curl "https://your-deployment.ploy.app/ai?prompt=What%27s%20the%20weather%20in%20Tokyo?"
+```
+
+## Creating Custom Tools
+
+Build tools that perform real actions:
+
+```typescript
+import { tool } from "langchain";
+import * as z from "zod";
+
+// Database query tool
+const queryDatabase = tool(
+	async (input) => {
+		// Simulate database query
+		const results = await fetch(
+			`https://api.example.com/search?q=${input.query}`,
+		);
+		return await results.text();
+	},
+	{
+		name: "query_database",
+		description: "Search the database for information",
+		schema: z.object({
+			query: z.string().describe("The search query"),
+		}),
+	},
+);
+
+// Calculator tool
+const calculate = tool(
+	(input) => {
+		const result = eval(input.expression);
+		return `The result is ${result}`;
+	},
+	{
+		name: "calculate",
+		description: "Perform mathematical calculations",
+		schema: z.object({
+			expression: z.string().describe("A mathematical expression like '2 + 2'"),
+		}),
+	},
+);
+
+// API call tool
+const fetchData = tool(
+	async (input) => {
+		const response = await fetch(input.url);
+		return await response.text();
+	},
+	{
+		name: "fetch_data",
+		description: "Fetch data from an external API",
+		schema: z.object({
+			url: z.string().url().describe("The API URL to fetch"),
+		}),
+	},
+);
+```
+
+## Advanced Configuration
+
+### Temperature and Sampling
+
+Control response randomness and creativity:
+
+```typescript
+const response = await fetch(`${env.AI_URL}/chat/completions`, {
+	method: "POST",
+	headers: {
+		"Content-Type": "application/json",
+		Authorization: `Bearer ${env.AI_TOKEN}`,
+	},
+	body: JSON.stringify({
+		model: "glm-4.5-flash",
+		messages: [{ role: "user", content: prompt }],
+		temperature: 0.7, // Lower = more focused, higher = more creative
+		max_tokens: 500, // Limit response length
+		top_p: 0.9, // Nucleus sampling threshold
+	}),
+});
+```
+
+### Multiple Model Support
+
+Support different AI models:
+
+```typescript
+const models = {
+	fast: "glm-4.5-flash",
+	smart: "gpt-4",
+	balanced: "gpt-3.5-turbo",
+};
+
+export default {
+	async fetch(request: Request, env: Env): Promise<Response> {
+		const url = new URL(request.url);
+		const modelType = url.searchParams.get("type") || "fast";
+		const model = models[modelType as keyof typeof models] || models.fast;
+
+		const response = await fetch(`${env.AI_URL}/chat/completions`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Authorization: `Bearer ${env.AI_TOKEN}`,
+			},
+			body: JSON.stringify({
+				model,
+				messages: [{ role: "user", content: "Hello!" }],
+			}),
+		});
+
+		return new Response(await response.text(), {
+			headers: { "Content-Type": "application/json" },
+		});
+	},
+};
+```
+
+## Error Handling
+
+Handle AI API errors gracefully:
+
+```typescript
+try {
+	const response = await fetch(`${env.AI_URL}/chat/completions`, {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			Authorization: `Bearer ${env.AI_TOKEN}`,
+		},
+		body: JSON.stringify({
+			model: "glm-4.5-flash",
+			messages: [{ role: "user", content: prompt }],
+		}),
+	});
+
+	if (!response.ok) {
+		const error = await response.json();
+		console.error("AI API error:", error);
+
+		return new Response(
+			JSON.stringify({
+				error: "AI service unavailable",
+				details: error,
+			}),
+			{
+				status: response.status,
+				headers: { "Content-Type": "application/json" },
+			},
+		);
+	}
+
+	const data = await response.json();
+	return new Response(JSON.stringify(data), {
+		headers: { "Content-Type": "application/json" },
+	});
+} catch (error) {
+	console.error("Unexpected error:", error);
+
+	return new Response(
+		JSON.stringify({
+			error: "Internal server error",
+			message: error instanceof Error ? error.message : String(error),
+		}),
+		{
+			status: 500,
+			headers: { "Content-Type": "application/json" },
+		},
+	);
+}
+```
+
+## Best Practices
+
+- **Set timeouts** - AI requests can take time, implement proper timeout handling
+- **Cache responses** - Cache common queries to reduce AI API calls
+- **Validate input** - Always validate and sanitize user prompts
+- **Handle rate limits** - Implement retry logic for rate limit errors
+- **Monitor costs** - Track token usage to manage costs (check `usage` field in responses)
+- **Use system prompts** - Set behavior with system messages for consistent responses
+- **Stream responses** - For better UX, consider streaming responses for long outputs
+- **Log errors** - Log AI API errors for debugging and monitoring
+
+## Token Usage and Billing
+
+Monitor token consumption in API responses:
+
+```typescript
+const data = await response.json();
+
+// Extract token usage
+const usage = data.usage;
+console.log(`Prompt tokens: ${usage.prompt_tokens}`);
+console.log(`Completion tokens: ${usage.completion_tokens}`);
+console.log(`Total tokens: ${usage.total_tokens}`);
+
+// Track costs (example rates)
+const cost = (
+	usage.prompt_tokens * 0.00001 +
+	usage.completion_tokens * 0.00002
+).toFixed(4);
+console.log(`Estimated cost: $${cost}`);
+```
+
+<Callout type="info">
+	Token usage varies by model. Larger models (like GPT-4) cost more per token
+	than smaller models (like GPT-3.5).
+</Callout>
+
+## Examples
+
+### Summarization Service
+
+```typescript
+export default {
+	async fetch(request: Request, env: Env): Promise<Response> {
+		if (request.method !== "POST") {
+			return new Response("Method Not Allowed", { status: 405 });
+		}
+
+		const { text } = await request.json();
+
+		const response = await fetch(`${env.AI_URL}/chat/completions`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Authorization: `Bearer ${env.AI_TOKEN}`,
+			},
+			body: JSON.stringify({
+				model: "glm-4.5-flash",
+				messages: [
+					{
+						role: "system",
+						content:
+							"You are a summarization assistant. Provide concise summaries.",
+					},
+					{
+						role: "user",
+						content: `Summarize the following text:\n\n${text}`,
+					},
+				],
+				max_tokens: 150,
+			}),
+		});
+
+		const data = await response.json();
+		const summary = data.choices[0].message.content;
+
+		return new Response(JSON.stringify({ summary }), {
+			headers: { "Content-Type": "application/json" },
+		});
+	},
+};
+```
+
+### Translation Service
+
+```typescript
+export default {
+	async fetch(request: Request, env: Env): Promise<Response> {
+		const url = new URL(request.url);
+		const text = url.searchParams.get("text");
+		const target = url.searchParams.get("lang") || "Spanish";
+
+		if (!text) {
+			return new Response("Missing text parameter", { status: 400 });
+		}
+
+		const response = await fetch(`${env.AI_URL}/chat/completions`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Authorization: `Bearer ${env.AI_TOKEN}`,
+			},
+			body: JSON.stringify({
+				model: "glm-4.5-flash",
+				messages: [
+					{
+						role: "user",
+						content: `Translate the following text to ${target}:\n\n${text}`,
+					},
+				],
+			}),
+		});
+
+		const data = await response.json();
+		const translation = data.choices[0].message.content;
+
+		return new Response(JSON.stringify({ translation }), {
+			headers: { "Content-Type": "application/json" },
+		});
+	},
+};
+```
+
+## Next Steps
+
+- [Workers Guide](/features/workers) - Learn more about building workers
+- [Configuration](/configuration) - Configure your Ploy project
+- [LangChain Documentation](https://js.langchain.com/) - Explore LangChain features

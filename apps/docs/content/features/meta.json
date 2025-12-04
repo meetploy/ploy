@@ -1,0 +1,6 @@
+{
+	"title": "Features",
+	"description": "Ploy Feature Documentation",
+	"icon": "Sparkles",
+	"pages": ["workers", "ai"]
+}
