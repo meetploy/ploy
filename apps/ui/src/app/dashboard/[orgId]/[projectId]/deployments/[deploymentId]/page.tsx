@@ -257,7 +257,9 @@ export default function DeploymentDetailPage() {
 		separateColors: true,
 	});
 	const canRetry =
-		deployment.status === "failure" || deployment.status === "success";
+		deployment.status === "failure" ||
+		deployment.status === "success" ||
+		deployment.status === "timeout";
 	const canRollback = deployment.status === "success";
 	const isCurrent = projectData?.project.latestDeploymentId === deploymentId;
 

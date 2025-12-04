@@ -597,6 +597,12 @@ importers:
         specifier: ^20.12.7
         version: 20.19.19
 
+  packages/cli:
+    dependencies:
+      wrangler:
+        specifier: 4.45.1
+        version: 4.45.1
+
   packages/db:
     dependencies:
       '@octokit/auth-app':
