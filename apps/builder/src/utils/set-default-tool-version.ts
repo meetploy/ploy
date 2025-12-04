@@ -1,7 +1,11 @@
+import { exec } from "child_process";
 import { access, readFile, writeFile } from "fs/promises";
 import { join } from "path";
+import { promisify } from "util";
 
 import { logger } from "@ploy/logger";
+
+const execAsync = promisify(exec);
 
 const DEFAULT_PNPM_VERSION = "10.14.0";
 
@@ -81,6 +85,20 @@ export async function setDefaultToolVersion(
 		path: toolVersionsPath,
 		version: pnpmVersion,
 	});
+
+	// Run asdf install to ensure the version is available
+	try {
+		await execAsync("asdf install", { cwd: projectDir });
+		logger.info("Successfully ran asdf install", {
+			path: projectDir,
+			version: pnpmVersion,
+		});
+	} catch (error) {
+		logger.warn("Failed to run asdf install", {
+			path: projectDir,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
 
 	return true;
 }
