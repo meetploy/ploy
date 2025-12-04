@@ -140,7 +140,13 @@ export default {
 		// Access environment variables
 		const apiKey = env.API_KEY;
 
-		return new Response(`API Key: ${apiKey}`);
+		await fetch("https://api.example.com/data", {
+			headers: {
+				Authorization: `Bearer ${apiKey}`,
+			},
+		});
+
+		return new Response("OK");
 	},
 };
 ```
@@ -305,46 +311,6 @@ export default {
 				},
 			);
 		}
-	},
-};
-```
-
-## Making External Requests
-
-Workers can make HTTP requests to external APIs:
-
-```typescript
-export default {
-	async fetch(request: Request): Promise<Response> {
-		const url = new URL(request.url);
-
-		if (url.pathname === "/proxy") {
-			const apiUrl = url.searchParams.get("url");
-
-			if (!apiUrl) {
-				return new Response("Missing url parameter", { status: 400 });
-			}
-
-			try {
-				const response = await fetch(apiUrl);
-				const data = await response.text();
-
-				return new Response(data, {
-					status: response.status,
-					headers: {
-						"Content-Type":
-							response.headers.get("Content-Type") || "text/plain",
-					},
-				});
-			} catch (error) {
-				return new Response(JSON.stringify({ error: "Failed to fetch URL" }), {
-					status: 500,
-					headers: { "Content-Type": "application/json" },
-				});
-			}
-		}
-
-		return new Response("Use /proxy?url=<url>");
 	},
 };
 ```
