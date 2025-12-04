@@ -160,6 +160,16 @@ export async function setupTestDatabase(
 		});
 }
 
+export async function updateOrganizationPlan(
+	organizationId: string,
+	plan: OrganizationPlan,
+): Promise<void> {
+	await db
+		.update(tables.organization)
+		.set({ plan })
+		.where(eq(tables.organization.id, organizationId));
+}
+
 export async function cleanupTestDatabase(
 	config: TestDatabaseConfig,
 ): Promise<void> {
