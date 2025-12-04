@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     git \
     gpg \
+    gpg-agent \
     && rm -rf /var/lib/apt/lists/* \
     && /usr/bin/tini --version
 
