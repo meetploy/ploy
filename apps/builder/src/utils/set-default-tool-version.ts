@@ -79,12 +79,46 @@ export async function setDefaultToolVersion(
 
 	// Create .tool-versions with pnpm version
 	const toolVersionsContent = `pnpm ${pnpmVersion}\n`;
-	await writeFile(toolVersionsPath, toolVersionsContent, "utf-8");
 
-	logger.info("Created .tool-versions with default pnpm version", {
-		path: toolVersionsPath,
-		version: pnpmVersion,
-	});
+	try {
+		await writeFile(toolVersionsPath, toolVersionsContent, "utf-8");
+	} catch (error) {
+		logger.error("Failed to create .tool-versions file", {
+			path: toolVersionsPath,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw new Error(
+			`Failed to create .tool-versions file: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+
+	// Verify the file was created by reading it back
+	try {
+		const verifyContent = await readFile(toolVersionsPath, "utf-8");
+		if (verifyContent.trim() !== toolVersionsContent.trim()) {
+			throw new Error(
+				`File content mismatch. Expected: "${toolVersionsContent.trim()}", Got: "${verifyContent.trim()}"`,
+			);
+		}
+		logger.info("Created and verified .tool-versions file", {
+			path: toolVersionsPath,
+			version: pnpmVersion,
+		});
+	} catch (error) {
+		if (
+			error instanceof Error &&
+			error.message.includes("File content mismatch")
+		) {
+			throw error;
+		}
+		logger.error("Failed to verify .tool-versions file creation", {
+			path: toolVersionsPath,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw new Error(
+			`Failed to verify .tool-versions file: ${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
 
 	// Run asdf install to ensure the version is available
 	try {
@@ -94,10 +128,14 @@ export async function setDefaultToolVersion(
 			version: pnpmVersion,
 		});
 	} catch (error) {
-		logger.warn("Failed to run asdf install", {
-			path: projectDir,
-			error: error instanceof Error ? error.message : String(error),
-		});
+		// Log a warning but don't fail - the version might already be installed globally
+		logger.warn(
+			"Failed to run asdf install (version may already be available)",
+			{
+				path: projectDir,
+				error: error instanceof Error ? error.message : String(error),
+			},
+		);
 	}
 
 	return true;
