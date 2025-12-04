@@ -116,9 +116,12 @@ aiRoutes.all("/*", async (c) => {
 			organizationId = project?.organizationId ?? null;
 			organizationPlan = project?.organization?.plan ?? null;
 		} catch (error) {
-			logger.warn("Failed to lookup organization for AI request", {
+			logger.error("Failed to lookup organization for AI request", {
 				projectId,
 				error: error instanceof Error ? error.message : String(error),
+			});
+			throw new HTTPException(500, {
+				message: "Failed to verify organization plan",
 			});
 		}
 	} else {
