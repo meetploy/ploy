@@ -7,32 +7,50 @@ import { logger } from "@ploy/logger";
 
 const execAsync = promisify(exec);
 
-const DEFAULT_PNPM_VERSION = "10.14.0";
+const DEFAULT_VERSIONS: Record<string, string> = {
+	pnpm: "10.14.0",
+	npm: "10.9.2",
+	yarn: "1.22.22",
+};
 
-/**
- * Parses the pnpm version from the packageManager field in package.json.
- * The packageManager field format is: "pnpm@version" or "pnpm@version+sha..."
- *
- * @param packageManagerValue - The value of the packageManager field
- * @returns The version string if it's pnpm, null otherwise
- */
-function parsePnpmVersion(packageManagerValue: string): string | null {
-	if (!packageManagerValue.startsWith("pnpm@")) {
-		return null;
-	}
+const SUPPORTED_PACKAGE_MANAGERS = ["pnpm", "npm", "yarn"] as const;
+type SupportedPackageManager = (typeof SUPPORTED_PACKAGE_MANAGERS)[number];
 
-	// Extract version: "pnpm@10.14.0" or "pnpm@10.14.0+sha256.abc..."
-	const versionPart = packageManagerValue.slice(5); // Remove "pnpm@"
-	const version = versionPart.split("+")[0]; // Remove any +sha... suffix
-
-	return version || null;
+interface ParsedPackageManager {
+	name: SupportedPackageManager;
+	version: string;
 }
 
 /**
- * Ensures a .tool-versions file exists in the project directory with a pnpm version.
+ * Parses the package manager name and version from the packageManager field in package.json.
+ * The packageManager field format is: "<name>@version" or "<name>@version+sha..."
+ *
+ * @param packageManagerValue - The value of the packageManager field
+ * @returns The parsed package manager name and version, or null if not supported
+ */
+function parsePackageManager(
+	packageManagerValue: string,
+): ParsedPackageManager | null {
+	for (const pm of SUPPORTED_PACKAGE_MANAGERS) {
+		if (packageManagerValue.startsWith(`${pm}@`)) {
+			// Extract version: "pnpm@10.14.0" or "pnpm@10.14.0+sha256.abc..."
+			const versionPart = packageManagerValue.slice(pm.length + 1); // Remove "<pm>@"
+			const version = versionPart.split("+")[0]; // Remove any +sha... suffix
+
+			if (version) {
+				return { name: pm, version };
+			}
+		}
+	}
+
+	return null;
+}
+
+/**
+ * Ensures a .tool-versions file exists in the project directory with a package manager version.
  * If .tool-versions already exists, it is not modified.
- * If packageManager is defined in package.json and specifies pnpm, that version is used.
- * Otherwise, the default version (10.14.0) is used.
+ * If packageManager is defined in package.json, that package manager and version is used.
+ * Otherwise, pnpm with the default version is used.
  *
  * @param projectDir - The directory to check/create .tool-versions in
  * @returns Whether a new .tool-versions file was created
@@ -52,7 +70,8 @@ export async function setDefaultToolVersion(
 	}
 
 	// Try to read packageManager from package.json
-	let pnpmVersion = DEFAULT_PNPM_VERSION;
+	let packageManagerName: SupportedPackageManager = "pnpm";
+	let packageManagerVersion = DEFAULT_VERSIONS.pnpm;
 	const packageJsonPath = join(projectDir, "package.json");
 
 	try {
@@ -62,11 +81,13 @@ export async function setDefaultToolVersion(
 		};
 
 		if (packageJson.packageManager) {
-			const parsedVersion = parsePnpmVersion(packageJson.packageManager);
-			if (parsedVersion) {
-				pnpmVersion = parsedVersion;
-				logger.info("Using pnpm version from packageManager field", {
-					version: pnpmVersion,
+			const parsed = parsePackageManager(packageJson.packageManager);
+			if (parsed) {
+				packageManagerName = parsed.name;
+				packageManagerVersion = parsed.version;
+				logger.info("Using package manager from packageManager field", {
+					name: packageManagerName,
+					version: packageManagerVersion,
 					packageManager: packageJson.packageManager,
 				});
 			}
@@ -77,13 +98,14 @@ export async function setDefaultToolVersion(
 		});
 	}
 
-	// Create .tool-versions with pnpm version
-	const toolVersionsContent = `pnpm ${pnpmVersion}\n`;
+	// Create .tool-versions with package manager version
+	const toolVersionsContent = `${packageManagerName} ${packageManagerVersion}\n`;
 	await writeFile(toolVersionsPath, toolVersionsContent, "utf-8");
 
-	logger.info("Created .tool-versions with default pnpm version", {
+	logger.info("Created .tool-versions with package manager version", {
 		path: toolVersionsPath,
-		version: pnpmVersion,
+		name: packageManagerName,
+		version: packageManagerVersion,
 	});
 
 	// Run asdf install to ensure the version is available
@@ -91,7 +113,8 @@ export async function setDefaultToolVersion(
 		await execAsync("asdf install", { cwd: projectDir });
 		logger.info("Successfully ran asdf install", {
 			path: projectDir,
-			version: pnpmVersion,
+			name: packageManagerName,
+			version: packageManagerVersion,
 		});
 	} catch (error) {
 		logger.warn("Failed to run asdf install", {
