@@ -6,6 +6,7 @@ import {
 	closeCachedDatabase,
 	closeDatabase,
 	db,
+	OrganizationPlan,
 	OrganizationRole,
 	tables,
 } from "./index.js";
@@ -63,6 +64,7 @@ async function seed() {
 	await upsert(tables.organization, {
 		id: "test-org-id",
 		name: "Test Organization",
+		plan: OrganizationPlan.PRO,
 	});
 
 	// Insert user organization relationship

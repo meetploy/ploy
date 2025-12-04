@@ -6,7 +6,12 @@ import { promisify } from "util";
 
 import { expect } from "vitest";
 
-import { db, eq, tables } from "../../packages/db/src/index.js";
+import {
+	db,
+	eq,
+	OrganizationPlan,
+	tables,
+} from "../../packages/db/src/index.js";
 
 const execAsync = promisify(exec);
 
@@ -115,6 +120,7 @@ export async function setupTestDatabase(
 		.values({
 			id: config.organizationId,
 			name: config.organizationName || "E2E Test Organization",
+			plan: OrganizationPlan.PRO,
 		})
 		.onConflictDoNothing();
 
@@ -152,6 +158,16 @@ export async function setupTestDatabase(
 				status: "success",
 			},
 		});
+}
+
+export async function updateOrganizationPlan(
+	organizationId: string,
+	plan: OrganizationPlan,
+): Promise<void> {
+	await db
+		.update(tables.organization)
+		.set({ plan })
+		.where(eq(tables.organization.id, organizationId));
 }
 
 export async function cleanupTestDatabase(
