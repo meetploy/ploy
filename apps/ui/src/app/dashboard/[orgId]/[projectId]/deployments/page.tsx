@@ -1,5 +1,6 @@
 "use client";
 
+import { formatDistanceToNow } from "date-fns";
 import {
 	Eye,
 	ExternalLink,
@@ -13,6 +14,12 @@ import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { Button } from "@/lib/components/button";
+import {
+	Tooltip,
+	TooltipContent,
+	TooltipProvider,
+	TooltipTrigger,
+} from "@/lib/components/tooltip";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -339,9 +346,21 @@ export default function DeploymentsPage() {
 										)}
 									</div>
 									<div className="flex flex-col md:items-end gap-2 flex-shrink-0">
-										<span className="text-xs text-muted-foreground">
-											{formatLogDateTime(deployment.createdAt)}
-										</span>
+										<TooltipProvider>
+											<Tooltip>
+												<TooltipTrigger asChild>
+													<span className="text-xs text-muted-foreground cursor-default">
+														{formatDistanceToNow(
+															new Date(deployment.createdAt),
+															{ addSuffix: true },
+														)}
+													</span>
+												</TooltipTrigger>
+												<TooltipContent>
+													{formatLogDateTime(deployment.createdAt)}
+												</TooltipContent>
+											</Tooltip>
+										</TooltipProvider>
 										<div className="flex flex-col md:flex-row items-stretch md:items-center gap-2 w-full md:w-auto">
 											<Button
 												variant="outline"
