@@ -134,7 +134,7 @@ export function LogsViewer({
 			<span className="text-gray-300 break-all">{log.path}</span>
 			{log.wallTime !== null && (
 				<span className="text-purple-400 shrink-0 ml-auto">
-					{log.wallTime.toFixed(2)}ms
+					{(log.wallTime * 1000).toFixed(2)}ms
 				</span>
 			)}
 		</div>
