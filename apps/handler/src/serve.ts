@@ -58,16 +58,26 @@ interface Worker {
 	};
 }
 
+interface AssetResponse {
+	content: ArrayBuffer;
+	contentEncoding?: string;
+}
+
 async function fetchAssetFromS3(
 	s3Client: S3mini,
 	assetPath: string,
-): Promise<ArrayBuffer | null> {
+): Promise<AssetResponse | null> {
 	try {
 		const response = await s3Client.getObjectResponse(assetPath);
 		if (!response) {
 			return null;
 		}
-		return await response.arrayBuffer();
+		const content = await response.arrayBuffer();
+		const contentEncoding = response.headers.get("content-encoding");
+		return {
+			content,
+			contentEncoding: contentEncoding || undefined,
+		};
 	} catch (error) {
 		// eslint-disable-next-line no-console
 		console.error(
@@ -147,34 +157,46 @@ export default {
 
 			const s3Client = createS3Client(s3Config, env.s3);
 			const assetPath = fsDir + "assets" + filePath;
-			const content = await fetchAssetFromS3(s3Client, assetPath);
+			const asset = await fetchAssetFromS3(s3Client, assetPath);
 
-			if (content) {
+			if (asset) {
 				const ext = filePath.substring(filePath.lastIndexOf("."));
 				const contentType = MIME_TYPES[ext] || "application/octet-stream";
 
-				return new Response(content, {
+				const headers: Record<string, string> = {
+					"Content-Type": contentType,
+				};
+
+				if (asset.contentEncoding) {
+					headers["Content-Encoding"] = asset.contentEncoding;
+				}
+
+				return new Response(asset.content, {
 					status: 200,
-					headers: {
-						"Content-Type": contentType,
-					},
+					headers,
 				});
 			}
 
 			// If the file is not found and no extension, fallback to root index.html (for SPAs)
 			if (!hasExtension) {
 				const fallbackAssetPath = fsDir + "assets/index.html";
-				const fallbackContent = await fetchAssetFromS3(
+				const fallbackAsset = await fetchAssetFromS3(
 					s3Client,
 					fallbackAssetPath,
 				);
 
-				if (fallbackContent) {
-					return new Response(fallbackContent, {
+				if (fallbackAsset) {
+					const headers: Record<string, string> = {
+						"Content-Type": "text/html",
+					};
+
+					if (fallbackAsset.contentEncoding) {
+						headers["Content-Encoding"] = fallbackAsset.contentEncoding;
+					}
+
+					return new Response(fallbackAsset.content, {
 						status: 200,
-						headers: {
-							"Content-Type": "text/html",
-						},
+						headers,
 					});
 				}
 			}
@@ -207,17 +229,23 @@ export default {
 
 			const s3Client = createS3Client(s3Config, env.s3);
 			const assetPath = fsDir + "assets" + pathname;
-			const content = await fetchAssetFromS3(s3Client, assetPath);
+			const asset = await fetchAssetFromS3(s3Client, assetPath);
 
-			if (content) {
+			if (asset) {
 				const ext = pathname.substring(pathname.lastIndexOf("."));
 				const contentType = MIME_TYPES[ext] || "application/octet-stream";
 
-				return new Response(content, {
+				const headers: Record<string, string> = {
+					"Content-Type": contentType,
+				};
+
+				if (asset.contentEncoding) {
+					headers["Content-Encoding"] = asset.contentEncoding;
+				}
+
+				return new Response(asset.content, {
 					status: 200,
-					headers: {
-						"Content-Type": contentType,
-					},
+					headers,
 				});
 			}
 		}

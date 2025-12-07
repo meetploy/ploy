@@ -1,5 +1,7 @@
 import { readdir, readFile, stat } from "fs/promises";
 import { join, relative } from "path";
+import { promisify } from "util";
+import { gzip } from "zlib";
 
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
@@ -7,6 +9,8 @@ import { addLogEntry } from "@/utils/add-log-entry.js";
 
 import { DeploymentLogLevel } from "@ploy/db";
 import { logger } from "@ploy/logger";
+
+const gzipAsync = promisify(gzip);
 
 interface UploadResult {
 	success: boolean;
@@ -45,16 +49,28 @@ async function uploadFile(
 ): Promise<void> {
 	const fileContent = await readFile(filePath);
 
+	// Gzip the file content
+	const gzippedContent = await gzipAsync(fileContent);
+
 	await s3Client.send(
 		new PutObjectCommand({
 			Bucket: bucket,
 			Key: key,
-			Body: fileContent,
+			Body: gzippedContent,
 			ContentType: contentType,
+			ContentEncoding: "gzip",
 		}),
 	);
 
-	logger.debug("Uploaded file", { key, size: fileContent.length });
+	logger.debug("Uploaded file", {
+		key,
+		originalSize: fileContent.length,
+		gzippedSize: gzippedContent.length,
+		compressionRatio: (
+			(1 - gzippedContent.length / fileContent.length) *
+			100
+		).toFixed(1),
+	});
 }
 
 function getContentType(filePath: string): string {

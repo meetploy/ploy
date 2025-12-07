@@ -75,10 +75,12 @@ export async function handleImageProxy(
 	const assetPath = fsDir + "assets" + imageUrl;
 
 	let content: ArrayBuffer | null = null;
+	let contentEncoding: string | null = null;
 	try {
 		const response = await s3Client.getObjectResponse(assetPath);
 		if (response) {
 			content = await response.arrayBuffer();
+			contentEncoding = response.headers.get("content-encoding");
 		}
 	} catch (error) {
 		// eslint-disable-next-line no-console
@@ -92,11 +94,17 @@ export async function handleImageProxy(
 	const ext = imageUrl.substring(imageUrl.lastIndexOf("."));
 	const contentType = MIME_TYPES[ext] || "application/octet-stream";
 
+	const headers: Record<string, string> = {
+		"Content-Type": contentType,
+		"Cache-Control": "public, max-age=31536000, immutable",
+	};
+
+	if (contentEncoding) {
+		headers["Content-Encoding"] = contentEncoding;
+	}
+
 	return new Response(content, {
 		status: 200,
-		headers: {
-			"Content-Type": contentType,
-			"Cache-Control": "public, max-age=31536000, immutable",
-		},
+		headers,
 	});
 }
