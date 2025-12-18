@@ -4,6 +4,7 @@ export interface ResolvedDeployment {
 	projectKind: "static" | "dynamic";
 	organizationId: string;
 	environmentVariables?: Record<string, string>;
+	usesD1?: boolean;
 }
 
 export async function resolveDeployment(

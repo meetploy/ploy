@@ -1,4 +1,5 @@
 import { resolveDeployment } from "@/api.js";
+import { createD1Binding } from "@/d1-client.js";
 import { handleImageProxy } from "@/image-proxy.js";
 import {
 	createS3Client,
@@ -29,6 +30,8 @@ interface Env {
 	outbound: Fetcher;
 	s3: Fetcher;
 	internet: Fetcher;
+	d1: Fetcher;
+	primary: Fetcher;
 	tail: any;
 	memoryCache: {
 		read: <T>(
@@ -41,6 +44,9 @@ interface Env {
 	S3_REGION?: string;
 	S3_ACCESS_KEY_ID?: string;
 	S3_SECRET_ACCESS_KEY?: string;
+	D1_STORAGE_DIR?: string;
+	REGION?: string;
+	D1_PRIMARY_REGION?: string;
 }
 
 interface WorkerConfig {
@@ -136,6 +142,23 @@ export default {
 			deployment;
 		let id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
+
+		// Region-based routing for D1 databases
+		const currentRegion = env.REGION || "us-central1";
+		const d1PrimaryRegion = env.D1_PRIMARY_REGION || "us-central1";
+
+		// Check if this deployment uses D1
+		const usesD1 = deployment.usesD1 || false;
+
+		// Forward to primary region if deployment uses D1 and we're not in primary region
+		if (usesD1 && currentRegion !== d1PrimaryRegion) {
+			// Forward entire request to primary region
+			return await env.primary.fetch(event.url, {
+				method: event.method,
+				headers: event.headers,
+				body: event.body,
+			});
+		}
 
 		// For static projects, serve files directly from the assets directory
 		if (projectKind === "static") {
@@ -287,6 +310,12 @@ export default {
 					// Base AI URL and separate token for secure billing context
 					AI_URL: "http://ai/v1",
 					AI_TOKEN: await createToken(projectId, deploymentId),
+					// Only inject D1 binding if in primary region
+					...(currentRegion === d1PrimaryRegion
+						? {
+								DB: createD1Binding(projectId, env.d1),
+							}
+						: {}),
 				},
 
 				// Outbound worker handles AI routing and internet access
