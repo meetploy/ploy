@@ -2,5 +2,5 @@
 	"title": "Features",
 	"description": "Ploy Feature Documentation",
 	"icon": "Sparkles",
-	"pages": ["workers", "d1", "ai"]
+	"pages": ["workers", "db", "ai"]
 }

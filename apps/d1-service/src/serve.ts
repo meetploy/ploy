@@ -112,8 +112,20 @@ app.post("/", async (c) => {
 			}
 
 			case "exec": {
-				const result = executeQuery(db, req.query!);
-				return c.json(result);
+				// Use db.exec() which supports multiple statements and handles whitespace better
+				const startTime = performance.now();
+				db.exec(req.query!);
+				const duration = performance.now() - startTime;
+
+				return c.json({
+					results: [],
+					success: true,
+					meta: {
+						duration,
+						rows_read: 0,
+						rows_written: 0,
+					},
+				});
 			}
 
 			case "batch": {

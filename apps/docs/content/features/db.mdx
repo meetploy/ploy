@@ -1,18 +1,18 @@
 ---
-title: D1 Databases
+title: Databases
 description: Add SQLite databases to your workers with Cloudflare D1-compatible API.
 icon: Database
 ---
 
 import { Callout } from "fumadocs-ui/components/callout";
 
-# D1 Databases
+# Databases
 
 Ploy supports SQLite databases in your workers using a Cloudflare D1-compatible API. Each project gets its own isolated database that persists data across deployments.
 
-## What is D1?
+## What are Databases?
 
-D1 is Ploy's SQLite database offering that provides:
+Ploy's database offering provides:
 
 - **Persistent storage** - Data survives worker restarts and redeployments
 - **SQL interface** - Familiar SQLite syntax and features
@@ -20,9 +20,9 @@ D1 is Ploy's SQLite database offering that provides:
 - **D1-compatible API** - Works with Cloudflare D1 code examples
 - **Fast queries** - Direct access with minimal overhead
 
-## Basic D1 Example
+## Basic Example
 
-Here's a simple worker that uses D1 to store and retrieve user data:
+Here's a simple worker that uses a database to store and retrieve user data:
 
 ```typescript title="src/index.ts"
 export default {
@@ -31,13 +31,9 @@ export default {
 
 		// Create users table
 		if (url.pathname === "/init") {
-			await env.DB.exec(`
-				CREATE TABLE IF NOT EXISTS users (
-					id INTEGER PRIMARY KEY AUTOINCREMENT,
-					name TEXT NOT NULL,
-					email TEXT UNIQUE NOT NULL
-				)
-			`);
+			await env.DB.exec(
+				`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL)`,
+			);
 			return new Response("Database initialized");
 		}
 
@@ -58,17 +54,17 @@ export default {
 			});
 		}
 
-		return new Response("D1 Example Worker");
+		return new Response("Database Example Worker");
 	},
 };
 ```
 
 ## Project Structure
 
-A D1-enabled worker project looks like this:
+A database-enabled worker project looks like this:
 
 ```
-my-d1-worker/
+my-worker/
 ├── src/
 │   └── index.ts       # Worker entry point
 ├── package.json       # Project configuration
@@ -79,7 +75,7 @@ my-d1-worker/
 
 ```json title="package.json"
 {
-	"name": "my-d1-worker",
+	"name": "my-worker",
 	"version": "0.0.0",
 	"private": true,
 	"type": "module",
@@ -96,8 +92,9 @@ my-d1-worker/
 ```
 
 <Callout type="info">
-	Enable D1 for your project in the Ploy dashboard under project settings. The
-	`DB` binding will be automatically injected into your worker's environment.
+	Enable the database for your project in the Ploy dashboard under project
+	settings. The `DB` binding will be automatically injected into your worker's
+	environment.
 </Callout>
 
 ## Creating Tables
@@ -106,24 +103,19 @@ Use the `exec()` method to run SQL statements that don't return data:
 
 ```typescript
 // Create a table
-await env.DB.exec(`
-	CREATE TABLE IF NOT EXISTS posts (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		title TEXT NOT NULL,
-		content TEXT,
-		author_id INTEGER,
-		created_at INTEGER DEFAULT (strftime('%s', 'now'))
-	)
-`);
-```
+await env.DB.exec(
+	`CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, content TEXT, author_id INTEGER, created_at INTEGER DEFAULT (strftime('%s', 'now')))`,
+);
 
-You can also create indexes and other database objects:
+// Create an index
+await env.DB.exec(
+	`CREATE INDEX IF NOT EXISTS idx_posts_author ON posts(author_id)`,
+);
 
-```typescript
-await env.DB.exec(`
-	CREATE INDEX IF NOT EXISTS idx_posts_author
-	ON posts(author_id)
-`);
+// Run multiple statements
+await env.DB.exec(
+	`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, user_id INTEGER); CREATE INDEX IF NOT EXISTS idx_posts_user ON posts(user_id);`,
+);
 ```
 
 ## Inserting Data
@@ -169,7 +161,7 @@ const result = await env.DB.prepare(
 
 ## Querying Data
 
-D1 provides multiple methods for querying data:
+The database provides multiple methods for querying data:
 
 ### all() - Get All Rows
 
@@ -310,7 +302,7 @@ console.log(result.meta.rows_written); // Number of rows modified (INSERT/UPDATE
 
 ## Building a REST API
 
-Here's a complete example of a REST API with D1:
+Here's a complete example of a REST API with a database:
 
 ```typescript title="src/index.ts"
 interface User {
@@ -442,30 +434,23 @@ For schema changes, use conditional table creation:
 
 ```typescript
 // Initial schema
-await env.DB.exec(`
-	CREATE TABLE IF NOT EXISTS users (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		name TEXT NOT NULL,
-		email TEXT UNIQUE NOT NULL
-	)
-`);
+await env.DB.exec(
+	`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL)`,
+);
 
-// Add columns if they don't exist (SQLite doesn't have IF NOT EXISTS for columns)
-// Use a version table to track migrations:
-await env.DB.exec(`
-	CREATE TABLE IF NOT EXISTS schema_version (
-		version INTEGER PRIMARY KEY
-	)
-`);
+// Use a version table to track migrations
+await env.DB.exec(
+	`CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)`,
+);
 
 const version = await env.DB.prepare(
 	"SELECT version FROM schema_version ORDER BY version DESC LIMIT 1",
 ).first<{ version: number }>();
 
 if (!version || version.version < 2) {
-	await env.DB.exec(`
-		ALTER TABLE users ADD COLUMN created_at INTEGER DEFAULT (strftime('%s', 'now'))
-	`);
+	await env.DB.exec(
+		`ALTER TABLE users ADD COLUMN created_at INTEGER DEFAULT (strftime('%s', 'now'))`,
+	);
 	await env.DB.prepare(
 		"INSERT OR REPLACE INTO schema_version (version) VALUES (?)",
 	)
@@ -492,18 +477,18 @@ if (!version || version.version < 2) {
 - **No database size limits** - Currently no quota enforcement (coming soon)
 - **No backups yet** - Manual database backups are not yet available
 
-## Enable D1 for Your Project
+## Enable Database for Your Project
 
-To use D1 in your project:
+To use a database in your project:
 
 1. Open your project in the Ploy dashboard
 2. Go to **Settings**
-3. Enable **D1 Database**
+3. Enable **Database**
 4. Redeploy your project
 
 <Callout type="info">
-	After enabling D1, the `DB` binding will be available in your worker's `env`
-	object on the next deployment.
+	After enabling the database, the `DB` binding will be available in your
+	worker's `env` object on the next deployment.
 </Callout>
 
 ## Next Steps
