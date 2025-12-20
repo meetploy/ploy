@@ -33,6 +33,7 @@ export interface TestDatabaseConfig {
 	deploymentBaseUrl: string;
 	branch?: string;
 	commitSha?: string;
+	usesD1?: boolean;
 }
 
 export interface E2ETestContext {
@@ -40,6 +41,7 @@ export interface E2ETestContext {
 	distDir: string;
 	repoRoot: string;
 	internalProcess: ReturnType<typeof spawn> | null;
+	d1Process: ReturnType<typeof spawn> | null;
 	handlerProcess: ReturnType<typeof spawn> | null;
 	testConfig: TestDatabaseConfig;
 }
@@ -133,11 +135,13 @@ export async function setupTestDatabase(
 			kind: config.projectKind || "dynamic",
 			deploymentUrl: config.deploymentUrl,
 			latestDeploymentId: config.deploymentId,
+			usesD1: config.usesD1 || false,
 		})
 		.onConflictDoUpdate({
 			target: tables.project.id,
 			set: {
 				latestDeploymentId: config.deploymentId,
+				usesD1: config.usesD1 || false,
 			},
 		});
 
@@ -242,6 +246,7 @@ export function createE2EContext(options: {
 		distDir,
 		repoRoot,
 		internalProcess: null,
+		d1Process: null,
 		handlerProcess: null,
 		testConfig,
 	};
@@ -254,6 +259,14 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		cwd: ctx.repoRoot,
 		env: { NODE_ENV: "test" },
 		logPrefix: "[internal]",
+	});
+
+	console.log("Starting D1 service...");
+	ctx.d1Process = startService({
+		filter: "d1-service",
+		cwd: ctx.repoRoot,
+		env: { NODE_ENV: "test" },
+		logPrefix: "[d1]",
 	});
 
 	console.log("Starting handler service...");
@@ -275,6 +288,10 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	const internalReady = await waitForService("http://localhost:4003/");
 	expect(internalReady).toBe(true);
 
+	console.log("Waiting for D1 service...");
+	const d1Ready = await waitForService("http://localhost:4004/");
+	expect(d1Ready).toBe(true);
+
 	console.log("Waiting for handler service...");
 	const handlerReady = await waitForService("http://localhost:8080/");
 	expect(handlerReady).toBe(true);
@@ -291,12 +308,17 @@ export async function teardownE2EServices(ctx: E2ETestContext): Promise<void> {
 		await stopService(ctx.handlerProcess);
 	}
 
+	if (ctx.d1Process) {
+		console.log("Stopping D1 service...");
+		await stopService(ctx.d1Process);
+	}
+
 	if (ctx.internalProcess) {
 		console.log("Stopping internal service...");
 		await stopService(ctx.internalProcess);
 	}
 
-	await killRemainingProcesses([4003]);
+	await killRemainingProcesses([4003, 4004]);
 	await cleanupBuildArtifacts(ctx.distDir);
 	await cleanupTestDatabase(ctx.testConfig);
 }

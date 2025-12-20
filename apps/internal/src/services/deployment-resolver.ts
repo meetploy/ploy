@@ -65,6 +65,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	organizationId: string;
 	customDomainId?: string;
 	environmentVariables?: Record<string, string>;
+	usesD1?: boolean;
 }> {
 	// Check if this is a custom domain first (before stripping the platform domain)
 	const customDomainRecord = await db.query.customDomain.findFirst({
@@ -131,6 +132,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			organizationId: project.organizationId,
 			customDomainId: customDomainRecord.id,
 			environmentVariables: enrichedEnvVars,
+			usesD1:
+				(console.log(`[D1] usesD1 value:`, project.usesD1), project.usesD1),
 		};
 	}
 
@@ -197,6 +200,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			projectKind: project.kind,
 			organizationId: project.organizationId,
 			environmentVariables: enrichedEnvVars,
+			usesD1:
+				(console.log(`[D1] usesD1 value:`, project.usesD1), project.usesD1),
 		};
 	} else if (url.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
@@ -244,6 +249,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			projectKind: project.kind,
 			organizationId: project.organizationId,
 			environmentVariables: enrichedEnvVars,
+			usesD1:
+				(console.log(`[D1] usesD1 value:`, project.usesD1), project.usesD1),
 		};
 	} else {
 		// exact format; production deployment - use latestDeploymentId
@@ -296,6 +303,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			projectKind: project.kind,
 			organizationId: project.organizationId,
 			environmentVariables: enrichedEnvVars,
+			usesD1:
+				(console.log(`[D1] usesD1 value:`, project.usesD1), project.usesD1),
 		};
 	}
 }
@@ -307,6 +316,7 @@ export async function resolveDeployment(url: string): Promise<{
 	organizationId: string;
 	customDomainId?: string;
 	environmentVariables?: Record<string, string>;
+	usesD1?: boolean;
 }> {
 	try {
 		const _ = new URL("https://" + url);

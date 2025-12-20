@@ -1,0 +1,8 @@
+{
+	"name": "d1-simple",
+	"private": true,
+	"type": "module",
+	"devDependencies": {
+		"wrangler": "4.45.1"
+	}
+}

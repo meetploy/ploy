@@ -6,7 +6,11 @@ const config :Workerd.Config = (
     (name = "log", worker = .logWorker),
     (name = "ai", worker = .aiWorker),
     (name = "outbound", worker = .outboundWorker),
-    (name = "d1", worker = .d1Worker),
+    (name = "d1",
+      external = (
+        http = ()
+      )
+    ),
     (name = "internet",
       network = (
         allow = ["public"],
@@ -108,21 +112,8 @@ const outboundWorker :Workerd.Worker = (
   compatibilityDate = "2025-09-15",
   bindings = [
     (name = "ai", service = "ai"),
+    (name = "d1", service = "d1"),
     (name = "internet", service = "internet")
   ]
 );
 
-const d1Worker :Workerd.Worker = (
-  modules = [
-    (name = "d1.js", esModule = embed "dist/d1.bundle.js")
-  ],
-  compatibilityDate = "2025-09-15",
-  compatibilityFlags = [
-    "nodejs_compat",
-    "nodejs_als",
-    "enable_nodejs_fs_module"
-  ],
-  bindings = [
-    (name = "D1_STORAGE_DIR", fromEnvironment = "D1_STORAGE_DIR")
-  ]
-);
