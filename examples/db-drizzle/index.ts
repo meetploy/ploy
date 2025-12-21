@@ -1,17 +1,18 @@
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+
+import { users } from "./schema";
+
 export default {
 	async fetch(request: Request, env: { DB: D1Database }): Promise<Response> {
 		const url = new URL(request.url);
+		const db = drizzle(env.DB);
 
-		// Initialize database with a users table
+		// Initialize database with users table
 		if (url.pathname === "/init") {
-			await env.DB.exec(`
-				CREATE TABLE IF NOT EXISTS users (
-					id INTEGER PRIMARY KEY AUTOINCREMENT,
-					name TEXT NOT NULL,
-					email TEXT UNIQUE NOT NULL,
-					created_at INTEGER DEFAULT (strftime('%s', 'now'))
-				)
-			`);
+			await env.DB.exec(
+				`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL, created_at INTEGER)`,
+			);
 
 			return new Response(
 				JSON.stringify({ success: true, message: "Database initialized" }),
@@ -21,21 +22,29 @@ export default {
 			);
 		}
 
-		// Insert a user
+		// Insert a user using Drizzle
 		if (url.pathname === "/insert" && request.method === "POST") {
 			const body = await request.json();
 			const { name, email } = body as { name: string; email: string };
 
-			const result = await env.DB.prepare(
+			// Use raw D1 for INSERT OR REPLACE since Drizzle's onConflictDoUpdate isn't fully supported
+			await env.DB.prepare(
 				"INSERT OR REPLACE INTO users (name, email) VALUES (?, ?)",
 			)
 				.bind(name, email)
 				.run();
 
+			// Fetch the inserted user
+			const result = await db
+				.select()
+				.from(users)
+				.where(eq(users.email, email))
+				.limit(1);
+
 			return new Response(
 				JSON.stringify({
-					success: result.success,
-					meta: result.meta,
+					success: true,
+					user: result[0],
 				}),
 				{
 					headers: { "Content-Type": "application/json" },
@@ -43,17 +52,15 @@ export default {
 			);
 		}
 
-		// Get all users
+		// Get all users using Drizzle
 		if (url.pathname === "/users") {
-			const result = await env.DB.prepare(
-				"SELECT * FROM users ORDER BY id",
-			).all();
+			const allUsers = await db.select().from(users).orderBy(users.id);
 
 			return new Response(
 				JSON.stringify({
-					success: result.success,
-					users: result.results,
-					count: result.results.length,
+					success: true,
+					users: allUsers,
+					count: allUsers.length,
 				}),
 				{
 					headers: { "Content-Type": "application/json" },
@@ -61,15 +68,13 @@ export default {
 			);
 		}
 
-		// Get first user
+		// Get first user using Drizzle
 		if (url.pathname === "/first") {
-			const user = await env.DB.prepare(
-				"SELECT * FROM users ORDER BY id",
-			).first();
+			const user = await db.select().from(users).orderBy(users.id).limit(1);
 
 			return new Response(
 				JSON.stringify({
-					user,
+					user: user[0] || null,
 				}),
 				{
 					headers: { "Content-Type": "application/json" },
@@ -77,18 +82,18 @@ export default {
 			);
 		}
 
-		// Get user by email (test first with column name)
+		// Get user by email using Drizzle
 		if (url.pathname.startsWith("/user/")) {
-			const email = url.pathname.slice(6);
-			const userName = await env.DB.prepare(
-				"SELECT name FROM users WHERE email = ?",
-			)
-				.bind(email)
-				.first("name");
+			const emailParam = url.pathname.slice(6);
+			const user = await db
+				.select()
+				.from(users)
+				.where(eq(users.email, emailParam))
+				.limit(1);
 
 			return new Response(
 				JSON.stringify({
-					name: userName,
+					name: user[0]?.name || null,
 				}),
 				{
 					headers: { "Content-Type": "application/json" },
@@ -96,7 +101,7 @@ export default {
 			);
 		}
 
-		// Get raw results
+		// Get raw results (using raw D1 API)
 		if (url.pathname === "/raw") {
 			const rawResults = await env.DB.prepare(
 				"SELECT id, name FROM users",
@@ -112,34 +117,8 @@ export default {
 			);
 		}
 
-		// Batch operations
-		if (url.pathname === "/batch" && request.method === "POST") {
-			const statements = [
-				env.DB.prepare("INSERT INTO users (name, email) VALUES (?, ?)").bind(
-					"Batch User 1",
-					"batch1@example.com",
-				),
-				env.DB.prepare("INSERT INTO users (name, email) VALUES (?, ?)").bind(
-					"Batch User 2",
-					"batch2@example.com",
-				),
-			];
-
-			const results = await env.DB.batch(statements);
-
-			return new Response(
-				JSON.stringify({
-					success: true,
-					results: results.map((r) => ({ success: r.success, meta: r.meta })),
-				}),
-				{
-					headers: { "Content-Type": "application/json" },
-				},
-			);
-		}
-
 		return new Response(
-			"D1 Test Worker - Available endpoints: /init, /insert, /users, /first, /user/:email, /raw, /batch",
+			"DB Drizzle Test Worker - Available endpoints: /init, /insert, /users, /first, /user/:email, /raw",
 			{
 				headers: { "Content-Type": "text/plain" },
 			},

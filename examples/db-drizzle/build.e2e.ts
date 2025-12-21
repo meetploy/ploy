@@ -12,9 +12,9 @@ import {
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
 
-describe("d1-simple build", () => {
+describe("db-drizzle build", () => {
 	const ctx = createE2EContext({
-		testSuiteName: "d1-simple",
+		testSuiteName: "db-drizzle",
 		projectDirname: import.meta.dirname,
 	});
 
@@ -32,7 +32,7 @@ describe("d1-simple build", () => {
 		await teardownE2EServices(ctx);
 	});
 
-	test("builds d1 worker project", async () => {
+	test("builds db-drizzle worker project", async () => {
 		try {
 			await rm(ctx.distDir, { recursive: true, force: true });
 		} catch {
@@ -55,10 +55,10 @@ describe("d1-simple build", () => {
 
 		const content = await readFile(indexPath, "utf-8");
 		expect(content).toContain("fetch");
-		expect(content).toContain("D1");
+		expect(content).toContain("drizzle");
 	}, 120000);
 
-	test("runs d1 worker via handler", async () => {
+	test("runs db-drizzle worker via handler", async () => {
 		const result = await buildFromDirectory({
 			projectDir: ctx.projectDir,
 			projectKind: "dynamic",
@@ -80,10 +80,10 @@ describe("d1-simple build", () => {
 		const response = await fetch(ctx.testConfig.deploymentBaseUrl);
 		expect(response.status).toBe(200);
 		const text = await response.text();
-		expect(text).toContain("D1 Test Worker");
+		expect(text).toContain("DB Drizzle Test Worker");
 	}, 120000);
 
-	test("initializes D1 database", async () => {
+	test("initializes database", async () => {
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/init`);
 		expect(response.status).toBe(200);
 
@@ -92,24 +92,25 @@ describe("d1-simple build", () => {
 		expect(data.message).toBe("Database initialized");
 	}, 30000);
 
-	test("inserts data into D1 database", async () => {
+	test("inserts data into database using Drizzle", async () => {
 		// Insert a user
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/insert`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
-				name: "John Doe",
-				email: "john@example.com",
+				name: "Jane Doe",
+				email: "jane@example.com",
 			}),
 		});
 
 		expect(response.status).toBe(200);
 		const data = await response.json();
 		expect(data.success).toBe(true);
-		expect(data.meta.rows_written).toBe(1);
+		expect(data.user).toHaveProperty("name", "Jane Doe");
+		expect(data.user).toHaveProperty("email", "jane@example.com");
 	}, 30000);
 
-	test("queries D1 database with all()", async () => {
+	test("queries database with Drizzle select", async () => {
 		// Get all users
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/users`);
 		expect(response.status).toBe(200);
@@ -122,7 +123,7 @@ describe("d1-simple build", () => {
 		expect(data.users[0]).toHaveProperty("email");
 	}, 30000);
 
-	test("queries D1 database with first()", async () => {
+	test("queries database with Drizzle limit", async () => {
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/first`);
 		expect(response.status).toBe(200);
 
@@ -132,17 +133,17 @@ describe("d1-simple build", () => {
 		expect(data.user).toHaveProperty("email");
 	}, 30000);
 
-	test("queries D1 database with first(colName)", async () => {
+	test("queries database with Drizzle where clause", async () => {
 		const response = await fetch(
-			`${ctx.testConfig.deploymentBaseUrl}/user/john@example.com`,
+			`${ctx.testConfig.deploymentBaseUrl}/user/jane@example.com`,
 		);
 		expect(response.status).toBe(200);
 
 		const data = await response.json();
-		expect(data.name).toBe("John Doe");
+		expect(data.name).toBe("Jane Doe");
 	}, 30000);
 
-	test("queries D1 database with raw()", async () => {
+	test("queries database with raw D1 API", async () => {
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/raw`);
 		expect(response.status).toBe(200);
 
@@ -152,30 +153,18 @@ describe("d1-simple build", () => {
 		expect(data.raw[0]).toBeInstanceOf(Array); // Each row is an array
 	}, 30000);
 
-	test.skip("performs batch operations on D1 database", async () => {
-		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/batch`, {
-			method: "POST",
-		});
-		expect(response.status).toBe(200);
-
-		const data = await response.json();
-		expect(data.success).toBe(true);
-		expect(data.results).toHaveLength(2);
-		expect(data.results[0].success).toBe(true);
-		expect(data.results[1].success).toBe(true);
-		expect(data.results[0].meta.rows_written).toBe(1);
-		expect(data.results[1].meta.rows_written).toBe(1);
-	}, 30000);
-
 	test("persists data across requests", async () => {
-		// Get all users - should include the one we inserted (John)
+		// Get all users - should include the one we inserted (Jane)
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/users`);
 		expect(response.status).toBe(200);
 
 		const data = await response.json();
-		expect(data.count).toBeGreaterThanOrEqual(1); // At least John
+		expect(data.count).toBeGreaterThanOrEqual(1); // At least Jane
 		expect(data.users).toBeInstanceOf(Array);
-		expect(data.users[0]).toHaveProperty("name", "John Doe");
-		expect(data.users[0]).toHaveProperty("email", "john@example.com");
+		const janeUser = data.users.find(
+			(u: any) => u.email === "jane@example.com",
+		);
+		expect(janeUser).toBeTruthy();
+		expect(janeUser.name).toBe("Jane Doe");
 	}, 30000);
 });
