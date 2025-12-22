@@ -8,7 +8,7 @@ YELLOW='\033[0;33m'
 NC='\033[0m' # No Color
 
 # Array of apps to test
-APPS=("api" "ui" "docs" "internal" "handler")
+APPS=("api" "ui" "docs" "internal" "handler" "db")
 
 # Ports for each app
 declare -A APP_PORTS
@@ -17,6 +17,7 @@ APP_PORTS["ui"]=3002
 APP_PORTS["docs"]=3005
 APP_PORTS["internal"]=4003
 APP_PORTS["handler"]=8080
+APP_PORTS["db"]=8083
 
 # Health check routes for each app (optional)
 declare -A HEALTH_ROUTES

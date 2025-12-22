@@ -115,6 +115,15 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=worker
 
+# Builder for DB Service
+FROM base-builder AS db-builder
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --parents packages/**/package.json .
+COPY --parents apps/**/package.json .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=db... install --frozen-lockfile
+COPY . .
+RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=db
+
 FROM debian:12-slim AS runtime
 
 # Install base runtime dependencies
@@ -251,3 +260,19 @@ COPY --from=worker-prep /app/worker-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 CMD ["node", "--enable-source-maps", "dist/index.js"]
+
+# DB Service preparation stage
+FROM db-builder AS db-prep
+WORKDIR /app
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=db --prod deploy --legacy /app/db-dist
+
+# DB Service runtime stage
+FROM runtime AS db
+WORKDIR /app
+COPY --from=db-prep /app/db-dist ./
+COPY --from=base-builder /app/.tool-versions ./
+EXPOSE 80
+ENV PORT=80
+ENV NODE_ENV=production
+ENV TELEMETRY_ACTIVE=true
+CMD ["node", "--enable-source-maps", "dist/serve.js"]
