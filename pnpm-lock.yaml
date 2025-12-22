@@ -227,7 +227,7 @@ importers:
         specifier: 3.25.75
         version: 3.25.75
 
-  apps/d1-service:
+  apps/db:
     dependencies:
       '@hono/node-server':
         specifier: ^1.14.4
@@ -14980,7 +14980,7 @@ snapshots:
 
   '@types/better-sqlite3@7.6.13':
     dependencies:
-      '@types/node': 24.3.3
+      '@types/node': 20.19.19
 
   '@types/bunyan@1.8.11':
     dependencies:
