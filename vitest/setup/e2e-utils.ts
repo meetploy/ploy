@@ -263,7 +263,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 
 	console.log("Starting D1 service...");
 	ctx.d1Process = startService({
-		filter: "d1-service",
+		filter: "db",
 		cwd: ctx.repoRoot,
 		env: { NODE_ENV: "test" },
 		logPrefix: "[d1]",
