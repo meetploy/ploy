@@ -29,6 +29,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unzip \
     gpg \
     gpg-agent \
+    python3 \
+    python3-pip \
     && wget --quiet -O - https://www.postgresql.org/media/keys/ACCC4CF8.asc | apt-key add - \
     && echo "deb http://apt.postgresql.org/pub/repos/apt/ $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update && apt-get install -y --no-install-recommends \
@@ -54,11 +56,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget -q https://github.com/asdf-vm/asdf/releases/download/${ASDF_VERSION}/asdf-${ASDF_VERSION}-linux-${ARCH}.tar.gz -O /tmp/asdf.tar.gz && \
     mkdir -p $ASDF_DIR && \
     tar -xzf /tmp/asdf.tar.gz -C $ASDF_DIR && \
-    rm /tmp/asdf.tar.gz && \
-    apt-get remove -y build-essential wget gnupg lsb-release dpkg-dev gcc g++ libc6-dev libssl-dev make cmake \
-    && apt-get autoremove -y \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+    rm /tmp/asdf.tar.gz
 
 # Set asdf environment variables
 ENV ASDF_VERSION=v0.18.0
@@ -99,6 +97,12 @@ COPY . .
 
 # Install all dependencies, build, then prune to production only
 RUN --mount=type=cache,target=/app/.turbo pnpm build
+
+# Clean up build dependencies to reduce image size
+RUN apt-get remove -y build-essential wget gnupg lsb-release dpkg-dev gcc g++ libc6-dev libssl-dev make cmake python3-pip \
+    && apt-get autoremove -y \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
 
 # Copy database init scripts
 COPY packages/db/init/ /docker-entrypoint-initdb.d/
