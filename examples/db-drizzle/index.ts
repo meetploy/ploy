@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 
-import { users } from "./schema";
+import { users } from "./schema.js";
 
 export default {
 	async fetch(request: Request, env: { DB: D1Database }): Promise<Response> {
