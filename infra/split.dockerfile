@@ -194,11 +194,13 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=builde
 # Builder runtime stage
 FROM runtime AS builder
 # Install git, rsync, and build tools for compiling native Node modules (node-gyp)
+# ca-certificates is required for git to verify SSL certificates when fetching from HTTPS URLs
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     rsync \
     python3 \
     build-essential \
+    ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 RUN git config --global advice.detachedHead false
 WORKDIR /app
