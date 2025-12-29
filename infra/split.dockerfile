@@ -183,7 +183,13 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=builde
 
 # Builder runtime stage
 FROM runtime AS builder
-RUN apt update && apt install -y git rsync
+# Install git, rsync, and build tools for compiling native Node modules (node-gyp)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    rsync \
+    python3 \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
 RUN git config --global advice.detachedHead false
 WORKDIR /app
 COPY --from=builder-prep /app/builder-dist ./
