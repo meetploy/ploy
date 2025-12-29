@@ -149,6 +149,7 @@ ENV RUN_MIGRATIONS=true
 ENV INTERNAL_URL=http://localhost:4003
 ENV S3_URL=localhost:9000
 ENV D1_URL=http://localhost:4004
+ENV PRIMARY_HANDLER_URL=localhost:8080
 
 # Use tini as init system
 ENTRYPOINT ["/usr/bin/tini", "--"]
