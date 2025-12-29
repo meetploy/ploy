@@ -1,19 +1,37 @@
 "use client";
 
+import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2, Github } from "lucide-react";
 import Link from "next/link";
 import { usePostHog } from "posthog-js/react";
 import { useState, useEffect } from "react";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
 
 import { useUser } from "@/hooks/useUser";
 import { useAuth } from "@/lib/auth-client";
 import { Button } from "@/lib/components/button";
+import {
+	Form,
+	FormControl,
+	FormField,
+	FormItem,
+	FormLabel,
+	FormMessage,
+} from "@/lib/components/form";
+import { Input } from "@/lib/components/input";
 import { toast } from "@/lib/components/use-toast";
 import { useAppConfig } from "@/lib/config";
+
+const loginFormSchema = z.object({
+	email: z.string().email({ message: "Please enter a valid email address" }),
+	password: z.string().min(1, { message: "Password is required" }),
+});
 
 export default function Login() {
 	const posthog = usePostHog();
 	const [isLoading, setIsLoading] = useState(false);
+	const [isGitHubLoading, setIsGitHubLoading] = useState(false);
 	const { signIn } = useAuth();
 	const config = useAppConfig();
 
@@ -28,8 +46,43 @@ export default function Login() {
 		posthog.capture("page_viewed_login");
 	}, [posthog]);
 
-	async function handleGitHubSignIn() {
+	const form = useForm<z.infer<typeof loginFormSchema>>({
+		resolver: zodResolver(loginFormSchema),
+		defaultValues: {
+			email: "",
+			password: "",
+		},
+	});
+
+	async function handleEmailSignIn(values: z.infer<typeof loginFormSchema>) {
 		setIsLoading(true);
+		try {
+			const result = await signIn.email({
+				email: values.email,
+				password: values.password,
+				callbackURL: config.authCallbackUrl,
+			});
+
+			if (result.error) {
+				toast({
+					title: result.error.message || "Invalid email or password",
+					variant: "destructive",
+				});
+			} else {
+				posthog.capture("user_logged_in", { method: "email" });
+			}
+		} catch (error: unknown) {
+			toast({
+				title: (error as Error)?.message || "Failed to sign in",
+				variant: "destructive",
+			});
+		} finally {
+			setIsLoading(false);
+		}
+	}
+
+	async function handleGitHubSignIn() {
+		setIsGitHubLoading(true);
 		try {
 			await signIn.social({
 				provider: "github",
@@ -42,7 +95,7 @@ export default function Login() {
 				variant: "destructive",
 			});
 		} finally {
-			setIsLoading(false);
+			setIsGitHubLoading(false);
 		}
 	}
 
@@ -54,22 +107,101 @@ export default function Login() {
 						Welcome back
 					</h1>
 					<p className="text-sm text-muted-foreground">
-						Sign in to your account with GitHub
+						Sign in to your account
 					</p>
 				</div>
+
+				<Form {...form}>
+					<form
+						onSubmit={form.handleSubmit(handleEmailSignIn)}
+						className="space-y-4"
+					>
+						<FormField
+							control={form.control}
+							name="email"
+							render={({ field }) => (
+								<FormItem>
+									<FormLabel>Email</FormLabel>
+									<FormControl>
+										<Input
+											type="email"
+											placeholder="you@example.com"
+											autoComplete="email"
+											{...field}
+										/>
+									</FormControl>
+									<FormMessage />
+								</FormItem>
+							)}
+						/>
+						<FormField
+							control={form.control}
+							name="password"
+							render={({ field }) => (
+								<FormItem>
+									<div className="flex items-center justify-between">
+										<FormLabel>Password</FormLabel>
+										<Link
+											href="/forgot-password"
+											className="text-sm text-muted-foreground hover:text-primary underline underline-offset-4"
+										>
+											Forgot password?
+										</Link>
+									</div>
+									<FormControl>
+										<Input
+											type="password"
+											placeholder="Enter your password"
+											autoComplete="current-password"
+											{...field}
+										/>
+									</FormControl>
+									<FormMessage />
+								</FormItem>
+							)}
+						/>
+						<Button
+							type="submit"
+							className="w-full"
+							disabled={isLoading || isGitHubLoading}
+						>
+							{isLoading ? (
+								<>
+									<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+									Signing in...
+								</>
+							) : (
+								"Sign in"
+							)}
+						</Button>
+					</form>
+				</Form>
+
+				<div className="relative">
+					<div className="absolute inset-0 flex items-center">
+						<span className="w-full border-t" />
+					</div>
+					<div className="relative flex justify-center text-xs uppercase">
+						<span className="bg-background px-2 text-muted-foreground">
+							Or continue with
+						</span>
+					</div>
+				</div>
+
 				<Button
 					onClick={handleGitHubSignIn}
 					variant="outline"
 					className="w-full"
-					disabled={isLoading}
+					disabled={isLoading || isGitHubLoading}
 				>
-					{isLoading ? (
+					{isGitHubLoading ? (
 						<Loader2 className="mr-2 h-4 w-4 animate-spin" />
 					) : (
 						<Github className="mr-2 h-4 w-4" />
 					)}
 					Sign in with GitHub
 				</Button>
+
 				<p className="px-8 text-center text-sm text-muted-foreground">
 					<Link
 						href="/signup"

@@ -1,7 +1,15 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { MoreHorizontal, Plus, Trash2, UserCog } from "lucide-react";
+import {
+	MoreHorizontal,
+	Trash2,
+	UserCog,
+	Mail,
+	RefreshCw,
+	X,
+	Clock,
+} from "lucide-react";
 import { useState } from "react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/lib/components/avatar";
@@ -47,6 +55,7 @@ import {
 	TableRow,
 } from "@/lib/components/table";
 import { toast } from "@/lib/components/use-toast";
+import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
@@ -66,11 +75,26 @@ const roleLabels: Record<Role, string> = {
 	viewer: "Viewer",
 };
 
+interface Invitation {
+	id: string;
+	email: string;
+	role: Role;
+	status: string;
+	createdAt: string;
+	expiresAt: string;
+	invitedBy: {
+		id: string;
+		name: string | null;
+		email: string;
+	};
+}
+
 export default function OrganizationTeam() {
 	const { selectedOrganization } = useDashboardContext();
 	const api = useApi();
+	const config = useAppConfig();
 	const queryClient = useQueryClient();
-	const [isAddMemberOpen, setIsAddMemberOpen] = useState(false);
+	const [isInviteMemberOpen, setIsInviteMemberOpen] = useState(false);
 	const [newMemberEmail, setNewMemberEmail] = useState("");
 	const [newMemberRole, setNewMemberRole] = useState<Role>("developer");
 	const [isChangeRoleOpen, setIsChangeRoleOpen] = useState(false);
@@ -78,6 +102,9 @@ export default function OrganizationTeam() {
 		NonNullable<typeof data>["members"][0] | null
 	>(null);
 	const [newRole, setNewRole] = useState<Role>("developer");
+	const [isInviting, setIsInviting] = useState(false);
+	const [invitations, setInvitations] = useState<Invitation[]>([]);
+	const [isLoadingInvitations, setIsLoadingInvitations] = useState(false);
 
 	const { data, isLoading } = api.useQuery(
 		"get",
@@ -99,23 +126,32 @@ export default function OrganizationTeam() {
 	const canManageMembers =
 		currentUserRole === "owner" || currentUserRole === "admin";
 
-	const addMemberMutation = api.useMutation("post", "/orgs/{id}/members", {
-		onSuccess: () => {
-			void queryClient.invalidateQueries({
-				queryKey: [
-					"get",
-					"/orgs/{id}/members",
-					{ params: { path: { id: selectedOrganization?.id ?? "" } } },
-				],
-			});
-			setIsAddMemberOpen(false);
-			setNewMemberEmail("");
-			setNewMemberRole("developer");
-			toast({
-				title: "Success",
-				description: "Member added successfully",
-			});
-		},
+	// Fetch invitations
+	async function fetchInvitations() {
+		if (!selectedOrganization?.id || !canManageMembers) {
+			return;
+		}
+
+		setIsLoadingInvitations(true);
+		try {
+			const response = await fetch(
+				`${config.apiUrl}/orgs/${selectedOrganization.id}/invitations`,
+				{ credentials: "include" },
+			);
+			if (response.ok) {
+				const data = await response.json();
+				setInvitations(data.invitations);
+			}
+		} catch {
+			// Silently fail
+		} finally {
+			setIsLoadingInvitations(false);
+		}
+	}
+
+	// Load invitations when component mounts or org changes
+	useState(() => {
+		void fetchInvitations();
 	});
 
 	const updateMemberMutation = api.useMutation(
@@ -158,7 +194,7 @@ export default function OrganizationTeam() {
 		},
 	);
 
-	const handleAddMember = () => {
+	const handleInviteMember = async () => {
 		if (!newMemberEmail || !selectedOrganization?.id) {
 			toast({
 				title: "Error",
@@ -167,17 +203,122 @@ export default function OrganizationTeam() {
 			});
 			return;
 		}
-		addMemberMutation.mutate({
-			params: {
-				path: {
-					id: selectedOrganization.id,
+
+		setIsInviting(true);
+		try {
+			const response = await fetch(
+				`${config.apiUrl}/orgs/${selectedOrganization.id}/invitations`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					credentials: "include",
+					body: JSON.stringify({
+						email: newMemberEmail,
+						role: newMemberRole,
+					}),
 				},
-			},
-			body: {
-				email: newMemberEmail,
-				role: newMemberRole,
-			},
-		});
+			);
+
+			const data = await response.json();
+
+			if (response.ok) {
+				setIsInviteMemberOpen(false);
+				setNewMemberEmail("");
+				setNewMemberRole("developer");
+				toast({
+					title: "Success",
+					description: "Invitation sent successfully",
+				});
+				void fetchInvitations();
+			} else {
+				toast({
+					title: "Error",
+					description: data.message || "Failed to send invitation",
+					variant: "destructive",
+				});
+			}
+		} catch {
+			toast({
+				title: "Error",
+				description: "Failed to send invitation",
+				variant: "destructive",
+			});
+		} finally {
+			setIsInviting(false);
+		}
+	};
+
+	const handleResendInvitation = async (invitationId: string) => {
+		if (!selectedOrganization?.id) {
+			return;
+		}
+
+		try {
+			const response = await fetch(
+				`${config.apiUrl}/orgs/${selectedOrganization.id}/invitations/${invitationId}/resend`,
+				{
+					method: "POST",
+					credentials: "include",
+				},
+			);
+
+			if (response.ok) {
+				toast({
+					title: "Success",
+					description: "Invitation resent successfully",
+				});
+			} else {
+				const data = await response.json();
+				toast({
+					title: "Error",
+					description: data.message || "Failed to resend invitation",
+					variant: "destructive",
+				});
+			}
+		} catch {
+			toast({
+				title: "Error",
+				description: "Failed to resend invitation",
+				variant: "destructive",
+			});
+		}
+	};
+
+	const handleRevokeInvitation = async (invitationId: string) => {
+		if (!selectedOrganization?.id) {
+			return;
+		}
+
+		try {
+			const response = await fetch(
+				`${config.apiUrl}/orgs/${selectedOrganization.id}/invitations/${invitationId}`,
+				{
+					method: "DELETE",
+					credentials: "include",
+				},
+			);
+
+			if (response.ok) {
+				toast({
+					title: "Success",
+					description: "Invitation revoked",
+				});
+				void fetchInvitations();
+			} else {
+				const data = await response.json();
+				toast({
+					title: "Error",
+					description: data.message || "Failed to revoke invitation",
+					variant: "destructive",
+				});
+			}
+		} catch {
+			toast({
+				title: "Error",
+				description: "Failed to revoke invitation",
+				variant: "destructive",
+			});
+		}
 	};
 
 	const canModifyMember = (member: NonNullable<typeof data>["members"][0]) => {
@@ -240,19 +381,21 @@ export default function OrganizationTeam() {
 							{selectedOrganization?.name || "your organization"}
 						</p>
 					</div>
-					<Dialog open={isAddMemberOpen} onOpenChange={setIsAddMemberOpen}>
+					<Dialog
+						open={isInviteMemberOpen}
+						onOpenChange={setIsInviteMemberOpen}
+					>
 						<DialogTrigger asChild>
 							<Button disabled={!canManageMembers}>
-								<Plus className="mr-2 h-4 w-4" />
-								Add Member
+								<Mail className="mr-2 h-4 w-4" />
+								Invite Member
 							</Button>
 						</DialogTrigger>
 						<DialogContent>
 							<DialogHeader>
-								<DialogTitle>Add Team Member</DialogTitle>
+								<DialogTitle>Invite Team Member</DialogTitle>
 								<DialogDescription>
-									Invite a user to join your organization. They must have an
-									existing account.
+									Send an invitation email to add someone to your organization.
 								</DialogDescription>
 							</DialogHeader>
 							<div className="space-y-4 py-4">
@@ -289,20 +432,98 @@ export default function OrganizationTeam() {
 							<DialogFooter>
 								<Button
 									variant="outline"
-									onClick={() => setIsAddMemberOpen(false)}
+									onClick={() => setIsInviteMemberOpen(false)}
 								>
 									Cancel
 								</Button>
-								<Button
-									onClick={handleAddMember}
-									disabled={addMemberMutation.isPending}
-								>
-									{addMemberMutation.isPending ? "Adding..." : "Add Member"}
+								<Button onClick={handleInviteMember} disabled={isInviting}>
+									{isInviting ? "Sending..." : "Send Invitation"}
 								</Button>
 							</DialogFooter>
 						</DialogContent>
 					</Dialog>
 				</div>
+
+				{/* Pending Invitations */}
+				{canManageMembers && invitations.length > 0 && (
+					<Card>
+						<CardHeader>
+							<CardTitle className="flex items-center gap-2">
+								<Clock className="h-5 w-5" />
+								Pending Invitations
+							</CardTitle>
+							<CardDescription>
+								Invitations waiting to be accepted
+							</CardDescription>
+						</CardHeader>
+						<CardContent>
+							{isLoadingInvitations ? (
+								<div className="text-center py-4 text-muted-foreground">
+									Loading invitations...
+								</div>
+							) : (
+								<Table>
+									<TableHeader>
+										<TableRow>
+											<TableHead>Email</TableHead>
+											<TableHead>Role</TableHead>
+											<TableHead>Sent</TableHead>
+											<TableHead>Expires</TableHead>
+											<TableHead className="w-[100px]">Actions</TableHead>
+										</TableRow>
+									</TableHeader>
+									<TableBody>
+										{invitations.map((invitation) => (
+											<TableRow key={invitation.id}>
+												<TableCell className="font-medium">
+													{invitation.email}
+												</TableCell>
+												<TableCell>
+													<Badge
+														variant="secondary"
+														className={roleColors[invitation.role]}
+													>
+														{roleLabels[invitation.role]}
+													</Badge>
+												</TableCell>
+												<TableCell className="text-muted-foreground">
+													{new Date(invitation.createdAt).toLocaleDateString()}
+												</TableCell>
+												<TableCell className="text-muted-foreground">
+													{new Date(invitation.expiresAt).toLocaleDateString()}
+												</TableCell>
+												<TableCell>
+													<div className="flex items-center gap-1">
+														<Button
+															variant="ghost"
+															size="icon"
+															onClick={() =>
+																handleResendInvitation(invitation.id)
+															}
+															title="Resend invitation"
+														>
+															<RefreshCw className="h-4 w-4" />
+														</Button>
+														<Button
+															variant="ghost"
+															size="icon"
+															onClick={() =>
+																handleRevokeInvitation(invitation.id)
+															}
+															title="Revoke invitation"
+														>
+															<X className="h-4 w-4" />
+														</Button>
+													</div>
+												</TableCell>
+											</TableRow>
+										))}
+									</TableBody>
+								</Table>
+							)}
+						</CardContent>
+					</Card>
+				)}
 
 				<Card>
 					<CardHeader>
