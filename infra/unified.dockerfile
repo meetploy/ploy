@@ -56,9 +56,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget -q https://github.com/asdf-vm/asdf/releases/download/${ASDF_VERSION}/asdf-${ASDF_VERSION}-linux-${ARCH}.tar.gz -O /tmp/asdf.tar.gz && \
     mkdir -p $ASDF_DIR && \
     tar -xzf /tmp/asdf.tar.gz -C $ASDF_DIR && \
-    rm /tmp/asdf.tar.gz && \
-    apt-get remove -y build-essential wget gnupg lsb-release dpkg-dev gcc g++ libc6-dev libssl-dev make cmake \
-    && apt-get autoremove -y \
+    rm /tmp/asdf.tar.gz \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
