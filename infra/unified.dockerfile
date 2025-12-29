@@ -57,7 +57,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget -q https://github.com/asdf-vm/asdf/releases/download/${ASDF_VERSION}/asdf-${ASDF_VERSION}-linux-${ARCH}.tar.gz -O /tmp/asdf.tar.gz && \
     mkdir -p $ASDF_DIR && \
     tar -xzf /tmp/asdf.tar.gz -C $ASDF_DIR && \
-    rm /tmp/asdf.tar.gz
+    rm /tmp/asdf.tar.gz \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
 
 # Set asdf environment variables
 ENV ASDF_VERSION=v0.18.0
