@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1-labs
 FROM debian:12-slim AS base-builder
 
-# Install base dependencies including tini and Python for better-sqlite3
+# Install base dependencies including tini for better caching
+# Python3 is required for node-gyp to compile native modules (e.g., better-sqlite3)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config \
     curl \

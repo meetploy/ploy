@@ -3,6 +3,7 @@ FROM debian:12-slim
 
 # Install base dependencies and runtime requirements
 # Add PostgreSQL 17 official repository
+# Python3 is required for node-gyp to compile native modules (e.g., better-sqlite3)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config \
     wget \
@@ -145,6 +146,7 @@ ENV TELEMETRY_ACTIVE=true
 ENV RUN_MIGRATIONS=true
 ENV INTERNAL_URL=http://localhost:4003
 ENV S3_URL=localhost:9000
+ENV D1_URL=http://localhost:4004
 
 # Use tini as init system
 ENTRYPOINT ["/usr/bin/tini", "--"]
