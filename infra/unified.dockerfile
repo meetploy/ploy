@@ -3,6 +3,7 @@ FROM debian:12-slim
 
 # Install base dependencies and runtime requirements
 # Add PostgreSQL 17 official repository
+# Python3 is required for node-gyp to compile native modules (e.g., better-sqlite3)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config \
     wget \
@@ -29,6 +30,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unzip \
     gpg \
     gpg-agent \
+    python3 \
     && wget --quiet -O - https://www.postgresql.org/media/keys/ACCC4CF8.asc | apt-key add - \
     && echo "deb http://apt.postgresql.org/pub/repos/apt/ $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update && apt-get install -y --no-install-recommends \
