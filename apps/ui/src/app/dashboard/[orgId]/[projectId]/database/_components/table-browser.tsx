@@ -59,9 +59,17 @@ export function TableBrowser({
 		data: tablesData,
 		isLoading: tablesLoading,
 		refetch: refetchTables,
-	} = api.useQuery("get", "/projects/{id}/d1/tables", {
-		params: { path: { id: projectId } },
-	});
+	} = api.useQuery(
+		"get",
+		"/projects/{id}/d1/tables",
+		{
+			params: { path: { id: projectId } },
+		},
+		{
+			staleTime: 0,
+			gcTime: 0,
+		},
+	);
 
 	const { data: tableData, isLoading: dataLoading } = api.useQuery(
 		"get",
@@ -74,6 +82,8 @@ export function TableBrowser({
 		},
 		{
 			enabled: !!selectedTable,
+			staleTime: 0,
+			gcTime: 0,
 		},
 	);
 
