@@ -28,6 +28,7 @@ import { SqlResultsTable } from "./sql-results-table";
 
 interface SqlEditorProps {
 	projectId: string;
+	bindingName: string;
 	organizationPlan: string;
 }
 
@@ -42,7 +43,11 @@ interface QueryResult {
 	error?: string;
 }
 
-export function SqlEditor({ projectId, organizationPlan }: SqlEditorProps) {
+export function SqlEditor({
+	projectId,
+	bindingName,
+	organizationPlan,
+}: SqlEditorProps) {
 	const [query, setQuery] = useState("");
 	const [result, setResult] = useState<QueryResult | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -53,10 +58,13 @@ export function SqlEditor({ projectId, organizationPlan }: SqlEditorProps) {
 
 	const api = useApi();
 
-	const executeMutation = api.useMutation("post", "/projects/{id}/d1/query");
+	const executeMutation = api.useMutation(
+		"post",
+		"/projects/{id}/db/{bindingName}/query",
+	);
 	const generateMutation = api.useMutation(
 		"post",
-		"/projects/{id}/d1/generate-query",
+		"/projects/{id}/db/{bindingName}/generate-query",
 	);
 
 	const handleExecute = async () => {
@@ -69,7 +77,7 @@ export function SqlEditor({ projectId, organizationPlan }: SqlEditorProps) {
 
 		try {
 			const response = await executeMutation.mutateAsync({
-				params: { path: { id: projectId } },
+				params: { path: { id: projectId, bindingName } },
 				body: { query },
 			});
 
@@ -93,7 +101,7 @@ export function SqlEditor({ projectId, organizationPlan }: SqlEditorProps) {
 
 		try {
 			const response = await generateMutation.mutateAsync({
-				params: { path: { id: projectId } },
+				params: { path: { id: projectId, bindingName } },
 				body: { prompt: aiPrompt },
 			});
 
@@ -134,7 +142,7 @@ export function SqlEditor({ projectId, organizationPlan }: SqlEditorProps) {
 						<div>
 							<CardTitle>SQL Query</CardTitle>
 							<CardDescription>
-								Execute SQL queries against your D1 database
+								Execute SQL queries against your database
 							</CardDescription>
 						</div>
 						<Dialog open={aiDialogOpen} onOpenChange={setAiDialogOpen}>

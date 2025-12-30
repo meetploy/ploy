@@ -557,6 +557,87 @@ async function performDeployment(
 			.where(eq(tables.project.id, projectId));
 	}
 
+	// Process database bindings from ploy.yaml
+	if (ployConfig?.db) {
+		logger.info("Processing database bindings from ploy.yaml", {
+			bindings: Object.keys(ployConfig.db),
+		});
+
+		// Get the project to find the organization
+		const projectForDb = await db.query.project.findFirst({
+			where: { id: projectId },
+		});
+
+		if (projectForDb) {
+			for (const [bindingName, dbName] of Object.entries(ployConfig.db)) {
+				// Find or create the database in the organization
+				let database = await db.query.database.findFirst({
+					where: {
+						organizationId: projectForDb.organizationId,
+						name: dbName,
+					},
+				});
+
+				if (!database) {
+					// Auto-create the database
+					const [newDatabase] = await db
+						.insert(tables.database)
+						.values({
+							name: dbName,
+							organizationId: projectForDb.organizationId,
+							region: "us-central1",
+						})
+						.returning();
+
+					database = newDatabase;
+					logger.info("Auto-created database from ploy.yaml", {
+						databaseId: database.id,
+						name: dbName,
+						organizationId: projectForDb.organizationId,
+					});
+				}
+
+				// Find or create the binding
+				const existingBinding = await db.query.projectDatabaseBinding.findFirst(
+					{
+						where: {
+							projectId,
+							bindingName,
+						},
+					},
+				);
+
+				if (!existingBinding) {
+					// Create the binding
+					await db.insert(tables.projectDatabaseBinding).values({
+						projectId,
+						databaseId: database.id,
+						bindingName,
+					});
+
+					logger.info("Created database binding from ploy.yaml", {
+						projectId,
+						databaseId: database.id,
+						bindingName,
+					});
+				} else if (existingBinding.databaseId !== database.id) {
+					// Update the binding to point to the new database
+					await db
+						.update(tables.projectDatabaseBinding)
+						.set({ databaseId: database.id })
+						.where(eq(tables.projectDatabaseBinding.id, existingBinding.id));
+
+					logger.info("Updated database binding from ploy.yaml", {
+						projectId,
+						databaseId: database.id,
+						bindingName,
+						previousDatabaseId: existingBinding.databaseId,
+					});
+				}
+			}
+		}
+	}
+
 	// Fetch the project to get the base path, base directories, and monorepo flag
 	const project = await db.query.project.findFirst({
 		where: {

@@ -11,6 +11,7 @@ export interface PloyConfig {
 	out?: string;
 	base?: string;
 	monorepo?: boolean;
+	db?: Record<string, string>; // bindingName -> databaseName (e.g., { DB: "default", USERS_DB: "users" })
 }
 
 export async function readPloyConfig(
@@ -93,6 +94,38 @@ export async function readPloyConfig(
 					});
 					throw new Error("Base path cannot contain '..'");
 				}
+			}
+
+			// Validate database bindings if provided
+			if (config.db) {
+				const bindingNameRegex = /^[A-Z][A-Z0-9_]*$/;
+				const databaseNameRegex = /^[a-z][a-z0-9_]*$/;
+
+				for (const [bindingName, databaseName] of Object.entries(config.db)) {
+					if (!bindingNameRegex.test(bindingName)) {
+						logger.warn(
+							"ploy.yaml: invalid binding name, must be uppercase with underscores",
+							{ bindingName },
+						);
+						throw new Error(
+							`Invalid binding name '${bindingName}': must be uppercase with underscores (e.g., DB, USERS_DB)`,
+						);
+					}
+
+					if (!databaseNameRegex.test(databaseName)) {
+						logger.warn(
+							"ploy.yaml: invalid database name, must be lowercase with underscores",
+							{ databaseName },
+						);
+						throw new Error(
+							`Invalid database name '${databaseName}': must be lowercase with underscores (e.g., default, users_db)`,
+						);
+					}
+				}
+
+				logger.info("ploy.yaml: validated database bindings", {
+					bindings: Object.keys(config.db),
+				});
 			}
 
 			return config;

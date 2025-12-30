@@ -5,15 +5,15 @@ import { serve } from "@hono/node-server";
 import Database from "better-sqlite3";
 import { Hono } from "hono";
 
-interface D1Request {
-	projectId: string;
+interface DBRequest {
+	databaseId: string;
 	method: "prepare" | "exec" | "dump" | "batch";
 	query?: string;
 	params?: unknown[];
 	statements?: Array<{ query: string; params?: unknown[] }>;
 }
 
-interface D1Result<T = unknown> {
+interface DBResult<T = unknown> {
 	results: T[];
 	success: boolean;
 	meta: {
@@ -26,44 +26,44 @@ interface D1Result<T = unknown> {
 const dbCache = new Map<string, Database.Database>();
 
 function getStorageDir(): string {
-	return process.env.D1_STORAGE_DIR || "/tmp/ploy-d1-storage";
+	return process.env.DB_STORAGE_DIR || "/tmp/ploy-db-storage";
 }
 
-function getDatabasePath(projectId: string): string {
-	if (!projectId || projectId.includes("..") || projectId.includes("/")) {
-		throw new Error("Invalid projectId format");
+function getDatabasePath(databaseId: string): string {
+	if (!databaseId || databaseId.includes("..") || databaseId.includes("/")) {
+		throw new Error("Invalid databaseId format");
 	}
 
 	const baseDir = getStorageDir();
-	const projectDir = join(baseDir, "projects", projectId);
+	const databaseDir = join(baseDir, "databases", databaseId);
 
-	if (!existsSync(projectDir)) {
-		mkdirSync(projectDir, { recursive: true });
+	if (!existsSync(databaseDir)) {
+		mkdirSync(databaseDir, { recursive: true });
 	}
 
-	return join(projectDir, "default.db");
+	return join(databaseDir, "default.db");
 }
 
-function getDatabase(projectId: string): Database.Database {
-	if (!dbCache.has(projectId)) {
-		const dbPath = getDatabasePath(projectId);
+function getDatabase(databaseId: string): Database.Database {
+	if (!dbCache.has(databaseId)) {
+		const dbPath = getDatabasePath(databaseId);
 		const db = new Database(dbPath);
 
 		db.pragma("journal_mode = WAL");
 		db.pragma("synchronous = NORMAL");
 		db.pragma("foreign_keys = ON");
 
-		dbCache.set(projectId, db);
+		dbCache.set(databaseId, db);
 	}
 
-	return dbCache.get(projectId)!;
+	return dbCache.get(databaseId)!;
 }
 
 function executeQuery(
 	db: Database.Database,
 	query: string,
 	params?: unknown[],
-): D1Result {
+): DBResult {
 	const startTime = performance.now();
 	const stmt = db.prepare(query);
 
@@ -102,8 +102,8 @@ const app = new Hono();
 
 app.post("/", async (c) => {
 	try {
-		const req: D1Request = await c.req.json();
-		const db = getDatabase(req.projectId);
+		const req: DBRequest = await c.req.json();
+		const db = getDatabase(req.databaseId);
 
 		switch (req.method) {
 			case "prepare": {
@@ -147,7 +147,7 @@ app.post("/", async (c) => {
 		}
 	} catch (error) {
 		// eslint-disable-next-line no-console
-		console.error("D1 error:", error);
+		console.error("DB error:", error);
 		return c.json(
 			{
 				success: false,
@@ -158,11 +158,11 @@ app.post("/", async (c) => {
 	}
 });
 
-app.get("/", (c) => c.text("D1 Service OK"));
+app.get("/", (c) => c.text("DB Service OK"));
 
 const port = Number(process.env.PORT) || 4004;
 // eslint-disable-next-line no-console
-console.log(`D1 service starting on port ${port}`);
+console.log(`DB service starting on port ${port}`);
 
 serve({
 	port,

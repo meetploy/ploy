@@ -1,16 +1,19 @@
 import { fetchServerData } from "@/lib/server-api";
 
-import { D1NotEnabled } from "./_components/d1-not-enabled";
+import { DatabaseNotConfigured } from "./_components/d1-not-enabled";
 import { DatabasePageClient } from "./_components/database-page-client";
-
-interface Project {
-	id: string;
-	usesD1: boolean;
-}
 
 interface Organization {
 	id: string;
 	plan: string;
+}
+
+interface DatabaseBinding {
+	id: string;
+	bindingName: string;
+	databaseId: string;
+	databaseName: string;
+	region: string;
 }
 
 export default async function DatabasePage({
@@ -20,9 +23,9 @@ export default async function DatabasePage({
 }) {
 	const { orgId, projectId } = await params;
 
-	const projectData = await fetchServerData<{ project: Project }>(
+	const bindingsData = await fetchServerData<{ bindings: DatabaseBinding[] }>(
 		"GET",
-		"/projects/{id}",
+		"/projects/{id}/database-bindings",
 		{
 			params: {
 				path: {
@@ -32,8 +35,8 @@ export default async function DatabasePage({
 		},
 	);
 
-	if (!projectData?.project?.usesD1) {
-		return <D1NotEnabled />;
+	if (!bindingsData?.bindings || bindingsData.bindings.length === 0) {
+		return <DatabaseNotConfigured />;
 	}
 
 	const organizationData = await fetchServerData<{
@@ -52,6 +55,7 @@ export default async function DatabasePage({
 		<DatabasePageClient
 			projectId={projectId}
 			organizationPlan={organizationPlan}
+			bindings={bindingsData.bindings}
 		/>
 	);
 }
