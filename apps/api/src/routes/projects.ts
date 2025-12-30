@@ -58,6 +58,7 @@ const projectSchema = z.object({
 	outputDirectory: z.string().nullable(),
 	buildCommand: z.string().nullable(),
 	buildCommandInInstallBase: z.boolean(),
+	usesD1: z.boolean(),
 });
 
 const createProjectSchema = z.object({
