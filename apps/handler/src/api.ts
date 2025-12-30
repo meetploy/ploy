@@ -5,6 +5,7 @@ export interface ResolvedDeployment {
 	organizationId: string;
 	environmentVariables?: Record<string, string>;
 	usesD1?: boolean;
+	usesQueue?: boolean;
 }
 
 export async function resolveDeployment(

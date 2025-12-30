@@ -11,6 +11,90 @@ import { createToken } from "@/token.js";
 import type { ResolvedDeployment } from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
 
+// Queue runtime code bundled as a constant (from runtime/queue-runtime.ts)
+// This is inlined to avoid issues with import.meta.url in workerd context
+const QUEUE_RUNTIME_CODE = `export function initializeQueue(projectId, serviceUrl) {
+	return {
+		async send(queueName, payload, options = {}) {
+			const response = await fetch(serviceUrl + "/queue/send", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					projectId,
+					queueName,
+					payload,
+					delaySeconds: options.delaySeconds,
+				}),
+			});
+			if (!response.ok) {
+				const error = await response.text();
+				throw new Error("Queue send failed: " + error);
+			}
+			return response.json();
+		},
+		async sendBatch(queueName, messages) {
+			const response = await fetch(serviceUrl + "/queue/send-batch", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					projectId,
+					queueName,
+					messages,
+				}),
+			});
+			if (!response.ok) {
+				const error = await response.text();
+				throw new Error("Queue sendBatch failed: " + error);
+			}
+			return response.json();
+		},
+	};
+}
+
+export function initializeWorkflow(projectId, serviceUrl, getWorkflowDefinition) {
+	return {
+		async trigger(workflowName, input) {
+			const workflows = getWorkflowDefinition();
+			const workflow = workflows[workflowName];
+			if (!workflow) {
+				throw new Error('Workflow "' + workflowName + '" not defined');
+			}
+			const response = await fetch(serviceUrl + "/workflow/trigger", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					projectId,
+					workflowName,
+					input,
+					stepOrder: workflow.steps,
+				}),
+			});
+			if (!response.ok) {
+				const error = await response.text();
+				throw new Error("Workflow trigger failed: " + error);
+			}
+			return response.json();
+		},
+		async getExecution(executionId) {
+			const response = await fetch(serviceUrl + "/workflow/execution/" + executionId);
+			if (!response.ok) {
+				const error = await response.text();
+				throw new Error("Get execution failed: " + error);
+			}
+			return response.json();
+		},
+		async cancel(executionId) {
+			const response = await fetch(serviceUrl + "/workflow/cancel/" + executionId, {
+				method: "POST",
+			});
+			if (!response.ok) {
+				const error = await response.text();
+				throw new Error("Cancel execution failed: " + error);
+			}
+		},
+	};
+}`;
+
 // D1 runtime code bundled as a constant (from runtime/d1-runtime.ts)
 // This is inlined to avoid issues with import.meta.url in workerd context
 const D1_RUNTIME_CODE = `export function initializeD1(projectId, serviceUrl) {
@@ -141,6 +225,7 @@ interface Env {
 	s3: Fetcher;
 	internet: Fetcher;
 	d1: Fetcher;
+	queue: Fetcher;
 	primary: Fetcher;
 	tail: any;
 	memoryCache: {
@@ -400,33 +485,70 @@ export default {
 			const shouldInjectD1 =
 				currentRegion === d1PrimaryRegion && deployment.usesD1;
 
+			// Queue runtime injection
+			const shouldInjectQueue = deployment.usesQueue || false;
+
 			// eslint-disable-next-line no-console
 			console.log(
 				`[D1] shouldInjectD1=${shouldInjectD1}, currentRegion=${currentRegion}, d1PrimaryRegion=${d1PrimaryRegion}, deployment.usesD1=${deployment.usesD1}`,
 			);
 
-			if (shouldInjectD1) {
-				// eslint-disable-next-line no-console
-				console.log(`[D1] Injecting D1 runtime for project ${projectId}`);
-				// Read and add D1 runtime module
-				modules["__ploy_runtime/d1-runtime.js"] = { js: D1_RUNTIME_CODE };
+			// eslint-disable-next-line no-console
+			console.log(
+				`[Queue] shouldInjectQueue=${shouldInjectQueue}, deployment.usesQueue=${deployment.usesQueue}`,
+			);
 
-				// Create wrapper module that initializes D1 and wraps user's worker
+			const needsWrapper = shouldInjectD1 || shouldInjectQueue;
+
+			if (needsWrapper) {
+				// Add D1 runtime if needed
+				if (shouldInjectD1) {
+					// eslint-disable-next-line no-console
+					console.log(`[D1] Injecting D1 runtime for project ${projectId}`);
+					modules["__ploy_runtime/d1-runtime.js"] = { js: D1_RUNTIME_CODE };
+				}
+
+				// Add Queue runtime if needed
+				if (shouldInjectQueue) {
+					// eslint-disable-next-line no-console
+					console.log(
+						`[Queue] Injecting Queue runtime for project ${projectId}`,
+					);
+					modules["__ploy_runtime/queue-runtime.js"] = {
+						js: QUEUE_RUNTIME_CODE,
+					};
+				}
+
+				// Create wrapper module that initializes D1/Queue and wraps user's worker
 				const wrapperCode = `
-import { initializeD1 } from "./__ploy_runtime/d1-runtime.js";
+${shouldInjectD1 ? 'import { initializeD1 } from "./__ploy_runtime/d1-runtime.js";' : ""}
+${shouldInjectQueue ? 'import { initializeQueue, initializeWorkflow } from "./__ploy_runtime/queue-runtime.js";' : ""}
 import userWorkerModule from "./${workerKey}";
 
-// Initialize D1 with project configuration
-const __PLOY_DB = initializeD1("${projectId}", "http://d1/");
+${shouldInjectD1 ? `const __PLOY_DB = initializeD1("${projectId}", "http://d1/");` : ""}
+${shouldInjectQueue ? `const __PLOY_QUEUE = initializeQueue("${projectId}", "http://queue");` : ""}
+${shouldInjectQueue ? `const __PLOY_WORKFLOW = initializeWorkflow("${projectId}", "http://queue", () => userWorkerModule.workflows || {});` : ""}
 
 export default {
 	async fetch(request, env, ctx) {
-		// Inject DB into env for user code
-		env.DB = __PLOY_DB;
+		${shouldInjectD1 ? "env.DB = __PLOY_DB;" : ""}
+		${shouldInjectQueue ? "env.QUEUE = __PLOY_QUEUE;" : ""}
+		${shouldInjectQueue ? "env.WORKFLOW = __PLOY_WORKFLOW;" : ""}
 
-		// Call user's worker (handle both 2 and 3 parameter signatures)
 		return await userWorkerModule.fetch(request, env, ctx);
-	}
+	},
+
+	// Message handler - called by queue service to deliver messages
+	async message(event) {
+		if (typeof userWorkerModule.message !== 'function') {
+			throw new Error('No message handler defined in worker');
+		}
+		return await userWorkerModule.message(event);
+	},
+
+	// Expose workflows and steps for introspection by queue service
+	get workflows() { return userWorkerModule.workflows || {}; },
+	get steps() { return userWorkerModule.steps || {}; },
 };
 `.trim();
 
@@ -448,8 +570,8 @@ export default {
 				],
 
 				allowExperimental: true,
-				// Use wrapper as main module if D1 is injected, otherwise use user's worker directly
-				mainModule: shouldInjectD1 ? "__ploy_wrapper.js" : workerKey,
+				// Use wrapper as main module if any runtime is injected
+				mainModule: needsWrapper ? "__ploy_wrapper.js" : workerKey,
 
 				modules,
 
@@ -458,10 +580,9 @@ export default {
 					// Base AI URL and separate token for secure billing context
 					AI_URL: "http://ai/v1",
 					AI_TOKEN: await createToken(projectId, deploymentId),
-					// No need to inject DB - it's handled by the wrapper
 				},
 
-				// Outbound worker handles AI routing and internet access
+				// Outbound worker handles AI, D1, Queue routing and internet access
 				globalOutbound: env.outbound,
 
 				tails: [env.tail],

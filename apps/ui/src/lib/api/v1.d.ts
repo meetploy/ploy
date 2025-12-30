@@ -661,6 +661,7 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 usesD1: boolean;
+                                usesQueue: boolean;
                             };
                         };
                     };
@@ -770,6 +771,7 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 usesD1: boolean;
+                                usesQueue: boolean;
                             };
                         };
                     };
@@ -864,6 +866,7 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 usesD1: boolean;
+                                usesQueue: boolean;
                             };
                         };
                     };
@@ -957,6 +960,7 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 usesD1: boolean;
+                                usesQueue: boolean;
                             };
                         };
                     };
@@ -1050,6 +1054,7 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 usesD1: boolean;
+                                usesQueue: boolean;
                             };
                         };
                     };
@@ -1142,6 +1147,7 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 usesD1: boolean;
+                                usesQueue: boolean;
                             };
                         };
                     };
@@ -2392,6 +2398,7 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 usesD1: boolean;
+                                usesQueue: boolean;
                                 latestDeployment?: {
                                     id: string;
                                     /** @enum {string} */
@@ -3849,6 +3856,573 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/queue/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    queueName?: string;
+                    status?: "pending" | "processing" | "acknowledged" | "failed" | "dead_letter";
+                    limit?: number | null;
+                    offset?: number | null;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of messages */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            messages: {
+                                id: string;
+                                queueName: string;
+                                payload?: unknown;
+                                status: string;
+                                attempt: number;
+                                maxAttempts: number;
+                                lastError: string | null;
+                                createdAt: string;
+                                visibleAt: string;
+                            }[];
+                            total: number;
+                        };
+                    };
+                };
+                /** @description Queue not enabled */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/queue/messages/{messageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Message details */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: {
+                                id: string;
+                                queueName: string;
+                                payload?: unknown;
+                                status: string;
+                                attempt: number;
+                                maxAttempts: number;
+                                lastError: string | null;
+                                createdAt: string;
+                                visibleAt: string;
+                            };
+                            deliveries: {
+                                id: string;
+                                attempt: number;
+                                success: boolean | null;
+                                durationMs: number | null;
+                                errorMessage: string | null;
+                                createdAt: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/queue/messages/{messageId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Message retried */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/queue/dead-letter": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number | null;
+                    offset?: number | null;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Dead letter messages */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            messages: {
+                                id: string;
+                                queueName: string;
+                                payload?: unknown;
+                                attempt: number;
+                                lastError: string | null;
+                                deadLetteredAt: string | null;
+                                createdAt: string;
+                            }[];
+                            total: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/queue/dead-letter/{messageId}/requeue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    messageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Message requeued */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/queue/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Queue statistics */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            queues: {
+                                queueName: string;
+                                pending: number;
+                                processing: number;
+                                acknowledged: number;
+                                failed: number;
+                                deadLetter: number;
+                            }[];
+                            totals: {
+                                pending: number;
+                                processing: number;
+                                acknowledged: number;
+                                failed: number;
+                                deadLetter: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/workflow/executions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    workflowName?: string;
+                    status?: "pending" | "running" | "completed" | "failed" | "cancelled";
+                    limit?: number | null;
+                    offset?: number | null;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of workflow executions */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            executions: {
+                                id: string;
+                                workflowName: string;
+                                status: string;
+                                input?: unknown;
+                                output?: unknown;
+                                error: string | null;
+                                startedAt: string;
+                                completedAt: string | null;
+                            }[];
+                            total: number;
+                        };
+                    };
+                };
+                /** @description Queue not enabled */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/workflow/executions/{executionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    executionId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Execution details */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            execution: {
+                                id: string;
+                                workflowName: string;
+                                status: string;
+                                input?: unknown;
+                                output?: unknown;
+                                error: string | null;
+                                startedAt: string;
+                                completedAt: string | null;
+                            };
+                            steps: {
+                                id: string;
+                                stepIndex: number;
+                                stepName: string;
+                                status: string;
+                                input?: unknown;
+                                output?: unknown;
+                                error: string | null;
+                                startedAt: string;
+                                completedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/workflow/executions/{executionId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    executionId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Execution cancelled */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/workflow/executions/{executionId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    executionId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Execution retried */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            newExecutionId?: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/workflow/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Workflow statistics */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            workflows: {
+                                workflowName: string;
+                                pending: number;
+                                running: number;
+                                completed: number;
+                                failed: number;
+                                cancelled: number;
+                            }[];
+                            totals: {
+                                pending: number;
+                                running: number;
+                                completed: number;
+                                failed: number;
+                                cancelled: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;

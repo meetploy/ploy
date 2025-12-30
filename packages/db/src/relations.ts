@@ -61,6 +61,14 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.environmentVariable.projectId,
 		}),
+		queueMessages: r.many.queueMessage({
+			from: r.project.id,
+			to: r.queueMessage.projectId,
+		}),
+		workflowExecutions: r.many.workflowExecution({
+			from: r.project.id,
+			to: r.workflowExecution.projectId,
+		}),
 	},
 	passkey: {
 		user: r.one.user({
@@ -176,6 +184,42 @@ export const relations = defineRelations(schema, (r) => ({
 		user: r.one.user({
 			from: r.internalUsageLog.userId,
 			to: r.user.id,
+		}),
+	},
+	queueMessage: {
+		project: r.one.project({
+			from: r.queueMessage.projectId,
+			to: r.project.id,
+		}),
+		deliveries: r.many.queueMessageDelivery({
+			from: r.queueMessage.id,
+			to: r.queueMessageDelivery.messageId,
+		}),
+	},
+	queueMessageDelivery: {
+		message: r.one.queueMessage({
+			from: r.queueMessageDelivery.messageId,
+			to: r.queueMessage.id,
+		}),
+		deployment: r.one.deployment({
+			from: r.queueMessageDelivery.deploymentId,
+			to: r.deployment.id,
+		}),
+	},
+	workflowExecution: {
+		project: r.one.project({
+			from: r.workflowExecution.projectId,
+			to: r.project.id,
+		}),
+		stepExecutions: r.many.workflowStepExecution({
+			from: r.workflowExecution.id,
+			to: r.workflowStepExecution.workflowExecutionId,
+		}),
+	},
+	workflowStepExecution: {
+		workflowExecution: r.one.workflowExecution({
+			from: r.workflowStepExecution.workflowExecutionId,
+			to: r.workflowExecution.id,
 		}),
 	},
 }));

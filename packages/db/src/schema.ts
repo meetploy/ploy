@@ -104,6 +104,29 @@ export enum InvitationStatus {
 	REVOKED = "revoked",
 }
 
+export enum QueueMessageStatus {
+	PENDING = "pending",
+	PROCESSING = "processing",
+	ACKNOWLEDGED = "acknowledged",
+	FAILED = "failed",
+	DEAD_LETTER = "dead_letter",
+}
+
+export enum WorkflowExecutionStatus {
+	PENDING = "pending",
+	RUNNING = "running",
+	COMPLETED = "completed",
+	FAILED = "failed",
+	CANCELLED = "cancelled",
+}
+
+export enum WorkflowStepExecutionStatus {
+	PENDING = "pending",
+	RUNNING = "running",
+	COMPLETED = "completed",
+	FAILED = "failed",
+}
+
 export const InternalUsageKind = {
 	AI_SQL: "ai_sql",
 } as const;
@@ -161,6 +184,18 @@ export const organizationRoleEnum = pgEnum(
 export const invitationStatusEnum = pgEnum(
 	"invitation_status",
 	enumToPgEnum(InvitationStatus),
+);
+export const queueMessageStatusEnum = pgEnum(
+	"queue_message_status",
+	enumToPgEnum(QueueMessageStatus),
+);
+export const workflowExecutionStatusEnum = pgEnum(
+	"workflow_execution_status",
+	enumToPgEnum(WorkflowExecutionStatus),
+);
+export const workflowStepExecutionStatusEnum = pgEnum(
+	"workflow_step_execution_status",
+	enumToPgEnum(WorkflowStepExecutionStatus),
 );
 
 export const lock = pgTable("lock", {
@@ -309,6 +344,7 @@ export const project = pgTable(
 		buildCommand: text(),
 		buildCommandInInstallBase: boolean().notNull().default(false),
 		usesD1: boolean().notNull().default(false),
+		usesQueue: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -731,4 +767,123 @@ export const environmentVariable = pgTable(
 			.default(EnvironmentVariableKind.PLAINTEXT),
 	},
 	(table) => [index("environment_variable_project_id_idx").on(table.projectId)],
+);
+
+export const queueMessage = pgTable(
+	"queue_message",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		queueName: text().notNull(),
+		payload: jsonb().notNull(),
+		status: queueMessageStatusEnum()
+			.notNull()
+			.default(QueueMessageStatus.PENDING),
+		visibleAt: timestamp().notNull().defaultNow(),
+		attempt: integer().notNull().default(0),
+		maxAttempts: integer().notNull().default(3),
+		lastError: text(),
+		acknowledgedAt: timestamp(),
+		deadLetteredAt: timestamp(),
+	},
+	(table) => [
+		index("queue_message_project_id_idx").on(table.projectId),
+		index("queue_message_project_queue_idx").on(
+			table.projectId,
+			table.queueName,
+		),
+		index("queue_message_status_visible_idx").on(table.status, table.visibleAt),
+		index("queue_message_created_at_idx").on(table.createdAt),
+	],
+);
+
+export const queueMessageDelivery = pgTable(
+	"queue_message_delivery",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		messageId: text()
+			.notNull()
+			.references(() => queueMessage.id, { onDelete: "cascade" }),
+		deploymentId: text().references(() => deployment.id, {
+			onDelete: "set null",
+		}),
+		attempt: integer().notNull(),
+		success: boolean(),
+		durationMs: integer(),
+		errorMessage: text(),
+	},
+	(table) => [
+		index("queue_message_delivery_message_idx").on(table.messageId),
+		index("queue_message_delivery_created_at_idx").on(table.createdAt),
+	],
+);
+
+export const workflowExecution = pgTable(
+	"workflow_execution",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		workflowName: text().notNull(),
+		status: workflowExecutionStatusEnum()
+			.notNull()
+			.default(WorkflowExecutionStatus.PENDING),
+		stepOrder: jsonb().notNull(),
+		currentStepIndex: integer().notNull().default(0),
+		input: jsonb(),
+		output: jsonb(),
+		errorMessage: text(),
+		startedAt: timestamp(),
+		completedAt: timestamp(),
+	},
+	(table) => [
+		index("workflow_execution_project_idx").on(table.projectId),
+		index("workflow_execution_status_idx").on(table.status),
+		index("workflow_execution_created_at_idx").on(table.createdAt),
+	],
+);
+
+export const workflowStepExecution = pgTable(
+	"workflow_step_execution",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		workflowExecutionId: text()
+			.notNull()
+			.references(() => workflowExecution.id, { onDelete: "cascade" }),
+		stepName: text().notNull(),
+		stepIndex: integer().notNull(),
+		status: workflowStepExecutionStatusEnum()
+			.notNull()
+			.default(WorkflowStepExecutionStatus.PENDING),
+		input: jsonb(),
+		output: jsonb(),
+		errorMessage: text(),
+		durationMs: integer(),
+		startedAt: timestamp(),
+		completedAt: timestamp(),
+		idempotencyKey: text().notNull().unique(),
+	},
+	(table) => [
+		index("workflow_step_execution_exec_idx").on(table.workflowExecutionId),
+		index("workflow_step_execution_status_idx").on(table.status),
+	],
 );
