@@ -10,6 +10,7 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 
 import { useUser } from "@/hooks/useUser";
+import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAuth } from "@/lib/auth-client";
 import { Button } from "@/lib/components/button";
 import {
@@ -95,12 +96,19 @@ export default function Signup() {
 						const data = await response.json();
 						setInvitationEmail(data.invitation.email);
 						signupForm.setValue("email", data.invitation.email);
-						// Set cookie for org invitation
-						document.cookie = `ploy_org_invitation=${invitationToken}; path=/; max-age=3600; SameSite=Lax`;
+						// Set cookie for org invitation on server
+						await setOrgInvitationCookie(invitationToken);
 						setHasValidInviteCode(true);
 					}
-				} catch {
-					// Invitation might be invalid, continue with normal signup
+				} catch (error) {
+					console.error("Failed to load invitation details", error);
+					// Invitation might be invalid, show feedback and continue with normal signup
+					toast({
+						variant: "destructive",
+						title: "Unable to load invitation",
+						description:
+							"Your invitation link may be invalid or expired. You can still sign up normally.",
+					});
 				}
 			})();
 		}

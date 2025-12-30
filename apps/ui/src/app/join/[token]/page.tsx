@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { useUser } from "@/hooks/useUser";
+import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAuth } from "@/lib/auth-client";
 import { Button } from "@/lib/components/button";
 import {
@@ -124,10 +125,10 @@ export default function JoinPage() {
 	}
 
 	async function handleGitHubSignIn() {
-		// Set the org invitation cookie before redirecting
-		document.cookie = `ploy_org_invitation=${token}; path=/; max-age=3600; SameSite=Lax`;
 		setIsGitHubLoading(true);
 		try {
+			// Set the org invitation cookie on the server before redirecting
+			await setOrgInvitationCookie(token);
 			await signIn.social({
 				provider: "github",
 				callbackURL: `/join/${token}`,
