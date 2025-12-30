@@ -174,6 +174,11 @@ export default function Signup() {
 					title: "Account created",
 					description: "Please check your email to verify your account.",
 				});
+				// Redirect to dashboard - the useUser hook will handle the redirect
+				// but we trigger it immediately for invited users
+				if (invitationEmail) {
+					window.location.href = "/dashboard";
+				}
 			}
 		} catch (error: unknown) {
 			toast({
