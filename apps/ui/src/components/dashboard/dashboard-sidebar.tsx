@@ -5,6 +5,7 @@ import {
 	ChevronUp,
 	ComputerIcon,
 	CreditCard,
+	Database,
 	ExternalLink,
 	FolderKanban,
 	GitCommit,
@@ -88,6 +89,11 @@ const PROJECT_NAVIGATION = [
 		href: "logs",
 		label: "Logs",
 		icon: ScrollText,
+	},
+	{
+		href: "database",
+		label: "Database",
+		icon: Database,
 	},
 ] as const;
 

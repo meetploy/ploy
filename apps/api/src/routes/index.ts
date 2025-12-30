@@ -4,6 +4,7 @@ import { apiAuth as auth } from "@/auth/config.js";
 
 import billing from "./billing.js";
 import customDomains from "./custom-domains.js";
+import d1 from "./d1.js";
 import { deployments } from "./deployments.js";
 import environmentVariables from "./environment-variables.js";
 import { github } from "./github.js";
@@ -43,3 +44,4 @@ routes.route("/invite-codes", inviteCodes);
 routes.route("/custom-domains", customDomains);
 routes.route("/environment-variables", environmentVariables);
 routes.route("/billing", billing);
+routes.route("/projects", d1);
