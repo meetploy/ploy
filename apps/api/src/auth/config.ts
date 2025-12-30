@@ -8,7 +8,9 @@ import { passkey } from "better-auth/plugins/passkey";
 import { Redis } from "ioredis";
 import nodemailer from "nodemailer";
 
-import { db, eq, OrganizationRole, tables } from "@ploy/db";
+import { sendPasswordReset } from "@/utils/email.js";
+
+import { db, eq, InvitationStatus, OrganizationRole, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 const apiUrl = process.env.API_URL || "http://localhost:4002";
@@ -421,6 +423,15 @@ const authConfig = {
 	},
 	emailAndPassword: {
 		enabled: true,
+		sendResetPassword: async ({
+			user,
+			token,
+		}: {
+			user: { email: string };
+			token: string;
+		}) => {
+			await sendPasswordReset({ email: user.email, token });
+		},
 	},
 	baseURL: normalizedApiUrl,
 };
@@ -574,8 +585,39 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 					);
 				}
 
-				// Check for invite code cookie
+				// Check for org invitation token (bypasses platform invite code)
 				const cookieHeader = ctx.headers?.get("cookie");
+				const orgInvitationToken = cookieHeader
+					?.split(";")
+					.map((c) => c.trim())
+					.find((c) => c.startsWith("ploy_org_invitation="))
+					?.split("=")[1];
+
+				if (orgInvitationToken) {
+					// Validate org invitation token
+					const orgInvitation = await db.query.organizationInvitation.findFirst(
+						{
+							where: {
+								token: orgInvitationToken,
+								status: InvitationStatus.PENDING,
+							},
+						},
+					);
+
+					if (orgInvitation && orgInvitation.expiresAt > new Date()) {
+						logger.info(
+							"Signup with org invitation token - bypassing platform invite code",
+							{
+								ip: ipAddress,
+								invitationId: orgInvitation.id,
+							},
+						);
+						// Valid org invitation - allow signup without platform invite code
+						return;
+					}
+				}
+
+				// Check for platform invite code cookie
 				const inviteCode = cookieHeader
 					?.split(";")
 					.map((c) => c.trim())
@@ -662,6 +704,81 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 			if (newSession?.user) {
 				const userId = newSession.user.id;
 
+				// Check for org invitation token first
+				const cookieHeader = ctx.headers?.get("cookie");
+				const orgInvitationToken = cookieHeader
+					?.split(";")
+					.map((c) => c.trim())
+					.find((c) => c.startsWith("ploy_org_invitation="))
+					?.split("=")[1];
+
+				if (orgInvitationToken) {
+					const orgInvitation = await db.query.organizationInvitation.findFirst(
+						{
+							where: {
+								token: orgInvitationToken,
+								status: InvitationStatus.PENDING,
+							},
+						},
+					);
+
+					if (orgInvitation && orgInvitation.expiresAt > new Date()) {
+						// Check if user is already a member
+						const existingMember = await db.query.userOrganization.findFirst({
+							where: {
+								userId,
+								organizationId: orgInvitation.organizationId,
+							},
+						});
+
+						if (!existingMember) {
+							// Accept the invitation
+							await db.transaction(async (tx) => {
+								// For self-hosted installations, automatically verify the user's email
+								if (!isHosted) {
+									await tx
+										.update(tables.user)
+										.set({ emailVerified: true })
+										.where(eq(tables.user.id, userId));
+								}
+
+								// Add user to organization
+								await tx.insert(tables.userOrganization).values({
+									userId,
+									organizationId: orgInvitation.organizationId,
+									role: orgInvitation.role,
+								});
+
+								// Mark invitation as accepted
+								await tx
+									.update(tables.organizationInvitation)
+									.set({
+										status: InvitationStatus.ACCEPTED,
+										acceptedAt: new Date(),
+										acceptedByUserId: userId,
+									})
+									.where(
+										eq(tables.organizationInvitation.id, orgInvitation.id),
+									);
+
+								// Mark onboarding as completed for invited users
+								await tx
+									.update(tables.user)
+									.set({ onboardingCompleted: true })
+									.where(eq(tables.user.id, userId));
+
+								logger.info("Organization invitation accepted via signup", {
+									userId,
+									invitationId: orgInvitation.id,
+									organizationId: orgInvitation.organizationId,
+								});
+							});
+						}
+						// User already handled via org invitation, skip platform invite code logic
+						return;
+					}
+				}
+
 				// Check if user already has any organizations
 				const existingOrgs = await db.query.userOrganization.findFirst({
 					where: {
@@ -671,8 +788,7 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 
 				// Only process if user has no organizations
 				if (!existingOrgs) {
-					// Check for invite code
-					const cookieHeader = ctx.headers?.get("cookie");
+					// Check for platform invite code
 					const inviteCode = cookieHeader
 						?.split(";")
 						.map((c) => c.trim())

@@ -65,6 +65,11 @@ export function WelcomeStep() {
 								<li>Select or create a repository for your first project</li>
 								<li>Get you ready to start deploying</li>
 							</ul>
+							<p className="mt-3 text-xs text-muted-foreground">
+								GitHub connection is required to create and deploy projects. You
+								can skip this step and connect GitHub later from your dashboard
+								settings.
+							</p>
 						</div>
 					</CardContent>
 				</Card>

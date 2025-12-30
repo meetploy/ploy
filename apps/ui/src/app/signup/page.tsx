@@ -10,6 +10,7 @@ import { useForm } from "react-hook-form";
 import { z } from "zod";
 
 import { useUser } from "@/hooks/useUser";
+import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAuth } from "@/lib/auth-client";
 import { Button } from "@/lib/components/button";
 import {
@@ -28,12 +29,28 @@ const inviteCodeFormSchema = z.object({
 	inviteCode: z.string().min(1, { message: "Invite code is required" }),
 });
 
+const signupFormSchema = z
+	.object({
+		name: z.string().min(1, { message: "Name is required" }),
+		email: z.string().email({ message: "Please enter a valid email address" }),
+		password: z
+			.string()
+			.min(8, { message: "Password must be at least 8 characters" }),
+		confirmPassword: z.string(),
+	})
+	.refine((data) => data.password === data.confirmPassword, {
+		message: "Passwords do not match",
+		path: ["confirmPassword"],
+	});
+
 export default function Signup() {
 	const searchParams = useSearchParams();
 	const posthog = usePostHog();
 	const [isLoading, setIsLoading] = useState(false);
+	const [isGitHubLoading, setIsGitHubLoading] = useState(false);
 	const [hasValidInviteCode, setHasValidInviteCode] = useState(false);
-	const { signIn } = useAuth();
+	const [invitationEmail, setInvitationEmail] = useState<string | null>(null);
+	const { signIn, signUp } = useAuth();
 	const config = useAppConfig();
 
 	// Redirect to dashboard if already authenticated
@@ -54,9 +71,52 @@ export default function Signup() {
 		},
 	});
 
+	const signupForm = useForm<z.infer<typeof signupFormSchema>>({
+		resolver: zodResolver(signupFormSchema),
+		defaultValues: {
+			name: "",
+			email: "",
+			password: "",
+			confirmPassword: "",
+		},
+	});
+
+	// Check for invitation token in URL
+	useEffect(() => {
+		const invitationToken = searchParams.get("invitation");
+		if (invitationToken) {
+			// Fetch invitation details and set cookie
+			void (async () => {
+				try {
+					const response = await fetch(
+						`${config.apiUrl}/invitations/${invitationToken}`,
+						{ credentials: "include" },
+					);
+					if (response.ok) {
+						const data = await response.json();
+						setInvitationEmail(data.invitation.email);
+						signupForm.setValue("email", data.invitation.email);
+						// Set cookie for org invitation on server
+						await setOrgInvitationCookie(invitationToken);
+						setHasValidInviteCode(true);
+					}
+				} catch (error) {
+					console.error("Failed to load invitation details", error);
+					// Invitation might be invalid, show feedback and continue with normal signup
+					toast({
+						variant: "destructive",
+						title: "Unable to load invitation",
+						description:
+							"Your invitation link may be invalid or expired. You can still sign up normally.",
+					});
+				}
+			})();
+		}
+	}, [searchParams, config.apiUrl, signupForm]);
+
 	useEffect(() => {
 		const codeParam = searchParams.get("code");
-		if (codeParam) {
+		if (codeParam && !searchParams.get("invitation")) {
 			inviteCodeForm.setValue("inviteCode", codeParam);
 			void handleInviteCodeSubmit({ inviteCode: codeParam });
 		}
@@ -101,8 +161,45 @@ export default function Signup() {
 		}
 	}
 
-	async function handleGitHubSignUp() {
+	async function handleEmailSignUp(values: z.infer<typeof signupFormSchema>) {
 		setIsLoading(true);
+		try {
+			const result = await signUp.email({
+				name: values.name,
+				email: values.email,
+				password: values.password,
+				callbackURL: config.authCallbackUrl,
+			});
+
+			if (result.error) {
+				toast({
+					title: result.error.message || "Failed to create account",
+					variant: "destructive",
+				});
+			} else {
+				posthog.capture("user_signed_up", { method: "email" });
+				toast({
+					title: "Account created",
+					description: "Please check your email to verify your account.",
+				});
+				// Redirect to dashboard - the useUser hook will handle the redirect
+				// but we trigger it immediately for invited users
+				if (invitationEmail) {
+					window.location.href = "/dashboard";
+				}
+			}
+		} catch (error: unknown) {
+			toast({
+				title: (error as Error)?.message || "Failed to create account",
+				variant: "destructive",
+			});
+		} finally {
+			setIsLoading(false);
+		}
+	}
+
+	async function handleGitHubSignUp() {
+		setIsGitHubLoading(true);
 		try {
 			await signIn.social({
 				provider: "github",
@@ -115,7 +212,7 @@ export default function Signup() {
 				variant: "destructive",
 			});
 		} finally {
-			setIsLoading(false);
+			setIsGitHubLoading(false);
 		}
 	}
 
@@ -128,7 +225,7 @@ export default function Signup() {
 					</h1>
 					<p className="text-sm text-muted-foreground">
 						{hasValidInviteCode
-							? "Sign up with GitHub to create your account"
+							? "Enter your details to create your account"
 							: "Enter your invite code to get started"}
 					</p>
 				</div>
@@ -169,24 +266,126 @@ export default function Signup() {
 						</form>
 					</Form>
 				) : (
-					<Button
-						onClick={handleGitHubSignUp}
-						variant="outline"
-						className="w-full"
-						disabled={isLoading}
-					>
-						{isLoading ? (
-							<>
+					<>
+						<Form {...signupForm}>
+							<form
+								onSubmit={signupForm.handleSubmit(handleEmailSignUp)}
+								className="space-y-4"
+							>
+								<FormField
+									control={signupForm.control}
+									name="name"
+									render={({ field }) => (
+										<FormItem>
+											<FormLabel>Name</FormLabel>
+											<FormControl>
+												<Input
+													placeholder="Your name"
+													autoComplete="name"
+													{...field}
+												/>
+											</FormControl>
+											<FormMessage />
+										</FormItem>
+									)}
+								/>
+								<FormField
+									control={signupForm.control}
+									name="email"
+									render={({ field }) => (
+										<FormItem>
+											<FormLabel>Email</FormLabel>
+											<FormControl>
+												<Input
+													type="email"
+													placeholder="you@example.com"
+													autoComplete="email"
+													disabled={!!invitationEmail}
+													{...field}
+												/>
+											</FormControl>
+											<FormMessage />
+										</FormItem>
+									)}
+								/>
+								<FormField
+									control={signupForm.control}
+									name="password"
+									render={({ field }) => (
+										<FormItem>
+											<FormLabel>Password</FormLabel>
+											<FormControl>
+												<Input
+													type="password"
+													placeholder="At least 8 characters"
+													autoComplete="new-password"
+													{...field}
+												/>
+											</FormControl>
+											<FormMessage />
+										</FormItem>
+									)}
+								/>
+								<FormField
+									control={signupForm.control}
+									name="confirmPassword"
+									render={({ field }) => (
+										<FormItem>
+											<FormLabel>Confirm Password</FormLabel>
+											<FormControl>
+												<Input
+													type="password"
+													placeholder="Confirm your password"
+													autoComplete="new-password"
+													{...field}
+												/>
+											</FormControl>
+											<FormMessage />
+										</FormItem>
+									)}
+								/>
+								<Button
+									type="submit"
+									className="w-full"
+									disabled={isLoading || isGitHubLoading}
+								>
+									{isLoading ? (
+										<>
+											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+											Creating account...
+										</>
+									) : (
+										"Create account"
+									)}
+								</Button>
+							</form>
+						</Form>
+
+						<div className="relative">
+							<div className="absolute inset-0 flex items-center">
+								<span className="w-full border-t" />
+							</div>
+							<div className="relative flex justify-center text-xs uppercase">
+								<span className="bg-background px-2 text-muted-foreground">
+									Or continue with
+								</span>
+							</div>
+						</div>
+
+						<Button
+							onClick={handleGitHubSignUp}
+							variant="outline"
+							className="w-full"
+							disabled={isLoading || isGitHubLoading}
+						>
+							{isGitHubLoading ? (
 								<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-								Signing up with GitHub...
-							</>
-						) : (
-							<>
+							) : (
 								<Github className="mr-2 h-4 w-4" />
-								Sign up with GitHub
-							</>
-						)}
-					</Button>
+							)}
+							Sign up with GitHub
+						</Button>
+					</>
 				)}
 
 				<p className="px-8 text-center text-sm text-muted-foreground">

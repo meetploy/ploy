@@ -21,6 +21,10 @@ export const relations = defineRelations(schema, (r) => ({
 	organization: {
 		userOrganizations: r.many.userOrganization(),
 		projects: r.many.project(),
+		invitations: r.many.organizationInvitation({
+			from: r.organization.id,
+			to: r.organizationInvitation.organizationId,
+		}),
 	},
 	userOrganization: {
 		user: r.one.user({
@@ -144,6 +148,20 @@ export const relations = defineRelations(schema, (r) => ({
 		project: r.one.project({
 			from: r.environmentVariable.projectId,
 			to: r.project.id,
+		}),
+	},
+	organizationInvitation: {
+		organization: r.one.organization({
+			from: r.organizationInvitation.organizationId,
+			to: r.organization.id,
+		}),
+		invitedBy: r.one.user({
+			from: r.organizationInvitation.invitedById,
+			to: r.user.id,
+		}),
+		acceptedByUser: r.one.user({
+			from: r.organizationInvitation.acceptedByUserId,
+			to: r.user.id,
 		}),
 	},
 }));

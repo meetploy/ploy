@@ -97,6 +97,13 @@ export enum OrganizationRole {
 	VIEWER = "viewer",
 }
 
+export enum InvitationStatus {
+	PENDING = "pending",
+	ACCEPTED = "accepted",
+	EXPIRED = "expired",
+	REVOKED = "revoked",
+}
+
 export const organizationStatusEnum = pgEnum(
 	"organization_status",
 	enumToPgEnum(OrganizationStatus),
@@ -144,6 +151,10 @@ export const environmentVariableKindEnum = pgEnum(
 export const organizationRoleEnum = pgEnum(
 	"organization_role",
 	enumToPgEnum(OrganizationRole),
+);
+export const invitationStatusEnum = pgEnum(
+	"invitation_status",
+	enumToPgEnum(InvitationStatus),
 );
 
 export const lock = pgTable("lock", {
@@ -526,6 +537,39 @@ export const inviteCodeUsage = pgTable(
 	(table) => [
 		index("invite_code_usage_invite_code_id_idx").on(table.inviteCodeId),
 		index("invite_code_usage_user_id_idx").on(table.userId),
+	],
+);
+
+export const organizationInvitation = pgTable(
+	"organization_invitation",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		email: text().notNull(),
+		role: organizationRoleEnum().notNull().default(OrganizationRole.DEVELOPER),
+		token: text().notNull().unique(),
+		invitedById: text()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		status: invitationStatusEnum().notNull().default(InvitationStatus.PENDING),
+		expiresAt: timestamp().notNull(),
+		acceptedAt: timestamp(),
+		acceptedByUserId: text().references(() => user.id, {
+			onDelete: "set null",
+		}),
+	},
+	(table) => [
+		index("organization_invitation_org_id_idx").on(table.organizationId),
+		index("organization_invitation_email_idx").on(table.email),
+		index("organization_invitation_token_idx").on(table.token),
+		index("organization_invitation_status_idx").on(table.status),
 	],
 );
 
