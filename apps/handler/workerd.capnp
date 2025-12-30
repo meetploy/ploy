@@ -6,6 +6,11 @@ const config :Workerd.Config = (
     (name = "log", worker = .logWorker),
     (name = "ai", worker = .aiWorker),
     (name = "outbound", worker = .outboundWorker),
+    (name = "d1",
+      external = (
+        http = ()
+      )
+    ),
     (name = "internet",
       network = (
         allow = ["public"],
@@ -18,6 +23,11 @@ const config :Workerd.Config = (
       )
     ),
     (name = "s3",
+      external = (
+        http = ()
+      )
+    ),
+    (name = "primary",
       external = (
         http = ()
       )
@@ -52,6 +62,8 @@ const worker :Workerd.Worker = (
     (name = "outbound", service = "outbound"),
     (name = "s3", service = "s3"),
     (name = "internet", service = "internet"),
+    (name = "d1", service = "d1"),
+    (name = "primary", service = "primary"),
     (name = "tail", service = "log"),
     (name = "memoryCache", memoryCache = (
       id = "deployment-cache",
@@ -65,7 +77,10 @@ const worker :Workerd.Worker = (
     (name = "S3_ENDPOINT", fromEnvironment = "S3_ENDPOINT"),
     (name = "S3_REGION", fromEnvironment = "S3_REGION"),
     (name = "S3_ACCESS_KEY_ID", fromEnvironment = "S3_ACCESS_KEY_ID"),
-    (name = "S3_SECRET_ACCESS_KEY", fromEnvironment = "S3_SECRET_ACCESS_KEY")
+    (name = "S3_SECRET_ACCESS_KEY", fromEnvironment = "S3_SECRET_ACCESS_KEY"),
+    (name = "D1_STORAGE_DIR", fromEnvironment = "D1_STORAGE_DIR"),
+    (name = "REGION", fromEnvironment = "REGION"),
+    (name = "D1_PRIMARY_REGION", fromEnvironment = "D1_PRIMARY_REGION")
   ],
   tails = ["log"]
 );
@@ -97,6 +112,8 @@ const outboundWorker :Workerd.Worker = (
   compatibilityDate = "2025-09-15",
   bindings = [
     (name = "ai", service = "ai"),
+    (name = "d1", service = "d1"),
     (name = "internet", service = "internet")
   ]
 );
+

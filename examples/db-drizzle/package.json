@@ -1,0 +1,12 @@
+{
+	"name": "db-drizzle",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"drizzle-orm": "^0.38.3"
+	},
+	"devDependencies": {
+		"@cloudflare/workers-types": "^4.20250620.0",
+		"wrangler": "4.45.1"
+	}
+}

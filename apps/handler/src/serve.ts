@@ -11,6 +11,117 @@ import { createToken } from "@/token.js";
 import type { ResolvedDeployment } from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
 
+// D1 runtime code bundled as a constant (from runtime/d1-runtime.ts)
+// This is inlined to avoid issues with import.meta.url in workerd context
+const D1_RUNTIME_CODE = `export function initializeD1(projectId, serviceUrl) {
+	return {
+		prepare(query) {
+			let boundParams = [];
+			return {
+				bind(...values) {
+					boundParams = values;
+					return this;
+				},
+				async run() {
+					const response = await fetch(serviceUrl, {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							projectId,
+							method: "prepare",
+							query,
+							params: boundParams,
+						}),
+					});
+					if (!response.ok) {
+						const errorText = await response.text();
+						throw new Error(\`D1 query failed: \${errorText}\`);
+					}
+					return await response.json();
+				},
+				async all() {
+					return await this.run();
+				},
+				async first(colName) {
+					const result = await this.run();
+					if (result.results.length === 0) {
+						return null;
+					}
+					const firstRow = result.results[0];
+					if (colName) {
+						return firstRow[colName] ?? null;
+					}
+					return firstRow;
+				},
+				async raw(options) {
+					const result = await this.run();
+					const rows = result.results;
+					if (rows.length === 0) {
+						return [];
+					}
+					const keys = Object.keys(rows[0]);
+					const arrayRows = rows.map((row) => keys.map((key) => row[key]));
+					if (options?.columnNames) {
+						return [keys, ...arrayRows];
+					}
+					return arrayRows;
+				},
+			};
+		},
+		async dump() {
+			const response = await fetch(serviceUrl, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					projectId,
+					method: "dump",
+				}),
+			});
+			if (!response.ok) {
+				throw new Error(\`D1 dump failed: \${response.statusText}\`);
+			}
+			return await response.arrayBuffer();
+		},
+		async batch(statements) {
+			const stmts = [];
+			for (const stmt of statements) {
+				const stmtData = stmt.__d1_data;
+				if (stmtData) {
+					stmts.push(stmtData);
+				}
+			}
+			const response = await fetch(serviceUrl, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					projectId,
+					method: "batch",
+					statements: stmts,
+				}),
+			});
+			if (!response.ok) {
+				throw new Error(\`D1 batch failed: \${response.statusText}\`);
+			}
+			return await response.json();
+		},
+		async exec(query) {
+			const response = await fetch(serviceUrl, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					projectId,
+					method: "exec",
+					query,
+				}),
+			});
+			if (!response.ok) {
+				throw new Error(\`D1 exec failed: \${response.statusText}\`);
+			}
+			return await response.json();
+		},
+	};
+}`;
+
 interface CachedValue<T> {
 	value: T;
 	expiration: number;
@@ -29,6 +140,8 @@ interface Env {
 	outbound: Fetcher;
 	s3: Fetcher;
 	internet: Fetcher;
+	d1: Fetcher;
+	primary: Fetcher;
 	tail: any;
 	memoryCache: {
 		read: <T>(
@@ -41,6 +154,9 @@ interface Env {
 	S3_REGION?: string;
 	S3_ACCESS_KEY_ID?: string;
 	S3_SECRET_ACCESS_KEY?: string;
+	D1_STORAGE_DIR?: string;
+	REGION?: string;
+	D1_PRIMARY_REGION?: string;
 }
 
 interface WorkerConfig {
@@ -136,6 +252,23 @@ export default {
 			deployment;
 		let id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
+
+		// Region-based routing for D1 databases
+		const currentRegion = env.REGION || "us-central1";
+		const d1PrimaryRegion = env.D1_PRIMARY_REGION || "us-central1";
+
+		// Check if this deployment uses D1
+		const usesD1 = deployment.usesD1 || false;
+
+		// Forward to primary region if deployment uses D1 and we're not in primary region
+		if (usesD1 && currentRegion !== d1PrimaryRegion) {
+			// Forward entire request to primary region
+			return await env.primary.fetch(event.url, {
+				method: event.method,
+				headers: event.headers,
+				body: event.body,
+			});
+		}
 
 		// For static projects, serve files directly from the assets directory
 		if (projectKind === "static") {
@@ -263,6 +396,43 @@ export default {
 				throw new Error("Bundled worker.js or index.js not found in modules");
 			}
 
+			// Only inject D1 runtime if in primary region and deployment uses D1
+			const shouldInjectD1 =
+				currentRegion === d1PrimaryRegion && deployment.usesD1;
+
+			// eslint-disable-next-line no-console
+			console.log(
+				`[D1] shouldInjectD1=${shouldInjectD1}, currentRegion=${currentRegion}, d1PrimaryRegion=${d1PrimaryRegion}, deployment.usesD1=${deployment.usesD1}`,
+			);
+
+			if (shouldInjectD1) {
+				// eslint-disable-next-line no-console
+				console.log(`[D1] Injecting D1 runtime for project ${projectId}`);
+				// Read and add D1 runtime module
+				modules["__ploy_runtime/d1-runtime.js"] = { js: D1_RUNTIME_CODE };
+
+				// Create wrapper module that initializes D1 and wraps user's worker
+				const wrapperCode = `
+import { initializeD1 } from "./__ploy_runtime/d1-runtime.js";
+import userWorkerModule from "./${workerKey}";
+
+// Initialize D1 with project configuration
+const __PLOY_DB = initializeD1("${projectId}", "http://d1/");
+
+export default {
+	async fetch(request, env, ctx) {
+		// Inject DB into env for user code
+		env.DB = __PLOY_DB;
+
+		// Call user's worker (handle both 2 and 3 parameter signatures)
+		return await userWorkerModule.fetch(request, env, ctx);
+	}
+};
+`.trim();
+
+				modules["__ploy_wrapper.js"] = { js: wrapperCode };
+			}
+
 			return {
 				compatibilityDate: "2025-09-15",
 				compatibilityFlags: [
@@ -278,7 +448,8 @@ export default {
 				],
 
 				allowExperimental: true,
-				mainModule: workerKey,
+				// Use wrapper as main module if D1 is injected, otherwise use user's worker directly
+				mainModule: shouldInjectD1 ? "__ploy_wrapper.js" : workerKey,
 
 				modules,
 
@@ -287,6 +458,7 @@ export default {
 					// Base AI URL and separate token for secure billing context
 					AI_URL: "http://ai/v1",
 					AI_TOKEN: await createToken(projectId, deploymentId),
+					// No need to inject DB - it's handled by the wrapper
 				},
 
 				// Outbound worker handles AI routing and internet access

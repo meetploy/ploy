@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gpg \
     gpg-agent \
     python3 \
+    python3-pip \
     build-essential \
     && rm -rf /var/lib/apt/lists/* \
     && /usr/bin/tini --version
@@ -117,6 +118,15 @@ COPY --parents apps/**/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker... install --frozen-lockfile
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=worker
+
+# Builder for DB Service
+FROM base-builder AS db-builder
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --parents packages/**/package.json .
+COPY --parents apps/**/package.json .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=db... install --frozen-lockfile
+COPY . .
+RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=db
 
 FROM debian:12-slim AS runtime
 
@@ -232,7 +242,7 @@ ENV NODE_ENV=production
 ENV INTERNAL_HOST=ploy-internal.default.svc.cluster.local
 ENV INTERNAL_PORT=80
 EXPOSE 8080
-CMD sh -c 'RESOLVED_IP=$(getent ahostsv4 "$INTERNAL_HOST" | head -n1 | awk "{print \$1}") && echo "Resolved $INTERNAL_HOST to $RESOLVED_IP" && node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=${RESOLVED_IP}:${INTERNAL_PORT} --external-addr s3=${S3_URL:-localhost:9000}'
+CMD sh -c 'RESOLVED_IP=$(getent ahostsv4 "$INTERNAL_HOST" | head -n1 | awk "{print \$1}") && echo "Resolved $INTERNAL_HOST to $RESOLVED_IP" && node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=${RESOLVED_IP}:${INTERNAL_PORT} --external-addr s3=${S3_URL:-localhost:9000} --external-addr d1=${D1_URL:-http://localhost:4004} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080}'
 
 # Internal preparation stage
 FROM internal-builder AS internal-prep
@@ -262,3 +272,19 @@ COPY --from=worker-prep /app/worker-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 CMD ["node", "--enable-source-maps", "dist/index.js"]
+
+# DB Service preparation stage
+FROM db-builder AS db-prep
+WORKDIR /app
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=db --prod deploy --legacy /app/db-dist
+
+# DB Service runtime stage
+FROM runtime AS db
+WORKDIR /app
+COPY --from=db-prep /app/db-dist ./
+COPY --from=base-builder /app/.tool-versions ./
+EXPOSE 80
+ENV PORT=80
+ENV NODE_ENV=production
+ENV TELEMETRY_ACTIVE=true
+CMD ["node", "--enable-source-maps", "dist/serve.js"]
