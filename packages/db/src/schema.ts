@@ -104,6 +104,12 @@ export enum InvitationStatus {
 	REVOKED = "revoked",
 }
 
+export const InternalUsageKind = {
+	AI_SQL: "ai_sql",
+} as const;
+export type InternalUsageKind =
+	(typeof InternalUsageKind)[keyof typeof InternalUsageKind];
+
 export const organizationStatusEnum = pgEnum(
 	"organization_status",
 	enumToPgEnum(OrganizationStatus),
@@ -625,6 +631,33 @@ export const requestLog = pgTable(
 		index("request_log_timestamp_idx").on(table.timestamp),
 		index("request_log_method_idx").on(table.method),
 		index("request_log_processed_at_idx").on(table.processedAt),
+	],
+);
+
+export const internalUsageLog = pgTable(
+	"internal_usage_log",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: text().references(() => project.id, { onDelete: "set null" }),
+		userId: text()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		kind: text().notNull(),
+		model: text(),
+		inputTokens: integer(),
+		outputTokens: integer(),
+		price: text(),
+		processedAt: timestamp(),
+		metadata: jsonb(),
+	},
+	(table) => [
+		index("internal_usage_log_organization_id_idx").on(table.organizationId),
+		index("internal_usage_log_processed_at_idx").on(table.processedAt),
+		index("internal_usage_log_kind_idx").on(table.kind),
 	],
 );
 

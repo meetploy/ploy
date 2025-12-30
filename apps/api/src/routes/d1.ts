@@ -4,7 +4,14 @@ import { z } from "zod";
 
 import { httpClient } from "@/lib/http-client.js";
 
-import { db, ProjectStatus } from "@ploy/db";
+import {
+	db,
+	InternalUsageKind,
+	OrganizationPlan,
+	ProjectStatus,
+	tables,
+} from "@ploy/db";
+import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -54,6 +61,196 @@ async function verifyProjectAccess(
 	}
 
 	return { projectId: project.id };
+}
+
+// Helper to verify project access and return organization info
+async function verifyProjectAccessWithOrg(
+	userId: string,
+	projectId: string,
+): Promise<{
+	projectId: string;
+	organizationId: string;
+	organizationPlan: string;
+}> {
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: {
+			userId: {
+				eq: userId,
+			},
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+
+	const project = await db.query.project.findFirst({
+		where: {
+			id: {
+				eq: projectId,
+			},
+			organizationId: {
+				in: orgIds,
+			},
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, {
+			message: "Project not found",
+		});
+	}
+
+	if (!project.usesD1) {
+		throw new HTTPException(400, {
+			message: "D1 database is not enabled for this project",
+		});
+	}
+
+	return {
+		projectId: project.id,
+		organizationId: project.organizationId,
+		organizationPlan: project.organization?.plan || OrganizationPlan.FREE,
+	};
+}
+
+// Types for database schema
+interface ColumnSchema {
+	name: string;
+	type: string;
+	notNull: boolean;
+	primaryKey: boolean;
+}
+
+interface TableSchema {
+	name: string;
+	columns: ColumnSchema[];
+}
+
+// Fetch database schema (tables and columns)
+async function fetchDatabaseSchema(projectId: string): Promise<TableSchema[]> {
+	// Get all tables
+	const tablesResponse = await httpClient(`${D1_SERVICE_URL}/`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			projectId,
+			method: "prepare",
+			query:
+				"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+		}),
+	});
+	const tablesResult = await tablesResponse.json();
+
+	if (!tablesResult.success) {
+		return [];
+	}
+
+	const schemas: TableSchema[] = [];
+
+	for (const table of tablesResult.results as { name: string }[]) {
+		// Get column info for each table using PRAGMA
+		const columnsResponse = await httpClient(`${D1_SERVICE_URL}/`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				projectId,
+				method: "prepare",
+				query: `PRAGMA table_info("${table.name}")`,
+			}),
+		});
+		const columnsResult = await columnsResponse.json();
+
+		if (columnsResult.success) {
+			schemas.push({
+				name: table.name,
+				columns: (
+					columnsResult.results as {
+						name: string;
+						type: string;
+						notnull: number;
+						pk: number;
+					}[]
+				).map((col) => ({
+					name: col.name,
+					type: col.type || "TEXT",
+					notNull: col.notnull === 1,
+					primaryKey: col.pk === 1,
+				})),
+			});
+		}
+	}
+
+	return schemas;
+}
+
+// Build system prompt for SQL generation
+function buildSqlGenerationPrompt(schema: TableSchema[]): string {
+	if (schema.length === 0) {
+		return `You are a SQLite SQL query generator. The database appears to be empty with no tables defined.
+
+Please inform the user that no tables exist yet and suggest they create tables first.`;
+	}
+
+	const schemaDescription = schema
+		.map((table) => {
+			const columns = table.columns
+				.map((col) => {
+					const constraints = [];
+					if (col.primaryKey) {
+						constraints.push("PRIMARY KEY");
+					}
+					if (col.notNull) {
+						constraints.push("NOT NULL");
+					}
+					const constraintStr =
+						constraints.length > 0 ? ` (${constraints.join(", ")})` : "";
+					return `  ${col.name} ${col.type}${constraintStr}`;
+				})
+				.join("\n");
+			return `TABLE: ${table.name}\n${columns}`;
+		})
+		.join("\n\n");
+
+	return `You are a SQLite SQL query generator for a D1 database. Generate valid SQLite SQL queries based on the user's natural language request.
+
+DATABASE SCHEMA:
+${schemaDescription}
+
+RULES:
+1. Generate only valid SQLite SQL syntax
+2. Use only the tables and columns defined in the schema above
+3. For SELECT queries, be specific about columns when possible
+4. Include appropriate WHERE clauses for filtering
+5. Use proper JOINs when relating multiple tables
+6. Add LIMIT clauses for potentially large result sets (default to 100)
+7. Return ONLY the SQL query wrapped in a \`\`\`sql code block
+8. If the request is unclear or cannot be accomplished with the given schema, explain why briefly after the SQL block
+9. Never generate DROP, TRUNCATE, or other destructive DDL without explicit user request
+10. For INSERT/UPDATE/DELETE, remind the user to review carefully before executing
+
+IMPORTANT: The user will manually review and execute the query. Generate safe, readable SQL.`;
+}
+
+// Parse SQL from LLM response
+function parseSqlResponse(content: string): {
+	query: string;
+	explanation?: string;
+} {
+	// Try to extract SQL from markdown code block
+	const sqlMatch = content.match(/```sql\n?([\s\S]*?)\n?```/i);
+	if (sqlMatch) {
+		const query = sqlMatch[1].trim();
+		const explanation = content.replace(sqlMatch[0], "").trim() || undefined;
+		return { query, explanation };
+	}
+
+	// If no code block, return the whole content as the query
+	return { query: content.trim() };
 }
 
 // Validate table name to prevent SQL injection
@@ -385,6 +582,228 @@ d1.openapi(getTableDataRoute, async (c) => {
 		throw new HTTPException(500, {
 			message:
 				error instanceof Error ? error.message : "Failed to fetch table data",
+		});
+	}
+});
+
+// AI SQL Query Generation
+const LLM_GATEWAY_BASE_URL =
+	process.env.LLM_GATEWAY_BASE_URL || "https://api.llmgateway.io";
+const LLM_DEFAULT_MODEL = process.env.LLM_DEFAULT_MODEL || "gpt-5.2";
+
+const generateQueryRoute = createRoute({
+	method: "post",
+	path: "/{id}/d1/generate-query",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						prompt: z.string().min(1).max(2000),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						query: z.string(),
+						explanation: z.string().nullish(),
+					}),
+				},
+			},
+			description: "SQL query generated successfully",
+		},
+		400: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "D1 not enabled or invalid request",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Unauthorized",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						upgrade_url: z.string(),
+					}),
+				},
+			},
+			description: "Pro plan required",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Project not found",
+		},
+		500: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Query generation failed",
+		},
+		503: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "AI service not configured",
+		},
+	},
+});
+
+d1.openapi(generateQueryRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const apiKey = process.env.LLM_GATEWAY_API_KEY;
+	if (!apiKey) {
+		throw new HTTPException(503, { message: "AI service not configured" });
+	}
+
+	const { id } = c.req.param();
+	const { prompt } = c.req.valid("json");
+
+	// Verify project access and get organization info
+	const { projectId, organizationId, organizationPlan } =
+		await verifyProjectAccessWithOrg(user.id, id);
+
+	// Check Pro plan requirement
+	if (organizationPlan !== OrganizationPlan.PRO) {
+		return c.json(
+			{
+				message:
+					"Pro plan required. AI query generation requires a Pro plan. Please upgrade to use this feature.",
+				upgrade_url: `/dashboard/${organizationId}/settings/billing`,
+			},
+			403,
+		);
+	}
+
+	try {
+		// Fetch database schema
+		const schema = await fetchDatabaseSchema(projectId);
+
+		// Build system prompt with schema
+		const systemPrompt = buildSqlGenerationPrompt(schema);
+
+		// Call LLM Gateway
+		const response = await fetch(
+			`${LLM_GATEWAY_BASE_URL}/v1/chat/completions`,
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${apiKey}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					model: LLM_DEFAULT_MODEL,
+					messages: [
+						{ role: "system", content: systemPrompt },
+						{ role: "user", content: prompt },
+					],
+					temperature: 0.1,
+					max_tokens: 1000,
+				}),
+			},
+		);
+
+		if (!response.ok) {
+			const errorText = await response.text();
+			logger.error("LLM Gateway request failed", {
+				status: response.status,
+				error: errorText,
+			});
+			throw new HTTPException(500, {
+				message: "Failed to generate query",
+			});
+		}
+
+		const responseData = (await response.json()) as {
+			choices?: { message?: { content?: string } }[];
+			model?: string;
+			usage?: {
+				prompt_tokens?: number;
+				completion_tokens?: number;
+				cost_usd_total?: number;
+			};
+		};
+
+		// Log AI usage for billing
+		const aiCost = responseData?.usage?.cost_usd_total;
+		try {
+			await db.insert(tables.internalUsageLog).values({
+				organizationId,
+				projectId,
+				userId: user.id,
+				kind: InternalUsageKind.AI_SQL,
+				model: responseData?.model || LLM_DEFAULT_MODEL,
+				inputTokens: responseData?.usage?.prompt_tokens,
+				outputTokens: responseData?.usage?.completion_tokens,
+				price: aiCost !== undefined && aiCost !== null ? String(aiCost) : null,
+				metadata: {
+					promptLength: prompt.length,
+					schemaTablesCount: schema.length,
+				},
+			});
+		} catch (logError) {
+			logger.warn("Failed to log AI usage", {
+				organizationId,
+				projectId,
+				error: logError instanceof Error ? logError.message : String(logError),
+			});
+		}
+
+		// Extract and parse the generated SQL
+		const generatedContent = responseData.choices?.[0]?.message?.content || "";
+		const { query, explanation } = parseSqlResponse(generatedContent);
+
+		return c.json({ query, explanation: explanation ?? null }, 200);
+	} catch (error) {
+		if (error instanceof HTTPException) {
+			throw error;
+		}
+		logger.error("Failed to generate SQL query", {
+			projectId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw new HTTPException(500, {
+			message:
+				error instanceof Error ? error.message : "Failed to generate query",
 		});
 	}
 });

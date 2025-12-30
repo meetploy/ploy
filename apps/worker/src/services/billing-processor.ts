@@ -8,7 +8,7 @@ import {
 import { db, eq, inArray, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
-import type { BatchStats } from "@/jobs/types.js";
+import type { BatchStats, InternalUsageStats } from "@/jobs/types.js";
 
 export async function processProjectBillingBatch(
 	projectId: string,
@@ -133,6 +133,76 @@ export async function processProjectBillingBatch(
 		return {
 			requestLogsProcessed: requestLogIds.length,
 			liveLogsProcessed: liveLogIds.length,
+			creditsDeducted: totalCost.toString(),
+			organizationUpdated: totalCost.greaterThan(0),
+		};
+	});
+}
+
+export async function processInternalUsageBilling(
+	organizationId: string,
+	batchSize: number,
+): Promise<InternalUsageStats> {
+	return await db.transaction(async (tx) => {
+		const now = new Date();
+		let totalCost = new Decimal(0);
+
+		const internalUsageLogs = await tx.query.internalUsageLog.findMany({
+			where: {
+				organizationId: { eq: organizationId },
+				processedAt: { isNull: true },
+			},
+			limit: batchSize,
+		});
+
+		const logIds: string[] = [];
+
+		for (const log of internalUsageLogs) {
+			if (log.price) {
+				const cost = new Decimal(log.price);
+				totalCost = totalCost.plus(cost);
+			}
+			logIds.push(log.id);
+		}
+
+		if (logIds.length > 0) {
+			await tx
+				.update(tables.internalUsageLog)
+				.set({ processedAt: now })
+				.where(inArray(tables.internalUsageLog.id, logIds));
+		}
+
+		if (totalCost.greaterThan(0)) {
+			const org = await tx.query.organization.findFirst({
+				where: {
+					id: { eq: organizationId },
+				},
+			});
+
+			if (!org) {
+				throw new Error(`Organization ${organizationId} not found`);
+			}
+
+			const currentCredits = new Decimal(org.credits || "0");
+			const newCredits = currentCredits.minus(totalCost);
+
+			await tx
+				.update(tables.organization)
+				.set({
+					credits: newCredits.toString(),
+				})
+				.where(eq(tables.organization.id, organizationId));
+
+			logger.info("Updated organization credits for internal usage", {
+				organizationId,
+				previousCredits: currentCredits.toString(),
+				deducted: totalCost.toString(),
+				newCredits: newCredits.toString(),
+			});
+		}
+
+		return {
+			internalUsageLogsProcessed: logIds.length,
 			creditsDeducted: totalCost.toString(),
 			organizationUpdated: totalCost.greaterThan(0),
 		};

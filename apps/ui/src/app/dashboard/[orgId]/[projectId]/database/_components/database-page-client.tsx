@@ -14,9 +14,13 @@ import { TableBrowser } from "./table-browser";
 
 interface DatabasePageClientProps {
 	projectId: string;
+	organizationPlan: string;
 }
 
-export function DatabasePageClient({ projectId }: DatabasePageClientProps) {
+export function DatabasePageClient({
+	projectId,
+	organizationPlan,
+}: DatabasePageClientProps) {
 	const [selectedTable, setSelectedTable] = useState<string | null>(null);
 
 	return (
@@ -33,7 +37,10 @@ export function DatabasePageClient({ projectId }: DatabasePageClientProps) {
 					</TabsList>
 
 					<TabsContent value="query" className="mt-4">
-						<SqlEditor projectId={projectId} />
+						<SqlEditor
+							projectId={projectId}
+							organizationPlan={organizationPlan}
+						/>
 					</TabsContent>
 
 					<TabsContent value="tables" className="mt-4">
