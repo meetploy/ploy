@@ -3,10 +3,80 @@ import { join } from "node:path";
 
 import { serve } from "@hono/node-server";
 import Database from "better-sqlite3";
+import { Decimal } from "decimal.js";
 import { Hono } from "hono";
+
+import { db, tables } from "@ploy/db";
+import { logger } from "@ploy/logger";
+
+// D1 pricing constants (inline to avoid circular deps with worker)
+const D1_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M
+const D1_ROWS_WRITTEN_RATE = new Decimal("0.000001"); // $1 / 1M
+
+function calculateD1Price(rowsRead: number, rowsWritten: number): string {
+	const readCost = D1_ROWS_READ_RATE.mul(rowsRead);
+	const writeCost = D1_ROWS_WRITTEN_RATE.mul(rowsWritten);
+	return readCost.plus(writeCost).toString();
+}
+
+async function logD1Usage(
+	organizationId: string,
+	projectId: string,
+	rowsRead: number,
+	rowsWritten: number,
+	metadata?: Record<string, unknown>,
+): Promise<void> {
+	try {
+		const price = calculateD1Price(rowsRead, rowsWritten);
+		await db.insert(tables.d1UsageLog).values({
+			organizationId,
+			projectId,
+			rowsRead,
+			rowsWritten,
+			price,
+			metadata,
+		});
+	} catch (error) {
+		logger.warn("Failed to log D1 usage", {
+			organizationId,
+			projectId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
+function getQueryType(query: string): string {
+	const trimmed = query.trim().toUpperCase();
+	if (trimmed.startsWith("SELECT")) {
+		return "SELECT";
+	}
+	if (trimmed.startsWith("INSERT")) {
+		return "INSERT";
+	}
+	if (trimmed.startsWith("UPDATE")) {
+		return "UPDATE";
+	}
+	if (trimmed.startsWith("DELETE")) {
+		return "DELETE";
+	}
+	if (trimmed.startsWith("CREATE")) {
+		return "CREATE";
+	}
+	if (trimmed.startsWith("DROP")) {
+		return "DROP";
+	}
+	if (trimmed.startsWith("ALTER")) {
+		return "ALTER";
+	}
+	if (trimmed.startsWith("PRAGMA")) {
+		return "PRAGMA";
+	}
+	return "OTHER";
+}
 
 interface D1Request {
 	projectId: string;
+	organizationId?: string; // Optional: only present for production queries
 	method: "prepare" | "exec" | "dump" | "batch";
 	query?: string;
 	params?: unknown[];
@@ -103,19 +173,34 @@ const app = new Hono();
 app.post("/", async (c) => {
 	try {
 		const req: D1Request = await c.req.json();
-		const db = getDatabase(req.projectId);
+		const sqliteDb = getDatabase(req.projectId);
 
 		switch (req.method) {
 			case "prepare": {
-				const result = executeQuery(db, req.query!, req.params);
+				const result = executeQuery(sqliteDb, req.query!, req.params);
+
+				// Log usage if organizationId is provided (production queries)
+				if (req.organizationId && result.success) {
+					await logD1Usage(
+						req.organizationId,
+						req.projectId,
+						result.meta.rows_read,
+						result.meta.rows_written,
+						{ method: "prepare", queryType: getQueryType(req.query!) },
+					);
+				}
+
 				return c.json(result);
 			}
 
 			case "exec": {
 				// Use db.exec() which supports multiple statements and handles whitespace better
 				const startTime = performance.now();
-				db.exec(req.query!);
+				sqliteDb.exec(req.query!);
 				const duration = performance.now() - startTime;
+
+				// Note: exec doesn't return accurate row counts
+				// We don't bill for exec calls as they're typically DDL operations
 
 				return c.json({
 					results: [],
@@ -130,13 +215,36 @@ app.post("/", async (c) => {
 
 			case "batch": {
 				const results = req.statements!.map((stmt) =>
-					executeQuery(db, stmt.query, stmt.params),
+					executeQuery(sqliteDb, stmt.query, stmt.params),
 				);
+
+				// Log aggregated usage for batch if organizationId is provided
+				if (req.organizationId) {
+					let totalRowsRead = 0;
+					let totalRowsWritten = 0;
+
+					for (const result of results) {
+						if (result.success) {
+							totalRowsRead += result.meta.rows_read;
+							totalRowsWritten += result.meta.rows_written;
+						}
+					}
+
+					await logD1Usage(
+						req.organizationId,
+						req.projectId,
+						totalRowsRead,
+						totalRowsWritten,
+						{ method: "batch", statementCount: req.statements!.length },
+					);
+				}
+
 				return c.json(results);
 			}
 
 			case "dump": {
-				const buffer = db.serialize();
+				// dump is not billed
+				const buffer = sqliteDb.serialize();
 				return c.body(new Uint8Array(buffer), {
 					headers: { "Content-Type": "application/octet-stream" },
 				});

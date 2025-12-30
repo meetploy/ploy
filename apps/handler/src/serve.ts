@@ -13,7 +13,7 @@ import type { S3mini } from "@steebchen/s3mini";
 
 // D1 runtime code bundled as a constant (from runtime/d1-runtime.ts)
 // This is inlined to avoid issues with import.meta.url in workerd context
-const D1_RUNTIME_CODE = `export function initializeD1(projectId, serviceUrl) {
+const D1_RUNTIME_CODE = `export function initializeD1(projectId, organizationId, serviceUrl) {
 	return {
 		prepare(query) {
 			let boundParams = [];
@@ -28,6 +28,7 @@ const D1_RUNTIME_CODE = `export function initializeD1(projectId, serviceUrl) {
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({
 							projectId,
+							organizationId,
 							method: "prepare",
 							query,
 							params: boundParams,
@@ -74,6 +75,7 @@ const D1_RUNTIME_CODE = `export function initializeD1(projectId, serviceUrl) {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					projectId,
+					organizationId,
 					method: "dump",
 				}),
 			});
@@ -95,6 +97,7 @@ const D1_RUNTIME_CODE = `export function initializeD1(projectId, serviceUrl) {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					projectId,
+					organizationId,
 					method: "batch",
 					statements: stmts,
 				}),
@@ -110,6 +113,7 @@ const D1_RUNTIME_CODE = `export function initializeD1(projectId, serviceUrl) {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					projectId,
+					organizationId,
 					method: "exec",
 					query,
 				}),
@@ -416,8 +420,8 @@ export default {
 import { initializeD1 } from "./__ploy_runtime/d1-runtime.js";
 import userWorkerModule from "./${workerKey}";
 
-// Initialize D1 with project configuration
-const __PLOY_DB = initializeD1("${projectId}", "http://d1/");
+// Initialize D1 with project and organization configuration for usage tracking
+const __PLOY_DB = initializeD1("${projectId}", "${deployment.organizationId}", "http://d1/");
 
 export default {
 	async fetch(request, env, ctx) {
