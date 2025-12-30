@@ -1,6 +1,7 @@
 import { Decimal } from "decimal.js";
 
 import {
+	calculateD1Cost,
 	calculateLiveLogCost,
 	calculateRequestLogCost,
 } from "@/config/pricing.js";
@@ -8,7 +9,11 @@ import {
 import { db, eq, inArray, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
-import type { BatchStats, InternalUsageStats } from "@/jobs/types.js";
+import type {
+	BatchStats,
+	D1UsageStats,
+	InternalUsageStats,
+} from "@/jobs/types.js";
 
 export async function processProjectBillingBatch(
 	projectId: string,
@@ -203,6 +208,81 @@ export async function processInternalUsageBilling(
 
 		return {
 			internalUsageLogsProcessed: logIds.length,
+			creditsDeducted: totalCost.toString(),
+			organizationUpdated: totalCost.greaterThan(0),
+		};
+	});
+}
+
+export async function processD1UsageBilling(
+	organizationId: string,
+	batchSize: number,
+): Promise<D1UsageStats> {
+	return await db.transaction(async (tx) => {
+		const now = new Date();
+		let totalCost = new Decimal(0);
+
+		const d1UsageLogs = await tx.query.d1UsageLog.findMany({
+			where: {
+				organizationId: { eq: organizationId },
+				processedAt: { isNull: true },
+			},
+			limit: batchSize,
+		});
+
+		const logIds: string[] = [];
+
+		for (const log of d1UsageLogs) {
+			if (log.price) {
+				// Use pre-calculated price if available
+				const cost = new Decimal(log.price);
+				totalCost = totalCost.plus(cost);
+			} else {
+				// Calculate price if not already set
+				const cost = calculateD1Cost(log.rowsRead, log.rowsWritten);
+				totalCost = totalCost.plus(cost);
+			}
+			logIds.push(log.id);
+		}
+
+		if (logIds.length > 0) {
+			await tx
+				.update(tables.d1UsageLog)
+				.set({ processedAt: now })
+				.where(inArray(tables.d1UsageLog.id, logIds));
+		}
+
+		if (totalCost.greaterThan(0)) {
+			const org = await tx.query.organization.findFirst({
+				where: {
+					id: { eq: organizationId },
+				},
+			});
+
+			if (!org) {
+				throw new Error(`Organization ${organizationId} not found`);
+			}
+
+			const currentCredits = new Decimal(org.credits || "0");
+			const newCredits = currentCredits.minus(totalCost);
+
+			await tx
+				.update(tables.organization)
+				.set({
+					credits: newCredits.toString(),
+				})
+				.where(eq(tables.organization.id, organizationId));
+
+			logger.info("Updated organization credits for D1 usage", {
+				organizationId,
+				previousCredits: currentCredits.toString(),
+				deducted: totalCost.toString(),
+				newCredits: newCredits.toString(),
+			});
+		}
+
+		return {
+			d1UsageLogsProcessed: logIds.length,
 			creditsDeducted: totalCost.toString(),
 			organizationUpdated: totalCost.greaterThan(0),
 		};
