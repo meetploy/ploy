@@ -138,6 +138,76 @@ organization.openapi(getOrganizations, async (c) => {
 	});
 });
 
+const getOrganization = createRoute({
+	method: "get",
+	path: "/{id}",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						organization: organizationSchema.openapi({}),
+					}),
+				},
+			},
+			description: "Organization details",
+		},
+	},
+});
+
+organization.openapi(getOrganization, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+			organizationId: {
+				eq: id,
+			},
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	if (
+		!userOrganization ||
+		!userOrganization.organization ||
+		userOrganization.organization.status === OrganizationStatus.DELETED
+	) {
+		throw new HTTPException(404, {
+			message: "Organization not found",
+		});
+	}
+
+	return c.json({
+		organization: {
+			id: userOrganization.organization.id,
+			createdAt: userOrganization.organization.createdAt,
+			updatedAt: userOrganization.organization.updatedAt,
+			name: userOrganization.organization.name,
+			status: userOrganization.organization.status,
+			plan: userOrganization.organization.plan,
+			credits: userOrganization.organization.credits,
+			userRole: userOrganization.role,
+		},
+	});
+});
+
 const getProjects = createRoute({
 	method: "get",
 	path: "/{id}/projects",

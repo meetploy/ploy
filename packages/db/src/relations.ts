@@ -164,4 +164,18 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.user.id,
 		}),
 	},
+	internalUsageLog: {
+		organization: r.one.organization({
+			from: r.internalUsageLog.organizationId,
+			to: r.organization.id,
+		}),
+		project: r.one.project({
+			from: r.internalUsageLog.projectId,
+			to: r.project.id,
+		}),
+		user: r.one.user({
+			from: r.internalUsageLog.userId,
+			to: r.user.id,
+		}),
+	},
 }));

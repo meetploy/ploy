@@ -1,7 +1,8 @@
 "use client";
 
-import { Play } from "lucide-react";
+import { Loader2, Play, Sparkles } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { Button } from "@/lib/components/button";
 import {
@@ -11,6 +12,15 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@/lib/components/card";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+	DialogTrigger,
+} from "@/lib/components/dialog";
 import { Textarea } from "@/lib/components/textarea";
 import { useApi } from "@/lib/fetch-client";
 
@@ -18,6 +28,7 @@ import { SqlResultsTable } from "./sql-results-table";
 
 interface SqlEditorProps {
 	projectId: string;
+	organizationPlan: string;
 }
 
 interface QueryResult {
@@ -31,14 +42,22 @@ interface QueryResult {
 	error?: string;
 }
 
-export function SqlEditor({ projectId }: SqlEditorProps) {
+export function SqlEditor({ projectId, organizationPlan }: SqlEditorProps) {
 	const [query, setQuery] = useState("");
 	const [result, setResult] = useState<QueryResult | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
+	// AI generation state
+	const [aiDialogOpen, setAiDialogOpen] = useState(false);
+	const [aiPrompt, setAiPrompt] = useState("");
+
 	const api = useApi();
 
 	const executeMutation = api.useMutation("post", "/projects/{id}/d1/query");
+	const generateMutation = api.useMutation(
+		"post",
+		"/projects/{id}/d1/generate-query",
+	);
 
 	const handleExecute = async () => {
 		if (!query.trim()) {
@@ -67,14 +86,116 @@ export function SqlEditor({ projectId }: SqlEditorProps) {
 		}
 	};
 
+	const handleGenerateQuery = async () => {
+		if (!aiPrompt.trim()) {
+			return;
+		}
+
+		try {
+			const response = await generateMutation.mutateAsync({
+				params: { path: { id: projectId } },
+				body: { prompt: aiPrompt },
+			});
+
+			// Set the generated query in the editor
+			setQuery(response.query);
+			setAiDialogOpen(false);
+			setAiPrompt("");
+
+			if (response.explanation) {
+				toast.info(response.explanation);
+			} else {
+				toast.success("Query generated! Review and execute when ready.");
+			}
+		} catch (err: unknown) {
+			const error = err as { status?: number; message?: string };
+			if (error?.status === 403) {
+				toast.error("Pro plan required to use AI query generation");
+			} else {
+				toast.error(error?.message || "Failed to generate query");
+			}
+		}
+	};
+
+	const handleAiKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+		if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+			e.preventDefault();
+			handleGenerateQuery();
+		}
+	};
+
+	const isPro = organizationPlan === "pro";
+
 	return (
 		<div className="space-y-4">
 			<Card>
 				<CardHeader>
-					<CardTitle>SQL Query</CardTitle>
-					<CardDescription>
-						Execute SQL queries against your D1 database
-					</CardDescription>
+					<div className="flex items-center justify-between">
+						<div>
+							<CardTitle>SQL Query</CardTitle>
+							<CardDescription>
+								Execute SQL queries against your D1 database
+							</CardDescription>
+						</div>
+						<Dialog open={aiDialogOpen} onOpenChange={setAiDialogOpen}>
+							<DialogTrigger asChild>
+								<Button variant="outline" size="sm" disabled={!isPro}>
+									<Sparkles className="mr-2 h-4 w-4" />
+									Generate with AI
+									{!isPro && (
+										<span className="ml-2 text-xs text-muted-foreground">
+											(Pro)
+										</span>
+									)}
+								</Button>
+							</DialogTrigger>
+							<DialogContent className="sm:max-w-[500px]">
+								<DialogHeader>
+									<DialogTitle>Generate SQL Query</DialogTitle>
+									<DialogDescription>
+										Describe what you want to query in natural language. The AI
+										will generate a SQL query based on your database schema.
+									</DialogDescription>
+								</DialogHeader>
+								<div className="py-4">
+									<Textarea
+										value={aiPrompt}
+										onChange={(e) => setAiPrompt(e.target.value)}
+										onKeyDown={handleAiKeyDown}
+										placeholder="e.g., Show me the top 10 users by order count, including their email and total orders"
+										className="min-h-[100px]"
+									/>
+									<p className="mt-2 text-xs text-muted-foreground">
+										Press Cmd/Ctrl + Enter to generate
+									</p>
+								</div>
+								<DialogFooter>
+									<Button
+										variant="outline"
+										onClick={() => setAiDialogOpen(false)}
+									>
+										Cancel
+									</Button>
+									<Button
+										onClick={handleGenerateQuery}
+										disabled={generateMutation.isPending || !aiPrompt.trim()}
+									>
+										{generateMutation.isPending ? (
+											<>
+												<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+												Generating...
+											</>
+										) : (
+											<>
+												<Sparkles className="mr-2 h-4 w-4" />
+												Generate Query
+											</>
+										)}
+									</Button>
+								</DialogFooter>
+							</DialogContent>
+						</Dialog>
+					</div>
 				</CardHeader>
 				<CardContent className="space-y-4">
 					<Textarea

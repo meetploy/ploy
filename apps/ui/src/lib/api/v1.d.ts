@@ -2183,7 +2183,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/orgs/{id}/projects": {
+    "/orgs/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -2201,67 +2201,31 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description List of projects for the specified organization */
+                /** @description Organization details */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
-                            projects: {
+                            organization: {
                                 id: string;
                                 createdAt: string;
                                 updatedAt: string;
                                 name: string;
-                                organizationId: string;
-                                repositoryId: string | null;
-                                description: string | null;
-                                /** @enum {string} */
-                                visibility: "public" | "private";
                                 /** @enum {string} */
                                 status: "active" | "inactive" | "deleted";
                                 /** @enum {string} */
-                                kind: "static" | "dynamic";
-                                deploymentUrl: string;
-                                latestDeploymentId: string | null;
-                                base: string | null;
-                                monorepo: boolean;
-                                baseDirectory: string | null;
-                                installBase: string | null;
-                                outputDirectory: string | null;
-                                buildCommand: string | null;
-                                buildCommandInInstallBase: boolean;
-                                usesD1: boolean;
-                                latestDeployment?: {
-                                    id: string;
-                                    /** @enum {string} */
-                                    status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure" | "timeout";
-                                    url: string;
-                                    createdAt: string;
-                                } | null;
-                                defaultBranchCustomDomain?: string | null;
-                            }[];
+                                plan: "free" | "pro";
+                                credits: string;
+                                /** @enum {string} */
+                                userRole: "owner" | "admin" | "developer" | "viewer";
+                            };
                         };
                     };
                 };
             };
         };
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/orgs/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
         put?: never;
         post?: never;
         delete: {
@@ -2377,6 +2341,77 @@ export interface paths {
                 };
             };
         };
+        trace?: never;
+    };
+    "/orgs/{id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of projects for the specified organization */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            projects: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                name: string;
+                                organizationId: string;
+                                repositoryId: string | null;
+                                description: string | null;
+                                /** @enum {string} */
+                                visibility: "public" | "private";
+                                /** @enum {string} */
+                                status: "active" | "inactive" | "deleted";
+                                /** @enum {string} */
+                                kind: "static" | "dynamic";
+                                deploymentUrl: string;
+                                latestDeploymentId: string | null;
+                                base: string | null;
+                                monorepo: boolean;
+                                baseDirectory: string | null;
+                                installBase: string | null;
+                                outputDirectory: string | null;
+                                buildCommand: string | null;
+                                buildCommandInInstallBase: boolean;
+                                usesD1: boolean;
+                                latestDeployment?: {
+                                    id: string;
+                                    /** @enum {string} */
+                                    status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure" | "timeout";
+                                    url: string;
+                                    createdAt: string;
+                                } | null;
+                                defaultBranchCustomDomain?: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/orgs/{id}/members": {
@@ -3701,6 +3736,119 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/d1/generate-query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        prompt: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description SQL query generated successfully */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            query: string;
+                            explanation?: string | null;
+                        };
+                    };
+                };
+                /** @description D1 not enabled or invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Pro plan required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            upgrade_url: string;
+                        };
+                    };
+                };
+                /** @description Project not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Query generation failed */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description AI service not configured */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;

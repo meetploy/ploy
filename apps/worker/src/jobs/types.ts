@@ -9,6 +9,7 @@ export interface BillingStats {
 	projectsProcessed: number;
 	requestLogsProcessed: number;
 	liveLogsProcessed: number;
+	internalUsageLogsProcessed: number;
 	totalCreditsDeducted: string;
 	organizationsUpdated: number;
 }
@@ -16,6 +17,12 @@ export interface BillingStats {
 export interface BatchStats {
 	requestLogsProcessed: number;
 	liveLogsProcessed: number;
+	creditsDeducted: string;
+	organizationUpdated: boolean;
+}
+
+export interface InternalUsageStats {
+	internalUsageLogsProcessed: number;
 	creditsDeducted: string;
 	organizationUpdated: boolean;
 }

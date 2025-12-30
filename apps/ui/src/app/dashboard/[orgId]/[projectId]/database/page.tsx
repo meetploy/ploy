@@ -8,12 +8,17 @@ interface Project {
 	usesD1: boolean;
 }
 
+interface Organization {
+	id: string;
+	plan: string;
+}
+
 export default async function DatabasePage({
 	params,
 }: {
 	params: Promise<{ orgId: string; projectId: string }>;
 }) {
-	const { projectId } = await params;
+	const { orgId, projectId } = await params;
 
 	const projectData = await fetchServerData<{ project: Project }>(
 		"GET",
@@ -31,5 +36,22 @@ export default async function DatabasePage({
 		return <D1NotEnabled />;
 	}
 
-	return <DatabasePageClient projectId={projectId} />;
+	const organizationData = await fetchServerData<{
+		organization: Organization;
+	}>("GET", "/orgs/{id}", {
+		params: {
+			path: {
+				id: orgId,
+			},
+		},
+	});
+
+	const organizationPlan = organizationData?.organization?.plan || "free";
+
+	return (
+		<DatabasePageClient
+			projectId={projectId}
+			organizationPlan={organizationPlan}
+		/>
+	);
 }

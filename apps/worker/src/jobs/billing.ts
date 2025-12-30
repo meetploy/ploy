@@ -1,6 +1,9 @@
 import { Decimal } from "decimal.js";
 
-import { processProjectBillingBatch } from "@/services/billing-processor.js";
+import {
+	processInternalUsageBilling,
+	processProjectBillingBatch,
+} from "@/services/billing-processor.js";
 
 import { db } from "@ploy/db";
 import { logger } from "@ploy/logger";
@@ -14,10 +17,12 @@ export async function processBillingJob(): Promise<void> {
 		projectsProcessed: 0,
 		requestLogsProcessed: 0,
 		liveLogsProcessed: 0,
+		internalUsageLogsProcessed: 0,
 		totalCreditsDeducted: "0",
 		organizationsUpdated: 0,
 	};
 
+	// Process project-based billing (request logs, live logs)
 	let hasMoreProjects = true;
 
 	while (hasMoreProjects) {
@@ -59,7 +64,47 @@ export async function processBillingJob(): Promise<void> {
 		}
 	}
 
-	if (stats.projectsProcessed > 0) {
+	// Process internal usage billing (AI SQL generation, etc.)
+	let hasMoreInternalUsage = true;
+
+	while (hasMoreInternalUsage) {
+		const orgWithInternalUsage =
+			await findOrganizationWithUnprocessedInternalUsage();
+
+		if (!orgWithInternalUsage) {
+			hasMoreInternalUsage = false;
+			break;
+		}
+
+		try {
+			const internalStats = await processInternalUsageBilling(
+				orgWithInternalUsage.organizationId,
+				BATCH_SIZE,
+			);
+
+			stats.internalUsageLogsProcessed +=
+				internalStats.internalUsageLogsProcessed;
+			stats.totalCreditsDeducted = new Decimal(stats.totalCreditsDeducted)
+				.plus(internalStats.creditsDeducted)
+				.toString();
+
+			if (internalStats.organizationUpdated) {
+				stats.organizationsUpdated += 1;
+			}
+
+			logger.info("Processed internal usage billing for organization", {
+				organizationId: orgWithInternalUsage.organizationId,
+				...internalStats,
+			});
+		} catch (error) {
+			logger.error(
+				`Failed to process internal usage billing for organization ${orgWithInternalUsage.organizationId}`,
+				error instanceof Error ? error : new Error(String(error)),
+			);
+		}
+	}
+
+	if (stats.projectsProcessed > 0 || stats.internalUsageLogsProcessed > 0) {
 		logger.info("Billing job cycle completed", stats);
 	}
 }
@@ -105,6 +150,24 @@ async function findProjectWithUnprocessedLogs(): Promise<{
 		return {
 			projectId: liveLogResult.deployment.project.id,
 			organizationId: liveLogResult.deployment.project.organizationId,
+		};
+	}
+
+	return null;
+}
+
+async function findOrganizationWithUnprocessedInternalUsage(): Promise<{
+	organizationId: string;
+} | null> {
+	const result = await db.query.internalUsageLog.findFirst({
+		where: {
+			processedAt: { isNull: true },
+		},
+	});
+
+	if (result) {
+		return {
+			organizationId: result.organizationId,
 		};
 	}
 
