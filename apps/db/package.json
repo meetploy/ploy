@@ -11,7 +11,10 @@
 	},
 	"dependencies": {
 		"@hono/node-server": "^1.14.4",
+		"@ploy/db": "workspace:*",
+		"@ploy/logger": "workspace:*",
 		"better-sqlite3": "^11.10.0",
+		"decimal.js": "^10.5.0",
 		"hono": "^4.7.12"
 	},
 	"devDependencies": {

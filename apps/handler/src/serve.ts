@@ -13,7 +13,7 @@ import type { S3mini } from "@steebchen/s3mini";
 
 // DB runtime code bundled as a constant (from runtime/db-runtime.ts)
 // This is inlined to avoid issues with import.meta.url in workerd context
-const DB_RUNTIME_CODE = `export function initializeDB(databaseId, serviceUrl) {
+const DB_RUNTIME_CODE = `export function initializeDB(databaseId, organizationId, serviceUrl) {
 	return {
 		prepare(query) {
 			let boundParams = [];
@@ -28,6 +28,7 @@ const DB_RUNTIME_CODE = `export function initializeDB(databaseId, serviceUrl) {
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({
 							databaseId,
+							organizationId,
 							method: "prepare",
 							query,
 							params: boundParams,
@@ -74,6 +75,7 @@ const DB_RUNTIME_CODE = `export function initializeDB(databaseId, serviceUrl) {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					databaseId,
+					organizationId,
 					method: "dump",
 				}),
 			});
@@ -95,6 +97,7 @@ const DB_RUNTIME_CODE = `export function initializeDB(databaseId, serviceUrl) {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					databaseId,
+					organizationId,
 					method: "batch",
 					statements: stmts,
 				}),
@@ -110,6 +113,7 @@ const DB_RUNTIME_CODE = `export function initializeDB(databaseId, serviceUrl) {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					databaseId,
+					organizationId,
 					method: "exec",
 					query,
 				}),
@@ -211,11 +215,12 @@ async function fetchAssetFromS3(
 function generateDBWrapperCode(
 	workerKey: string,
 	bindings: DatabaseBinding[],
+	organizationId: string,
 ): string {
 	const bindingInitializations = bindings
 		.map(
 			(b) =>
-				`const __PLOY_${b.bindingName} = initializeDB("${b.databaseId}", "http://db/");`,
+				`const __PLOY_${b.bindingName} = initializeDB("${b.databaseId}", "${organizationId}", "http://db/");`,
 		)
 		.join("\n");
 
@@ -443,8 +448,12 @@ export default {
 				// Read and add DB runtime module
 				modules["__ploy_runtime/db-runtime.js"] = { js: DB_RUNTIME_CODE };
 
-				// Create wrapper module that initializes all DB bindings
-				const wrapperCode = generateDBWrapperCode(workerKey, databaseBindings);
+				// Create wrapper module that initializes all DB bindings with organizationId for usage tracking
+				const wrapperCode = generateDBWrapperCode(
+					workerKey,
+					databaseBindings,
+					deployment.organizationId,
+				);
 				modules["__ploy_wrapper.js"] = { js: wrapperCode };
 			}
 
