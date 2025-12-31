@@ -10,6 +10,14 @@ import { logger } from "@ploy/logger";
 const POLL_INTERVAL_MS = 1000;
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8787";
 
+interface WorkflowStepResult {
+	completed: boolean;
+	output?: unknown;
+	stepResult?: unknown;
+	stepName?: string;
+	stepNames?: string[];
+}
+
 export class WorkflowEngine {
 	private isRunning = false;
 	private shouldStop = false;
@@ -93,8 +101,6 @@ export class WorkflowEngine {
 	private async processExecution(
 		execution: typeof tables.workflowExecution.$inferSelect,
 	): Promise<void> {
-		const stepOrder = execution.stepOrder as string[];
-
 		// If pending, mark as running
 		if (execution.status === WorkflowExecutionStatus.PENDING) {
 			await db
@@ -108,120 +114,56 @@ export class WorkflowEngine {
 			logger.info("Workflow execution started", {
 				executionId: execution.id,
 				workflowName: execution.workflowName,
-				stepCount: stepOrder.length,
 			});
 		}
 
-		// Check if all steps are done
-		if (execution.currentStepIndex >= stepOrder.length) {
-			await this.completeExecution(execution);
-			return;
-		}
-
-		// Get current step
-		const stepName = stepOrder[execution.currentStepIndex];
-		const idempotencyKey = `${execution.id}:${execution.currentStepIndex}`;
-
-		// Check if this step already completed (idempotency)
-		const existingStep = await db.query.workflowStepExecution.findFirst({
-			where: {
-				idempotencyKey: { eq: idempotencyKey },
-				status: { eq: WorkflowStepExecutionStatus.COMPLETED },
-			},
-		});
-
-		if (existingStep) {
-			// Step already completed, move to next
-			await db
-				.update(tables.workflowExecution)
-				.set({
-					currentStepIndex: execution.currentStepIndex + 1,
-				})
-				.where(eq(tables.workflowExecution.id, execution.id));
-
-			logger.debug("Step already completed, skipping", {
-				executionId: execution.id,
-				stepName,
-				stepIndex: execution.currentStepIndex,
-			});
-			return;
-		}
-
-		// Execute the step
-		await this.executeStep(execution, stepName, idempotencyKey);
+		// Run the next step
+		await this.executeNextStep(execution);
 	}
 
-	private async executeStep(
+	private async executeNextStep(
 		execution: typeof tables.workflowExecution.$inferSelect,
-		stepName: string,
-		idempotencyKey: string,
 	): Promise<void> {
 		const startTime = Date.now();
+		const currentStepIndex = execution.currentStepIndex;
 
-		// Get previous step output as input (or workflow input for first step)
-		let input = execution.input;
-		if (execution.currentStepIndex > 0) {
-			const prevStepExecution = await db.query.workflowStepExecution.findFirst({
+		// Get all completed steps
+		const completedStepExecutions =
+			await db.query.workflowStepExecution.findMany({
 				where: {
 					workflowExecutionId: { eq: execution.id },
-					stepIndex: { eq: execution.currentStepIndex - 1 },
 					status: { eq: WorkflowStepExecutionStatus.COMPLETED },
 				},
+				orderBy: (t, { asc }) => [asc(t.stepIndex)],
 			});
-			if (prevStepExecution) {
-				input = prevStepExecution.output;
-			}
+
+		// Build map of completed step outputs
+		const completedSteps: Record<number, unknown> = {};
+		for (const stepExec of completedStepExecutions) {
+			completedSteps[stepExec.stepIndex] = stepExec.output;
 		}
 
-		// Create or update step execution record
-		let stepExecution = await db.query.workflowStepExecution.findFirst({
+		// Get the project's latest deployment
+		const project = await db.query.project.findFirst({
 			where: {
-				idempotencyKey: { eq: idempotencyKey },
+				id: { eq: execution.projectId },
 			},
 		});
 
-		if (!stepExecution) {
-			[stepExecution] = await db
-				.insert(tables.workflowStepExecution)
-				.values({
-					workflowExecutionId: execution.id,
-					stepName,
-					stepIndex: execution.currentStepIndex,
-					status: WorkflowStepExecutionStatus.RUNNING,
-					input,
-					idempotencyKey,
-					startedAt: new Date(),
-				})
-				.returning();
-		} else if (stepExecution.status !== WorkflowStepExecutionStatus.RUNNING) {
-			await db
-				.update(tables.workflowStepExecution)
-				.set({
-					status: WorkflowStepExecutionStatus.RUNNING,
-					startedAt: new Date(),
-				})
-				.where(eq(tables.workflowStepExecution.id, stepExecution.id));
+		if (!project || !project.latestDeploymentId) {
+			await this.failExecution(execution, "Project or deployment not found");
+			return;
 		}
 
 		logger.info("Executing workflow step", {
 			executionId: execution.id,
-			stepName,
-			stepIndex: execution.currentStepIndex,
+			workflowName: execution.workflowName,
+			targetStepIndex: currentStepIndex,
+			completedStepCount: Object.keys(completedSteps).length,
 		});
 
 		try {
-			// Get the project's latest deployment
-			const project = await db.query.project.findFirst({
-				where: {
-					id: { eq: execution.projectId },
-				},
-			});
-
-			if (!project || !project.latestDeploymentId) {
-				throw new Error("Project or deployment not found");
-			}
-
-			// Call the handler's step endpoint
+			// Call the handler's runWorkflowStep method
 			const response = await fetch(`${HANDLER_URL}/internal/workflow-step`, {
 				method: "POST",
 				headers: {
@@ -232,9 +174,9 @@ export class WorkflowEngine {
 				body: JSON.stringify({
 					executionId: execution.id,
 					workflowName: execution.workflowName,
-					stepName,
-					stepIndex: execution.currentStepIndex,
-					input,
+					input: execution.input,
+					completedSteps,
+					targetStepIndex: currentStepIndex,
 				}),
 			});
 
@@ -245,39 +187,134 @@ export class WorkflowEngine {
 				throw new Error(`Handler returned ${response.status}: ${errorText}`);
 			}
 
-			const result = await response.json();
+			const result = (await response.json()) as WorkflowStepResult;
 
-			// Mark step as completed
-			await db
-				.update(tables.workflowStepExecution)
-				.set({
-					status: WorkflowStepExecutionStatus.COMPLETED,
-					output: result,
+			// Update step order if we learned about new steps
+			if (result.stepNames && result.stepNames.length > 0) {
+				const currentStepOrder = (execution.stepOrder as string[]) || [];
+				if (result.stepNames.length > currentStepOrder.length) {
+					await db
+						.update(tables.workflowExecution)
+						.set({ stepOrder: result.stepNames })
+						.where(eq(tables.workflowExecution.id, execution.id));
+				}
+			}
+
+			if (result.completed) {
+				// Workflow completed successfully
+				await this.completeExecution(execution, result.output);
+			} else if (result.stepResult !== undefined && result.stepName) {
+				// Step executed, save the result and move to next step
+				await this.recordStepCompletion(
+					execution,
+					currentStepIndex,
+					result.stepName,
+					execution.input,
+					result.stepResult,
 					durationMs,
-					completedAt: new Date(),
-				})
-				.where(eq(tables.workflowStepExecution.id, stepExecution.id));
+				);
 
-			// Move to next step
-			await db
-				.update(tables.workflowExecution)
-				.set({
-					currentStepIndex: execution.currentStepIndex + 1,
-				})
-				.where(eq(tables.workflowExecution.id, execution.id));
+				// Move to next step
+				await db
+					.update(tables.workflowExecution)
+					.set({
+						currentStepIndex: currentStepIndex + 1,
+					})
+					.where(eq(tables.workflowExecution.id, execution.id));
 
-			logger.info("Workflow step completed", {
-				executionId: execution.id,
-				stepName,
-				stepIndex: execution.currentStepIndex,
-				durationMs,
-			});
+				logger.info("Workflow step completed", {
+					executionId: execution.id,
+					stepName: result.stepName,
+					stepIndex: currentStepIndex,
+					durationMs,
+				});
+			}
 		} catch (error) {
 			const durationMs = Date.now() - startTime;
 			const errorMessage =
 				error instanceof Error ? error.message : String(error);
 
-			// Mark step as failed
+			// Record step failure
+			const stepOrder = (execution.stepOrder as string[]) || [];
+			const stepName =
+				stepOrder.length > currentStepIndex
+					? stepOrder[currentStepIndex]
+					: `step_${currentStepIndex}`;
+
+			await this.recordStepFailure(
+				execution,
+				currentStepIndex,
+				stepName,
+				execution.input,
+				errorMessage,
+				durationMs,
+			);
+
+			// Fail the execution
+			await this.failExecution(execution, errorMessage);
+		}
+	}
+
+	private async recordStepCompletion(
+		execution: typeof tables.workflowExecution.$inferSelect,
+		stepIndex: number,
+		stepName: string,
+		input: unknown,
+		output: unknown,
+		durationMs: number,
+	): Promise<void> {
+		const idempotencyKey = `${execution.id}:${stepIndex}`;
+
+		// Check if step already exists
+		const existing = await db.query.workflowStepExecution.findFirst({
+			where: { idempotencyKey: { eq: idempotencyKey } },
+		});
+
+		if (existing) {
+			// Update existing step
+			await db
+				.update(tables.workflowStepExecution)
+				.set({
+					status: WorkflowStepExecutionStatus.COMPLETED,
+					output,
+					durationMs,
+					completedAt: new Date(),
+				})
+				.where(eq(tables.workflowStepExecution.id, existing.id));
+		} else {
+			// Create new step record
+			await db.insert(tables.workflowStepExecution).values({
+				workflowExecutionId: execution.id,
+				stepName,
+				stepIndex,
+				status: WorkflowStepExecutionStatus.COMPLETED,
+				input,
+				output,
+				idempotencyKey,
+				durationMs,
+				startedAt: new Date(Date.now() - durationMs),
+				completedAt: new Date(),
+			});
+		}
+	}
+
+	private async recordStepFailure(
+		execution: typeof tables.workflowExecution.$inferSelect,
+		stepIndex: number,
+		stepName: string,
+		input: unknown,
+		errorMessage: string,
+		durationMs: number,
+	): Promise<void> {
+		const idempotencyKey = `${execution.id}:${stepIndex}`;
+
+		// Check if step already exists
+		const existing = await db.query.workflowStepExecution.findFirst({
+			where: { idempotencyKey: { eq: idempotencyKey } },
+		});
+
+		if (existing) {
+			// Update existing step
 			await db
 				.update(tables.workflowStepExecution)
 				.set({
@@ -286,45 +323,33 @@ export class WorkflowEngine {
 					durationMs,
 					completedAt: new Date(),
 				})
-				.where(eq(tables.workflowStepExecution.id, stepExecution.id));
-
-			// Mark execution as failed
-			await db
-				.update(tables.workflowExecution)
-				.set({
-					status: WorkflowExecutionStatus.FAILED,
-					errorMessage,
-					completedAt: new Date(),
-				})
-				.where(eq(tables.workflowExecution.id, execution.id));
-
-			logger.error("Workflow step failed", {
-				executionId: execution.id,
+				.where(eq(tables.workflowStepExecution.id, existing.id));
+		} else {
+			// Create new step record
+			await db.insert(tables.workflowStepExecution).values({
+				workflowExecutionId: execution.id,
 				stepName,
-				stepIndex: execution.currentStepIndex,
-				error: errorMessage,
+				stepIndex,
+				status: WorkflowStepExecutionStatus.FAILED,
+				input,
+				errorMessage,
+				idempotencyKey,
+				durationMs,
+				startedAt: new Date(Date.now() - durationMs),
+				completedAt: new Date(),
 			});
 		}
 	}
 
 	private async completeExecution(
 		execution: typeof tables.workflowExecution.$inferSelect,
+		output: unknown,
 	): Promise<void> {
-		// Get the last step's output as the workflow output
-		const stepOrder = execution.stepOrder as string[];
-		const lastStepExecution = await db.query.workflowStepExecution.findFirst({
-			where: {
-				workflowExecutionId: { eq: execution.id },
-				stepIndex: { eq: stepOrder.length - 1 },
-				status: { eq: WorkflowStepExecutionStatus.COMPLETED },
-			},
-		});
-
 		await db
 			.update(tables.workflowExecution)
 			.set({
 				status: WorkflowExecutionStatus.COMPLETED,
-				output: lastStepExecution?.output ?? null,
+				output,
 				completedAt: new Date(),
 			})
 			.where(eq(tables.workflowExecution.id, execution.id));
@@ -332,6 +357,26 @@ export class WorkflowEngine {
 		logger.info("Workflow execution completed", {
 			executionId: execution.id,
 			workflowName: execution.workflowName,
+		});
+	}
+
+	private async failExecution(
+		execution: typeof tables.workflowExecution.$inferSelect,
+		errorMessage: string,
+	): Promise<void> {
+		await db
+			.update(tables.workflowExecution)
+			.set({
+				status: WorkflowExecutionStatus.FAILED,
+				errorMessage,
+				completedAt: new Date(),
+			})
+			.where(eq(tables.workflowExecution.id, execution.id));
+
+		logger.error("Workflow execution failed", {
+			executionId: execution.id,
+			workflowName: execution.workflowName,
+			error: errorMessage,
 		});
 	}
 

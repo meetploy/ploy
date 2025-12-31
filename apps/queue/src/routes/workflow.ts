@@ -21,7 +21,6 @@ const triggerRoute = createRoute({
 						projectId: z.string(),
 						workflowName: z.string(),
 						input: z.unknown().optional(),
-						stepOrder: z.array(z.string()),
 					}),
 				},
 			},
@@ -42,21 +41,16 @@ const triggerRoute = createRoute({
 });
 
 workflowRoutes.openapi(triggerRoute, async (c) => {
-	const { projectId, workflowName, input, stepOrder } = c.req.valid("json");
+	const { projectId, workflowName, input } = c.req.valid("json");
 
-	if (!stepOrder || stepOrder.length === 0) {
-		throw new HTTPException(400, {
-			message: "Workflow must have at least one step",
-		});
-	}
-
+	// Steps are discovered at runtime - stepOrder will be populated by the engine
 	const [execution] = await db
 		.insert(tables.workflowExecution)
 		.values({
 			projectId,
 			workflowName,
 			input,
-			stepOrder,
+			stepOrder: [], // Will be populated as steps are discovered
 			status: WorkflowExecutionStatus.PENDING,
 		})
 		.returning();
@@ -65,7 +59,6 @@ workflowRoutes.openapi(triggerRoute, async (c) => {
 		executionId: execution.id,
 		projectId,
 		workflowName,
-		stepCount: stepOrder.length,
 	});
 
 	return c.json({ executionId: execution.id });
@@ -115,9 +108,9 @@ workflowRoutes.openapi(getExecutionRoute, async (c) => {
 		throw new HTTPException(404, { message: "Execution not found" });
 	}
 
-	const stepOrder = execution.stepOrder as string[];
+	const stepOrder = (execution.stepOrder as string[]) || [];
 	const currentStep =
-		execution.currentStepIndex < stepOrder.length
+		stepOrder.length > 0 && execution.currentStepIndex < stepOrder.length
 			? stepOrder[execution.currentStepIndex]
 			: null;
 
@@ -263,7 +256,7 @@ workflowRoutes.openapi(listExecutionsRoute, async (c) => {
 			workflowName: e.workflowName,
 			status: e.status,
 			currentStepIndex: e.currentStepIndex,
-			totalSteps: (e.stepOrder as string[]).length,
+			totalSteps: ((e.stepOrder as string[]) || []).length,
 			createdAt: e.createdAt.toISOString(),
 			startedAt: e.startedAt?.toISOString() ?? null,
 			completedAt: e.completedAt?.toISOString() ?? null,

@@ -51,10 +51,10 @@ const QUEUE_RUNTIME_CODE = `export function initializeQueue(projectId, serviceUr
 	};
 }
 
-export function initializeWorkflow(projectId, serviceUrl, getWorkflowDefinition) {
+export function initializeWorkflow(projectId, serviceUrl, getWorkflows) {
 	return {
 		async trigger(workflowName, input) {
-			const workflows = getWorkflowDefinition();
+			const workflows = getWorkflows();
 			const workflow = workflows[workflowName];
 			if (!workflow) {
 				throw new Error('Workflow "' + workflowName + '" not defined');
@@ -66,7 +66,6 @@ export function initializeWorkflow(projectId, serviceUrl, getWorkflowDefinition)
 					projectId,
 					workflowName,
 					input,
-					stepOrder: workflow.steps,
 				}),
 			});
 			if (!response.ok) {
@@ -93,6 +92,47 @@ export function initializeWorkflow(projectId, serviceUrl, getWorkflowDefinition)
 			}
 		},
 	};
+}
+
+// Special error to signal workflow completion or step execution needed
+export class StepExecutionPending extends Error {
+	constructor(stepName, stepIndex) {
+		super("Step " + stepName + " execution pending");
+		this.name = "StepExecutionPending";
+		this.stepName = stepName;
+		this.stepIndex = stepIndex;
+	}
+}
+
+// Creates a step function for workflow execution
+export function createStepFunction(executionId, completedSteps, targetStepIndex) {
+	let stepIndex = 0;
+	const executedSteps = [];
+	let executedStepName = null;
+	let executedStepResult = null;
+
+	const step = async (name, fn) => {
+		const thisStepIndex = stepIndex++;
+		executedSteps.push(name);
+
+		// Check if this step was already completed
+		if (thisStepIndex in completedSteps) {
+			return completedSteps[thisStepIndex];
+		}
+
+		// If this is the step we're supposed to execute
+		if (thisStepIndex === targetStepIndex) {
+			const result = await fn();
+			executedStepName = name;
+			executedStepResult = result;
+			return result;
+		}
+
+		// We've reached an uncompleted step that isn't the target
+		throw new StepExecutionPending(name, thisStepIndex);
+	};
+
+	return { step, executedSteps, getExecutedStep: () => ({ name: executedStepName, result: executedStepResult }) };
 }`;
 
 // D1 runtime code bundled as a constant (from runtime/d1-runtime.ts)
@@ -522,7 +562,7 @@ export default {
 				// Create wrapper module that initializes D1/Queue and wraps user's worker
 				const wrapperCode = `
 ${shouldInjectD1 ? 'import { initializeD1 } from "./__ploy_runtime/d1-runtime.js";' : ""}
-${shouldInjectQueue ? 'import { initializeQueue, initializeWorkflow } from "./__ploy_runtime/queue-runtime.js";' : ""}
+${shouldInjectQueue ? 'import { initializeQueue, initializeWorkflow, createStepFunction, StepExecutionPending } from "./__ploy_runtime/queue-runtime.js";' : ""}
 import userWorkerModule from "./${workerKey}";
 
 ${shouldInjectD1 ? `const __PLOY_DB = initializeD1("${projectId}", "http://d1/");` : ""}
@@ -546,9 +586,63 @@ export default {
 		return await userWorkerModule.message(event);
 	},
 
-	// Expose workflows and steps for introspection by queue service
+	// Run a workflow step - called by queue service to execute workflow steps
+	// completedSteps is an object { stepIndex: output } of already completed steps
+	// targetStepIndex is the step to execute
+	async runWorkflowStep(workflowName, input, executionId, completedSteps, targetStepIndex, env) {
+		const workflows = userWorkerModule.workflows || {};
+		const workflowFn = workflows[workflowName];
+
+		if (!workflowFn) {
+			throw new Error('Workflow "' + workflowName + '" not defined');
+		}
+
+		${shouldInjectD1 ? "env.DB = __PLOY_DB;" : ""}
+		${shouldInjectQueue ? "env.QUEUE = __PLOY_QUEUE;" : ""}
+		${shouldInjectQueue ? "env.WORKFLOW = __PLOY_WORKFLOW;" : ""}
+
+		const { step, executedSteps, getExecutedStep } = createStepFunction(executionId, completedSteps, targetStepIndex);
+
+		const ctx = {
+			step,
+			input,
+			env,
+		};
+
+		try {
+			// Run the workflow function
+			const result = await workflowFn(ctx);
+			// If we get here, the workflow completed successfully (all steps done)
+			return {
+				completed: true,
+				output: result,
+				stepNames: executedSteps,
+			};
+		} catch (error) {
+			if (error instanceof StepExecutionPending) {
+				// We hit an uncompleted step that isn't the target
+				// This means the target step was executed and the workflow continued
+				// until it hit the next uncompleted step
+				const executed = getExecutedStep();
+				if (executed.name !== null) {
+					// Target step was executed successfully
+					return {
+						completed: false,
+						stepResult: executed.result,
+						stepName: executed.name,
+						stepNames: executedSteps,
+					};
+				}
+				// This shouldn't happen - it means we hit an uncompleted step without executing the target
+				throw new Error('Unexpected workflow state: step "' + error.stepName + '" is pending but no step was executed');
+			}
+			// Re-throw other errors (actual failures in step execution)
+			throw error;
+		}
+	},
+
+	// Expose workflows for introspection by queue service
 	get workflows() { return userWorkerModule.workflows || {}; },
-	get steps() { return userWorkerModule.steps || {}; },
 };
 `.trim();
 
