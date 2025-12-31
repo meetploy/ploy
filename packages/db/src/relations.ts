@@ -222,4 +222,14 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.workflowExecution.id,
 		}),
 	},
+	d1UsageLog: {
+		organization: r.one.organization({
+			from: r.d1UsageLog.organizationId,
+			to: r.organization.id,
+		}),
+		project: r.one.project({
+			from: r.d1UsageLog.projectId,
+			to: r.project.id,
+		}),
+	},
 }));
