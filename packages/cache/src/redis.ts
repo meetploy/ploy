@@ -15,7 +15,69 @@ redisClient.on("error", (err) =>
 	),
 );
 
-export const LOG_QUEUE = "log_queue";
+export const DEPLOYMENT_LOG_QUEUE = "deployment_log_queue";
+
+export interface QueuedLogEntry {
+	deploymentId: string;
+	level: string;
+	message: string;
+	command?: string;
+	createdAt: string;
+}
+
+export async function publishLogEntry(entry: QueuedLogEntry): Promise<void> {
+	try {
+		await redisClient.rpush(DEPLOYMENT_LOG_QUEUE, JSON.stringify(entry));
+	} catch (error) {
+		logger.error(
+			"Error publishing log entry to queue",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
+
+export async function consumeLogEntries(
+	batchSize = 100,
+): Promise<QueuedLogEntry[]> {
+	try {
+		const entries: QueuedLogEntry[] = [];
+		const results = await redisClient.lpop(DEPLOYMENT_LOG_QUEUE, batchSize);
+
+		if (!results) {
+			return entries;
+		}
+
+		for (const result of results) {
+			try {
+				entries.push(JSON.parse(result) as QueuedLogEntry);
+			} catch {
+				logger.error("Failed to parse log entry from queue", {
+					entry: result,
+				});
+			}
+		}
+
+		return entries;
+	} catch (error) {
+		logger.error(
+			"Error consuming log entries from queue",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return [];
+	}
+}
+
+export async function getLogQueueLength(): Promise<number> {
+	try {
+		return await redisClient.llen(DEPLOYMENT_LOG_QUEUE);
+	} catch (error) {
+		logger.error(
+			"Error getting log queue length",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return 0;
+	}
+}
 
 export async function publishToQueue(
 	queue: string,
