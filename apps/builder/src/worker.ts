@@ -1814,7 +1814,7 @@ export async function startWorker() {
 
 	logger.info("Timeout checker started");
 
-	startLogQueueProcessor();
+	await startLogQueueProcessor();
 
 	// eslint-disable-next-line no-unmodified-loop-condition
 	while (!shouldStop) {
