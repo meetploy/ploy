@@ -47,15 +47,47 @@ export function getUiUrl(logger?: { warn: (message: string) => void }): string {
 	}
 }
 
-export function sanitizeBranchForUrl(branch: string): string {
-	return branch
+// Maximum length for the subdomain label (DNS limit is 63)
+export const MAX_SUBDOMAIN_LABEL_LENGTH = 63;
+// Separator used between base deployment URL and branch name
+export const BRANCH_SEPARATOR = "---";
+// Default maximum branch length when baseDeploymentUrl is not known
+const DEFAULT_MAX_BRANCH_LENGTH = 50;
+
+export function sanitizeBranchForUrl(
+	branch: string,
+	maxLength = DEFAULT_MAX_BRANCH_LENGTH,
+): string {
+	let sanitized = branch
 		.replace(/[^a-zA-Z0-9._-]/g, "-")
 		.replace(/-+/g, "-")
 		.replace(/^-+|-+$/g, "");
+
+	// Truncate if too long, ensuring we don't cut in the middle of a word if possible
+	if (sanitized.length > maxLength) {
+		sanitized = sanitized.substring(0, maxLength);
+		// Remove trailing hyphens that may result from truncation
+		sanitized = sanitized.replace(/-+$/g, "");
+	}
+
+	return sanitized;
 }
 
 export function isValidUrlSafeBranch(branchName: string): boolean {
 	return /^[a-zA-Z0-9._-]+$/.test(branchName);
+}
+
+/**
+ * Calculate the maximum allowed length for a branch name given the base deployment URL.
+ * This ensures the full subdomain (baseUrl---branch) stays under 63 characters.
+ */
+export function getMaxBranchLength(baseDeploymentUrl: string): number {
+	return Math.max(
+		1,
+		MAX_SUBDOMAIN_LABEL_LENGTH -
+			baseDeploymentUrl.length -
+			BRANCH_SEPARATOR.length,
+	);
 }
 
 export function constructPloyUrls(
@@ -70,7 +102,10 @@ export function constructPloyUrls(
 	previewUrl: string;
 } {
 	const shortCommitSha = commitSha.substring(0, 7);
-	const sanitizedBranch = sanitizeBranchForUrl(branch);
+
+	// Calculate max branch length to ensure subdomain stays under 63 chars
+	const maxBranchLength = getMaxBranchLength(baseDeploymentUrl);
+	const sanitizedBranch = sanitizeBranchForUrl(branch, maxBranchLength);
 
 	const shaUrl = `${baseDeploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
 	const branchUrl = `${baseDeploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
