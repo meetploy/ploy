@@ -26,6 +26,7 @@ export async function processLogQueue(): Promise<number> {
 		}
 
 		const values = entries.map((entry) => ({
+			id: entry.id,
 			deploymentId: entry.deploymentId,
 			level: entry.level as DeploymentLogLevel,
 			message: entry.message,

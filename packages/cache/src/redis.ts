@@ -18,6 +18,7 @@ redisClient.on("error", (err) =>
 export const DEPLOYMENT_LOG_QUEUE = "deployment_log_queue";
 
 export interface QueuedLogEntry {
+	id: string;
 	deploymentId: string;
 	level: string;
 	message: string;
