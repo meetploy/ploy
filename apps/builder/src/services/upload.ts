@@ -96,14 +96,18 @@ function getContentType(filePath: string): string {
 	return contentTypes[ext || ""] || "application/octet-stream";
 }
 
-async function uploadDirectory(
-	s3Client: S3Client,
-	bucket: string,
+interface FileToUpload {
+	s3Key: string;
+	fullPath: string;
+	contentType: string;
+}
+
+async function collectFilesForUpload(
 	prefix: string,
 	dirPath: string,
 	baseDir: string,
-): Promise<number> {
-	let uploadedCount = 0;
+): Promise<FileToUpload[]> {
+	const files: FileToUpload[] = [];
 	const entries = await readdir(dirPath, { withFileTypes: true });
 
 	for (const entry of entries) {
@@ -113,13 +117,8 @@ async function uploadDirectory(
 		const stats = await stat(fullPath);
 
 		if (stats.isDirectory()) {
-			uploadedCount += await uploadDirectory(
-				s3Client,
-				bucket,
-				prefix,
-				fullPath,
-				baseDir,
-			);
+			const subFiles = await collectFilesForUpload(prefix, fullPath, baseDir);
+			files.push(...subFiles);
 		} else if (stats.isFile()) {
 			const relativePath = relative(baseDir, fullPath);
 			let s3Key = join(prefix, relativePath).replace(/\\/g, "/");
@@ -136,13 +135,55 @@ async function uploadDirectory(
 			}
 
 			const contentType = getContentType(s3Key);
+			files.push({ s3Key, fullPath, contentType });
+		}
+	}
 
-			await uploadFile(s3Client, bucket, s3Key, fullPath, contentType);
+	return files;
+}
+
+async function uploadFilesWithConcurrency(
+	s3Client: S3Client,
+	bucket: string,
+	files: FileToUpload[],
+	concurrency: number,
+): Promise<number> {
+	let uploadedCount = 0;
+	let index = 0;
+
+	async function uploadNext(): Promise<void> {
+		while (index < files.length) {
+			const currentIndex = index++;
+			const file = files[currentIndex];
+			await uploadFile(
+				s3Client,
+				bucket,
+				file.s3Key,
+				file.fullPath,
+				file.contentType,
+			);
 			uploadedCount++;
 		}
 	}
 
+	const workers = Array.from(
+		{ length: Math.min(concurrency, files.length) },
+		() => uploadNext(),
+	);
+	await Promise.all(workers);
+
 	return uploadedCount;
+}
+
+async function uploadDirectory(
+	s3Client: S3Client,
+	bucket: string,
+	prefix: string,
+	dirPath: string,
+	baseDir: string,
+): Promise<number> {
+	const files = await collectFilesForUpload(prefix, dirPath, baseDir);
+	return await uploadFilesWithConcurrency(s3Client, bucket, files, 20);
 }
 
 export async function uploadToS3(
