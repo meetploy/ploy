@@ -1,3 +1,5 @@
+import { formatError } from "@/error.js";
+
 import { shouldLogRequest } from "@ploy/shared";
 
 import type { TraceEvent } from "@ploy/shared";
@@ -24,12 +26,14 @@ export default {
 
 			// Send logs to internal API
 			try {
-				// Add exceptions as error-level logs
+				// Add exceptions as error-level logs with full stack traces
 				const logs = [
 					...(event.logs || []),
 					...(event.exceptions?.map((exception) => ({
 						level: "error",
-						message: [exception.name, exception.message],
+						message: exception.stack
+							? [exception.name, exception.message, exception.stack]
+							: [exception.name, exception.message],
 						timestamp: exception.timestamp,
 					})) || []),
 				];
@@ -61,8 +65,9 @@ export default {
 					}),
 				});
 			} catch (error) {
+				const formattedError = formatError(error);
 				// eslint-disable-next-line no-console
-				console.error("Failed to send logs to internal API", { error });
+				console.error("Failed to send logs to internal API", formattedError);
 			}
 
 			// Send request log to internal API
@@ -86,10 +91,12 @@ export default {
 						}),
 					});
 				} catch (error) {
+					const formattedError = formatError(error);
 					// eslint-disable-next-line no-console
-					console.error("Failed to send request log to internal API", {
-						error,
-					});
+					console.error(
+						"Failed to send request log to internal API",
+						formattedError,
+					);
 				}
 			}
 		}
