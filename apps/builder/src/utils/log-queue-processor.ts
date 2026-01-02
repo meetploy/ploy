@@ -25,7 +25,39 @@ export async function processLogQueue(): Promise<number> {
 			return 0;
 		}
 
-		const values = entries.map((entry) => ({
+		// Get unique deployment IDs from the entries
+		const deploymentIds = [...new Set(entries.map((e) => e.deploymentId))];
+
+		// Verify which deployments still exist to avoid FK constraint violations
+		const existingDeployments = await db.query.deployment.findMany({
+			where: {
+				id: { in: deploymentIds },
+			},
+			columns: {
+				id: true,
+			},
+		});
+
+		const existingDeploymentIds = new Set(existingDeployments.map((d) => d.id));
+
+		// Filter out entries for deleted deployments
+		const validEntries = entries.filter((entry) =>
+			existingDeploymentIds.has(entry.deploymentId),
+		);
+
+		const skippedCount = entries.length - validEntries.length;
+		if (skippedCount > 0) {
+			logger.warn("Skipped log entries for deleted deployments", {
+				skippedCount,
+				totalEntries: entries.length,
+			});
+		}
+
+		if (validEntries.length === 0) {
+			return 0;
+		}
+
+		const values = validEntries.map((entry) => ({
 			id: entry.id,
 			deploymentId: entry.deploymentId,
 			level: entry.level as DeploymentLogLevel,
@@ -35,7 +67,7 @@ export async function processLogQueue(): Promise<number> {
 		}));
 
 		await db.insert(tables.deploymentLog).values(values);
-		totalProcessed = entries.length;
+		totalProcessed = validEntries.length;
 
 		logger.debug("Processed log entries from queue", {
 			count: totalProcessed,
