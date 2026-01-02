@@ -12,6 +12,20 @@ import { logger } from "@ploy/logger";
 
 const gzipAsync = promisify(gzip);
 
+const DEFAULT_UPLOAD_CONCURRENCY = 20;
+
+function getUploadConcurrency(): number {
+	const envValue = process.env.S3_UPLOAD_CONCURRENCY;
+	if (!envValue) {
+		return DEFAULT_UPLOAD_CONCURRENCY;
+	}
+	const parsed = parseInt(envValue, 10);
+	if (isNaN(parsed) || parsed < 1) {
+		return DEFAULT_UPLOAD_CONCURRENCY;
+	}
+	return parsed;
+}
+
 interface UploadResult {
 	success: boolean;
 	uploadedFiles: number;
@@ -183,7 +197,12 @@ async function uploadDirectory(
 	baseDir: string,
 ): Promise<number> {
 	const files = await collectFilesForUpload(prefix, dirPath, baseDir);
-	return await uploadFilesWithConcurrency(s3Client, bucket, files, 20);
+	return await uploadFilesWithConcurrency(
+		s3Client,
+		bucket,
+		files,
+		getUploadConcurrency(),
+	);
 }
 
 export async function uploadToS3(
