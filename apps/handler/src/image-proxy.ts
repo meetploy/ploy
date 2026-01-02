@@ -1,3 +1,4 @@
+import { formatError } from "@/error.js";
 import {
 	createS3Client,
 	getS3Config,
@@ -59,8 +60,9 @@ export async function handleImageProxy(
 				},
 			});
 		} catch (error) {
+			const formattedError = formatError(error);
 			// eslint-disable-next-line no-console
-			console.error("Failed to fetch external image:", error);
+			console.error("Failed to fetch external image:", formattedError);
 			return new Response("Failed to fetch external image", { status: 500 });
 		}
 	}
@@ -83,8 +85,9 @@ export async function handleImageProxy(
 			contentEncoding = response.headers.get("content-encoding");
 		}
 	} catch (error) {
+		const formattedError = formatError(error);
 		// eslint-disable-next-line no-console
-		console.error("Failed to fetch image from S3:", error);
+		console.error("Failed to fetch image from S3:", formattedError);
 	}
 
 	if (!content) {
