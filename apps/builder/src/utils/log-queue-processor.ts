@@ -39,8 +39,9 @@ async function processEntries(entries: StreamLogEntry[]): Promise<number> {
 		createdAt: new Date(entry.createdAt),
 	}));
 
-	// Insert into database
-	await db.insert(tables.deploymentLog).values(values);
+	// Insert into database with ON CONFLICT DO NOTHING
+	// This handles duplicate messages from at-least-once delivery
+	await db.insert(tables.deploymentLog).values(values).onConflictDoNothing();
 
 	// Only acknowledge AFTER successful insertion
 	// This ensures at-least-once delivery
