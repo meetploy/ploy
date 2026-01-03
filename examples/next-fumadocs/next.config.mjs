@@ -9,7 +9,7 @@ const withMDX = createMDX();
 
 /** @type {import("next").NextConfig} */
 const config = {
-	output: "standalone",
+	output: 'standalone',
 	serverExternalPackages: ["shiki"],
 	turbopack: {
 		root: __dirname,
