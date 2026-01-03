@@ -31,6 +31,7 @@ export interface QueuedLogEntry {
 	message: string;
 	command?: string;
 	createdAt: string;
+	sequence: number;
 }
 
 export interface StreamLogEntry extends QueuedLogEntry {

@@ -505,7 +505,7 @@ export const deploymentLog = pgTable(
 		level: deploymentLogLevelEnum().notNull().default(DeploymentLogLevel.INFO),
 		message: text().notNull(),
 		command: text(),
-		sequence: bigint({ mode: "number" }).notNull().generatedAlwaysAsIdentity(),
+		sequence: bigint({ mode: "number" }).notNull(),
 	},
 	(table) => [
 		index("deployment_log_deployment_id_idx").on(table.deploymentId),

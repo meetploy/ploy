@@ -38,6 +38,7 @@ async function processEntries(entries: StreamLogEntry[]): Promise<number> {
 		message: entry.message,
 		command: entry.command,
 		createdAt: new Date(entry.createdAt),
+		sequence: entry.sequence,
 	}));
 
 	// Insert into database with ON CONFLICT DO NOTHING
