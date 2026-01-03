@@ -1,0 +1,7 @@
+{
+	"title": "Next Fumadocs",
+	"description": "Next Fumadocs Documentation",
+	"icon": "Book",
+	"root": true,
+	"pages": ["index"]
+}
