@@ -43,10 +43,10 @@ describe("next-fumadocs build", () => {
 
 		await expect(access(result.outputDir)).resolves.toBeUndefined();
 
-		const serverPath = join(result.outputDir, "server.js");
-		await expect(access(serverPath)).resolves.toBeUndefined();
+		const workerPath = join(result.outputDir, "worker.js");
+		await expect(access(workerPath)).resolves.toBeUndefined();
 
-		const content = await readFile(serverPath, "utf-8");
+		const content = await readFile(workerPath, "utf-8");
 		expect(content).toContain("next");
 	}, 300000);
 
