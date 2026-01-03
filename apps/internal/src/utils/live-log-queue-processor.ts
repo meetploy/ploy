@@ -1,0 +1,220 @@
+import {
+	acknowledgeLiveLogEntries,
+	claimPendingLiveLogEntries,
+	consumeLiveLogEntries,
+	getPendingLiveLogCount,
+	initLiveLogStreamConsumerGroup,
+	MAX_LOG_RETRY_COUNT,
+} from "@ploy/cache";
+import { db, tables } from "@ploy/db";
+import { logger } from "@ploy/logger";
+
+import type { StreamLiveLogEntry } from "@ploy/cache";
+import type { LiveLogLevel, LiveLogKind } from "@ploy/db";
+
+const LOG_BATCH_SIZE = 100;
+const LOG_PROCESS_INTERVAL_MS = 1000;
+const PENDING_CLAIM_INTERVAL_MS = 30000;
+const PENDING_IDLE_THRESHOLD_MS = 60000;
+
+let processorIntervalId: ReturnType<typeof setInterval> | null = null;
+let pendingClaimIntervalId: ReturnType<typeof setInterval> | null = null;
+let isProcessing = false;
+let isClaimingPending = false;
+
+/**
+ * Process a batch of live log entries - insert into DB and acknowledge on success.
+ * Returns the number of successfully processed entries.
+ */
+async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
+	if (entries.length === 0) {
+		return 0;
+	}
+
+	const values = entries.map((entry) => ({
+		id: entry.id,
+		deploymentId: entry.deploymentId,
+		requestUrl: entry.requestUrl,
+		level: entry.level as LiveLogLevel,
+		kind: (entry.kind || "standard") as LiveLogKind,
+		message: entry.message,
+		metadata: entry.metadata,
+		timestamp: new Date(entry.timestamp),
+	}));
+
+	// Insert into database with ON CONFLICT DO NOTHING
+	await db.insert(tables.liveLog).values(values).onConflictDoNothing();
+
+	// Only acknowledge AFTER successful insertion
+	const streamIds = entries.map((e) => e.streamId);
+	await acknowledgeLiveLogEntries(streamIds);
+
+	return entries.length;
+}
+
+export async function processLiveLogQueue(): Promise<number> {
+	if (isProcessing) {
+		return 0;
+	}
+
+	isProcessing = true;
+	let totalProcessed = 0;
+
+	try {
+		const entries = await consumeLiveLogEntries(LOG_BATCH_SIZE);
+
+		if (entries.length === 0) {
+			return 0;
+		}
+
+		totalProcessed = await processEntries(entries);
+
+		logger.debug("Processed live log entries from stream", {
+			count: totalProcessed,
+		});
+	} catch (error) {
+		logger.error("Error processing live log queue", {
+			err: error instanceof Error ? error : new Error(String(error)),
+			maxRetries: MAX_LOG_RETRY_COUNT,
+		});
+	} finally {
+		isProcessing = false;
+	}
+
+	return totalProcessed;
+}
+
+/**
+ * Claim and process pending messages from failed/crashed consumers.
+ */
+async function processPendingMessages(): Promise<number> {
+	if (isClaimingPending) {
+		return 0;
+	}
+
+	isClaimingPending = true;
+	let totalProcessed = 0;
+
+	try {
+		const entries = await claimPendingLiveLogEntries(
+			PENDING_IDLE_THRESHOLD_MS,
+			LOG_BATCH_SIZE,
+		);
+
+		if (entries.length === 0) {
+			return 0;
+		}
+
+		totalProcessed = await processEntries(entries);
+
+		logger.info("Recovered and processed pending live log entries", {
+			count: totalProcessed,
+		});
+	} catch (error) {
+		logger.error("Error processing pending live log entries", {
+			err: error instanceof Error ? error : new Error(String(error)),
+			maxRetries: MAX_LOG_RETRY_COUNT,
+		});
+	} finally {
+		isClaimingPending = false;
+	}
+
+	return totalProcessed;
+}
+
+export async function startLiveLogQueueProcessor(): Promise<void> {
+	if (processorIntervalId !== null) {
+		logger.info("Live log queue processor is already running");
+		return;
+	}
+
+	logger.info("Starting live log queue processor...");
+
+	// Initialize the consumer group
+	await initLiveLogStreamConsumerGroup();
+
+	// Process any pending messages from previous runs on startup
+	try {
+		const recovered = await processPendingMessages();
+		if (recovered > 0) {
+			logger.info("Recovered pending live log messages on startup", {
+				count: recovered,
+			});
+		}
+	} catch (error) {
+		logger.error(
+			"Error recovering pending live log messages on startup",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+
+	// Start main processing loop
+	processorIntervalId = setInterval(() => {
+		processLiveLogQueue().catch((error) => {
+			logger.error(
+				"Error in live log queue processor interval",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+		});
+	}, LOG_PROCESS_INTERVAL_MS);
+
+	// Start pending message recovery loop
+	pendingClaimIntervalId = setInterval(() => {
+		processPendingMessages().catch((error) => {
+			logger.error(
+				"Error in pending live log message claim interval",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+		});
+	}, PENDING_CLAIM_INTERVAL_MS);
+
+	logger.info("Live log queue processor started");
+}
+
+export async function stopLiveLogQueueProcessor(): Promise<void> {
+	if (processorIntervalId === null) {
+		logger.info("Live log queue processor is not running");
+		return;
+	}
+
+	logger.info("Stopping live log queue processor...");
+
+	clearInterval(processorIntervalId);
+	processorIntervalId = null;
+
+	if (pendingClaimIntervalId !== null) {
+		clearInterval(pendingClaimIntervalId);
+		pendingClaimIntervalId = null;
+	}
+
+	// Process remaining logs in queue before shutdown
+	let pendingCount = await getPendingLiveLogCount();
+	let totalFlushed = 0;
+
+	// First, process any new messages
+	while (true) {
+		const processed = await processLiveLogQueue();
+		if (processed === 0) {
+			break;
+		}
+		totalFlushed += processed;
+	}
+
+	// Then process any pending messages
+	while (pendingCount > 0) {
+		const processed = await processPendingMessages();
+		if (processed === 0) {
+			break;
+		}
+		totalFlushed += processed;
+		pendingCount = await getPendingLiveLogCount();
+	}
+
+	if (totalFlushed > 0) {
+		logger.info("Flushed remaining live log entries during shutdown", {
+			count: totalFlushed,
+		});
+	}
+
+	logger.info("Live log queue processor stopped");
+}
