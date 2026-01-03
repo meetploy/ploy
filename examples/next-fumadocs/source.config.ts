@@ -1,6 +1,11 @@
-import { defineDocs, frontmatterSchema, metaSchema } from "fumadocs-mdx/config";
+import {
+	defineConfig,
+	defineDocs,
+	frontmatterSchema,
+	metaSchema,
+} from "fumadocs-mdx/config";
 
-export const { docs, meta } = defineDocs({
+export const docs = defineDocs({
 	dir: "content",
 	docs: {
 		schema: frontmatterSchema,
@@ -8,4 +13,8 @@ export const { docs, meta } = defineDocs({
 	meta: {
 		schema: metaSchema,
 	},
+});
+
+export default defineConfig({
+	mdxOptions: {},
 });

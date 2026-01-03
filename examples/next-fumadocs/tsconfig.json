@@ -15,13 +15,20 @@
 		"paths": {
 			"@/*": ["./*"]
 		},
-		"plugins": [{ "name": "next" }]
+		"plugins": [
+			{
+				"name": "next"
+			}
+		],
+		"lib": ["dom", "dom.iterable", "esnext"],
+		"resolveJsonModule": true
 	},
 	"include": [
 		"**/*.ts",
 		"**/*.tsx",
 		".next/types/**/*.ts",
-		".next-dev/types/**/*.ts"
+		".next-dev/types/**/*.ts",
+		".next/dev/types/**/*.ts"
 	],
-	"exclude": ["node_modules"]
+	"exclude": ["node_modules", "build.e2e.ts"]
 }
