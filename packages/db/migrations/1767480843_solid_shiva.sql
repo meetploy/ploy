@@ -1,0 +1,1 @@
+ALTER TABLE "deployment_log" ALTER COLUMN "sequence" DROP IDENTITY;
