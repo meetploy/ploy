@@ -4,6 +4,7 @@ import {
 	consumeLogEntries,
 	getPendingLogCount,
 	initLogStreamConsumerGroup,
+	MAX_LOG_RETRY_COUNT,
 } from "@ploy/cache";
 import { db, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
@@ -73,11 +74,12 @@ export async function processLogQueue(): Promise<number> {
 		});
 	} catch (error) {
 		// If processing fails, the messages remain unacknowledged in the stream
-		// They will be reclaimed and retried by claimPendingLogEntries
-		logger.error(
-			"Error processing log queue",
-			error instanceof Error ? error : new Error(String(error)),
-		);
+		// They will be reclaimed and retried by claimPendingLogEntries with exponential backoff
+		// After MAX_LOG_RETRY_COUNT attempts, they will be moved to the dead letter queue
+		logger.error("Error processing log queue", {
+			err: error instanceof Error ? error : new Error(String(error)),
+			maxRetries: MAX_LOG_RETRY_COUNT,
+		});
 	} finally {
 		isProcessing = false;
 	}
@@ -113,10 +115,12 @@ async function processPendingMessages(): Promise<number> {
 			count: totalProcessed,
 		});
 	} catch (error) {
-		logger.error(
-			"Error processing pending log entries",
-			error instanceof Error ? error : new Error(String(error)),
-		);
+		// Failed entries will be retried with exponential backoff
+		// After MAX_LOG_RETRY_COUNT attempts, they are moved to the dead letter queue
+		logger.error("Error processing pending log entries", {
+			err: error instanceof Error ? error : new Error(String(error)),
+			maxRetries: MAX_LOG_RETRY_COUNT,
+		});
 	} finally {
 		isClaimingPending = false;
 	}

@@ -19,6 +19,10 @@ export const DEPLOYMENT_LOG_STREAM = "deployment_log_stream";
 export const DEPLOYMENT_LOG_CONSUMER_GROUP = "log_processors";
 export const DEPLOYMENT_LOG_CONSUMER_NAME =
 	process.env.HOSTNAME || `consumer_${process.pid}`;
+export const DEPLOYMENT_LOG_DEAD_LETTER_STREAM = "deployment_log_dead_letter";
+
+export const MAX_LOG_RETRY_COUNT = 15;
+export const BASE_RETRY_DELAY_MS = 1000; // 1 second base delay for exponential backoff
 
 export interface QueuedLogEntry {
 	id: string;
@@ -31,6 +35,7 @@ export interface QueuedLogEntry {
 
 export interface StreamLogEntry extends QueuedLogEntry {
 	streamId: string;
+	deliveryCount?: number;
 }
 
 /**
@@ -171,12 +176,20 @@ export async function acknowledgeLogEntries(
 	}
 }
 
+interface PendingMessageInfo {
+	messageId: string;
+	consumerName: string;
+	idleTime: number;
+	deliveryCount: number;
+}
+
 /**
- * Claim and return pending messages that have been idle for too long.
- * This recovers messages from crashed/failed consumers.
+ * Claim and return pending messages that have been idle for long enough
+ * based on exponential backoff. Messages that exceed MAX_LOG_RETRY_COUNT
+ * are moved to the dead letter queue.
  */
 export async function claimPendingLogEntries(
-	minIdleTimeMs = 60000, // 1 minute default
+	_baseMinIdleTimeMs = 60000, // Kept for API compatibility, backoff is now calculated dynamically
 	batchSize = 100,
 ): Promise<StreamLogEntry[]> {
 	try {
@@ -195,26 +208,98 @@ export async function claimPendingLogEntries(
 			return entries;
 		}
 
-		// Filter messages that have been idle long enough
-		const messagesToClaim: string[] = [];
+		// Parse pending info and check retry limits
+		const pendingMessages: PendingMessageInfo[] = [];
+		const exceededRetryMessages: PendingMessageInfo[] = [];
+
 		for (const info of pendingInfo) {
 			// info format: [messageId, consumerName, idleTime, deliveryCount]
-			const [messageId, , idleTime] = info as [string, string, number, number];
-			if (idleTime >= minIdleTimeMs) {
-				messagesToClaim.push(messageId);
+			const [messageId, consumerName, idleTime, deliveryCount] = info as [
+				string,
+				string,
+				number,
+				number,
+			];
+
+			const msgInfo: PendingMessageInfo = {
+				messageId,
+				consumerName,
+				idleTime,
+				deliveryCount,
+			};
+
+			if (deliveryCount > MAX_LOG_RETRY_COUNT) {
+				exceededRetryMessages.push(msgInfo);
+			} else {
+				// Use exponential backoff: only claim if idle time exceeds backoff delay
+				const requiredIdleTime = calculateBackoffDelay(deliveryCount);
+				if (idleTime >= requiredIdleTime) {
+					pendingMessages.push(msgInfo);
+				}
 			}
 		}
 
-		if (messagesToClaim.length === 0) {
+		// Handle messages that exceeded retry limit - move to dead letter queue
+		if (exceededRetryMessages.length > 0) {
+			for (const msgInfo of exceededRetryMessages) {
+				try {
+					// Claim the message first to get its data
+					const claimedMessages = await redisClient.xclaim(
+						DEPLOYMENT_LOG_STREAM,
+						DEPLOYMENT_LOG_CONSUMER_GROUP,
+						DEPLOYMENT_LOG_CONSUMER_NAME,
+						0, // Claim immediately regardless of idle time
+						msgInfo.messageId,
+					);
+
+					if (claimedMessages && claimedMessages.length > 0) {
+						const [messageId, fields] = claimedMessages[0] as [
+							string,
+							string[],
+						];
+						if (fields) {
+							const dataIndex = fields.indexOf("data");
+							if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
+								const data = JSON.parse(
+									fields[dataIndex + 1],
+								) as QueuedLogEntry;
+								const entry: StreamLogEntry = {
+									...data,
+									streamId: messageId,
+									deliveryCount: msgInfo.deliveryCount,
+								};
+								await moveToDeadLetterQueue(
+									entry,
+									`Exceeded max retry count of ${MAX_LOG_RETRY_COUNT}`,
+								);
+							}
+						}
+					}
+				} catch (dlqError) {
+					logger.error(
+						"Failed to move message to dead letter queue",
+						dlqError instanceof Error ? dlqError : new Error(String(dlqError)),
+					);
+				}
+			}
+		}
+
+		// Claim messages that are ready for retry (passed backoff delay)
+		if (pendingMessages.length === 0) {
 			return entries;
 		}
+
+		const messagesToClaim = pendingMessages.map((m) => m.messageId);
+		const deliveryCountMap = new Map(
+			pendingMessages.map((m) => [m.messageId, m.deliveryCount]),
+		);
 
 		// Claim the messages
 		const claimedMessages = await redisClient.xclaim(
 			DEPLOYMENT_LOG_STREAM,
 			DEPLOYMENT_LOG_CONSUMER_GROUP,
 			DEPLOYMENT_LOG_CONSUMER_NAME,
-			minIdleTimeMs,
+			0, // We already checked idle time with backoff
 			...messagesToClaim,
 		);
 
@@ -236,6 +321,7 @@ export async function claimPendingLogEntries(
 					entries.push({
 						...data,
 						streamId: messageId,
+						deliveryCount: deliveryCountMap.get(messageId),
 					});
 				}
 			} catch {
@@ -248,6 +334,7 @@ export async function claimPendingLogEntries(
 		if (entries.length > 0) {
 			logger.info("Claimed pending log entries from failed consumers", {
 				count: entries.length,
+				deliveryCounts: entries.map((e) => e.deliveryCount),
 			});
 		}
 
@@ -301,6 +388,61 @@ export async function getPendingLogCount(): Promise<number> {
 		);
 		return 0;
 	}
+}
+
+/**
+ * Move a failed log entry to the dead letter queue after max retries exceeded.
+ * Also acknowledges the original message to remove it from the main stream.
+ */
+export async function moveToDeadLetterQueue(
+	entry: StreamLogEntry,
+	reason: string,
+): Promise<void> {
+	try {
+		// Add to dead letter stream with metadata
+		await redisClient.xadd(
+			DEPLOYMENT_LOG_DEAD_LETTER_STREAM,
+			"*",
+			"data",
+			JSON.stringify(entry),
+			"reason",
+			reason,
+			"originalStreamId",
+			entry.streamId,
+			"failedAt",
+			new Date().toISOString(),
+		);
+
+		// Acknowledge the original message to remove it from pending
+		await redisClient.xack(
+			DEPLOYMENT_LOG_STREAM,
+			DEPLOYMENT_LOG_CONSUMER_GROUP,
+			entry.streamId,
+		);
+
+		logger.warn("Moved log entry to dead letter queue", {
+			streamId: entry.streamId,
+			deploymentId: entry.deploymentId,
+			reason,
+			deliveryCount: entry.deliveryCount,
+		});
+	} catch (error) {
+		logger.error(
+			"Error moving log entry to dead letter queue",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw error;
+	}
+}
+
+/**
+ * Calculate exponential backoff delay based on delivery count.
+ * Returns delay in milliseconds: base * 2^(deliveryCount - 1), capped at 5 minutes.
+ */
+export function calculateBackoffDelay(deliveryCount: number): number {
+	const delay =
+		BASE_RETRY_DELAY_MS * Math.pow(2, Math.max(0, deliveryCount - 1));
+	return Math.min(delay, 5 * 60 * 1000); // Cap at 5 minutes
 }
 
 export async function publishToQueue(
