@@ -568,12 +568,12 @@ export default defineCloudflareConfig({});
 
 			const addCommand =
 				packageManager.name === "npm"
-					? "npm install --save-dev @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
+					? "npm install --save-dev @opennextjs/cloudflare@1.14.7 wrangler@4.45.1"
 					: packageManager.name === "yarn"
-						? "yarn add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
+						? "yarn add -D @opennextjs/cloudflare@1.14.7 wrangler@4.45.1"
 						: isPnpmWorkspace
-							? "pnpm add -w -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
-							: "pnpm add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1";
+							? "pnpm add -w -D @opennextjs/cloudflare@1.14.7 wrangler@4.45.1"
+							: "pnpm add -D @opennextjs/cloudflare@1.14.7 wrangler@4.45.1";
 
 			if (deploymentId) {
 				await addLogEntry(

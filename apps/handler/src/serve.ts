@@ -444,6 +444,7 @@ export default {
 					"enable_nodejs_process_v2",
 					"enable_nodejs_tty_module",
 					"enable_nodejs_punycode_module",
+					"enable_nodejs_global_timers",
 					"experimental",
 				],
 
