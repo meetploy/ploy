@@ -1,4 +1,5 @@
 import { resolveDeployment } from "@/api.js";
+import { formatError } from "@/error.js";
 import { handleImageProxy } from "@/image-proxy.js";
 import {
 	createS3Client,
@@ -199,15 +200,9 @@ async function fetchAssetFromS3(
 			contentEncoding: contentEncoding || undefined,
 		};
 	} catch (error) {
+		const formattedError = formatError(error);
 		// eslint-disable-next-line no-console
-		console.error(
-			"fetchAssetFromS3 error:",
-			error,
-			"message:",
-			(error as Error)?.message,
-			"stack:",
-			(error as Error)?.stack,
-		);
+		console.error("fetchAssetFromS3 error:", formattedError);
 		return null;
 	}
 }
@@ -271,10 +266,11 @@ export default {
 				},
 			);
 		} catch (error) {
+			const formattedError = formatError(error);
 			// eslint-disable-next-line no-console
 			console.error("Failed to resolve deployment", {
 				hostname: host,
-				error,
+				error: formattedError,
 			});
 			throw new Error("Failed to resolve deployment", { cause: error });
 		}
@@ -468,6 +464,7 @@ export default {
 					"enable_nodejs_process_v2",
 					"enable_nodejs_tty_module",
 					"enable_nodejs_punycode_module",
+					"enable_nodejs_global_timers",
 					"experimental",
 				],
 

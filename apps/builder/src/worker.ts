@@ -29,6 +29,10 @@ import {
 } from "./services/ploy-config.js";
 import { uploadToS3 } from "./services/upload.js";
 import { killAllActiveProcesses } from "./utils/exec-stream.js";
+import {
+	startLogQueueProcessor,
+	stopLogQueueProcessor,
+} from "./utils/log-queue-processor.js";
 
 import type { ProjectDeploymentInfo } from "@ploy/tools";
 
@@ -1891,6 +1895,8 @@ export async function startWorker() {
 
 	logger.info("Timeout checker started");
 
+	await startLogQueueProcessor();
+
 	// eslint-disable-next-line no-unmodified-loop-condition
 	while (!shouldStop) {
 		try {
@@ -1972,6 +1978,16 @@ export async function stopWorker(): Promise<void> {
 
 	// Reset semaphore
 	deploymentSemaphore = null;
+
+	// Stop log queue processor and flush remaining logs
+	try {
+		await stopLogQueueProcessor();
+	} catch (error) {
+		logger.error(
+			"Error stopping log queue processor",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
 
 	// Close database and Redis connections
 	try {

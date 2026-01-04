@@ -8,6 +8,7 @@ export interface TraceEvent {
 		name: string;
 		message: string;
 		timestamp: number;
+		stack?: string;
 	}[];
 	eventTimestamp?: number;
 	event?: {

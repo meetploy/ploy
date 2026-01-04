@@ -1,25 +1,26 @@
-import { db, tables } from "@ploy/db";
+import { publishLogEntry } from "@ploy/cache";
+import { shortid } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 import type { DeploymentLogLevel } from "@ploy/db";
 
-export async function addLogEntry(
+export function addLogEntry(
 	deploymentId: string,
 	level: DeploymentLogLevel,
 	message: string,
 	command?: string,
-): Promise<void> {
-	try {
-		await db.insert(tables.deploymentLog).values({
-			deploymentId,
-			level,
-			message,
-			command,
-		});
-	} catch (error) {
+): void {
+	void publishLogEntry({
+		id: shortid(),
+		deploymentId,
+		level,
+		message,
+		command,
+		createdAt: new Date().toISOString(),
+	}).catch((error) => {
 		logger.error(
-			"Failed to add log entry",
+			"Failed to publish log entry to queue",
 			error instanceof Error ? error : new Error(String(error)),
 		);
-	}
+	});
 }

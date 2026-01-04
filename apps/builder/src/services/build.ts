@@ -12,6 +12,7 @@ import { join } from "path";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 import { detectPackageManager } from "@/utils/lockfile-detector.js";
+import { logBuildToolVersions } from "@/utils/log-build-tool-versions.js";
 import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
 import { db, DeploymentLogLevel, eq, getGitHubToken, tables } from "@ploy/db";
@@ -408,6 +409,9 @@ export async function buildFromDirectory(
 		// Ensure .tool-versions exists with pnpm version
 		await setDefaultToolVersion(installDir);
 
+		// Log build tool versions at the start of each build
+		await logBuildToolVersions(deploymentId);
+
 		// Detect package manager and get install command
 		const packageManager = await detectPackageManager(installDir);
 
@@ -564,12 +568,12 @@ export default defineCloudflareConfig({});
 
 			const addCommand =
 				packageManager.name === "npm"
-					? "npm install --save-dev @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
+					? "npm install --save-dev @opennextjs/cloudflare@1.14.7 wrangler@4.45.1"
 					: packageManager.name === "yarn"
-						? "yarn add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
+						? "yarn add -D @opennextjs/cloudflare@1.14.7 wrangler@4.45.1"
 						: isPnpmWorkspace
-							? "pnpm add -w -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
-							: "pnpm add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1";
+							? "pnpm add -w -D @opennextjs/cloudflare@1.14.7 wrangler@4.45.1"
+							: "pnpm add -D @opennextjs/cloudflare@1.14.7 wrangler@4.45.1";
 
 			if (deploymentId) {
 				await addLogEntry(
