@@ -1,0 +1,15 @@
+{
+	"compilerOptions": {
+		"target": "ESNext",
+		"module": "ESNext",
+		"moduleResolution": "bundler",
+		"strict": true,
+		"skipLibCheck": true,
+		"jsx": "preserve",
+		"allowJs": true,
+		"noEmit": true,
+		"resolveJsonModule": true
+	},
+	"include": ["**/*.ts", "**/*.vue"],
+	"exclude": ["node_modules", "dist", ".nuxt", ".output", "build.e2e.ts"]
+}
