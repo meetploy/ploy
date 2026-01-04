@@ -1,3 +1,0 @@
-kind: static
-build: pnpm build
-out: dist
