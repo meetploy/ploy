@@ -1,0 +1,22 @@
+{
+	"name": "vue",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "vite build && cp -r dist/* dist-server/ 2>/dev/null || mkdir -p dist-server && cp -r dist/* dist-server/",
+		"dev": "vite --port 3006",
+		"preview": "vite preview",
+		"start": "npx serve dist-server -l 3000"
+	},
+	"dependencies": {
+		"vue": "3.5.13"
+	},
+	"devDependencies": {
+		"@vitejs/plugin-vue": "5.2.3",
+		"serve": "14.2.4",
+		"typescript": "5.8.3",
+		"vite": "6.3.5",
+		"vue-tsc": "2.2.10"
+	}
+}
