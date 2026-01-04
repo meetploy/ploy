@@ -9,6 +9,14 @@ import { logger } from "@ploy/logger";
 
 import { app } from "./index.js";
 import { redisClient } from "./redis.js";
+import {
+	startLiveLogQueueProcessor,
+	stopLiveLogQueueProcessor,
+} from "./utils/live-log-queue-processor.js";
+import {
+	startRequestLogQueueProcessor,
+	stopRequestLogQueueProcessor,
+} from "./utils/request-log-queue-processor.js";
 
 import type { NodeSDK } from "@opentelemetry/sdk-node";
 
@@ -26,6 +34,10 @@ async function startServer() {
 	} catch (error) {
 		logger.error("Failed to initialize instrumentation", error as Error);
 	}
+
+	// Start log queue processors
+	await startLiveLogQueueProcessor();
+	await startRequestLogQueueProcessor();
 
 	logger.info("Server listening", { port });
 
@@ -62,6 +74,12 @@ const gracefulShutdown = async (signal: string, server: ServerType) => {
 		logger.info("Closing HTTP server");
 		await closeServer(server);
 		logger.info("HTTP server closed");
+
+		// Stop log queue processors and flush remaining logs
+		logger.info("Stopping log queue processors");
+		await stopLiveLogQueueProcessor();
+		await stopRequestLogQueueProcessor();
+		logger.info("Log queue processors stopped");
 
 		logger.info("Closing Redis connection");
 		await redisClient.quit();
