@@ -11,9 +11,9 @@ import {
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
 
-describe("vue build", () => {
+describe("vue-static build", () => {
 	const ctx = createE2EContext({
-		testSuiteName: "vue",
+		testSuiteName: "vue-static",
 		projectDirname: import.meta.dirname,
 	});
 
