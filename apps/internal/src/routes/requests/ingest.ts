@@ -63,6 +63,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		// Publish request log to Redis stream for async processing
 		const entry: QueuedRequestLogEntry = {
 			id: shortid(),
+			createdAt: new Date().toISOString(),
 			deploymentId,
 			method: payload.method,
 			path,

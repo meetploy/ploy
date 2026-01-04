@@ -32,8 +32,10 @@ async function processEntries(
 		return 0;
 	}
 
+	const processedAt = new Date();
 	const values = entries.map((entry) => ({
 		id: entry.id,
+		createdAt: new Date(entry.createdAt),
 		deploymentId: entry.deploymentId,
 		method: entry.method,
 		path: entry.path,
@@ -45,6 +47,7 @@ async function processEntries(
 		cpuTime: entry.cpuTime,
 		outcome: entry.outcome,
 		timestamp: new Date(entry.timestamp),
+		processedAt,
 	}));
 
 	// Insert into database with ON CONFLICT DO NOTHING

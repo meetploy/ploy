@@ -55,6 +55,7 @@ export interface StreamLogEntry extends QueuedLogEntry {
 // Live log entry types
 export interface QueuedLiveLogEntry {
 	id: string;
+	createdAt: string;
 	deploymentId: string;
 	requestUrl: string;
 	level: string;
@@ -72,6 +73,7 @@ export interface StreamLiveLogEntry extends QueuedLiveLogEntry {
 // Request log entry types
 export interface QueuedRequestLogEntry {
 	id: string;
+	createdAt: string;
 	deploymentId: string;
 	method: string;
 	path: string;

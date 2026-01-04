@@ -123,6 +123,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 			for (const log of event.logs) {
 				const entry: QueuedLiveLogEntry = {
 					id: shortid(),
+					createdAt: new Date().toISOString(),
 					deploymentId,
 					requestUrl: url,
 					level: levelMap[log.level] || LiveLogLevel.LOG,

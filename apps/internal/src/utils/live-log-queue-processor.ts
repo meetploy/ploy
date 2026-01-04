@@ -31,8 +31,10 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 		return 0;
 	}
 
+	const processedAt = new Date();
 	const values = entries.map((entry) => ({
 		id: entry.id,
+		createdAt: new Date(entry.createdAt),
 		deploymentId: entry.deploymentId,
 		requestUrl: entry.requestUrl,
 		level: entry.level as LiveLogLevel,
@@ -40,6 +42,7 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 		message: entry.message,
 		metadata: entry.metadata,
 		timestamp: new Date(entry.timestamp),
+		processedAt,
 	}));
 
 	// Insert into database with ON CONFLICT DO NOTHING
