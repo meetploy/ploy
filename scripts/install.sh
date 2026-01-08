@@ -258,7 +258,10 @@ setup_compose_files() {
     mkdir -p "$INSTALL_DIR"
     cd "$INSTALL_DIR"
 
-    if [ "$mode" = "simple" ]; then
+    # Check if docker-compose.yml already exists (skip download)
+    if [ -f docker-compose.yml ]; then
+        print_status "docker-compose.yml already exists, skipping download"
+    elif [ "$mode" = "simple" ]; then
         print_status "Downloading unified docker-compose file..."
         curl -fsSL "${RAW_BASE_URL}/infra/docker-compose.unified.yml" -o docker-compose.yml
     else
