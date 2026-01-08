@@ -178,4 +178,10 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.user.id,
 		}),
 	},
+	oauthAuthorizationCode: {
+		user: r.one.user({
+			from: r.oauthAuthorizationCode.userId,
+			to: r.user.id,
+		}),
+	},
 }));

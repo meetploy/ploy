@@ -241,6 +241,27 @@ export const verification = pgTable("verification", {
 	updatedAt: timestamp().$onUpdate(() => new Date()),
 });
 
+export const oauthAuthorizationCode = pgTable(
+	"oauth_authorization_code",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		code: text().notNull().unique(),
+		userId: text()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		clientId: text().notNull(),
+		redirectUri: text().notNull(),
+		expiresAt: timestamp().notNull(),
+		used: boolean().notNull().default(false),
+		state: text(),
+	},
+	(table) => [
+		index("oauth_authorization_code_code_idx").on(table.code),
+		index("oauth_authorization_code_user_id_idx").on(table.userId),
+	],
+);
+
 export const organization = pgTable("organization", {
 	id: text().primaryKey().notNull().$defaultFn(shortid),
 	createdAt: timestamp().notNull().defaultNow(),
