@@ -2,7 +2,7 @@ name: ploy-unified
 
 services:
   ploy:
-    image: ghcr.io/theopenco/ploy-unified:latest
+    image: ghcr.io/polarlightsllc/ploy-unified:latest
     container_name: ploy
     restart: unless-stopped
     ports:

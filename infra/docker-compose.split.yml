@@ -3,7 +3,7 @@ name: ploy-prod
 services:
   # API Service
   api:
-    image: ghcr.io/theopenco/ploy-api:latest
+    image: ghcr.io/polarlightsllc/ploy-api:latest
     container_name: ploy-api
     restart: unless-stopped
     ports:
@@ -48,7 +48,7 @@ services:
 
   # UI Service
   ui:
-    image: ghcr.io/theopenco/ploy-ui:latest
+    image: ghcr.io/polarlightsllc/ploy-ui:latest
     container_name: ploy-ui
     restart: unless-stopped
     ports:
@@ -79,7 +79,7 @@ services:
 
   # Docs Service
   docs:
-    image: ghcr.io/theopenco/ploy-docs:latest
+    image: ghcr.io/polarlightsllc/ploy-docs:latest
     container_name: ploy-docs
     restart: unless-stopped
     ports:
@@ -107,7 +107,7 @@ services:
 
   # Internal Service
   internal:
-    image: ghcr.io/theopenco/ploy-internal:latest
+    image: ghcr.io/polarlightsllc/ploy-internal:latest
     container_name: ploy-internal
     restart: unless-stopped
     ports:
@@ -138,7 +138,7 @@ services:
 
   # Handler Service
   handler:
-    image: ghcr.io/theopenco/ploy-handler:latest
+    image: ghcr.io/polarlightsllc/ploy-handler:latest
     container_name: ploy-handler
     restart: unless-stopped
     ports:
@@ -161,7 +161,7 @@ services:
 
   # DB Service
   db:
-    image: ghcr.io/theopenco/ploy-db:latest
+    image: ghcr.io/polarlightsllc/ploy-db:latest
     container_name: ploy-db
     restart: unless-stopped
     ports:
@@ -191,7 +191,7 @@ services:
 
   # Worker Service
   worker:
-    image: ghcr.io/theopenco/ploy-worker:latest
+    image: ghcr.io/polarlightsllc/ploy-worker:latest
     container_name: ploy-worker
     restart: unless-stopped
     depends_on:
