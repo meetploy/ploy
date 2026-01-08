@@ -2299,6 +2299,7 @@ export interface paths {
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                                 credits: string;
+                                stripeCustomerId: string | null;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             }[];
@@ -2340,6 +2341,7 @@ export interface paths {
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                                 credits: string;
+                                stripeCustomerId: string | null;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             };
@@ -2389,6 +2391,7 @@ export interface paths {
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                                 credits: string;
+                                stripeCustomerId: string | null;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             };
@@ -2482,6 +2485,7 @@ export interface paths {
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                                 credits: string;
+                                stripeCustomerId: string | null;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             };
@@ -3709,6 +3713,73 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/{orgId}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current usage and billing history */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            currentPeriod: {
+                                start: string;
+                                end: string;
+                            };
+                            storage: {
+                                bytes: number;
+                                costUsd: string;
+                            };
+                            requestLogs: {
+                                count: number;
+                                costUsd: string;
+                            };
+                            liveLogs: {
+                                count: number;
+                                costUsd: string;
+                            };
+                            d1: {
+                                rowsRead: number;
+                                rowsWritten: number;
+                                costUsd: string;
+                            };
+                            totalCostUsd: string;
+                            billingHistory: {
+                                id: string;
+                                period: string;
+                                totalAmount: string;
+                                status: string;
+                                stripeInvoiceId: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;

@@ -29,6 +29,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.database.organizationId,
 		}),
+		billingInvoices: r.many.billingInvoice({
+			from: r.organization.id,
+			to: r.billingInvoice.organizationId,
+		}),
 	},
 	userOrganization: {
 		user: r.one.user({
@@ -220,6 +224,12 @@ export const relations = defineRelations(schema, (r) => ({
 		database: r.one.database({
 			from: r.projectDatabaseBinding.databaseId,
 			to: r.database.id,
+		}),
+	},
+	billingInvoice: {
+		organization: r.one.organization({
+			from: r.billingInvoice.organizationId,
+			to: r.organization.id,
 		}),
 	},
 }));

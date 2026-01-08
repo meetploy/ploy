@@ -104,6 +104,13 @@ export enum InvitationStatus {
 	REVOKED = "revoked",
 }
 
+export enum BillingInvoiceStatus {
+	PENDING = "pending",
+	CREATED = "created",
+	PAID = "paid",
+	FAILED = "failed",
+}
+
 export const InternalUsageKind = {
 	AI_SQL: "ai_sql",
 } as const;
@@ -161,6 +168,10 @@ export const organizationRoleEnum = pgEnum(
 export const invitationStatusEnum = pgEnum(
 	"invitation_status",
 	enumToPgEnum(InvitationStatus),
+);
+export const billingInvoiceStatusEnum = pgEnum(
+	"billing_invoice_status",
+	enumToPgEnum(BillingInvoiceStatus),
 );
 
 export const lock = pgTable("lock", {
@@ -273,6 +284,7 @@ export const organization = pgTable("organization", {
 	status: organizationStatusEnum().notNull().default(OrganizationStatus.ACTIVE),
 	plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
 	credits: text().notNull().default("0"),
+	stripeCustomerId: text(),
 });
 
 export const userOrganization = pgTable(
@@ -849,5 +861,46 @@ export const dbUsageLog = pgTable(
 		index("db_usage_log_database_id_idx").on(table.databaseId),
 		index("db_usage_log_processed_at_idx").on(table.processedAt),
 		index("db_usage_log_created_at_idx").on(table.createdAt),
+	],
+);
+
+export const billingInvoice = pgTable(
+	"billing_invoice",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		billingPeriodStart: timestamp().notNull(),
+		billingPeriodEnd: timestamp().notNull(),
+		status: billingInvoiceStatusEnum()
+			.notNull()
+			.default(BillingInvoiceStatus.PENDING),
+		storageBytes: bigint({ mode: "number" }).notNull().default(0),
+		storageAmount: text().notNull().default("0"),
+		requestLogsCount: integer().notNull().default(0),
+		requestLogsAmount: text().notNull().default("0"),
+		liveLogsCount: integer().notNull().default(0),
+		liveLogsAmount: text().notNull().default("0"),
+		d1RowsRead: integer().notNull().default(0),
+		d1RowsWritten: integer().notNull().default(0),
+		d1Amount: text().notNull().default("0"),
+		totalAmount: text().notNull().default("0"),
+		stripeInvoiceId: text(),
+		errorMessage: text(),
+	},
+	(table) => [
+		index("billing_invoice_organization_id_idx").on(table.organizationId),
+		index("billing_invoice_billing_period_idx").on(
+			table.organizationId,
+			table.billingPeriodStart,
+		),
+		index("billing_invoice_status_idx").on(table.status),
+		index("billing_invoice_stripe_invoice_id_idx").on(table.stripeInvoiceId),
 	],
 );

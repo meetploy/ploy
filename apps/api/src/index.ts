@@ -24,6 +24,7 @@ import { routes } from "./routes/index.js";
 import { invitationsPublic } from "./routes/invitations-public.js";
 import { inviteCodesPublic } from "./routes/invite-codes-public.js";
 import { oauth } from "./routes/oauth.js";
+import { stripeWebhook } from "./routes/stripe-webhook.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -182,6 +183,8 @@ app.route("/invite-codes", inviteCodesPublic);
 app.route("/invitations", invitationsPublic);
 
 app.route("/oauth", oauth);
+
+app.route("/stripe", stripeWebhook);
 
 app.doc("/json", config);
 
