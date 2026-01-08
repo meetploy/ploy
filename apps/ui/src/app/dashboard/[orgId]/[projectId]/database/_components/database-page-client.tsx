@@ -16,6 +16,7 @@ import {
 	TabsTrigger,
 } from "@/lib/components/tabs";
 
+import { BackupTab } from "./backup/backup-tab";
 import { SqlEditor } from "./sql-editor";
 import { TableBrowser } from "./table-browser";
 
@@ -28,12 +29,14 @@ interface DatabaseBinding {
 }
 
 interface DatabasePageClientProps {
+	orgId: string;
 	projectId: string;
 	organizationPlan: string;
 	bindings: DatabaseBinding[];
 }
 
 export function DatabasePageClient({
+	orgId,
 	projectId,
 	organizationPlan,
 	bindings,
@@ -87,6 +90,7 @@ export function DatabasePageClient({
 					<TabsList>
 						<TabsTrigger value="query">SQL Editor</TabsTrigger>
 						<TabsTrigger value="tables">Tables</TabsTrigger>
+						<TabsTrigger value="backups">Backups</TabsTrigger>
 					</TabsList>
 
 					<TabsContent value="query" className="mt-4">
@@ -106,6 +110,17 @@ export function DatabasePageClient({
 							selectedTable={selectedTable}
 							onSelectTable={setSelectedTable}
 						/>
+					</TabsContent>
+
+					<TabsContent value="backups" className="mt-4">
+						{currentBinding && (
+							<BackupTab
+								orgId={orgId}
+								databaseId={currentBinding.databaseId}
+								databaseName={currentBinding.databaseName}
+								organizationPlan={organizationPlan}
+							/>
+						)}
 					</TabsContent>
 				</Tabs>
 			</div>
