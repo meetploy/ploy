@@ -267,12 +267,6 @@ setup_compose_files() {
     else
         print_status "Downloading split docker-compose file..."
         curl -fsSL "${RAW_BASE_URL}/infra/docker-compose.split.yml" -o docker-compose.yml
-
-        # Download the db init scripts directory
-        print_status "Downloading database initialization scripts..."
-        mkdir -p packages/db/init
-        curl -fsSL "${RAW_BASE_URL}/packages/db/init/init.sql" -o packages/db/init/init.sql 2>/dev/null || \
-            print_warning "Could not download init.sql (may not exist)"
     fi
 
     # Create sample .env file if it doesn't exist
