@@ -6,8 +6,6 @@ import { parse as parseYaml } from "yaml";
 import { ProjectKind } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
-import type { Octokit } from "@octokit/rest";
-
 export interface PloyConfig {
 	kind?: "nextjs" | "static" | "dynamic";
 	build?: string;
@@ -146,59 +144,6 @@ export async function readPloyConfigFromDirectory(
 
 		// For other errors, log and rethrow
 		logger.warn("Error reading ploy.yaml from directory", { error });
-		throw error;
-	}
-}
-
-/**
- * Reads ploy.yaml from a GitHub repository via the API.
- * Use this for the initial fetch before the repository is cloned.
- */
-export async function readPloyConfig(
-	octokit: Octokit,
-	owner: string,
-	repo: string,
-	commitSha: string,
-): Promise<PloyConfig | null> {
-	try {
-		logger.info("Attempting to read ploy.yaml from GitHub", {
-			owner,
-			repo,
-			commitSha,
-		});
-
-		const { data: fileData } = await octokit.rest.repos.getContent({
-			owner,
-			repo,
-			path: "ploy.yaml",
-			ref: commitSha,
-		});
-
-		if ("content" in fileData && fileData.content) {
-			const content = Buffer.from(fileData.content, "base64").toString("utf-8");
-			const config = parseYaml(content) as PloyConfig;
-
-			logger.info("Successfully read ploy.yaml from GitHub", { config });
-
-			return validatePloyConfig(config);
-		}
-
-		return null;
-	} catch (error) {
-		// 404 means ploy.yaml doesn't exist, which is fine
-		if (error && typeof error === "object" && "status" in error) {
-			if (error.status === 404) {
-				logger.info("No ploy.yaml found in repository", {
-					owner,
-					repo,
-					commitSha,
-				});
-				return null;
-			}
-		}
-
-		// For other errors, log and rethrow
-		logger.warn("Error reading ploy.yaml from GitHub", { error });
 		throw error;
 	}
 }
