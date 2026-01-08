@@ -14,6 +14,41 @@ Welcome to **Ploy**—a self-hostable serverless deployment platform that lets y
 
 ---
 
+## 0 · Quick Install (Self-Hosted)
+
+Get Ploy running on your server in minutes with our automated install script:
+
+```bash
+# Simple mode (unified container - good for testing/development)
+curl -fsSL https://raw.githubusercontent.com/polarlightsllc/ploy/main/scripts/install.sh | sudo bash -s -- simple
+
+# Production mode (split containers - recommended for production)
+curl -fsSL https://raw.githubusercontent.com/polarlightsllc/ploy/main/scripts/install.sh | sudo bash -s -- prod
+```
+
+### What the install script does:
+
+1. Detects your Linux distribution (Ubuntu, Debian, Fedora, CentOS, RHEL, Arch, openSUSE)
+2. Installs Docker and Docker Compose if not already installed
+3. Downloads the appropriate docker-compose configuration
+4. Creates a sample `.env` file for configuration
+5. Starts all Ploy services
+
+### Installation modes:
+
+- **simple**: All services run in a single unified container. Best for testing, development, or small deployments.
+- **prod**: Each service runs in its own container. Better resource isolation and recommended for production use.
+
+### After installation:
+
+1. Edit `/opt/ploy/.env` with your configuration (especially GitHub OAuth credentials)
+2. Restart services: `cd /opt/ploy && docker compose up -d`
+3. Access the dashboard at `http://your-server-ip:3002`
+
+For more details, see the [Self-Hosting Guide](/self-host).
+
+---
+
 ## 1 · Sign in with GitHub
 
 1. Visit the Ploy dashboard at [meetploy.com](https://meetploy.com) (or your self-hosted instance)

@@ -196,14 +196,30 @@ async function cloneOrUpdateRepository(
 		`https://x-access-token:${token}@`,
 	);
 
-	// Check if directory already exists
+	// Check if directory already exists and is a valid git repository
 	let dirExists = false;
 	try {
 		await access(destDir);
-		dirExists = true;
-		logger.info("Repository directory already exists, fetching latest data", {
-			destDir,
-		});
+		// Verify it's actually a git repository by checking for .git directory
+		const gitDirResult = await execStream(
+			["git", "rev-parse", "--is-inside-work-tree"],
+			{
+				cwd: destDir,
+			},
+		);
+		if (gitDirResult.exitCode === 0) {
+			dirExists = true;
+			logger.info("Repository directory already exists, fetching latest data", {
+				destDir,
+			});
+		} else {
+			// Directory exists but is not a valid git repository, remove it and re-clone
+			logger.warn(
+				"Directory exists but is not a valid git repository, removing and re-cloning",
+				{ destDir },
+			);
+			await rm(destDir, { recursive: true, force: true });
+		}
 	} catch {
 		// Directory doesn't exist, will clone
 		logger.info("Repository directory does not exist, will clone", { destDir });
