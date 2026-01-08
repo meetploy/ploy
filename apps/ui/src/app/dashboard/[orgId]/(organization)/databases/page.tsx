@@ -3,6 +3,8 @@
 import { Database } from "lucide-react";
 import { useState } from "react";
 
+import { SqlEditor } from "@/app/dashboard/[orgId]/[projectId]/database/_components/sql-editor";
+import { TableBrowser } from "@/app/dashboard/[orgId]/[projectId]/database/_components/table-browser";
 import {
 	Card,
 	CardContent,
@@ -25,9 +27,6 @@ import {
 } from "@/lib/components/tabs";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
-
-import { OrgSqlEditor } from "./_components/org-sql-editor";
-import { OrgTableBrowser } from "./_components/org-table-browser";
 
 interface DatabaseInfo {
 	id: string;
@@ -185,14 +184,17 @@ export default function OrganizationDatabases() {
 						</TabsList>
 
 						<TabsContent value="query" className="mt-4">
-							<OrgSqlEditor
+							<SqlEditor
+								mode="org"
 								orgId={selectedOrganization.id}
 								databaseId={selectedDatabaseId}
+								organizationPlan={selectedOrganization.plan || "free"}
 							/>
 						</TabsContent>
 
 						<TabsContent value="tables" className="mt-4">
-							<OrgTableBrowser
+							<TableBrowser
+								mode="org"
 								orgId={selectedOrganization.id}
 								databaseId={selectedDatabaseId}
 								selectedTable={selectedTable}

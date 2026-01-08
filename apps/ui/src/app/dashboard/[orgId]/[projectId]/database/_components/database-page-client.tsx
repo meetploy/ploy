@@ -95,6 +95,7 @@ export function DatabasePageClient({
 
 					<TabsContent value="query" className="mt-4">
 						<SqlEditor
+							mode="project"
 							projectId={projectId}
 							bindingName={selectedBinding}
 							organizationPlan={organizationPlan}
@@ -103,6 +104,7 @@ export function DatabasePageClient({
 
 					<TabsContent value="tables" className="mt-4">
 						<TableBrowser
+							mode="project"
 							projectId={projectId}
 							bindingName={selectedBinding}
 							selectedTable={selectedTable}
