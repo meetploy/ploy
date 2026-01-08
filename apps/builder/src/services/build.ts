@@ -1586,6 +1586,43 @@ async function buildSimpleWorker(
 
 	const outputDir = join(workingDir, "dist");
 
+	// Copy migrations folder if it exists (for drizzle migrations support)
+	const migrationsDir = join(workingDir, "migrations");
+	try {
+		await access(migrationsDir);
+		const destMigrationsDir = join(outputDir, "migrations");
+		await mkdir(destMigrationsDir, { recursive: true });
+
+		// Recursively copy migrations directory
+		const copyDir = async (src: string, dest: string) => {
+			const entries = await readdir(src, { withFileTypes: true });
+			for (const entry of entries) {
+				const srcPath = join(src, entry.name);
+				const destPath = join(dest, entry.name);
+				if (entry.isDirectory()) {
+					await mkdir(destPath, { recursive: true });
+					await copyDir(srcPath, destPath);
+				} else if (entry.isFile()) {
+					await copyFile(srcPath, destPath);
+				}
+			}
+		};
+
+		await copyDir(migrationsDir, destMigrationsDir);
+		logger.info("Copied migrations folder to dist", { migrationsDir });
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				"Copied migrations folder to dist for drizzle migrations support",
+			);
+		}
+	} catch {
+		// migrations directory doesn't exist, skip
+		logger.debug("No migrations directory found, skipping");
+	}
+
 	// Log dist directory size
 	const distDuCommand = "du -sh dist";
 	const distDuResult = await execStream(distDuCommand, {

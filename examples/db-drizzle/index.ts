@@ -1,7 +1,7 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
+import { migrate } from "drizzle-orm/d1/migrator";
 
-import { migrations } from "./migrations.js";
 import { users } from "./schema.js";
 
 export default {
@@ -11,48 +11,15 @@ export default {
 
 		// Initialize database by running migrations
 		if (url.pathname === "/init") {
-			const migrationsTable = "__drizzle_migrations";
-
-			// Create migrations table if it doesn't exist
-			await db.run(sql`
-				CREATE TABLE IF NOT EXISTS ${sql.identifier(migrationsTable)} (
-					id INTEGER PRIMARY KEY AUTOINCREMENT,
-					hash TEXT NOT NULL,
-					created_at INTEGER
-				)
-			`);
-
-			// Get the last applied migration (using values() which returns array of arrays)
-			const dbMigrations = await db.values<[number, string, number]>(
-				sql`SELECT id, hash, created_at FROM ${sql.identifier(migrationsTable)} ORDER BY created_at DESC LIMIT 1`,
-			);
-			const lastDbMigration = dbMigrations[0];
-
-			let migrationsApplied = 0;
-
-			for (const migration of migrations) {
-				// lastDbMigration[2] is created_at (third column)
-				if (
-					!lastDbMigration ||
-					Number(lastDbMigration[2]) < migration.folderMillis
-				) {
-					// Run each statement in the migration
-					for (const stmt of migration.sql) {
-						await db.run(sql.raw(stmt));
-					}
-					// Record the migration
-					await db.run(
-						sql`INSERT INTO ${sql.identifier(migrationsTable)} ("hash", "created_at") VALUES(${sql.raw(`'${migration.hash}'`)}, ${sql.raw(`${migration.folderMillis}`)})`,
-					);
-					migrationsApplied++;
-				}
-			}
+			// Run migrations from the bundled /bundle directory
+			// Wrangler bundles migrations/*.sql and migrations/*.json as Text modules
+			// which are available at /bundle/migrations/ via the Workers VFS
+			await migrate(db, { migrationsFolder: "/bundle/migrations" });
 
 			return new Response(
 				JSON.stringify({
 					success: true,
 					message: "Database initialized",
-					migrationsApplied,
 				}),
 				{
 					headers: { "Content-Type": "application/json" },

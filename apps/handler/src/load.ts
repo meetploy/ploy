@@ -102,10 +102,15 @@ async function loadModulesFromS3(
 	s3Service?: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
-): Promise<Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>> {
+): Promise<
+	Record<
+		string,
+		{ js?: string; cjs?: string; data?: ArrayBuffer; text?: string }
+	>
+> {
 	const modules: Record<
 		string,
-		{ js?: string; cjs?: string; data?: ArrayBuffer }
+		{ js?: string; cjs?: string; data?: ArrayBuffer; text?: string }
 	> = {};
 	const s3Client = createS3Client(s3Config, s3Service);
 
@@ -144,15 +149,19 @@ async function loadModulesFromS3(
 
 	modules[workerKey] = { js: content };
 
-	// Load all WASM files in the deployment directory
+	// Load all additional modules (WASM, SQL, JSON) in the deployment directory
 	try {
 		const objects = await s3Client.listObjects("/", prefix);
 
 		if (objects) {
 			for (const obj of objects) {
+				if (!obj.Key) {
+					continue;
+				}
+
 				// Match WASM files - must end with .wasm (not .wasm.map or other extensions)
 				// This includes both simple names (resvg.wasm) and hashed names (77d9f...-resvg.wasm)
-				if (obj.Key && obj.Key.endsWith(".wasm")) {
+				if (obj.Key.endsWith(".wasm")) {
 					try {
 						const response = await s3Client.getObjectResponse(obj.Key);
 						if (response) {
@@ -176,12 +185,43 @@ async function loadModulesFromS3(
 						);
 					}
 				}
+
+				// Match text files (.sql, .json in migrations folder) for drizzle migrations
+				// These are bundled by wrangler with find_additional_modules and need to be
+				// available at /bundle path for fs.readFileSync
+				if (
+					obj.Key.includes("/migrations/") &&
+					(obj.Key.endsWith(".sql") || obj.Key.endsWith(".json"))
+				) {
+					try {
+						const textContent = await s3Client.getObject(obj.Key);
+						if (textContent) {
+							// Extract relative path by removing the S3 prefix
+							// e.g., sites/proj123/deploy456/migrations/0000_xxx.sql -> migrations/0000_xxx.sql
+							const relativePath = obj.Key.replace(prefix, "");
+							// Register as text module (text property for workerd VFS)
+							// workerd will make this available at /bundle/{relative-path}
+							modules[relativePath] = { text: textContent };
+							// eslint-disable-next-line no-console
+							console.log(
+								`Loaded migration file: ${relativePath}, size: ${textContent.length}`,
+							);
+						}
+					} catch (error) {
+						const formattedError = formatError(error);
+						// eslint-disable-next-line no-console
+						console.error(
+							`Failed to load migration file ${obj.Key}:`,
+							formattedError,
+						);
+					}
+				}
 			}
 		}
 	} catch (error) {
 		const formattedError = formatError(error);
 		// eslint-disable-next-line no-console
-		console.error("Failed to list WASM files:", formattedError);
+		console.error("Failed to list additional modules:", formattedError);
 	}
 
 	return modules;
@@ -190,7 +230,12 @@ async function loadModulesFromS3(
 export async function loadModulesFromFiles(
 	basePath: string,
 	env: S3EnvBindings,
-): Promise<Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>> {
+): Promise<
+	Record<
+		string,
+		{ js?: string; cjs?: string; data?: ArrayBuffer; text?: string }
+	>
+> {
 	const s3Config = getS3Config(env);
 
 	if (!s3Config) {

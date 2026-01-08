@@ -168,7 +168,10 @@ interface WorkerConfig {
 	compatibilityDate: string;
 	compatibilityFlags: string[];
 	mainModule: string;
-	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
+	modules: Record<
+		string,
+		{ js?: string; cjs?: string; data?: ArrayBuffer; text?: string }
+	>;
 	env: Record<string, unknown>;
 	globalOutbound: Fetcher;
 }
