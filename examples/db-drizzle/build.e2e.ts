@@ -5,7 +5,6 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
-import { db, eq, tables } from "../../packages/db/src/index.js";
 import {
 	createE2EContext,
 	setupE2EServices,
@@ -18,14 +17,11 @@ describe("db-drizzle build", () => {
 		projectDirname: import.meta.dirname,
 	});
 
+	// Configure database bindings for this test
+	ctx.testConfig.dbBindings = [{ bindingName: "DB", databaseName: "default" }];
+
 	beforeAll(async () => {
 		await setupE2EServices(ctx);
-
-		// Enable D1 for this project
-		await db
-			.update(tables.project)
-			.set({ usesD1: true })
-			.where(eq(tables.project.id, ctx.testConfig.projectId));
 	}, 60000);
 
 	afterAll(async () => {

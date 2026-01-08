@@ -22,6 +22,11 @@ export interface ServiceConfig {
 	logPrefix: string;
 }
 
+export interface DatabaseBinding {
+	bindingName: string;
+	databaseName: string;
+}
+
 export interface TestDatabaseConfig {
 	organizationId: string;
 	projectId: string;
@@ -33,7 +38,7 @@ export interface TestDatabaseConfig {
 	deploymentBaseUrl: string;
 	branch?: string;
 	commitSha?: string;
-	usesD1?: boolean;
+	dbBindings?: DatabaseBinding[];
 }
 
 export interface E2ETestContext {
@@ -135,13 +140,11 @@ export async function setupTestDatabase(
 			kind: config.projectKind || "dynamic",
 			deploymentUrl: config.deploymentUrl,
 			latestDeploymentId: config.deploymentId,
-			usesD1: config.usesD1 || false,
 		})
 		.onConflictDoUpdate({
 			target: tables.project.id,
 			set: {
 				latestDeploymentId: config.deploymentId,
-				usesD1: config.usesD1 || false,
 			},
 		});
 
@@ -162,6 +165,35 @@ export async function setupTestDatabase(
 				status: "success",
 			},
 		});
+
+	// Set up database bindings if configured
+	if (config.dbBindings && config.dbBindings.length > 0) {
+		for (const binding of config.dbBindings) {
+			// Create the database if it doesn't exist
+			const databaseId = `${config.organizationId}-${binding.databaseName}`;
+			await db
+				.insert(tables.database)
+				.values({
+					id: databaseId,
+					name: binding.databaseName,
+					organizationId: config.organizationId,
+					region: "us-central1",
+				})
+				.onConflictDoNothing();
+
+			// Create the project database binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectDatabaseBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					databaseId: databaseId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
 }
 
 export async function updateOrganizationPlan(
@@ -178,6 +210,21 @@ export async function cleanupTestDatabase(
 	config: TestDatabaseConfig,
 ): Promise<void> {
 	try {
+		// Clean up database bindings first (due to foreign keys)
+		if (config.dbBindings && config.dbBindings.length > 0) {
+			for (const binding of config.dbBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectDatabaseBinding)
+					.where(eq(tables.projectDatabaseBinding.id, bindingId));
+
+				const databaseId = `${config.organizationId}-${binding.databaseName}`;
+				await db
+					.delete(tables.database)
+					.where(eq(tables.database.id, databaseId));
+			}
+		}
+
 		await db
 			.delete(tables.deployment)
 			.where(eq(tables.deployment.id, config.deploymentId));

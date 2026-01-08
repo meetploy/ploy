@@ -1,6 +1,6 @@
 {
-  "id": "e3348faf-8fa7-41fd-8c68-07e7435ee3e0",
-  "prevId": "40c90ef3-c934-4730-b441-8990e4bf15a0",
+  "id": "14e1d301-d151-49c4-ad7e-2256a978f4b6",
+  "prevId": "cdf869ef-98d9-4c31-a651-1b1196913c3c",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -785,6 +785,12 @@
         },
         "github_deployment_id": {
           "name": "github_deployment_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "upload_dir_size": {
+          "name": "upload_dir_size",
           "type": "bigint",
           "primaryKey": false,
           "notNull": false

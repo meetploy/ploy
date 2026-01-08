@@ -215,7 +215,7 @@ function generateDBWrapperCode(
 	const bindingInitializations = bindings
 		.map(
 			(b) =>
-				`const __PLOY_${b.bindingName} = initializeDB("${b.databaseId}", "${organizationId}", "http://db/");`,
+				`const __PLOY_${b.bindingName} = initializeDB("${b.databaseId}", "${organizationId}", "http://d1/");`,
 		)
 		.join("\n");
 
@@ -464,7 +464,6 @@ export default {
 					"enable_nodejs_process_v2",
 					"enable_nodejs_tty_module",
 					"enable_nodejs_punycode_module",
-					"enable_nodejs_global_timers",
 					"experimental",
 				],
 
