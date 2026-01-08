@@ -917,7 +917,11 @@ async function verifyOrgDatabaseAccess(
 	userId: string,
 	orgId: string,
 	databaseId: string,
-): Promise<{ databaseId: string; organizationId: string }> {
+): Promise<{
+	databaseId: string;
+	organizationId: string;
+	organizationPlan: string;
+}> {
 	const userOrg = await db.query.userOrganization.findFirst({
 		where: {
 			userId,
@@ -947,7 +951,11 @@ async function verifyOrgDatabaseAccess(
 		});
 	}
 
-	return { databaseId: database.id, organizationId: orgId };
+	return {
+		databaseId: database.id,
+		organizationId: orgId,
+		organizationPlan: userOrg.organization.plan,
+	};
 }
 
 // Execute query on org database
@@ -1257,6 +1265,207 @@ dbRoutes.openapi(getOrgTableDataRoute, async (c) => {
 		throw new HTTPException(500, {
 			message:
 				error instanceof Error ? error.message : "Failed to fetch table data",
+		});
+	}
+});
+
+// AI SQL Query Generation for org databases
+const generateOrgQueryRoute = createRoute({
+	method: "post",
+	path: "/org/{orgId}/db/{databaseId}/generate-query",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			databaseId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						prompt: z.string().min(1).max(2000),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						query: z.string(),
+						explanation: z.string().nullish(),
+					}),
+				},
+			},
+			description: "SQL query generated successfully",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						upgrade_url: z.string().optional(),
+					}),
+				},
+			},
+			description: "Pro plan required or access denied",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Database not found",
+		},
+		500: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Query generation failed",
+		},
+		503: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "AI service not configured",
+		},
+	},
+});
+
+dbRoutes.openapi(generateOrgQueryRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const apiKey = process.env.LLM_GATEWAY_API_KEY;
+	if (!apiKey) {
+		throw new HTTPException(503, { message: "AI service not configured" });
+	}
+
+	const { orgId, databaseId } = c.req.param();
+	const { prompt } = c.req.valid("json");
+
+	const { organizationId, organizationPlan } = await verifyOrgDatabaseAccess(
+		user.id,
+		orgId,
+		databaseId,
+	);
+
+	// Check Pro plan requirement
+	if (organizationPlan !== OrganizationPlan.PRO) {
+		return c.json(
+			{
+				message:
+					"Pro plan required. AI query generation requires a Pro plan. Please upgrade to use this feature.",
+				upgrade_url: `/dashboard/${organizationId}/settings/billing`,
+			},
+			403,
+		);
+	}
+
+	try {
+		// Fetch database schema
+		const schema = await fetchDatabaseSchema(databaseId);
+
+		// Build system prompt with schema
+		const systemPrompt = buildSqlGenerationPrompt(schema);
+
+		// Call LLM Gateway
+		const response = await fetch(
+			`${LLM_GATEWAY_BASE_URL}/v1/chat/completions`,
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${apiKey}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					model: LLM_DEFAULT_MODEL,
+					messages: [
+						{ role: "system", content: systemPrompt },
+						{ role: "user", content: prompt },
+					],
+					temperature: 0.1,
+					max_tokens: 1000,
+				}),
+			},
+		);
+
+		if (!response.ok) {
+			const errorText = await response.text();
+			logger.error("LLM Gateway request failed", {
+				status: response.status,
+				error: errorText,
+			});
+			throw new HTTPException(500, {
+				message: "Failed to generate query",
+			});
+		}
+
+		const responseData = (await response.json()) as {
+			choices?: { message?: { content?: string } }[];
+			model?: string;
+			usage?: {
+				prompt_tokens?: number;
+				completion_tokens?: number;
+				cost_usd_total?: number;
+			};
+		};
+
+		// Log AI usage for billing (no projectId for org-level queries)
+		const aiCost = responseData?.usage?.cost_usd_total;
+		try {
+			await db.insert(tables.internalUsageLog).values({
+				organizationId,
+				projectId: null,
+				userId: user.id,
+				kind: InternalUsageKind.AI_SQL,
+				model: responseData?.model || LLM_DEFAULT_MODEL,
+				inputTokens: responseData?.usage?.prompt_tokens,
+				outputTokens: responseData?.usage?.completion_tokens,
+				price: aiCost !== undefined && aiCost !== null ? String(aiCost) : null,
+				metadata: {
+					promptLength: prompt.length,
+					schemaTablesCount: schema.length,
+				},
+			});
+		} catch (logError) {
+			logger.warn("Failed to log AI usage", {
+				organizationId,
+				error: logError instanceof Error ? logError.message : String(logError),
+			});
+		}
+
+		// Extract and parse the generated SQL
+		const generatedContent = responseData.choices?.[0]?.message?.content || "";
+		const { query, explanation } = parseSqlResponse(generatedContent);
+
+		return c.json({ query, explanation: explanation ?? null }, 200);
+	} catch (error) {
+		if (error instanceof HTTPException) {
+			throw error;
+		}
+		logger.error("Failed to generate SQL query", {
+			organizationId,
+			databaseId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw new HTTPException(500, {
+			message:
+				error instanceof Error ? error.message : "Failed to generate query",
 		});
 	}
 });

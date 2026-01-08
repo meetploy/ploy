@@ -78,11 +78,18 @@ export function SqlEditor(props: SqlEditorProps) {
 		"post",
 		"/orgs/org/{orgId}/db/{databaseId}/query",
 	);
+	const orgGenerateMutation = api.useMutation(
+		"post",
+		"/orgs/org/{orgId}/db/{databaseId}/generate-query",
+	);
 
 	const isProjectMode = props.mode === "project";
 	const executeMutation = isProjectMode
 		? projectExecuteMutation
 		: orgExecuteMutation;
+	const generateMutation = isProjectMode
+		? projectGenerateMutation
+		: orgGenerateMutation;
 
 	const handleExecute = async () => {
 		if (!query.trim()) {
@@ -124,17 +131,27 @@ export function SqlEditor(props: SqlEditorProps) {
 	};
 
 	const handleGenerateQuery = async () => {
-		if (!aiPrompt.trim() || props.mode !== "project") {
+		if (!aiPrompt.trim()) {
 			return;
 		}
 
 		try {
-			const response = await projectGenerateMutation.mutateAsync({
-				params: {
-					path: { id: props.projectId, bindingName: props.bindingName },
-				},
-				body: { prompt: aiPrompt },
-			});
+			let response;
+			if (props.mode === "project") {
+				response = await projectGenerateMutation.mutateAsync({
+					params: {
+						path: { id: props.projectId, bindingName: props.bindingName },
+					},
+					body: { prompt: aiPrompt },
+				});
+			} else {
+				response = await orgGenerateMutation.mutateAsync({
+					params: {
+						path: { orgId: props.orgId, databaseId: props.databaseId },
+					},
+					body: { prompt: aiPrompt },
+				});
+			}
 
 			// Set the generated query in the editor
 			setQuery(response.query);
@@ -164,8 +181,8 @@ export function SqlEditor(props: SqlEditorProps) {
 	};
 
 	const isPro = props.organizationPlan === "pro";
-	// AI generation only available in project mode (needs binding context)
-	const showAiButton = props.mode === "project";
+	// AI generation available in both modes now
+	const showAiButton = true;
 
 	return (
 		<div className="space-y-4">
@@ -221,11 +238,9 @@ export function SqlEditor(props: SqlEditorProps) {
 										</Button>
 										<Button
 											onClick={handleGenerateQuery}
-											disabled={
-												projectGenerateMutation.isPending || !aiPrompt.trim()
-											}
+											disabled={generateMutation.isPending || !aiPrompt.trim()}
 										>
-											{projectGenerateMutation.isPending ? (
+											{generateMutation.isPending ? (
 												<>
 													<Loader2 className="mr-2 h-4 w-4 animate-spin" />
 													Generating...
