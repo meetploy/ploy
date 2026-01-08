@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { apiAuth as auth } from "@/auth/config.js";
 
-import { db, eq, tables } from "@ploy/db";
+import { db, eq, tables } from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 

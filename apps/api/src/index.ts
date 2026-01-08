@@ -7,13 +7,13 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db } from "@ploy/db";
+import { db } from "@meetploy/db";
 import {
 	createHonoRequestLogger,
 	createRequestLifecycleMiddleware,
-} from "@ploy/instrumentation";
-import { logger } from "@ploy/logger";
-import { HealthChecker } from "@ploy/shared";
+} from "@meetploy/instrumentation";
+import { logger } from "@meetploy/logger";
+import { HealthChecker } from "@meetploy/shared";
 
 import { redisClient } from "./auth/config.js";
 import { authHandler } from "./auth/handler.js";
@@ -23,6 +23,7 @@ import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
 import { invitationsPublic } from "./routes/invitations-public.js";
 import { inviteCodesPublic } from "./routes/invite-codes-public.js";
+import { oauth } from "./routes/oauth.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -179,6 +180,8 @@ app.route("/", beacon);
 app.route("/invite-codes", inviteCodesPublic);
 
 app.route("/invitations", invitationsPublic);
+
+app.route("/oauth", oauth);
 
 app.doc("/json", config);
 

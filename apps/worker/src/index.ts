@@ -1,4 +1,4 @@
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 import { startWorker, stopWorker } from "./worker.js";
 

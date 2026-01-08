@@ -1,9 +1,9 @@
 import { HTTPException } from "hono/http-exception";
 
-import { getSWRCache } from "@ploy/cache";
-import { db, DeploymentStatus, eq, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
-import { constructPloyUrls } from "@ploy/shared";
+import { getSWRCache } from "@meetploy/cache";
+import { db, DeploymentStatus, eq, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
+import { constructPloyUrls } from "@meetploy/shared";
 
 interface DatabaseBinding {
 	bindingName: string;

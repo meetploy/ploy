@@ -62,7 +62,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 ### Guidelines
 
 - Always prefer drizzle findMany/findFirst with the inline object syntax for reads.
-  NEVER use imported helpers like `eq()`, `and()`, `or()` from `drizzle-orm` or `@ploy/db`.
+  NEVER use imported helpers like `eq()`, `and()`, `or()` from `drizzle-orm` or `@meetploy/db`.
 
 e.g.
 
@@ -89,11 +89,11 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 
 ### Shared Packages
 
-- **@ploy/db** - Database schema, migrations, and utilities (Drizzle ORM + PostgreSQL)
-- **@ploy/cache** - Redis caching layer (ioredis)
-- **@ploy/logger** - Structured logging (Pino)
-- **@ploy/instrumentation** - OpenTelemetry instrumentation for tracing
-- **@ploy/shared** - Shared types and utilities
+- **@meetploy/db** - Database schema, migrations, and utilities (Drizzle ORM + PostgreSQL)
+- **@meetploy/cache** - Redis caching layer (ioredis)
+- **@meetploy/logger** - Structured logging (Pino)
+- **@meetploy/instrumentation** - OpenTelemetry instrumentation for tracing
+- **@meetploy/shared** - Shared types and utilities
 
 ## Technology Stack
 

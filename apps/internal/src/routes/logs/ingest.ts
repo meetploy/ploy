@@ -4,12 +4,12 @@ import { z } from "zod";
 
 import { resolveDeployment } from "@/services/deployment-resolver.js";
 
-import { publishLiveLogEntry } from "@ploy/cache";
-import { LiveLogLevel, shortid } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { publishLiveLogEntry } from "@meetploy/cache";
+import { LiveLogLevel, shortid } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
-import type { QueuedLiveLogEntry } from "@ploy/cache";
-import type { TraceEvent } from "@ploy/shared";
+import type { QueuedLiveLogEntry } from "@meetploy/cache";
+import type { TraceEvent } from "@meetploy/shared";
 
 export const logsRoutes = new OpenAPIHono();
 

@@ -3,8 +3,8 @@ import { join } from "path";
 
 import { parse as parseYaml } from "yaml";
 
-import { ProjectKind } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { ProjectKind } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 export interface PloyConfig {
 	kind?: "nextjs" | "static" | "dynamic" | "worker";

@@ -2,7 +2,7 @@ import crypto from "crypto";
 
 import { HTTPException } from "hono/http-exception";
 
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 import { redisClient } from "./redis.js";
 

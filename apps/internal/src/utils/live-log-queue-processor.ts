@@ -5,12 +5,12 @@ import {
 	getPendingLiveLogCount,
 	initLiveLogStreamConsumerGroup,
 	MAX_LOG_RETRY_COUNT,
-} from "@ploy/cache";
-import { db, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
+} from "@meetploy/cache";
+import { db, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
-import type { StreamLiveLogEntry } from "@ploy/cache";
-import type { LiveLogLevel, LiveLogKind } from "@ploy/db";
+import type { StreamLiveLogEntry } from "@meetploy/cache";
+import type { LiveLogLevel, LiveLogKind } from "@meetploy/db";
 
 const LOG_BATCH_SIZE = 100;
 const LOG_PROCESS_INTERVAL_MS = 1000;

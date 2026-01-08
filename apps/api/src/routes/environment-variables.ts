@@ -8,8 +8,8 @@ import {
 	EnvironmentVariableKind,
 	ProjectStatus,
 	tables,
-} from "@ploy/db";
-import { logger } from "@ploy/logger";
+} from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 

@@ -75,10 +75,10 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ### Shared Packages
 
-- **@ploy/db** - Database schema, migrations, and utilities (Drizzle ORM)
-- **@ploy/cache** - Redis caching layer (ioredis)
-- **@ploy/logger** - Structured logging (Pino)
-- **@ploy/shared** - Shared types and utilities
+- **@meetploy/db** - Database schema, migrations, and utilities (Drizzle ORM)
+- **@meetploy/cache** - Redis caching layer (ioredis)
+- **@meetploy/logger** - Structured logging (Pino)
+- **@meetploy/shared** - Shared types and utilities
 
 ## Technology Stack
 

@@ -7,14 +7,14 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db } from "@ploy/db";
+import { db } from "@meetploy/db";
 import {
 	createHonoRequestLogger,
 	createRequestLifecycleMiddleware,
 	createTracingMiddleware,
-} from "@ploy/instrumentation";
-import { logger } from "@ploy/logger";
-import { HealthChecker } from "@ploy/shared";
+} from "@meetploy/instrumentation";
+import { logger } from "@meetploy/logger";
+import { HealthChecker } from "@meetploy/shared";
 
 import { redisClient } from "./redis.js";
 import { aiRoutes } from "./routes/ai/proxy.js";

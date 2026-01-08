@@ -1,7 +1,7 @@
 {
-	"name": "@ploy/cli",
+	"name": "@meetploy/cli",
 	"version": "0.0.0",
-	"private": true,
+	"private": false,
 	"license": "SEE LICENSE IN ../../LICENSE",
 	"type": "module",
 	"exports": {

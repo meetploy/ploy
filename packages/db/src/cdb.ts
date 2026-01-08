@@ -1,8 +1,8 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
-import { redisClient } from "@ploy/cache";
-import { logger } from "@ploy/logger";
+import { redisClient } from "@meetploy/cache";
+import { logger } from "@meetploy/logger";
 
 import { RedisCache } from "./redis-cache.js";
 import { relations } from "./relations.js";

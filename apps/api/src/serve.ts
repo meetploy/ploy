@@ -1,11 +1,11 @@
 import { serve, type ServerType } from "@hono/node-server";
 
-import { closeDatabase, runMigrations } from "@ploy/db";
+import { closeDatabase, runMigrations } from "@meetploy/db";
 import {
 	initializeInstrumentation,
 	shutdownInstrumentation,
-} from "@ploy/instrumentation";
-import { logger } from "@ploy/logger";
+} from "@meetploy/instrumentation";
+import { logger } from "@meetploy/logger";
 
 import { redisClient } from "./auth/config.js";
 import { app } from "./index.js";

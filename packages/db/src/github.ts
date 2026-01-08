@@ -1,7 +1,7 @@
 import { createAppAuth } from "@octokit/auth-app";
 import { and, eq } from "drizzle-orm";
 
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 import { db } from "./db.js";
 import { account } from "./schema.js";

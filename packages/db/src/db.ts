@@ -1,7 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 import { relations } from "./relations.js";
 

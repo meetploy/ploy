@@ -1,4 +1,4 @@
-import { and, db, eq, lt, tables } from "@ploy/db";
+import { and, db, eq, lt, tables } from "@meetploy/db";
 
 const LOCK_TIMEOUT_MINUTES = 5;
 

@@ -15,8 +15,14 @@ import { detectPackageManager } from "@/utils/lockfile-detector.js";
 import { logBuildToolVersions } from "@/utils/log-build-tool-versions.js";
 import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
-import { db, DeploymentLogLevel, eq, getGitHubToken, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import {
+	db,
+	DeploymentLogLevel,
+	eq,
+	getGitHubToken,
+	tables,
+} from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import { readPloyConfigFromDirectory } from "./ploy-config.js";
 

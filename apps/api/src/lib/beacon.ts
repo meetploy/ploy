@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 
-import { db, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { db, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 interface BeaconData {
 	uuid: string;

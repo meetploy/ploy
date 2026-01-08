@@ -6,8 +6,8 @@ import Database from "better-sqlite3";
 import { Decimal } from "decimal.js";
 import { Hono } from "hono";
 
-import { db, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { db, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 // DB pricing constants (inline to avoid circular deps with worker)
 const DB_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M

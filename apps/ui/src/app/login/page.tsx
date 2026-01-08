@@ -3,6 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2, Github } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
@@ -34,12 +35,14 @@ export default function Login() {
 	const [isGitHubLoading, setIsGitHubLoading] = useState(false);
 	const { signIn } = useAuth();
 	const config = useAppConfig();
+	const searchParams = useSearchParams();
+	const callbackUrl = searchParams.get("callbackUrl");
 
-	// Redirect to dashboard if already authenticated
+	// Redirect to dashboard if already authenticated (skip onboarding check for OAuth flow)
 	useUser({
-		redirectTo: "/dashboard",
+		redirectTo: callbackUrl || "/dashboard",
 		redirectWhen: "authenticated",
-		checkOnboarding: true,
+		checkOnboarding: !callbackUrl,
 	});
 
 	useEffect(() => {
@@ -60,7 +63,7 @@ export default function Login() {
 			const result = await signIn.email({
 				email: values.email,
 				password: values.password,
-				callbackURL: config.authCallbackUrl,
+				callbackURL: callbackUrl || config.authCallbackUrl,
 			});
 
 			if (result.error) {
@@ -86,7 +89,7 @@ export default function Login() {
 		try {
 			await signIn.social({
 				provider: "github",
-				callbackURL: config.authCallbackUrl,
+				callbackURL: callbackUrl || config.authCallbackUrl,
 			});
 			posthog.capture("user_logged_in", { method: "github" });
 		} catch (error: unknown) {

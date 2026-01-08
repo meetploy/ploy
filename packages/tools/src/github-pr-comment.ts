@@ -1,5 +1,5 @@
-import { db, eq, sql, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { db, eq, sql, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import type { Octokit } from "@octokit/rest";
 

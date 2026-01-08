@@ -6,8 +6,8 @@ import {
 	calculateRequestLogCost,
 } from "@/config/pricing.js";
 
-import { db, eq, inArray, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { db, eq, inArray, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import type {
 	BatchStats,

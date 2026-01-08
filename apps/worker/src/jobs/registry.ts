@@ -1,4 +1,4 @@
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 import { processBillingJob } from "./billing.js";
 

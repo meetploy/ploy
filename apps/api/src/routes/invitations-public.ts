@@ -5,8 +5,14 @@ import { z } from "zod";
 
 import { apiAuth as auth } from "@/auth/config.js";
 
-import { db, eq, InvitationStatus, OrganizationRole, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import {
+	db,
+	eq,
+	InvitationStatus,
+	OrganizationRole,
+	tables,
+} from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 

@@ -1,6 +1,6 @@
 import nodemailer from "nodemailer";
 
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 const smtpHost = process.env.SMTP_HOST;
 const smtpPort = parseInt(process.env.SMTP_PORT || "587", 10);

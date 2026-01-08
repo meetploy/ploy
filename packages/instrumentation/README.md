@@ -15,7 +15,7 @@ This package provides OpenTelemetry instrumentation and tracing middleware for P
 ### Initialization
 
 ```typescript
-import { initializeInstrumentation } from "@ploy/instrumentation";
+import { initializeInstrumentation } from "@meetploy/instrumentation";
 
 initializeInstrumentation({
   serviceName: "my-service",
@@ -27,7 +27,7 @@ initializeInstrumentation({
 
 ```typescript
 import { Hono } from "hono";
-import { createTracingMiddleware } from "@ploy/instrumentation";
+import { createTracingMiddleware } from "@meetploy/instrumentation";
 
 const app = new Hono();
 app.use("*", createTracingMiddleware({ serviceName: "my-service" }));

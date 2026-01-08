@@ -73,7 +73,7 @@ export default [
 							position: "before",
 						},
 						{
-							pattern: "@ploy/**",
+							pattern: "@meetploy/**",
 							group: "internal",
 							position: "before",
 						},
@@ -116,6 +116,7 @@ export default [
 			"**/.conductor/",
 			"**/out/",
 			"**/.content-collections/",
+			"myapp/**",
 		],
 	},
 ];

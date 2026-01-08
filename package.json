@@ -16,21 +16,27 @@
 		"generate": "turbo run generate",
 		"postinstall": "husky",
 		"lint": "turbo run lint",
-		"migrate": "pnpm --filter @ploy/db migrate",
-		"migrations": "pnpm --filter @ploy/db migrations",
+		"migrate": "pnpm --filter @meetploy/db migrate",
+		"migrations": "pnpm --filter @meetploy/db migrations",
 		"push": "pnpm push-dev && pnpm push-test",
-		"push-dev": "pnpm --filter @ploy/db push",
-		"push-test": "cross-env-shell \"DATABASE_URL=${DATABASE_URL:-postgres://postgres:pw@localhost:5433/ploytest}\" pnpm --filter @ploy/db push",
-		"seed": "pnpm --filter @ploy/db seed",
-		"setup": "pnpm build --filter=@ploy/* && docker compose down -v && docker compose up -d && sleep 5 && pnpm push-test && pnpm push-dev && pnpm seed",
+		"push-dev": "pnpm --filter @meetploy/db push",
+		"push-test": "cross-env-shell \"DATABASE_URL=${DATABASE_URL:-postgres://postgres:pw@localhost:5433/ploytest}\" pnpm --filter @meetploy/db push",
+		"seed": "pnpm --filter @meetploy/db seed",
+		"setup": "pnpm build --filter=@meetploy/* && docker compose down -v && docker compose up -d && sleep 5 && pnpm push-test && pnpm push-dev && pnpm seed",
 		"sync": "pnpm push-dev; pnpm push-test",
-		"test:e2e": "pnpm build --filter=@ploy/* && E2E_TEST=true vitest run -c vitest/vitest.e2e.config.mts --no-file-parallelism",
-		"test:unit": "pnpm build --filter=@ploy/* && cross-env-shell \"DATABASE_URL=${DATABASE_URL:-postgres://postgres:pw@localhost:5433/ploytest}\" vitest run --no-file-parallelism"
+		"test:e2e": "pnpm build --filter=@meetploy/* && E2E_TEST=true vitest run -c vitest/vitest.e2e.config.mts --no-file-parallelism",
+		"test:unit": "pnpm build --filter=@meetploy/* && cross-env-shell \"DATABASE_URL=${DATABASE_URL:-postgres://postgres:pw@localhost:5433/ploytest}\" vitest run --no-file-parallelism"
 	},
 	"commitlint": {
 		"extends": "@steebchen/commitlint-config"
 	},
 	"prettier": "@steebchen/prettier-config",
+	"release": {
+		"branches": [
+			"main"
+		],
+		"extends": "semantic-release-monorepo"
+	},
 	"dependencies": {
 		"@opennextjs/cloudflare": "1.11.0"
 	},
@@ -55,6 +61,8 @@
 		"nodemon": "3.1.10",
 		"prettier": "^3.6.2",
 		"resolve-tspaths": "0.8.23",
+		"semantic-release": "24.2.5",
+		"semantic-release-monorepo": "8.0.2",
 		"sort-package-json": "3.4.0",
 		"tsc-watch": "7.1.1",
 		"tsx": "4.20.6",

@@ -1,6 +1,6 @@
 import { Cache, type MutationOption } from "drizzle-orm/cache/core";
 
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 import type { Redis } from "ioredis";
 

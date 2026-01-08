@@ -2,7 +2,7 @@ import { writeFileSync } from "fs";
 
 import { app, config } from "@/index.js";
 
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 async function generateOpenAPI() {
 	const spec = app.getOpenAPIDocument(config);

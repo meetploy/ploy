@@ -1,6 +1,6 @@
 import { Octokit } from "@octokit/rest";
 
-import { closeRedisClient } from "@ploy/cache";
+import { closeRedisClient } from "@meetploy/cache";
 import {
 	and,
 	closeCachedDatabase,
@@ -14,10 +14,10 @@ import {
 	lt,
 	ProjectKind,
 	tables,
-} from "@ploy/db";
-import { logger } from "@ploy/logger";
-import { constructPloyUrls, getUiUrl } from "@ploy/shared";
-import { createOrUpdateConsolidatedPrComment } from "@ploy/tools";
+} from "@meetploy/db";
+import { logger } from "@meetploy/logger";
+import { constructPloyUrls, getUiUrl } from "@meetploy/shared";
+import { createOrUpdateConsolidatedPrComment } from "@meetploy/tools";
 
 import {
 	buildProject,
@@ -31,7 +31,7 @@ import {
 	stopLogQueueProcessor,
 } from "./utils/log-queue-processor.js";
 
-import type { ProjectDeploymentInfo } from "@ploy/tools";
+import type { ProjectDeploymentInfo } from "@meetploy/tools";
 
 function createOctokit(auth: string): Octokit {
 	return new Octokit({

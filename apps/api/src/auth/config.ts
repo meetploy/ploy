@@ -10,8 +10,14 @@ import nodemailer from "nodemailer";
 
 import { sendPasswordReset } from "@/utils/email.js";
 
-import { db, eq, InvitationStatus, OrganizationRole, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import {
+	db,
+	eq,
+	InvitationStatus,
+	OrganizationRole,
+	tables,
+} from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 const apiUrl = process.env.API_URL || "http://localhost:4002";
 const cookieDomain = process.env.COOKIE_DOMAIN || "localhost";
@@ -385,7 +391,7 @@ async function createBrevoContact(email: string, name?: string): Promise<void> {
 // Ensure baseURL doesn't have trailing slash for OAuth compatibility
 const normalizedApiUrl = (apiUrl || "http://localhost:4002").replace(/\/$/, "");
 
-// Base auth configuration (previously from @ploy/auth)
+// Base auth configuration (previously from @meetploy/auth)
 const authConfig = {
 	advanced: {
 		crossSubDomainCookies: {

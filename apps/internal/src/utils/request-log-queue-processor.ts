@@ -5,11 +5,11 @@ import {
 	getPendingRequestLogCount,
 	initRequestLogStreamConsumerGroup,
 	MAX_LOG_RETRY_COUNT,
-} from "@ploy/cache";
-import { db, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
+} from "@meetploy/cache";
+import { db, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
-import type { StreamRequestLogEntry } from "@ploy/cache";
+import type { StreamRequestLogEntry } from "@meetploy/cache";
 
 const LOG_BATCH_SIZE = 100;
 const LOG_PROCESS_INTERVAL_MS = 1000;

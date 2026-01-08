@@ -1,8 +1,8 @@
 import { exec } from "child_process";
 import { promisify } from "util";
 
-import { DeploymentLogLevel } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { DeploymentLogLevel } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import { addLogEntry } from "./add-log-entry.js";
 

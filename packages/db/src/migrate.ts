@@ -1,7 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 /**
  * Run database migrations using drizzle-orm

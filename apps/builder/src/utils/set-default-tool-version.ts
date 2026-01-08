@@ -3,7 +3,7 @@ import { access, readFile, writeFile } from "fs/promises";
 import { join } from "path";
 import { promisify } from "util";
 
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 const execAsync = promisify(exec);
 

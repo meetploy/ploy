@@ -1,6 +1,6 @@
-import { closeRedisClient } from "@ploy/cache";
-import { closeCachedDatabase, closeDatabase } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { closeRedisClient } from "@meetploy/cache";
+import { closeCachedDatabase, closeDatabase } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import { executeJob, JOBS } from "./jobs/registry.js";
 import { acquireLock, releaseLock } from "./utils/lock.js";

@@ -1,5 +1,5 @@
 {
-	"name": "@ploy/db",
+	"name": "@meetploy/db",
 	"version": "1.0.0",
 	"private": true,
 	"license": "SEE LICENSE IN ../../LICENSE",
@@ -26,9 +26,9 @@
 		"seed": "node dist/seed.js"
 	},
 	"dependencies": {
+		"@meetploy/cache": "workspace:*",
+		"@meetploy/logger": "workspace:*",
 		"@octokit/auth-app": "8.1.1",
-		"@ploy/cache": "workspace:*",
-		"@ploy/logger": "workspace:*",
 		"@steebchen/id": "1.3.0",
 		"drizzle-orm": "1.0.0-beta.1-57a367f",
 		"pg": "^8.16.3",

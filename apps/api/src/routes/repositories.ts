@@ -1,11 +1,11 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { z } from "zod";
 
-import { db, eq, and, desc, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { db, eq, and, desc, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
-import type { RepositoryStatus } from "@ploy/db";
+import type { RepositoryStatus } from "@meetploy/db";
 
 export const repositories = new OpenAPIHono<ServerTypes>();
 
