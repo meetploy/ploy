@@ -18,12 +18,16 @@ import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 import { db, DeploymentLogLevel, eq, getGitHubToken, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
+import { readPloyConfigFromDirectory } from "./ploy-config.js";
+
+import type { PloyConfig } from "./ploy-config.js";
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
 export interface BuildResult {
 	outputDir: string;
 	success: boolean;
 	error?: string;
+	ployConfig?: PloyConfig | null;
 }
 
 export interface BuildFromDirectoryOptions {
@@ -1822,16 +1826,71 @@ export async function buildProject(
 			deploymentId,
 		);
 
+		// Read ploy.yaml from the cloned repository
+		const ployConfig = await readPloyConfigFromDirectory(projectDir);
+
+		// Apply ploy.yaml settings (override passed parameters)
+		let effectiveProjectKind = projectKind || "static";
+		let effectiveBuildCommand = customBuildCommand;
+		let effectiveOutDir = customOutDir;
+		let effectiveWorkingDir = workingDir;
+		let effectiveInstallDir = installDir;
+		let effectiveBuildCommandDir = buildCommandDir;
+
+		if (ployConfig) {
+			// Apply kind from ploy.yaml
+			if (ployConfig.kind) {
+				effectiveProjectKind =
+					ployConfig.kind === "static" ? "static" : "dynamic";
+				logger.info("Using project kind from ploy.yaml", {
+					kind: effectiveProjectKind,
+				});
+			}
+
+			// Apply build command from ploy.yaml
+			if (ployConfig.build) {
+				effectiveBuildCommand = ployConfig.build;
+				logger.info("Using build command from ploy.yaml", {
+					build: effectiveBuildCommand,
+				});
+			}
+
+			// Apply output directory from ploy.yaml
+			if (ployConfig.out) {
+				effectiveOutDir = ployConfig.out;
+				logger.info("Using output directory from ploy.yaml", {
+					out: effectiveOutDir,
+				});
+			}
+
+			// Apply base directory from ploy.yaml (affects working directory)
+			if (ployConfig.base) {
+				effectiveWorkingDir = join(projectDir, ployConfig.base);
+				// For monorepo, installDir stays at projectDir, otherwise use workingDir
+				effectiveInstallDir = ployConfig.monorepo
+					? projectDir
+					: effectiveWorkingDir;
+				effectiveBuildCommandDir =
+					buildCommandInInstallBase && effectiveBuildCommand
+						? effectiveInstallDir
+						: effectiveWorkingDir;
+				logger.info("Using base directory from ploy.yaml", {
+					base: ployConfig.base,
+					workingDir: effectiveWorkingDir,
+				});
+			}
+		}
+
 		// Delegate to buildFromDirectory for the actual build
 		const result = await buildFromDirectory({
-			projectDir: workingDir,
-			projectKind: projectKind || "static",
-			customBuildCommand,
-			customOutDir,
+			projectDir: effectiveWorkingDir,
+			projectKind: effectiveProjectKind,
+			customBuildCommand: effectiveBuildCommand,
+			customOutDir: effectiveOutDir,
 			environmentVariables,
 			deploymentId,
-			installDir,
-			buildCommandDir,
+			installDir: effectiveInstallDir,
+			buildCommandDir: effectiveBuildCommandDir,
 		});
 
 		if (!result.success) {
@@ -1846,7 +1905,10 @@ export async function buildProject(
 			},
 		);
 
-		return result;
+		return {
+			...result,
+			ployConfig,
+		};
 	} catch (error) {
 		logger.error(
 			"Build failed",

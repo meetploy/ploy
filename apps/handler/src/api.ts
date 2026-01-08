@@ -1,10 +1,15 @@
+export interface DatabaseBinding {
+	bindingName: string;
+	databaseId: string;
+}
+
 export interface ResolvedDeployment {
 	projectId: string;
 	deploymentId: string;
 	projectKind: "static" | "dynamic";
 	organizationId: string;
 	environmentVariables?: Record<string, string>;
-	usesD1?: boolean;
+	databaseBindings?: DatabaseBinding[];
 }
 
 export async function resolveDeployment(

@@ -1,28 +1,53 @@
-import type { D1Database, D1PreparedStatement, D1Result } from "@/d1-types.js";
+// DB Runtime Module - Gets bundled with user workers
+// This code runs inside the worker context and has access to fetch()
 
-export function createD1Binding(
-	projectId: string,
-	d1ServiceUrl = "http://d1/",
-): D1Database {
-	// Create plain JavaScript object (not class instance) that can be serialized
-	const db: D1Database = {
-		prepare(query: string): D1PreparedStatement {
+interface DBResult<T = unknown> {
+	results: T[];
+	success: boolean;
+	meta: {
+		duration: number;
+		rows_read: number;
+		rows_written: number;
+	};
+}
+
+interface DBPreparedStatement {
+	bind: (...values: unknown[]) => DBPreparedStatement;
+	run: <T = unknown>() => Promise<DBResult<T>>;
+	all: <T = unknown>() => Promise<DBResult<T>>;
+	first: <T = unknown>(colName?: string) => Promise<T | null>;
+	raw: <T = unknown>(options?: { columnNames?: boolean }) => Promise<T[][]>;
+}
+
+interface DBDatabase {
+	prepare: (query: string) => DBPreparedStatement;
+	dump: () => Promise<ArrayBuffer>;
+	batch: <T = unknown>(
+		statements: DBPreparedStatement[],
+	) => Promise<DBResult<T>[]>;
+	exec: (query: string) => Promise<DBResult>;
+}
+
+export function initializeDB(
+	databaseId: string,
+	serviceUrl: string,
+): DBDatabase {
+	return {
+		prepare(query: string): DBPreparedStatement {
 			let boundParams: unknown[] = [];
 
-			const stmt: D1PreparedStatement = {
+			return {
 				bind(...values: unknown[]) {
 					boundParams = values;
-					// Store data for batch operations
-					(stmt as any)._data = { query, params: boundParams };
-					return stmt;
+					return this;
 				},
 
-				async run<T = unknown>(): Promise<D1Result<T>> {
-					const response = await fetch(d1ServiceUrl, {
+				async run<T = unknown>(): Promise<DBResult<T>> {
+					const response = await fetch(serviceUrl, {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({
-							projectId,
+							databaseId,
 							method: "prepare",
 							query,
 							params: boundParams,
@@ -31,18 +56,18 @@ export function createD1Binding(
 
 					if (!response.ok) {
 						const errorText = await response.text();
-						throw new Error(`D1 query failed: ${errorText}`);
+						throw new Error(`DB query failed: ${errorText}`);
 					}
 
 					return await response.json();
 				},
 
-				async all<T = unknown>(): Promise<D1Result<T>> {
-					return await stmt.run<T>();
+				async all<T = unknown>(): Promise<DBResult<T>> {
+					return await this.run<T>();
 				},
 
 				async first<T = unknown>(colName?: string): Promise<T | null> {
-					const result = await stmt.run();
+					const result = await this.run();
 					if (result.results.length === 0) {
 						return null;
 					}
@@ -57,7 +82,7 @@ export function createD1Binding(
 				async raw<T = unknown>(options?: {
 					columnNames?: boolean;
 				}): Promise<T[][]> {
-					const result = await stmt.run();
+					const result = await this.run();
 					const rows = result.results as Record<string, unknown>[];
 
 					if (rows.length === 0) {
@@ -76,76 +101,71 @@ export function createD1Binding(
 					return arrayRows;
 				},
 			};
-
-			return stmt;
 		},
 
 		async dump(): Promise<ArrayBuffer> {
-			const response = await fetch(d1ServiceUrl, {
+			const response = await fetch(serviceUrl, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					projectId,
+					databaseId,
 					method: "dump",
 				}),
 			});
 
 			if (!response.ok) {
-				throw new Error(`D1 dump failed: ${response.statusText}`);
+				throw new Error(`DB dump failed: ${response.statusText}`);
 			}
 
 			return await response.arrayBuffer();
 		},
 
 		async batch<T = unknown>(
-			statements: D1PreparedStatement[],
-		): Promise<D1Result<T>[]> {
+			statements: DBPreparedStatement[],
+		): Promise<DBResult<T>[]> {
 			// Extract query and params from each statement
 			const stmts: Array<{ query: string; params?: unknown[] }> = [];
 
 			for (const stmt of statements) {
-				// Store query and params on statement object for batch
-				const stmtData = (stmt as any)._data;
+				const stmtData = (stmt as any).__db_data;
 				if (stmtData) {
 					stmts.push(stmtData);
 				}
 			}
 
-			const response = await fetch(d1ServiceUrl, {
+			const response = await fetch(serviceUrl, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					projectId,
+					databaseId,
 					method: "batch",
 					statements: stmts,
 				}),
 			});
 
 			if (!response.ok) {
-				throw new Error(`D1 batch failed: ${response.statusText}`);
+				throw new Error(`DB batch failed: ${response.statusText}`);
 			}
 
 			return await response.json();
 		},
 
-		async exec(query: string): Promise<D1Result> {
-			const response = await fetch(d1ServiceUrl, {
+		async exec(query: string): Promise<DBResult> {
+			const response = await fetch(serviceUrl, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					projectId,
+					databaseId,
 					method: "exec",
 					query,
 				}),
 			});
 
 			if (!response.ok) {
-				throw new Error(`D1 exec failed: ${response.statusText}`);
+				throw new Error(`DB exec failed: ${response.statusText}`);
 			}
 
 			return await response.json();
 		},
 	};
-
-	return db;
 }

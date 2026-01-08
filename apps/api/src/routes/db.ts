@@ -15,20 +15,19 @@ import { logger } from "@ploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 
-const d1 = new OpenAPIHono<ServerTypes>();
+const dbRoutes = new OpenAPIHono<ServerTypes>();
 
-const D1_SERVICE_URL = process.env.D1_SERVICE_URL || "http://localhost:4004";
+const DB_SERVICE_URL = process.env.DB_SERVICE_URL || "http://localhost:4004";
 
-// Helper to verify user has access to project and project uses D1
-async function verifyProjectAccess(
+// Helper to verify user has access to project and get binding info
+async function verifyBindingAccess(
 	userId: string,
 	projectId: string,
-): Promise<{ projectId: string }> {
+	bindingName: string,
+): Promise<{ databaseId: string; projectId: string }> {
 	const userOrgs = await db.query.userOrganization.findMany({
 		where: {
-			userId: {
-				eq: userId,
-			},
+			userId,
 		},
 		with: {
 			organization: true,
@@ -39,9 +38,7 @@ async function verifyProjectAccess(
 
 	const project = await db.query.project.findFirst({
 		where: {
-			id: {
-				eq: projectId,
-			},
+			id: projectId,
 			organizationId: {
 				in: orgIds,
 			},
@@ -54,29 +51,37 @@ async function verifyProjectAccess(
 		});
 	}
 
-	if (!project.usesD1) {
+	// Find the binding for this project
+	const binding = await db.query.projectDatabaseBinding.findFirst({
+		where: {
+			projectId: project.id,
+			bindingName,
+		},
+	});
+
+	if (!binding) {
 		throw new HTTPException(400, {
-			message: "D1 database is not enabled for this project",
+			message: `Database binding '${bindingName}' not found for this project`,
 		});
 	}
 
-	return { projectId: project.id };
+	return { databaseId: binding.databaseId, projectId: project.id };
 }
 
-// Helper to verify project access and return organization info
-async function verifyProjectAccessWithOrg(
+// Helper to verify project access and return organization info with binding
+async function verifyBindingAccessWithOrg(
 	userId: string,
 	projectId: string,
+	bindingName: string,
 ): Promise<{
+	databaseId: string;
 	projectId: string;
 	organizationId: string;
 	organizationPlan: string;
 }> {
 	const userOrgs = await db.query.userOrganization.findMany({
 		where: {
-			userId: {
-				eq: userId,
-			},
+			userId,
 		},
 		with: {
 			organization: true,
@@ -87,9 +92,7 @@ async function verifyProjectAccessWithOrg(
 
 	const project = await db.query.project.findFirst({
 		where: {
-			id: {
-				eq: projectId,
-			},
+			id: projectId,
 			organizationId: {
 				in: orgIds,
 			},
@@ -105,13 +108,22 @@ async function verifyProjectAccessWithOrg(
 		});
 	}
 
-	if (!project.usesD1) {
+	// Find the binding for this project
+	const binding = await db.query.projectDatabaseBinding.findFirst({
+		where: {
+			projectId: project.id,
+			bindingName,
+		},
+	});
+
+	if (!binding) {
 		throw new HTTPException(400, {
-			message: "D1 database is not enabled for this project",
+			message: `Database binding '${bindingName}' not found for this project`,
 		});
 	}
 
 	return {
+		databaseId: binding.databaseId,
 		projectId: project.id,
 		organizationId: project.organizationId,
 		organizationPlan: project.organization?.plan || OrganizationPlan.FREE,
@@ -132,13 +144,13 @@ interface TableSchema {
 }
 
 // Fetch database schema (tables and columns)
-async function fetchDatabaseSchema(projectId: string): Promise<TableSchema[]> {
+async function fetchDatabaseSchema(databaseId: string): Promise<TableSchema[]> {
 	// Get all tables
-	const tablesResponse = await httpClient(`${D1_SERVICE_URL}/`, {
+	const tablesResponse = await httpClient(`${DB_SERVICE_URL}/`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
-			projectId,
+			databaseId,
 			method: "prepare",
 			query:
 				"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -154,11 +166,11 @@ async function fetchDatabaseSchema(projectId: string): Promise<TableSchema[]> {
 
 	for (const table of tablesResult.results as { name: string }[]) {
 		// Get column info for each table using PRAGMA
-		const columnsResponse = await httpClient(`${D1_SERVICE_URL}/`, {
+		const columnsResponse = await httpClient(`${DB_SERVICE_URL}/`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
-				projectId,
+				databaseId,
 				method: "prepare",
 				query: `PRAGMA table_info("${table.name}")`,
 			}),
@@ -216,7 +228,7 @@ Please inform the user that no tables exist yet and suggest they create tables f
 		})
 		.join("\n\n");
 
-	return `You are a SQLite SQL query generator for a D1 database. Generate valid SQLite SQL queries based on the user's natural language request.
+	return `You are a SQLite SQL query generator for a database. Generate valid SQLite SQL queries based on the user's natural language request.
 
 DATABASE SCHEMA:
 ${schemaDescription}
@@ -259,7 +271,7 @@ function validateTableName(tableName: string): boolean {
 }
 
 // Schema definitions
-const d1ResultSchema = z.object({
+const dbResultSchema = z.object({
 	results: z.array(z.record(z.any())),
 	success: z.boolean(),
 	meta: z.object({
@@ -272,10 +284,11 @@ const d1ResultSchema = z.object({
 
 const executeQueryRoute = createRoute({
 	method: "post",
-	path: "/{id}/d1/query",
+	path: "/{id}/db/{bindingName}/query",
 	request: {
 		params: z.object({
 			id: z.string(),
+			bindingName: z.string(),
 		}),
 		body: {
 			content: {
@@ -291,7 +304,7 @@ const executeQueryRoute = createRoute({
 		200: {
 			content: {
 				"application/json": {
-					schema: d1ResultSchema,
+					schema: dbResultSchema,
 				},
 			},
 			description: "SQL query executed successfully",
@@ -304,7 +317,7 @@ const executeQueryRoute = createRoute({
 					}),
 				},
 			},
-			description: "D1 not enabled or invalid query",
+			description: "Database binding not found or invalid query",
 		},
 		401: {
 			content: {
@@ -329,7 +342,7 @@ const executeQueryRoute = createRoute({
 		500: {
 			content: {
 				"application/json": {
-					schema: d1ResultSchema,
+					schema: dbResultSchema,
 				},
 			},
 			description: "Query execution failed",
@@ -337,25 +350,25 @@ const executeQueryRoute = createRoute({
 	},
 });
 
-d1.openapi(executeQueryRoute, async (c) => {
+dbRoutes.openapi(executeQueryRoute, async (c) => {
 	const user = c.get("user");
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
 
-	const { id } = c.req.param();
+	const { id, bindingName } = c.req.param();
 	const { query } = c.req.valid("json");
 
-	const { projectId } = await verifyProjectAccess(user.id, id);
+	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
 
 	try {
-		const response = await httpClient(`${D1_SERVICE_URL}/`, {
+		const response = await httpClient(`${DB_SERVICE_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 			},
 			body: JSON.stringify({
-				projectId,
+				databaseId,
 				method: "prepare",
 				query,
 			}),
@@ -379,10 +392,11 @@ d1.openapi(executeQueryRoute, async (c) => {
 
 const getTablesRoute = createRoute({
 	method: "get",
-	path: "/{id}/d1/tables",
+	path: "/{id}/db/{bindingName}/tables",
 	request: {
 		params: z.object({
 			id: z.string(),
+			bindingName: z.string(),
 		}),
 	},
 	responses: {
@@ -403,24 +417,24 @@ const getTablesRoute = createRoute({
 	},
 });
 
-d1.openapi(getTablesRoute, async (c) => {
+dbRoutes.openapi(getTablesRoute, async (c) => {
 	const user = c.get("user");
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
 
-	const { id } = c.req.param();
+	const { id, bindingName } = c.req.param();
 
-	const { projectId } = await verifyProjectAccess(user.id, id);
+	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
 
 	try {
-		const response = await httpClient(`${D1_SERVICE_URL}/`, {
+		const response = await httpClient(`${DB_SERVICE_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 			},
 			body: JSON.stringify({
-				projectId,
+				databaseId,
 				method: "prepare",
 				query:
 					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -453,10 +467,11 @@ d1.openapi(getTablesRoute, async (c) => {
 
 const getTableDataRoute = createRoute({
 	method: "get",
-	path: "/{id}/d1/tables/{tableName}",
+	path: "/{id}/db/{bindingName}/tables/{tableName}",
 	request: {
 		params: z.object({
 			id: z.string(),
+			bindingName: z.string(),
 			tableName: z.string(),
 		}),
 		query: z.object({
@@ -482,13 +497,13 @@ const getTableDataRoute = createRoute({
 	},
 });
 
-d1.openapi(getTableDataRoute, async (c) => {
+dbRoutes.openapi(getTableDataRoute, async (c) => {
 	const user = c.get("user");
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
 	}
 
-	const { id, tableName } = c.req.param();
+	const { id, bindingName, tableName } = c.req.param();
 	const { limit: limitStr, offset: offsetStr } = c.req.valid("query");
 
 	// Validate table name
@@ -501,17 +516,17 @@ d1.openapi(getTableDataRoute, async (c) => {
 	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 500);
 	const offset = Math.max(0, parseInt(offsetStr || "0", 10));
 
-	const { projectId } = await verifyProjectAccess(user.id, id);
+	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
 
 	try {
 		// Verify table exists
-		const tablesResponse = await httpClient(`${D1_SERVICE_URL}/`, {
+		const tablesResponse = await httpClient(`${DB_SERVICE_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 			},
 			body: JSON.stringify({
-				projectId,
+				databaseId,
 				method: "prepare",
 				query: "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
 				params: [tableName],
@@ -527,13 +542,13 @@ d1.openapi(getTableDataRoute, async (c) => {
 		}
 
 		// Get total count
-		const countResponse = await httpClient(`${D1_SERVICE_URL}/`, {
+		const countResponse = await httpClient(`${DB_SERVICE_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 			},
 			body: JSON.stringify({
-				projectId,
+				databaseId,
 				method: "prepare",
 				query: `SELECT COUNT(*) as total FROM "${tableName}"`,
 			}),
@@ -543,13 +558,13 @@ d1.openapi(getTableDataRoute, async (c) => {
 		const total = countResult.success ? countResult.results[0]?.total || 0 : 0;
 
 		// Get paginated data
-		const dataResponse = await httpClient(`${D1_SERVICE_URL}/`, {
+		const dataResponse = await httpClient(`${DB_SERVICE_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 			},
 			body: JSON.stringify({
-				projectId,
+				databaseId,
 				method: "prepare",
 				query: `SELECT * FROM "${tableName}" LIMIT ? OFFSET ?`,
 				params: [limit, offset],
@@ -593,10 +608,11 @@ const LLM_DEFAULT_MODEL = process.env.LLM_DEFAULT_MODEL || "gpt-5.2";
 
 const generateQueryRoute = createRoute({
 	method: "post",
-	path: "/{id}/d1/generate-query",
+	path: "/{id}/db/{bindingName}/generate-query",
 	request: {
 		params: z.object({
 			id: z.string(),
+			bindingName: z.string(),
 		}),
 		body: {
 			content: {
@@ -628,7 +644,7 @@ const generateQueryRoute = createRoute({
 					}),
 				},
 			},
-			description: "D1 not enabled or invalid request",
+			description: "Database binding not found or invalid request",
 		},
 		401: {
 			content: {
@@ -684,7 +700,7 @@ const generateQueryRoute = createRoute({
 	},
 });
 
-d1.openapi(generateQueryRoute, async (c) => {
+dbRoutes.openapi(generateQueryRoute, async (c) => {
 	const user = c.get("user");
 	if (!user) {
 		throw new HTTPException(401, { message: "Unauthorized" });
@@ -695,12 +711,12 @@ d1.openapi(generateQueryRoute, async (c) => {
 		throw new HTTPException(503, { message: "AI service not configured" });
 	}
 
-	const { id } = c.req.param();
+	const { id, bindingName } = c.req.param();
 	const { prompt } = c.req.valid("json");
 
 	// Verify project access and get organization info
-	const { projectId, organizationId, organizationPlan } =
-		await verifyProjectAccessWithOrg(user.id, id);
+	const { databaseId, projectId, organizationId, organizationPlan } =
+		await verifyBindingAccessWithOrg(user.id, id, bindingName);
 
 	// Check Pro plan requirement
 	if (organizationPlan !== OrganizationPlan.PRO) {
@@ -716,7 +732,7 @@ d1.openapi(generateQueryRoute, async (c) => {
 
 	try {
 		// Fetch database schema
-		const schema = await fetchDatabaseSchema(projectId);
+		const schema = await fetchDatabaseSchema(databaseId);
 
 		// Build system prompt with schema
 		const systemPrompt = buildSqlGenerationPrompt(schema);
@@ -808,4 +824,88 @@ d1.openapi(generateQueryRoute, async (c) => {
 	}
 });
 
-export default d1;
+// List database bindings for a project
+const listBindingsRoute = createRoute({
+	method: "get",
+	path: "/{id}/database-bindings",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						bindings: z.array(
+							z.object({
+								id: z.string(),
+								bindingName: z.string(),
+								databaseId: z.string(),
+								databaseName: z.string(),
+								region: z.string(),
+							}),
+						),
+					}),
+				},
+			},
+			description: "List of database bindings for the project",
+		},
+	},
+});
+
+dbRoutes.openapi(listBindingsRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id } = c.req.param();
+
+	// Verify user has access to the project
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: {
+			userId: user.id,
+		},
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organizationId);
+
+	const project = await db.query.project.findFirst({
+		where: {
+			id,
+			organizationId: {
+				in: orgIds,
+			},
+		},
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, {
+			message: "Project not found",
+		});
+	}
+
+	// Get all bindings for this project with database info
+	const bindings = await db.query.projectDatabaseBinding.findMany({
+		where: {
+			projectId: project.id,
+		},
+		with: {
+			database: true,
+		},
+	});
+
+	return c.json({
+		bindings: bindings.map((b) => ({
+			id: b.id,
+			bindingName: b.bindingName,
+			databaseId: b.databaseId,
+			databaseName: b.database?.name || "unknown",
+			region: b.database?.region || "us-central1",
+		})),
+	});
+});
+
+export default dbRoutes;

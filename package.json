@@ -18,6 +18,7 @@
 		"lint": "turbo run lint",
 		"migrate": "pnpm --filter @ploy/db migrate",
 		"migrations": "pnpm --filter @ploy/db migrations",
+		"push": "pnpm push-dev && pnpm push-test",
 		"push-dev": "pnpm --filter @ploy/db push",
 		"push-test": "cross-env-shell \"DATABASE_URL=${DATABASE_URL:-postgres://postgres:pw@localhost:5433/ploytest}\" pnpm --filter @ploy/db push",
 		"seed": "pnpm --filter @ploy/db seed",
