@@ -23,6 +23,7 @@ import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
 import { invitationsPublic } from "./routes/invitations-public.js";
 import { inviteCodesPublic } from "./routes/invite-codes-public.js";
+import { oauth } from "./routes/oauth.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -179,6 +180,8 @@ app.route("/", beacon);
 app.route("/invite-codes", inviteCodesPublic);
 
 app.route("/invitations", invitationsPublic);
+
+app.route("/oauth", oauth);
 
 app.doc("/json", config);
 
