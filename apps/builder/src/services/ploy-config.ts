@@ -29,16 +29,18 @@ function validatePloyConfig(config: PloyConfig): PloyConfig {
 
 	// Validate config kind
 	if (!["nextjs", "static", "dynamic", "worker"].includes(config.kind)) {
-		logger.error("Invalid kind in ploy.yaml", { kind: config.kind });
+		logger.error("ploy.yaml error: invalid kind", { kind: config.kind });
 		throw new Error(
-			`Invalid kind '${config.kind}': must be 'nextjs', 'static', 'dynamic', or 'worker'`,
+			`ploy.yaml error: invalid kind '${config.kind}', must be 'nextjs', 'static', 'dynamic', or 'worker'`,
 		);
 	}
 
 	// Validate that build command is provided for static kind
 	if (config.kind === "static" && !config.build) {
-		logger.error("ploy.yaml: build command is required when kind is 'static'");
-		throw new Error("Build command is required when kind is 'static'");
+		logger.error("ploy.yaml error: build command is required for static kind");
+		throw new Error(
+			"ploy.yaml error: build command is required when kind is 'static'",
+		);
 	}
 
 	// Validate out path is relative if provided
@@ -48,18 +50,20 @@ function validatePloyConfig(config: PloyConfig): PloyConfig {
 
 		// Check if it's an absolute path
 		if (config.out.startsWith("/")) {
-			logger.error("ploy.yaml: out path must be relative, not absolute", {
+			logger.error("ploy.yaml error: out path must be relative", {
 				out: config.out,
 			});
-			throw new Error("Out path must be relative, not absolute");
+			throw new Error(
+				"ploy.yaml error: out path must be relative, not absolute",
+			);
 		}
 
 		// Check for path traversal attempts
 		if (config.out.includes("..")) {
-			logger.error("ploy.yaml: out path cannot contain '..'", {
+			logger.error("ploy.yaml error: out path cannot contain '..'", {
 				out: config.out,
 			});
-			throw new Error("Out path cannot contain '..'");
+			throw new Error("ploy.yaml error: out path cannot contain '..'");
 		}
 	}
 
@@ -70,18 +74,20 @@ function validatePloyConfig(config: PloyConfig): PloyConfig {
 
 		// Check if it's an absolute path
 		if (config.base.startsWith("/")) {
-			logger.error("ploy.yaml: base path must be relative, not absolute", {
+			logger.error("ploy.yaml error: base path must be relative", {
 				base: config.base,
 			});
-			throw new Error("Base path must be relative, not absolute");
+			throw new Error(
+				"ploy.yaml error: base path must be relative, not absolute",
+			);
 		}
 
 		// Check for path traversal attempts
 		if (config.base.includes("..")) {
-			logger.error("ploy.yaml: base path cannot contain '..'", {
+			logger.error("ploy.yaml error: base path cannot contain '..'", {
 				base: config.base,
 			});
-			throw new Error("Base path cannot contain '..'");
+			throw new Error("ploy.yaml error: base path cannot contain '..'");
 		}
 	}
 
@@ -92,22 +98,18 @@ function validatePloyConfig(config: PloyConfig): PloyConfig {
 
 		for (const [bindingName, databaseName] of Object.entries(config.db)) {
 			if (!bindingNameRegex.test(bindingName)) {
-				logger.error(
-					"ploy.yaml: invalid binding name, must be uppercase with underscores",
-					{ bindingName },
-				);
+				logger.error("ploy.yaml error: invalid binding name", { bindingName });
 				throw new Error(
-					`Invalid binding name '${bindingName}': must be uppercase with underscores (e.g., DB, USERS_DB)`,
+					`ploy.yaml error: invalid binding name '${bindingName}', must be uppercase with underscores (e.g., DB, USERS_DB)`,
 				);
 			}
 
 			if (!databaseNameRegex.test(databaseName)) {
-				logger.error(
-					"ploy.yaml: invalid database name, must be lowercase with underscores",
-					{ databaseName },
-				);
+				logger.error("ploy.yaml error: invalid database name", {
+					databaseName,
+				});
 				throw new Error(
-					`Invalid database name '${databaseName}': must be lowercase with underscores (e.g., default, users_db)`,
+					`ploy.yaml error: invalid database name '${databaseName}', must be lowercase with underscores (e.g., default, users_db)`,
 				);
 			}
 		}
