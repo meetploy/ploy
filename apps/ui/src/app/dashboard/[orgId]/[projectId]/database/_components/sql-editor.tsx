@@ -4,6 +4,7 @@ import { Loader2, Play, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { SqlResultsTable } from "@/components/dashboard/sql-results-table";
 import { Button } from "@/lib/components/button";
 import {
 	Card,
@@ -23,8 +24,6 @@ import {
 } from "@/lib/components/dialog";
 import { Textarea } from "@/lib/components/textarea";
 import { useApi } from "@/lib/fetch-client";
-
-import { SqlResultsTable } from "./sql-results-table";
 
 interface SqlEditorProps {
 	projectId: string;

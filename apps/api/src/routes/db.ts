@@ -908,4 +908,357 @@ dbRoutes.openapi(listBindingsRoute, async (c) => {
 	});
 });
 
+// ============================================================================
+// Organization-level database routes (direct database access without project binding)
+// ============================================================================
+
+// Helper to verify user has access to an organization's database
+async function verifyOrgDatabaseAccess(
+	userId: string,
+	orgId: string,
+	databaseId: string,
+): Promise<{ databaseId: string; organizationId: string }> {
+	const userOrg = await db.query.userOrganization.findFirst({
+		where: {
+			userId,
+			organizationId: orgId,
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	if (!userOrg || !userOrg.organization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	const database = await db.query.database.findFirst({
+		where: {
+			id: databaseId,
+			organizationId: orgId,
+		},
+	});
+
+	if (!database) {
+		throw new HTTPException(404, {
+			message: "Database not found in this organization",
+		});
+	}
+
+	return { databaseId: database.id, organizationId: orgId };
+}
+
+// Execute query on org database
+const executeOrgQueryRoute = createRoute({
+	method: "post",
+	path: "/org/{orgId}/db/{databaseId}/query",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			databaseId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						query: z.string().min(1).max(50000),
+					}),
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: dbResultSchema,
+				},
+			},
+			description: "SQL query executed successfully",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Access denied to organization",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Database not found",
+		},
+		500: {
+			content: {
+				"application/json": {
+					schema: dbResultSchema,
+				},
+			},
+			description: "Query execution failed",
+		},
+	},
+});
+
+dbRoutes.openapi(executeOrgQueryRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, databaseId } = c.req.param();
+	const { query } = c.req.valid("json");
+
+	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
+
+	try {
+		const response = await httpClient(`${DB_SERVICE_URL}/`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				databaseId,
+				method: "prepare",
+				query,
+			}),
+		});
+
+		const result = await response.json();
+		return c.json(result);
+	} catch (error) {
+		return c.json(
+			{
+				results: [],
+				success: false,
+				meta: { duration: 0, rows_read: 0, rows_written: 0 },
+				error:
+					error instanceof Error ? error.message : "Query execution failed",
+			},
+			500,
+		);
+	}
+});
+
+// Get tables for org database
+const getOrgTablesRoute = createRoute({
+	method: "get",
+	path: "/org/{orgId}/db/{databaseId}/tables",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			databaseId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						tables: z.array(
+							z.object({
+								name: z.string(),
+							}),
+						),
+					}),
+				},
+			},
+			description: "List of tables in the database",
+		},
+	},
+});
+
+dbRoutes.openapi(getOrgTablesRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, databaseId } = c.req.param();
+
+	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
+
+	try {
+		const response = await httpClient(`${DB_SERVICE_URL}/`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				databaseId,
+				method: "prepare",
+				query:
+					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+			}),
+		});
+
+		const result = await response.json();
+
+		if (!result.success) {
+			throw new HTTPException(500, {
+				message: result.error || "Failed to fetch tables",
+			});
+		}
+
+		return c.json({
+			tables: result.results.map((row: { name: string }) => ({
+				name: row.name,
+			})),
+		});
+	} catch (error) {
+		if (error instanceof HTTPException) {
+			throw error;
+		}
+		throw new HTTPException(500, {
+			message:
+				error instanceof Error ? error.message : "Failed to fetch tables",
+		});
+	}
+});
+
+// Get table data for org database
+const getOrgTableDataRoute = createRoute({
+	method: "get",
+	path: "/org/{orgId}/db/{databaseId}/tables/{tableName}",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			databaseId: z.string(),
+			tableName: z.string(),
+		}),
+		query: z.object({
+			limit: z.string().optional(),
+			offset: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						data: z.array(z.record(z.any())),
+						columns: z.array(z.string()),
+						total: z.number(),
+						limit: z.number(),
+						offset: z.number(),
+					}),
+				},
+			},
+			description: "Table data with pagination",
+		},
+	},
+});
+
+dbRoutes.openapi(getOrgTableDataRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, databaseId, tableName } = c.req.param();
+	const { limit: limitStr, offset: offsetStr } = c.req.valid("query");
+
+	if (!validateTableName(tableName)) {
+		throw new HTTPException(400, {
+			message: "Invalid table name",
+		});
+	}
+
+	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 500);
+	const offset = Math.max(0, parseInt(offsetStr || "0", 10));
+
+	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
+
+	try {
+		// Verify table exists
+		const tablesResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				databaseId,
+				method: "prepare",
+				query: "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+				params: [tableName],
+			}),
+		});
+
+		const tablesResult = await tablesResponse.json();
+
+		if (!tablesResult.success || tablesResult.results.length === 0) {
+			throw new HTTPException(404, {
+				message: "Table not found",
+			});
+		}
+
+		// Get total count
+		const countResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				databaseId,
+				method: "prepare",
+				query: `SELECT COUNT(*) as total FROM "${tableName}"`,
+			}),
+		});
+
+		const countResult = await countResponse.json();
+		const total = countResult.success ? countResult.results[0]?.total || 0 : 0;
+
+		// Get paginated data
+		const dataResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				databaseId,
+				method: "prepare",
+				query: `SELECT * FROM "${tableName}" LIMIT ? OFFSET ?`,
+				params: [limit, offset],
+			}),
+		});
+
+		const dataResult = await dataResponse.json();
+
+		if (!dataResult.success) {
+			throw new HTTPException(500, {
+				message: dataResult.error || "Failed to fetch table data",
+			});
+		}
+
+		// Extract column names from first result
+		const columns =
+			dataResult.results.length > 0 ? Object.keys(dataResult.results[0]) : [];
+
+		return c.json({
+			data: dataResult.results,
+			columns,
+			total,
+			limit,
+			offset,
+		});
+	} catch (error) {
+		if (error instanceof HTTPException) {
+			throw error;
+		}
+		throw new HTTPException(500, {
+			message:
+				error instanceof Error ? error.message : "Failed to fetch table data",
+		});
+	}
+});
+
 export default dbRoutes;

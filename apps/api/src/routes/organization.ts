@@ -982,6 +982,77 @@ organization.openapi(updateOrganizationMember, async (c) => {
 	});
 });
 
+const databaseSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	region: z.string(),
+	createdAt: z.coerce.date(),
+	updatedAt: z.coerce.date(),
+});
+
+const getOrganizationDatabases = createRoute({
+	method: "get",
+	path: "/{id}/databases",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						databases: z.array(databaseSchema).openapi({}),
+					}),
+				},
+			},
+			description: "List of databases for the organization",
+		},
+	},
+});
+
+organization.openapi(getOrganizationDatabases, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: user.id,
+			organizationId: id,
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	const databases = await db.query.database.findMany({
+		where: {
+			organizationId: id,
+		},
+		orderBy: (database, { desc }) => [desc(database.createdAt)],
+	});
+
+	return c.json({
+		databases: databases.map((database) => ({
+			id: database.id,
+			name: database.name,
+			region: database.region,
+			createdAt: database.createdAt,
+			updatedAt: database.updatedAt,
+		})),
+	});
+});
+
 const removeOrganizationMember = createRoute({
 	method: "delete",
 	path: "/{id}/members/{memberId}",

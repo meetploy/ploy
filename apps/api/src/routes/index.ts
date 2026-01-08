@@ -45,3 +45,4 @@ routes.route("/custom-domains", customDomains);
 routes.route("/environment-variables", environmentVariables);
 routes.route("/billing", billing);
 routes.route("/projects", dbRoutes);
+routes.route("/orgs", dbRoutes);
