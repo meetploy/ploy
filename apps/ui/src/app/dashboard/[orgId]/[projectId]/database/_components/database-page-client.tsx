@@ -52,22 +52,22 @@ export function DatabasePageClient({
 			<div className="flex-1 space-y-4 pt-6">
 				<div className="flex items-center justify-between">
 					<h2 className="text-3xl font-bold tracking-tight">Database</h2>
-					{bindings.length > 1 && (
+					{bindings.length >= 1 && (
 						<div className="flex items-center gap-2">
-							<span className="text-sm text-muted-foreground">Binding:</span>
+							<span className="text-sm text-muted-foreground">Database:</span>
 							<Select
 								value={selectedBinding}
 								onValueChange={setSelectedBinding}
 							>
 								<SelectTrigger className="w-[200px]">
-									<SelectValue placeholder="Select binding" />
+									<SelectValue placeholder="Select database" />
 								</SelectTrigger>
 								<SelectContent>
 									{bindings.map((binding) => (
 										<SelectItem key={binding.id} value={binding.bindingName}>
-											{binding.bindingName}
+											{binding.databaseName}
 											<span className="ml-2 text-xs text-muted-foreground">
-												({binding.databaseName})
+												({binding.bindingName})
 											</span>
 										</SelectItem>
 									))}
@@ -79,10 +79,6 @@ export function DatabasePageClient({
 
 				{currentBinding && (
 					<div className="flex items-center gap-4 text-sm text-muted-foreground">
-						<span>
-							Database:{" "}
-							<code className="font-mono">{currentBinding.databaseName}</code>
-						</span>
 						<span>Region: {currentBinding.region}</span>
 					</div>
 				)}
