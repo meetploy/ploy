@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "fs/promises";
+import { lstat, readdir, readFile, stat } from "fs/promises";
 import { join, relative } from "path";
 import { promisify } from "util";
 import { gzip } from "zlib";
@@ -40,9 +40,13 @@ async function getDirectorySize(dirPath: string): Promise<number> {
 
 	for (const entry of entries) {
 		const fullPath = join(dirPath, entry.name);
-		const stats = await stat(fullPath);
+		// Use lstat to avoid following symlinks (prevents infinite recursion and double-counting)
+		const stats = await lstat(fullPath);
 
-		if (stats.isDirectory()) {
+		if (stats.isSymbolicLink()) {
+			// Skip symlinks to avoid infinite recursion and double-counting
+			continue;
+		} else if (stats.isDirectory()) {
 			totalSize += await getDirectorySize(fullPath);
 		} else if (stats.isFile()) {
 			totalSize += stats.size;
