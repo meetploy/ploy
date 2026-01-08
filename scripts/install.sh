@@ -355,8 +355,6 @@ print_summary() {
         echo "  API:                http://${public_ip}:4002"
         echo "  Docs:               http://${public_ip}:3005"
         echo "  Handler:            http://${public_ip}:8080"
-        echo "  PostgreSQL:         ${public_ip}:5433"
-        echo "  Redis:              ${public_ip}:6380"
     else
         echo "  UI (Dashboard):     http://${public_ip}:3002"
         echo "  API:                http://${public_ip}:4002"
@@ -364,8 +362,6 @@ print_summary() {
         echo "  Handler:            http://${public_ip}:8080"
         echo "  Internal:           http://${public_ip}:4003"
         echo "  DB Service:         http://${public_ip}:8083"
-        echo "  PostgreSQL:         ${public_ip}:5433"
-        echo "  Redis:              ${public_ip}:6380"
     fi
 
     echo ""
