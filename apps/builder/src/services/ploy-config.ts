@@ -7,7 +7,7 @@ import { ProjectKind } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
 export interface PloyConfig {
-	kind?: "nextjs" | "static" | "dynamic";
+	kind?: "nextjs" | "static" | "dynamic" | "worker";
 	build?: string;
 	out?: string;
 	base?: string;
@@ -28,10 +28,10 @@ function validatePloyConfig(config: PloyConfig): PloyConfig {
 	}
 
 	// Validate config kind
-	if (!["nextjs", "static", "dynamic"].includes(config.kind)) {
+	if (!["nextjs", "static", "dynamic", "worker"].includes(config.kind)) {
 		logger.error("Invalid kind in ploy.yaml", { kind: config.kind });
 		throw new Error(
-			`Invalid kind '${config.kind}': must be 'nextjs', 'static', or 'dynamic'`,
+			`Invalid kind '${config.kind}': must be 'nextjs', 'static', 'dynamic', or 'worker'`,
 		);
 	}
 
@@ -155,7 +155,7 @@ export async function readPloyConfigFromDirectory(
 }
 
 export function mapKindToProjectKind(
-	kind: "nextjs" | "static" | "dynamic",
+	kind: "nextjs" | "static" | "dynamic" | "worker",
 ): ProjectKind {
 	return kind === "static" ? ProjectKind.STATIC : ProjectKind.DYNAMIC;
 }
