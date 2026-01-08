@@ -329,7 +329,6 @@ export const project = pgTable(
 		outputDirectory: text(),
 		buildCommand: text(),
 		buildCommandInInstallBase: boolean().notNull().default(false),
-		usesD1: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -432,6 +431,7 @@ export const deployment = pgTable(
 		startedAt: timestamp(),
 		completedAt: timestamp(),
 		githubDeploymentId: bigint({ mode: "number" }),
+		uploadDirSize: bigint({ mode: "number" }),
 	},
 	(table) => [
 		index("deployment_project_id_idx").on(table.projectId),
@@ -682,6 +682,31 @@ export const internalUsageLog = pgTable(
 	],
 );
 
+export const d1UsageLog = pgTable(
+	"d1_usage_log",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		rowsRead: integer().notNull().default(0),
+		rowsWritten: integer().notNull().default(0),
+		price: text(),
+		processedAt: timestamp(),
+		metadata: jsonb(),
+	},
+	(table) => [
+		index("d1_usage_log_organization_id_idx").on(table.organizationId),
+		index("d1_usage_log_project_id_idx").on(table.projectId),
+		index("d1_usage_log_processed_at_idx").on(table.processedAt),
+		index("d1_usage_log_created_at_idx").on(table.createdAt),
+	],
+);
+
 export const customDomain = pgTable(
 	"custom_domain",
 	{
@@ -752,4 +777,77 @@ export const environmentVariable = pgTable(
 			.default(EnvironmentVariableKind.PLAINTEXT),
 	},
 	(table) => [index("environment_variable_project_id_idx").on(table.projectId)],
+);
+
+export const database = pgTable(
+	"database",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		region: text().notNull().default("us-central1"),
+	},
+	(table) => [
+		index("database_organization_id_idx").on(table.organizationId),
+		index("database_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+export const projectDatabaseBinding = pgTable(
+	"project_database_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		databaseId: text()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_database_binding_project_id_idx").on(table.projectId),
+		index("project_database_binding_database_id_idx").on(table.databaseId),
+		index("project_database_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+export const dbUsageLog = pgTable(
+	"db_usage_log",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		databaseId: text()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		rowsRead: integer().notNull().default(0),
+		rowsWritten: integer().notNull().default(0),
+		price: text(),
+		processedAt: timestamp(),
+		metadata: jsonb(),
+	},
+	(table) => [
+		index("db_usage_log_organization_id_idx").on(table.organizationId),
+		index("db_usage_log_database_id_idx").on(table.databaseId),
+		index("db_usage_log_processed_at_idx").on(table.processedAt),
+		index("db_usage_log_created_at_idx").on(table.createdAt),
+	],
 );

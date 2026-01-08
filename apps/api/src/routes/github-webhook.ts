@@ -16,7 +16,11 @@ import {
 	tables,
 } from "@ploy/db";
 import { logger } from "@ploy/logger";
-import { getUiUrl, sanitizeBranchForUrl } from "@ploy/shared";
+import {
+	getMaxBranchLength,
+	getUiUrl,
+	sanitizeBranchForUrl,
+} from "@ploy/shared";
 import { createOrUpdateConsolidatedPrComment } from "@ploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
@@ -721,7 +725,13 @@ githubWebhook.post("/webhook", async (c) => {
 								const customDomainSuffix =
 									process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
 								const shortCommitSha = commitSha.substring(0, 7);
-								const sanitizedBranch = sanitizeBranchForUrl(branch);
+								const maxBranchLength = getMaxBranchLength(
+									project.deploymentUrl,
+								);
+								const sanitizedBranch = sanitizeBranchForUrl(
+									branch,
+									maxBranchLength,
+								);
 								const branchPreviewUrl = `${project.deploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
 								const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
 								const uiUrl = getUiUrl(logger);

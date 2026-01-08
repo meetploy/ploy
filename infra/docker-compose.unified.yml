@@ -2,7 +2,7 @@ name: ploy-unified
 
 services:
   ploy:
-    image: ghcr.io/theopenco/ploy-unified:latest
+    image: ghcr.io/polarlightsllc/ploy-unified:latest
     container_name: ploy
     restart: unless-stopped
     ports:
@@ -11,8 +11,6 @@ services:
       - "3005:3005" # Docs
       - "4002:4002" # API
       - "4003:4003" # Internal
-      - "5433:5432" # PostgreSQL
-      - "6380:6379" # Redis
       - "8080:8080" # Handler
     volumes:
       - ploy_postgres:/var/lib/postgresql/data

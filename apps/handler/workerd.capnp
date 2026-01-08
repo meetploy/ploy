@@ -35,7 +35,7 @@ const config :Workerd.Config = (
   ],
   sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ],
   logging = (
-    structuredLogging = false
+    structuredLogging = true
   )
 );
 

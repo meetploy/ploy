@@ -28,6 +28,7 @@ import { useApi } from "@/lib/fetch-client";
 
 interface TableBrowserProps {
 	projectId: string;
+	bindingName: string;
 	selectedTable: string | null;
 	onSelectTable: (table: string | null) => void;
 }
@@ -47,6 +48,7 @@ function formatCellValue(value: unknown): string {
 
 export function TableBrowser({
 	projectId,
+	bindingName,
 	selectedTable,
 	onSelectTable,
 }: TableBrowserProps) {
@@ -61,9 +63,9 @@ export function TableBrowser({
 		refetch: refetchTables,
 	} = api.useQuery(
 		"get",
-		"/projects/{id}/d1/tables",
+		"/projects/{id}/db/{bindingName}/tables",
 		{
-			params: { path: { id: projectId } },
+			params: { path: { id: projectId, bindingName } },
 		},
 		{
 			staleTime: 0,
@@ -73,10 +75,10 @@ export function TableBrowser({
 
 	const { data: tableData, isLoading: dataLoading } = api.useQuery(
 		"get",
-		"/projects/{id}/d1/tables/{tableName}",
+		"/projects/{id}/db/{bindingName}/tables/{tableName}",
 		{
 			params: {
-				path: { id: projectId, tableName: selectedTable || "" },
+				path: { id: projectId, bindingName, tableName: selectedTable || "" },
 				query: { limit: String(limit), offset: String(offset) },
 			},
 		},

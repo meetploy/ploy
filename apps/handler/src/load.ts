@@ -1,5 +1,7 @@
 import { S3mini } from "@steebchen/s3mini";
 
+import { formatError } from "@/error.js";
+
 export const MIME_TYPES: Record<string, string> = {
 	".js": "application/javascript",
 	".mjs": "application/javascript",
@@ -125,17 +127,11 @@ async function loadModulesFromS3(
 		try {
 			content = await s3Client.getObject(workerKey);
 		} catch (error) {
+			const formattedError = formatError(error);
 			// eslint-disable-next-line no-console
-			console.error(
-				"Failed to load worker.js and index.js:",
-				error,
-				"message:",
-				(error as Error)?.message,
-				"stack:",
-				(error as Error)?.stack,
-			);
+			console.error("Failed to load worker.js and index.js:", formattedError);
 			throw new Error(
-				`Failed to load bundled worker (tried worker.js and index.js): ${(error as Error)?.message || error}`,
+				`Failed to load bundled worker (tried worker.js and index.js): ${formattedError.message}`,
 			);
 		}
 	}
@@ -172,15 +168,20 @@ async function loadModulesFromS3(
 							);
 						}
 					} catch (error) {
+						const formattedError = formatError(error);
 						// eslint-disable-next-line no-console
-						console.error(`Failed to load WASM file ${obj.Key}:`, error);
+						console.error(
+							`Failed to load WASM file ${obj.Key}:`,
+							formattedError,
+						);
 					}
 				}
 			}
 		}
 	} catch (error) {
+		const formattedError = formatError(error);
 		// eslint-disable-next-line no-console
-		console.error("Failed to list WASM files:", error);
+		console.error("Failed to list WASM files:", formattedError);
 	}
 
 	return modules;

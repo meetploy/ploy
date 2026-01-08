@@ -3,17 +3,87 @@ import { join } from "node:path";
 
 import { serve } from "@hono/node-server";
 import Database from "better-sqlite3";
+import { Decimal } from "decimal.js";
 import { Hono } from "hono";
 
-interface D1Request {
-	projectId: string;
+import { db, tables } from "@ploy/db";
+import { logger } from "@ploy/logger";
+
+// DB pricing constants (inline to avoid circular deps with worker)
+const DB_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M
+const DB_ROWS_WRITTEN_RATE = new Decimal("0.000001"); // $1 / 1M
+
+function calculateDBPrice(rowsRead: number, rowsWritten: number): string {
+	const readCost = DB_ROWS_READ_RATE.mul(rowsRead);
+	const writeCost = DB_ROWS_WRITTEN_RATE.mul(rowsWritten);
+	return readCost.plus(writeCost).toString();
+}
+
+async function logDBUsage(
+	organizationId: string,
+	databaseId: string,
+	rowsRead: number,
+	rowsWritten: number,
+	metadata?: Record<string, unknown>,
+): Promise<void> {
+	try {
+		const price = calculateDBPrice(rowsRead, rowsWritten);
+		await db.insert(tables.dbUsageLog).values({
+			organizationId,
+			databaseId,
+			rowsRead,
+			rowsWritten,
+			price,
+			metadata,
+		});
+	} catch (error) {
+		logger.warn("Failed to log DB usage", {
+			organizationId,
+			databaseId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
+function getQueryType(query: string): string {
+	const trimmed = query.trim().toUpperCase();
+	if (trimmed.startsWith("SELECT")) {
+		return "SELECT";
+	}
+	if (trimmed.startsWith("INSERT")) {
+		return "INSERT";
+	}
+	if (trimmed.startsWith("UPDATE")) {
+		return "UPDATE";
+	}
+	if (trimmed.startsWith("DELETE")) {
+		return "DELETE";
+	}
+	if (trimmed.startsWith("CREATE")) {
+		return "CREATE";
+	}
+	if (trimmed.startsWith("DROP")) {
+		return "DROP";
+	}
+	if (trimmed.startsWith("ALTER")) {
+		return "ALTER";
+	}
+	if (trimmed.startsWith("PRAGMA")) {
+		return "PRAGMA";
+	}
+	return "OTHER";
+}
+
+interface DBRequest {
+	databaseId: string;
+	organizationId?: string; // Optional: only present for production queries
 	method: "prepare" | "exec" | "dump" | "batch";
 	query?: string;
 	params?: unknown[];
 	statements?: Array<{ query: string; params?: unknown[] }>;
 }
 
-interface D1Result<T = unknown> {
+interface DBResult<T = unknown> {
 	results: T[];
 	success: boolean;
 	meta: {
@@ -26,46 +96,46 @@ interface D1Result<T = unknown> {
 const dbCache = new Map<string, Database.Database>();
 
 function getStorageDir(): string {
-	return process.env.D1_STORAGE_DIR || "/tmp/ploy-d1-storage";
+	return process.env.DB_STORAGE_DIR || "/tmp/ploy-db-storage";
 }
 
-function getDatabasePath(projectId: string): string {
-	if (!projectId || projectId.includes("..") || projectId.includes("/")) {
-		throw new Error("Invalid projectId format");
+function getDatabasePath(databaseId: string): string {
+	if (!databaseId || databaseId.includes("..") || databaseId.includes("/")) {
+		throw new Error("Invalid databaseId format");
 	}
 
 	const baseDir = getStorageDir();
-	const projectDir = join(baseDir, "projects", projectId);
+	const databaseDir = join(baseDir, "databases", databaseId);
 
-	if (!existsSync(projectDir)) {
-		mkdirSync(projectDir, { recursive: true });
+	if (!existsSync(databaseDir)) {
+		mkdirSync(databaseDir, { recursive: true });
 	}
 
-	return join(projectDir, "default.db");
+	return join(databaseDir, "default.db");
 }
 
-function getDatabase(projectId: string): Database.Database {
-	if (!dbCache.has(projectId)) {
-		const dbPath = getDatabasePath(projectId);
-		const db = new Database(dbPath);
+function getDatabase(databaseId: string): Database.Database {
+	if (!dbCache.has(databaseId)) {
+		const dbPath = getDatabasePath(databaseId);
+		const sqliteDb = new Database(dbPath);
 
-		db.pragma("journal_mode = WAL");
-		db.pragma("synchronous = NORMAL");
-		db.pragma("foreign_keys = ON");
+		sqliteDb.pragma("journal_mode = WAL");
+		sqliteDb.pragma("synchronous = NORMAL");
+		sqliteDb.pragma("foreign_keys = ON");
 
-		dbCache.set(projectId, db);
+		dbCache.set(databaseId, sqliteDb);
 	}
 
-	return dbCache.get(projectId)!;
+	return dbCache.get(databaseId)!;
 }
 
 function executeQuery(
-	db: Database.Database,
+	sqliteDb: Database.Database,
 	query: string,
 	params?: unknown[],
-): D1Result {
+): DBResult {
 	const startTime = performance.now();
-	const stmt = db.prepare(query);
+	const stmt = sqliteDb.prepare(query);
 
 	let result: unknown[];
 	let rowsRead = 0;
@@ -102,20 +172,35 @@ const app = new Hono();
 
 app.post("/", async (c) => {
 	try {
-		const req: D1Request = await c.req.json();
-		const db = getDatabase(req.projectId);
+		const req: DBRequest = await c.req.json();
+		const sqliteDb = getDatabase(req.databaseId);
 
 		switch (req.method) {
 			case "prepare": {
-				const result = executeQuery(db, req.query!, req.params);
+				const result = executeQuery(sqliteDb, req.query!, req.params);
+
+				// Log usage if organizationId is provided (production queries)
+				if (req.organizationId && result.success) {
+					await logDBUsage(
+						req.organizationId,
+						req.databaseId,
+						result.meta.rows_read,
+						result.meta.rows_written,
+						{ method: "prepare", queryType: getQueryType(req.query!) },
+					);
+				}
+
 				return c.json(result);
 			}
 
 			case "exec": {
 				// Use db.exec() which supports multiple statements and handles whitespace better
 				const startTime = performance.now();
-				db.exec(req.query!);
+				sqliteDb.exec(req.query!);
 				const duration = performance.now() - startTime;
+
+				// Note: exec doesn't return accurate row counts
+				// We don't bill for exec calls as they're typically DDL operations
 
 				return c.json({
 					results: [],
@@ -130,13 +215,36 @@ app.post("/", async (c) => {
 
 			case "batch": {
 				const results = req.statements!.map((stmt) =>
-					executeQuery(db, stmt.query, stmt.params),
+					executeQuery(sqliteDb, stmt.query, stmt.params),
 				);
+
+				// Log aggregated usage for batch if organizationId is provided
+				if (req.organizationId) {
+					let totalRowsRead = 0;
+					let totalRowsWritten = 0;
+
+					for (const result of results) {
+						if (result.success) {
+							totalRowsRead += result.meta.rows_read;
+							totalRowsWritten += result.meta.rows_written;
+						}
+					}
+
+					await logDBUsage(
+						req.organizationId,
+						req.databaseId,
+						totalRowsRead,
+						totalRowsWritten,
+						{ method: "batch", statementCount: req.statements!.length },
+					);
+				}
+
 				return c.json(results);
 			}
 
 			case "dump": {
-				const buffer = db.serialize();
+				// dump is not billed
+				const buffer = sqliteDb.serialize();
 				return c.body(new Uint8Array(buffer), {
 					headers: { "Content-Type": "application/octet-stream" },
 				});
@@ -147,7 +255,7 @@ app.post("/", async (c) => {
 		}
 	} catch (error) {
 		// eslint-disable-next-line no-console
-		console.error("D1 error:", error);
+		console.error("DB error:", error);
 		return c.json(
 			{
 				success: false,
@@ -158,11 +266,11 @@ app.post("/", async (c) => {
 	}
 });
 
-app.get("/", (c) => c.text("D1 Service OK"));
+app.get("/", (c) => c.text("DB Service OK"));
 
 const port = Number(process.env.PORT) || 4004;
 // eslint-disable-next-line no-console
-console.log(`D1 service starting on port ${port}`);
+console.log(`DB service starting on port ${port}`);
 
 serve({
 	port,

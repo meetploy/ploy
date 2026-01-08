@@ -25,6 +25,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.organizationInvitation.organizationId,
 		}),
+		databases: r.many.database({
+			from: r.organization.id,
+			to: r.database.organizationId,
+		}),
 	},
 	userOrganization: {
 		user: r.one.user({
@@ -60,6 +64,10 @@ export const relations = defineRelations(schema, (r) => ({
 		environmentVariables: r.many.environmentVariable({
 			from: r.project.id,
 			to: r.environmentVariable.projectId,
+		}),
+		databaseBindings: r.many.projectDatabaseBinding({
+			from: r.project.id,
+			to: r.projectDatabaseBinding.projectId,
 		}),
 	},
 	passkey: {
@@ -182,6 +190,36 @@ export const relations = defineRelations(schema, (r) => ({
 		user: r.one.user({
 			from: r.oauthAuthorizationCode.userId,
 			to: r.user.id,
+		}),
+	},
+	dbUsageLog: {
+		organization: r.one.organization({
+			from: r.dbUsageLog.organizationId,
+			to: r.organization.id,
+		}),
+		database: r.one.database({
+			from: r.dbUsageLog.databaseId,
+			to: r.database.id,
+		}),
+	},
+	database: {
+		organization: r.one.organization({
+			from: r.database.organizationId,
+			to: r.organization.id,
+		}),
+		bindings: r.many.projectDatabaseBinding({
+			from: r.database.id,
+			to: r.projectDatabaseBinding.databaseId,
+		}),
+	},
+	projectDatabaseBinding: {
+		project: r.one.project({
+			from: r.projectDatabaseBinding.projectId,
+			to: r.project.id,
+		}),
+		database: r.one.database({
+			from: r.projectDatabaseBinding.databaseId,
+			to: r.database.id,
 		}),
 	},
 }));

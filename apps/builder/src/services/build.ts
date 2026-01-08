@@ -12,17 +12,22 @@ import { join } from "path";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 import { detectPackageManager } from "@/utils/lockfile-detector.js";
+import { logBuildToolVersions } from "@/utils/log-build-tool-versions.js";
 import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
 import { db, DeploymentLogLevel, eq, getGitHubToken, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
+import { readPloyConfigFromDirectory } from "./ploy-config.js";
+
+import type { PloyConfig } from "./ploy-config.js";
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
 export interface BuildResult {
 	outputDir: string;
 	success: boolean;
 	error?: string;
+	ployConfig?: PloyConfig | null;
 }
 
 export interface BuildFromDirectoryOptions {
@@ -75,6 +80,23 @@ async function detectSimpleWorker(projectDir: string): Promise<string | null> {
 	}
 
 	logger.info("No simple worker entrypoint found");
+	return null;
+}
+
+async function detectNuxtProject(projectDir: string): Promise<string | null> {
+	const configFiles = ["nuxt.config.ts", "nuxt.config.js"];
+
+	for (const configFile of configFiles) {
+		try {
+			await access(join(projectDir, configFile));
+			logger.info("Detected Nuxt project", { configFile });
+			return configFile;
+		} catch {
+			// File doesn't exist, continue checking
+		}
+	}
+
+	logger.info("No Nuxt configuration found");
 	return null;
 }
 
@@ -174,14 +196,30 @@ async function cloneOrUpdateRepository(
 		`https://x-access-token:${token}@`,
 	);
 
-	// Check if directory already exists
+	// Check if directory already exists and is a valid git repository
 	let dirExists = false;
 	try {
 		await access(destDir);
-		dirExists = true;
-		logger.info("Repository directory already exists, fetching latest data", {
-			destDir,
-		});
+		// Verify it's actually a git repository by checking for .git directory
+		const gitDirResult = await execStream(
+			["git", "rev-parse", "--is-inside-work-tree"],
+			{
+				cwd: destDir,
+			},
+		);
+		if (gitDirResult.exitCode === 0) {
+			dirExists = true;
+			logger.info("Repository directory already exists, fetching latest data", {
+				destDir,
+			});
+		} else {
+			// Directory exists but is not a valid git repository, remove it and re-clone
+			logger.warn(
+				"Directory exists but is not a valid git repository, removing and re-cloning",
+				{ destDir },
+			);
+			await rm(destDir, { recursive: true, force: true });
+		}
 	} catch {
 		// Directory doesn't exist, will clone
 		logger.info("Repository directory does not exist, will clone", { destDir });
@@ -408,6 +446,9 @@ export async function buildFromDirectory(
 		// Ensure .tool-versions exists with pnpm version
 		await setDefaultToolVersion(installDir);
 
+		// Log build tool versions at the start of each build
+		await logBuildToolVersions(deploymentId);
+
 		// Detect package manager and get install command
 		const packageManager = await detectPackageManager(installDir);
 
@@ -506,6 +547,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 
 	// Track which project type we detected for the build phase
 	let isNextJsProject = false;
+	let isNuxtProject = false;
 	let isSimpleWorker = false;
 	let simpleWorkerEntrypoint: string | null = null;
 
@@ -564,12 +606,12 @@ export default defineCloudflareConfig({});
 
 			const addCommand =
 				packageManager.name === "npm"
-					? "npm install --save-dev @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
+					? "npm install --save-dev @opennextjs/cloudflare@1.14.7 wrangler@4.45.1"
 					: packageManager.name === "yarn"
-						? "yarn add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
+						? "yarn add -D @opennextjs/cloudflare@1.14.7 wrangler@4.45.1"
 						: isPnpmWorkspace
-							? "pnpm add -w -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1"
-							: "pnpm add -D @opennextjs/cloudflare@1.9.1 wrangler@4.45.1";
+							? "pnpm add -w -D @opennextjs/cloudflare@1.14.7 wrangler@4.45.1"
+							: "pnpm add -D @opennextjs/cloudflare@1.14.7 wrangler@4.45.1";
 
 			if (deploymentId) {
 				await addLogEntry(
@@ -614,27 +656,31 @@ export default defineCloudflareConfig({});
 				deploymentId,
 			);
 		} else {
-			// Not a Next.js project, check for simple worker
-			simpleWorkerEntrypoint = await detectSimpleWorker(workingDir);
+			// Not a Next.js project, check for Nuxt
+			const nuxtConfigFile = await detectNuxtProject(workingDir);
 
-			if (simpleWorkerEntrypoint) {
-				isSimpleWorker = true;
+			if (nuxtConfigFile) {
+				isNuxtProject = true;
 
 				if (deploymentId) {
 					await addLogEntry(
 						deploymentId,
 						DeploymentLogLevel.INFO,
-						`Detected simple worker with entrypoint: ${simpleWorkerEntrypoint}`,
+						`Detected Nuxt project: ${nuxtConfigFile}`,
 					);
 				}
 
-				// Create wrangler.json for simple worker
+				// Create wrangler.json for Nuxt (Nitro outputs to .output/server/)
 				const wranglerConfig = `{
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "worker",
-	"main": "${simpleWorkerEntrypoint}",
+	"name": "nuxt-app",
+	"main": ".output/server/index.mjs",
 	"compatibility_flags": ["nodejs_compat"],
-	"compatibility_date": "2025-04-02"
+	"compatibility_date": "2025-04-02",
+	"assets": {
+		"binding": "ASSETS",
+		"directory": ".output/public"
+	}
 }
 `;
 
@@ -644,15 +690,15 @@ export default defineCloudflareConfig({});
 					"utf-8",
 				);
 
-				logger.info("Created wrangler.json for simple worker", {
-					entrypoint: simpleWorkerEntrypoint,
+				logger.info("Created wrangler.json for Nuxt", {
+					configFile: nuxtConfigFile,
 				});
 
 				if (deploymentId) {
 					await addLogEntry(
 						deploymentId,
 						DeploymentLogLevel.INFO,
-						"Created wrangler.json for simple worker",
+						"Created wrangler.json for Nuxt",
 					);
 				}
 
@@ -711,9 +757,107 @@ export default defineCloudflareConfig({});
 					);
 				}
 			} else {
-				throw new Error(
-					"Repository is not a Next.js project or simple worker (no next.config.*, index.ts, or src/index.ts found)",
-				);
+				// Not a Nuxt project, check for simple worker
+				simpleWorkerEntrypoint = await detectSimpleWorker(workingDir);
+
+				if (simpleWorkerEntrypoint) {
+					isSimpleWorker = true;
+
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.INFO,
+							`Detected simple worker with entrypoint: ${simpleWorkerEntrypoint}`,
+						);
+					}
+
+					// Create wrangler.json for simple worker
+					const wranglerConfig = `{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "worker",
+	"main": "${simpleWorkerEntrypoint}",
+	"compatibility_flags": ["nodejs_compat"],
+	"compatibility_date": "2025-04-02"
+}
+`;
+
+					await writeFile(
+						join(workingDir, "wrangler.json"),
+						wranglerConfig,
+						"utf-8",
+					);
+
+					logger.info("Created wrangler.json for simple worker", {
+						entrypoint: simpleWorkerEntrypoint,
+					});
+
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.INFO,
+							"Created wrangler.json for simple worker",
+						);
+					}
+
+					// Add wrangler as a dev dependency
+					let isPnpmWorkspace = false;
+					if (packageManager.name === "pnpm") {
+						try {
+							await access(join(projectDir, "pnpm-workspace.yaml"));
+							isPnpmWorkspace = true;
+							logger.debug("Detected pnpm workspace");
+						} catch {
+							// Not a pnpm workspace
+						}
+					}
+
+					const addCommand =
+						packageManager.name === "npm"
+							? "npm install --save-dev wrangler@4.45.1"
+							: packageManager.name === "yarn"
+								? "yarn add -D wrangler@4.45.1"
+								: isPnpmWorkspace
+									? "pnpm add -w -D wrangler@4.45.1"
+									: "pnpm add -D wrangler@4.45.1";
+
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.INFO,
+							"Adding wrangler...",
+						);
+					}
+
+					logger.info("Adding wrangler", {
+						packageManager: packageManager.name,
+						isPnpmWorkspace,
+					});
+
+					const addStartTime = Date.now();
+					const addResult = await execStream(addCommand, {
+						cwd: projectDir,
+						deploymentId,
+						command: addCommand,
+					});
+
+					if (addResult.exitCode !== 0) {
+						throw new Error(`Failed to add wrangler: ${addResult.stderr}`);
+					}
+
+					const addDuration = Date.now() - addStartTime;
+					if (deploymentId) {
+						await addLogEntry(
+							deploymentId,
+							DeploymentLogLevel.INFO,
+							`wrangler added in ${addDuration}ms`,
+							addCommand,
+						);
+					}
+				} else {
+					throw new Error(
+						"Repository is not a Next.js, Nuxt, or simple worker project (no next.config.*, nuxt.config.*, index.ts, or src/index.ts found)",
+					);
+				}
 			}
 		}
 	}
@@ -722,6 +866,15 @@ export default defineCloudflareConfig({});
 
 	if (isDynamic && isNextJsProject) {
 		outputDir = await buildNextJsProject({
+			workingDir,
+			buildCommandDir,
+			packageManager,
+			customBuildCommand,
+			environmentVariables,
+			deploymentId,
+		});
+	} else if (isDynamic && isNuxtProject) {
+		outputDir = await buildNuxtProject({
 			workingDir,
 			buildCommandDir,
 			packageManager,
@@ -1076,6 +1229,229 @@ async function buildNextJsProject(
 					"dist/assets directory not found - assets may not be available",
 				);
 			}
+		}
+	} catch (error) {
+		logger.error(
+			"dist directory not found or not accessible",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw new Error(
+			`dist output directory not found at ${outputDir}: ${error}`,
+		);
+	}
+
+	return outputDir;
+}
+
+interface BuildNuxtOptions {
+	workingDir: string;
+	buildCommandDir: string;
+	packageManager: PackageManagerConfig;
+	customBuildCommand?: string;
+	environmentVariables?: Record<string, string>;
+	deploymentId?: string;
+}
+
+async function buildNuxtProject(options: BuildNuxtOptions): Promise<string> {
+	const {
+		workingDir,
+		buildCommandDir,
+		packageManager,
+		customBuildCommand,
+		environmentVariables,
+		deploymentId,
+	} = options;
+
+	// Run nuxt build (or custom build command if provided)
+	const nuxtBuildCommand = customBuildCommand
+		? customBuildCommand
+		: packageManager.name === "npm"
+			? "npx nuxt build"
+			: packageManager.name === "yarn"
+				? "yarn nuxt build"
+				: "pnpm nuxt build";
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			customBuildCommand
+				? `Running custom build command: ${customBuildCommand}...`
+				: "Running nuxt build...",
+		);
+	}
+
+	logger.info(
+		customBuildCommand ? "Running custom build command" : "Running nuxt build",
+		{
+			packageManager: packageManager.name,
+			buildCommand: nuxtBuildCommand,
+			buildCommandDir,
+		},
+	);
+
+	const nuxtBuildStartTime = Date.now();
+	const nuxtBuildResult = await execStream(nuxtBuildCommand, {
+		cwd: buildCommandDir,
+		env: {
+			...(environmentVariables || {}),
+			NODE_ENV: "production",
+		},
+		deploymentId,
+		command: nuxtBuildCommand,
+	});
+
+	if (nuxtBuildResult.exitCode !== 0) {
+		throw new Error(
+			`${customBuildCommand ? "Custom build" : "Nuxt build"} failed: ${nuxtBuildResult.stderr}`,
+		);
+	}
+
+	const nuxtBuildDuration = Date.now() - nuxtBuildStartTime;
+	logger.info(
+		customBuildCommand ? "Custom build completed" : "Nuxt build completed",
+	);
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			`${customBuildCommand ? "Custom build" : "Nuxt build"} completed in ${nuxtBuildDuration}ms`,
+			nuxtBuildCommand,
+		);
+	}
+
+	// Log .output directory size
+	const duCommand = "du -sh .output";
+	const duResult = await execStream(duCommand, {
+		cwd: workingDir,
+		deploymentId,
+		command: duCommand,
+	});
+
+	if (duResult.exitCode === 0) {
+		const sizeOutput = duResult.stdout.trim();
+		logger.info(".output directory size", { size: sizeOutput });
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`.output directory size: ${sizeOutput}`,
+				duCommand,
+			);
+		}
+	}
+
+	// Run wrangler build to bundle the worker
+	const wranglerBuildCommand =
+		packageManager.name === "npm"
+			? "npx wrangler build"
+			: packageManager.name === "yarn"
+				? "yarn wrangler build"
+				: "pnpm wrangler build";
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			"Running wrangler build to bundle worker...",
+		);
+	}
+
+	logger.info("Running wrangler build", {
+		packageManager: packageManager.name,
+	});
+
+	const wranglerBuildStartTime = Date.now();
+	const wranglerBuildResult = await execStream(wranglerBuildCommand, {
+		cwd: workingDir,
+		env: {
+			...(environmentVariables || {}),
+			NODE_ENV: "production",
+		},
+		deploymentId,
+		command: wranglerBuildCommand,
+	});
+
+	if (wranglerBuildResult.exitCode !== 0) {
+		throw new Error(`Wrangler build failed: ${wranglerBuildResult.stderr}`);
+	}
+
+	const wranglerBuildDuration = Date.now() - wranglerBuildStartTime;
+	logger.info("Wrangler build completed");
+
+	if (deploymentId) {
+		await addLogEntry(
+			deploymentId,
+			DeploymentLogLevel.INFO,
+			`Wrangler build completed in ${wranglerBuildDuration}ms`,
+			wranglerBuildCommand,
+		);
+	}
+
+	const outputDir = join(workingDir, "dist");
+
+	// Log dist directory size
+	const distDuCommand = "du -sh dist";
+	const distDuResult = await execStream(distDuCommand, {
+		cwd: workingDir,
+		deploymentId,
+		command: distDuCommand,
+	});
+
+	if (distDuResult.exitCode === 0) {
+		const distSizeOutput = distDuResult.stdout.trim();
+		logger.info("dist directory size", { size: distSizeOutput });
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`dist directory size: ${distSizeOutput}`,
+				distDuCommand,
+			);
+		}
+	}
+
+	try {
+		await access(outputDir);
+		const distContents = await readdir(outputDir);
+		logger.info("dist directory contents", {
+			outputDir,
+			contents: distContents,
+			count: distContents.length,
+		});
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
+			);
+		}
+
+		// Check assets directory
+		const assetsDir = join(outputDir, "assets");
+		try {
+			await access(assetsDir);
+			const assetsContents = await readdir(assetsDir);
+			logger.info("dist/assets directory contents", {
+				assetsDir,
+				contents: assetsContents.slice(0, 20), // First 20 items
+				count: assetsContents.length,
+			});
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					`dist/assets directory contains ${assetsContents.length} items`,
+				);
+			}
+		} catch {
+			// assets directory may not exist for all Nuxt builds
+			logger.debug("dist/assets directory not found (may be normal for Nuxt)");
 		}
 	} catch (error) {
 		logger.error(
@@ -1450,16 +1826,71 @@ export async function buildProject(
 			deploymentId,
 		);
 
+		// Read ploy.yaml from the cloned repository
+		const ployConfig = await readPloyConfigFromDirectory(projectDir);
+
+		// Apply ploy.yaml settings (override passed parameters)
+		let effectiveProjectKind = projectKind || "static";
+		let effectiveBuildCommand = customBuildCommand;
+		let effectiveOutDir = customOutDir;
+		let effectiveWorkingDir = workingDir;
+		let effectiveInstallDir = installDir;
+		let effectiveBuildCommandDir = buildCommandDir;
+
+		if (ployConfig) {
+			// Apply kind from ploy.yaml
+			if (ployConfig.kind) {
+				effectiveProjectKind =
+					ployConfig.kind === "static" ? "static" : "dynamic";
+				logger.info("Using project kind from ploy.yaml", {
+					kind: effectiveProjectKind,
+				});
+			}
+
+			// Apply build command from ploy.yaml
+			if (ployConfig.build) {
+				effectiveBuildCommand = ployConfig.build;
+				logger.info("Using build command from ploy.yaml", {
+					build: effectiveBuildCommand,
+				});
+			}
+
+			// Apply output directory from ploy.yaml
+			if (ployConfig.out) {
+				effectiveOutDir = ployConfig.out;
+				logger.info("Using output directory from ploy.yaml", {
+					out: effectiveOutDir,
+				});
+			}
+
+			// Apply base directory from ploy.yaml (affects working directory)
+			if (ployConfig.base) {
+				effectiveWorkingDir = join(projectDir, ployConfig.base);
+				// For monorepo, installDir stays at projectDir, otherwise use workingDir
+				effectiveInstallDir = ployConfig.monorepo
+					? projectDir
+					: effectiveWorkingDir;
+				effectiveBuildCommandDir =
+					buildCommandInInstallBase && effectiveBuildCommand
+						? effectiveInstallDir
+						: effectiveWorkingDir;
+				logger.info("Using base directory from ploy.yaml", {
+					base: ployConfig.base,
+					workingDir: effectiveWorkingDir,
+				});
+			}
+		}
+
 		// Delegate to buildFromDirectory for the actual build
 		const result = await buildFromDirectory({
-			projectDir: workingDir,
-			projectKind: projectKind || "static",
-			customBuildCommand,
-			customOutDir,
+			projectDir: effectiveWorkingDir,
+			projectKind: effectiveProjectKind,
+			customBuildCommand: effectiveBuildCommand,
+			customOutDir: effectiveOutDir,
 			environmentVariables,
 			deploymentId,
-			installDir,
-			buildCommandDir,
+			installDir: effectiveInstallDir,
+			buildCommandDir: effectiveBuildCommandDir,
 		});
 
 		if (!result.success) {
@@ -1474,7 +1905,10 @@ export async function buildProject(
 			},
 		);
 
-		return result;
+		return {
+			...result,
+			ployConfig,
+		};
 	} catch (error) {
 		logger.error(
 			"Build failed",
