@@ -12,12 +12,26 @@ const PLOY_REDIRECT_URI =
 	process.env.NEXT_PUBLIC_PLOY_REDIRECT_URI ||
 	"http://localhost:3003/api/auth/callback/ploy";
 
+function generateUUID(): string {
+	if (
+		typeof crypto !== "undefined" &&
+		typeof crypto.randomUUID === "function"
+	) {
+		return crypto.randomUUID();
+	}
+	return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+		const r = (Math.random() * 16) | 0;
+		const v = c === "x" ? r : (r & 0x3) | 0x8;
+		return v.toString(16);
+	});
+}
+
 function LoginContent() {
 	const searchParams = useSearchParams();
 	const error = searchParams.get("error");
 
 	function handleSignIn() {
-		const state = crypto.randomUUID();
+		const state = generateUUID();
 
 		sessionStorage.setItem("oauth_state", state);
 
