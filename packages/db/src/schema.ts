@@ -411,6 +411,7 @@ export const deployment = pgTable(
 		startedAt: timestamp(),
 		completedAt: timestamp(),
 		githubDeploymentId: bigint({ mode: "number" }),
+		uploadDirSize: bigint({ mode: "number" }),
 	},
 	(table) => [
 		index("deployment_project_id_idx").on(table.projectId),
