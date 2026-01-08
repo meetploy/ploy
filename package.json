@@ -61,8 +61,7 @@
 		"typescript": "5.9.2",
 		"vite": "^6.3.6",
 		"vite-tsconfig-paths": "^5.1.4",
-		"vitest": "^3.2.3",
-		"yaml": "2.8.1"
+		"vitest": "^3.2.3"
 	},
 	"disabledLinters": [
 		"eslint-plugin-tailwindcss"
