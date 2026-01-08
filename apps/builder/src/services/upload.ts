@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "fs/promises";
+import { lstat, readdir, readFile, stat } from "fs/promises";
 import { join, relative } from "path";
 import { promisify } from "util";
 import { gzip } from "zlib";
@@ -29,8 +29,31 @@ function getUploadConcurrency(): number {
 interface UploadResult {
 	success: boolean;
 	uploadedFiles: number;
+	uploadDirSize: number;
 	baseUrl: string;
 	error?: string;
+}
+
+async function getDirectorySize(dirPath: string): Promise<number> {
+	const entries = await readdir(dirPath, { withFileTypes: true });
+	let totalSize = 0;
+
+	for (const entry of entries) {
+		const fullPath = join(dirPath, entry.name);
+		// Use lstat to avoid following symlinks (prevents infinite recursion and double-counting)
+		const stats = await lstat(fullPath);
+
+		if (stats.isSymbolicLink()) {
+			// Skip symlinks to avoid infinite recursion and double-counting
+			continue;
+		} else if (stats.isDirectory()) {
+			totalSize += await getDirectorySize(fullPath);
+		} else if (stats.isFile()) {
+			totalSize += stats.size;
+		}
+	}
+
+	return totalSize;
 }
 
 function getS3Client(): S3Client {
@@ -248,6 +271,10 @@ export async function uploadToS3(
 
 		const uploadStartTime = Date.now();
 		let uploadedFiles = 0;
+		let uploadDirSize = 0;
+
+		// Calculate total directory size before uploading
+		uploadDirSize = await getDirectorySize(outputDir);
 
 		// Upload all files from dist directory (for dynamic builds)
 		// This includes worker.js, WASM files, and any other bundled assets
@@ -294,6 +321,10 @@ export async function uploadToS3(
 				assetsDir,
 			);
 			uploadedFiles += assetsCount;
+			// For dynamic builds, add assets directory size to total
+			if (isDynamic) {
+				uploadDirSize += await getDirectorySize(assetsDir);
+			}
 			logger.info(
 				isDynamic
 					? "Uploaded assets from .open-next/assets"
@@ -343,6 +374,7 @@ export async function uploadToS3(
 		return {
 			success: true,
 			uploadedFiles,
+			uploadDirSize,
 			baseUrl,
 		};
 	} catch (error) {
@@ -360,6 +392,7 @@ export async function uploadToS3(
 		return {
 			success: false,
 			uploadedFiles: 0,
+			uploadDirSize: 0,
 			baseUrl: "",
 			error: error instanceof Error ? error.message : String(error),
 		};

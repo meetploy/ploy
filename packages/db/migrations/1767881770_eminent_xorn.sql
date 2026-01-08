@@ -1,0 +1,1 @@
+ALTER TABLE "deployment" ADD COLUMN "upload_dir_size" bigint;

@@ -844,6 +844,7 @@ async function performDeployment(
 	logger.info("Deployment completed", {
 		repositoryId,
 		uploadedFiles: uploadResult.uploadedFiles,
+		uploadDirSize: uploadResult.uploadDirSize,
 		baseUrl: uploadResult.baseUrl,
 	});
 
@@ -852,6 +853,7 @@ async function performDeployment(
 		.set({
 			status: DeploymentStatus.SUCCESS,
 			uploadedFiles: uploadResult.uploadedFiles,
+			uploadDirSize: uploadResult.uploadDirSize,
 			baseUrl: uploadResult.baseUrl,
 			completedAt: new Date(),
 		})

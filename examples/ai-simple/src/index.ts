@@ -16,7 +16,7 @@ export default {
 		if (url.pathname === "/ai") {
 			try {
 				// Get model and prompt from query parameters
-				const model = url.searchParams.get("model") || "glm-4.5-flash";
+				const model = url.searchParams.get("model") || "glm-4.6v-flash";
 				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
 
 				const response = await fetch(`${env.AI_URL}/chat/completions`, {
