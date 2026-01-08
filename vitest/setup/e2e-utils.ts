@@ -1,10 +1,11 @@
 /* eslint-disable no-console */
 import { exec, spawn, type ChildProcess } from "child_process";
-import { rm } from "fs/promises";
+import { readFile, rm } from "fs/promises";
 import { join } from "path";
 import { promisify } from "util";
 
 import { expect } from "vitest";
+import yaml from "yaml";
 
 import {
 	db,
@@ -14,6 +15,25 @@ import {
 } from "../../packages/db/src/index.js";
 
 const execAsync = promisify(exec);
+
+interface PloyConfig {
+	kind?: "nextjs" | "static" | "dynamic";
+	build?: string;
+	out?: string;
+	base?: string;
+	monorepo?: boolean;
+	db?: Record<string, string>;
+}
+
+async function readPloyConfig(projectDir: string): Promise<PloyConfig | null> {
+	try {
+		const ployYamlPath = join(projectDir, "ploy.yaml");
+		const content = await readFile(ployYamlPath, "utf-8");
+		return yaml.parse(content) as PloyConfig;
+	} catch {
+		return null;
+	}
+}
 
 export interface ServiceConfig {
 	filter: string;
@@ -300,6 +320,20 @@ export function createE2EContext(options: {
 }
 
 export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
+	// Parse ploy.yaml to get database bindings automatically
+	const ployConfig = await readPloyConfig(ctx.projectDir);
+	if (ployConfig?.db) {
+		ctx.testConfig.dbBindings = Object.entries(ployConfig.db).map(
+			([bindingName, databaseName]) => ({
+				bindingName,
+				databaseName,
+			}),
+		);
+		console.log(
+			`Found database bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.dbBindings)}`,
+		);
+	}
+
 	console.log("Starting internal service...");
 	ctx.internalProcess = startService({
 		filter: "internal",

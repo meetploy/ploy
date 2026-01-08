@@ -17,9 +17,6 @@ describe("db-drizzle build", () => {
 		projectDirname: import.meta.dirname,
 	});
 
-	// Configure database bindings for this test
-	ctx.testConfig.dbBindings = [{ bindingName: "DB", databaseName: "default" }];
-
 	beforeAll(async () => {
 		await setupE2EServices(ctx);
 	}, 60000);
