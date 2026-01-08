@@ -3,6 +3,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2, Github } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
@@ -28,19 +29,72 @@ const loginFormSchema = z.object({
 	password: z.string().min(1, { message: "Password is required" }),
 });
 
+// Session storage keys for cross-domain auth
+const CROSS_DOMAIN_REDIRECT_URI_KEY = "ploy_cross_domain_redirect_uri";
+const CROSS_DOMAIN_STATE_KEY = "ploy_cross_domain_state";
+
 export default function Login() {
 	const posthog = usePostHog();
+	const searchParams = useSearchParams();
 	const [isLoading, setIsLoading] = useState(false);
 	const [isGitHubLoading, setIsGitHubLoading] = useState(false);
 	const { signIn } = useAuth();
 	const config = useAppConfig();
 
+	// Check for cross-domain auth params
+	const redirectUri = searchParams.get("redirect_uri");
+	const state = searchParams.get("state");
+	const returnTo = searchParams.get("return_to");
+
+	// Store cross-domain params in sessionStorage
+	useEffect(() => {
+		if (redirectUri && state) {
+			sessionStorage.setItem(CROSS_DOMAIN_REDIRECT_URI_KEY, redirectUri);
+			sessionStorage.setItem(CROSS_DOMAIN_STATE_KEY, state);
+		}
+	}, [redirectUri, state]);
+
+	// Custom redirect handler for cross-domain auth
+	const handleAuthSuccess = () => {
+		const storedRedirectUri = sessionStorage.getItem(
+			CROSS_DOMAIN_REDIRECT_URI_KEY,
+		);
+		const storedState = sessionStorage.getItem(CROSS_DOMAIN_STATE_KEY);
+
+		if (storedRedirectUri && storedState) {
+			// Clear stored params
+			sessionStorage.removeItem(CROSS_DOMAIN_REDIRECT_URI_KEY);
+			sessionStorage.removeItem(CROSS_DOMAIN_STATE_KEY);
+
+			// Redirect to cross-domain authorize endpoint
+			const authorizeUrl = `${config.apiUrl}/auth/cross-domain/authorize?redirect_uri=${encodeURIComponent(storedRedirectUri)}&state=${encodeURIComponent(storedState)}`;
+			window.location.href = authorizeUrl;
+			return true;
+		}
+
+		if (returnTo) {
+			// Handle return_to from the authorize endpoint redirect
+			window.location.href = `${config.apiUrl}${returnTo}`;
+			return true;
+		}
+
+		return false;
+	};
+
 	// Redirect to dashboard if already authenticated
-	useUser({
+	const { user } = useUser({
 		redirectTo: "/dashboard",
 		redirectWhen: "authenticated",
 		checkOnboarding: true,
 	});
+
+	// If user is already authenticated and has cross-domain params, redirect
+	useEffect(() => {
+		if (user && (redirectUri || returnTo)) {
+			handleAuthSuccess();
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [user, redirectUri, returnTo]);
 
 	useEffect(() => {
 		posthog.capture("page_viewed_login");
@@ -70,6 +124,10 @@ export default function Login() {
 				});
 			} else {
 				posthog.capture("user_logged_in", { method: "email" });
+				// Handle cross-domain redirect if applicable
+				if (!handleAuthSuccess()) {
+					// Default redirect handled by useUser hook
+				}
 			}
 		} catch (error: unknown) {
 			toast({
@@ -84,6 +142,8 @@ export default function Login() {
 	async function handleGitHubSignIn() {
 		setIsGitHubLoading(true);
 		try {
+			// For GitHub OAuth, we need to set a callback URL that will handle cross-domain redirect
+			// The OAuth callback will redirect back to this page, then handleAuthSuccess will be called
 			await signIn.social({
 				provider: "github",
 				callbackURL: config.authCallbackUrl,

@@ -19,6 +19,7 @@ import { redisClient } from "./auth/config.js";
 import { authHandler } from "./auth/handler.js";
 import { tracingMiddleware } from "./middleware/tracing.js";
 import { beacon } from "./routes/beacon.js";
+import { crossDomainAuth } from "./routes/cross-domain-auth.js";
 import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
 import { invitationsPublic } from "./routes/invitations-public.js";
@@ -52,10 +53,20 @@ app.use("*", tracingMiddleware);
 app.use("*", requestLifecycleMiddleware);
 app.use("*", honoRequestLogger);
 
+const corsOrigins = [
+	process.env.UI_URL || "http://localhost:3002",
+	process.env.CROSS_DOMAIN_ORIGIN || "http://localhost:3003",
+];
+
 app.use(
 	"*",
 	cors({
-		origin: process.env.UI_URL || "http://localhost:3002",
+		origin: (origin) => {
+			if (!origin) {
+				return corsOrigins[0];
+			}
+			return corsOrigins.includes(origin) ? origin : corsOrigins[0];
+		},
 		allowHeaders: ["Content-Type", "Authorization", "Cache-Control"],
 		allowMethods: ["POST", "GET", "OPTIONS", "PUT", "PATCH", "DELETE"],
 		exposeHeaders: ["Content-Length"],
@@ -185,5 +196,7 @@ app.doc("/json", config);
 app.get("/docs", swaggerUI({ url: "./json" }));
 
 app.route("/", authHandler);
+
+app.route("/auth/cross-domain", crossDomainAuth);
 
 app.route("/", routes);

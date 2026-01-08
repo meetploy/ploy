@@ -1,0 +1,368 @@
+---
+title: Cross-Domain Authentication
+description: Integrate Ploy authentication into your external applications.
+icon: Key
+---
+
+# Cross-Domain Authentication
+
+Ploy supports cross-domain authentication, allowing external applications to authenticate users via Ploy and receive a session token for API access. This is useful when you want to build applications that leverage Ploy's authentication system.
+
+---
+
+## Overview
+
+The cross-domain authentication flow uses a secure one-time token exchange, similar to OAuth2's authorization code flow:
+
+```
+1. Your app redirects user to Ploy login with redirect_uri and state
+2. User logs in on Ploy (or is already logged in)
+3. Ploy redirects back to your app with a one-time code
+4. Your app's server exchanges the code for a session token
+5. Your app uses the session token for Ploy API calls
+```
+
+---
+
+## Setup
+
+### 1. Environment Variables (Ploy API)
+
+Configure the following environment variables on the Ploy API:
+
+```bash
+# Cross-domain authentication configuration
+CROSS_DOMAIN_CLIENT_ID=myapp
+CROSS_DOMAIN_CLIENT_SECRET=your-secure-secret-here
+CROSS_DOMAIN_REDIRECT_URI=https://your-app.com/auth/callback
+CROSS_DOMAIN_ORIGIN=https://your-app.com
+```
+
+### 2. Environment Variables (Your App)
+
+Configure these in your application:
+
+```bash
+# Ploy URLs
+PLOY_UI_URL=https://ploy.example.com
+PLOY_API_URL=https://api.ploy.example.com
+
+# Authentication
+PLOY_CLIENT_SECRET=your-secure-secret-here
+PLOY_REDIRECT_URI=https://your-app.com/auth/callback
+```
+
+---
+
+## Integration Guide
+
+### Step 1: Initiate Login (Client-Side)
+
+When a user wants to log in, redirect them to Ploy's login page with your callback URL:
+
+```typescript
+function loginWithPloy() {
+	// Generate a random state for CSRF protection
+	const state = crypto.randomUUID();
+
+	// Store state in sessionStorage for verification on callback
+	sessionStorage.setItem("ploy_auth_state", state);
+
+	const redirectUri = "https://your-app.com/auth/callback";
+	const ployUiUrl = process.env.PLOY_UI_URL;
+
+	// Redirect to Ploy login
+	window.location.href = `${ployUiUrl}/login?redirect_uri=${encodeURIComponent(redirectUri)}&state=${state}`;
+}
+```
+
+### Step 2: Handle the Callback (Server-Side)
+
+Create a server-side endpoint to handle the callback and exchange the code for a session token:
+
+```typescript
+// Example: Next.js API route or Express endpoint
+// GET /auth/callback
+
+import { NextRequest, NextResponse } from "next/server";
+
+export async function GET(request: NextRequest) {
+	const code = request.nextUrl.searchParams.get("code");
+	const state = request.nextUrl.searchParams.get("state");
+	const error = request.nextUrl.searchParams.get("error");
+
+	// Handle errors from Ploy
+	if (error) {
+		return NextResponse.redirect(new URL(`/?error=${error}`, request.url));
+	}
+
+	// Validate required params
+	if (!code || !state) {
+		return NextResponse.redirect(
+			new URL("/?error=invalid_callback", request.url),
+		);
+	}
+
+	try {
+		// Exchange code for session token (SERVER-TO-SERVER)
+		const response = await fetch(
+			`${process.env.PLOY_API_URL}/auth/cross-domain/token`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					code,
+					client_secret: process.env.PLOY_CLIENT_SECRET,
+				}),
+			},
+		);
+
+		if (!response.ok) {
+			throw new Error("Token exchange failed");
+		}
+
+		const { session_token, user, expires_in } = await response.json();
+
+		// Store session_token securely (e.g., in database, httpOnly cookie)
+		// For example, set an httpOnly cookie:
+		const res = NextResponse.redirect(new URL("/dashboard", request.url));
+		res.cookies.set("ploy_session", session_token, {
+			httpOnly: true,
+			secure: process.env.NODE_ENV === "production",
+			sameSite: "lax",
+			maxAge: expires_in,
+		});
+
+		return res;
+	} catch (error) {
+		console.error("Auth callback error:", error);
+		return NextResponse.redirect(new URL("/?error=auth_failed", request.url));
+	}
+}
+```
+
+### Step 3: Make Authenticated API Calls
+
+Use the session token to make authenticated requests to the Ploy API:
+
+```typescript
+async function callPloyApi(endpoint: string, sessionToken: string) {
+	const response = await fetch(`${process.env.PLOY_API_URL}${endpoint}`, {
+		headers: {
+			Authorization: `Bearer ${sessionToken}`,
+			"Content-Type": "application/json",
+		},
+	});
+
+	if (!response.ok) {
+		throw new Error(`API call failed: ${response.status}`);
+	}
+
+	return response.json();
+}
+
+// Example usage:
+const orgs = await callPloyApi("/orgs", sessionToken);
+const user = await callPloyApi("/user/me", sessionToken);
+```
+
+---
+
+## API Reference
+
+### Authorization Endpoint
+
+**`GET /auth/cross-domain/authorize`**
+
+Initiates the cross-domain authentication flow.
+
+**Query Parameters:**
+
+| Parameter      | Type   | Required | Description                                     |
+| -------------- | ------ | -------- | ----------------------------------------------- |
+| `redirect_uri` | string | Yes      | Your callback URL (must match configured value) |
+| `state`        | string | Yes      | Random string for CSRF protection               |
+
+**Response:**
+
+- If authenticated: Redirects to `redirect_uri?code=<one-time-code>&state=<state>`
+- If not authenticated: Redirects to login page, then back to authorize
+
+### Token Exchange Endpoint
+
+**`POST /auth/cross-domain/token`**
+
+Exchanges a one-time code for a session token.
+
+**Request Body:**
+
+```json
+{
+	"code": "one-time-code-from-callback",
+	"client_secret": "your-client-secret"
+}
+```
+
+**Response:**
+
+```json
+{
+	"session_token": "bearer-token-for-api-calls",
+	"user": {
+		"id": "user-id",
+		"email": "user@example.com",
+		"name": "User Name"
+	},
+	"expires_in": 2592000
+}
+```
+
+**Error Responses:**
+
+| Status | Error                   | Description                              |
+| ------ | ----------------------- | ---------------------------------------- |
+| 400    | Invalid or expired code | The code was already used or has expired |
+| 401    | Invalid client_secret   | The client secret doesn't match          |
+
+---
+
+## Security Considerations
+
+### Token Security
+
+- **One-time codes** expire after 5 minutes and can only be used once
+- **Session tokens** are valid for 30 days
+- Always exchange codes server-side to protect your client secret
+
+### CSRF Protection
+
+- Always generate a random `state` parameter before redirecting to Ploy
+- Verify the `state` parameter matches when handling the callback
+
+```typescript
+// On redirect:
+const state = crypto.randomUUID();
+sessionStorage.setItem("ploy_auth_state", state);
+
+// On callback (client-side):
+const storedState = sessionStorage.getItem("ploy_auth_state");
+const urlState = new URLSearchParams(window.location.search).get("state");
+if (storedState !== urlState) {
+	throw new Error("Invalid state - possible CSRF attack");
+}
+```
+
+### Secure Storage
+
+- Store session tokens in **httpOnly cookies** or secure server-side storage
+- Never expose session tokens to client-side JavaScript
+- Use HTTPS in production
+
+### Client Secret
+
+- Never expose the client secret to the browser
+- Only use the client secret in server-side code
+- Rotate the secret periodically
+
+---
+
+## Example: Complete Next.js Integration
+
+Here's a complete example of integrating Ploy authentication into a Next.js application:
+
+### Project Structure
+
+```
+your-app/
+├── src/
+│   ├── app/
+│   │   ├── page.tsx              # Home page with login button
+│   │   ├── dashboard/
+│   │   │   └── page.tsx          # Protected dashboard
+│   │   └── auth/
+│   │       └── callback/
+│   │           └── route.ts      # Auth callback handler
+│   └── lib/
+│       └── ploy-auth.ts          # Ploy auth utilities
+└── .env.local                    # Environment variables
+```
+
+### Environment Variables (.env.local)
+
+```bash
+PLOY_UI_URL=http://localhost:3002
+PLOY_API_URL=http://localhost:4002
+PLOY_CLIENT_SECRET=dev-secret-change-in-prod
+PLOY_REDIRECT_URI=http://localhost:3003/auth/callback
+```
+
+### Auth Utilities (lib/ploy-auth.ts)
+
+```typescript
+const PLOY_UI_URL = process.env.PLOY_UI_URL!;
+const PLOY_API_URL = process.env.PLOY_API_URL!;
+const PLOY_CLIENT_SECRET = process.env.PLOY_CLIENT_SECRET!;
+const REDIRECT_URI = process.env.PLOY_REDIRECT_URI!;
+
+export function getLoginUrl(state: string): string {
+	return `${PLOY_UI_URL}/login?redirect_uri=${encodeURIComponent(REDIRECT_URI)}&state=${state}`;
+}
+
+export async function exchangeCodeForToken(code: string) {
+	const response = await fetch(`${PLOY_API_URL}/auth/cross-domain/token`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ code, client_secret: PLOY_CLIENT_SECRET }),
+	});
+
+	if (!response.ok) {
+		throw new Error("Token exchange failed");
+	}
+
+	return response.json();
+}
+
+export async function callPloyApi<T>(
+	endpoint: string,
+	sessionToken: string,
+): Promise<T> {
+	const response = await fetch(`${PLOY_API_URL}${endpoint}`, {
+		headers: { Authorization: `Bearer ${sessionToken}` },
+	});
+
+	if (!response.ok) {
+		throw new Error(`API call failed: ${response.status}`);
+	}
+
+	return response.json();
+}
+```
+
+---
+
+## Troubleshooting
+
+### "Invalid redirect_uri" Error
+
+Ensure your `redirect_uri` exactly matches the `CROSS_DOMAIN_REDIRECT_URI` configured on the Ploy API. The match must be exact, including protocol, domain, and path.
+
+### "Invalid client_secret" Error
+
+Verify that your `PLOY_CLIENT_SECRET` matches the `CROSS_DOMAIN_CLIENT_SECRET` configured on the Ploy API.
+
+### "Code has expired" Error
+
+One-time codes expire after 5 minutes. Ensure your callback handler exchanges the code immediately upon receiving it.
+
+### CORS Errors
+
+Ensure the Ploy API has your domain in `CROSS_DOMAIN_ORIGIN`. For local development, this is typically `http://localhost:3003`.
+
+---
+
+## Next Steps
+
+- Set up your database to store user sessions
+- Implement session management (refresh, logout)
+- Add error handling and user feedback
+- Configure production environment variables

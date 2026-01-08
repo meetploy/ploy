@@ -732,3 +732,23 @@ export const environmentVariable = pgTable(
 	},
 	(table) => [index("environment_variable_project_id_idx").on(table.projectId)],
 );
+
+export const crossDomainAuthToken = pgTable(
+	"cross_domain_auth_token",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		token: text().notNull().unique(),
+		userId: text()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		redirectUri: text().notNull(),
+		state: text().notNull(),
+		expiresAt: timestamp().notNull(),
+		usedAt: timestamp(),
+	},
+	(table) => [
+		index("cross_domain_auth_token_token_idx").on(table.token),
+		index("cross_domain_auth_token_user_id_idx").on(table.userId),
+	],
+);

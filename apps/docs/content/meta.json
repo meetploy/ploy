@@ -11,6 +11,7 @@
 		"---Features---",
 		"features",
 		"---Advanced---",
-		"self-host"
+		"self-host",
+		"cross-domain-auth"
 	]
 }
