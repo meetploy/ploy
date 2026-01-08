@@ -23,12 +23,13 @@ import {
 	buildProject,
 	cleanupDynamicBuildDirectory,
 } from "./services/build.js";
-import {
-	readPloyConfig,
-	mapKindToProjectKind,
-} from "./services/ploy-config.js";
+import { mapKindToProjectKind } from "./services/ploy-config.js";
 import { uploadToS3 } from "./services/upload.js";
 import { killAllActiveProcesses } from "./utils/exec-stream.js";
+import {
+	startLogQueueProcessor,
+	stopLogQueueProcessor,
+} from "./utils/log-queue-processor.js";
 
 import type { ProjectDeploymentInfo } from "@ploy/tools";
 
@@ -474,89 +475,6 @@ async function performDeployment(
 		throw new Error("No GitHub token found for user");
 	}
 
-	const octokit = createOctokit(token);
-
-	// Parse owner and repo name from full name (e.g., "owner/repo")
-	const [owner, repo] = repository.fullName.split("/");
-
-	// Read ploy.yaml if it exists
-	const ployConfig = await readPloyConfig(octokit, owner, repo, commitSha);
-
-	// Update project kind based on ploy.yaml if specified
-	let effectiveProjectKind = projectKind;
-	let customBuildCommand: string | undefined;
-
-	if (ployConfig?.kind) {
-		const newProjectKind = mapKindToProjectKind(ployConfig.kind);
-		effectiveProjectKind =
-			newProjectKind === ProjectKind.DYNAMIC ? "dynamic" : "static";
-		logger.info("Updated project kind from ploy.yaml", {
-			originalKind: projectKind,
-			newKind: effectiveProjectKind,
-		});
-
-		// Update the project kind in the database
-		await db
-			.update(tables.project)
-			.set({
-				kind: newProjectKind,
-			})
-			.where(eq(tables.project.id, projectId));
-	}
-
-	let customOutDir: string | undefined;
-
-	if (ployConfig?.build) {
-		customBuildCommand = ployConfig.build;
-		logger.info("Using custom build command from ploy.yaml", {
-			buildCommand: customBuildCommand,
-		});
-
-		// Update the project build command in the database
-		await db
-			.update(tables.project)
-			.set({
-				buildCommand: ployConfig.build,
-			})
-			.where(eq(tables.project.id, projectId));
-	}
-
-	if (ployConfig?.out) {
-		customOutDir = ployConfig.out;
-		logger.info("Using custom output directory from ploy.yaml", {
-			outDir: customOutDir,
-		});
-	}
-
-	if (ployConfig?.base) {
-		logger.info("Updating project base path from ploy.yaml", {
-			base: ployConfig.base,
-		});
-
-		// Update the project base in the database (this overrides baseDirectory from the database)
-		await db
-			.update(tables.project)
-			.set({
-				base: ployConfig.base,
-				baseDirectory: ployConfig.base,
-			})
-			.where(eq(tables.project.id, projectId));
-	}
-
-	if (ployConfig?.monorepo !== undefined) {
-		logger.info("Updating project monorepo flag from ploy.yaml", {
-			monorepo: ployConfig.monorepo,
-		});
-
-		// Update the project monorepo flag in the database
-		await db
-			.update(tables.project)
-			.set({
-				monorepo: ployConfig.monorepo,
-			})
-			.where(eq(tables.project.id, projectId));
-	}
-
 	// Fetch the project to get the base path, base directories, and monorepo flag
 	const project = await db.query.project.findFirst({
 		where: {
@@ -576,21 +494,9 @@ async function performDeployment(
 	const installBase = project.installBase || undefined;
 	const buildCommandInInstallBase = project.buildCommandInInstallBase || false;
 
-	// Use build command from ploy.yaml if set, otherwise use from database
-	if (!customBuildCommand && project.buildCommand) {
-		customBuildCommand = project.buildCommand;
-		logger.info("Using build command from database", {
-			buildCommand: customBuildCommand,
-		});
-	}
-
-	// Use output directory from database if not set in ploy.yaml
-	if (!customOutDir && project.outputDirectory) {
-		customOutDir = project.outputDirectory;
-		logger.info("Using output directory from database", {
-			outputDirectory: customOutDir,
-		});
-	}
+	// Get build settings from database (ploy.yaml will override these during build)
+	const customBuildCommand = project.buildCommand || undefined;
+	const customOutDir = project.outputDirectory || undefined;
 
 	// Fetch environment variables for the project
 	const environmentVariablesRecords =
@@ -662,11 +568,10 @@ async function performDeployment(
 		ployUrlsAdded: 3,
 	});
 
-	const isDynamic = effectiveProjectKind === "dynamic";
-
-	logger.info(`Using ${isDynamic ? "dynamic" : "static"} builder`, {
+	logger.info(`Starting build`, {
 		repositoryId,
 		commitSha,
+		projectKind,
 		customBuildCommand,
 		customOutDir,
 		basePath,
@@ -678,7 +583,7 @@ async function performDeployment(
 		deploymentId,
 		commitSha,
 		environmentVariables,
-		effectiveProjectKind,
+		projectKind,
 		customBuildCommand,
 		customOutDir,
 		basePath,
@@ -710,6 +615,136 @@ async function performDeployment(
 			);
 
 		throw new Error(`Build failed: ${buildResult.error}`);
+	}
+
+	// Process ploy.yaml config after successful build
+	const ployConfig = buildResult.ployConfig;
+	let effectiveProjectKind = projectKind;
+
+	if (ployConfig) {
+		// Update project kind based on ploy.yaml if specified
+		if (ployConfig.kind) {
+			const newProjectKind = mapKindToProjectKind(ployConfig.kind);
+			effectiveProjectKind =
+				newProjectKind === ProjectKind.DYNAMIC ? "dynamic" : "static";
+			logger.info("Updated project kind from ploy.yaml", {
+				originalKind: projectKind,
+				newKind: effectiveProjectKind,
+			});
+
+			// Update the project kind in the database
+			await db
+				.update(tables.project)
+				.set({
+					kind: newProjectKind,
+				})
+				.where(eq(tables.project.id, projectId));
+		}
+
+		// Update build command in database if specified in ploy.yaml
+		if (ployConfig.build) {
+			await db
+				.update(tables.project)
+				.set({
+					buildCommand: ployConfig.build,
+				})
+				.where(eq(tables.project.id, projectId));
+		}
+
+		// Update base path in database if specified in ploy.yaml
+		if (ployConfig.base) {
+			await db
+				.update(tables.project)
+				.set({
+					base: ployConfig.base,
+					baseDirectory: ployConfig.base,
+				})
+				.where(eq(tables.project.id, projectId));
+		}
+
+		// Update monorepo flag in database if specified in ploy.yaml
+		if (ployConfig.monorepo !== undefined) {
+			await db
+				.update(tables.project)
+				.set({
+					monorepo: ployConfig.monorepo,
+				})
+				.where(eq(tables.project.id, projectId));
+		}
+
+		// Process database bindings from ploy.yaml
+		if (ployConfig.db) {
+			logger.info("Processing database bindings from ploy.yaml", {
+				bindings: Object.keys(ployConfig.db),
+			});
+
+			for (const [bindingName, dbName] of Object.entries(ployConfig.db)) {
+				// Find or create the database in the organization
+				let database = await db.query.database.findFirst({
+					where: {
+						organizationId: project.organizationId,
+						name: dbName,
+					},
+				});
+
+				if (!database) {
+					// Auto-create the database
+					const [newDatabase] = await db
+						.insert(tables.database)
+						.values({
+							name: dbName,
+							organizationId: project.organizationId,
+							region: "us-central1",
+						})
+						.returning();
+
+					database = newDatabase;
+					logger.info("Auto-created database from ploy.yaml", {
+						databaseId: database.id,
+						name: dbName,
+						organizationId: project.organizationId,
+					});
+				}
+
+				// Find or create the binding
+				const existingBinding = await db.query.projectDatabaseBinding.findFirst(
+					{
+						where: {
+							projectId,
+							bindingName,
+						},
+					},
+				);
+
+				if (!existingBinding) {
+					// Create the binding
+					await db.insert(tables.projectDatabaseBinding).values({
+						projectId,
+						databaseId: database.id,
+						bindingName,
+					});
+
+					logger.info("Created database binding from ploy.yaml", {
+						projectId,
+						databaseId: database.id,
+						bindingName,
+					});
+				} else if (existingBinding.databaseId !== database.id) {
+					// Update the binding to point to the new database
+					await db
+						.update(tables.projectDatabaseBinding)
+						.set({ databaseId: database.id })
+						.where(eq(tables.projectDatabaseBinding.id, existingBinding.id));
+
+					logger.info("Updated database binding from ploy.yaml", {
+						projectId,
+						databaseId: database.id,
+						bindingName,
+						previousDatabaseId: existingBinding.databaseId,
+					});
+				}
+			}
+		}
 	}
 
 	logger.info("Build successful, starting upload", {
@@ -759,6 +794,7 @@ async function performDeployment(
 	logger.info("Deployment completed", {
 		repositoryId,
 		uploadedFiles: uploadResult.uploadedFiles,
+		uploadDirSize: uploadResult.uploadDirSize,
 		baseUrl: uploadResult.baseUrl,
 	});
 
@@ -767,6 +803,7 @@ async function performDeployment(
 		.set({
 			status: DeploymentStatus.SUCCESS,
 			uploadedFiles: uploadResult.uploadedFiles,
+			uploadDirSize: uploadResult.uploadDirSize,
 			baseUrl: uploadResult.baseUrl,
 			completedAt: new Date(),
 		})
@@ -1810,6 +1847,8 @@ export async function startWorker() {
 
 	logger.info("Timeout checker started");
 
+	await startLogQueueProcessor();
+
 	// eslint-disable-next-line no-unmodified-loop-condition
 	while (!shouldStop) {
 		try {
@@ -1891,6 +1930,16 @@ export async function stopWorker(): Promise<void> {
 
 	// Reset semaphore
 	deploymentSemaphore = null;
+
+	// Stop log queue processor and flush remaining logs
+	try {
+		await stopLogQueueProcessor();
+	} catch (error) {
+		logger.error(
+			"Error stopping log queue processor",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
 
 	// Close database and Redis connections
 	try {

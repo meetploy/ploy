@@ -4,8 +4,11 @@ import { z } from "zod";
 
 import { resolveDeployment } from "@/services/deployment-resolver.js";
 
-import { db, requestLog } from "@ploy/db";
+import { publishRequestLogEntry } from "@ploy/cache";
+import { shortid } from "@ploy/db";
 import { logger } from "@ploy/logger";
+
+import type { QueuedRequestLogEntry } from "@ploy/cache";
 
 export const requestsRoutes = new OpenAPIHono();
 
@@ -57,8 +60,10 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		const parsedUrl = new URL(payload.url);
 		const path = parsedUrl.pathname + parsedUrl.search;
 
-		// Store request log
-		await db.insert(requestLog).values({
+		// Publish request log to Redis stream for async processing
+		const entry: QueuedRequestLogEntry = {
+			id: shortid(),
+			createdAt: new Date().toISOString(),
 			deploymentId,
 			method: payload.method,
 			path,
@@ -70,9 +75,11 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			cpuTime: payload.cpuTime,
 			outcome: payload.outcome,
 			timestamp: payload.eventTimestamp
-				? new Date(payload.eventTimestamp)
-				: new Date(),
-		});
+				? new Date(payload.eventTimestamp).toISOString()
+				: new Date().toISOString(),
+		};
+		// Fire-and-forget: don't await to avoid blocking the response
+		publishRequestLogEntry(entry);
 
 		return c.json({ success: true });
 	} catch (error) {

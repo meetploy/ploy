@@ -4,9 +4,11 @@ import { z } from "zod";
 
 import { resolveDeployment } from "@/services/deployment-resolver.js";
 
-import { db, liveLog, LiveLogLevel } from "@ploy/db";
+import { publishLiveLogEntry } from "@ploy/cache";
+import { LiveLogLevel, shortid } from "@ploy/db";
 import { logger } from "@ploy/logger";
 
+import type { QueuedLiveLogEntry } from "@ploy/cache";
 import type { TraceEvent } from "@ploy/shared";
 
 export const logsRoutes = new OpenAPIHono();
@@ -107,7 +109,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 			? { headers: { "user-agent": userAgent } }
 			: null;
 
-		// Store logs in live_log table
+		// Publish logs to Redis stream for async processing
 		if (event.logs && Array.isArray(event.logs) && event.logs.length > 0) {
 			const levelMap: Record<string, LiveLogLevel> = {
 				log: LiveLogLevel.LOG,
@@ -117,16 +119,23 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 				debug: LiveLogLevel.DEBUG,
 			};
 
-			const logValues = event.logs.map((log) => ({
-				deploymentId,
-				requestUrl: url,
-				level: levelMap[log.level] || LiveLogLevel.LOG,
-				message: log.message,
-				metadata,
-				timestamp: log.timestamp ? new Date(log.timestamp) : new Date(),
-			}));
-
-			await db.insert(liveLog).values(logValues);
+			// Publish each log entry to Redis stream (fire-and-forget)
+			for (const log of event.logs) {
+				const entry: QueuedLiveLogEntry = {
+					id: shortid(),
+					createdAt: new Date().toISOString(),
+					deploymentId,
+					requestUrl: url,
+					level: levelMap[log.level] || LiveLogLevel.LOG,
+					message: log.message,
+					metadata,
+					timestamp: log.timestamp
+						? new Date(log.timestamp).toISOString()
+						: new Date().toISOString(),
+				};
+				// Fire-and-forget: don't await to avoid blocking the response
+				publishLiveLogEntry(entry);
+			}
 		}
 
 		return c.json({ success: true });

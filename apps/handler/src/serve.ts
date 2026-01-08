@@ -1,4 +1,5 @@
 import { resolveDeployment } from "@/api.js";
+import { formatError } from "@/error.js";
 import { handleImageProxy } from "@/image-proxy.js";
 import {
 	createS3Client,
@@ -8,7 +9,7 @@ import {
 } from "@/load.js";
 import { createToken } from "@/token.js";
 
-import type { ResolvedDeployment } from "@/api.js";
+import type { DatabaseBinding, ResolvedDeployment } from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
 
 // Queue runtime code bundled as a constant (from runtime/queue-runtime.ts)
@@ -135,9 +136,9 @@ export function createStepFunction(executionId, completedSteps, targetStepIndex)
 	return { step, executedSteps, getExecutedStep: () => ({ name: executedStepName, result: executedStepResult }) };
 }`;
 
-// D1 runtime code bundled as a constant (from runtime/d1-runtime.ts)
+// DB runtime code bundled as a constant (from runtime/db-runtime.ts)
 // This is inlined to avoid issues with import.meta.url in workerd context
-const D1_RUNTIME_CODE = `export function initializeD1(projectId, organizationId, serviceUrl) {
+const DB_RUNTIME_CODE = `export function initializeDB(databaseId, organizationId, serviceUrl) {
 	return {
 		prepare(query) {
 			let boundParams = [];
@@ -151,7 +152,7 @@ const D1_RUNTIME_CODE = `export function initializeD1(projectId, organizationId,
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({
-							projectId,
+							databaseId,
 							organizationId,
 							method: "prepare",
 							query,
@@ -160,7 +161,7 @@ const D1_RUNTIME_CODE = `export function initializeD1(projectId, organizationId,
 					});
 					if (!response.ok) {
 						const errorText = await response.text();
-						throw new Error(\`D1 query failed: \${errorText}\`);
+						throw new Error(\`DB query failed: \${errorText}\`);
 					}
 					return await response.json();
 				},
@@ -198,20 +199,20 @@ const D1_RUNTIME_CODE = `export function initializeD1(projectId, organizationId,
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					projectId,
+					databaseId,
 					organizationId,
 					method: "dump",
 				}),
 			});
 			if (!response.ok) {
-				throw new Error(\`D1 dump failed: \${response.statusText}\`);
+				throw new Error(\`DB dump failed: \${response.statusText}\`);
 			}
 			return await response.arrayBuffer();
 		},
 		async batch(statements) {
 			const stmts = [];
 			for (const stmt of statements) {
-				const stmtData = stmt.__d1_data;
+				const stmtData = stmt.__db_data;
 				if (stmtData) {
 					stmts.push(stmtData);
 				}
@@ -220,14 +221,14 @@ const D1_RUNTIME_CODE = `export function initializeD1(projectId, organizationId,
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					projectId,
+					databaseId,
 					organizationId,
 					method: "batch",
 					statements: stmts,
 				}),
 			});
 			if (!response.ok) {
-				throw new Error(\`D1 batch failed: \${response.statusText}\`);
+				throw new Error(\`DB batch failed: \${response.statusText}\`);
 			}
 			return await response.json();
 		},
@@ -236,14 +237,14 @@ const D1_RUNTIME_CODE = `export function initializeD1(projectId, organizationId,
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					projectId,
+					databaseId,
 					organizationId,
 					method: "exec",
 					query,
 				}),
 			});
 			if (!response.ok) {
-				throw new Error(\`D1 exec failed: \${response.statusText}\`);
+				throw new Error(\`DB exec failed: \${response.statusText}\`);
 			}
 			return await response.json();
 		},
@@ -268,7 +269,7 @@ interface Env {
 	outbound: Fetcher;
 	s3: Fetcher;
 	internet: Fetcher;
-	d1: Fetcher;
+	db: Fetcher;
 	queue: Fetcher;
 	primary: Fetcher;
 	tail: any;
@@ -283,9 +284,9 @@ interface Env {
 	S3_REGION?: string;
 	S3_ACCESS_KEY_ID?: string;
 	S3_SECRET_ACCESS_KEY?: string;
-	D1_STORAGE_DIR?: string;
+	DB_STORAGE_DIR?: string;
 	REGION?: string;
-	D1_PRIMARY_REGION?: string;
+	DB_PRIMARY_REGION?: string;
 }
 
 interface WorkerConfig {
@@ -324,17 +325,133 @@ async function fetchAssetFromS3(
 			contentEncoding: contentEncoding || undefined,
 		};
 	} catch (error) {
+		const formattedError = formatError(error);
 		// eslint-disable-next-line no-console
-		console.error(
-			"fetchAssetFromS3 error:",
-			error,
-			"message:",
-			(error as Error)?.message,
-			"stack:",
-			(error as Error)?.stack,
-		);
+		console.error("fetchAssetFromS3 error:", formattedError);
 		return null;
 	}
+}
+
+function generateWrapperCode(
+	workerKey: string,
+	bindings: DatabaseBinding[],
+	organizationId: string,
+	projectId: string,
+	shouldInjectQueue: boolean,
+): string {
+	const hasDBBindings = bindings.length > 0;
+
+	const imports: string[] = [];
+	if (hasDBBindings) {
+		imports.push('import { initializeDB } from "./__ploy_runtime/db-runtime.js";');
+	}
+	if (shouldInjectQueue) {
+		imports.push(
+			'import { initializeQueue, initializeWorkflow, createStepFunction, StepExecutionPending } from "./__ploy_runtime/queue-runtime.js";',
+		);
+	}
+	imports.push(`import userWorkerModule from "./${workerKey}";`);
+
+	const initializations: string[] = [];
+	if (hasDBBindings) {
+		for (const b of bindings) {
+			initializations.push(
+				`const __PLOY_${b.bindingName} = initializeDB("${b.databaseId}", "${organizationId}", "http://d1/");`,
+			);
+		}
+	}
+	if (shouldInjectQueue) {
+		initializations.push(`const __PLOY_QUEUE = initializeQueue("${projectId}", "http://queue");`);
+		initializations.push(
+			`const __PLOY_WORKFLOW = initializeWorkflow("${projectId}", "http://queue", () => userWorkerModule.workflows || {});`,
+		);
+	}
+
+	const envInjections: string[] = [];
+	if (hasDBBindings) {
+		for (const b of bindings) {
+			envInjections.push(`env.${b.bindingName} = __PLOY_${b.bindingName};`);
+		}
+	}
+	if (shouldInjectQueue) {
+		envInjections.push("env.QUEUE = __PLOY_QUEUE;");
+		envInjections.push("env.WORKFLOW = __PLOY_WORKFLOW;");
+	}
+
+	const envInjectionsStr = envInjections.join("\n\t\t");
+
+	let wrapperCode = `
+${imports.join("\n")}
+
+${initializations.join("\n")}
+
+export default {
+	async fetch(request, env, ctx) {
+		${envInjectionsStr}
+		return await userWorkerModule.fetch(request, env, ctx);
+	}`;
+
+	if (shouldInjectQueue) {
+		wrapperCode += `,
+
+	// Message handler - called by queue service to deliver messages
+	async message(event) {
+		if (typeof userWorkerModule.message !== 'function') {
+			throw new Error('No message handler defined in worker');
+		}
+		return await userWorkerModule.message(event);
+	},
+
+	// Run a workflow step - called by queue service to execute workflow steps
+	async runWorkflowStep(workflowName, input, executionId, completedSteps, targetStepIndex, env) {
+		const workflows = userWorkerModule.workflows || {};
+		const workflowFn = workflows[workflowName];
+
+		if (!workflowFn) {
+			throw new Error('Workflow "' + workflowName + '" not defined');
+		}
+
+		${envInjectionsStr}
+
+		const { step, executedSteps, getExecutedStep } = createStepFunction(executionId, completedSteps, targetStepIndex);
+
+		const ctx = {
+			step,
+			input,
+			env,
+		};
+
+		try {
+			const result = await workflowFn(ctx);
+			return {
+				completed: true,
+				output: result,
+				stepNames: executedSteps,
+			};
+		} catch (error) {
+			if (error instanceof StepExecutionPending) {
+				const executed = getExecutedStep();
+				if (executed.name !== null) {
+					return {
+						completed: false,
+						stepResult: executed.result,
+						stepName: executed.name,
+						stepNames: executedSteps,
+					};
+				}
+				throw new Error('Unexpected workflow state: step "' + error.stepName + '" is pending but no step was executed');
+			}
+			throw error;
+		}
+	},
+
+	get workflows() { return userWorkerModule.workflows || {}; }`;
+	}
+
+	wrapperCode += `
+};`;
+
+	return wrapperCode.trim();
 }
 
 // noinspection JSUnusedGlobalSymbols
@@ -365,10 +482,11 @@ export default {
 				},
 			);
 		} catch (error) {
+			const formattedError = formatError(error);
 			// eslint-disable-next-line no-console
 			console.error("Failed to resolve deployment", {
 				hostname: host,
-				error,
+				error: formattedError,
 			});
 			throw new Error("Failed to resolve deployment", { cause: error });
 		}
@@ -382,15 +500,16 @@ export default {
 		let id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
 
-		// Region-based routing for D1 databases
+		// Region-based routing for databases
 		const currentRegion = env.REGION || "us-central1";
-		const d1PrimaryRegion = env.D1_PRIMARY_REGION || "us-central1";
+		const dbPrimaryRegion = env.DB_PRIMARY_REGION || "us-central1";
 
-		// Check if this deployment uses D1
-		const usesD1 = deployment.usesD1 || false;
+		// Check if this deployment uses databases
+		const databaseBindings = deployment.databaseBindings || [];
+		const hasDBBindings = databaseBindings.length > 0;
 
-		// Forward to primary region if deployment uses D1 and we're not in primary region
-		if (usesD1 && currentRegion !== d1PrimaryRegion) {
+		// Forward to primary region if deployment uses databases and we're not in primary region
+		if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
 			// Forward entire request to primary region
 			return await env.primary.fetch(event.url, {
 				method: event.method,
@@ -525,16 +644,15 @@ export default {
 				throw new Error("Bundled worker.js or index.js not found in modules");
 			}
 
-			// Only inject D1 runtime if in primary region and deployment uses D1
-			const shouldInjectD1 =
-				currentRegion === d1PrimaryRegion && deployment.usesD1;
+			// Only inject DB runtime if in primary region and deployment has database bindings
+			const shouldInjectDB = currentRegion === dbPrimaryRegion && hasDBBindings;
 
 			// Queue runtime injection
 			const shouldInjectQueue = deployment.usesQueue || false;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[D1] shouldInjectD1=${shouldInjectD1}, currentRegion=${currentRegion}, d1PrimaryRegion=${d1PrimaryRegion}, deployment.usesD1=${deployment.usesD1}`,
+				`[DB] shouldInjectDB=${shouldInjectDB}, currentRegion=${currentRegion}, dbPrimaryRegion=${dbPrimaryRegion}, bindingsCount=${databaseBindings.length}`,
 			);
 
 			// eslint-disable-next-line no-console
@@ -542,14 +660,16 @@ export default {
 				`[Queue] shouldInjectQueue=${shouldInjectQueue}, deployment.usesQueue=${deployment.usesQueue}`,
 			);
 
-			const needsWrapper = shouldInjectD1 || shouldInjectQueue;
+			const needsWrapper = shouldInjectDB || shouldInjectQueue;
 
 			if (needsWrapper) {
-				// Add D1 runtime if needed
-				if (shouldInjectD1) {
+				// Add DB runtime if needed
+				if (shouldInjectDB) {
 					// eslint-disable-next-line no-console
-					console.log(`[D1] Injecting D1 runtime for project ${projectId}`);
-					modules["__ploy_runtime/d1-runtime.js"] = { js: D1_RUNTIME_CODE };
+					console.log(
+						`[DB] Injecting DB runtime for project ${projectId} with ${databaseBindings.length} bindings`,
+					);
+					modules["__ploy_runtime/db-runtime.js"] = { js: DB_RUNTIME_CODE };
 				}
 
 				// Add Queue runtime if needed
@@ -563,94 +683,14 @@ export default {
 					};
 				}
 
-				// Create wrapper module that initializes D1/Queue and wraps user's worker
-				const wrapperCode = `
-${shouldInjectD1 ? 'import { initializeD1 } from "./__ploy_runtime/d1-runtime.js";' : ""}
-${shouldInjectQueue ? 'import { initializeQueue, initializeWorkflow, createStepFunction, StepExecutionPending } from "./__ploy_runtime/queue-runtime.js";' : ""}
-import userWorkerModule from "./${workerKey}";
-
-// Initialize D1 with project and organization configuration for usage tracking
-${shouldInjectD1 ? `const __PLOY_DB = initializeD1("${projectId}", "${deployment.organizationId}", "http://d1/");` : ""}
-${shouldInjectQueue ? `const __PLOY_QUEUE = initializeQueue("${projectId}", "http://queue");` : ""}
-${shouldInjectQueue ? `const __PLOY_WORKFLOW = initializeWorkflow("${projectId}", "http://queue", () => userWorkerModule.workflows || {});` : ""}
-
-export default {
-	async fetch(request, env, ctx) {
-		${shouldInjectD1 ? "env.DB = __PLOY_DB;" : ""}
-		${shouldInjectQueue ? "env.QUEUE = __PLOY_QUEUE;" : ""}
-		${shouldInjectQueue ? "env.WORKFLOW = __PLOY_WORKFLOW;" : ""}
-
-		return await userWorkerModule.fetch(request, env, ctx);
-	},
-
-	// Message handler - called by queue service to deliver messages
-	async message(event) {
-		if (typeof userWorkerModule.message !== 'function') {
-			throw new Error('No message handler defined in worker');
-		}
-		return await userWorkerModule.message(event);
-	},
-
-	// Run a workflow step - called by queue service to execute workflow steps
-	// completedSteps is an object { stepIndex: output } of already completed steps
-	// targetStepIndex is the step to execute
-	async runWorkflowStep(workflowName, input, executionId, completedSteps, targetStepIndex, env) {
-		const workflows = userWorkerModule.workflows || {};
-		const workflowFn = workflows[workflowName];
-
-		if (!workflowFn) {
-			throw new Error('Workflow "' + workflowName + '" not defined');
-		}
-
-		${shouldInjectD1 ? "env.DB = __PLOY_DB;" : ""}
-		${shouldInjectQueue ? "env.QUEUE = __PLOY_QUEUE;" : ""}
-		${shouldInjectQueue ? "env.WORKFLOW = __PLOY_WORKFLOW;" : ""}
-
-		const { step, executedSteps, getExecutedStep } = createStepFunction(executionId, completedSteps, targetStepIndex);
-
-		const ctx = {
-			step,
-			input,
-			env,
-		};
-
-		try {
-			// Run the workflow function
-			const result = await workflowFn(ctx);
-			// If we get here, the workflow completed successfully (all steps done)
-			return {
-				completed: true,
-				output: result,
-				stepNames: executedSteps,
-			};
-		} catch (error) {
-			if (error instanceof StepExecutionPending) {
-				// We hit an uncompleted step that isn't the target
-				// This means the target step was executed and the workflow continued
-				// until it hit the next uncompleted step
-				const executed = getExecutedStep();
-				if (executed.name !== null) {
-					// Target step was executed successfully
-					return {
-						completed: false,
-						stepResult: executed.result,
-						stepName: executed.name,
-						stepNames: executedSteps,
-					};
-				}
-				// This shouldn't happen - it means we hit an uncompleted step without executing the target
-				throw new Error('Unexpected workflow state: step "' + error.stepName + '" is pending but no step was executed');
-			}
-			// Re-throw other errors (actual failures in step execution)
-			throw error;
-		}
-	},
-
-	// Expose workflows for introspection by queue service
-	get workflows() { return userWorkerModule.workflows || {}; },
-};
-`.trim();
-
+				// Create wrapper module that initializes all bindings
+				const wrapperCode = generateWrapperCode(
+					workerKey,
+					databaseBindings,
+					deployment.organizationId,
+					projectId,
+					shouldInjectQueue,
+				);
 				modules["__ploy_wrapper.js"] = { js: wrapperCode };
 			}
 

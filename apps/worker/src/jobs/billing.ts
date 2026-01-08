@@ -221,7 +221,7 @@ async function findOrganizationWithUnprocessedInternalUsage(): Promise<{
 async function findOrganizationWithUnprocessedD1Usage(): Promise<{
 	organizationId: string;
 } | null> {
-	const result = await db.query.d1UsageLog.findFirst({
+	const result = await db.query.dbUsageLog.findFirst({
 		where: {
 			processedAt: { isNull: true },
 		},

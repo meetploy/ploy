@@ -45,7 +45,7 @@ export default {
 		if (url.pathname === "/ai") {
 			try {
 				// Get parameters from query string
-				const model = url.searchParams.get("model") || "glm-4.5-flash";
+				const model = url.searchParams.get("model") || "glm-4.6v-flash";
 				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
 
 				// Call AI API
@@ -105,7 +105,7 @@ Ploy's AI integration uses the OpenAI chat completions format:
 
 ```typescript
 {
-  model: string;           // Model name (e.g., "glm-4.5-flash", "gpt-4")
+  model: string;           // Model name (e.g., "glm-4.6v-flash", "gpt-4")
   messages: Array<{        // Conversation messages
     role: "system" | "user" | "assistant";
     content: string;
@@ -158,7 +158,7 @@ export default {
 		}
 
 		try {
-			const { messages, model = "glm-4.5-flash" } = await request.json();
+			const { messages, model = "glm-4.6v-flash" } = await request.json();
 
 			// Add system prompt
 			const fullMessages: Message[] = [
@@ -268,7 +268,7 @@ export default {
 
 				// Initialize OpenAI-compatible model
 				const model = new ChatOpenAI({
-					model: "glm-4.5-flash",
+					model: "glm-4.6v-flash",
 					apiKey: env.AI_TOKEN,
 					configuration: {
 						baseURL: env.AI_URL,
@@ -374,7 +374,7 @@ export default {
 				Authorization: `Bearer ${env.AI_TOKEN}`,
 			},
 			body: JSON.stringify({
-				model: "glm-4.5-flash",
+				model: "glm-4.6v-flash",
 				messages: [
 					{
 						role: "system",

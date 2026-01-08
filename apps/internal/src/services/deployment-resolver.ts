@@ -5,6 +5,11 @@ import { db, DeploymentStatus, eq, tables } from "@ploy/db";
 import { logger } from "@ploy/logger";
 import { constructPloyUrls } from "@ploy/shared";
 
+interface DatabaseBinding {
+	bindingName: string;
+	databaseId: string;
+}
+
 async function getEnvironmentVariables(
 	projectId: string,
 ): Promise<Record<string, string>> {
@@ -21,6 +26,21 @@ async function getEnvironmentVariables(
 		},
 		{} as Record<string, string>,
 	);
+}
+
+async function getDatabaseBindings(
+	projectId: string,
+): Promise<DatabaseBinding[]> {
+	const bindings = await db.query.projectDatabaseBinding.findMany({
+		where: {
+			projectId,
+		},
+	});
+
+	return bindings.map((b) => ({
+		bindingName: b.bindingName,
+		databaseId: b.databaseId,
+	}));
 }
 
 async function enrichWithPloyUrls(
@@ -67,6 +87,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	environmentVariables?: Record<string, string>;
 	usesD1?: boolean;
 	usesQueue?: boolean;
+	databaseBindings?: DatabaseBinding[];
 }> {
 	// Check if this is a custom domain first (before stripping the platform domain)
 	const customDomainRecord = await db.query.customDomain.findFirst({
@@ -125,6 +146,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			project.latestDeploymentId,
 			customDomainRecord.domain,
 		);
+		const databaseBindings = await getDatabaseBindings(project.id);
 
 		return {
 			projectId: project.id,
@@ -135,6 +157,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			environmentVariables: enrichedEnvVars,
 			usesD1: project.usesD1,
 			usesQueue: project.usesQueue,
+			databaseBindings:
+				databaseBindings.length > 0 ? databaseBindings : undefined,
 		};
 	}
 
@@ -194,6 +218,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			deployment.id,
 			customDomainRecord?.domain,
 		);
+		const databaseBindings = await getDatabaseBindings(project.id);
 
 		return {
 			projectId: project.id,
@@ -203,6 +228,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			environmentVariables: enrichedEnvVars,
 			usesD1: project.usesD1,
 			usesQueue: project.usesQueue,
+			databaseBindings:
+				databaseBindings.length > 0 ? databaseBindings : undefined,
 		};
 	} else if (url.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
@@ -243,6 +270,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			deployment.id,
 			customDomainRecord?.domain,
 		);
+		const databaseBindings = await getDatabaseBindings(project.id);
 
 		return {
 			projectId: deployment.projectId,
@@ -252,6 +280,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			environmentVariables: enrichedEnvVars,
 			usesD1: project.usesD1,
 			usesQueue: project.usesQueue,
+			databaseBindings:
+				databaseBindings.length > 0 ? databaseBindings : undefined,
 		};
 	} else {
 		// exact format; production deployment - use latestDeploymentId
@@ -297,6 +327,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			project.latestDeploymentId,
 			customDomainRecord?.domain,
 		);
+		const databaseBindings = await getDatabaseBindings(project.id);
 
 		return {
 			projectId: project.id,
@@ -306,6 +337,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			environmentVariables: enrichedEnvVars,
 			usesD1: project.usesD1,
 			usesQueue: project.usesQueue,
+			databaseBindings:
+				databaseBindings.length > 0 ? databaseBindings : undefined,
 		};
 	}
 }
@@ -319,6 +352,7 @@ export async function resolveDeployment(url: string): Promise<{
 	environmentVariables?: Record<string, string>;
 	usesD1?: boolean;
 	usesQueue?: boolean;
+	databaseBindings?: DatabaseBinding[];
 }> {
 	try {
 		const _ = new URL("https://" + url);

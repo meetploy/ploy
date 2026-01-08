@@ -3552,7 +3552,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/projects/{id}/d1/query": {
+    "/projects/{id}/db/{bindingName}/query": {
         parameters: {
             query?: never;
             header?: never;
@@ -3567,6 +3567,7 @@ export interface paths {
                 header?: never;
                 path: {
                     id: string;
+                    bindingName: string;
                 };
                 cookie?: never;
             };
@@ -3598,7 +3599,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description D1 not enabled or invalid query */
+                /** @description Database binding not found or invalid query */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -3659,7 +3660,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/projects/{id}/d1/tables": {
+    "/projects/{id}/db/{bindingName}/tables": {
         parameters: {
             query?: never;
             header?: never;
@@ -3672,6 +3673,7 @@ export interface paths {
                 header?: never;
                 path: {
                     id: string;
+                    bindingName: string;
                 };
                 cookie?: never;
             };
@@ -3700,7 +3702,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/projects/{id}/d1/tables/{tableName}": {
+    "/projects/{id}/db/{bindingName}/tables/{tableName}": {
         parameters: {
             query?: never;
             header?: never;
@@ -3716,6 +3718,7 @@ export interface paths {
                 header?: never;
                 path: {
                     id: string;
+                    bindingName: string;
                     tableName: string;
                 };
                 cookie?: never;
@@ -3749,7 +3752,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/projects/{id}/d1/generate-query": {
+    "/projects/{id}/db/{bindingName}/generate-query": {
         parameters: {
             query?: never;
             header?: never;
@@ -3764,6 +3767,7 @@ export interface paths {
                 header?: never;
                 path: {
                     id: string;
+                    bindingName: string;
                 };
                 cookie?: never;
             };
@@ -3787,7 +3791,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description D1 not enabled or invalid request */
+                /** @description Database binding not found or invalid request */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -3856,6 +3860,51 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/{id}/database-bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of database bindings for the project */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            bindings: {
+                                id: string;
+                                bindingName: string;
+                                databaseId: string;
+                                databaseName: string;
+                                region: string;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;

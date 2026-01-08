@@ -222,7 +222,7 @@ export async function processD1UsageBilling(
 		const now = new Date();
 		let totalCost = new Decimal(0);
 
-		const d1UsageLogs = await tx.query.d1UsageLog.findMany({
+		const d1UsageLogs = await tx.query.dbUsageLog.findMany({
 			where: {
 				organizationId: { eq: organizationId },
 				processedAt: { isNull: true },
@@ -247,9 +247,9 @@ export async function processD1UsageBilling(
 
 		if (logIds.length > 0) {
 			await tx
-				.update(tables.d1UsageLog)
+				.update(tables.dbUsageLog)
 				.set({ processedAt: now })
-				.where(inArray(tables.d1UsageLog.id, logIds));
+				.where(inArray(tables.dbUsageLog.id, logIds));
 		}
 
 		if (totalCost.greaterThan(0)) {

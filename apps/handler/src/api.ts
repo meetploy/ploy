@@ -1,3 +1,8 @@
+export interface DatabaseBinding {
+	bindingName: string;
+	databaseId: string;
+}
+
 export interface ResolvedDeployment {
 	projectId: string;
 	deploymentId: string;
@@ -6,6 +11,7 @@ export interface ResolvedDeployment {
 	environmentVariables?: Record<string, string>;
 	usesD1?: boolean;
 	usesQueue?: boolean;
+	databaseBindings?: DatabaseBinding[];
 }
 
 export async function resolveDeployment(

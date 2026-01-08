@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "fs/promises";
+import { lstat, readdir, readFile, stat } from "fs/promises";
 import { join, relative } from "path";
 import { promisify } from "util";
 import { gzip } from "zlib";
@@ -12,11 +12,48 @@ import { logger } from "@ploy/logger";
 
 const gzipAsync = promisify(gzip);
 
+const DEFAULT_UPLOAD_CONCURRENCY = 20;
+
+function getUploadConcurrency(): number {
+	const envValue = process.env.S3_UPLOAD_CONCURRENCY;
+	if (!envValue) {
+		return DEFAULT_UPLOAD_CONCURRENCY;
+	}
+	const parsed = parseInt(envValue, 10);
+	if (isNaN(parsed) || parsed < 1) {
+		return DEFAULT_UPLOAD_CONCURRENCY;
+	}
+	return parsed;
+}
+
 interface UploadResult {
 	success: boolean;
 	uploadedFiles: number;
+	uploadDirSize: number;
 	baseUrl: string;
 	error?: string;
+}
+
+async function getDirectorySize(dirPath: string): Promise<number> {
+	const entries = await readdir(dirPath, { withFileTypes: true });
+	let totalSize = 0;
+
+	for (const entry of entries) {
+		const fullPath = join(dirPath, entry.name);
+		// Use lstat to avoid following symlinks (prevents infinite recursion and double-counting)
+		const stats = await lstat(fullPath);
+
+		if (stats.isSymbolicLink()) {
+			// Skip symlinks to avoid infinite recursion and double-counting
+			continue;
+		} else if (stats.isDirectory()) {
+			totalSize += await getDirectorySize(fullPath);
+		} else if (stats.isFile()) {
+			totalSize += stats.size;
+		}
+	}
+
+	return totalSize;
 }
 
 function getS3Client(): S3Client {
@@ -96,14 +133,18 @@ function getContentType(filePath: string): string {
 	return contentTypes[ext || ""] || "application/octet-stream";
 }
 
-async function uploadDirectory(
-	s3Client: S3Client,
-	bucket: string,
+interface FileToUpload {
+	s3Key: string;
+	fullPath: string;
+	contentType: string;
+}
+
+async function collectFilesForUpload(
 	prefix: string,
 	dirPath: string,
 	baseDir: string,
-): Promise<number> {
-	let uploadedCount = 0;
+): Promise<FileToUpload[]> {
+	const files: FileToUpload[] = [];
 	const entries = await readdir(dirPath, { withFileTypes: true });
 
 	for (const entry of entries) {
@@ -113,13 +154,8 @@ async function uploadDirectory(
 		const stats = await stat(fullPath);
 
 		if (stats.isDirectory()) {
-			uploadedCount += await uploadDirectory(
-				s3Client,
-				bucket,
-				prefix,
-				fullPath,
-				baseDir,
-			);
+			const subFiles = await collectFilesForUpload(prefix, fullPath, baseDir);
+			files.push(...subFiles);
 		} else if (stats.isFile()) {
 			const relativePath = relative(baseDir, fullPath);
 			let s3Key = join(prefix, relativePath).replace(/\\/g, "/");
@@ -136,13 +172,60 @@ async function uploadDirectory(
 			}
 
 			const contentType = getContentType(s3Key);
+			files.push({ s3Key, fullPath, contentType });
+		}
+	}
 
-			await uploadFile(s3Client, bucket, s3Key, fullPath, contentType);
+	return files;
+}
+
+async function uploadFilesWithConcurrency(
+	s3Client: S3Client,
+	bucket: string,
+	files: FileToUpload[],
+	concurrency: number,
+): Promise<number> {
+	let uploadedCount = 0;
+	let index = 0;
+
+	async function uploadNext(): Promise<void> {
+		while (index < files.length) {
+			const currentIndex = index++;
+			const file = files[currentIndex];
+			await uploadFile(
+				s3Client,
+				bucket,
+				file.s3Key,
+				file.fullPath,
+				file.contentType,
+			);
 			uploadedCount++;
 		}
 	}
 
+	const workers = Array.from(
+		{ length: Math.min(concurrency, files.length) },
+		() => uploadNext(),
+	);
+	await Promise.all(workers);
+
 	return uploadedCount;
+}
+
+async function uploadDirectory(
+	s3Client: S3Client,
+	bucket: string,
+	prefix: string,
+	dirPath: string,
+	baseDir: string,
+): Promise<number> {
+	const files = await collectFilesForUpload(prefix, dirPath, baseDir);
+	return await uploadFilesWithConcurrency(
+		s3Client,
+		bucket,
+		files,
+		getUploadConcurrency(),
+	);
 }
 
 export async function uploadToS3(
@@ -188,6 +271,10 @@ export async function uploadToS3(
 
 		const uploadStartTime = Date.now();
 		let uploadedFiles = 0;
+		let uploadDirSize = 0;
+
+		// Calculate total directory size before uploading
+		uploadDirSize = await getDirectorySize(outputDir);
 
 		// Upload all files from dist directory (for dynamic builds)
 		// This includes worker.js, WASM files, and any other bundled assets
@@ -234,6 +321,10 @@ export async function uploadToS3(
 				assetsDir,
 			);
 			uploadedFiles += assetsCount;
+			// For dynamic builds, add assets directory size to total
+			if (isDynamic) {
+				uploadDirSize += await getDirectorySize(assetsDir);
+			}
 			logger.info(
 				isDynamic
 					? "Uploaded assets from .open-next/assets"
@@ -283,6 +374,7 @@ export async function uploadToS3(
 		return {
 			success: true,
 			uploadedFiles,
+			uploadDirSize,
 			baseUrl,
 		};
 	} catch (error) {
@@ -300,6 +392,7 @@ export async function uploadToS3(
 		return {
 			success: false,
 			uploadedFiles: 0,
+			uploadDirSize: 0,
 			baseUrl: "",
 			error: error instanceof Error ? error.message : String(error),
 		};

@@ -1,0 +1,6 @@
+@import "tailwindcss";
+@import "fumadocs-ui/style.css";
+
+:root {
+	--fd-layout-width: 1600px;
+}
