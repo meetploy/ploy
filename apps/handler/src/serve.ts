@@ -9,7 +9,12 @@ import {
 } from "@/load.js";
 import { createToken } from "@/token.js";
 
-import type { DatabaseBinding, ResolvedDeployment } from "@/api.js";
+import type {
+	DatabaseBinding,
+	QueueBinding,
+	ResolvedDeployment,
+	WorkflowBinding,
+} from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
 
 // DB runtime code bundled as a constant (from runtime/db-runtime.ts)
@@ -127,6 +132,95 @@ const DB_RUNTIME_CODE = `export function initializeDB(databaseId, organizationId
 	};
 }`;
 
+// Queue runtime code bundled as a constant
+const QUEUE_RUNTIME_CODE = `export function initializeQueue(queueId, organizationId, sourceProjectId, serviceUrl) {
+	return {
+		async send(payload, options) {
+			const response = await fetch(serviceUrl + "/queue/send", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					queueId,
+					organizationId,
+					sourceProjectId,
+					payload,
+					delaySeconds: options?.delaySeconds,
+				}),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				return { success: false, error: "Queue send failed: " + errorText };
+			}
+			return await response.json();
+		},
+		async sendBatch(messages) {
+			const response = await fetch(serviceUrl + "/queue/batch-send", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					queueId,
+					organizationId,
+					sourceProjectId,
+					messages,
+				}),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				return { success: false, error: "Queue batch send failed: " + errorText };
+			}
+			return await response.json();
+		},
+	};
+}`;
+
+// Workflow runtime code bundled as a constant
+const WORKFLOW_RUNTIME_CODE = `export function initializeWorkflow(workflowId, workflowName, organizationId, sourceProjectId, serviceUrl) {
+	return {
+		async trigger(input) {
+			const response = await fetch(serviceUrl + "/workflow/trigger", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					workflowId,
+					organizationId,
+					sourceProjectId,
+					workflowName,
+					input,
+				}),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				return { success: false, error: "Workflow trigger failed: " + errorText };
+			}
+			return await response.json();
+		},
+		async status(executionId) {
+			const response = await fetch(serviceUrl + "/workflow/status", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				return { success: false, error: "Workflow status failed: " + errorText };
+			}
+			return await response.json();
+		},
+		async cancel(executionId) {
+			const response = await fetch(serviceUrl + "/workflow/cancel", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				return { success: false, error: "Workflow cancel failed: " + errorText };
+			}
+			return await response.json();
+		},
+	};
+}`;
+
 interface CachedValue<T> {
 	value: T;
 	expiration: number;
@@ -146,6 +240,7 @@ interface Env {
 	s3: Fetcher;
 	internet: Fetcher;
 	db: Fetcher;
+	queue: Fetcher;
 	primary: Fetcher;
 	tail: any;
 	memoryCache: {
@@ -207,31 +302,72 @@ async function fetchAssetFromS3(
 	}
 }
 
-function generateDBWrapperCode(
-	workerKey: string,
-	bindings: DatabaseBinding[],
-	organizationId: string,
-): string {
-	const bindingInitializations = bindings
-		.map(
-			(b) =>
-				`const __PLOY_${b.bindingName} = initializeDB("${b.databaseId}", "${organizationId}", "http://d1/");`,
-		)
-		.join("\n");
+interface WrapperConfig {
+	workerKey: string;
+	projectId: string;
+	organizationId: string;
+	databaseBindings: DatabaseBinding[];
+	queueBindings: QueueBinding[];
+	workflowBindings: WorkflowBinding[];
+}
 
-	const envInjections = bindings
-		.map((b) => `env.${b.bindingName} = __PLOY_${b.bindingName};`)
-		.join("\n\t\t");
+function generateWrapperCode(config: WrapperConfig): string {
+	const imports: string[] = [];
+	const initializations: string[] = [];
+	const envInjections: string[] = [];
+
+	// DB bindings
+	if (config.databaseBindings.length > 0) {
+		imports.push(
+			'import { initializeDB } from "./__ploy_runtime/db-runtime.js";',
+		);
+		for (const b of config.databaseBindings) {
+			initializations.push(
+				`const __PLOY_DB_${b.bindingName} = initializeDB("${b.databaseId}", "${config.organizationId}", "http://d1/");`,
+			);
+			envInjections.push(`env.${b.bindingName} = __PLOY_DB_${b.bindingName};`);
+		}
+	}
+
+	// Queue bindings
+	if (config.queueBindings.length > 0) {
+		imports.push(
+			'import { initializeQueue } from "./__ploy_runtime/queue-runtime.js";',
+		);
+		for (const b of config.queueBindings) {
+			initializations.push(
+				`const __PLOY_QUEUE_${b.bindingName} = initializeQueue("${b.queueId}", "${config.organizationId}", "${config.projectId}", "http://queue/");`,
+			);
+			envInjections.push(
+				`env.${b.bindingName} = __PLOY_QUEUE_${b.bindingName};`,
+			);
+		}
+	}
+
+	// Workflow bindings
+	if (config.workflowBindings.length > 0) {
+		imports.push(
+			'import { initializeWorkflow } from "./__ploy_runtime/workflow-runtime.js";',
+		);
+		for (const b of config.workflowBindings) {
+			initializations.push(
+				`const __PLOY_WORKFLOW_${b.bindingName} = initializeWorkflow("${b.workflowId}", "${b.workflowName}", "${config.organizationId}", "${config.projectId}", "http://queue/");`,
+			);
+			envInjections.push(
+				`env.${b.bindingName} = __PLOY_WORKFLOW_${b.bindingName};`,
+			);
+		}
+	}
 
 	return `
-import { initializeDB } from "./__ploy_runtime/db-runtime.js";
-import userWorkerModule from "./${workerKey}";
+${imports.join("\n")}
+import userWorkerModule from "./${config.workerKey}";
 
-${bindingInitializations}
+${initializations.join("\n")}
 
 export default {
 	async fetch(request, env, ctx) {
-		${envInjections}
+		${envInjections.join("\n\t\t")}
 		return await userWorkerModule.fetch(request, env, ctx);
 	}
 };
@@ -288,9 +424,15 @@ export default {
 		const currentRegion = env.REGION || "us-central1";
 		const dbPrimaryRegion = env.DB_PRIMARY_REGION || "us-central1";
 
-		// Check if this deployment uses databases
+		// Check if this deployment uses bindings
 		const databaseBindings = deployment.databaseBindings || [];
+		const queueBindings = deployment.queueBindings || [];
+		const workflowBindings = deployment.workflowBindings || [];
 		const hasDBBindings = databaseBindings.length > 0;
+		const hasQueueBindings = queueBindings.length > 0;
+		const hasWorkflowBindings = workflowBindings.length > 0;
+		const _hasAnyBindings =
+			hasDBBindings || hasQueueBindings || hasWorkflowBindings;
 
 		// Forward to primary region if deployment uses databases and we're not in primary region
 		if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
@@ -428,28 +570,44 @@ export default {
 				throw new Error("Bundled worker.js or index.js not found in modules");
 			}
 
-			// Only inject DB runtime if in primary region and deployment has database bindings
+			// Only inject runtimes if in primary region (for DB) or we have any bindings
 			const shouldInjectDB = currentRegion === dbPrimaryRegion && hasDBBindings;
+			const shouldInjectBindings =
+				shouldInjectDB || hasQueueBindings || hasWorkflowBindings;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[DB] shouldInjectDB=${shouldInjectDB}, currentRegion=${currentRegion}, dbPrimaryRegion=${dbPrimaryRegion}, bindingsCount=${databaseBindings.length}`,
+				`[Bindings] shouldInjectBindings=${shouldInjectBindings}, db=${hasDBBindings}, queue=${hasQueueBindings}, workflow=${hasWorkflowBindings}`,
 			);
 
-			if (shouldInjectDB) {
+			if (shouldInjectBindings) {
 				// eslint-disable-next-line no-console
-				console.log(
-					`[DB] Injecting DB runtime for project ${projectId} with ${databaseBindings.length} bindings`,
-				);
-				// Read and add DB runtime module
-				modules["__ploy_runtime/db-runtime.js"] = { js: DB_RUNTIME_CODE };
+				console.log(`[Bindings] Injecting runtimes for project ${projectId}`);
 
-				// Create wrapper module that initializes all DB bindings with organizationId for usage tracking
-				const wrapperCode = generateDBWrapperCode(
+				// Add runtime modules as needed
+				if (shouldInjectDB) {
+					modules["__ploy_runtime/db-runtime.js"] = { js: DB_RUNTIME_CODE };
+				}
+				if (hasQueueBindings) {
+					modules["__ploy_runtime/queue-runtime.js"] = {
+						js: QUEUE_RUNTIME_CODE,
+					};
+				}
+				if (hasWorkflowBindings) {
+					modules["__ploy_runtime/workflow-runtime.js"] = {
+						js: WORKFLOW_RUNTIME_CODE,
+					};
+				}
+
+				// Create wrapper module that initializes all bindings
+				const wrapperCode = generateWrapperCode({
 					workerKey,
-					databaseBindings,
-					deployment.organizationId,
-				);
+					projectId,
+					organizationId: deployment.organizationId,
+					databaseBindings: shouldInjectDB ? databaseBindings : [],
+					queueBindings,
+					workflowBindings,
+				});
 				modules["__ploy_wrapper.js"] = { js: wrapperCode };
 			}
 
@@ -468,8 +626,8 @@ export default {
 				],
 
 				allowExperimental: true,
-				// Use wrapper as main module if DB is injected, otherwise use user's worker directly
-				mainModule: shouldInjectDB ? "__ploy_wrapper.js" : workerKey,
+				// Use wrapper as main module if bindings are injected, otherwise use user's worker directly
+				mainModule: shouldInjectBindings ? "__ploy_wrapper.js" : workerKey,
 
 				modules,
 

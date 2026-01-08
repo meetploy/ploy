@@ -1,0 +1,298 @@
+// Workflow Runtime Module - Gets bundled with user workers
+// This code runs inside the worker context and has access to fetch()
+
+export interface WorkflowTriggerResult {
+	success: boolean;
+	executionId?: string;
+	error?: string;
+}
+
+export interface WorkflowStatusResult {
+	success: boolean;
+	execution?: {
+		id: string;
+		workflowName: string;
+		status: string;
+		input: unknown;
+		output: unknown;
+		error: string | null;
+		startedAt: string | null;
+		completedAt: string | null;
+		steps: Array<{
+			stepName: string;
+			stepIndex: number;
+			status: string;
+			output: unknown;
+			error: string | null;
+			durationMs: number | null;
+		}>;
+	};
+	error?: string;
+}
+
+export interface WorkflowCancelResult {
+	success: boolean;
+	error?: string;
+}
+
+// Step context for workflow execution
+export interface WorkflowStepContext {
+	run: <T>(
+		stepName: string,
+		fn: () => T | Promise<T>,
+		options?: { retries?: number },
+	) => Promise<T>;
+	sleep: (durationMs: number) => Promise<void>;
+}
+
+// Full workflow context passed to workflow functions
+export interface WorkflowContext<TInput = unknown, TEnv = unknown> {
+	input: TInput;
+	env: TEnv;
+	step: WorkflowStepContext;
+}
+
+// Workflow definition type
+export type WorkflowFunction<
+	TInput = unknown,
+	TOutput = unknown,
+	TEnv = unknown,
+> = (context: WorkflowContext<TInput, TEnv>) => Promise<TOutput>;
+
+// Workflow binding interface (what users get in env)
+export interface Workflow<TInput = unknown> {
+	trigger: (input: TInput) => Promise<WorkflowTriggerResult>;
+	status: (executionId: string) => Promise<WorkflowStatusResult>;
+	cancel: (executionId: string) => Promise<WorkflowCancelResult>;
+}
+
+export function initializeWorkflow<TInput = unknown>(
+	workflowId: string,
+	workflowName: string,
+	organizationId: string,
+	sourceProjectId: string | undefined,
+	serviceUrl: string,
+): Workflow<TInput> {
+	return {
+		async trigger(input: TInput): Promise<WorkflowTriggerResult> {
+			const response = await fetch(`${serviceUrl}/workflow/trigger`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					workflowId,
+					organizationId,
+					sourceProjectId,
+					workflowName,
+					input,
+				}),
+			});
+
+			if (!response.ok) {
+				const errorText = await response.text();
+				return {
+					success: false,
+					error: `Workflow trigger failed: ${errorText}`,
+				};
+			}
+
+			return await response.json();
+		},
+
+		async status(executionId: string): Promise<WorkflowStatusResult> {
+			const response = await fetch(`${serviceUrl}/workflow/status`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId }),
+			});
+
+			if (!response.ok) {
+				const errorText = await response.text();
+				return {
+					success: false,
+					error: `Workflow status failed: ${errorText}`,
+				};
+			}
+
+			return await response.json();
+		},
+
+		async cancel(executionId: string): Promise<WorkflowCancelResult> {
+			const response = await fetch(`${serviceUrl}/workflow/cancel`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId }),
+			});
+
+			if (!response.ok) {
+				const errorText = await response.text();
+				return {
+					success: false,
+					error: `Workflow cancel failed: ${errorText}`,
+				};
+			}
+
+			return await response.json();
+		},
+	};
+}
+
+// Create step context for workflow execution (used internally when running workflows)
+export function createStepContext(
+	executionId: string,
+	serviceUrl: string,
+): WorkflowStepContext {
+	let stepIndex = 0;
+
+	return {
+		async run<T>(
+			stepName: string,
+			fn: () => T | Promise<T>,
+			options?: { retries?: number },
+		): Promise<T> {
+			const currentStepIndex = stepIndex++;
+			const maxRetries = options?.retries ?? 0;
+
+			// Start the step
+			const startResponse = await fetch(`${serviceUrl}/workflow/step/start`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					executionId,
+					stepName,
+					stepIndex: currentStepIndex,
+				}),
+			});
+
+			if (!startResponse.ok) {
+				const errorText = await startResponse.text();
+				throw new Error(`Failed to start step: ${errorText}`);
+			}
+
+			const startResult = await startResponse.json();
+
+			// If step already completed (idempotency), return cached result
+			if (startResult.alreadyCompleted) {
+				return startResult.output as T;
+			}
+
+			// Execute the step function
+			const startTime = Date.now();
+			let lastError: Error | null = null;
+
+			for (let attempt = 0; attempt <= maxRetries; attempt++) {
+				try {
+					const result = await fn();
+					const durationMs = Date.now() - startTime;
+
+					// Complete the step
+					await fetch(`${serviceUrl}/workflow/step/complete`, {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							executionId,
+							stepName,
+							output: result,
+							durationMs,
+						}),
+					});
+
+					return result;
+				} catch (error) {
+					lastError = error instanceof Error ? error : new Error(String(error));
+					if (attempt < maxRetries) {
+						// Wait before retry with exponential backoff
+						await new Promise((resolve) => {
+							setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt), 30000));
+						});
+					}
+				}
+			}
+
+			// All retries exhausted - fail the step
+			const durationMs = Date.now() - startTime;
+			await fetch(`${serviceUrl}/workflow/step/fail`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					executionId,
+					stepName,
+					error: lastError?.message || "Step execution failed",
+					durationMs,
+				}),
+			});
+
+			throw lastError;
+		},
+
+		async sleep(durationMs: number): Promise<void> {
+			const stepName = `__sleep_${stepIndex++}`;
+
+			// Note: In a real durable execution engine, sleep would persist
+			// and resume. For now, we just track it and actually wait.
+			// A production implementation would need to checkpoint and resume.
+
+			await fetch(`${serviceUrl}/workflow/step/start`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					executionId,
+					stepName,
+					stepIndex: stepIndex - 1,
+				}),
+			});
+
+			// Actually sleep
+			await new Promise((resolve) => {
+				setTimeout(resolve, durationMs);
+			});
+
+			await fetch(`${serviceUrl}/workflow/step/complete`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					executionId,
+					stepName,
+					output: { sleptMs: durationMs },
+					durationMs,
+				}),
+			});
+		},
+	};
+}
+
+// Execute a workflow with the given execution ID
+export async function executeWorkflow<TInput, TOutput, TEnv>(
+	executionId: string,
+	workflowFn: WorkflowFunction<TInput, TOutput, TEnv>,
+	input: TInput,
+	env: TEnv,
+	serviceUrl: string,
+): Promise<TOutput> {
+	const step = createStepContext(executionId, serviceUrl);
+	const context: WorkflowContext<TInput, TEnv> = { input, env, step };
+
+	try {
+		const output = await workflowFn(context);
+
+		// Complete the workflow
+		await fetch(`${serviceUrl}/workflow/complete`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ executionId, output }),
+		});
+
+		return output;
+	} catch (error) {
+		// Fail the workflow
+		await fetch(`${serviceUrl}/workflow/fail`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				executionId,
+				error: error instanceof Error ? error.message : String(error),
+			}),
+		});
+
+		throw error;
+	}
+}

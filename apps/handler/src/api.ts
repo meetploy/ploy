@@ -3,6 +3,18 @@ export interface DatabaseBinding {
 	databaseId: string;
 }
 
+export interface QueueBinding {
+	bindingName: string;
+	queueId: string;
+	queueName: string;
+}
+
+export interface WorkflowBinding {
+	bindingName: string;
+	workflowId: string;
+	workflowName: string;
+}
+
 export interface ResolvedDeployment {
 	projectId: string;
 	deploymentId: string;
@@ -10,6 +22,8 @@ export interface ResolvedDeployment {
 	organizationId: string;
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
+	queueBindings?: QueueBinding[];
+	workflowBindings?: WorkflowBinding[];
 }
 
 export async function resolveDeployment(

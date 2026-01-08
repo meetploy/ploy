@@ -1,0 +1,74 @@
+import { access, rm } from "fs/promises";
+import { join } from "path";
+
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+
+import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
+import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
+import {
+	createE2EContext,
+	setupE2EServices,
+	teardownE2EServices,
+} from "../../vitest/setup/e2e-utils.js";
+
+describe("workflow-simple build", () => {
+	const ctx = createE2EContext({
+		testSuiteName: "workflow-simple",
+		projectDirname: import.meta.dirname,
+	});
+
+	beforeAll(async () => {
+		await setupE2EServices(ctx);
+	}, 60000);
+
+	afterAll(async () => {
+		await teardownE2EServices(ctx);
+	});
+
+	test("builds workflow worker project", async () => {
+		try {
+			await rm(ctx.distDir, { recursive: true, force: true });
+		} catch {
+			// Ignore if doesn't exist
+		}
+
+		const result = await buildFromDirectory({
+			projectDir: ctx.projectDir,
+			projectKind: "dynamic",
+		});
+
+		expect(result.error).toBeUndefined();
+		expect(result.success).toBe(true);
+		expect(result.outputDir).toBe(ctx.distDir);
+
+		await expect(access(result.outputDir)).resolves.toBeUndefined();
+
+		const indexPath = join(result.outputDir, "index.js");
+		await expect(access(indexPath)).resolves.toBeUndefined();
+	}, 120000);
+
+	test("deploys and runs workflow worker via handler", async () => {
+		const result = await buildFromDirectory({
+			projectDir: ctx.projectDir,
+			projectKind: "dynamic",
+		});
+		expect(result.error).toBeUndefined();
+		expect(result.success).toBe(true);
+
+		const uploadResult = await uploadToS3(
+			ctx.distDir,
+			ctx.testConfig.projectId,
+			ctx.testConfig.deploymentId,
+			"dynamic",
+		);
+
+		expect(uploadResult.success).toBe(true);
+		expect(uploadResult.uploadedFiles).toBeGreaterThan(0);
+
+		const response = await fetch(ctx.testConfig.deploymentBaseUrl);
+
+		expect(response.status).toBe(200);
+		const text = await response.text();
+		expect(text).toBe("Workflow Simple Example");
+	}, 120000);
+});
