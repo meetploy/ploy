@@ -135,22 +135,22 @@ importers:
       '@opentelemetry/sdk-node':
         specifier: 0.205.0
         version: 0.205.0(@opentelemetry/api@1.9.0)
-      '@ploy/cache':
+      '@meetploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
-      '@ploy/db':
+      '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@ploy/instrumentation':
+      '@meetploy/instrumentation':
         specifier: workspace:*
         version: link:../../packages/instrumentation
-      '@ploy/logger':
+      '@meetploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
-      '@ploy/shared':
+      '@meetploy/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@ploy/tools':
+      '@meetploy/tools':
         specifier: workspace:*
         version: link:../../packages/tools
       bcrypt-ts:
@@ -211,19 +211,19 @@ importers:
       '@octokit/webhooks-types':
         specifier: 7.6.1
         version: 7.6.1
-      '@ploy/cache':
+      '@meetploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
-      '@ploy/db':
+      '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@ploy/logger':
+      '@meetploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
-      '@ploy/shared':
+      '@meetploy/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@ploy/tools':
+      '@meetploy/tools':
         specifier: workspace:*
         version: link:../../packages/tools
       yaml:
@@ -238,10 +238,10 @@ importers:
       '@hono/node-server':
         specifier: ^1.14.4
         version: 1.19.0(hono@4.9.7)
-      '@ploy/db':
+      '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@ploy/logger':
+      '@meetploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
       better-sqlite3:
@@ -333,10 +333,10 @@ importers:
 
   apps/handler:
     dependencies:
-      '@ploy/logger':
+      '@meetploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
-      '@ploy/shared':
+      '@meetploy/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@steebchen/s3mini':
@@ -367,19 +367,19 @@ importers:
       '@opentelemetry/sdk-node':
         specifier: 0.205.0
         version: 0.205.0(@opentelemetry/api@1.9.0)
-      '@ploy/cache':
+      '@meetploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
-      '@ploy/db':
+      '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@ploy/instrumentation':
+      '@meetploy/instrumentation':
         specifier: workspace:*
         version: link:../../packages/instrumentation
-      '@ploy/logger':
+      '@meetploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
-      '@ploy/shared':
+      '@meetploy/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       dotenv:
@@ -415,7 +415,7 @@ importers:
       '@hookform/resolvers':
         specifier: 3.9.1
         version: 3.9.1(react-hook-form@7.60.0(react@19.2.1))
-      '@ploy/db':
+      '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
       '@radix-ui/react-accordion':
@@ -596,19 +596,19 @@ importers:
 
   apps/worker:
     dependencies:
-      '@ploy/cache':
+      '@meetploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
-      '@ploy/db':
+      '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@ploy/logger':
+      '@meetploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
-      '@ploy/shared':
+      '@meetploy/shared':
         specifier: workspace:*
         version: link:../../packages/shared
-      '@ploy/tools':
+      '@meetploy/tools':
         specifier: workspace:*
         version: link:../../packages/tools
       decimal.js:
@@ -617,7 +617,7 @@ importers:
 
   packages/cache:
     dependencies:
-      '@ploy/logger':
+      '@meetploy/logger':
         specifier: workspace:*
         version: link:../logger
       hono:
@@ -642,10 +642,10 @@ importers:
       '@octokit/auth-app':
         specifier: 8.1.1
         version: 8.1.1
-      '@ploy/cache':
+      '@meetploy/cache':
         specifier: workspace:*
         version: link:../cache
-      '@ploy/logger':
+      '@meetploy/logger':
         specifier: workspace:*
         version: link:../logger
       '@steebchen/id':
@@ -697,7 +697,7 @@ importers:
       '@opentelemetry/sdk-trace-base':
         specifier: 2.1.0
         version: 2.1.0(@opentelemetry/api@1.9.0)
-      '@ploy/logger':
+      '@meetploy/logger':
         specifier: workspace:*
         version: link:../logger
       hono:
@@ -727,10 +727,10 @@ importers:
       '@octokit/rest':
         specifier: 22.0.0
         version: 22.0.0
-      '@ploy/db':
+      '@meetploy/db':
         specifier: workspace:*
         version: link:../db
-      '@ploy/logger':
+      '@meetploy/logger':
         specifier: workspace:*
         version: link:../logger
 

@@ -1,6 +1,6 @@
 import { logger as honoLogger } from "hono/logger";
 
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 import type { MiddlewareHandler } from "hono";
 

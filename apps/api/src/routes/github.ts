@@ -2,8 +2,15 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
-import { and, db, eq, getGitHubToken, ProjectStatus, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import {
+	and,
+	db,
+	eq,
+	getGitHubToken,
+	ProjectStatus,
+	tables,
+} from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 

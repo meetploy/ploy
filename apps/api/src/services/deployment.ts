@@ -5,9 +5,9 @@ import {
 	NumberDictionary,
 } from "unique-names-generator";
 
-import { db, DeploymentStatus, ProjectStatus, tables } from "@ploy/db";
-import { logger } from "@ploy/logger";
-import { getMaxBranchLength, sanitizeBranchForUrl } from "@ploy/shared";
+import { db, DeploymentStatus, ProjectStatus, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
+import { getMaxBranchLength, sanitizeBranchForUrl } from "@meetploy/shared";
 
 export function generateDeploymentUrl(): string {
 	const numberDictionary = NumberDictionary.generate({ min: 100, max: 999 });

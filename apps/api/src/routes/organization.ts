@@ -9,7 +9,7 @@ import {
 	OrganizationStatus,
 	ProjectStatus,
 	tables,
-} from "@ploy/db";
+} from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 

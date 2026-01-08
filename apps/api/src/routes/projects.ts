@@ -24,8 +24,8 @@ import {
 	ProjectStatus,
 	sql,
 	tables,
-} from "@ploy/db";
-import { logger } from "@ploy/logger";
+} from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 import type {
@@ -33,7 +33,7 @@ import type {
 	ProjectVisibility,
 	DeploymentLogLevel,
 	LiveLogLevel,
-} from "@ploy/db";
+} from "@meetploy/db";
 
 export const projects = new OpenAPIHono<ServerTypes>();
 

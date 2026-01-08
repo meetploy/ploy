@@ -14,7 +14,7 @@ import {
 	gte,
 	sql,
 	tables,
-} from "@ploy/db";
+} from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 

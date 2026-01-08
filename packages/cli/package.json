@@ -1,5 +1,5 @@
 {
-	"name": "@ploy/cli",
+	"name": "@meetploy/cli",
 	"version": "0.0.0",
 	"private": false,
 	"license": "SEE LICENSE IN ../../LICENSE",

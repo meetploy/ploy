@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { redisClient } from "@ploy/cache";
+import { redisClient } from "@meetploy/cache";
 
 import {
 	closeCachedDatabase,

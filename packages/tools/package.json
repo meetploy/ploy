@@ -1,5 +1,5 @@
 {
-	"name": "@ploy/tools",
+	"name": "@meetploy/tools",
 	"version": "0.0.0",
 	"private": true,
 	"license": "SEE LICENSE IN ../../LICENSE",
@@ -22,8 +22,8 @@
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
-		"@octokit/rest": "22.0.0",
-		"@ploy/db": "workspace:*",
-		"@ploy/logger": "workspace:*"
+		"@meetploy/db": "workspace:*",
+		"@meetploy/logger": "workspace:*",
+		"@octokit/rest": "22.0.0"
 	}
 }

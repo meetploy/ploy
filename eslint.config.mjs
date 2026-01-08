@@ -73,7 +73,7 @@ export default [
 							position: "before",
 						},
 						{
-							pattern: "@ploy/**",
+							pattern: "@meetploy/**",
 							group: "internal",
 							position: "before",
 						},

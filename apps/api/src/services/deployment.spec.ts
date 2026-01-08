@@ -1,12 +1,12 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
-import { db } from "@ploy/db";
+import { db } from "@meetploy/db";
 
 import { generateUniqueProjectName } from "./deployment.js";
 
-import type * as PloyDb from "@ploy/db";
+import type * as PloyDb from "@meetploy/db";
 
-vi.mock("@ploy/db", async (importOriginal) => {
+vi.mock("@meetploy/db", async (importOriginal) => {
 	const actual = (await importOriginal()) as typeof PloyDb;
 	return {
 		...actual,

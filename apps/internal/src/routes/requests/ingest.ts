@@ -4,11 +4,11 @@ import { z } from "zod";
 
 import { resolveDeployment } from "@/services/deployment-resolver.js";
 
-import { publishRequestLogEntry } from "@ploy/cache";
-import { shortid } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { publishRequestLogEntry } from "@meetploy/cache";
+import { shortid } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
-import type { QueuedRequestLogEntry } from "@ploy/cache";
+import type { QueuedRequestLogEntry } from "@meetploy/cache";
 
 export const requestsRoutes = new OpenAPIHono();
 

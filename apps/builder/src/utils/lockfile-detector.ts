@@ -1,7 +1,7 @@
 import { access } from "fs/promises";
 import { join } from "path";
 
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 export interface PackageManagerConfig {
 	name: string;

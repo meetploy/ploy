@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { posthog } from "@/posthog.js";
 
-import { logger } from "@ploy/logger";
+import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 

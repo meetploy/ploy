@@ -3,8 +3,8 @@ import { spawn } from "child_process";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { getIsShuttingDown } from "@/worker.js";
 
-import { DeploymentLogLevel } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { DeploymentLogLevel } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import type { ChildProcess } from "child_process";
 

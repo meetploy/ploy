@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { stripe } from "@/lib/stripe.js";
 
-import { db } from "@ploy/db";
+import { db } from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 

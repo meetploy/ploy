@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { db, tables } from "@ploy/db";
+import { db, tables } from "@meetploy/db";
 
 import { apiAuth, redisClient } from "./config.js";
 

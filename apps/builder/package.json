@@ -24,13 +24,13 @@
 	},
 	"dependencies": {
 		"@aws-sdk/client-s3": "^3.712.1",
+		"@meetploy/cache": "workspace:*",
+		"@meetploy/db": "workspace:*",
+		"@meetploy/logger": "workspace:*",
+		"@meetploy/shared": "workspace:*",
+		"@meetploy/tools": "workspace:*",
 		"@octokit/rest": "22.0.0",
 		"@octokit/webhooks-types": "7.6.1",
-		"@ploy/cache": "workspace:*",
-		"@ploy/db": "workspace:*",
-		"@ploy/logger": "workspace:*",
-		"@ploy/shared": "workspace:*",
-		"@ploy/tools": "workspace:*",
 		"yaml": "2.8.1",
 		"zod": "3.25.75"
 	}

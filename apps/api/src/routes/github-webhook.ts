@@ -14,16 +14,17 @@ import {
 	ProjectStatus,
 	RepositoryStatus,
 	tables,
-} from "@ploy/db";
-import { logger } from "@ploy/logger";
+} from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 import {
 	getMaxBranchLength,
 	getUiUrl,
 	sanitizeBranchForUrl,
-} from "@ploy/shared";
-import { createOrUpdateConsolidatedPrComment } from "@ploy/tools";
+} from "@meetploy/shared";
+import { createOrUpdateConsolidatedPrComment } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
+import type { ProjectDeploymentInfo } from "@meetploy/tools";
 import type {
 	InstallationEvent,
 	InstallationRepositoriesEvent,
@@ -31,7 +32,6 @@ import type {
 	PushEvent,
 	RepositoryEvent,
 } from "@octokit/webhooks-types";
-import type { ProjectDeploymentInfo } from "@ploy/tools";
 
 const webhooks = new Webhooks({
 	secret: process.env.GITHUB_WEBHOOK_SECRET || "your-webhook-secret",

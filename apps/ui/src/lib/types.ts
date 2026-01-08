@@ -10,7 +10,7 @@ import type {
 	Repository as DbRepository,
 	RepositoryStatus,
 	User as DbUser,
-} from "@ploy/db";
+} from "@meetploy/db";
 
 type SerializeEnum<T> = T extends OrganizationStatus
 	? `${OrganizationStatus}`

@@ -6,8 +6,8 @@ import {
 	processProjectBillingBatch,
 } from "@/services/billing-processor.js";
 
-import { db } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { db } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import type { BillingStats } from "./types.js";
 

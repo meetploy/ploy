@@ -1,8 +1,8 @@
-import { publishLogEntry } from "@ploy/cache";
-import { shortid } from "@ploy/db";
-import { logger } from "@ploy/logger";
+import { publishLogEntry } from "@meetploy/cache";
+import { shortid } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
-import type { DeploymentLogLevel } from "@ploy/db";
+import type { DeploymentLogLevel } from "@meetploy/db";
 
 export function addLogEntry(
 	deploymentId: string,

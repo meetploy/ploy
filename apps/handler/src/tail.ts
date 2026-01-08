@@ -1,8 +1,8 @@
 import { formatError } from "@/error.js";
 
-import { shouldLogRequest } from "@ploy/shared";
+import { shouldLogRequest } from "@meetploy/shared";
 
-import type { TraceEvent } from "@ploy/shared";
+import type { TraceEvent } from "@meetploy/shared";
 
 interface Env {
 	internal: {
