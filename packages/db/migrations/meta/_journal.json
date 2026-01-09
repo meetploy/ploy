@@ -190,6 +190,13 @@
       "when": 1767906098434,
       "tag": "1767906098_petite_blue_blade",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1767969898099,
+      "tag": "1767969898_thick_skreet",
+      "breakpoints": true
     }
   ]
 }
