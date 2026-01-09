@@ -1061,19 +1061,24 @@ organization.openapi(getOrganizationDatabases, async (c) => {
 			with: {
 				database: true,
 			},
-			orderBy: (binding, { desc }) => [desc(binding.createdAt)],
 		});
 
+		const projectDatabases = bindings
+			.filter((b) => b.database !== null)
+			.map((b) => ({
+				id: b.database!.id,
+				name: b.database!.name,
+				region: b.database!.region,
+				createdAt: b.database!.createdAt,
+				updatedAt: b.database!.updatedAt,
+			}))
+			.sort(
+				(a, b) =>
+					new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+			);
+
 		return c.json({
-			databases: bindings
-				.filter((b) => b.database !== null)
-				.map((b) => ({
-					id: b.database!.id,
-					name: b.database!.name,
-					region: b.database!.region,
-					createdAt: b.database!.createdAt,
-					updatedAt: b.database!.updatedAt,
-				})),
+			databases: projectDatabases,
 		});
 	}
 

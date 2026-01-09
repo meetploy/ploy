@@ -74,9 +74,13 @@ export default function OrganizationDatabases() {
 		[projectsData?.projects],
 	);
 
-	// Auto-select first project when data loads
+	// Auto-select first project when data loads, or reset if selected project no longer exists
 	useEffect(() => {
-		if (projects.length > 0 && !selectedProjectId) {
+		if (projects.length === 0) {
+			return;
+		}
+		const projectExists = projects.some((p) => p.id === selectedProjectId);
+		if (!selectedProjectId || !projectExists) {
 			setSelectedProjectId(projects[0].id);
 		}
 	}, [projects, selectedProjectId]);
@@ -112,9 +116,13 @@ export default function OrganizationDatabases() {
 	const currentDatabase = databases.find((db) => db.id === selectedDatabaseId);
 	const selectedProject = projects.find((p) => p.id === selectedProjectId);
 
-	// Auto-select first database when data loads
+	// Auto-select first database when data loads, or reset if selected database no longer exists
 	useEffect(() => {
-		if (databases.length > 0 && !selectedDatabaseId) {
+		if (databases.length === 0) {
+			return;
+		}
+		const databaseExists = databases.some((db) => db.id === selectedDatabaseId);
+		if (!selectedDatabaseId || !databaseExists) {
 			setSelectedDatabaseId(databases[0].id);
 		}
 	}, [databases, selectedDatabaseId]);
