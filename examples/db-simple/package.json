@@ -2,6 +2,9 @@
 	"name": "db-simple",
 	"private": true,
 	"type": "module",
+	"dependencies": {
+		"@meetploy/types": "workspace:*"
+	},
 	"devDependencies": {
 		"wrangler": "4.45.1"
 	}

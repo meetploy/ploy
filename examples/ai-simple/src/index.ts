@@ -1,3 +1,5 @@
+import type { Ploy } from "@meetploy/types";
+
 interface Env {
 	AI_URL: string;
 	AI_TOKEN: string;
@@ -48,4 +50,4 @@ export default {
 
 		return new Response("hi!");
 	},
-};
+} satisfies Ploy<Env>;

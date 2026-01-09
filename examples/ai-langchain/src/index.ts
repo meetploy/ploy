@@ -2,6 +2,8 @@ import { ChatOpenAI } from "@langchain/openai";
 import { createAgent, tool } from "langchain";
 import * as z from "zod";
 
+import type { Ploy } from "@meetploy/types";
+
 interface Env {
 	AI_URL: string;
 	AI_TOKEN: string;
@@ -78,4 +80,4 @@ export default {
 
 		return new Response("LangChain agent example!");
 	},
-};
+} satisfies Ploy<Env>;
