@@ -13,6 +13,7 @@ services:
       - "3005:3005" # Docs
       - "4002:4002" # API
       - "4003:4003" # Internal
+      - "4005:4005" # Broker
       - "5433:5432" # PostgreSQL
       - "6380:6379" # Redis
       - "8080:8080" # Handler

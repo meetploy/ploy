@@ -104,6 +104,29 @@ export enum InvitationStatus {
 	REVOKED = "revoked",
 }
 
+export enum MessageStatus {
+	PENDING = "pending",
+	PROCESSING = "processing",
+	ACKNOWLEDGED = "acknowledged",
+	FAILED = "failed",
+	DEAD_LETTER = "dead_letter",
+}
+
+export enum WorkflowExecutionStatus {
+	PENDING = "pending",
+	RUNNING = "running",
+	COMPLETED = "completed",
+	FAILED = "failed",
+	CANCELLED = "cancelled",
+}
+
+export enum WorkflowStepExecutionStatus {
+	PENDING = "pending",
+	RUNNING = "running",
+	COMPLETED = "completed",
+	FAILED = "failed",
+}
+
 export const InternalUsageKind = {
 	AI_SQL: "ai_sql",
 } as const;
@@ -161,6 +184,18 @@ export const organizationRoleEnum = pgEnum(
 export const invitationStatusEnum = pgEnum(
 	"invitation_status",
 	enumToPgEnum(InvitationStatus),
+);
+export const messageStatusEnum = pgEnum(
+	"message_status",
+	enumToPgEnum(MessageStatus),
+);
+export const workflowExecutionStatusEnum = pgEnum(
+	"workflow_execution_status",
+	enumToPgEnum(WorkflowExecutionStatus),
+);
+export const workflowStepExecutionStatusEnum = pgEnum(
+	"workflow_step_execution_status",
+	enumToPgEnum(WorkflowStepExecutionStatus),
 );
 
 export const lock = pgTable("lock", {
@@ -849,5 +884,266 @@ export const dbUsageLog = pgTable(
 		index("db_usage_log_database_id_idx").on(table.databaseId),
 		index("db_usage_log_processed_at_idx").on(table.processedAt),
 		index("db_usage_log_created_at_idx").on(table.createdAt),
+	],
+);
+
+// Queue resource (organization-scoped)
+export const queue = pgTable(
+	"queue",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		maxAttempts: integer().notNull().default(3),
+		visibilityTimeoutSeconds: integer().notNull().default(30),
+	},
+	(table) => [
+		index("queue_organization_id_idx").on(table.organizationId),
+		index("queue_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+// Workflow resource (organization-scoped)
+export const workflow = pgTable(
+	"workflow",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		index("workflow_organization_id_idx").on(table.organizationId),
+		index("workflow_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+// Project queue binding
+export const projectQueueBinding = pgTable(
+	"project_queue_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		queueId: text()
+			.notNull()
+			.references(() => queue.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_queue_binding_project_id_idx").on(table.projectId),
+		index("project_queue_binding_queue_id_idx").on(table.queueId),
+		index("project_queue_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+// Project workflow binding
+export const projectWorkflowBinding = pgTable(
+	"project_workflow_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		workflowId: text()
+			.notNull()
+			.references(() => workflow.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_workflow_binding_project_id_idx").on(table.projectId),
+		index("project_workflow_binding_workflow_id_idx").on(table.workflowId),
+		index("project_workflow_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+// Queue messages
+export const queueMessage = pgTable(
+	"queue_message",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		queueId: text()
+			.notNull()
+			.references(() => queue.id, { onDelete: "cascade" }),
+		sourceProjectId: text().references(() => project.id, {
+			onDelete: "set null",
+		}),
+		// Host where the message consumer should run (e.g., "my-project.ploy.dev")
+		deploymentHost: text(),
+		payload: jsonb().notNull(),
+		status: messageStatusEnum().notNull().default(MessageStatus.PENDING),
+		visibleAt: timestamp().notNull().defaultNow(),
+		attempt: integer().notNull().default(0),
+		lastError: text(),
+		acknowledgedAt: timestamp(),
+		deadLetteredAt: timestamp(),
+	},
+	(table) => [
+		index("queue_message_queue_idx").on(table.queueId),
+		index("queue_message_status_visible_idx").on(table.status, table.visibleAt),
+	],
+);
+
+// Message delivery tracking
+export const queueMessageDelivery = pgTable(
+	"queue_message_delivery",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		messageId: text()
+			.notNull()
+			.references(() => queueMessage.id, { onDelete: "cascade" }),
+		deploymentId: text().references(() => deployment.id, {
+			onDelete: "set null",
+		}),
+		attempt: integer().notNull(),
+		success: boolean(),
+		durationMs: integer(),
+		errorMessage: text(),
+	},
+	(table) => [index("queue_message_delivery_message_idx").on(table.messageId)],
+);
+
+// Workflow executions
+export const workflowExecution = pgTable(
+	"workflow_execution",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		workflowId: text()
+			.notNull()
+			.references(() => workflow.id, { onDelete: "cascade" }),
+		sourceProjectId: text().references(() => project.id, {
+			onDelete: "set null",
+		}),
+		workflowName: text().notNull(),
+		// Host where the workflow should be executed (e.g., "my-project.ploy.dev")
+		deploymentHost: text(),
+		status: workflowExecutionStatusEnum()
+			.notNull()
+			.default(WorkflowExecutionStatus.PENDING),
+		input: jsonb(),
+		output: jsonb(),
+		errorMessage: text(),
+		startedAt: timestamp(),
+		completedAt: timestamp(),
+	},
+	(table) => [
+		index("workflow_execution_workflow_idx").on(table.workflowId),
+		index("workflow_execution_status_idx").on(table.status),
+	],
+);
+
+// Workflow step execution records
+export const workflowStepExecution = pgTable(
+	"workflow_step_execution",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		workflowExecutionId: text()
+			.notNull()
+			.references(() => workflowExecution.id, { onDelete: "cascade" }),
+		stepName: text().notNull(),
+		stepIndex: integer().notNull(),
+		status: workflowStepExecutionStatusEnum()
+			.notNull()
+			.default(WorkflowStepExecutionStatus.PENDING),
+		output: jsonb(),
+		errorMessage: text(),
+		durationMs: integer(),
+		idempotencyKey: text().notNull().unique(),
+	},
+	(table) => [
+		index("workflow_step_execution_exec_idx").on(table.workflowExecutionId),
+	],
+);
+
+// Queue usage logging
+export const queueUsageLog = pgTable(
+	"queue_usage_log",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		queueId: text()
+			.notNull()
+			.references(() => queue.id, { onDelete: "cascade" }),
+		messageCount: integer().notNull().default(0),
+		price: text(),
+		processedAt: timestamp(),
+		metadata: jsonb(),
+	},
+	(table) => [
+		index("queue_usage_log_organization_id_idx").on(table.organizationId),
+		index("queue_usage_log_queue_id_idx").on(table.queueId),
+		index("queue_usage_log_processed_at_idx").on(table.processedAt),
+		index("queue_usage_log_created_at_idx").on(table.createdAt),
+	],
+);
+
+// Workflow usage logging
+export const workflowUsageLog = pgTable(
+	"workflow_usage_log",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		workflowId: text()
+			.notNull()
+			.references(() => workflow.id, { onDelete: "cascade" }),
+		executionCount: integer().notNull().default(0),
+		stepCount: integer().notNull().default(0),
+		price: text(),
+		processedAt: timestamp(),
+		metadata: jsonb(),
+	},
+	(table) => [
+		index("workflow_usage_log_organization_id_idx").on(table.organizationId),
+		index("workflow_usage_log_workflow_id_idx").on(table.workflowId),
+		index("workflow_usage_log_processed_at_idx").on(table.processedAt),
+		index("workflow_usage_log_created_at_idx").on(table.createdAt),
 	],
 );

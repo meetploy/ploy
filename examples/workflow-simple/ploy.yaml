@@ -1,0 +1,5 @@
+kind: worker
+build: pnpm build
+out: dist
+workflow:
+  ORDER_FLOW: order_processing

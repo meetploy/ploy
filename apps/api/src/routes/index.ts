@@ -12,8 +12,10 @@ import { invitations } from "./invitations.js";
 import { inviteCodes } from "./invite-codes.js";
 import organization from "./organization.js";
 import projects from "./projects.js";
+import queueRoutes from "./queues.js";
 import { repositories } from "./repositories.js";
 import { user } from "./user.js";
+import workflowRoutes from "./workflows.js";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -45,4 +47,6 @@ routes.route("/custom-domains", customDomains);
 routes.route("/environment-variables", environmentVariables);
 routes.route("/billing", billing);
 routes.route("/projects", dbRoutes);
+routes.route("/projects", queueRoutes);
+routes.route("/projects", workflowRoutes);
 routes.route("/orgs", dbRoutes);
