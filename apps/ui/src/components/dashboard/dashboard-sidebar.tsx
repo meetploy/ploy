@@ -8,8 +8,10 @@ import {
 	Database,
 	ExternalLink,
 	FolderKanban,
+	GitBranchPlus,
 	GitCommit,
 	LayoutDashboard,
+	ListChecks,
 	MoonIcon,
 	ScrollText,
 	Settings,
@@ -95,6 +97,16 @@ const PROJECT_NAVIGATION = [
 		label: "Database",
 		icon: Database,
 	},
+	{
+		href: "queues",
+		label: "Queues",
+		icon: ListChecks,
+	},
+	{
+		href: "workflows",
+		label: "Workflows",
+		icon: GitBranchPlus,
+	},
 ] as const;
 
 const PROJECT_SETTINGS = [
@@ -122,6 +134,11 @@ const ORGANIZATION_NAVIGATION = [
 		href: "team",
 		label: "Team",
 		icon: Users,
+	},
+	{
+		href: "databases",
+		label: "Databases",
+		icon: Database,
 	},
 ] as const;
 

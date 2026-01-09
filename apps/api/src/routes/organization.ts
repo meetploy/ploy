@@ -984,6 +984,124 @@ organization.openapi(updateOrganizationMember, async (c) => {
 	});
 });
 
+const databaseSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	region: z.string(),
+	createdAt: z.coerce.date(),
+	updatedAt: z.coerce.date(),
+});
+
+const getOrganizationDatabases = createRoute({
+	method: "get",
+	path: "/{id}/databases",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		query: z.object({
+			projectId: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						databases: z.array(databaseSchema).openapi({}),
+					}),
+				},
+			},
+			description: "List of databases for the organization",
+		},
+	},
+});
+
+organization.openapi(getOrganizationDatabases, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+	const { projectId } = c.req.query();
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: user.id,
+			organizationId: id,
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	// If projectId is provided, filter databases that are bound to the project
+	if (projectId) {
+		const project = await db.query.project.findFirst({
+			where: {
+				id: projectId,
+				organizationId: id,
+			},
+		});
+
+		if (!project) {
+			throw new HTTPException(404, {
+				message: "Project not found",
+			});
+		}
+
+		const bindings = await db.query.projectDatabaseBinding.findMany({
+			where: {
+				projectId,
+			},
+			with: {
+				database: true,
+			},
+		});
+
+		const projectDatabases = bindings
+			.filter((b) => b.database !== null)
+			.map((b) => ({
+				id: b.database!.id,
+				name: b.database!.name,
+				region: b.database!.region,
+				createdAt: b.database!.createdAt,
+				updatedAt: b.database!.updatedAt,
+			}))
+			.sort(
+				(a, b) =>
+					new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+			);
+
+		return c.json({
+			databases: projectDatabases,
+		});
+	}
+
+	const databases = await db.query.database.findMany({
+		where: {
+			organizationId: id,
+		},
+		orderBy: (database, { desc }) => [desc(database.createdAt)],
+	});
+
+	return c.json({
+		databases: databases.map((database) => ({
+			id: database.id,
+			name: database.name,
+			region: database.region,
+			createdAt: database.createdAt,
+			updatedAt: database.updatedAt,
+		})),
+	});
+});
+
 const removeOrganizationMember = createRoute({
 	method: "delete",
 	path: "/{id}/members/{memberId}",

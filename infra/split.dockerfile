@@ -128,6 +128,15 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=db... 
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=db
 
+# Builder for Broker Service
+FROM base-builder AS broker-builder
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --parents packages/**/package.json .
+COPY --parents apps/**/package.json .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=broker... install --frozen-lockfile
+COPY . .
+RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=broker
+
 FROM debian:12-slim AS runtime
 
 # Install base runtime dependencies
@@ -242,7 +251,7 @@ ENV NODE_ENV=production
 ENV INTERNAL_HOST=ploy-internal.default.svc.cluster.local
 ENV INTERNAL_PORT=80
 EXPOSE 8080
-CMD sh -c 'RESOLVED_IP=$(getent ahostsv4 "$INTERNAL_HOST" | head -n1 | awk "{print \$1}") && echo "Resolved $INTERNAL_HOST to $RESOLVED_IP" && node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=${RESOLVED_IP}:${INTERNAL_PORT} --external-addr s3=${S3_URL:-localhost:9000} --external-addr d1=${D1_URL:-http://localhost:4004} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080}'
+CMD sh -c 'RESOLVED_IP=$(getent ahostsv4 "$INTERNAL_HOST" | head -n1 | awk "{print \$1}") && echo "Resolved $INTERNAL_HOST to $RESOLVED_IP" && node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=${RESOLVED_IP}:${INTERNAL_PORT} --external-addr s3=${S3_URL:-localhost:9000} --external-addr d1=${D1_URL:-http://localhost:4004} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080} --external-addr broker=${BROKER_URL:-localhost:4005}'
 
 # Internal preparation stage
 FROM internal-builder AS internal-prep
@@ -282,6 +291,22 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=db --p
 FROM runtime AS db
 WORKDIR /app
 COPY --from=db-prep /app/db-dist ./
+COPY --from=base-builder /app/.tool-versions ./
+EXPOSE 80
+ENV PORT=80
+ENV NODE_ENV=production
+ENV TELEMETRY_ACTIVE=true
+CMD ["node", "--enable-source-maps", "dist/serve.js"]
+
+# Broker Service preparation stage
+FROM broker-builder AS broker-prep
+WORKDIR /app
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=broker --prod deploy --legacy /app/broker-dist
+
+# Broker Service runtime stage
+FROM runtime AS broker
+WORKDIR /app
+COPY --from=broker-prep /app/broker-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 EXPOSE 80
 ENV PORT=80

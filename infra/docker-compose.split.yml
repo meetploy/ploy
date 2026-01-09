@@ -145,6 +145,7 @@ services:
       - "${HANDLER_PORT:-8080}:8080"
     depends_on:
       - db
+      - broker
     networks:
       - ploy-network
     environment:
@@ -155,9 +156,42 @@ services:
       - DB_SERVICE_URL=${DB_SERVICE_URL:-http://db:80}
       - D1_URL=${D1_URL:-http://db:80}
       - PRIMARY_HANDLER_URL=${PRIMARY_HANDLER_URL:-localhost:8080}
+      - BROKER_URL=${BROKER_URL:-http://broker:80}
       - D1_STORAGE_DIR=${D1_STORAGE_DIR:-/data/d1-storage}
       - REGION=${REGION:-us-central1}
       - D1_PRIMARY_REGION=${D1_PRIMARY_REGION:-us-central1}
+
+  # Broker Service
+  broker:
+    image: ghcr.io/polarlightsllc/ploy-broker:latest
+    container_name: ploy-broker
+    restart: unless-stopped
+    ports:
+      - "${BROKER_PORT:-4005}:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://localhost:80/",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - ploy-network
+    environment:
+      - CI=${CI}
+      - NODE_ENV=production
+      - PORT=80
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
+      - HANDLER_URL=${HANDLER_URL:-http://handler:8080}
 
   # DB Service
   db:

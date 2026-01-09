@@ -10,6 +10,18 @@ interface DatabaseBinding {
 	databaseId: string;
 }
 
+interface QueueBinding {
+	bindingName: string;
+	queueId: string;
+	queueName: string;
+}
+
+interface WorkflowBinding {
+	bindingName: string;
+	workflowId: string;
+	workflowName: string;
+}
+
 async function getEnvironmentVariables(
 	projectId: string,
 ): Promise<Record<string, string>> {
@@ -40,6 +52,42 @@ async function getDatabaseBindings(
 	return bindings.map((b) => ({
 		bindingName: b.bindingName,
 		databaseId: b.databaseId,
+	}));
+}
+
+async function getQueueBindings(projectId: string): Promise<QueueBinding[]> {
+	const bindings = await db.query.projectQueueBinding.findMany({
+		where: {
+			projectId,
+		},
+		with: {
+			queue: true,
+		},
+	});
+
+	return bindings.map((b) => ({
+		bindingName: b.bindingName,
+		queueId: b.queueId,
+		queueName: b.queue?.name || "",
+	}));
+}
+
+async function getWorkflowBindings(
+	projectId: string,
+): Promise<WorkflowBinding[]> {
+	const bindings = await db.query.projectWorkflowBinding.findMany({
+		where: {
+			projectId,
+		},
+		with: {
+			workflow: true,
+		},
+	});
+
+	return bindings.map((b) => ({
+		bindingName: b.bindingName,
+		workflowId: b.workflowId,
+		workflowName: b.workflow?.name || "",
 	}));
 }
 
@@ -86,6 +134,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	customDomainId?: string;
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
+	queueBindings?: QueueBinding[];
+	workflowBindings?: WorkflowBinding[];
 }> {
 	// Check if this is a custom domain first (before stripping the platform domain)
 	const customDomainRecord = await db.query.customDomain.findFirst({
@@ -145,6 +195,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			customDomainRecord.domain,
 		);
 		const databaseBindings = await getDatabaseBindings(project.id);
+		const queueBindings = await getQueueBindings(project.id);
+		const workflowBindings = await getWorkflowBindings(project.id);
 
 		return {
 			projectId: project.id,
@@ -155,6 +207,9 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			environmentVariables: enrichedEnvVars,
 			databaseBindings:
 				databaseBindings.length > 0 ? databaseBindings : undefined,
+			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
+			workflowBindings:
+				workflowBindings.length > 0 ? workflowBindings : undefined,
 		};
 	}
 
@@ -215,6 +270,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			customDomainRecord?.domain,
 		);
 		const databaseBindings = await getDatabaseBindings(project.id);
+		const queueBindings = await getQueueBindings(project.id);
+		const workflowBindings = await getWorkflowBindings(project.id);
 
 		return {
 			projectId: project.id,
@@ -224,6 +281,9 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			environmentVariables: enrichedEnvVars,
 			databaseBindings:
 				databaseBindings.length > 0 ? databaseBindings : undefined,
+			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
+			workflowBindings:
+				workflowBindings.length > 0 ? workflowBindings : undefined,
 		};
 	} else if (url.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
@@ -265,6 +325,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			customDomainRecord?.domain,
 		);
 		const databaseBindings = await getDatabaseBindings(project.id);
+		const queueBindings = await getQueueBindings(project.id);
+		const workflowBindings = await getWorkflowBindings(project.id);
 
 		return {
 			projectId: deployment.projectId,
@@ -274,6 +336,9 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			environmentVariables: enrichedEnvVars,
 			databaseBindings:
 				databaseBindings.length > 0 ? databaseBindings : undefined,
+			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
+			workflowBindings:
+				workflowBindings.length > 0 ? workflowBindings : undefined,
 		};
 	} else {
 		// exact format; production deployment - use latestDeploymentId
@@ -320,6 +385,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			customDomainRecord?.domain,
 		);
 		const databaseBindings = await getDatabaseBindings(project.id);
+		const queueBindings = await getQueueBindings(project.id);
+		const workflowBindings = await getWorkflowBindings(project.id);
 
 		return {
 			projectId: project.id,
@@ -329,6 +396,9 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			environmentVariables: enrichedEnvVars,
 			databaseBindings:
 				databaseBindings.length > 0 ? databaseBindings : undefined,
+			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
+			workflowBindings:
+				workflowBindings.length > 0 ? workflowBindings : undefined,
 		};
 	}
 }
@@ -341,6 +411,8 @@ export async function resolveDeployment(url: string): Promise<{
 	customDomainId?: string;
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
+	queueBindings?: QueueBinding[];
+	workflowBindings?: WorkflowBinding[];
 }> {
 	try {
 		const _ = new URL("https://" + url);

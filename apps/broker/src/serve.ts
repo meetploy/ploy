@@ -1,0 +1,30 @@
+import { serve } from "@hono/node-server";
+import { Hono } from "hono";
+
+import { logger } from "@meetploy/logger";
+
+import { startQueuePolling } from "./queue-polling.js";
+import { queueRoutes } from "./routes/queue.js";
+import { workflowRoutes } from "./routes/workflow.js";
+import { startWorkflowPolling } from "./workflow-polling.js";
+
+const app = new Hono();
+
+// Health check
+app.get("/", (c) => c.text("Broker Service OK"));
+
+// Mount routes
+app.route("/queue", queueRoutes);
+app.route("/workflow", workflowRoutes);
+
+// Start background polling
+startWorkflowPolling();
+startQueuePolling();
+
+const port = Number(process.env.PORT) || 4005;
+logger.info("Broker service starting", { port });
+
+serve({
+	port,
+	fetch: app.fetch,
+});

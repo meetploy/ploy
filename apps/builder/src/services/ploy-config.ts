@@ -13,6 +13,8 @@ export interface PloyConfig {
 	base?: string;
 	monorepo?: boolean;
 	db?: Record<string, string>; // bindingName -> databaseName (e.g., { DB: "default", USERS_DB: "users" })
+	queue?: Record<string, string>; // bindingName -> queueName (e.g., { ORDERS: "orders" })
+	workflow?: Record<string, string>; // bindingName -> workflowName (e.g., { ORDER_FLOW: "order_processing" })
 }
 
 /**
@@ -116,6 +118,64 @@ function validatePloyConfig(config: PloyConfig): PloyConfig {
 
 		logger.info("ploy.yaml: validated database bindings", {
 			bindings: Object.keys(config.db),
+		});
+	}
+
+	// Validate queue bindings if provided
+	if (config.queue) {
+		const bindingNameRegex = /^[A-Z][A-Z0-9_]*$/;
+		const queueNameRegex = /^[a-z][a-z0-9_]*$/;
+
+		for (const [bindingName, queueName] of Object.entries(config.queue)) {
+			if (!bindingNameRegex.test(bindingName)) {
+				logger.error("ploy.yaml error: invalid queue binding name", {
+					bindingName,
+				});
+				throw new Error(
+					`ploy.yaml error: invalid queue binding name '${bindingName}', must be uppercase with underscores (e.g., ORDERS, TASKS_QUEUE)`,
+				);
+			}
+
+			if (!queueNameRegex.test(queueName)) {
+				logger.error("ploy.yaml error: invalid queue name", { queueName });
+				throw new Error(
+					`ploy.yaml error: invalid queue name '${queueName}', must be lowercase with underscores (e.g., orders, tasks_queue)`,
+				);
+			}
+		}
+
+		logger.info("ploy.yaml: validated queue bindings", {
+			bindings: Object.keys(config.queue),
+		});
+	}
+
+	// Validate workflow bindings if provided
+	if (config.workflow) {
+		const bindingNameRegex = /^[A-Z][A-Z0-9_]*$/;
+		const workflowNameRegex = /^[a-z][a-z0-9_]*$/;
+
+		for (const [bindingName, workflowName] of Object.entries(config.workflow)) {
+			if (!bindingNameRegex.test(bindingName)) {
+				logger.error("ploy.yaml error: invalid workflow binding name", {
+					bindingName,
+				});
+				throw new Error(
+					`ploy.yaml error: invalid workflow binding name '${bindingName}', must be uppercase with underscores (e.g., ORDER_FLOW, SIGNUP_WORKFLOW)`,
+				);
+			}
+
+			if (!workflowNameRegex.test(workflowName)) {
+				logger.error("ploy.yaml error: invalid workflow name", {
+					workflowName,
+				});
+				throw new Error(
+					`ploy.yaml error: invalid workflow name '${workflowName}', must be lowercase with underscores (e.g., order_processing, signup_flow)`,
+				);
+			}
+		}
+
+		logger.info("ploy.yaml: validated workflow bindings", {
+			bindings: Object.keys(config.workflow),
 		});
 	}
 

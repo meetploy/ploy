@@ -33,6 +33,14 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.billingInvoice.organizationId,
 		}),
+		queues: r.many.queue({
+			from: r.organization.id,
+			to: r.queue.organizationId,
+		}),
+		workflows: r.many.workflow({
+			from: r.organization.id,
+			to: r.workflow.organizationId,
+		}),
 	},
 	userOrganization: {
 		user: r.one.user({
@@ -72,6 +80,14 @@ export const relations = defineRelations(schema, (r) => ({
 		databaseBindings: r.many.projectDatabaseBinding({
 			from: r.project.id,
 			to: r.projectDatabaseBinding.projectId,
+		}),
+		queueBindings: r.many.projectQueueBinding({
+			from: r.project.id,
+			to: r.projectQueueBinding.projectId,
+		}),
+		workflowBindings: r.many.projectWorkflowBinding({
+			from: r.project.id,
+			to: r.projectWorkflowBinding.projectId,
 		}),
 	},
 	passkey: {
@@ -230,6 +246,98 @@ export const relations = defineRelations(schema, (r) => ({
 		organization: r.one.organization({
 			from: r.billingInvoice.organizationId,
 			to: r.organization.id,
+		}),
+	},
+	queue: {
+		organization: r.one.organization({
+			from: r.queue.organizationId,
+			to: r.organization.id,
+		}),
+		bindings: r.many.projectQueueBinding({
+			from: r.queue.id,
+			to: r.projectQueueBinding.queueId,
+		}),
+		messages: r.many.queueMessage({
+			from: r.queue.id,
+			to: r.queueMessage.queueId,
+		}),
+	},
+	workflow: {
+		organization: r.one.organization({
+			from: r.workflow.organizationId,
+			to: r.organization.id,
+		}),
+		bindings: r.many.projectWorkflowBinding({
+			from: r.workflow.id,
+			to: r.projectWorkflowBinding.workflowId,
+		}),
+		executions: r.many.workflowExecution({
+			from: r.workflow.id,
+			to: r.workflowExecution.workflowId,
+		}),
+	},
+	projectQueueBinding: {
+		project: r.one.project({
+			from: r.projectQueueBinding.projectId,
+			to: r.project.id,
+		}),
+		queue: r.one.queue({
+			from: r.projectQueueBinding.queueId,
+			to: r.queue.id,
+		}),
+	},
+	projectWorkflowBinding: {
+		project: r.one.project({
+			from: r.projectWorkflowBinding.projectId,
+			to: r.project.id,
+		}),
+		workflow: r.one.workflow({
+			from: r.projectWorkflowBinding.workflowId,
+			to: r.workflow.id,
+		}),
+	},
+	queueMessage: {
+		queue: r.one.queue({
+			from: r.queueMessage.queueId,
+			to: r.queue.id,
+		}),
+		sourceProject: r.one.project({
+			from: r.queueMessage.sourceProjectId,
+			to: r.project.id,
+		}),
+		deliveries: r.many.queueMessageDelivery({
+			from: r.queueMessage.id,
+			to: r.queueMessageDelivery.messageId,
+		}),
+	},
+	queueMessageDelivery: {
+		message: r.one.queueMessage({
+			from: r.queueMessageDelivery.messageId,
+			to: r.queueMessage.id,
+		}),
+		deployment: r.one.deployment({
+			from: r.queueMessageDelivery.deploymentId,
+			to: r.deployment.id,
+		}),
+	},
+	workflowExecution: {
+		workflow: r.one.workflow({
+			from: r.workflowExecution.workflowId,
+			to: r.workflow.id,
+		}),
+		sourceProject: r.one.project({
+			from: r.workflowExecution.sourceProjectId,
+			to: r.project.id,
+		}),
+		stepExecutions: r.many.workflowStepExecution({
+			from: r.workflowExecution.id,
+			to: r.workflowStepExecution.workflowExecutionId,
+		}),
+	},
+	workflowStepExecution: {
+		workflowExecution: r.one.workflowExecution({
+			from: r.workflowStepExecution.workflowExecutionId,
+			to: r.workflowExecution.id,
 		}),
 	},
 }));

@@ -26,12 +26,23 @@ import {
 } from "@/lib/components/table";
 import { useApi } from "@/lib/fetch-client";
 
-interface TableBrowserProps {
+interface ProjectTableBrowserProps {
+	mode: "project";
 	projectId: string;
 	bindingName: string;
 	selectedTable: string | null;
 	onSelectTable: (table: string | null) => void;
 }
+
+interface OrgTableBrowserProps {
+	mode: "org";
+	orgId: string;
+	databaseId: string;
+	selectedTable: string | null;
+	onSelectTable: (table: string | null) => void;
+}
+
+type TableBrowserProps = ProjectTableBrowserProps | OrgTableBrowserProps;
 
 function formatCellValue(value: unknown): string {
 	if (value === null) {
@@ -46,48 +57,103 @@ function formatCellValue(value: unknown): string {
 	return String(value);
 }
 
-export function TableBrowser({
-	projectId,
-	bindingName,
-	selectedTable,
-	onSelectTable,
-}: TableBrowserProps) {
+export function TableBrowser(props: TableBrowserProps) {
+	const { selectedTable, onSelectTable } = props;
 	const [offset, setOffset] = useState(0);
 	const limit = 50;
 
 	const api = useApi();
 
-	const {
-		data: tablesData,
-		isLoading: tablesLoading,
-		refetch: refetchTables,
-	} = api.useQuery(
+	// Project-level queries
+	const projectTablesQuery = api.useQuery(
 		"get",
 		"/projects/{id}/db/{bindingName}/tables",
 		{
-			params: { path: { id: projectId, bindingName } },
+			params: {
+				path: {
+					id: props.mode === "project" ? props.projectId : "",
+					bindingName: props.mode === "project" ? props.bindingName : "",
+				},
+			},
 		},
 		{
+			enabled: props.mode === "project",
 			staleTime: 0,
 			gcTime: 0,
 		},
 	);
 
-	const { data: tableData, isLoading: dataLoading } = api.useQuery(
+	const projectTableDataQuery = api.useQuery(
 		"get",
 		"/projects/{id}/db/{bindingName}/tables/{tableName}",
 		{
 			params: {
-				path: { id: projectId, bindingName, tableName: selectedTable || "" },
+				path: {
+					id: props.mode === "project" ? props.projectId : "",
+					bindingName: props.mode === "project" ? props.bindingName : "",
+					tableName: selectedTable || "",
+				},
 				query: { limit: String(limit), offset: String(offset) },
 			},
 		},
 		{
-			enabled: !!selectedTable,
+			enabled: props.mode === "project" && !!selectedTable,
 			staleTime: 0,
 			gcTime: 0,
 		},
 	);
+
+	// Org-level queries
+	const orgTablesQuery = api.useQuery(
+		"get",
+		"/orgs/org/{orgId}/db/{databaseId}/tables",
+		{
+			params: {
+				path: {
+					orgId: props.mode === "org" ? props.orgId : "",
+					databaseId: props.mode === "org" ? props.databaseId : "",
+				},
+			},
+		},
+		{
+			enabled: props.mode === "org",
+			staleTime: 0,
+			gcTime: 0,
+		},
+	);
+
+	const orgTableDataQuery = api.useQuery(
+		"get",
+		"/orgs/org/{orgId}/db/{databaseId}/tables/{tableName}",
+		{
+			params: {
+				path: {
+					orgId: props.mode === "org" ? props.orgId : "",
+					databaseId: props.mode === "org" ? props.databaseId : "",
+					tableName: selectedTable || "",
+				},
+				query: { limit: String(limit), offset: String(offset) },
+			},
+		},
+		{
+			enabled: props.mode === "org" && !!selectedTable,
+			staleTime: 0,
+			gcTime: 0,
+		},
+	);
+
+	// Select the appropriate query results based on mode
+	const tablesQuery =
+		props.mode === "project" ? projectTablesQuery : orgTablesQuery;
+	const tableDataQuery =
+		props.mode === "project" ? projectTableDataQuery : orgTableDataQuery;
+
+	const tablesData = tablesQuery.data;
+	const tablesLoading = tablesQuery.isLoading;
+	const refetchTables = tablesQuery.refetch;
+
+	const tableData = tableDataQuery.data;
+	const dataLoading = tableDataQuery.isLoading;
 
 	const handleTableSelect = (tableName: string) => {
 		onSelectTable(tableName);

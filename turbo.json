@@ -14,7 +14,7 @@
 		"tsconfig.json",
 		"turbo.json"
 	],
-	"concurrency": "16",
+	"concurrency": "32",
 	"tasks": {
 		"build": {
 			"dependsOn": ["^build"],

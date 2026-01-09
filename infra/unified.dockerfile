@@ -134,7 +134,7 @@ COPY infra/start.sh /start.sh
 RUN chmod +x /start.sh
 
 # Expose ports
-EXPOSE 3002 3003 3005 4001 4002 4003 5432 6379
+EXPOSE 3002 3003 3005 4001 4002 4003 4005 5432 6379 8080
 
 # Set environment variables
 ENV NODE_ENV=production
@@ -150,6 +150,7 @@ ENV INTERNAL_URL=http://localhost:4003
 ENV S3_URL=localhost:9000
 ENV D1_URL=http://localhost:4004
 ENV PRIMARY_HANDLER_URL=localhost:8080
+ENV BROKER_URL=http://localhost:4005
 
 # Use tini as init system
 ENTRYPOINT ["/usr/bin/tini", "--"]

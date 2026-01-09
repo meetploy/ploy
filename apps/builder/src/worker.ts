@@ -745,6 +745,152 @@ async function performDeployment(
 				}
 			}
 		}
+
+		// Process queue bindings from ploy.yaml
+		if (ployConfig.queue) {
+			logger.info("Processing queue bindings from ploy.yaml", {
+				bindings: Object.keys(ployConfig.queue),
+			});
+
+			for (const [bindingName, queueName] of Object.entries(ployConfig.queue)) {
+				// Find or create the queue in the organization
+				let queue = await db.query.queue.findFirst({
+					where: {
+						organizationId: project.organizationId,
+						name: queueName,
+					},
+				});
+
+				if (!queue) {
+					// Auto-create the queue
+					const [newQueue] = await db
+						.insert(tables.queue)
+						.values({
+							name: queueName,
+							organizationId: project.organizationId,
+						})
+						.returning();
+
+					queue = newQueue;
+					logger.info("Auto-created queue from ploy.yaml", {
+						queueId: queue.id,
+						name: queueName,
+						organizationId: project.organizationId,
+					});
+				}
+
+				// Find or create the binding
+				const existingBinding = await db.query.projectQueueBinding.findFirst({
+					where: {
+						projectId,
+						bindingName,
+					},
+				});
+
+				if (!existingBinding) {
+					// Create the binding
+					await db.insert(tables.projectQueueBinding).values({
+						projectId,
+						queueId: queue.id,
+						bindingName,
+					});
+
+					logger.info("Created queue binding from ploy.yaml", {
+						projectId,
+						queueId: queue.id,
+						bindingName,
+					});
+				} else if (existingBinding.queueId !== queue.id) {
+					// Update the binding to point to the new queue
+					await db
+						.update(tables.projectQueueBinding)
+						.set({ queueId: queue.id })
+						.where(eq(tables.projectQueueBinding.id, existingBinding.id));
+
+					logger.info("Updated queue binding from ploy.yaml", {
+						projectId,
+						queueId: queue.id,
+						bindingName,
+						previousQueueId: existingBinding.queueId,
+					});
+				}
+			}
+		}
+
+		// Process workflow bindings from ploy.yaml
+		if (ployConfig.workflow) {
+			logger.info("Processing workflow bindings from ploy.yaml", {
+				bindings: Object.keys(ployConfig.workflow),
+			});
+
+			for (const [bindingName, workflowName] of Object.entries(
+				ployConfig.workflow,
+			)) {
+				// Find or create the workflow in the organization
+				let workflow = await db.query.workflow.findFirst({
+					where: {
+						organizationId: project.organizationId,
+						name: workflowName,
+					},
+				});
+
+				if (!workflow) {
+					// Auto-create the workflow
+					const [newWorkflow] = await db
+						.insert(tables.workflow)
+						.values({
+							name: workflowName,
+							organizationId: project.organizationId,
+						})
+						.returning();
+
+					workflow = newWorkflow;
+					logger.info("Auto-created workflow from ploy.yaml", {
+						workflowId: workflow.id,
+						name: workflowName,
+						organizationId: project.organizationId,
+					});
+				}
+
+				// Find or create the binding
+				const existingBinding = await db.query.projectWorkflowBinding.findFirst(
+					{
+						where: {
+							projectId,
+							bindingName,
+						},
+					},
+				);
+
+				if (!existingBinding) {
+					// Create the binding
+					await db.insert(tables.projectWorkflowBinding).values({
+						projectId,
+						workflowId: workflow.id,
+						bindingName,
+					});
+
+					logger.info("Created workflow binding from ploy.yaml", {
+						projectId,
+						workflowId: workflow.id,
+						bindingName,
+					});
+				} else if (existingBinding.workflowId !== workflow.id) {
+					// Update the binding to point to the new workflow
+					await db
+						.update(tables.projectWorkflowBinding)
+						.set({ workflowId: workflow.id })
+						.where(eq(tables.projectWorkflowBinding.id, existingBinding.id));
+
+					logger.info("Updated workflow binding from ploy.yaml", {
+						projectId,
+						workflowId: workflow.id,
+						bindingName,
+						previousWorkflowId: existingBinding.workflowId,
+					});
+				}
+			}
+		}
 	}
 
 	logger.info("Build successful, starting upload", {
