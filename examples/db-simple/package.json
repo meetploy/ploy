@@ -6,6 +6,6 @@
 		"@meetploy/types": "workspace:*"
 	},
 	"devDependencies": {
-		"wrangler": "4.45.1"
+		"wrangler": "4.53.0"
 	}
 }
