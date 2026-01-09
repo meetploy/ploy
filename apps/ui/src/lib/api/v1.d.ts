@@ -2779,7 +2779,9 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    projectId?: string;
+                };
                 header?: never;
                 path: {
                     id: string;
