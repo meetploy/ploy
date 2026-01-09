@@ -28,6 +28,12 @@ export interface DatabaseBinding {
 	databaseName: string;
 }
 
+export interface QueueBinding {
+	bindingName: string;
+	queueName: string;
+	queueId?: string;
+}
+
 export interface TestDatabaseConfig {
 	organizationId: string;
 	projectId: string;
@@ -40,6 +46,7 @@ export interface TestDatabaseConfig {
 	branch?: string;
 	commitSha?: string;
 	dbBindings?: DatabaseBinding[];
+	queueBindings?: QueueBinding[];
 }
 
 export interface E2ETestContext {
@@ -49,6 +56,7 @@ export interface E2ETestContext {
 	internalProcess: ReturnType<typeof spawn> | null;
 	d1Process: ReturnType<typeof spawn> | null;
 	handlerProcess: ReturnType<typeof spawn> | null;
+	queueProcess: ReturnType<typeof spawn> | null;
 	testConfig: TestDatabaseConfig;
 }
 
@@ -195,6 +203,39 @@ export async function setupTestDatabase(
 				.onConflictDoNothing();
 		}
 	}
+
+	// Set up queue bindings if configured
+	if (config.queueBindings && config.queueBindings.length > 0) {
+		for (const binding of config.queueBindings) {
+			// Create the queue if it doesn't exist
+			const queueId = `${config.organizationId}-${binding.queueName}`;
+			await db
+				.insert(tables.queue)
+				.values({
+					id: queueId,
+					name: binding.queueName,
+					organizationId: config.organizationId,
+					maxAttempts: 3,
+					visibilityTimeoutSeconds: 30,
+				})
+				.onConflictDoNothing();
+
+			// Store queueId for cleanup
+			binding.queueId = queueId;
+
+			// Create the project queue binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectQueueBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					queueId: queueId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
 }
 
 export async function updateOrganizationPlan(
@@ -223,6 +264,27 @@ export async function cleanupTestDatabase(
 				await db
 					.delete(tables.database)
 					.where(eq(tables.database.id, databaseId));
+			}
+		}
+
+		// Clean up queue bindings
+		if (config.queueBindings && config.queueBindings.length > 0) {
+			for (const binding of config.queueBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectQueueBinding)
+					.where(eq(tables.projectQueueBinding.id, bindingId));
+
+				if (binding.queueId) {
+					// Clean up queue messages first
+					await db
+						.delete(tables.queueMessage)
+						.where(eq(tables.queueMessage.queueId, binding.queueId));
+
+					await db
+						.delete(tables.queue)
+						.where(eq(tables.queue.id, binding.queueId));
+				}
 			}
 		}
 
@@ -296,12 +358,13 @@ export function createE2EContext(options: {
 		internalProcess: null,
 		d1Process: null,
 		handlerProcess: null,
+		queueProcess: null,
 		testConfig,
 	};
 }
 
 export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
-	// Parse ploy.yaml to get database bindings automatically
+	// Parse ploy.yaml to get database and queue bindings automatically
 	const ployConfig = await readPloyConfigFromDirectory(ctx.projectDir);
 	if (ployConfig?.db) {
 		ctx.testConfig.dbBindings = Object.entries(ployConfig.db).map(
@@ -312,6 +375,18 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 		console.log(
 			`Found database bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.dbBindings)}`,
+		);
+	}
+
+	if (ployConfig?.queue) {
+		ctx.testConfig.queueBindings = Object.entries(ployConfig.queue).map(
+			([bindingName, queueName]) => ({
+				bindingName,
+				queueName,
+			}),
+		);
+		console.log(
+			`Found queue bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.queueBindings)}`,
 		);
 	}
 
@@ -346,6 +421,17 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[handler]",
 	});
 
+	// Start queue service if queue bindings are configured
+	if (ctx.testConfig.queueBindings && ctx.testConfig.queueBindings.length > 0) {
+		console.log("Starting queue service...");
+		ctx.queueProcess = startService({
+			filter: "queue",
+			cwd: ctx.repoRoot,
+			env: { NODE_ENV: "test" },
+			logPrefix: "[queue]",
+		});
+	}
+
 	console.log("Waiting for internal service...");
 	const internalReady = await waitForService("http://localhost:4003/");
 	expect(internalReady).toBe(true);
@@ -357,6 +443,13 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	console.log("Waiting for handler service...");
 	const handlerReady = await waitForService("http://localhost:8080/");
 	expect(handlerReady).toBe(true);
+
+	// Wait for queue service if started
+	if (ctx.queueProcess) {
+		console.log("Waiting for queue service...");
+		const queueReady = await waitForService("http://localhost:4005/");
+		expect(queueReady).toBe(true);
+	}
 
 	console.log("Services are ready!");
 
@@ -370,6 +463,11 @@ export async function teardownE2EServices(ctx: E2ETestContext): Promise<void> {
 		await stopService(ctx.handlerProcess);
 	}
 
+	if (ctx.queueProcess) {
+		console.log("Stopping queue service...");
+		await stopService(ctx.queueProcess);
+	}
+
 	if (ctx.d1Process) {
 		console.log("Stopping D1 service...");
 		await stopService(ctx.d1Process);
@@ -380,7 +478,7 @@ export async function teardownE2EServices(ctx: E2ETestContext): Promise<void> {
 		await stopService(ctx.internalProcess);
 	}
 
-	await killRemainingProcesses([4003, 4004]);
+	await killRemainingProcesses([4003, 4004, 4005]);
 	await cleanupBuildArtifacts(ctx.distDir);
 	await cleanupTestDatabase(ctx.testConfig);
 }

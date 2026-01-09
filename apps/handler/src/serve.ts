@@ -136,7 +136,7 @@ const DB_RUNTIME_CODE = `export function initializeDB(databaseId, organizationId
 const QUEUE_RUNTIME_CODE = `export function initializeQueue(queueId, organizationId, sourceProjectId, serviceUrl) {
 	return {
 		async send(payload, options) {
-			const response = await fetch(serviceUrl + "/queue/send", {
+			const response = await fetch(serviceUrl + "queue/send", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -154,7 +154,7 @@ const QUEUE_RUNTIME_CODE = `export function initializeQueue(queueId, organizatio
 			return await response.json();
 		},
 		async sendBatch(messages) {
-			const response = await fetch(serviceUrl + "/queue/batch-send", {
+			const response = await fetch(serviceUrl + "queue/batch-send", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -177,7 +177,7 @@ const QUEUE_RUNTIME_CODE = `export function initializeQueue(queueId, organizatio
 const WORKFLOW_RUNTIME_CODE = `export function initializeWorkflow(workflowId, workflowName, organizationId, sourceProjectId, serviceUrl) {
 	return {
 		async trigger(input) {
-			const response = await fetch(serviceUrl + "/workflow/trigger", {
+			const response = await fetch(serviceUrl + "workflow/trigger", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -195,7 +195,7 @@ const WORKFLOW_RUNTIME_CODE = `export function initializeWorkflow(workflowId, wo
 			return await response.json();
 		},
 		async status(executionId) {
-			const response = await fetch(serviceUrl + "/workflow/status", {
+			const response = await fetch(serviceUrl + "workflow/status", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
@@ -207,7 +207,7 @@ const WORKFLOW_RUNTIME_CODE = `export function initializeWorkflow(workflowId, wo
 			return await response.json();
 		},
 		async cancel(executionId) {
-			const response = await fetch(serviceUrl + "/workflow/cancel", {
+			const response = await fetch(serviceUrl + "workflow/cancel", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),

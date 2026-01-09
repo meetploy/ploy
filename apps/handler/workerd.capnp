@@ -31,6 +31,11 @@ const config :Workerd.Config = (
       external = (
         http = ()
       )
+    ),
+    (name = "queue",
+      external = (
+        http = ()
+      )
     )
   ],
   sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ],
@@ -64,6 +69,7 @@ const worker :Workerd.Worker = (
     (name = "internet", service = "internet"),
     (name = "d1", service = "d1"),
     (name = "primary", service = "primary"),
+    (name = "queue", service = "queue"),
     (name = "tail", service = "log"),
     (name = "memoryCache", memoryCache = (
       id = "deployment-cache",
@@ -113,6 +119,7 @@ const outboundWorker :Workerd.Worker = (
   bindings = [
     (name = "ai", service = "ai"),
     (name = "d1", service = "d1"),
+    (name = "queue", service = "queue"),
     (name = "internet", service = "internet")
   ]
 );

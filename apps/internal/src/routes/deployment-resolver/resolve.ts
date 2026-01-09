@@ -33,6 +33,24 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
+						queueBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									queueId: z.string(),
+									queueName: z.string(),
+								}),
+							)
+							.optional(),
+						workflowBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									workflowId: z.string(),
+									workflowName: z.string(),
+								}),
+							)
+							.optional(),
 					}),
 				},
 			},
@@ -53,5 +71,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		organizationId: result.organizationId,
 		environmentVariables: result.environmentVariables,
 		databaseBindings: result.databaseBindings,
+		queueBindings: result.queueBindings,
+		workflowBindings: result.workflowBindings,
 	});
 });
