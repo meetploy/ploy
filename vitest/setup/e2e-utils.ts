@@ -512,12 +512,12 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		ctx.testConfig.workflowBindings &&
 		ctx.testConfig.workflowBindings.length > 0;
 	if (hasQueueBindings || hasWorkflowBindings) {
-		console.log("Starting queue service...");
+		console.log("Starting broker service...");
 		ctx.queueProcess = startService({
-			filter: "queue",
+			filter: "broker",
 			cwd: ctx.repoRoot,
 			env: { NODE_ENV: "test" },
-			logPrefix: "[queue]",
+			logPrefix: "[broker]",
 		});
 	}
 
@@ -533,9 +533,9 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	const handlerReady = await waitForService("http://localhost:8080/");
 	expect(handlerReady).toBe(true);
 
-	// Wait for queue service if started
+	// Wait for broker service if started
 	if (ctx.queueProcess) {
-		console.log("Waiting for queue service...");
+		console.log("Waiting for broker service...");
 		const queueReady = await waitForService("http://localhost:4005/");
 		expect(queueReady).toBe(true);
 	}
@@ -553,7 +553,7 @@ export async function teardownE2EServices(ctx: E2ETestContext): Promise<void> {
 	}
 
 	if (ctx.queueProcess) {
-		console.log("Stopping queue service...");
+		console.log("Stopping broker service...");
 		await stopService(ctx.queueProcess);
 	}
 
