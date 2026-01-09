@@ -6,7 +6,7 @@
 		[
 			"@semantic-release/exec",
 			{
-				"prepareCmd": "npm pkg set version=${nextRelease.version} && echo '//registry.npmjs.org/:_authToken='$NPM_TOKEN > .npmrc",
+				"prepareCmd": "npm pkg set version=${nextRelease.version} && echo '//registry.npmjs.org/:_authToken='$NPM_TOKEN > $HOME/.npmrc",
 				"publishCmd": "npm publish --access public"
 			}
 		],
