@@ -33,11 +33,7 @@ jobs:
           # replace workspace:* with * in all packages/*/package.json
           pnpm -r exec sed -i 's/"workspace:\*"/"\*"/g' "package.json"
       - name: Semantic Release
-        run: |
-          # Unset pnpm-specific npm configs that cause issues with npm commands
-          unset npm_config_verify_deps_before_run
-          unset npm_config_resolution_mode
-          pnpm --filter @meetploy/cli exec -- pnpm semantic-release -e semantic-release-monorepo
+        run: pnpm --filter @meetploy/cli exec -- pnpm semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}

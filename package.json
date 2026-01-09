@@ -43,6 +43,7 @@
 	},
 	"devDependencies": {
 		"@abinnovision/eslint-config-react": "2.2.0",
+		"@semantic-release/exec": "7.1.0",
 		"@steebchen/commitlint-config": "^1.5.2",
 		"@steebchen/eslint-config": "^1.10.0",
 		"@steebchen/lint-base": "1.0.6",
