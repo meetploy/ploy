@@ -997,6 +997,9 @@ const getOrganizationDatabases = createRoute({
 		params: z.object({
 			id: z.string(),
 		}),
+		query: z.object({
+			projectId: z.string().optional(),
+		}),
 	},
 	responses: {
 		200: {
@@ -1021,6 +1024,7 @@ organization.openapi(getOrganizationDatabases, async (c) => {
 	}
 
 	const { id } = c.req.param();
+	const { projectId } = c.req.query();
 
 	const userOrganization = await db.query.userOrganization.findFirst({
 		where: {
@@ -1032,6 +1036,44 @@ organization.openapi(getOrganizationDatabases, async (c) => {
 	if (!userOrganization) {
 		throw new HTTPException(403, {
 			message: "You do not have access to this organization",
+		});
+	}
+
+	// If projectId is provided, filter databases that are bound to the project
+	if (projectId) {
+		const project = await db.query.project.findFirst({
+			where: {
+				id: projectId,
+				organizationId: id,
+			},
+		});
+
+		if (!project) {
+			throw new HTTPException(404, {
+				message: "Project not found",
+			});
+		}
+
+		const bindings = await db.query.projectDatabaseBinding.findMany({
+			where: {
+				projectId,
+			},
+			with: {
+				database: true,
+			},
+			orderBy: (binding, { desc }) => [desc(binding.createdAt)],
+		});
+
+		return c.json({
+			databases: bindings
+				.filter((b) => b.database !== null)
+				.map((b) => ({
+					id: b.database!.id,
+					name: b.database!.name,
+					region: b.database!.region,
+					createdAt: b.database!.createdAt,
+					updatedAt: b.database!.updatedAt,
+				})),
 		});
 	}
 
