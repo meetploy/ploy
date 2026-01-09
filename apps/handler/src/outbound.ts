@@ -1,11 +1,11 @@
 /**
  * Outbound worker that intercepts fetch requests from user workers.
- * Routes http://ai/*, http://d1/*, and http://queue/* requests to their respective services.
+ * Routes http://ai/*, http://d1/*, and http://broker/* requests to their respective services.
  * All other requests go to the internet.
  *
  * User code should call fetch("http://ai/v1/chat/completions", ...) to use the AI service.
  * User code should call fetch("http://d1/", ...) to use the D1 database service.
- * User code should call fetch("http://queue/", ...) to use the Queue service.
+ * User code should call fetch("http://broker/", ...) to use the Broker service.
  */
 
 interface Env {
@@ -15,7 +15,7 @@ interface Env {
 	d1: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
-	queue: {
+	broker: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
 	internet: {
@@ -37,9 +37,9 @@ export default {
 			return await env.d1.fetch(request);
 		}
 
-		// Intercept requests to http://queue/* and route to the Queue service
-		if (url.hostname === "queue") {
-			return await env.queue.fetch(request);
+		// Intercept requests to http://broker/* and route to the Broker service
+		if (url.hostname === "broker") {
+			return await env.broker.fetch(request);
 		}
 
 		// All other requests go to the internet

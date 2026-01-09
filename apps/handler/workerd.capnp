@@ -32,7 +32,7 @@ const config :Workerd.Config = (
         http = ()
       )
     ),
-    (name = "queue",
+    (name = "broker",
       external = (
         http = ()
       )
@@ -69,7 +69,7 @@ const worker :Workerd.Worker = (
     (name = "internet", service = "internet"),
     (name = "d1", service = "d1"),
     (name = "primary", service = "primary"),
-    (name = "queue", service = "queue"),
+    (name = "broker", service = "broker"),
     (name = "tail", service = "log"),
     (name = "memoryCache", memoryCache = (
       id = "deployment-cache",
@@ -119,7 +119,7 @@ const outboundWorker :Workerd.Worker = (
   bindings = [
     (name = "ai", service = "ai"),
     (name = "d1", service = "d1"),
-    (name = "queue", service = "queue"),
+    (name = "broker", service = "broker"),
     (name = "internet", service = "internet")
   ]
 );

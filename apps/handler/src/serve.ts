@@ -335,7 +335,7 @@ interface Env {
 	s3: Fetcher;
 	internet: Fetcher;
 	db: Fetcher;
-	queue: Fetcher;
+	broker: Fetcher;
 	primary: Fetcher;
 	tail: any;
 	memoryCache: {
@@ -431,7 +431,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.queueBindings) {
 			initializations.push(
-				`const __PLOY_QUEUE_${b.bindingName} = initializeQueue("${b.queueId}", "${config.organizationId}", "${config.projectId}", "http://queue/");`,
+				`const __PLOY_QUEUE_${b.bindingName} = initializeQueue("${b.queueId}", "${config.organizationId}", "${config.projectId}", "http://broker/");`,
 			);
 			envInjections.push(
 				`env.${b.bindingName} = __PLOY_QUEUE_${b.bindingName};`,
@@ -446,7 +446,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.workflowBindings) {
 			initializations.push(
-				`const __PLOY_WORKFLOW_${b.bindingName} = initializeWorkflow("${b.workflowId}", "${b.workflowName}", "${config.organizationId}", "${config.projectId}", "http://queue/");`,
+				`const __PLOY_WORKFLOW_${b.bindingName} = initializeWorkflow("${b.workflowId}", "${b.workflowName}", "${config.organizationId}", "${config.projectId}", "http://broker/");`,
 			);
 			envInjections.push(
 				`env.${b.bindingName} = __PLOY_WORKFLOW_${b.bindingName};`,
@@ -502,7 +502,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 			try {
 				const body = await request.json();
 				const input = body.input;
-				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, env, "http://queue/");
+				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, env, "http://broker/");
 				return new Response(JSON.stringify({ success: true, output }), {
 					headers: { "Content-Type": "application/json" },
 				});
