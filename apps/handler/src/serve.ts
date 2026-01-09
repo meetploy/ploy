@@ -194,7 +194,7 @@ const WORKFLOW_RUNTIME_CODE = `export function initializeWorkflow(workflowId, wo
 			}
 			return await response.json();
 		},
-		async status(executionId) {
+		async getExecution(executionId) {
 			const response = await fetch(serviceUrl + "workflow/status", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -202,9 +202,10 @@ const WORKFLOW_RUNTIME_CODE = `export function initializeWorkflow(workflowId, wo
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
-				return { success: false, error: "Workflow status failed: " + errorText };
+				throw new Error("Workflow status failed: " + errorText);
 			}
-			return await response.json();
+			const data = await response.json();
+			return data.execution;
 		},
 		async cancel(executionId) {
 			const response = await fetch(serviceUrl + "workflow/cancel", {

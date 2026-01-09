@@ -70,7 +70,7 @@ describe("queue-simple build", () => {
 
 		expect(response.status).toBe(200);
 		const text = await response.text();
-		expect(text).toBe("Queue Simple Example");
+		expect(text).toContain("Queue Simple Example");
 	}, 120000);
 
 	test("sends message to queue via /send endpoint", async () => {

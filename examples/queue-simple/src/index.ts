@@ -49,7 +49,35 @@ export default {
 			return Response.json({ messageIds });
 		}
 
-		return new Response("Queue Simple Example");
+		const baseUrl = new URL(request.url).origin;
+		const doc = `# Queue Simple Example
+
+## Available Routes
+
+### GET /send
+Send a single message to the queue.
+
+\`\`\`bash
+curl ${baseUrl}/send
+\`\`\`
+
+### GET /send-delayed
+Send a message with a 5-second delay.
+
+\`\`\`bash
+curl ${baseUrl}/send-delayed
+\`\`\`
+
+### GET /batch
+Send 3 messages at once.
+
+\`\`\`bash
+curl ${baseUrl}/batch
+\`\`\`
+`;
+		return new Response(doc, {
+			headers: { "Content-Type": "text/markdown" },
+		});
 	},
 
 	async message(event: MessageEvent): Promise<void> {

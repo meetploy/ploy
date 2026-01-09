@@ -57,7 +57,35 @@ export default {
 			return Response.json({ cancelled: true });
 		}
 
-		return new Response("Workflow Simple Example");
+		const baseUrl = new URL(request.url).origin;
+		const doc = `# Workflow Simple Example
+
+## Available Routes
+
+### GET /trigger
+Trigger a new order processing workflow.
+
+\`\`\`bash
+curl ${baseUrl}/trigger
+\`\`\`
+
+### GET /status/:id
+Get the status of a workflow execution.
+
+\`\`\`bash
+curl ${baseUrl}/status/<execution-id>
+\`\`\`
+
+### GET /cancel/:id
+Cancel a running workflow execution.
+
+\`\`\`bash
+curl ${baseUrl}/cancel/<execution-id>
+\`\`\`
+`;
+		return new Response(doc, {
+			headers: { "Content-Type": "text/markdown" },
+		});
 	},
 
 	workflows: {

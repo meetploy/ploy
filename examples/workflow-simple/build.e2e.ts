@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
+import { db } from "../../packages/db/src/index.js";
 import {
 	createE2EContext,
 	setupE2EServices,
@@ -19,7 +20,7 @@ describe("workflow-simple build", () => {
 
 	beforeAll(async () => {
 		await setupE2EServices(ctx);
-	}, 60000);
+	}, 90000);
 
 	afterAll(async () => {
 		await teardownE2EServices(ctx);
@@ -47,7 +48,7 @@ describe("workflow-simple build", () => {
 		await expect(access(indexPath)).resolves.toBeUndefined();
 	}, 120000);
 
-	test("deploys and runs workflow worker via handler", async () => {
+	test("deploys and serves root endpoint", async () => {
 		const result = await buildFromDirectory({
 			projectDir: ctx.projectDir,
 			projectKind: "dynamic",
@@ -69,6 +70,72 @@ describe("workflow-simple build", () => {
 
 		expect(response.status).toBe(200);
 		const text = await response.text();
-		expect(text).toBe("Workflow Simple Example");
+		expect(text).toContain("Workflow Simple Example");
 	}, 120000);
+
+	test("triggers workflow via /trigger endpoint", async () => {
+		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/trigger`);
+
+		expect(response.status).toBe(200);
+		const data = await response.json();
+		expect(data.executionId).toBeDefined();
+		expect(typeof data.executionId).toBe("string");
+
+		// Verify execution was created in database
+		const execution = await db.query.workflowExecution.findFirst({
+			where: { id: data.executionId },
+		});
+		expect(execution).toBeDefined();
+		expect(execution?.input).toEqual({
+			orderId: "test-123",
+			amount: 99.99,
+		});
+	}, 30000);
+
+	test("gets workflow status via /status/:id endpoint", async () => {
+		// First trigger a workflow
+		const triggerResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/trigger`,
+		);
+		expect(triggerResponse.status).toBe(200);
+		const { executionId } = await triggerResponse.json();
+
+		// Then get its status
+		const statusResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/status/${executionId}`,
+		);
+
+		expect(statusResponse.status).toBe(200);
+		const execution = await statusResponse.json();
+		expect(execution.id).toBe(executionId);
+		expect(execution.status).toBeDefined();
+		expect(["pending", "running", "completed", "failed"]).toContain(
+			execution.status,
+		);
+	}, 30000);
+
+	test("cancels workflow via /cancel/:id endpoint", async () => {
+		// First trigger a workflow
+		const triggerResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/trigger`,
+		);
+		expect(triggerResponse.status).toBe(200);
+		const { executionId } = await triggerResponse.json();
+
+		// Then cancel it
+		const cancelResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/cancel/${executionId}`,
+		);
+
+		expect(cancelResponse.status).toBe(200);
+		const data = await cancelResponse.json();
+		expect(data.cancelled).toBe(true);
+
+		// Verify execution was cancelled in database
+		const execution = await db.query.workflowExecution.findFirst({
+			where: { id: executionId },
+		});
+		expect(execution).toBeDefined();
+		expect(execution?.status).toBe("cancelled");
+	}, 30000);
 });

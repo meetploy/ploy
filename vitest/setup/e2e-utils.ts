@@ -34,6 +34,12 @@ export interface QueueBinding {
 	queueId?: string;
 }
 
+export interface WorkflowBinding {
+	bindingName: string;
+	workflowName: string;
+	workflowId?: string;
+}
+
 export interface TestDatabaseConfig {
 	organizationId: string;
 	projectId: string;
@@ -47,6 +53,7 @@ export interface TestDatabaseConfig {
 	commitSha?: string;
 	dbBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
+	workflowBindings?: WorkflowBinding[];
 }
 
 export interface E2ETestContext {
@@ -236,6 +243,37 @@ export async function setupTestDatabase(
 				.onConflictDoNothing();
 		}
 	}
+
+	// Set up workflow bindings if configured
+	if (config.workflowBindings && config.workflowBindings.length > 0) {
+		for (const binding of config.workflowBindings) {
+			// Create the workflow if it doesn't exist
+			const workflowId = `${config.organizationId}-${binding.workflowName}`;
+			await db
+				.insert(tables.workflow)
+				.values({
+					id: workflowId,
+					name: binding.workflowName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store workflowId for cleanup
+			binding.workflowId = workflowId;
+
+			// Create the project workflow binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectWorkflowBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					workflowId: workflowId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
 }
 
 export async function updateOrganizationPlan(
@@ -284,6 +322,40 @@ export async function cleanupTestDatabase(
 					await db
 						.delete(tables.queue)
 						.where(eq(tables.queue.id, binding.queueId));
+				}
+			}
+		}
+
+		// Clean up workflow bindings
+		if (config.workflowBindings && config.workflowBindings.length > 0) {
+			for (const binding of config.workflowBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectWorkflowBinding)
+					.where(eq(tables.projectWorkflowBinding.id, bindingId));
+
+				if (binding.workflowId) {
+					// Clean up workflow executions and step executions first
+					const executions = await db.query.workflowExecution.findMany({
+						where: { workflowId: binding.workflowId },
+					});
+					for (const execution of executions) {
+						await db
+							.delete(tables.workflowStepExecution)
+							.where(
+								eq(
+									tables.workflowStepExecution.workflowExecutionId,
+									execution.id,
+								),
+							);
+					}
+					await db
+						.delete(tables.workflowExecution)
+						.where(eq(tables.workflowExecution.workflowId, binding.workflowId));
+
+					await db
+						.delete(tables.workflow)
+						.where(eq(tables.workflow.id, binding.workflowId));
 				}
 			}
 		}
@@ -390,6 +462,18 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
+	if (ployConfig?.workflow) {
+		ctx.testConfig.workflowBindings = Object.entries(ployConfig.workflow).map(
+			([bindingName, workflowName]) => ({
+				bindingName,
+				workflowName,
+			}),
+		);
+		console.log(
+			`Found workflow bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.workflowBindings)}`,
+		);
+	}
+
 	console.log("Starting internal service...");
 	ctx.internalProcess = startService({
 		filter: "internal",
@@ -421,8 +505,13 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[handler]",
 	});
 
-	// Start queue service if queue bindings are configured
-	if (ctx.testConfig.queueBindings && ctx.testConfig.queueBindings.length > 0) {
+	// Start queue service if queue or workflow bindings are configured
+	const hasQueueBindings =
+		ctx.testConfig.queueBindings && ctx.testConfig.queueBindings.length > 0;
+	const hasWorkflowBindings =
+		ctx.testConfig.workflowBindings &&
+		ctx.testConfig.workflowBindings.length > 0;
+	if (hasQueueBindings || hasWorkflowBindings) {
 		console.log("Starting queue service...");
 		ctx.queueProcess = startService({
 			filter: "queue",
