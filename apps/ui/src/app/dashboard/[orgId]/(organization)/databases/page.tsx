@@ -54,7 +54,7 @@ export default function OrganizationDatabases() {
 	);
 
 	// Fetch projects for the organization
-	const { data: projectsData } = api.useQuery(
+	const { data: projectsData, isLoading: isLoadingProjects } = api.useQuery(
 		"get",
 		"/orgs/{id}/projects",
 		{
@@ -127,6 +127,19 @@ export default function OrganizationDatabases() {
 		}
 	}, [databases, selectedDatabaseId]);
 
+	if (isLoadingProjects || isLoading) {
+		return (
+			<div className="flex flex-col">
+				<div className="flex-1 space-y-4 pt-6">
+					<h2 className="text-3xl font-bold tracking-tight">Databases</h2>
+					<div className="text-center py-8 text-muted-foreground">
+						Loading...
+					</div>
+				</div>
+			</div>
+		);
+	}
+
 	if (projects.length === 0) {
 		return (
 			<div className="flex flex-col">
@@ -143,19 +156,6 @@ export default function OrganizationDatabases() {
 							</CardDescription>
 						</CardHeader>
 					</Card>
-				</div>
-			</div>
-		);
-	}
-
-	if (isLoading) {
-		return (
-			<div className="flex flex-col">
-				<div className="flex-1 space-y-4 pt-6">
-					<h2 className="text-3xl font-bold tracking-tight">Databases</h2>
-					<div className="text-center py-8 text-muted-foreground">
-						Loading databases...
-					</div>
 				</div>
 			</div>
 		);
