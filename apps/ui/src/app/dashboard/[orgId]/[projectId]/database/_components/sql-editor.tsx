@@ -4,6 +4,7 @@ import { Loader2, Play, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { SqlResultsTable } from "@/components/dashboard/sql-results-table";
 import { Button } from "@/lib/components/button";
 import {
 	Card,
@@ -24,13 +25,21 @@ import {
 import { Textarea } from "@/lib/components/textarea";
 import { useApi } from "@/lib/fetch-client";
 
-import { SqlResultsTable } from "./sql-results-table";
-
-interface SqlEditorProps {
+interface ProjectSqlEditorProps {
+	mode: "project";
 	projectId: string;
 	bindingName: string;
 	organizationPlan: string;
 }
+
+interface OrgSqlEditorProps {
+	mode: "org";
+	orgId: string;
+	databaseId: string;
+	organizationPlan: string;
+}
+
+type SqlEditorProps = ProjectSqlEditorProps | OrgSqlEditorProps;
 
 interface QueryResult {
 	results: Record<string, unknown>[];
@@ -43,11 +52,7 @@ interface QueryResult {
 	error?: string;
 }
 
-export function SqlEditor({
-	projectId,
-	bindingName,
-	organizationPlan,
-}: SqlEditorProps) {
+export function SqlEditor(props: SqlEditorProps) {
 	const [query, setQuery] = useState("");
 	const [result, setResult] = useState<QueryResult | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -58,14 +63,33 @@ export function SqlEditor({
 
 	const api = useApi();
 
-	const executeMutation = api.useMutation(
+	// Project-level mutations
+	const projectExecuteMutation = api.useMutation(
 		"post",
 		"/projects/{id}/db/{bindingName}/query",
 	);
-	const generateMutation = api.useMutation(
+	const projectGenerateMutation = api.useMutation(
 		"post",
 		"/projects/{id}/db/{bindingName}/generate-query",
 	);
+
+	// Org-level mutations
+	const orgExecuteMutation = api.useMutation(
+		"post",
+		"/orgs/org/{orgId}/db/{databaseId}/query",
+	);
+	const orgGenerateMutation = api.useMutation(
+		"post",
+		"/orgs/org/{orgId}/db/{databaseId}/generate-query",
+	);
+
+	const isProjectMode = props.mode === "project";
+	const executeMutation = isProjectMode
+		? projectExecuteMutation
+		: orgExecuteMutation;
+	const generateMutation = isProjectMode
+		? projectGenerateMutation
+		: orgGenerateMutation;
 
 	const handleExecute = async () => {
 		if (!query.trim()) {
@@ -76,10 +100,22 @@ export function SqlEditor({
 		setResult(null);
 
 		try {
-			const response = await executeMutation.mutateAsync({
-				params: { path: { id: projectId, bindingName } },
-				body: { query },
-			});
+			let response;
+			if (props.mode === "project") {
+				response = await projectExecuteMutation.mutateAsync({
+					params: {
+						path: { id: props.projectId, bindingName: props.bindingName },
+					},
+					body: { query },
+				});
+			} else {
+				response = await orgExecuteMutation.mutateAsync({
+					params: {
+						path: { orgId: props.orgId, databaseId: props.databaseId },
+					},
+					body: { query },
+				});
+			}
 
 			setResult(response as QueryResult);
 		} catch (err) {
@@ -100,10 +136,22 @@ export function SqlEditor({
 		}
 
 		try {
-			const response = await generateMutation.mutateAsync({
-				params: { path: { id: projectId, bindingName } },
-				body: { prompt: aiPrompt },
-			});
+			let response;
+			if (props.mode === "project") {
+				response = await projectGenerateMutation.mutateAsync({
+					params: {
+						path: { id: props.projectId, bindingName: props.bindingName },
+					},
+					body: { prompt: aiPrompt },
+				});
+			} else {
+				response = await orgGenerateMutation.mutateAsync({
+					params: {
+						path: { orgId: props.orgId, databaseId: props.databaseId },
+					},
+					body: { prompt: aiPrompt },
+				});
+			}
 
 			// Set the generated query in the editor
 			setQuery(response.query);
@@ -132,7 +180,9 @@ export function SqlEditor({
 		}
 	};
 
-	const isPro = organizationPlan === "pro";
+	const isPro = props.organizationPlan === "pro";
+	// AI generation available in both modes now
+	const showAiButton = true;
 
 	return (
 		<div className="space-y-4">
@@ -145,64 +195,67 @@ export function SqlEditor({
 								Execute SQL queries against your database
 							</CardDescription>
 						</div>
-						<Dialog open={aiDialogOpen} onOpenChange={setAiDialogOpen}>
-							<DialogTrigger asChild>
-								<Button variant="outline" size="sm" disabled={!isPro}>
-									<Sparkles className="mr-2 h-4 w-4" />
-									Generate with AI
-									{!isPro && (
-										<span className="ml-2 text-xs text-muted-foreground">
-											(Pro)
-										</span>
-									)}
-								</Button>
-							</DialogTrigger>
-							<DialogContent className="sm:max-w-[500px]">
-								<DialogHeader>
-									<DialogTitle>Generate SQL Query</DialogTitle>
-									<DialogDescription>
-										Describe what you want to query in natural language. The AI
-										will generate a SQL query based on your database schema.
-									</DialogDescription>
-								</DialogHeader>
-								<div className="py-4">
-									<Textarea
-										value={aiPrompt}
-										onChange={(e) => setAiPrompt(e.target.value)}
-										onKeyDown={handleAiKeyDown}
-										placeholder="e.g., Show me the top 10 users by order count, including their email and total orders"
-										className="min-h-[100px]"
-									/>
-									<p className="mt-2 text-xs text-muted-foreground">
-										Press Cmd/Ctrl + Enter to generate
-									</p>
-								</div>
-								<DialogFooter>
-									<Button
-										variant="outline"
-										onClick={() => setAiDialogOpen(false)}
-									>
-										Cancel
-									</Button>
-									<Button
-										onClick={handleGenerateQuery}
-										disabled={generateMutation.isPending || !aiPrompt.trim()}
-									>
-										{generateMutation.isPending ? (
-											<>
-												<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-												Generating...
-											</>
-										) : (
-											<>
-												<Sparkles className="mr-2 h-4 w-4" />
-												Generate Query
-											</>
+						{showAiButton && (
+							<Dialog open={aiDialogOpen} onOpenChange={setAiDialogOpen}>
+								<DialogTrigger asChild>
+									<Button variant="outline" size="sm" disabled={!isPro}>
+										<Sparkles className="mr-2 h-4 w-4" />
+										Generate with AI
+										{!isPro && (
+											<span className="ml-2 text-xs text-muted-foreground">
+												(Pro)
+											</span>
 										)}
 									</Button>
-								</DialogFooter>
-							</DialogContent>
-						</Dialog>
+								</DialogTrigger>
+								<DialogContent className="sm:max-w-[500px]">
+									<DialogHeader>
+										<DialogTitle>Generate SQL Query</DialogTitle>
+										<DialogDescription>
+											Describe what you want to query in natural language. The
+											AI will generate a SQL query based on your database
+											schema.
+										</DialogDescription>
+									</DialogHeader>
+									<div className="py-4">
+										<Textarea
+											value={aiPrompt}
+											onChange={(e) => setAiPrompt(e.target.value)}
+											onKeyDown={handleAiKeyDown}
+											placeholder="e.g., Show me the top 10 users by order count, including their email and total orders"
+											className="min-h-[100px]"
+										/>
+										<p className="mt-2 text-xs text-muted-foreground">
+											Press Cmd/Ctrl + Enter to generate
+										</p>
+									</div>
+									<DialogFooter>
+										<Button
+											variant="outline"
+											onClick={() => setAiDialogOpen(false)}
+										>
+											Cancel
+										</Button>
+										<Button
+											onClick={handleGenerateQuery}
+											disabled={generateMutation.isPending || !aiPrompt.trim()}
+										>
+											{generateMutation.isPending ? (
+												<>
+													<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+													Generating...
+												</>
+											) : (
+												<>
+													<Sparkles className="mr-2 h-4 w-4" />
+													Generate Query
+												</>
+											)}
+										</Button>
+									</DialogFooter>
+								</DialogContent>
+							</Dialog>
+						)}
 					</div>
 				</CardHeader>
 				<CardContent className="space-y-4">

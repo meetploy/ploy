@@ -49,3 +49,4 @@ routes.route("/billing", billing);
 routes.route("/projects", dbRoutes);
 routes.route("/projects", queueRoutes);
 routes.route("/projects", workflowRoutes);
+routes.route("/orgs", dbRoutes);

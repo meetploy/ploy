@@ -135,6 +135,11 @@ const ORGANIZATION_NAVIGATION = [
 		label: "Team",
 		icon: Users,
 	},
+	{
+		href: "databases",
+		label: "Databases",
+		icon: Database,
+	},
 ] as const;
 
 const ORGANIZATION_SETTINGS = [
