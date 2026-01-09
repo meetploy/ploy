@@ -1,0 +1,414 @@
+import { Decimal } from "decimal.js";
+import { eq } from "drizzle-orm";
+import { Hono } from "hono";
+
+import {
+	db,
+	tables,
+	WorkflowExecutionStatus,
+	WorkflowStepExecutionStatus,
+} from "@meetploy/db";
+import { logger } from "@meetploy/logger";
+
+// Workflow pricing constants
+const WORKFLOW_EXECUTION_RATE = new Decimal("0.00001"); // $10 / 1M executions
+
+function calculateWorkflowPrice(executionCount: number): string {
+	return WORKFLOW_EXECUTION_RATE.mul(executionCount).toString();
+}
+
+function generateIdempotencyKey(executionId: string, stepName: string): string {
+	return `${executionId}:${stepName}`;
+}
+
+// Workflow request types
+interface TriggerWorkflowRequest {
+	workflowId: string;
+	organizationId: string;
+	sourceProjectId?: string;
+	workflowName: string;
+	input: unknown;
+	deploymentHost?: string;
+}
+
+interface CompleteStepRequest {
+	executionId: string;
+	stepName: string;
+	output: unknown;
+	durationMs?: number;
+}
+
+interface FailStepRequest {
+	executionId: string;
+	stepName: string;
+	error: string;
+	durationMs?: number;
+}
+
+interface GetExecutionRequest {
+	executionId: string;
+}
+
+async function logWorkflowUsage(
+	organizationId: string,
+	workflowId: string,
+	executionCount: number,
+	stepCount: number,
+	metadata?: Record<string, unknown>,
+): Promise<void> {
+	try {
+		const price = calculateWorkflowPrice(executionCount);
+		await db.insert(tables.workflowUsageLog).values({
+			organizationId,
+			workflowId,
+			executionCount,
+			stepCount,
+			price,
+			metadata,
+		});
+	} catch (error) {
+		logger.warn("Failed to log workflow usage", {
+			organizationId,
+			workflowId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
+export const workflowRoutes = new Hono();
+
+// Trigger a new workflow execution
+workflowRoutes.post("/trigger", async (c) => {
+	try {
+		const req: TriggerWorkflowRequest = await c.req.json();
+
+		const [execution] = await db
+			.insert(tables.workflowExecution)
+			.values({
+				workflowId: req.workflowId,
+				sourceProjectId: req.sourceProjectId,
+				workflowName: req.workflowName,
+				deploymentHost: req.deploymentHost,
+				input: req.input,
+				status: WorkflowExecutionStatus.PENDING,
+			})
+			.returning();
+
+		await logWorkflowUsage(req.organizationId, req.workflowId, 1, 0, {
+			operation: "trigger",
+			workflowName: req.workflowName,
+		});
+
+		return c.json({
+			success: true,
+			executionId: execution.id,
+		});
+	} catch (error) {
+		logger.error("Failed to trigger workflow", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			500,
+		);
+	}
+});
+
+// Get workflow execution status
+workflowRoutes.post("/status", async (c) => {
+	try {
+		const req: GetExecutionRequest = await c.req.json();
+
+		const execution = await db.query.workflowExecution.findFirst({
+			where: { id: req.executionId },
+			with: {
+				stepExecutions: {
+					orderBy: (s, { asc }) => asc(s.stepIndex),
+				},
+			},
+		});
+
+		if (!execution) {
+			return c.json({ success: false, error: "Execution not found" }, 404);
+		}
+
+		return c.json({
+			success: true,
+			execution: {
+				id: execution.id,
+				workflowName: execution.workflowName,
+				status: execution.status,
+				input: execution.input,
+				output: execution.output,
+				error: execution.errorMessage,
+				startedAt: execution.startedAt,
+				completedAt: execution.completedAt,
+				steps: execution.stepExecutions.map((s) => ({
+					stepName: s.stepName,
+					stepIndex: s.stepIndex,
+					status: s.status,
+					output: s.output,
+					error: s.errorMessage,
+					durationMs: s.durationMs,
+				})),
+			},
+		});
+	} catch (error) {
+		logger.error("Failed to get workflow status", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			500,
+		);
+	}
+});
+
+// Start a step (called by handler runtime)
+workflowRoutes.post("/step/start", async (c) => {
+	try {
+		const req: { executionId: string; stepName: string; stepIndex: number } =
+			await c.req.json();
+
+		const idempotencyKey = generateIdempotencyKey(
+			req.executionId,
+			req.stepName,
+		);
+
+		// Check if step already exists (idempotency)
+		const existingStep = await db.query.workflowStepExecution.findFirst({
+			where: {
+				idempotencyKey,
+			},
+		});
+
+		if (existingStep) {
+			// Return existing step state for idempotency
+			return c.json({
+				success: true,
+				stepId: existingStep.id,
+				status: existingStep.status,
+				output: existingStep.output,
+				alreadyCompleted:
+					existingStep.status === WorkflowStepExecutionStatus.COMPLETED,
+			});
+		}
+
+		// Update execution to running if not already
+		await db
+			.update(tables.workflowExecution)
+			.set({
+				status: WorkflowExecutionStatus.RUNNING,
+				startedAt: new Date(),
+			})
+			.where(eq(tables.workflowExecution.id, req.executionId));
+
+		// Create step record
+		const [step] = await db
+			.insert(tables.workflowStepExecution)
+			.values({
+				workflowExecutionId: req.executionId,
+				stepName: req.stepName,
+				stepIndex: req.stepIndex,
+				status: WorkflowStepExecutionStatus.RUNNING,
+				idempotencyKey,
+			})
+			.returning();
+
+		return c.json({
+			success: true,
+			stepId: step.id,
+			status: step.status,
+			alreadyCompleted: false,
+		});
+	} catch (error) {
+		logger.error("Failed to start step", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			500,
+		);
+	}
+});
+
+// Complete a step
+workflowRoutes.post("/step/complete", async (c) => {
+	try {
+		const req: CompleteStepRequest = await c.req.json();
+
+		const idempotencyKey = generateIdempotencyKey(
+			req.executionId,
+			req.stepName,
+		);
+
+		await db
+			.update(tables.workflowStepExecution)
+			.set({
+				status: WorkflowStepExecutionStatus.COMPLETED,
+				output: req.output,
+				durationMs: req.durationMs,
+			})
+			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
+
+		return c.json({ success: true });
+	} catch (error) {
+		logger.error("Failed to complete step", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			500,
+		);
+	}
+});
+
+// Fail a step
+workflowRoutes.post("/step/fail", async (c) => {
+	try {
+		const req: FailStepRequest = await c.req.json();
+
+		const idempotencyKey = generateIdempotencyKey(
+			req.executionId,
+			req.stepName,
+		);
+
+		await db
+			.update(tables.workflowStepExecution)
+			.set({
+				status: WorkflowStepExecutionStatus.FAILED,
+				errorMessage: req.error,
+				durationMs: req.durationMs,
+			})
+			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
+
+		return c.json({ success: true });
+	} catch (error) {
+		logger.error("Failed to fail step", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			500,
+		);
+	}
+});
+
+// Complete workflow execution
+workflowRoutes.post("/complete", async (c) => {
+	try {
+		const req: { executionId: string; output: unknown } = await c.req.json();
+
+		await db
+			.update(tables.workflowExecution)
+			.set({
+				status: WorkflowExecutionStatus.COMPLETED,
+				output: req.output,
+				completedAt: new Date(),
+			})
+			.where(eq(tables.workflowExecution.id, req.executionId));
+
+		return c.json({ success: true });
+	} catch (error) {
+		logger.error("Failed to complete workflow", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			500,
+		);
+	}
+});
+
+// Fail workflow execution
+workflowRoutes.post("/fail", async (c) => {
+	try {
+		const req: { executionId: string; error: string } = await c.req.json();
+
+		await db
+			.update(tables.workflowExecution)
+			.set({
+				status: WorkflowExecutionStatus.FAILED,
+				errorMessage: req.error,
+				completedAt: new Date(),
+			})
+			.where(eq(tables.workflowExecution.id, req.executionId));
+
+		return c.json({ success: true });
+	} catch (error) {
+		logger.error("Failed to fail workflow", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			500,
+		);
+	}
+});
+
+// Cancel workflow execution
+workflowRoutes.post("/cancel", async (c) => {
+	try {
+		const req: { executionId: string } = await c.req.json();
+
+		const execution = await db.query.workflowExecution.findFirst({
+			where: { id: req.executionId },
+		});
+
+		if (!execution) {
+			return c.json({ success: false, error: "Execution not found" }, 404);
+		}
+
+		if (
+			execution.status === WorkflowExecutionStatus.COMPLETED ||
+			execution.status === WorkflowExecutionStatus.FAILED
+		) {
+			return c.json({
+				success: false,
+				error: "Cannot cancel completed or failed workflow",
+			});
+		}
+
+		await db
+			.update(tables.workflowExecution)
+			.set({
+				status: WorkflowExecutionStatus.CANCELLED,
+				completedAt: new Date(),
+			})
+			.where(eq(tables.workflowExecution.id, req.executionId));
+
+		return c.json({ success: true });
+	} catch (error) {
+		logger.error("Failed to cancel workflow", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			500,
+		);
+	}
+});
