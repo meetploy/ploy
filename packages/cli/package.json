@@ -2,6 +2,11 @@
 	"name": "@meetploy/cli",
 	"version": "0.0.0",
 	"private": false,
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/polarlightsllc/ploy.git",
+		"directory": "packages/cli"
+	},
 	"license": "SEE LICENSE IN ../../LICENSE",
 	"type": "module",
 	"exports": {
