@@ -612,12 +612,12 @@ export default defineCloudflareConfig({});
 
 			const addCommand =
 				packageManager.name === "npm"
-					? "npm install --save-dev @opennextjs/cloudflare@1.14.7 wrangler@4.45.1"
+					? "npm install --save-dev @opennextjs/cloudflare@1.14.8 wrangler@4.53.0"
 					: packageManager.name === "yarn"
-						? "yarn add -D @opennextjs/cloudflare@1.14.7 wrangler@4.45.1"
+						? "yarn add -D @opennextjs/cloudflare@1.14.8 wrangler@4.53.0"
 						: isPnpmWorkspace
-							? "pnpm add -w -D @opennextjs/cloudflare@1.14.7 wrangler@4.45.1"
-							: "pnpm add -D @opennextjs/cloudflare@1.14.7 wrangler@4.45.1";
+							? "pnpm add -w -D @opennextjs/cloudflare@1.14.8 wrangler@4.53.0"
+							: "pnpm add -D @opennextjs/cloudflare@1.14.8 wrangler@4.53.0";
 
 			if (deploymentId) {
 				await addLogEntry(
@@ -722,12 +722,12 @@ export default defineCloudflareConfig({});
 
 				const addCommand =
 					packageManager.name === "npm"
-						? "npm install --save-dev wrangler@4.45.1"
+						? "npm install --save-dev wrangler@4.53.0"
 						: packageManager.name === "yarn"
-							? "yarn add -D wrangler@4.45.1"
+							? "yarn add -D wrangler@4.53.0"
 							: isPnpmWorkspace
-								? "pnpm add -w -D wrangler@4.45.1"
-								: "pnpm add -D wrangler@4.45.1";
+								? "pnpm add -w -D wrangler@4.53.0"
+								: "pnpm add -D wrangler@4.53.0";
 
 				if (deploymentId) {
 					await addLogEntry(
@@ -819,12 +819,12 @@ export default defineCloudflareConfig({});
 
 					const addCommand =
 						packageManager.name === "npm"
-							? "npm install --save-dev wrangler@4.45.1"
+							? "npm install --save-dev wrangler@4.53.0"
 							: packageManager.name === "yarn"
-								? "yarn add -D wrangler@4.45.1"
+								? "yarn add -D wrangler@4.53.0"
 								: isPnpmWorkspace
-									? "pnpm add -w -D wrangler@4.45.1"
-									: "pnpm add -D wrangler@4.45.1";
+									? "pnpm add -w -D wrangler@4.53.0"
+									: "pnpm add -D wrangler@4.53.0";
 
 					if (deploymentId) {
 						await addLogEntry(
@@ -957,94 +957,83 @@ async function buildNextJsProject(
 		deploymentId,
 	} = options;
 
-	// Run next build first (or custom build command if provided)
-	const nextBuildCommand = customBuildCommand
-		? customBuildCommand
-		: packageManager.name === "npm"
-			? "npx next build"
-			: packageManager.name === "yarn"
-				? "yarn next build"
-				: "pnpm next build";
+	// Only run custom build command separately if provided
+	// Otherwise, let opennextjs-cloudflare handle the entire Next.js build
+	// to avoid path computation issues in monorepos
+	if (customBuildCommand) {
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`Running custom build command: ${customBuildCommand}...`,
+			);
+		}
 
-	if (deploymentId) {
-		await addLogEntry(
-			deploymentId,
-			DeploymentLogLevel.INFO,
-			customBuildCommand
-				? `Running custom build command: ${customBuildCommand}...`
-				: "Running next build...",
-		);
-	}
-
-	logger.info(
-		customBuildCommand ? "Running custom build command" : "Running next build",
-		{
+		logger.info("Running custom build command", {
 			packageManager: packageManager.name,
-			buildCommand: nextBuildCommand,
+			buildCommand: customBuildCommand,
 			buildCommandDir,
-		},
-	);
+		});
 
-	const nextBuildStartTime = Date.now();
-	const nextBuildResult = await execStream(nextBuildCommand, {
-		cwd: buildCommandDir,
-		env: {
-			...(environmentVariables || {}),
-			NODE_ENV: "production",
-		},
-		deploymentId,
-		command: nextBuildCommand,
-	});
-
-	if (nextBuildResult.exitCode !== 0) {
-		throw new Error(
-			`${customBuildCommand ? "Custom build" : "Next build"} failed: ${nextBuildResult.stderr}`,
-		);
-	}
-
-	const nextBuildDuration = Date.now() - nextBuildStartTime;
-	logger.info(
-		customBuildCommand ? "Custom build completed" : "Next build completed",
-	);
-
-	if (deploymentId) {
-		await addLogEntry(
+		const customBuildStartTime = Date.now();
+		const customBuildResult = await execStream(customBuildCommand, {
+			cwd: buildCommandDir,
+			env: {
+				...(environmentVariables || {}),
+				NODE_ENV: "production",
+			},
 			deploymentId,
-			DeploymentLogLevel.INFO,
-			`${customBuildCommand ? "Custom build" : "Next build"} completed in ${nextBuildDuration}ms`,
-			nextBuildCommand,
-		);
-	}
+			command: customBuildCommand,
+		});
 
-	// Log .next directory size
-	const duCommand = "du -sh .next";
-	const duResult = await execStream(duCommand, {
-		cwd: workingDir,
-		deploymentId,
-		command: duCommand,
-	});
+		if (customBuildResult.exitCode !== 0) {
+			throw new Error(`Custom build failed: ${customBuildResult.stderr}`);
+		}
 
-	if (duResult.exitCode === 0) {
-		const sizeOutput = duResult.stdout.trim();
-		logger.info(".next directory size", { size: sizeOutput });
+		const customBuildDuration = Date.now() - customBuildStartTime;
+		logger.info("Custom build completed");
 
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
 				DeploymentLogLevel.INFO,
-				`.next directory size: ${sizeOutput}`,
-				duCommand,
+				`Custom build completed in ${customBuildDuration}ms`,
+				customBuildCommand,
 			);
+		}
+
+		// Log .next directory size
+		const duCommand = "du -sh .next";
+		const duResult = await execStream(duCommand, {
+			cwd: workingDir,
+			deploymentId,
+			command: duCommand,
+		});
+
+		if (duResult.exitCode === 0) {
+			const sizeOutput = duResult.stdout.trim();
+			logger.info(".next directory size", { size: sizeOutput });
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					`.next directory size: ${sizeOutput}`,
+					duCommand,
+				);
+			}
 		}
 	}
 
 	// Determine the command to run opennextjs-cloudflare build
+	// Only skip Next.js build if we already ran a custom build command
+	const skipNextBuild = customBuildCommand ? " --skipNextBuild" : "";
 	const buildCommand =
 		packageManager.name === "npm"
-			? "npx opennextjs-cloudflare build --skipNextBuild"
+			? `npx opennextjs-cloudflare build${skipNextBuild}`
 			: packageManager.name === "yarn"
-				? "yarn opennextjs-cloudflare build --skipNextBuild"
-				: "pnpm opennextjs-cloudflare build --skipNextBuild";
+				? `yarn opennextjs-cloudflare build${skipNextBuild}`
+				: `pnpm opennextjs-cloudflare build${skipNextBuild}`;
 
 	if (deploymentId) {
 		await addLogEntry(

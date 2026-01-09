@@ -4,7 +4,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "fumadocs-mdx && next build && mkdir -p .next/static && cp -r .next/static .next/standalone/ && test -d public && cp -r public .next/standalone/ || true",
+		"build": "fumadocs-mdx && next build && mkdir -p .next/standalone/examples/next-fumadocs/.next/static && cp -r .next/static .next/standalone/examples/next-fumadocs/.next/ && test -d public && cp -r public .next/standalone/examples/next-fumadocs/ || true",
 		"dev": "next dev --turbo --port 3005",
 		"postinstall": "fumadocs-mdx || true",
 		"start": "next start -H 0.0.0.0"
@@ -20,7 +20,7 @@
 		"shiki": "3.13.0"
 	},
 	"devDependencies": {
-		"@opennextjs/cloudflare": "1.14.7",
+		"@opennextjs/cloudflare": "1.14.8",
 		"@tailwindcss/postcss": "4.1.12",
 		"@types/mdx": "2.0.13",
 		"@types/node": "22.15.30",
@@ -28,6 +28,6 @@
 		"@types/react-dom": "19.1.9",
 		"tailwindcss": "4.1.12",
 		"typescript": "5.8.3",
-		"wrangler": "4.45.1"
+		"wrangler": "4.53.0"
 	}
 }
