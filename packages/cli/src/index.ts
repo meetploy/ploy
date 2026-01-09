@@ -26,5 +26,6 @@ if (command === "dev") {
 	console.error(`Unknown command: ${command}`);
 	console.error("\nAvailable commands:");
 	console.error("  dev    Start development server using wrangler");
+
 	process.exit(1);
 }
