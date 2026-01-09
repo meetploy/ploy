@@ -1,8 +1,98 @@
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import { migrate } from "drizzle-orm/d1/migrator";
+import { sql } from "drizzle-orm/sql";
 
+import migration0000 from "./migrations/0000_mute_calypso.sql";
+import journal from "./migrations/meta/_journal.json";
 import { users } from "./schema.js";
+
+// Import migration files directly as text modules
+// These are bundled by wrangler with find_additional_modules and rules
+
+// Map of migration files by tag
+const migrations: Record<string, string> = {
+	"0000_mute_calypso": migration0000,
+};
+
+// Custom migration function that works with imported text modules
+// instead of fs.readFileSync (which doesn't work with dynamic worker loader)
+async function runMigrations(db: ReturnType<typeof drizzle>) {
+	const migrationsTable = "__drizzle_migrations";
+
+	// Create migrations table if not exists
+	await db.run(sql`
+		CREATE TABLE IF NOT EXISTS ${sql.identifier(migrationsTable)} (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			hash TEXT NOT NULL,
+			created_at INTEGER
+		)
+	`);
+
+	// Get last applied migration
+	const dbMigrations = await db
+		.select()
+		.from(sql`${sql.identifier(migrationsTable)}`)
+		.orderBy(sql`created_at DESC`)
+		.limit(1);
+
+	const lastDbMigration = dbMigrations[0] as
+		| { id: number; hash: string; created_at: number }
+		| undefined;
+
+	const stmts: ReturnType<typeof db.run>[] = [];
+
+	for (const entry of (journal as { entries: JournalEntry[] }).entries) {
+		// Skip if already applied
+		if (lastDbMigration && lastDbMigration.created_at >= entry.when) {
+			continue;
+		}
+
+		const migrationSql = migrations[entry.tag];
+		if (!migrationSql) {
+			throw new Error(`Migration file not found for tag: ${entry.tag}`);
+		}
+
+		// Split by statement breakpoint and execute each statement
+		const statements = migrationSql.split("--> statement-breakpoint");
+		for (const stmt of statements) {
+			const trimmed = stmt.trim();
+			if (trimmed) {
+				stmts.push(db.run(sql.raw(trimmed)));
+			}
+		}
+
+		// Record the migration
+		const hash = await hashString(migrationSql);
+		stmts.push(
+			db.run(
+				sql`INSERT INTO ${sql.identifier(migrationsTable)} (hash, created_at) VALUES (${hash}, ${entry.when})`,
+			),
+		);
+	}
+
+	if (stmts.length > 0) {
+		// Execute all statements in order
+		for (const stmt of stmts) {
+			await stmt;
+		}
+	}
+}
+
+interface JournalEntry {
+	idx: number;
+	version: string;
+	when: number;
+	tag: string;
+	breakpoints: boolean;
+}
+
+async function hashString(str: string): Promise<string> {
+	const encoder = new TextEncoder();
+	const data = encoder.encode(str);
+	const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+	const hashArray = Array.from(new Uint8Array(hashBuffer));
+	return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export default {
 	async fetch(request: Request, env: { DB: D1Database }): Promise<Response> {
@@ -11,10 +101,7 @@ export default {
 
 		// Initialize database by running migrations
 		if (url.pathname === "/init") {
-			// Run migrations from the bundled /bundle directory
-			// Wrangler bundles migrations/*.sql and migrations/*.json as Text modules
-			// which are available at /bundle/migrations/ via the Workers VFS
-			await migrate(db, { migrationsFolder: "/bundle/migrations" });
+			await runMigrations(db);
 
 			return new Response(
 				JSON.stringify({

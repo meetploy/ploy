@@ -3,5 +3,12 @@
 	"name": "worker",
 	"main": "index.ts",
 	"compatibility_flags": ["nodejs_compat"],
-	"compatibility_date": "2025-04-02"
+	"compatibility_date": "2025-04-02",
+	"rules": [
+		{
+			"type": "Text",
+			"globs": ["**/*.sql"],
+			"fallthrough": true
+		}
+	]
 }
