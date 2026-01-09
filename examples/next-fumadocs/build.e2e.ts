@@ -1,4 +1,4 @@
-import { access, readFile, rm } from "fs/promises";
+import { readFile, rm } from "fs/promises";
 import { join } from "path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -41,10 +41,7 @@ describe("next-fumadocs build", () => {
 		expect(result.success).toBe(true);
 		expect(result.outputDir).toBe(ctx.distDir);
 
-		await expect(access(result.outputDir)).resolves.toBeUndefined();
-
 		const workerPath = join(result.outputDir, "worker.js");
-		await expect(access(workerPath)).resolves.toBeUndefined();
 
 		const content = await readFile(workerPath, "utf-8");
 		expect(content).toContain("next");
