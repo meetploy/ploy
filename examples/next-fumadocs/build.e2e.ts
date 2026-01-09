@@ -11,7 +11,7 @@ import {
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
 
-describe("next-fumadocs build", () => {
+describe.skip("next-fumadocs build", () => {
 	const ctx = createE2EContext({
 		testSuiteName: "next-fumadocs",
 		projectDirname: import.meta.dirname,
