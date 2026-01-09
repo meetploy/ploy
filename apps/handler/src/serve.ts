@@ -133,7 +133,11 @@ const DB_RUNTIME_CODE = `export function initializeDB(databaseId, organizationId
 }`;
 
 // Queue runtime code bundled as a constant
-const QUEUE_RUNTIME_CODE = `export function initializeQueue(queueId, organizationId, sourceProjectId, serviceUrl) {
+const QUEUE_RUNTIME_CODE = `
+let __queueDeploymentHost = null;
+export function __setQueueDeploymentHost(host) { __queueDeploymentHost = host; }
+
+export function initializeQueue(queueId, organizationId, sourceProjectId, serviceUrl) {
 	return {
 		async send(payload, options) {
 			const response = await fetch(serviceUrl + "queue/send", {
@@ -143,6 +147,7 @@ const QUEUE_RUNTIME_CODE = `export function initializeQueue(queueId, organizatio
 					queueId,
 					organizationId,
 					sourceProjectId,
+					deploymentHost: __queueDeploymentHost,
 					payload,
 					delaySeconds: options?.delaySeconds,
 				}),
@@ -161,6 +166,7 @@ const QUEUE_RUNTIME_CODE = `export function initializeQueue(queueId, organizatio
 					queueId,
 					organizationId,
 					sourceProjectId,
+					deploymentHost: __queueDeploymentHost,
 					messages,
 				}),
 			});
@@ -174,7 +180,11 @@ const QUEUE_RUNTIME_CODE = `export function initializeQueue(queueId, organizatio
 }`;
 
 // Workflow runtime code bundled as a constant
-const WORKFLOW_RUNTIME_CODE = `export function initializeWorkflow(workflowId, workflowName, organizationId, sourceProjectId, serviceUrl) {
+const WORKFLOW_RUNTIME_CODE = `
+let __currentDeploymentHost = null;
+export function __setDeploymentHost(host) { __currentDeploymentHost = host; }
+
+export function initializeWorkflow(workflowId, workflowName, organizationId, sourceProjectId, serviceUrl) {
 	return {
 		async trigger(input) {
 			const response = await fetch(serviceUrl + "workflow/trigger", {
@@ -186,6 +196,7 @@ const WORKFLOW_RUNTIME_CODE = `export function initializeWorkflow(workflowId, wo
 					sourceProjectId,
 					workflowName,
 					input,
+					deploymentHost: __currentDeploymentHost,
 				}),
 			});
 			if (!response.ok) {
@@ -220,6 +231,89 @@ const WORKFLOW_RUNTIME_CODE = `export function initializeWorkflow(workflowId, wo
 			return await response.json();
 		},
 	};
+}
+
+function createStepContext(executionId, serviceUrl) {
+	let stepIndex = 0;
+	return {
+		async run(stepName, fn, options) {
+			const currentStepIndex = stepIndex++;
+			const maxRetries = options?.retries ?? 0;
+			const startResponse = await fetch(serviceUrl + "workflow/step/start", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex }),
+			});
+			if (!startResponse.ok) {
+				throw new Error("Failed to start step: " + await startResponse.text());
+			}
+			const startResult = await startResponse.json();
+			if (startResult.alreadyCompleted) {
+				return startResult.output;
+			}
+			const startTime = Date.now();
+			let lastError = null;
+			for (let attempt = 0; attempt <= maxRetries; attempt++) {
+				try {
+					const result = await fn();
+					const durationMs = Date.now() - startTime;
+					await fetch(serviceUrl + "workflow/step/complete", {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({ executionId, stepName, output: result, durationMs }),
+					});
+					return result;
+				} catch (error) {
+					lastError = error instanceof Error ? error : new Error(String(error));
+					if (attempt < maxRetries) {
+						await new Promise(resolve => setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt), 30000)));
+					}
+				}
+			}
+			const durationMs = Date.now() - startTime;
+			await fetch(serviceUrl + "workflow/step/fail", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId, stepName, error: lastError?.message || "Step execution failed", durationMs }),
+			});
+			throw lastError;
+		},
+		async sleep(durationMs) {
+			const stepName = "__sleep_" + stepIndex++;
+			await fetch(serviceUrl + "workflow/step/start", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1 }),
+			});
+			await new Promise(resolve => setTimeout(resolve, durationMs));
+			await fetch(serviceUrl + "workflow/step/complete", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId, stepName, output: { sleptMs: durationMs }, durationMs }),
+			});
+		},
+	};
+}
+
+export async function executeWorkflow(executionId, workflowFn, input, env, serviceUrl) {
+	const step = createStepContext(executionId, serviceUrl);
+	const context = { input, env, step };
+	try {
+		const output = await workflowFn(context);
+		await fetch(serviceUrl + "workflow/complete", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ executionId, output }),
+		});
+		return output;
+	} catch (error) {
+		await fetch(serviceUrl + "workflow/fail", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ executionId, error: error instanceof Error ? error.message : String(error) }),
+		});
+		throw error;
+	}
 }`;
 
 interface CachedValue<T> {
@@ -333,7 +427,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 	// Queue bindings
 	if (config.queueBindings.length > 0) {
 		imports.push(
-			'import { initializeQueue } from "./__ploy_runtime/queue-runtime.js";',
+			'import { initializeQueue, __setQueueDeploymentHost } from "./__ploy_runtime/queue-runtime.js";',
 		);
 		for (const b of config.queueBindings) {
 			initializations.push(
@@ -348,7 +442,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 	// Workflow bindings
 	if (config.workflowBindings.length > 0) {
 		imports.push(
-			'import { initializeWorkflow } from "./__ploy_runtime/workflow-runtime.js";',
+			'import { initializeWorkflow, executeWorkflow, __setDeploymentHost } from "./__ploy_runtime/workflow-runtime.js";',
 		);
 		for (const b of config.workflowBindings) {
 			initializations.push(
@@ -360,6 +454,77 @@ function generateWrapperCode(config: WrapperConfig): string {
 		}
 	}
 
+	// Build queue message delivery handler if there are queue bindings
+	const queueMessageHandler =
+		config.queueBindings.length > 0
+			? `
+		// Handle internal queue message delivery requests
+		const queueMessageId = request.headers.get("X-Ploy-Queue-Message");
+		const queueName = request.headers.get("X-Ploy-Queue-Name");
+		if (queueMessageId && queueName && userWorkerModule.message) {
+			try {
+				const body = await request.json();
+				const event = {
+					id: queueMessageId,
+					queueName: queueName,
+					payload: body.payload,
+					attempt: body.attempt || 1,
+					timestamp: new Date(body.timestamp || Date.now()),
+				};
+				await userWorkerModule.message(event);
+				return new Response(JSON.stringify({ success: true }), {
+					headers: { "Content-Type": "application/json" },
+				});
+			} catch (error) {
+				return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+		}`
+			: "";
+
+	// Build workflow execution handler if there are workflow bindings
+	const workflowExecutionHandler =
+		config.workflowBindings.length > 0
+			? `
+		// Handle internal workflow execution requests
+		const workflowExecutionId = request.headers.get("X-Ploy-Workflow-Execute");
+		const workflowName = request.headers.get("X-Ploy-Workflow-Name");
+		if (workflowExecutionId && workflowName && userWorkerModule.workflows) {
+			const workflowFn = userWorkerModule.workflows[workflowName];
+			if (!workflowFn) {
+				return new Response(JSON.stringify({ success: false, error: "Workflow not found: " + workflowName }), {
+					status: 404,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			try {
+				const body = await request.json();
+				const input = body.input;
+				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, env, "http://queue/");
+				return new Response(JSON.stringify({ success: true, output }), {
+					headers: { "Content-Type": "application/json" },
+				});
+			} catch (error) {
+				return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+		}`
+			: "";
+
+	// Set deployment host for queue and workflow triggers (prefer Host header for internal routing)
+	const setQueueHostCall =
+		config.queueBindings.length > 0
+			? `__setQueueDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
+			: "";
+	const setWorkflowHostCall =
+		config.workflowBindings.length > 0
+			? `__setDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
+			: "";
+
 	return `
 ${imports.join("\n")}
 import userWorkerModule from "./${config.workerKey}";
@@ -368,7 +533,11 @@ ${initializations.join("\n")}
 
 export default {
 	async fetch(request, env, ctx) {
+		${setQueueHostCall}
+		${setWorkflowHostCall}
 		${envInjections.join("\n\t\t")}
+		${queueMessageHandler}
+		${workflowExecutionHandler}
 		return await userWorkerModule.fetch(request, env, ctx);
 	}
 };
@@ -380,7 +549,16 @@ export default {
 	async fetch(event: Request, env: Env, _ctx: unknown): Promise<Response> {
 		const url = new URL(event.url);
 		const pathname = decodeURIComponent(url.pathname);
-		const host = url.hostname;
+		// For internal routing (e.g., workflow execution), use X-Ploy-Host header
+		// This is needed because Node.js fetch may not allow setting the Host header
+		const ployHostHeader = event.headers.get("X-Ploy-Host");
+		const hostHeader = event.headers.get("Host");
+		const urlHost = url.hostname;
+		const host = ployHostHeader
+			? ployHostHeader.split(":")[0]
+			: urlHost.startsWith("localhost") && hostHeader
+				? hostHeader.split(":")[0]
+				: urlHost;
 
 		if (host.startsWith("localhost")) {
 			if (pathname === "/") {

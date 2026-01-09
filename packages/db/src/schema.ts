@@ -1003,6 +1003,8 @@ export const queueMessage = pgTable(
 		sourceProjectId: text().references(() => project.id, {
 			onDelete: "set null",
 		}),
+		// Host where the message consumer should run (e.g., "my-project.ploy.dev")
+		deploymentHost: text(),
 		payload: jsonb().notNull(),
 		status: messageStatusEnum().notNull().default(MessageStatus.PENDING),
 		visibleAt: timestamp().notNull().defaultNow(),
@@ -1054,6 +1056,8 @@ export const workflowExecution = pgTable(
 			onDelete: "set null",
 		}),
 		workflowName: text().notNull(),
+		// Host where the workflow should be executed (e.g., "my-project.ploy.dev")
+		deploymentHost: text(),
 		status: workflowExecutionStatusEnum()
 			.notNull()
 			.default(WorkflowExecutionStatus.PENDING),

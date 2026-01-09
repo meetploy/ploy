@@ -5,12 +5,36 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { buildFromDirectory } from "../../apps/builder/src/services/build.js";
 import { uploadToS3 } from "../../apps/builder/src/services/upload.js";
-import { db } from "../../packages/db/src/index.js";
+import { db, WorkflowExecutionStatus } from "../../packages/db/src/index.js";
 import {
 	createE2EContext,
 	setupE2EServices,
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
+
+// Helper to wait for workflow completion
+async function waitForWorkflowCompletion(
+	executionId: string,
+	timeoutMs = 30000,
+): Promise<typeof db.query.workflowExecution.$inferSelect | null> {
+	const startTime = Date.now();
+	while (Date.now() - startTime < timeoutMs) {
+		const execution = await db.query.workflowExecution.findFirst({
+			where: { id: executionId },
+		});
+		if (
+			execution &&
+			(execution.status === WorkflowExecutionStatus.COMPLETED ||
+				execution.status === WorkflowExecutionStatus.FAILED)
+		) {
+			return execution;
+		}
+		await new Promise((resolve) => {
+			setTimeout(resolve, 500);
+		});
+	}
+	return null;
+}
 
 describe("workflow-simple build", () => {
 	const ctx = createE2EContext({
@@ -138,4 +162,46 @@ describe("workflow-simple build", () => {
 		expect(execution).toBeDefined();
 		expect(execution?.status).toBe("cancelled");
 	}, 30000);
+
+	test("workflow executes and completes with steps", async () => {
+		// Trigger a workflow
+		const triggerResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/trigger`,
+		);
+		expect(triggerResponse.status).toBe(200);
+		const { executionId } = await triggerResponse.json();
+
+		// Wait for workflow to complete
+		const execution = await waitForWorkflowCompletion(executionId);
+		expect(execution).not.toBeNull();
+		expect(execution?.status).toBe(WorkflowExecutionStatus.COMPLETED);
+
+		// Verify output
+		expect(execution?.output).toBeDefined();
+		const output = execution?.output as {
+			orderId: string;
+			paymentId: string;
+			trackingNumber: string;
+		};
+		expect(output.orderId).toBe("test-123");
+		expect(output.paymentId).toMatch(/^pay_/);
+		expect(output.trackingNumber).toMatch(/^TRACK_/);
+
+		// Verify step executions were recorded
+		const steps = await db.query.workflowStepExecution.findMany({
+			where: { workflowExecutionId: executionId },
+			orderBy: (t, { asc }) => asc(t.stepIndex),
+		});
+		expect(steps.length).toBeGreaterThan(0);
+
+		// Check for validate step
+		const validateStep = steps.find((s) => s.stepName === "validate");
+		expect(validateStep).toBeDefined();
+		expect(validateStep?.status).toBe("completed");
+
+		// Check for fulfill step
+		const fulfillStep = steps.find((s) => s.stepName === "fulfill");
+		expect(fulfillStep).toBeDefined();
+		expect(fulfillStep?.status).toBe("completed");
+	}, 60000);
 });
