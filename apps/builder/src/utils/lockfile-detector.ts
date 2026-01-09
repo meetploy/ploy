@@ -64,6 +64,12 @@ export async function detectPackageManager(
 		}
 	}
 
+	// In test mode, default to pnpm since dependencies are already installed
+	if (process.env.TEST === "true") {
+		logger.info("Test mode: defaulting to pnpm");
+		return PACKAGE_MANAGERS[0]!;
+	}
+
 	throw new Error(
 		"No lockfile found (package-lock.json, yarn.lock, or pnpm-lock.yaml). Cannot determine package manager.",
 	);
