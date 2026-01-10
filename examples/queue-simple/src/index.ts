@@ -1,11 +1,9 @@
-import type { Ploy, QueueBinding, QueueMessageEvent } from "@meetploy/types";
+import type { Ploy, QueueMessageEvent } from "@meetploy/types";
 
-interface Env {
-	TASKS: QueueBinding;
-}
+import type { Env } from "../env.js";
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/send") {

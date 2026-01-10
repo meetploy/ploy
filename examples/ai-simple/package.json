@@ -8,6 +8,7 @@
 		"build": "wrangler build"
 	},
 	"dependencies": {
+		"@meetploy/cli": "workspace:*",
 		"@meetploy/types": "workspace:*"
 	},
 	"devDependencies": {

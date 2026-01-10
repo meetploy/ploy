@@ -3,6 +3,7 @@
 	"private": true,
 	"type": "module",
 	"dependencies": {
+		"@meetploy/cli": "workspace:*",
 		"@meetploy/types": "workspace:*",
 		"drizzle-orm": "^0.38.3"
 	},
