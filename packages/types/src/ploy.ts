@@ -1,0 +1,93 @@
+/**
+ * Ploy Types
+ * Core types for defining Ploy handlers and exports.
+ */
+
+import type { QueueMessageEvent } from "./queue.js";
+import type { WorkflowHandler } from "./workflow.js";
+
+/**
+ * The fetch handler function signature.
+ */
+export type FetchHandler<TEnv = unknown> = (
+	request: Request,
+	env: TEnv,
+	ctx: ExecutionContext,
+) => Response | Promise<Response>;
+
+/**
+ * The message handler function signature for queue consumers.
+ */
+export type MessageHandler<TEnv = unknown> = (
+	event: QueueMessageEvent,
+	env: TEnv,
+	ctx: ExecutionContext,
+) => void | Promise<void>;
+
+/**
+ * Execution context provided to handlers.
+ */
+export interface ExecutionContext {
+	/**
+	 * Extend the lifetime of the request handler.
+	 * @param promise - A promise to wait for before the handler completes.
+	 */
+	waitUntil: (promise: Promise<unknown>) => void;
+
+	/**
+	 * Abort the request handler.
+	 * @param reason - Optional reason for the abort.
+	 */
+	passThroughOnException: () => void;
+}
+
+/**
+ * A map of workflow names to their handler functions.
+ */
+export type WorkflowHandlers<TEnv = unknown> = Record<
+	string,
+	WorkflowHandler<TEnv, unknown, unknown>
+>;
+
+/**
+ * The main Ploy export interface.
+ * Use this type with `satisfies` to type-check your worker exports.
+ *
+ * @example
+ * ```typescript
+ * interface Env {
+ *   DB: D1Database;
+ *   TASKS: QueueBinding;
+ * }
+ *
+ * export default {
+ *   fetch(request, env) {
+ *     return new Response("Hello!");
+ *   },
+ * } satisfies Ploy<Env>;
+ * ```
+ */
+export interface Ploy<TEnv = unknown> {
+	/**
+	 * Handle incoming HTTP requests.
+	 * @param request - The incoming request.
+	 * @param env - Environment bindings.
+	 * @param ctx - Execution context.
+	 * @returns A Response or a Promise resolving to a Response.
+	 */
+	fetch?: FetchHandler<TEnv>;
+
+	/**
+	 * Handle incoming queue messages.
+	 * @param event - The queue message event.
+	 * @param env - Environment bindings.
+	 * @param ctx - Execution context.
+	 */
+	message?: MessageHandler<TEnv>;
+
+	/**
+	 * Workflow handlers defined by this worker.
+	 * Keys are workflow names, values are workflow handler functions.
+	 */
+	workflows?: WorkflowHandlers<TEnv>;
+}
