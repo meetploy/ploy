@@ -44,9 +44,10 @@ export interface ExecutionContext {
 /**
  * A map of workflow names to their handler functions.
  */
+
 export type WorkflowHandlers<TEnv = unknown> = Record<
 	string,
-	WorkflowHandler<TEnv, unknown, unknown>
+	WorkflowHandler<TEnv, any, any>
 >;
 
 /**
