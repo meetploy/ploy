@@ -22,8 +22,9 @@ function generateEnvType(config: PloyConfig): string {
 	const imports: string[] = [];
 	const properties: string[] = [];
 
-	// Always add AI_URL since it's always injected
+	// Always add AI_URL and AI_TOKEN since they're always injected
 	properties.push("\tAI_URL: string;");
+	properties.push("\tAI_TOKEN: string;");
 
 	// Add database bindings
 	if (config.db) {
