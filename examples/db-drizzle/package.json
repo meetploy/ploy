@@ -1,12 +1,20 @@
 {
 	"name": "db-drizzle",
+	"version": "0.0.0",
 	"private": true,
 	"type": "module",
+	"main": "index.ts",
+	"scripts": {
+		"build": "tsc --noEmit && wrangler build",
+		"types": "ploy types -o env.d.ts"
+	},
 	"dependencies": {
+		"@meetploy/cli": "workspace:*",
 		"@meetploy/types": "workspace:*",
 		"drizzle-orm": "^0.38.3"
 	},
 	"devDependencies": {
+		"typescript": "5.9.2",
 		"wrangler": "4.53.0"
 	}
 }

@@ -4,7 +4,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "fumadocs-mdx && next build && mkdir -p .next/standalone/examples/next-fumadocs/.next/static && cp -r .next/static .next/standalone/examples/next-fumadocs/.next/ && test -d public && cp -r public .next/standalone/examples/next-fumadocs/ || true",
+		"build": "tsc --noEmit && fumadocs-mdx && next build && mkdir -p .next/standalone/examples/next-fumadocs/.next/static && cp -r .next/static .next/standalone/examples/next-fumadocs/.next/ && test -d public && cp -r public .next/standalone/examples/next-fumadocs/ || true",
 		"dev": "next dev --turbo --port 3005",
 		"postinstall": "fumadocs-mdx || true",
 		"start": "next start -H 0.0.0.0"
