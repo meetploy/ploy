@@ -5,9 +5,11 @@
 	"type": "module",
 	"main": "src/index.ts",
 	"scripts": {
-		"build": "wrangler build"
+		"build": "tsc --noEmit && wrangler build",
+		"types": "ploy types -o src/env.d.ts"
 	},
 	"dependencies": {
+		"@meetploy/cli": "workspace:*",
 		"@meetploy/types": "workspace:*"
 	},
 	"devDependencies": {

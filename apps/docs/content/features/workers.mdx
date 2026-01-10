@@ -138,7 +138,7 @@ interface Env {
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		// Access environment variables
 		const apiKey = env.API_KEY;
 
@@ -334,7 +334,7 @@ interface ApiResponse {
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const response: ApiResponse = {
 			success: true,
 			data: { message: "Hello from TypeScript!" },

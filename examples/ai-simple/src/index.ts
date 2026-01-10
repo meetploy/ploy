@@ -1,12 +1,9 @@
 import type { Ploy } from "@meetploy/types";
 
-interface Env {
-	AI_URL: string;
-	AI_TOKEN: string;
-}
+import type { Env } from "./env.js";
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		// Health check endpoint

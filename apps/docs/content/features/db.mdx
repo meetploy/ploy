@@ -251,7 +251,7 @@ interface Env {
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const users = await env.DB.prepare("SELECT * FROM users").all<User>();
 
 		// users.results is now typed as User[]
@@ -318,7 +318,7 @@ interface Env {
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		// GET /users - List all users
