@@ -30,6 +30,7 @@
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
-		"wrangler": "4.45.1"
+		"wrangler": "4.45.1",
+		"yaml": "^2.7.0"
 	}
 }
