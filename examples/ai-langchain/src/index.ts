@@ -2,11 +2,9 @@ import { ChatOpenAI } from "@langchain/openai";
 import { createAgent, tool } from "langchain";
 import * as z from "zod";
 
+import type { Env } from "./env.js";
 import type { Ploy } from "@meetploy/types";
 
-import type { Env } from "./env.js";
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const getWeather = (tool as any)(
 	(input: { city: string }) => `It's always sunny in ${input.city}!`,
 	{

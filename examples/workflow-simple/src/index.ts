@@ -1,6 +1,5 @@
-import type { Ploy, WorkflowContext } from "@meetploy/types";
-
 import type { Env } from "./env.js";
+import type { Ploy, WorkflowContext } from "@meetploy/types";
 
 export default {
 	async fetch(request, env) {

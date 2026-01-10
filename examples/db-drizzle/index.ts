@@ -1,9 +1,8 @@
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 
-import type { Ploy } from "@meetploy/types";
-
 import type { Env } from "./env.js";
+import type { Ploy } from "@meetploy/types";
 import { users } from "./schema.js";
 
 export default {
