@@ -4,15 +4,19 @@ import * as z from "zod";
 
 import type { Ploy } from "@meetploy/types";
 
-import type { Env } from "../env.js";
+import type { Env } from "./env.js";
 
-const getWeather = tool((input) => `It's always sunny in ${input.city}!`, {
-	name: "get_weather",
-	description: "Get the weather for a given city",
-	schema: z.object({
-		city: z.string().describe("The city to get the weather for"),
-	}),
-});
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const getWeather = (tool as any)(
+	(input: { city: string }) => `It's always sunny in ${input.city}!`,
+	{
+		name: "get_weather",
+		description: "Get the weather for a given city",
+		schema: z.object({
+			city: z.string().describe("The city to get the weather for"),
+		}),
+	},
+);
 
 export default {
 	async fetch(request, env) {
@@ -34,7 +38,8 @@ export default {
 					},
 				});
 
-				const agent = createAgent({
+				// eslint-disable-next-line @typescript-eslint/no-explicit-any
+				const agent = (createAgent as any)({
 					model,
 					tools: [getWeather],
 				});

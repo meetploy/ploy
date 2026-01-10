@@ -5,7 +5,7 @@
 		"moduleResolution": "bundler",
 		"strict": true,
 		"skipLibCheck": true,
-		"types": ["./env.d.ts", "@meetploy/types"]
+		"types": ["./src/env.d.ts", "@meetploy/types"]
 	},
 	"include": ["src/**/*.ts"]
 }

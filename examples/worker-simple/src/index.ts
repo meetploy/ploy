@@ -1,6 +1,6 @@
 import type { Ploy } from "@meetploy/types";
 
-import type { Env } from "../env.js";
+import type { Env } from "./env.js";
 
 export default {
 	fetch() {
