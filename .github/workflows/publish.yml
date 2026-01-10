@@ -32,8 +32,13 @@ jobs:
         run: |
           # replace workspace:* with * in all packages/*/package.json
           pnpm -r exec sed -i 's/"workspace:\*"/"\*"/g' "package.json"
-      - name: Semantic Release
-        run: pnpm --filter @meetploy/cli --filter @meetploy/types exec -- pnpm semantic-release
+      - name: Semantic Release (types)
+        run: pnpm --filter @meetploy/types exec -- pnpm semantic-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Semantic Release (cli)
+        run: pnpm --filter @meetploy/cli exec -- pnpm semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
