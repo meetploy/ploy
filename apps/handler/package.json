@@ -20,6 +20,7 @@
 	"dependencies": {
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
+		"@meetploy/types": "workspace:*",
 		"@steebchen/s3mini": "0.7.0",
 		"workerd": "1.20260103.0"
 	},

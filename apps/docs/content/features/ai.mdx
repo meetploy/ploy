@@ -33,7 +33,7 @@ interface Env {
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		// Health check endpoint
@@ -152,7 +152,7 @@ interface Message {
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		if (request.method !== "POST") {
 			return new Response("Method Not Allowed", { status: 405 });
 		}
@@ -255,7 +255,7 @@ const getWeather = tool((input) => `It's always sunny in ${input.city}!`, {
 });
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/health") {
@@ -360,7 +360,7 @@ console.log(`Estimated cost: $${cost}`);
 
 ```typescript
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		if (request.method !== "POST") {
 			return new Response("Method Not Allowed", { status: 405 });
 		}

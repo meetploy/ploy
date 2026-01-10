@@ -1,15 +1,19 @@
 {
-	"name": "simple-worker",
+	"name": "ai-simple",
 	"version": "0.0.0",
 	"private": true,
 	"type": "module",
 	"main": "src/index.ts",
 	"scripts": {
-		"build": "wrangler build"
+		"build": "tsc --noEmit && wrangler build",
+		"types": "ploy types -o src/env.d.ts"
+	},
+	"dependencies": {
+		"@meetploy/cli": "workspace:*",
+		"@meetploy/types": "workspace:*"
 	},
 	"devDependencies": {
-		"@cloudflare/workers-types": "4.20250620.0",
 		"typescript": "5.9.2",
-		"wrangler": "4.45.1"
+		"wrangler": "4.53.0"
 	}
 }

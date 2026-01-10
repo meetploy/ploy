@@ -1,6 +1,0 @@
-.nuxt
-.output
-.wrangler
-node_modules
-dist
-wrangler.json
