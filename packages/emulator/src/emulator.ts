@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { bundleWorker } from "./bundler/bundler.js";
 import { createFileWatcher, type FileWatcher } from "./bundler/watcher.js";
@@ -242,9 +243,19 @@ export class EmulatorServer {
 	}
 
 	private findWorkerdBinary(): string {
+		// Get the directory where this module is located
+		const __filename = fileURLToPath(import.meta.url);
+		const __dirname = dirname(__filename);
+		const emulatorPkgDir = join(__dirname, "..");
+
 		const possiblePaths = [
+			// Look in emulator package's node_modules first
+			join(emulatorPkgDir, "node_modules", ".bin", "workerd"),
+			join(emulatorPkgDir, "node_modules", "workerd", "bin", "workerd"),
+			// Then look in project's node_modules
 			join(this.projectDir, "node_modules", ".bin", "workerd"),
 			join(this.projectDir, "node_modules", "workerd", "bin", "workerd"),
+			// Finally fall back to PATH
 			"workerd",
 		];
 

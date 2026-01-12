@@ -49,15 +49,12 @@ export function getWorkerEntryPoint(
 		return join(projectDir, config.main);
 	}
 
-	if (config.out) {
-		return join(projectDir, config.out, "index.js");
-	}
-
+	// Check common source entry points
 	const defaultPaths = [
-		join(projectDir, "src", "index.ts"),
-		join(projectDir, "src", "index.js"),
 		join(projectDir, "index.ts"),
 		join(projectDir, "index.js"),
+		join(projectDir, "src", "index.ts"),
+		join(projectDir, "src", "index.js"),
 	];
 
 	for (const path of defaultPaths) {

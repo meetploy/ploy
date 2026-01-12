@@ -17,7 +17,7 @@ export function generateWorkerdConfig(options: WorkerdConfigOptions): string {
 	const services = [
 		'(name = "main", worker = .worker)',
 		`(name = "mock", external = (address = "localhost:${mockServicePort}", http = ()))`,
-		'(name = "internet", network = (allow = ["public"], tlsOptions = (trustBrowserCas = true)))',
+		'(name = "internet", network = (allow = ["public", "private", "local"], tlsOptions = (trustBrowserCas = true)))',
 	];
 
 	const bindings = [

@@ -150,6 +150,7 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 	return {
 		name: "ploy-runtime",
 		setup(build) {
+			// Resolve runtime modules to virtual namespace
 			build.onResolve({ filter: /^__ploy_db_runtime__$/ }, () => ({
 				path: "__ploy_db_runtime__",
 				namespace: "ploy-runtime",
@@ -165,11 +166,7 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 				namespace: "ploy-runtime",
 			}));
 
-			build.onResolve({ filter: /^__ploy_user_worker__$/ }, (args) => ({
-				path: args.path,
-				namespace: "ploy-runtime",
-			}));
-
+			// Load runtime code from strings
 			build.onLoad(
 				{ filter: /^__ploy_db_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
