@@ -26,52 +26,56 @@ const codeSamples: CodeSample[] = [
 		id: "db",
 		label: "DB",
 		language: "tsx",
-		code: `import { db } from "ploy/db";
+		code: `export default {
+  async fetch(request, env) {
+    const { results } = await env.DB
+      .prepare("SELECT * FROM users")
+      .all();
 
-export default async function handler() {
-  const users = await db.query(\`
-    SELECT * FROM users
-    WHERE active = true
-  \`);
-
-  return Response.json({ users });
-}`,
-		repoPath: "/tree/main/examples/db",
+    return Response.json({ users: results });
+  },
+};`,
+		repoPath: "/tree/main/examples/db-simple",
 	},
 	{
 		id: "queue",
 		label: "Queue",
 		language: "tsx",
-		code: `import { Queue } from "ploy/queue";
+		code: `export default {
+  async fetch(request, env) {
+    await env.TASKS.send({
+      task: "send-email",
+      to: "user@example.com",
+    });
+    return Response.json({ queued: true });
+  },
 
-const emailQueue = new Queue("emails");
-
-export default async function handler() {
-  await emailQueue.add({
-    to: "user@example.com",
-    subject: "Welcome!",
-  });
-
-  return Response.json({ queued: true });
-}`,
-		repoPath: "/tree/main/examples/queue",
+  async message(event) {
+    console.log("Processing:", event.payload);
+  },
+};`,
+		repoPath: "/tree/main/examples/queue-simple",
 	},
 	{
 		id: "workflows",
 		label: "Workflows",
 		language: "tsx",
-		code: `import { Workflow } from "ploy/workflow";
+		code: `export default {
+  async fetch(request, env) {
+    const { executionId } = await env.FLOW
+      .trigger({ userId: "123" });
+    return Response.json({ executionId });
+  },
 
-const onboarding = new Workflow("onboarding");
-
-export default onboarding
-  .step("welcome", async (ctx) => {
-    await sendWelcomeEmail(ctx.user);
-  })
-  .step("setup", async (ctx) => {
-    await createDefaultProject(ctx.user);
-  });`,
-		repoPath: "/tree/main/examples/workflows",
+  workflows: {
+    async onboarding({ input, step }) {
+      await step.run("welcome", async () => {
+        return { sent: true };
+      });
+    },
+  },
+};`,
+		repoPath: "/tree/main/examples/workflow-simple",
 	},
 	{
 		id: "nextjs",
@@ -88,7 +92,7 @@ export default onboarding
     </main>
   );
 }`,
-		repoPath: "/tree/main/examples/nextjs",
+		repoPath: "/tree/main/examples/next-fumadocs",
 	},
 	{
 		id: "static",
@@ -105,7 +109,7 @@ export default onboarding
     </div>
   );
 }`,
-		repoPath: "/tree/main/examples/static",
+		repoPath: "/tree/main/examples/vite-static",
 	},
 ];
 
