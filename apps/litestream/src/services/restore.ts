@@ -103,9 +103,20 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 		const dbPath = getDatabasePath(databaseId);
 		const backupDbPath = `${dbPath}.backup`;
 		const restoreTempPath = `${dbPath}.restore`;
+		const walPath = `${dbPath}-wal`;
+		const shmPath = `${dbPath}-shm`;
 
+		// Backup existing database and WAL files
 		if (existsSync(dbPath)) {
 			renameSync(dbPath, backupDbPath);
+		}
+		// Remove WAL/SHM files - they contain changes after restore point
+		// and would undo the restore when SQLite opens the database
+		if (existsSync(walPath)) {
+			unlinkSync(walPath);
+		}
+		if (existsSync(shmPath)) {
+			unlinkSync(shmPath);
 		}
 
 		// Generate temp config for S3 endpoint support (required for MinIO)
