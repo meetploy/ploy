@@ -1,13 +1,13 @@
 "use client";
 
-import { Copy, ExternalLink } from "lucide-react";
+import { ArrowRight, Copy } from "lucide-react";
+import Link from "next/link";
 import { useTheme } from "next-themes";
 import { Highlight, themes } from "prism-react-renderer";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/lib/components/button";
 import { toast } from "@/lib/components/use-toast";
-import { useAppConfig } from "@/lib/config";
 import { cn } from "@/lib/utils";
 
 import type { Language, Token } from "prism-react-renderer";
@@ -18,7 +18,7 @@ interface CodeSample {
 	label: string;
 	language: Language;
 	code: string;
-	repoPath: string;
+	featurePath: string;
 }
 
 const codeSamples: CodeSample[] = [
@@ -35,7 +35,7 @@ const codeSamples: CodeSample[] = [
     return Response.json({ users: results });
   },
 };`,
-		repoPath: "/tree/main/examples/db-simple",
+		featurePath: "/features/database",
 	},
 	{
 		id: "queue",
@@ -54,7 +54,7 @@ const codeSamples: CodeSample[] = [
     console.log("Processing:", event.payload);
   },
 };`,
-		repoPath: "/tree/main/examples/queue-simple",
+		featurePath: "/features/queues",
 	},
 	{
 		id: "workflows",
@@ -75,7 +75,7 @@ const codeSamples: CodeSample[] = [
     },
   },
 };`,
-		repoPath: "/tree/main/examples/workflow-simple",
+		featurePath: "/features/workflows",
 	},
 	{
 		id: "nextjs",
@@ -92,7 +92,7 @@ const codeSamples: CodeSample[] = [
     </main>
   );
 }`,
-		repoPath: "/tree/main/examples/next-fumadocs",
+		featurePath: "/features/auto-deploys",
 	},
 	{
 		id: "static",
@@ -109,25 +109,47 @@ const codeSamples: CodeSample[] = [
     </div>
   );
 }`,
-		repoPath: "/tree/main/examples/vite-static",
+		featurePath: "/features/static-sites",
 	},
 ];
 
 const AUTO_CYCLE_INTERVAL = 5000;
 
 export function HeroCodeSamples() {
-	const config = useAppConfig();
 	const { resolvedTheme } = useTheme();
 	const [mounted, setMounted] = useState(false);
 	const [activeIndex, setActiveIndex] = useState(0);
-	const [isPaused, setIsPaused] = useState(false);
 	const [progress, setProgress] = useState(0);
 	const progressRef = useRef<number>(0);
 	const animationFrameRef = useRef<number>(0);
 	const lastTimeRef = useRef<number>(0);
+	const containerRef = useRef<HTMLDivElement>(null);
+	const isPausedRef = useRef(false);
 
 	useEffect(() => {
 		setMounted(true);
+	}, []);
+
+	useEffect(() => {
+		const container = containerRef.current;
+		if (!container) {
+			return;
+		}
+
+		const handlePointerEnter = () => {
+			isPausedRef.current = true;
+		};
+		const handlePointerLeave = () => {
+			isPausedRef.current = false;
+		};
+
+		container.addEventListener("pointerenter", handlePointerEnter);
+		container.addEventListener("pointerleave", handlePointerLeave);
+
+		return () => {
+			container.removeEventListener("pointerenter", handlePointerEnter);
+			container.removeEventListener("pointerleave", handlePointerLeave);
+		};
 	}, []);
 
 	const resetProgress = useCallback(() => {
@@ -137,14 +159,13 @@ export function HeroCodeSamples() {
 	}, []);
 
 	useEffect(() => {
-		if (isPaused) {
-			if (animationFrameRef.current) {
-				cancelAnimationFrame(animationFrameRef.current);
-			}
-			return;
-		}
-
 		const animate = (timestamp: number) => {
+			if (isPausedRef.current) {
+				lastTimeRef.current = 0;
+				animationFrameRef.current = requestAnimationFrame(animate);
+				return;
+			}
+
 			if (!lastTimeRef.current) {
 				lastTimeRef.current = timestamp;
 			}
@@ -170,7 +191,7 @@ export function HeroCodeSamples() {
 				cancelAnimationFrame(animationFrameRef.current);
 			}
 		};
-	}, [isPaused, resetProgress]);
+	}, [resetProgress]);
 
 	const handleTabClick = (index: number) => {
 		setActiveIndex(index);
@@ -196,15 +217,11 @@ export function HeroCodeSamples() {
 	};
 
 	const activeSample = codeSamples[activeIndex];
-	const detailsUrl = activeSample
-		? `${config.githubUrl}${activeSample.repoPath}`
-		: "";
 
 	return (
 		<div
+			ref={containerRef}
 			className="relative overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800 shadow-sm bg-white dark:bg-zinc-950"
-			onMouseEnter={() => setIsPaused(true)}
-			onMouseLeave={() => setIsPaused(false)}
 		>
 			{/* Tab Headers */}
 			<div className="flex border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50">
@@ -320,14 +337,21 @@ export function HeroCodeSamples() {
 			</div>
 
 			{/* Details Button */}
-			<div className="border-t border-zinc-200 dark:border-zinc-800 p-3 bg-zinc-50 dark:bg-zinc-900/50">
-				<Button asChild variant="outline" size="sm" className="w-full text-sm">
-					<a href={detailsUrl} target="_blank" rel="noopener noreferrer">
-						<ExternalLink className="h-4 w-4 mr-2" />
-						View example on GitHub
-					</a>
-				</Button>
-			</div>
+			{activeSample && (
+				<div className="border-t border-zinc-200 dark:border-zinc-800 p-3 bg-zinc-50 dark:bg-zinc-900/50">
+					<Button
+						asChild
+						variant="outline"
+						size="sm"
+						className="w-full text-sm"
+					>
+						<Link href={activeSample.featurePath}>
+							Learn more
+							<ArrowRight className="h-4 w-4 ml-2" />
+						</Link>
+					</Button>
+				</div>
+			)}
 		</div>
 	);
 }
