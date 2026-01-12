@@ -8,8 +8,7 @@ export interface OrganizationDomainRecord {
 	organizationId: string;
 	dnsManagementMode: string;
 	nsVerified: boolean;
-	assignedNs1: string | null;
-	assignedNs2: string | null;
+	assignedNameservers: string[] | null;
 }
 
 export interface DnsRecordEntry {
@@ -45,8 +44,7 @@ export async function lookupOrganizationDomain(
 		organizationId: orgDomain.organizationId,
 		dnsManagementMode: orgDomain.dnsManagementMode,
 		nsVerified: orgDomain.nsVerified,
-		assignedNs1: orgDomain.assignedNs1,
-		assignedNs2: orgDomain.assignedNs2,
+		assignedNameservers: orgDomain.assignedNameservers,
 	};
 }
 

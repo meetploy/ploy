@@ -2305,8 +2305,7 @@ export interface paths {
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                                 credits: string;
-                                assignedNs1: string | null;
-                                assignedNs2: string | null;
+                                assignedNameservers: string[] | null;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             }[];
@@ -2348,8 +2347,7 @@ export interface paths {
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                                 credits: string;
-                                assignedNs1: string | null;
-                                assignedNs2: string | null;
+                                assignedNameservers: string[] | null;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             };
@@ -2399,8 +2397,7 @@ export interface paths {
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                                 credits: string;
-                                assignedNs1: string | null;
-                                assignedNs2: string | null;
+                                assignedNameservers: string[] | null;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             };
@@ -2494,8 +2491,7 @@ export interface paths {
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                                 credits: string;
-                                assignedNs1: string | null;
-                                assignedNs2: string | null;
+                                assignedNameservers: string[] | null;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             };
@@ -5545,8 +5541,7 @@ export interface paths {
                                 dnsManagementMode: "ploy_managed" | "third_party";
                                 nsVerified: boolean;
                                 nsVerifiedAt: string | null;
-                                assignedNs1: string | null;
-                                assignedNs2: string | null;
+                                assignedNameservers: string[] | null;
                             }[];
                         };
                     };
@@ -5597,8 +5592,7 @@ export interface paths {
                                 dnsManagementMode: "ploy_managed" | "third_party";
                                 nsVerified: boolean;
                                 nsVerifiedAt: string | null;
-                                assignedNs1: string | null;
-                                assignedNs2: string | null;
+                                assignedNameservers: string[] | null;
                             };
                             verificationInstructions: {
                                 type: string;
@@ -5658,8 +5652,7 @@ export interface paths {
                                 dnsManagementMode: "ploy_managed" | "third_party";
                                 nsVerified: boolean;
                                 nsVerifiedAt: string | null;
-                                assignedNs1: string | null;
-                                assignedNs2: string | null;
+                                assignedNameservers: string[] | null;
                             };
                             nameservers?: string[];
                         };
@@ -5737,8 +5730,7 @@ export interface paths {
                                 dnsManagementMode: "ploy_managed" | "third_party";
                                 nsVerified: boolean;
                                 nsVerifiedAt: string | null;
-                                assignedNs1: string | null;
-                                assignedNs2: string | null;
+                                assignedNameservers: string[] | null;
                             };
                         };
                     };
@@ -5791,8 +5783,7 @@ export interface paths {
                                 dnsManagementMode: "ploy_managed" | "third_party";
                                 nsVerified: boolean;
                                 nsVerifiedAt: string | null;
-                                assignedNs1: string | null;
-                                assignedNs2: string | null;
+                                assignedNameservers: string[] | null;
                             };
                         };
                     };
@@ -5849,8 +5840,7 @@ export interface paths {
                                 dnsManagementMode: "ploy_managed" | "third_party";
                                 nsVerified: boolean;
                                 nsVerifiedAt: string | null;
-                                assignedNs1: string | null;
-                                assignedNs2: string | null;
+                                assignedNameservers: string[] | null;
                             };
                         };
                     };

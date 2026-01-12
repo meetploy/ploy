@@ -5,12 +5,14 @@ import {
 	AlertCircle,
 	CheckCircle2,
 	Clock,
+	ExternalLink,
 	Globe,
 	Loader2,
 	Plus,
 	Server,
 	Trash2,
 } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -62,8 +64,7 @@ interface OrganizationDomain {
 	nsVerified: boolean;
 	nsVerifiedAt: string | null;
 	createdAt: string;
-	assignedNs1: string | null;
-	assignedNs2: string | null;
+	assignedNameservers: string[] | null;
 }
 
 export default function DomainsPage() {
@@ -419,7 +420,7 @@ export default function DomainsPage() {
 																)}
 															</Button>
 														)}
-													{/* For Ploy-managed DNS: show Check NS button */}
+													{/* For Ploy-managed DNS: show Check NS button or Manage DNS link */}
 													{domain.dnsManagementMode === "ploy_managed" &&
 														!domain.nsVerified && (
 															<Button
@@ -434,6 +435,18 @@ export default function DomainsPage() {
 																	"Check NS"
 																)}
 															</Button>
+														)}
+													{/* Manage DNS link for Ploy-managed domains with NS verified */}
+													{domain.dnsManagementMode === "ploy_managed" &&
+														domain.nsVerified && (
+															<Link
+																href={`/dashboard/${orgId}/domains/${domain.id}/dns`}
+															>
+																<Button variant="outline" size="sm">
+																	<ExternalLink className="mr-1 h-3 w-3" />
+																	Manage DNS
+																</Button>
+															</Link>
 														)}
 													<Button
 														variant="ghost"
@@ -519,16 +532,17 @@ export default function DomainsPage() {
 								.map((domain) => (
 									<div key={domain.id} className="space-y-3">
 										<p className="text-sm font-medium">{domain.domain}</p>
-										{domain.assignedNs1 && domain.assignedNs2 ? (
+										{domain.assignedNameservers &&
+										domain.assignedNameservers.length > 0 ? (
 											<div className="bg-muted p-4 rounded-lg font-mono text-sm space-y-2">
-												<div>
-													<span className="text-muted-foreground">NS 1: </span>
-													{domain.assignedNs1}
-												</div>
-												<div>
-													<span className="text-muted-foreground">NS 2: </span>
-													{domain.assignedNs2}
-												</div>
+												{domain.assignedNameservers.map((ns, index) => (
+													<div key={ns}>
+														<span className="text-muted-foreground">
+															NS {index + 1}:{" "}
+														</span>
+														{ns}
+													</div>
+												))}
 											</div>
 										) : (
 											<div className="bg-muted p-4 rounded-lg text-sm text-muted-foreground">

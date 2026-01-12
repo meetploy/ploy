@@ -344,8 +344,7 @@ export const organization = pgTable("organization", {
 	plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
 	credits: text().notNull().default("0"),
 	// Assigned nameservers for Ploy-managed DNS (Cloudflare-style per-org NS)
-	assignedNs1: text(),
-	assignedNs2: text(),
+	assignedNameservers: text().array(),
 });
 
 export const userOrganization = pgTable(
@@ -1212,8 +1211,7 @@ export const organizationDomain = pgTable(
 		nsVerified: boolean().notNull().default(false),
 		nsVerifiedAt: timestamp(),
 		// Assigned nameservers (copied from org at domain creation for Ploy-managed DNS)
-		assignedNs1: text(),
-		assignedNs2: text(),
+		assignedNameservers: text().array(),
 	},
 	(table) => [
 		index("organization_domain_org_id_idx").on(table.organizationId),

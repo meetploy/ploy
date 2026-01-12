@@ -18,23 +18,30 @@ import type { ServerTypes } from "@/vars.js";
 
 export const organizationDomains = new OpenAPIHono<ServerTypes>();
 
+// Get configured domain for NS (from CUSTOM_DOMAIN env var)
+const CUSTOM_DOMAIN = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+
 // Nameserver pool configuration (Cloudflare-style per-org NS)
 // These nameservers all resolve to the same DNS service but prevent domain hijacking
-const NS_POOL = [
-	{ ns1: "ada.ns.ploy.io", ns2: "bob.ns.ploy.io" },
-	{ ns1: "carl.ns.ploy.io", ns2: "dana.ns.ploy.io" },
-	{ ns1: "eve.ns.ploy.io", ns2: "finn.ns.ploy.io" },
-	{ ns1: "gina.ns.ploy.io", ns2: "hank.ns.ploy.io" },
-	{ ns1: "iris.ns.ploy.io", ns2: "jake.ns.ploy.io" },
-	{ ns1: "kate.ns.ploy.io", ns2: "luke.ns.ploy.io" },
-	{ ns1: "mary.ns.ploy.io", ns2: "nick.ns.ploy.io" },
-	{ ns1: "olga.ns.ploy.io", ns2: "paul.ns.ploy.io" },
+const NS_NAMES = [
+	["ada", "bob"],
+	["carl", "dana"],
+	["eve", "finn"],
+	["gina", "hank"],
+	["iris", "jake"],
+	["kate", "luke"],
+	["mary", "nick"],
+	["olga", "paul"],
 ];
 
+function getNsPool(): string[][] {
+	return NS_NAMES.map((pair) =>
+		pair.map((name) => `${name}.ns.${CUSTOM_DOMAIN}`),
+	);
+}
+
 // Get assigned NS for an org, or assign new ones if not yet assigned
-async function getOrAssignNameservers(
-	orgId: string,
-): Promise<{ ns1: string; ns2: string }> {
+async function getOrAssignNameservers(orgId: string): Promise<string[]> {
 	const org = await db.query.organization.findFirst({
 		where: { id: { eq: orgId } },
 	});
@@ -44,8 +51,8 @@ async function getOrAssignNameservers(
 	}
 
 	// If already assigned, return existing
-	if (org.assignedNs1 && org.assignedNs2) {
-		return { ns1: org.assignedNs1, ns2: org.assignedNs2 };
+	if (org.assignedNameservers && org.assignedNameservers.length > 0) {
+		return org.assignedNameservers;
 	}
 
 	// Assign new NS pair based on org ID hash for consistent assignment
@@ -53,22 +60,21 @@ async function getOrAssignNameservers(
 		const hash = (acc << 5) - acc + char.charCodeAt(0);
 		return hash & hash;
 	}, 0);
-	const nsIndex = Math.abs(hashCode) % NS_POOL.length;
-	const assigned = NS_POOL[nsIndex];
+	const nsPool = getNsPool();
+	const nsIndex = Math.abs(hashCode) % nsPool.length;
+	const assigned = nsPool[nsIndex];
 
 	// Update org with assigned NS
 	await db
 		.update(tables.organization)
 		.set({
-			assignedNs1: assigned.ns1,
-			assignedNs2: assigned.ns2,
+			assignedNameservers: assigned,
 		})
 		.where(eq(tables.organization.id, orgId));
 
 	logger.info("Assigned nameservers to organization", {
 		orgId,
-		ns1: assigned.ns1,
-		ns2: assigned.ns2,
+		nameservers: assigned,
 	});
 
 	return assigned;
@@ -86,8 +92,7 @@ const organizationDomainSchema = z.object({
 	dnsManagementMode: z.enum(["ploy_managed", "third_party"]),
 	nsVerified: z.boolean(),
 	nsVerifiedAt: z.date().nullable(),
-	assignedNs1: z.string().nullable(),
-	assignedNs2: z.string().nullable(),
+	assignedNameservers: z.array(z.string()).nullable(),
 });
 
 const createOrganizationDomainSchema = z.object({
@@ -239,13 +244,10 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 	const verificationToken = `ploy-verify-${randomBytes(16).toString("hex")}`;
 
 	// For Ploy-managed DNS, assign nameservers from the org's pool
-	let assignedNs1: string | null = null;
-	let assignedNs2: string | null = null;
+	let assignedNameservers: string[] | null = null;
 
 	if (dnsManagementMode === "ploy_managed") {
-		const ns = await getOrAssignNameservers(orgId);
-		assignedNs1 = ns.ns1;
-		assignedNs2 = ns.ns2;
+		assignedNameservers = await getOrAssignNameservers(orgId);
 	}
 
 	const [newDomain] = await db
@@ -260,8 +262,7 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 					? DnsManagementMode.PLOY_MANAGED
 					: DnsManagementMode.THIRD_PARTY,
 			nsVerified: false,
-			assignedNs1,
-			assignedNs2,
+			assignedNameservers,
 		})
 		.returning();
 
@@ -269,13 +270,12 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 		orgId,
 		domain: domain.toLowerCase(),
 		dnsManagementMode,
-		assignedNs1,
-		assignedNs2,
+		assignedNameservers,
 	});
 
 	const nameservers =
-		dnsManagementMode === "ploy_managed" && assignedNs1 && assignedNs2
-			? [assignedNs1, assignedNs2]
+		dnsManagementMode === "ploy_managed" && assignedNameservers
+			? assignedNameservers
 			: undefined;
 
 	return c.json(
@@ -341,12 +341,11 @@ organizationDomains.openapi(getOrganizationDomainRoute, async (c) => {
 	// Use assigned NS from domain if available, otherwise from org
 	let nameservers: string[] | undefined;
 	if (domain.dnsManagementMode === DnsManagementMode.PLOY_MANAGED) {
-		if (domain.assignedNs1 && domain.assignedNs2) {
-			nameservers = [domain.assignedNs1, domain.assignedNs2];
+		if (domain.assignedNameservers && domain.assignedNameservers.length > 0) {
+			nameservers = domain.assignedNameservers;
 		} else {
 			// Fallback: get from org
-			const ns = await getOrAssignNameservers(orgId);
-			nameservers = [ns.ns1, ns.ns2];
+			nameservers = await getOrAssignNameservers(orgId);
 		}
 	}
 
@@ -633,14 +632,11 @@ organizationDomains.openapi(verifyNsRoute, async (c) => {
 
 	// Get expected NS - use assigned NS from domain/org
 	let expectedNs: string[];
-	if (domain.assignedNs1 && domain.assignedNs2) {
-		expectedNs = [
-			domain.assignedNs1.toLowerCase(),
-			domain.assignedNs2.toLowerCase(),
-		];
+	if (domain.assignedNameservers && domain.assignedNameservers.length > 0) {
+		expectedNs = domain.assignedNameservers.map((ns) => ns.toLowerCase());
 	} else {
 		const ns = await getOrAssignNameservers(orgId);
-		expectedNs = [ns.ns1.toLowerCase(), ns.ns2.toLowerCase()];
+		expectedNs = ns.map((n) => n.toLowerCase());
 	}
 
 	// Perform DNS NS lookup
@@ -650,7 +646,7 @@ organizationDomains.openapi(verifyNsRoute, async (c) => {
 		const nsRecords = await dns.resolveNs(domain.domain);
 		const normalizedNsRecords = nsRecords.map((ns) => ns.toLowerCase());
 
-		// Check if BOTH expected NS are present (stricter check for security)
+		// Check if ALL expected NS are present (order doesn't matter)
 		const hasAllNs = expectedNs.every((expected) =>
 			normalizedNsRecords.includes(expected),
 		);
@@ -747,11 +743,10 @@ organizationDomains.openapi(getNameserversRoute, async (c) => {
 
 	// Return assigned NS from domain if available, otherwise get/assign from org
 	let nameservers: string[];
-	if (domain.assignedNs1 && domain.assignedNs2) {
-		nameservers = [domain.assignedNs1, domain.assignedNs2];
+	if (domain.assignedNameservers && domain.assignedNameservers.length > 0) {
+		nameservers = domain.assignedNameservers;
 	} else {
-		const ns = await getOrAssignNameservers(orgId);
-		nameservers = [ns.ns1, ns.ns2];
+		nameservers = await getOrAssignNameservers(orgId);
 	}
 
 	return c.json({ nameservers });

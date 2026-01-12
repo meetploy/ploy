@@ -17,6 +17,9 @@ import { lookupDnsRecords, lookupOrganizationDomain } from "./lookup.js";
 
 import type { DnsPacket, DnsAnswer as Dns2Answer } from "dns2";
 
+// Get configured domain (from CUSTOM_DOMAIN env var)
+const CUSTOM_DOMAIN = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+
 // DNS resolver IP addresses - all NS hostnames resolve to these
 const DNS_RESOLVER_IPV4 = process.env.DNS_RESOLVER_IPV4 || "127.0.0.1";
 const DNS_RESOLVER_IPV6 = process.env.DNS_RESOLVER_IPV6 || "::1";
@@ -24,8 +27,12 @@ const DNS_RESOLVER_IPV6 = process.env.DNS_RESOLVER_IPV6 || "::1";
 // Check if query is for a Ploy nameserver hostname (e.g., ada.ns.ploy.io)
 function isPloyNameserverQuery(name: string): boolean {
 	const normalizedName = name.toLowerCase();
-	// Match pattern: *.ns.ploy.io
-	return /^[a-z]+\.ns\.ploy\.io\.?$/.test(normalizedName);
+	// Match pattern: *.ns.<CUSTOM_DOMAIN>
+	const pattern = new RegExp(
+		`^[a-z]+\\.ns\\.${CUSTOM_DOMAIN.replace(/\./g, "\\.")}\\.?$`,
+		"i",
+	);
+	return pattern.test(normalizedName);
 }
 
 export async function resolveDnsQuery(
@@ -55,8 +62,7 @@ export async function resolveDnsQuery(
 	let apexDomain: string | null = null;
 	let subdomain = "@";
 	let orgDomainId: string | null = null;
-	let assignedNs1: string | null = null;
-	let assignedNs2: string | null = null;
+	let assignedNameservers: string[] | null = null;
 
 	// Try to find matching organization domain (longest match first)
 	for (let i = 0; i < parts.length - 1; i++) {
@@ -71,8 +77,7 @@ export async function resolveDnsQuery(
 			apexDomain = testApex;
 			orgDomainId = orgDomain.id;
 			subdomain = i === 0 ? "@" : parts.slice(0, i).join(".");
-			assignedNs1 = orgDomain.assignedNs1 || null;
-			assignedNs2 = orgDomain.assignedNs2 || null;
+			assignedNameservers = orgDomain.assignedNameservers || null;
 			break;
 		}
 	}
@@ -85,23 +90,19 @@ export async function resolveDnsQuery(
 	}
 
 	// Handle NS queries for the apex domain - return assigned nameservers
-	if (type === DNS_TYPE.NS && subdomain === "@" && assignedNs1 && assignedNs2) {
-		const nsAnswers: DnsAnswer[] = [
-			{
-				name: normalizedName,
-				type: DNS_TYPE.NS,
-				class: DNS_CLASS.IN,
-				ttl: 86400,
-				data: { domain: assignedNs1 },
-			},
-			{
-				name: normalizedName,
-				type: DNS_TYPE.NS,
-				class: DNS_CLASS.IN,
-				ttl: 86400,
-				data: { domain: assignedNs2 },
-			},
-		];
+	if (
+		type === DNS_TYPE.NS &&
+		subdomain === "@" &&
+		assignedNameservers &&
+		assignedNameservers.length > 0
+	) {
+		const nsAnswers: DnsAnswer[] = assignedNameservers.map((ns) => ({
+			name: normalizedName,
+			type: DNS_TYPE.NS,
+			class: DNS_CLASS.IN,
+			ttl: 86400,
+			data: { domain: ns },
+		}));
 		response.answers = nsAnswers as Dns2Answer[];
 		return response;
 	}
