@@ -1,0 +1,514 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import {
+	AlertCircle,
+	CheckCircle2,
+	Clock,
+	Globe,
+	Loader2,
+	Plus,
+	Server,
+	Trash2,
+} from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+
+import { Badge } from "@/lib/components/badge";
+import { Button } from "@/lib/components/button";
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@/lib/components/card";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+	DialogTrigger,
+} from "@/lib/components/dialog";
+import { Input } from "@/lib/components/input";
+import { Label } from "@/lib/components/label";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/lib/components/select";
+import {
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableRow,
+} from "@/lib/components/table";
+import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
+
+interface OrganizationDomain {
+	id: string;
+	domain: string;
+	verificationStatus: "pending" | "verified" | "failed";
+	verificationToken: string;
+	verifiedAt: string | null;
+	dnsManagementMode: "ploy_managed" | "third_party";
+	nsVerified: boolean;
+	nsVerifiedAt: string | null;
+	createdAt: string;
+}
+
+export default function DomainsPage() {
+	const { selectedOrganization } = useDashboardContext();
+	const api = useApi();
+	const queryClient = useQueryClient();
+	const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+	const [newDomain, setNewDomain] = useState("");
+	const [dnsMode, setDnsMode] = useState<"ploy_managed" | "third_party">(
+		"third_party",
+	);
+	const [verifyingDomainId, setVerifyingDomainId] = useState<string | null>(
+		null,
+	);
+	const [verifyingNsDomainId, setVerifyingNsDomainId] = useState<string | null>(
+		null,
+	);
+
+	const orgId = selectedOrganization?.id || "";
+
+	const { data: domainsData, isLoading } = api.useQuery(
+		"get",
+		"/orgs/{orgId}/domains",
+		{
+			params: { path: { orgId } },
+		},
+		{ enabled: !!orgId },
+	);
+
+	const addDomainMutation = api.useMutation("post", "/orgs/{orgId}/domains", {
+		onSuccess: () => {
+			const queryKey = api.queryOptions("get", "/orgs/{orgId}/domains", {
+				params: { path: { orgId } },
+			}).queryKey;
+			void queryClient.invalidateQueries({ queryKey });
+			setIsAddDialogOpen(false);
+			setNewDomain("");
+			setDnsMode("third_party");
+			toast.success("Domain added successfully");
+		},
+		onError: (error: unknown) => {
+			const err = error as { message?: string };
+			toast.error(err.message || "Failed to add domain");
+		},
+	});
+
+	const deleteDomainMutation = api.useMutation(
+		"delete",
+		"/orgs/{orgId}/domains/{domainId}",
+		{
+			onSuccess: () => {
+				const queryKey = api.queryOptions("get", "/orgs/{orgId}/domains", {
+					params: { path: { orgId } },
+				}).queryKey;
+				void queryClient.invalidateQueries({ queryKey });
+				toast.success("Domain deleted successfully");
+			},
+			onError: () => {
+				toast.error("Failed to delete domain");
+			},
+		},
+	);
+
+	const verifyDomainMutation = api.useMutation(
+		"post",
+		"/orgs/{orgId}/domains/{domainId}/verify",
+		{
+			onSuccess: (data) => {
+				const queryKey = api.queryOptions("get", "/orgs/{orgId}/domains", {
+					params: { path: { orgId } },
+				}).queryKey;
+				void queryClient.invalidateQueries({ queryKey });
+				if (data.verified) {
+					toast.success("Domain verified successfully");
+				} else {
+					toast.error(data.message || "Domain verification failed");
+				}
+				setVerifyingDomainId(null);
+			},
+			onError: () => {
+				toast.error("Verification check failed");
+				setVerifyingDomainId(null);
+			},
+		},
+	);
+
+	const verifyNsMutation = api.useMutation(
+		"post",
+		"/orgs/{orgId}/domains/{domainId}/verify-ns",
+		{
+			onSuccess: (data) => {
+				const queryKey = api.queryOptions("get", "/orgs/{orgId}/domains", {
+					params: { path: { orgId } },
+				}).queryKey;
+				void queryClient.invalidateQueries({ queryKey });
+				if (data.verified) {
+					toast.success("Nameserver verification successful");
+				} else {
+					toast.error(data.message || "NS verification failed");
+				}
+				setVerifyingNsDomainId(null);
+			},
+			onError: () => {
+				toast.error("NS verification check failed");
+				setVerifyingNsDomainId(null);
+			},
+		},
+	);
+
+	const handleAddDomain = () => {
+		if (!newDomain.trim()) {
+			toast.error("Please enter a domain name");
+			return;
+		}
+
+		addDomainMutation.mutate({
+			params: { path: { orgId } },
+			body: {
+				domain: newDomain.trim().toLowerCase(),
+				dnsManagementMode: dnsMode,
+			},
+		});
+	};
+
+	const handleDeleteDomain = (domainId: string) => {
+		if (!confirm("Are you sure you want to delete this domain?")) {
+			return;
+		}
+
+		deleteDomainMutation.mutate({
+			params: { path: { orgId, domainId } },
+		});
+	};
+
+	const handleVerifyDomain = (domainId: string) => {
+		setVerifyingDomainId(domainId);
+		verifyDomainMutation.mutate({
+			params: { path: { orgId, domainId } },
+		});
+	};
+
+	const handleVerifyNs = (domainId: string) => {
+		setVerifyingNsDomainId(domainId);
+		verifyNsMutation.mutate({
+			params: { path: { orgId, domainId } },
+		});
+	};
+
+	const domains = (domainsData?.domains || []) as OrganizationDomain[];
+
+	const getStatusBadge = (domain: OrganizationDomain) => {
+		if (domain.verificationStatus === "verified") {
+			if (domain.dnsManagementMode === "ploy_managed" && !domain.nsVerified) {
+				return (
+					<Badge variant="outline" className="gap-1">
+						<Clock className="h-3 w-3" />
+						NS Pending
+					</Badge>
+				);
+			}
+			return (
+				<Badge variant="default" className="gap-1 bg-green-600">
+					<CheckCircle2 className="h-3 w-3" />
+					Active
+				</Badge>
+			);
+		}
+		if (domain.verificationStatus === "failed") {
+			return (
+				<Badge variant="destructive" className="gap-1">
+					<AlertCircle className="h-3 w-3" />
+					Failed
+				</Badge>
+			);
+		}
+		return (
+			<Badge variant="outline" className="gap-1">
+				<Clock className="h-3 w-3" />
+				Pending
+			</Badge>
+		);
+	};
+
+	if (isLoading) {
+		return (
+			<div className="flex items-center justify-center h-64">
+				<Loader2 className="h-8 w-8 animate-spin" />
+			</div>
+		);
+	}
+
+	return (
+		<div className="flex flex-col">
+			<div className="flex-1 space-y-4 pt-6">
+				<div className="flex flex-col md:flex-row items-center justify-between space-y-2">
+					<div>
+						<h1 className="text-3xl font-bold tracking-tight">Domains</h1>
+						<p className="text-sm text-muted-foreground mt-1">
+							Manage organization-level domains for DNS management
+						</p>
+					</div>
+					<Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+						<DialogTrigger asChild>
+							<Button>
+								<Plus className="mr-2 h-4 w-4" />
+								Add Domain
+							</Button>
+						</DialogTrigger>
+						<DialogContent>
+							<DialogHeader>
+								<DialogTitle>Add Domain</DialogTitle>
+								<DialogDescription>
+									Add an apex domain to manage DNS records through Ploy.
+								</DialogDescription>
+							</DialogHeader>
+							<div className="space-y-4 py-4">
+								<div className="space-y-2">
+									<Label htmlFor="domain">Domain Name</Label>
+									<Input
+										id="domain"
+										placeholder="example.com"
+										value={newDomain}
+										onChange={(e) => setNewDomain(e.target.value)}
+									/>
+								</div>
+								<div className="space-y-2">
+									<Label htmlFor="dns-mode">DNS Management</Label>
+									<Select
+										value={dnsMode}
+										onValueChange={(v) =>
+											setDnsMode(v as "ploy_managed" | "third_party")
+										}
+									>
+										<SelectTrigger>
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											<SelectItem value="ploy_managed">
+												<div className="flex items-center gap-2">
+													<Server className="h-4 w-4" />
+													Ploy-managed DNS
+												</div>
+											</SelectItem>
+											<SelectItem value="third_party">
+												<div className="flex items-center gap-2">
+													<Globe className="h-4 w-4" />
+													Third-party DNS
+												</div>
+											</SelectItem>
+										</SelectContent>
+									</Select>
+									<p className="text-xs text-muted-foreground">
+										{dnsMode === "ploy_managed"
+											? "Ploy will be the authoritative nameserver. You'll need to update your domain registrar's NS records."
+											: "Continue using your existing DNS provider. Add CNAME records to route traffic to Ploy."}
+									</p>
+								</div>
+							</div>
+							<DialogFooter>
+								<Button
+									variant="outline"
+									onClick={() => setIsAddDialogOpen(false)}
+								>
+									Cancel
+								</Button>
+								<Button
+									onClick={handleAddDomain}
+									disabled={addDomainMutation.isPending}
+								>
+									{addDomainMutation.isPending && (
+										<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+									)}
+									Add Domain
+								</Button>
+							</DialogFooter>
+						</DialogContent>
+					</Dialog>
+				</div>
+
+				{domains.length === 0 ? (
+					<Card>
+						<CardContent className="flex flex-col items-center justify-center py-12">
+							<Globe className="h-12 w-12 text-muted-foreground mb-4" />
+							<h3 className="text-lg font-semibold">No domains yet</h3>
+							<p className="text-sm text-muted-foreground mt-1">
+								Add an apex domain to manage DNS records through Ploy.
+							</p>
+						</CardContent>
+					</Card>
+				) : (
+					<Card>
+						<CardHeader>
+							<CardTitle>Your Domains</CardTitle>
+							<CardDescription>
+								Manage DNS for your organization domains
+							</CardDescription>
+						</CardHeader>
+						<CardContent>
+							<Table>
+								<TableHeader>
+									<TableRow>
+										<TableHead>Domain</TableHead>
+										<TableHead>DNS Mode</TableHead>
+										<TableHead>Status</TableHead>
+										<TableHead>Actions</TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									{domains.map((domain) => (
+										<TableRow key={domain.id}>
+											<TableCell className="font-medium">
+												{domain.domain}
+											</TableCell>
+											<TableCell>
+												{domain.dnsManagementMode === "ploy_managed" ? (
+													<div className="flex items-center gap-1 text-sm">
+														<Server className="h-4 w-4" />
+														Ploy-managed
+													</div>
+												) : (
+													<div className="flex items-center gap-1 text-sm">
+														<Globe className="h-4 w-4" />
+														Third-party
+													</div>
+												)}
+											</TableCell>
+											<TableCell>{getStatusBadge(domain)}</TableCell>
+											<TableCell>
+												<div className="flex items-center gap-2">
+													{domain.verificationStatus !== "verified" && (
+														<Button
+															variant="outline"
+															size="sm"
+															onClick={() => handleVerifyDomain(domain.id)}
+															disabled={verifyingDomainId === domain.id}
+														>
+															{verifyingDomainId === domain.id ? (
+																<Loader2 className="h-4 w-4 animate-spin" />
+															) : (
+																"Verify"
+															)}
+														</Button>
+													)}
+													{domain.verificationStatus === "verified" &&
+														domain.dnsManagementMode === "ploy_managed" &&
+														!domain.nsVerified && (
+															<Button
+																variant="outline"
+																size="sm"
+																onClick={() => handleVerifyNs(domain.id)}
+																disabled={verifyingNsDomainId === domain.id}
+															>
+																{verifyingNsDomainId === domain.id ? (
+																	<Loader2 className="h-4 w-4 animate-spin" />
+																) : (
+																	"Verify NS"
+																)}
+															</Button>
+														)}
+													<Button
+														variant="ghost"
+														size="sm"
+														onClick={() => handleDeleteDomain(domain.id)}
+														disabled={deleteDomainMutation.isPending}
+													>
+														<Trash2 className="h-4 w-4 text-destructive" />
+													</Button>
+												</div>
+											</TableCell>
+										</TableRow>
+									))}
+								</TableBody>
+							</Table>
+						</CardContent>
+					</Card>
+				)}
+
+				{domains.some((d) => d.verificationStatus === "pending") && (
+					<Card>
+						<CardHeader>
+							<CardTitle>Verification Instructions</CardTitle>
+							<CardDescription>
+								Add the following TXT record to verify domain ownership
+							</CardDescription>
+						</CardHeader>
+						<CardContent>
+							{domains
+								.filter((d) => d.verificationStatus === "pending")
+								.map((domain) => (
+									<div key={domain.id} className="mb-4 last:mb-0">
+										<p className="text-sm font-medium mb-2">{domain.domain}</p>
+										<div className="bg-muted p-4 rounded-lg font-mono text-sm space-y-2">
+											<div>
+												<span className="text-muted-foreground">Type: </span>
+												TXT
+											</div>
+											<div>
+												<span className="text-muted-foreground">Name: </span>
+												_ploy-verification.{domain.domain}
+											</div>
+											<div>
+												<span className="text-muted-foreground">Value: </span>
+												{domain.verificationToken}
+											</div>
+											<div>
+												<span className="text-muted-foreground">TTL: </span>
+												3600
+											</div>
+										</div>
+									</div>
+								))}
+						</CardContent>
+					</Card>
+				)}
+
+				{domains.some(
+					(d) =>
+						d.dnsManagementMode === "ploy_managed" &&
+						d.verificationStatus === "verified" &&
+						!d.nsVerified,
+				) && (
+					<Card>
+						<CardHeader>
+							<CardTitle>Nameserver Configuration</CardTitle>
+							<CardDescription>
+								Update your domain registrar to use Ploy nameservers
+							</CardDescription>
+						</CardHeader>
+						<CardContent>
+							<div className="bg-muted p-4 rounded-lg font-mono text-sm space-y-2">
+								<div>
+									<span className="text-muted-foreground">NS 1: </span>
+									ns1.ploy.io
+								</div>
+								<div>
+									<span className="text-muted-foreground">NS 2: </span>
+									ns2.ploy.io
+								</div>
+							</div>
+							<p className="text-sm text-muted-foreground mt-4">
+								Update your domain registrar to point to the nameservers above.
+								DNS propagation may take up to 48 hours.
+							</p>
+						</CardContent>
+					</Card>
+				)}
+			</div>
+		</div>
+	);
+}

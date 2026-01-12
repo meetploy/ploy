@@ -289,6 +289,34 @@ importers:
         specifier: ^5.7.3
         version: 5.9.2
 
+  apps/dns-resolver:
+    dependencies:
+      '@hono/node-server':
+        specifier: ^1.14.4
+        version: 1.19.0(hono@4.9.7)
+      '@meetploy/cache':
+        specifier: workspace:*
+        version: link:../../packages/cache
+      '@meetploy/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@meetploy/logger':
+        specifier: workspace:*
+        version: link:../../packages/logger
+      dns2:
+        specifier: ^2.1.0
+        version: 2.1.0
+      drizzle-orm:
+        specifier: 1.0.0-beta.1-57a367f
+        version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)
+      hono:
+        specifier: ^4.7.12
+        version: 4.9.7
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.2
+
   apps/docs:
     dependencies:
       class-variance-authority:
@@ -6866,6 +6894,9 @@ packages:
   dir-glob@3.0.1:
     resolution: {integrity: sha512-WkrWp9GR4KXfKGYzOLmTuGVi1UWFfws377n9cc55/tb6DuqyF6pcQ5AbiHEshaDpY9v6oaSr2XCDidGmMwdzIA==}
     engines: {node: '>=8'}
+
+  dns2@2.1.0:
+    resolution: {integrity: sha512-m27K11aQalRbmUs7RLaz6aPyceLjAoqjPRNTdE7qUouQpl+PC8Bi67O+i9SuJUPbQC8dxFrczAxfmTPuTKHNkw==}
 
   doctrine@2.1.0:
     resolution: {integrity: sha512-35mSku4ZXK0vfCuHEDAwt55dg2jNajHZ1odvF+8SSr82EsZY4QmXfuWso8oEd8zRhVObSN18aM0CjSdoBX7zIw==}
@@ -19429,6 +19460,8 @@ snapshots:
   dir-glob@3.0.1:
     dependencies:
       path-type: 4.0.0
+
+  dns2@2.1.0: {}
 
   doctrine@2.1.0:
     dependencies:

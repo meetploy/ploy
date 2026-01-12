@@ -127,6 +127,29 @@ export enum WorkflowStepExecutionStatus {
 	FAILED = "failed",
 }
 
+export enum DnsRecordType {
+	A = "a",
+	AAAA = "aaaa",
+	CNAME = "cname",
+	TXT = "txt",
+	MX = "mx",
+	NS = "ns",
+	SOA = "soa",
+	SRV = "srv",
+	CAA = "caa",
+}
+
+export enum DomainVerificationStatus {
+	PENDING = "pending",
+	VERIFIED = "verified",
+	FAILED = "failed",
+}
+
+export enum DnsManagementMode {
+	PLOY_MANAGED = "ploy_managed",
+	THIRD_PARTY = "third_party",
+}
+
 export const InternalUsageKind = {
 	AI_SQL: "ai_sql",
 } as const;
@@ -196,6 +219,18 @@ export const workflowExecutionStatusEnum = pgEnum(
 export const workflowStepExecutionStatusEnum = pgEnum(
 	"workflow_step_execution_status",
 	enumToPgEnum(WorkflowStepExecutionStatus),
+);
+export const dnsRecordTypeEnum = pgEnum(
+	"dns_record_type",
+	enumToPgEnum(DnsRecordType),
+);
+export const domainVerificationStatusEnum = pgEnum(
+	"domain_verification_status",
+	enumToPgEnum(DomainVerificationStatus),
+);
+export const dnsManagementModeEnum = pgEnum(
+	"dns_management_mode",
+	enumToPgEnum(DnsManagementMode),
 );
 
 export const lock = pgTable("lock", {
@@ -1145,5 +1180,70 @@ export const workflowUsageLog = pgTable(
 		index("workflow_usage_log_workflow_id_idx").on(table.workflowId),
 		index("workflow_usage_log_processed_at_idx").on(table.processedAt),
 		index("workflow_usage_log_created_at_idx").on(table.createdAt),
+	],
+);
+
+// Organization Domain (apex domains at org level for DNS management)
+export const organizationDomain = pgTable(
+	"organization_domain",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		domain: text().notNull().unique(),
+		verificationStatus: domainVerificationStatusEnum()
+			.notNull()
+			.default(DomainVerificationStatus.PENDING),
+		verificationToken: text().notNull(),
+		verifiedAt: timestamp(),
+		dnsManagementMode: dnsManagementModeEnum()
+			.notNull()
+			.default(DnsManagementMode.THIRD_PARTY),
+		nsVerified: boolean().notNull().default(false),
+		nsVerifiedAt: timestamp(),
+	},
+	(table) => [
+		index("organization_domain_org_id_idx").on(table.organizationId),
+		index("organization_domain_domain_idx").on(table.domain),
+		index("organization_domain_verification_status_idx").on(
+			table.verificationStatus,
+		),
+	],
+);
+
+// DNS Record for organization domains
+export const dnsRecord = pgTable(
+	"dns_record",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationDomainId: text()
+			.notNull()
+			.references(() => organizationDomain.id, { onDelete: "cascade" }),
+		name: text().notNull(),
+		type: dnsRecordTypeEnum().notNull(),
+		content: text().notNull(),
+		ttl: integer().notNull().default(3600),
+		priority: integer(),
+		flattenCname: boolean().notNull().default(false),
+		ployRouting: boolean().notNull().default(false),
+		projectId: text().references(() => project.id, { onDelete: "set null" }),
+		branch: text(),
+		proxied: boolean().notNull().default(false),
+	},
+	(table) => [
+		index("dns_record_org_domain_id_idx").on(table.organizationDomainId),
+		index("dns_record_name_type_idx").on(table.name, table.type),
+		index("dns_record_ploy_routing_idx").on(table.ployRouting),
 	],
 );
