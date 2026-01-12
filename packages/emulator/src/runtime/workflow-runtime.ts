@@ -1,42 +1,15 @@
 export const WORKFLOW_RUNTIME_CODE = `
-interface WorkflowTriggerResult {
-  success: boolean;
-  executionId?: string;
-  error?: string;
-}
-
-interface WorkflowStatusResult {
-  success: boolean;
-  execution?: {
-    id: string;
-    workflowName: string;
-    status: string;
-    input: unknown;
-    output: unknown;
-    error: string | null;
-    startedAt: string | null;
-    completedAt: string | null;
-    steps: Array<{
-      stepName: string;
-      stepIndex: number;
-      status: string;
-      output: unknown;
-      error: string | null;
-      durationMs: number | null;
-    }>;
-  };
-  error?: string;
-}
-
-interface WorkflowCancelResult {
-  success: boolean;
+interface WorkflowExecution {
+  id: string;
+  status: "pending" | "running" | "completed" | "failed" | "cancelled";
+  result?: unknown;
   error?: string;
 }
 
 interface Workflow<TInput = unknown> {
-  trigger: (input: TInput) => Promise<WorkflowTriggerResult>;
-  status: (executionId: string) => Promise<WorkflowStatusResult>;
-  cancel: (executionId: string) => Promise<WorkflowCancelResult>;
+  trigger: (input: TInput) => Promise<{ executionId: string }>;
+  getExecution: (executionId: string) => Promise<WorkflowExecution>;
+  cancel: (executionId: string) => Promise<void>;
 }
 
 export function initializeWorkflow<TInput = unknown>(
@@ -44,7 +17,7 @@ export function initializeWorkflow<TInput = unknown>(
   serviceUrl: string
 ): Workflow<TInput> {
   return {
-    async trigger(input: TInput): Promise<WorkflowTriggerResult> {
+    async trigger(input: TInput): Promise<{ executionId: string }> {
       const response = await fetch(serviceUrl + "/workflow/trigger", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -53,13 +26,18 @@ export function initializeWorkflow<TInput = unknown>(
 
       if (!response.ok) {
         const errorText = await response.text();
-        return { success: false, error: "Workflow trigger failed: " + errorText };
+        throw new Error("Workflow trigger failed: " + errorText);
       }
 
-      return await response.json();
+      const result = await response.json();
+      if (!result.success) {
+        throw new Error(result.error || "Workflow trigger failed");
+      }
+
+      return { executionId: result.executionId };
     },
 
-    async status(executionId: string): Promise<WorkflowStatusResult> {
+    async getExecution(executionId: string): Promise<WorkflowExecution> {
       const response = await fetch(serviceUrl + "/workflow/status", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -68,13 +46,24 @@ export function initializeWorkflow<TInput = unknown>(
 
       if (!response.ok) {
         const errorText = await response.text();
-        return { success: false, error: "Workflow status failed: " + errorText };
+        throw new Error("Workflow status failed: " + errorText);
       }
 
-      return await response.json();
+      const result = await response.json();
+      if (!result.success) {
+        throw new Error(result.error || "Workflow status failed");
+      }
+
+      const exec = result.execution;
+      return {
+        id: exec.id,
+        status: exec.status,
+        result: exec.output,
+        error: exec.error,
+      };
     },
 
-    async cancel(executionId: string): Promise<WorkflowCancelResult> {
+    async cancel(executionId: string): Promise<void> {
       const response = await fetch(serviceUrl + "/workflow/cancel", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -83,10 +72,13 @@ export function initializeWorkflow<TInput = unknown>(
 
       if (!response.ok) {
         const errorText = await response.text();
-        return { success: false, error: "Workflow cancel failed: " + errorText };
+        throw new Error("Workflow cancel failed: " + errorText);
       }
 
-      return await response.json();
+      const result = await response.json();
+      if (!result.success) {
+        throw new Error(result.error || "Workflow cancel failed");
+      }
     },
   };
 }

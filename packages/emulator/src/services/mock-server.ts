@@ -13,9 +13,14 @@ export interface MockServer {
 	close: () => Promise<void>;
 }
 
+export interface MockServerOptions {
+	workerUrl?: string;
+}
+
 export async function startMockServer(
 	dbManager: DatabaseManager,
 	config: PloyConfig,
+	options: MockServerOptions = {},
 ): Promise<MockServer> {
 	const app = new Hono();
 
@@ -34,7 +39,10 @@ export async function startMockServer(
 	}
 
 	if (config.workflow) {
-		const workflowHandlers = createWorkflowHandlers(dbManager.emulatorDb);
+		const workflowHandlers = createWorkflowHandlers(
+			dbManager.emulatorDb,
+			options.workerUrl,
+		);
 		app.post("/workflow/trigger", workflowHandlers.triggerHandler);
 		app.post("/workflow/status", workflowHandlers.statusHandler);
 		app.post("/workflow/cancel", workflowHandlers.cancelHandler);

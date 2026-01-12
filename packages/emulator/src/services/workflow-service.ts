@@ -27,7 +27,10 @@ export interface WorkflowStep {
 	createdAt: number;
 }
 
-export function createWorkflowHandlers(db: Database.Database) {
+export function createWorkflowHandlers(
+	db: Database.Database,
+	workerUrl?: string,
+) {
 	const triggerHandler = async (c: Context) => {
 		try {
 			const body = await c.req.json();
@@ -40,6 +43,22 @@ export function createWorkflowHandlers(db: Database.Database) {
 				`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
 				 VALUES (?, ?, 'running', ?, ?, ?)`,
 			).run(id, workflowName, JSON.stringify(input), now, now);
+
+			// Fire off the workflow execution to the worker (fire and forget)
+			if (workerUrl) {
+				fetch(workerUrl, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"X-Ploy-Workflow-Execution": "true",
+						"X-Ploy-Workflow-Name": workflowName,
+						"X-Ploy-Execution-Id": id,
+					},
+					body: JSON.stringify(input),
+				}).catch(() => {
+					// Ignore errors - the workflow will be marked as failed via the fail endpoint
+				});
+			}
 
 			return c.json({ success: true, executionId: id });
 		} catch (err) {
