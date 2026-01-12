@@ -188,6 +188,21 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 				throw new Error("Restore file not created");
 			}
 
+			// Enable WAL mode on restored database to create proper WAL files
+			// This prevents "ensure wal exists" errors when litestream starts
+			try {
+				execSync(`sqlite3 "${dbPath}" "PRAGMA journal_mode=WAL;"`, {
+					encoding: "utf-8",
+				});
+				logger.info("Enabled WAL mode on restored database", { dbPath });
+			} catch (walError) {
+				logger.warn("Failed to enable WAL mode", {
+					dbPath,
+					error:
+						walError instanceof Error ? walError.message : String(walError),
+				});
+			}
+
 			if (existsSync(backupDbPath)) {
 				unlinkSync(backupDbPath);
 			}
