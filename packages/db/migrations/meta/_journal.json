@@ -201,15 +201,8 @@
     {
       "idx": 28,
       "version": "7",
-      "when": 1768238179587,
-      "tag": "1768238179_add_dns_resolver_tables",
-      "breakpoints": true
-    },
-    {
-      "idx": 29,
-      "version": "7",
-      "when": 1768246380365,
-      "tag": "1768246380_add_nameserver_fields",
+      "when": 1768247001516,
+      "tag": "1768247001_abandoned_white_tiger",
       "breakpoints": true
     }
   ]

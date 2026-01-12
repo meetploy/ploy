@@ -1,5 +1,5 @@
 {
-  "id": "473328d3-970e-4485-80c7-658f7623135e",
+  "id": "b9df8ce8-aa76-4087-8cc8-b301b3f5de3c",
   "prevId": "e548392b-4687-46d8-bcaf-aaf735f5f410",
   "version": "7",
   "dialect": "postgresql",
@@ -2588,6 +2588,18 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'0'"
+        },
+        "assigned_ns1": {
+          "name": "assigned_ns1",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "assigned_ns2": {
+          "name": "assigned_ns2",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -2672,6 +2684,18 @@
         "ns_verified_at": {
           "name": "ns_verified_at",
           "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "assigned_ns1": {
+          "name": "assigned_ns1",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "assigned_ns2": {
+          "name": "assigned_ns2",
+          "type": "text",
           "primaryKey": false,
           "notNull": false
         }

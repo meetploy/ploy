@@ -30,9 +30,13 @@ CREATE TABLE "organization_domain" (
 	"dns_management_mode" "dns_management_mode" DEFAULT 'third_party' NOT NULL,
 	"ns_verified" boolean DEFAULT false NOT NULL,
 	"ns_verified_at" timestamp,
+	"assigned_ns1" text,
+	"assigned_ns2" text,
 	CONSTRAINT "organization_domain_domain_unique" UNIQUE("domain")
 );
 --> statement-breakpoint
+ALTER TABLE "organization" ADD COLUMN "assigned_ns1" text;--> statement-breakpoint
+ALTER TABLE "organization" ADD COLUMN "assigned_ns2" text;--> statement-breakpoint
 ALTER TABLE "dns_record" ADD CONSTRAINT "dns_record_organization_domain_id_organization_domain_id_fk" FOREIGN KEY ("organization_domain_id") REFERENCES "public"."organization_domain"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dns_record" ADD CONSTRAINT "dns_record_project_id_project_id_fk" FOREIGN KEY ("project_id") REFERENCES "public"."project"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "organization_domain" ADD CONSTRAINT "organization_domain_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
