@@ -837,6 +837,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                             };
                         };
                     };
@@ -945,6 +946,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                             };
                         };
                     };
@@ -1038,6 +1040,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                             };
                         };
                     };
@@ -1130,6 +1133,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                             };
                         };
                     };
@@ -1222,6 +1226,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                             };
                         };
                     };
@@ -1313,6 +1318,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                             };
                         };
                     };
@@ -2562,6 +2568,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                                 latestDeployment?: {
                                     id: string;
                                     /** @enum {string} */
