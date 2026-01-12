@@ -118,8 +118,11 @@ export function SnapshotList({
 
 			setRestoreId(result.restoreId);
 			setRestoreState("polling");
-		} catch {
-			setRestoreState("idle");
+		} catch (err) {
+			setRestoreState("failed");
+			setError(
+				err instanceof Error ? err.message : "Failed to initiate restore",
+			);
 		}
 	};
 
@@ -279,7 +282,10 @@ export function SnapshotList({
 									Cancel
 								</AlertDialogCancel>
 								<AlertDialogAction
-									onClick={handleRestore}
+									onClick={(e) => {
+										e.preventDefault();
+										handleRestore();
+									}}
 									disabled={isProcessing}
 									className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
 								>
