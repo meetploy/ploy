@@ -1148,3 +1148,14 @@ export const workflowUsageLog = pgTable(
 		index("workflow_usage_log_created_at_idx").on(table.createdAt),
 	],
 );
+
+// Whitelist for invite code requests
+export const whitelist = pgTable(
+	"whitelist",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		email: text().notNull().unique(),
+	},
+	(table) => [index("whitelist_email_idx").on(table.email)],
+);
