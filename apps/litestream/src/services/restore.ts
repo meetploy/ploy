@@ -207,6 +207,32 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 				unlinkSync(backupDbPath);
 			}
 
+			// Invalidate DB service cache so it reopens the restored database
+			const dbServiceUrl =
+				process.env.DB_SERVICE_URL || "http://localhost:4004";
+			try {
+				const invalidateResponse = await fetch(
+					`${dbServiceUrl}/invalidate/${databaseId}`,
+					{ method: "POST" },
+				);
+				if (invalidateResponse.ok) {
+					logger.info("Invalidated DB service cache", { databaseId });
+				} else {
+					logger.warn("Failed to invalidate DB service cache", {
+						databaseId,
+						status: invalidateResponse.status,
+					});
+				}
+			} catch (invalidateError) {
+				logger.warn("Could not reach DB service to invalidate cache", {
+					databaseId,
+					error:
+						invalidateError instanceof Error
+							? invalidateError.message
+							: String(invalidateError),
+				});
+			}
+
 			await db
 				.update(tables.databaseRestore)
 				.set({
