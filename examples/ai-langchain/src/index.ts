@@ -29,7 +29,7 @@ export default {
 				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
 
 				const model = new ChatOpenAI({
-					model: "glm-4.6v-flash",
+					model: "auto",
 					apiKey: env.AI_TOKEN,
 					configuration: {
 						baseURL: env.AI_URL,
