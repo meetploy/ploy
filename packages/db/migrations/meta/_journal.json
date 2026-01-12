@@ -197,6 +197,13 @@
       "when": 1768224539276,
       "tag": "1768224539_mighty_sir_ram",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1768238179587,
+      "tag": "1768238179_add_dns_resolver_tables",
+      "breakpoints": true
     }
   ]
 }
