@@ -12,6 +12,7 @@ export interface PloyConfig {
 	out?: string;
 	base?: string;
 	monorepo?: boolean;
+	ai?: boolean; // Enable AI binding (AI_URL and AI_TOKEN)
 	db?: Record<string, string>; // bindingName -> databaseName (e.g., { DB: "default", USERS_DB: "users" })
 	queue?: Record<string, string>; // bindingName -> queueName (e.g., { ORDERS: "orders" })
 	workflow?: Record<string, string>; // bindingName -> workflowName (e.g., { ORDER_FLOW: "order_processing" })

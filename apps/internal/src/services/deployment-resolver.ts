@@ -136,6 +136,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	ai?: boolean;
 }> {
 	// Check if this is a custom domain first (before stripping the platform domain)
 	const customDomainRecord = await db.query.customDomain.findFirst({
@@ -210,6 +211,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			ai: project.ai || undefined,
 		};
 	}
 
@@ -284,6 +286,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			ai: project.ai || undefined,
 		};
 	} else if (url.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
@@ -339,6 +342,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			ai: project.ai || undefined,
 		};
 	} else {
 		// exact format; production deployment - use latestDeploymentId
@@ -399,6 +403,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			ai: project.ai || undefined,
 		};
 	}
 }
@@ -413,6 +418,7 @@ export async function resolveDeployment(url: string): Promise<{
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	ai?: boolean;
 }> {
 	try {
 		const _ = new URL("https://" + url);

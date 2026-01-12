@@ -594,7 +594,7 @@ export default {
 			return new Response("Deployment not found", { status: 404 });
 		}
 
-		const { projectId, deploymentId, projectKind, environmentVariables } =
+		const { projectId, deploymentId, projectKind, environmentVariables, ai } =
 			deployment;
 		let id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
@@ -610,6 +610,7 @@ export default {
 		const hasDBBindings = databaseBindings.length > 0;
 		const hasQueueBindings = queueBindings.length > 0;
 		const hasWorkflowBindings = workflowBindings.length > 0;
+		const hasAI = ai === true;
 		const _hasAnyBindings =
 			hasDBBindings || hasQueueBindings || hasWorkflowBindings;
 
@@ -812,9 +813,13 @@ export default {
 
 				env: {
 					...environmentVariables,
-					// Base AI URL and separate token for secure billing context
-					AI_URL: "http://ai/v1",
-					AI_TOKEN: await createToken(projectId, deploymentId),
+					// Inject AI bindings only if ai: true in ploy.yaml
+					...(hasAI
+						? {
+								AI_URL: "http://ai/v1",
+								AI_TOKEN: await createToken(projectId, deploymentId),
+							}
+						: {}),
 					// No need to inject DB - it's handled by the wrapper
 				},
 

@@ -24,6 +24,7 @@ export interface ResolvedDeployment {
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	ai?: boolean;
 }
 
 export async function resolveDeployment(
