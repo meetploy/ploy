@@ -1,4 +1,4 @@
-import { listSnapshots } from "@/services/restore.js";
+import { listLtxFiles } from "@/services/restore.js";
 
 import { BackupStatus, db, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -22,9 +22,9 @@ export async function collectSnapshotsJob(): Promise<void> {
 
 		for (const database of databases) {
 			try {
-				const snapshots = listSnapshots(backup.organizationId, database.id);
+				const ltxFiles = listLtxFiles(backup.organizationId, database.id);
 
-				if (snapshots.length === 0) {
+				if (ltxFiles.length === 0) {
 					continue;
 				}
 
@@ -34,26 +34,29 @@ export async function collectSnapshotsJob(): Promise<void> {
 						columns: { generation: true, walIndex: true },
 					});
 
+				// Use minTxId:maxTxId as unique identifier (stored as generation:walIndex)
 				const existingSet = new Set(
 					existingSnapshots.map((s) => `${s.generation}:${s.walIndex}`),
 				);
 
-				const newSnapshots = snapshots.filter(
-					(s) => !existingSet.has(`${s.generation}:${s.index}`),
+				const newSnapshots = ltxFiles.filter(
+					(s) => !existingSet.has(`${s.minTxId}:${s.maxTxId}`),
 				);
 
 				if (newSnapshots.length > 0) {
 					await db.insert(tables.databaseBackupSnapshot).values(
 						newSnapshots.map((s) => ({
 							databaseId: database.id,
-							generation: s.generation,
-							walIndex: s.index,
+							// Store minTxId as generation and maxTxId as walIndex
+							// This repurposes the v0.3.x schema for v0.5.x LTX format
+							generation: String(s.minTxId),
+							walIndex: s.maxTxId,
 							sizeBytes: s.size,
 							createdAt: s.created,
 						})),
 					);
 
-					logger.debug("Collected new snapshots", {
+					logger.debug("Collected new LTX snapshots", {
 						databaseId: database.id,
 						count: newSnapshots.length,
 					});
