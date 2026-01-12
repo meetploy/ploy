@@ -1,22 +1,15 @@
 "use client";
 
-import { ArrowRight, Copy } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import Image from "next/image";
-import { useTheme } from "next-themes";
-import { Highlight, themes } from "prism-react-renderer";
-import { useEffect, useState } from "react";
 
 import { AuthLink } from "@/components/shared/auth-link";
 import { Button } from "@/lib/components/button";
-import { toast } from "@/lib/components/use-toast";
 import { useAppConfig } from "@/lib/config";
-import { cn } from "@/lib/utils";
 
 import { AnimatedGroup } from "./animated-group";
+import { HeroCodeSamples } from "./hero-code-samples";
 import { Navbar } from "./navbar";
-
-import type { Language, Token } from "prism-react-renderer";
-import type { CSSProperties } from "react";
 
 const transitionVariants = {
 	item: {
@@ -38,23 +31,6 @@ const transitionVariants = {
 	},
 };
 
-// TypeScript code example
-const typescriptExample = {
-	language: "yaml",
-	code: `# ploy.yaml - https://docs.meetploy.com
-# ploy detects your framework automatically,
-# but you can specify it manually like this:
-kind: nextjs
-
-# PR & commit preview deploys
-preview:
-  enabled: true
-
-config:
-  domain: myapp.example.com`,
-	highlightedLines: [4], // Build configuration
-};
-
 export function Hero({
 	navbarOnly,
 	children,
@@ -63,31 +39,6 @@ export function Hero({
 	children?: React.ReactNode;
 }) {
 	const config = useAppConfig();
-	const { resolvedTheme } = useTheme();
-	const [mounted, setMounted] = useState(false);
-
-	useEffect(() => {
-		setMounted(true);
-	}, []);
-
-	const copyToClipboard = async (text: string) => {
-		try {
-			await navigator.clipboard.writeText(text);
-			toast({
-				title: "Copied to clipboard",
-				description: "Configuration snippet has been copied to your clipboard.",
-				duration: 3000,
-			});
-		} catch (err) {
-			console.error("Failed to copy text: ", err);
-			toast({
-				title: "Copy failed",
-				description: "Could not copy to clipboard. Please try again.",
-				variant: "destructive",
-				duration: 3000,
-			});
-		}
-	};
 
 	return (
 		<>
@@ -212,93 +163,7 @@ export function Hero({
 												...transitionVariants,
 											}}
 										>
-											<div className="relative overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800 shadow-sm bg-white dark:bg-zinc-950">
-												<Button
-													type="button"
-													variant="ghost"
-													size="sm"
-													className="absolute top-3 right-3 z-10 h-8 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white bg-white/80 dark:bg-zinc-900/80 backdrop-blur-sm hover:bg-white dark:hover:bg-zinc-900"
-													onClick={() =>
-														copyToClipboard(typescriptExample.code)
-													}
-												>
-													<Copy className="h-4 w-4 mr-1" />
-													Copy
-												</Button>
-
-												<div className="relative">
-													<Highlight
-														code={typescriptExample.code}
-														language={typescriptExample.language as Language}
-														theme={
-															mounted && resolvedTheme === "dark"
-																? themes.dracula
-																: themes.github
-														}
-													>
-														{({
-															className,
-															style,
-															tokens,
-															getLineProps,
-															getTokenProps,
-														}: {
-															className: string;
-															style: CSSProperties;
-															tokens: Token[][];
-															getLineProps: (input: {
-																line: Token[];
-																key?: React.Key;
-															}) => React.HTMLAttributes<HTMLElement>;
-															getTokenProps: (input: {
-																token: Token;
-																key?: React.Key;
-															}) => React.HTMLAttributes<HTMLElement>;
-														}) => (
-															<pre
-																className={cn(
-																	"py-4 overflow-x-auto text-sm leading-relaxed font-mono max-h-100 overflow-y-auto",
-																	className,
-																)}
-																style={{
-																	...style,
-																	borderRadius: 0,
-																	overflowX: "auto",
-																}}
-															>
-																{tokens.map((line, i: number) => {
-																	const isHighlighted =
-																		typescriptExample.highlightedLines?.includes(
-																			i + 1,
-																		);
-																	const lineProps = getLineProps({ line });
-																	return (
-																		<div
-																			key={i}
-																			{...lineProps}
-																			className={cn(
-																				"px-4",
-																				isHighlighted
-																					? "bg-green-500/10 dark:bg-green-500/20"
-																					: "",
-																			)}
-																		>
-																			{line.map((token, key: number) => {
-																				const tokenProps = getTokenProps({
-																					token,
-																				});
-																				return (
-																					<span key={key} {...tokenProps} />
-																				);
-																			})}
-																		</div>
-																	);
-																})}
-															</pre>
-														)}
-													</Highlight>
-												</div>
-											</div>
+											<HeroCodeSamples />
 										</AnimatedGroup>
 									</div>
 								</div>
