@@ -62,6 +62,7 @@ const projectSchema = z.object({
 	outputDirectory: z.string().nullable(),
 	buildCommand: z.string().nullable(),
 	buildCommandInInstallBase: z.boolean(),
+	ai: z.boolean(),
 	latestDeployment: z
 		.object({
 			id: z.string(),

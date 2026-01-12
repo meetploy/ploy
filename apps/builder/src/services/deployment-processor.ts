@@ -267,6 +267,21 @@ async function performDeployment(
 				.where(eq(tables.project.id, projectId));
 		}
 
+		// Update AI binding flag in database if specified in ploy.yaml
+		if (ployConfig.ai !== undefined) {
+			await db
+				.update(tables.project)
+				.set({
+					ai: ployConfig.ai,
+				})
+				.where(eq(tables.project.id, projectId));
+
+			logger.info("Updated AI binding flag from ploy.yaml", {
+				projectId,
+				ai: ployConfig.ai,
+			});
+		}
+
 		// Process database bindings from ploy.yaml
 		if (ployConfig.db) {
 			logger.info("Processing database bindings from ploy.yaml", {
