@@ -25,6 +25,8 @@ import {
 } from "@/lib/components/table";
 import { useApi } from "@/lib/fetch-client";
 
+import { PitrRestoreDialog } from "./pitr-restore-dialog";
+
 interface SnapshotListProps {
 	orgId: string;
 	databaseId: string;
@@ -94,20 +96,45 @@ export function SnapshotList({
 		);
 	}
 
+	// Get oldest snapshot date for PITR range
+	const oldestSnapshotDate =
+		data?.snapshots && data.snapshots.length > 0
+			? data.snapshots[data.snapshots.length - 1]?.createdAt
+			: undefined;
+
 	if (!data?.snapshots?.length) {
 		return (
-			<div className="text-center py-8 text-muted-foreground">
-				<Clock className="h-8 w-8 mx-auto mb-2" />
-				<p>No snapshots available yet</p>
-				<p className="text-sm">
-					Snapshots are created automatically every hour
-				</p>
+			<div className="space-y-4">
+				<div className="flex justify-end">
+					<PitrRestoreDialog
+						orgId={orgId}
+						databaseId={databaseId}
+						databaseName={databaseName}
+						onRestoreInitiated={() => refetch()}
+					/>
+				</div>
+				<div className="text-center py-8 text-muted-foreground">
+					<Clock className="h-8 w-8 mx-auto mb-2" />
+					<p>No snapshots available yet</p>
+					<p className="text-sm">
+						Snapshots are created automatically every hour
+					</p>
+				</div>
 			</div>
 		);
 	}
 
 	return (
-		<div>
+		<div className="space-y-4">
+			<div className="flex justify-end">
+				<PitrRestoreDialog
+					orgId={orgId}
+					databaseId={databaseId}
+					databaseName={databaseName}
+					oldestSnapshotDate={oldestSnapshotDate}
+					onRestoreInitiated={() => refetch()}
+				/>
+			</div>
 			<Table>
 				<TableHeader>
 					<TableRow>
