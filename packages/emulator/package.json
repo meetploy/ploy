@@ -1,0 +1,41 @@
+{
+	"name": "@meetploy/emulator",
+	"version": "0.0.0",
+	"private": false,
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/polarlightsllc/ploy.git",
+		"directory": "packages/emulator"
+	},
+	"license": "SEE LICENSE IN ../../LICENSE",
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"module": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"files": [
+		"dist/"
+	],
+	"scripts": {
+		"build": "tsc && resolve-tspaths",
+		"dev": "tsc-watch --onSuccess 'resolve-tspaths'",
+		"format": "eslint --fix . && prettier --write .",
+		"lint": "eslint . && prettier --check ."
+	},
+	"dependencies": {
+		"@hono/node-server": "^1.13.0",
+		"better-sqlite3": "^11.8.1",
+		"chokidar": "^4.0.0",
+		"esbuild": "^0.24.0",
+		"hono": "^4.7.0",
+		"workerd": "1.20260103.0",
+		"yaml": "^2.7.0"
+	},
+	"devDependencies": {
+		"@types/better-sqlite3": "^7.6.12"
+	}
+}

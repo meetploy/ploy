@@ -1,0 +1,319 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+import { bundleWorker } from "./bundler/bundler.js";
+import { createFileWatcher, type FileWatcher } from "./bundler/watcher.js";
+import {
+	readPloyConfig,
+	getWorkerEntryPoint,
+	type PloyConfig,
+} from "./config/ploy-config.js";
+import { writeWorkerdConfig } from "./config/workerd-config.js";
+import { startMockServer, type MockServer } from "./services/mock-server.js";
+import {
+	createQueueProcessor,
+	type QueueProcessor,
+} from "./services/queue-service.js";
+import * as logger from "./utils/logger.js";
+import { ensureTempDir, ensureDataDir } from "./utils/paths.js";
+import { initializeDatabases, type DatabaseManager } from "./utils/sqlite.js";
+
+export interface EmulatorOptions {
+	port?: number;
+	host?: string;
+	configPath?: string;
+	watch?: boolean;
+	verbose?: boolean;
+}
+
+export class EmulatorServer {
+	private options: Required<EmulatorOptions>;
+	private projectDir: string;
+	private tempDir = "";
+	private config: PloyConfig | null = null;
+	private dbManager: DatabaseManager | null = null;
+	private mockServer: MockServer | null = null;
+	private workerdProcess: ChildProcess | null = null;
+	private fileWatcher: FileWatcher | null = null;
+	private queueProcessor: QueueProcessor | null = null;
+
+	constructor(options: EmulatorOptions = {}) {
+		this.options = {
+			port: options.port ?? 8787,
+			host: options.host ?? "localhost",
+			configPath: options.configPath ?? "ploy.yaml",
+			watch: options.watch ?? true,
+			verbose: options.verbose ?? false,
+		};
+		this.projectDir = process.cwd();
+	}
+
+	async start(): Promise<void> {
+		logger.log("Starting Ploy emulator...");
+
+		try {
+			this.config = readPloyConfig(this.projectDir, this.options.configPath);
+			logger.debug(
+				`Loaded config: ${JSON.stringify(this.config)}`,
+				this.options.verbose,
+			);
+
+			this.tempDir = ensureTempDir(this.projectDir);
+			ensureDataDir(this.projectDir);
+			logger.debug(`Temp dir: ${this.tempDir}`, this.options.verbose);
+
+			this.dbManager = initializeDatabases(this.projectDir);
+			logger.debug("Initialized databases", this.options.verbose);
+
+			this.mockServer = await startMockServer(this.dbManager, this.config);
+			logger.debug(
+				`Mock server started on port ${this.mockServer.port}`,
+				this.options.verbose,
+			);
+
+			const mockServiceUrl = `http://localhost:${this.mockServer.port}`;
+
+			const entryPoint = getWorkerEntryPoint(this.projectDir, this.config);
+			logger.debug(`Entry point: ${entryPoint}`, this.options.verbose);
+
+			await this.bundle(entryPoint, mockServiceUrl);
+
+			const workerdConfigPath = writeWorkerdConfig({
+				tempDir: this.tempDir,
+				bundlePath: join(this.tempDir, "worker.bundle.js"),
+				port: this.options.port,
+				mockServicePort: this.mockServer.port,
+				config: this.config,
+			});
+
+			await this.startWorkerd(workerdConfigPath);
+
+			if (this.options.watch) {
+				const srcDir = this.getSrcDir();
+				this.fileWatcher = createFileWatcher(srcDir, async () => {
+					logger.log("Changes detected, rebuilding...");
+					try {
+						await this.bundle(entryPoint, mockServiceUrl);
+						logger.success("Rebuild complete");
+					} catch (err) {
+						logger.error(
+							`Rebuild failed: ${err instanceof Error ? err.message : String(err)}`,
+						);
+					}
+				});
+				this.fileWatcher.start();
+				logger.debug(`Watching ${srcDir} for changes`, this.options.verbose);
+			}
+
+			if (this.config.queue) {
+				const workerUrl = `http://${this.options.host}:${this.options.port}`;
+				this.queueProcessor = createQueueProcessor(
+					this.dbManager.emulatorDb,
+					this.config.queue,
+					workerUrl,
+				);
+				this.queueProcessor.start();
+				logger.debug("Queue processor started", this.options.verbose);
+			}
+
+			logger.success(
+				`Emulator running at http://${this.options.host}:${this.options.port}`,
+			);
+
+			if (this.config.db) {
+				logger.log(`  DB bindings: ${Object.keys(this.config.db).join(", ")}`);
+			}
+			if (this.config.queue) {
+				logger.log(
+					`  Queue bindings: ${Object.keys(this.config.queue).join(", ")}`,
+				);
+			}
+			if (this.config.workflow) {
+				logger.log(
+					`  Workflow bindings: ${Object.keys(this.config.workflow).join(", ")}`,
+				);
+			}
+
+			this.setupSignalHandlers();
+		} catch (err) {
+			logger.error(
+				`Failed to start emulator: ${err instanceof Error ? err.message : String(err)}`,
+			);
+			await this.stop();
+			throw err;
+		}
+	}
+
+	private async bundle(
+		entryPoint: string,
+		mockServiceUrl: string,
+	): Promise<void> {
+		if (!this.config) {
+			throw new Error("Config not loaded");
+		}
+
+		await bundleWorker({
+			projectDir: this.projectDir,
+			tempDir: this.tempDir,
+			entryPoint,
+			config: this.config,
+			mockServiceUrl,
+		});
+	}
+
+	private async startWorkerd(configPath: string): Promise<void> {
+		const workerdBin = this.findWorkerdBinary();
+
+		return await new Promise((resolve, reject) => {
+			const args = ["serve", "--experimental", "--verbose", configPath];
+
+			if (this.options.watch) {
+				args.push("--watch");
+			}
+
+			logger.debug(
+				`Starting workerd: ${workerdBin} ${args.join(" ")}`,
+				this.options.verbose,
+			);
+
+			this.workerdProcess = spawn(workerdBin, args, {
+				cwd: this.tempDir,
+				stdio: ["pipe", "pipe", "pipe"],
+				env: {
+					...process.env,
+				},
+			});
+
+			let started = false;
+
+			this.workerdProcess.stdout?.on("data", (data: Buffer) => {
+				const output = data.toString();
+				if (this.options.verbose) {
+					process.stdout.write(output);
+				}
+
+				if (
+					!started &&
+					(output.includes("Listening") || output.includes("running"))
+				) {
+					started = true;
+					resolve();
+				}
+			});
+
+			this.workerdProcess.stderr?.on("data", (data: Buffer) => {
+				const output = data.toString();
+				if (output.includes("error") || output.includes("Error")) {
+					logger.error(output.trim());
+				} else if (this.options.verbose) {
+					process.stderr.write(output);
+				}
+
+				if (!started && output.includes("Listening")) {
+					started = true;
+					resolve();
+				}
+			});
+
+			this.workerdProcess.on("error", (err) => {
+				logger.error(`workerd error: ${err.message}`);
+				if (!started) {
+					reject(err);
+				}
+			});
+
+			this.workerdProcess.on("exit", (code) => {
+				if (code !== 0 && code !== null) {
+					logger.error(`workerd exited with code ${code}`);
+				}
+				if (!started) {
+					reject(new Error(`workerd exited with code ${code}`));
+				}
+			});
+
+			setTimeout(() => {
+				if (!started) {
+					started = true;
+					resolve();
+				}
+			}, 2000);
+		});
+	}
+
+	private findWorkerdBinary(): string {
+		const possiblePaths = [
+			join(this.projectDir, "node_modules", ".bin", "workerd"),
+			join(this.projectDir, "node_modules", "workerd", "bin", "workerd"),
+			"workerd",
+		];
+
+		for (const p of possiblePaths) {
+			if (p === "workerd" || existsSync(p)) {
+				return p;
+			}
+		}
+
+		return "workerd";
+	}
+
+	private getSrcDir(): string {
+		const possibleDirs = [join(this.projectDir, "src"), this.projectDir];
+
+		for (const dir of possibleDirs) {
+			if (existsSync(dir)) {
+				return dir;
+			}
+		}
+
+		return this.projectDir;
+	}
+
+	private setupSignalHandlers(): void {
+		const handler = async () => {
+			logger.log("\nShutting down...");
+			await this.stop();
+			process.exit(0);
+		};
+
+		process.on("SIGINT", handler);
+		process.on("SIGTERM", handler);
+	}
+
+	async stop(): Promise<void> {
+		if (this.queueProcessor) {
+			this.queueProcessor.stop();
+			this.queueProcessor = null;
+		}
+
+		if (this.fileWatcher) {
+			this.fileWatcher.stop();
+			this.fileWatcher = null;
+		}
+
+		if (this.workerdProcess) {
+			this.workerdProcess.kill("SIGTERM");
+			this.workerdProcess = null;
+		}
+
+		if (this.mockServer) {
+			await this.mockServer.close();
+			this.mockServer = null;
+		}
+
+		if (this.dbManager) {
+			this.dbManager.close();
+			this.dbManager = null;
+		}
+
+		logger.log("Emulator stopped");
+	}
+}
+
+export async function startEmulator(
+	options: EmulatorOptions = {},
+): Promise<EmulatorServer> {
+	const emulator = new EmulatorServer(options);
+	await emulator.start();
+	return emulator;
+}

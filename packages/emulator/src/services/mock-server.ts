@@ -1,0 +1,67 @@
+import { serve } from "@hono/node-server";
+import { Hono } from "hono";
+
+import { createDbHandler } from "./db-service.js";
+import { createQueueHandlers } from "./queue-service.js";
+import { createWorkflowHandlers } from "./workflow-service.js";
+
+import type { PloyConfig } from "@/config/ploy-config.js";
+import type { DatabaseManager } from "@/utils/sqlite.js";
+
+export interface MockServer {
+	port: number;
+	close: () => Promise<void>;
+}
+
+export async function startMockServer(
+	dbManager: DatabaseManager,
+	config: PloyConfig,
+): Promise<MockServer> {
+	const app = new Hono();
+
+	if (config.db) {
+		const dbHandler = createDbHandler(dbManager.getD1Database);
+		app.post("/db", dbHandler);
+	}
+
+	if (config.queue) {
+		const queueHandlers = createQueueHandlers(dbManager.emulatorDb);
+		app.post("/queue/send", queueHandlers.sendHandler);
+		app.post("/queue/batch-send", queueHandlers.batchSendHandler);
+		app.post("/queue/receive", queueHandlers.receiveHandler);
+		app.post("/queue/ack", queueHandlers.ackHandler);
+		app.post("/queue/retry", queueHandlers.retryHandler);
+	}
+
+	if (config.workflow) {
+		const workflowHandlers = createWorkflowHandlers(dbManager.emulatorDb);
+		app.post("/workflow/trigger", workflowHandlers.triggerHandler);
+		app.post("/workflow/status", workflowHandlers.statusHandler);
+		app.post("/workflow/cancel", workflowHandlers.cancelHandler);
+		app.post("/workflow/step/start", workflowHandlers.stepStartHandler);
+		app.post("/workflow/step/complete", workflowHandlers.stepCompleteHandler);
+		app.post("/workflow/step/fail", workflowHandlers.stepFailHandler);
+		app.post("/workflow/complete", workflowHandlers.completeHandler);
+		app.post("/workflow/fail", workflowHandlers.failHandler);
+	}
+
+	app.get("/health", (c) => c.json({ status: "ok" }));
+
+	return await new Promise((resolve) => {
+		const server = serve(
+			{
+				fetch: app.fetch,
+				port: 0,
+			},
+			(info) => {
+				resolve({
+					port: info.port,
+					close: () =>
+						new Promise<void>((res) => {
+							server.close(() => res());
+						}),
+				});
+			},
+		);
+	});
+}
