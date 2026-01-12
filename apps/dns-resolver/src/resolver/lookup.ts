@@ -1,4 +1,5 @@
-import { db } from "@meetploy/db";
+import { db, DomainVerificationStatus, eq, tables } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
 
 import type { DnsRecordType } from "@meetploy/db";
 
@@ -9,6 +10,25 @@ export interface OrganizationDomainRecord {
 	dnsManagementMode: string;
 	nsVerified: boolean;
 	assignedNameservers: string[] | null;
+}
+
+// Auto-verify domain when DNS traffic arrives (fire-and-forget)
+export function autoVerifyDomain(domainId: string, domain: string): void {
+	// Fire-and-forget - don't await, don't block DNS resolution
+	db.update(tables.organizationDomain)
+		.set({
+			nsVerified: true,
+			nsVerifiedAt: new Date(),
+			verificationStatus: DomainVerificationStatus.VERIFIED,
+			verifiedAt: new Date(),
+		})
+		.where(eq(tables.organizationDomain.id, domainId))
+		.then(() => {
+			logger.info("Auto-verified domain via DNS traffic", { domainId, domain });
+		})
+		.catch((err) => {
+			logger.error("Failed to auto-verify domain", { domainId, domain, err });
+		});
 }
 
 export interface DnsRecordEntry {

@@ -13,7 +13,11 @@ import {
 	type DnsAnswer,
 } from "./cache.js";
 import { flattenCname } from "./cname-flattener.js";
-import { lookupDnsRecords, lookupOrganizationDomain } from "./lookup.js";
+import {
+	autoVerifyDomain,
+	lookupDnsRecords,
+	lookupOrganizationDomain,
+} from "./lookup.js";
 
 import type { DnsPacket, DnsAnswer as Dns2Answer } from "dns2";
 
@@ -63,21 +67,23 @@ export async function resolveDnsQuery(
 	let subdomain = "@";
 	let orgDomainId: string | null = null;
 	let assignedNameservers: string[] | null = null;
+	let needsAutoVerify = false;
 
 	// Try to find matching organization domain (longest match first)
 	for (let i = 0; i < parts.length - 1; i++) {
 		const testApex = parts.slice(i).join(".");
 		const orgDomain = await lookupOrganizationDomain(testApex);
 
-		if (
-			orgDomain &&
-			orgDomain.dnsManagementMode === "ploy_managed" &&
-			orgDomain.nsVerified
-		) {
+		if (orgDomain && orgDomain.dnsManagementMode === "ploy_managed") {
 			apexDomain = testApex;
 			orgDomainId = orgDomain.id;
 			subdomain = i === 0 ? "@" : parts.slice(0, i).join(".");
 			assignedNameservers = orgDomain.assignedNameservers || null;
+
+			// If traffic arrives but domain is not yet verified, trigger auto-verification
+			if (!orgDomain.nsVerified) {
+				needsAutoVerify = true;
+			}
 			break;
 		}
 	}
@@ -87,6 +93,11 @@ export async function resolveDnsQuery(
 		logger.debug("Domain not managed by Ploy", { name: normalizedName });
 		response.header.rcode = DNS_RCODE.REFUSED;
 		return response;
+	}
+
+	// Auto-verify domain if needed (fire-and-forget, doesn't block response)
+	if (needsAutoVerify) {
+		autoVerifyDomain(orgDomainId, apexDomain);
 	}
 
 	// Handle NS queries for the apex domain - return assigned nameservers
