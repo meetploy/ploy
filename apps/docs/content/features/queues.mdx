@@ -1,0 +1,111 @@
+---
+title: Queues
+description: Add message queues to your workers for background processing.
+icon: ListTodo
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Queues
+
+Ploy Queues let you send messages to be processed asynchronously by your worker. Messages are durably stored and delivered at least once.
+
+## Configuration
+
+Add a queue binding in your `ploy.yaml`:
+
+```yaml title="ploy.yaml"
+kind: worker
+build: pnpm build
+out: dist
+queue:
+  TASKS: tasks
+```
+
+The key (`TASKS`) is the binding name available in your worker's `env`. The value (`tasks`) is the queue identifier.
+
+Run `ploy types` to generate TypeScript types:
+
+```typescript title="src/env.d.ts"
+import type { QueueBinding } from "@meetploy/types";
+
+export interface Env {
+	TASKS: QueueBinding;
+}
+```
+
+## Basic Example
+
+```typescript title="src/index.ts"
+import type { Env } from "./env.js";
+import type { Ploy, QueueMessageEvent } from "@meetploy/types";
+
+export default {
+	async fetch(request, env) {
+		// Send a message to the queue
+		const { messageId } = await env.TASKS.send({
+			task: "process-order",
+			orderId: "123",
+		});
+
+		return Response.json({ messageId });
+	},
+
+	// Handle incoming messages
+	async message(event: QueueMessageEvent) {
+		console.log("Processing:", event.payload);
+	},
+} satisfies Ploy<Env>;
+```
+
+## Sending Messages
+
+### Single Message
+
+```typescript
+const { messageId } = await env.TASKS.send({ task: "process" });
+```
+
+### Delayed Message
+
+```typescript
+const { messageId } = await env.TASKS.send(
+	{ task: "reminder" },
+	{ delaySeconds: 60 },
+);
+```
+
+### Batch Send
+
+```typescript
+const { messageIds } = await env.TASKS.sendBatch([
+	{ payload: { task: "batch-1" } },
+	{ payload: { task: "batch-2" } },
+	{ payload: { task: "batch-3" } },
+]);
+```
+
+## Message Handler
+
+The `message` handler receives a `QueueMessageEvent`:
+
+```typescript
+async message(event: QueueMessageEvent) {
+  console.log({
+    id: event.id,
+    queue: event.queueName,
+    payload: event.payload,
+    attempt: event.attempt,
+  });
+}
+```
+
+<Callout type="info">
+	Messages that throw an error are automatically retried with exponential
+	backoff.
+</Callout>
+
+## Next Steps
+
+- [Workflows](/features/workflows) - Orchestrate multi-step processes
+- [Workers](/features/workers) - Learn about Ploy workers
