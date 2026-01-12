@@ -62,6 +62,8 @@ interface OrganizationDomain {
 	nsVerified: boolean;
 	nsVerifiedAt: string | null;
 	createdAt: string;
+	assignedNs1: string | null;
+	assignedNs2: string | null;
 }
 
 export default function DomainsPage() {
@@ -213,15 +215,25 @@ export default function DomainsPage() {
 	const domains = (domainsData?.domains || []) as OrganizationDomain[];
 
 	const getStatusBadge = (domain: OrganizationDomain) => {
-		if (domain.verificationStatus === "verified") {
-			if (domain.dnsManagementMode === "ploy_managed" && !domain.nsVerified) {
+		// For Ploy-managed DNS, NS verification is the key status
+		if (domain.dnsManagementMode === "ploy_managed") {
+			if (domain.nsVerified) {
 				return (
-					<Badge variant="outline" className="gap-1">
-						<Clock className="h-3 w-3" />
-						NS Pending
+					<Badge variant="default" className="gap-1 bg-green-600">
+						<CheckCircle2 className="h-3 w-3" />
+						Active
 					</Badge>
 				);
 			}
+			return (
+				<Badge variant="outline" className="gap-1 text-yellow-600">
+					<Clock className="h-3 w-3" />
+					Awaiting NS
+				</Badge>
+			);
+		}
+		// For third-party DNS, TXT verification is the key status
+		if (domain.verificationStatus === "verified") {
 			return (
 				<Badge variant="default" className="gap-1 bg-green-600">
 					<CheckCircle2 className="h-3 w-3" />
@@ -391,22 +403,24 @@ export default function DomainsPage() {
 											<TableCell>{getStatusBadge(domain)}</TableCell>
 											<TableCell>
 												<div className="flex items-center gap-2">
-													{domain.verificationStatus !== "verified" && (
-														<Button
-															variant="outline"
-															size="sm"
-															onClick={() => handleVerifyDomain(domain.id)}
-															disabled={verifyingDomainId === domain.id}
-														>
-															{verifyingDomainId === domain.id ? (
-																<Loader2 className="h-4 w-4 animate-spin" />
-															) : (
-																"Verify"
-															)}
-														</Button>
-													)}
-													{domain.verificationStatus === "verified" &&
-														domain.dnsManagementMode === "ploy_managed" &&
+													{/* For third-party DNS: show TXT verify button */}
+													{domain.dnsManagementMode === "third_party" &&
+														domain.verificationStatus !== "verified" && (
+															<Button
+																variant="outline"
+																size="sm"
+																onClick={() => handleVerifyDomain(domain.id)}
+																disabled={verifyingDomainId === domain.id}
+															>
+																{verifyingDomainId === domain.id ? (
+																	<Loader2 className="h-4 w-4 animate-spin" />
+																) : (
+																	"Verify TXT"
+																)}
+															</Button>
+														)}
+													{/* For Ploy-managed DNS: show Check NS button */}
+													{domain.dnsManagementMode === "ploy_managed" &&
 														!domain.nsVerified && (
 															<Button
 																variant="outline"
@@ -417,7 +431,7 @@ export default function DomainsPage() {
 																{verifyingNsDomainId === domain.id ? (
 																	<Loader2 className="h-4 w-4 animate-spin" />
 																) : (
-																	"Verify NS"
+																	"Check NS"
 																)}
 															</Button>
 														)}
@@ -439,7 +453,11 @@ export default function DomainsPage() {
 					</Card>
 				)}
 
-				{domains.some((d) => d.verificationStatus === "pending") && (
+				{domains.some(
+					(d) =>
+						d.dnsManagementMode === "third_party" &&
+						d.verificationStatus === "pending",
+				) && (
 					<Card>
 						<CardHeader>
 							<CardTitle>Verification Instructions</CardTitle>
@@ -449,7 +467,11 @@ export default function DomainsPage() {
 						</CardHeader>
 						<CardContent>
 							{domains
-								.filter((d) => d.verificationStatus === "pending")
+								.filter(
+									(d) =>
+										d.dnsManagementMode === "third_party" &&
+										d.verificationStatus === "pending",
+								)
 								.map((domain) => (
 									<div key={domain.id} className="mb-4 last:mb-0">
 										<p className="text-sm font-medium mb-2">{domain.domain}</p>
@@ -478,33 +500,51 @@ export default function DomainsPage() {
 				)}
 
 				{domains.some(
-					(d) =>
-						d.dnsManagementMode === "ploy_managed" &&
-						d.verificationStatus === "verified" &&
-						!d.nsVerified,
+					(d) => d.dnsManagementMode === "ploy_managed" && !d.nsVerified,
 				) && (
 					<Card>
 						<CardHeader>
 							<CardTitle>Nameserver Configuration</CardTitle>
 							<CardDescription>
-								Update your domain registrar to use Ploy nameservers
+								Update your domain registrar to use your assigned Ploy
+								nameservers
 							</CardDescription>
 						</CardHeader>
-						<CardContent>
-							<div className="bg-muted p-4 rounded-lg font-mono text-sm space-y-2">
-								<div>
-									<span className="text-muted-foreground">NS 1: </span>
-									ns1.ploy.io
-								</div>
-								<div>
-									<span className="text-muted-foreground">NS 2: </span>
-									ns2.ploy.io
-								</div>
+						<CardContent className="space-y-6">
+							{domains
+								.filter(
+									(d) =>
+										d.dnsManagementMode === "ploy_managed" && !d.nsVerified,
+								)
+								.map((domain) => (
+									<div key={domain.id} className="space-y-3">
+										<p className="text-sm font-medium">{domain.domain}</p>
+										{domain.assignedNs1 && domain.assignedNs2 ? (
+											<div className="bg-muted p-4 rounded-lg font-mono text-sm space-y-2">
+												<div>
+													<span className="text-muted-foreground">NS 1: </span>
+													{domain.assignedNs1}
+												</div>
+												<div>
+													<span className="text-muted-foreground">NS 2: </span>
+													{domain.assignedNs2}
+												</div>
+											</div>
+										) : (
+											<div className="bg-muted p-4 rounded-lg text-sm text-muted-foreground">
+												Loading nameservers...
+											</div>
+										)}
+									</div>
+								))}
+							<div className="border-t pt-4">
+								<p className="text-sm text-muted-foreground">
+									<strong>Important:</strong> Each organization is assigned
+									unique nameservers for security. Update your domain registrar
+									to point to the nameservers shown above. DNS propagation may
+									take up to 48 hours.
+								</p>
 							</div>
-							<p className="text-sm text-muted-foreground mt-4">
-								Update your domain registrar to point to the nameservers above.
-								DNS propagation may take up to 48 hours.
-							</p>
 						</CardContent>
 					</Card>
 				)}

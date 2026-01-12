@@ -24,6 +24,8 @@ const organizationSchema = z.object({
 	status: z.enum(["active", "inactive", "deleted"]),
 	plan: z.enum(["free", "pro"]),
 	credits: z.string(),
+	assignedNs1: z.string().nullable(),
+	assignedNs2: z.string().nullable(),
 	userRole: z.nativeEnum(OrganizationRole),
 });
 
@@ -203,6 +205,8 @@ organization.openapi(getOrganization, async (c) => {
 			status: userOrganization.organization.status,
 			plan: userOrganization.organization.plan,
 			credits: userOrganization.organization.credits,
+			assignedNs1: userOrganization.organization.assignedNs1,
+			assignedNs2: userOrganization.organization.assignedNs2,
 			userRole: userOrganization.role,
 		},
 	});

@@ -17,6 +17,17 @@ import { lookupDnsRecords, lookupOrganizationDomain } from "./lookup.js";
 
 import type { DnsPacket, DnsAnswer as Dns2Answer } from "dns2";
 
+// DNS resolver IP addresses - all NS hostnames resolve to these
+const DNS_RESOLVER_IPV4 = process.env.DNS_RESOLVER_IPV4 || "127.0.0.1";
+const DNS_RESOLVER_IPV6 = process.env.DNS_RESOLVER_IPV6 || "::1";
+
+// Check if query is for a Ploy nameserver hostname (e.g., ada.ns.ploy.io)
+function isPloyNameserverQuery(name: string): boolean {
+	const normalizedName = name.toLowerCase();
+	// Match pattern: *.ns.ploy.io
+	return /^[a-z]+\.ns\.ploy\.io\.?$/.test(normalizedName);
+}
+
 export async function resolveDnsQuery(
 	request: DnsPacket,
 	createResponse: (request: DnsPacket) => DnsPacket,
@@ -30,15 +41,22 @@ export async function resolveDnsQuery(
 	}
 
 	const { name, type } = question;
-	const normalizedName = name.toLowerCase();
+	const normalizedName = name.toLowerCase().replace(/\.$/, "");
 
 	logger.debug("DNS query received", { name: normalizedName, type });
+
+	// Handle queries for Ploy nameserver hostnames (e.g., ada.ns.ploy.io)
+	if (isPloyNameserverQuery(normalizedName)) {
+		return handleNameserverQuery(response, normalizedName, type);
+	}
 
 	// Parse domain to find apex
 	const parts = normalizedName.split(".");
 	let apexDomain: string | null = null;
 	let subdomain = "@";
 	let orgDomainId: string | null = null;
+	let assignedNs1: string | null = null;
+	let assignedNs2: string | null = null;
 
 	// Try to find matching organization domain (longest match first)
 	for (let i = 0; i < parts.length - 1; i++) {
@@ -53,6 +71,8 @@ export async function resolveDnsQuery(
 			apexDomain = testApex;
 			orgDomainId = orgDomain.id;
 			subdomain = i === 0 ? "@" : parts.slice(0, i).join(".");
+			assignedNs1 = orgDomain.assignedNs1 || null;
+			assignedNs2 = orgDomain.assignedNs2 || null;
 			break;
 		}
 	}
@@ -61,6 +81,28 @@ export async function resolveDnsQuery(
 		// Domain not managed by Ploy
 		logger.debug("Domain not managed by Ploy", { name: normalizedName });
 		response.header.rcode = DNS_RCODE.REFUSED;
+		return response;
+	}
+
+	// Handle NS queries for the apex domain - return assigned nameservers
+	if (type === DNS_TYPE.NS && subdomain === "@" && assignedNs1 && assignedNs2) {
+		const nsAnswers: DnsAnswer[] = [
+			{
+				name: normalizedName,
+				type: DNS_TYPE.NS,
+				class: DNS_CLASS.IN,
+				ttl: 86400,
+				data: { domain: assignedNs1 },
+			},
+			{
+				name: normalizedName,
+				type: DNS_TYPE.NS,
+				class: DNS_CLASS.IN,
+				ttl: 86400,
+				data: { domain: assignedNs2 },
+			},
+		];
+		response.answers = nsAnswers as Dns2Answer[];
 		return response;
 	}
 
@@ -240,4 +282,40 @@ function convertRecordToAnswer(
 			logger.warn("Unknown DNS record type", { type: record.type });
 			return null;
 	}
+}
+
+// Handle queries for Ploy nameserver hostnames (A/AAAA records for *.ns.ploy.io)
+function handleNameserverQuery(
+	response: DnsPacket,
+	name: string,
+	type: number,
+): DnsPacket {
+	const answers: DnsAnswer[] = [];
+
+	if (type === DNS_TYPE.A) {
+		answers.push({
+			name,
+			type: DNS_TYPE.A,
+			class: DNS_CLASS.IN,
+			ttl: 86400,
+			data: { address: DNS_RESOLVER_IPV4 },
+		});
+	} else if (type === DNS_TYPE.AAAA && DNS_RESOLVER_IPV6 !== "::1") {
+		// Only return AAAA if we have a real IPv6 address configured
+		answers.push({
+			name,
+			type: DNS_TYPE.AAAA,
+			class: DNS_CLASS.IN,
+			ttl: 86400,
+			data: { address: DNS_RESOLVER_IPV6 },
+		});
+	}
+
+	response.answers = answers as Dns2Answer[];
+	logger.debug("Resolved Ploy nameserver query", {
+		name,
+		type,
+		answers: answers.length,
+	});
+	return response;
 }

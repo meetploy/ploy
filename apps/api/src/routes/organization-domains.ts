@@ -18,6 +18,62 @@ import type { ServerTypes } from "@/vars.js";
 
 export const organizationDomains = new OpenAPIHono<ServerTypes>();
 
+// Nameserver pool configuration (Cloudflare-style per-org NS)
+// These nameservers all resolve to the same DNS service but prevent domain hijacking
+const NS_POOL = [
+	{ ns1: "ada.ns.ploy.io", ns2: "bob.ns.ploy.io" },
+	{ ns1: "carl.ns.ploy.io", ns2: "dana.ns.ploy.io" },
+	{ ns1: "eve.ns.ploy.io", ns2: "finn.ns.ploy.io" },
+	{ ns1: "gina.ns.ploy.io", ns2: "hank.ns.ploy.io" },
+	{ ns1: "iris.ns.ploy.io", ns2: "jake.ns.ploy.io" },
+	{ ns1: "kate.ns.ploy.io", ns2: "luke.ns.ploy.io" },
+	{ ns1: "mary.ns.ploy.io", ns2: "nick.ns.ploy.io" },
+	{ ns1: "olga.ns.ploy.io", ns2: "paul.ns.ploy.io" },
+];
+
+// Get assigned NS for an org, or assign new ones if not yet assigned
+async function getOrAssignNameservers(
+	orgId: string,
+): Promise<{ ns1: string; ns2: string }> {
+	const org = await db.query.organization.findFirst({
+		where: { id: { eq: orgId } },
+	});
+
+	if (!org) {
+		throw new HTTPException(404, { message: "Organization not found" });
+	}
+
+	// If already assigned, return existing
+	if (org.assignedNs1 && org.assignedNs2) {
+		return { ns1: org.assignedNs1, ns2: org.assignedNs2 };
+	}
+
+	// Assign new NS pair based on org ID hash for consistent assignment
+	const hashCode = orgId.split("").reduce((acc, char) => {
+		const hash = (acc << 5) - acc + char.charCodeAt(0);
+		return hash & hash;
+	}, 0);
+	const nsIndex = Math.abs(hashCode) % NS_POOL.length;
+	const assigned = NS_POOL[nsIndex];
+
+	// Update org with assigned NS
+	await db
+		.update(tables.organization)
+		.set({
+			assignedNs1: assigned.ns1,
+			assignedNs2: assigned.ns2,
+		})
+		.where(eq(tables.organization.id, orgId));
+
+	logger.info("Assigned nameservers to organization", {
+		orgId,
+		ns1: assigned.ns1,
+		ns2: assigned.ns2,
+	});
+
+	return assigned;
+}
+
 const organizationDomainSchema = z.object({
 	id: z.string(),
 	createdAt: z.date(),
@@ -30,6 +86,8 @@ const organizationDomainSchema = z.object({
 	dnsManagementMode: z.enum(["ploy_managed", "third_party"]),
 	nsVerified: z.boolean(),
 	nsVerifiedAt: z.date().nullable(),
+	assignedNs1: z.string().nullable(),
+	assignedNs2: z.string().nullable(),
 });
 
 const createOrganizationDomainSchema = z.object({
@@ -180,6 +238,16 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 	// Generate verification token
 	const verificationToken = `ploy-verify-${randomBytes(16).toString("hex")}`;
 
+	// For Ploy-managed DNS, assign nameservers from the org's pool
+	let assignedNs1: string | null = null;
+	let assignedNs2: string | null = null;
+
+	if (dnsManagementMode === "ploy_managed") {
+		const ns = await getOrAssignNameservers(orgId);
+		assignedNs1 = ns.ns1;
+		assignedNs2 = ns.ns2;
+	}
+
 	const [newDomain] = await db
 		.insert(tables.organizationDomain)
 		.values({
@@ -192,6 +260,8 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 					? DnsManagementMode.PLOY_MANAGED
 					: DnsManagementMode.THIRD_PARTY,
 			nsVerified: false,
+			assignedNs1,
+			assignedNs2,
 		})
 		.returning();
 
@@ -199,14 +269,13 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 		orgId,
 		domain: domain.toLowerCase(),
 		dnsManagementMode,
+		assignedNs1,
+		assignedNs2,
 	});
 
 	const nameservers =
-		dnsManagementMode === "ploy_managed"
-			? [
-					process.env.NS1_HOSTNAME || "ns1.ploy.io",
-					process.env.NS2_HOSTNAME || "ns2.ploy.io",
-				]
+		dnsManagementMode === "ploy_managed" && assignedNs1 && assignedNs2
+			? [assignedNs1, assignedNs2]
 			: undefined;
 
 	return c.json(
@@ -269,13 +338,17 @@ organizationDomains.openapi(getOrganizationDomainRoute, async (c) => {
 		throw new HTTPException(404, { message: "Domain not found" });
 	}
 
-	const nameservers =
-		domain.dnsManagementMode === DnsManagementMode.PLOY_MANAGED
-			? [
-					process.env.NS1_HOSTNAME || "ns1.ploy.io",
-					process.env.NS2_HOSTNAME || "ns2.ploy.io",
-				]
-			: undefined;
+	// Use assigned NS from domain if available, otherwise from org
+	let nameservers: string[] | undefined;
+	if (domain.dnsManagementMode === DnsManagementMode.PLOY_MANAGED) {
+		if (domain.assignedNs1 && domain.assignedNs2) {
+			nameservers = [domain.assignedNs1, domain.assignedNs2];
+		} else {
+			// Fallback: get from org
+			const ns = await getOrAssignNameservers(orgId);
+			nameservers = [ns.ns1, ns.ns2];
+		}
+	}
 
 	return c.json({ domain, nameservers });
 });
@@ -558,28 +631,39 @@ organizationDomains.openapi(verifyNsRoute, async (c) => {
 		});
 	}
 
+	// Get expected NS - use assigned NS from domain/org
+	let expectedNs: string[];
+	if (domain.assignedNs1 && domain.assignedNs2) {
+		expectedNs = [
+			domain.assignedNs1.toLowerCase(),
+			domain.assignedNs2.toLowerCase(),
+		];
+	} else {
+		const ns = await getOrAssignNameservers(orgId);
+		expectedNs = [ns.ns1.toLowerCase(), ns.ns2.toLowerCase()];
+	}
+
 	// Perform DNS NS lookup
 	const dns = await import("dns/promises");
-	const expectedNs = [
-		(process.env.NS1_HOSTNAME || "ns1.ploy.io").toLowerCase(),
-		(process.env.NS2_HOSTNAME || "ns2.ploy.io").toLowerCase(),
-	];
 
 	try {
 		const nsRecords = await dns.resolveNs(domain.domain);
 		const normalizedNsRecords = nsRecords.map((ns) => ns.toLowerCase());
 
-		// Check if at least one expected NS is present
-		const hasPloyNs = expectedNs.some((expected) =>
+		// Check if BOTH expected NS are present (stricter check for security)
+		const hasAllNs = expectedNs.every((expected) =>
 			normalizedNsRecords.includes(expected),
 		);
 
-		if (hasPloyNs) {
+		if (hasAllNs) {
+			// Also update domain verification status to verified since NS is verified
 			const [updatedDomain] = await db
 				.update(tables.organizationDomain)
 				.set({
 					nsVerified: true,
 					nsVerifiedAt: new Date(),
+					verificationStatus: DomainVerificationStatus.VERIFIED,
+					verifiedAt: new Date(),
 				})
 				.where(eq(tables.organizationDomain.id, domainId))
 				.returning();
@@ -589,6 +673,7 @@ organizationDomains.openapi(verifyNsRoute, async (c) => {
 				domainId,
 				domain: domain.domain,
 				nsRecords: normalizedNsRecords,
+				expectedNs,
 			});
 
 			return c.json({
@@ -601,7 +686,7 @@ organizationDomains.openapi(verifyNsRoute, async (c) => {
 
 		return c.json({
 			verified: false,
-			message: `NS records do not point to Ploy nameservers. Current NS: ${normalizedNsRecords.join(", ")}. Expected: ${expectedNs.join(", ")}`,
+			message: `NS records do not point to your assigned Ploy nameservers. Current NS: ${normalizedNsRecords.join(", ")}. Expected: ${expectedNs.join(", ")}`,
 		});
 	} catch (error) {
 		logger.debug("DNS NS lookup failed", {
@@ -611,7 +696,7 @@ organizationDomains.openapi(verifyNsRoute, async (c) => {
 
 		return c.json({
 			verified: false,
-			message: `Could not resolve NS records for ${domain.domain}. Please update your domain registrar's nameservers.`,
+			message: `Could not resolve NS records for ${domain.domain}. Please update your domain registrar's nameservers to: ${expectedNs.join(", ")}`,
 		});
 	}
 });
@@ -660,12 +745,16 @@ organizationDomains.openapi(getNameserversRoute, async (c) => {
 		throw new HTTPException(404, { message: "Domain not found" });
 	}
 
-	return c.json({
-		nameservers: [
-			process.env.NS1_HOSTNAME || "ns1.ploy.io",
-			process.env.NS2_HOSTNAME || "ns2.ploy.io",
-		],
-	});
+	// Return assigned NS from domain if available, otherwise get/assign from org
+	let nameservers: string[];
+	if (domain.assignedNs1 && domain.assignedNs2) {
+		nameservers = [domain.assignedNs1, domain.assignedNs2];
+	} else {
+		const ns = await getOrAssignNameservers(orgId);
+		nameservers = [ns.ns1, ns.ns2];
+	}
+
+	return c.json({ nameservers });
 });
 
 export default organizationDomains;
