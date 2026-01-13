@@ -3,6 +3,7 @@
 import { Database } from "lucide-react";
 import { useState, useEffect, useMemo } from "react";
 
+import { BackupTab } from "@/app/dashboard/[orgId]/[projectId]/database/_components/backup/backup-tab";
 import { SqlEditor } from "@/app/dashboard/[orgId]/[projectId]/database/_components/sql-editor";
 import { TableBrowser } from "@/app/dashboard/[orgId]/[projectId]/database/_components/table-browser";
 import {
@@ -313,6 +314,7 @@ export default function OrganizationDatabases() {
 						<TabsList>
 							<TabsTrigger value="query">SQL Editor</TabsTrigger>
 							<TabsTrigger value="tables">Tables</TabsTrigger>
+							<TabsTrigger value="backups">Backups</TabsTrigger>
 						</TabsList>
 
 						<TabsContent value="query" className="mt-4">
@@ -332,6 +334,17 @@ export default function OrganizationDatabases() {
 								selectedTable={selectedTable}
 								onSelectTable={setSelectedTable}
 							/>
+						</TabsContent>
+
+						<TabsContent value="backups" className="mt-4">
+							{currentDatabase && (
+								<BackupTab
+									orgId={selectedOrganization.id}
+									databaseId={selectedDatabaseId}
+									databaseName={currentDatabase.name}
+									organizationPlan={selectedOrganization.plan || "free"}
+								/>
+							)}
 						</TabsContent>
 					</Tabs>
 				)}

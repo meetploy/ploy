@@ -17,4 +17,13 @@ else
   echo "Bucket 'ploy' already exists"
 fi
 
+# Create backup bucket if it doesn't exist
+if ! mc ls local/ploy-backups > /dev/null 2>&1; then
+  echo "Creating bucket 'ploy-backups'..."
+  mc mb local/ploy-backups
+  echo "Bucket 'ploy-backups' created successfully"
+else
+  echo "Bucket 'ploy-backups' already exists"
+fi
+
 echo "MinIO initialization complete"

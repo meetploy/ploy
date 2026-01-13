@@ -268,6 +268,25 @@ app.post("/", async (c) => {
 
 app.get("/", (c) => c.text("DB Service OK"));
 
+// Endpoint to invalidate cached database connection (used after restore)
+app.post("/invalidate/:databaseId", (c) => {
+	const databaseId = c.req.param("databaseId");
+
+	if (dbCache.has(databaseId)) {
+		const cachedDb = dbCache.get(databaseId);
+		try {
+			cachedDb?.close();
+		} catch {
+			// Ignore close errors
+		}
+		dbCache.delete(databaseId);
+		logger.info("Invalidated database cache", { databaseId });
+		return c.json({ success: true, message: "Cache invalidated" });
+	}
+
+	return c.json({ success: true, message: "No cache entry found" });
+});
+
 const port = Number(process.env.PORT) || 4004;
 // eslint-disable-next-line no-console
 console.log(`DB service starting on port ${port}`);
