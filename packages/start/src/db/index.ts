@@ -1,5 +1,5 @@
 /**
- * Database integrations for @meetploy/worker.
+ * Database integrations for @meetploy/start.
  */
 
 export {

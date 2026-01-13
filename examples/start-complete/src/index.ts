@@ -1,9 +1,7 @@
 import { ploy, withDrizzle, cors, logger, z } from "@meetploy/start";
-import { eq } from "drizzle-orm";
 
 import type { Env } from "./env.js";
 import * as schema from "./schema.js";
-import { users } from "./schema.js";
 
 // Build the worker using Ploy Start framework
 const worker = ploy<Env>()
@@ -105,19 +103,18 @@ const worker = ploy<Env>()
 				.bind(name, email)
 				.run();
 
-			const result = await ctx.state.db
-				.select()
-				.from(users)
-				.where(eq(users.email, email))
-				.limit(1);
-			const user = result[0];
+			const result = await ctx.env.DB.prepare(
+				"SELECT id, name, email FROM users WHERE email = ?",
+			)
+				.bind(email)
+				.first<{ id: number; name: string; email: string }>();
 
 			return {
 				success: true,
 				user: {
-					id: user.id,
-					name: user.name,
-					email: user.email,
+					id: result!.id,
+					name: result!.name,
+					email: result!.email,
 				},
 			};
 		},
@@ -138,14 +135,16 @@ const worker = ploy<Env>()
 			}),
 		},
 		async (ctx) => {
-			const allUsers = await ctx.state.db.select().from(users);
+			const allUsers = await ctx.env.DB.prepare(
+				"SELECT id, name, email FROM users",
+			).all<{ id: number; name: string; email: string }>();
 			return {
-				users: allUsers.map((u) => ({
+				users: allUsers.results.map((u) => ({
 					id: u.id,
 					name: u.name,
 					email: u.email,
 				})),
-				count: allUsers.length,
+				count: allUsers.results.length,
 			};
 		},
 	)
@@ -168,12 +167,11 @@ const worker = ploy<Env>()
 		},
 		async (ctx) => {
 			const userId = parseInt(ctx.params.id, 10);
-			const result = await ctx.state.db
-				.select()
-				.from(users)
-				.where(eq(users.id, userId))
-				.limit(1);
-			const user = result[0];
+			const user = await ctx.env.DB.prepare(
+				"SELECT id, name, email FROM users WHERE id = ?",
+			)
+				.bind(userId)
+				.first<{ id: number; name: string; email: string }>();
 
 			return {
 				user: user
