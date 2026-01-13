@@ -58,6 +58,7 @@ const projectSchema = z.object({
 	outputDirectory: z.string().nullable(),
 	buildCommand: z.string().nullable(),
 	buildCommandInInstallBase: z.boolean(),
+	ai: z.boolean(),
 });
 
 const createProjectSchema = z.object({
@@ -276,40 +277,47 @@ projects.openapi(updateProject, async (c) => {
 		}
 
 		updateData.deploymentUrl = deploymentUrl;
-
-		// Update all deployments for this project to use the new URL
-		// Get all deployments for this project
-		const deployments = await db.query.deployment.findMany({
-			where: {
-				projectId: {
-					eq: id,
-				},
-			},
-		});
-
-		// Update each deployment URL with the new base name + commit SHA
-		for (const dep of deployments) {
-			const shortCommitSha = dep.commitSha.substring(0, 7);
-			const newDeploymentUrl = `${deploymentUrl}--${shortCommitSha}`;
-
-			await db
-				.update(tables.deployment)
-				.set({ url: newDeploymentUrl })
-				.where(eq(tables.deployment.id, dep.id));
-		}
-
-		logger.info("Updated deployment URLs for project", {
-			projectId: id,
-			newDeploymentUrl: deploymentUrl,
-			deploymentsUpdated: deployments.length,
-		});
 	}
 
-	const [updatedProject] = await db
-		.update(tables.project)
-		.set(updateData)
-		.where(eq(tables.project.id, id))
-		.returning();
+	// Use a transaction to ensure atomicity of project and deployment updates
+	const updatedProject = await db.transaction(async (tx) => {
+		// Update the project first
+		const [project] = await tx
+			.update(tables.project)
+			.set(updateData)
+			.where(eq(tables.project.id, id))
+			.returning();
+
+		// If deployment URL changed, update all deployment URLs
+		if (deploymentUrl !== undefined) {
+			const deployments = await tx.query.deployment.findMany({
+				where: {
+					projectId: {
+						eq: id,
+					},
+				},
+			});
+
+			// Update each deployment URL with the new base name + commit SHA
+			for (const dep of deployments) {
+				const shortCommitSha = dep.commitSha.substring(0, 7);
+				const newDeploymentUrl = `${deploymentUrl}--${shortCommitSha}`;
+
+				await tx
+					.update(tables.deployment)
+					.set({ url: newDeploymentUrl })
+					.where(eq(tables.deployment.id, dep.id));
+			}
+
+			logger.info("Updated deployment URLs for project", {
+				projectId: id,
+				newDeploymentUrl: deploymentUrl,
+				deploymentsUpdated: deployments.length,
+			});
+		}
+
+		return project;
+	});
 
 	return c.json({
 		message: "Project settings updated successfully",

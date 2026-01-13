@@ -9,6 +9,7 @@ interface PloyConfig {
 	out?: string;
 	base?: string;
 	monorepo?: boolean;
+	ai?: boolean;
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
 	workflow?: Record<string, string>;
@@ -22,9 +23,11 @@ function generateEnvType(config: PloyConfig): string {
 	const imports: string[] = [];
 	const properties: string[] = [];
 
-	// Always add AI_URL and AI_TOKEN since they're always injected
-	properties.push("\tAI_URL: string;");
-	properties.push("\tAI_TOKEN: string;");
+	// Add AI_URL and AI_TOKEN if ai: true is set
+	if (config.ai) {
+		properties.push("\tAI_URL: string;");
+		properties.push("\tAI_TOKEN: string;");
+	}
 
 	// Add database bindings
 	if (config.db) {
@@ -103,12 +106,10 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 	}
 
 	// Check if there are any bindings to generate
-	const hasBindings = config.db || config.queue || config.workflow;
+	const hasBindings = config.ai || config.db || config.queue || config.workflow;
 
 	if (!hasBindings) {
-		console.log(
-			"No bindings found in ploy.yaml. Generating Env with AI_URL only.",
-		);
+		console.log("No bindings found in ploy.yaml. Generating empty Env.");
 	}
 
 	// Generate the type file content
