@@ -1,0 +1,135 @@
+import type Database from "better-sqlite3";
+import type { Context } from "hono";
+
+export interface DBRequest {
+	bindingName: string;
+	method: "prepare" | "exec" | "batch" | "dump";
+	query?: string;
+	params?: unknown[];
+	statements?: Array<{ query: string; params?: unknown[] }>;
+}
+
+export interface DBResult<T = unknown> {
+	results: T[];
+	success: boolean;
+	meta: {
+		duration: number;
+		rows_read: number;
+		rows_written: number;
+	};
+}
+
+export function createDbHandler(
+	getDatabase: (bindingName: string) => Database.Database,
+) {
+	return async (c: Context) => {
+		const startTime = Date.now();
+
+		try {
+			const body = (await c.req.json()) as DBRequest;
+			const { bindingName, method, query, params, statements } = body;
+
+			const db = getDatabase(bindingName);
+
+			if (method === "prepare" && query) {
+				const stmt = db.prepare(query);
+				const isSelect = query.trim().toUpperCase().startsWith("SELECT");
+
+				let results: unknown[];
+				let changes = 0;
+
+				if (isSelect) {
+					results = params?.length ? stmt.all(...params) : stmt.all();
+				} else {
+					const info = params?.length ? stmt.run(...params) : stmt.run();
+					changes = info.changes;
+					results = [];
+				}
+
+				const duration = Date.now() - startTime;
+				return c.json({
+					results,
+					success: true,
+					meta: {
+						duration,
+						rows_read: results.length,
+						rows_written: changes,
+					},
+				} satisfies DBResult);
+			}
+
+			if (method === "exec" && query) {
+				db.exec(query);
+				const duration = Date.now() - startTime;
+				return c.json({
+					results: [],
+					success: true,
+					meta: {
+						duration,
+						rows_read: 0,
+						rows_written: 0,
+					},
+				} satisfies DBResult);
+			}
+
+			if (method === "batch" && statements) {
+				const results: DBResult[] = [];
+
+				const transaction = db.transaction(() => {
+					for (const stmt of statements) {
+						const prepared = db.prepare(stmt.query);
+						const isSelect = stmt.query
+							.trim()
+							.toUpperCase()
+							.startsWith("SELECT");
+
+						if (isSelect) {
+							const rows = stmt.params?.length
+								? prepared.all(...stmt.params)
+								: prepared.all();
+							results.push({
+								results: rows,
+								success: true,
+								meta: {
+									duration: 0,
+									rows_read: rows.length,
+									rows_written: 0,
+								},
+							});
+						} else {
+							const info = stmt.params?.length
+								? prepared.run(...stmt.params)
+								: prepared.run();
+							results.push({
+								results: [],
+								success: true,
+								meta: {
+									duration: 0,
+									rows_read: 0,
+									rows_written: info.changes,
+								},
+							});
+						}
+					}
+				});
+
+				transaction();
+				return c.json(results);
+			}
+
+			if (method === "dump") {
+				const buffer = db.serialize();
+				return new Response(new Uint8Array(buffer), {
+					headers: {
+						"Content-Type": "application/octet-stream",
+					},
+				});
+			}
+
+			return c.json({ error: "Invalid method" }, 400);
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			return c.json({ error: message }, 500);
+		}
+	};
+}
