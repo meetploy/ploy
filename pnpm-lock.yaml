@@ -203,6 +203,24 @@ importers:
         specifier: 7.0.1
         version: 7.0.1
 
+  apps/backup:
+    dependencies:
+      '@meetploy/cache':
+        specifier: workspace:*
+        version: link:../../packages/cache
+      '@meetploy/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@meetploy/logger':
+        specifier: workspace:*
+        version: link:../../packages/logger
+      '@meetploy/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      yaml:
+        specifier: 2.7.0
+        version: 2.7.0
+
   apps/broker:
     dependencies:
       '@hono/node-server':
@@ -459,24 +477,6 @@ importers:
       zod-openapi:
         specifier: ^4.2.4
         version: 4.2.4(zod@3.25.75)
-
-  apps/litestream:
-    dependencies:
-      '@meetploy/cache':
-        specifier: workspace:*
-        version: link:../../packages/cache
-      '@meetploy/db':
-        specifier: workspace:*
-        version: link:../../packages/db
-      '@meetploy/logger':
-        specifier: workspace:*
-        version: link:../../packages/logger
-      '@meetploy/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
-      yaml:
-        specifier: 2.7.0
-        version: 2.7.0
 
   apps/ui:
     dependencies:
