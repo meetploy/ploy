@@ -432,6 +432,24 @@ importers:
         specifier: ^4.2.4
         version: 4.2.4(zod@3.25.75)
 
+  apps/litestream:
+    dependencies:
+      '@meetploy/cache':
+        specifier: workspace:*
+        version: link:../../packages/cache
+      '@meetploy/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@meetploy/logger':
+        specifier: workspace:*
+        version: link:../../packages/logger
+      '@meetploy/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      yaml:
+        specifier: 2.7.0
+        version: 2.7.0
+
   apps/ui:
     dependencies:
       '@content-collections/core':
@@ -11657,6 +11675,11 @@ packages:
 
   yaml-ast-parser@0.0.43:
     resolution: {integrity: sha512-2PTINUwsRqSd+s8XxKaJWQlUuEMHJQyEuh2edBbW8KNJz0SJPwUSD2zRWqezFEdN7IzAgeuYHFUCF7o8zRdZ0A==}
+
+  yaml@2.7.0:
+    resolution: {integrity: sha512-+hSoy/QHluxmC9kCIJyL/uyFmLmc+e5CFR5Wa+bpIhIj85LVb9ZH2nVnqrHoSvKogwODv0ClqZkmiSSaIH5LTA==}
+    engines: {node: '>= 14'}
+    hasBin: true
 
   yaml@2.8.0:
     resolution: {integrity: sha512-4lLa/EcQCB0cJkyts+FpIRx5G/llPxfP6VQU5KByHEhLxY3IJCH0f0Hy1MHI8sClTvsIb8qwRJ6R/ZdlDJ/leQ==}
@@ -24897,6 +24920,8 @@ snapshots:
   yallist@5.0.0: {}
 
   yaml-ast-parser@0.0.43: {}
+
+  yaml@2.7.0: {}
 
   yaml@2.8.0: {}
 
