@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { bundleWorker } from "./bundler/bundler.js";
 import { createFileWatcher, type FileWatcher } from "./bundler/watcher.js";
@@ -166,33 +167,28 @@ export class EmulatorServer {
 	}
 
 	private async startWorkerd(configPath: string): Promise<void> {
-		// Use npx to run workerd, which properly sets up the environment
-		// like npm scripts do. This avoids issues with pnpm's .bin scripts
-		// on different platforms (especially Linux in CI).
-		const args = [
-			"--yes",
-			"--package",
-			"workerd@1.20260103.0",
-			"workerd",
-			"serve",
-			"--experimental",
-			"--verbose",
-			configPath,
-		];
+		const args = ["serve", "--experimental", "--verbose", configPath];
 
 		if (this.options.watch) {
 			args.push("--watch");
 		}
 
+		// Run workerd using the shell wrapper script from node_modules/.bin
+		// which properly sets up the environment. This avoids the exit code 254
+		// issue that occurs when spawning the binary directly on Linux.
+		const workerdBin = this.findWorkerdBinary();
+
 		logger.debug(
-			`Starting workerd: npx ${args.join(" ")}`,
+			`Starting workerd: ${workerdBin} ${args.join(" ")}`,
 			this.options.verbose,
 		);
 
 		return await new Promise((resolve, reject) => {
-			this.workerdProcess = spawn("npx", args, {
+			// Use shell: true to ensure the wrapper script runs correctly
+			this.workerdProcess = spawn(workerdBin, args, {
 				cwd: this.tempDir,
 				stdio: ["pipe", "pipe", "pipe"],
+				shell: true,
 				env: {
 					...process.env,
 				},
@@ -257,6 +253,31 @@ export class EmulatorServer {
 				}
 			}, 2000);
 		});
+	}
+
+	private findWorkerdBinary(): string {
+		// Get the directory where this module is located
+		const __filename = fileURLToPath(import.meta.url);
+		const __dirname = dirname(__filename);
+		const emulatorPkgDir = join(__dirname, "..");
+
+		// Use the .bin wrapper script which properly sets up the environment
+		const possiblePaths = [
+			// Look in emulator package's node_modules first
+			join(emulatorPkgDir, "node_modules", ".bin", "workerd"),
+			// Then look in project's node_modules
+			join(this.projectDir, "node_modules", ".bin", "workerd"),
+			// Finally fall back to PATH
+			"workerd",
+		];
+
+		for (const p of possiblePaths) {
+			if (p === "workerd" || existsSync(p)) {
+				return p;
+			}
+		}
+
+		return "workerd";
 	}
 
 	private getSrcDir(): string {
