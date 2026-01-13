@@ -6,7 +6,7 @@ import { promisify } from "util";
 
 import { expect } from "vitest";
 
-import { readPloyConfigFromDirectory } from "../../apps/builder/src/services/ploy-config.js";
+import { readAndValidatePloyConfig } from "../../packages/shared/src/ploy-config.js";
 import {
 	db,
 	eq,
@@ -440,7 +440,7 @@ export function createE2EContext(options: {
 
 export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	// Parse ploy.yaml to get database and queue bindings automatically
-	const ployConfig = await readPloyConfigFromDirectory(ctx.projectDir);
+	const ployConfig = await readAndValidatePloyConfig(ctx.projectDir);
 	if (ployConfig?.db) {
 		ctx.testConfig.dbBindings = Object.entries(ployConfig.db).map(
 			([bindingName, databaseName]) => ({

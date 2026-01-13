@@ -31,6 +31,6 @@
 	},
 	"dependencies": {
 		"@meetploy/emulator": "workspace:*",
-		"yaml": "^2.7.0"
+		"@meetploy/shared": "workspace:*"
 	}
 }
