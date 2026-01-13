@@ -53,6 +53,7 @@ export default async function DatabasePage({
 
 	return (
 		<DatabasePageClient
+			orgId={orgId}
 			projectId={projectId}
 			organizationPlan={organizationPlan}
 			bindings={bindingsData.bindings}

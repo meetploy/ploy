@@ -1,0 +1,6 @@
+{
+	"title": "Ploy Start",
+	"description": "Type-safe worker framework with Zod validation",
+	"icon": "Rocket",
+	"pages": ["index", "routes", "database", "queues", "workflows"]
+}

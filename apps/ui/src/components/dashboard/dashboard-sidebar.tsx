@@ -10,6 +10,7 @@ import {
 	FolderKanban,
 	GitBranchPlus,
 	GitCommit,
+	Globe,
 	LayoutDashboard,
 	ListChecks,
 	MoonIcon,
@@ -139,6 +140,21 @@ const ORGANIZATION_NAVIGATION = [
 		href: "databases",
 		label: "Databases",
 		icon: Database,
+	},
+	{
+		href: "queues",
+		label: "Queues",
+		icon: ListChecks,
+	},
+	{
+		href: "workflows",
+		label: "Workflows",
+		icon: GitBranchPlus,
+	},
+	{
+		href: "domains",
+		label: "Domains",
+		icon: Globe,
 	},
 ] as const;
 

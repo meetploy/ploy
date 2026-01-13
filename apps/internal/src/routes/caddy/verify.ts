@@ -1,7 +1,7 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { z } from "zod";
 
-import { db } from "@meetploy/db";
+import { db, DnsManagementMode } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
@@ -43,13 +43,52 @@ const caddyVerifyRoute = createRoute({
 	},
 });
 
+// Helper to check if domain is managed by organization domain with ployRouting
+async function checkOrganizationDomain(domain: string): Promise<boolean> {
+	const parts = domain.toLowerCase().split(".");
+
+	// Try to find a matching organization domain (longest match first)
+	for (let i = 0; i < parts.length - 1; i++) {
+		const testApex = parts.slice(i).join(".");
+		const subdomain = i === 0 ? "@" : parts.slice(0, i).join(".");
+
+		const orgDomain = await db.query.organizationDomain.findFirst({
+			where: {
+				domain: { eq: testApex },
+				dnsManagementMode: { eq: DnsManagementMode.PLOY_MANAGED },
+				nsVerified: true,
+			},
+		});
+
+		if (!orgDomain) {
+			continue;
+		}
+
+		// Found an org domain, check for ployRouting DNS record
+		const dnsRecord = await db.query.dnsRecord.findFirst({
+			where: {
+				organizationDomainId: { eq: orgDomain.id },
+				name: { eq: subdomain },
+				ployRouting: true,
+			},
+		});
+
+		if (dnsRecord) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
 caddyRoutes.openapi(caddyVerifyRoute, async (c) => {
 	const { domain } = c.req.valid("query");
 
 	logger.info("Caddy domain verification request", { domain });
 
+	// Check custom domains first
 	const customDomain = await db.query.customDomain.findFirst({
-		where: { domain },
+		where: { domain: { eq: domain.toLowerCase() } },
 	});
 
 	if (customDomain) {
@@ -68,7 +107,23 @@ caddyRoutes.openapi(caddyVerifyRoute, async (c) => {
 		);
 	}
 
-	logger.warn("Domain verification failed - custom domain not found", {
+	// Check organization domains with ployRouting
+	const isOrgDomain = await checkOrganizationDomain(domain);
+	if (isOrgDomain) {
+		logger.info("Domain verified - organization domain with ployRouting", {
+			domain,
+		});
+
+		return c.json(
+			{
+				allowed: true,
+				domain,
+			},
+			200,
+		);
+	}
+
+	logger.warn("Domain verification failed - domain not found", {
 		domain,
 	});
 
@@ -76,7 +131,7 @@ caddyRoutes.openapi(caddyVerifyRoute, async (c) => {
 		{
 			allowed: false,
 			domain,
-			message: "Domain not found in custom domains",
+			message: "Domain not found in custom domains or organization domains",
 		},
 		403,
 	);

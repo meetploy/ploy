@@ -127,6 +127,44 @@ export enum WorkflowStepExecutionStatus {
 	FAILED = "failed",
 }
 
+export enum DnsRecordType {
+	A = "a",
+	AAAA = "aaaa",
+	CNAME = "cname",
+	TXT = "txt",
+	MX = "mx",
+	NS = "ns",
+	SOA = "soa",
+	SRV = "srv",
+	CAA = "caa",
+}
+
+export enum DomainVerificationStatus {
+	PENDING = "pending",
+	VERIFIED = "verified",
+	FAILED = "failed",
+}
+
+export enum DnsManagementMode {
+	PLOY_MANAGED = "ploy_managed",
+	THIRD_PARTY = "third_party",
+}
+
+export enum BackupStatus {
+	ACTIVE = "active",
+	INACTIVE = "inactive",
+	STARTING = "starting",
+	STOPPING = "stopping",
+	ERROR = "error",
+}
+
+export enum RestoreStatus {
+	PENDING = "pending",
+	IN_PROGRESS = "in_progress",
+	COMPLETED = "completed",
+	FAILED = "failed",
+}
+
 export const InternalUsageKind = {
 	AI_SQL: "ai_sql",
 } as const;
@@ -196,6 +234,26 @@ export const workflowExecutionStatusEnum = pgEnum(
 export const workflowStepExecutionStatusEnum = pgEnum(
 	"workflow_step_execution_status",
 	enumToPgEnum(WorkflowStepExecutionStatus),
+);
+export const dnsRecordTypeEnum = pgEnum(
+	"dns_record_type",
+	enumToPgEnum(DnsRecordType),
+);
+export const domainVerificationStatusEnum = pgEnum(
+	"domain_verification_status",
+	enumToPgEnum(DomainVerificationStatus),
+);
+export const dnsManagementModeEnum = pgEnum(
+	"dns_management_mode",
+	enumToPgEnum(DnsManagementMode),
+);
+export const backupStatusEnum = pgEnum(
+	"backup_status",
+	enumToPgEnum(BackupStatus),
+);
+export const restoreStatusEnum = pgEnum(
+	"restore_status",
+	enumToPgEnum(RestoreStatus),
 );
 
 export const lock = pgTable("lock", {
@@ -308,6 +366,8 @@ export const organization = pgTable("organization", {
 	status: organizationStatusEnum().notNull().default(OrganizationStatus.ACTIVE),
 	plan: organizationPlanEnum().notNull().default(OrganizationPlan.FREE),
 	credits: text().notNull().default("0"),
+	// Assigned nameservers for Ploy-managed DNS (Cloudflare-style per-org NS)
+	assignedNameservers: text().array(),
 });
 
 export const userOrganization = pgTable(
@@ -1146,6 +1206,148 @@ export const workflowUsageLog = pgTable(
 		index("workflow_usage_log_workflow_id_idx").on(table.workflowId),
 		index("workflow_usage_log_processed_at_idx").on(table.processedAt),
 		index("workflow_usage_log_created_at_idx").on(table.createdAt),
+	],
+);
+
+// Organization Domain (apex domains at org level for DNS management)
+export const organizationDomain = pgTable(
+	"organization_domain",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		domain: text().notNull().unique(),
+		verificationStatus: domainVerificationStatusEnum()
+			.notNull()
+			.default(DomainVerificationStatus.PENDING),
+		verificationToken: text().notNull(),
+		verifiedAt: timestamp(),
+		dnsManagementMode: dnsManagementModeEnum()
+			.notNull()
+			.default(DnsManagementMode.THIRD_PARTY),
+		nsVerified: boolean().notNull().default(false),
+		nsVerifiedAt: timestamp(),
+		// Assigned nameservers (copied from org at domain creation for Ploy-managed DNS)
+		assignedNameservers: text().array(),
+	},
+	(table) => [
+		index("organization_domain_org_id_idx").on(table.organizationId),
+		index("organization_domain_domain_idx").on(table.domain),
+		index("organization_domain_verification_status_idx").on(
+			table.verificationStatus,
+		),
+	],
+);
+
+// DNS Record for organization domains
+export const dnsRecord = pgTable(
+	"dns_record",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationDomainId: text()
+			.notNull()
+			.references(() => organizationDomain.id, { onDelete: "cascade" }),
+		name: text().notNull(),
+		type: dnsRecordTypeEnum().notNull(),
+		content: text().notNull(),
+		ttl: integer().notNull().default(3600),
+		priority: integer(),
+		flattenCname: boolean().notNull().default(false),
+		ployRouting: boolean().notNull().default(false),
+		projectId: text().references(() => project.id, { onDelete: "set null" }),
+		branch: text(),
+		proxied: boolean().notNull().default(false),
+	},
+	(table) => [
+		index("dns_record_org_domain_id_idx").on(table.organizationDomainId),
+		index("dns_record_name_type_idx").on(table.name, table.type),
+		index("dns_record_ploy_routing_idx").on(table.ployRouting),
+	],
+);
+
+// Organization backup tracking
+export const organizationBackup = pgTable(
+	"organization_backup",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: text()
+			.notNull()
+			.unique()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		status: backupStatusEnum().notNull().default(BackupStatus.INACTIVE),
+		processId: integer(),
+		lastHeartbeat: timestamp(),
+		configVersion: integer().notNull().default(0),
+		lastError: text(),
+		lastErrorAt: timestamp(),
+	},
+	(table) => [
+		index("organization_backup_org_id_idx").on(table.organizationId),
+		index("organization_backup_status_idx").on(table.status),
+	],
+);
+
+export const databaseBackupSnapshot = pgTable(
+	"database_backup_snapshot",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		databaseId: text()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		generation: text().notNull(),
+		walIndex: integer().notNull(),
+		sizeBytes: bigint({ mode: "number" }),
+		snapshotPath: text(),
+	},
+	(table) => [
+		index("database_backup_snapshot_db_id_idx").on(table.databaseId),
+		index("database_backup_snapshot_created_idx").on(table.createdAt),
+	],
+);
+
+export const databaseRestore = pgTable(
+	"database_restore",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		databaseId: text()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		snapshotId: text().references(() => databaseBackupSnapshot.id, {
+			onDelete: "set null",
+		}),
+		status: restoreStatusEnum().notNull().default(RestoreStatus.PENDING),
+		targetTimestamp: timestamp(),
+		requestedByUserId: text()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		completedAt: timestamp(),
+		errorMessage: text(),
+	},
+	(table) => [
+		index("database_restore_db_id_idx").on(table.databaseId),
+		index("database_restore_status_idx").on(table.status),
 	],
 );
 

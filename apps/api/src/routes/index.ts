@@ -2,14 +2,17 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 
 import { apiAuth as auth } from "@/auth/config.js";
 
+import backupRoutes from "./backup.js";
 import billing from "./billing.js";
 import customDomains from "./custom-domains.js";
 import dbRoutes from "./db.js";
 import { deployments } from "./deployments.js";
+import dnsRecords from "./dns-records.js";
 import environmentVariables from "./environment-variables.js";
 import { github } from "./github.js";
 import { invitations } from "./invitations.js";
 import { inviteCodes } from "./invite-codes.js";
+import organizationDomains from "./organization-domains.js";
 import organization from "./organization.js";
 import projects from "./projects.js";
 import queueRoutes from "./queues.js";
@@ -50,3 +53,6 @@ routes.route("/projects", dbRoutes);
 routes.route("/projects", queueRoutes);
 routes.route("/projects", workflowRoutes);
 routes.route("/orgs", dbRoutes);
+routes.route("/orgs", organizationDomains);
+routes.route("/orgs", dnsRecords);
+routes.route("/orgs", backupRoutes);

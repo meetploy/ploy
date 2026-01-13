@@ -5,7 +5,6 @@
 	"type": "module",
 	"scripts": {
 		"build": "vue-tsc --noEmit && vite build && cp -r dist/* dist-server/ 2>/dev/null || mkdir -p dist-server && cp -r dist/* dist-server/",
-		"dev": "vite --port 3006",
 		"preview": "vite preview",
 		"start": "npx serve dist-server -l 3000"
 	},
