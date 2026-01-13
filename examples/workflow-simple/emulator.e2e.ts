@@ -21,7 +21,7 @@ describe("workflow-simple emulator", () => {
 
 			emulatorProcess = spawn(
 				"pnpm",
-				["ploy", "dev", "--port", String(EMULATOR_PORT), "--no-watch"],
+				["dev", "--", "--port", String(EMULATOR_PORT), "--no-watch"],
 				{
 					cwd: projectDir,
 					stdio: ["pipe", "pipe", "pipe"],
