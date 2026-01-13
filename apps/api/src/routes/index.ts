@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 
 import { apiAuth as auth } from "@/auth/config.js";
 
+import backupRoutes from "./backup.js";
 import billing from "./billing.js";
 import customDomains from "./custom-domains.js";
 import dbRoutes from "./db.js";
@@ -54,3 +55,4 @@ routes.route("/projects", workflowRoutes);
 routes.route("/orgs", dbRoutes);
 routes.route("/orgs", organizationDomains);
 routes.route("/orgs", dnsRecords);
+routes.route("/orgs", backupRoutes);

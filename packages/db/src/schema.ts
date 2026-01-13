@@ -150,6 +150,21 @@ export enum DnsManagementMode {
 	THIRD_PARTY = "third_party",
 }
 
+export enum BackupStatus {
+	ACTIVE = "active",
+	INACTIVE = "inactive",
+	STARTING = "starting",
+	STOPPING = "stopping",
+	ERROR = "error",
+}
+
+export enum RestoreStatus {
+	PENDING = "pending",
+	IN_PROGRESS = "in_progress",
+	COMPLETED = "completed",
+	FAILED = "failed",
+}
+
 export const InternalUsageKind = {
 	AI_SQL: "ai_sql",
 } as const;
@@ -231,6 +246,14 @@ export const domainVerificationStatusEnum = pgEnum(
 export const dnsManagementModeEnum = pgEnum(
 	"dns_management_mode",
 	enumToPgEnum(DnsManagementMode),
+);
+export const backupStatusEnum = pgEnum(
+	"backup_status",
+	enumToPgEnum(BackupStatus),
+);
+export const restoreStatusEnum = pgEnum(
+	"restore_status",
+	enumToPgEnum(RestoreStatus),
 );
 
 export const lock = pgTable("lock", {
@@ -1250,5 +1273,80 @@ export const dnsRecord = pgTable(
 		index("dns_record_org_domain_id_idx").on(table.organizationDomainId),
 		index("dns_record_name_type_idx").on(table.name, table.type),
 		index("dns_record_ploy_routing_idx").on(table.ployRouting),
+	],
+);
+
+// Organization backup tracking
+export const organizationBackup = pgTable(
+	"organization_backup",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: text()
+			.notNull()
+			.unique()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		status: backupStatusEnum().notNull().default(BackupStatus.INACTIVE),
+		processId: integer(),
+		lastHeartbeat: timestamp(),
+		configVersion: integer().notNull().default(0),
+		lastError: text(),
+		lastErrorAt: timestamp(),
+	},
+	(table) => [
+		index("organization_backup_org_id_idx").on(table.organizationId),
+		index("organization_backup_status_idx").on(table.status),
+	],
+);
+
+export const databaseBackupSnapshot = pgTable(
+	"database_backup_snapshot",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		databaseId: text()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		generation: text().notNull(),
+		walIndex: integer().notNull(),
+		sizeBytes: bigint({ mode: "number" }),
+		snapshotPath: text(),
+	},
+	(table) => [
+		index("database_backup_snapshot_db_id_idx").on(table.databaseId),
+		index("database_backup_snapshot_created_idx").on(table.createdAt),
+	],
+);
+
+export const databaseRestore = pgTable(
+	"database_restore",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		databaseId: text()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		snapshotId: text().references(() => databaseBackupSnapshot.id, {
+			onDelete: "set null",
+		}),
+		status: restoreStatusEnum().notNull().default(RestoreStatus.PENDING),
+		targetTimestamp: timestamp(),
+		requestedByUserId: text()
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		completedAt: timestamp(),
+		errorMessage: text(),
+	},
+	(table) => [
+		index("database_restore_db_id_idx").on(table.databaseId),
+		index("database_restore_status_idx").on(table.status),
 	],
 );

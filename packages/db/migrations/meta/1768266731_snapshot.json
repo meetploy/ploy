@@ -1,5 +1,5 @@
 {
-  "id": "b9df8ce8-aa76-4087-8cc8-b301b3f5de3c",
+  "id": "343c8f0e-23c2-4d61-a2aa-6c51bee4ebea",
   "prevId": "e548392b-4687-46d8-bcaf-aaf735f5f410",
   "version": "7",
   "dialect": "postgresql",
@@ -491,6 +491,255 @@
           "tableTo": "organization",
           "columnsFrom": [
             "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.database_backup_snapshot": {
+      "name": "database_backup_snapshot",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "database_id": {
+          "name": "database_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wal_index": {
+          "name": "wal_index",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "size_bytes": {
+          "name": "size_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "snapshot_path": {
+          "name": "snapshot_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "database_backup_snapshot_db_id_idx": {
+          "name": "database_backup_snapshot_db_id_idx",
+          "columns": [
+            {
+              "expression": "database_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "database_backup_snapshot_created_idx": {
+          "name": "database_backup_snapshot_created_idx",
+          "columns": [
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "database_backup_snapshot_database_id_database_id_fk": {
+          "name": "database_backup_snapshot_database_id_database_id_fk",
+          "tableFrom": "database_backup_snapshot",
+          "tableTo": "database",
+          "columnsFrom": [
+            "database_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.database_restore": {
+      "name": "database_restore",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "database_id": {
+          "name": "database_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "snapshot_id": {
+          "name": "snapshot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "restore_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "target_timestamp": {
+          "name": "target_timestamp",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_by_user_id": {
+          "name": "requested_by_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "completed_at": {
+          "name": "completed_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error_message": {
+          "name": "error_message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "database_restore_db_id_idx": {
+          "name": "database_restore_db_id_idx",
+          "columns": [
+            {
+              "expression": "database_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "database_restore_status_idx": {
+          "name": "database_restore_status_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "database_restore_database_id_database_id_fk": {
+          "name": "database_restore_database_id_database_id_fk",
+          "tableFrom": "database_restore",
+          "tableTo": "database",
+          "columnsFrom": [
+            "database_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "database_restore_snapshot_id_database_backup_snapshot_id_fk": {
+          "name": "database_restore_snapshot_id_database_backup_snapshot_id_fk",
+          "tableFrom": "database_restore",
+          "tableTo": "database_backup_snapshot",
+          "columnsFrom": [
+            "snapshot_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "database_restore_requested_by_user_id_user_id_fk": {
+          "name": "database_restore_requested_by_user_id_user_id_fk",
+          "tableFrom": "database_restore",
+          "tableTo": "user",
+          "columnsFrom": [
+            "requested_by_user_id"
           ],
           "columnsTo": [
             "id"
@@ -1027,189 +1276,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.dns_record": {
-      "name": "dns_record",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "organization_domain_id": {
-          "name": "organization_domain_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "type": {
-          "name": "type",
-          "type": "dns_record_type",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "content": {
-          "name": "content",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ttl": {
-          "name": "ttl",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 3600
-        },
-        "priority": {
-          "name": "priority",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "flatten_cname": {
-          "name": "flatten_cname",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "ploy_routing": {
-          "name": "ploy_routing",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "branch": {
-          "name": "branch",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "proxied": {
-          "name": "proxied",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        }
-      },
-      "indexes": {
-        "dns_record_org_domain_id_idx": {
-          "name": "dns_record_org_domain_id_idx",
-          "columns": [
-            {
-              "expression": "organization_domain_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "dns_record_name_type_idx": {
-          "name": "dns_record_name_type_idx",
-          "columns": [
-            {
-              "expression": "name",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "type",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "dns_record_ploy_routing_idx": {
-          "name": "dns_record_ploy_routing_idx",
-          "columns": [
-            {
-              "expression": "ploy_routing",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "dns_record_organization_domain_id_organization_domain_id_fk": {
-          "name": "dns_record_organization_domain_id_organization_domain_id_fk",
-          "tableFrom": "dns_record",
-          "tableTo": "organization_domain",
-          "columnsFrom": [
-            "organization_domain_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "dns_record_project_id_project_id_fk": {
-          "name": "dns_record_project_id_project_id_fk",
-          "tableFrom": "dns_record",
-          "tableTo": "project",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -2588,18 +2654,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'0'"
-        },
-        "assigned_ns1": {
-          "name": "assigned_ns1",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "assigned_ns2": {
-          "name": "assigned_ns2",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
@@ -2610,8 +2664,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.organization_domain": {
-      "name": "organization_domain",
+    "public.organization_backup": {
+      "name": "organization_backup",
       "schema": "",
       "columns": {
         "id": {
@@ -2640,69 +2694,49 @@
           "primaryKey": false,
           "notNull": true
         },
-        "domain": {
-          "name": "domain",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "verification_status": {
-          "name": "verification_status",
-          "type": "domain_verification_status",
+        "status": {
+          "name": "status",
+          "type": "backup_status",
           "typeSchema": "public",
           "primaryKey": false,
           "notNull": true,
-          "default": "'pending'"
+          "default": "'inactive'"
         },
-        "verification_token": {
-          "name": "verification_token",
-          "type": "text",
+        "process_id": {
+          "name": "process_id",
+          "type": "integer",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
-        "verified_at": {
-          "name": "verified_at",
+        "last_heartbeat": {
+          "name": "last_heartbeat",
           "type": "timestamp",
           "primaryKey": false,
           "notNull": false
         },
-        "dns_management_mode": {
-          "name": "dns_management_mode",
-          "type": "dns_management_mode",
-          "typeSchema": "public",
+        "config_version": {
+          "name": "config_version",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "default": "'third_party'"
+          "default": 0
         },
-        "ns_verified": {
-          "name": "ns_verified",
-          "type": "boolean",
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "default": false
+          "notNull": false
         },
-        "ns_verified_at": {
-          "name": "ns_verified_at",
+        "last_error_at": {
+          "name": "last_error_at",
           "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "assigned_ns1": {
-          "name": "assigned_ns1",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "assigned_ns2": {
-          "name": "assigned_ns2",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         }
       },
       "indexes": {
-        "organization_domain_org_id_idx": {
-          "name": "organization_domain_org_id_idx",
+        "organization_backup_org_id_idx": {
+          "name": "organization_backup_org_id_idx",
           "columns": [
             {
               "expression": "organization_id",
@@ -2716,26 +2750,11 @@
           "method": "btree",
           "with": {}
         },
-        "organization_domain_domain_idx": {
-          "name": "organization_domain_domain_idx",
+        "organization_backup_status_idx": {
+          "name": "organization_backup_status_idx",
           "columns": [
             {
-              "expression": "domain",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "organization_domain_verification_status_idx": {
-          "name": "organization_domain_verification_status_idx",
-          "columns": [
-            {
-              "expression": "verification_status",
+              "expression": "status",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2748,9 +2767,9 @@
         }
       },
       "foreignKeys": {
-        "organization_domain_organization_id_organization_id_fk": {
-          "name": "organization_domain_organization_id_organization_id_fk",
-          "tableFrom": "organization_domain",
+        "organization_backup_organization_id_organization_id_fk": {
+          "name": "organization_backup_organization_id_organization_id_fk",
+          "tableFrom": "organization_backup",
           "tableTo": "organization",
           "columnsFrom": [
             "organization_id"
@@ -2764,11 +2783,11 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "organization_domain_domain_unique": {
-          "name": "organization_domain_domain_unique",
+        "organization_backup_organizationId_unique": {
+          "name": "organization_backup_organizationId_unique",
           "nullsNotDistinct": false,
           "columns": [
-            "domain"
+            "organization_id"
           ]
         }
       },
@@ -5543,6 +5562,17 @@
     }
   },
   "enums": {
+    "public.backup_status": {
+      "name": "backup_status",
+      "schema": "public",
+      "values": [
+        "active",
+        "inactive",
+        "starting",
+        "stopping",
+        "error"
+      ]
+    },
     "public.deployment_log_level": {
       "name": "deployment_log_level",
       "schema": "public",
@@ -5563,38 +5593,6 @@
         "success",
         "failure",
         "timeout"
-      ]
-    },
-    "public.dns_management_mode": {
-      "name": "dns_management_mode",
-      "schema": "public",
-      "values": [
-        "ploy_managed",
-        "third_party"
-      ]
-    },
-    "public.dns_record_type": {
-      "name": "dns_record_type",
-      "schema": "public",
-      "values": [
-        "a",
-        "aaaa",
-        "cname",
-        "txt",
-        "mx",
-        "ns",
-        "soa",
-        "srv",
-        "caa"
-      ]
-    },
-    "public.domain_verification_status": {
-      "name": "domain_verification_status",
-      "schema": "public",
-      "values": [
-        "pending",
-        "verified",
-        "failed"
       ]
     },
     "public.environment_variable_kind": {
@@ -5704,6 +5702,16 @@
         "active",
         "archived",
         "removed"
+      ]
+    },
+    "public.restore_status": {
+      "name": "restore_status",
+      "schema": "public",
+      "values": [
+        "pending",
+        "in_progress",
+        "completed",
+        "failed"
       ]
     },
     "public.workflow_execution_status": {

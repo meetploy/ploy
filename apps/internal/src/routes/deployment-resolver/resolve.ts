@@ -51,6 +51,7 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
+						ai: z.boolean().optional(),
 					}),
 				},
 			},
@@ -73,5 +74,6 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		databaseBindings: result.databaseBindings,
 		queueBindings: result.queueBindings,
 		workflowBindings: result.workflowBindings,
+		ai: result.ai,
 	});
 });

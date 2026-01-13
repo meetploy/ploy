@@ -137,21 +137,20 @@ export const featureData: Record<string, FeatureInfo> = {
 			title: "Worker Example",
 			description:
 				"Create API endpoints with the familiar Cloudflare Workers syntax.",
-			filename: "worker.ts",
+			filename: "src/index.ts",
 			code: `export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request) {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/hello") {
       return Response.json({
         message: "Hello from the edge!",
-        location: request.cf?.city
       });
     }
 
     return new Response("Not Found", { status: 404 });
-  }
-}`,
+  },
+};`,
 		},
 	},
 	"static-sites": {
@@ -222,16 +221,16 @@ export const featureData: Record<string, FeatureInfo> = {
 		codeExample: {
 			title: "Database Binding",
 			description: "Access your database from Workers with a simple binding.",
-			filename: "worker.ts",
+			filename: "src/index.ts",
 			code: `export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const { results } = await env.DB.prepare(
-      "SELECT * FROM users WHERE active = ?"
-    ).bind(true).all();
+  async fetch(request, env) {
+    const { results } = await env.DB
+      .prepare("SELECT * FROM users")
+      .all();
 
     return Response.json({ users: results });
-  }
-}`,
+  },
+};`,
 		},
 	},
 	queues: {
@@ -268,20 +267,21 @@ export const featureData: Record<string, FeatureInfo> = {
 		],
 		codeExample: {
 			title: "Queue Consumer",
-			description: "Process queue messages in your Worker.",
-			filename: "worker.ts",
+			description: "Send and process queue messages in your Worker.",
+			filename: "src/index.ts",
 			code: `export default {
-  async queue(batch: MessageBatch<any>, env: Env): Promise<void> {
-    for (const message of batch.messages) {
-      try {
-        await processMessage(message.body);
-        message.ack();
-      } catch (error) {
-        message.retry();
-      }
-    }
-  }
-}`,
+  async fetch(request, env) {
+    await env.TASKS.send({
+      task: "send-email",
+      to: "user@example.com",
+    });
+    return Response.json({ queued: true });
+  },
+
+  async message(event) {
+    console.log("Processing:", event.payload);
+  },
+};`,
 		},
 	},
 	workflows: {
@@ -319,26 +319,22 @@ export const featureData: Record<string, FeatureInfo> = {
 		codeExample: {
 			title: "Workflow Definition",
 			description: "Define multi-step workflows with automatic durability.",
-			filename: "workflow.ts",
-			code: `export class OrderWorkflow extends Workflow {
-  async run(event: WorkflowEvent) {
-    const order = await this.step("validate", async () => {
-      return validateOrder(event.payload);
-    });
+			filename: "src/index.ts",
+			code: `export default {
+  async fetch(request, env) {
+    const { executionId } = await env.FLOW
+      .trigger({ userId: "123" });
+    return Response.json({ executionId });
+  },
 
-    await this.step("charge", async () => {
-      return chargeCustomer(order.customerId, order.total);
-    });
-
-    await this.step("fulfill", async () => {
-      return fulfillOrder(order.id);
-    });
-
-    await this.step("notify", async () => {
-      return sendConfirmationEmail(order.email);
-    });
-  }
-}`,
+  workflows: {
+    async onboarding({ input, step }) {
+      await step.run("welcome", async () => {
+        return { sent: true };
+      });
+    },
+  },
+};`,
 		},
 	},
 	ai: {
