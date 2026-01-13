@@ -167,7 +167,12 @@ export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
 	const schemaQuery =
 		props.mode === "project" ? projectSchemaQuery : orgSchemaQuery;
 
-	const tables = (schemaQuery.data?.tables as TableSchema[] | undefined) || [];
+	const allTables =
+		(schemaQuery.data?.tables as TableSchema[] | undefined) || [];
+	// Filter out internal litestream tables
+	const tables = allTables.filter(
+		(table) => !table.name.startsWith("_litestream_"),
+	);
 	const isLoading = schemaQuery.isLoading;
 	const refetch = schemaQuery.refetch;
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, Play, Sparkles } from "lucide-react";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { SqlResultsTable } from "@/components/dashboard/sql-results-table";
@@ -25,6 +25,7 @@ import {
 import { Textarea } from "@/lib/components/textarea";
 import { useApi } from "@/lib/fetch-client";
 
+import { SqlCodeMirror } from "./sql-codemirror";
 import { TableSchemaSidebar } from "./table-schema-sidebar";
 
 interface ProjectSqlEditorProps {
@@ -54,11 +55,25 @@ interface QueryResult {
 	error?: string;
 }
 
+interface Column {
+	name: string;
+	type: string;
+	notNull: boolean;
+	primaryKey: boolean;
+}
+
+interface TableSchema {
+	name: string;
+	columns: Column[];
+}
+
 export function SqlEditor(props: SqlEditorProps) {
 	const [query, setQuery] = useState("");
 	const [result, setResult] = useState<QueryResult | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const textareaRef = useRef<HTMLTextAreaElement>(null);
+	const editorRef = useRef<
+		HTMLDivElement & { insertText?: (text: string) => void }
+	>(null);
 
 	// AI generation state
 	const [aiDialogOpen, setAiDialogOpen] = useState(false);
@@ -66,25 +81,53 @@ export function SqlEditor(props: SqlEditorProps) {
 
 	const api = useApi();
 
-	// Insert text at cursor position
-	const handleInsertText = (text: string) => {
-		const textarea = textareaRef.current;
-		if (!textarea) {
+	// Fetch schema for autocomplete
+	const projectSchemaQuery = api.useQuery(
+		"get",
+		"/projects/{id}/db/{bindingName}/schema",
+		{
+			params: {
+				path: {
+					id: props.mode === "project" ? props.projectId : "",
+					bindingName: props.mode === "project" ? props.bindingName : "",
+				},
+			},
+		},
+		{
+			enabled: props.mode === "project",
+			staleTime: 30000,
+		},
+	);
+
+	const orgSchemaQuery = api.useQuery(
+		"get",
+		"/orgs/org/{orgId}/db/{databaseId}/schema",
+		{
+			params: {
+				path: {
+					orgId: props.mode === "org" ? props.orgId : "",
+					databaseId: props.mode === "org" ? props.databaseId : "",
+				},
+			},
+		},
+		{
+			enabled: props.mode === "org",
+			staleTime: 30000,
+		},
+	);
+
+	const schemaQuery =
+		props.mode === "project" ? projectSchemaQuery : orgSchemaQuery;
+	const schema = (schemaQuery.data?.tables as TableSchema[] | undefined) || [];
+
+	// Insert text at cursor position via CodeMirror
+	const handleInsertText = useCallback((text: string) => {
+		if (editorRef.current?.insertText) {
+			editorRef.current.insertText(text);
+		} else {
 			setQuery((prev) => prev + text);
-			return;
 		}
-
-		const start = textarea.selectionStart;
-		const end = textarea.selectionEnd;
-		const newQuery = query.substring(0, start) + text + query.substring(end);
-		setQuery(newQuery);
-
-		// Set cursor position after inserted text
-		setTimeout(() => {
-			textarea.focus();
-			textarea.selectionStart = textarea.selectionEnd = start + text.length;
-		}, 0);
-	};
+	}, []);
 
 	// Project-level mutations
 	const projectExecuteMutation = api.useMutation(
@@ -143,13 +186,6 @@ export function SqlEditor(props: SqlEditorProps) {
 			setResult(response as QueryResult);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Failed to execute query");
-		}
-	};
-
-	const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-		if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-			e.preventDefault();
-			handleExecute();
 		}
 	};
 
@@ -300,14 +336,15 @@ export function SqlEditor(props: SqlEditorProps) {
 						</div>
 					</CardHeader>
 					<CardContent className="space-y-4">
-						<Textarea
-							ref={textareaRef}
-							value={query}
-							onChange={(e) => setQuery(e.target.value)}
-							onKeyDown={handleKeyDown}
-							placeholder="SELECT * FROM users LIMIT 10;"
-							className="min-h-[200px] font-mono text-sm"
-						/>
+						<div ref={editorRef}>
+							<SqlCodeMirror
+								value={query}
+								onChange={setQuery}
+								onExecute={handleExecute}
+								schema={schema}
+								placeholder="SELECT * FROM users LIMIT 10;"
+							/>
+						</div>
 						<div className="flex items-center justify-between">
 							<span className="text-xs text-muted-foreground">
 								Press Cmd/Ctrl + Enter to execute
