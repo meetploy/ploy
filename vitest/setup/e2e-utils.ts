@@ -54,6 +54,7 @@ export interface TestDatabaseConfig {
 	dbBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	ai?: boolean;
 }
 
 export interface E2ETestContext {
@@ -156,11 +157,13 @@ export async function setupTestDatabase(
 			kind: config.projectKind || "dynamic",
 			deploymentUrl: config.deploymentUrl,
 			latestDeploymentId: config.deploymentId,
+			ai: config.ai || false,
 		})
 		.onConflictDoUpdate({
 			target: tables.project.id,
 			set: {
 				latestDeploymentId: config.deploymentId,
+				ai: config.ai || false,
 			},
 		});
 
@@ -472,6 +475,11 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		console.log(
 			`Found workflow bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.workflowBindings)}`,
 		);
+	}
+
+	if (ployConfig?.ai) {
+		ctx.testConfig.ai = true;
+		console.log("Found ai: true in ploy.yaml");
 	}
 
 	console.log("Starting internal service...");
