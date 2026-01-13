@@ -21,6 +21,10 @@
 		"./openapi": {
 			"types": "./dist/openapi/index.d.ts",
 			"import": "./dist/openapi/index.js"
+		},
+		"./nextjs": {
+			"types": "./dist/nextjs/index.d.ts",
+			"import": "./dist/nextjs/index.js"
 		}
 	},
 	"module": "./dist/index.js",
