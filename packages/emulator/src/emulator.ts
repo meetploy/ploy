@@ -178,6 +178,8 @@ export class EmulatorServer {
 		// issue that occurs when spawning the binary directly on Linux.
 		const workerdBin = this.findWorkerdBinary();
 
+		// Always log the workerd binary path for debugging
+		logger.log(`[ploy] Using workerd binary: ${workerdBin}`);
 		logger.debug(
 			`Starting workerd: ${workerdBin} ${args.join(" ")}`,
 			this.options.verbose,
@@ -220,6 +222,8 @@ export class EmulatorServer {
 			this.workerdProcess.stderr?.on("data", (data: Buffer) => {
 				const output = data.toString();
 				stderrOutput += output;
+				// Always log stderr output for debugging workerd issues
+				logger.log(`[workerd stderr] ${output.trim()}`);
 				if (output.includes("error") || output.includes("Error")) {
 					logger.error(output.trim());
 				} else if (this.options.verbose) {
