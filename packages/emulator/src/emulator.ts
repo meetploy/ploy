@@ -190,6 +190,7 @@ export class EmulatorServer {
 			});
 
 			let started = false;
+			let stderrOutput = "";
 
 			this.workerdProcess.stdout?.on("data", (data: Buffer) => {
 				const output = data.toString();
@@ -208,6 +209,7 @@ export class EmulatorServer {
 
 			this.workerdProcess.stderr?.on("data", (data: Buffer) => {
 				const output = data.toString();
+				stderrOutput += output;
 				if (output.includes("error") || output.includes("Error")) {
 					logger.error(output.trim());
 				} else if (this.options.verbose) {
@@ -230,6 +232,10 @@ export class EmulatorServer {
 			this.workerdProcess.on("exit", (code) => {
 				if (code !== 0 && code !== null) {
 					logger.error(`workerd exited with code ${code}`);
+					if (stderrOutput) {
+						logger.error(`workerd stderr: ${stderrOutput.trim()}`);
+					}
+					logger.error(`workerd binary: ${workerdBin}`);
 				}
 				if (!started) {
 					reject(new Error(`workerd exited with code ${code}`));
@@ -251,13 +257,16 @@ export class EmulatorServer {
 		const __dirname = dirname(__filename);
 		const emulatorPkgDir = join(__dirname, "..");
 
+		// Prefer the actual binary over wrapper scripts to avoid issues with
+		// pnpm's .bin scripts on different platforms (especially Linux in CI)
 		const possiblePaths = [
-			// Look in emulator package's node_modules first
-			join(emulatorPkgDir, "node_modules", ".bin", "workerd"),
+			// Look for actual binary in emulator package's node_modules first
 			join(emulatorPkgDir, "node_modules", "workerd", "bin", "workerd"),
 			// Then look in project's node_modules
-			join(this.projectDir, "node_modules", ".bin", "workerd"),
 			join(this.projectDir, "node_modules", "workerd", "bin", "workerd"),
+			// Wrapper scripts as fallback
+			join(emulatorPkgDir, "node_modules", ".bin", "workerd"),
+			join(this.projectDir, "node_modules", ".bin", "workerd"),
 			// Finally fall back to PATH
 			"workerd",
 		];
