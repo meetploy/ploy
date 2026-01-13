@@ -130,10 +130,6 @@ export default function OrganizationDatabases() {
 		[updateQueryParams],
 	);
 
-	// Build query params - only include projectId when filtering by specific project
-	const databaseQueryParams =
-		selectedProjectId !== "all" ? { projectId: selectedProjectId } : {};
-
 	const { data, isLoading } = api.useQuery(
 		"get",
 		"/orgs/{id}/databases",
@@ -142,18 +138,15 @@ export default function OrganizationDatabases() {
 				path: {
 					id: selectedOrganization?.id ?? "",
 				},
-				query: databaseQueryParams,
+				query: {
+					// Only pass projectId if a specific project is selected
+					projectId:
+						selectedProjectId !== "all" ? selectedProjectId : undefined,
+				},
 			},
 		},
 		{
 			enabled: !!selectedOrganization?.id,
-			// Force refetch when project selection changes
-			queryKey: [
-				"orgs",
-				selectedOrganization?.id,
-				"databases",
-				selectedProjectId,
-			],
 		},
 	);
 
@@ -162,31 +155,26 @@ export default function OrganizationDatabases() {
 		[data?.databases],
 	);
 
-	// Derive selected database name from URL or default to first database
-	const selectedDatabaseName = useMemo(() => {
+	// Derive selected database ID from URL or default to first database
+	const selectedDatabaseId = useMemo(() => {
 		if (databases.length === 0) {
 			return null;
 		}
-		if (
-			databaseIdParam &&
-			databases.some((db) => db.name === databaseIdParam)
-		) {
+		if (databaseIdParam && databases.some((db) => db.id === databaseIdParam)) {
 			return databaseIdParam;
 		}
-		return databases[0].name;
+		return databases[0].id;
 	}, [databases, databaseIdParam]);
 
-	const setSelectedDatabaseName = useCallback(
-		(dbName: string) => {
+	const setSelectedDatabaseId = useCallback(
+		(dbId: string) => {
 			// Reset table selection when changing database
-			updateQueryParams({ db: dbName, table: null });
+			updateQueryParams({ db: dbId, table: null });
 		},
 		[updateQueryParams],
 	);
 
-	const currentDatabase = databases.find(
-		(db) => db.name === selectedDatabaseName,
-	);
+	const currentDatabase = databases.find((db) => db.id === selectedDatabaseId);
 	const selectedProject =
 		selectedProjectId === "all"
 			? null
@@ -334,15 +322,15 @@ export default function OrganizationDatabases() {
 							<div className="flex items-center gap-2">
 								<span className="text-sm text-muted-foreground">Database:</span>
 								<Select
-									value={selectedDatabaseName || ""}
-									onValueChange={setSelectedDatabaseName}
+									value={selectedDatabaseId || ""}
+									onValueChange={setSelectedDatabaseId}
 								>
 									<SelectTrigger className="w-[200px]">
 										<SelectValue placeholder="Select database" />
 									</SelectTrigger>
 									<SelectContent>
 										{databases.map((db) => (
-											<SelectItem key={db.id} value={db.name}>
+											<SelectItem key={db.id} value={db.id}>
 												{db.name}
 												<span className="ml-2 text-xs text-muted-foreground">
 													({db.region})
@@ -372,7 +360,7 @@ export default function OrganizationDatabases() {
 					</div>
 				)}
 
-				{currentDatabase && selectedOrganization && (
+				{selectedDatabaseId && selectedOrganization && (
 					<Tabs value={activeTab} onValueChange={setActiveTab}>
 						<TabsList>
 							<TabsTrigger value="query">SQL Editor</TabsTrigger>
@@ -384,7 +372,7 @@ export default function OrganizationDatabases() {
 							<SqlEditor
 								mode="org"
 								orgId={selectedOrganization.id}
-								databaseId={currentDatabase.id}
+								databaseId={selectedDatabaseId}
 								organizationPlan={selectedOrganization.plan || "free"}
 							/>
 						</TabsContent>
@@ -393,19 +381,21 @@ export default function OrganizationDatabases() {
 							<TableBrowser
 								mode="org"
 								orgId={selectedOrganization.id}
-								databaseId={currentDatabase.id}
+								databaseId={selectedDatabaseId}
 								selectedTable={selectedTable}
 								onSelectTable={setSelectedTable}
 							/>
 						</TabsContent>
 
 						<TabsContent value="backups" className="mt-4">
-							<BackupTab
-								orgId={selectedOrganization.id}
-								databaseId={currentDatabase.id}
-								databaseName={currentDatabase.name}
-								organizationPlan={selectedOrganization.plan || "free"}
-							/>
+							{currentDatabase && (
+								<BackupTab
+									orgId={selectedOrganization.id}
+									databaseId={selectedDatabaseId}
+									databaseName={currentDatabase.name}
+									organizationPlan={selectedOrganization.plan || "free"}
+								/>
+							)}
 						</TabsContent>
 					</Tabs>
 				)}
