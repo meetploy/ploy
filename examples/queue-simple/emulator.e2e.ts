@@ -31,9 +31,14 @@ describe("queue-simple emulator", () => {
 			);
 
 			let started = false;
+			let stdoutData = "";
+			let stderrData = "";
 
 			emulatorProcess.stdout?.on("data", (data: Buffer) => {
 				const output = data.toString();
+				stdoutData += output;
+				// Forward to console for CI visibility
+				process.stdout.write(`[emulator stdout] ${output}`);
 				if (!started && output.includes("Emulator running")) {
 					started = true;
 					// Give it a moment to fully initialize
@@ -47,6 +52,9 @@ describe("queue-simple emulator", () => {
 
 			emulatorProcess.stderr?.on("data", (data: Buffer) => {
 				const output = data.toString();
+				stderrData += output;
+				// Forward to console for CI visibility
+				process.stderr.write(`[emulator stderr] ${output}`);
 				if (!started && output.includes("Emulator running")) {
 					started = true;
 					setTimeout(() => resolve(), 500);
@@ -65,6 +73,9 @@ describe("queue-simple emulator", () => {
 
 			emulatorProcess.on("exit", (code) => {
 				if (!started && code !== 0) {
+					console.error(`Emulator exited with code ${code}`);
+					console.error(`stdout: ${stdoutData}`);
+					console.error(`stderr: ${stderrData}`);
 					reject(new Error(`Emulator exited with code ${code}`));
 				}
 			});
