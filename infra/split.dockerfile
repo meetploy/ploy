@@ -313,3 +313,37 @@ ENV PORT=80
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
 CMD ["node", "--enable-source-maps", "dist/serve.js"]
+
+# Builder for Backup Service
+FROM base-builder AS backup-builder
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --parents packages/**/package.json .
+COPY --parents apps/**/package.json .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=backup... install --frozen-lockfile
+COPY . .
+RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=backup
+
+# Backup Service preparation stage
+FROM backup-builder AS backup-prep
+WORKDIR /app
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=backup --prod deploy --legacy /app/backup-dist
+
+# Backup Service runtime stage
+FROM runtime AS backup
+# Install litestream binary (ca-certificates needed for wget to verify HTTPS)
+RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certificates && \
+    ARCH=$(uname -m) && \
+    if [ "$ARCH" = "aarch64" ]; then ARCH="arm64"; fi && \
+    if [ "$ARCH" = "x86_64" ]; then ARCH="amd64"; fi && \
+    wget -q https://github.com/benbjohnson/litestream/releases/download/v0.3.13/litestream-v0.3.13-linux-${ARCH}.deb -O /tmp/litestream.deb && \
+    dpkg -i /tmp/litestream.deb && \
+    rm /tmp/litestream.deb && \
+    apt-get remove -y wget && \
+    apt-get autoremove -y && \
+    rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=backup-prep /app/backup-dist ./
+COPY --from=base-builder /app/.tool-versions ./
+ENV NODE_ENV=production
+ENV LITESTREAM_BINARY=litestream
+CMD ["node", "--enable-source-maps", "dist/index.js"]
