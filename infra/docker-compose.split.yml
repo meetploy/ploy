@@ -238,10 +238,10 @@ services:
       - NODE_ENV=production
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
 
-  # Litestream Service
-  litestream:
-    image: ghcr.io/polarlightsllc/ploy-litestream:latest
-    container_name: ploy-litestream
+  # Backup Service
+  backup:
+    image: ghcr.io/polarlightsllc/ploy-backup:latest
+    container_name: ploy-backup
     restart: unless-stopped
     depends_on:
       postgres:

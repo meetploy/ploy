@@ -277,13 +277,13 @@ services:
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
 
-  # Litestream Service
-  litestream:
+  # Backup Service
+  backup:
     build:
       context: ..
       dockerfile: infra/split.dockerfile
-      target: litestream
-    container_name: ploy-litestream
+      target: backup
+    container_name: ploy-backup
     restart: unless-stopped
     depends_on:
       postgres:

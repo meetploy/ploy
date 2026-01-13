@@ -314,22 +314,22 @@ ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
 CMD ["node", "--enable-source-maps", "dist/serve.js"]
 
-# Builder for Litestream Service
-FROM base-builder AS litestream-builder
+# Builder for Backup Service
+FROM base-builder AS backup-builder
 COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=litestream... install --frozen-lockfile
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=backup... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=litestream
+RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=backup
 
-# Litestream Service preparation stage
-FROM litestream-builder AS litestream-prep
+# Backup Service preparation stage
+FROM backup-builder AS backup-prep
 WORKDIR /app
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=litestream --prod deploy --legacy /app/litestream-dist
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=backup --prod deploy --legacy /app/backup-dist
 
-# Litestream Service runtime stage
-FROM runtime AS litestream
+# Backup Service runtime stage
+FROM runtime AS backup
 # Install litestream binary
 RUN apt-get update && apt-get install -y --no-install-recommends wget && \
     ARCH=$(uname -m) && \
@@ -342,7 +342,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends wget && \
     apt-get autoremove -y && \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY --from=litestream-prep /app/litestream-dist ./
+COPY --from=backup-prep /app/backup-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 ENV LITESTREAM_BINARY=litestream
