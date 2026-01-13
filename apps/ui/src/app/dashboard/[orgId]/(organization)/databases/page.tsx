@@ -110,15 +110,16 @@ export default function OrganizationDatabases() {
 		[projectsData?.projects],
 	);
 
-	// Derive selected project ID from URL or default to first project
+	// Derive selected project ID from URL or default to "all"
+	// "all" means show all databases across all projects
 	const selectedProjectId = useMemo(() => {
-		if (projects.length === 0) {
-			return null;
+		if (projectIdParam === "all") {
+			return "all";
 		}
 		if (projectIdParam && projects.some((p) => p.id === projectIdParam)) {
 			return projectIdParam;
 		}
-		return projects[0].id;
+		return "all";
 	}, [projects, projectIdParam]);
 
 	const setSelectedProjectId = useCallback(
@@ -138,12 +139,14 @@ export default function OrganizationDatabases() {
 					id: selectedOrganization?.id ?? "",
 				},
 				query: {
-					projectId: selectedProjectId ?? undefined,
+					// Only pass projectId if a specific project is selected
+					projectId:
+						selectedProjectId !== "all" ? selectedProjectId : undefined,
 				},
 			},
 		},
 		{
-			enabled: !!selectedOrganization?.id && !!selectedProjectId,
+			enabled: !!selectedOrganization?.id,
 		},
 	);
 
@@ -172,7 +175,10 @@ export default function OrganizationDatabases() {
 	);
 
 	const currentDatabase = databases.find((db) => db.id === selectedDatabaseId);
-	const selectedProject = projects.find((p) => p.id === selectedProjectId);
+	const selectedProject =
+		selectedProjectId === "all"
+			? null
+			: projects.find((p) => p.id === selectedProjectId);
 	const selectedTable = tableParam || null;
 
 	if (isLoadingProjects || isLoading) {
@@ -215,26 +221,25 @@ export default function OrganizationDatabases() {
 				<div className="flex-1 space-y-4 pt-6">
 					<div className="flex items-center justify-between">
 						<h2 className="text-3xl font-bold tracking-tight">Databases</h2>
-						{projects.length > 1 && (
-							<div className="flex items-center gap-2">
-								<span className="text-sm text-muted-foreground">Project:</span>
-								<Select
-									value={selectedProjectId || ""}
-									onValueChange={setSelectedProjectId}
-								>
-									<SelectTrigger className="w-[200px]">
-										<SelectValue placeholder="Select project" />
-									</SelectTrigger>
-									<SelectContent>
-										{projects.map((project) => (
-											<SelectItem key={project.id} value={project.id}>
-												{project.name}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
-							</div>
-						)}
+						<div className="flex items-center gap-2">
+							<span className="text-sm text-muted-foreground">Project:</span>
+							<Select
+								value={selectedProjectId || "all"}
+								onValueChange={setSelectedProjectId}
+							>
+								<SelectTrigger className="w-[200px]">
+									<SelectValue placeholder="Select project" />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="all">All Projects</SelectItem>
+									{projects.map((project) => (
+										<SelectItem key={project.id} value={project.id}>
+											{project.name}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
 					</div>
 					<Card>
 						<CardHeader>
@@ -245,7 +250,7 @@ export default function OrganizationDatabases() {
 							<CardDescription>
 								{selectedProject
 									? `The project "${selectedProject.name}" does not have any database bindings.`
-									: "Select a project to view its databases."}
+									: "No databases found in this organization."}
 							</CardDescription>
 						</CardHeader>
 						<CardContent>
@@ -294,26 +299,25 @@ export default function OrganizationDatabases() {
 				<div className="flex items-center justify-between">
 					<h2 className="text-3xl font-bold tracking-tight">Databases</h2>
 					<div className="flex items-center gap-4">
-						{projects.length > 1 && (
-							<div className="flex items-center gap-2">
-								<span className="text-sm text-muted-foreground">Project:</span>
-								<Select
-									value={selectedProjectId || ""}
-									onValueChange={setSelectedProjectId}
-								>
-									<SelectTrigger className="w-[200px]">
-										<SelectValue placeholder="Select project" />
-									</SelectTrigger>
-									<SelectContent>
-										{projects.map((project) => (
-											<SelectItem key={project.id} value={project.id}>
-												{project.name}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
-							</div>
-						)}
+						<div className="flex items-center gap-2">
+							<span className="text-sm text-muted-foreground">Project:</span>
+							<Select
+								value={selectedProjectId || "all"}
+								onValueChange={setSelectedProjectId}
+							>
+								<SelectTrigger className="w-[200px]">
+									<SelectValue placeholder="Select project" />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="all">All Projects</SelectItem>
+									{projects.map((project) => (
+										<SelectItem key={project.id} value={project.id}>
+											{project.name}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
 						{databases.length > 1 && (
 							<div className="flex items-center gap-2">
 								<span className="text-sm text-muted-foreground">Database:</span>
