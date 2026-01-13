@@ -1,0 +1,48 @@
+{
+	"name": "@meetploy/start",
+	"version": "0.0.0",
+	"private": false,
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/polarlightsllc/ploy.git",
+		"directory": "packages/start"
+	},
+	"license": "SEE LICENSE IN ../../LICENSE",
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		},
+		"./db": {
+			"types": "./dist/db/index.d.ts",
+			"import": "./dist/db/index.js"
+		},
+		"./openapi": {
+			"types": "./dist/openapi/index.d.ts",
+			"import": "./dist/openapi/index.js"
+		}
+	},
+	"module": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"files": [
+		"dist/"
+	],
+	"scripts": {
+		"build": "tsc && resolve-tspaths",
+		"dev": "tsc-watch --onSuccess 'resolve-tspaths'",
+		"format": "eslint --fix . && prettier --write .",
+		"lint": "eslint . && prettier --check ."
+	},
+	"dependencies": {
+		"@meetploy/types": "workspace:*",
+		"zod": "3.25.75",
+		"zod-to-json-schema": "^3.24.5"
+	},
+	"devDependencies": {
+		"drizzle-orm": "1.0.0-beta.1-57a367f"
+	},
+	"peerDependencies": {
+		"drizzle-orm": ">=1.0.0-beta.1"
+	}
+}
