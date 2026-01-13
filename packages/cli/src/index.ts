@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { buildCommand, parseBuildArgs } from "./commands/build.js";
 import { typesCommand, parseTypesArgs } from "./commands/types.js";
 
 const args = process.argv.slice(2);
@@ -8,6 +9,7 @@ const command = args[0];
 if (!command) {
 	console.error("Usage: ploy <command>");
 	console.error("\nAvailable commands:");
+	console.error("  build  Build your Ploy project");
 	console.error("  dev    Start development server");
 	console.error("  types  Generate TypeScript types from ploy.yaml");
 	process.exit(1);
@@ -64,9 +66,13 @@ if (command === "dev") {
 } else if (command === "types") {
 	const options = parseTypesArgs(args.slice(1));
 	typesCommand(options);
+} else if (command === "build") {
+	const options = parseBuildArgs(args.slice(1));
+	await buildCommand(options);
 } else {
 	console.error(`Unknown command: ${command}`);
 	console.error("\nAvailable commands:");
+	console.error("  build  Build your Ploy project");
 	console.error("  dev    Start development server");
 	console.error("  types  Generate TypeScript types from ploy.yaml");
 
