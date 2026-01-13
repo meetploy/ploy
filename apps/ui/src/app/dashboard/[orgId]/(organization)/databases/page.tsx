@@ -7,6 +7,7 @@ import { useMemo, useCallback } from "react";
 import { BackupTab } from "@/app/dashboard/[orgId]/[projectId]/database/_components/backup/backup-tab";
 import { SqlEditor } from "@/app/dashboard/[orgId]/[projectId]/database/_components/sql-editor";
 import { TableBrowser } from "@/app/dashboard/[orgId]/[projectId]/database/_components/table-browser";
+import { useDatabaseQueryParams } from "@/hooks/use-database-query-params";
 import {
 	Card,
 	CardContent,
@@ -49,44 +50,17 @@ export default function OrganizationDatabases() {
 	const searchParams = useSearchParams();
 	const router = useRouter();
 	const pathname = usePathname();
-
-	// Get state from URL query params
-	const tabParam = searchParams.get("tab");
-	const activeTab =
-		tabParam && ["query", "tables", "backups"].includes(tabParam)
-			? tabParam
-			: "query";
 	const projectIdParam = searchParams.get("project");
-	const databaseIdParam = searchParams.get("db");
-	const tableParam = searchParams.get("table");
 
-	const updateQueryParams = useCallback(
-		(updates: Record<string, string | null>) => {
+	const updateProjectQueryParam = useCallback(
+		(projectId: string) => {
 			const params = new URLSearchParams(searchParams.toString());
-			for (const [key, value] of Object.entries(updates)) {
-				if (value === null) {
-					params.delete(key);
-				} else {
-					params.set(key, value);
-				}
-			}
+			params.set("project", projectId);
+			params.delete("db");
+			params.delete("table");
 			router.replace(`${pathname}?${params.toString()}`, { scroll: false });
 		},
 		[searchParams, router, pathname],
-	);
-
-	const setActiveTab = useCallback(
-		(tab: string) => {
-			updateQueryParams({ tab });
-		},
-		[updateQueryParams],
-	);
-
-	const setSelectedTable = useCallback(
-		(table: string | null) => {
-			updateQueryParams({ table });
-		},
-		[updateQueryParams],
 	);
 
 	// Fetch projects for the organization
@@ -122,14 +96,6 @@ export default function OrganizationDatabases() {
 		return "all";
 	}, [projects, projectIdParam]);
 
-	const setSelectedProjectId = useCallback(
-		(projectId: string) => {
-			// Reset database and table selection when changing project
-			updateQueryParams({ project: projectId, db: null, table: null });
-		},
-		[updateQueryParams],
-	);
-
 	const { data, isLoading } = api.useQuery(
 		"get",
 		"/orgs/{id}/databases",
@@ -155,31 +121,20 @@ export default function OrganizationDatabases() {
 		[data?.databases],
 	);
 
-	// Derive selected database ID from URL or default to first database
-	const selectedDatabaseId = useMemo(() => {
-		if (databases.length === 0) {
-			return null;
-		}
-		if (databaseIdParam && databases.some((db) => db.id === databaseIdParam)) {
-			return databaseIdParam;
-		}
-		return databases[0].id;
-	}, [databases, databaseIdParam]);
-
-	const setSelectedDatabaseId = useCallback(
-		(dbId: string) => {
-			// Reset table selection when changing database
-			updateQueryParams({ db: dbId, table: null });
-		},
-		[updateQueryParams],
-	);
+	const {
+		activeTab,
+		setActiveTab,
+		selectedDatabaseId,
+		setSelectedDatabaseId,
+		selectedTable,
+		setSelectedTable,
+	} = useDatabaseQueryParams({ databases });
 
 	const currentDatabase = databases.find((db) => db.id === selectedDatabaseId);
 	const selectedProject =
 		selectedProjectId === "all"
 			? null
 			: projects.find((p) => p.id === selectedProjectId);
-	const selectedTable = tableParam || null;
 
 	if (isLoadingProjects || isLoading) {
 		return (
@@ -225,7 +180,7 @@ export default function OrganizationDatabases() {
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
 								value={selectedProjectId || "all"}
-								onValueChange={setSelectedProjectId}
+								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
 									<SelectValue placeholder="Select project" />
@@ -303,7 +258,7 @@ export default function OrganizationDatabases() {
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
 								value={selectedProjectId || "all"}
-								onValueChange={setSelectedProjectId}
+								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
 									<SelectValue placeholder="Select project" />

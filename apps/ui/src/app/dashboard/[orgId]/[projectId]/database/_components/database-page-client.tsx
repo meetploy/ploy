@@ -1,8 +1,6 @@
 "use client";
 
-import { useSearchParams, useRouter, usePathname } from "next/navigation";
-import { useCallback } from "react";
-
+import { useDatabaseQueryParams } from "@/hooks/use-database-query-params";
 import {
 	Select,
 	SelectContent,
@@ -42,65 +40,20 @@ export function DatabasePageClient({
 	organizationPlan,
 	bindings,
 }: DatabasePageClientProps) {
-	const searchParams = useSearchParams();
-	const router = useRouter();
-	const pathname = usePathname();
+	// Map bindings to use databaseId as the id for the hook
+	const databases = bindings.map((b) => ({ ...b, id: b.databaseId }));
 
-	// Get state from URL query params with fallbacks
-	const tabParam = searchParams.get("tab");
-	const activeTab =
-		tabParam && ["query", "tables", "backups"].includes(tabParam)
-			? tabParam
-			: "query";
-
-	const dbParam = searchParams.get("db");
-	const selectedBinding =
-		dbParam && bindings.some((b) => b.bindingName === dbParam)
-			? dbParam
-			: bindings[0]?.bindingName || "";
-
-	const tableParam = searchParams.get("table");
-	const selectedTable = tableParam || null;
-
-	const updateQueryParams = useCallback(
-		(updates: Record<string, string | null>) => {
-			const params = new URLSearchParams(searchParams.toString());
-			for (const [key, value] of Object.entries(updates)) {
-				if (value === null) {
-					params.delete(key);
-				} else {
-					params.set(key, value);
-				}
-			}
-			router.replace(`${pathname}?${params.toString()}`, { scroll: false });
-		},
-		[searchParams, router, pathname],
-	);
-
-	const setActiveTab = useCallback(
-		(tab: string) => {
-			updateQueryParams({ tab });
-		},
-		[updateQueryParams],
-	);
-
-	const setSelectedBinding = useCallback(
-		(binding: string) => {
-			// Reset table selection when changing database
-			updateQueryParams({ db: binding, table: null });
-		},
-		[updateQueryParams],
-	);
-
-	const setSelectedTable = useCallback(
-		(table: string | null) => {
-			updateQueryParams({ table });
-		},
-		[updateQueryParams],
-	);
+	const {
+		activeTab,
+		setActiveTab,
+		selectedDatabaseId,
+		setSelectedDatabaseId,
+		selectedTable,
+		setSelectedTable,
+	} = useDatabaseQueryParams({ databases });
 
 	const currentBinding = bindings.find(
-		(b) => b.bindingName === selectedBinding,
+		(b) => b.databaseId === selectedDatabaseId,
 	);
 
 	return (
@@ -112,15 +65,15 @@ export function DatabasePageClient({
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Database:</span>
 							<Select
-								value={selectedBinding}
-								onValueChange={setSelectedBinding}
+								value={selectedDatabaseId || ""}
+								onValueChange={setSelectedDatabaseId}
 							>
 								<SelectTrigger className="w-[200px]">
 									<SelectValue placeholder="Select database" />
 								</SelectTrigger>
 								<SelectContent>
 									{bindings.map((binding) => (
-										<SelectItem key={binding.id} value={binding.bindingName}>
+										<SelectItem key={binding.id} value={binding.databaseId}>
 											{binding.databaseName}
 											<span className="ml-2 text-xs text-muted-foreground">
 												({binding.bindingName})
@@ -147,22 +100,26 @@ export function DatabasePageClient({
 					</TabsList>
 
 					<TabsContent value="query" className="mt-4">
-						<SqlEditor
-							mode="project"
-							projectId={projectId}
-							bindingName={selectedBinding}
-							organizationPlan={organizationPlan}
-						/>
+						{currentBinding && (
+							<SqlEditor
+								mode="project"
+								projectId={projectId}
+								bindingName={currentBinding.bindingName}
+								organizationPlan={organizationPlan}
+							/>
+						)}
 					</TabsContent>
 
 					<TabsContent value="tables" className="mt-4">
-						<TableBrowser
-							mode="project"
-							projectId={projectId}
-							bindingName={selectedBinding}
-							selectedTable={selectedTable}
-							onSelectTable={setSelectedTable}
-						/>
+						{currentBinding && (
+							<TableBrowser
+								mode="project"
+								projectId={projectId}
+								bindingName={currentBinding.bindingName}
+								selectedTable={selectedTable}
+								onSelectTable={setSelectedTable}
+							/>
+						)}
 					</TabsContent>
 
 					<TabsContent value="backups" className="mt-4">
