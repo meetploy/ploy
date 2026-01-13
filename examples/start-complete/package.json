@@ -12,8 +12,7 @@
 		"@meetploy/cli": "workspace:*",
 		"@meetploy/start": "workspace:*",
 		"@meetploy/types": "workspace:*",
-		"drizzle-orm": "1.0.0-beta.1-57a367f",
-		"zod": "3.25.75"
+		"drizzle-orm": "1.0.0-beta.1-57a367f"
 	},
 	"devDependencies": {
 		"typescript": "5.9.2",

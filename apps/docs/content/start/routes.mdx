@@ -15,8 +15,7 @@ Ploy Start provides a type-safe routing system with automatic Zod validation for
 Define routes using HTTP method shortcuts:
 
 ```typescript
-import { ploy } from "@meetploy/start";
-import { z } from "zod";
+import { ploy, z } from "@meetploy/start";
 
 const worker = ploy()
 	.get(
@@ -194,6 +193,7 @@ interface RouteContext<Env, State, Params, Query, Body> {
 Access Cloudflare bindings via `ctx.env`:
 
 ```typescript
+import { ploy, z } from "@meetploy/start";
 import type { Env } from "./env.js";
 
 const worker = ploy<Env>()

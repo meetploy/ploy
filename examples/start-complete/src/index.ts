@@ -1,6 +1,5 @@
-import { ploy, withDrizzle, cors, logger } from "@meetploy/start";
+import { ploy, withDrizzle, cors, logger, z } from "@meetploy/start";
 import { eq } from "drizzle-orm";
-import { z } from "zod";
 
 import type { Env } from "./env.js";
 import * as schema from "./schema.js";

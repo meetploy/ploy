@@ -72,9 +72,8 @@ export const posts = sqliteTable("posts", {
 The `withDrizzle` state factory adds a typed `db` instance to your handler context:
 
 ```typescript title="src/index.ts"
-import { ploy, withDrizzle } from "@meetploy/start";
+import { ploy, withDrizzle, z } from "@meetploy/start";
 import { eq } from "drizzle-orm";
-import { z } from "zod";
 import type { Env } from "./env.js";
 import * as schema from "./schema.js";
 import { users } from "./schema.js";
@@ -237,9 +236,8 @@ interface RawD1 {
 ## Full CRUD Example
 
 ```typescript
-import { ploy, withDrizzle } from "@meetploy/start";
+import { ploy, withDrizzle, z } from "@meetploy/start";
 import { eq } from "drizzle-orm";
-import { z } from "zod";
 import type { Env } from "./env.js";
 import * as schema from "./schema.js";
 import { users } from "./schema.js";

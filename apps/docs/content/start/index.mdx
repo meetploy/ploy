@@ -23,7 +23,7 @@ Ploy Start is a type-safe framework for building Cloudflare Workers with automat
 ## Installation
 
 ```bash
-pnpm add @meetploy/start zod
+pnpm add @meetploy/start
 pnpm add -D drizzle-orm
 ```
 
@@ -32,8 +32,7 @@ pnpm add -D drizzle-orm
 The simplest Ploy Start worker:
 
 ```typescript title="src/index.ts"
-import { ploy } from "@meetploy/start";
-import { z } from "zod";
+import { ploy, z } from "@meetploy/start";
 
 const worker = ploy()
 	.get(
@@ -82,8 +81,7 @@ my-worker/
 	},
 	"dependencies": {
 		"@meetploy/start": "latest",
-		"@meetploy/types": "latest",
-		"zod": "^3.25.0"
+		"@meetploy/types": "latest"
 	},
 	"devDependencies": {
 		"typescript": "^5.9.0",
@@ -115,8 +113,7 @@ This creates `src/env.d.ts` with your bindings typed.
 Here's a full example with all features:
 
 ```typescript title="src/index.ts"
-import { ploy, withDrizzle, cors, logger } from "@meetploy/start";
-import { z } from "zod";
+import { ploy, withDrizzle, cors, logger, z } from "@meetploy/start";
 import type { Env } from "./env.js";
 import * as schema from "./schema.js";
 
