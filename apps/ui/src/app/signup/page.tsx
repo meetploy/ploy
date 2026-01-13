@@ -14,6 +14,14 @@ import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAuth } from "@/lib/auth-client";
 import { Button } from "@/lib/components/button";
 import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogHeader,
+	DialogTitle,
+	DialogTrigger,
+} from "@/lib/components/dialog";
+import {
 	Form,
 	FormControl,
 	FormField,
@@ -27,6 +35,10 @@ import { useAppConfig } from "@/lib/config";
 
 const inviteCodeFormSchema = z.object({
 	inviteCode: z.string().min(1, { message: "Invite code is required" }),
+});
+
+const requestInviteFormSchema = z.object({
+	email: z.string().email({ message: "Please enter a valid email address" }),
 });
 
 const signupFormSchema = z
@@ -50,6 +62,8 @@ export default function Signup() {
 	const [isGitHubLoading, setIsGitHubLoading] = useState(false);
 	const [hasValidInviteCode, setHasValidInviteCode] = useState(false);
 	const [invitationEmail, setInvitationEmail] = useState<string | null>(null);
+	const [isRequestDialogOpen, setIsRequestDialogOpen] = useState(false);
+	const [isRequestLoading, setIsRequestLoading] = useState(false);
 	const { signIn, signUp } = useAuth();
 	const config = useAppConfig();
 
@@ -78,6 +92,13 @@ export default function Signup() {
 			email: "",
 			password: "",
 			confirmPassword: "",
+		},
+	});
+
+	const requestInviteForm = useForm<z.infer<typeof requestInviteFormSchema>>({
+		resolver: zodResolver(requestInviteFormSchema),
+		defaultValues: {
+			email: "",
 		},
 	});
 
@@ -198,6 +219,45 @@ export default function Signup() {
 		}
 	}
 
+	async function handleRequestInvite(
+		values: z.infer<typeof requestInviteFormSchema>,
+	) {
+		setIsRequestLoading(true);
+		try {
+			const response = await fetch(`${config.apiUrl}/whitelist/request`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+				},
+				credentials: "include",
+				body: JSON.stringify({ email: values.email }),
+			});
+
+			const data = await response.json();
+
+			if (response.ok && data.success) {
+				toast({
+					title: "Request submitted",
+					description: data.message,
+				});
+				setIsRequestDialogOpen(false);
+				requestInviteForm.reset();
+			} else {
+				toast({
+					title: data.message || "Failed to submit request",
+					variant: "destructive",
+				});
+			}
+		} catch {
+			toast({
+				title: "Failed to submit request",
+				variant: "destructive",
+			});
+		} finally {
+			setIsRequestLoading(false);
+		}
+	}
+
 	async function handleGitHubSignUp() {
 		setIsGitHubLoading(true);
 		try {
@@ -231,40 +291,104 @@ export default function Signup() {
 				</div>
 
 				{!hasValidInviteCode ? (
-					<Form {...inviteCodeForm}>
-						<form
-							onSubmit={inviteCodeForm.handleSubmit(handleInviteCodeSubmit)}
-							className="space-y-4"
-						>
-							<FormField
-								control={inviteCodeForm.control}
-								name="inviteCode"
-								render={({ field }) => (
-									<FormItem>
-										<FormLabel>Invite Code</FormLabel>
-										<FormControl>
-											<Input
-												placeholder="Enter your invite code"
-												{...field}
-												autoFocus
+					<>
+						<Form {...inviteCodeForm}>
+							<form
+								onSubmit={inviteCodeForm.handleSubmit(handleInviteCodeSubmit)}
+								className="space-y-4"
+							>
+								<FormField
+									control={inviteCodeForm.control}
+									name="inviteCode"
+									render={({ field }) => (
+										<FormItem>
+											<FormLabel>Invite Code</FormLabel>
+											<FormControl>
+												<Input
+													placeholder="Enter your invite code"
+													{...field}
+													autoFocus
+												/>
+											</FormControl>
+											<FormMessage />
+										</FormItem>
+									)}
+								/>
+								<Button type="submit" className="w-full" disabled={isLoading}>
+									{isLoading ? (
+										<>
+											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+											Validating...
+										</>
+									) : (
+										"Continue"
+									)}
+								</Button>
+							</form>
+						</Form>
+
+						<div className="text-center">
+							<Dialog
+								open={isRequestDialogOpen}
+								onOpenChange={setIsRequestDialogOpen}
+							>
+								<DialogTrigger asChild>
+									<Button variant="link" className="text-muted-foreground">
+										Request an invite code
+									</Button>
+								</DialogTrigger>
+								<DialogContent>
+									<DialogHeader>
+										<DialogTitle>Request an invite code</DialogTitle>
+										<DialogDescription>
+											Enter your email address and we&apos;ll notify you when an
+											invite code is available.
+										</DialogDescription>
+									</DialogHeader>
+									<Form {...requestInviteForm}>
+										<form
+											onSubmit={requestInviteForm.handleSubmit(
+												handleRequestInvite,
+											)}
+											className="space-y-4"
+										>
+											<FormField
+												control={requestInviteForm.control}
+												name="email"
+												render={({ field }) => (
+													<FormItem>
+														<FormLabel>Email</FormLabel>
+														<FormControl>
+															<Input
+																type="email"
+																placeholder="you@example.com"
+																{...field}
+															/>
+														</FormControl>
+														<FormMessage />
+													</FormItem>
+												)}
 											/>
-										</FormControl>
-										<FormMessage />
-									</FormItem>
-								)}
-							/>
-							<Button type="submit" className="w-full" disabled={isLoading}>
-								{isLoading ? (
-									<>
-										<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-										Validating...
-									</>
-								) : (
-									"Continue"
-								)}
-							</Button>
-						</form>
-					</Form>
+											<Button
+												type="submit"
+												className="w-full"
+												disabled={isRequestLoading}
+											>
+												{isRequestLoading ? (
+													<>
+														<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+														Submitting...
+													</>
+												) : (
+													"Submit"
+												)}
+											</Button>
+										</form>
+									</Form>
+								</DialogContent>
+							</Dialog>
+						</div>
+					</>
 				) : (
 					<>
 						<Form {...signupForm}>

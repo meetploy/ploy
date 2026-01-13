@@ -24,6 +24,7 @@ import { routes } from "./routes/index.js";
 import { invitationsPublic } from "./routes/invitations-public.js";
 import { inviteCodesPublic } from "./routes/invite-codes-public.js";
 import { oauth } from "./routes/oauth.js";
+import { whitelistPublic } from "./routes/whitelist-public.js";
 
 import type { ServerTypes } from "./vars.js";
 
@@ -180,6 +181,8 @@ app.route("/", beacon);
 app.route("/invite-codes", inviteCodesPublic);
 
 app.route("/invitations", invitationsPublic);
+
+app.route("/whitelist", whitelistPublic);
 
 app.route("/oauth", oauth);
 
