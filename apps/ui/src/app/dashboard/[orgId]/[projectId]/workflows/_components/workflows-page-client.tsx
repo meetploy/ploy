@@ -1,17 +1,12 @@
 "use client";
 
-import { ChevronRight, Loader2 } from "lucide-react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 
 import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
+	WorkflowExecutionsTable,
+	type WorkflowExecution,
+} from "@/components/workflows";
 import {
 	Select,
 	SelectContent,
@@ -19,17 +14,7 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/lib/components/select";
-import {
-	Table,
-	TableBody,
-	TableCell,
-	TableHead,
-	TableHeader,
-	TableRow,
-} from "@/lib/components/table";
 import { useApi } from "@/lib/fetch-client";
-
-import { ExecutionStatusBadge } from "./execution-status-badge";
 
 interface WorkflowBinding {
 	id: string;
@@ -41,19 +26,6 @@ interface WorkflowBinding {
 interface WorkflowsPageClientProps {
 	projectId: string;
 	bindings: WorkflowBinding[];
-}
-
-function formatDuration(ms: number | null): string {
-	if (ms === null) {
-		return "-";
-	}
-	if (ms < 1000) {
-		return `${ms}ms`;
-	}
-	if (ms < 60000) {
-		return `${(ms / 1000).toFixed(1)}s`;
-	}
-	return `${(ms / 60000).toFixed(1)}m`;
 }
 
 export function WorkflowsPageClient({
@@ -122,73 +94,15 @@ export function WorkflowsPageClient({
 					</div>
 				)}
 
-				{/* Executions Table */}
-				<Card>
-					<CardHeader>
-						<CardTitle>Recent Executions</CardTitle>
-						<CardDescription>
-							Workflow executions (auto-refreshes every 5 seconds)
-						</CardDescription>
-					</CardHeader>
-					<CardContent>
-						{executionsLoading ? (
-							<div className="flex items-center justify-center py-8">
-								<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-							</div>
-						) : executionsData?.executions?.length === 0 ? (
-							<div className="flex items-center justify-center py-8 text-muted-foreground">
-								No executions for this workflow
-							</div>
-						) : (
-							<Table>
-								<TableHeader>
-									<TableRow>
-										<TableHead>ID</TableHead>
-										<TableHead>Status</TableHead>
-										<TableHead>Steps</TableHead>
-										<TableHead>Duration</TableHead>
-										<TableHead>Started</TableHead>
-										<TableHead />
-									</TableRow>
-								</TableHeader>
-								<TableBody>
-									{executionsData?.executions?.map((execution) => (
-										<TableRow key={execution.id}>
-											<TableCell className="font-mono text-xs">
-												{execution.id.slice(0, 8)}...
-											</TableCell>
-											<TableCell>
-												<ExecutionStatusBadge status={execution.status} />
-											</TableCell>
-											<TableCell>
-												<span className="text-sm">
-													{execution.stepsCompleted}/{execution.stepsCount}
-												</span>
-											</TableCell>
-											<TableCell className="text-sm">
-												{formatDuration(execution.durationMs)}
-											</TableCell>
-											<TableCell className="text-xs text-muted-foreground">
-												{execution.startedAt
-													? new Date(execution.startedAt).toLocaleString()
-													: "-"}
-											</TableCell>
-											<TableCell>
-												<Link
-													href={`/dashboard/${orgId}/${projectId}/workflows/${selectedWorkflowId}/${execution.id}`}
-													className="flex items-center text-sm text-primary hover:underline"
-												>
-													View
-													<ChevronRight className="h-4 w-4" />
-												</Link>
-											</TableCell>
-										</TableRow>
-									))}
-								</TableBody>
-							</Table>
-						)}
-					</CardContent>
-				</Card>
+				<WorkflowExecutionsTable
+					executions={
+						executionsData?.executions as WorkflowExecution[] | undefined
+					}
+					isLoading={executionsLoading}
+					orgId={orgId}
+					projectId={projectId}
+					workflowId={selectedWorkflowId}
+				/>
 			</div>
 		</div>
 	);
