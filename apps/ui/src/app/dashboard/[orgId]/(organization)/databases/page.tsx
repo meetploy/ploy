@@ -58,7 +58,7 @@ export default function OrganizationDatabases() {
 			params.set("project", projectId);
 			params.delete("db");
 			params.delete("table");
-			router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+			router.push(`${pathname}?${params.toString()}`, { scroll: false });
 		},
 		[searchParams, router, pathname],
 	);
