@@ -3058,7 +3058,9 @@ export interface paths {
                         "application/json": {
                             executions: {
                                 id: string;
+                                workflowId: string;
                                 workflowName: string;
+                                sourceProjectId: string | null;
                                 status: string;
                                 startedAt: string | null;
                                 completedAt: string | null;

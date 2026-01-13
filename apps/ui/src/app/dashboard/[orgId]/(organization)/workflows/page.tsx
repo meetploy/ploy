@@ -448,13 +448,19 @@ export default function OrganizationWorkflows() {
 														: "-"}
 												</TableCell>
 												<TableCell>
-													<Link
-														href="#"
-														className="flex items-center text-sm text-primary hover:underline"
-													>
-														View
-														<ChevronRight className="h-4 w-4" />
-													</Link>
+													{execution.sourceProjectId ? (
+														<Link
+															href={`/dashboard/${selectedOrganization?.id}/${execution.sourceProjectId}/workflows/${execution.workflowId}/${execution.id}`}
+															className="flex items-center text-sm text-primary hover:underline"
+														>
+															View
+															<ChevronRight className="h-4 w-4" />
+														</Link>
+													) : (
+														<span className="text-sm text-muted-foreground">
+															-
+														</span>
+													)}
 												</TableCell>
 											</TableRow>
 										))}

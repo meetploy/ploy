@@ -1602,7 +1602,9 @@ const getOrganizationWorkflowExecutions = createRoute({
 						executions: z.array(
 							z.object({
 								id: z.string(),
+								workflowId: z.string(),
 								workflowName: z.string(),
+								sourceProjectId: z.string().nullable(),
 								status: z.string(),
 								startedAt: z.string().nullable(),
 								completedAt: z.string().nullable(),
@@ -1712,7 +1714,9 @@ organization.openapi(getOrganizationWorkflowExecutions, async (c) => {
 
 			return {
 				id: e.id,
+				workflowId: e.workflowId,
 				workflowName: e.workflowName,
+				sourceProjectId: e.sourceProjectId,
 				status: e.status,
 				startedAt: e.startedAt?.toISOString() || null,
 				completedAt: e.completedAt?.toISOString() || null,
