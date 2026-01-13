@@ -15,9 +15,9 @@ export default defineConfig({
 		testTimeout: 30000, // Increased timeout for tests
 		hookTimeout: 20000, // Timeout for hooks
 		setupFiles: [],
-		reporters: ["default"],
+		reporters: process.env.CI ? ["default", "github-actions"] : ["default"],
 		coverage: {
-			reporter: ["text", "json", "html"],
+			reporter: ["text", "json-summary", "json", "html"],
 			exclude: ["**/node_modules/**", "**/dist/**"],
 		},
 	},
