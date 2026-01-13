@@ -107,8 +107,8 @@ export interface RouteContext<TEnv, TState, TParams, TQuery, TBody> {
 /**
  * State factory function type.
  */
-export type StateFactory<TEnv, TState> = (ctx: {
-	env: TEnv;
+export type StateFactory<_TEnv, TState> = (ctx: {
+	env: unknown;
 	request: Request;
 }) => TState | Promise<TState>;
 

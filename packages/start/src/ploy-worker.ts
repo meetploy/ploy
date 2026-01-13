@@ -62,7 +62,7 @@ export class PloyWorker<
 	 */
 	public state<TNewState extends object>(
 		factory: (ctx: {
-			env: TEnv;
+			env: unknown;
 			request: Request;
 		}) => TNewState | Promise<TNewState>,
 	): PloyWorker<TEnv, TState & TNewState, TRoutes, TQueues, TWorkflows> {

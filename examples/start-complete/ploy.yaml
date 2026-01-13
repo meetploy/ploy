@@ -1,0 +1,9 @@
+kind: worker
+build: pnpm build
+out: dist
+db:
+  DB: default
+queue:
+  TASKS: tasks
+workflow:
+  ORDER_FLOW: order_processing

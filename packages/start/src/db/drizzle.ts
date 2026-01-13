@@ -59,15 +59,11 @@ export function withDrizzle<
 >(
 	binding: TBinding,
 	schema?: TSchema,
-): <TEnv extends Record<string, unknown>>(ctx: {
-	env: TEnv;
-	request: Request;
-}) => { db: DrizzleD1Database<TSchema> } {
-	return <TEnv extends Record<string, unknown>>(ctx: { env: TEnv }) => ({
-		db: createDrizzle(
-			(ctx.env as Record<string, unknown>)[binding] as D1Database,
-			schema,
-		),
+): (ctx: { env: unknown; request: Request }) => {
+	db: DrizzleD1Database<TSchema>;
+} {
+	return (ctx: { env: unknown }) => ({
+		db: createDrizzle((ctx.env as Record<string, D1Database>)[binding], schema),
 	});
 }
 
