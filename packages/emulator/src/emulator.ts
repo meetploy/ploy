@@ -1,7 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 
 import { bundleWorker } from "./bundler/bundler.js";
 import { createFileWatcher, type FileWatcher } from "./bundler/watcher.js";
@@ -167,21 +166,31 @@ export class EmulatorServer {
 	}
 
 	private async startWorkerd(configPath: string): Promise<void> {
-		const workerdBin = this.findWorkerdBinary();
+		// Use npx to run workerd, which properly sets up the environment
+		// like npm scripts do. This avoids issues with pnpm's .bin scripts
+		// on different platforms (especially Linux in CI).
+		const args = [
+			"--yes",
+			"--package",
+			"workerd@1.20260103.0",
+			"workerd",
+			"serve",
+			"--experimental",
+			"--verbose",
+			configPath,
+		];
+
+		if (this.options.watch) {
+			args.push("--watch");
+		}
+
+		logger.debug(
+			`Starting workerd: npx ${args.join(" ")}`,
+			this.options.verbose,
+		);
 
 		return await new Promise((resolve, reject) => {
-			const args = ["serve", "--experimental", "--verbose", configPath];
-
-			if (this.options.watch) {
-				args.push("--watch");
-			}
-
-			logger.debug(
-				`Starting workerd: ${workerdBin} ${args.join(" ")}`,
-				this.options.verbose,
-			);
-
-			this.workerdProcess = spawn(workerdBin, args, {
+			this.workerdProcess = spawn("npx", args, {
 				cwd: this.tempDir,
 				stdio: ["pipe", "pipe", "pipe"],
 				env: {
@@ -235,7 +244,6 @@ export class EmulatorServer {
 					if (stderrOutput) {
 						logger.error(`workerd stderr: ${stderrOutput.trim()}`);
 					}
-					logger.error(`workerd binary: ${workerdBin}`);
 				}
 				if (!started) {
 					reject(new Error(`workerd exited with code ${code}`));
@@ -249,35 +257,6 @@ export class EmulatorServer {
 				}
 			}, 2000);
 		});
-	}
-
-	private findWorkerdBinary(): string {
-		// Get the directory where this module is located
-		const __filename = fileURLToPath(import.meta.url);
-		const __dirname = dirname(__filename);
-		const emulatorPkgDir = join(__dirname, "..");
-
-		// Prefer the actual binary over wrapper scripts to avoid issues with
-		// pnpm's .bin scripts on different platforms (especially Linux in CI)
-		const possiblePaths = [
-			// Look for actual binary in emulator package's node_modules first
-			join(emulatorPkgDir, "node_modules", "workerd", "bin", "workerd"),
-			// Then look in project's node_modules
-			join(this.projectDir, "node_modules", "workerd", "bin", "workerd"),
-			// Wrapper scripts as fallback
-			join(emulatorPkgDir, "node_modules", ".bin", "workerd"),
-			join(this.projectDir, "node_modules", ".bin", "workerd"),
-			// Finally fall back to PATH
-			"workerd",
-		];
-
-		for (const p of possiblePaths) {
-			if (p === "workerd" || existsSync(p)) {
-				return p;
-			}
-		}
-
-		return "workerd";
 	}
 
 	private getSrcDir(): string {
