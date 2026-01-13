@@ -601,6 +601,66 @@ dbRoutes.openapi(getTableDataRoute, async (c) => {
 	}
 });
 
+// Get schema for project database (tables with columns)
+const getSchemaRoute = createRoute({
+	method: "get",
+	path: "/{id}/db/{bindingName}/schema",
+	request: {
+		params: z.object({
+			id: z.string(),
+			bindingName: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						tables: z.array(
+							z.object({
+								name: z.string(),
+								columns: z.array(
+									z.object({
+										name: z.string(),
+										type: z.string(),
+										notNull: z.boolean(),
+										primaryKey: z.boolean(),
+									}),
+								),
+							}),
+						),
+					}),
+				},
+			},
+			description: "Database schema with tables and columns",
+		},
+	},
+});
+
+dbRoutes.openapi(getSchemaRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id, bindingName } = c.req.param();
+
+	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
+
+	try {
+		const schema = await fetchDatabaseSchema(databaseId);
+		return c.json({ tables: schema });
+	} catch (error) {
+		if (error instanceof HTTPException) {
+			throw error;
+		}
+		throw new HTTPException(500, {
+			message:
+				error instanceof Error ? error.message : "Failed to fetch schema",
+		});
+	}
+});
+
 // AI SQL Query Generation
 const LLM_GATEWAY_BASE_URL =
 	process.env.LLM_GATEWAY_BASE_URL || "https://api.llmgateway.io";
@@ -1129,6 +1189,66 @@ dbRoutes.openapi(getOrgTablesRoute, async (c) => {
 		throw new HTTPException(500, {
 			message:
 				error instanceof Error ? error.message : "Failed to fetch tables",
+		});
+	}
+});
+
+// Get schema for org database (tables with columns)
+const getOrgSchemaRoute = createRoute({
+	method: "get",
+	path: "/org/{orgId}/db/{databaseId}/schema",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			databaseId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						tables: z.array(
+							z.object({
+								name: z.string(),
+								columns: z.array(
+									z.object({
+										name: z.string(),
+										type: z.string(),
+										notNull: z.boolean(),
+										primaryKey: z.boolean(),
+									}),
+								),
+							}),
+						),
+					}),
+				},
+			},
+			description: "Database schema with tables and columns",
+		},
+	},
+});
+
+dbRoutes.openapi(getOrgSchemaRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, databaseId } = c.req.param();
+
+	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
+
+	try {
+		const schema = await fetchDatabaseSchema(databaseId);
+		return c.json({ tables: schema });
+	} catch (error) {
+		if (error instanceof HTTPException) {
+			throw error;
+		}
+		throw new HTTPException(500, {
+			message:
+				error instanceof Error ? error.message : "Failed to fetch schema",
 		});
 	}
 });

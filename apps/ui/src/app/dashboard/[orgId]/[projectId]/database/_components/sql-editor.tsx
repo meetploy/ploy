@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, Play, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { SqlResultsTable } from "@/components/dashboard/sql-results-table";
@@ -24,6 +24,8 @@ import {
 } from "@/lib/components/dialog";
 import { Textarea } from "@/lib/components/textarea";
 import { useApi } from "@/lib/fetch-client";
+
+import { TableSchemaSidebar } from "./table-schema-sidebar";
 
 interface ProjectSqlEditorProps {
 	mode: "project";
@@ -56,12 +58,33 @@ export function SqlEditor(props: SqlEditorProps) {
 	const [query, setQuery] = useState("");
 	const [result, setResult] = useState<QueryResult | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const textareaRef = useRef<HTMLTextAreaElement>(null);
 
 	// AI generation state
 	const [aiDialogOpen, setAiDialogOpen] = useState(false);
 	const [aiPrompt, setAiPrompt] = useState("");
 
 	const api = useApi();
+
+	// Insert text at cursor position
+	const handleInsertText = (text: string) => {
+		const textarea = textareaRef.current;
+		if (!textarea) {
+			setQuery((prev) => prev + text);
+			return;
+		}
+
+		const start = textarea.selectionStart;
+		const end = textarea.selectionEnd;
+		const newQuery = query.substring(0, start) + text + query.substring(end);
+		setQuery(newQuery);
+
+		// Set cursor position after inserted text
+		setTimeout(() => {
+			textarea.focus();
+			textarea.selectionStart = textarea.selectionEnd = start + text.length;
+		}, 0);
+	};
 
 	// Project-level mutations
 	const projectExecuteMutation = api.useMutation(
@@ -184,118 +207,143 @@ export function SqlEditor(props: SqlEditorProps) {
 	// AI generation available in both modes now
 	const showAiButton = true;
 
+	const sidebarProps =
+		props.mode === "project"
+			? {
+					mode: "project" as const,
+					projectId: props.projectId,
+					bindingName: props.bindingName,
+					onInsertText: handleInsertText,
+				}
+			: {
+					mode: "org" as const,
+					orgId: props.orgId,
+					databaseId: props.databaseId,
+					onInsertText: handleInsertText,
+				};
+
 	return (
-		<div className="space-y-4">
-			<Card>
-				<CardHeader>
-					<div className="flex items-center justify-between">
-						<div>
-							<CardTitle>SQL Query</CardTitle>
-							<CardDescription>
-								Execute SQL queries against your database
-							</CardDescription>
-						</div>
-						{showAiButton && (
-							<Dialog open={aiDialogOpen} onOpenChange={setAiDialogOpen}>
-								<DialogTrigger asChild>
-									<Button variant="outline" size="sm" disabled={!isPro}>
-										<Sparkles className="mr-2 h-4 w-4" />
-										Generate with AI
-										{!isPro && (
-											<span className="ml-2 text-xs text-muted-foreground">
-												(Pro)
-											</span>
-										)}
-									</Button>
-								</DialogTrigger>
-								<DialogContent className="sm:max-w-[500px]">
-									<DialogHeader>
-										<DialogTitle>Generate SQL Query</DialogTitle>
-										<DialogDescription>
-											Describe what you want to query in natural language. The
-											AI will generate a SQL query based on your database
-											schema.
-										</DialogDescription>
-									</DialogHeader>
-									<div className="py-4">
-										<Textarea
-											value={aiPrompt}
-											onChange={(e) => setAiPrompt(e.target.value)}
-											onKeyDown={handleAiKeyDown}
-											placeholder="e.g., Show me the top 10 users by order count, including their email and total orders"
-											className="min-h-[100px]"
-										/>
-										<p className="mt-2 text-xs text-muted-foreground">
-											Press Cmd/Ctrl + Enter to generate
-										</p>
-									</div>
-									<DialogFooter>
-										<Button
-											variant="outline"
-											onClick={() => setAiDialogOpen(false)}
-										>
-											Cancel
-										</Button>
-										<Button
-											onClick={handleGenerateQuery}
-											disabled={generateMutation.isPending || !aiPrompt.trim()}
-										>
-											{generateMutation.isPending ? (
-												<>
-													<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-													Generating...
-												</>
-											) : (
-												<>
-													<Sparkles className="mr-2 h-4 w-4" />
-													Generate Query
-												</>
+		<div className="grid grid-cols-1 gap-0 lg:grid-cols-[1fr_280px]">
+			<div className="space-y-4">
+				<Card>
+					<CardHeader>
+						<div className="flex items-center justify-between">
+							<div>
+								<CardTitle>SQL Query</CardTitle>
+								<CardDescription>
+									Execute SQL queries against your database
+								</CardDescription>
+							</div>
+							{showAiButton && (
+								<Dialog open={aiDialogOpen} onOpenChange={setAiDialogOpen}>
+									<DialogTrigger asChild>
+										<Button variant="outline" size="sm" disabled={!isPro}>
+											<Sparkles className="mr-2 h-4 w-4" />
+											Generate with AI
+											{!isPro && (
+												<span className="ml-2 text-xs text-muted-foreground">
+													(Pro)
+												</span>
 											)}
 										</Button>
-									</DialogFooter>
-								</DialogContent>
-							</Dialog>
-						)}
-					</div>
-				</CardHeader>
-				<CardContent className="space-y-4">
-					<Textarea
-						value={query}
-						onChange={(e) => setQuery(e.target.value)}
-						onKeyDown={handleKeyDown}
-						placeholder="SELECT * FROM users LIMIT 10;"
-						className="min-h-[200px] font-mono text-sm"
-					/>
-					<div className="flex items-center justify-between">
-						<span className="text-xs text-muted-foreground">
-							Press Cmd/Ctrl + Enter to execute
-						</span>
-						<Button
-							onClick={handleExecute}
-							disabled={executeMutation.isPending || !query.trim()}
-						>
-							<Play className="mr-2 h-4 w-4" />
-							{executeMutation.isPending ? "Executing..." : "Execute"}
-						</Button>
-					</div>
-				</CardContent>
-			</Card>
-
-			{error && (
-				<Card className="border-destructive/50">
-					<CardContent className="pt-6">
-						<p className="font-mono text-sm text-destructive">{error}</p>
+									</DialogTrigger>
+									<DialogContent className="sm:max-w-[500px]">
+										<DialogHeader>
+											<DialogTitle>Generate SQL Query</DialogTitle>
+											<DialogDescription>
+												Describe what you want to query in natural language. The
+												AI will generate a SQL query based on your database
+												schema.
+											</DialogDescription>
+										</DialogHeader>
+										<div className="py-4">
+											<Textarea
+												value={aiPrompt}
+												onChange={(e) => setAiPrompt(e.target.value)}
+												onKeyDown={handleAiKeyDown}
+												placeholder="e.g., Show me the top 10 users by order count, including their email and total orders"
+												className="min-h-[100px]"
+											/>
+											<p className="mt-2 text-xs text-muted-foreground">
+												Press Cmd/Ctrl + Enter to generate
+											</p>
+										</div>
+										<DialogFooter>
+											<Button
+												variant="outline"
+												onClick={() => setAiDialogOpen(false)}
+											>
+												Cancel
+											</Button>
+											<Button
+												onClick={handleGenerateQuery}
+												disabled={
+													generateMutation.isPending || !aiPrompt.trim()
+												}
+											>
+												{generateMutation.isPending ? (
+													<>
+														<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+														Generating...
+													</>
+												) : (
+													<>
+														<Sparkles className="mr-2 h-4 w-4" />
+														Generate Query
+													</>
+												)}
+											</Button>
+										</DialogFooter>
+									</DialogContent>
+								</Dialog>
+							)}
+						</div>
+					</CardHeader>
+					<CardContent className="space-y-4">
+						<Textarea
+							ref={textareaRef}
+							value={query}
+							onChange={(e) => setQuery(e.target.value)}
+							onKeyDown={handleKeyDown}
+							placeholder="SELECT * FROM users LIMIT 10;"
+							className="min-h-[200px] font-mono text-sm"
+						/>
+						<div className="flex items-center justify-between">
+							<span className="text-xs text-muted-foreground">
+								Press Cmd/Ctrl + Enter to execute
+							</span>
+							<Button
+								onClick={handleExecute}
+								disabled={executeMutation.isPending || !query.trim()}
+							>
+								<Play className="mr-2 h-4 w-4" />
+								{executeMutation.isPending ? "Executing..." : "Execute"}
+							</Button>
+						</div>
 					</CardContent>
 				</Card>
-			)}
 
-			{result && (
-				<SqlResultsTable
-					results={result.results}
-					meta={result.meta}
-					error={result.error}
-				/>
-			)}
+				{error && (
+					<Card className="border-destructive/50">
+						<CardContent className="pt-6">
+							<p className="font-mono text-sm text-destructive">{error}</p>
+						</CardContent>
+					</Card>
+				)}
+
+				{result && (
+					<SqlResultsTable
+						results={result.results}
+						meta={result.meta}
+						error={result.error}
+					/>
+				)}
+			</div>
+
+			{/* Table Schema Sidebar */}
+			<div className="hidden h-[500px] lg:block">
+				<TableSchemaSidebar {...sidebarProps} />
+			</div>
 		</div>
 	);
 }
