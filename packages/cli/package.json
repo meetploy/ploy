@@ -30,7 +30,7 @@
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
-		"wrangler": "4.45.1",
+		"@meetploy/emulator": "workspace:*",
 		"yaml": "^2.7.0"
 	}
 }

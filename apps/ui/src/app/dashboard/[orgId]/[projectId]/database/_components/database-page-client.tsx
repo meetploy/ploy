@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-
+import { useDatabaseQueryParams } from "@/hooks/use-database-query-params";
 import {
 	Select,
 	SelectContent,
@@ -41,13 +40,20 @@ export function DatabasePageClient({
 	organizationPlan,
 	bindings,
 }: DatabasePageClientProps) {
-	const [selectedTable, setSelectedTable] = useState<string | null>(null);
-	const [selectedBinding, setSelectedBinding] = useState<string>(
-		bindings[0]?.bindingName || "",
-	);
+	// Map bindings to use databaseId as the id for the hook
+	const databases = bindings.map((b) => ({ ...b, id: b.databaseId }));
+
+	const {
+		activeTab,
+		setActiveTab,
+		selectedDatabaseId,
+		setSelectedDatabaseId,
+		selectedTable,
+		setSelectedTable,
+	} = useDatabaseQueryParams({ databases });
 
 	const currentBinding = bindings.find(
-		(b) => b.bindingName === selectedBinding,
+		(b) => b.databaseId === selectedDatabaseId,
 	);
 
 	return (
@@ -59,15 +65,15 @@ export function DatabasePageClient({
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Database:</span>
 							<Select
-								value={selectedBinding}
-								onValueChange={setSelectedBinding}
+								value={selectedDatabaseId || ""}
+								onValueChange={setSelectedDatabaseId}
 							>
 								<SelectTrigger className="w-[200px]">
 									<SelectValue placeholder="Select database" />
 								</SelectTrigger>
 								<SelectContent>
 									{bindings.map((binding) => (
-										<SelectItem key={binding.id} value={binding.bindingName}>
+										<SelectItem key={binding.id} value={binding.databaseId}>
 											{binding.databaseName}
 											<span className="ml-2 text-xs text-muted-foreground">
 												({binding.bindingName})
@@ -86,7 +92,7 @@ export function DatabasePageClient({
 					</div>
 				)}
 
-				<Tabs defaultValue="query">
+				<Tabs value={activeTab} onValueChange={setActiveTab}>
 					<TabsList>
 						<TabsTrigger value="query">SQL Editor</TabsTrigger>
 						<TabsTrigger value="tables">Tables</TabsTrigger>
@@ -94,22 +100,26 @@ export function DatabasePageClient({
 					</TabsList>
 
 					<TabsContent value="query" className="mt-4">
-						<SqlEditor
-							mode="project"
-							projectId={projectId}
-							bindingName={selectedBinding}
-							organizationPlan={organizationPlan}
-						/>
+						{currentBinding && (
+							<SqlEditor
+								mode="project"
+								projectId={projectId}
+								bindingName={currentBinding.bindingName}
+								organizationPlan={organizationPlan}
+							/>
+						)}
 					</TabsContent>
 
 					<TabsContent value="tables" className="mt-4">
-						<TableBrowser
-							mode="project"
-							projectId={projectId}
-							bindingName={selectedBinding}
-							selectedTable={selectedTable}
-							onSelectTable={setSelectedTable}
-						/>
+						{currentBinding && (
+							<TableBrowser
+								mode="project"
+								projectId={projectId}
+								bindingName={currentBinding.bindingName}
+								selectedTable={selectedTable}
+								onSelectTable={setSelectedTable}
+							/>
+						)}
 					</TabsContent>
 
 					<TabsContent value="backups" className="mt-4">

@@ -37,6 +37,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.workflow.organizationId,
 		}),
+		domains: r.many.organizationDomain({
+			from: r.organization.id,
+			to: r.organizationDomain.organizationId,
+		}),
 		backup: r.one.organizationBackup({
 			from: r.organization.id,
 			to: r.organizationBackup.organizationId,
@@ -340,6 +344,26 @@ export const relations = defineRelations(schema, (r) => ({
 		workflowExecution: r.one.workflowExecution({
 			from: r.workflowStepExecution.workflowExecutionId,
 			to: r.workflowExecution.id,
+		}),
+	},
+	organizationDomain: {
+		organization: r.one.organization({
+			from: r.organizationDomain.organizationId,
+			to: r.organization.id,
+		}),
+		dnsRecords: r.many.dnsRecord({
+			from: r.organizationDomain.id,
+			to: r.dnsRecord.organizationDomainId,
+		}),
+	},
+	dnsRecord: {
+		organizationDomain: r.one.organizationDomain({
+			from: r.dnsRecord.organizationDomainId,
+			to: r.organizationDomain.id,
+		}),
+		project: r.one.project({
+			from: r.dnsRecord.projectId,
+			to: r.project.id,
 		}),
 	},
 	organizationBackup: {

@@ -6,6 +6,7 @@
 	"main": "src/index.ts",
 	"scripts": {
 		"build": "tsc --noEmit && wrangler build",
+		"dev:test": "pnpm exec ploy dev",
 		"types": "ploy types -o src/env.d.ts"
 	},
 	"dependencies": {

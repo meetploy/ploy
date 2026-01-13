@@ -1,0 +1,227 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { build, type BuildOptions, type Plugin } from "esbuild";
+
+import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
+import { QUEUE_RUNTIME_CODE } from "@/runtime/queue-runtime.js";
+import { WORKFLOW_RUNTIME_CODE } from "@/runtime/workflow-runtime.js";
+
+import type { PloyConfig } from "@/config/ploy-config.js";
+
+export interface BundlerOptions {
+	projectDir: string;
+	tempDir: string;
+	entryPoint: string;
+	config: PloyConfig;
+	mockServiceUrl: string;
+}
+
+function generateWrapperCode(
+	config: PloyConfig,
+	mockServiceUrl: string,
+): string {
+	const imports: string[] = [];
+	const bindings: string[] = [];
+
+	if (config.db) {
+		imports.push('import { initializeDB } from "__ploy_db_runtime__";');
+		for (const [bindingName, dbName] of Object.entries(config.db)) {
+			bindings.push(
+				`  ${bindingName}: initializeDB("${dbName}", "${mockServiceUrl}/db"),`,
+			);
+		}
+	}
+
+	if (config.queue) {
+		imports.push('import { initializeQueue } from "__ploy_queue_runtime__";');
+		for (const [bindingName, queueName] of Object.entries(config.queue)) {
+			bindings.push(
+				`  ${bindingName}: initializeQueue("${queueName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.workflow) {
+		imports.push(
+			'import { initializeWorkflow, createStepContext, executeWorkflow } from "__ploy_workflow_runtime__";',
+		);
+		for (const [bindingName, workflowName] of Object.entries(config.workflow)) {
+			bindings.push(
+				`  ${bindingName}: initializeWorkflow("${workflowName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	imports.push('import userWorker from "__ploy_user_worker__";');
+
+	const workflowHandlerCode = config.workflow
+		? `
+  // Handle workflow execution requests
+  if (request.headers.get("X-Ploy-Workflow-Execution") === "true") {
+    const workflowName = request.headers.get("X-Ploy-Workflow-Name");
+    const executionId = request.headers.get("X-Ploy-Execution-Id");
+
+    if (workflowName && executionId && userWorker.workflows && userWorker.workflows[workflowName]) {
+      const input = await request.json();
+      try {
+        await executeWorkflow(
+          executionId,
+          userWorker.workflows[workflowName],
+          input,
+          injectedEnv,
+          "${mockServiceUrl}"
+        );
+        return new Response(JSON.stringify({ success: true }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (error) {
+        return new Response(JSON.stringify({ success: false, error: String(error) }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+  }`
+		: "";
+
+	const queueHandlerCode = config.queue
+		? `
+  // Handle queue message delivery
+  if (request.headers.get("X-Ploy-Queue-Delivery") === "true") {
+    const queueName = request.headers.get("X-Ploy-Queue-Name");
+    const messageId = request.headers.get("X-Ploy-Message-Id");
+    const deliveryId = request.headers.get("X-Ploy-Delivery-Id");
+    const attempt = parseInt(request.headers.get("X-Ploy-Message-Attempt") || "1", 10);
+
+    if (queueName && messageId && userWorker.message) {
+      const payload = await request.json();
+      try {
+        await userWorker.message({
+          id: messageId,
+          queueName,
+          payload,
+          attempt,
+          timestamp: Date.now()
+        }, injectedEnv, ctx);
+        return new Response(JSON.stringify({ success: true }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (error) {
+        return new Response(JSON.stringify({ success: false, error: String(error) }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+  }`
+		: "";
+
+	return `${imports.join("\n")}
+
+const ployBindings = {
+${bindings.join("\n")}
+};
+
+export default {
+  async fetch(request, env, ctx) {
+    const injectedEnv = { ...env, ...ployBindings };
+    ${workflowHandlerCode}
+    ${queueHandlerCode}
+
+    if (userWorker.fetch) {
+      return userWorker.fetch(request, injectedEnv, ctx);
+    }
+
+    return new Response("Worker has no fetch handler", { status: 500 });
+  },
+
+  async scheduled(event, env, ctx) {
+    if (userWorker.scheduled) {
+      const injectedEnv = { ...env, ...ployBindings };
+      return userWorker.scheduled(event, injectedEnv, ctx);
+    }
+  }
+};
+`;
+}
+
+function createRuntimePlugin(_config: PloyConfig): Plugin {
+	return {
+		name: "ploy-runtime",
+		setup(build) {
+			// Resolve runtime modules to virtual namespace
+			build.onResolve({ filter: /^__ploy_db_runtime__$/ }, () => ({
+				path: "__ploy_db_runtime__",
+				namespace: "ploy-runtime",
+			}));
+
+			build.onResolve({ filter: /^__ploy_queue_runtime__$/ }, () => ({
+				path: "__ploy_queue_runtime__",
+				namespace: "ploy-runtime",
+			}));
+
+			build.onResolve({ filter: /^__ploy_workflow_runtime__$/ }, () => ({
+				path: "__ploy_workflow_runtime__",
+				namespace: "ploy-runtime",
+			}));
+
+			// Load runtime code from strings
+			build.onLoad(
+				{ filter: /^__ploy_db_runtime__$/, namespace: "ploy-runtime" },
+				() => ({
+					contents: DB_RUNTIME_CODE,
+					loader: "ts",
+				}),
+			);
+
+			build.onLoad(
+				{ filter: /^__ploy_queue_runtime__$/, namespace: "ploy-runtime" },
+				() => ({
+					contents: QUEUE_RUNTIME_CODE,
+					loader: "ts",
+				}),
+			);
+
+			build.onLoad(
+				{ filter: /^__ploy_workflow_runtime__$/, namespace: "ploy-runtime" },
+				() => ({
+					contents: WORKFLOW_RUNTIME_CODE,
+					loader: "ts",
+				}),
+			);
+		},
+	};
+}
+
+export async function bundleWorker(options: BundlerOptions): Promise<string> {
+	const { projectDir, tempDir, entryPoint, config, mockServiceUrl } = options;
+
+	const wrapperCode = generateWrapperCode(config, mockServiceUrl);
+	const wrapperPath = join(tempDir, "wrapper.ts");
+	writeFileSync(wrapperPath, wrapperCode);
+
+	const bundlePath = join(tempDir, "worker.bundle.js");
+
+	const buildOptions: BuildOptions = {
+		entryPoints: [wrapperPath],
+		bundle: true,
+		format: "esm",
+		platform: "neutral",
+		target: "es2022",
+		outfile: bundlePath,
+		minify: false,
+		sourcemap: false,
+		external: ["cloudflare:*"],
+		alias: {
+			__ploy_user_worker__: entryPoint,
+		},
+		plugins: [createRuntimePlugin(config)],
+		absWorkingDir: projectDir,
+		logLevel: "warning",
+	};
+
+	await build(buildOptions);
+
+	return bundlePath;
+}

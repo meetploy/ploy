@@ -437,7 +437,7 @@ dbRoutes.openapi(getTablesRoute, async (c) => {
 				databaseId,
 				method: "prepare",
 				query:
-					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream_%' ORDER BY name",
 			}),
 		});
 
@@ -1105,7 +1105,7 @@ dbRoutes.openapi(getOrgTablesRoute, async (c) => {
 				databaseId,
 				method: "prepare",
 				query:
-					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream_%' ORDER BY name",
 			}),
 		});
 
