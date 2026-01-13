@@ -4,8 +4,8 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
-import { ExecutionStatusBadge } from "@/app/dashboard/[orgId]/[projectId]/workflows/_components/execution-status-badge";
 import { StepTimeline } from "@/app/dashboard/[orgId]/[projectId]/workflows/_components/step-timeline";
+import { ExecutionStatusBadge } from "@/components/workflows";
 import { Button } from "@/lib/components/button";
 import {
 	Card,
