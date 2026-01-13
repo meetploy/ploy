@@ -21,7 +21,7 @@ describe("db-simple emulator", () => {
 
 			emulatorProcess = spawn(
 				"pnpm",
-				["dev", "--", "--port", String(EMULATOR_PORT), "--no-watch"],
+				["ploy", "dev", "--port", String(EMULATOR_PORT), "--no-watch"],
 				{
 					cwd: projectDir,
 					stdio: ["pipe", "pipe", "pipe"],
