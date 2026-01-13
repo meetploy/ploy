@@ -330,8 +330,8 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=backup
 
 # Backup Service runtime stage
 FROM runtime AS backup
-# Install litestream binary
-RUN apt-get update && apt-get install -y --no-install-recommends wget && \
+# Install litestream binary (ca-certificates needed for wget to verify HTTPS)
+RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certificates && \
     ARCH=$(uname -m) && \
     if [ "$ARCH" = "aarch64" ]; then ARCH="arm64"; fi && \
     if [ "$ARCH" = "x86_64" ]; then ARCH="amd64"; fi && \
