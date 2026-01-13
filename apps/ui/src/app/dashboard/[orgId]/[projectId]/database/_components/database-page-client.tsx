@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useSearchParams, useRouter, usePathname } from "next/navigation";
+import { useCallback } from "react";
 
 import {
 	Select,
@@ -41,9 +42,61 @@ export function DatabasePageClient({
 	organizationPlan,
 	bindings,
 }: DatabasePageClientProps) {
-	const [selectedTable, setSelectedTable] = useState<string | null>(null);
-	const [selectedBinding, setSelectedBinding] = useState<string>(
-		bindings[0]?.bindingName || "",
+	const searchParams = useSearchParams();
+	const router = useRouter();
+	const pathname = usePathname();
+
+	// Get state from URL query params with fallbacks
+	const tabParam = searchParams.get("tab");
+	const activeTab =
+		tabParam && ["query", "tables", "backups"].includes(tabParam)
+			? tabParam
+			: "query";
+
+	const dbParam = searchParams.get("db");
+	const selectedBinding =
+		dbParam && bindings.some((b) => b.bindingName === dbParam)
+			? dbParam
+			: bindings[0]?.bindingName || "";
+
+	const tableParam = searchParams.get("table");
+	const selectedTable = tableParam || null;
+
+	const updateQueryParams = useCallback(
+		(updates: Record<string, string | null>) => {
+			const params = new URLSearchParams(searchParams.toString());
+			for (const [key, value] of Object.entries(updates)) {
+				if (value === null) {
+					params.delete(key);
+				} else {
+					params.set(key, value);
+				}
+			}
+			router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+		},
+		[searchParams, router, pathname],
+	);
+
+	const setActiveTab = useCallback(
+		(tab: string) => {
+			updateQueryParams({ tab });
+		},
+		[updateQueryParams],
+	);
+
+	const setSelectedBinding = useCallback(
+		(binding: string) => {
+			// Reset table selection when changing database
+			updateQueryParams({ db: binding, table: null });
+		},
+		[updateQueryParams],
+	);
+
+	const setSelectedTable = useCallback(
+		(table: string | null) => {
+			updateQueryParams({ table });
+		},
+		[updateQueryParams],
 	);
 
 	const currentBinding = bindings.find(
@@ -86,7 +139,7 @@ export function DatabasePageClient({
 					</div>
 				)}
 
-				<Tabs defaultValue="query">
+				<Tabs value={activeTab} onValueChange={setActiveTab}>
 					<TabsList>
 						<TabsTrigger value="query">SQL Editor</TabsTrigger>
 						<TabsTrigger value="tables">Tables</TabsTrigger>

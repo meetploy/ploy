@@ -1,7 +1,8 @@
 "use client";
 
 import { Database } from "lucide-react";
-import { useState, useEffect, useMemo } from "react";
+import { useSearchParams, useRouter, usePathname } from "next/navigation";
+import { useMemo, useCallback } from "react";
 
 import { BackupTab } from "@/app/dashboard/[orgId]/[projectId]/database/_components/backup/backup-tab";
 import { SqlEditor } from "@/app/dashboard/[orgId]/[projectId]/database/_components/sql-editor";
@@ -45,13 +46,47 @@ interface Project {
 export default function OrganizationDatabases() {
 	const { selectedOrganization } = useDashboardContext();
 	const api = useApi();
+	const searchParams = useSearchParams();
+	const router = useRouter();
+	const pathname = usePathname();
 
-	const [selectedDatabaseId, setSelectedDatabaseId] = useState<string | null>(
-		null,
+	// Get state from URL query params
+	const tabParam = searchParams.get("tab");
+	const activeTab =
+		tabParam && ["query", "tables", "backups"].includes(tabParam)
+			? tabParam
+			: "query";
+	const projectIdParam = searchParams.get("project");
+	const databaseIdParam = searchParams.get("db");
+	const tableParam = searchParams.get("table");
+
+	const updateQueryParams = useCallback(
+		(updates: Record<string, string | null>) => {
+			const params = new URLSearchParams(searchParams.toString());
+			for (const [key, value] of Object.entries(updates)) {
+				if (value === null) {
+					params.delete(key);
+				} else {
+					params.set(key, value);
+				}
+			}
+			router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+		},
+		[searchParams, router, pathname],
 	);
-	const [selectedTable, setSelectedTable] = useState<string | null>(null);
-	const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-		null,
+
+	const setActiveTab = useCallback(
+		(tab: string) => {
+			updateQueryParams({ tab });
+		},
+		[updateQueryParams],
+	);
+
+	const setSelectedTable = useCallback(
+		(table: string | null) => {
+			updateQueryParams({ table });
+		},
+		[updateQueryParams],
 	);
 
 	// Fetch projects for the organization
@@ -75,22 +110,24 @@ export default function OrganizationDatabases() {
 		[projectsData?.projects],
 	);
 
-	// Auto-select first project when data loads, or reset if selected project no longer exists
-	useEffect(() => {
+	// Derive selected project ID from URL or default to first project
+	const selectedProjectId = useMemo(() => {
 		if (projects.length === 0) {
-			return;
+			return null;
 		}
-		const projectExists = projects.some((p) => p.id === selectedProjectId);
-		if (!selectedProjectId || !projectExists) {
-			setSelectedProjectId(projects[0].id);
+		if (projectIdParam && projects.some((p) => p.id === projectIdParam)) {
+			return projectIdParam;
 		}
-	}, [projects, selectedProjectId]);
+		return projects[0].id;
+	}, [projects, projectIdParam]);
 
-	// Reset selected database when project changes
-	useEffect(() => {
-		setSelectedDatabaseId(null);
-		setSelectedTable(null);
-	}, [selectedProjectId]);
+	const setSelectedProjectId = useCallback(
+		(projectId: string) => {
+			// Reset database and table selection when changing project
+			updateQueryParams({ project: projectId, db: null, table: null });
+		},
+		[updateQueryParams],
+	);
 
 	const { data, isLoading } = api.useQuery(
 		"get",
@@ -114,19 +151,29 @@ export default function OrganizationDatabases() {
 		() => (data?.databases as DatabaseInfo[]) || [],
 		[data?.databases],
 	);
+
+	// Derive selected database ID from URL or default to first database
+	const selectedDatabaseId = useMemo(() => {
+		if (databases.length === 0) {
+			return null;
+		}
+		if (databaseIdParam && databases.some((db) => db.id === databaseIdParam)) {
+			return databaseIdParam;
+		}
+		return databases[0].id;
+	}, [databases, databaseIdParam]);
+
+	const setSelectedDatabaseId = useCallback(
+		(dbId: string) => {
+			// Reset table selection when changing database
+			updateQueryParams({ db: dbId, table: null });
+		},
+		[updateQueryParams],
+	);
+
 	const currentDatabase = databases.find((db) => db.id === selectedDatabaseId);
 	const selectedProject = projects.find((p) => p.id === selectedProjectId);
-
-	// Auto-select first database when data loads, or reset if selected database no longer exists
-	useEffect(() => {
-		if (databases.length === 0) {
-			return;
-		}
-		const databaseExists = databases.some((db) => db.id === selectedDatabaseId);
-		if (!selectedDatabaseId || !databaseExists) {
-			setSelectedDatabaseId(databases[0].id);
-		}
-	}, [databases, selectedDatabaseId]);
+	const selectedTable = tableParam || null;
 
 	if (isLoadingProjects || isLoading) {
 		return (
@@ -310,7 +357,7 @@ export default function OrganizationDatabases() {
 				)}
 
 				{selectedDatabaseId && selectedOrganization && (
-					<Tabs defaultValue="query">
+					<Tabs value={activeTab} onValueChange={setActiveTab}>
 						<TabsList>
 							<TabsTrigger value="query">SQL Editor</TabsTrigger>
 							<TabsTrigger value="tables">Tables</TabsTrigger>
