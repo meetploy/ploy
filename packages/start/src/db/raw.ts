@@ -83,7 +83,7 @@ export interface RawD1Helpers {
  *
  * @example
  * ```typescript
- * import { createRawD1 } from "@meetploy/worker/db";
+ * import { createRawD1 } from "@meetploy/start/db";
  *
  * const rawDb = createRawD1(env.DB);
  * const count = await rawDb.first<{ count: number }>("SELECT COUNT(*) as count FROM users");
@@ -134,7 +134,7 @@ export function createRawD1(d1: D1Database): RawD1Helpers {
  *
  * @example
  * ```typescript
- * import { ploy, withRawD1 } from "@meetploy/worker";
+ * import { ploy, withRawD1 } from "@meetploy/start";
  *
  * const app = ploy<Env>()
  *   .state(withRawD1("DB"))

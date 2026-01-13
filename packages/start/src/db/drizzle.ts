@@ -16,7 +16,7 @@ import type { DrizzleD1Database } from "drizzle-orm/d1";
  *
  * @example
  * ```typescript
- * import { createDrizzle } from "@meetploy/worker/db";
+ * import { createDrizzle } from "@meetploy/start/db";
  * import * as schema from "./schema.js";
  *
  * const db = createDrizzle(env.DB, schema);
@@ -41,7 +41,7 @@ export function createDrizzle<
  *
  * @example
  * ```typescript
- * import { ploy, withDrizzle } from "@meetploy/worker";
+ * import { ploy, withDrizzle } from "@meetploy/start";
  * import * as schema from "./schema.js";
  *
  * const app = ploy<Env>()

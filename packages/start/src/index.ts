@@ -1,12 +1,12 @@
 /**
- * @meetploy/worker - Cloudflare Worker wrapper framework
+ * @meetploy/start - Ploy backend framework
  *
  * A type-safe, Elysia-style framework for building Cloudflare Workers
  * with automatic type inference, Zod validation, and OpenAPI generation.
  *
  * @example
  * ```typescript
- * import { ploy, withDrizzle, cors, z } from "@meetploy/worker";
+ * import { ploy, withDrizzle, cors, z } from "@meetploy/start";
  * import * as schema from "./schema.js";
  *
  * interface Env {

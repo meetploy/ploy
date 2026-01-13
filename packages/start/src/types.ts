@@ -1,5 +1,5 @@
 /**
- * Core types for @meetploy/worker
+ * Core types for @meetploy/start
  */
 
 import type {

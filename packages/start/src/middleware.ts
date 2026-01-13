@@ -1,5 +1,5 @@
 /**
- * Built-in middleware utilities for @meetploy/worker.
+ * Built-in middleware utilities for @meetploy/start.
  */
 
 import type { Middleware, MiddlewareContext, NextFunction } from "./types.js";
@@ -101,7 +101,7 @@ function addCorsHeaders(response: Response, corsHeaders: Headers): Response {
  *
  * @example
  * ```typescript
- * import { ploy, cors } from "@meetploy/worker";
+ * import { ploy, cors } from "@meetploy/start";
  *
  * const app = ploy<Env>()
  *   .use(cors({
@@ -158,7 +158,7 @@ export interface LoggerOptions {
  *
  * @example
  * ```typescript
- * import { ploy, logger } from "@meetploy/worker";
+ * import { ploy, logger } from "@meetploy/start";
  *
  * const app = ploy<Env>()
  *   .use(logger({ timing: true }))
@@ -205,7 +205,7 @@ export function logger(options: LoggerOptions = {}): Middleware {
  *
  * @example
  * ```typescript
- * import { ploy, auth } from "@meetploy/worker";
+ * import { ploy, auth } from "@meetploy/start";
  *
  * const app = ploy<Env>()
  *   .use(auth(async (token) => {
@@ -293,7 +293,7 @@ export interface RateLimitOptions {
  *
  * @example
  * ```typescript
- * import { ploy, rateLimit } from "@meetploy/worker";
+ * import { ploy, rateLimit } from "@meetploy/start";
  *
  * const app = ploy<Env>()
  *   .use(rateLimit({

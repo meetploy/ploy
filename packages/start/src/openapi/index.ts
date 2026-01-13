@@ -1,5 +1,5 @@
 /**
- * OpenAPI generation and documentation for @meetploy/worker.
+ * OpenAPI generation and documentation for @meetploy/start.
  */
 
 export {
