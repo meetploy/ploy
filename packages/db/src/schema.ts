@@ -1350,3 +1350,14 @@ export const databaseRestore = pgTable(
 		index("database_restore_status_idx").on(table.status),
 	],
 );
+
+// Whitelist for invite code requests
+export const whitelist = pgTable(
+	"whitelist",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		email: text().notNull().unique(),
+	},
+	(table) => [index("whitelist_email_idx").on(table.email)],
+);
