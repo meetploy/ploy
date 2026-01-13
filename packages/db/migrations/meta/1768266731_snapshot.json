@@ -1,6 +1,6 @@
 {
-  "id": "f69547e5-52cd-49a9-a7c0-e3a3ef62ce24",
-  "prevId": "cf3043dc-abbd-40d7-97d5-a1718f4b5979",
+  "id": "343c8f0e-23c2-4d61-a2aa-6c51bee4ebea",
+  "prevId": "e548392b-4687-46d8-bcaf-aaf735f5f410",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3229,6 +3229,13 @@
         },
         "build_command_in_install_base": {
           "name": "build_command_in_install_base",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "ai": {
+          "name": "ai",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
