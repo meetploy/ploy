@@ -1,7 +1,8 @@
 "use client";
 
 import { Database } from "lucide-react";
-import { useState, useEffect, useMemo } from "react";
+import { useSearchParams, useRouter, usePathname } from "next/navigation";
+import { useMemo, useCallback } from "react";
 
 import { BackupTab } from "@/app/dashboard/[orgId]/[projectId]/database/_components/backup/backup-tab";
 import { SqlEditor } from "@/app/dashboard/[orgId]/[projectId]/database/_components/sql-editor";
@@ -45,13 +46,47 @@ interface Project {
 export default function OrganizationDatabases() {
 	const { selectedOrganization } = useDashboardContext();
 	const api = useApi();
+	const searchParams = useSearchParams();
+	const router = useRouter();
+	const pathname = usePathname();
 
-	const [selectedDatabaseId, setSelectedDatabaseId] = useState<string | null>(
-		null,
+	// Get state from URL query params
+	const tabParam = searchParams.get("tab");
+	const activeTab =
+		tabParam && ["query", "tables", "backups"].includes(tabParam)
+			? tabParam
+			: "query";
+	const projectIdParam = searchParams.get("project");
+	const databaseIdParam = searchParams.get("db");
+	const tableParam = searchParams.get("table");
+
+	const updateQueryParams = useCallback(
+		(updates: Record<string, string | null>) => {
+			const params = new URLSearchParams(searchParams.toString());
+			for (const [key, value] of Object.entries(updates)) {
+				if (value === null) {
+					params.delete(key);
+				} else {
+					params.set(key, value);
+				}
+			}
+			router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+		},
+		[searchParams, router, pathname],
 	);
-	const [selectedTable, setSelectedTable] = useState<string | null>(null);
-	const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-		null,
+
+	const setActiveTab = useCallback(
+		(tab: string) => {
+			updateQueryParams({ tab });
+		},
+		[updateQueryParams],
+	);
+
+	const setSelectedTable = useCallback(
+		(table: string | null) => {
+			updateQueryParams({ table });
+		},
+		[updateQueryParams],
 	);
 
 	// Fetch projects for the organization
@@ -75,22 +110,25 @@ export default function OrganizationDatabases() {
 		[projectsData?.projects],
 	);
 
-	// Auto-select first project when data loads, or reset if selected project no longer exists
-	useEffect(() => {
-		if (projects.length === 0) {
-			return;
+	// Derive selected project ID from URL or default to "all"
+	// "all" means show all databases across all projects
+	const selectedProjectId = useMemo(() => {
+		if (projectIdParam === "all") {
+			return "all";
 		}
-		const projectExists = projects.some((p) => p.id === selectedProjectId);
-		if (!selectedProjectId || !projectExists) {
-			setSelectedProjectId(projects[0].id);
+		if (projectIdParam && projects.some((p) => p.id === projectIdParam)) {
+			return projectIdParam;
 		}
-	}, [projects, selectedProjectId]);
+		return "all";
+	}, [projects, projectIdParam]);
 
-	// Reset selected database when project changes
-	useEffect(() => {
-		setSelectedDatabaseId(null);
-		setSelectedTable(null);
-	}, [selectedProjectId]);
+	const setSelectedProjectId = useCallback(
+		(projectId: string) => {
+			// Reset database and table selection when changing project
+			updateQueryParams({ project: projectId, db: null, table: null });
+		},
+		[updateQueryParams],
+	);
 
 	const { data, isLoading } = api.useQuery(
 		"get",
@@ -101,12 +139,14 @@ export default function OrganizationDatabases() {
 					id: selectedOrganization?.id ?? "",
 				},
 				query: {
-					projectId: selectedProjectId ?? undefined,
+					// Only pass projectId if a specific project is selected
+					projectId:
+						selectedProjectId !== "all" ? selectedProjectId : undefined,
 				},
 			},
 		},
 		{
-			enabled: !!selectedOrganization?.id && !!selectedProjectId,
+			enabled: !!selectedOrganization?.id,
 		},
 	);
 
@@ -114,19 +154,32 @@ export default function OrganizationDatabases() {
 		() => (data?.databases as DatabaseInfo[]) || [],
 		[data?.databases],
 	);
-	const currentDatabase = databases.find((db) => db.id === selectedDatabaseId);
-	const selectedProject = projects.find((p) => p.id === selectedProjectId);
 
-	// Auto-select first database when data loads, or reset if selected database no longer exists
-	useEffect(() => {
+	// Derive selected database ID from URL or default to first database
+	const selectedDatabaseId = useMemo(() => {
 		if (databases.length === 0) {
-			return;
+			return null;
 		}
-		const databaseExists = databases.some((db) => db.id === selectedDatabaseId);
-		if (!selectedDatabaseId || !databaseExists) {
-			setSelectedDatabaseId(databases[0].id);
+		if (databaseIdParam && databases.some((db) => db.id === databaseIdParam)) {
+			return databaseIdParam;
 		}
-	}, [databases, selectedDatabaseId]);
+		return databases[0].id;
+	}, [databases, databaseIdParam]);
+
+	const setSelectedDatabaseId = useCallback(
+		(dbId: string) => {
+			// Reset table selection when changing database
+			updateQueryParams({ db: dbId, table: null });
+		},
+		[updateQueryParams],
+	);
+
+	const currentDatabase = databases.find((db) => db.id === selectedDatabaseId);
+	const selectedProject =
+		selectedProjectId === "all"
+			? null
+			: projects.find((p) => p.id === selectedProjectId);
+	const selectedTable = tableParam || null;
 
 	if (isLoadingProjects || isLoading) {
 		return (
@@ -168,26 +221,25 @@ export default function OrganizationDatabases() {
 				<div className="flex-1 space-y-4 pt-6">
 					<div className="flex items-center justify-between">
 						<h2 className="text-3xl font-bold tracking-tight">Databases</h2>
-						{projects.length > 1 && (
-							<div className="flex items-center gap-2">
-								<span className="text-sm text-muted-foreground">Project:</span>
-								<Select
-									value={selectedProjectId || ""}
-									onValueChange={setSelectedProjectId}
-								>
-									<SelectTrigger className="w-[200px]">
-										<SelectValue placeholder="Select project" />
-									</SelectTrigger>
-									<SelectContent>
-										{projects.map((project) => (
-											<SelectItem key={project.id} value={project.id}>
-												{project.name}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
-							</div>
-						)}
+						<div className="flex items-center gap-2">
+							<span className="text-sm text-muted-foreground">Project:</span>
+							<Select
+								value={selectedProjectId || "all"}
+								onValueChange={setSelectedProjectId}
+							>
+								<SelectTrigger className="w-[200px]">
+									<SelectValue placeholder="Select project" />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="all">All Projects</SelectItem>
+									{projects.map((project) => (
+										<SelectItem key={project.id} value={project.id}>
+											{project.name}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
 					</div>
 					<Card>
 						<CardHeader>
@@ -198,7 +250,7 @@ export default function OrganizationDatabases() {
 							<CardDescription>
 								{selectedProject
 									? `The project "${selectedProject.name}" does not have any database bindings.`
-									: "Select a project to view its databases."}
+									: "No databases found in this organization."}
 							</CardDescription>
 						</CardHeader>
 						<CardContent>
@@ -247,26 +299,25 @@ export default function OrganizationDatabases() {
 				<div className="flex items-center justify-between">
 					<h2 className="text-3xl font-bold tracking-tight">Databases</h2>
 					<div className="flex items-center gap-4">
-						{projects.length > 1 && (
-							<div className="flex items-center gap-2">
-								<span className="text-sm text-muted-foreground">Project:</span>
-								<Select
-									value={selectedProjectId || ""}
-									onValueChange={setSelectedProjectId}
-								>
-									<SelectTrigger className="w-[200px]">
-										<SelectValue placeholder="Select project" />
-									</SelectTrigger>
-									<SelectContent>
-										{projects.map((project) => (
-											<SelectItem key={project.id} value={project.id}>
-												{project.name}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
-							</div>
-						)}
+						<div className="flex items-center gap-2">
+							<span className="text-sm text-muted-foreground">Project:</span>
+							<Select
+								value={selectedProjectId || "all"}
+								onValueChange={setSelectedProjectId}
+							>
+								<SelectTrigger className="w-[200px]">
+									<SelectValue placeholder="Select project" />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="all">All Projects</SelectItem>
+									{projects.map((project) => (
+										<SelectItem key={project.id} value={project.id}>
+											{project.name}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
 						{databases.length > 1 && (
 							<div className="flex items-center gap-2">
 								<span className="text-sm text-muted-foreground">Database:</span>
@@ -310,7 +361,7 @@ export default function OrganizationDatabases() {
 				)}
 
 				{selectedDatabaseId && selectedOrganization && (
-					<Tabs defaultValue="query">
+					<Tabs value={activeTab} onValueChange={setActiveTab}>
 						<TabsList>
 							<TabsTrigger value="query">SQL Editor</TabsTrigger>
 							<TabsTrigger value="tables">Tables</TabsTrigger>
