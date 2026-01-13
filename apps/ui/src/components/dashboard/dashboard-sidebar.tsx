@@ -142,6 +142,16 @@ const ORGANIZATION_NAVIGATION = [
 		icon: Database,
 	},
 	{
+		href: "queues",
+		label: "Queues",
+		icon: ListChecks,
+	},
+	{
+		href: "workflows",
+		label: "Workflows",
+		icon: GitBranchPlus,
+	},
+	{
 		href: "domains",
 		label: "Domains",
 		icon: Globe,

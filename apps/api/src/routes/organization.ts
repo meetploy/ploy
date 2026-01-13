@@ -5,10 +5,13 @@ import { z } from "zod";
 import {
 	db,
 	eq,
+	MessageStatus,
 	OrganizationRole,
 	OrganizationStatus,
 	ProjectStatus,
 	tables,
+	WorkflowExecutionStatus,
+	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
@@ -1100,6 +1103,629 @@ organization.openapi(getOrganizationDatabases, async (c) => {
 			createdAt: database.createdAt,
 			updatedAt: database.updatedAt,
 		})),
+	});
+});
+
+const queueSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	maxAttempts: z.number(),
+	visibilityTimeoutSeconds: z.number(),
+	createdAt: z.coerce.date(),
+	updatedAt: z.coerce.date(),
+});
+
+const getOrganizationQueues = createRoute({
+	method: "get",
+	path: "/{id}/queues",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		query: z.object({
+			projectId: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						queues: z.array(queueSchema).openapi({}),
+					}),
+				},
+			},
+			description: "List of queues for the organization",
+		},
+	},
+});
+
+organization.openapi(getOrganizationQueues, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+	const { projectId } = c.req.query();
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: user.id,
+			organizationId: id,
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	if (projectId) {
+		const project = await db.query.project.findFirst({
+			where: {
+				id: projectId,
+				organizationId: id,
+			},
+		});
+
+		if (!project) {
+			throw new HTTPException(404, {
+				message: "Project not found",
+			});
+		}
+
+		const bindings = await db.query.projectQueueBinding.findMany({
+			where: {
+				projectId,
+			},
+			with: {
+				queue: true,
+			},
+		});
+
+		const projectQueues = bindings
+			.filter((b) => b.queue !== null)
+			.map((b) => ({
+				id: b.queue!.id,
+				name: b.queue!.name,
+				maxAttempts: b.queue!.maxAttempts,
+				visibilityTimeoutSeconds: b.queue!.visibilityTimeoutSeconds,
+				createdAt: b.queue!.createdAt,
+				updatedAt: b.queue!.updatedAt,
+			}))
+			.sort(
+				(a, b) =>
+					new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+			);
+
+		return c.json({
+			queues: projectQueues,
+		});
+	}
+
+	const queues = await db.query.queue.findMany({
+		where: {
+			organizationId: id,
+		},
+		orderBy: (queue, { desc }) => [desc(queue.createdAt)],
+	});
+
+	return c.json({
+		queues: queues.map((queue) => ({
+			id: queue.id,
+			name: queue.name,
+			maxAttempts: queue.maxAttempts,
+			visibilityTimeoutSeconds: queue.visibilityTimeoutSeconds,
+			createdAt: queue.createdAt,
+			updatedAt: queue.updatedAt,
+		})),
+	});
+});
+
+const getOrganizationQueueMetrics = createRoute({
+	method: "get",
+	path: "/{id}/queues/{queueId}/metrics",
+	request: {
+		params: z.object({
+			id: z.string(),
+			queueId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						queueId: z.string(),
+						queueName: z.string(),
+						metrics: z.object({
+							pending: z.number(),
+							processing: z.number(),
+							acknowledged: z.number(),
+							failed: z.number(),
+							deadLetter: z.number(),
+							total: z.number(),
+						}),
+					}),
+				},
+			},
+			description: "Queue metrics",
+		},
+	},
+});
+
+organization.openapi(getOrganizationQueueMetrics, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id, queueId } = c.req.param();
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: user.id,
+			organizationId: id,
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	const queue = await db.query.queue.findFirst({
+		where: {
+			id: queueId,
+			organizationId: id,
+		},
+	});
+
+	if (!queue) {
+		throw new HTTPException(404, {
+			message: "Queue not found",
+		});
+	}
+
+	const allMessages = await db.query.queueMessage.findMany({
+		where: {
+			queueId,
+		},
+	});
+
+	const metrics = {
+		pending: 0,
+		processing: 0,
+		acknowledged: 0,
+		failed: 0,
+		deadLetter: 0,
+		total: allMessages.length,
+	};
+
+	for (const msg of allMessages) {
+		switch (msg.status) {
+			case MessageStatus.PENDING:
+				metrics.pending++;
+				break;
+			case MessageStatus.PROCESSING:
+				metrics.processing++;
+				break;
+			case MessageStatus.ACKNOWLEDGED:
+				metrics.acknowledged++;
+				break;
+			case MessageStatus.FAILED:
+				metrics.failed++;
+				break;
+			case MessageStatus.DEAD_LETTER:
+				metrics.deadLetter++;
+				break;
+		}
+	}
+
+	return c.json({
+		queueId,
+		queueName: queue.name,
+		metrics,
+	});
+});
+
+const getOrganizationQueueMessages = createRoute({
+	method: "get",
+	path: "/{id}/queues/{queueId}/messages",
+	request: {
+		params: z.object({
+			id: z.string(),
+			queueId: z.string(),
+		}),
+		query: z.object({
+			status: z
+				.enum([
+					"pending",
+					"processing",
+					"acknowledged",
+					"failed",
+					"dead_letter",
+				])
+				.optional(),
+			limit: z.string().optional(),
+			offset: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						messages: z.array(
+							z.object({
+								id: z.string(),
+								status: z.string(),
+								payload: z.any(),
+								attempt: z.number(),
+								lastError: z.string().nullable(),
+								createdAt: z.string(),
+								visibleAt: z.string(),
+							}),
+						),
+						total: z.number(),
+						limit: z.number(),
+						offset: z.number(),
+					}),
+				},
+			},
+			description: "Queue messages",
+		},
+	},
+});
+
+organization.openapi(getOrganizationQueueMessages, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id, queueId } = c.req.param();
+	const { status, limit: limitStr, offset: offsetStr } = c.req.valid("query");
+
+	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 100);
+	const offset = Math.max(0, parseInt(offsetStr || "0", 10));
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: user.id,
+			organizationId: id,
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	const queue = await db.query.queue.findFirst({
+		where: {
+			id: queueId,
+			organizationId: id,
+		},
+	});
+
+	if (!queue) {
+		throw new HTTPException(404, {
+			message: "Queue not found",
+		});
+	}
+
+	const statusMap: Record<string, MessageStatus> = {
+		pending: MessageStatus.PENDING,
+		processing: MessageStatus.PROCESSING,
+		acknowledged: MessageStatus.ACKNOWLEDGED,
+		failed: MessageStatus.FAILED,
+		dead_letter: MessageStatus.DEAD_LETTER,
+	};
+
+	const whereClause: { queueId: string; status?: { eq: MessageStatus } } = {
+		queueId,
+	};
+
+	if (status && statusMap[status]) {
+		whereClause.status = { eq: statusMap[status] };
+	}
+
+	const messages = await db.query.queueMessage.findMany({
+		where: whereClause,
+		limit,
+		offset,
+		orderBy: (queueMessage, { desc }) => [desc(queueMessage.createdAt)],
+	});
+
+	const allMessages = await db.query.queueMessage.findMany({
+		where: whereClause,
+	});
+
+	return c.json({
+		messages: messages.map((m) => ({
+			id: m.id,
+			status: m.status,
+			payload: m.payload,
+			attempt: m.attempt,
+			lastError: m.lastError,
+			createdAt: m.createdAt.toISOString(),
+			visibleAt: m.visibleAt.toISOString(),
+		})),
+		total: allMessages.length,
+		limit,
+		offset,
+	});
+});
+
+const workflowSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	createdAt: z.coerce.date(),
+	updatedAt: z.coerce.date(),
+});
+
+const getOrganizationWorkflows = createRoute({
+	method: "get",
+	path: "/{id}/workflows",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		query: z.object({
+			projectId: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						workflows: z.array(workflowSchema).openapi({}),
+					}),
+				},
+			},
+			description: "List of workflows for the organization",
+		},
+	},
+});
+
+organization.openapi(getOrganizationWorkflows, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+	const { projectId } = c.req.query();
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: user.id,
+			organizationId: id,
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	if (projectId) {
+		const project = await db.query.project.findFirst({
+			where: {
+				id: projectId,
+				organizationId: id,
+			},
+		});
+
+		if (!project) {
+			throw new HTTPException(404, {
+				message: "Project not found",
+			});
+		}
+
+		const bindings = await db.query.projectWorkflowBinding.findMany({
+			where: {
+				projectId,
+			},
+			with: {
+				workflow: true,
+			},
+		});
+
+		const projectWorkflows = bindings
+			.filter((b) => b.workflow !== null)
+			.map((b) => ({
+				id: b.workflow!.id,
+				name: b.workflow!.name,
+				createdAt: b.workflow!.createdAt,
+				updatedAt: b.workflow!.updatedAt,
+			}))
+			.sort(
+				(a, b) =>
+					new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+			);
+
+		return c.json({
+			workflows: projectWorkflows,
+		});
+	}
+
+	const workflows = await db.query.workflow.findMany({
+		where: {
+			organizationId: id,
+		},
+		orderBy: (workflow, { desc }) => [desc(workflow.createdAt)],
+	});
+
+	return c.json({
+		workflows: workflows.map((workflow) => ({
+			id: workflow.id,
+			name: workflow.name,
+			createdAt: workflow.createdAt,
+			updatedAt: workflow.updatedAt,
+		})),
+	});
+});
+
+const getOrganizationWorkflowExecutions = createRoute({
+	method: "get",
+	path: "/{id}/workflows/{workflowId}/executions",
+	request: {
+		params: z.object({
+			id: z.string(),
+			workflowId: z.string(),
+		}),
+		query: z.object({
+			status: z
+				.enum(["pending", "running", "completed", "failed", "cancelled"])
+				.optional(),
+			limit: z.string().optional(),
+			offset: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						executions: z.array(
+							z.object({
+								id: z.string(),
+								workflowName: z.string(),
+								status: z.string(),
+								startedAt: z.string().nullable(),
+								completedAt: z.string().nullable(),
+								durationMs: z.number().nullable(),
+								stepsCount: z.number(),
+								stepsCompleted: z.number(),
+								errorMessage: z.string().nullable(),
+								createdAt: z.string(),
+							}),
+						),
+						total: z.number(),
+						limit: z.number(),
+						offset: z.number(),
+					}),
+				},
+			},
+			description: "Workflow executions",
+		},
+	},
+});
+
+organization.openapi(getOrganizationWorkflowExecutions, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id, workflowId } = c.req.param();
+	const { status, limit: limitStr, offset: offsetStr } = c.req.valid("query");
+
+	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 100);
+	const offset = Math.max(0, parseInt(offsetStr || "0", 10));
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: user.id,
+			organizationId: id,
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	const workflow = await db.query.workflow.findFirst({
+		where: {
+			id: workflowId,
+			organizationId: id,
+		},
+	});
+
+	if (!workflow) {
+		throw new HTTPException(404, {
+			message: "Workflow not found",
+		});
+	}
+
+	const statusMap: Record<string, WorkflowExecutionStatus> = {
+		pending: WorkflowExecutionStatus.PENDING,
+		running: WorkflowExecutionStatus.RUNNING,
+		completed: WorkflowExecutionStatus.COMPLETED,
+		failed: WorkflowExecutionStatus.FAILED,
+		cancelled: WorkflowExecutionStatus.CANCELLED,
+	};
+
+	const whereClause: {
+		workflowId: string;
+		status?: { eq: WorkflowExecutionStatus };
+	} = {
+		workflowId,
+	};
+
+	if (status && statusMap[status]) {
+		whereClause.status = { eq: statusMap[status] };
+	}
+
+	const executions = await db.query.workflowExecution.findMany({
+		where: whereClause,
+		with: {
+			stepExecutions: true,
+		},
+		limit,
+		offset,
+		orderBy: (workflowExecution, { desc }) => [
+			desc(workflowExecution.createdAt),
+		],
+	});
+
+	const allExecutions = await db.query.workflowExecution.findMany({
+		where: whereClause,
+	});
+
+	return c.json({
+		executions: executions.map((e) => {
+			const stepsCount = e.stepExecutions?.length || 0;
+			const stepsCompleted =
+				e.stepExecutions?.filter(
+					(s) => s.status === WorkflowStepExecutionStatus.COMPLETED,
+				).length || 0;
+
+			let durationMs: number | null = null;
+			if (e.startedAt && e.completedAt) {
+				durationMs = e.completedAt.getTime() - e.startedAt.getTime();
+			}
+
+			return {
+				id: e.id,
+				workflowName: e.workflowName,
+				status: e.status,
+				startedAt: e.startedAt?.toISOString() || null,
+				completedAt: e.completedAt?.toISOString() || null,
+				durationMs,
+				stepsCount,
+				stepsCompleted,
+				errorMessage: e.errorMessage,
+				createdAt: e.createdAt.toISOString(),
+			};
+		}),
+		total: allExecutions.length,
+		limit,
+		offset,
 	});
 });
 
