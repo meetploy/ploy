@@ -184,13 +184,18 @@ export class EmulatorServer {
 		);
 
 		return await new Promise((resolve, reject) => {
+			// Get the directory of the workerd binary for PATH
+			const workerdBinDir = dirname(workerdBin);
+
 			// Use shell: true to ensure the wrapper script runs correctly
+			// Also ensure the workerd binary directory is in PATH
 			this.workerdProcess = spawn(workerdBin, args, {
 				cwd: this.tempDir,
 				stdio: ["pipe", "pipe", "pipe"],
 				shell: true,
 				env: {
 					...process.env,
+					PATH: `${workerdBinDir}:${process.env.PATH || ""}`,
 				},
 			});
 
