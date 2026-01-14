@@ -20,6 +20,20 @@ const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
  */
 function createDevD1(databaseId: string, apiUrl: string): D1Database {
 	return {
+		async dump(): Promise<ArrayBuffer> {
+			const response = await fetch(`${apiUrl}/db`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					databaseId,
+					method: "dump",
+				}),
+			});
+			if (!response.ok) {
+				throw new Error(`DB dump failed: ${await response.text()}`);
+			}
+			return await response.arrayBuffer();
+		},
 		prepare(query: string): D1PreparedStatement {
 			let boundParams: unknown[] = [];
 			const stmt: D1PreparedStatement = {
