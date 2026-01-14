@@ -53,9 +53,11 @@ export interface D1PreparedStatement {
 
 	/**
 	 * Execute the statement and return raw results as arrays.
+	 * @param options - Optional settings for raw output.
+	 * @param options.columnNames - If true, include column names as the first row.
 	 * @returns A promise resolving to an array of row arrays.
 	 */
-	raw: <T = unknown>() => Promise<T[][]>;
+	raw: <T = unknown>(options?: { columnNames?: boolean }) => Promise<T[][]>;
 }
 
 /**
@@ -69,6 +71,12 @@ export interface D1Database {
 	 * @returns A prepared statement.
 	 */
 	prepare: (query: string) => D1PreparedStatement;
+
+	/**
+	 * Dump the entire database as a binary blob.
+	 * @returns A promise resolving to the database contents as an ArrayBuffer.
+	 */
+	dump: () => Promise<ArrayBuffer>;
 
 	/**
 	 * Execute raw SQL directly.

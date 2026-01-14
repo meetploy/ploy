@@ -1,4 +1,8 @@
-import type { D1Database, D1PreparedStatement, D1Result } from "@/d1-types.js";
+import type {
+	D1Database,
+	D1PreparedStatement,
+	D1Result,
+} from "@meetploy/types";
 
 export function createDBBinding(
 	databaseId: string,
