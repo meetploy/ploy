@@ -24,6 +24,10 @@
 	"dependencies": {
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
-		"@octokit/rest": "22.0.0"
+		"@octokit/rest": "22.0.0",
+		"yaml": "2.8.1"
+	},
+	"devDependencies": {
+		"@types/node": "^20.12.7"
 	}
 }

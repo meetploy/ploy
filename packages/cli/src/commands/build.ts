@@ -1,152 +1,11 @@
 import { spawn } from "node:child_process";
-import { readFileSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { parse as parseYaml } from "yaml";
-
-interface PloyConfig {
-	kind?: "nextjs" | "static" | "dynamic" | "worker";
-	build?: string;
-	out?: string;
-	main?: string;
-	base?: string;
-	monorepo?: boolean;
-	ai?: boolean;
-	db?: Record<string, string>;
-	queue?: Record<string, string>;
-	workflow?: Record<string, string>;
-}
+import { readPloyConfigSync, validatePloyConfig } from "@meetploy/tools";
 
 interface BuildCommandOptions {
 	config?: string;
-}
-
-function readPloyConfig(projectDir: string, configPath?: string): PloyConfig {
-	const configFile = configPath || "ploy.yaml";
-	const fullPath = join(projectDir, configFile);
-
-	if (!existsSync(fullPath)) {
-		throw new Error(`Config file not found: ${fullPath}`);
-	}
-
-	const content = readFileSync(fullPath, "utf-8");
-	const config = parseYaml(content) as PloyConfig;
-
-	return config;
-}
-
-function validatePloyConfig(config: PloyConfig, configFile: string): void {
-	// Validate kind if provided
-	if (config.kind !== undefined) {
-		const validKinds = ["nextjs", "static", "dynamic", "worker"];
-		if (!validKinds.includes(config.kind)) {
-			throw new Error(
-				`Invalid kind '${config.kind}' in ${configFile}. Must be one of: ${validKinds.join(", ")}`,
-			);
-		}
-	}
-
-	// Validate out path if provided
-	if (config.out !== undefined) {
-		if (typeof config.out !== "string") {
-			throw new Error(`'out' in ${configFile} must be a string`);
-		}
-		if (config.out.startsWith("/")) {
-			throw new Error(`'out' in ${configFile} must be a relative path`);
-		}
-		if (config.out.includes("..")) {
-			throw new Error(
-				`'out' in ${configFile} cannot contain path traversal (..)`,
-			);
-		}
-	}
-
-	// Validate base path if provided
-	if (config.base !== undefined) {
-		if (typeof config.base !== "string") {
-			throw new Error(`'base' in ${configFile} must be a string`);
-		}
-		if (config.base.startsWith("/")) {
-			throw new Error(`'base' in ${configFile} must be a relative path`);
-		}
-		if (config.base.includes("..")) {
-			throw new Error(
-				`'base' in ${configFile} cannot contain path traversal (..)`,
-			);
-		}
-	}
-
-	// Validate main path if provided
-	if (config.main !== undefined) {
-		if (typeof config.main !== "string") {
-			throw new Error(`'main' in ${configFile} must be a string`);
-		}
-		if (config.main.startsWith("/")) {
-			throw new Error(`'main' in ${configFile} must be a relative path`);
-		}
-		if (config.main.includes("..")) {
-			throw new Error(
-				`'main' in ${configFile} cannot contain path traversal (..)`,
-			);
-		}
-	}
-
-	// Validate build command if provided
-	if (config.build !== undefined && typeof config.build !== "string") {
-		throw new Error(`'build' in ${configFile} must be a string`);
-	}
-
-	// Validate binding configurations
-	validateBindings(config.db, "db", configFile);
-	validateBindings(config.queue, "queue", configFile);
-	validateBindings(config.workflow, "workflow", configFile);
-
-	// Validate ai flag if provided
-	if (config.ai !== undefined && typeof config.ai !== "boolean") {
-		throw new Error(`'ai' in ${configFile} must be a boolean`);
-	}
-
-	// Validate monorepo flag if provided
-	if (config.monorepo !== undefined && typeof config.monorepo !== "boolean") {
-		throw new Error(`'monorepo' in ${configFile} must be a boolean`);
-	}
-}
-
-function validateBindings(
-	bindings: Record<string, string> | undefined,
-	bindingType: string,
-	configFile: string,
-): void {
-	if (bindings === undefined) {
-		return;
-	}
-
-	if (typeof bindings !== "object" || bindings === null) {
-		throw new Error(`'${bindingType}' in ${configFile} must be an object`);
-	}
-
-	for (const [bindingName, resourceName] of Object.entries(bindings)) {
-		// Binding names should be UPPERCASE_WITH_UNDERSCORES
-		if (!/^[A-Z][A-Z0-9_]*$/.test(bindingName)) {
-			throw new Error(
-				`Invalid ${bindingType} binding name '${bindingName}' in ${configFile}. ` +
-					`Binding names must be uppercase with underscores (e.g., DB, USERS_DB)`,
-			);
-		}
-
-		// Resource names should be lowercase_with_underscores
-		if (typeof resourceName !== "string") {
-			throw new Error(
-				`${bindingType} binding '${bindingName}' in ${configFile} must have a string value`,
-			);
-		}
-		if (!/^[a-z][a-z0-9_]*$/.test(resourceName)) {
-			throw new Error(
-				`Invalid ${bindingType} resource name '${resourceName}' for binding '${bindingName}' in ${configFile}. ` +
-					`Resource names must be lowercase with underscores (e.g., default, users_db)`,
-			);
-		}
-	}
 }
 
 function detectPackageManager(): "npm" | "yarn" | "pnpm" {
@@ -208,7 +67,7 @@ export async function buildCommand(options: BuildCommandOptions = {}) {
 	console.log("Validating ploy.yaml...");
 
 	// Read and validate ploy.yaml
-	const config = readPloyConfig(cwd, options.config);
+	const config = readPloyConfigSync(cwd, options.config);
 	validatePloyConfig(config, configFile);
 
 	console.log("Configuration valid.");
