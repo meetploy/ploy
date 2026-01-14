@@ -16,7 +16,7 @@ const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
 
 /**
  * Create a mock D1Database for local development.
- * Proxies requests to the local Ploy API.
+ * Proxies requests to the emulator's mock server.
  */
 function createDevD1(databaseId: string, apiUrl: string): D1Database {
 	return {
@@ -28,7 +28,7 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 					return stmt;
 				},
 				async run<T = unknown>(): Promise<D1Result<T>> {
-					const response = await fetch(`${apiUrl}/api/dev/db`, {
+					const response = await fetch(`${apiUrl}/db`, {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({
@@ -69,7 +69,7 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 			return stmt;
 		},
 		async exec(query: string): Promise<D1Result> {
-			const response = await fetch(`${apiUrl}/api/dev/db`, {
+			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -90,7 +90,7 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 				const data = (s as { __db_data?: unknown }).__db_data;
 				return data || s;
 			});
-			const response = await fetch(`${apiUrl}/api/dev/db`, {
+			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -197,7 +197,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	}
 	(globalThis as Record<string, unknown>).__PLOY_DEV_INITIALIZED__ = true;
 
-	const apiUrl = config?.apiUrl || "http://localhost:4002";
+	const apiUrl = config?.apiUrl || "http://localhost:4003";
 	const configPath = config?.configPath || "./ploy.yaml";
 
 	// Get bindings from config or ploy.yaml

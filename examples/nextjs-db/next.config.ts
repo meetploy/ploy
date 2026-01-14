@@ -6,7 +6,7 @@ import { fileURLToPath } from "url";
 // Initialize Ploy bindings for development (non-blocking)
 // This only runs during `next dev`, not during `next build`
 if (process.env.NODE_ENV === "development") {
-	import("@meetploy/cli").then(({ initPloyForDev }) => {
+	import("@meetploy/start/nextjs").then(({ initPloyForDev }) => {
 		initPloyForDev();
 	});
 }
