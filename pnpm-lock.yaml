@@ -868,6 +868,9 @@ importers:
         specifier: 19.1.2
         version: 19.1.2(react@19.1.2)
     devDependencies:
+      '@meetploy/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
       '@opennextjs/cloudflare':
         specifier: 1.14.8
         version: 1.14.8(next@15.5.9(@opentelemetry/api@1.9.0)(react-dom@19.1.2(react@19.1.2))(react@19.1.2))(wrangler@4.53.0(@cloudflare/workers-types@4.20251221.0))
@@ -1077,6 +1080,9 @@ importers:
       '@meetploy/tools':
         specifier: workspace:*
         version: link:../tools
+      '@meetploy/types':
+        specifier: workspace:*
+        version: link:../types
       better-sqlite3:
         specifier: ^11.8.1
         version: 11.10.0

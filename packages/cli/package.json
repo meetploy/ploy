@@ -11,12 +11,13 @@
 	"type": "module",
 	"exports": {
 		".": {
-			"types": "./dist/index.d.ts",
-			"import": "./dist/index.js"
+			"types": "./dist/dev.d.ts",
+			"import": "./dist/dev.js",
+			"default": "./dist/dev.js"
 		}
 	},
-	"module": "./dist/index.js",
-	"types": "./dist/index.d.ts",
+	"module": "./dist/dev.js",
+	"types": "./dist/dev.d.ts",
 	"bin": {
 		"ploy": "./dist/index.js"
 	},

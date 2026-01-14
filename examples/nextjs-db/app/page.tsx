@@ -2,10 +2,13 @@ import { getPloyContext } from "@meetploy/start/nextjs";
 
 import type { D1Database } from "@meetploy/types";
 
+import { InteractiveDemo } from "./interactive-demo";
+
 interface User {
 	id: number;
 	name: string;
 	email: string;
+	created_at: string;
 }
 
 export const dynamic = "force-dynamic";
@@ -13,7 +16,6 @@ export const dynamic = "force-dynamic";
 export default async function HomePage() {
 	const { env } = getPloyContext<{ DB: D1Database }>();
 
-	// Query all users from the database
 	let users: User[] = [];
 	let error: string | null = null;
 
@@ -21,7 +23,6 @@ export default async function HomePage() {
 		const result = await env.DB.prepare("SELECT * FROM users").all<User>();
 		users = result.results;
 	} catch (e) {
-		// Table might not exist yet
 		error = e instanceof Error ? e.message : String(e);
 	}
 
@@ -33,33 +34,46 @@ export default async function HomePage() {
 				database bindings in Next.js.
 			</p>
 
-			<h2>API Endpoints</h2>
-			<ul>
-				<li>
-					<a href="/api/init">GET /api/init</a> - Initialize the database
-				</li>
-				<li>
-					<a href="/api/users">GET /api/users</a> - List all users (JSON)
-				</li>
-				<li>POST /api/users - Create a new user</li>
-			</ul>
-
-			<h2>Users from Database</h2>
+			<h2>Users from Database (SSR)</h2>
 			{error ? (
-				<p style={{ color: "orange" }}>
-					Note: {error}. <a href="/api/init">Initialize the database first</a>.
-				</p>
-			) : users.length === 0 ? (
-				<p>No users found. Create one via POST /api/users</p>
+				<div
+					style={{
+						background: "#fff3cd",
+						border: "1px solid #ffc107",
+						padding: "1rem",
+						borderRadius: "4px",
+						marginBottom: "1rem",
+					}}
+				>
+					<p style={{ margin: 0, color: "#856404" }}>
+						<strong>Note:</strong> {error}
+					</p>
+					<p style={{ margin: "0.5rem 0 0 0", color: "#856404" }}>
+						Use the &quot;Initialize DB&quot; button below to create the table.
+					</p>
+				</div>
 			) : (
-				<ul>
-					{users.map((user) => (
-						<li key={user.id}>
-							{user.name} ({user.email})
-						</li>
-					))}
-				</ul>
+				<>
+					<p style={{ color: "#666", fontSize: "0.9rem" }}>
+						This data was loaded on the server at{" "}
+						{new Date().toLocaleTimeString()}
+					</p>
+					<pre
+						style={{
+							background: "#f5f5f5",
+							padding: "1rem",
+							borderRadius: "4px",
+							overflow: "auto",
+							marginBottom: "1rem",
+						}}
+					>
+						{JSON.stringify({ users, count: users.length }, null, 2)}
+					</pre>
+				</>
 			)}
+
+			<h2>API Endpoints</h2>
+			<InteractiveDemo />
 		</main>
 	);
 }

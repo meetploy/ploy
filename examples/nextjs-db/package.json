@@ -15,6 +15,7 @@
 		"react-dom": "19.1.2"
 	},
 	"devDependencies": {
+		"@meetploy/cli": "workspace:*",
 		"@opennextjs/cloudflare": "1.14.8",
 		"@types/node": "22.15.30",
 		"@types/react": "19.1.13",
