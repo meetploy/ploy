@@ -9,6 +9,8 @@ import {
 } from "@/load.js";
 import { createToken } from "@/token.js";
 
+import { DB_RUNTIME_CODE_PRODUCTION } from "@meetploy/shared";
+
 import type {
 	DatabaseBinding,
 	QueueBinding,
@@ -16,121 +18,6 @@ import type {
 	WorkflowBinding,
 } from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
-
-// DB runtime code bundled as a constant (from runtime/db-runtime.ts)
-// This is inlined to avoid issues with import.meta.url in workerd context
-const DB_RUNTIME_CODE = `export function initializeDB(databaseId, organizationId, serviceUrl) {
-	return {
-		prepare(query) {
-			let boundParams = [];
-			return {
-				bind(...values) {
-					boundParams = values;
-					return this;
-				},
-				async run() {
-					const response = await fetch(serviceUrl, {
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({
-							databaseId,
-							organizationId,
-							method: "prepare",
-							query,
-							params: boundParams,
-						}),
-					});
-					if (!response.ok) {
-						const errorText = await response.text();
-						throw new Error(\`DB query failed: \${errorText}\`);
-					}
-					return await response.json();
-				},
-				async all() {
-					return await this.run();
-				},
-				async first(colName) {
-					const result = await this.run();
-					if (result.results.length === 0) {
-						return null;
-					}
-					const firstRow = result.results[0];
-					if (colName) {
-						return firstRow[colName] ?? null;
-					}
-					return firstRow;
-				},
-				async raw(options) {
-					const result = await this.run();
-					const rows = result.results;
-					if (rows.length === 0) {
-						return [];
-					}
-					const keys = Object.keys(rows[0]);
-					const arrayRows = rows.map((row) => keys.map((key) => row[key]));
-					if (options?.columnNames) {
-						return [keys, ...arrayRows];
-					}
-					return arrayRows;
-				},
-			};
-		},
-		async dump() {
-			const response = await fetch(serviceUrl, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					databaseId,
-					organizationId,
-					method: "dump",
-				}),
-			});
-			if (!response.ok) {
-				throw new Error(\`DB dump failed: \${response.statusText}\`);
-			}
-			return await response.arrayBuffer();
-		},
-		async batch(statements) {
-			const stmts = [];
-			for (const stmt of statements) {
-				const stmtData = stmt.__db_data;
-				if (stmtData) {
-					stmts.push(stmtData);
-				}
-			}
-			const response = await fetch(serviceUrl, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					databaseId,
-					organizationId,
-					method: "batch",
-					statements: stmts,
-				}),
-			});
-			if (!response.ok) {
-				throw new Error(\`DB batch failed: \${response.statusText}\`);
-			}
-			return await response.json();
-		},
-		async exec(query) {
-			const response = await fetch(serviceUrl, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					databaseId,
-					organizationId,
-					method: "exec",
-					query,
-				}),
-			});
-			if (!response.ok) {
-				throw new Error(\`DB exec failed: \${response.statusText}\`);
-			}
-			return await response.json();
-		},
-	};
-}`;
 
 // Queue runtime code bundled as a constant
 const QUEUE_RUNTIME_CODE = `
@@ -801,7 +688,9 @@ export default {
 
 				// Add runtime modules as needed
 				if (shouldInjectDB) {
-					modules["__ploy_runtime/db-runtime.js"] = { js: DB_RUNTIME_CODE };
+					modules["__ploy_runtime/db-runtime.js"] = {
+						js: DB_RUNTIME_CODE_PRODUCTION,
+					};
 				}
 				if (hasQueueBindings) {
 					modules["__ploy_runtime/queue-runtime.js"] = {
