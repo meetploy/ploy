@@ -93,7 +93,13 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - **@meetploy/cache** - Redis caching layer (ioredis)
 - **@meetploy/logger** - Structured logging (Pino)
 - **@meetploy/instrumentation** - OpenTelemetry instrumentation for tracing
-- **@meetploy/shared** - Shared types and utilities
+- **@meetploy/shared** - Lightweight shared utilities for all environments including workerd
+- **@meetploy/tools** - Internal utilities with heavier dependencies (Node.js only)
+
+### Package Guidelines: shared vs tools
+
+- **@meetploy/shared**: Thin utilities that work everywhere, including Cloudflare workerd. Keep dependencies minimal. Use for types, simple validation, URL utilities.
+- **@meetploy/tools**: Utilities with complex dependencies that only run in Node.js. Use for file operations, YAML parsing (ploy-config), build tools. Never import from `apps/handler` or other workerd code.
 
 ## Technology Stack
 

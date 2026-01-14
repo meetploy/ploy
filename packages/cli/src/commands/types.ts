@@ -1,19 +1,7 @@
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { writeFile, mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 
-import { parse as parseYaml } from "yaml";
-
-interface PloyConfig {
-	kind?: "nextjs" | "static" | "dynamic" | "worker";
-	build?: string;
-	out?: string;
-	base?: string;
-	monorepo?: boolean;
-	ai?: boolean;
-	db?: Record<string, string>;
-	queue?: Record<string, string>;
-	workflow?: Record<string, string>;
-}
+import { type PloyConfig, readPloyConfig } from "@meetploy/tools";
 
 interface TypesCommandOptions {
 	output?: string;
@@ -70,21 +58,6 @@ function generateEnvType(config: PloyConfig): string {
 	lines.push("");
 
 	return lines.join("\n");
-}
-
-async function readPloyConfig(directory: string): Promise<PloyConfig | null> {
-	try {
-		const ployYamlPath = join(directory, "ploy.yaml");
-		const content = await readFile(ployYamlPath, "utf-8");
-		return parseYaml(content) as PloyConfig;
-	} catch (error) {
-		if (error && typeof error === "object" && "code" in error) {
-			if (error.code === "ENOENT") {
-				return null;
-			}
-		}
-		throw error;
-	}
 }
 
 function getOutputPath(options: TypesCommandOptions): string {

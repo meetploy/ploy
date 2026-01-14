@@ -21,7 +21,5 @@
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check ."
 	},
-	"dependencies": {
-		"zod": "3.25.75"
-	}
+	"dependencies": {}
 }
