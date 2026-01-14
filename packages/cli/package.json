@@ -12,8 +12,11 @@
 	"exports": {
 		".": {
 			"types": "./dist/dev.d.ts",
-			"import": "./dist/dev.js",
-			"default": "./dist/dev.js"
+			"import": "./dist/dev.js"
+		},
+		"./cli": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
 		}
 	},
 	"module": "./dist/dev.js",
