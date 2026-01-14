@@ -1,7 +1,7 @@
 import { writeFile, mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 
-import { type PloyConfig, readPloyConfig } from "@meetploy/shared";
+import { type PloyConfig, readPloyConfig } from "@meetploy/tools";
 
 interface TypesCommandOptions {
 	output?: string;

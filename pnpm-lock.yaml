@@ -991,6 +991,9 @@ importers:
       '@meetploy/shared':
         specifier: workspace:*
         version: link:../shared
+      '@meetploy/tools':
+        specifier: workspace:*
+        version: link:../tools
 
   packages/db:
     dependencies:
@@ -1034,6 +1037,9 @@ importers:
       '@meetploy/shared':
         specifier: workspace:*
         version: link:../shared
+      '@meetploy/tools':
+        specifier: workspace:*
+        version: link:../tools
       better-sqlite3:
         specifier: ^11.8.1
         version: 11.10.0
@@ -1099,14 +1105,7 @@ importers:
         specifier: ^13.1.1
         version: 13.1.1
 
-  packages/shared:
-    dependencies:
-      yaml:
-        specifier: 2.8.1
-        version: 2.8.1
-      zod:
-        specifier: 3.25.75
-        version: 3.25.75
+  packages/shared: {}
 
   packages/start:
     dependencies:
@@ -1135,6 +1134,13 @@ importers:
       '@octokit/rest':
         specifier: 22.0.0
         version: 22.0.0
+      yaml:
+        specifier: 2.8.1
+        version: 2.8.1
+    devDependencies:
+      '@types/node':
+        specifier: ^20.12.7
+        version: 20.19.19
 
   packages/types: {}
 
@@ -15083,7 +15089,7 @@ snapshots:
       '@octokit/auth-token': 6.0.0
       '@octokit/graphql': 9.0.1
       '@octokit/request': 10.0.5
-      '@octokit/request-error': 7.0.1
+      '@octokit/request-error': 7.1.0
       '@octokit/types': 15.0.0
       before-after-hook: 4.0.0
       universal-user-agent: 7.0.3

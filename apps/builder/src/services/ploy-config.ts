@@ -4,7 +4,7 @@ import {
 	type PloyConfig,
 	type PloyConfigKind,
 	readAndValidatePloyConfig,
-} from "@meetploy/shared";
+} from "@meetploy/tools";
 
 export type { PloyConfig, PloyConfigKind };
 

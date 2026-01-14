@@ -6,7 +6,7 @@ import { promisify } from "util";
 
 import { expect } from "vitest";
 
-import { readAndValidatePloyConfig } from "../../packages/shared/src/ploy-config.js";
+import { readAndValidatePloyConfig } from "../../packages/tools/src/ploy-config.js";
 import {
 	db,
 	eq,
