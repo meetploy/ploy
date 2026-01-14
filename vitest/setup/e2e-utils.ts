@@ -401,6 +401,28 @@ export async function killRemainingProcesses(ports: number[]): Promise<void> {
 	}
 }
 
+export async function waitForPortFree(
+	port: number,
+	timeout = 10000,
+): Promise<boolean> {
+	const start = Date.now();
+	while (Date.now() - start < timeout) {
+		try {
+			const { stdout } = await execAsync(
+				`lsof -ti:${port} 2>/dev/null || echo ""`,
+			);
+			if (!stdout.trim()) {
+				return true;
+			}
+		} catch {
+			// If lsof fails, assume port is free
+			return true;
+		}
+		await new Promise((resolve) => setTimeout(resolve, 100));
+	}
+	return false;
+}
+
 export function createE2EContext(options: {
 	testSuiteName: string;
 	projectDirname: string;
@@ -439,6 +461,22 @@ export function createE2EContext(options: {
 }
 
 export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
+	// Clean up any leftover processes from previous test runs and wait for ports to be free
+	const requiredPorts = [4003, 4004, 4005, 8080];
+	console.log("Cleaning up any leftover processes from previous test runs...");
+	await killRemainingProcesses(requiredPorts);
+
+	// Wait for all ports to be free before starting services
+	for (const port of requiredPorts) {
+		const isFree = await waitForPortFree(port);
+		if (!isFree) {
+			throw new Error(
+				`Port ${port} is still in use after cleanup. Cannot start services.`,
+			);
+		}
+	}
+	console.log("All ports are free, proceeding with service startup...");
+
 	// Parse ploy.yaml to get database and queue bindings automatically
 	const ployConfig = await readAndValidatePloyConfig(ctx.projectDir);
 	if (ployConfig?.db) {
