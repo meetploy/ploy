@@ -852,6 +852,9 @@ importers:
 
   examples/nextjs-db:
     dependencies:
+      '@meetploy/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
       '@meetploy/start':
         specifier: workspace:*
         version: link:../../packages/start

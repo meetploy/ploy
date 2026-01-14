@@ -8,6 +8,7 @@
 		"start": "next start -H 0.0.0.0"
 	},
 	"dependencies": {
+		"@meetploy/cli": "workspace:*",
 		"@meetploy/start": "workspace:*",
 		"@meetploy/types": "workspace:*",
 		"next": "15.5.9",
