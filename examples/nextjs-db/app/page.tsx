@@ -1,8 +1,8 @@
 import { getPloyContext } from "@meetploy/start/nextjs";
 
-import type { D1Database } from "@meetploy/types";
-
 import { InteractiveDemo } from "./interactive-demo";
+
+import type { D1Database } from "@meetploy/types";
 
 interface User {
 	id: number;
