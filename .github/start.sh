@@ -174,9 +174,9 @@ for app in "${APPS[@]}"; do
 
   # Change to the app's dist directory, build it, and start it
   cd dist/$app
-  # dns-resolver uses HTTP_PORT instead of PORT
+  # dns-resolver uses HTTP_PORT instead of PORT, and DNS_PORT for the DNS server
   if [ "$app" == "dns-resolver" ]; then
-    HTTP_PORT="${APP_PORTS[$app]}" pnpm start &
+    HTTP_PORT="${APP_PORTS[$app]}" DNS_PORT=5353 pnpm start &
   else
     PORT="${APP_PORTS[$app]}" pnpm start &
   fi
