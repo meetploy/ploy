@@ -3,11 +3,6 @@ import { join } from "path";
 
 export type PackageManagerName = "npm" | "yarn" | "pnpm";
 
-export interface PackageManagerInfo {
-	name: PackageManagerName;
-	isPnpmWorkspace: boolean;
-}
-
 /**
  * Detects if a pnpm workspace exists in the project directory
  */

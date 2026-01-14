@@ -1,15 +1,15 @@
-import { acquireLock, releaseLock } from "@meetploy/db";
+import { acquireLock as baseAcquireLock, releaseLock } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { ensureError } from "@meetploy/shared";
 
-export { acquireLock, releaseLock, hasErrorCode } from "@meetploy/db";
+export { releaseLock, hasErrorCode } from "@meetploy/db";
 
 // Deployment timeout configuration (in minutes)
 const DEPLOYMENT_TIMEOUT_MINUTES =
 	process.env.NODE_ENV === "production" ? 10 : 2;
 
-export async function acquireDeploymentLock(key: string): Promise<boolean> {
-	return await acquireLock(key, DEPLOYMENT_TIMEOUT_MINUTES);
+export async function acquireLock(key: string): Promise<boolean> {
+	return await baseAcquireLock(key, DEPLOYMENT_TIMEOUT_MINUTES);
 }
 
 export class Semaphore {
