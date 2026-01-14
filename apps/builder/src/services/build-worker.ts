@@ -6,6 +6,12 @@ import { execStream } from "@/utils/exec-stream.js";
 
 import { DeploymentLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import {
+	getAddDevDependencyCommand,
+	getRunCommand,
+	isPnpmWorkspace,
+	type PackageManagerName,
+} from "@meetploy/tools";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
@@ -57,26 +63,17 @@ export async function setupSimpleWorkerProject(
 		);
 	}
 
-	// Add wrangler as a dev dependency
-	let isPnpmWorkspace = false;
-	if (packageManager.name === "pnpm") {
-		try {
-			await access(join(projectDir, "pnpm-workspace.yaml"));
-			isPnpmWorkspace = true;
-			logger.debug("Detected pnpm workspace");
-		} catch {
-			// Not a pnpm workspace
-		}
+	const isWorkspace =
+		packageManager.name === "pnpm" && (await isPnpmWorkspace(projectDir));
+	if (isWorkspace) {
+		logger.debug("Detected pnpm workspace");
 	}
 
-	const addCommand =
-		packageManager.name === "npm"
-			? "npm install --save-dev wrangler@4.53.0"
-			: packageManager.name === "yarn"
-				? "yarn add -D wrangler@4.53.0"
-				: isPnpmWorkspace
-					? "pnpm add -w -D wrangler@4.53.0"
-					: "pnpm add -D wrangler@4.53.0";
+	const addCommand = getAddDevDependencyCommand(
+		packageManager.name as PackageManagerName,
+		["wrangler@4.53.0"],
+		isWorkspace,
+	);
 
 	if (deploymentId) {
 		await addLogEntry(
@@ -88,7 +85,7 @@ export async function setupSimpleWorkerProject(
 
 	logger.info("Adding wrangler", {
 		packageManager: packageManager.name,
-		isPnpmWorkspace,
+		isWorkspace,
 	});
 
 	const addStartTime = Date.now();
@@ -169,13 +166,10 @@ export async function buildSimpleWorker(
 		}
 	}
 
-	// Run wrangler build to bundle the worker
-	const wranglerBuildCommand =
-		packageManager.name === "npm"
-			? "npx wrangler build"
-			: packageManager.name === "yarn"
-				? "yarn wrangler build"
-				: "pnpm wrangler build";
+	const wranglerBuildCommand = getRunCommand(
+		packageManager.name as PackageManagerName,
+		"wrangler build",
+	);
 
 	if (deploymentId) {
 		await addLogEntry(
