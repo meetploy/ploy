@@ -40,4 +40,9 @@ export type {
 	PloyDevConfig,
 	CfProperties,
 	PloyExecutionContext,
+	// D1 types for convenience
+	D1Database,
+	D1PreparedStatement,
+	D1Result,
+	D1ResultMeta,
 } from "./types.js";

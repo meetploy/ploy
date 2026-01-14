@@ -2,8 +2,6 @@ import { getPloyContext } from "@meetploy/start/nextjs";
 
 import { InteractiveDemo } from "./interactive-demo";
 
-import type { D1Database } from "@meetploy/types";
-
 interface User {
 	id: number;
 	name: string;
@@ -14,7 +12,7 @@ interface User {
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-	const { env } = getPloyContext<{ DB: D1Database }>();
+	const { env } = getPloyContext();
 
 	let users: User[] = [];
 	let error: string | null = null;

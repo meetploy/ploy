@@ -2,8 +2,6 @@ import { NextResponse } from "next/server";
 
 import { getPloyContext } from "@meetploy/start/nextjs";
 
-import type { D1Database } from "@meetploy/types";
-
 interface User {
 	id: number;
 	name: string;
@@ -12,7 +10,7 @@ interface User {
 }
 
 export async function GET() {
-	const { env } = getPloyContext<{ DB: D1Database }>();
+	const { env } = getPloyContext();
 
 	try {
 		const result = await env.DB.prepare("SELECT * FROM users").all<User>();
@@ -34,7 +32,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-	const { env } = getPloyContext<{ DB: D1Database }>();
+	const { env } = getPloyContext();
 
 	try {
 		const body = (await request.json()) as { name?: string; email?: string };

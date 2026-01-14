@@ -2,10 +2,8 @@ import { NextResponse } from "next/server";
 
 import { getPloyContext } from "@meetploy/start/nextjs";
 
-import type { D1Database } from "@meetploy/types";
-
 export async function GET() {
-	const { env } = getPloyContext<{ DB: D1Database }>();
+	const { env } = getPloyContext();
 
 	try {
 		// Create the users table if it doesn't exist

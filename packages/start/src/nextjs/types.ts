@@ -2,7 +2,18 @@
  * Types for Ploy Next.js context integration.
  */
 
-import type { D1Database } from "@meetploy/types";
+import type {
+	D1Database as D1DatabaseType,
+	D1PreparedStatement as D1PreparedStatementType,
+	D1Result as D1ResultType,
+	D1ResultMeta as D1ResultMetaType,
+} from "@meetploy/types";
+
+// Re-export D1 types for convenience
+export type D1Database = D1DatabaseType;
+export type D1PreparedStatement = D1PreparedStatementType;
+export type D1Result<T = unknown> = D1ResultType<T>;
+export type D1ResultMeta = D1ResultMetaType;
 
 /**
  * Cloudflare request properties (cf object).
@@ -42,21 +53,32 @@ export interface PloyContext<TEnv = PloyEnv> {
 }
 
 /**
- * Default environment with common Ploy bindings.
- * Users can extend this via module augmentation.
+ * Environment bindings for Ploy applications.
+ *
+ * Extend this interface via module augmentation to get type-safe bindings:
  *
  * @example
  * ```typescript
- * // env.d.ts
+ * // env.d.ts in your project root
+ * import type { D1Database } from "@meetploy/types";
+ *
  * declare module "@meetploy/start/nextjs" {
  *   interface PloyEnv {
  *     DB: D1Database;
+ *     // Add other bindings as needed
  *   }
  * }
  * ```
+ *
+ * Then use without generic parameter:
+ * ```typescript
+ * const { env } = getPloyContext();
+ * const result = await env.DB.prepare("SELECT * FROM users").all();
+ * ```
  */
 export interface PloyEnv {
-	[key: string]: D1Database | unknown;
+	// Index signature allows dynamic access while supporting module augmentation
+	[key: string]: unknown;
 }
 
 /**

@@ -21,9 +21,23 @@ const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
  * In production, the context is set by the Ploy handler wrapper.
  * In development, call initPloyForDev() in your next.config to set up context.
  *
+ * For type-safe bindings, extend the PloyEnv interface via module augmentation:
+ *
  * @example
  * ```typescript
- * // In a Server Component or API route
+ * // env.d.ts
+ * import type { D1Database } from "@meetploy/types";
+ *
+ * declare module "@meetploy/start/nextjs" {
+ *   interface PloyEnv {
+ *     DB: D1Database;
+ *   }
+ * }
+ * ```
+ *
+ * @example
+ * ```typescript
+ * // In a Server Component or API route - no generic needed!
  * import { getPloyContext } from "@meetploy/start/nextjs";
  *
  * export default async function Page() {
@@ -39,26 +53,22 @@ const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
  * const { env } = await getPloyContext({ async: true });
  * ```
  */
-export function getPloyContext<TEnv = Record<string, unknown>>(options: {
-	async: true;
-}): Promise<PloyContext<TEnv>>;
-export function getPloyContext<TEnv = Record<string, unknown>>(
+export function getPloyContext(options: { async: true }): Promise<PloyContext>;
+export function getPloyContext(options?: GetPloyContextOptions): PloyContext;
+export function getPloyContext(
 	options?: GetPloyContextOptions,
-): PloyContext<TEnv>;
-export function getPloyContext<TEnv = Record<string, unknown>>(
-	options?: GetPloyContextOptions,
-): PloyContext<TEnv> | Promise<PloyContext<TEnv>> {
+): PloyContext | Promise<PloyContext> {
 	// Try AsyncLocalStorage first (production runtime)
-	const alsContext = (
-		globalThis as unknown as Record<symbol, PloyContext<TEnv>>
-	)[PLOY_CONTEXT_SYMBOL];
+	const alsContext = (globalThis as unknown as Record<symbol, PloyContext>)[
+		PLOY_CONTEXT_SYMBOL
+	];
 	if (alsContext) {
 		return options?.async ? Promise.resolve(alsContext) : alsContext;
 	}
 
 	// Fallback to dev context (set by initPloyForDev)
 	const devContext = (
-		globalThis as unknown as Record<string, PloyContext<TEnv> | undefined>
+		globalThis as unknown as Record<string, PloyContext | undefined>
 	).__PLOY_DEV_CONTEXT__;
 	if (devContext) {
 		return options?.async ? Promise.resolve(devContext) : devContext;
@@ -67,7 +77,7 @@ export function getPloyContext<TEnv = Record<string, unknown>>(
 	// If async mode, return empty context (for SSG where bindings aren't available)
 	if (options?.async) {
 		return Promise.resolve({
-			env: {} as TEnv,
+			env: {},
 			cf: undefined,
 			ctx: undefined,
 		});
