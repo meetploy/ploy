@@ -52,6 +52,12 @@ export function createDashboardRoutes(
 	const dashboardDistPath = findDashboardDistPath();
 	const hasDashboard = dashboardDistPath !== null;
 
+	// Helper to get the resource name (database ID) from a binding name
+	// The config maps binding names (e.g., "DB") to resource names (e.g., "default")
+	function getDbResourceName(bindingName: string): string | null {
+		return config.db?.[bindingName] ?? null;
+	}
+
 	// API: Get config (bindings)
 	app.get("/api/config", (c) => {
 		return c.json({
@@ -64,6 +70,12 @@ export function createDashboardRoutes(
 	// Database API routes
 	app.post("/api/db/:binding/query", async (c) => {
 		const binding = c.req.param("binding");
+		const resourceName = getDbResourceName(binding);
+
+		if (!resourceName) {
+			return c.json({ error: `Database binding '${binding}' not found` }, 404);
+		}
+
 		const body = await c.req.json();
 		const { query } = body as { query: string };
 
@@ -72,7 +84,7 @@ export function createDashboardRoutes(
 		}
 
 		try {
-			const db = dbManager.getD1Database(binding);
+			const db = dbManager.getD1Database(resourceName);
 			const startTime = Date.now();
 			const stmt = db.prepare(query);
 			const isSelect = query.trim().toUpperCase().startsWith("SELECT");
@@ -112,9 +124,14 @@ export function createDashboardRoutes(
 
 	app.get("/api/db/:binding/tables", (c) => {
 		const binding = c.req.param("binding");
+		const resourceName = getDbResourceName(binding);
+
+		if (!resourceName) {
+			return c.json({ error: `Database binding '${binding}' not found` }, 404);
+		}
 
 		try {
-			const db = dbManager.getD1Database(binding);
+			const db = dbManager.getD1Database(resourceName);
 			const tables = db
 				.prepare(
 					`SELECT name FROM sqlite_master
@@ -134,12 +151,18 @@ export function createDashboardRoutes(
 
 	app.get("/api/db/:binding/tables/:tableName", (c) => {
 		const binding = c.req.param("binding");
+		const resourceName = getDbResourceName(binding);
+
+		if (!resourceName) {
+			return c.json({ error: `Database binding '${binding}' not found` }, 404);
+		}
+
 		const tableName = c.req.param("tableName");
 		const limit = parseInt(c.req.query("limit") || "50", 10);
 		const offset = parseInt(c.req.query("offset") || "0", 10);
 
 		try {
-			const db = dbManager.getD1Database(binding);
+			const db = dbManager.getD1Database(resourceName);
 
 			// Get columns
 			const columnsResult = db
@@ -171,9 +194,14 @@ export function createDashboardRoutes(
 
 	app.get("/api/db/:binding/schema", (c) => {
 		const binding = c.req.param("binding");
+		const resourceName = getDbResourceName(binding);
+
+		if (!resourceName) {
+			return c.json({ error: `Database binding '${binding}' not found` }, 404);
+		}
 
 		try {
-			const db = dbManager.getD1Database(binding);
+			const db = dbManager.getD1Database(resourceName);
 
 			// Get all tables
 			const tablesResult = db
