@@ -3,13 +3,16 @@
 import {
 	AlertCircle,
 	Ban,
+	BarChart3,
 	CheckCircle2,
 	ChevronRight,
 	Clock,
+	Database,
 	ExternalLink,
 	GitBranch,
 	GitCommit,
 	Globe,
+	History,
 	Loader2,
 	MailWarning,
 	Play,
@@ -375,12 +378,162 @@ export function DatabaseDemo() {
 		{ id: 5, name: "Eve Davis", email: "eve@example.com", active: true },
 	];
 
+	const topQueries = [
+		{
+			query: "SELECT * FROM users WHERE active = ?",
+			calls: 12453,
+			avgTime: "2.3ms",
+			rowsRead: 45231,
+		},
+		{
+			query: "SELECT * FROM orders WHERE user_id = ?",
+			calls: 8721,
+			avgTime: "4.1ms",
+			rowsRead: 89234,
+		},
+		{
+			query: "INSERT INTO sessions (user_id, token) VALUES (?, ?)",
+			calls: 5432,
+			avgTime: "1.2ms",
+			rowsRead: 0,
+		},
+		{
+			query: "SELECT p.*, c.name FROM products p JOIN categories c...",
+			calls: 3211,
+			avgTime: "8.7ms",
+			rowsRead: 156432,
+		},
+		{
+			query: "UPDATE users SET last_login = ? WHERE id = ?",
+			calls: 2145,
+			avgTime: "1.8ms",
+			rowsRead: 2145,
+		},
+	];
+
+	const backups = [
+		{
+			id: "snap_a1b2c3",
+			type: "Scheduled",
+			size: "24.5 MB",
+			createdAt: "2024-01-15 10:00:00",
+			status: "completed",
+		},
+		{
+			id: "snap_d4e5f6",
+			type: "Scheduled",
+			size: "24.3 MB",
+			createdAt: "2024-01-15 06:00:00",
+			status: "completed",
+		},
+		{
+			id: "snap_g7h8i9",
+			type: "Manual",
+			size: "24.1 MB",
+			createdAt: "2024-01-14 15:32:00",
+			status: "completed",
+		},
+		{
+			id: "snap_j0k1l2",
+			type: "Scheduled",
+			size: "23.8 MB",
+			createdAt: "2024-01-14 10:00:00",
+			status: "completed",
+		},
+	];
+
 	return (
-		<Tabs defaultValue="query">
+		<Tabs defaultValue="insights">
 			<TabsList>
+				<TabsTrigger value="insights">Insights</TabsTrigger>
 				<TabsTrigger value="query">SQL Editor</TabsTrigger>
 				<TabsTrigger value="tables">Tables</TabsTrigger>
+				<TabsTrigger value="backups">Backups</TabsTrigger>
 			</TabsList>
+
+			<TabsContent value="insights" className="mt-4 space-y-4">
+				<div className="grid gap-4 md:grid-cols-4">
+					<Card>
+						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+							<CardTitle className="text-sm font-medium">
+								Total Queries
+							</CardTitle>
+							<BarChart3 className="h-4 w-4 text-muted-foreground" />
+						</CardHeader>
+						<CardContent>
+							<div className="text-2xl font-bold">31,962</div>
+							<p className="text-xs text-muted-foreground">Last 24 hours</p>
+						</CardContent>
+					</Card>
+					<Card>
+						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+							<CardTitle className="text-sm font-medium">
+								Avg Exec Time
+							</CardTitle>
+							<Clock className="h-4 w-4 text-muted-foreground" />
+						</CardHeader>
+						<CardContent>
+							<div className="text-2xl font-bold">3.2ms</div>
+							<p className="text-xs text-muted-foreground">P95: 12ms</p>
+						</CardContent>
+					</Card>
+					<Card>
+						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+							<CardTitle className="text-sm font-medium">Rows Read</CardTitle>
+							<Database className="h-4 w-4 text-muted-foreground" />
+						</CardHeader>
+						<CardContent>
+							<div className="text-2xl font-bold">293K</div>
+							<p className="text-xs text-muted-foreground">Last 24 hours</p>
+						</CardContent>
+					</Card>
+					<Card>
+						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+							<CardTitle className="text-sm font-medium">
+								Rows Written
+							</CardTitle>
+							<Database className="h-4 w-4 text-muted-foreground" />
+						</CardHeader>
+						<CardContent>
+							<div className="text-2xl font-bold">7,621</div>
+							<p className="text-xs text-muted-foreground">Last 24 hours</p>
+						</CardContent>
+					</Card>
+				</div>
+
+				<Card>
+					<CardHeader>
+						<CardTitle>Top Queries by Execution Time</CardTitle>
+						<CardDescription>
+							Most expensive queries in the last 24 hours
+						</CardDescription>
+					</CardHeader>
+					<CardContent>
+						<Table>
+							<TableHeader>
+								<TableRow>
+									<TableHead>Query</TableHead>
+									<TableHead>Calls</TableHead>
+									<TableHead>Avg Time</TableHead>
+									<TableHead>Rows Read</TableHead>
+								</TableRow>
+							</TableHeader>
+							<TableBody>
+								{topQueries.map((q, i) => (
+									<TableRow key={i}>
+										<TableCell className="font-mono text-xs max-w-[300px] truncate">
+											{q.query}
+										</TableCell>
+										<TableCell>{q.calls.toLocaleString()}</TableCell>
+										<TableCell>{q.avgTime}</TableCell>
+										<TableCell>{q.rowsRead.toLocaleString()}</TableCell>
+									</TableRow>
+								))}
+							</TableBody>
+						</Table>
+					</CardContent>
+				</Card>
+			</TabsContent>
 
 			<TabsContent value="query" className="mt-4 space-y-4">
 				<Card>
@@ -522,6 +675,110 @@ export function DatabaseDemo() {
 						</CardContent>
 					</Card>
 				</div>
+			</TabsContent>
+
+			<TabsContent value="backups" className="mt-4 space-y-4">
+				<div className="grid gap-4 md:grid-cols-3">
+					<Card>
+						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+							<CardTitle className="text-sm font-medium">
+								Latest Backup
+							</CardTitle>
+							<CheckCircle2 className="h-4 w-4 text-green-500" />
+						</CardHeader>
+						<CardContent>
+							<div className="text-2xl font-bold">4 hours ago</div>
+							<p className="text-xs text-muted-foreground">
+								Next backup in 2 hours
+							</p>
+						</CardContent>
+					</Card>
+					<Card>
+						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+							<CardTitle className="text-sm font-medium">Total Size</CardTitle>
+							<Database className="h-4 w-4 text-muted-foreground" />
+						</CardHeader>
+						<CardContent>
+							<div className="text-2xl font-bold">96.7 MB</div>
+							<p className="text-xs text-muted-foreground">4 snapshots</p>
+						</CardContent>
+					</Card>
+					<Card>
+						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+							<CardTitle className="text-sm font-medium">
+								Retention Period
+							</CardTitle>
+							<History className="h-4 w-4 text-muted-foreground" />
+						</CardHeader>
+						<CardContent>
+							<div className="text-2xl font-bold">7 days</div>
+							<p className="text-xs text-muted-foreground">
+								Point-in-time recovery
+							</p>
+						</CardContent>
+					</Card>
+				</div>
+
+				<Card>
+					<CardHeader>
+						<div className="flex items-center justify-between">
+							<div>
+								<CardTitle>Snapshots</CardTitle>
+								<CardDescription>
+									Database backups for point-in-time recovery
+								</CardDescription>
+							</div>
+							<Button variant="outline" size="sm" disabled>
+								<History className="mr-2 h-4 w-4" />
+								Create Snapshot
+							</Button>
+						</div>
+					</CardHeader>
+					<CardContent>
+						<Table>
+							<TableHeader>
+								<TableRow>
+									<TableHead>ID</TableHead>
+									<TableHead>Type</TableHead>
+									<TableHead>Size</TableHead>
+									<TableHead>Created</TableHead>
+									<TableHead>Status</TableHead>
+									<TableHead />
+								</TableRow>
+							</TableHeader>
+							<TableBody>
+								{backups.map((backup) => (
+									<TableRow key={backup.id}>
+										<TableCell className="font-mono text-xs">
+											{backup.id}
+										</TableCell>
+										<TableCell>
+											<Badge variant="secondary">{backup.type}</Badge>
+										</TableCell>
+										<TableCell>{backup.size}</TableCell>
+										<TableCell className="text-sm text-muted-foreground">
+											{backup.createdAt}
+										</TableCell>
+										<TableCell>
+											<Badge
+												variant="outline"
+												className="gap-1 border-green-500 text-green-500"
+											>
+												<CheckCircle2 className="h-3 w-3" />
+												Completed
+											</Badge>
+										</TableCell>
+										<TableCell>
+											<Button variant="ghost" size="sm" disabled>
+												Restore
+											</Button>
+										</TableCell>
+									</TableRow>
+								))}
+							</TableBody>
+						</Table>
+					</CardContent>
+				</Card>
 			</TabsContent>
 		</Tabs>
 	);

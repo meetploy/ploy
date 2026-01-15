@@ -923,6 +923,44 @@ export const dbUsageLog = pgTable(
 	],
 );
 
+// Query insights aggregates for analytics dashboard
+export const queryInsightsAggregate = pgTable(
+	"query_insights_aggregate",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		databaseId: text()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		queryHash: text().notNull(),
+		queryText: text().notNull(),
+		queryType: text().notNull(),
+		periodStart: timestamp().notNull(),
+		periodType: text().notNull(),
+		totalCalls: integer().notNull().default(0),
+		totalDurationMs: real().notNull().default(0),
+		avgDurationMs: real().notNull().default(0),
+		maxDurationMs: real().notNull().default(0),
+		totalRowsRead: integer().notNull().default(0),
+		totalRowsWritten: integer().notNull().default(0),
+	},
+	(table) => [
+		index("query_insights_agg_db_idx").on(table.databaseId),
+		index("query_insights_agg_period_idx").on(table.periodStart),
+		index("query_insights_agg_db_period_type_idx").on(
+			table.databaseId,
+			table.periodType,
+			table.periodStart,
+		),
+		index("query_insights_agg_db_hash_period_idx").on(
+			table.databaseId,
+			table.queryHash,
+			table.periodType,
+			table.periodStart,
+		),
+	],
+);
+
 // Queue resource (organization-scoped)
 export const queue = pgTable(
 	"queue",

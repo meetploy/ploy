@@ -5,6 +5,7 @@ import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useMemo, useCallback } from "react";
 
 import { BackupTab } from "@/app/dashboard/[orgId]/[projectId]/database/_components/backup/backup-tab";
+import { InsightsTab } from "@/app/dashboard/[orgId]/[projectId]/database/_components/insights/insights-tab";
 import { SqlEditor } from "@/app/dashboard/[orgId]/[projectId]/database/_components/sql-editor";
 import { TableBrowser } from "@/app/dashboard/[orgId]/[projectId]/database/_components/table-browser";
 import { useDatabaseQueryParams } from "@/hooks/use-database-query-params";
@@ -318,10 +319,19 @@ export default function OrganizationDatabases() {
 				{selectedDatabaseId && selectedOrganization && (
 					<Tabs value={activeTab} onValueChange={setActiveTab}>
 						<TabsList>
+							<TabsTrigger value="insights">Insights</TabsTrigger>
 							<TabsTrigger value="query">SQL Editor</TabsTrigger>
 							<TabsTrigger value="tables">Tables</TabsTrigger>
 							<TabsTrigger value="backups">Backups</TabsTrigger>
 						</TabsList>
+
+						<TabsContent value="insights" className="mt-4">
+							<InsightsTab
+								orgId={selectedOrganization.id}
+								databaseId={selectedDatabaseId}
+								organizationPlan={selectedOrganization.plan || "free"}
+							/>
+						</TabsContent>
 
 						<TabsContent value="query" className="mt-4">
 							<SqlEditor
