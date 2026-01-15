@@ -324,7 +324,7 @@ export default async function Image({
 							color: "#71717a",
 						}}
 					>
-						ploy.cloud
+						meetploy.com
 					</span>
 				</div>
 			</div>
