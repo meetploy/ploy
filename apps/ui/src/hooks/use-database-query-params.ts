@@ -32,7 +32,7 @@ export function useDatabaseQueryParams<T extends { id: string }>({
 	// Tab state
 	const tabParam = searchParams.get("tab");
 	const activeTab =
-		tabParam && ["query", "tables", "backups"].includes(tabParam)
+		tabParam && ["query", "tables", "insights", "backups"].includes(tabParam)
 			? tabParam
 			: "query";
 

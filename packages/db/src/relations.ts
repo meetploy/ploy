@@ -243,6 +243,16 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.database.id,
 			to: r.databaseRestore.databaseId,
 		}),
+		queryInsights: r.many.queryInsightsAggregate({
+			from: r.database.id,
+			to: r.queryInsightsAggregate.databaseId,
+		}),
+	},
+	queryInsightsAggregate: {
+		database: r.one.database({
+			from: r.queryInsightsAggregate.databaseId,
+			to: r.database.id,
+		}),
 	},
 	projectDatabaseBinding: {
 		project: r.one.project({

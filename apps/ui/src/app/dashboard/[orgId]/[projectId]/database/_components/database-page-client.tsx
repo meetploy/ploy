@@ -16,6 +16,7 @@ import {
 } from "@/lib/components/tabs";
 
 import { BackupTab } from "./backup/backup-tab";
+import { InsightsTab } from "./insights/insights-tab";
 import { SqlEditor } from "./sql-editor";
 import { TableBrowser } from "./table-browser";
 
@@ -96,6 +97,7 @@ export function DatabasePageClient({
 					<TabsList>
 						<TabsTrigger value="query">SQL Editor</TabsTrigger>
 						<TabsTrigger value="tables">Tables</TabsTrigger>
+						<TabsTrigger value="insights">Insights</TabsTrigger>
 						<TabsTrigger value="backups">Backups</TabsTrigger>
 					</TabsList>
 
@@ -118,6 +120,16 @@ export function DatabasePageClient({
 								bindingName={currentBinding.bindingName}
 								selectedTable={selectedTable}
 								onSelectTable={setSelectedTable}
+							/>
+						)}
+					</TabsContent>
+
+					<TabsContent value="insights" className="mt-4">
+						{currentBinding && (
+							<InsightsTab
+								orgId={orgId}
+								databaseId={currentBinding.databaseId}
+								organizationPlan={organizationPlan}
 							/>
 						)}
 					</TabsContent>
