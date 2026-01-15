@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
 import { buildCommand, parseBuildArgs } from "./commands/build.js";
 import { typesCommand, parseTypesArgs } from "./commands/types.js";
 
@@ -21,6 +25,7 @@ function parseDevArgs(args: string[]): {
 	config?: string;
 	watch: boolean;
 	verbose: boolean;
+	dashboardPort?: number;
 } {
 	const options = {
 		port: undefined as number | undefined,
@@ -28,6 +33,7 @@ function parseDevArgs(args: string[]): {
 		config: undefined as string | undefined,
 		watch: true,
 		verbose: false,
+		dashboardPort: undefined as number | undefined,
 	};
 
 	for (let i = 0; i < args.length; i++) {
@@ -46,23 +52,178 @@ function parseDevArgs(args: string[]): {
 			options.watch = false;
 		} else if (arg === "-v" || arg === "--verbose") {
 			options.verbose = true;
+		} else if (arg === "--dashboard-port") {
+			const value = args[++i];
+			if (value) {
+				options.dashboardPort = parseInt(value, 10);
+			}
 		}
 	}
 
 	return options;
 }
 
-if (command === "dev") {
-	const options = parseDevArgs(args.slice(1));
+/**
+ * Detect if the project is a Next.js project by checking:
+ * 1. ploy.yaml has kind: nextjs
+ * 2. next.config.* file exists
+ */
+async function isNextJsProject(
+	projectDir: string,
+	configPath?: string,
+): Promise<boolean> {
+	// Check ploy.yaml for kind: nextjs
+	const { readPloyConfig } = await import("@meetploy/tools");
+	try {
+		const config = await readPloyConfig(projectDir, configPath);
+		if (config?.kind === "nextjs") {
+			return true;
+		}
+	} catch {
+		// Config might not exist, continue checking for next.config
+	}
 
-	const { startEmulator } = await import("@meetploy/emulator");
-	await startEmulator({
-		port: options.port,
-		host: options.host,
+	// Check for next.config.* files
+	const nextConfigFiles = [
+		"next.config.ts",
+		"next.config.js",
+		"next.config.mts",
+		"next.config.mjs",
+	];
+
+	for (const file of nextConfigFiles) {
+		if (existsSync(join(projectDir, file))) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Find the next binary in node_modules/.bin
+ */
+function findNextBinary(projectDir: string): string {
+	const possiblePaths = [
+		join(projectDir, "node_modules", ".bin", "next"),
+		"npx next",
+	];
+
+	for (const p of possiblePaths) {
+		if (p.includes("npx") || existsSync(p)) {
+			return p;
+		}
+	}
+
+	return "npx next";
+}
+
+/**
+ * Start Next.js dev server along with the Ploy dashboard
+ */
+async function startNextJsDev(options: {
+	port?: number;
+	host?: string;
+	config?: string;
+	verbose: boolean;
+	dashboardPort?: number;
+}): Promise<void> {
+	const projectDir = process.cwd();
+	const nextPort = options.port ?? 3000;
+	const dashboardPort = options.dashboardPort ?? nextPort + 1000;
+
+	// Start the dashboard/mock server
+	const { startDevDashboard } = await import("@meetploy/emulator");
+	const dashboard = await startDevDashboard({
 		configPath: options.config,
-		watch: options.watch,
+		port: dashboardPort,
 		verbose: options.verbose,
 	});
+
+	console.log(
+		`\n  Ploy Dashboard: http://${options.host ?? "localhost"}:${dashboard.port}`,
+	);
+
+	// Start next dev
+	const nextBin = findNextBinary(projectDir);
+	const nextArgs = ["dev", "-p", String(nextPort)];
+
+	if (options.host) {
+		nextArgs.push("-H", options.host);
+	}
+
+	console.log(`  Starting Next.js dev server...`);
+
+	let nextProcess: ChildProcess;
+
+	if (nextBin.includes("npx")) {
+		nextProcess = spawn("npx", ["next", ...nextArgs], {
+			cwd: projectDir,
+			stdio: "inherit",
+			shell: true,
+			env: {
+				...process.env,
+				// Set environment variable so initPloyForDev knows the mock server URL
+				PLOY_MOCK_SERVER_URL: `http://localhost:${dashboard.port}`,
+			},
+		});
+	} else {
+		nextProcess = spawn(nextBin, nextArgs, {
+			cwd: projectDir,
+			stdio: "inherit",
+			shell: true,
+			env: {
+				...process.env,
+				PLOY_MOCK_SERVER_URL: `http://localhost:${dashboard.port}`,
+			},
+		});
+	}
+
+	// Handle process lifecycle
+	const cleanup = async () => {
+		console.log("\nShutting down...");
+		nextProcess.kill("SIGTERM");
+		await dashboard.close();
+		process.exit(0);
+	};
+
+	process.on("SIGINT", cleanup);
+	process.on("SIGTERM", cleanup);
+
+	nextProcess.on("exit", async (code) => {
+		await dashboard.close();
+		process.exit(code ?? 0);
+	});
+}
+
+if (command === "dev") {
+	const options = parseDevArgs(args.slice(1));
+	const projectDir = process.cwd();
+
+	// Check if this is a Next.js project
+	const isNextJs = await isNextJsProject(projectDir, options.config);
+
+	if (isNextJs) {
+		// Run next dev with dashboard
+		await startNextJsDev({
+			port: options.port,
+			host: options.host,
+			config: options.config,
+			verbose: options.verbose,
+			dashboardPort: options.dashboardPort,
+		});
+	} else {
+		// Run the standard emulator for worker projects
+		const { startEmulator } = await import("@meetploy/emulator");
+		await startEmulator({
+			port: options.port,
+			host: options.host,
+			configPath: options.config,
+			watch: options.watch,
+			verbose: options.verbose,
+			dashboardPort: options.dashboardPort,
+		});
+	}
 } else if (command === "types") {
 	const options = parseTypesArgs(args.slice(1));
 	await typesCommand(options);
