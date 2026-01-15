@@ -1,7 +1,7 @@
 import { Decimal } from "decimal.js";
 
 import {
-	processD1UsageBilling,
+	processDBUsageBilling,
 	processInternalUsageBilling,
 	processProjectBillingBatch,
 } from "@/services/billing-processor.js";
@@ -19,7 +19,7 @@ export async function processBillingJob(): Promise<void> {
 		requestLogsProcessed: 0,
 		liveLogsProcessed: 0,
 		internalUsageLogsProcessed: 0,
-		d1UsageLogsProcessed: 0,
+		dbUsageLogsProcessed: 0,
 		totalCreditsDeducted: "0",
 		organizationsUpdated: 0,
 	};
@@ -106,39 +106,39 @@ export async function processBillingJob(): Promise<void> {
 		}
 	}
 
-	// Process D1 usage billing
-	let hasMoreD1Usage = true;
+	// Process DB usage billing
+	let hasMoreDBUsage = true;
 
-	while (hasMoreD1Usage) {
-		const orgWithD1Usage = await findOrganizationWithUnprocessedD1Usage();
+	while (hasMoreDBUsage) {
+		const orgWithDBUsage = await findOrganizationWithUnprocessedDBUsage();
 
-		if (!orgWithD1Usage) {
-			hasMoreD1Usage = false;
+		if (!orgWithDBUsage) {
+			hasMoreDBUsage = false;
 			break;
 		}
 
 		try {
-			const d1Stats = await processD1UsageBilling(
-				orgWithD1Usage.organizationId,
+			const dbStats = await processDBUsageBilling(
+				orgWithDBUsage.organizationId,
 				BATCH_SIZE,
 			);
 
-			stats.d1UsageLogsProcessed += d1Stats.d1UsageLogsProcessed;
+			stats.dbUsageLogsProcessed += dbStats.dbUsageLogsProcessed;
 			stats.totalCreditsDeducted = new Decimal(stats.totalCreditsDeducted)
-				.plus(d1Stats.creditsDeducted)
+				.plus(dbStats.creditsDeducted)
 				.toString();
 
-			if (d1Stats.organizationUpdated) {
+			if (dbStats.organizationUpdated) {
 				stats.organizationsUpdated += 1;
 			}
 
-			logger.info("Processed D1 usage billing for organization", {
-				organizationId: orgWithD1Usage.organizationId,
-				...d1Stats,
+			logger.info("Processed DB usage billing for organization", {
+				organizationId: orgWithDBUsage.organizationId,
+				...dbStats,
 			});
 		} catch (error) {
 			logger.error(
-				`Failed to process D1 usage billing for organization ${orgWithD1Usage.organizationId}`,
+				`Failed to process DB usage billing for organization ${orgWithDBUsage.organizationId}`,
 				error instanceof Error ? error : new Error(String(error)),
 			);
 		}
@@ -147,7 +147,7 @@ export async function processBillingJob(): Promise<void> {
 	if (
 		stats.projectsProcessed > 0 ||
 		stats.internalUsageLogsProcessed > 0 ||
-		stats.d1UsageLogsProcessed > 0
+		stats.dbUsageLogsProcessed > 0
 	) {
 		logger.info("Billing job cycle completed", stats);
 	}
@@ -218,10 +218,10 @@ async function findOrganizationWithUnprocessedInternalUsage(): Promise<{
 	return null;
 }
 
-async function findOrganizationWithUnprocessedD1Usage(): Promise<{
+async function findOrganizationWithUnprocessedDBUsage(): Promise<{
 	organizationId: string;
 } | null> {
-	const result = await db.query.d1UsageLog.findFirst({
+	const result = await db.query.dbUsageLog.findFirst({
 		where: {
 			processedAt: { isNull: true },
 		},
