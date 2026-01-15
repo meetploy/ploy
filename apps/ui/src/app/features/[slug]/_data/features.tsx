@@ -1,4 +1,5 @@
 import {
+	BarChart3,
 	Bot,
 	CheckCircle2,
 	Clock,
@@ -8,6 +9,7 @@ import {
 	GitBranch,
 	GitPullRequest,
 	Globe,
+	History,
 	ListTodo,
 	MailWarning,
 	Play,
@@ -189,10 +191,22 @@ export const featureData: Record<string, FeatureInfo> = {
 		title: "Database",
 		tagline: "Managed SQLite at the edge",
 		description:
-			"Managed SQLite databases that live close to your code. Use the built-in SQL editor to query your data, browse tables, and even generate queries with AI assistance.",
+			"Managed SQLite databases that live close to your code. Use the built-in SQL editor to query your data, browse tables, track query performance with SQL Insights, and restore from automated backups.",
 		demoTitle: "Database Explorer",
 		icon: <Database className="h-10 w-10 text-purple-500" />,
 		highlights: [
+			{
+				icon: <BarChart3 className="h-5 w-5 text-purple-500" />,
+				title: "SQL Insights",
+				description:
+					"Track query performance, identify slow queries, and optimize your database.",
+			},
+			{
+				icon: <History className="h-5 w-5 text-purple-500" />,
+				title: "Automated Backups",
+				description:
+					"Point-in-time recovery and scheduled snapshots for data protection.",
+			},
 			{
 				icon: <Table className="h-5 w-5 text-purple-500" />,
 				title: "Table Browser",
