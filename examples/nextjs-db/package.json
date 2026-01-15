@@ -4,7 +4,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "next build && mkdir -p .next/standalone/examples/nextjs-db/.next/static && cp -r .next/static .next/standalone/examples/nextjs-db/.next/ && test -d public && cp -r public .next/standalone/examples/nextjs-db/ || true",
+		"build": "tsc --noEmit && next build && mkdir -p .next/standalone/examples/nextjs-db/.next/static && cp -r .next/static .next/standalone/examples/nextjs-db/.next/ && test -d public && cp -r public .next/standalone/examples/nextjs-db/ || true",
 		"start": "next start -H 0.0.0.0",
 		"types": "ploy types"
 	},
