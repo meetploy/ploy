@@ -42,6 +42,11 @@
 		"format": {
 			"cache": false
 		},
-		"test": {}
+		"test": {},
+		"types": {
+			"dependsOn": ["^build"],
+			"inputs": ["ploy.yaml"],
+			"outputs": ["env.d.ts"]
+		}
 	}
 }

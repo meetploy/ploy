@@ -7,8 +7,8 @@
 		"strict": true,
 		"skipLibCheck": true,
 		"esModuleInterop": true,
-		"types": ["./env.d.ts", "@meetploy/types"]
+		"types": ["@meetploy/types"]
 	},
-	"include": ["*.ts"],
+	"include": ["*.ts", "env.d.ts"],
 	"exclude": ["build.e2e.ts"]
 }

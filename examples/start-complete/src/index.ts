@@ -1,10 +1,9 @@
 import { ploy, withDrizzle, cors, logger, z } from "@meetploy/start";
 
-import type { Env } from "./env.js";
 import * as schema from "./schema.js";
 
 // Build the worker using Ploy Start framework
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	// Add middleware
 	.use(cors())
 	.use(logger())
