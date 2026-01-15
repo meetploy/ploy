@@ -6,6 +6,12 @@ import { execStream } from "@/utils/exec-stream.js";
 
 import { DeploymentLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import {
+	getAddDevDependencyCommand,
+	getRunCommand,
+	isPnpmWorkspace,
+	type PackageManagerName,
+} from "@meetploy/tools";
 
 import { modifyNextConfigForStandalone } from "./project-detector.js";
 
@@ -56,27 +62,17 @@ export default defineCloudflareConfig({});
 
 	logger.info("Created wrangler.json");
 
-	// Determine the command to add @opennextjs/cloudflare based on package manager
-	// Check if pnpm-workspace.yaml exists to determine if we need the -w flag
-	let isPnpmWorkspace = false;
-	if (packageManager.name === "pnpm") {
-		try {
-			await access(join(projectDir, "pnpm-workspace.yaml"));
-			isPnpmWorkspace = true;
-			logger.debug("Detected pnpm workspace");
-		} catch {
-			// Not a pnpm workspace
-		}
+	const isWorkspace =
+		packageManager.name === "pnpm" && (await isPnpmWorkspace(projectDir));
+	if (isWorkspace) {
+		logger.debug("Detected pnpm workspace");
 	}
 
-	const addCommand =
-		packageManager.name === "npm"
-			? "npm install --save-dev @opennextjs/cloudflare@1.14.8 wrangler@4.53.0"
-			: packageManager.name === "yarn"
-				? "yarn add -D @opennextjs/cloudflare@1.14.8 wrangler@4.53.0"
-				: isPnpmWorkspace
-					? "pnpm add -w -D @opennextjs/cloudflare@1.14.8 wrangler@4.53.0"
-					: "pnpm add -D @opennextjs/cloudflare@1.14.8 wrangler@4.53.0";
+	const addCommand = getAddDevDependencyCommand(
+		packageManager.name as PackageManagerName,
+		["@opennextjs/cloudflare@1.14.8", "wrangler@4.53.0"],
+		isWorkspace,
+	);
 
 	if (deploymentId) {
 		await addLogEntry(
@@ -88,7 +84,7 @@ export default defineCloudflareConfig({});
 
 	logger.info("Adding @opennextjs/cloudflare", {
 		packageManager: packageManager.name,
-		isPnpmWorkspace,
+		isWorkspace,
 	});
 
 	const addStartTime = Date.now();
@@ -199,15 +195,12 @@ export async function buildNextJsProject(
 		}
 	}
 
-	// Determine the command to run opennextjs-cloudflare build
 	// Only skip Next.js build if we already ran a custom build command
 	const skipNextBuild = customBuildCommand ? " --skipNextBuild" : "";
-	const buildCommand =
-		packageManager.name === "npm"
-			? `npx opennextjs-cloudflare build${skipNextBuild}`
-			: packageManager.name === "yarn"
-				? `yarn opennextjs-cloudflare build${skipNextBuild}`
-				: `pnpm opennextjs-cloudflare build${skipNextBuild}`;
+	const buildCommand = getRunCommand(
+		packageManager.name as PackageManagerName,
+		`opennextjs-cloudflare build${skipNextBuild}`,
+	);
 
 	if (deploymentId) {
 		await addLogEntry(
@@ -248,13 +241,10 @@ export async function buildNextJsProject(
 		);
 	}
 
-	// Run wrangler build to bundle the worker
-	const wranglerBuildCommand =
-		packageManager.name === "npm"
-			? "npx wrangler build"
-			: packageManager.name === "yarn"
-				? "yarn wrangler build"
-				: "pnpm wrangler build";
+	const wranglerBuildCommand = getRunCommand(
+		packageManager.name as PackageManagerName,
+		"wrangler build",
+	);
 
 	if (deploymentId) {
 		await addLogEntry(
