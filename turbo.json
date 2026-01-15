@@ -46,7 +46,7 @@
 		"types": {
 			"dependsOn": ["^build"],
 			"inputs": ["ploy.yaml"],
-			"outputs": ["env.d.ts", "src/env.d.ts"]
+			"outputs": ["env.d.ts"]
 		}
 	}
 }
