@@ -21,6 +21,7 @@ function parseDevArgs(args: string[]): {
 	config?: string;
 	watch: boolean;
 	verbose: boolean;
+	dashboardPort?: number;
 } {
 	const options = {
 		port: undefined as number | undefined,
@@ -28,6 +29,7 @@ function parseDevArgs(args: string[]): {
 		config: undefined as string | undefined,
 		watch: true,
 		verbose: false,
+		dashboardPort: undefined as number | undefined,
 	};
 
 	for (let i = 0; i < args.length; i++) {
@@ -46,6 +48,11 @@ function parseDevArgs(args: string[]): {
 			options.watch = false;
 		} else if (arg === "-v" || arg === "--verbose") {
 			options.verbose = true;
+		} else if (arg === "--dashboard-port") {
+			const value = args[++i];
+			if (value) {
+				options.dashboardPort = parseInt(value, 10);
+			}
 		}
 	}
 
@@ -62,6 +69,7 @@ if (command === "dev") {
 		configPath: options.config,
 		watch: options.watch,
 		verbose: options.verbose,
+		dashboardPort: options.dashboardPort,
 	});
 } else if (command === "types") {
 	const options = parseTypesArgs(args.slice(1));
