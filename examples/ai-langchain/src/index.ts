@@ -2,21 +2,21 @@ import { ChatOpenAI } from "@langchain/openai";
 import { createAgent, tool } from "langchain";
 import * as z from "zod";
 
-interface Env {
-	AI_URL: string;
-	AI_TOKEN: string;
-}
+import type { Ploy } from "@meetploy/types";
 
-const getWeather = tool((input) => `It's always sunny in ${input.city}!`, {
-	name: "get_weather",
-	description: "Get the weather for a given city",
-	schema: z.object({
-		city: z.string().describe("The city to get the weather for"),
-	}),
-});
+const getWeather = (tool as any)(
+	(input: { city: string }) => `It's always sunny in ${input.city}!`,
+	{
+		name: "get_weather",
+		description: "Get the weather for a given city",
+		schema: z.object({
+			city: z.string().describe("The city to get the weather for"),
+		}),
+	},
+);
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/health") {
@@ -28,14 +28,15 @@ export default {
 				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
 
 				const model = new ChatOpenAI({
-					model: "glm-4.6v-flash",
+					model: "auto",
 					apiKey: env.AI_TOKEN,
 					configuration: {
 						baseURL: env.AI_URL,
 					},
 				});
 
-				const agent = createAgent({
+				// eslint-disable-next-line @typescript-eslint/no-explicit-any
+				const agent = (createAgent as any)({
 					model,
 					tools: [getWeather],
 				});
@@ -78,4 +79,4 @@ export default {
 
 		return new Response("LangChain agent example!");
 	},
-};
+} satisfies Ploy<PloyEnv>;

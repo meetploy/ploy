@@ -1,40 +1,7 @@
-interface WorkflowExecution {
-	id: string;
-	status: "pending" | "running" | "completed" | "failed" | "cancelled";
-	input?: unknown;
-	output?: unknown;
-	errorMessage?: string;
-	startedAt?: string;
-	completedAt?: string;
-}
-
-interface WorkflowBinding {
-	trigger: (input?: unknown) => Promise<{ executionId: string }>;
-	getExecution: (id: string) => Promise<WorkflowExecution>;
-	cancel: (id: string) => Promise<void>;
-}
-
-interface Step {
-	run: <T>(
-		name: string,
-		fn: () => T | Promise<T>,
-		opts?: { retries?: number },
-	) => Promise<T>;
-	sleep: (ms: number) => Promise<void>;
-}
-
-interface WorkflowContext {
-	input: unknown;
-	env: Env;
-	step: Step;
-}
-
-interface Env {
-	ORDER_FLOW: WorkflowBinding;
-}
+import type { Ploy, WorkflowContext } from "@meetploy/types";
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/trigger") {
@@ -89,8 +56,11 @@ curl ${baseUrl}/cancel/<execution-id>
 	},
 
 	workflows: {
-		async order_processing({ input, step }: WorkflowContext) {
-			const orderInput = input as { orderId: string; amount: number };
+		async order_processing({
+			input,
+			step,
+		}: WorkflowContext<PloyEnv, { orderId: string; amount: number }>) {
+			const orderInput = input;
 
 			// Step 1: Validate order
 			const validation = await step.run("validate", async () => {
@@ -136,4 +106,4 @@ curl ${baseUrl}/cancel/<execution-id>
 			};
 		},
 	},
-};
+} satisfies Ploy<PloyEnv>;

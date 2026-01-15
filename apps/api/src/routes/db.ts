@@ -437,7 +437,7 @@ dbRoutes.openapi(getTablesRoute, async (c) => {
 				databaseId,
 				method: "prepare",
 				query:
-					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream_%' ORDER BY name",
 			}),
 		});
 
@@ -597,6 +597,66 @@ dbRoutes.openapi(getTableDataRoute, async (c) => {
 		throw new HTTPException(500, {
 			message:
 				error instanceof Error ? error.message : "Failed to fetch table data",
+		});
+	}
+});
+
+// Get schema for project database (tables with columns)
+const getSchemaRoute = createRoute({
+	method: "get",
+	path: "/{id}/db/{bindingName}/schema",
+	request: {
+		params: z.object({
+			id: z.string(),
+			bindingName: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						tables: z.array(
+							z.object({
+								name: z.string(),
+								columns: z.array(
+									z.object({
+										name: z.string(),
+										type: z.string(),
+										notNull: z.boolean(),
+										primaryKey: z.boolean(),
+									}),
+								),
+							}),
+						),
+					}),
+				},
+			},
+			description: "Database schema with tables and columns",
+		},
+	},
+});
+
+dbRoutes.openapi(getSchemaRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id, bindingName } = c.req.param();
+
+	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
+
+	try {
+		const schema = await fetchDatabaseSchema(databaseId);
+		return c.json({ tables: schema });
+	} catch (error) {
+		if (error instanceof HTTPException) {
+			throw error;
+		}
+		throw new HTTPException(500, {
+			message:
+				error instanceof Error ? error.message : "Failed to fetch schema",
 		});
 	}
 });
@@ -1105,7 +1165,7 @@ dbRoutes.openapi(getOrgTablesRoute, async (c) => {
 				databaseId,
 				method: "prepare",
 				query:
-					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream_%' ORDER BY name",
 			}),
 		});
 
@@ -1129,6 +1189,66 @@ dbRoutes.openapi(getOrgTablesRoute, async (c) => {
 		throw new HTTPException(500, {
 			message:
 				error instanceof Error ? error.message : "Failed to fetch tables",
+		});
+	}
+});
+
+// Get schema for org database (tables with columns)
+const getOrgSchemaRoute = createRoute({
+	method: "get",
+	path: "/org/{orgId}/db/{databaseId}/schema",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			databaseId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						tables: z.array(
+							z.object({
+								name: z.string(),
+								columns: z.array(
+									z.object({
+										name: z.string(),
+										type: z.string(),
+										notNull: z.boolean(),
+										primaryKey: z.boolean(),
+									}),
+								),
+							}),
+						),
+					}),
+				},
+			},
+			description: "Database schema with tables and columns",
+		},
+	},
+});
+
+dbRoutes.openapi(getOrgSchemaRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, databaseId } = c.req.param();
+
+	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
+
+	try {
+		const schema = await fetchDatabaseSchema(databaseId);
+		return c.json({ tables: schema });
+	} catch (error) {
+		if (error instanceof HTTPException) {
+			throw error;
+		}
+		throw new HTTPException(500, {
+			message:
+				error instanceof Error ? error.message : "Failed to fetch schema",
 		});
 	}
 });
@@ -1468,6 +1588,216 @@ dbRoutes.openapi(generateOrgQueryRoute, async (c) => {
 				error instanceof Error ? error.message : "Failed to generate query",
 		});
 	}
+});
+
+// Query insights endpoint
+const getInsightsRoute = createRoute({
+	method: "get",
+	path: "/org/{orgId}/db/{databaseId}/insights",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			databaseId: z.string(),
+		}),
+		query: z.object({
+			timeRange: z.enum(["24h", "7d", "30d"]).optional(),
+			sortBy: z
+				.enum(["calls", "duration", "rowsRead", "rowsWritten"])
+				.optional(),
+			limit: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						summary: z.object({
+							totalQueries: z.number(),
+							uniqueQueries: z.number(),
+							totalDurationMs: z.number(),
+							totalRowsRead: z.number(),
+							totalRowsWritten: z.number(),
+						}),
+						topQueries: z.array(
+							z.object({
+								queryHash: z.string(),
+								queryText: z.string(),
+								queryType: z.string(),
+								totalCalls: z.number(),
+								totalDurationMs: z.number(),
+								avgDurationMs: z.number(),
+								totalRowsRead: z.number(),
+								totalRowsWritten: z.number(),
+							}),
+						),
+						timeRange: z.string(),
+					}),
+				},
+			},
+			description: "Query insights for database",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						upgrade_url: z.string().optional(),
+					}),
+				},
+			},
+			description: "Pro plan required or access denied",
+		},
+	},
+});
+
+dbRoutes.openapi(getInsightsRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, databaseId } = c.req.param();
+	const {
+		timeRange = "24h",
+		sortBy = "duration",
+		limit: limitStr,
+	} = c.req.valid("query");
+
+	const { organizationId, organizationPlan } = await verifyOrgDatabaseAccess(
+		user.id,
+		orgId,
+		databaseId,
+	);
+
+	// Check Pro plan requirement
+	if (organizationPlan !== OrganizationPlan.PRO) {
+		return c.json(
+			{
+				message:
+					"Pro plan required. Query insights requires a Pro plan. Please upgrade to use this feature.",
+				upgrade_url: `/dashboard/${organizationId}/settings/billing`,
+			},
+			403,
+		);
+	}
+
+	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 100);
+
+	// Calculate the time cutoff based on timeRange
+	const now = new Date();
+	let cutoffDate: Date;
+	switch (timeRange) {
+		case "7d":
+			cutoffDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+			break;
+		case "30d":
+			cutoffDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+			break;
+		case "24h":
+		default:
+			cutoffDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+			break;
+	}
+
+	// Query the aggregated insights
+	const aggregates = await db.query.queryInsightsAggregate.findMany({
+		where: {
+			databaseId,
+			periodStart: { gte: cutoffDate },
+		},
+	});
+
+	// Group and aggregate by queryHash
+	const queryMap = new Map<
+		string,
+		{
+			queryHash: string;
+			queryText: string;
+			queryType: string;
+			totalCalls: number;
+			totalDurationMs: number;
+			maxDurationMs: number;
+			totalRowsRead: number;
+			totalRowsWritten: number;
+		}
+	>();
+
+	for (const agg of aggregates) {
+		const existing = queryMap.get(agg.queryHash);
+		if (existing) {
+			existing.totalCalls += agg.totalCalls;
+			existing.totalDurationMs += agg.totalDurationMs;
+			existing.maxDurationMs = Math.max(
+				existing.maxDurationMs,
+				agg.maxDurationMs,
+			);
+			existing.totalRowsRead += agg.totalRowsRead;
+			existing.totalRowsWritten += agg.totalRowsWritten;
+		} else {
+			queryMap.set(agg.queryHash, {
+				queryHash: agg.queryHash,
+				queryText: agg.queryText,
+				queryType: agg.queryType,
+				totalCalls: agg.totalCalls,
+				totalDurationMs: agg.totalDurationMs,
+				maxDurationMs: agg.maxDurationMs,
+				totalRowsRead: agg.totalRowsRead,
+				totalRowsWritten: agg.totalRowsWritten,
+			});
+		}
+	}
+
+	// Convert to array and calculate averages
+	const queries = Array.from(queryMap.values()).map((q) => ({
+		...q,
+		avgDurationMs: q.totalCalls > 0 ? q.totalDurationMs / q.totalCalls : 0,
+	}));
+
+	// Sort based on sortBy parameter
+	queries.sort((a, b) => {
+		switch (sortBy) {
+			case "calls":
+				return b.totalCalls - a.totalCalls;
+			case "rowsRead":
+				return b.totalRowsRead - a.totalRowsRead;
+			case "rowsWritten":
+				return b.totalRowsWritten - a.totalRowsWritten;
+			case "duration":
+			default:
+				return b.totalDurationMs - a.totalDurationMs;
+		}
+	});
+
+	// Calculate summary
+	const summary = {
+		totalQueries: queries.reduce((sum, q) => sum + q.totalCalls, 0),
+		uniqueQueries: queries.length,
+		totalDurationMs: queries.reduce((sum, q) => sum + q.totalDurationMs, 0),
+		totalRowsRead: queries.reduce((sum, q) => sum + q.totalRowsRead, 0),
+		totalRowsWritten: queries.reduce((sum, q) => sum + q.totalRowsWritten, 0),
+	};
+
+	// Return top queries based on limit
+	const topQueries = queries.slice(0, limit).map((q) => ({
+		queryHash: q.queryHash,
+		queryText: q.queryText,
+		queryType: q.queryType,
+		totalCalls: q.totalCalls,
+		totalDurationMs: q.totalDurationMs,
+		avgDurationMs: q.avgDurationMs,
+		totalRowsRead: q.totalRowsRead,
+		totalRowsWritten: q.totalRowsWritten,
+	}));
+
+	return c.json(
+		{
+			summary,
+			topQueries,
+			timeRange,
+		},
+		200,
+	);
 });
 
 export default dbRoutes;

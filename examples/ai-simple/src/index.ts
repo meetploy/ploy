@@ -1,10 +1,7 @@
-interface Env {
-	AI_URL: string;
-	AI_TOKEN: string;
-}
+import type { Ploy } from "@meetploy/types";
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		// Health check endpoint
@@ -16,7 +13,7 @@ export default {
 		if (url.pathname === "/ai") {
 			try {
 				// Get model and prompt from query parameters
-				const model = url.searchParams.get("model") || "glm-4.6v-flash";
+				const model = url.searchParams.get("model") || "auto";
 				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
 
 				const response = await fetch(`${env.AI_URL}/chat/completions`, {
@@ -48,4 +45,4 @@ export default {
 
 		return new Response("hi!");
 	},
-};
+} satisfies Ploy<PloyEnv>;

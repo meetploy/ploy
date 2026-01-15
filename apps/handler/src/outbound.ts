@@ -7,8 +7,9 @@
  * User code should call fetch("http://d1/", ...) to use the D1 database service.
  * User code should call fetch("http://broker/", ...) to use the Broker service.
  */
+import type { Ploy } from "@meetploy/types";
 
-interface Env {
+interface InternalEnv {
 	ai: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
@@ -24,7 +25,7 @@ interface Env {
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		// Intercept requests to http://ai/* and route to the AI service
@@ -45,4 +46,4 @@ export default {
 		// All other requests go to the internet
 		return await env.internet.fetch(request);
 	},
-};
+} satisfies Ploy<InternalEnv>;

@@ -10,8 +10,8 @@ export const PRICING = {
 	LIVE_LOG: {
 		BASE_PRICE: new Decimal("0.00005"),
 	},
-	// D1 pricing: ~$0.001 per million reads, ~$1 per million writes
-	D1: {
+	// DB pricing: ~$0.001 per million reads, ~$1 per million writes
+	DB: {
 		ROWS_READ_RATE: new Decimal("0.000000001"), // $0.001 / 1,000,000
 		ROWS_WRITTEN_RATE: new Decimal("0.000001"), // $1 / 1,000,000
 	},
@@ -26,12 +26,12 @@ export function calculateLiveLogCost(): Decimal {
 	return PRICING.LIVE_LOG.BASE_PRICE;
 }
 
-export function calculateD1Cost(
+export function calculateDBCost(
 	rowsRead: number,
 	rowsWritten: number,
 ): Decimal {
-	const readCost = PRICING.D1.ROWS_READ_RATE.mul(rowsRead);
-	const writeCost = PRICING.D1.ROWS_WRITTEN_RATE.mul(rowsWritten);
+	const readCost = PRICING.DB.ROWS_READ_RATE.mul(rowsRead);
+	const writeCost = PRICING.DB.ROWS_WRITTEN_RATE.mul(rowsWritten);
 	return readCost.plus(writeCost);
 }
 

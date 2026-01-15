@@ -9,6 +9,8 @@ import {
 } from "@/load.js";
 import { createToken } from "@/token.js";
 
+import { DB_RUNTIME_CODE_PRODUCTION } from "@meetploy/shared";
+
 import type {
 	DatabaseBinding,
 	QueueBinding,
@@ -16,121 +18,6 @@ import type {
 	WorkflowBinding,
 } from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
-
-// DB runtime code bundled as a constant (from runtime/db-runtime.ts)
-// This is inlined to avoid issues with import.meta.url in workerd context
-const DB_RUNTIME_CODE = `export function initializeDB(databaseId, organizationId, serviceUrl) {
-	return {
-		prepare(query) {
-			let boundParams = [];
-			return {
-				bind(...values) {
-					boundParams = values;
-					return this;
-				},
-				async run() {
-					const response = await fetch(serviceUrl, {
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({
-							databaseId,
-							organizationId,
-							method: "prepare",
-							query,
-							params: boundParams,
-						}),
-					});
-					if (!response.ok) {
-						const errorText = await response.text();
-						throw new Error(\`DB query failed: \${errorText}\`);
-					}
-					return await response.json();
-				},
-				async all() {
-					return await this.run();
-				},
-				async first(colName) {
-					const result = await this.run();
-					if (result.results.length === 0) {
-						return null;
-					}
-					const firstRow = result.results[0];
-					if (colName) {
-						return firstRow[colName] ?? null;
-					}
-					return firstRow;
-				},
-				async raw(options) {
-					const result = await this.run();
-					const rows = result.results;
-					if (rows.length === 0) {
-						return [];
-					}
-					const keys = Object.keys(rows[0]);
-					const arrayRows = rows.map((row) => keys.map((key) => row[key]));
-					if (options?.columnNames) {
-						return [keys, ...arrayRows];
-					}
-					return arrayRows;
-				},
-			};
-		},
-		async dump() {
-			const response = await fetch(serviceUrl, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					databaseId,
-					organizationId,
-					method: "dump",
-				}),
-			});
-			if (!response.ok) {
-				throw new Error(\`DB dump failed: \${response.statusText}\`);
-			}
-			return await response.arrayBuffer();
-		},
-		async batch(statements) {
-			const stmts = [];
-			for (const stmt of statements) {
-				const stmtData = stmt.__db_data;
-				if (stmtData) {
-					stmts.push(stmtData);
-				}
-			}
-			const response = await fetch(serviceUrl, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					databaseId,
-					organizationId,
-					method: "batch",
-					statements: stmts,
-				}),
-			});
-			if (!response.ok) {
-				throw new Error(\`DB batch failed: \${response.statusText}\`);
-			}
-			return await response.json();
-		},
-		async exec(query) {
-			const response = await fetch(serviceUrl, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					databaseId,
-					organizationId,
-					method: "exec",
-					query,
-				}),
-			});
-			if (!response.ok) {
-				throw new Error(\`DB exec failed: \${response.statusText}\`);
-			}
-			return await response.json();
-		},
-	};
-}`;
 
 // Queue runtime code bundled as a constant
 const QUEUE_RUNTIME_CODE = `
@@ -316,6 +203,27 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 	}
 }`;
 
+// Ploy context runtime code - provides AsyncLocalStorage-based context for Next.js apps
+// This enables getPloyContext() to work from any Server Component or API route
+const PLOY_CONTEXT_RUNTIME_CODE = `
+import { AsyncLocalStorage } from "node:async_hooks";
+
+const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
+const ployContextALS = new AsyncLocalStorage();
+
+// Expose via global symbol for cross-module access (used by @meetploy/nextjs)
+Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
+	get() {
+		return ployContextALS.getStore();
+	},
+	configurable: true,
+});
+
+export function runWithPloyContext(context, handler) {
+	return ployContextALS.run(context, handler);
+}
+`;
+
 interface CachedValue<T> {
 	value: T;
 	expiration: number;
@@ -410,6 +318,11 @@ function generateWrapperCode(config: WrapperConfig): string {
 	const imports: string[] = [];
 	const initializations: string[] = [];
 	const envInjections: string[] = [];
+
+	// Always import context runtime for getPloyContext() support
+	imports.push(
+		'import { runWithPloyContext } from "./__ploy_runtime/context-runtime.js";',
+	);
 
 	// DB bindings
 	if (config.databaseBindings.length > 0) {
@@ -538,7 +451,11 @@ export default {
 		${envInjections.join("\n\t\t")}
 		${queueMessageHandler}
 		${workflowExecutionHandler}
-		return await userWorkerModule.fetch(request, env, ctx);
+		// Wrap with Ploy context for getPloyContext() support in Next.js
+		const ployContext = { env, cf: request.cf, ctx };
+		return await runWithPloyContext(ployContext, async () => {
+			return await userWorkerModule.fetch(request, env, ctx);
+		});
 	}
 };
 `.trim();
@@ -594,7 +511,7 @@ export default {
 			return new Response("Deployment not found", { status: 404 });
 		}
 
-		const { projectId, deploymentId, projectKind, environmentVariables } =
+		const { projectId, deploymentId, projectKind, environmentVariables, ai } =
 			deployment;
 		let id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
@@ -610,6 +527,7 @@ export default {
 		const hasDBBindings = databaseBindings.length > 0;
 		const hasQueueBindings = queueBindings.length > 0;
 		const hasWorkflowBindings = workflowBindings.length > 0;
+		const hasAI = ai === true;
 		const _hasAnyBindings =
 			hasDBBindings || hasQueueBindings || hasWorkflowBindings;
 
@@ -763,9 +681,16 @@ export default {
 				// eslint-disable-next-line no-console
 				console.log(`[Bindings] Injecting runtimes for project ${projectId}`);
 
+				// Always add context runtime for getPloyContext() support
+				modules["__ploy_runtime/context-runtime.js"] = {
+					js: PLOY_CONTEXT_RUNTIME_CODE,
+				};
+
 				// Add runtime modules as needed
 				if (shouldInjectDB) {
-					modules["__ploy_runtime/db-runtime.js"] = { js: DB_RUNTIME_CODE };
+					modules["__ploy_runtime/db-runtime.js"] = {
+						js: DB_RUNTIME_CODE_PRODUCTION,
+					};
 				}
 				if (hasQueueBindings) {
 					modules["__ploy_runtime/queue-runtime.js"] = {
@@ -812,9 +737,13 @@ export default {
 
 				env: {
 					...environmentVariables,
-					// Base AI URL and separate token for secure billing context
-					AI_URL: "http://ai/v1",
-					AI_TOKEN: await createToken(projectId, deploymentId),
+					// Inject AI bindings only if ai: true in ploy.yaml
+					...(hasAI
+						? {
+								AI_URL: "http://ai/v1",
+								AI_TOKEN: await createToken(projectId, deploymentId),
+							}
+						: {}),
 					// No need to inject DB - it's handled by the wrapper
 				},
 

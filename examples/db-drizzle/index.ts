@@ -1,10 +1,11 @@
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 
+import type { Ploy } from "@meetploy/types";
 import { users } from "./schema.js";
 
 export default {
-	async fetch(request: Request, env: { DB: D1Database }): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 		const db = drizzle(env.DB);
 
@@ -124,30 +125,4 @@ export default {
 			},
 		);
 	},
-};
-
-interface D1Database {
-	prepare: (query: string) => D1PreparedStatement;
-	exec: (query: string) => Promise<D1Result>;
-	batch: <T = unknown>(
-		statements: D1PreparedStatement[],
-	) => Promise<D1Result<T>[]>;
-}
-
-interface D1PreparedStatement {
-	bind: (...values: unknown[]) => D1PreparedStatement;
-	run: <T = unknown>() => Promise<D1Result<T>>;
-	all: <T = unknown>() => Promise<D1Result<T>>;
-	first: <T = unknown>(colName?: string) => Promise<T | null>;
-	raw: <T = unknown>() => Promise<T[][]>;
-}
-
-interface D1Result<T = unknown> {
-	results: T[];
-	success: boolean;
-	meta: {
-		duration: number;
-		rows_read: number;
-		rows_written: number;
-	};
-}
+} satisfies Ploy<PloyEnv>;

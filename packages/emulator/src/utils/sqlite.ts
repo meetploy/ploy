@@ -1,0 +1,95 @@
+import { join } from "node:path";
+
+import Database from "better-sqlite3";
+
+import { ensureDataDir } from "./paths.js";
+
+const EMULATOR_SCHEMA = `
+-- Queue messages table
+CREATE TABLE IF NOT EXISTS queue_messages (
+  id TEXT PRIMARY KEY,
+  queue_name TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT DEFAULT 'pending',
+  attempt INTEGER DEFAULT 0,
+  delivery_id TEXT,
+  visible_at INTEGER NOT NULL,
+  created_at INTEGER DEFAULT (strftime('%s', 'now')),
+  updated_at INTEGER DEFAULT (strftime('%s', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_queue_messages_status
+  ON queue_messages(queue_name, status, visible_at);
+
+-- Workflow executions table
+CREATE TABLE IF NOT EXISTS workflow_executions (
+  id TEXT PRIMARY KEY,
+  workflow_name TEXT NOT NULL,
+  status TEXT DEFAULT 'pending',
+  input TEXT,
+  output TEXT,
+  error TEXT,
+  started_at INTEGER,
+  completed_at INTEGER,
+  created_at INTEGER DEFAULT (strftime('%s', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_workflow_executions_status
+  ON workflow_executions(workflow_name, status);
+
+-- Workflow steps table
+CREATE TABLE IF NOT EXISTS workflow_steps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  execution_id TEXT NOT NULL,
+  step_name TEXT NOT NULL,
+  step_index INTEGER NOT NULL,
+  status TEXT DEFAULT 'pending',
+  output TEXT,
+  error TEXT,
+  duration_ms INTEGER,
+  created_at INTEGER DEFAULT (strftime('%s', 'now')),
+  FOREIGN KEY (execution_id) REFERENCES workflow_executions(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_workflow_steps_execution
+  ON workflow_steps(execution_id, step_index);
+`;
+
+export interface DatabaseManager {
+	emulatorDb: Database.Database;
+	getD1Database: (bindingName: string) => Database.Database;
+	close: () => void;
+}
+
+export function initializeDatabases(projectDir: string): DatabaseManager {
+	const dataDir = ensureDataDir(projectDir);
+	const d1Databases = new Map<string, Database.Database>();
+
+	const emulatorDb = new Database(join(dataDir, "emulator.db"));
+	emulatorDb.pragma("journal_mode = WAL");
+	emulatorDb.exec(EMULATOR_SCHEMA);
+
+	function getD1Database(bindingName: string): Database.Database {
+		let db = d1Databases.get(bindingName);
+		if (!db) {
+			db = new Database(join(dataDir, "db", `${bindingName}.db`));
+			db.pragma("journal_mode = WAL");
+			d1Databases.set(bindingName, db);
+		}
+		return db;
+	}
+
+	function close(): void {
+		emulatorDb.close();
+		for (const db of d1Databases.values()) {
+			db.close();
+		}
+		d1Databases.clear();
+	}
+
+	return {
+		emulatorDb,
+		getD1Database,
+		close,
+	};
+}

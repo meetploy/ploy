@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -13,10 +14,44 @@ import { logger } from "@meetploy/logger";
 const DB_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M
 const DB_ROWS_WRITTEN_RATE = new Decimal("0.000001"); // $1 / 1M
 
+// Query insights sampling rate (0.0 to 1.0, default 1.0 = 100%)
+const QUERY_INSIGHTS_SAMPLE_RATE = parseFloat(
+	process.env.QUERY_INSIGHTS_SAMPLE_RATE || "1.0",
+);
+const MAX_QUERY_TEXT_LENGTH = 2000;
+
 function calculateDBPrice(rowsRead: number, rowsWritten: number): string {
 	const readCost = DB_ROWS_READ_RATE.mul(rowsRead);
 	const writeCost = DB_ROWS_WRITTEN_RATE.mul(rowsWritten);
 	return readCost.plus(writeCost).toString();
+}
+
+function normalizeQuery(query: string): string {
+	let normalized = query
+		.replace(/'[^']*'/g, "?")
+		.replace(/"[^"]*"/g, "?")
+		.replace(/\b\d+(\.\d+)?\b/g, "?")
+		.replace(/\s+/g, " ")
+		.trim();
+
+	if (normalized.length > MAX_QUERY_TEXT_LENGTH) {
+		normalized = normalized.substring(0, MAX_QUERY_TEXT_LENGTH);
+	}
+
+	return normalized;
+}
+
+function hashQuery(normalizedQuery: string): string {
+	return createHash("sha256").update(normalizedQuery).digest("hex").slice(0, 16);
+}
+
+function shouldSampleQuery(): boolean {
+	return Math.random() < QUERY_INSIGHTS_SAMPLE_RATE;
+}
+
+interface QueryInsightsData {
+	query: string;
+	durationMs: number;
 }
 
 async function logDBUsage(
@@ -25,16 +60,27 @@ async function logDBUsage(
 	rowsRead: number,
 	rowsWritten: number,
 	metadata?: Record<string, unknown>,
+	queryInsights?: QueryInsightsData,
 ): Promise<void> {
 	try {
 		const price = calculateDBPrice(rowsRead, rowsWritten);
+
+		const enhancedMetadata: Record<string, unknown> = { ...metadata };
+
+		if (queryInsights && shouldSampleQuery()) {
+			const normalizedQuery = normalizeQuery(queryInsights.query);
+			enhancedMetadata.queryHash = hashQuery(normalizedQuery);
+			enhancedMetadata.queryText = normalizedQuery;
+			enhancedMetadata.durationMs = queryInsights.durationMs;
+		}
+
 		await db.insert(tables.dbUsageLog).values({
 			organizationId,
 			databaseId,
 			rowsRead,
 			rowsWritten,
 			price,
-			metadata,
+			metadata: enhancedMetadata,
 		});
 	} catch (error) {
 		logger.warn("Failed to log DB usage", {
@@ -187,6 +233,7 @@ app.post("/", async (c) => {
 						result.meta.rows_read,
 						result.meta.rows_written,
 						{ method: "prepare", queryType: getQueryType(req.query!) },
+						{ query: req.query!, durationMs: result.meta.duration },
 					);
 				}
 
@@ -267,6 +314,25 @@ app.post("/", async (c) => {
 });
 
 app.get("/", (c) => c.text("DB Service OK"));
+
+// Endpoint to invalidate cached database connection (used after restore)
+app.post("/invalidate/:databaseId", (c) => {
+	const databaseId = c.req.param("databaseId");
+
+	if (dbCache.has(databaseId)) {
+		const cachedDb = dbCache.get(databaseId);
+		try {
+			cachedDb?.close();
+		} catch {
+			// Ignore close errors
+		}
+		dbCache.delete(databaseId);
+		logger.info("Invalidated database cache", { databaseId });
+		return c.json({ success: true, message: "Cache invalidated" });
+	}
+
+	return c.json({ success: true, message: "No cache entry found" });
+});
 
 const port = Number(process.env.PORT) || 4004;
 // eslint-disable-next-line no-console

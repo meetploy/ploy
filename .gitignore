@@ -17,3 +17,5 @@ http
 .open-next
 dynamic
 fs
+tsconfig.tsbuildinfo
+.ploy

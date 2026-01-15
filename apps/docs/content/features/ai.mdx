@@ -8,19 +8,21 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # AI Integration
 
-Ploy provides built-in AI integration for workers, allowing you to easily build AI-powered applications using OpenAI-compatible APIs. Workers can access AI models through environment variables without additional setup.
+Ploy provides built-in AI integration for workers, allowing you to easily build AI-powered applications using OpenAI-compatible APIs.
 
-## AI Environment Variables
+## Enabling AI
 
-Every Ploy worker automatically receives two environment variables:
+To use AI in your worker, add `ai: true` to your `ploy.yaml`:
 
-- `AI_URL` - Base URL for AI API requests (e.g., `http://ai/v1`)
-- `AI_TOKEN` - Authentication token for AI requests (automatically managed per deployment)
+```yaml title="ploy.yaml"
+kind: dynamic
+ai: true
+```
 
-<Callout type="info">
-	These variables are injected automatically by Ploy. You don't need to
-	configure them manually.
-</Callout>
+This injects two environment variables into your worker:
+
+- `AI_URL` - Base URL for AI API requests
+- `AI_TOKEN` - Authentication token (automatically managed per deployment)
 
 ## Basic AI Example
 
@@ -33,7 +35,7 @@ interface Env {
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		// Health check endpoint
@@ -152,7 +154,7 @@ interface Message {
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		if (request.method !== "POST") {
 			return new Response("Method Not Allowed", { status: 405 });
 		}
@@ -255,7 +257,7 @@ const getWeather = tool((input) => `It's always sunny in ${input.city}!`, {
 });
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/health") {
@@ -360,7 +362,7 @@ console.log(`Estimated cost: $${cost}`);
 
 ```typescript
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		if (request.method !== "POST") {
 			return new Response("Method Not Allowed", { status: 405 });
 		}

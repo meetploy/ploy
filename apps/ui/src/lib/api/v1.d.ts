@@ -278,6 +278,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/whitelist/request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** Format: email */
+                        email: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Invite request submitted successfully. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Invalid request. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/oauth/authorize": {
         parameters: {
             query?: never;
@@ -837,6 +894,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                             };
                         };
                     };
@@ -945,6 +1003,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                             };
                         };
                     };
@@ -1038,6 +1097,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                             };
                         };
                     };
@@ -1130,6 +1190,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                             };
                         };
                     };
@@ -1222,6 +1283,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                             };
                         };
                     };
@@ -1313,6 +1375,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                             };
                         };
                     };
@@ -2299,6 +2362,7 @@ export interface paths {
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                                 credits: string;
+                                assignedNameservers: string[] | null;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             }[];
@@ -2340,6 +2404,7 @@ export interface paths {
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                                 credits: string;
+                                assignedNameservers: string[] | null;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             };
@@ -2389,6 +2454,7 @@ export interface paths {
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                                 credits: string;
+                                assignedNameservers: string[] | null;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             };
@@ -2482,6 +2548,7 @@ export interface paths {
                                 /** @enum {string} */
                                 plan: "free" | "pro";
                                 credits: string;
+                                assignedNameservers: string[] | null;
                                 /** @enum {string} */
                                 userRole: "owner" | "admin" | "developer" | "viewer";
                             };
@@ -2562,6 +2629,7 @@ export interface paths {
                                 outputDirectory: string | null;
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
+                                ai: boolean;
                                 latestDeployment?: {
                                     id: string;
                                     /** @enum {string} */
@@ -2804,6 +2872,264 @@ export interface paths {
                                 createdAt: string | null;
                                 updatedAt: string | null;
                             }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{id}/queues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    projectId?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of queues for the organization */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            queues: {
+                                id: string;
+                                name: string;
+                                maxAttempts: number;
+                                visibilityTimeoutSeconds: number;
+                                createdAt: string | null;
+                                updatedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{id}/queues/{queueId}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    queueId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Queue metrics */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            queueId: string;
+                            queueName: string;
+                            metrics: {
+                                pending: number;
+                                processing: number;
+                                acknowledged: number;
+                                failed: number;
+                                deadLetter: number;
+                                total: number;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{id}/queues/{queueId}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    status?: "pending" | "processing" | "acknowledged" | "failed" | "dead_letter";
+                    limit?: string;
+                    offset?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                    queueId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Queue messages */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            messages: {
+                                id: string;
+                                status: string;
+                                payload?: unknown;
+                                attempt: number;
+                                lastError: string | null;
+                                createdAt: string;
+                                visibleAt: string;
+                            }[];
+                            total: number;
+                            limit: number;
+                            offset: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{id}/workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    projectId?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of workflows for the organization */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            workflows: {
+                                id: string;
+                                name: string;
+                                createdAt: string | null;
+                                updatedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{id}/workflows/{workflowId}/executions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    status?: "pending" | "running" | "completed" | "failed" | "cancelled";
+                    limit?: string;
+                    offset?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                    workflowId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Workflow executions */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            executions: {
+                                id: string;
+                                workflowId: string;
+                                workflowName: string;
+                                sourceProjectId: string | null;
+                                status: string;
+                                startedAt: string | null;
+                                completedAt: string | null;
+                                durationMs: number | null;
+                                stepsCount: number;
+                                stepsCompleted: number;
+                                errorMessage: string | null;
+                                createdAt: string;
+                            }[];
+                            total: number;
+                            limit: number;
+                            offset: number;
                         };
                     };
                 };
@@ -3962,6 +4288,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/db/{bindingName}/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    bindingName: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Database schema with tables and columns */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            tables: {
+                                name: string;
+                                columns: {
+                                    name: string;
+                                    type: string;
+                                    notNull: boolean;
+                                    primaryKey: boolean;
+                                }[];
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/db/{bindingName}/generate-query": {
         parameters: {
             query?: never;
@@ -4260,6 +4634,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/org/{orgId}/db/{databaseId}/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    databaseId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Database schema with tables and columns */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            tables: {
+                                name: string;
+                                columns: {
+                                    name: string;
+                                    type: string;
+                                    notNull: boolean;
+                                    primaryKey: boolean;
+                                }[];
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/org/{orgId}/db/{databaseId}/tables/{tableName}": {
         parameters: {
             query?: never;
@@ -4396,6 +4818,79 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/org/{orgId}/db/{databaseId}/insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    timeRange?: "24h" | "7d" | "30d";
+                    sortBy?: "calls" | "duration" | "rowsRead" | "rowsWritten";
+                    limit?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    databaseId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Query insights for database */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            summary: {
+                                totalQueries: number;
+                                uniqueQueries: number;
+                                totalDurationMs: number;
+                                totalRowsRead: number;
+                                totalRowsWritten: number;
+                            };
+                            topQueries: {
+                                queryHash: string;
+                                queryText: string;
+                                queryType: string;
+                                totalCalls: number;
+                                totalDurationMs: number;
+                                avgDurationMs: number;
+                                totalRowsRead: number;
+                                totalRowsWritten: number;
+                            }[];
+                            timeRange: string;
+                        };
+                    };
+                };
+                /** @description Pro plan required or access denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            upgrade_url?: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5051,6 +5546,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{id}/db/{bindingName}/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    bindingName: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Database schema with tables and columns */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            tables: {
+                                name: string;
+                                columns: {
+                                    name: string;
+                                    type: string;
+                                    notNull: boolean;
+                                    primaryKey: boolean;
+                                }[];
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{id}/db/{bindingName}/generate-query": {
         parameters: {
             query?: never;
@@ -5349,6 +5892,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/org/{orgId}/db/{databaseId}/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    databaseId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Database schema with tables and columns */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            tables: {
+                                name: string;
+                                columns: {
+                                    name: string;
+                                    type: string;
+                                    notNull: boolean;
+                                    primaryKey: boolean;
+                                }[];
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/org/{orgId}/db/{databaseId}/tables/{tableName}": {
         parameters: {
             query?: never;
@@ -5485,6 +6076,977 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/org/{orgId}/db/{databaseId}/insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    timeRange?: "24h" | "7d" | "30d";
+                    sortBy?: "calls" | "duration" | "rowsRead" | "rowsWritten";
+                    limit?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    databaseId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Query insights for database */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            summary: {
+                                totalQueries: number;
+                                uniqueQueries: number;
+                                totalDurationMs: number;
+                                totalRowsRead: number;
+                                totalRowsWritten: number;
+                            };
+                            topQueries: {
+                                queryHash: string;
+                                queryText: string;
+                                queryType: string;
+                                totalCalls: number;
+                                totalDurationMs: number;
+                                avgDurationMs: number;
+                                totalRowsRead: number;
+                                totalRowsWritten: number;
+                            }[];
+                            timeRange: string;
+                        };
+                    };
+                };
+                /** @description Pro plan required or access denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            upgrade_url?: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Organization domains retrieved successfully. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            domains: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                organizationId: string;
+                                domain: string;
+                                /** @enum {string} */
+                                verificationStatus: "pending" | "verified" | "failed";
+                                verificationToken: string;
+                                verifiedAt: string | null;
+                                /** @enum {string} */
+                                dnsManagementMode: "ploy_managed" | "third_party";
+                                nsVerified: boolean;
+                                nsVerifiedAt: string | null;
+                                assignedNameservers: string[] | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        domain: string;
+                        /**
+                         * @default third_party
+                         * @enum {string}
+                         */
+                        dnsManagementMode?: "ploy_managed" | "third_party";
+                    };
+                };
+            };
+            responses: {
+                /** @description Organization domain created successfully. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            domain: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                organizationId: string;
+                                domain: string;
+                                /** @enum {string} */
+                                verificationStatus: "pending" | "verified" | "failed";
+                                verificationToken: string;
+                                verifiedAt: string | null;
+                                /** @enum {string} */
+                                dnsManagementMode: "ploy_managed" | "third_party";
+                                nsVerified: boolean;
+                                nsVerifiedAt: string | null;
+                                assignedNameservers: string[] | null;
+                            };
+                            verificationInstructions: {
+                                type: string;
+                                name: string;
+                                value: string;
+                                ttl: string;
+                            };
+                            nameservers?: string[];
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/domains/{domainId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    domainId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Organization domain retrieved successfully. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            domain: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                organizationId: string;
+                                domain: string;
+                                /** @enum {string} */
+                                verificationStatus: "pending" | "verified" | "failed";
+                                verificationToken: string;
+                                verifiedAt: string | null;
+                                /** @enum {string} */
+                                dnsManagementMode: "ploy_managed" | "third_party";
+                                nsVerified: boolean;
+                                nsVerifiedAt: string | null;
+                                assignedNameservers: string[] | null;
+                            };
+                            nameservers?: string[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    domainId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Organization domain deleted successfully. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    domainId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        dnsManagementMode?: "ploy_managed" | "third_party";
+                    };
+                };
+            };
+            responses: {
+                /** @description Organization domain updated successfully. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            domain: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                organizationId: string;
+                                domain: string;
+                                /** @enum {string} */
+                                verificationStatus: "pending" | "verified" | "failed";
+                                verificationToken: string;
+                                verifiedAt: string | null;
+                                /** @enum {string} */
+                                dnsManagementMode: "ploy_managed" | "third_party";
+                                nsVerified: boolean;
+                                nsVerifiedAt: string | null;
+                                assignedNameservers: string[] | null;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/orgs/{orgId}/domains/{domainId}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    domainId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Verification check completed. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            verified: boolean;
+                            message: string;
+                            domain?: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                organizationId: string;
+                                domain: string;
+                                /** @enum {string} */
+                                verificationStatus: "pending" | "verified" | "failed";
+                                verificationToken: string;
+                                verifiedAt: string | null;
+                                /** @enum {string} */
+                                dnsManagementMode: "ploy_managed" | "third_party";
+                                nsVerified: boolean;
+                                nsVerifiedAt: string | null;
+                                assignedNameservers: string[] | null;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/domains/{domainId}/verify-ns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    domainId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description NS verification check completed. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            verified: boolean;
+                            message: string;
+                            domain?: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                organizationId: string;
+                                domain: string;
+                                /** @enum {string} */
+                                verificationStatus: "pending" | "verified" | "failed";
+                                verificationToken: string;
+                                verifiedAt: string | null;
+                                /** @enum {string} */
+                                dnsManagementMode: "ploy_managed" | "third_party";
+                                nsVerified: boolean;
+                                nsVerifiedAt: string | null;
+                                assignedNameservers: string[] | null;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/domains/{domainId}/nameservers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    domainId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Nameservers retrieved successfully. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            nameservers: string[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/domains/{domainId}/records": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    domainId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description DNS records retrieved successfully. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            records: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                organizationDomainId: string;
+                                name: string;
+                                /** @enum {string} */
+                                type: "a" | "aaaa" | "cname" | "txt" | "mx" | "ns" | "soa" | "srv" | "caa";
+                                content: string;
+                                ttl: number;
+                                priority: number | null;
+                                flattenCname: boolean;
+                                ployRouting: boolean;
+                                projectId: string | null;
+                                branch: string | null;
+                                proxied: boolean;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    domainId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        /** @enum {string} */
+                        type: "a" | "aaaa" | "cname" | "txt" | "mx" | "ns" | "srv" | "caa";
+                        content: string;
+                        /** @default 3600 */
+                        ttl?: number;
+                        priority?: number;
+                        /** @default false */
+                        flattenCname?: boolean;
+                        /** @default false */
+                        proxied?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description DNS record created successfully. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            record: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                organizationDomainId: string;
+                                name: string;
+                                /** @enum {string} */
+                                type: "a" | "aaaa" | "cname" | "txt" | "mx" | "ns" | "soa" | "srv" | "caa";
+                                content: string;
+                                ttl: number;
+                                priority: number | null;
+                                flattenCname: boolean;
+                                ployRouting: boolean;
+                                projectId: string | null;
+                                branch: string | null;
+                                proxied: boolean;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/domains/{domainId}/records/{recordId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    domainId: string;
+                    recordId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description DNS record deleted successfully. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    domainId: string;
+                    recordId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        content?: string;
+                        ttl?: number;
+                        priority?: number;
+                        flattenCname?: boolean;
+                        proxied?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description DNS record updated successfully. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            record: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                organizationDomainId: string;
+                                name: string;
+                                /** @enum {string} */
+                                type: "a" | "aaaa" | "cname" | "txt" | "mx" | "ns" | "soa" | "srv" | "caa";
+                                content: string;
+                                ttl: number;
+                                priority: number | null;
+                                flattenCname: boolean;
+                                ployRouting: boolean;
+                                projectId: string | null;
+                                branch: string | null;
+                                proxied: boolean;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/orgs/{orgId}/domains/{domainId}/records/ploy-route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    domainId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        subdomain: string;
+                        projectId: string;
+                        branch?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Ploy routing record created successfully. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            record: {
+                                id: string;
+                                createdAt: string;
+                                updatedAt: string;
+                                organizationDomainId: string;
+                                name: string;
+                                /** @enum {string} */
+                                type: "a" | "aaaa" | "cname" | "txt" | "mx" | "ns" | "soa" | "srv" | "caa";
+                                content: string;
+                                ttl: number;
+                                priority: number | null;
+                                flattenCname: boolean;
+                                ployRouting: boolean;
+                                projectId: string | null;
+                                branch: string | null;
+                                proxied: boolean;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/backup/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Backup status for organization */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled: boolean;
+                            /** @enum {string} */
+                            status: "active" | "inactive" | "starting" | "stopping" | "error";
+                            lastHeartbeat: string | null;
+                            lastError: string | null;
+                            databaseCount: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/databases/{databaseId}/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: string;
+                    offset?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    databaseId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of backup snapshots */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            snapshots: {
+                                id: string;
+                                createdAt: string;
+                                generation: string;
+                                walIndex: number;
+                                sizeBytes: number | null;
+                            }[];
+                            total: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/databases/{databaseId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    databaseId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        snapshotId?: string;
+                        targetTimestamp?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Restore request created */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            restoreId: string;
+                            /** @enum {string} */
+                            status: "pending" | "in_progress" | "completed" | "failed";
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/databases/{databaseId}/restore/{restoreId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    orgId: string;
+                    databaseId: string;
+                    restoreId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Restore status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            id: string;
+                            /** @enum {string} */
+                            status: "pending" | "in_progress" | "completed" | "failed";
+                            createdAt: string;
+                            completedAt: string | null;
+                            errorMessage: string | null;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{orgId}/databases/{databaseId}/restores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    limit?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    databaseId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of restore operations */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            restores: {
+                                id: string;
+                                /** @enum {string} */
+                                status: "pending" | "in_progress" | "completed" | "failed";
+                                createdAt: string;
+                                completedAt: string | null;
+                                errorMessage: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;

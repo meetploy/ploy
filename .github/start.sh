@@ -8,7 +8,7 @@ YELLOW='\033[0;33m'
 NC='\033[0m' # No Color
 
 # Array of apps to test
-APPS=("api" "ui" "docs" "internal" "handler" "db")
+APPS=("api" "ui" "docs" "internal" "handler" "db" "broker" "dns-resolver")
 
 # Ports for each app
 declare -A APP_PORTS
@@ -18,6 +18,8 @@ APP_PORTS["docs"]=3005
 APP_PORTS["internal"]=4003
 APP_PORTS["handler"]=8080
 APP_PORTS["db"]=8083
+APP_PORTS["broker"]=4005
+APP_PORTS["dns-resolver"]=5300
 
 # Health check routes for each app (optional)
 declare -A HEALTH_ROUTES
@@ -172,7 +174,12 @@ for app in "${APPS[@]}"; do
 
   # Change to the app's dist directory, build it, and start it
   cd dist/$app
-  PORT="${APP_PORTS[$app]}" pnpm start &
+  # dns-resolver uses HTTP_PORT instead of PORT, and DNS_PORT for the DNS server
+  if [ "$app" == "dns-resolver" ]; then
+    HTTP_PORT="${APP_PORTS[$app]}" DNS_PORT=5353 pnpm start &
+  else
+    PORT="${APP_PORTS[$app]}" pnpm start &
+  fi
   app_pid=$!
   PIDS+=($app_pid)
   cd ../..

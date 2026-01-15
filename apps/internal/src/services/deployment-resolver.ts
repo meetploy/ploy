@@ -1,7 +1,13 @@
 import { HTTPException } from "hono/http-exception";
 
 import { getSWRCache } from "@meetploy/cache";
-import { db, DeploymentStatus, eq, tables } from "@meetploy/db";
+import {
+	db,
+	DeploymentStatus,
+	DnsManagementMode,
+	eq,
+	tables,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { constructPloyUrls } from "@meetploy/shared";
 
@@ -91,6 +97,128 @@ async function getWorkflowBindings(
 	}));
 }
 
+async function resolveViaOrganizationDomain(url: string): Promise<{
+	projectId: string;
+	deploymentId: string;
+	projectKind: "static" | "dynamic";
+	organizationId: string;
+	environmentVariables?: Record<string, string>;
+	databaseBindings?: DatabaseBinding[];
+	queueBindings?: QueueBinding[];
+	workflowBindings?: WorkflowBinding[];
+} | null> {
+	// Parse the hostname to find the org domain and subdomain
+	const parts = url.toLowerCase().split(".");
+
+	// Try to find a matching organization domain (longest match first)
+	for (let i = 0; i < parts.length - 1; i++) {
+		const testApex = parts.slice(i).join(".");
+		const subdomain = i === 0 ? "@" : parts.slice(0, i).join(".");
+
+		const orgDomain = await db.query.organizationDomain.findFirst({
+			where: {
+				domain: { eq: testApex },
+				dnsManagementMode: { eq: DnsManagementMode.PLOY_MANAGED },
+				nsVerified: true,
+			},
+		});
+
+		if (!orgDomain) {
+			continue;
+		}
+
+		// Found an org domain, now look for a ployRouting DNS record
+		const dnsRecord = await db.query.dnsRecord.findFirst({
+			where: {
+				organizationDomainId: { eq: orgDomain.id },
+				name: { eq: subdomain },
+				ployRouting: true,
+			},
+		});
+
+		if (!dnsRecord || !dnsRecord.projectId) {
+			continue;
+		}
+
+		// Found a ploy routing record, resolve to the project
+		const project = await db.query.project.findFirst({
+			where: { id: { eq: dnsRecord.projectId } },
+		});
+
+		if (!project) {
+			logger.warn("Project not found for org domain DNS record", {
+				domain: url,
+				projectId: dnsRecord.projectId,
+			});
+			continue;
+		}
+
+		// Determine which deployment to use
+		let deploymentId: string | null = null;
+
+		if (dnsRecord.branch) {
+			// Find the latest successful deployment for this branch
+			const deployment = await db.query.deployment.findFirst({
+				where: {
+					projectId: { eq: project.id },
+					branch: { eq: dnsRecord.branch },
+					status: { eq: DeploymentStatus.SUCCESS },
+				},
+				orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+			});
+
+			if (deployment) {
+				deploymentId = deployment.id;
+			}
+		}
+
+		// Fall back to latest deployment if no branch specified or branch deployment not found
+		if (!deploymentId) {
+			deploymentId = project.latestDeploymentId;
+		}
+
+		if (!deploymentId) {
+			throw new HTTPException(404, {
+				message: "No deployment found for this domain",
+			});
+		}
+
+		const environmentVariables = await getEnvironmentVariables(project.id);
+		const enrichedEnvVars = await enrichWithPloyUrls(
+			environmentVariables,
+			project.id,
+			deploymentId,
+			url,
+		);
+		const databaseBindings = await getDatabaseBindings(project.id);
+		const queueBindings = await getQueueBindings(project.id);
+		const workflowBindings = await getWorkflowBindings(project.id);
+
+		logger.debug("Resolved via organization domain", {
+			domain: url,
+			orgDomain: testApex,
+			subdomain,
+			projectId: project.id,
+			deploymentId,
+		});
+
+		return {
+			projectId: project.id,
+			deploymentId,
+			projectKind: project.kind,
+			organizationId: project.organizationId,
+			environmentVariables: enrichedEnvVars,
+			databaseBindings:
+				databaseBindings.length > 0 ? databaseBindings : undefined,
+			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
+			workflowBindings:
+				workflowBindings.length > 0 ? workflowBindings : undefined,
+		};
+	}
+
+	return null;
+}
+
 async function enrichWithPloyUrls(
 	environmentVariables: Record<string, string>,
 	projectId: string,
@@ -136,7 +264,14 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	ai?: boolean;
 }> {
+	// First, try to resolve via organization domain DNS records (for Ploy-managed DNS)
+	const orgDomainResult = await resolveViaOrganizationDomain(url);
+	if (orgDomainResult) {
+		return orgDomainResult;
+	}
+
 	// Check if this is a custom domain first (before stripping the platform domain)
 	const customDomainRecord = await db.query.customDomain.findFirst({
 		where: { domain: url.toLowerCase() },
@@ -210,6 +345,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			ai: project.ai || undefined,
 		};
 	}
 
@@ -284,6 +420,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			ai: project.ai || undefined,
 		};
 	} else if (url.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
@@ -339,6 +476,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			ai: project.ai || undefined,
 		};
 	} else {
 		// exact format; production deployment - use latestDeploymentId
@@ -399,6 +537,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			ai: project.ai || undefined,
 		};
 	}
 }
@@ -413,6 +552,7 @@ export async function resolveDeployment(url: string): Promise<{
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	ai?: boolean;
 }> {
 	try {
 		const _ = new URL("https://" + url);

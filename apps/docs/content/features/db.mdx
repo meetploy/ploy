@@ -8,491 +8,117 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Databases
 
-Ploy supports SQLite databases in your workers using a Cloudflare D1-compatible API. Each project gets its own isolated database that persists data across deployments.
+Ploy supports SQLite databases using a Cloudflare D1-compatible API. Each project gets its own isolated database that persists across deployments.
 
-## What are Databases?
+## Configuration
 
-Ploy's database offering provides:
+Add a database binding in your `ploy.yaml`:
 
-- **Persistent storage** - Data survives worker restarts and redeployments
-- **SQL interface** - Familiar SQLite syntax and features
-- **Per-project isolation** - Each project has its own database
-- **D1-compatible API** - Works with Cloudflare D1 code examples
-- **Fast queries** - Direct access with minimal overhead
-
-## Basic Example
-
-Here's a simple worker that uses a database to store and retrieve user data:
-
-```typescript title="src/index.ts"
-export default {
-	async fetch(request: Request, env: { DB: D1Database }): Promise<Response> {
-		const url = new URL(request.url);
-
-		// Create users table
-		if (url.pathname === "/init") {
-			await env.DB.exec(
-				`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL)`,
-			);
-			return new Response("Database initialized");
-		}
-
-		// Insert a user
-		if (url.pathname === "/create" && request.method === "POST") {
-			const { name, email } = await request.json();
-			await env.DB.prepare("INSERT INTO users (name, email) VALUES (?, ?)")
-				.bind(name, email)
-				.run();
-			return new Response("User created");
-		}
-
-		// Get all users
-		if (url.pathname === "/users") {
-			const { results } = await env.DB.prepare("SELECT * FROM users").all();
-			return new Response(JSON.stringify(results), {
-				headers: { "Content-Type": "application/json" },
-			});
-		}
-
-		return new Response("Database Example Worker");
-	},
-};
+```yaml title="ploy.yaml"
+kind: dynamic
+build: pnpm build
+out: dist
+db:
+  DB: default
 ```
 
-## Project Structure
+The key (`DB`) is the binding name available in your worker's `env`. The value (`default`) is the database identifier.
 
-A database-enabled worker project looks like this:
+Run `ploy types` to generate TypeScript types:
 
-```
-my-worker/
-├── src/
-│   └── index.ts       # Worker entry point
-├── package.json       # Project configuration
-└── tsconfig.json      # TypeScript configuration
-```
+```typescript title="env.d.ts"
+import type { D1Database } from "@meetploy/types";
 
-### package.json
-
-```json title="package.json"
-{
-	"name": "my-worker",
-	"version": "0.0.0",
-	"private": true,
-	"type": "module",
-	"main": "src/index.ts",
-	"scripts": {
-		"build": "ploy build"
-	},
-	"devDependencies": {
-		"@cloudflare/workers-types": "4.20250620.0",
-		"@meetploy/cli": "latest",
-		"typescript": "5.9.2"
-	}
+export interface Env {
+	DB: D1Database;
 }
 ```
 
-<Callout type="info">
-	Enable the database for your project in the Ploy dashboard under project
-	settings. The `DB` binding will be automatically injected into your worker's
-	environment.
-</Callout>
+## Basic Example
 
-## Creating Tables
+```typescript title="src/index.ts"
+import type { Env } from "./env.js";
+import type { Ploy } from "@meetploy/types";
 
-Use the `exec()` method to run SQL statements that don't return data:
+export default {
+	async fetch(request, env) {
+		// Create table
+		await env.DB.exec(
+			`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT)`,
+		);
 
-```typescript
-// Create a table
-await env.DB.exec(
-	`CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, content TEXT, author_id INTEGER, created_at INTEGER DEFAULT (strftime('%s', 'now')))`,
-);
+		// Insert
+		await env.DB.prepare("INSERT INTO users (name) VALUES (?)")
+			.bind("Alice")
+			.run();
 
-// Create an index
-await env.DB.exec(
-	`CREATE INDEX IF NOT EXISTS idx_posts_author ON posts(author_id)`,
-);
+		// Query
+		const { results } = await env.DB.prepare("SELECT * FROM users").all();
 
-// Run multiple statements
-await env.DB.exec(
-	`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, user_id INTEGER); CREATE INDEX IF NOT EXISTS idx_posts_user ON posts(user_id);`,
-);
+		return Response.json({ users: results });
+	},
+} satisfies Ploy<Env>;
 ```
 
-## Inserting Data
-
-### Single Insert
-
-Use prepared statements with parameter binding for safe inserts:
-
-```typescript
-const result = await env.DB.prepare(
-	"INSERT INTO users (name, email) VALUES (?, ?)",
-)
-	.bind("Alice", "alice@example.com")
-	.run();
-
-console.log(`Inserted ${result.meta.rows_written} row(s)`);
-```
-
-### Insert or Replace
-
-Handle duplicate keys gracefully:
-
-```typescript
-await env.DB.prepare("INSERT OR REPLACE INTO users (name, email) VALUES (?, ?)")
-	.bind("Alice", "alice@example.com")
-	.run();
-```
-
-### Getting Insert ID
-
-Access the last inserted row ID:
-
-```typescript
-const result = await env.DB.prepare(
-	"INSERT INTO posts (title, content) VALUES (?, ?)",
-)
-	.bind("My First Post", "Hello, world!")
-	.run();
-
-// Note: lastRowId is not currently available in the meta
-// Use SELECT last_insert_rowid() if needed
-```
-
-## Querying Data
-
-The database provides multiple methods for querying data:
+## Query Methods
 
 ### all() - Get All Rows
 
-Returns all matching rows as an array:
-
 ```typescript
-const { results } = await env.DB.prepare("SELECT * FROM users WHERE age > ?")
-	.bind(18)
-	.all();
-
-console.log(`Found ${results.length} users`);
-results.forEach((user) => {
-	console.log(user.name, user.email);
-});
+const { results } = await env.DB.prepare("SELECT * FROM users").all();
 ```
 
 ### first() - Get First Row
 
-Returns the first matching row, or `null` if no matches:
-
 ```typescript
-const user = await env.DB.prepare("SELECT * FROM users WHERE email = ?")
-	.bind("alice@example.com")
-	.first();
-
-if (user) {
-	console.log(`Found user: ${user.name}`);
-} else {
-	console.log("User not found");
-}
-```
-
-### first(colName) - Get Single Column
-
-Get a specific column value from the first row:
-
-```typescript
-const name = await env.DB.prepare("SELECT name FROM users WHERE id = ?")
+const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?")
 	.bind(1)
-	.first("name");
-
-console.log(`User name: ${name}`);
+	.first();
 ```
 
-### raw() - Get Raw Array
-
-Returns results as arrays instead of objects:
+### run() - Execute Statement
 
 ```typescript
-const rows = await env.DB.prepare("SELECT id, name, email FROM users").raw();
+const result = await env.DB.prepare("INSERT INTO users (name) VALUES (?)")
+	.bind("Bob")
+	.run();
 
-// Each row is an array: [id, name, email]
-rows.forEach((row) => {
-	const [id, name, email] = row;
-	console.log(`${id}: ${name} <${email}>`);
-});
+console.log(result.meta.rows_written); // 1
 ```
 
-With column names:
+### exec() - Run Raw SQL
 
 ```typescript
-const results = await env.DB.prepare("SELECT id, name FROM users").raw({
-	columnNames: true,
-});
-
-const [columns, ...rows] = results;
-console.log("Columns:", columns); // ['id', 'name']
-console.log("First row:", rows[0]); // [1, 'Alice']
+await env.DB.exec(`
+  CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, title TEXT);
+  CREATE INDEX IF NOT EXISTS idx_title ON posts(title);
+`);
 ```
 
 ## TypeScript Support
 
-Add TypeScript types for type-safe database operations:
+Add generics for type-safe queries:
 
-```typescript title="src/index.ts"
+```typescript
 interface User {
 	id: number;
 	name: string;
-	email: string;
-	created_at: number;
 }
 
-interface Env {
-	DB: D1Database;
-}
+const users = await env.DB.prepare("SELECT * FROM users").all<User>();
+// users.results is User[]
 
-export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
-		const users = await env.DB.prepare("SELECT * FROM users").all<User>();
-
-		// users.results is now typed as User[]
-		return new Response(
-			JSON.stringify({
-				users: users.results.map((u) => ({
-					id: u.id,
-					name: u.name,
-					email: u.email,
-				})),
-			}),
-			{
-				headers: { "Content-Type": "application/json" },
-			},
-		);
-	},
-};
+const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?")
+	.bind(1)
+	.first<User>();
+// user is User | null
 ```
-
-## Prepared Statements
-
-Prepared statements provide SQL injection protection and better performance:
-
-```typescript
-// Good: Using prepared statements with binding
-const user = await env.DB.prepare("SELECT * FROM users WHERE email = ?")
-	.bind(userEmail)
-	.first();
-
-// Bad: String concatenation (vulnerable to SQL injection!)
-// DON'T DO THIS:
-const user = await env.DB.prepare(
-	`SELECT * FROM users WHERE email = '${userEmail}'`,
-).first();
-```
-
-## Query Results
-
-All query methods return results with metadata:
-
-```typescript
-const result = await env.DB.prepare("SELECT * FROM users").all();
-
-console.log(result.success); // true/false
-console.log(result.results); // Array of rows
-console.log(result.meta.duration); // Query execution time
-console.log(result.meta.rows_read); // Number of rows scanned
-console.log(result.meta.rows_written); // Number of rows modified (INSERT/UPDATE/DELETE)
-```
-
-## Building a REST API
-
-Here's a complete example of a REST API with a database:
-
-```typescript title="src/index.ts"
-interface User {
-	id: number;
-	name: string;
-	email: string;
-}
-
-interface Env {
-	DB: D1Database;
-}
-
-export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
-		const url = new URL(request.url);
-
-		// GET /users - List all users
-		if (url.pathname === "/users" && request.method === "GET") {
-			const { results } = await env.DB.prepare(
-				"SELECT * FROM users ORDER BY id",
-			).all<User>();
-
-			return new Response(JSON.stringify({ users: results }), {
-				headers: { "Content-Type": "application/json" },
-			});
-		}
-
-		// POST /users - Create a user
-		if (url.pathname === "/users" && request.method === "POST") {
-			const { name, email } = await request.json();
-
-			const result = await env.DB.prepare(
-				"INSERT INTO users (name, email) VALUES (?, ?)",
-			)
-				.bind(name, email)
-				.run();
-
-			return new Response(
-				JSON.stringify({
-					success: result.success,
-					message: "User created",
-				}),
-				{
-					status: 201,
-					headers: { "Content-Type": "application/json" },
-				},
-			);
-		}
-
-		// GET /users/:id - Get a specific user
-		if (url.pathname.startsWith("/users/") && request.method === "GET") {
-			const id = parseInt(url.pathname.split("/")[2]);
-
-			const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?")
-				.bind(id)
-				.first<User>();
-
-			if (!user) {
-				return new Response(JSON.stringify({ error: "User not found" }), {
-					status: 404,
-					headers: { "Content-Type": "application/json" },
-				});
-			}
-
-			return new Response(JSON.stringify({ user }), {
-				headers: { "Content-Type": "application/json" },
-			});
-		}
-
-		// DELETE /users/:id - Delete a user
-		if (url.pathname.startsWith("/users/") && request.method === "DELETE") {
-			const id = parseInt(url.pathname.split("/")[2]);
-
-			const result = await env.DB.prepare("DELETE FROM users WHERE id = ?")
-				.bind(id)
-				.run();
-
-			if (result.meta.rows_written === 0) {
-				return new Response(JSON.stringify({ error: "User not found" }), {
-					status: 404,
-					headers: { "Content-Type": "application/json" },
-				});
-			}
-
-			return new Response(JSON.stringify({ success: true }), {
-				headers: { "Content-Type": "application/json" },
-			});
-		}
-
-		return new Response("Not Found", { status: 404 });
-	},
-};
-```
-
-## Error Handling
-
-Always handle database errors gracefully:
-
-```typescript
-export default {
-	async fetch(request: Request, env: { DB: D1Database }): Promise<Response> {
-		try {
-			const { results } = await env.DB.prepare("SELECT * FROM users").all();
-
-			return new Response(JSON.stringify(results), {
-				headers: { "Content-Type": "application/json" },
-			});
-		} catch (error) {
-			console.error("Database error:", error);
-
-			return new Response(
-				JSON.stringify({
-					error: "Database error",
-					message: error instanceof Error ? error.message : "Unknown error",
-				}),
-				{
-					status: 500,
-					headers: { "Content-Type": "application/json" },
-				},
-			);
-		}
-	},
-};
-```
-
-## Migrations
-
-For schema changes, use conditional table creation:
-
-```typescript
-// Initial schema
-await env.DB.exec(
-	`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL)`,
-);
-
-// Use a version table to track migrations
-await env.DB.exec(
-	`CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)`,
-);
-
-const version = await env.DB.prepare(
-	"SELECT version FROM schema_version ORDER BY version DESC LIMIT 1",
-).first<{ version: number }>();
-
-if (!version || version.version < 2) {
-	await env.DB.exec(
-		`ALTER TABLE users ADD COLUMN created_at INTEGER DEFAULT (strftime('%s', 'now'))`,
-	);
-	await env.DB.prepare(
-		"INSERT OR REPLACE INTO schema_version (version) VALUES (?)",
-	)
-		.bind(2)
-		.run();
-}
-```
-
-## Best Practices
-
-- **Use prepared statements** - Always bind parameters instead of string concatenation
-- **Add indexes** - Create indexes on frequently queried columns
-- **Handle NULL values** - Check for NULL in your TypeScript code
-- **Use transactions** - Group related operations (batch operations coming soon)
-- **Validate input** - Check data before inserting into the database
-- **Handle errors** - Wrap database operations in try/catch blocks
-- **Use AUTOINCREMENT carefully** - Only use for primary keys that need to never reuse IDs
-- **Create tables on first request** - Use `CREATE TABLE IF NOT EXISTS` in your worker initialization
-
-## Limitations
-
-- **No batch operations yet** - The `batch()` method is not currently implemented
-- **Single region** - Databases are stored in the primary region only
-- **No database size limits** - Currently no quota enforcement (coming soon)
-- **No backups yet** - Manual database backups are not yet available
-
-## Enable Database for Your Project
-
-To use a database in your project:
-
-1. Open your project in the Ploy dashboard
-2. Go to **Settings**
-3. Enable **Database**
-4. Redeploy your project
 
 <Callout type="info">
-	After enabling the database, the `DB` binding will be available in your
-	worker's `env` object on the next deployment.
+	Always use prepared statements with `.bind()` to prevent SQL injection.
 </Callout>
 
 ## Next Steps
 
 - [Workers](/features/workers) - Learn about Ploy workers
-- [AI Examples](/features/ai) - Integrate AI models with your database
-- [Configuration](/configuration) - Configure your Ploy project
+- [Queues](/features/queues) - Add background job processing

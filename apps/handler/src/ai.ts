@@ -4,15 +4,16 @@
  * Expects X-Ploy-Project-Id header for billing tracking.
  * User code should include this header when calling http://ai/*
  */
+import type { Ploy } from "@meetploy/types";
 
-interface Env {
+interface InternalEnv {
 	internal: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
 }
 
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 		const path = url.pathname + url.search;
 
@@ -23,4 +24,4 @@ export default {
 			body: request.body,
 		});
 	},
-};
+} satisfies Ploy<InternalEnv>;
