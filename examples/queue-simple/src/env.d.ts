@@ -2,8 +2,12 @@
 
 import type { QueueBinding } from "@meetploy/types";
 
+declare module "@meetploy/start/nextjs" {
+	interface PloyEnv {
+		TASKS: QueueBinding;
+	}
+}
+
 export interface Env {
-	AI_URL: string;
-	AI_TOKEN: string;
 	TASKS: QueueBinding;
 }

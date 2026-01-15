@@ -2,9 +2,15 @@
 
 import type { D1Database, QueueBinding, WorkflowBinding } from "@meetploy/types";
 
+declare module "@meetploy/start/nextjs" {
+	interface PloyEnv {
+		DB: D1Database;
+		TASKS: QueueBinding;
+		ORDER_FLOW: WorkflowBinding;
+	}
+}
+
 export interface Env {
-	AI_URL: string;
-	AI_TOKEN: string;
 	DB: D1Database;
 	TASKS: QueueBinding;
 	ORDER_FLOW: WorkflowBinding;

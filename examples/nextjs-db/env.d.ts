@@ -7,3 +7,7 @@ declare module "@meetploy/start/nextjs" {
 		DB: D1Database;
 	}
 }
+
+export interface Env {
+	DB: D1Database;
+}

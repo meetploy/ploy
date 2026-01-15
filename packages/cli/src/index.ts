@@ -65,7 +65,7 @@ if (command === "dev") {
 	});
 } else if (command === "types") {
 	const options = parseTypesArgs(args.slice(1));
-	typesCommand(options);
+	await typesCommand(options);
 } else if (command === "build") {
 	const options = parseBuildArgs(args.slice(1));
 	await buildCommand(options);

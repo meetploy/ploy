@@ -2,8 +2,12 @@
 
 import type { WorkflowBinding } from "@meetploy/types";
 
+declare module "@meetploy/start/nextjs" {
+	interface PloyEnv {
+		ORDER_FLOW: WorkflowBinding;
+	}
+}
+
 export interface Env {
-	AI_URL: string;
-	AI_TOKEN: string;
 	ORDER_FLOW: WorkflowBinding;
 }
