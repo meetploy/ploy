@@ -95,11 +95,21 @@ export function DatabasePageClient({
 
 				<Tabs value={activeTab} onValueChange={setActiveTab}>
 					<TabsList>
+						<TabsTrigger value="insights">Insights</TabsTrigger>
 						<TabsTrigger value="query">SQL Editor</TabsTrigger>
 						<TabsTrigger value="tables">Tables</TabsTrigger>
-						<TabsTrigger value="insights">Insights</TabsTrigger>
 						<TabsTrigger value="backups">Backups</TabsTrigger>
 					</TabsList>
+
+					<TabsContent value="insights" className="mt-4">
+						{currentBinding && (
+							<InsightsTab
+								orgId={orgId}
+								databaseId={currentBinding.databaseId}
+								organizationPlan={organizationPlan}
+							/>
+						)}
+					</TabsContent>
 
 					<TabsContent value="query" className="mt-4">
 						{currentBinding && (
@@ -120,16 +130,6 @@ export function DatabasePageClient({
 								bindingName={currentBinding.bindingName}
 								selectedTable={selectedTable}
 								onSelectTable={setSelectedTable}
-							/>
-						)}
-					</TabsContent>
-
-					<TabsContent value="insights" className="mt-4">
-						{currentBinding && (
-							<InsightsTab
-								orgId={orgId}
-								databaseId={currentBinding.databaseId}
-								organizationPlan={organizationPlan}
 							/>
 						)}
 					</TabsContent>
