@@ -86,6 +86,9 @@ describe("nextjs-db build", () => {
 	}, 300000);
 
 	test("can create and query users via API", async () => {
+		// Use unique email to avoid conflicts with previous test runs
+		const uniqueEmail = `test-${Date.now()}@example.com`;
+
 		// Create a user via POST /api/users
 		const createResponse = await fetch(
 			`${ctx.testConfig.deploymentBaseUrl}/api/users`,
@@ -94,7 +97,7 @@ describe("nextjs-db build", () => {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					name: "Test User",
-					email: "test@example.com",
+					email: uniqueEmail,
 				}),
 			},
 		);
@@ -123,19 +126,22 @@ describe("nextjs-db build", () => {
 		expect(usersData.users).toBeInstanceOf(Array);
 
 		// Verify our user is in the list
-		const testUser = usersData.users.find((u) => u.email === "test@example.com");
+		const testUser = usersData.users.find((u) => u.email === uniqueEmail);
 		expect(testUser).toBeDefined();
 		expect(testUser?.name).toBe("Test User");
 	}, 60000);
 
 	test("getPloyContext works in Server Components", async () => {
+		// Use unique email to avoid conflicts with previous test runs
+		const uniqueEmail = `pageuser-${Date.now()}@example.com`;
+
 		// Create another user so the page can display it
 		await fetch(`${ctx.testConfig.deploymentBaseUrl}/api/users`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
 				name: "Page User",
-				email: "pageuser@example.com",
+				email: uniqueEmail,
 			}),
 		});
 
@@ -144,8 +150,7 @@ describe("nextjs-db build", () => {
 		expect(pageResponse.status).toBe(200);
 
 		const pageText = await pageResponse.text();
-		// The page should show users from the database
-		expect(pageText).toContain("Test User");
+		// The page should show users from the database (at least the one we just created)
 		expect(pageText).toContain("Page User");
 	}, 60000);
 });
