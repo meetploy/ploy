@@ -778,31 +778,6 @@ export const internalUsageLog = pgTable(
 	],
 );
 
-export const d1UsageLog = pgTable(
-	"d1_usage_log",
-	{
-		id: text().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: text()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
-		projectId: text()
-			.notNull()
-			.references(() => project.id, { onDelete: "cascade" }),
-		rowsRead: integer().notNull().default(0),
-		rowsWritten: integer().notNull().default(0),
-		price: text(),
-		processedAt: timestamp(),
-		metadata: jsonb(),
-	},
-	(table) => [
-		index("d1_usage_log_organization_id_idx").on(table.organizationId),
-		index("d1_usage_log_project_id_idx").on(table.projectId),
-		index("d1_usage_log_processed_at_idx").on(table.processedAt),
-		index("d1_usage_log_created_at_idx").on(table.createdAt),
-	],
-);
-
 export const customDomain = pgTable(
 	"custom_domain",
 	{
