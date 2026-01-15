@@ -2,7 +2,6 @@ import { ChatOpenAI } from "@langchain/openai";
 import { createAgent, tool } from "langchain";
 import * as z from "zod";
 
-import type { Env } from "./env.js";
 import type { Ploy } from "@meetploy/types";
 
 const getWeather = (tool as any)(
@@ -80,4 +79,4 @@ export default {
 
 		return new Response("LangChain agent example!");
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy<PloyEnv>;

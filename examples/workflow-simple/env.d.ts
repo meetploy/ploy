@@ -8,6 +8,10 @@ declare module "@meetploy/start/nextjs" {
 	}
 }
 
-export interface Env {
-	ORDER_FLOW: WorkflowBinding;
+declare global {
+	interface PloyEnv {
+		ORDER_FLOW: WorkflowBinding;
+	}
 }
+
+export {};

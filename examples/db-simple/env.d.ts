@@ -8,6 +8,10 @@ declare module "@meetploy/start/nextjs" {
 	}
 }
 
-export interface Env {
-	DB: D1Database;
+declare global {
+	interface PloyEnv {
+		DB: D1Database;
+	}
 }
+
+export {};

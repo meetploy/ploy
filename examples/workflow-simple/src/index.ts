@@ -1,4 +1,3 @@
-import type { Env } from "./env.js";
 import type { Ploy, WorkflowContext } from "@meetploy/types";
 
 export default {
@@ -60,7 +59,7 @@ curl ${baseUrl}/cancel/<execution-id>
 		async order_processing({
 			input,
 			step,
-		}: WorkflowContext<Env, { orderId: string; amount: number }>) {
+		}: WorkflowContext<PloyEnv, { orderId: string; amount: number }>) {
 			const orderInput = input;
 
 			// Step 1: Validate order
@@ -107,4 +106,4 @@ curl ${baseUrl}/cancel/<execution-id>
 			};
 		},
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy<PloyEnv>;

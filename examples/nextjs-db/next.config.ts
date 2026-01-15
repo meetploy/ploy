@@ -1,7 +1,7 @@
-import type { NextConfig } from "next";
-
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
+
+import type { NextConfig } from "next";
 
 // Initialize Ploy bindings for development (non-blocking)
 // This only runs during `next dev`, not during `next build`

@@ -10,8 +10,12 @@ declare module "@meetploy/start/nextjs" {
 	}
 }
 
-export interface Env {
-	DB: D1Database;
-	TASKS: QueueBinding;
-	ORDER_FLOW: WorkflowBinding;
+declare global {
+	interface PloyEnv {
+		DB: D1Database;
+		TASKS: QueueBinding;
+		ORDER_FLOW: WorkflowBinding;
+	}
 }
+
+export {};

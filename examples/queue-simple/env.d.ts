@@ -8,6 +8,10 @@ declare module "@meetploy/start/nextjs" {
 	}
 }
 
-export interface Env {
-	TASKS: QueueBinding;
+declare global {
+	interface PloyEnv {
+		TASKS: QueueBinding;
+	}
 }
+
+export {};

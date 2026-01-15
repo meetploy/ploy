@@ -5,5 +5,9 @@ declare module "@meetploy/start/nextjs" {
 	}
 }
 
-export interface Env {
+declare global {
+	interface PloyEnv {
+	}
 }
+
+export {};

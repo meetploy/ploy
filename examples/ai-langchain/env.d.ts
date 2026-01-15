@@ -7,7 +7,11 @@ declare module "@meetploy/start/nextjs" {
 	}
 }
 
-export interface Env {
-	AI_URL: string;
-	AI_TOKEN: string;
+declare global {
+	interface PloyEnv {
+		AI_URL: string;
+		AI_TOKEN: string;
+	}
 }
+
+export {};

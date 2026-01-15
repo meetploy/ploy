@@ -1,7 +1,51 @@
-import { writeFile, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 
 import { type PloyConfig, readPloyConfig } from "@meetploy/tools";
+
+interface TsConfig {
+	include?: string[];
+	[key: string]: unknown;
+}
+
+async function updateTsConfigInclude(
+	cwd: string,
+	outputPath: string,
+): Promise<boolean> {
+	const tsconfigPath = join(cwd, "tsconfig.json");
+
+	try {
+		const content = await readFile(tsconfigPath, "utf-8");
+		const tsconfig = JSON.parse(content) as TsConfig;
+
+		// Initialize include array if it doesn't exist
+		if (!tsconfig.include) {
+			tsconfig.include = [];
+		}
+
+		// Check if the output path is already in include
+		if (tsconfig.include.includes(outputPath)) {
+			return false;
+		}
+
+		// Add the output path to include
+		tsconfig.include.push(outputPath);
+
+		// Write back with proper formatting (tabs for indentation)
+		await writeFile(tsconfigPath, JSON.stringify(tsconfig, null, "\t") + "\n");
+		return true;
+	} catch (error) {
+		if (error && typeof error === "object" && "code" in error) {
+			if (error.code === "ENOENT") {
+				// tsconfig.json doesn't exist, skip
+				return false;
+			}
+		}
+		// For other errors (like JSON parse errors), log warning but continue
+		console.warn(`Warning: Could not update tsconfig.json: ${error}`);
+		return false;
+	}
+}
 
 interface TypesCommandOptions {
 	output?: string;
@@ -62,10 +106,18 @@ function generateEnvType(config: PloyConfig): string {
 	lines.push("}");
 	lines.push("");
 
-	// Direct export for workers using Ploy<Env>
-	lines.push("export interface Env {");
-	lines.push(...properties);
+	// Global PloyEnv interface for workers using Ploy<PloyEnv>
+	lines.push("declare global {");
+	lines.push("\tinterface PloyEnv {");
+	for (const prop of properties) {
+		lines.push(`\t${prop}`);
+	}
+	lines.push("\t}");
 	lines.push("}");
+	lines.push("");
+
+	// Export to make this file a module (required for declare global to work)
+	lines.push("export {};");
 	lines.push("");
 
 	return lines.join("\n");
@@ -111,6 +163,13 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 	await writeFile(fullOutputPath, content, "utf-8");
 
 	console.log(`Generated ${outputPath}`);
+
+	// Update tsconfig.json to include the generated file
+	const updated = await updateTsConfigInclude(cwd, outputPath);
+	if (updated) {
+		console.log(`Updated tsconfig.json to include ${outputPath}`);
+	}
+
 	process.exit(0);
 }
 
@@ -150,7 +209,5 @@ export function printTypesHelp() {
 	console.log(
 		"  ploy types                    Generate env.d.ts in current directory",
 	);
-	console.log(
-		"  ploy types -o src/env.d.ts    Generate types to specific path",
-	);
+	console.log("  ploy types -o env.d.ts    Generate types to specific path");
 }

@@ -1,4 +1,3 @@
-import type { Env } from "./env.js";
 import type { Ploy, QueueMessageEvent } from "@meetploy/types";
 
 export default {
@@ -70,4 +69,4 @@ curl ${baseUrl}/batch
 			attempt: event.attempt,
 		});
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy<PloyEnv>;
