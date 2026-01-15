@@ -211,7 +211,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
 const ployContextALS = new AsyncLocalStorage();
 
-// Expose via global symbol for cross-module access (used by @meetploy/start/nextjs)
+// Expose via global symbol for cross-module access (used by @meetploy/nextjs)
 Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
 	get() {
 		return ployContextALS.getStore();

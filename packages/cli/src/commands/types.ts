@@ -96,8 +96,8 @@ function generateEnvType(config: PloyConfig): string {
 		lines.push("");
 	}
 
-	// Module augmentation for @meetploy/start/nextjs (Next.js projects using getPloyContext)
-	lines.push('declare module "@meetploy/start/nextjs" {');
+	// Module augmentation for @meetploy/nextjs (Next.js projects using getPloyContext)
+	lines.push('declare module "@meetploy/nextjs" {');
 	lines.push("\tinterface PloyEnv {");
 	for (const prop of properties) {
 		lines.push(`\t${prop}`);

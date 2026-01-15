@@ -28,7 +28,7 @@ const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
  * // env.d.ts
  * import type { D1Database } from "@meetploy/types";
  *
- * declare module "@meetploy/start/nextjs" {
+ * declare module "@meetploy/nextjs" {
  *   interface PloyEnv {
  *     DB: D1Database;
  *   }
@@ -38,7 +38,7 @@ const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
  * @example
  * ```typescript
  * // In a Server Component or API route - no generic needed!
- * import { getPloyContext } from "@meetploy/start/nextjs";
+ * import { getPloyContext } from "@meetploy/nextjs";
  *
  * export default async function Page() {
  *   const { env } = getPloyContext();
@@ -87,7 +87,7 @@ export function getPloyContext(
 		`getPloyContext() called outside of request context.\n\n` +
 			`In production, this is automatically set up by the Ploy handler.\n` +
 			`In development, add this to your next.config.ts:\n\n` +
-			`  import { initPloyForDev } from "@meetploy/start/nextjs";\n\n` +
+			`  import { initPloyForDev } from "@meetploy/nextjs";\n\n` +
 			`  if (process.env.NODE_ENV === "development") {\n` +
 			`    await initPloyForDev();\n` +
 			`  }\n\n` +

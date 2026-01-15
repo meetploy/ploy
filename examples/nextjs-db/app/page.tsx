@@ -1,4 +1,4 @@
-import { getPloyContext } from "@meetploy/start/nextjs";
+import { getPloyContext } from "@meetploy/nextjs";
 
 import { InteractiveDemo } from "./interactive-demo";
 

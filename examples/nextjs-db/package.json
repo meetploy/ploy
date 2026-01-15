@@ -10,7 +10,7 @@
 	},
 	"dependencies": {
 		"@meetploy/cli": "workspace:*",
-		"@meetploy/start": "workspace:*",
+		"@meetploy/nextjs": "workspace:*",
 		"@meetploy/types": "workspace:*",
 		"next": "15.5.9",
 		"react": "19.1.2",

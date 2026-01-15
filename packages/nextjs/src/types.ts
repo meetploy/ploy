@@ -62,7 +62,7 @@ export interface PloyContext<TEnv = PloyEnv> {
  * // env.d.ts in your project root
  * import type { D1Database } from "@meetploy/types";
  *
- * declare module "@meetploy/start/nextjs" {
+ * declare module "@meetploy/nextjs" {
  *   interface PloyEnv {
  *     DB: D1Database;
  *     // Add other bindings as needed

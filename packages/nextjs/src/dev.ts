@@ -175,7 +175,7 @@ async function parseBindingsFromConfig(
  * ```typescript
  * // next.config.ts
  * import type { NextConfig } from "next";
- * import { initPloyForDev } from "@meetploy/start/nextjs";
+ * import { initPloyForDev } from "@meetploy/nextjs";
  *
  * if (process.env.NODE_ENV === "development") {
  *   await initPloyForDev();

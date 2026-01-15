@@ -7,7 +7,7 @@
  * @example
  * ```typescript
  * // In a Server Component or API route
- * import { getPloyContext } from "@meetploy/start/nextjs";
+ * import { getPloyContext } from "@meetploy/nextjs";
  *
  * export default async function Page() {
  *   const { env } = getPloyContext();
@@ -19,7 +19,7 @@
  * @example
  * ```typescript
  * // In next.config.ts for development
- * import { initPloyForDev } from "@meetploy/start/nextjs";
+ * import { initPloyForDev } from "@meetploy/nextjs";
  *
  * if (process.env.NODE_ENV === "development") {
  *   await initPloyForDev();

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { getPloyContext } from "@meetploy/start/nextjs";
+import { getPloyContext } from "@meetploy/nextjs";
 
 interface User {
 	id: number;

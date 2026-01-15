@@ -2,7 +2,7 @@
 
 import type { D1Database } from "@meetploy/types";
 
-declare module "@meetploy/start/nextjs" {
+declare module "@meetploy/nextjs" {
 	interface PloyEnv {
 		DB: D1Database;
 	}
