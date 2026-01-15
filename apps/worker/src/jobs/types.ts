@@ -10,7 +10,7 @@ export interface BillingStats {
 	requestLogsProcessed: number;
 	liveLogsProcessed: number;
 	internalUsageLogsProcessed: number;
-	d1UsageLogsProcessed: number;
+	dbUsageLogsProcessed: number;
 	totalCreditsDeducted: string;
 	organizationsUpdated: number;
 }
@@ -28,8 +28,8 @@ export interface InternalUsageStats {
 	organizationUpdated: boolean;
 }
 
-export interface D1UsageStats {
-	d1UsageLogsProcessed: number;
+export interface DBUsageStats {
+	dbUsageLogsProcessed: number;
 	creditsDeducted: string;
 	organizationUpdated: boolean;
 }

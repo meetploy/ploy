@@ -1,7 +1,7 @@
 import { Decimal } from "decimal.js";
 
 import {
-	calculateD1Cost,
+	calculateDBCost,
 	calculateLiveLogCost,
 	calculateRequestLogCost,
 } from "@/config/pricing.js";
@@ -11,7 +11,7 @@ import { logger } from "@meetploy/logger";
 
 import type {
 	BatchStats,
-	D1UsageStats,
+	DBUsageStats,
 	InternalUsageStats,
 } from "@/jobs/types.js";
 
@@ -214,15 +214,15 @@ export async function processInternalUsageBilling(
 	});
 }
 
-export async function processD1UsageBilling(
+export async function processDBUsageBilling(
 	organizationId: string,
 	batchSize: number,
-): Promise<D1UsageStats> {
+): Promise<DBUsageStats> {
 	return await db.transaction(async (tx) => {
 		const now = new Date();
 		let totalCost = new Decimal(0);
 
-		const d1UsageLogs = await tx.query.d1UsageLog.findMany({
+		const dbUsageLogs = await tx.query.dbUsageLog.findMany({
 			where: {
 				organizationId: { eq: organizationId },
 				processedAt: { isNull: true },
@@ -232,14 +232,14 @@ export async function processD1UsageBilling(
 
 		const logIds: string[] = [];
 
-		for (const log of d1UsageLogs) {
+		for (const log of dbUsageLogs) {
 			if (log.price) {
 				// Use pre-calculated price if available
 				const cost = new Decimal(log.price);
 				totalCost = totalCost.plus(cost);
 			} else {
 				// Calculate price if not already set
-				const cost = calculateD1Cost(log.rowsRead, log.rowsWritten);
+				const cost = calculateDBCost(log.rowsRead, log.rowsWritten);
 				totalCost = totalCost.plus(cost);
 			}
 			logIds.push(log.id);
@@ -247,9 +247,9 @@ export async function processD1UsageBilling(
 
 		if (logIds.length > 0) {
 			await tx
-				.update(tables.d1UsageLog)
+				.update(tables.dbUsageLog)
 				.set({ processedAt: now })
-				.where(inArray(tables.d1UsageLog.id, logIds));
+				.where(inArray(tables.dbUsageLog.id, logIds));
 		}
 
 		if (totalCost.greaterThan(0)) {
@@ -273,7 +273,7 @@ export async function processD1UsageBilling(
 				})
 				.where(eq(tables.organization.id, organizationId));
 
-			logger.info("Updated organization credits for D1 usage", {
+			logger.info("Updated organization credits for DB usage", {
 				organizationId,
 				previousCredits: currentCredits.toString(),
 				deducted: totalCost.toString(),
@@ -282,7 +282,7 @@ export async function processD1UsageBilling(
 		}
 
 		return {
-			d1UsageLogsProcessed: logIds.length,
+			dbUsageLogsProcessed: logIds.length,
 			creditsDeducted: totalCost.toString(),
 			organizationUpdated: totalCost.greaterThan(0),
 		};
