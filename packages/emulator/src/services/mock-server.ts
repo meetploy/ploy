@@ -13,8 +13,11 @@ export interface MockServer {
 	close: () => Promise<void>;
 }
 
+export const DEFAULT_MOCK_SERVER_PORT = 4003;
+
 export interface MockServerOptions {
 	workerUrl?: string;
+	port?: number;
 }
 
 export async function startMockServer(
@@ -55,11 +58,13 @@ export async function startMockServer(
 
 	app.get("/health", (c) => c.json({ status: "ok" }));
 
+	const serverPort = options.port ?? DEFAULT_MOCK_SERVER_PORT;
+
 	return await new Promise((resolve) => {
 		const server = serve(
 			{
 				fetch: app.fetch,
-				port: 0,
+				port: serverPort,
 			},
 			(info) => {
 				resolve({

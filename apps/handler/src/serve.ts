@@ -203,6 +203,27 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 	}
 }`;
 
+// Ploy context runtime code - provides AsyncLocalStorage-based context for Next.js apps
+// This enables getPloyContext() to work from any Server Component or API route
+const PLOY_CONTEXT_RUNTIME_CODE = `
+import { AsyncLocalStorage } from "node:async_hooks";
+
+const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
+const ployContextALS = new AsyncLocalStorage();
+
+// Expose via global symbol for cross-module access (used by @meetploy/nextjs)
+Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
+	get() {
+		return ployContextALS.getStore();
+	},
+	configurable: true,
+});
+
+export function runWithPloyContext(context, handler) {
+	return ployContextALS.run(context, handler);
+}
+`;
+
 interface CachedValue<T> {
 	value: T;
 	expiration: number;
@@ -297,6 +318,11 @@ function generateWrapperCode(config: WrapperConfig): string {
 	const imports: string[] = [];
 	const initializations: string[] = [];
 	const envInjections: string[] = [];
+
+	// Always import context runtime for getPloyContext() support
+	imports.push(
+		'import { runWithPloyContext } from "./__ploy_runtime/context-runtime.js";',
+	);
 
 	// DB bindings
 	if (config.databaseBindings.length > 0) {
@@ -425,7 +451,11 @@ export default {
 		${envInjections.join("\n\t\t")}
 		${queueMessageHandler}
 		${workflowExecutionHandler}
-		return await userWorkerModule.fetch(request, env, ctx);
+		// Wrap with Ploy context for getPloyContext() support in Next.js
+		const ployContext = { env, cf: request.cf, ctx };
+		return await runWithPloyContext(ployContext, async () => {
+			return await userWorkerModule.fetch(request, env, ctx);
+		});
 	}
 };
 `.trim();
@@ -650,6 +680,11 @@ export default {
 			if (shouldInjectBindings) {
 				// eslint-disable-next-line no-console
 				console.log(`[Bindings] Injecting runtimes for project ${projectId}`);
+
+				// Always add context runtime for getPloyContext() support
+				modules["__ploy_runtime/context-runtime.js"] = {
+					js: PLOY_CONTEXT_RUNTIME_CODE,
+				};
 
 				// Add runtime modules as needed
 				if (shouldInjectDB) {

@@ -7,7 +7,7 @@
 	"scripts": {
 		"build": "tsc --noEmit && wrangler build",
 		"dev:test": "pnpm exec ploy dev",
-		"types": "ploy types -o src/env.d.ts"
+		"types": "ploy types"
 	},
 	"dependencies": {
 		"@meetploy/cli": "workspace:*",

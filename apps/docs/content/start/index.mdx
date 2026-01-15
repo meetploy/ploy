@@ -77,7 +77,7 @@ my-worker/
 	"main": "src/index.ts",
 	"scripts": {
 		"build": "tsc --noEmit && wrangler build",
-		"types": "ploy types -o src/env.d.ts"
+		"types": "ploy types"
 	},
 	"dependencies": {
 		"@meetploy/start": "latest",
@@ -106,7 +106,7 @@ Generate environment types with the Ploy CLI:
 pnpm types
 ```
 
-This creates `src/env.d.ts` with your bindings typed.
+This creates `env.d.ts` with your bindings typed.
 
 ## Complete Example
 

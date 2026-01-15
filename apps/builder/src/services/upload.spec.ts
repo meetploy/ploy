@@ -2,9 +2,14 @@ import { mkdir, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { describe, expect, test, beforeEach, afterEach } from "vitest";
+import { describe, expect, test, beforeEach, afterEach, vi } from "vitest";
 
 import { uploadToS3 } from "./upload.js";
+
+// Mock addLogEntry to prevent publishing to Redis during unit tests
+vi.mock("@/utils/add-log-entry.js", () => ({
+	addLogEntry: vi.fn(),
+}));
 
 describe("upload service", () => {
 	let testDir: string;

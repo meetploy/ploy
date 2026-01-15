@@ -12,15 +12,18 @@
 	"exports": {
 		".": {
 			"types": "./dist/index.d.ts",
-			"import": "./dist/index.js"
+			"import": "./dist/index.js",
+			"require": "./dist/index.js"
 		},
 		"./db": {
 			"types": "./dist/db/index.d.ts",
-			"import": "./dist/db/index.js"
+			"import": "./dist/db/index.js",
+			"require": "./dist/db/index.js"
 		},
 		"./openapi": {
 			"types": "./dist/openapi/index.d.ts",
-			"import": "./dist/openapi/index.js"
+			"import": "./dist/openapi/index.js",
+			"require": "./dist/openapi/index.js"
 		}
 	},
 	"module": "./dist/index.js",

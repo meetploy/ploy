@@ -1,4 +1,3 @@
-import type { Env } from "./env.js";
 import type { Ploy } from "@meetploy/types";
 
 export default {
@@ -46,4 +45,4 @@ export default {
 
 		return new Response("hi!");
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy<PloyEnv>;
