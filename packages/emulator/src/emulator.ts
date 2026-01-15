@@ -68,8 +68,11 @@ export class EmulatorServer {
 			logger.debug("Initialized databases", this.options.verbose);
 
 			const workerUrl = `http://${this.options.host}:${this.options.port}`;
+			// Derive mock server port from emulator port to avoid conflicts when running multiple emulators
+			const mockServerPort = this.options.port + 1000;
 			this.mockServer = await startMockServer(this.dbManager, this.config, {
 				workerUrl,
+				port: mockServerPort,
 			});
 			logger.debug(
 				`Mock server started on port ${this.mockServer.port}`,
