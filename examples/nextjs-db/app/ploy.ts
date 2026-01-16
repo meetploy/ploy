@@ -1,7 +1,16 @@
-import type { Ploy, QueueMessageEvent, WorkflowContext } from "@meetploy/types";
+import type {
+	ExecutionContext,
+	Ploy,
+	QueueMessageEvent,
+	WorkflowContext,
+} from "@meetploy/types";
 
 export default {
-	async message(event: QueueMessageEvent, env: PloyEnv): Promise<void> {
+	async message(
+		event: QueueMessageEvent,
+		env: PloyEnv,
+		_ctx: ExecutionContext,
+	): Promise<void> {
 		// eslint-disable-next-line no-console
 		console.log("[ploy.ts] Received queue message:", {
 			id: event.id,

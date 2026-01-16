@@ -19,7 +19,32 @@ import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
 /**
  * Paths to check for Ploy handlers file (queue/workflow handlers).
- * First match wins. Checks root, src/, and app/ directories.
+ *
+ * This enables zero-config queue message and workflow handlers for Next.js apps.
+ * Place your handlers in a `ploy.ts` or `ploy.js` file that exports a default
+ * object with `message` and/or `workflows` properties.
+ *
+ * Search order (first match wins):
+ * 1. `ploy.ts` / `ploy.js` - Project root
+ * 2. `src/ploy.ts` / `src/ploy.js` - Source directory
+ * 3. `app/ploy.ts` / `app/ploy.js` - Next.js app directory
+ *
+ * @example
+ * ```typescript
+ * // ploy.ts
+ * import type { Ploy } from "@meetploy/types";
+ *
+ * export default {
+ *   message(event, env, ctx) {
+ *     console.log("Received:", event.payload);
+ *   },
+ *   workflows: {
+ *     myWorkflow({ input, env, step }) {
+ *       return step.run("process", () => input * 2);
+ *     }
+ *   }
+ * } satisfies Ploy<Env>;
+ * ```
  */
 const PLOY_HANDLERS_PATHS = [
 	"ploy.ts",

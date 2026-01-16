@@ -188,6 +188,30 @@ describe("nextjs-db build", () => {
 		expect(sendData.success).toBe(true);
 		expect(sendData.messageId).toBeDefined();
 		expect(typeof sendData.messageId).toBe("string");
+
+		// Verify the message was processed by checking the processed_messages table
+		// Poll for up to 10 seconds since queue processing is async
+		let processed = false;
+		for (let i = 0; i < 20; i++) {
+			const processedResponse = await fetch(
+				`${ctx.testConfig.deploymentBaseUrl}/api/queue/processed`,
+			);
+			const processedData = (await processedResponse.json()) as {
+				success: boolean;
+				messages: Array<{ message_id: string; payload: unknown }>;
+			};
+
+			if (
+				processedData.success &&
+				processedData.messages.some((m) => m.message_id === sendData.messageId)
+			) {
+				processed = true;
+				break;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 500));
+		}
+
+		expect(processed).toBe(true);
 	}, 60000);
 
 	test("can trigger workflow via API", async () => {

@@ -392,7 +392,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 					attempt: body.attempt || 1,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
-				await ${handlerSource}.message(event, env);
+				await ${handlerSource}.message(event, env, ctx);
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});
