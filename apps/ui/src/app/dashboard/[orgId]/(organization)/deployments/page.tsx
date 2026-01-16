@@ -13,8 +13,8 @@ import {
 	RotateCw,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useState } from "react";
 
 import { Button } from "@/lib/components/button";
 import {
@@ -33,6 +33,7 @@ export default function OrgDeploymentsPage() {
 	const config = useAppConfig();
 	const params = useParams();
 	const searchParams = useSearchParams();
+	const router = useRouter();
 
 	const orgId = params.orgId as string;
 	const commitSha = searchParams.get("commitSha") || undefined;
@@ -42,15 +43,26 @@ export default function OrgDeploymentsPage() {
 	const [retryingDeployments, setRetryingDeployments] = useState<Set<string>>(
 		new Set(),
 	);
-	const [selectedProject, setSelectedProject] = useState<string>(
-		projectIdFilter || "",
-	);
 
 	const protocol =
 		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
 
 	// Determine if we're in "commit view" mode (linked from GitHub)
 	const isCommitView = !!commitSha && !!branch;
+
+	// Fetch all projects in the org for the filter dropdown
+	const { data: projectsData } = api.useQuery(
+		"get",
+		"/orgs/{id}/projects",
+		{
+			params: {
+				path: { id: orgId },
+			},
+		},
+		{
+			enabled: !!orgId,
+		},
+	);
 
 	const { data, isLoading, refetch } = api.useQuery(
 		"get",
@@ -61,7 +73,7 @@ export default function OrgDeploymentsPage() {
 				query: {
 					...(commitSha && { commitSha }),
 					...(branch && { branch }),
-					...(selectedProject && { projectId: selectedProject }),
+					...(projectIdFilter && { projectId: projectIdFilter }),
 					limit: "50",
 				},
 			},
@@ -73,24 +85,31 @@ export default function OrgDeploymentsPage() {
 		},
 	);
 
-	// Extract unique projects from deployments for filtering
-	const projects = useMemo(() => {
-		if (!data?.deployments) {
-			return [];
-		}
-		const projectMap = new Map<string, { id: string; name: string }>();
-		for (const d of data.deployments) {
-			if (d.project && !projectMap.has(d.project.id)) {
-				projectMap.set(d.project.id, {
-					id: d.project.id,
-					name: d.project.name,
-				});
+	// Update URL query params when filter changes
+	const updateQueryParam = useCallback(
+		(key: string, value: string | undefined) => {
+			const newParams = new URLSearchParams(searchParams.toString());
+			if (value) {
+				newParams.set(key, value);
+			} else {
+				newParams.delete(key);
 			}
-		}
-		return Array.from(projectMap.values()).sort((a, b) =>
-			a.name.localeCompare(b.name),
-		);
-	}, [data?.deployments]);
+			const queryString = newParams.toString();
+			router.push(
+				`/dashboard/${orgId}/deployments${queryString ? `?${queryString}` : ""}`,
+			);
+		},
+		[orgId, router, searchParams],
+	);
+
+	const handleProjectFilterChange = (projectId: string) => {
+		updateQueryParam("projectId", projectId || undefined);
+	};
+
+	// Get sorted projects for the filter dropdown
+	const projects = (projectsData?.projects || [])
+		.map((p) => ({ id: p.id, name: p.name }))
+		.sort((a, b) => a.name.localeCompare(b.name));
 
 	const retryMutation = api.useMutation(
 		"post",
@@ -206,8 +225,8 @@ export default function OrgDeploymentsPage() {
 							</label>
 							<select
 								id="project-filter"
-								value={selectedProject}
-								onChange={(e) => setSelectedProject(e.target.value)}
+								value={projectIdFilter || ""}
+								onChange={(e) => handleProjectFilterChange(e.target.value)}
 								className="rounded-md border border-input bg-background px-3 py-2 text-sm"
 							>
 								<option value="">All projects</option>
