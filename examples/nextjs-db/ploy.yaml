@@ -3,3 +3,7 @@ build: pnpm build
 out: dist
 db:
   DB: default
+queue:
+  TASKS: tasks
+workflow:
+  DATA_FLOW: data_processing

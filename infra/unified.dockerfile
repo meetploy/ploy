@@ -99,7 +99,8 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
 COPY . .
 
 # Install all dependencies, build, then prune to production only
-RUN --mount=type=cache,target=/app/.turbo pnpm build
+# Exclude examples from build as they are not needed for production and their dependencies aren't installed
+RUN --mount=type=cache,target=/app/.turbo pnpm exec turbo run build --filter='!./examples/*'
 
 # Clean up build dependencies to reduce image size
 RUN apt-get remove -y build-essential wget gnupg lsb-release dpkg-dev gcc g++ libc6-dev libssl-dev make cmake python3-pip \
