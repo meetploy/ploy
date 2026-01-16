@@ -2,8 +2,6 @@ import { ImageResponse } from "next/og";
 
 import { featureData } from "./_data/features";
 
-export const runtime = "edge";
-
 export const alt = "Ploy Feature";
 export const size = {
 	width: 1200,
