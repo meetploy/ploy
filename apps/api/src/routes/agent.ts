@@ -1,0 +1,383 @@
+import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { HTTPException } from "hono/http-exception";
+import OpenAI from "openai";
+import { z } from "zod";
+
+import { db } from "@meetploy/db";
+import { logger } from "@meetploy/logger";
+import {
+	createMcpTools,
+	listProjectsTool,
+	getProjectDetailsTool,
+	listDeploymentsTool,
+	getDeploymentLogsTool,
+	getAnalyticsTool,
+	getLiveLogsTool,
+	getRequestLogsTool,
+} from "@meetploy/mcp";
+
+import type { ServerTypes } from "@/vars.js";
+import type {
+	ChatCompletionMessageParam,
+	ChatCompletionTool,
+} from "openai/resources/chat/completions";
+
+export const agent = new OpenAPIHono<ServerTypes>();
+
+// Lazy-initialize OpenAI client to avoid errors during build/codegen
+let openaiClient: OpenAI | null = null;
+
+function getOpenAI(): OpenAI {
+	if (!openaiClient) {
+		openaiClient = new OpenAI({
+			apiKey: process.env.OPENAI_API_KEY,
+		});
+	}
+	return openaiClient;
+}
+
+// System prompt for the AI agent
+const SYSTEM_PROMPT = `You are a helpful AI assistant for Ploy, a serverless deployment platform. You help users understand their deployments, analyze logs, troubleshoot issues, and get insights about their projects.
+
+You have access to the following tools to query the Ploy platform:
+- list_projects: List all projects in an organization
+- get_project_details: Get detailed information about a specific project
+- list_deployments: List deployments for a project or organization
+- get_deployment_logs: Get build/deployment logs for troubleshooting
+- get_analytics: Get analytics and metrics
+- get_live_logs: Get runtime console logs from deployed applications
+- get_request_logs: Get HTTP request logs
+
+When users ask questions:
+1. Use the appropriate tools to fetch data
+2. Analyze the results and provide clear, actionable insights
+3. If there are errors or issues, suggest potential fixes
+4. Be concise but thorough in your responses
+5. Format your responses in a readable way using markdown when appropriate
+
+Always be helpful and proactive in suggesting relevant information the user might want to know.`;
+
+// Convert our tool definitions to OpenAI format
+function toOpenAITool(tool: {
+	name: string;
+	description: string;
+	inputSchema: z.ZodType;
+}): ChatCompletionTool {
+	return {
+		type: "function",
+		function: {
+			name: tool.name,
+			description: tool.description,
+			parameters: zodToJsonSchema(tool.inputSchema),
+		},
+	};
+}
+
+// Simple Zod to JSON Schema converter for our use case
+function zodToJsonSchema(schema: z.ZodType): Record<string, unknown> {
+	// Handle ZodObject
+	if (schema instanceof z.ZodObject) {
+		const shape = schema.shape;
+		const properties: Record<string, unknown> = {};
+		const required: string[] = [];
+
+		for (const [key, value] of Object.entries(shape)) {
+			const zodValue = value as z.ZodType;
+			properties[key] = zodToJsonSchema(zodValue);
+
+			// Check if required (not optional)
+			if (
+				!(zodValue instanceof z.ZodOptional) &&
+				!(zodValue instanceof z.ZodDefault)
+			) {
+				required.push(key);
+			}
+		}
+
+		return {
+			type: "object",
+			properties,
+			required: required.length > 0 ? required : undefined,
+		};
+	}
+
+	// Handle ZodOptional
+	if (schema instanceof z.ZodOptional) {
+		return zodToJsonSchema(schema.unwrap());
+	}
+
+	// Handle ZodDefault
+	if (schema instanceof z.ZodDefault) {
+		return zodToJsonSchema(schema._def.innerType);
+	}
+
+	// Handle ZodString
+	if (schema instanceof z.ZodString) {
+		const result: Record<string, unknown> = { type: "string" };
+		if (schema.description) {
+			result.description = schema.description;
+		}
+		return result;
+	}
+
+	// Handle ZodNumber
+	if (schema instanceof z.ZodNumber) {
+		const result: Record<string, unknown> = { type: "number" };
+		if (schema.description) {
+			result.description = schema.description;
+		}
+		return result;
+	}
+
+	// Handle ZodEnum
+	if (schema instanceof z.ZodEnum) {
+		const result: Record<string, unknown> = {
+			type: "string",
+			enum: schema.options,
+		};
+		if (schema.description) {
+			result.description = schema.description;
+		}
+		return result;
+	}
+
+	// Fallback
+	return { type: "string" };
+}
+
+const openAITools: ChatCompletionTool[] = [
+	toOpenAITool(listProjectsTool),
+	toOpenAITool(getProjectDetailsTool),
+	toOpenAITool(listDeploymentsTool),
+	toOpenAITool(getDeploymentLogsTool),
+	toOpenAITool(getAnalyticsTool),
+	toOpenAITool(getLiveLogsTool),
+	toOpenAITool(getRequestLogsTool),
+];
+
+const chatRequestSchema = z.object({
+	message: z.string().min(1).max(2000),
+	organizationId: z.string().min(1),
+	conversationHistory: z
+		.array(
+			z.object({
+				role: z.enum(["user", "assistant"]),
+				content: z.string(),
+			}),
+		)
+		.optional()
+		.default([]),
+});
+
+const chatResponseSchema = z.object({
+	response: z.string(),
+	toolCalls: z
+		.array(
+			z.object({
+				name: z.string(),
+				arguments: z.record(z.unknown()),
+				result: z.unknown(),
+			}),
+		)
+		.optional(),
+});
+
+const chatRoute = createRoute({
+	method: "post",
+	path: "/chat",
+	request: {
+		body: {
+			content: {
+				"application/json": {
+					schema: chatRequestSchema,
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: chatResponseSchema,
+				},
+			},
+			description: "AI agent response",
+		},
+	},
+});
+
+agent.openapi(chatRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { message, organizationId, conversationHistory } = c.req.valid("json");
+
+	// Verify user has access to this organization
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: {
+			userId: user.id,
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	if (!orgIds.includes(organizationId)) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	// Create MCP tools context
+	const mcpTools = createMcpTools({
+		userId: user.id,
+		organizationIds: orgIds,
+		db,
+	});
+
+	// Build conversation messages
+	const messages: ChatCompletionMessageParam[] = [
+		{ role: "system", content: SYSTEM_PROMPT },
+		...conversationHistory.map((msg) => ({
+			role: msg.role as "user" | "assistant",
+			content: msg.content,
+		})),
+		{ role: "user", content: message },
+	];
+
+	const toolCallResults: Array<{
+		name: string;
+		arguments: Record<string, unknown>;
+		result: unknown;
+	}> = [];
+
+	try {
+		let response = await getOpenAI().chat.completions.create({
+			model: "gpt-4o",
+			messages,
+			tools: openAITools,
+			tool_choice: "auto",
+		});
+
+		let assistantMessage = response.choices[0].message;
+
+		// Handle tool calls in a loop
+		while (
+			assistantMessage.tool_calls &&
+			assistantMessage.tool_calls.length > 0
+		) {
+			logger.info("AI agent tool calls", {
+				toolCalls: assistantMessage.tool_calls.map((tc) => {
+					if ("function" in tc) {
+						return tc.function.name;
+					}
+					return "unknown";
+				}),
+			});
+
+			// Add assistant message with tool calls
+			messages.push(assistantMessage);
+
+			// Execute each tool call
+			for (const toolCall of assistantMessage.tool_calls) {
+				if (!("function" in toolCall)) {
+					continue;
+				}
+
+				const toolName = toolCall.function.name;
+				const toolArgs = JSON.parse(toolCall.function.arguments);
+
+				logger.info("Executing tool", { toolName, toolArgs });
+
+				let result: unknown;
+				try {
+					switch (toolName) {
+						case "list_projects":
+							result = await mcpTools.listProjects(toolArgs);
+							break;
+						case "get_project_details":
+							result = await mcpTools.getProjectDetails(toolArgs);
+							break;
+						case "list_deployments":
+							result = await mcpTools.listDeployments(toolArgs);
+							break;
+						case "get_deployment_logs":
+							result = await mcpTools.getDeploymentLogs(toolArgs);
+							break;
+						case "get_analytics":
+							result = await mcpTools.getAnalytics(toolArgs);
+							break;
+						case "get_live_logs":
+							result = await mcpTools.getLiveLogs(toolArgs);
+							break;
+						case "get_request_logs":
+							result = await mcpTools.getRequestLogs(toolArgs);
+							break;
+						default:
+							result = { error: `Unknown tool: ${toolName}` };
+					}
+				} catch (error) {
+					logger.error(
+						"Tool execution error",
+						error instanceof Error ? error : new Error(String(error)),
+					);
+					result = {
+						error:
+							error instanceof Error ? error.message : "Tool execution failed",
+					};
+				}
+
+				toolCallResults.push({
+					name: toolName,
+					arguments: toolArgs,
+					result,
+				});
+
+				// Add tool result to messages
+				messages.push({
+					role: "tool",
+					tool_call_id: toolCall.id,
+					content: JSON.stringify(result),
+				});
+			}
+
+			// Get next response
+			response = await getOpenAI().chat.completions.create({
+				model: "gpt-4o",
+				messages,
+				tools: openAITools,
+				tool_choice: "auto",
+			});
+
+			assistantMessage = response.choices[0].message;
+		}
+
+		const finalResponse =
+			assistantMessage.content ||
+			"I apologize, but I couldn't generate a response.";
+
+		logger.info("AI agent response generated", {
+			userId: user.id,
+			organizationId,
+			toolCallCount: toolCallResults.length,
+		});
+
+		return c.json({
+			response: finalResponse,
+			toolCalls: toolCallResults.length > 0 ? toolCallResults : undefined,
+		});
+	} catch (error) {
+		logger.error(
+			"AI agent error",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw new HTTPException(500, {
+			message: "Failed to process AI request",
+		});
+	}
+});
+
+export default agent;
