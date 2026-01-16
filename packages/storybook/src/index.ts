@@ -18,6 +18,8 @@ export {
 	TableCell,
 } from "./components/ui/table";
 
+export { Skeleton } from "./components/ui/skeleton";
+
 // SQL Components
 export { SqlCodeMirror } from "./components/sql-codemirror";
 export type {

@@ -85,6 +85,12 @@ export interface QueuedRequestLogEntry {
 	cpuTime?: number;
 	outcome?: string;
 	timestamp: string;
+	// Analytics fields
+	responseContentType?: string;
+	origin?: string;
+	requestSize?: number;
+	responseSize?: number;
+	visitorHash?: string;
 }
 
 export interface StreamRequestLogEntry extends QueuedRequestLogEntry {

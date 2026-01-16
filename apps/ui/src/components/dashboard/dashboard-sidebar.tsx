@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import {
+	BarChart3,
 	ChevronUp,
 	ComputerIcon,
 	CreditCard,
@@ -94,6 +95,11 @@ const PROJECT_NAVIGATION = [
 		icon: ScrollText,
 	},
 	{
+		href: "analytics",
+		label: "Analytics",
+		icon: BarChart3,
+	},
+	{
 		href: "database",
 		label: "Database",
 		icon: Database,
@@ -135,6 +141,11 @@ const ORGANIZATION_NAVIGATION = [
 		href: "deployments",
 		label: "Deployments",
 		icon: GitCommit,
+	},
+	{
+		href: "analytics",
+		label: "Analytics",
+		icon: BarChart3,
 	},
 	{
 		href: "team",

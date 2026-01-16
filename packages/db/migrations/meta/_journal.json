@@ -232,6 +232,13 @@
       "when": 1768488425946,
       "tag": "1768488425_eminent_network",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1768577296450,
+      "tag": "1768577296_high_blockbuster",
+      "breakpoints": true
     }
   ]
 }

@@ -2,6 +2,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 
 import { apiAuth as auth } from "@/auth/config.js";
 
+import analyticsRoutes from "./analytics.js";
 import backupRoutes from "./backup.js";
 import billing from "./billing.js";
 import customDomains from "./custom-domains.js";
@@ -12,6 +13,7 @@ import environmentVariables from "./environment-variables.js";
 import { github } from "./github.js";
 import { invitations } from "./invitations.js";
 import { inviteCodes } from "./invite-codes.js";
+import orgAnalyticsRoutes from "./org-analytics.js";
 import organizationDomains from "./organization-domains.js";
 import organization from "./organization.js";
 import projects from "./projects.js";
@@ -52,7 +54,9 @@ routes.route("/billing", billing);
 routes.route("/projects", dbRoutes);
 routes.route("/projects", queueRoutes);
 routes.route("/projects", workflowRoutes);
+routes.route("/projects", analyticsRoutes);
 routes.route("/orgs", dbRoutes);
 routes.route("/orgs", organizationDomains);
 routes.route("/orgs", dnsRecords);
 routes.route("/orgs", backupRoutes);
+routes.route("/orgs", orgAnalyticsRoutes);

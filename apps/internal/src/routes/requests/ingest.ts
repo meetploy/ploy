@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { resolveDeployment } from "@/services/deployment-resolver.js";
+import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
 
 import { publishRequestLogEntry } from "@meetploy/cache";
 import { shortid } from "@meetploy/db";
@@ -29,6 +30,8 @@ const ingestRoute = createRoute({
 						cpuTime: z.number().optional(),
 						outcome: z.string().optional(),
 						eventTimestamp: z.number().optional(),
+						origin: z.string().optional(),
+						userAgent: z.string().optional(),
 					}),
 				},
 			},
@@ -60,6 +63,15 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		const parsedUrl = new URL(payload.url);
 		const path = parsedUrl.pathname + parsedUrl.search;
 
+		// Compute visitor hash for analytics
+		const visitorHash =
+			payload.clientIp && payload.userAgent
+				? hashVisitor(payload.clientIp, payload.userAgent)
+				: undefined;
+
+		// Infer content type from path
+		const responseContentType = inferContentType(path);
+
 		// Publish request log to Redis stream for async processing
 		const entry: QueuedRequestLogEntry = {
 			id: shortid(),
@@ -77,6 +89,10 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			timestamp: payload.eventTimestamp
 				? new Date(payload.eventTimestamp).toISOString()
 				: new Date().toISOString(),
+			// Analytics fields
+			responseContentType,
+			origin: payload.origin,
+			visitorHash,
 		};
 		// Fire-and-forget: don't await to avoid blocking the response
 		publishRequestLogEntry(entry);

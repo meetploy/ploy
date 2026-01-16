@@ -48,6 +48,12 @@ async function processEntries(
 		outcome: entry.outcome,
 		timestamp: new Date(entry.timestamp),
 		processedAt,
+		// Analytics fields
+		responseContentType: entry.responseContentType,
+		origin: entry.origin,
+		requestSize: entry.requestSize,
+		responseSize: entry.responseSize,
+		visitorHash: entry.visitorHash,
 	}));
 
 	// Insert into database with ON CONFLICT DO NOTHING

@@ -8,6 +8,10 @@ import {
 	ExternalLink,
 	AlertTriangle,
 	GitBranch,
+	Activity,
+	Users,
+	Eye,
+	BarChart3,
 } from "lucide-react";
 import Link from "next/link";
 
@@ -139,6 +143,23 @@ export function DashboardContent({
 	const verifiedCustomDomain = customDomainsData?.domains?.find(
 		(d) => d.verified && repository && d.branch === repository.defaultBranch,
 	);
+
+	const { data: analyticsSummaryData, isLoading: analyticsLoading } =
+		api.useQuery(
+			"get",
+			"/projects/{id}/analytics/summary",
+			{
+				params: {
+					path: { id: projectId },
+					query: { timeRange: "24h" },
+				},
+			},
+			{
+				enabled: !!projectId,
+			},
+		);
+
+	const analyticsSummary = analyticsSummaryData?.summary;
 
 	const deployments = deploymentsData?.deployments ?? initialDeployments ?? [];
 	const lastDeployment = deployments[0];
@@ -416,7 +437,7 @@ export function DashboardContent({
 					</Card>
 				</div>
 
-				<div className="grid gap-4 md:grid-cols-2 min-w-0">
+				<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 min-w-0">
 					<Card className="min-w-0 overflow-hidden">
 						<CardHeader>
 							<CardTitle>Quick Actions</CardTitle>
@@ -553,6 +574,63 @@ export function DashboardContent({
 											</Link>
 										);
 									})}
+								</div>
+							)}
+						</CardContent>
+					</Card>
+
+					<Card className="min-w-0 overflow-hidden">
+						<CardHeader>
+							<CardTitle className="flex items-center gap-2">
+								<BarChart3 className="h-5 w-5" />
+								Analytics Overview
+							</CardTitle>
+							<CardDescription>Last 24 hours</CardDescription>
+						</CardHeader>
+						<CardContent className="min-w-0">
+							{analyticsLoading ? (
+								<div className="flex items-center justify-center h-32 text-muted-foreground">
+									Loading...
+								</div>
+							) : (
+								<div className="space-y-4">
+									<div className="grid grid-cols-3 gap-4">
+										<div className="text-center">
+											<div className="flex items-center justify-center mb-1">
+												<Activity className="h-4 w-4 text-muted-foreground" />
+											</div>
+											<p className="text-2xl font-bold">
+												{analyticsSummary?.totalRequests?.toLocaleString() ||
+													"0"}
+											</p>
+											<p className="text-xs text-muted-foreground">Requests</p>
+										</div>
+										<div className="text-center">
+											<div className="flex items-center justify-center mb-1">
+												<Users className="h-4 w-4 text-blue-500" />
+											</div>
+											<p className="text-2xl font-bold">
+												{analyticsSummary?.uniqueVisitors?.toLocaleString() ||
+													"0"}
+											</p>
+											<p className="text-xs text-muted-foreground">Visitors</p>
+										</div>
+										<div className="text-center">
+											<div className="flex items-center justify-center mb-1">
+												<Eye className="h-4 w-4 text-green-500" />
+											</div>
+											<p className="text-2xl font-bold">
+												{analyticsSummary?.pageviews?.toLocaleString() || "0"}
+											</p>
+											<p className="text-xs text-muted-foreground">Pageviews</p>
+										</div>
+									</div>
+									<Button asChild variant="outline" className="w-full">
+										<Link href={`/dashboard/${orgId}/${projectId}/analytics`}>
+											<BarChart3 className="mr-2 h-4 w-4" />
+											View Analytics
+										</Link>
+									</Button>
 								</div>
 							)}
 						</CardContent>
