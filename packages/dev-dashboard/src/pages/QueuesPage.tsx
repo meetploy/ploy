@@ -9,9 +9,20 @@ import {
 } from "lucide-react";
 import { useParams } from "react-router-dom";
 
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableRow,
+} from "@meetploy/storybook";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fetchQueueMessages, fetchQueueMetrics, type QueueMessage, type QueueMetrics } from "@/lib/api";
 
 function QueueStatusBadge({ status }: { status: string }) {

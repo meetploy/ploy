@@ -10,12 +10,24 @@ import {
 import { useCallback, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 
-import { SqlCodeMirror } from "@/components/sql-codemirror";
-import { SqlResultsTable } from "@/components/sql-results-table";
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+	SqlCodeMirror,
+	SqlResultsTable,
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableRow,
+	type TableSchema,
+} from "@meetploy/storybook";
 import { TableSchemaSidebar } from "@/components/table-schema-sidebar";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
 	executeQuery,
@@ -23,7 +35,6 @@ import {
 	fetchTableData,
 	fetchTables,
 	type QueryResult,
-	type TableSchema,
 } from "@/lib/api";
 
 function formatCellValue(value: unknown): string {

@@ -6,7 +6,7 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
+} from "@/components/ui/card";
 import {
 	Table,
 	TableBody,
@@ -14,15 +14,17 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/lib/components/table";
+} from "@/components/ui/table";
 
-interface SqlResultsTableProps {
+export interface SqlResultsMeta {
+	duration: number;
+	rows_read: number;
+	rows_written: number;
+}
+
+export interface SqlResultsTableProps {
 	results: Record<string, unknown>[];
-	meta: {
-		duration: number;
-		rows_read: number;
-		rows_written: number;
-	};
+	meta: SqlResultsMeta;
 	error?: string;
 }
 

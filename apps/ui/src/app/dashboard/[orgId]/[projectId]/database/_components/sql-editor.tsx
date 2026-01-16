@@ -4,15 +4,7 @@ import { Loader2, Play, Sparkles } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { SqlResultsTable } from "@/components/dashboard/sql-results-table";
 import { Button } from "@/lib/components/button";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
 import {
 	Dialog,
 	DialogContent,
@@ -25,7 +17,17 @@ import {
 import { Textarea } from "@/lib/components/textarea";
 import { useApi } from "@/lib/fetch-client";
 
-import { SqlCodeMirror } from "./sql-codemirror";
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+	SqlCodeMirror,
+	SqlResultsTable,
+	type TableSchema,
+} from "@meetploy/storybook";
+
 import { TableSchemaSidebar } from "./table-schema-sidebar";
 
 interface ProjectSqlEditorProps {
@@ -53,18 +55,6 @@ interface QueryResult {
 		rows_written: number;
 	};
 	error?: string;
-}
-
-interface Column {
-	name: string;
-	type: string;
-	notNull: boolean;
-	primaryKey: boolean;
-}
-
-interface TableSchema {
-	name: string;
-	columns: Column[];
 }
 
 export function SqlEditor(props: SqlEditorProps) {
