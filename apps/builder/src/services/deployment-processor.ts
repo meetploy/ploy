@@ -893,7 +893,6 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			repo,
 			commitSha,
 			deployment.branch,
-			environmentUrl,
 		);
 
 		// Update GitHub deployment status to pending with environment URL
@@ -950,7 +949,6 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			repo,
 			commitSha,
 			deployment.branch,
-			environmentUrl,
 		);
 
 		// Update GitHub deployment status to success
@@ -1045,7 +1043,6 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							repo,
 							commitSha,
 							failedDeployment.branch,
-							environmentUrl,
 						);
 					}
 

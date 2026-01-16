@@ -68,14 +68,16 @@ export async function updateAggregatedCommitStatus(
 	repo: string,
 	commitSha: string,
 	branch: string,
-	targetUrl?: string,
 ): Promise<void> {
 	try {
-		// Find all deployments for this commit across all projects
+		// Find all deployments for this commit across all projects (with project info for URL construction)
 		const deployments = await db.query.deployment.findMany({
 			where: {
 				commitSha: { eq: commitSha },
 				branch: { eq: branch },
+			},
+			with: {
+				project: true,
 			},
 		});
 
@@ -132,6 +134,24 @@ export async function updateAggregatedCommitStatus(
 					: `Deploying ${deployments.length} project(s)... (${completedCount}/${deployments.length} complete)`;
 		}
 
+		// Construct the target URL for the commit check
+		const uiUrl = getUiUrl(logger);
+		let targetUrl: string | undefined;
+
+		// Filter deployments that have valid projects
+		const deploymentsWithProjects = deployments.filter((d) => d.project);
+
+		if (deploymentsWithProjects.length === 1) {
+			// Single deployment: link directly to the deployment detail page
+			const deployment = deploymentsWithProjects[0]!;
+			const project = deployment.project!;
+			targetUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deployment.id}`;
+		} else if (deploymentsWithProjects.length > 1) {
+			// Multiple deployments: link to org deployments page with commit filter
+			const firstProject = deploymentsWithProjects[0]!.project!;
+			targetUrl = `${uiUrl}/dashboard/${firstProject.organizationId}/deployments?commitSha=${commitSha}&branch=${encodeURIComponent(branch)}`;
+		}
+
 		await createCommitStatus(
 			octokit,
 			owner,
@@ -149,6 +169,7 @@ export async function updateAggregatedCommitStatus(
 			state,
 			description,
 			deploymentCount: deployments.length,
+			targetUrl,
 		});
 	} catch (error) {
 		logger.error(
