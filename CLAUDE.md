@@ -171,14 +171,6 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
    - Used by multiple apps (e.g., both `apps/api` and `apps/ui`)
    - Likely to be needed by other packages in the future
    - A common pattern that would be reintroduced elsewhere
-
-   → Extract it into the appropriate shared package:
-   - `@meetploy/shared` - For lightweight utilities that work everywhere (including workerd)
-   - `@meetploy/tools` - For Node.js-only utilities with heavier dependencies
-   - `@meetploy/db` - For database-related types, schemas, and utilities
-   - `@meetploy/logger` - For logging utilities
-   - `@meetploy/cache` - For caching utilities
-
 4. **Import from shared packages**: Always import shared components from their canonical location, never copy-paste code between apps
 5. **Refactor on discovery**: If you find duplicate code during development, refactor it into a shared package before continuing
 6. **Think ahead**: If implementing something that another package will likely need, extract it immediately rather than waiting for duplication to occur
