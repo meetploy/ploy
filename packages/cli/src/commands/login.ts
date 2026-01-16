@@ -306,7 +306,9 @@ export async function loginCommand(
 
 	// Give the server a moment to start
 	await new Promise<void>((resolve) => {
-		setTimeout(resolve, 100);
+		setTimeout(() => {
+			resolve();
+		}, 100);
 	});
 
 	console.log("Opening browser for authentication...");
