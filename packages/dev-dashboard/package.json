@@ -8,12 +8,7 @@
 		"dev": "vite"
 	},
 	"dependencies": {
-		"@codemirror/autocomplete": "6.20.0",
-		"@codemirror/commands": "6.10.1",
-		"@codemirror/lang-sql": "6.10.0",
-		"@codemirror/language": "6.12.1",
-		"@codemirror/state": "6.5.3",
-		"@codemirror/view": "6.39.10",
+		"@meetploy/storybook": "workspace:*",
 		"@radix-ui/react-collapsible": "1.1.12",
 		"@radix-ui/react-scroll-area": "1.2.10",
 		"@radix-ui/react-select": "2.2.6",

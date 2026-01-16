@@ -26,7 +26,8 @@
 				".vinxi/**",
 				"out/**",
 				".source/**",
-				"openapi.json"
+				"openapi.json",
+				"storybook-static/**"
 			]
 		},
 		"generate": {

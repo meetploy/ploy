@@ -2,9 +2,20 @@ import { useQuery } from "@tanstack/react-query";
 import { Ban, CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableRow,
+} from "@meetploy/storybook";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fetchWorkflowExecutions, type WorkflowExecution } from "@/lib/api";
 
 function ExecutionStatusBadge({ status }: { status: string }) {

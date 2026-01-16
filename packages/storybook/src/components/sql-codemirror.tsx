@@ -1,3 +1,5 @@
+"use client";
+
 import { autocompletion } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { SQLite, sql } from "@codemirror/lang-sql";
@@ -20,9 +22,19 @@ import {
 } from "@codemirror/view";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
-import type { TableSchema } from "@/lib/api";
+export interface Column {
+	name: string;
+	type: string;
+	notNull: boolean;
+	primaryKey: boolean;
+}
 
-interface SqlCodeMirrorProps {
+export interface TableSchema {
+	name: string;
+	columns: Column[];
+}
+
+export interface SqlCodeMirrorProps {
 	value: string;
 	onChange: (value: string) => void;
 	onExecute?: () => void;
@@ -144,12 +156,14 @@ export function SqlCodeMirror({
 						backgroundColor: "var(--color-accent)",
 					},
 					".cm-activeLine": {
-						backgroundColor: "color-mix(in srgb, var(--color-accent) 50%, transparent)",
+						backgroundColor:
+							"color-mix(in srgb, var(--color-accent) 50%, transparent)",
 					},
 					".cm-tooltip.cm-tooltip-autocomplete": {
 						backgroundColor: "var(--color-popover)",
 						border: "1px solid var(--color-border)",
 						borderRadius: "6px",
+						boxShadow: "var(--shadow)",
 					},
 					".cm-tooltip.cm-tooltip-autocomplete > ul": {
 						fontFamily:
@@ -184,8 +198,7 @@ export function SqlCodeMirror({
 			view.destroy();
 			viewRef.current = null;
 		};
-		// Only run on mount
-		// eslint-disable-next-line react-hooks/exhaustive-deps
+		// eslint-disable-next-line
 	}, []);
 
 	// Update SQL extension when schema changes
@@ -225,7 +238,7 @@ export function SqlCodeMirror({
 		}
 	}, [value]);
 
-	// Method to insert text at cursor
+	// Method to insert text at cursor (exposed via ref or callback)
 	const insertText = useCallback((text: string) => {
 		const view = viewRef.current;
 		if (!view) {
@@ -243,8 +256,9 @@ export function SqlCodeMirror({
 	// Expose insertText via a data attribute for parent to access
 	useEffect(() => {
 		if (editorRef.current) {
-			(editorRef.current as HTMLDivElement & { insertText?: typeof insertText }).insertText =
-				insertText;
+			(
+				editorRef.current as HTMLDivElement & { insertText?: typeof insertText }
+			).insertText = insertText;
 		}
 	}, [insertText]);
 
