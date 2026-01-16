@@ -211,7 +211,10 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	}
 	(globalThis as Record<string, unknown>).__PLOY_DEV_INITIALIZED__ = true;
 
-	const apiUrl = config?.apiUrl || "http://localhost:4003";
+	const apiUrl =
+		config?.apiUrl ||
+		process.env.PLOY_MOCK_SERVER_URL ||
+		"http://localhost:4003";
 	const configPath = config?.configPath || "./ploy.yaml";
 
 	// Get bindings from config or ploy.yaml
