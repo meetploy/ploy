@@ -102,7 +102,7 @@ export function getTemplateFiles(template: TemplateType): TemplateFile[] {
 				} else if (template === "worker") {
 					pkg.scripts = {
 						build: "tsc --noEmit",
-						dev: "wrangler dev",
+						types: "ploy types",
 					};
 				}
 				return { ...file, content: JSON.stringify(pkg, null, "\t") + "\n" };

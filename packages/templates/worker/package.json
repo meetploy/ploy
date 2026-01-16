@@ -5,9 +5,11 @@
 	"type": "module",
 	"main": "src/index.ts",
 	"scripts": {},
+	"dependencies": {
+		"@meetploy/cli": "latest",
+		"@meetploy/types": "latest"
+	},
 	"devDependencies": {
-		"@cloudflare/workers-types": "4.20250109.0",
-		"typescript": "5.7.2",
-		"wrangler": "3.99.0"
+		"typescript": "5.7.2"
 	}
 }

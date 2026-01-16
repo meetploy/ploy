@@ -1,5 +1,7 @@
+import type { Ploy } from "@meetploy/types";
+
 export default {
-	async fetch(request: Request): Promise<Response> {
+	fetch() {
 		return new Response("Hello from your Ploy Worker!");
 	},
-};
+} satisfies Ploy<PloyEnv>;

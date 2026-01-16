@@ -1,6 +1,6 @@
-# Cloudflare Worker
+# Ploy Worker
 
-A Cloudflare Worker created with [Ploy](https://meetploy.com).
+A serverless worker created with [Ploy](https://meetploy.com).
 
 ## Getting Started
 
@@ -10,10 +10,10 @@ Install dependencies:
 pnpm install
 ```
 
-Run the development server:
+Generate Ploy types:
 
 ```bash
-pnpm dev
+pnpm types
 ```
 
 ## Project Structure
@@ -21,16 +21,14 @@ pnpm dev
 ```
 src/
   index.ts      # Worker entry point
-wrangler.json   # Wrangler configuration
+ploy.yaml       # Ploy configuration
 ```
 
 ## Scripts
 
-- `pnpm dev` - Start development server with Wrangler
+- `pnpm types` - Generate Ploy types
 - `pnpm build` - Type check the project
 
 ## Learn More
 
-- [Cloudflare Workers Documentation](https://developers.cloudflare.com/workers/)
-- [Wrangler Documentation](https://developers.cloudflare.com/workers/wrangler/)
 - [Ploy Documentation](https://docs.meetploy.com)
