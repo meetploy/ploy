@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -70,13 +70,16 @@ export function getTemplateFiles(template: TemplateType): TemplateFile[] {
 		"..",
 		"..",
 		"..",
-		"..",
 		"packages",
 		"templates",
 		template,
 	);
 
 	logger.info("Loading template files", { template, templateDir });
+
+	if (!existsSync(templateDir)) {
+		throw new Error(`Template directory not found: ${templateDir}`);
+	}
 
 	const files = getFilesRecursively(templateDir, templateDir);
 
@@ -98,12 +101,17 @@ export function getTemplateFiles(template: TemplateType): TemplateFile[] {
 					};
 				} else if (template === "worker") {
 					pkg.scripts = {
-						build: "tsc --noEmit && wrangler build",
+						build: "tsc --noEmit",
 						dev: "wrangler dev",
 					};
 				}
 				return { ...file, content: JSON.stringify(pkg, null, "\t") + "\n" };
-			} catch {
+			} catch (error) {
+				logger.warn("Failed to parse template package.json", {
+					template,
+					path: file.path,
+					error,
+				});
 				return file;
 			}
 		}
