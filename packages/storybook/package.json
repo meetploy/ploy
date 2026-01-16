@@ -16,6 +16,10 @@
 		"./sql-results-table": {
 			"types": "./dist/sql-results-table.d.ts",
 			"import": "./dist/sql-results-table.js"
+		},
+		"./analytics": {
+			"types": "./dist/analytics.d.ts",
+			"import": "./dist/analytics.js"
 		}
 	},
 	"module": "./dist/index.js",
@@ -40,6 +44,7 @@
 		"@codemirror/view": "6.39.10",
 		"class-variance-authority": "0.7.1",
 		"clsx": "2.0.0",
+		"recharts": "2.15.3",
 		"tailwind-merge": "3.2.0"
 	},
 	"devDependencies": {
@@ -53,6 +58,7 @@
 		"@types/react": "19.1.13",
 		"@types/react-dom": "19.1.9",
 		"@vitejs/plugin-react": "4.5.2",
+		"lucide-react": "0.511.0",
 		"storybook": "8.5.3",
 		"tailwindcss": "4.1.12",
 		"typescript": "5.9.2",
@@ -60,6 +66,7 @@
 		"vite-plugin-dts": "4.5.3"
 	},
 	"peerDependencies": {
+		"lucide-react": ">=0.400.0",
 		"react": "^18.0.0 || ^19.0.0",
 		"react-dom": "^18.0.0 || ^19.0.0"
 	}

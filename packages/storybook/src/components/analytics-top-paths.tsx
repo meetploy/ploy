@@ -1,12 +1,7 @@
 "use client";
 
-import {
-	Card,
-	CardContent,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
-import { Skeleton } from "@/lib/components/skeleton";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
 	Table,
 	TableBody,
@@ -14,7 +9,7 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/lib/components/table";
+} from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 
 export interface PathData {

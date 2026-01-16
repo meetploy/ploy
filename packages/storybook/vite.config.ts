@@ -24,11 +24,12 @@ export default defineConfig({
 				index: resolve(__dirname, "src/index.ts"),
 				"sql-codemirror": resolve(__dirname, "src/sql-codemirror.ts"),
 				"sql-results-table": resolve(__dirname, "src/sql-results-table.ts"),
+				analytics: resolve(__dirname, "src/analytics.ts"),
 			},
 			formats: ["es"],
 		},
 		rollupOptions: {
-			external: ["react", "react-dom", "react/jsx-runtime"],
+			external: ["react", "react-dom", "react/jsx-runtime", "lucide-react"],
 			output: {
 				preserveModules: false,
 			},
