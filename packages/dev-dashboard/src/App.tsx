@@ -1,0 +1,185 @@
+import { useQuery } from "@tanstack/react-query";
+import { Database, GitBranch, Inbox, Loader2 } from "lucide-react";
+import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
+
+import { Button } from "@/components/ui/button";
+import { fetchConfig } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { DatabasePage } from "@/pages/DatabasePage";
+import { QueuesPage } from "@/pages/QueuesPage";
+import { WorkflowExecutionPage } from "@/pages/WorkflowExecutionPage";
+import { WorkflowsPage } from "@/pages/WorkflowsPage";
+
+function Sidebar() {
+	const location = useLocation();
+
+	const { data: config, isLoading } = useQuery({
+		queryKey: ["config"],
+		queryFn: fetchConfig,
+		staleTime: 60000,
+	});
+
+	const dbBindings = config?.db ? Object.keys(config.db) : [];
+	const queueBindings = config?.queue ? Object.keys(config.queue) : [];
+	const workflowBindings = config?.workflow ? Object.keys(config.workflow) : [];
+
+	return (
+		<aside className="fixed inset-y-0 left-0 z-10 w-64 flex-col border-r bg-background">
+			<div className="flex h-14 items-center border-b px-4">
+				<Link to="/" className="flex items-center gap-2 font-semibold">
+					<div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
+						P
+					</div>
+					<span>Ploy Dev</span>
+				</Link>
+			</div>
+			<nav className="flex-1 overflow-auto p-4">
+				{isLoading ? (
+					<div className="flex items-center justify-center py-8">
+						<Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+					</div>
+				) : (
+					<div className="space-y-6">
+						{/* Database Section */}
+						{dbBindings.length > 0 && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Database
+								</h3>
+								<div className="space-y-1">
+									{dbBindings.map((binding) => {
+										const isActive = location.pathname === `/db/${binding}`;
+										return (
+											<Link key={binding} to={`/db/${binding}`}>
+												<Button
+													variant={isActive ? "secondary" : "ghost"}
+													className={cn("w-full justify-start", isActive && "bg-muted")}
+												>
+													<Database className="mr-2 h-4 w-4" />
+													{binding}
+												</Button>
+											</Link>
+										);
+									})}
+								</div>
+							</div>
+						)}
+
+						{/* Queue Section */}
+						{queueBindings.length > 0 && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Queues
+								</h3>
+								<div className="space-y-1">
+									{queueBindings.map((binding) => {
+										const isActive = location.pathname === `/queues/${binding}`;
+										return (
+											<Link key={binding} to={`/queues/${binding}`}>
+												<Button
+													variant={isActive ? "secondary" : "ghost"}
+													className={cn("w-full justify-start", isActive && "bg-muted")}
+												>
+													<Inbox className="mr-2 h-4 w-4" />
+													{binding}
+												</Button>
+											</Link>
+										);
+									})}
+								</div>
+							</div>
+						)}
+
+						{/* Workflow Section */}
+						{workflowBindings.length > 0 && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Workflows
+								</h3>
+								<div className="space-y-1">
+									{workflowBindings.map((binding) => {
+										const isActive = location.pathname.startsWith(`/workflows/${binding}`);
+										return (
+											<Link key={binding} to={`/workflows/${binding}`}>
+												<Button
+													variant={isActive ? "secondary" : "ghost"}
+													className={cn("w-full justify-start", isActive && "bg-muted")}
+												>
+													<GitBranch className="mr-2 h-4 w-4" />
+													{binding}
+												</Button>
+											</Link>
+										);
+									})}
+								</div>
+							</div>
+						)}
+
+						{dbBindings.length === 0 && queueBindings.length === 0 && workflowBindings.length === 0 && (
+							<div className="px-2 py-4 text-center text-sm text-muted-foreground">
+								No bindings configured in ploy.yaml
+							</div>
+						)}
+					</div>
+				)}
+			</nav>
+		</aside>
+	);
+}
+
+function HomePage() {
+	const { data: config, isLoading } = useQuery({
+		queryKey: ["config"],
+		queryFn: fetchConfig,
+		staleTime: 60000,
+	});
+
+	// Redirect to first available binding
+	if (!isLoading && config) {
+		const dbBindings = config.db ? Object.keys(config.db) : [];
+		const queueBindings = config.queue ? Object.keys(config.queue) : [];
+		const workflowBindings = config.workflow ? Object.keys(config.workflow) : [];
+
+		if (dbBindings.length > 0) {
+			return <Navigate to={`/db/${dbBindings[0]}`} replace />;
+		}
+		if (queueBindings.length > 0) {
+			return <Navigate to={`/queues/${queueBindings[0]}`} replace />;
+		}
+		if (workflowBindings.length > 0) {
+			return <Navigate to={`/workflows/${workflowBindings[0]}`} replace />;
+		}
+	}
+
+	return (
+		<div className="flex flex-col items-center justify-center h-full">
+			<h1 className="text-2xl font-bold mb-4">Ploy Dev Dashboard</h1>
+			{isLoading ? (
+				<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+			) : (
+				<p className="text-muted-foreground">
+					Configure database, queue, or workflow bindings in ploy.yaml to get started.
+				</p>
+			)}
+		</div>
+	);
+}
+
+export function App() {
+	return (
+		<div className="min-h-screen bg-background">
+			<Sidebar />
+			<main className="pl-64">
+				<div className="container mx-auto px-6 py-4">
+					<Routes>
+						<Route path="/" element={<HomePage />} />
+						<Route path="/db/:binding" element={<DatabasePage />} />
+						<Route path="/queues/:binding" element={<QueuesPage />} />
+						<Route path="/workflows/:binding" element={<WorkflowsPage />} />
+						<Route path="/workflows/:binding/:executionId" element={<WorkflowExecutionPage />} />
+					</Routes>
+				</div>
+			</main>
+		</div>
+	);
+}

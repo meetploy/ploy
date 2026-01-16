@@ -1,0 +1,550 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import type { PloyConfig } from "@/config/ploy-config.js";
+import type { DatabaseManager } from "@/utils/sqlite.js";
+import type { Hono } from "hono";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+// Look for dashboard-dist in both src/ (dev) and dist/ (built)
+function findDashboardDistPath(): string | null {
+	const possiblePaths = [
+		join(__dirname, "..", "dashboard-dist"), // After build: dist/dashboard-dist
+		join(__dirname, "..", "..", "src", "dashboard-dist"), // During dev: src/dashboard-dist
+	];
+
+	for (const p of possiblePaths) {
+		if (existsSync(p)) {
+			return p;
+		}
+	}
+
+	return null;
+}
+
+// MIME type mapping
+const MIME_TYPES: Record<string, string> = {
+	".html": "text/html",
+	".js": "application/javascript",
+	".css": "text/css",
+	".json": "application/json",
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".svg": "image/svg+xml",
+	".ico": "image/x-icon",
+	".woff": "font/woff",
+	".woff2": "font/woff2",
+};
+
+function getMimeType(filePath: string): string {
+	const ext = filePath.substring(filePath.lastIndexOf("."));
+	return MIME_TYPES[ext] || "application/octet-stream";
+}
+
+export function createDashboardRoutes(
+	app: Hono,
+	dbManager: DatabaseManager,
+	config: PloyConfig,
+): void {
+	const dashboardDistPath = findDashboardDistPath();
+	const hasDashboard = dashboardDistPath !== null;
+
+	// Helper to get the resource name (database ID) from a binding name
+	// The config maps binding names (e.g., "DB") to resource names (e.g., "default")
+	function getDbResourceName(bindingName: string): string | null {
+		return config.db?.[bindingName] ?? null;
+	}
+
+	// API: Get config (bindings)
+	app.get("/api/config", (c) => {
+		return c.json({
+			db: config.db,
+			queue: config.queue,
+			workflow: config.workflow,
+		});
+	});
+
+	// Database API routes
+	app.post("/api/db/:binding/query", async (c) => {
+		const binding = c.req.param("binding");
+		const resourceName = getDbResourceName(binding);
+
+		if (!resourceName) {
+			return c.json({ error: `Database binding '${binding}' not found` }, 404);
+		}
+
+		const body = await c.req.json();
+		const { query } = body as { query: string };
+
+		if (!query) {
+			return c.json({ error: "Query is required" }, 400);
+		}
+
+		try {
+			const db = dbManager.getD1Database(resourceName);
+			const startTime = Date.now();
+			const stmt = db.prepare(query);
+			const isSelect = query.trim().toUpperCase().startsWith("SELECT");
+
+			let results: unknown[] = [];
+			let changes = 0;
+
+			if (isSelect) {
+				results = stmt.all();
+			} else {
+				const info = stmt.run();
+				changes = info.changes;
+			}
+
+			const duration = Date.now() - startTime;
+			return c.json({
+				results,
+				success: true,
+				meta: {
+					duration,
+					rows_read: results.length,
+					rows_written: changes,
+				},
+			});
+		} catch (err) {
+			return c.json(
+				{
+					results: [],
+					success: false,
+					error: err instanceof Error ? err.message : String(err),
+					meta: { duration: 0, rows_read: 0, rows_written: 0 },
+				},
+				400,
+			);
+		}
+	});
+
+	app.get("/api/db/:binding/tables", (c) => {
+		const binding = c.req.param("binding");
+		const resourceName = getDbResourceName(binding);
+
+		if (!resourceName) {
+			return c.json({ error: `Database binding '${binding}' not found` }, 404);
+		}
+
+		try {
+			const db = dbManager.getD1Database(resourceName);
+			const tables = db
+				.prepare(
+					`SELECT name FROM sqlite_master
+					 WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream_%'
+					 ORDER BY name`,
+				)
+				.all() as Array<{ name: string }>;
+
+			return c.json({ tables });
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	app.get("/api/db/:binding/tables/:tableName", (c) => {
+		const binding = c.req.param("binding");
+		const resourceName = getDbResourceName(binding);
+
+		if (!resourceName) {
+			return c.json({ error: `Database binding '${binding}' not found` }, 404);
+		}
+
+		const tableName = c.req.param("tableName");
+		const limit = parseInt(c.req.query("limit") || "50", 10);
+		const offset = parseInt(c.req.query("offset") || "0", 10);
+
+		try {
+			const db = dbManager.getD1Database(resourceName);
+
+			// Get columns
+			const columnsResult = db
+				.prepare(`PRAGMA table_info("${tableName}")`)
+				.all() as Array<{
+				name: string;
+			}>;
+			const columns = columnsResult.map((col) => col.name);
+
+			// Get total count
+			const countResult = db
+				.prepare(`SELECT COUNT(*) as count FROM "${tableName}"`)
+				.get() as { count: number };
+			const total = countResult.count;
+
+			// Get data
+			const data = db
+				.prepare(`SELECT * FROM "${tableName}" LIMIT ? OFFSET ?`)
+				.all(limit, offset) as Record<string, unknown>[];
+
+			return c.json({ data, columns, total });
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	app.get("/api/db/:binding/schema", (c) => {
+		const binding = c.req.param("binding");
+		const resourceName = getDbResourceName(binding);
+
+		if (!resourceName) {
+			return c.json({ error: `Database binding '${binding}' not found` }, 404);
+		}
+
+		try {
+			const db = dbManager.getD1Database(resourceName);
+
+			// Get all tables
+			const tablesResult = db
+				.prepare(
+					`SELECT name FROM sqlite_master
+					 WHERE type='table' AND name NOT LIKE 'sqlite_%'
+					 ORDER BY name`,
+				)
+				.all() as Array<{ name: string }>;
+
+			const tables = tablesResult.map((table) => {
+				const columnsResult = db
+					.prepare(`PRAGMA table_info("${table.name}")`)
+					.all() as Array<{
+					name: string;
+					type: string;
+					notnull: number;
+					pk: number;
+				}>;
+
+				return {
+					name: table.name,
+					columns: columnsResult.map((col) => ({
+						name: col.name,
+						type: col.type,
+						notNull: col.notnull === 1,
+						primaryKey: col.pk === 1,
+					})),
+				};
+			});
+
+			return c.json({ tables });
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// Queue API routes
+	app.get("/api/queue/:binding/metrics", (c) => {
+		const binding = c.req.param("binding");
+		const queueName = config.queue?.[binding];
+
+		if (!queueName) {
+			return c.json({ error: "Queue not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const metrics = {
+				pending: 0,
+				processing: 0,
+				acknowledged: 0,
+				failed: 0,
+				deadLetter: 0,
+			};
+
+			const statusCounts = db
+				.prepare(
+					`SELECT status, COUNT(*) as count
+					 FROM queue_messages
+					 WHERE queue_name = ?
+					 GROUP BY status`,
+				)
+				.all(queueName) as Array<{ status: string; count: number }>;
+
+			for (const row of statusCounts) {
+				if (row.status === "pending") {
+					metrics.pending = row.count;
+				} else if (row.status === "processing") {
+					metrics.processing = row.count;
+				} else if (row.status === "acknowledged") {
+					metrics.acknowledged = row.count;
+				} else if (row.status === "failed") {
+					metrics.failed = row.count;
+				} else if (row.status === "dead_letter") {
+					metrics.deadLetter = row.count;
+				}
+			}
+
+			return c.json({ metrics });
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	app.get("/api/queue/:binding/messages", (c) => {
+		const binding = c.req.param("binding");
+		const queueName = config.queue?.[binding];
+		const limit = parseInt(c.req.query("limit") || "10", 10);
+
+		if (!queueName) {
+			return c.json({ error: "Queue not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const messages = db
+				.prepare(
+					`SELECT id, status, payload, attempt, created_at
+					 FROM queue_messages
+					 WHERE queue_name = ?
+					 ORDER BY created_at DESC
+					 LIMIT ?`,
+				)
+				.all(queueName, limit) as Array<{
+				id: string;
+				status: string;
+				payload: string;
+				attempt: number;
+				created_at: number;
+			}>;
+
+			return c.json({
+				messages: messages.map((m) => ({
+					id: m.id,
+					status: m.status.toUpperCase(),
+					payload: JSON.parse(m.payload),
+					attempt: m.attempt,
+					createdAt: new Date(m.created_at * 1000).toISOString(),
+				})),
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// Workflow API routes
+	app.get("/api/workflow/:binding/executions", (c) => {
+		const binding = c.req.param("binding");
+		const workflowConfig = config.workflow?.[binding];
+		const limit = parseInt(c.req.query("limit") || "20", 10);
+
+		if (!workflowConfig) {
+			return c.json({ error: "Workflow not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+			// workflowConfig is the workflow name string directly (Record<string, string>)
+			const workflowName = workflowConfig;
+
+			const executions = db
+				.prepare(
+					`SELECT
+						e.id,
+						e.workflow_name,
+						e.status,
+						e.error,
+						e.started_at,
+						e.completed_at,
+						e.created_at,
+						(SELECT COUNT(*) FROM workflow_steps WHERE execution_id = e.id) as steps_count,
+						(SELECT COUNT(*) FROM workflow_steps WHERE execution_id = e.id AND status = 'completed') as steps_completed
+					 FROM workflow_executions e
+					 WHERE e.workflow_name = ?
+					 ORDER BY e.created_at DESC
+					 LIMIT ?`,
+				)
+				.all(workflowName, limit) as Array<{
+				id: string;
+				workflow_name: string;
+				status: string;
+				error: string | null;
+				started_at: number | null;
+				completed_at: number | null;
+				created_at: number;
+				steps_count: number;
+				steps_completed: number;
+			}>;
+
+			return c.json({
+				executions: executions.map((e) => ({
+					id: e.id,
+					status: e.status.toUpperCase(),
+					startedAt: e.started_at
+						? new Date(e.started_at * 1000).toISOString()
+						: null,
+					completedAt: e.completed_at
+						? new Date(e.completed_at * 1000).toISOString()
+						: null,
+					durationMs:
+						e.started_at && e.completed_at
+							? (e.completed_at - e.started_at) * 1000
+							: null,
+					stepsCount: e.steps_count,
+					stepsCompleted: e.steps_completed,
+					errorMessage: e.error,
+					createdAt: new Date(e.created_at * 1000).toISOString(),
+				})),
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	app.get("/api/workflow/:binding/executions/:executionId", (c) => {
+		const binding = c.req.param("binding");
+		const executionId = c.req.param("executionId");
+		const workflowConfig = config.workflow?.[binding];
+
+		if (!workflowConfig) {
+			return c.json({ error: "Workflow not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const execution = db
+				.prepare(
+					`SELECT id, workflow_name, status, error, started_at, completed_at, created_at
+					 FROM workflow_executions
+					 WHERE id = ?`,
+				)
+				.get(executionId) as
+				| {
+						id: string;
+						workflow_name: string;
+						status: string;
+						error: string | null;
+						started_at: number | null;
+						completed_at: number | null;
+						created_at: number;
+				  }
+				| undefined;
+
+			if (!execution) {
+				return c.json({ error: "Execution not found" }, 404);
+			}
+
+			const steps = db
+				.prepare(
+					`SELECT id, step_name, step_index, status, output, error, duration_ms, created_at
+					 FROM workflow_steps
+					 WHERE execution_id = ?
+					 ORDER BY step_index`,
+				)
+				.all(executionId) as Array<{
+				id: number;
+				step_name: string;
+				step_index: number;
+				status: string;
+				output: string | null;
+				error: string | null;
+				duration_ms: number | null;
+				created_at: number;
+			}>;
+
+			return c.json({
+				execution: {
+					id: execution.id,
+					status: execution.status.toUpperCase(),
+					startedAt: execution.started_at
+						? new Date(execution.started_at * 1000).toISOString()
+						: null,
+					completedAt: execution.completed_at
+						? new Date(execution.completed_at * 1000).toISOString()
+						: null,
+					durationMs:
+						execution.started_at && execution.completed_at
+							? (execution.completed_at - execution.started_at) * 1000
+							: null,
+					stepsCount: steps.length,
+					stepsCompleted: steps.filter((s) => s.status === "completed").length,
+					errorMessage: execution.error,
+					createdAt: new Date(execution.created_at * 1000).toISOString(),
+				},
+				steps: steps.map((s) => ({
+					id: String(s.id),
+					stepName: s.step_name,
+					stepIndex: s.step_index,
+					status: s.status.toUpperCase(),
+					output: s.output ? JSON.parse(s.output) : null,
+					errorMessage: s.error,
+					durationMs: s.duration_ms,
+					createdAt: new Date(s.created_at * 1000).toISOString(),
+				})),
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// Static file serving for dashboard
+	if (hasDashboard) {
+		// Serve static assets
+		app.get("/assets/*", (c) => {
+			const path = c.req.path;
+			const filePath = join(dashboardDistPath, path);
+
+			if (!existsSync(filePath)) {
+				return c.notFound();
+			}
+
+			const content = readFileSync(filePath);
+			const mimeType = getMimeType(filePath);
+
+			return new Response(content, {
+				headers: {
+					"Content-Type": mimeType,
+					"Cache-Control": "public, max-age=31536000",
+				},
+			});
+		});
+
+		// Serve index.html for all non-API routes (SPA routing)
+		app.get("*", (c) => {
+			// Skip API routes
+			if (
+				c.req.path.startsWith("/api/") ||
+				c.req.path.startsWith("/db") ||
+				c.req.path.startsWith("/queue") ||
+				c.req.path.startsWith("/workflow")
+			) {
+				return c.notFound();
+			}
+
+			const indexPath = join(dashboardDistPath, "index.html");
+			if (!existsSync(indexPath)) {
+				return c.text(
+					"Dashboard not found. Run 'pnpm build' in packages/dev-dashboard.",
+					404,
+				);
+			}
+
+			const content = readFileSync(indexPath, "utf-8");
+			return c.html(content);
+		});
+	}
+}

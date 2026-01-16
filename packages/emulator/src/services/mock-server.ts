@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
+import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
 import { createQueueHandlers } from "./queue-service.js";
 import { createWorkflowHandlers } from "./workflow-service.js";
@@ -18,6 +19,7 @@ export const DEFAULT_MOCK_SERVER_PORT = 4003;
 export interface MockServerOptions {
 	workerUrl?: string;
 	port?: number;
+	dashboardEnabled?: boolean;
 }
 
 export async function startMockServer(
@@ -57,6 +59,11 @@ export async function startMockServer(
 	}
 
 	app.get("/health", (c) => c.json({ status: "ok" }));
+
+	// Add dashboard routes (API + static files)
+	if (options.dashboardEnabled !== false) {
+		createDashboardRoutes(app, dbManager, config);
+	}
 
 	const serverPort = options.port ?? DEFAULT_MOCK_SERVER_PORT;
 

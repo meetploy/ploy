@@ -26,6 +26,7 @@ export interface EmulatorOptions {
 	configPath?: string;
 	watch?: boolean;
 	verbose?: boolean;
+	dashboardPort?: number;
 }
 
 export class EmulatorServer {
@@ -40,12 +41,15 @@ export class EmulatorServer {
 	private queueProcessor: QueueProcessor | null = null;
 
 	constructor(options: EmulatorOptions = {}) {
+		// Default dashboard port is emulator port + 1000 (e.g., 9787 for 8787)
+		const port = options.port ?? 8787;
 		this.options = {
-			port: options.port ?? 8787,
+			port,
 			host: options.host ?? "localhost",
 			configPath: options.configPath ?? "ploy.yaml",
 			watch: options.watch ?? true,
 			verbose: options.verbose ?? false,
+			dashboardPort: options.dashboardPort ?? port + 1000,
 		};
 		this.projectDir = process.cwd();
 	}
@@ -68,11 +72,12 @@ export class EmulatorServer {
 			logger.debug("Initialized databases", this.options.verbose);
 
 			const workerUrl = `http://${this.options.host}:${this.options.port}`;
-			// Derive mock server port from emulator port to avoid conflicts when running multiple emulators
-			const mockServerPort = this.options.port + 1000;
+			// Use configured dashboard port (also serves as mock server)
+			const dashboardPort = this.options.dashboardPort;
 			this.mockServer = await startMockServer(this.dbManager, this.config, {
 				workerUrl,
-				port: mockServerPort,
+				port: dashboardPort,
+				dashboardEnabled: true,
 			});
 			logger.debug(
 				`Mock server started on port ${this.mockServer.port}`,
@@ -126,6 +131,9 @@ export class EmulatorServer {
 
 			logger.success(
 				`Emulator running at http://${this.options.host}:${this.options.port}`,
+			);
+			logger.log(
+				`  Dashboard: http://${this.options.host}:${this.mockServer.port}`,
 			);
 
 			if (this.config.db) {

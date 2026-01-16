@@ -1,0 +1,154 @@
+// API client for local dev dashboard
+// All requests go to the mock server which is running on the same port
+
+export interface PloyConfig {
+	db?: Record<string, { name: string }>;
+	queue?: Record<string, { name: string; maxAttempts?: number; visibilityTimeoutSeconds?: number }>;
+	workflow?: Record<string, { name: string; className: string }>;
+}
+
+export interface QueryResult {
+	results: Record<string, unknown>[];
+	success: boolean;
+	meta: {
+		duration: number;
+		rows_read: number;
+		rows_written: number;
+	};
+	error?: string;
+}
+
+export interface TableInfo {
+	name: string;
+}
+
+export interface Column {
+	name: string;
+	type: string;
+	notNull: boolean;
+	primaryKey: boolean;
+}
+
+export interface TableSchema {
+	name: string;
+	columns: Column[];
+}
+
+export interface QueueMetrics {
+	pending: number;
+	processing: number;
+	acknowledged: number;
+	failed: number;
+	deadLetter: number;
+}
+
+export interface QueueMessage {
+	id: string;
+	status: string;
+	payload?: unknown;
+	attempt: number;
+	createdAt: string;
+}
+
+export interface WorkflowExecution {
+	id: string;
+	status: string;
+	startedAt: string | null;
+	completedAt: string | null;
+	durationMs: number | null;
+	stepsCount: number;
+	stepsCompleted: number;
+	errorMessage: string | null;
+	createdAt: string;
+}
+
+export interface WorkflowStep {
+	id: string;
+	stepName: string;
+	stepIndex: number;
+	status: string;
+	durationMs: number | null;
+	output?: unknown;
+	errorMessage?: string | null;
+	createdAt: string;
+}
+
+const API_BASE = "";
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+	const response = await fetch(`${API_BASE}${path}`, {
+		...options,
+		headers: {
+			"Content-Type": "application/json",
+			...options?.headers,
+		},
+	});
+
+	if (!response.ok) {
+		const error = await response.text();
+		throw new Error(error || `Request failed: ${response.status}`);
+	}
+
+	return response.json();
+}
+
+// Config API
+export async function fetchConfig(): Promise<PloyConfig> {
+	return request<PloyConfig>("/api/config");
+}
+
+// Database APIs
+export async function executeQuery(bindingName: string, query: string): Promise<QueryResult> {
+	return request<QueryResult>(`/api/db/${bindingName}/query`, {
+		method: "POST",
+		body: JSON.stringify({ query }),
+	});
+}
+
+export async function fetchTables(bindingName: string): Promise<{ tables: TableInfo[] }> {
+	return request<{ tables: TableInfo[] }>(`/api/db/${bindingName}/tables`);
+}
+
+export async function fetchTableData(
+	bindingName: string,
+	tableName: string,
+	limit: number,
+	offset: number,
+): Promise<{ data: Record<string, unknown>[]; columns: string[]; total: number }> {
+	return request(`/api/db/${bindingName}/tables/${tableName}?limit=${limit}&offset=${offset}`);
+}
+
+export async function fetchSchema(bindingName: string): Promise<{ tables: TableSchema[] }> {
+	return request<{ tables: TableSchema[] }>(`/api/db/${bindingName}/schema`);
+}
+
+// Queue APIs
+export async function fetchQueueMetrics(bindingName: string): Promise<{ metrics: QueueMetrics }> {
+	return request<{ metrics: QueueMetrics }>(`/api/queue/${bindingName}/metrics`);
+}
+
+export async function fetchQueueMessages(
+	bindingName: string,
+	limit: number = 10,
+): Promise<{ messages: QueueMessage[] }> {
+	return request<{ messages: QueueMessage[] }>(`/api/queue/${bindingName}/messages?limit=${limit}`);
+}
+
+// Workflow APIs
+export async function fetchWorkflowExecutions(
+	bindingName: string,
+	limit: number = 20,
+): Promise<{ executions: WorkflowExecution[] }> {
+	return request<{ executions: WorkflowExecution[] }>(
+		`/api/workflow/${bindingName}/executions?limit=${limit}`,
+	);
+}
+
+export async function fetchWorkflowExecution(
+	bindingName: string,
+	executionId: string,
+): Promise<{ execution: WorkflowExecution; steps: WorkflowStep[] }> {
+	return request<{ execution: WorkflowExecution; steps: WorkflowStep[] }>(
+		`/api/workflow/${bindingName}/executions/${executionId}`,
+	);
+}

@@ -21,7 +21,8 @@
 		"dist/"
 	],
 	"scripts": {
-		"build": "tsc && resolve-tspaths",
+		"build": "pnpm build:dashboard && tsc && resolve-tspaths && cp -r src/dashboard-dist dist/dashboard-dist",
+		"build:dashboard": "cd ../dev-dashboard && pnpm build",
 		"dev": "tsc-watch --onSuccess 'resolve-tspaths'",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check ."
