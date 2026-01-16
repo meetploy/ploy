@@ -4,6 +4,12 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+catalogs:
+  default:
+    better-auth:
+      specifier: 1.2.7
+      version: 1.2.7
+
 importers:
 
   .:
@@ -160,7 +166,7 @@ importers:
         specifier: 7.0.0
         version: 7.0.0
       better-auth:
-        specifier: 1.2.7
+        specifier: 'catalog:'
         version: 1.2.7
       dotenv:
         specifier: 16.5.0
@@ -580,7 +586,7 @@ importers:
         specifier: workspace:*
         version: link:../api
       better-auth:
-        specifier: 1.2.7
+        specifier: 'catalog:'
         version: 1.2.7
       class-variance-authority:
         specifier: 0.7.1
@@ -1160,6 +1166,9 @@ importers:
         specifier: 1.20260103.0
         version: 1.20260103.0
     devDependencies:
+      '@meetploy/dev-dashboard':
+        specifier: workspace:*
+        version: link:../dev-dashboard
       '@types/better-sqlite3':
         specifier: ^7.6.12
         version: 7.6.13

@@ -3,6 +3,9 @@ packages:
   - packages/*
   - examples/*
 
+catalog:
+  better-auth: 1.2.7
+
 onlyBuiltDependencies:
   - "@parcel/watcher"
   - "@tailwindcss/oxide"

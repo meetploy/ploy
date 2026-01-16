@@ -138,6 +138,11 @@ const ORGANIZATION_NAVIGATION = [
 		icon: FolderKanban,
 	},
 	{
+		href: "deployments",
+		label: "Deployments",
+		icon: GitCommit,
+	},
+	{
 		href: "analytics",
 		label: "Analytics",
 		icon: BarChart3,

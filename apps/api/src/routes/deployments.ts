@@ -125,6 +125,35 @@ const listDeploymentsRoute = createRoute({
 	},
 });
 
+const listDeploymentsByOrgRoute = createRoute({
+	method: "get",
+	path: "/by-org/{orgId}",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+		}),
+		query: z.object({
+			commitSha: z.string().optional(),
+			branch: z.string().optional(),
+			projectId: z.string().optional(),
+			limit: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						deployments: z.array(deploymentSchema),
+						total: z.number(),
+					}),
+				},
+			},
+			description: "List of deployments for an organization",
+		},
+	},
+});
+
 const retryDeploymentRoute = createRoute({
 	method: "post",
 	path: "/{deploymentId}/retry",
@@ -516,6 +545,112 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 		total: deploymentsResult.length,
 		limit,
 		offset,
+	});
+});
+
+deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
+	const user = c.get("user");
+	const { orgId } = c.req.valid("param");
+	const {
+		commitSha,
+		branch,
+		projectId,
+		limit: limitStr,
+	} = c.req.valid("query");
+
+	const limit = Math.min(parseInt(limitStr || "50", 10), 100);
+
+	// Verify user has access to this organization
+	const userOrg = await db.query.userOrganization.findFirst({
+		where: {
+			userId: { eq: user!.id },
+			organizationId: { eq: orgId },
+		},
+	});
+
+	if (!userOrg) {
+		throw new HTTPException(403, { message: "Unauthorized" });
+	}
+
+	// Build where conditions - filter by projects in this org
+	const conditions = [eq(tables.project.organizationId, orgId)];
+
+	if (commitSha) {
+		conditions.push(eq(tables.deployment.commitSha, commitSha));
+	}
+
+	if (branch) {
+		conditions.push(eq(tables.deployment.branch, branch));
+	}
+
+	if (projectId) {
+		conditions.push(eq(tables.deployment.projectId, projectId));
+	}
+
+	const whereConditions = and(...conditions);
+
+	const deploymentsResult = await db
+		.select({
+			deployment: tables.deployment,
+			project: tables.project,
+			repository: tables.repository,
+		})
+		.from(tables.deployment)
+		.innerJoin(
+			tables.project,
+			eq(tables.deployment.projectId, tables.project.id),
+		)
+		.leftJoin(
+			tables.repository,
+			eq(tables.project.repositoryId, tables.repository.id),
+		)
+		.where(whereConditions)
+		.orderBy(desc(tables.deployment.createdAt))
+		.limit(limit);
+
+	// Get total count
+	const [countResult] = await db
+		.select({ count: sql<number>`count(*)` })
+		.from(tables.deployment)
+		.innerJoin(
+			tables.project,
+			eq(tables.deployment.projectId, tables.project.id),
+		)
+		.where(whereConditions);
+
+	return c.json({
+		deployments: deploymentsResult.map((d) => ({
+			id: d.deployment.id,
+			projectId: d.deployment.projectId,
+			commitSha: d.deployment.commitSha,
+			commitMessage: d.deployment.commitMessage,
+			branch: d.deployment.branch,
+			prNumber: d.deployment.prNumber,
+			status: d.deployment.status,
+			errorMessage: d.deployment.errorMessage,
+			filesProcessed: d.deployment.filesProcessed,
+			uploadedFiles: d.deployment.uploadedFiles,
+			baseUrl: d.deployment.baseUrl,
+			url: d.deployment.url,
+			buildLogs: d.deployment.buildLogs,
+			createdAt: d.deployment.createdAt.toISOString(),
+			updatedAt: d.deployment.updatedAt.toISOString(),
+			startedAt: d.deployment.startedAt?.toISOString() || null,
+			completedAt: d.deployment.completedAt?.toISOString() || null,
+			project: {
+				id: d.project.id,
+				name: d.project.name,
+				deploymentUrl: d.project.deploymentUrl,
+			},
+			repository: d.repository
+				? {
+						id: d.repository.id,
+						name: d.repository.name,
+						fullName: d.repository.fullName,
+					}
+				: null,
+		})),
+		total: Number(countResult?.count || 0),
 	});
 });
 

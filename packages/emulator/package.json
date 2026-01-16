@@ -39,6 +39,7 @@
 		"workerd": "1.20260103.0"
 	},
 	"devDependencies": {
+		"@meetploy/dev-dashboard": "workspace:*",
 		"@types/better-sqlite3": "^7.6.12"
 	}
 }

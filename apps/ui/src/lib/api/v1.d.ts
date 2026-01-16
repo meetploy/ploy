@@ -1996,6 +1996,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deployments/by-org/{orgId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    commitSha?: string;
+                    branch?: string;
+                    projectId?: string;
+                    limit?: string;
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of deployments for an organization */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            deployments: {
+                                id: string;
+                                projectId: string;
+                                commitSha: string;
+                                commitMessage: string | null;
+                                branch: string;
+                                prNumber: number | null;
+                                /** @enum {string} */
+                                status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure" | "timeout";
+                                errorMessage: string | null;
+                                filesProcessed: number;
+                                uploadedFiles: number;
+                                baseUrl: string | null;
+                                url: string;
+                                buildLogs: string | null;
+                                createdAt: string;
+                                updatedAt: string;
+                                startedAt: string | null;
+                                completedAt: string | null;
+                                project: {
+                                    id: string;
+                                    name: string;
+                                    deploymentUrl: string;
+                                };
+                                repository: {
+                                    id: string;
+                                    name: string;
+                                    fullName: string;
+                                } | null;
+                                previewUrls?: {
+                                    production: string | null;
+                                    sha: string;
+                                    branch: string | null;
+                                    customDomain: string | null;
+                                };
+                            }[];
+                            total: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/deployments/{deploymentId}/retry": {
         parameters: {
             query?: never;
