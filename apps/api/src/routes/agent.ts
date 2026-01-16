@@ -25,12 +25,14 @@ import type {
 export const agent = new OpenAPIHono<ServerTypes>();
 
 // Lazy-initialize OpenAI client to avoid errors during build/codegen
+// Uses LLM Gateway as the API endpoint
 let openaiClient: OpenAI | null = null;
 
 function getOpenAI(): OpenAI {
 	if (!openaiClient) {
 		openaiClient = new OpenAI({
-			apiKey: process.env.OPENAI_API_KEY,
+			apiKey: process.env.LLM_GATEWAY_API_KEY,
+			baseURL: "https://api.llmgateway.io/v1",
 		});
 	}
 	return openaiClient;
