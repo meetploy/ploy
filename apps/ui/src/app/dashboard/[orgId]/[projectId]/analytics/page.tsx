@@ -25,7 +25,7 @@ import {
 } from "@/lib/components/select";
 import { useApi } from "@/lib/fetch-client";
 
-type TimeRange = "1h" | "6h" | "24h" | "7d" | "30d";
+type TimeRange = "6h" | "24h" | "7d" | "30d";
 
 function formatBytes(bytes: number): string {
 	if (bytes === 0) {
@@ -150,7 +150,6 @@ export default function AnalyticsPage({
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent>
-							<SelectItem value="1h">Last 1 hour</SelectItem>
 							<SelectItem value="6h">Last 6 hours</SelectItem>
 							<SelectItem value="24h">Last 24 hours</SelectItem>
 							<SelectItem value="7d">Last 7 days</SelectItem>

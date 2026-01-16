@@ -43,7 +43,7 @@ async function verifyOrgAccessAndGetProjects(
 
 // Schema for analytics time range
 const analyticsTimeRangeSchema = z
-	.enum(["1h", "6h", "24h", "7d", "30d"])
+	.enum(["6h", "24h", "7d", "30d"])
 	.default("24h");
 
 // Schema for analytics summary response
