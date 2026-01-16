@@ -137,7 +137,7 @@ export function InteractiveDemo() {
 		<>
 			<EndpointCard
 				title="GET /api/init - Initialize the database"
-				curl="curl http://localhost:3015/api/init"
+				curl="curl http://localhost:3000/api/init"
 				onTrigger={initDb}
 				loading={loading.init ?? false}
 				result={results.init}
@@ -145,7 +145,7 @@ export function InteractiveDemo() {
 
 			<EndpointCard
 				title="GET /api/users - List all users"
-				curl="curl http://localhost:3015/api/users"
+				curl="curl http://localhost:3000/api/users"
 				onTrigger={fetchUsers}
 				loading={loading.users ?? false}
 				result={results.users}
@@ -153,7 +153,7 @@ export function InteractiveDemo() {
 
 			<EndpointCard
 				title="POST /api/users - Create a random user"
-				curl={`curl -X POST http://localhost:3015/api/users \\
+				curl={`curl -X POST http://localhost:3000/api/users \\
   -H "Content-Type: application/json" \\
   -d '{"name":"Test User","email":"test@example.com"}'`}
 				onTrigger={createUser}

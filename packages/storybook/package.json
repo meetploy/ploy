@@ -1,0 +1,66 @@
+{
+	"name": "@meetploy/storybook",
+	"version": "0.0.0",
+	"private": true,
+	"license": "SEE LICENSE IN ../../LICENSE",
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		},
+		"./sql-codemirror": {
+			"types": "./dist/sql-codemirror.d.ts",
+			"import": "./dist/sql-codemirror.js"
+		},
+		"./sql-results-table": {
+			"types": "./dist/sql-results-table.d.ts",
+			"import": "./dist/sql-results-table.js"
+		}
+	},
+	"module": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"files": [
+		"dist/"
+	],
+	"scripts": {
+		"build": "vite build",
+		"dev": "concurrently \"vite build --watch\" \"storybook dev -p 6006 --ci\"",
+		"format": "eslint --fix . && prettier --write .",
+		"lint": "eslint . && prettier --check .",
+		"storybook": "storybook dev -p 6006",
+		"build-storybook": "storybook build"
+	},
+	"dependencies": {
+		"@codemirror/autocomplete": "6.20.0",
+		"@codemirror/commands": "6.10.1",
+		"@codemirror/lang-sql": "6.10.0",
+		"@codemirror/language": "6.12.1",
+		"@codemirror/state": "6.5.3",
+		"@codemirror/view": "6.39.10",
+		"class-variance-authority": "0.7.1",
+		"clsx": "2.0.0",
+		"tailwind-merge": "3.2.0"
+	},
+	"devDependencies": {
+		"@storybook/addon-essentials": "8.5.3",
+		"@storybook/addon-interactions": "8.5.3",
+		"@storybook/blocks": "8.5.3",
+		"@storybook/react": "8.5.3",
+		"@storybook/react-vite": "8.5.3",
+		"@storybook/test": "8.5.3",
+		"@tailwindcss/vite": "4.1.11",
+		"@types/react": "19.1.13",
+		"@types/react-dom": "19.1.9",
+		"@vitejs/plugin-react": "4.5.2",
+		"storybook": "8.5.3",
+		"tailwindcss": "4.1.12",
+		"typescript": "5.9.2",
+		"vite": "6.3.6",
+		"vite-plugin-dts": "4.5.3"
+	},
+	"peerDependencies": {
+		"react": "^18.0.0 || ^19.0.0",
+		"react-dom": "^18.0.0 || ^19.0.0"
+	}
+}

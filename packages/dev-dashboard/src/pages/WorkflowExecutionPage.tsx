@@ -2,9 +2,15 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Ban, CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@meetploy/storybook";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { fetchWorkflowExecution, type WorkflowStep } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
