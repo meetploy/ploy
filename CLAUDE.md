@@ -161,6 +161,20 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - No unnecessary code comments
 - NEVER edit v1.d.ts files in apps/ui, they are automatically generated via `cd apps/ui && pnpm generate`
 
+### Component Reuse and Extraction
+
+**NEVER introduce duplicate components.** Before creating any new component, utility, hook, or type:
+
+1. **Search first**: Always search the codebase for existing implementations before writing new code
+2. **Reuse existing**: If a similar component exists, extend or adapt it rather than creating a duplicate
+3. **Extract to shared packages**: When a component, utility, or type is:
+   - Used by multiple apps (e.g., both `apps/api` and `apps/ui`)
+   - Likely to be needed by other packages in the future
+   - A common pattern that would be reintroduced elsewhere
+4. **Import from shared packages**: Always import shared components from their canonical location, never copy-paste code between apps
+5. **Refactor on discovery**: If you find duplicate code during development, refactor it into a shared package before continuing
+6. **Think ahead**: If implementing something that another package will likely need, extract it immediately rather than waiting for duplication to occur
+
 ### Testing and Quality Assurance
 
 - Run `pnpm test:unit` and `pnpm test:e2e` after adding features
