@@ -1,0 +1,70 @@
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { defineConfig } from "tsup";
+
+export default defineConfig({
+	entry: {
+		index: "src/index.ts",
+		dev: "src/dev.ts",
+	},
+	format: ["esm"],
+	target: "node20",
+	platform: "node",
+	dts: true,
+	clean: true,
+	sourcemap: false,
+	splitting: false, // Disable code splitting to avoid chunk issues
+	// Bundle specific @meetploy/* workspace packages that are actually needed
+	noExternal: [
+		"@meetploy/emulator",
+		"@meetploy/tools",
+		"@meetploy/tools/cli",
+		"@meetploy/shared",
+		"@meetploy/types",
+	],
+	// Keep external: native modules and large dependencies
+	external: [
+		// Native modules
+		"better-sqlite3",
+		"workerd",
+		// Large dependencies that should remain as npm dependencies
+		"hono",
+		"@hono/node-server",
+		"esbuild",
+		"chokidar",
+		"yaml",
+	],
+	treeshake: true,
+	// Add createRequire for native modules
+	banner: {
+		js: 'import { createRequire } from "module"; const require = createRequire(import.meta.url);',
+	},
+	// Add shebang to index.js and copy dashboard-dist after build
+	async onSuccess() {
+		// Add shebang to index.js
+		const indexPath = join("dist", "index.js");
+		const content = readFileSync(indexPath, "utf-8");
+		if (!content.startsWith("#!/usr/bin/env node")) {
+			writeFileSync(indexPath, "#!/usr/bin/env node\n" + content);
+		}
+
+		// Copy dashboard-dist from emulator package
+		const emulatorDashboardPath = join(
+			"..",
+			"emulator",
+			"dist",
+			"dashboard-dist",
+		);
+		const destPath = join("dist", "dashboard-dist");
+
+		if (existsSync(emulatorDashboardPath)) {
+			cpSync(emulatorDashboardPath, destPath, { recursive: true });
+			console.log("Copied dashboard-dist to dist/");
+		} else {
+			console.warn(
+				"Warning: dashboard-dist not found in emulator package. Dashboard will not be available.",
+			);
+		}
+	},
+});

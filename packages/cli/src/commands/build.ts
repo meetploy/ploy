@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { readPloyConfigSync, validatePloyConfig } from "@meetploy/tools";
+import { readPloyConfigSync, validatePloyConfig } from "@meetploy/tools/cli";
 
 interface BuildCommandOptions {
 	config?: string;
