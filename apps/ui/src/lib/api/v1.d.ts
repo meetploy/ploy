@@ -5356,7 +5356,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    timeRange?: "24h" | "7d" | "30d";
+                    timeRange?: "1h" | "6h" | "24h" | "7d" | "30d";
                 };
                 header?: never;
                 path: {
@@ -5404,7 +5404,7 @@ export interface paths {
         get: {
             parameters: {
                 query: {
-                    timeRange?: "24h" | "7d" | "30d";
+                    timeRange?: "1h" | "6h" | "24h" | "7d" | "30d";
                     metric: "requests" | "visitors" | "pageviews" | "errors" | "bandwidth";
                 };
                 header?: never;
@@ -5449,7 +5449,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    timeRange?: "24h" | "7d" | "30d";
+                    timeRange?: "1h" | "6h" | "24h" | "7d" | "30d";
                     limit?: number;
                 };
                 header?: never;
@@ -5494,7 +5494,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    timeRange?: "24h" | "7d" | "30d";
+                    timeRange?: "1h" | "6h" | "24h" | "7d" | "30d";
                     limit?: number;
                 };
                 header?: never;
@@ -5539,7 +5539,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    timeRange?: "24h" | "7d" | "30d";
+                    timeRange?: "1h" | "6h" | "24h" | "7d" | "30d";
                 };
                 header?: never;
                 path: {
@@ -7290,7 +7290,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    timeRange?: "24h" | "7d" | "30d";
+                    timeRange?: "1h" | "6h" | "24h" | "7d" | "30d";
                 };
                 header?: never;
                 path: {
@@ -7338,7 +7338,7 @@ export interface paths {
         get: {
             parameters: {
                 query: {
-                    timeRange?: "24h" | "7d" | "30d";
+                    timeRange?: "1h" | "6h" | "24h" | "7d" | "30d";
                     metric: "requests" | "visitors" | "pageviews" | "errors" | "bandwidth";
                 };
                 header?: never;
@@ -7383,7 +7383,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    timeRange?: "24h" | "7d" | "30d";
+                    timeRange?: "1h" | "6h" | "24h" | "7d" | "30d";
                     limit?: number;
                 };
                 header?: never;
@@ -7428,7 +7428,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    timeRange?: "24h" | "7d" | "30d";
+                    timeRange?: "1h" | "6h" | "24h" | "7d" | "30d";
                     limit?: number;
                 };
                 header?: never;
@@ -7473,7 +7473,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    timeRange?: "24h" | "7d" | "30d";
+                    timeRange?: "1h" | "6h" | "24h" | "7d" | "30d";
                 };
                 header?: never;
                 path: {
