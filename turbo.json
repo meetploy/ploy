@@ -27,6 +27,7 @@
 				"out/**",
 				".source/**",
 				"openapi.json",
+				"dashboard-dist/**",
 				"storybook-static/**"
 			]
 		},
