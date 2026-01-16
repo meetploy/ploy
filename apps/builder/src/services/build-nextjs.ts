@@ -484,7 +484,7 @@ export async function buildNextJsProject(
 
 			const esbuildCommand = getRunCommand(
 				packageManager.name as PackageManagerName,
-				`esbuild "${handlersEntryPoint}" --bundle --format=esm --platform=neutral --target=es2022 --outfile="${handlersOutputPath}" --external:cloudflare:* --external:node:*`,
+				`esbuild ${handlersEntryPoint} --bundle --format=esm --platform=neutral --target=es2022 --outfile=${handlersOutputPath} --external:cloudflare:* --external:node:*`,
 			);
 
 			if (deploymentId) {
