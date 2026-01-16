@@ -19,13 +19,15 @@ import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
 /**
  * Paths to check for Ploy handlers file (queue/workflow handlers).
- * First match wins.
+ * First match wins. Checks root, src/, and app/ directories.
  */
 const PLOY_HANDLERS_PATHS = [
-	"src/ploy.ts",
-	"src/ploy.js",
 	"ploy.ts",
 	"ploy.js",
+	"src/ploy.ts",
+	"src/ploy.js",
+	"app/ploy.ts",
+	"app/ploy.js",
 ];
 
 /**
