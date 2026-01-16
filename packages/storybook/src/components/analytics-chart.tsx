@@ -33,7 +33,7 @@ export function AnalyticsChart({
 	title,
 	data,
 	isLoading,
-	color = "hsl(var(--primary))",
+	color = "oklch(var(--color-chart-1))",
 	formatValue = (v) => v.toLocaleString(),
 	formatXAxis = (v) => {
 		const date = new Date(v);
@@ -76,21 +76,21 @@ export function AnalyticsChart({
 						</defs>
 						<CartesianGrid
 							strokeDasharray="3 3"
-							className="stroke-muted"
+							stroke="oklch(var(--color-border))"
 							vertical={false}
 						/>
 						<XAxis
 							dataKey="timestamp"
 							tickFormatter={formatXAxis}
-							className="text-xs"
-							stroke="hsl(var(--muted-foreground))"
+							fontSize={12}
+							stroke="oklch(var(--color-muted-foreground))"
 							tickLine={false}
 							axisLine={false}
 						/>
 						<YAxis
 							tickFormatter={formatValue}
-							className="text-xs"
-							stroke="hsl(var(--muted-foreground))"
+							fontSize={12}
+							stroke="oklch(var(--color-muted-foreground))"
 							tickLine={false}
 							axisLine={false}
 							width={60}
@@ -99,10 +99,17 @@ export function AnalyticsChart({
 							formatter={(value: number) => [formatValue(value), title]}
 							labelFormatter={formatXAxis}
 							contentStyle={{
-								backgroundColor: "hsl(var(--card))",
-								border: "1px solid hsl(var(--border))",
+								backgroundColor: "oklch(var(--color-card))",
+								border: "1px solid oklch(var(--color-border))",
 								borderRadius: "var(--radius)",
 								fontSize: "12px",
+								color: "oklch(var(--color-card-foreground))",
+							}}
+							labelStyle={{
+								color: "oklch(var(--color-card-foreground))",
+							}}
+							itemStyle={{
+								color: "oklch(var(--color-card-foreground))",
 							}}
 						/>
 						<Area

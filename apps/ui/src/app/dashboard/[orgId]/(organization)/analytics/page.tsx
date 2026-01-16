@@ -210,25 +210,25 @@ export default function OrgAnalyticsPage({
 					title="Requests Over Time"
 					data={requestsData?.data || []}
 					isLoading={requestsLoading}
-					color="hsl(var(--primary))"
+					color="oklch(var(--color-chart-1))"
 				/>
 				<AnalyticsChart
 					title="Unique Visitors Over Time"
 					data={visitorsData?.data || []}
 					isLoading={visitorsLoading}
-					color="hsl(210, 100%, 50%)"
+					color="oklch(var(--color-chart-2))"
 				/>
 				<AnalyticsChart
 					title="Pageviews Over Time"
 					data={pageviewsData?.data || []}
 					isLoading={pageviewsLoading}
-					color="hsl(142, 76%, 36%)"
+					color="oklch(var(--color-chart-3))"
 				/>
 				<AnalyticsChart
 					title="Errors Over Time"
 					data={errorsData?.data || []}
 					isLoading={errorsLoading}
-					color="hsl(0, 84%, 60%)"
+					color="oklch(var(--color-chart-5))"
 				/>
 			</div>
 
