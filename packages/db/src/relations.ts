@@ -402,4 +402,14 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.user.id,
 		}),
 	},
+	projectAnalyticsHourly: {
+		project: r.one.project({
+			from: r.projectAnalyticsHourly.projectId,
+			to: r.project.id,
+		}),
+		deployment: r.one.deployment({
+			from: r.projectAnalyticsHourly.deploymentId,
+			to: r.deployment.id,
+		}),
+	},
 }));

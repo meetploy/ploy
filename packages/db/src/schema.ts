@@ -741,6 +741,12 @@ export const requestLog = pgTable(
 		outcome: text(),
 		timestamp: timestamp().notNull().defaultNow(),
 		processedAt: timestamp(),
+		// Analytics fields
+		responseContentType: text(),
+		origin: text(),
+		requestSize: integer(),
+		responseSize: integer(),
+		visitorHash: text(),
 	},
 	(table) => [
 		index("request_log_deployment_id_idx").on(table.deploymentId),
@@ -748,6 +754,11 @@ export const requestLog = pgTable(
 		index("request_log_timestamp_idx").on(table.timestamp),
 		index("request_log_method_idx").on(table.method),
 		index("request_log_processed_at_idx").on(table.processedAt),
+		index("request_log_visitor_hash_idx").on(table.visitorHash),
+		index("request_log_timestamp_deployment_idx").on(
+			table.timestamp,
+			table.deploymentId,
+		),
 	],
 );
 
@@ -1373,4 +1384,52 @@ export const whitelist = pgTable(
 		email: text().notNull().unique(),
 	},
 	(table) => [index("whitelist_email_idx").on(table.email)],
+);
+
+// Project analytics aggregated hourly
+export const projectAnalyticsHourly = pgTable(
+	"project_analytics_hourly",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		periodStart: timestamp().notNull(),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		deploymentId: text()
+			.notNull()
+			.references(() => deployment.id, { onDelete: "cascade" }),
+		// Core metrics
+		totalRequests: integer().notNull().default(0),
+		uniqueVisitors: integer().notNull().default(0),
+		pageviews: integer().notNull().default(0),
+		errors: integer().notNull().default(0),
+		requestErrors: integer().notNull().default(0),
+		liveLogErrors: integer().notNull().default(0),
+		// Bandwidth
+		totalRequestSize: bigint({ mode: "number" }).notNull().default(0),
+		totalResponseSize: bigint({ mode: "number" }).notNull().default(0),
+		// Performance
+		avgWallTime: real(),
+		maxWallTime: real(),
+		// Breakdowns (JSONB)
+		contentTypeBreakdown: jsonb(),
+		originBreakdown: jsonb(),
+		pathBreakdown: jsonb(),
+		statusCodeBreakdown: jsonb(),
+		processedAt: timestamp(),
+	},
+	(table) => [
+		index("project_analytics_hourly_project_idx").on(table.projectId),
+		index("project_analytics_hourly_deployment_idx").on(table.deploymentId),
+		index("project_analytics_hourly_period_idx").on(table.periodStart),
+		index("project_analytics_hourly_project_period_idx").on(
+			table.projectId,
+			table.periodStart,
+		),
+	],
 );

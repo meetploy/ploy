@@ -10,6 +10,10 @@ import { logger } from "@meetploy/logger";
 import { app } from "./index.js";
 import { redisClient } from "./redis.js";
 import {
+	startAnalyticsAggregator,
+	stopAnalyticsAggregator,
+} from "./utils/analytics-aggregator.js";
+import {
 	startLiveLogQueueProcessor,
 	stopLiveLogQueueProcessor,
 } from "./utils/live-log-queue-processor.js";
@@ -38,6 +42,9 @@ async function startServer() {
 	// Start log queue processors
 	await startLiveLogQueueProcessor();
 	await startRequestLogQueueProcessor();
+
+	// Start analytics aggregator
+	await startAnalyticsAggregator();
 
 	logger.info("Server listening", { port });
 
@@ -80,6 +87,11 @@ const gracefulShutdown = async (signal: string, server: ServerType) => {
 		await stopLiveLogQueueProcessor();
 		await stopRequestLogQueueProcessor();
 		logger.info("Log queue processors stopped");
+
+		// Stop analytics aggregator
+		logger.info("Stopping analytics aggregator");
+		await stopAnalyticsAggregator();
+		logger.info("Analytics aggregator stopped");
 
 		logger.info("Closing Redis connection");
 		await redisClient.quit();

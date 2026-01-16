@@ -73,6 +73,15 @@ export default {
 			// Send request log to internal API
 			if (event.event?.request) {
 				try {
+					const requestHeaders = event.event.request.headers || {};
+					const origin =
+						requestHeaders["origin"] ||
+						requestHeaders["Origin"] ||
+						requestHeaders["referer"] ||
+						requestHeaders["Referer"];
+					const userAgent =
+						requestHeaders["user-agent"] || requestHeaders["User-Agent"];
+
 					await env.internal.fetch("http://internal/requests/ingest", {
 						method: "POST",
 						headers: {
@@ -88,6 +97,8 @@ export default {
 							cpuTime: event.cpuTime,
 							outcome: event.outcome,
 							eventTimestamp: event.eventTimestamp,
+							origin,
+							userAgent,
 						}),
 					});
 				} catch (error) {
