@@ -10,6 +10,7 @@ import {
 import { useParams } from "react-router-dom";
 
 import {
+	Badge,
 	Card,
 	CardContent,
 	CardDescription,
@@ -22,7 +23,6 @@ import {
 	TableHeader,
 	TableRow,
 } from "@meetploy/storybook";
-import { Badge } from "@/components/ui/badge";
 import { fetchQueueMessages, fetchQueueMetrics, type QueueMessage, type QueueMetrics } from "@/lib/api";
 
 function QueueStatusBadge({ status }: { status: string }) {

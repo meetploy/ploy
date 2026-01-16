@@ -1262,6 +1262,12 @@ importers:
       '@codemirror/view':
         specifier: 6.39.10
         version: 6.39.10
+      '@radix-ui/react-scroll-area':
+        specifier: 1.2.10
+        version: 1.2.10(@types/react-dom@19.1.9(@types/react@19.1.13))(@types/react@19.1.13)(react-dom@19.1.2(react@19.1.2))(react@19.1.2)
+      '@radix-ui/react-slot':
+        specifier: 1.2.3
+        version: 1.2.3(@types/react@19.1.13)(react@19.1.2)
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1
