@@ -2340,6 +2340,8 @@ export interface paths {
                         description?: string;
                         /** @default false */
                         private?: boolean;
+                        /** @enum {string} */
+                        template?: "nextjs" | "worker";
                     };
                 };
             };

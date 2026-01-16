@@ -2,7 +2,10 @@
 
 import { useState } from "react";
 
-import { RepositorySelector } from "@/components/repository/repository-selector";
+import {
+	RepositorySelector,
+	type TemplateType,
+} from "@/components/repository/repository-selector";
 import {
 	Accordion,
 	AccordionContent,
@@ -34,7 +37,7 @@ interface RepositoryProjectCreatorProps {
 		repository: Repository,
 		kind: "static" | "dynamic",
 	) => void;
-	onRepositoryCreate?: (repository: Repository) => void;
+	onRepositoryCreate?: (repository: Repository, template: TemplateType) => void;
 	selectedRepositoryId?: number | null;
 	maxDisplay?: number;
 	isLoading?: boolean;

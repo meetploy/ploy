@@ -1,0 +1,116 @@
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { logger } from "@meetploy/logger";
+
+const __dirname = fileURLToPath(new URL(".", import.meta.url));
+
+export type TemplateType = "nextjs" | "worker";
+
+interface TemplateFile {
+	path: string;
+	content: string;
+}
+
+const IGNORED_PATTERNS = [
+	"node_modules",
+	".turbo",
+	".next",
+	".wrangler",
+	"dist",
+	".pnpm-store",
+	"package-lock.json",
+	"pnpm-lock.yaml",
+	"yarn.lock",
+];
+
+function shouldIgnore(filePath: string): boolean {
+	return IGNORED_PATTERNS.some(
+		(pattern) => filePath.includes(pattern) || filePath.startsWith(pattern),
+	);
+}
+
+function getFilesRecursively(dir: string, baseDir: string): TemplateFile[] {
+	const files: TemplateFile[] = [];
+
+	const entries = readdirSync(dir);
+	for (const entry of entries) {
+		const fullPath = join(dir, entry);
+		const relativePath = relative(baseDir, fullPath);
+
+		if (shouldIgnore(relativePath)) {
+			continue;
+		}
+
+		const stat = statSync(fullPath);
+		if (stat.isDirectory()) {
+			files.push(...getFilesRecursively(fullPath, baseDir));
+		} else {
+			try {
+				const content = readFileSync(fullPath, "utf-8");
+				files.push({ path: relativePath, content });
+			} catch (error) {
+				logger.warn("Failed to read template file", {
+					path: relativePath,
+					error,
+				});
+			}
+		}
+	}
+
+	return files;
+}
+
+export function getTemplateFiles(template: TemplateType): TemplateFile[] {
+	// Navigate from apps/api/src/lib to packages/templates/{template}
+	const templateDir = join(
+		__dirname,
+		"..",
+		"..",
+		"..",
+		"..",
+		"..",
+		"packages",
+		"templates",
+		template,
+	);
+
+	logger.info("Loading template files", { template, templateDir });
+
+	const files = getFilesRecursively(templateDir, templateDir);
+
+	// Transform package.json to remove workspace-specific config and add proper scripts
+	return files.map((file) => {
+		if (file.path === "package.json") {
+			try {
+				const pkg = JSON.parse(file.content);
+				// Remove workspace-specific name prefix
+				if (pkg.name?.startsWith("@ploy/template-")) {
+					pkg.name = pkg.name.replace("@ploy/template-", "");
+				}
+				// Add appropriate scripts based on template type
+				if (template === "nextjs") {
+					pkg.scripts = {
+						dev: "next dev",
+						build: "next build",
+						start: "next start",
+					};
+				} else if (template === "worker") {
+					pkg.scripts = {
+						build: "tsc --noEmit && wrangler build",
+						dev: "wrangler dev",
+					};
+				}
+				return { ...file, content: JSON.stringify(pkg, null, "\t") + "\n" };
+			} catch {
+				return file;
+			}
+		}
+		return file;
+	});
+}
+
+export function isValidTemplate(template: string): template is TemplateType {
+	return template === "nextjs" || template === "worker";
+}
