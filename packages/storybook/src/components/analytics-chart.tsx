@@ -1,9 +1,9 @@
 "use client";
 
 import {
-	Area,
-	AreaChart,
 	CartesianGrid,
+	Line,
+	LineChart,
 	ResponsiveContainer,
 	Tooltip,
 	XAxis,
@@ -61,19 +61,7 @@ export function AnalyticsChart({
 			</CardHeader>
 			<CardContent>
 				<ResponsiveContainer width="100%" height={200}>
-					<AreaChart data={data}>
-						<defs>
-							<linearGradient
-								id={`gradient-${title}`}
-								x1="0"
-								y1="0"
-								x2="0"
-								y2="1"
-							>
-								<stop offset="5%" stopColor={color} stopOpacity={0.3} />
-								<stop offset="95%" stopColor={color} stopOpacity={0} />
-							</linearGradient>
-						</defs>
+					<LineChart data={data}>
 						<CartesianGrid
 							strokeDasharray="3 3"
 							stroke="oklch(var(--color-border))"
@@ -112,15 +100,14 @@ export function AnalyticsChart({
 								color: "oklch(var(--color-card-foreground))",
 							}}
 						/>
-						<Area
+						<Line
 							type="monotone"
 							dataKey="value"
 							stroke={color}
 							strokeWidth={2}
-							fillOpacity={1}
-							fill={`url(#gradient-${title})`}
+							dot={false}
 						/>
-					</AreaChart>
+					</LineChart>
 				</ResponsiveContainer>
 			</CardContent>
 		</Card>
