@@ -1160,6 +1160,9 @@ importers:
         specifier: 1.20260103.0
         version: 1.20260103.0
     devDependencies:
+      '@meetploy/dev-dashboard':
+        specifier: workspace:*
+        version: link:../dev-dashboard
       '@types/better-sqlite3':
         specifier: ^7.6.12
         version: 7.6.13
