@@ -131,7 +131,12 @@ export function parseDeploymentArgs(args: string[]): DeploymentCommandOptions {
 				console.error("Error: --limit requires a number");
 				process.exit(1);
 			}
-			options.limit = parseInt(nextArg, 10);
+			const limit = parseInt(nextArg, 10);
+			if (Number.isNaN(limit)) {
+				console.error("Error: --limit requires a valid number");
+				process.exit(1);
+			}
+			options.limit = limit;
 			i++;
 		} else if (arg === "-f" || arg === "--follow") {
 			options.follow = true;
@@ -182,6 +187,7 @@ async function retryDeployment(deploymentId: string): Promise<void> {
 
 async function viewDeploymentLogs(
 	deploymentId: string,
+	// TODO: use options.follow to support streaming deployment logs
 	_options: DeploymentCommandOptions,
 ): Promise<void> {
 	console.log(`Fetching logs for deployment ${deploymentId}...`);
@@ -218,21 +224,11 @@ async function viewDeploymentLogs(
 
 async function viewDeployment(
 	deploymentId: string,
-	options: DeploymentCommandOptions,
+	_options: DeploymentCommandOptions,
 ): Promise<void> {
 	try {
-		// If branch or commit is specified, we might need to look up by those
-		const params: Record<string, string | undefined> = {};
-		if (options.branch) {
-			params.branch = options.branch;
-		}
-		if (options.commitSha) {
-			params.commitSha = options.commitSha;
-		}
-
 		const deployment = await api.get<Deployment>(
 			`/deployments/${deploymentId}`,
-			params,
 		);
 
 		console.log("");
@@ -251,7 +247,11 @@ async function viewDeployment(
 			console.log(`  Branch:      ${deployment.branch}`);
 		}
 		if (deployment.commitSha) {
-			console.log(`  Commit:      ${deployment.commitSha.substring(0, 8)}`);
+			const commitDisplay =
+				deployment.commitSha.length >= 8
+					? deployment.commitSha.substring(0, 8)
+					: deployment.commitSha;
+			console.log(`  Commit:      ${commitDisplay}`);
 		}
 		if (deployment.commitMessage) {
 			console.log(`  Message:     ${deployment.commitMessage}`);
@@ -321,10 +321,15 @@ async function listDeployments(
 		console.log("-".repeat(70));
 
 		for (const d of deployments) {
-			const id = d.id.substring(0, 10);
+			const id = d.id.substring(0, Math.min(10, d.id.length));
 			const status = d.status.padEnd(10);
-			const branch = (d.branch || "-").substring(0, 18).padEnd(20);
-			const commit = d.commitSha ? d.commitSha.substring(0, 8) : "-";
+			const branchSource = d.branch || "-";
+			const branch = branchSource
+				.substring(0, Math.min(18, branchSource.length))
+				.padEnd(20);
+			const commit = d.commitSha
+				? d.commitSha.substring(0, Math.min(8, d.commitSha.length))
+				: "-";
 			const created = new Date(d.createdAt).toLocaleDateString();
 
 			console.log(`${id}  ${status}  ${branch}${commit.padEnd(10)}${created}`);
@@ -341,6 +346,11 @@ async function listDeployments(
 }
 
 function formatStatus(status: string): string {
+	// Avoid emitting ANSI color codes when stdout is not a TTY (e.g., when piped)
+	if (!process.stdout.isTTY) {
+		return status;
+	}
+
 	const statusColors: Record<string, string> = {
 		success: "\x1b[32msuccess\x1b[0m", // green
 		failure: "\x1b[31mfailure\x1b[0m", // red

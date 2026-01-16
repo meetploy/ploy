@@ -150,7 +150,12 @@ export function parseDbArgs(args: string[]): DbCommandOptions {
 				console.error("Error: --limit requires a number");
 				process.exit(1);
 			}
-			options.limit = parseInt(nextArg, 10);
+			const limit = parseInt(nextArg, 10);
+			if (Number.isNaN(limit)) {
+				console.error("Error: --limit must be a valid number");
+				process.exit(1);
+			}
+			options.limit = limit;
 			i++;
 		} else if (arg === "--schema") {
 			options.showSchema = true;
@@ -354,9 +359,11 @@ async function listDatabases(options: DbCommandOptions): Promise<void> {
 		console.log("-".repeat(80));
 
 		for (const db of databases) {
-			const id = db.id.substring(0, 24);
-			const name = db.name.substring(0, 23).padEnd(25);
-			const region = db.region.padEnd(15);
+			const id = db.id.substring(0, Math.min(24, db.id.length));
+			const name = db.name
+				.substring(0, Math.min(23, db.name.length))
+				.padEnd(25);
+			const region = (db.region || "-").padEnd(15);
 			const created = new Date(db.createdAt).toLocaleDateString();
 
 			console.log(`${id}  ${name}${region}${created}`);
@@ -376,10 +383,15 @@ function formatBytes(bytes: number): string {
 	if (bytes === 0) {
 		return "0 B";
 	}
-	const k = 1024;
+	const bytesPerUnit = 1024;
 	const sizes = ["B", "KB", "MB", "GB", "TB"];
-	const i = Math.floor(Math.log(bytes) / Math.log(k));
-	return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
+	// Use Math.max to avoid negative index from edge cases
+	const unitIndex = Math.max(
+		0,
+		Math.floor(Math.log(bytes) / Math.log(bytesPerUnit)),
+	);
+	const value = bytes / Math.pow(bytesPerUnit, unitIndex);
+	return parseFloat(value.toFixed(2)) + " " + sizes[unitIndex];
 }
 
 function truncateQuery(query: string, maxLength: number): string {

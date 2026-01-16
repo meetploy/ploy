@@ -33,7 +33,7 @@ export async function logoutCommand(): Promise<void> {
 
 	if (!config.auth?.accessToken) {
 		console.log("You are not logged in.");
-		process.exit(0);
+		return;
 	}
 
 	await clearAuthToken();
@@ -41,6 +41,4 @@ export async function logoutCommand(): Promise<void> {
 	console.log("Logged out successfully.");
 	console.log("");
 	console.log(`Credentials removed from: ${getConfigFile()}`);
-
-	process.exit(0);
 }

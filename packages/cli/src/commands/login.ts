@@ -135,13 +135,25 @@ async function exchangeCodeForToken(
 	return (await response.json()) as TokenResponse;
 }
 
+interface CallbackServerResult {
+	tokenPromise: Promise<TokenResponse>;
+	waitForListening: Promise<void>;
+}
+
 function createCallbackServer(
 	expectedState: string,
 	apiUrl: string,
-): Promise<TokenResponse> {
-	return new Promise((resolve, reject) => {
-		let server: Server | null = null;
+): CallbackServerResult {
+	let server: Server | null = null;
+	let resolveListening: () => void;
+	let rejectListening: (err: Error) => void;
 
+	const waitForListening = new Promise<void>((resolve, reject) => {
+		resolveListening = resolve;
+		rejectListening = reject;
+	});
+
+	const tokenPromise = new Promise<TokenResponse>((resolve, reject) => {
 		const timeout = setTimeout(
 			() => {
 				if (server) {
@@ -272,15 +284,29 @@ function createCallbackServer(
 			}
 		});
 
-		server.on("error", (err) => {
+		server.on("error", (err: NodeJS.ErrnoException) => {
 			clearTimeout(timeout);
-			reject(new Error(`Failed to start callback server: ${err.message}`));
+			if (err.code === "EADDRINUSE") {
+				const portError = new Error(
+					`Port ${CALLBACK_PORT} is already in use. Please close any other process using this port and try again.`,
+				);
+				reject(portError);
+				rejectListening(portError);
+			} else {
+				const serverError = new Error(
+					`Failed to start callback server: ${err.message}`,
+				);
+				reject(serverError);
+				rejectListening(serverError);
+			}
 		});
 
 		server.listen(CALLBACK_PORT, CALLBACK_HOST, () => {
-			// Server is ready
+			resolveListening();
 		});
 	});
+
+	return { tokenPromise, waitForListening };
 }
 
 export async function loginCommand(
@@ -302,14 +328,20 @@ export async function loginCommand(
 	authUrl.searchParams.set("scope", "openid profile email");
 
 	// Start the callback server first
-	const tokenPromise = createCallbackServer(state, apiUrl);
+	const { tokenPromise, waitForListening } = createCallbackServer(
+		state,
+		apiUrl,
+	);
 
-	// Give the server a moment to start
-	await new Promise<void>((resolve) => {
-		setTimeout(() => {
-			resolve();
-		}, 100);
-	});
+	// Wait for server to be ready before opening browser
+	try {
+		await waitForListening;
+	} catch (error) {
+		console.error(
+			`Error: ${error instanceof Error ? error.message : "Failed to start server"}`,
+		);
+		process.exit(1);
+	}
 
 	console.log("Opening browser for authentication...");
 	openBrowser(authUrl.toString());

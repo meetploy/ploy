@@ -5,7 +5,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { chmod, readFile, writeFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -50,6 +50,8 @@ export async function readConfig(): Promise<PloyCliConfig> {
 export async function writeConfig(config: PloyCliConfig): Promise<void> {
 	await ensureConfigDir();
 	await writeFile(CONFIG_FILE, JSON.stringify(config, null, 2) + "\n", "utf-8");
+	// Set restrictive file permissions (owner read/write only) to protect stored credentials
+	await chmod(CONFIG_FILE, 0o600);
 }
 
 export async function updateConfig(
@@ -78,6 +80,8 @@ export async function getAuthToken(): Promise<string | undefined> {
 				console.warn(
 					"Warning: Stored access token has expired. Please run 'ploy login' again.",
 				);
+				// Auto-clear expired token to avoid repeated warnings
+				await clearAuthToken();
 				return undefined;
 			}
 		}
