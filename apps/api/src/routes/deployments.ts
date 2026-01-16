@@ -125,6 +125,31 @@ const listDeploymentsRoute = createRoute({
 	},
 });
 
+const listDeploymentsByCommitRoute = createRoute({
+	method: "get",
+	path: "/by-commit",
+	request: {
+		query: z.object({
+			commitSha: z.string(),
+			branch: z.string(),
+			projectIds: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						deployments: z.array(deploymentSchema),
+						organizationId: z.string().nullable(),
+					}),
+				},
+			},
+			description: "List of deployments for a specific commit",
+		},
+	},
+});
+
 const retryDeploymentRoute = createRoute({
 	method: "post",
 	path: "/{deploymentId}/retry",
@@ -516,6 +541,104 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 		total: deploymentsResult.length,
 		limit,
 		offset,
+	});
+});
+
+deployments.openapi(listDeploymentsByCommitRoute, async (c) => {
+	const user = c.get("user");
+	const { commitSha, branch, projectIds } = c.req.valid("query");
+
+	// Parse project IDs if provided
+	const projectIdList = projectIds ? projectIds.split(",").filter(Boolean) : [];
+
+	// Get user's repositories to filter projects
+	const userRepos = await db
+		.select({ id: tables.repository.id })
+		.from(tables.repository)
+		.where(eq(tables.repository.userId, user!.id));
+
+	const repoIds = userRepos.map((r) => r.id);
+
+	if (repoIds.length === 0) {
+		return c.json({
+			deployments: [],
+			organizationId: null,
+		});
+	}
+
+	// Build where conditions
+	const conditions = [
+		eq(tables.repository.userId, user!.id),
+		eq(tables.deployment.commitSha, commitSha),
+		eq(tables.deployment.branch, branch),
+	];
+
+	// Add project ID filter if provided
+	if (projectIdList.length > 0) {
+		conditions.push(
+			sql`${tables.deployment.projectId} IN (${sql.raw(projectIdList.map((id) => `'${id}'`).join(","))})`,
+		);
+	}
+
+	const whereConditions = and(...conditions);
+
+	const deploymentsResult = await db
+		.select({
+			deployment: tables.deployment,
+			project: tables.project,
+			repository: tables.repository,
+		})
+		.from(tables.deployment)
+		.innerJoin(
+			tables.project,
+			eq(tables.deployment.projectId, tables.project.id),
+		)
+		.leftJoin(
+			tables.repository,
+			eq(tables.project.repositoryId, tables.repository.id),
+		)
+		.where(whereConditions)
+		.orderBy(desc(tables.deployment.createdAt));
+
+	// Get organization ID from first deployment's project (all should be same org for same commit)
+	const organizationId =
+		deploymentsResult.length > 0
+			? deploymentsResult[0]!.project.organizationId
+			: null;
+
+	return c.json({
+		deployments: deploymentsResult.map((d) => ({
+			id: d.deployment.id,
+			projectId: d.deployment.projectId,
+			commitSha: d.deployment.commitSha,
+			commitMessage: d.deployment.commitMessage,
+			branch: d.deployment.branch,
+			prNumber: d.deployment.prNumber,
+			status: d.deployment.status,
+			errorMessage: d.deployment.errorMessage,
+			filesProcessed: d.deployment.filesProcessed,
+			uploadedFiles: d.deployment.uploadedFiles,
+			baseUrl: d.deployment.baseUrl,
+			url: d.deployment.url,
+			buildLogs: d.deployment.buildLogs,
+			createdAt: d.deployment.createdAt.toISOString(),
+			updatedAt: d.deployment.updatedAt.toISOString(),
+			startedAt: d.deployment.startedAt?.toISOString() || null,
+			completedAt: d.deployment.completedAt?.toISOString() || null,
+			project: {
+				id: d.project.id,
+				name: d.project.name,
+				deploymentUrl: d.project.deploymentUrl,
+			},
+			repository: d.repository
+				? {
+						id: d.repository.id,
+						name: d.repository.name,
+						fullName: d.repository.fullName,
+					}
+				: null,
+		})),
+		organizationId,
 	});
 });
 
