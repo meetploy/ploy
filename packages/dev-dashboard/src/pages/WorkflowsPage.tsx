@@ -3,6 +3,7 @@ import { Ban, CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import {
+	Badge,
 	Card,
 	CardContent,
 	CardDescription,
@@ -15,7 +16,6 @@ import {
 	TableHeader,
 	TableRow,
 } from "@meetploy/storybook";
-import { Badge } from "@/components/ui/badge";
 import { fetchWorkflowExecutions, type WorkflowExecution } from "@/lib/api";
 
 function ExecutionStatusBadge({ status }: { status: string }) {

@@ -11,6 +11,7 @@ import { useCallback, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 
 import {
+	Button,
 	Card,
 	CardContent,
 	CardDescription,
@@ -27,7 +28,6 @@ import {
 	type TableSchema,
 } from "@meetploy/storybook";
 import { TableSchemaSidebar } from "@/components/table-schema-sidebar";
-import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
 	executeQuery,
