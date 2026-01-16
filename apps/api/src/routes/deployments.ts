@@ -125,14 +125,18 @@ const listDeploymentsRoute = createRoute({
 	},
 });
 
-const listDeploymentsByCommitRoute = createRoute({
+const listDeploymentsByOrgRoute = createRoute({
 	method: "get",
-	path: "/by-commit",
+	path: "/by-org/{orgId}",
 	request: {
+		params: z.object({
+			orgId: z.string(),
+		}),
 		query: z.object({
-			commitSha: z.string(),
-			branch: z.string(),
-			projectIds: z.string().optional(),
+			commitSha: z.string().optional(),
+			branch: z.string().optional(),
+			projectId: z.string().optional(),
+			limit: z.string().optional(),
 		}),
 	},
 	responses: {
@@ -141,11 +145,11 @@ const listDeploymentsByCommitRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						deployments: z.array(deploymentSchema),
-						organizationId: z.string().nullable(),
+						total: z.number(),
 					}),
 				},
 			},
-			description: "List of deployments for a specific commit",
+			description: "List of deployments for an organization",
 		},
 	},
 });
@@ -544,40 +548,43 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 	});
 });
 
-deployments.openapi(listDeploymentsByCommitRoute, async (c) => {
+deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 	const user = c.get("user");
-	const { commitSha, branch, projectIds } = c.req.valid("query");
+	const { orgId } = c.req.valid("param");
+	const {
+		commitSha,
+		branch,
+		projectId,
+		limit: limitStr,
+	} = c.req.valid("query");
 
-	// Parse project IDs if provided
-	const projectIdList = projectIds ? projectIds.split(",").filter(Boolean) : [];
+	const limit = Math.min(parseInt(limitStr || "50", 10), 100);
 
-	// Get user's repositories to filter projects
-	const userRepos = await db
-		.select({ id: tables.repository.id })
-		.from(tables.repository)
-		.where(eq(tables.repository.userId, user!.id));
+	// Verify user has access to this organization
+	const userOrg = await db.query.userOrganization.findFirst({
+		where: {
+			userId: { eq: user!.id },
+			organizationId: { eq: orgId },
+		},
+	});
 
-	const repoIds = userRepos.map((r) => r.id);
-
-	if (repoIds.length === 0) {
-		return c.json({
-			deployments: [],
-			organizationId: null,
-		});
+	if (!userOrg) {
+		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
-	// Build where conditions
-	const conditions = [
-		eq(tables.repository.userId, user!.id),
-		eq(tables.deployment.commitSha, commitSha),
-		eq(tables.deployment.branch, branch),
-	];
+	// Build where conditions - filter by projects in this org
+	const conditions = [eq(tables.project.organizationId, orgId)];
 
-	// Add project ID filter if provided
-	if (projectIdList.length > 0) {
-		conditions.push(
-			sql`${tables.deployment.projectId} IN (${sql.raw(projectIdList.map((id) => `'${id}'`).join(","))})`,
-		);
+	if (commitSha) {
+		conditions.push(eq(tables.deployment.commitSha, commitSha));
+	}
+
+	if (branch) {
+		conditions.push(eq(tables.deployment.branch, branch));
+	}
+
+	if (projectId) {
+		conditions.push(eq(tables.deployment.projectId, projectId));
 	}
 
 	const whereConditions = and(...conditions);
@@ -598,13 +605,18 @@ deployments.openapi(listDeploymentsByCommitRoute, async (c) => {
 			eq(tables.project.repositoryId, tables.repository.id),
 		)
 		.where(whereConditions)
-		.orderBy(desc(tables.deployment.createdAt));
+		.orderBy(desc(tables.deployment.createdAt))
+		.limit(limit);
 
-	// Get organization ID from first deployment's project (all should be same org for same commit)
-	const organizationId =
-		deploymentsResult.length > 0
-			? deploymentsResult[0]!.project.organizationId
-			: null;
+	// Get total count
+	const [countResult] = await db
+		.select({ count: sql<number>`count(*)` })
+		.from(tables.deployment)
+		.innerJoin(
+			tables.project,
+			eq(tables.deployment.projectId, tables.project.id),
+		)
+		.where(whereConditions);
 
 	return c.json({
 		deployments: deploymentsResult.map((d) => ({
@@ -638,7 +650,7 @@ deployments.openapi(listDeploymentsByCommitRoute, async (c) => {
 					}
 				: null,
 		})),
-		organizationId,
+		total: Number(countResult?.count || 0),
 	});
 });
 

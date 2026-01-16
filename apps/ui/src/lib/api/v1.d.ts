@@ -1996,7 +1996,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/deployments/by-commit": {
+    "/deployments/by-org/{orgId}": {
         parameters: {
             query?: never;
             header?: never;
@@ -2005,18 +2005,21 @@ export interface paths {
         };
         get: {
             parameters: {
-                query: {
-                    commitSha: string;
-                    branch: string;
-                    projectIds?: string;
+                query?: {
+                    commitSha?: string;
+                    branch?: string;
+                    projectId?: string;
+                    limit?: string;
                 };
                 header?: never;
-                path?: never;
+                path: {
+                    orgId: string;
+                };
                 cookie?: never;
             };
             requestBody?: never;
             responses: {
-                /** @description List of deployments for a specific commit */
+                /** @description List of deployments for an organization */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -2059,7 +2062,7 @@ export interface paths {
                                     customDomain: string | null;
                                 };
                             }[];
-                            organizationId: string | null;
+                            total: number;
                         };
                     };
                 };

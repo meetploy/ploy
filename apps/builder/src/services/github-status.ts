@@ -147,12 +147,9 @@ export async function updateAggregatedCommitStatus(
 			const project = deployment.project!;
 			targetUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deployment.id}`;
 		} else if (deploymentsWithProjects.length > 1) {
-			// Multiple deployments: link to org deployments page with filters
+			// Multiple deployments: link to org deployments page with commit filter
 			const firstProject = deploymentsWithProjects[0]!.project!;
-			const projectIds = deploymentsWithProjects
-				.map((d) => d.project!.id)
-				.join(",");
-			targetUrl = `${uiUrl}/dashboard/${firstProject.organizationId}/deployments?commitSha=${commitSha}&branch=${encodeURIComponent(branch)}&projectIds=${projectIds}`;
+			targetUrl = `${uiUrl}/dashboard/${firstProject.organizationId}/deployments?commitSha=${commitSha}&branch=${encodeURIComponent(branch)}`;
 		}
 
 		await createCommitStatus(

@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { Button } from "@/lib/components/button";
 import {
@@ -35,35 +35,62 @@ export default function OrgDeploymentsPage() {
 	const searchParams = useSearchParams();
 
 	const orgId = params.orgId as string;
-	const commitSha = searchParams.get("commitSha") || "";
-	const branch = searchParams.get("branch") || "";
-	const projectIds = searchParams.get("projectIds") || "";
+	const commitSha = searchParams.get("commitSha") || undefined;
+	const branch = searchParams.get("branch") || undefined;
+	const projectIdFilter = searchParams.get("projectId") || undefined;
 
 	const [retryingDeployments, setRetryingDeployments] = useState<Set<string>>(
 		new Set(),
+	);
+	const [selectedProject, setSelectedProject] = useState<string>(
+		projectIdFilter || "",
 	);
 
 	const protocol =
 		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
 
+	// Determine if we're in "commit view" mode (linked from GitHub)
+	const isCommitView = !!commitSha && !!branch;
+
 	const { data, isLoading, refetch } = api.useQuery(
 		"get",
-		"/deployments/by-commit",
+		"/deployments/by-org/{orgId}",
 		{
 			params: {
+				path: { orgId },
 				query: {
-					commitSha,
-					branch,
-					...(projectIds && { projectIds }),
+					...(commitSha && { commitSha }),
+					...(branch && { branch }),
+					...(selectedProject && { projectId: selectedProject }),
+					limit: "50",
 				},
 			},
 		},
 		{
-			enabled: !!commitSha && !!branch,
+			enabled: !!orgId,
 			refetchOnMount: true,
 			refetchInterval: 5000,
 		},
 	);
+
+	// Extract unique projects from deployments for filtering
+	const projects = useMemo(() => {
+		if (!data?.deployments) {
+			return [];
+		}
+		const projectMap = new Map<string, { id: string; name: string }>();
+		for (const d of data.deployments) {
+			if (d.project && !projectMap.has(d.project.id)) {
+				projectMap.set(d.project.id, {
+					id: d.project.id,
+					name: d.project.name,
+				});
+			}
+		}
+		return Array.from(projectMap.values()).sort((a, b) =>
+			a.name.localeCompare(b.name),
+		);
+	}, [data?.deployments]);
 
 	const retryMutation = api.useMutation(
 		"post",
@@ -97,9 +124,9 @@ export default function OrgDeploymentsPage() {
 		}
 	};
 
-	// Calculate aggregate status
+	// Calculate aggregate status (only for commit view)
 	const getAggregateStatus = () => {
-		if (!data?.deployments || data.deployments.length === 0) {
+		if (!isCommitView || !data?.deployments || data.deployments.length === 0) {
 			return null;
 		}
 
@@ -136,24 +163,6 @@ export default function OrgDeploymentsPage() {
 		}
 	};
 
-	if (!commitSha || !branch) {
-		return (
-			<div className="space-y-4">
-				<div className="flex items-center justify-between">
-					<h1 className="text-2xl font-bold">Deployments</h1>
-				</div>
-				<div className="rounded-lg border bg-card p-8 text-center">
-					<GitCommit className="mx-auto h-12 w-12 text-muted-foreground" />
-					<h3 className="mt-4 text-lg font-medium">No commit specified</h3>
-					<p className="mt-2 text-sm text-muted-foreground">
-						This page shows deployments for a specific commit. Navigate here
-						from a GitHub commit check to see deployment details.
-					</p>
-				</div>
-			</div>
-		);
-	}
-
 	if (isLoading) {
 		return (
 			<div className="space-y-4">
@@ -183,17 +192,46 @@ export default function OrgDeploymentsPage() {
 	return (
 		<div className="space-y-6 min-w-0 overflow-hidden">
 			<div className="flex flex-col gap-2">
-				<h1 className="text-2xl font-bold">Commit Deployments</h1>
-				<div className="flex items-center gap-4 text-sm text-muted-foreground">
-					<div className="flex items-center gap-1">
-						<GitCommit className="h-4 w-4" />
-						<span className="font-mono">{commitSha.substring(0, 7)}</span>
-					</div>
-					<div className="flex items-center gap-1">
-						<GitBranch className="h-4 w-4" />
-						<span>{branch}</span>
-					</div>
+				<div className="flex items-center justify-between">
+					<h1 className="text-2xl font-bold">
+						{isCommitView ? "Commit Deployments" : "Deployments"}
+					</h1>
+					{!isCommitView && projects.length > 0 && (
+						<div className="flex items-center gap-2">
+							<label
+								htmlFor="project-filter"
+								className="text-sm text-muted-foreground"
+							>
+								Project:
+							</label>
+							<select
+								id="project-filter"
+								value={selectedProject}
+								onChange={(e) => setSelectedProject(e.target.value)}
+								className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+							>
+								<option value="">All projects</option>
+								{projects.map((project) => (
+									<option key={project.id} value={project.id}>
+										{project.name}
+									</option>
+								))}
+							</select>
+						</div>
+					)}
 				</div>
+				{isCommitView && (
+					<div className="flex items-center gap-4 text-sm text-muted-foreground">
+						<div className="flex items-center gap-1">
+							<GitCommit className="h-4 w-4" />
+							<span className="font-mono">{commitSha?.substring(0, 7)}</span>
+						</div>
+						<div className="flex items-center gap-1">
+							<GitBranch className="h-4 w-4" />
+							<span>{branch}</span>
+						</div>
+					</div>
+				)}
 			</div>
 
 			{aggregateStatus && (
@@ -210,9 +248,11 @@ export default function OrgDeploymentsPage() {
 			{!data.deployments || data.deployments.length === 0 ? (
 				<div className="rounded-lg border bg-card p-8 text-center">
 					<GitCommit className="mx-auto h-12 w-12 text-muted-foreground" />
-					<h3 className="mt-4 text-lg font-medium">No deployments found</h3>
+					<h3 className="mt-4 text-lg font-medium">No deployments yet</h3>
 					<p className="mt-2 text-sm text-muted-foreground">
-						No deployments found for this commit.
+						{isCommitView
+							? "No deployments found for this commit."
+							: "Deploy your projects by pushing to connected repositories."}
 					</p>
 				</div>
 			) : (
@@ -236,9 +276,12 @@ export default function OrgDeploymentsPage() {
 										<div className="flex items-center gap-3 flex-wrap min-w-0">
 											<div className="flex items-center gap-2 flex-shrink-0">
 												<FolderGit2 className="h-4 w-4 text-muted-foreground" />
-												<span className="font-medium">
+												<Link
+													href={`/dashboard/${orgId}/${deployment.projectId}`}
+													className="font-medium hover:underline"
+												>
 													{deployment.project?.name || "Unknown Project"}
-												</span>
+												</Link>
 											</div>
 											<span
 												className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold flex-shrink-0 ${statusDisplay.color}`}
@@ -246,17 +289,36 @@ export default function OrgDeploymentsPage() {
 												<span>{statusDisplay.icon}</span>
 												{statusDisplay.label}
 											</span>
-											{deploymentUrl && (
+											<div className="inline-flex items-center gap-1 flex-shrink-0">
+												<span className="text-sm font-mono text-muted-foreground">
+													{deployment.commitSha.substring(0, 7)}
+												</span>
+												{deploymentUrl && (
+													<a
+														href={`${protocol}://${deploymentUrl}--${deployment.commitSha.substring(0, 7)}.${config.customDomain}`}
+														target="_blank"
+														rel="noopener noreferrer"
+														className="text-muted-foreground hover:text-blue-600 transition-colors"
+														title="View SHA preview deployment"
+														onClick={(e) => e.stopPropagation()}
+													>
+														<ExternalLink className="h-3 w-3" />
+													</a>
+												)}
+											</div>
+											<div className="inline-flex items-center gap-1 text-sm text-muted-foreground min-w-0">
+												<GitBranch className="h-3 w-3 flex-shrink-0" />
+												<span className="truncate">{deployment.branch}</span>
+											</div>
+											{deployment.prNumber && deployment.repository && (
 												<a
-													href={`${protocol}://${deploymentUrl}--${deployment.commitSha.substring(0, 7)}.${config.customDomain}`}
+													href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
 													target="_blank"
 													rel="noopener noreferrer"
-													className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-blue-600 transition-colors flex-shrink-0"
-													title="View SHA preview deployment"
+													className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors flex-shrink-0"
 													onClick={(e) => e.stopPropagation()}
 												>
-													<ExternalLink className="h-3 w-3" />
-													Preview
+													PR #{deployment.prNumber}
 												</a>
 											)}
 										</div>
