@@ -39,6 +39,8 @@ export interface BuildResult {
 	success: boolean;
 	error?: string;
 	ployConfig?: PloyConfig | null;
+	/** Whether the project has Ploy handlers (queue/workflow) bundled as handlers.js */
+	hasHandlers?: boolean;
 }
 
 export interface BuildFromDirectoryOptions {
@@ -264,9 +266,10 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 	}
 
 	let outputDir: string;
+	let hasHandlers = false;
 
 	if (isDynamic && isNextJsProject && nextConfigFile) {
-		outputDir = await buildNextJsProject(
+		const nextJsResult = await buildNextJsProject(
 			{
 				workingDir,
 				buildCommandDir,
@@ -278,6 +281,8 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 			},
 			nextConfigFile,
 		);
+		outputDir = nextJsResult.outputDir;
+		hasHandlers = nextJsResult.hasHandlers;
 	} else if (isDynamic && isNuxtProject) {
 		outputDir = await buildNuxtProject({
 			workingDir,
@@ -328,12 +333,14 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 		`${isDynamic ? "Dynamic" : "Static"} build completed successfully`,
 		{
 			outputDir,
+			hasHandlers,
 		},
 	);
 
 	return {
 		outputDir,
 		success: true,
+		hasHandlers,
 	};
 }
 

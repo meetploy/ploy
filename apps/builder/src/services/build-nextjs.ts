@@ -17,6 +17,36 @@ import { modifyNextConfigForStandalone } from "./project-detector.js";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
+/**
+ * Paths to check for Ploy handlers file (queue/workflow handlers).
+ * First match wins.
+ */
+const PLOY_HANDLERS_PATHS = [
+	"src/ploy.ts",
+	"src/ploy.js",
+	"ploy.ts",
+	"ploy.js",
+];
+
+/**
+ * Check if a Ploy handlers file exists in the project.
+ * Returns the path if found, null otherwise.
+ */
+async function findPloyHandlersFile(
+	workingDir: string,
+): Promise<string | null> {
+	for (const relativePath of PLOY_HANDLERS_PATHS) {
+		const fullPath = join(workingDir, relativePath);
+		try {
+			await access(fullPath);
+			return relativePath;
+		} catch {
+			// File doesn't exist, continue checking
+		}
+	}
+	return null;
+}
+
 export interface BuildNextJsOptions {
 	workingDir: string;
 	buildCommandDir: string;
@@ -111,10 +141,15 @@ export default defineCloudflareConfig({});
 	}
 }
 
+export interface BuildNextJsResult {
+	outputDir: string;
+	hasHandlers: boolean;
+}
+
 export async function buildNextJsProject(
 	options: BuildNextJsOptions,
 	nextConfigFile: string,
-): Promise<string> {
+): Promise<BuildNextJsResult> {
 	const {
 		workingDir,
 		buildCommandDir,
@@ -399,5 +434,90 @@ export async function buildNextJsProject(
 		);
 	}
 
-	return outputDir;
+	// Check for and bundle Ploy handlers file (queue/workflow handlers)
+	let hasHandlers = false;
+	const handlersFile = await findPloyHandlersFile(workingDir);
+
+	if (handlersFile) {
+		logger.info("Found Ploy handlers file", { handlersFile });
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`Found Ploy handlers file: ${handlersFile}`,
+			);
+		}
+
+		try {
+			// Bundle handlers using esbuild via a simple shell command
+			// We use the same esbuild that wrangler uses
+			const handlersEntryPoint = join(workingDir, handlersFile);
+			const handlersOutputPath = join(outputDir, "handlers.js");
+
+			const esbuildCommand = getRunCommand(
+				packageManager.name as PackageManagerName,
+				`esbuild "${handlersEntryPoint}" --bundle --format=esm --platform=neutral --target=es2022 --outfile="${handlersOutputPath}" --external:cloudflare:* --external:node:*`,
+			);
+
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.INFO,
+					"Bundling Ploy handlers...",
+				);
+			}
+
+			const handlersStartTime = Date.now();
+			const handlersResult = await execStream(esbuildCommand, {
+				cwd: workingDir,
+				env: {
+					...(environmentVariables || {}),
+					NODE_ENV: "production",
+				},
+				deploymentId,
+				command: esbuildCommand,
+			});
+
+			if (handlersResult.exitCode !== 0) {
+				logger.warn("Failed to bundle Ploy handlers", {
+					stderr: handlersResult.stderr,
+				});
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.WARNING,
+						`Failed to bundle Ploy handlers: ${handlersResult.stderr}`,
+					);
+				}
+			} else {
+				hasHandlers = true;
+				const handlersDuration = Date.now() - handlersStartTime;
+				logger.info("Ploy handlers bundled successfully", {
+					duration: handlersDuration,
+				});
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.INFO,
+						`Ploy handlers bundled in ${handlersDuration}ms`,
+					);
+				}
+			}
+		} catch (error) {
+			logger.warn("Error bundling Ploy handlers", {
+				error: error instanceof Error ? error.message : String(error),
+			});
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					DeploymentLogLevel.WARNING,
+					`Error bundling Ploy handlers: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+		}
+	}
+
+	return { outputDir, hasHandlers };
 }

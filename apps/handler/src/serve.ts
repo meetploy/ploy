@@ -312,6 +312,8 @@ interface WrapperConfig {
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
 	workflowBindings: WorkflowBinding[];
+	/** Key for the handlers.js module if present (for Next.js queue/workflow handlers) */
+	handlersKey?: string;
 }
 
 function generateWrapperCode(config: WrapperConfig): string {
@@ -367,6 +369,12 @@ function generateWrapperCode(config: WrapperConfig): string {
 		}
 	}
 
+	// Determine which module has queue/workflow handlers
+	// For Next.js apps with a separate handlers.js, use that; otherwise use the main worker module
+	const handlerSource = config.handlersKey
+		? "ployHandlers"
+		: "userWorkerModule";
+
 	// Build queue message delivery handler if there are queue bindings
 	const queueMessageHandler =
 		config.queueBindings.length > 0
@@ -374,7 +382,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 		// Handle internal queue message delivery requests
 		const queueMessageId = request.headers.get("X-Ploy-Queue-Message");
 		const queueName = request.headers.get("X-Ploy-Queue-Name");
-		if (queueMessageId && queueName && userWorkerModule.message) {
+		if (queueMessageId && queueName && ${handlerSource}.message) {
 			try {
 				const body = await request.json();
 				const event = {
@@ -384,7 +392,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 					attempt: body.attempt || 1,
 					timestamp: new Date(body.timestamp || Date.now()),
 				};
-				await userWorkerModule.message(event);
+				await ${handlerSource}.message(event, env);
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -404,8 +412,8 @@ function generateWrapperCode(config: WrapperConfig): string {
 		// Handle internal workflow execution requests
 		const workflowExecutionId = request.headers.get("X-Ploy-Workflow-Execute");
 		const workflowName = request.headers.get("X-Ploy-Workflow-Name");
-		if (workflowExecutionId && workflowName && userWorkerModule.workflows) {
-			const workflowFn = userWorkerModule.workflows[workflowName];
+		if (workflowExecutionId && workflowName && ${handlerSource}.workflows) {
+			const workflowFn = ${handlerSource}.workflows[workflowName];
 			if (!workflowFn) {
 				return new Response(JSON.stringify({ success: false, error: "Workflow not found: " + workflowName }), {
 					status: 404,
@@ -438,9 +446,15 @@ function generateWrapperCode(config: WrapperConfig): string {
 			? `__setDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
 			: "";
 
+	// Import handlers module if present (for Next.js apps with separate queue/workflow handlers)
+	const handlersImport = config.handlersKey
+		? `import ployHandlers from "./${config.handlersKey}";`
+		: "";
+
 	return `
 ${imports.join("\n")}
 import userWorkerModule from "./${config.workerKey}";
+${handlersImport}
 
 ${initializations.join("\n")}
 
@@ -655,7 +669,7 @@ export default {
 		}
 
 		let worker = env.loader.get(id, async () => {
-			const modules = await loadModulesFromFiles(fsDir, env);
+			const { modules, hasHandlers } = await loadModulesFromFiles(fsDir, env);
 
 			// The bundled worker.js is now loaded directly
 			// Find the worker.js module key, fallback to index.js for simple workers
@@ -667,6 +681,11 @@ export default {
 				throw new Error("Bundled worker.js or index.js not found in modules");
 			}
 
+			// Find handlers.js key if present (for Next.js queue/workflow handlers)
+			const handlersKey = hasHandlers
+				? Object.keys(modules).find((key) => key.endsWith("handlers.js"))
+				: undefined;
+
 			// Only inject runtimes if in primary region (for DB) or we have any bindings
 			const shouldInjectDB = currentRegion === dbPrimaryRegion && hasDBBindings;
 			const shouldInjectBindings =
@@ -674,12 +693,14 @@ export default {
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${shouldInjectBindings}, db=${hasDBBindings}, queue=${hasQueueBindings}, workflow=${hasWorkflowBindings}`,
+				`[Bindings] shouldInjectBindings=${shouldInjectBindings}, db=${hasDBBindings}, queue=${hasQueueBindings}, workflow=${hasWorkflowBindings}, hasHandlers=${hasHandlers}`,
 			);
 
 			if (shouldInjectBindings) {
 				// eslint-disable-next-line no-console
-				console.log(`[Bindings] Injecting runtimes for project ${projectId}`);
+				console.log(
+					`[Bindings] Injecting runtimes for project ${projectId}${handlersKey ? `, using handlers from ${handlersKey}` : ""}`,
+				);
 
 				// Always add context runtime for getPloyContext() support
 				modules["__ploy_runtime/context-runtime.js"] = {
@@ -711,6 +732,7 @@ export default {
 					databaseBindings: shouldInjectDB ? databaseBindings : [],
 					queueBindings,
 					workflowBindings,
+					handlersKey,
 				});
 				modules["__ploy_wrapper.js"] = { js: wrapperCode };
 			}

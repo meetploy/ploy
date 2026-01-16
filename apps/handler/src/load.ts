@@ -96,13 +96,18 @@ export function createS3Client(
 	});
 }
 
+export interface LoadModulesResult {
+	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
+	hasHandlers: boolean;
+}
+
 async function loadModulesFromS3(
 	s3Config: S3Config,
 	basePath: string,
 	s3Service?: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
-): Promise<Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>> {
+): Promise<LoadModulesResult> {
 	const modules: Record<
 		string,
 		{ js?: string; cjs?: string; data?: ArrayBuffer }
@@ -144,6 +149,21 @@ async function loadModulesFromS3(
 
 	modules[workerKey] = { js: content };
 
+	// Try to load handlers.js (Ploy queue/workflow handlers for Next.js apps)
+	let hasHandlers = false;
+	const handlersKey = `${prefix}handlers.js`;
+	try {
+		const handlersContent = await s3Client.getObject(handlersKey);
+		if (handlersContent) {
+			modules[handlersKey] = { js: handlersContent };
+			hasHandlers = true;
+			// eslint-disable-next-line no-console
+			console.log(`Loaded handlers module: ${handlersKey}`);
+		}
+	} catch {
+		// handlers.js not found, that's OK - not all projects have queue/workflow handlers
+	}
+
 	// Load all WASM files in the deployment directory
 	try {
 		const objects = await s3Client.listObjects("/", prefix);
@@ -184,13 +204,13 @@ async function loadModulesFromS3(
 		console.error("Failed to list WASM files:", formattedError);
 	}
 
-	return modules;
+	return { modules, hasHandlers };
 }
 
 export async function loadModulesFromFiles(
 	basePath: string,
 	env: S3EnvBindings,
-): Promise<Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>> {
+): Promise<LoadModulesResult> {
 	const s3Config = getS3Config(env);
 
 	if (!s3Config) {
