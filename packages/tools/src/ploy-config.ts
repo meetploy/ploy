@@ -19,6 +19,33 @@ export interface PloyConfig {
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
 	workflow?: Record<string, string>;
+	compatibility_flags?: string[];
+}
+
+/**
+ * Default compatibility flags for worker builds.
+ */
+export const DEFAULT_COMPATIBILITY_FLAGS = ["nodejs_compat_v2"];
+
+/**
+ * Default compatibility date for worker builds.
+ */
+export const DEFAULT_COMPATIBILITY_DATE = "2025-04-02";
+
+/**
+ * Returns the compatibility flags to use, merging defaults with config-specified flags.
+ * Config flags are appended to the default flags.
+ */
+export function getCompatibilityFlags(config: PloyConfig): string[] {
+	if (!config.compatibility_flags || config.compatibility_flags.length === 0) {
+		return DEFAULT_COMPATIBILITY_FLAGS;
+	}
+	// Merge defaults with config flags, deduplicating
+	const allFlags = [
+		...DEFAULT_COMPATIBILITY_FLAGS,
+		...config.compatibility_flags,
+	];
+	return [...new Set(allFlags)];
 }
 
 export interface PloyConfigValidationOptions {
@@ -178,6 +205,22 @@ export function validatePloyConfig(
 
 	if (config.monorepo !== undefined && typeof config.monorepo !== "boolean") {
 		throw new Error(`'monorepo' in ${configFile} must be a boolean`);
+	}
+
+	// Validate compatibility_flags
+	if (config.compatibility_flags !== undefined) {
+		if (!Array.isArray(config.compatibility_flags)) {
+			throw new Error(
+				`'compatibility_flags' in ${configFile} must be an array of strings`,
+			);
+		}
+		for (const flag of config.compatibility_flags) {
+			if (typeof flag !== "string") {
+				throw new Error(
+					`'compatibility_flags' in ${configFile} must contain only strings`,
+				);
+			}
+		}
 	}
 
 	return validatedConfig;

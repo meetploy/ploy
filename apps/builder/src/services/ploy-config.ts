@@ -4,9 +4,17 @@ import {
 	type PloyConfig,
 	type PloyConfigKind,
 	readAndValidatePloyConfig,
+	getCompatibilityFlags,
+	DEFAULT_COMPATIBILITY_FLAGS,
+	DEFAULT_COMPATIBILITY_DATE,
 } from "@meetploy/tools";
 
 export type { PloyConfig, PloyConfigKind };
+export {
+	getCompatibilityFlags,
+	DEFAULT_COMPATIBILITY_FLAGS,
+	DEFAULT_COMPATIBILITY_DATE,
+};
 
 /**
  * Reads ploy.yaml from a local directory.
