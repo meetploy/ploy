@@ -1,0 +1,22 @@
+{
+	"name": "@ploy/template-nextjs",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "ploy build",
+		"dev": "ploy dev"
+	},
+	"dependencies": {
+		"next": "15.1.0",
+		"react": "19.0.0",
+		"react-dom": "19.0.0"
+	},
+	"devDependencies": {
+		"@meetploy/cli": "latest",
+		"@types/node": "22.10.2",
+		"@types/react": "19.0.1",
+		"@types/react-dom": "19.0.1",
+		"typescript": "5.7.2"
+	}
+}

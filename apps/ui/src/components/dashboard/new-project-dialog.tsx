@@ -16,11 +16,13 @@ import {
 } from "@/lib/components/dialog";
 import { Input } from "@/lib/components/input";
 import { Label } from "@/lib/components/label";
+import { RadioGroup, RadioGroupItem } from "@/lib/components/radio-group";
 import { Separator } from "@/lib/components/separator";
 import { toast } from "@/lib/components/use-toast";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 
+import type { TemplateType } from "@/components/repository/repository-selector";
 import type { Organization, Project } from "@/lib/types";
 import type React from "react";
 
@@ -58,6 +60,8 @@ export function NewProjectDialog({
 		description: "",
 		private: false,
 	});
+	const [selectedTemplate, setSelectedTemplate] =
+		useState<TemplateType>("nextjs");
 	const [isConnectingGitHub, setIsConnectingGitHub] = useState(false);
 
 	const queryClient = useQueryClient();
@@ -144,17 +148,14 @@ export function NewProjectDialog({
 					name: newRepoData.name,
 					description: newRepoData.description,
 					private: newRepoData.private,
+					template: selectedTemplate || undefined,
 				},
 			});
 
 			toast({
 				title: "Repository created successfully!",
-				description: `${newRepoData.name} has been created.`,
+				description: `${newRepoData.name} has been created${selectedTemplate ? ` with ${selectedTemplate} template` : ""}.`,
 			});
-
-			if (repoResult.install_app_url) {
-				window.open(repoResult.install_app_url, "_blank");
-			}
 
 			if (repoResult) {
 				const projectResult = await createProjectMutation.mutateAsync({
@@ -172,6 +173,7 @@ export function NewProjectDialog({
 					onProjectCreated(projectResult.project);
 					setIsCreatingNewRepo(false);
 					setNewRepoData({ name: "", description: "", private: false });
+					setSelectedTemplate("nextjs");
 					setIsOpen(false);
 				}
 			}
@@ -214,6 +216,7 @@ export function NewProjectDialog({
 				if (!open) {
 					setIsCreatingNewRepo(false);
 					setNewRepoData({ name: "", description: "", private: false });
+					setSelectedTemplate("nextjs");
 					setSelectedRepository(null);
 				}
 			}}
@@ -337,6 +340,56 @@ export function NewProjectDialog({
 										}
 									/>
 								</div>
+								<div className="space-y-2">
+									<Label className="mb-3 block">Template</Label>
+									<RadioGroup
+										value={selectedTemplate || ""}
+										onValueChange={(value) =>
+											setSelectedTemplate(value as TemplateType)
+										}
+										className="flex flex-col space-y-2"
+										disabled={
+											createRepoMutation.isPending ||
+											createProjectMutation.isPending
+										}
+									>
+										<div className="flex items-start space-x-3 space-y-0">
+											<RadioGroupItem
+												value="nextjs"
+												id="dialog-template-nextjs"
+											/>
+											<div className="space-y-1 leading-none">
+												<Label
+													htmlFor="dialog-template-nextjs"
+													className="cursor-pointer font-medium"
+												>
+													Next.js
+												</Label>
+												<p className="text-sm text-muted-foreground">
+													Full-stack React framework with SSR support
+												</p>
+											</div>
+										</div>
+										<div className="flex items-start space-x-3 space-y-0">
+											<RadioGroupItem
+												value="worker"
+												id="dialog-template-worker"
+											/>
+											<div className="space-y-1 leading-none">
+												<Label
+													htmlFor="dialog-template-worker"
+													className="cursor-pointer font-medium"
+												>
+													Worker
+												</Label>
+												<p className="text-sm text-muted-foreground">
+													Lightweight edge worker for APIs and serverless
+													functions
+												</p>
+											</div>
+										</div>
+									</RadioGroup>
+								</div>
 								<div className="flex items-center space-x-2">
 									<input
 										type="checkbox"
@@ -399,6 +452,7 @@ export function NewProjectDialog({
 													description: "",
 													private: false,
 												});
+												setSelectedTemplate("nextjs");
 											}}
 											disabled={
 												createRepoMutation.isPending ||

@@ -25,9 +25,12 @@ import {
 } from "@/lib/components/dialog";
 import { Input } from "@/lib/components/input";
 import { Label } from "@/lib/components/label";
+import { RadioGroup, RadioGroupItem } from "@/lib/components/radio-group";
 import { toast } from "@/lib/components/use-toast";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
+
+export type TemplateType = "nextjs" | "worker" | null;
 
 interface Repository {
 	id: number;
@@ -47,7 +50,7 @@ interface Repository {
 
 interface RepositorySelectorProps {
 	onRepositorySelect: (repository: Repository) => void;
-	onRepositoryCreate: (repository: Repository) => void;
+	onRepositoryCreate: (repository: Repository, template: TemplateType) => void;
 	selectedRepositoryId?: number | null;
 	maxDisplay?: number;
 	isLoading?: boolean;
@@ -69,6 +72,8 @@ export function RepositorySelector({
 		description: "",
 		private: false,
 	});
+	const [selectedTemplate, setSelectedTemplate] =
+		useState<TemplateType>("nextjs");
 	const posthog = usePostHog();
 	const api = useApi();
 	const config = useAppConfig();
@@ -142,30 +147,47 @@ export function RepositorySelector({
 					name: newRepoData.name,
 					description: newRepoData.description,
 					private: newRepoData.private,
-					auto_init: true,
-					gitignore_template: "Node",
+					template: selectedTemplate || undefined,
 				},
 			});
 
 			posthog.capture("repository_created", {
 				repository_name: newRepoData.name,
 				private: newRepoData.private,
+				template: selectedTemplate,
 			});
 
 			toast({
 				title: "Repository created successfully!",
-				description: `${newRepoData.name} has been created.`,
+				description: `${newRepoData.name} has been created${selectedTemplate ? ` with ${selectedTemplate} template` : ""}.`,
 			});
 
 			setIsCreateDialogOpen(false);
 			setNewRepoData({ name: "", description: "", private: false });
+			setSelectedTemplate("nextjs");
 
 			if (result.install_app_url) {
 				window.open(result.install_app_url, "_blank");
 			}
 
-			if (result.repository) {
-				onRepositoryCreate(result.repository);
+			if (result) {
+				// Convert API response to Repository format
+				const repository: Repository = {
+					id: result.githubId,
+					name: result.name,
+					full_name: result.fullName,
+					description: result.description || undefined,
+					private: result.private,
+					html_url: result.url,
+					default_branch: result.defaultBranch,
+					language: result.language || undefined,
+					stargazers_count: result.stargazersCount,
+					forks_count: result.forksCount,
+					updated_at: result.updatedAt,
+					pushed_at: result.pushedAt || "",
+					connected: false,
+				};
+				onRepositoryCreate(repository, selectedTemplate);
 			}
 		} catch (error) {
 			toast({
@@ -224,7 +246,7 @@ export function RepositorySelector({
 								<DialogHeader>
 									<DialogTitle>Create New Repository</DialogTitle>
 									<DialogDescription>
-										Create a new GitHub repository with documentation setup
+										Create a new GitHub repository from a template
 									</DialogDescription>
 								</DialogHeader>
 								<div className="space-y-4">
@@ -254,6 +276,46 @@ export function RepositorySelector({
 												})
 											}
 										/>
+									</div>
+									<div>
+										<Label className="mb-3 block">Template</Label>
+										<RadioGroup
+											value={selectedTemplate || ""}
+											onValueChange={(value) =>
+												setSelectedTemplate(value as TemplateType)
+											}
+											className="flex flex-col space-y-2"
+										>
+											<div className="flex items-start space-x-3 space-y-0">
+												<RadioGroupItem value="nextjs" id="template-nextjs" />
+												<div className="space-y-1 leading-none">
+													<Label
+														htmlFor="template-nextjs"
+														className="cursor-pointer font-medium"
+													>
+														Next.js
+													</Label>
+													<p className="text-sm text-muted-foreground">
+														Full-stack React framework with SSR support
+													</p>
+												</div>
+											</div>
+											<div className="flex items-start space-x-3 space-y-0">
+												<RadioGroupItem value="worker" id="template-worker" />
+												<div className="space-y-1 leading-none">
+													<Label
+														htmlFor="template-worker"
+														className="cursor-pointer font-medium"
+													>
+														Worker
+													</Label>
+													<p className="text-sm text-muted-foreground">
+														Lightweight edge worker for APIs and serverless
+														functions
+													</p>
+												</div>
+											</div>
+										</RadioGroup>
 									</div>
 									<div className="flex items-center space-x-2">
 										<input

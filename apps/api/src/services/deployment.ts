@@ -137,6 +137,25 @@ export async function createPendingDeployment(
 	prNumber?: number | null,
 ): Promise<string> {
 	try {
+		// Check if a deployment already exists for this project + commit + branch
+		const existingDeployment = await db.query.deployment.findFirst({
+			where: {
+				projectId: { eq: projectId },
+				commitSha: { eq: commitSha },
+				branch: { eq: branch },
+			},
+		});
+
+		if (existingDeployment) {
+			logger.info("Deployment already exists, returning existing ID", {
+				deploymentId: existingDeployment.id,
+				projectId,
+				commitSha,
+				branch,
+			});
+			return existingDeployment.id;
+		}
+
 		// Generate deployment-specific URL with short commit SHA
 		const shortCommitSha = commitSha.substring(0, 7);
 		const deploymentUrl = `${baseDeploymentUrl}--${shortCommitSha}`;
