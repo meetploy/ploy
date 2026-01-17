@@ -70,7 +70,6 @@ export function getTemplateFiles(template: TemplateType): TemplateFile[] {
 		"..",
 		"..",
 		"..",
-		"packages",
 		"templates",
 		template,
 	);
