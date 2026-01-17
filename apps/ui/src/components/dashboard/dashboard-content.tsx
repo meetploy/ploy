@@ -40,6 +40,7 @@ interface DashboardContentProps {
 		id: string;
 		status: string;
 		branch: string;
+		sanitizedBranch: string;
 		commitSha: string;
 		commitMessage: string | null;
 		createdAt: string;
@@ -357,7 +358,7 @@ export function DashboardContent({
 										</span>
 										{deploymentUrl && (
 											<a
-												href={`${protocol}://${deploymentUrl}---${currentDeployment.branch}.${config.customDomain}`}
+												href={`${protocol}://${deploymentUrl}---${currentDeployment.sanitizedBranch}.${config.customDomain}`}
 												target="_blank"
 												rel="noopener noreferrer"
 												className="text-muted-foreground hover:text-blue-600 transition-colors flex-shrink-0"

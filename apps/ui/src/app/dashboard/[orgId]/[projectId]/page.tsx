@@ -34,6 +34,7 @@ export default async function Dashboard({ params }: DashboardPageProps) {
 			id: string;
 			status: string;
 			branch: string;
+			sanitizedBranch: string;
 			commitSha: string;
 			commitMessage: string | null;
 			createdAt: string;
@@ -69,6 +70,7 @@ export default async function Dashboard({ params }: DashboardPageProps) {
 					id: string;
 					status: string;
 					branch: string;
+					sanitizedBranch: string;
 					commitSha: string;
 					commitMessage: string | null;
 					createdAt: string;
