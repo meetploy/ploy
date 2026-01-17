@@ -24,13 +24,20 @@ interface WranglerConfig {
 }
 
 function detectPackageManager(): "npm" | "yarn" | "pnpm" {
-	const cwd = process.cwd();
+	let dir = process.cwd();
 
-	if (existsSync(join(cwd, "pnpm-lock.yaml"))) {
-		return "pnpm";
-	}
-	if (existsSync(join(cwd, "yarn.lock"))) {
-		return "yarn";
+	// Walk up directories to find lockfile (for monorepo support)
+	while (dir !== "/") {
+		if (existsSync(join(dir, "pnpm-lock.yaml"))) {
+			return "pnpm";
+		}
+		if (existsSync(join(dir, "yarn.lock"))) {
+			return "yarn";
+		}
+		if (existsSync(join(dir, "package-lock.json"))) {
+			return "npm";
+		}
+		dir = join(dir, "..");
 	}
 	return "npm";
 }
@@ -102,10 +109,10 @@ function runWranglerBuild(
 			args = ["wrangler", "build", "--config", tempConfigPath];
 		} else if (packageManager === "yarn") {
 			command = "yarn";
-			args = ["wrangler", "build", "--config", tempConfigPath];
+			args = ["dlx", "wrangler", "build", "--config", tempConfigPath];
 		} else {
 			command = "pnpm";
-			args = ["wrangler", "build", "--config", tempConfigPath];
+			args = ["exec", "wrangler", "build", "--config", tempConfigPath];
 		}
 
 		console.log(`Running: ${command} ${args.join(" ")}`);
