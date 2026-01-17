@@ -263,7 +263,7 @@ agent.openapi(chatRoute, async (c) => {
 
 	try {
 		let response = await getOpenAI().chat.completions.create({
-			model: "gpt-4o",
+			model: "gpt-5.2",
 			messages,
 			tools: openAITools,
 			tool_choice: "auto",
@@ -357,7 +357,7 @@ agent.openapi(chatRoute, async (c) => {
 
 			// Get next response
 			response = await getOpenAI().chat.completions.create({
-				model: "gpt-4o",
+				model: "gpt-5.2",
 				messages,
 				tools: openAITools,
 				tool_choice: "auto",
