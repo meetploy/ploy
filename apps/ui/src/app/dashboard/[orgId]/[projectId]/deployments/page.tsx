@@ -308,7 +308,7 @@ export default function DeploymentsPage() {
 												<span className="truncate">{deployment.branch}</span>
 												{deploymentUrl && (
 													<a
-														href={`${protocol}://${deploymentUrl}---${deployment.branch}.${config.customDomain}`}
+														href={`${protocol}://${deploymentUrl}---${deployment.sanitizedBranch}.${config.customDomain}`}
 														target="_blank"
 														rel="noopener noreferrer"
 														className="text-muted-foreground hover:text-blue-600 transition-colors flex-shrink-0"
