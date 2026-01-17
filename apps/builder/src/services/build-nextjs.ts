@@ -15,6 +15,7 @@ import {
 
 import {
 	getCompatibilityFlags,
+	getCompatibilityDate,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,
 	type PloyConfig,
@@ -110,17 +111,20 @@ export default defineCloudflareConfig({});
 
 	logger.info("Created open-next.config.ts");
 
-	// Get compatibility flags from config or use defaults
+	// Get compatibility flags and date from config or use defaults
 	const compatibilityFlags = ployConfig
 		? getCompatibilityFlags(ployConfig)
 		: DEFAULT_COMPATIBILITY_FLAGS;
+	const compatibilityDate = ployConfig
+		? getCompatibilityDate(ployConfig)
+		: DEFAULT_COMPATIBILITY_DATE;
 
 	const wranglerConfig = `{
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "next-app",
 	"main": ".open-next/worker.js",
 	"compatibility_flags": ${JSON.stringify(compatibilityFlags)},
-	"compatibility_date": "${DEFAULT_COMPATIBILITY_DATE}",
+	"compatibility_date": "${compatibilityDate}",
 	"assets": {
 		"binding": "ASSETS",
 		"directory": ".open-next/assets"

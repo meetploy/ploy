@@ -7,7 +7,7 @@ import {
 	readPloyConfigSync,
 	validatePloyConfig,
 	getCompatibilityFlags,
-	DEFAULT_COMPATIBILITY_DATE,
+	getCompatibilityDate,
 	type PloyConfig,
 } from "@meetploy/tools/cli";
 
@@ -72,15 +72,16 @@ function runWranglerBuild(
 		const existingConfig = readExistingWranglerConfig(cwd);
 		const relativeEntrypoint = relative(cwd, entrypoint);
 
-		// Get compatibility flags from ploy config or use defaults
+		// Get compatibility flags and date from ploy config or use defaults
 		const compatibilityFlags = getCompatibilityFlags(ployConfig);
+		const compatibilityDate = getCompatibilityDate(ployConfig);
 
 		const wranglerConfig: WranglerConfig = {
 			...existingConfig,
 			main: relativeEntrypoint,
-			// Ensure compatibility_date is set if not already
+			// Use compatibility date from config, or from existing wrangler config, or default
 			compatibility_date:
-				existingConfig.compatibility_date || DEFAULT_COMPATIBILITY_DATE,
+				existingConfig.compatibility_date || compatibilityDate,
 			// Use compatibility flags from config, or defaults if not set in existing config
 			compatibility_flags:
 				existingConfig.compatibility_flags || compatibilityFlags,

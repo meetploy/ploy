@@ -20,6 +20,7 @@ export interface PloyConfig {
 	queue?: Record<string, string>;
 	workflow?: Record<string, string>;
 	compatibility_flags?: string[];
+	compatibility_date?: string;
 }
 
 /**
@@ -46,6 +47,14 @@ export function getCompatibilityFlags(config: PloyConfig): string[] {
 		...config.compatibility_flags,
 	];
 	return [...new Set(allFlags)];
+}
+
+/**
+ * Returns the compatibility date to use.
+ * Uses config-specified date if provided, otherwise returns the default.
+ */
+export function getCompatibilityDate(config: PloyConfig): string {
+	return config.compatibility_date || DEFAULT_COMPATIBILITY_DATE;
 }
 
 export interface PloyConfigValidationOptions {
@@ -220,6 +229,21 @@ export function validatePloyConfig(
 					`'compatibility_flags' in ${configFile} must contain only strings`,
 				);
 			}
+		}
+	}
+
+	// Validate compatibility_date
+	if (config.compatibility_date !== undefined) {
+		if (typeof config.compatibility_date !== "string") {
+			throw new Error(
+				`'compatibility_date' in ${configFile} must be a string in YYYY-MM-DD format`,
+			);
+		}
+		// Validate date format (YYYY-MM-DD)
+		if (!/^\d{4}-\d{2}-\d{2}$/.test(config.compatibility_date)) {
+			throw new Error(
+				`'compatibility_date' in ${configFile} must be in YYYY-MM-DD format (e.g., 2025-04-02)`,
+			);
 		}
 	}
 

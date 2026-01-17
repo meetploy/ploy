@@ -15,6 +15,7 @@ import {
 
 import {
 	getCompatibilityFlags,
+	getCompatibilityDate,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,
 	type PloyConfig,
@@ -48,10 +49,13 @@ export async function setupSimpleWorkerProject(
 		);
 	}
 
-	// Get compatibility flags from config or use defaults
+	// Get compatibility flags and date from config or use defaults
 	const compatibilityFlags = ployConfig
 		? getCompatibilityFlags(ployConfig)
 		: DEFAULT_COMPATIBILITY_FLAGS;
+	const compatibilityDate = ployConfig
+		? getCompatibilityDate(ployConfig)
+		: DEFAULT_COMPATIBILITY_DATE;
 
 	// Create wrangler.json for simple worker
 	const wranglerConfig = `{
@@ -59,7 +63,7 @@ export async function setupSimpleWorkerProject(
 	"name": "worker",
 	"main": "${entrypoint}",
 	"compatibility_flags": ${JSON.stringify(compatibilityFlags)},
-	"compatibility_date": "${DEFAULT_COMPATIBILITY_DATE}"
+	"compatibility_date": "${compatibilityDate}"
 }
 `;
 
