@@ -1065,6 +1065,9 @@ importers:
       '@types/better-sqlite3':
         specifier: ^7.6.12
         version: 7.6.13
+      api:
+        specifier: workspace:*
+        version: link:../../apps/api
       openapi-typescript:
         specifier: 7.8.0
         version: 7.8.0(typescript@5.9.2)
