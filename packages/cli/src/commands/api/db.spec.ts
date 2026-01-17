@@ -268,9 +268,7 @@ describe("db command", () => {
 			).rejects.toThrow("process.exit(1)");
 
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Fetching tables for database: invalid-db...
-
-				Error: Database not found
+				"Error: Database not found
 				The database was not found. Check the database name/ID."
 			`);
 		});
