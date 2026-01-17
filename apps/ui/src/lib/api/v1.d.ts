@@ -2376,7 +2376,6 @@ export interface paths {
                             syncEnabled: boolean;
                             lastSyncAt: string | null;
                             github_url: string;
-                            install_app_url: string;
                         };
                     };
                 };
