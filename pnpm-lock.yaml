@@ -12,9 +12,6 @@ catalogs:
     workerd:
       specifier: 1.20260117.0
       version: 1.20260117.0
-    wrangler:
-      specifier: 4.59.2
-      version: 4.59.2
 
 importers:
 
@@ -1026,10 +1023,10 @@ importers:
         specifier: 0.14.0
         version: 0.14.0
       workerd:
-        specifier: 'catalog:'
+        specifier: 1.20260117.0
         version: 1.20260117.0
       wrangler:
-        specifier: 'catalog:'
+        specifier: 4.59.2
         version: 4.59.2
       yaml:
         specifier: 2.8.1
@@ -1182,7 +1179,7 @@ importers:
         specifier: ^4.7.0
         version: 4.9.7
       workerd:
-        specifier: 'catalog:'
+        specifier: 1.20260117.0
         version: 1.20260117.0
     devDependencies:
       '@meetploy/dev-dashboard':
