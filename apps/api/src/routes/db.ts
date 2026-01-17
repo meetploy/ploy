@@ -1800,4 +1800,189 @@ dbRoutes.openapi(getInsightsRoute, async (c) => {
 	);
 });
 
+// Query detail endpoint
+const getQueryDetailRoute = createRoute({
+	method: "get",
+	path: "/org/{orgId}/db/{databaseId}/insights/query/{queryHash}",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			databaseId: z.string(),
+			queryHash: z.string(),
+		}),
+		query: z.object({
+			timeRange: z.enum(["24h", "7d", "30d"]).optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						query: z.object({
+							queryHash: z.string(),
+							queryText: z.string(),
+							queryType: z.string(),
+							totalCalls: z.number(),
+							totalDurationMs: z.number(),
+							avgDurationMs: z.number(),
+							maxDurationMs: z.number(),
+							totalRowsRead: z.number(),
+							totalRowsWritten: z.number(),
+						}),
+						planSamples: z.array(
+							z.object({
+								id: z.string(),
+								createdAt: z.string(),
+								queryPlan: z.string(),
+								durationMs: z.number(),
+								rowsRead: z.number(),
+								rowsWritten: z.number(),
+							}),
+						),
+						timeRange: z.string(),
+					}),
+				},
+			},
+			description: "Query detail with plan samples",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						upgrade_url: z.string().optional(),
+					}),
+				},
+			},
+			description: "Pro plan required or access denied",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Query not found",
+		},
+	},
+});
+
+dbRoutes.openapi(getQueryDetailRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, databaseId, queryHash } = c.req.param();
+	const { timeRange = "24h" } = c.req.valid("query");
+
+	const { organizationId, organizationPlan } = await verifyOrgDatabaseAccess(
+		user.id,
+		orgId,
+		databaseId,
+	);
+
+	// Check Pro plan requirement
+	if (organizationPlan !== OrganizationPlan.PRO) {
+		return c.json(
+			{
+				message:
+					"Pro plan required. Query insights requires a Pro plan. Please upgrade to use this feature.",
+				upgrade_url: `/dashboard/${organizationId}/settings/billing`,
+			},
+			403,
+		);
+	}
+
+	// Calculate the time cutoff based on timeRange
+	const now = new Date();
+	let cutoffDate: Date;
+	switch (timeRange) {
+		case "7d":
+			cutoffDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+			break;
+		case "30d":
+			cutoffDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+			break;
+		case "24h":
+		default:
+			cutoffDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+			break;
+	}
+
+	// Query the aggregated insights for this specific query hash
+	const aggregates = await db.query.queryInsightsAggregate.findMany({
+		where: {
+			databaseId,
+			queryHash,
+			periodStart: { gte: cutoffDate },
+		},
+	});
+
+	if (aggregates.length === 0) {
+		throw new HTTPException(404, { message: "Query not found" });
+	}
+
+	// Aggregate the data
+	let totalCalls = 0;
+	let totalDurationMs = 0;
+	let maxDurationMs = 0;
+	let totalRowsRead = 0;
+	let totalRowsWritten = 0;
+	let queryText = "";
+	let queryType = "";
+
+	for (const agg of aggregates) {
+		totalCalls += agg.totalCalls;
+		totalDurationMs += agg.totalDurationMs;
+		maxDurationMs = Math.max(maxDurationMs, agg.maxDurationMs);
+		totalRowsRead += agg.totalRowsRead;
+		totalRowsWritten += agg.totalRowsWritten;
+		queryText = agg.queryText;
+		queryType = agg.queryType;
+	}
+
+	const avgDurationMs = totalCalls > 0 ? totalDurationMs / totalCalls : 0;
+
+	// Get plan samples for this query
+	const planSamples = await db.query.queryPlanSample.findMany({
+		where: {
+			databaseId,
+			queryHash,
+			createdAt: { gte: cutoffDate },
+		},
+		orderBy: (sample, { desc }) => [desc(sample.createdAt)],
+		limit: 50,
+	});
+
+	return c.json(
+		{
+			query: {
+				queryHash,
+				queryText,
+				queryType,
+				totalCalls,
+				totalDurationMs,
+				avgDurationMs,
+				maxDurationMs,
+				totalRowsRead,
+				totalRowsWritten,
+			},
+			planSamples: planSamples.map((sample) => ({
+				id: sample.id,
+				createdAt: sample.createdAt.toISOString(),
+				queryPlan: sample.queryPlan,
+				durationMs: sample.durationMs,
+				rowsRead: sample.rowsRead,
+				rowsWritten: sample.rowsWritten,
+			})),
+			timeRange,
+		},
+		200,
+	);
+});
+
 export default dbRoutes;

@@ -2,6 +2,7 @@
 
 import { BarChart3, Shield } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 
 import { Button } from "@/lib/components/button";
 import {
@@ -13,6 +14,7 @@ import {
 } from "@/lib/components/card";
 
 import { InsightsSummary } from "./insights-summary";
+import { QueryDetailView } from "./query-detail-view";
 import { TopQueriesTable } from "./top-queries-table";
 
 interface InsightsTabProps {
@@ -27,6 +29,9 @@ export function InsightsTab({
 	organizationPlan,
 }: InsightsTabProps) {
 	const isPro = organizationPlan === "pro";
+	const [selectedQueryHash, setSelectedQueryHash] = useState<string | null>(
+		null,
+	);
 
 	if (!isPro) {
 		return (
@@ -54,6 +59,18 @@ export function InsightsTab({
 		);
 	}
 
+	// Show query detail view when a query is selected
+	if (selectedQueryHash) {
+		return (
+			<QueryDetailView
+				orgId={orgId}
+				databaseId={databaseId}
+				queryHash={selectedQueryHash}
+				onBack={() => setSelectedQueryHash(null)}
+			/>
+		);
+	}
+
 	return (
 		<div className="space-y-6">
 			<div className="flex items-center gap-2">
@@ -63,7 +80,11 @@ export function InsightsTab({
 
 			<InsightsSummary orgId={orgId} databaseId={databaseId} />
 
-			<TopQueriesTable orgId={orgId} databaseId={databaseId} />
+			<TopQueriesTable
+				orgId={orgId}
+				databaseId={databaseId}
+				onSelectQuery={setSelectedQueryHash}
+			/>
 		</div>
 	);
 }

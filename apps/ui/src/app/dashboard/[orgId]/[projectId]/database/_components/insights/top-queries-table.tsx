@@ -31,6 +31,7 @@ import { useApi } from "@/lib/fetch-client";
 interface TopQueriesTableProps {
 	orgId: string;
 	databaseId: string;
+	onSelectQuery?: (queryHash: string) => void;
 }
 
 type SortBy = "calls" | "duration" | "rowsRead" | "rowsWritten";
@@ -71,7 +72,11 @@ const queryTypeColors: Record<string, string> = {
 	OTHER: "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200",
 };
 
-export function TopQueriesTable({ orgId, databaseId }: TopQueriesTableProps) {
+export function TopQueriesTable({
+	orgId,
+	databaseId,
+	onSelectQuery,
+}: TopQueriesTableProps) {
 	const [timeRange, setTimeRange] = useState<TimeRange>("24h");
 	const [sortBy, setSortBy] = useState<SortBy>("duration");
 	const api = useApi();
@@ -171,7 +176,15 @@ export function TopQueriesTable({ orgId, databaseId }: TopQueriesTableProps) {
 							</TableHeader>
 							<TableBody>
 								{queries.map((query) => (
-									<TableRow key={query.queryHash}>
+									<TableRow
+										key={query.queryHash}
+										className={
+											onSelectQuery
+												? "cursor-pointer hover:bg-muted/50"
+												: undefined
+										}
+										onClick={() => onSelectQuery?.(query.queryHash)}
+									>
 										<TableCell className="font-mono text-xs max-w-[400px]">
 											<div className="truncate" title={query.queryText}>
 												{query.queryText}
