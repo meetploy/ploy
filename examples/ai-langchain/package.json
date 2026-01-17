@@ -5,9 +5,9 @@
 	"type": "module",
 	"main": "src/index.ts",
 	"scripts": {
-		"build": "tsc --noEmit && ploy build",
-		"dev": "ploy dev",
-		"types": "ploy types"
+		"build": "tsc --noEmit && pnpm exec ploy build",
+		"dev": "pnpm exec ploy dev",
+		"types": "pnpm exec ploy types"
 	},
 	"dependencies": {
 		"@langchain/core": "^1.1.0",
