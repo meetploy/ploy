@@ -1,11 +1,22 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { join, relative } from "node:path";
 
-import { readPloyConfigSync, validatePloyConfig } from "@meetploy/tools/cli";
+import {
+	getWorkerEntryPoint,
+	readPloyConfigSync,
+	validatePloyConfig,
+} from "@meetploy/tools/cli";
 
 interface BuildCommandOptions {
 	config?: string;
+}
+
+interface WranglerConfig {
+	main?: string;
+	compatibility_date?: string;
+	compatibility_flags?: string[];
+	[key: string]: unknown;
 }
 
 function detectPackageManager(): "npm" | "yarn" | "pnpm" {
@@ -20,37 +31,92 @@ function detectPackageManager(): "npm" | "yarn" | "pnpm" {
 	return "npm";
 }
 
-function runWranglerBuild(): Promise<void> {
+/**
+ * Reads an existing wrangler.json or wrangler.toml if present.
+ * Returns the parsed config or an empty object.
+ */
+function readExistingWranglerConfig(cwd: string): WranglerConfig {
+	const jsonPath = join(cwd, "wrangler.json");
+	const jsoncPath = join(cwd, "wrangler.jsonc");
+
+	if (existsSync(jsonPath)) {
+		const content = readFileSync(jsonPath, "utf-8");
+		return JSON.parse(content) as WranglerConfig;
+	}
+
+	if (existsSync(jsoncPath)) {
+		const content = readFileSync(jsoncPath, "utf-8");
+		// Strip comments for basic jsonc support
+		const stripped = content
+			.replace(/\/\/.*$/gm, "")
+			.replace(/\/\*[\s\S]*?\*\//g, "");
+		return JSON.parse(stripped) as WranglerConfig;
+	}
+
+	// Return minimal config if no wrangler config exists
+	return {};
+}
+
+function runWranglerBuild(entrypoint: string): Promise<void> {
 	return new Promise((resolve, reject) => {
+		const cwd = process.cwd();
 		const packageManager = detectPackageManager();
+
+		// Read existing wrangler config and merge with detected entrypoint
+		const existingConfig = readExistingWranglerConfig(cwd);
+		const relativeEntrypoint = relative(cwd, entrypoint);
+
+		const wranglerConfig: WranglerConfig = {
+			...existingConfig,
+			main: relativeEntrypoint,
+			// Ensure compatibility_date is set if not already
+			compatibility_date: existingConfig.compatibility_date || "2025-01-01",
+		};
+
+		// Write temporary wrangler config
+		const tempConfigPath = join(cwd, ".wrangler-ploy-build.json");
+		writeFileSync(tempConfigPath, JSON.stringify(wranglerConfig, null, "\t"));
 
 		let command: string;
 		let args: string[];
 
 		if (packageManager === "npm") {
 			command = "npx";
-			args = ["wrangler", "build"];
+			args = ["wrangler", "build", "--config", tempConfigPath];
 		} else if (packageManager === "yarn") {
 			command = "yarn";
-			args = ["wrangler", "build"];
+			args = ["wrangler", "build", "--config", tempConfigPath];
 		} else {
 			command = "pnpm";
-			args = ["wrangler", "build"];
+			args = ["wrangler", "build", "--config", tempConfigPath];
 		}
 
 		console.log(`Running: ${command} ${args.join(" ")}`);
 
 		const child = spawn(command, args, {
-			cwd: process.cwd(),
+			cwd,
 			stdio: "inherit",
 			shell: process.platform === "win32",
 		});
 
 		child.on("error", (error) => {
+			// Clean up temp file on error
+			try {
+				unlinkSync(tempConfigPath);
+			} catch {
+				// Ignore cleanup errors
+			}
 			reject(new Error(`Failed to run wrangler build: ${error.message}`));
 		});
 
 		child.on("close", (code) => {
+			// Clean up temp file
+			try {
+				unlinkSync(tempConfigPath);
+			} catch {
+				// Ignore cleanup errors
+			}
+
 			if (code === 0) {
 				resolve();
 			} else {
@@ -73,8 +139,13 @@ export async function buildCommand(options: BuildCommandOptions = {}) {
 	console.log("Configuration valid.");
 	console.log("");
 
-	// Run wrangler build
-	await runWranglerBuild();
+	// Detect worker entrypoint
+	const entrypoint = getWorkerEntryPoint(cwd, config);
+	console.log(`Using entrypoint: ${relative(cwd, entrypoint)}`);
+	console.log("");
+
+	// Run wrangler build with entrypoint
+	await runWranglerBuild(entrypoint);
 }
 
 export function parseBuildArgs(args: string[]): BuildCommandOptions {
