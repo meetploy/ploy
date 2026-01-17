@@ -36,7 +36,7 @@
 		"chokidar": "^4.0.0",
 		"esbuild": "^0.24.0",
 		"hono": "^4.7.0",
-		"workerd": "1.20260103.0"
+		"workerd": "catalog:"
 	},
 	"devDependencies": {
 		"@meetploy/dev-dashboard": "workspace:*",
