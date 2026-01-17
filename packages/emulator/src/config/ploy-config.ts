@@ -3,7 +3,7 @@ import {
 	readPloyConfigSync,
 	getWorkerEntryPoint as sharedGetWorkerEntryPoint,
 	hasBindings as sharedHasBindings,
-} from "@meetploy/tools";
+} from "@meetploy/tools/cli";
 
 export type { PloyConfig };
 

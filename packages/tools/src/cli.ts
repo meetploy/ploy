@@ -1,0 +1,6 @@
+/**
+ * CLI-specific exports from @meetploy/tools.
+ * This entry point does NOT include github-pr-comment which depends on @meetploy/db.
+ */
+export * from "./package-manager.js";
+export * from "./ploy-config.js";
