@@ -972,6 +972,33 @@ export const queryInsightsAggregate = pgTable(
 	],
 );
 
+// Query plan samples for detailed query analysis (rate-limited: 5 samples/min/query)
+export const queryPlanSample = pgTable(
+	"query_plan_sample",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		databaseId: text()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		queryHash: text().notNull(),
+		queryText: text().notNull(),
+		queryType: text().notNull(),
+		queryPlan: text().notNull(),
+		durationMs: real().notNull(),
+		rowsRead: integer().notNull().default(0),
+		rowsWritten: integer().notNull().default(0),
+	},
+	(table) => [
+		index("query_plan_sample_db_idx").on(table.databaseId),
+		index("query_plan_sample_db_hash_idx").on(
+			table.databaseId,
+			table.queryHash,
+		),
+		index("query_plan_sample_created_at_idx").on(table.createdAt),
+	],
+);
+
 // Queue resource (organization-scoped)
 export const queue = pgTable(
 	"queue",

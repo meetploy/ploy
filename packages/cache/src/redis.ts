@@ -201,6 +201,22 @@ export async function consumeLogEntries(
 
 		return entries;
 	} catch (error) {
+		// Handle NOGROUP error by auto-creating the consumer group
+		if (error instanceof Error && error.message.includes("NOGROUP")) {
+			logger.info("Consumer group does not exist, creating it automatically", {
+				stream: DEPLOYMENT_LOG_STREAM,
+				group: DEPLOYMENT_LOG_CONSUMER_GROUP,
+			});
+			try {
+				await initLogStreamConsumerGroup();
+			} catch (initError) {
+				logger.error(
+					"Failed to auto-create consumer group",
+					initError instanceof Error ? initError : new Error(String(initError)),
+				);
+			}
+			return [];
+		}
 		logger.error(
 			"Error consuming log entries from stream",
 			error instanceof Error ? error : new Error(String(error)),
@@ -607,6 +623,22 @@ export async function consumeLiveLogEntries(
 
 		return entries;
 	} catch (error) {
+		// Handle NOGROUP error by auto-creating the consumer group
+		if (error instanceof Error && error.message.includes("NOGROUP")) {
+			logger.info("Consumer group does not exist, creating it automatically", {
+				stream: LIVE_LOG_STREAM,
+				group: LIVE_LOG_CONSUMER_GROUP,
+			});
+			try {
+				await initLiveLogStreamConsumerGroup();
+			} catch (initError) {
+				logger.error(
+					"Failed to auto-create consumer group",
+					initError instanceof Error ? initError : new Error(String(initError)),
+				);
+			}
+			return [];
+		}
 		logger.error(
 			"Error consuming live log entries from stream",
 			error instanceof Error ? error : new Error(String(error)),
@@ -977,6 +1009,22 @@ export async function consumeRequestLogEntries(
 
 		return entries;
 	} catch (error) {
+		// Handle NOGROUP error by auto-creating the consumer group
+		if (error instanceof Error && error.message.includes("NOGROUP")) {
+			logger.info("Consumer group does not exist, creating it automatically", {
+				stream: REQUEST_LOG_STREAM,
+				group: REQUEST_LOG_CONSUMER_GROUP,
+			});
+			try {
+				await initRequestLogStreamConsumerGroup();
+			} catch (initError) {
+				logger.error(
+					"Failed to auto-create consumer group",
+					initError instanceof Error ? initError : new Error(String(initError)),
+				);
+			}
+			return [];
+		}
 		logger.error(
 			"Error consuming request log entries from stream",
 			error instanceof Error ? error : new Error(String(error)),

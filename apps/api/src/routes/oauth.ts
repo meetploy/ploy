@@ -136,7 +136,7 @@ const tokenRequestSchema = z.object({
 	code: z.string(),
 	redirect_uri: z.string().url(),
 	client_id: z.string(),
-	client_secret: z.string(),
+	client_secret: z.string().optional(),
 });
 
 const tokenResponseSchema = z.object({
@@ -219,7 +219,21 @@ oauth.openapi(token, async (c) => {
 
 	const { code, redirect_uri, client_id, client_secret } = body;
 
-	if (client_id !== OAUTH_CLIENT_ID || client_secret !== OAUTH_CLIENT_SECRET) {
+	// Public clients (like CLI) don't require client_secret
+	const isPublicClient = client_id === "ploy-cli";
+
+	if (client_id !== OAUTH_CLIENT_ID) {
+		return c.json(
+			{
+				error: "invalid_client",
+				error_description: "Invalid client credentials",
+			},
+			400 as const,
+		);
+	}
+
+	// Only validate client_secret for non-public clients
+	if (!isPublicClient && client_secret !== OAUTH_CLIENT_SECRET) {
 		return c.json(
 			{
 				error: "invalid_client",

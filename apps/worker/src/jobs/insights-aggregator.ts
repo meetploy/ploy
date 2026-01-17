@@ -2,12 +2,14 @@ import { db, eq, inArray, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 const BATCH_SIZE = 1000;
+const MAX_PLAN_SAMPLES_PER_MINUTE = 5;
 
 interface DbUsageLogMetadata {
 	queryHash?: string;
 	queryText?: string;
 	queryType?: string;
 	durationMs?: number;
+	queryPlan?: string;
 }
 
 interface AggregateKey {
@@ -32,6 +34,23 @@ function getHourStart(date: Date): Date {
 	return hourStart;
 }
 
+function getMinuteStart(date: Date): Date {
+	const minuteStart = new Date(date);
+	minuteStart.setSeconds(0, 0);
+	return minuteStart;
+}
+
+interface PlanSampleData {
+	databaseId: string;
+	queryHash: string;
+	queryText: string;
+	queryType: string;
+	queryPlan: string;
+	durationMs: number;
+	rowsRead: number;
+	rowsWritten: number;
+}
+
 export async function processInsightsAggregationJob(): Promise<void> {
 	let hasMore = true;
 	let totalProcessed = 0;
@@ -51,6 +70,10 @@ export async function processInsightsAggregationJob(): Promise<void> {
 
 		const aggregates = new Map<string, AggregateValue>();
 		const logIds: string[] = [];
+
+		// Track plan samples per minute per query (key: databaseId:queryHash:minuteStart)
+		const planSampleCounts = new Map<string, number>();
+		const planSamplesToInsert: PlanSampleData[] = [];
 
 		for (const log of logsWithInsights) {
 			logIds.push(log.id);
@@ -83,6 +106,27 @@ export async function processInsightsAggregationJob(): Promise<void> {
 						totalRowsRead: log.rowsRead,
 						totalRowsWritten: log.rowsWritten,
 					});
+				}
+
+				// Collect query plan samples with rate limiting (5 per minute per query)
+				if (metadata.queryPlan) {
+					const minuteStart = getMinuteStart(log.createdAt);
+					const sampleKey = `${log.databaseId}:${metadata.queryHash}:${minuteStart.toISOString()}`;
+					const currentCount = planSampleCounts.get(sampleKey) || 0;
+
+					if (currentCount < MAX_PLAN_SAMPLES_PER_MINUTE) {
+						planSampleCounts.set(sampleKey, currentCount + 1);
+						planSamplesToInsert.push({
+							databaseId: log.databaseId,
+							queryHash: metadata.queryHash,
+							queryText: metadata.queryText,
+							queryType: metadata.queryType || "OTHER",
+							queryPlan: metadata.queryPlan,
+							durationMs,
+							rowsRead: log.rowsRead,
+							rowsWritten: log.rowsWritten,
+						});
+					}
 				}
 			}
 		}
@@ -142,6 +186,22 @@ export async function processInsightsAggregationJob(): Promise<void> {
 							totalRowsWritten: value.totalRowsWritten,
 						});
 					}
+				}
+
+				// Insert query plan samples
+				if (planSamplesToInsert.length > 0) {
+					await tx.insert(tables.queryPlanSample).values(
+						planSamplesToInsert.map((sample) => ({
+							databaseId: sample.databaseId,
+							queryHash: sample.queryHash,
+							queryText: sample.queryText,
+							queryType: sample.queryType,
+							queryPlan: sample.queryPlan,
+							durationMs: sample.durationMs,
+							rowsRead: sample.rowsRead,
+							rowsWritten: sample.rowsWritten,
+						})),
+					);
 				}
 
 				const now = new Date();
