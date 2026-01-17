@@ -7,56 +7,14 @@
  *   view <id>    View deployment details (supports --branch, --commit options)
  */
 
-import { api, ApiClientError } from "@/lib/api-client.js";
-
-// Types for API responses
-interface Deployment {
-	id: string;
-	projectId: string;
-	status: string;
-	branch: string | null;
-	commitSha: string | null;
-	commitMessage: string | null;
-	url: string | null;
-	createdAt: string;
-	updatedAt: string;
-	project?: {
-		name: string;
-		repository?: {
-			fullName: string;
-		};
-	};
-}
-
-interface DeploymentLog {
-	id: string;
-	level: string;
-	message: string;
-	command: string | null;
-	createdAt: string;
-}
-
-// API response wrappers
-interface DeploymentResponse {
-	deployment: Deployment;
-}
-
-interface DeploymentsListResponse {
-	deployments: Deployment[];
-	total: number;
-	limit: number;
-	offset: number;
-}
-
-interface DeploymentLogsResponse {
-	logs: DeploymentLog[];
-}
-
-interface RetryDeploymentResponse {
-	success: boolean;
-	message: string;
-	newDeploymentId: string;
-}
+import {
+	ApiClientError,
+	getApiClient,
+	type DeploymentLogsResponse,
+	type DeploymentResponse,
+	type DeploymentsListResponse,
+	type RetryDeploymentResponse,
+} from "@/lib/api-client.js";
 
 export interface DeploymentCommandOptions {
 	action?: string;
@@ -166,15 +124,26 @@ async function retryDeployment(deploymentId: string): Promise<void> {
 	console.log(`Retrying deployment ${deploymentId}...`);
 
 	try {
-		const response = await api.post<RetryDeploymentResponse>(
-			`/deployments/${deploymentId}/retry`,
-		);
+		const client = await getApiClient();
+		const { data, error, response } = (await client.POST(
+			"/deployments/{deploymentId}/retry",
+			{
+				params: { path: { deploymentId } },
+			},
+		)) as { data?: RetryDeploymentResponse; error?: any; response: Response };
 
+		if (error || !data) {
+			throw new ApiClientError(
+				error?.message || "Failed to retry deployment",
+				response?.status || 500,
+			);
+		}
+		const retryResult = data as RetryDeploymentResponse;
 		console.log("");
 		console.log("Deployment retry initiated successfully");
 		console.log("");
-		console.log(`  New Deployment ID: ${response.newDeploymentId}`);
-		console.log(`  Message: ${response.message}`);
+		console.log(`  New Deployment ID: ${retryResult.newDeploymentId}`);
+		console.log(`  Message: ${retryResult.message}`);
 	} catch (error) {
 		if (error instanceof ApiClientError) {
 			console.error(`Error: ${error.message}`);
@@ -201,16 +170,28 @@ async function viewDeploymentLogs(
 	console.log("");
 
 	try {
-		const response = await api.get<DeploymentLogsResponse>(
-			`/deployments/${deploymentId}/logs`,
-		);
+		const client = await getApiClient();
+		const { data, error, response } = (await client.GET(
+			"/deployments/{deploymentId}/logs",
+			{
+				params: { path: { deploymentId } },
+			},
+		)) as { data?: DeploymentLogsResponse; error?: any; response: Response };
 
-		if (!response.logs || response.logs.length === 0) {
+		if (error || !data) {
+			throw new ApiClientError(
+				error?.message || "Failed to fetch logs",
+				response?.status || 500,
+			);
+		}
+
+		const logsResult = data;
+		if (!logsResult.logs || logsResult.logs.length === 0) {
 			console.log("No logs available for this deployment.");
 			return;
 		}
 
-		for (const log of response.logs) {
+		for (const log of logsResult.logs) {
 			const timestamp = new Date(log.createdAt).toLocaleTimeString();
 			const level = log.level.toUpperCase().padEnd(5);
 			const prefix = log.command ? `[${log.command}] ` : "";
@@ -234,10 +215,22 @@ async function viewDeployment(
 	_options: DeploymentCommandOptions,
 ): Promise<void> {
 	try {
-		const response = await api.get<DeploymentResponse>(
-			`/deployments/${deploymentId}`,
-		);
-		const deployment = response.deployment;
+		const client = await getApiClient();
+		const { data, error, response } = (await client.GET(
+			"/deployments/{deploymentId}",
+			{
+				params: { path: { deploymentId } },
+			},
+		)) as { data?: DeploymentResponse; error?: any; response: Response };
+
+		if (error || !data) {
+			throw new ApiClientError(
+				error?.message || "Failed to fetch deployment",
+				response?.status || 500,
+			);
+		}
+
+		const deployment = data.deployment;
 
 		console.log("");
 		console.log("Deployment Details");
@@ -247,9 +240,9 @@ async function viewDeployment(
 		console.log(`  Status:      ${formatStatus(deployment.status)}`);
 		if (deployment.project) {
 			console.log(`  Project:     ${deployment.project.name}`);
-			if (deployment.project.repository) {
-				console.log(`  Repository:  ${deployment.project.repository.fullName}`);
-			}
+		}
+		if (deployment.repository) {
+			console.log(`  Repository:  ${deployment.repository.fullName}`);
 		}
 		if (deployment.branch) {
 			console.log(`  Branch:      ${deployment.branch}`);
@@ -298,19 +291,25 @@ async function listDeployments(
 	}
 
 	try {
-		const params: Record<string, string | number | undefined> = {
-			projectId: options.projectId,
-			limit: options.limit || 20,
-		};
-		if (options.branch) {
-			params.branch = options.branch;
+		const client = await getApiClient();
+		const { data, error, response } = (await client.GET("/deployments", {
+			params: {
+				query: {
+					projectId: options.projectId,
+					branch: options.branch,
+					limit: options.limit?.toString() || "20",
+				},
+			},
+		})) as { data?: DeploymentsListResponse; error?: any; response: Response };
+
+		if (error || !data) {
+			throw new ApiClientError(
+				error?.message || "Failed to list deployments",
+				response?.status || 500,
+			);
 		}
 
-		const response = await api.get<DeploymentsListResponse>(
-			"/deployments",
-			params,
-		);
-		const deployments = response.deployments;
+		const deployments = data.deployments;
 
 		if (!deployments || deployments.length === 0) {
 			console.log("No deployments found.");

@@ -1,5 +1,8 @@
 /**
- * API Client for Ploy CLI
+ * Typed API Client for Ploy CLI
+ *
+ * Uses auto-generated types from the OpenAPI schema.
+ * Run `pnpm generate` in packages/cli to regenerate types.
  *
  * Authentication is handled via (in order of precedence):
  * 1. PLOY_API_TOKEN environment variable
@@ -10,18 +13,11 @@
  * - PLOY_API_URL environment variable (defaults to https://api.meetploy.com)
  */
 
+import createClient from "openapi-fetch";
+
 import { getAuthToken as getStoredAuthToken, getApiUrl } from "./config.js";
 
-export interface ApiClientConfig {
-	baseUrl?: string;
-	token?: string;
-}
-
-export interface ApiError {
-	message: string;
-	status: number;
-	code?: string;
-}
+import type { paths } from "./api/v1.js";
 
 export class ApiClientError extends Error {
 	public constructor(
@@ -34,7 +30,7 @@ export class ApiClientError extends Error {
 	}
 }
 
-async function getAuthToken(): Promise<string> {
+async function requireAuthToken(): Promise<string> {
 	const token = await getStoredAuthToken();
 	if (!token) {
 		console.error("Error: Authentication required");
@@ -52,97 +48,125 @@ async function getAuthToken(): Promise<string> {
 	return token;
 }
 
-async function getBaseUrl(): Promise<string> {
-	return await getApiUrl();
+// Create the typed client
+let clientInstance: ReturnType<typeof createClient<paths>> | null = null;
+
+async function getClient() {
+	if (!clientInstance) {
+		const baseUrl = await getApiUrl();
+		const token = await requireAuthToken();
+
+		clientInstance = createClient<paths>({
+			baseUrl,
+			headers: {
+				Authorization: `Bearer ${token}`,
+				"User-Agent": "ploy-cli/1.0.0",
+			},
+		});
+	}
+	return clientInstance;
 }
 
-export async function apiRequest<T>(
-	method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH",
-	path: string,
-	options?: {
-		body?: unknown;
-		params?: Record<string, string | number | undefined>;
-		token?: string;
-		baseUrl?: string;
-	},
-): Promise<T> {
-	const token = options?.token || (await getAuthToken());
-	const baseUrl = options?.baseUrl || (await getBaseUrl());
-
-	// Build URL with query params
-	const url = new URL(path, baseUrl);
-	if (options?.params) {
-		for (const [key, value] of Object.entries(options.params)) {
-			if (value !== undefined) {
-				url.searchParams.set(key, String(value));
-			}
-		}
-	}
-
-	const headers: Record<string, string> = {
-		Authorization: `Bearer ${token}`,
-		"Content-Type": "application/json",
-		"User-Agent": "ploy-cli/1.0.0",
-	};
-
-	const fetchOptions: RequestInit = {
-		method,
-		headers,
-	};
-
-	if (options?.body && method !== "GET") {
-		fetchOptions.body = JSON.stringify(options.body);
-	}
-
-	const response = await fetch(url.toString(), fetchOptions);
-
-	if (!response.ok) {
-		let errorMessage = `API request failed with status ${response.status}`;
-		let errorCode: string | undefined;
-
-		try {
-			const errorBody = (await response.json()) as {
-				message?: string;
-				error?: string;
-				code?: string;
-			};
-			errorMessage = errorBody.message || errorBody.error || errorMessage;
-			errorCode = errorBody.code;
-		} catch {
-			// Failed to parse error body, use default message
-		}
-
-		throw new ApiClientError(errorMessage, response.status, errorCode);
-	}
-
-	// Handle empty responses
-	const contentType = response.headers.get("content-type");
-	if (
-		!contentType ||
-		!contentType.includes("application/json") ||
-		response.status === 204
-	) {
-		return {} as T;
-	}
-
-	return await (response.json() as Promise<T>);
+// Reset client (useful when auth changes)
+export function resetApiClient() {
+	clientInstance = null;
 }
 
-// Convenience methods
+// Helper to extract error message from API response
+function extractErrorMessage(error: unknown): string {
+	if (typeof error === "object" && error !== null) {
+		const err = error as Record<string, unknown>;
+		if (typeof err.message === "string") {
+			return err.message;
+		}
+		if (typeof err.error === "string") {
+			return err.error;
+		}
+		if (typeof err.error_description === "string") {
+			return err.error_description;
+		}
+		return JSON.stringify(error);
+	}
+	return String(error);
+}
+
+// Export the typed client for direct use
+export async function getApiClient() {
+	return await getClient();
+}
+
+// Export types from the generated schema
+export type { paths };
+
+// Re-export common response types for convenience
+export type DeploymentResponse =
+	paths["/deployments/{deploymentId}"]["get"]["responses"]["200"]["content"]["application/json"];
+export type DeploymentsListResponse =
+	paths["/deployments"]["get"]["responses"]["200"]["content"]["application/json"];
+export type DeploymentLogsResponse =
+	paths["/deployments/{deploymentId}/logs"]["get"]["responses"]["200"]["content"]["application/json"];
+export type RetryDeploymentResponse =
+	paths["/deployments/{deploymentId}/retry"]["post"]["responses"]["200"]["content"]["application/json"];
+
+// Convenience wrapper that handles errors consistently
 export const api = {
-	get: <T>(
-		path: string,
-		params?: Record<string, string | number | undefined>,
-	) => apiRequest<T>("GET", path, { params }),
+	async get<P extends keyof paths>(
+		path: P,
+		options?: {
+			params?: {
+				path?: Record<string, string>;
+				query?: Record<string, string | number | undefined>;
+			};
+		},
+	) {
+		const client = await getClient();
 
-	post: <T>(path: string, body?: unknown) =>
-		apiRequest<T>("POST", path, { body }),
+		// Filter out undefined values from query params
+		const filteredOptions = options?.params?.query
+			? {
+					params: {
+						...options.params,
+						query: Object.fromEntries(
+							Object.entries(options.params.query).filter(
+								([, v]) => v !== undefined,
+							),
+						),
+					},
+				}
+			: options;
 
-	put: <T>(path: string, body?: unknown) =>
-		apiRequest<T>("PUT", path, { body }),
+		const response = await (client.GET as any)(path, filteredOptions);
 
-	patch: <T>(path: string, body?: unknown) =>
-		apiRequest<T>("PATCH", path, { body }),
+		if (response.error) {
+			throw new ApiClientError(
+				extractErrorMessage(response.error),
+				response.response?.status || 500,
+			);
+		}
 
-	delete: <T>(path: string) => apiRequest<T>("DELETE", path),
+		return response.data;
+	},
+
+	async post<P extends keyof paths>(
+		path: P,
+		options?: {
+			params?: {
+				path?: Record<string, string>;
+				query?: Record<string, string | number | undefined>;
+			};
+			body?: unknown;
+		},
+	) {
+		const client = await getClient();
+		const response = await (client.POST as any)(path, options);
+
+		if (response.error) {
+			throw new ApiClientError(
+				extractErrorMessage(response.error),
+				response.response?.status || 500,
+			);
+		}
+
+		return response.data;
+	},
 };

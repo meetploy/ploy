@@ -6,64 +6,25 @@
  *   analytics [database]   View database analytics and query insights
  */
 
-import { api, ApiClientError } from "@/lib/api-client.js";
+import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
-// Types for API responses
-interface DatabaseTable {
-	name: string;
-	rowCount?: number;
-	sizeBytes?: number;
-}
+import type { paths } from "@/lib/api/v1.js";
 
-interface TableSchema {
-	name: string;
-	columns: Array<{
-		name: string;
-		type: string;
-		nullable: boolean;
-		primaryKey: boolean;
-	}>;
-}
-
-interface DatabaseTablesResponse {
-	tables: DatabaseTable[];
-}
-
-interface DatabaseSchemaResponse {
-	schema: TableSchema[];
-}
-
-interface QueryInsight {
-	query: string;
-	totalCalls: number;
-	avgDurationMs: number;
-	maxDurationMs: number;
-	totalDurationMs: number;
-	avgRowsRead: number;
-	avgRowsWritten: number;
-}
-
-interface DatabaseAnalyticsResponse {
-	period: string;
-	totalQueries: number;
-	totalRowsRead: number;
-	totalRowsWritten: number;
-	avgQueryDurationMs: number;
-	insights: QueryInsight[];
-}
-
-interface Database {
-	id: string;
-	name: string;
-	region: string;
-	organizationId: string;
-	createdAt: string;
-}
+// Response types from the API
+type DatabasesListResponse =
+	paths["/orgs/{id}/databases"]["get"]["responses"]["200"]["content"]["application/json"];
+type DatabaseTablesResponse =
+	paths["/projects/org/{orgId}/db/{databaseId}/tables"]["get"]["responses"]["200"]["content"]["application/json"];
+type DatabaseSchemaResponse =
+	paths["/projects/org/{orgId}/db/{databaseId}/schema"]["get"]["responses"]["200"]["content"]["application/json"];
+type DatabaseInsightsResponse =
+	paths["/projects/org/{orgId}/db/{databaseId}/insights"]["get"]["responses"]["200"]["content"]["application/json"];
 
 export interface DbCommandOptions {
 	action?: string;
 	databaseId?: string;
 	databaseName?: string;
+	orgId?: string;
 	projectId?: string;
 	period?: string;
 	limit?: number;
@@ -78,14 +39,15 @@ export function printDbHelp() {
 	console.log("Actions:");
 	console.log("  tables <database>      List tables in a database");
 	console.log("  analytics <database>   View database analytics");
-	console.log(
-		"  list                   List all databases (requires --project)",
-	);
+	console.log("  list                   List all databases (requires --org)");
 	console.log("");
 	console.log("Options:");
-	console.log("  --project <id>         Project ID (for list action)");
 	console.log(
-		"  --period <period>      Analytics period: 1h, 24h, 7d, 30d (default: 24h)",
+		"  --org <id>             Organization ID (required for most actions)",
+	);
+	console.log("  --project <id>         Project ID (optional filter for list)");
+	console.log(
+		"  --period <period>      Analytics period: 24h, 7d, 30d (default: 24h)",
 	);
 	console.log("  --limit <n>            Limit number of results (default: 20)");
 	console.log(
@@ -94,11 +56,11 @@ export function printDbHelp() {
 	console.log("  -h, --help             Show this help message");
 	console.log("");
 	console.log("Examples:");
-	console.log("  ploy api db tables my-database");
-	console.log("  ploy api db tables my-database --schema");
-	console.log("  ploy api db analytics my-database");
-	console.log("  ploy api db analytics my-database --period 7d");
-	console.log("  ploy api db list --project proj123");
+	console.log("  ploy api db tables my-database --org org123");
+	console.log("  ploy api db tables my-database --org org123 --schema");
+	console.log("  ploy api db analytics my-database --org org123");
+	console.log("  ploy api db analytics my-database --org org123 --period 7d");
+	console.log("  ploy api db list --org org123");
 }
 
 export function parseDbArgs(args: string[]): DbCommandOptions {
@@ -121,7 +83,15 @@ export function parseDbArgs(args: string[]): DbCommandOptions {
 	for (let i = 1; i < args.length; i++) {
 		const arg = args[i];
 
-		if (arg === "--project") {
+		if (arg === "--org") {
+			const nextArg = args[i + 1];
+			if (!nextArg || nextArg.startsWith("-")) {
+				console.error("Error: --org requires a value");
+				process.exit(1);
+			}
+			options.orgId = nextArg;
+			i++;
+		} else if (arg === "--project") {
 			const nextArg = args[i + 1];
 			if (!nextArg || nextArg.startsWith("-")) {
 				console.error("Error: --project requires a value");
@@ -135,7 +105,7 @@ export function parseDbArgs(args: string[]): DbCommandOptions {
 				console.error("Error: --period requires a value");
 				process.exit(1);
 			}
-			const validPeriods = ["1h", "24h", "7d", "30d"];
+			const validPeriods = ["24h", "7d", "30d"];
 			if (!validPeriods.includes(nextArg)) {
 				console.error(
 					`Error: Invalid period. Valid options: ${validPeriods.join(", ")}`,
@@ -169,7 +139,7 @@ export function parseDbArgs(args: string[]): DbCommandOptions {
 }
 
 async function listTables(options: DbCommandOptions): Promise<void> {
-	const { databaseName, showSchema } = options;
+	const { databaseName, orgId, showSchema } = options;
 
 	if (!databaseName) {
 		console.error("Error: Database name/ID is required");
@@ -178,15 +148,34 @@ async function listTables(options: DbCommandOptions): Promise<void> {
 		process.exit(1);
 	}
 
+	if (!orgId) {
+		console.error("Error: --org is required for database operations");
+		console.error("");
+		console.error("Usage: ploy api db tables <database> --org <org-id>");
+		process.exit(1);
+	}
+
 	console.log(`Fetching tables for database: ${databaseName}...`);
 	console.log("");
 
 	try {
-		const response = await api.get<DatabaseTablesResponse>(
-			`/databases/${databaseName}/tables`,
-		);
+		const client = await getApiClient();
+		const { data, error, response } = (await client.GET(
+			"/projects/org/{orgId}/db/{databaseId}/tables",
+			{
+				params: { path: { orgId, databaseId: databaseName } },
+			},
+		)) as { data?: DatabaseTablesResponse; error?: any; response: Response };
 
-		if (!response.tables || response.tables.length === 0) {
+		if (error || !data) {
+			throw new ApiClientError(
+				error?.message || "Failed to fetch tables",
+				response?.status || 500,
+			);
+		}
+
+		const tablesResult = data;
+		if (!tablesResult.tables || tablesResult.tables.length === 0) {
 			console.log("No tables found in this database.");
 			return;
 		}
@@ -197,11 +186,23 @@ async function listTables(options: DbCommandOptions): Promise<void> {
 
 		if (showSchema) {
 			// Fetch schema details
-			const schemaResponse = await api.get<DatabaseSchemaResponse>(
-				`/databases/${databaseName}/schema`,
-			);
+			const {
+				data: schemaData,
+				error: schemaError,
+				response: schemaResponse,
+			} = (await client.GET("/projects/org/{orgId}/db/{databaseId}/schema", {
+				params: { path: { orgId, databaseId: databaseName } },
+			})) as { data?: DatabaseSchemaResponse; error?: any; response: Response };
 
-			for (const table of schemaResponse.schema) {
+			if (schemaError || !schemaData) {
+				throw new ApiClientError(
+					schemaError?.message || "Failed to fetch schema",
+					schemaResponse?.status || 500,
+				);
+			}
+
+			const schemaResult = schemaData;
+			for (const table of schemaResult.tables) {
 				console.log(`Table: ${table.name}`);
 				console.log("-".repeat(40));
 
@@ -216,7 +217,7 @@ async function listTables(options: DbCommandOptions): Promise<void> {
 				console.log("  " + "-".repeat(50));
 
 				for (const col of table.columns) {
-					const nullable = col.nullable ? "YES" : "NO";
+					const nullable = col.notNull ? "NO" : "YES";
 					const pk = col.primaryKey ? "YES" : "";
 					console.log(
 						"  " +
@@ -233,12 +234,9 @@ async function listTables(options: DbCommandOptions): Promise<void> {
 			console.log("NAME".padEnd(30) + "ROWS".padEnd(12) + "SIZE");
 			console.log("-".repeat(55));
 
-			for (const table of response.tables) {
-				const rows =
-					table.rowCount !== undefined ? String(table.rowCount) : "-";
-				const size =
-					table.sizeBytes !== undefined ? formatBytes(table.sizeBytes) : "-";
-				console.log(table.name.padEnd(30) + rows.padEnd(12) + size);
+			for (const table of tablesResult.tables) {
+				// The API only returns table name, not row count or size
+				console.log(table.name.padEnd(30) + "-".padEnd(12) + "-");
 			}
 		}
 		console.log("");
@@ -258,12 +256,19 @@ async function listTables(options: DbCommandOptions): Promise<void> {
 }
 
 async function viewAnalytics(options: DbCommandOptions): Promise<void> {
-	const { databaseName, period = "24h", limit = 10 } = options;
+	const { databaseName, orgId, period = "24h", limit = 10 } = options;
 
 	if (!databaseName) {
 		console.error("Error: Database name/ID is required");
 		console.error("");
 		console.error("Usage: ploy api db analytics <database>");
+		process.exit(1);
+	}
+
+	if (!orgId) {
+		console.error("Error: --org is required for database operations");
+		console.error("");
+		console.error("Usage: ploy api db analytics <database> --org <org-id>");
 		process.exit(1);
 	}
 
@@ -273,43 +278,66 @@ async function viewAnalytics(options: DbCommandOptions): Promise<void> {
 	console.log("");
 
 	try {
-		const response = await api.get<DatabaseAnalyticsResponse>(
-			`/databases/${databaseName}/analytics`,
-			{ period, limit },
-		);
+		const client = await getApiClient();
+		const { data, error, response } = (await client.GET(
+			"/projects/org/{orgId}/db/{databaseId}/insights",
+			{
+				params: {
+					path: { orgId, databaseId: databaseName },
+					query: {
+						timeRange: period as "24h" | "7d" | "30d",
+						limit: limit.toString(),
+					},
+				},
+			},
+		)) as { data?: DatabaseInsightsResponse; error?: any; response: Response };
+
+		if (error || !data) {
+			throw new ApiClientError(
+				error?.message || "Failed to fetch analytics",
+				response?.status || 500,
+			);
+		}
+
+		const insightsResult = data;
 
 		console.log("Database Analytics");
 		console.log("==================");
 		console.log("");
-		console.log(`  Period:            ${response.period}`);
+		console.log(`  Period:            ${insightsResult.timeRange}`);
 		console.log(
-			`  Total Queries:     ${response.totalQueries.toLocaleString()}`,
+			`  Total Queries:     ${insightsResult.summary.totalQueries.toLocaleString()}`,
 		);
 		console.log(
-			`  Total Rows Read:   ${response.totalRowsRead.toLocaleString()}`,
+			`  Total Rows Read:   ${insightsResult.summary.totalRowsRead.toLocaleString()}`,
 		);
 		console.log(
-			`  Total Rows Written: ${response.totalRowsWritten.toLocaleString()}`,
+			`  Total Rows Written: ${insightsResult.summary.totalRowsWritten.toLocaleString()}`,
 		);
-		console.log(
-			`  Avg Query Duration: ${response.avgQueryDurationMs.toFixed(2)}ms`,
-		);
+		const avgDuration =
+			insightsResult.summary.totalQueries > 0
+				? insightsResult.summary.totalDurationMs /
+					insightsResult.summary.totalQueries
+				: 0;
+		console.log(`  Avg Query Duration: ${avgDuration.toFixed(2)}ms`);
 		console.log("");
 
-		if (response.insights && response.insights.length > 0) {
+		if (insightsResult.topQueries && insightsResult.topQueries.length > 0) {
 			console.log("Top Queries by Total Duration");
 			console.log("-----------------------------");
 			console.log("");
 
-			for (let i = 0; i < response.insights.length; i++) {
-				const insight = response.insights[i];
-				console.log(`${i + 1}. ${truncateQuery(insight.query, 60)}`);
+			for (let i = 0; i < insightsResult.topQueries.length; i++) {
+				const insight = insightsResult.topQueries[i];
+				console.log(`${i + 1}. ${truncateQuery(insight.queryText, 60)}`);
 				console.log(`   Calls: ${insight.totalCalls.toLocaleString()}`);
 				console.log(`   Avg Duration: ${insight.avgDurationMs.toFixed(2)}ms`);
-				console.log(`   Max Duration: ${insight.maxDurationMs.toFixed(2)}ms`);
-				console.log(`   Avg Rows Read: ${insight.avgRowsRead.toFixed(1)}`);
 				console.log(
-					`   Avg Rows Written: ${insight.avgRowsWritten.toFixed(1)}`,
+					`   Total Duration: ${insight.totalDurationMs.toFixed(2)}ms`,
+				);
+				console.log(`   Rows Read: ${insight.totalRowsRead.toLocaleString()}`);
+				console.log(
+					`   Rows Written: ${insight.totalRowsWritten.toLocaleString()}`,
 				);
 				console.log("");
 			}
@@ -330,18 +358,35 @@ async function viewAnalytics(options: DbCommandOptions): Promise<void> {
 }
 
 async function listDatabases(options: DbCommandOptions): Promise<void> {
-	if (!options.projectId) {
-		console.error("Error: --project is required for listing databases");
+	if (!options.orgId) {
+		console.error("Error: --org is required for listing databases");
 		console.error("");
-		console.error("Usage: ploy api db list --project <project-id>");
+		console.error("Usage: ploy api db list --org <org-id>");
 		process.exit(1);
 	}
 
 	try {
-		const databases = await api.get<Database[]>("/databases", {
-			projectId: options.projectId,
-			limit: options.limit || 20,
-		});
+		const client = await getApiClient();
+		const { data, error, response } = (await client.GET(
+			"/orgs/{id}/databases",
+			{
+				params: {
+					path: { id: options.orgId },
+					query: options.projectId
+						? { projectId: options.projectId }
+						: undefined,
+				},
+			},
+		)) as { data?: DatabasesListResponse; error?: any; response: Response };
+
+		if (error || !data) {
+			throw new ApiClientError(
+				error?.message || "Failed to list databases",
+				response?.status || 500,
+			);
+		}
+
+		const databases = data.databases;
 
 		if (!databases || databases.length === 0) {
 			console.log("No databases found.");
@@ -364,7 +409,9 @@ async function listDatabases(options: DbCommandOptions): Promise<void> {
 				.substring(0, Math.min(23, db.name.length))
 				.padEnd(25);
 			const region = (db.region || "-").padEnd(15);
-			const created = new Date(db.createdAt).toLocaleDateString();
+			const created = db.createdAt
+				? new Date(db.createdAt).toLocaleDateString()
+				: "-";
 
 			console.log(`${id}  ${name}${region}${created}`);
 		}
@@ -377,21 +424,6 @@ async function listDatabases(options: DbCommandOptions): Promise<void> {
 		}
 		process.exit(1);
 	}
-}
-
-function formatBytes(bytes: number): string {
-	if (bytes === 0) {
-		return "0 B";
-	}
-	const bytesPerUnit = 1024;
-	const sizes = ["B", "KB", "MB", "GB", "TB"];
-	// Use Math.max to avoid negative index from edge cases
-	const unitIndex = Math.max(
-		0,
-		Math.floor(Math.log(bytes) / Math.log(bytesPerUnit)),
-	);
-	const value = bytes / Math.pow(bytesPerUnit, unitIndex);
-	return parseFloat(value.toFixed(2)) + " " + sizes[unitIndex];
 }
 
 function truncateQuery(query: string, maxLength: number): string {

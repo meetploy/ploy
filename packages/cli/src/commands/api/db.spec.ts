@@ -1,17 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { api, ApiClientError } from "@/lib/api-client.js";
-
 import { dbCommand, parseDbArgs } from "./db.js";
 
-// Import after mocking
-
 // Mock the api-client module
+const mockClient = {
+	GET: vi.fn(),
+	POST: vi.fn(),
+};
+
 vi.mock("@/lib/api-client.js", () => ({
-	api: {
-		get: vi.fn(),
-		post: vi.fn(),
-	},
+	getApiClient: vi.fn(() => Promise.resolve(mockClient)),
 	ApiClientError: class ApiClientError extends Error {
 		status: number;
 		code?: string;
@@ -52,22 +50,30 @@ describe("db command", () => {
 	});
 
 	describe("parseDbArgs", () => {
-		it("parses tables action with database name", () => {
-			const options = parseDbArgs(["tables", "my-database"]);
+		it("parses tables action with database name and org", () => {
+			const options = parseDbArgs(["tables", "my-database", "--org", "org123"]);
 			expect(options).toMatchInlineSnapshot(`
 				{
 				  "action": "tables",
 				  "databaseName": "my-database",
+				  "orgId": "org123",
 				}
 			`);
 		});
 
 		it("parses tables action with schema flag", () => {
-			const options = parseDbArgs(["tables", "my-database", "--schema"]);
+			const options = parseDbArgs([
+				"tables",
+				"my-database",
+				"--org",
+				"org123",
+				"--schema",
+			]);
 			expect(options).toMatchInlineSnapshot(`
 				{
 				  "action": "tables",
 				  "databaseName": "my-database",
+				  "orgId": "org123",
 				  "showSchema": true,
 				}
 			`);
@@ -77,6 +83,8 @@ describe("db command", () => {
 			const options = parseDbArgs([
 				"analytics",
 				"my-database",
+				"--org",
+				"org123",
 				"--period",
 				"7d",
 			]);
@@ -84,24 +92,19 @@ describe("db command", () => {
 				{
 				  "action": "analytics",
 				  "databaseName": "my-database",
+				  "orgId": "org123",
 				  "period": "7d",
 				}
 			`);
 		});
 
-		it("parses list action with project", () => {
-			const options = parseDbArgs([
-				"list",
-				"--project",
-				"proj123",
-				"--limit",
-				"5",
-			]);
+		it("parses list action with org", () => {
+			const options = parseDbArgs(["list", "--org", "org123", "--limit", "5"]);
 			expect(options).toMatchInlineSnapshot(`
 				{
 				  "action": "list",
 				  "limit": 5,
-				  "projectId": "proj123",
+				  "orgId": "org123",
 				}
 			`);
 		});
@@ -109,15 +112,19 @@ describe("db command", () => {
 
 	describe("dbCommand - tables", () => {
 		it("lists database tables", async () => {
-			vi.mocked(api.get).mockResolvedValueOnce({
-				tables: [
-					{ name: "users", rowCount: 1500, sizeBytes: 102400 },
-					{ name: "posts", rowCount: 5000, sizeBytes: 512000 },
-					{ name: "comments", rowCount: 25000, sizeBytes: 1048576 },
-				],
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					tables: [{ name: "users" }, { name: "posts" }, { name: "comments" }],
+				},
+				error: undefined,
+				response: { status: 200 },
 			});
 
-			await dbCommand({ action: "tables", databaseName: "my-database" });
+			await dbCommand({
+				action: "tables",
+				databaseName: "my-database",
+				orgId: "org123",
+			});
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
 				"Fetching tables for database: my-database...
@@ -127,49 +134,56 @@ describe("db command", () => {
 
 				NAME                          ROWS        SIZE
 				-------------------------------------------------------
-				users                         1500        100 KB
-				posts                         5000        500 KB
-				comments                      25000       1 MB
+				users                         -           -
+				posts                         -           -
+				comments                      -           -
 				"
 			`);
 		});
 
 		it("lists tables with schema", async () => {
-			vi.mocked(api.get)
-				.mockResolvedValueOnce({
-					tables: [{ name: "users", rowCount: 100 }],
-				})
-				.mockResolvedValueOnce({
-					schema: [
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					tables: [{ name: "users" }],
+				},
+				error: undefined,
+				response: { status: 200 },
+			}).mockResolvedValueOnce({
+				data: {
+					tables: [
 						{
 							name: "users",
 							columns: [
 								{
 									name: "id",
 									type: "INTEGER",
-									nullable: false,
+									notNull: true,
 									primaryKey: true,
 								},
 								{
 									name: "email",
 									type: "TEXT",
-									nullable: false,
+									notNull: true,
 									primaryKey: false,
 								},
 								{
 									name: "name",
 									type: "TEXT",
-									nullable: true,
+									notNull: false,
 									primaryKey: false,
 								},
 							],
 						},
 					],
-				});
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
 
 			await dbCommand({
 				action: "tables",
 				databaseName: "my-database",
+				orgId: "org123",
 				showSchema: true,
 			});
 
@@ -195,9 +209,17 @@ describe("db command", () => {
 		});
 
 		it("handles empty tables", async () => {
-			vi.mocked(api.get).mockResolvedValueOnce({ tables: [] });
+			mockClient.GET.mockResolvedValueOnce({
+				data: { tables: [] },
+				error: undefined,
+				response: { status: 200 },
+			});
 
-			await dbCommand({ action: "tables", databaseName: "my-database" });
+			await dbCommand({
+				action: "tables",
+				databaseName: "my-database",
+				orgId: "org123",
+			});
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
 				"Fetching tables for database: my-database...
@@ -207,9 +229,9 @@ describe("db command", () => {
 		});
 
 		it("requires database name", async () => {
-			await expect(dbCommand({ action: "tables" })).rejects.toThrow(
-				"process.exit(1)",
-			);
+			await expect(
+				dbCommand({ action: "tables", orgId: "org123" }),
+			).rejects.toThrow("process.exit(1)");
 
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
 				"Error: Database name/ID is required
@@ -218,17 +240,37 @@ describe("db command", () => {
 			`);
 		});
 
-		it("handles database not found", async () => {
-			vi.mocked(api.get).mockRejectedValueOnce(
-				new ApiClientError("Database not found", 404),
-			);
-
+		it("requires org ID", async () => {
 			await expect(
-				dbCommand({ action: "tables", databaseName: "invalid-db" }),
+				dbCommand({ action: "tables", databaseName: "my-database" }),
 			).rejects.toThrow("process.exit(1)");
 
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: Database not found
+				"Error: --org is required for database operations
+
+				Usage: ploy api db tables <database> --org <org-id>"
+			`);
+		});
+
+		it("handles database not found", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: undefined,
+				error: { message: "Database not found" },
+				response: { status: 404 },
+			});
+
+			await expect(
+				dbCommand({
+					action: "tables",
+					databaseName: "invalid-db",
+					orgId: "org123",
+				}),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
+				"Fetching tables for database: invalid-db...
+
+				Error: Database not found
 				The database was not found. Check the database name/ID."
 			`);
 		});
@@ -236,36 +278,49 @@ describe("db command", () => {
 
 	describe("dbCommand - analytics", () => {
 		it("displays database analytics", async () => {
-			vi.mocked(api.get).mockResolvedValueOnce({
-				period: "24h",
-				totalQueries: 15000,
-				totalRowsRead: 250000,
-				totalRowsWritten: 5000,
-				avgQueryDurationMs: 2.5,
-				insights: [
-					{
-						query: "SELECT * FROM users WHERE id = ?",
-						totalCalls: 5000,
-						avgDurationMs: 1.2,
-						maxDurationMs: 15.5,
-						totalDurationMs: 6000,
-						avgRowsRead: 1.0,
-						avgRowsWritten: 0,
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					timeRange: "24h",
+					summary: {
+						totalQueries: 15000,
+						uniqueQueries: 50,
+						totalDurationMs: 37500,
+						totalRowsRead: 250000,
+						totalRowsWritten: 5000,
 					},
-					{
-						query:
-							"INSERT INTO posts (title, content, user_id) VALUES (?, ?, ?)",
-						totalCalls: 500,
-						avgDurationMs: 5.5,
-						maxDurationMs: 25.0,
-						totalDurationMs: 2750,
-						avgRowsRead: 0,
-						avgRowsWritten: 1.0,
-					},
-				],
+					topQueries: [
+						{
+							queryHash: "abc123",
+							queryText: "SELECT * FROM users WHERE id = ?",
+							queryType: "SELECT",
+							totalCalls: 5000,
+							totalDurationMs: 6000,
+							avgDurationMs: 1.2,
+							totalRowsRead: 5000,
+							totalRowsWritten: 0,
+						},
+						{
+							queryHash: "def456",
+							queryText:
+								"INSERT INTO posts (title, content, user_id) VALUES (?, ?, ?)",
+							queryType: "INSERT",
+							totalCalls: 500,
+							totalDurationMs: 2750,
+							avgDurationMs: 5.5,
+							totalRowsRead: 0,
+							totalRowsWritten: 500,
+						},
+					],
+				},
+				error: undefined,
+				response: { status: 200 },
 			});
 
-			await dbCommand({ action: "analytics", databaseName: "my-database" });
+			await dbCommand({
+				action: "analytics",
+				databaseName: "my-database",
+				orgId: "org123",
+			});
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
 				"Fetching analytics for database: my-database (24h)...
@@ -285,43 +340,51 @@ describe("db command", () => {
 				1. SELECT * FROM users WHERE id = ?
 				   Calls: 5,000
 				   Avg Duration: 1.20ms
-				   Max Duration: 15.50ms
-				   Avg Rows Read: 1.0
-				   Avg Rows Written: 0.0
+				   Total Duration: 6000.00ms
+				   Rows Read: 5,000
+				   Rows Written: 0
 
 				2. INSERT INTO posts (title, content, user_id) VALUES (?, ?, ?)
 				   Calls: 500
 				   Avg Duration: 5.50ms
-				   Max Duration: 25.00ms
-				   Avg Rows Read: 0.0
-				   Avg Rows Written: 1.0
+				   Total Duration: 2750.00ms
+				   Rows Read: 0
+				   Rows Written: 500
 				"
 			`);
 		});
 
 		it("handles analytics with no insights", async () => {
-			vi.mocked(api.get).mockResolvedValueOnce({
-				period: "1h",
-				totalQueries: 0,
-				totalRowsRead: 0,
-				totalRowsWritten: 0,
-				avgQueryDurationMs: 0,
-				insights: [],
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					timeRange: "24h",
+					summary: {
+						totalQueries: 0,
+						uniqueQueries: 0,
+						totalDurationMs: 0,
+						totalRowsRead: 0,
+						totalRowsWritten: 0,
+					},
+					topQueries: [],
+				},
+				error: undefined,
+				response: { status: 200 },
 			});
 
 			await dbCommand({
 				action: "analytics",
 				databaseName: "my-database",
-				period: "1h",
+				orgId: "org123",
+				period: "24h",
 			});
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
-				"Fetching analytics for database: my-database (1h)...
+				"Fetching analytics for database: my-database (24h)...
 
 				Database Analytics
 				==================
 
-				  Period:            1h
+				  Period:            24h
 				  Total Queries:     0
 				  Total Rows Read:   0
 				  Total Rows Written: 0
@@ -331,9 +394,9 @@ describe("db command", () => {
 		});
 
 		it("requires database name", async () => {
-			await expect(dbCommand({ action: "analytics" })).rejects.toThrow(
-				"process.exit(1)",
-			);
+			await expect(
+				dbCommand({ action: "analytics", orgId: "org123" }),
+			).rejects.toThrow("process.exit(1)");
 
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
 				"Error: Database name/ID is required
@@ -341,28 +404,46 @@ describe("db command", () => {
 				Usage: ploy api db analytics <database>"
 			`);
 		});
+
+		it("requires org ID", async () => {
+			await expect(
+				dbCommand({ action: "analytics", databaseName: "my-database" }),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
+				"Error: --org is required for database operations
+
+				Usage: ploy api db analytics <database> --org <org-id>"
+			`);
+		});
 	});
 
 	describe("dbCommand - list", () => {
-		it("lists databases for a project", async () => {
-			vi.mocked(api.get).mockResolvedValueOnce([
-				{
-					id: "db001",
-					name: "production-db",
-					region: "us-east-1",
-					organizationId: "org123",
-					createdAt: "2024-01-10T08:00:00Z",
+		it("lists databases for an organization", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					databases: [
+						{
+							id: "db001",
+							name: "production-db",
+							region: "us-east-1",
+							createdAt: "2024-01-10T08:00:00Z",
+							updatedAt: "2024-01-10T08:00:00Z",
+						},
+						{
+							id: "db002",
+							name: "staging-db",
+							region: "eu-west-1",
+							createdAt: "2024-01-05T12:00:00Z",
+							updatedAt: "2024-01-05T12:00:00Z",
+						},
+					],
 				},
-				{
-					id: "db002",
-					name: "staging-db",
-					region: "eu-west-1",
-					organizationId: "org123",
-					createdAt: "2024-01-05T12:00:00Z",
-				},
-			]);
+				error: undefined,
+				response: { status: 200 },
+			});
 
-			await dbCommand({ action: "list", projectId: "proj123" });
+			await dbCommand({ action: "list", orgId: "org123" });
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
 				"
@@ -378,24 +459,28 @@ describe("db command", () => {
 		});
 
 		it("handles no databases", async () => {
-			vi.mocked(api.get).mockResolvedValueOnce([]);
+			mockClient.GET.mockResolvedValueOnce({
+				data: { databases: [] },
+				error: undefined,
+				response: { status: 200 },
+			});
 
-			await dbCommand({ action: "list", projectId: "proj123" });
+			await dbCommand({ action: "list", orgId: "org123" });
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(
 				`"No databases found."`,
 			);
 		});
 
-		it("requires project ID", async () => {
+		it("requires org ID", async () => {
 			await expect(dbCommand({ action: "list" })).rejects.toThrow(
 				"process.exit(1)",
 			);
 
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: --project is required for listing databases
+				"Error: --org is required for listing databases
 
-				Usage: ploy api db list --project <project-id>"
+				Usage: ploy api db list --org <org-id>"
 			`);
 		});
 	});

@@ -1,17 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { api, ApiClientError } from "@/lib/api-client.js";
-
 import { deploymentCommand, parseDeploymentArgs } from "./deployment.js";
 
-// Import after mocking
-
 // Mock the api-client module
+const mockClient = {
+	GET: vi.fn(),
+	POST: vi.fn(),
+};
+
 vi.mock("@/lib/api-client.js", () => ({
-	api: {
-		get: vi.fn(),
-		post: vi.fn(),
-	},
+	getApiClient: vi.fn(() => Promise.resolve(mockClient)),
 	ApiClientError: class ApiClientError extends Error {
 		status: number;
 		code?: string;
@@ -113,24 +111,32 @@ describe("deployment command", () => {
 
 	describe("deploymentCommand - view", () => {
 		it("displays deployment details", async () => {
-			vi.mocked(api.get).mockResolvedValueOnce({
-				deployment: {
-					id: "deploy123",
-					projectId: "proj456",
-					status: "success",
-					branch: "main",
-					commitSha: "abc12345678",
-					commitMessage: "feat: add new feature",
-					url: "https://example.ploy.app",
-					createdAt: "2024-01-15T10:30:00Z",
-					updatedAt: "2024-01-15T10:35:00Z",
-					project: {
-						name: "my-project",
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					deployment: {
+						id: "deploy123",
+						projectId: "proj456",
+						status: "success",
+						branch: "main",
+						commitSha: "abc12345678",
+						commitMessage: "feat: add new feature",
+						url: "https://example.ploy.app",
+						createdAt: "2024-01-15T10:30:00Z",
+						updatedAt: "2024-01-15T10:35:00Z",
+						project: {
+							id: "proj456",
+							name: "my-project",
+							deploymentUrl: "https://my-project.ploy.app",
+						},
 						repository: {
+							id: "repo123",
+							name: "my-repo",
 							fullName: "user/my-repo",
 						},
 					},
 				},
+				error: undefined,
+				response: { status: 200 },
 			});
 
 			await deploymentCommand({ action: "view", deploymentId: "deploy123" });
@@ -155,9 +161,11 @@ describe("deployment command", () => {
 		});
 
 		it("handles deployment not found error", async () => {
-			vi.mocked(api.get).mockRejectedValueOnce(
-				new ApiClientError("Deployment not found", 404),
-			);
+			mockClient.GET.mockResolvedValueOnce({
+				data: undefined,
+				error: { message: "Deployment not found" },
+				response: { status: 404 },
+			});
 
 			await expect(
 				deploymentCommand({ action: "view", deploymentId: "invalid123" }),
@@ -184,30 +192,34 @@ describe("deployment command", () => {
 
 	describe("deploymentCommand - logs", () => {
 		it("displays deployment logs", async () => {
-			vi.mocked(api.get).mockResolvedValueOnce({
-				logs: [
-					{
-						id: "log1",
-						level: "info",
-						message: "Starting build...",
-						command: "build",
-						createdAt: "2024-01-15T10:30:00Z",
-					},
-					{
-						id: "log2",
-						level: "info",
-						message: "Installing dependencies",
-						command: "npm",
-						createdAt: "2024-01-15T10:30:05Z",
-					},
-					{
-						id: "log3",
-						level: "error",
-						message: "Build failed",
-						command: null,
-						createdAt: "2024-01-15T10:30:10Z",
-					},
-				],
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					logs: [
+						{
+							id: "log1",
+							level: "info",
+							message: "Starting build...",
+							command: "build",
+							createdAt: "2024-01-15T10:30:00Z",
+						},
+						{
+							id: "log2",
+							level: "info",
+							message: "Installing dependencies",
+							command: "npm",
+							createdAt: "2024-01-15T10:30:05Z",
+						},
+						{
+							id: "log3",
+							level: "error",
+							message: "Build failed",
+							command: null,
+							createdAt: "2024-01-15T10:30:10Z",
+						},
+					],
+				},
+				error: undefined,
+				response: { status: 200 },
 			});
 
 			await deploymentCommand({ action: "logs", deploymentId: "deploy123" });
@@ -222,7 +234,11 @@ describe("deployment command", () => {
 		});
 
 		it("handles empty logs", async () => {
-			vi.mocked(api.get).mockResolvedValueOnce({ logs: [] });
+			mockClient.GET.mockResolvedValueOnce({
+				data: { logs: [] },
+				error: undefined,
+				response: { status: 200 },
+			});
 
 			await deploymentCommand({ action: "logs", deploymentId: "deploy123" });
 
@@ -236,26 +252,30 @@ describe("deployment command", () => {
 
 	describe("deploymentCommand - list", () => {
 		it("lists deployments for a project", async () => {
-			vi.mocked(api.get).mockResolvedValueOnce({
-				deployments: [
-					{
-						id: "deploy001",
-						status: "success",
-						branch: "main",
-						commitSha: "abc12345",
-						createdAt: "2024-01-15T10:30:00Z",
-					},
-					{
-						id: "deploy002",
-						status: "failure",
-						branch: "feature/test",
-						commitSha: "def67890",
-						createdAt: "2024-01-14T09:00:00Z",
-					},
-				],
-				total: 2,
-				limit: 20,
-				offset: 0,
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					deployments: [
+						{
+							id: "deploy001",
+							status: "success",
+							branch: "main",
+							commitSha: "abc12345",
+							createdAt: "2024-01-15T10:30:00Z",
+						},
+						{
+							id: "deploy002",
+							status: "failure",
+							branch: "feature/test",
+							commitSha: "def67890",
+							createdAt: "2024-01-14T09:00:00Z",
+						},
+					],
+					total: 2,
+					limit: 20,
+					offset: 0,
+				},
+				error: undefined,
+				response: { status: 200 },
 			});
 
 			await deploymentCommand({
@@ -278,11 +298,15 @@ describe("deployment command", () => {
 		});
 
 		it("handles no deployments", async () => {
-			vi.mocked(api.get).mockResolvedValueOnce({
-				deployments: [],
-				total: 0,
-				limit: 20,
-				offset: 0,
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					deployments: [],
+					total: 0,
+					limit: 20,
+					offset: 0,
+				},
+				error: undefined,
+				response: { status: 200 },
 			});
 
 			await deploymentCommand({
@@ -310,10 +334,14 @@ describe("deployment command", () => {
 
 	describe("deploymentCommand - retry", () => {
 		it("retries a deployment", async () => {
-			vi.mocked(api.post).mockResolvedValueOnce({
-				success: true,
-				message: "Deployment retry initiated",
-				newDeploymentId: "deploy456",
+			mockClient.POST.mockResolvedValueOnce({
+				data: {
+					success: true,
+					message: "Deployment retry initiated",
+					newDeploymentId: "deploy456",
+				},
+				error: undefined,
+				response: { status: 200 },
 			});
 
 			await deploymentCommand({ action: "retry", deploymentId: "deploy123" });
@@ -329,9 +357,11 @@ describe("deployment command", () => {
 		});
 
 		it("handles retry error for non-failed deployment", async () => {
-			vi.mocked(api.post).mockRejectedValueOnce(
-				new ApiClientError("Cannot retry deployment", 400),
-			);
+			mockClient.POST.mockResolvedValueOnce({
+				data: undefined,
+				error: { message: "Cannot retry deployment" },
+				response: { status: 400 },
+			});
 
 			await expect(
 				deploymentCommand({ action: "retry", deploymentId: "deploy123" }),
