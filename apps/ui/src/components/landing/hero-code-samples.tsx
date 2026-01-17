@@ -126,7 +126,7 @@ const featureSamples: FeatureSample[] = [
 
 function WorkersUI() {
 	return (
-		<div className="p-4 space-y-3 min-h-[280px]">
+		<div className="p-4 space-y-3">
 			<div className="flex items-center gap-2 text-sm">
 				<Badge className="bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400 font-mono text-xs">
 					GET
@@ -157,7 +157,7 @@ function WorkersUI() {
 
 function StaticUI() {
 	return (
-		<div className="p-4 min-h-[280px]">
+		<div className="p-4">
 			<div className="rounded-lg border border-zinc-200 dark:border-zinc-700 overflow-hidden shadow-sm">
 				<div className="bg-zinc-100 dark:bg-zinc-800 px-3 py-2 flex items-center gap-2 border-b border-zinc-200 dark:border-zinc-700">
 					<div className="flex gap-1.5">
@@ -193,7 +193,7 @@ function DbUI() {
 	];
 
 	return (
-		<div className="p-4 min-h-[280px]">
+		<div className="p-4">
 			<div className="text-xs text-zinc-500 dark:text-zinc-400 mb-2 font-mono">
 				SELECT * FROM users
 			</div>
@@ -266,7 +266,7 @@ function QueueUI() {
 	};
 
 	return (
-		<div className="p-4 min-h-[280px] space-y-2">
+		<div className="p-4 space-y-2">
 			<div className="text-xs text-zinc-500 dark:text-zinc-400 mb-3">
 				Task Queue
 			</div>
@@ -300,7 +300,7 @@ function WorkflowsUI() {
 	];
 
 	return (
-		<div className="p-4 min-h-[280px]">
+		<div className="p-4">
 			<div className="flex items-center justify-between mb-3">
 				<div className="text-xs text-zinc-500 dark:text-zinc-400">
 					Workflow: onboarding
@@ -469,7 +469,7 @@ export function HeroCodeSamples() {
 						key={sample.id}
 						onClick={() => handleTabClick(index)}
 						className={cn(
-							"relative flex-1 px-3 py-2.5 text-sm font-medium transition-colors",
+							"relative flex-1 px-3 py-2.5 text-sm font-medium transition-colors cursor-pointer",
 							"hover:bg-zinc-100 dark:hover:bg-zinc-800/50",
 							"focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-400",
 							index === activeIndex
@@ -507,9 +507,9 @@ export function HeroCodeSamples() {
 			)}
 
 			{/* Content with Slide Animation */}
-			<div className="relative overflow-hidden">
+			<div className="relative overflow-hidden h-[280px]">
 				<div
-					className="flex transition-transform duration-300 ease-in-out"
+					className="flex transition-transform duration-300 ease-in-out h-full"
 					style={{
 						transform: `translateX(-${activeIndex * 100}%)`,
 					}}
@@ -517,7 +517,7 @@ export function HeroCodeSamples() {
 					{featureSamples.map((sample) => (
 						<div
 							key={sample.id}
-							className="w-full flex-shrink-0 bg-white dark:bg-zinc-950"
+							className="w-full flex-shrink-0 bg-white dark:bg-zinc-950 h-full overflow-y-auto"
 						>
 							{devMode ? (
 								<Highlight
@@ -556,8 +556,6 @@ export function HeroCodeSamples() {
 											style={{
 												...style,
 												borderRadius: 0,
-												overflowX: "auto",
-												minHeight: "280px",
 											}}
 										>
 											{tokens.map((line, i: number) => {
