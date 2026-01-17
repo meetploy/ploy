@@ -29,7 +29,7 @@ export function AISearchBar() {
 	const [query, setQuery] = useState("");
 	const [messages, setMessages] = useState<Message[]>([]);
 	const [isLoading, setIsLoading] = useState(false);
-	const scrollAreaRef = useRef<HTMLDivElement>(null);
+	const messagesEndRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
 
 	// Keyboard shortcut to open search
@@ -59,10 +59,8 @@ export function AISearchBar() {
 
 	// Scroll to bottom when new messages arrive
 	useEffect(() => {
-		if (scrollAreaRef.current) {
-			scrollAreaRef.current.scrollTop = scrollAreaRef.current.scrollHeight;
-		}
-	}, [messages]);
+		messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+	}, [messages, isLoading]);
 
 	const handleSubmit = useCallback(
 		async (e: React.FormEvent) => {
@@ -130,8 +128,8 @@ export function AISearchBar() {
 
 			{/* AI Chat Dialog */}
 			<Dialog open={isOpen} onOpenChange={setIsOpen}>
-				<DialogContent className="sm:max-w-[600px] max-h-[80vh] flex flex-col p-0">
-					<DialogHeader className="px-6 pt-6 pb-2">
+				<DialogContent className="sm:max-w-[600px] lg:max-w-[800px] xl:max-w-[900px] h-[80vh] max-h-[800px] flex flex-col p-0">
+					<DialogHeader className="px-6 pt-6 pb-2 flex-shrink-0">
 						<DialogTitle className="flex items-center gap-2">
 							<Sparkles className="h-5 w-5 text-primary" />
 							AI Assistant
@@ -143,10 +141,7 @@ export function AISearchBar() {
 					</DialogHeader>
 
 					{/* Messages area */}
-					<ScrollArea
-						ref={scrollAreaRef}
-						className="flex-1 px-6 min-h-[300px] max-h-[400px]"
-					>
+					<ScrollArea className="flex-1 px-6 overflow-hidden">
 						{messages.length === 0 ? (
 							<div className="flex flex-col items-center justify-center h-full py-8 text-center">
 								<Bot className="h-12 w-12 text-muted-foreground mb-4" />
@@ -210,12 +205,13 @@ export function AISearchBar() {
 										</div>
 									</div>
 								)}
+								<div ref={messagesEndRef} />
 							</div>
 						)}
 					</ScrollArea>
 
 					{/* Input area */}
-					<div className="border-t p-4">
+					<div className="border-t p-4 flex-shrink-0">
 						{messages.length > 0 && (
 							<div className="flex justify-end mb-2">
 								<Button

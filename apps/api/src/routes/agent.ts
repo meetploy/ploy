@@ -39,7 +39,11 @@ function getOpenAI(): OpenAI {
 }
 
 // System prompt for the AI agent
-const SYSTEM_PROMPT = `You are a helpful AI assistant for Ploy, a serverless deployment platform. You help users understand their deployments, analyze logs, troubleshoot issues, and get insights about their projects.
+function getSystemPrompt(organizationId: string): string {
+	return `You are a helpful AI assistant for Ploy, a serverless deployment platform. You help users understand their deployments, analyze logs, troubleshoot issues, and get insights about their projects.
+
+IMPORTANT: The user is currently viewing organization ID: ${organizationId}
+Always use this organization ID when calling tools that require an organizationId parameter. Do not ask the user for their organization ID.
 
 You have access to the following tools to query the Ploy platform:
 - list_projects: List all projects in an organization
@@ -58,6 +62,7 @@ When users ask questions:
 5. Format your responses in a readable way using markdown when appropriate
 
 Always be helpful and proactive in suggesting relevant information the user might want to know.`;
+}
 
 // Convert our tool definitions to OpenAI format
 function toOpenAITool(tool: {
@@ -242,7 +247,7 @@ agent.openapi(chatRoute, async (c) => {
 
 	// Build conversation messages
 	const messages: ChatCompletionMessageParam[] = [
-		{ role: "system", content: SYSTEM_PROMPT },
+		{ role: "system", content: getSystemPrompt(organizationId) },
 		...conversationHistory.map((msg) => ({
 			role: msg.role as "user" | "assistant",
 			content: msg.content,
@@ -281,7 +286,11 @@ agent.openapi(chatRoute, async (c) => {
 			});
 
 			// Add assistant message with tool calls
-			messages.push(assistantMessage);
+			// Note: content can be null when there are tool_calls, but some APIs require a string
+			messages.push({
+				...assistantMessage,
+				content: assistantMessage.content ?? "",
+			});
 
 			// Execute each tool call
 			for (const toolCall of assistantMessage.tool_calls) {
