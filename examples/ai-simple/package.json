@@ -5,7 +5,7 @@
 	"type": "module",
 	"main": "src/index.ts",
 	"scripts": {
-		"build": "tsc --noEmit && wrangler build",
+		"build": "tsc --noEmit && node ./node_modules/@meetploy/cli/dist/index.js build",
 		"types": "ploy types"
 	},
 	"dependencies": {
