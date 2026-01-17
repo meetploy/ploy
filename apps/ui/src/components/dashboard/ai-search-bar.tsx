@@ -1,6 +1,7 @@
 "use client";
 
 import { Bot, Loader2, Search, Send, Sparkles, X } from "lucide-react";
+import Markdown from "markdown-to-jsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/lib/components/button";
@@ -17,9 +18,44 @@ import { useDashboardContext } from "@/lib/dashboard-context";
 import { useFetchClient } from "@/lib/fetch-client";
 import { cn } from "@/lib/utils";
 
+import { AIToolResultRenderer } from "./ai-components";
+
+// Compact markdown options for chat messages
+const chatMarkdownOptions = {
+	overrides: {
+		h1: { props: { className: "text-base font-bold mt-2 mb-1" } },
+		h2: { props: { className: "text-sm font-semibold mt-2 mb-1" } },
+		h3: { props: { className: "text-sm font-medium mt-1 mb-1" } },
+		p: { props: { className: "mb-2 last:mb-0" } },
+		ul: { props: { className: "list-disc list-inside space-y-1 mb-2" } },
+		ol: { props: { className: "list-decimal list-inside space-y-1 mb-2" } },
+		li: { props: { className: "text-sm" } },
+		strong: { props: { className: "font-semibold" } },
+		code: {
+			props: {
+				className: "bg-background/50 px-1 py-0.5 rounded text-xs font-mono",
+			},
+		},
+		pre: {
+			props: {
+				className:
+					"bg-background/50 p-2 rounded text-xs font-mono overflow-x-auto my-2",
+			},
+		},
+		a: { props: { className: "text-primary underline hover:no-underline" } },
+	},
+};
+
+interface ToolCallResult {
+	name: string;
+	arguments: Record<string, unknown>;
+	result?: unknown;
+}
+
 interface Message {
 	role: "user" | "assistant";
 	content: string;
+	toolCalls?: ToolCallResult[];
 }
 
 export function AISearchBar() {
@@ -90,6 +126,7 @@ export function AISearchBar() {
 				const assistantMessage: Message = {
 					role: "assistant",
 					content: response.data.response || "I could not generate a response.",
+					toolCalls: response.data.toolCalls,
 				};
 				setMessages((prev) => [...prev, assistantMessage]);
 			} catch (error) {
@@ -183,15 +220,24 @@ export function AISearchBar() {
 										)}
 										<div
 											className={cn(
-												"rounded-lg px-4 py-2 max-w-[80%] text-sm",
+												"rounded-lg px-4 py-2 max-w-[85%] text-sm",
 												message.role === "user"
 													? "bg-primary text-primary-foreground"
 													: "bg-muted",
 											)}
 										>
-											<div className="whitespace-pre-wrap">
-												{message.content}
-											</div>
+											{message.role === "assistant" ? (
+												<Markdown options={chatMarkdownOptions}>
+													{message.content}
+												</Markdown>
+											) : (
+												<div className="whitespace-pre-wrap">
+													{message.content}
+												</div>
+											)}
+											{message.toolCalls?.map((tc, i) => (
+												<AIToolResultRenderer key={i} toolCall={tc} />
+											))}
 										</div>
 									</div>
 								))}
