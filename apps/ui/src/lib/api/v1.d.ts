@@ -1872,6 +1872,7 @@ export interface paths {
                                 commitSha: string;
                                 commitMessage: string | null;
                                 branch: string;
+                                sanitizedBranch: string;
                                 prNumber: number | null;
                                 /** @enum {string} */
                                 status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure" | "timeout";
@@ -1950,6 +1951,7 @@ export interface paths {
                                 commitSha: string;
                                 commitMessage: string | null;
                                 branch: string;
+                                sanitizedBranch: string;
                                 prNumber: number | null;
                                 /** @enum {string} */
                                 status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure" | "timeout";
@@ -2032,6 +2034,7 @@ export interface paths {
                                 commitSha: string;
                                 commitMessage: string | null;
                                 branch: string;
+                                sanitizedBranch: string;
                                 prNumber: number | null;
                                 /** @enum {string} */
                                 status: "pending" | "syncing" | "building" | "uploading" | "success" | "failure" | "timeout";
