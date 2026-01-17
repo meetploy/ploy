@@ -157,10 +157,6 @@ export function NewProjectDialog({
 				description: `${newRepoData.name} has been created${selectedTemplate ? ` with ${selectedTemplate} template` : ""}.`,
 			});
 
-			if (repoResult.install_app_url) {
-				window.open(repoResult.install_app_url, "_blank");
-			}
-
 			if (repoResult) {
 				const projectResult = await createProjectMutation.mutateAsync({
 					body: {
