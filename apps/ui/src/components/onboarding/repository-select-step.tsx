@@ -20,6 +20,8 @@ import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
+import type { TemplateType } from "@/components/repository/repository-selector";
+
 interface Repository {
 	id: number;
 	name: string;
@@ -65,15 +67,20 @@ export function RepositorySelectStep() {
 		"/user/me/complete-onboarding",
 	);
 
-	const handleRepositoryCreate = async (repo: Repository) => {
+	const handleRepositoryCreate = async (
+		repo: Repository,
+		template: TemplateType,
+	) => {
 		posthog.capture("repository_created", {
 			context: "onboarding",
 			repository_name: repo.name,
 			private: repo.private,
+			template,
 		});
 
 		setSelectedRepository(repo);
 
+		// Auto-select "dynamic" kind for templates, as they are app templates
 		setTimeout(() => {
 			handleSelectRepository(repo, "dynamic");
 		}, 500);

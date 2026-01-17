@@ -1,0 +1,18 @@
+{
+	"name": "@ploy/template-worker",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"main": "src/index.ts",
+	"scripts": {
+		"build": "ploy build",
+		"dev": "ploy dev"
+	},
+	"dependencies": {
+		"@meetploy/types": "latest"
+	},
+	"devDependencies": {
+		"@meetploy/cli": "^1.7.0",
+		"typescript": "5.7.2"
+	}
+}

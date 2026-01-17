@@ -2343,6 +2343,8 @@ export interface paths {
                         description?: string;
                         /** @default false */
                         private?: boolean;
+                        /** @enum {string} */
+                        template?: "nextjs" | "worker";
                     };
                 };
             };
@@ -2377,7 +2379,6 @@ export interface paths {
                             syncEnabled: boolean;
                             lastSyncAt: string | null;
                             github_url: string;
-                            install_app_url: string;
                         };
                     };
                 };

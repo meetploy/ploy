@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { Octokit } from "@octokit/rest";
 import { z } from "zod";
 
+import { getTemplateFiles, isValidTemplate } from "@/lib/templates.js";
+
 import {
 	and,
 	db,
@@ -12,6 +14,7 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
+import type { TemplateType } from "@/lib/templates.js";
 import type { ServerTypes } from "@/vars.js";
 
 export const github = new OpenAPIHono<ServerTypes>();
@@ -143,6 +146,7 @@ const createRepoSchema = z.object({
 	name: z.string().min(1),
 	description: z.string().optional(),
 	private: z.boolean().default(false),
+	template: z.enum(["nextjs", "worker"]).optional(),
 });
 
 const createGithubRepository = createRoute({
@@ -184,7 +188,6 @@ const createGithubRepository = createRoute({
 						syncEnabled: z.boolean(),
 						lastSyncAt: z.string().nullable(),
 						github_url: z.string(),
-						install_app_url: z.string(),
 					}),
 				},
 			},
@@ -235,11 +238,94 @@ github.openapi(createGithubRepository, async (c) => {
 			auto_init: true,
 		});
 
-		// Install the GitHub app on the new repository
-		const githubAppName = process.env.GITHUB_APP_NAME || "ploy-test";
+		// Push template files if a template is specified
+		if (validatedData.template && isValidTemplate(validatedData.template)) {
+			try {
+				const templateFiles = getTemplateFiles(
+					validatedData.template as TemplateType,
+				);
 
-		// Create initial .mdx file
-		const initialContent = `---
+				logger.info("Pushing template files to repository", {
+					repository: repo.full_name,
+					template: validatedData.template,
+					fileCount: templateFiles.length,
+				});
+
+				// Get the default branch's latest commit SHA
+				const { data: refData } = await octokit.rest.git.getRef({
+					owner: repo.owner.login,
+					repo: repo.name,
+					ref: `heads/${repo.default_branch}`,
+				});
+				const latestCommitSha = refData.object.sha;
+
+				// Get the tree SHA from the latest commit
+				const { data: commitData } = await octokit.rest.git.getCommit({
+					owner: repo.owner.login,
+					repo: repo.name,
+					commit_sha: latestCommitSha,
+				});
+				const baseTreeSha = commitData.tree.sha;
+
+				// Create blobs for all template files
+				const treeItems = await Promise.all(
+					templateFiles.map(async (file) => {
+						const { data: blob } = await octokit.rest.git.createBlob({
+							owner: repo.owner.login,
+							repo: repo.name,
+							content: Buffer.from(file.content).toString("base64"),
+							encoding: "base64",
+						});
+						return {
+							path: file.path,
+							mode: "100644" as const,
+							type: "blob" as const,
+							sha: blob.sha,
+						};
+					}),
+				);
+
+				// Create a new tree with all template files
+				const { data: newTree } = await octokit.rest.git.createTree({
+					owner: repo.owner.login,
+					repo: repo.name,
+					base_tree: baseTreeSha,
+					tree: treeItems,
+				});
+
+				// Create a commit with all the files
+				const { data: newCommit } = await octokit.rest.git.createCommit({
+					owner: repo.owner.login,
+					repo: repo.name,
+					message: `Initialize ${validatedData.template} template`,
+					tree: newTree.sha,
+					parents: [latestCommitSha],
+				});
+
+				// Update the reference to point to the new commit
+				await octokit.rest.git.updateRef({
+					owner: repo.owner.login,
+					repo: repo.name,
+					ref: `heads/${repo.default_branch}`,
+					sha: newCommit.sha,
+				});
+
+				logger.info("Template files pushed successfully", {
+					repository: repo.full_name,
+					template: validatedData.template,
+					commitSha: newCommit.sha,
+				});
+			} catch (templateError) {
+				logger.error("Failed to push template files", {
+					repository: repo.full_name,
+					template: validatedData.template,
+					error: templateError,
+				});
+				// Continue - the repo was created, just without template files
+			}
+		} else {
+			// No template specified - create initial .mdx file (legacy behavior)
+			const initialContent = `---
 title: Welcome
 description: Welcome to the documentation
 ---
@@ -255,20 +341,21 @@ This is automatically generated documentation for your repository. You can edit 
 Start by editing this file or adding new .mdx files to your repository. Your documentation will be automatically synced with Ploy whenever you push changes.
 `;
 
-		try {
-			await octokit.rest.repos.createOrUpdateFileContents({
-				owner: repo.owner.login,
-				repo: repo.name,
-				path: "index.mdx",
-				message: "Add initial documentation",
-				content: Buffer.from(initialContent).toString("base64"),
-			});
-		} catch (fileError) {
-			// Non-critical error if we can't create the initial file
-			logger.warn("Failed to create initial .mdx file", {
-				repository: repo.full_name,
-				error: fileError,
-			});
+			try {
+				await octokit.rest.repos.createOrUpdateFileContents({
+					owner: repo.owner.login,
+					repo: repo.name,
+					path: "index.mdx",
+					message: "Add initial documentation",
+					content: Buffer.from(initialContent).toString("base64"),
+				});
+			} catch (fileError) {
+				// Non-critical error if we can't create the initial file
+				logger.warn("Failed to create initial .mdx file", {
+					repository: repo.full_name,
+					error: fileError,
+				});
+			}
 		}
 
 		// Store repository in our database
@@ -294,6 +381,10 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 		const [newRepo] = await db
 			.insert(tables.repository)
 			.values(repositoryData)
+			.onConflictDoUpdate({
+				target: tables.repository.githubId,
+				set: repositoryData,
+			})
 			.returning();
 
 		// Note: Deployment will be triggered when a project is created for this repository
@@ -313,7 +404,6 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 				pushedAt: newRepo.pushedAt?.toISOString() || null,
 				lastSyncAt: newRepo.lastSyncAt?.toISOString() || null,
 				github_url: repo.html_url,
-				install_app_url: `https://github.com/apps/${githubAppName}/installations/new?target_id=${repo.id}`,
 			},
 			201,
 		);
