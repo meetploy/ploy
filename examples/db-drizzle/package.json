@@ -5,9 +5,8 @@
 	"type": "module",
 	"main": "index.ts",
 	"scripts": {
-		"build": "tsc --noEmit && pnpm exec ploy build",
-		"dev": "pnpm exec ploy dev",
-		"types": "pnpm exec ploy types -o env.d.ts"
+		"build": "tsc --noEmit && wrangler build",
+		"types": "ploy types -o env.d.ts"
 	},
 	"dependencies": {
 		"@meetploy/cli": "workspace:*",
