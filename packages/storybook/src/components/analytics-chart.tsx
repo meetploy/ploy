@@ -101,7 +101,7 @@ export function AnalyticsChart({
 							}}
 						/>
 						<Line
-							type="monotone"
+							type="linear"
 							dataKey="value"
 							stroke={color}
 							strokeWidth={2}

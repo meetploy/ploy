@@ -2,7 +2,11 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { getTimeThreshold } from "@/lib/time.js";
+import {
+	fillTimeSeriesWithZeros,
+	generateHourlyBuckets,
+	getTimeThreshold,
+} from "@/lib/time.js";
 
 import { db, ProjectStatus } from "@meetploy/db";
 
@@ -236,8 +240,13 @@ orgAnalyticsRoutes.openapi(getOrgTimeSeriesRoute, async (c) => {
 
 	const projectIds = await verifyOrgAccessAndGetProjects(user.id, orgId);
 
+	// Generate all hourly buckets for the time range
+	const buckets = generateHourlyBuckets(timeRange);
+
 	if (projectIds.length === 0) {
-		return c.json({ data: [] });
+		// Return empty time series with all buckets filled with zeros
+		const data = buckets.map((timestamp) => ({ timestamp, value: 0 }));
+		return c.json({ data });
 	}
 
 	const threshold = getTimeThreshold(timeRange);
@@ -289,9 +298,8 @@ orgAnalyticsRoutes.openapi(getOrgTimeSeriesRoute, async (c) => {
 		}
 	}
 
-	const data = Array.from(hourlyMap.values()).sort(
-		(a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
-	);
+	// Fill missing buckets with zeros
+	const data = fillTimeSeriesWithZeros(buckets, hourlyMap);
 
 	return c.json({ data });
 });
