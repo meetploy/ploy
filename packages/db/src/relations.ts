@@ -247,10 +247,20 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.database.id,
 			to: r.queryInsightsAggregate.databaseId,
 		}),
+		queryPlanSamples: r.many.queryPlanSample({
+			from: r.database.id,
+			to: r.queryPlanSample.databaseId,
+		}),
 	},
 	queryInsightsAggregate: {
 		database: r.one.database({
 			from: r.queryInsightsAggregate.databaseId,
+			to: r.database.id,
+		}),
+	},
+	queryPlanSample: {
+		database: r.one.database({
+			from: r.queryPlanSample.databaseId,
 			to: r.database.id,
 		}),
 	},

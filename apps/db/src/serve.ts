@@ -52,6 +52,7 @@ function shouldSampleQuery(): boolean {
 interface QueryInsightsData {
 	query: string;
 	durationMs: number;
+	queryPlan?: string;
 }
 
 async function logDBUsage(
@@ -72,6 +73,9 @@ async function logDBUsage(
 			enhancedMetadata.queryHash = hashQuery(normalizedQuery);
 			enhancedMetadata.queryText = normalizedQuery;
 			enhancedMetadata.durationMs = queryInsights.durationMs;
+			if (queryInsights.queryPlan) {
+				enhancedMetadata.queryPlan = queryInsights.queryPlan;
+			}
 		}
 
 		await db.insert(tables.dbUsageLog).values({
@@ -136,7 +140,38 @@ interface DBResult<T = unknown> {
 		duration: number;
 		rows_read: number;
 		rows_written: number;
+		query_plan?: string;
 	};
+}
+
+// Query plan sampling rate (separate from insights sampling, lower rate for plans)
+const QUERY_PLAN_SAMPLE_RATE = parseFloat(
+	process.env.QUERY_PLAN_SAMPLE_RATE || "0.1",
+);
+
+function shouldSampleQueryPlan(): boolean {
+	return Math.random() < QUERY_PLAN_SAMPLE_RATE;
+}
+
+function getQueryPlan(
+	sqliteDb: Database.Database,
+	query: string,
+	params?: unknown[],
+): string | undefined {
+	try {
+		const explainQuery = `EXPLAIN QUERY PLAN ${query}`;
+		const stmt = sqliteDb.prepare(explainQuery);
+		const planRows = stmt.all(...(params || [])) as Array<{
+			id: number;
+			parent: number;
+			notused: number;
+			detail: string;
+		}>;
+		return planRows.map((row) => row.detail).join("\n");
+	} catch {
+		// If EXPLAIN fails (e.g., for DDL statements), return undefined
+		return undefined;
+	}
 }
 
 const dbCache = new Map<string, Database.Database>();
@@ -179,6 +214,7 @@ function executeQuery(
 	sqliteDb: Database.Database,
 	query: string,
 	params?: unknown[],
+	captureQueryPlan = false,
 ): DBResult {
 	const startTime = performance.now();
 	const stmt = sqliteDb.prepare(query);
@@ -203,6 +239,16 @@ function executeQuery(
 
 	const duration = performance.now() - startTime;
 
+	// Capture query plan if requested (for SELECT queries only, skip PRAGMA and EXPLAIN)
+	let queryPlan: string | undefined;
+	if (
+		captureQueryPlan &&
+		trimmedQuery.startsWith("SELECT") &&
+		!trimmedQuery.startsWith("EXPLAIN")
+	) {
+		queryPlan = getQueryPlan(sqliteDb, query, params);
+	}
+
 	return {
 		results: result,
 		success: true,
@@ -210,6 +256,7 @@ function executeQuery(
 			duration,
 			rows_read: rowsRead,
 			rows_written: rowsWritten,
+			query_plan: queryPlan,
 		},
 	};
 }
@@ -223,7 +270,16 @@ app.post("/", async (c) => {
 
 		switch (req.method) {
 			case "prepare": {
-				const result = executeQuery(sqliteDb, req.query!, req.params);
+				// Decide whether to capture query plan for this request
+				const captureQueryPlan = Boolean(
+					req.organizationId && shouldSampleQueryPlan(),
+				);
+				const result = executeQuery(
+					sqliteDb,
+					req.query!,
+					req.params,
+					captureQueryPlan,
+				);
 
 				// Log usage if organizationId is provided (production queries)
 				if (req.organizationId && result.success) {
@@ -233,7 +289,11 @@ app.post("/", async (c) => {
 						result.meta.rows_read,
 						result.meta.rows_written,
 						{ method: "prepare", queryType: getQueryType(req.query!) },
-						{ query: req.query!, durationMs: result.meta.duration },
+						{
+							query: req.query!,
+							durationMs: result.meta.duration,
+							queryPlan: result.meta.query_plan,
+						},
 					);
 				}
 
