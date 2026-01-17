@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 
 import { Button } from "@/lib/components/button";
 
+import { AISearchBar } from "./ai-search-bar";
 import { ProjectSwitcher } from "./project-switcher";
 
 import type { Organization, Project } from "@/lib/types";
@@ -50,7 +51,9 @@ export function TopBar({
 					onProjectCreated={onProjectCreated}
 				/>
 			)}
-			<div className="ml-auto" />
+			<div className="ml-auto flex items-center gap-4">
+				<AISearchBar />
+			</div>
 		</header>
 	);
 }
