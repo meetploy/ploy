@@ -78,7 +78,7 @@ export async function getAuthToken(): Promise<string | undefined> {
 			const expiresAt = new Date(config.auth.expiresAt);
 			if (expiresAt <= new Date()) {
 				console.warn(
-					"Warning: Stored access token has expired. Please run 'ploy login' again.",
+					"Warning: Stored access token has expired. Please run 'ploy auth login' again.",
 				);
 				// Auto-clear expired token to avoid repeated warnings
 				await clearAuthToken();

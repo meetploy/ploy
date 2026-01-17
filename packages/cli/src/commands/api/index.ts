@@ -32,7 +32,9 @@ export function printApiHelp() {
 	console.log("  -h, --help  Show this help message");
 	console.log("");
 	console.log("Authentication:");
-	console.log("  Run 'ploy login' to authenticate via browser (recommended)");
+	console.log(
+		"  Run 'ploy auth login' to authenticate via browser (recommended)",
+	);
 	console.log("");
 	console.log("  Or set environment variables:");
 	console.log("    PLOY_API_TOKEN  Your Ploy API token");

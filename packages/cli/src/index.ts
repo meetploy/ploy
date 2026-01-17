@@ -5,9 +5,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { apiCommand, parseApiArgs } from "./commands/api/index.js";
+import { authCommand, parseAuthArgs } from "./commands/auth/index.js";
 import { buildCommand, parseBuildArgs } from "./commands/build.js";
-import { loginCommand, parseLoginArgs } from "./commands/login.js";
-import { logoutCommand, parseLogoutArgs } from "./commands/logout.js";
 import { typesCommand, parseTypesArgs } from "./commands/types.js";
 
 const args = process.argv.slice(2);
@@ -17,10 +16,9 @@ if (!command) {
 	console.error("Usage: ploy <command>");
 	console.error("\nAvailable commands:");
 	console.error("  api     Interact with the Ploy API");
+	console.error("  auth    Manage authentication (login, logout)");
 	console.error("  build   Build your Ploy project");
 	console.error("  dev     Start development server");
-	console.error("  login   Authenticate with Ploy");
-	console.error("  logout  Log out from Ploy");
 	console.error("  types   Generate TypeScript types from ploy.yaml");
 	process.exit(1);
 }
@@ -239,20 +237,16 @@ if (command === "dev") {
 } else if (command === "api") {
 	const options = parseApiArgs(args.slice(1));
 	await apiCommand(options);
-} else if (command === "login") {
-	const options = parseLoginArgs(args.slice(1));
-	await loginCommand(options);
-} else if (command === "logout") {
-	parseLogoutArgs(args.slice(1));
-	await logoutCommand();
+} else if (command === "auth") {
+	const options = parseAuthArgs(args.slice(1));
+	await authCommand(options);
 } else {
 	console.error(`Unknown command: ${command}`);
 	console.error("\nAvailable commands:");
 	console.error("  api     Interact with the Ploy API");
+	console.error("  auth    Manage authentication (login, logout)");
 	console.error("  build   Build your Ploy project");
 	console.error("  dev     Start development server");
-	console.error("  login   Authenticate with Ploy");
-	console.error("  logout  Log out from Ploy");
 	console.error("  types   Generate TypeScript types from ploy.yaml");
 
 	process.exit(1);

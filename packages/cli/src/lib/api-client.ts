@@ -41,7 +41,7 @@ async function getAuthToken(): Promise<string> {
 		console.error("");
 		console.error("Please authenticate using one of the following methods:");
 		console.error("");
-		console.error("  1. Run 'ploy login' to authenticate via browser");
+		console.error("  1. Run 'ploy auth login' to authenticate via browser");
 		console.error("");
 		console.error("  2. Set an environment variable:");
 		console.error("     PLOY_API_TOKEN - Your Ploy API token");
