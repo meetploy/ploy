@@ -986,6 +986,9 @@ importers:
       '@meetploy/types':
         specifier: workspace:*
         version: link:../../packages/types
+      '@steebchen/id':
+        specifier: 1.3.0
+        version: 1.3.0
     devDependencies:
       typescript:
         specifier: 5.9.2

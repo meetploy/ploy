@@ -10,7 +10,8 @@
 	},
 	"dependencies": {
 		"@meetploy/cli": "workspace:*",
-		"@meetploy/types": "workspace:*"
+		"@meetploy/types": "workspace:*",
+		"@steebchen/id": "1.3.0"
 	},
 	"devDependencies": {
 		"typescript": "5.9.2",
