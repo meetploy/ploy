@@ -188,7 +188,6 @@ const createGithubRepository = createRoute({
 						syncEnabled: z.boolean(),
 						lastSyncAt: z.string().nullable(),
 						github_url: z.string(),
-						install_app_url: z.string(),
 					}),
 				},
 			},
@@ -238,9 +237,6 @@ github.openapi(createGithubRepository, async (c) => {
 			private: validatedData.private,
 			auto_init: true,
 		});
-
-		// Install the GitHub app on the new repository
-		const githubAppName = process.env.GITHUB_APP_NAME || "ploy-test";
 
 		// Push template files if a template is specified
 		if (validatedData.template && isValidTemplate(validatedData.template)) {
@@ -385,6 +381,10 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 		const [newRepo] = await db
 			.insert(tables.repository)
 			.values(repositoryData)
+			.onConflictDoUpdate({
+				target: tables.repository.githubId,
+				set: repositoryData,
+			})
 			.returning();
 
 		// Note: Deployment will be triggered when a project is created for this repository
@@ -404,7 +404,6 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 				pushedAt: newRepo.pushedAt?.toISOString() || null,
 				lastSyncAt: newRepo.lastSyncAt?.toISOString() || null,
 				github_url: repo.html_url,
-				install_app_url: `https://github.com/apps/${githubAppName}/installations/new?target_id=${repo.id}`,
 			},
 			201,
 		);

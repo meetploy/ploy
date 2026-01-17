@@ -20,9 +20,6 @@ const IGNORED_PATTERNS = [
 	".wrangler",
 	"dist",
 	".pnpm-store",
-	"package-lock.json",
-	"pnpm-lock.yaml",
-	"yarn.lock",
 ];
 
 function shouldIgnore(filePath: string): boolean {
