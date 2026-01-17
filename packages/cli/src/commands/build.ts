@@ -16,6 +16,7 @@ interface BuildCommandOptions {
 }
 
 interface WranglerConfig {
+	name?: string;
 	main?: string;
 	compatibility_date?: string;
 	compatibility_flags?: string[];
@@ -78,6 +79,8 @@ function runWranglerBuild(
 
 		const wranglerConfig: WranglerConfig = {
 			...existingConfig,
+			// Wrangler requires a name, use placeholder since ploy build doesn't deploy
+			name: existingConfig.name || "ploy-build",
 			main: relativeEntrypoint,
 			// Use compatibility date from config, or from existing wrangler config, or default
 			compatibility_date:
