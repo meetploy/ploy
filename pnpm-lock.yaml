@@ -740,9 +740,6 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.59.2
 
   examples/ai-simple:
     dependencies:
@@ -756,9 +753,6 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.59.2
 
   examples/db-drizzle:
     dependencies:
@@ -770,14 +764,11 @@ importers:
         version: link:../../packages/types
       drizzle-orm:
         specifier: ^0.38.3
-        version: 0.38.4(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(@types/react@19.1.13)(better-sqlite3@11.10.0)(kysely@0.27.6)(pg@8.16.3)(react@19.2.1)
+        version: 0.38.4(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(@types/react@19.1.13)(better-sqlite3@11.10.0)(kysely@0.27.6)(pg@8.16.3)(react@19.2.1)
     devDependencies:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.59.2
 
   examples/db-simple:
     dependencies:
@@ -791,9 +782,6 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.59.2
 
   examples/next-fumadocs:
     dependencies:
@@ -846,9 +834,6 @@ importers:
       typescript:
         specifier: 5.8.3
         version: 5.8.3
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.59.2
 
   examples/nextjs-db:
     dependencies:
@@ -895,9 +880,6 @@ importers:
       typescript:
         specifier: 5.8.3
         version: 5.8.3
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.59.2
 
   examples/queue-simple:
     dependencies:
@@ -911,9 +893,6 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.59.2
 
   examples/start-complete:
     dependencies:
@@ -933,9 +912,6 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.59.2
 
   examples/vite-static:
     dependencies:
@@ -999,9 +975,6 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.59.2
 
   examples/workflow-simple:
     dependencies:
@@ -1015,9 +988,6 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.59.2
 
   packages/cache:
     dependencies:
@@ -21559,8 +21529,9 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  drizzle-orm@0.38.4(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(@types/react@19.1.13)(better-sqlite3@11.10.0)(kysely@0.27.6)(pg@8.16.3)(react@19.2.1):
+  drizzle-orm@0.38.4(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(@types/react@19.1.13)(better-sqlite3@11.10.0)(kysely@0.27.6)(pg@8.16.3)(react@19.2.1):
     optionalDependencies:
+      '@cloudflare/workers-types': 4.20251221.0
       '@opentelemetry/api': 1.9.0
       '@types/better-sqlite3': 7.6.13
       '@types/pg': 8.15.5
