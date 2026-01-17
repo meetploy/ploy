@@ -36,13 +36,26 @@ interface DeploymentLog {
 	createdAt: string;
 }
 
+// API response wrappers
+interface DeploymentResponse {
+	deployment: Deployment;
+}
+
+interface DeploymentsListResponse {
+	deployments: Deployment[];
+	total: number;
+	limit: number;
+	offset: number;
+}
+
 interface DeploymentLogsResponse {
 	logs: DeploymentLog[];
 }
 
 interface RetryDeploymentResponse {
-	deployment: Deployment;
+	success: boolean;
 	message: string;
+	newDeploymentId: string;
 }
 
 export interface DeploymentCommandOptions {
@@ -160,14 +173,8 @@ async function retryDeployment(deploymentId: string): Promise<void> {
 		console.log("");
 		console.log("Deployment retry initiated successfully");
 		console.log("");
-		console.log(`  New Deployment ID: ${response.deployment.id}`);
-		console.log(`  Status: ${response.deployment.status}`);
-		if (response.deployment.branch) {
-			console.log(`  Branch: ${response.deployment.branch}`);
-		}
-		if (response.deployment.url) {
-			console.log(`  URL: ${response.deployment.url}`);
-		}
+		console.log(`  New Deployment ID: ${response.newDeploymentId}`);
+		console.log(`  Message: ${response.message}`);
 	} catch (error) {
 		if (error instanceof ApiClientError) {
 			console.error(`Error: ${error.message}`);
@@ -227,9 +234,10 @@ async function viewDeployment(
 	_options: DeploymentCommandOptions,
 ): Promise<void> {
 	try {
-		const deployment = await api.get<Deployment>(
+		const response = await api.get<DeploymentResponse>(
 			`/deployments/${deploymentId}`,
 		);
+		const deployment = response.deployment;
 
 		console.log("");
 		console.log("Deployment Details");
@@ -298,7 +306,11 @@ async function listDeployments(
 			params.branch = options.branch;
 		}
 
-		const deployments = await api.get<Deployment[]>("/deployments", params);
+		const response = await api.get<DeploymentsListResponse>(
+			"/deployments",
+			params,
+		);
+		const deployments = response.deployments;
 
 		if (!deployments || deployments.length === 0) {
 			console.log("No deployments found.");
