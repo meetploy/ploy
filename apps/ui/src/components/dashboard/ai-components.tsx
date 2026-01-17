@@ -1,0 +1,327 @@
+"use client";
+
+import {
+	Activity,
+	AlertTriangle,
+	CheckCircle2,
+	Clock,
+	ExternalLink,
+	Folder,
+	GitBranch,
+	Rocket,
+	XCircle,
+} from "lucide-react";
+
+import { AnalyticsMetricCard } from "@/components/analytics";
+import { Badge } from "@/lib/components/badge";
+import {
+	Card,
+	CardContent,
+	CardHeader,
+	CardTitle,
+} from "@/lib/components/card";
+import { cn } from "@/lib/utils";
+
+// Types for tool results
+interface AnalyticsData {
+	timeRange: string;
+	projects?: Array<{ id: string; name: string }>;
+	deployments: {
+		total: number;
+		successful: number;
+		failed: number;
+		pending: number;
+	};
+	requests: {
+		total: number;
+		averageLatency: number;
+		errorRate: number;
+	};
+	logs: {
+		total: number;
+		errors: number;
+		warnings: number;
+	};
+}
+
+interface DeploymentItem {
+	id: string;
+	projectId: string;
+	status: string;
+	commitSha: string | null;
+	commitMessage: string | null;
+	branch: string | null;
+	url: string | null;
+	errorMessage: string | null;
+	createdAt: string;
+	completedAt: string | null;
+}
+
+interface DeploymentsData {
+	deployments: DeploymentItem[];
+	total: number;
+}
+
+interface ProjectItem {
+	id: string;
+	name: string;
+	description: string | null;
+	status: string;
+	kind: string;
+	visibility: string;
+	deploymentUrl: string | null;
+	repository: {
+		id: string;
+		name: string;
+		fullName: string;
+	} | null;
+	createdAt: string;
+	updatedAt: string;
+}
+
+interface ProjectsData {
+	projects: ProjectItem[];
+	total: number;
+}
+
+interface ToolCall {
+	name: string;
+	arguments: Record<string, unknown>;
+	result?: unknown;
+}
+
+// Main dispatcher component
+export function AIToolResultRenderer({ toolCall }: { toolCall: ToolCall }) {
+	if (!toolCall.result) {
+		return null;
+	}
+
+	switch (toolCall.name) {
+		case "get_analytics":
+			return <AnalyticsResult data={toolCall.result as AnalyticsData} />;
+		case "list_deployments":
+			return <DeploymentsResult data={toolCall.result as DeploymentsData} />;
+		case "list_projects":
+			return <ProjectsResult data={toolCall.result as ProjectsData} />;
+		default:
+			return null;
+	}
+}
+
+// Analytics Result Component
+function AnalyticsResult({ data }: { data: AnalyticsData }) {
+	const successRate =
+		data.deployments.total > 0
+			? Math.round((data.deployments.successful / data.deployments.total) * 100)
+			: 0;
+
+	return (
+		<div className="mt-3 space-y-3">
+			<div className="text-xs text-muted-foreground">
+				Analytics for {data.timeRange}
+			</div>
+			<div className="grid grid-cols-2 gap-2">
+				<AnalyticsMetricCard
+					title="Deployments"
+					value={data.deployments.total}
+					icon={Rocket}
+					iconColor="text-blue-500"
+					className="py-2"
+				/>
+				<AnalyticsMetricCard
+					title="Success Rate"
+					value={`${successRate}%`}
+					icon={CheckCircle2}
+					iconColor={successRate >= 90 ? "text-green-500" : "text-yellow-500"}
+					className="py-2"
+				/>
+				<AnalyticsMetricCard
+					title="Requests"
+					value={data.requests.total.toLocaleString()}
+					icon={Activity}
+					iconColor="text-purple-500"
+					className="py-2"
+				/>
+				<AnalyticsMetricCard
+					title="Errors"
+					value={data.logs.errors}
+					icon={AlertTriangle}
+					iconColor={data.logs.errors > 0 ? "text-red-500" : "text-green-500"}
+					className="py-2"
+				/>
+			</div>
+			{data.deployments.failed > 0 && (
+				<div className="text-xs text-red-500">
+					{data.deployments.failed} failed deployment
+					{data.deployments.failed > 1 ? "s" : ""} in this period
+				</div>
+			)}
+		</div>
+	);
+}
+
+// Deployments Result Component
+function DeploymentsResult({ data }: { data: DeploymentsData }) {
+	const displayDeployments = data.deployments.slice(0, 5);
+	const remaining = data.total - displayDeployments.length;
+
+	return (
+		<div className="mt-3 space-y-2">
+			<div className="text-xs text-muted-foreground">
+				{data.total} deployment{data.total !== 1 ? "s" : ""} found
+			</div>
+			<div className="space-y-2">
+				{displayDeployments.map((deployment) => (
+					<DeploymentCard key={deployment.id} deployment={deployment} />
+				))}
+			</div>
+			{remaining > 0 && (
+				<div className="text-xs text-muted-foreground text-center">
+					+ {remaining} more deployment{remaining > 1 ? "s" : ""}
+				</div>
+			)}
+		</div>
+	);
+}
+
+function DeploymentCard({ deployment }: { deployment: DeploymentItem }) {
+	const statusConfig: Record<
+		string,
+		{ color: string; icon: typeof CheckCircle2; label: string }
+	> = {
+		success: { color: "text-green-500", icon: CheckCircle2, label: "Success" },
+		failure: { color: "text-red-500", icon: XCircle, label: "Failed" },
+		pending: { color: "text-yellow-500", icon: Clock, label: "Pending" },
+		syncing: { color: "text-blue-500", icon: Clock, label: "Syncing" },
+		building: { color: "text-blue-500", icon: Clock, label: "Building" },
+		uploading: { color: "text-blue-500", icon: Clock, label: "Uploading" },
+	};
+
+	const status = statusConfig[deployment.status] || statusConfig.pending;
+	const StatusIcon = status.icon;
+	const timeAgo = getRelativeTime(deployment.createdAt);
+
+	return (
+		<Card className="py-2">
+			<CardContent className="p-3">
+				<div className="flex items-start justify-between gap-2">
+					<div className="flex-1 min-w-0">
+						<div className="flex items-center gap-2">
+							<StatusIcon
+								className={cn("h-4 w-4 flex-shrink-0", status.color)}
+							/>
+							<span className="text-sm font-medium truncate">
+								{deployment.commitMessage || "No commit message"}
+							</span>
+						</div>
+						<div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
+							{deployment.branch && (
+								<span className="flex items-center gap-1">
+									<GitBranch className="h-3 w-3" />
+									{deployment.branch}
+								</span>
+							)}
+							<span>{timeAgo}</span>
+						</div>
+					</div>
+					{deployment.url && (
+						<a
+							href={deployment.url}
+							target="_blank"
+							rel="noopener noreferrer"
+							className="text-muted-foreground hover:text-foreground"
+						>
+							<ExternalLink className="h-4 w-4" />
+						</a>
+					)}
+				</div>
+				{deployment.errorMessage && (
+					<div className="mt-2 text-xs text-red-500 truncate">
+						{deployment.errorMessage}
+					</div>
+				)}
+			</CardContent>
+		</Card>
+	);
+}
+
+// Projects Result Component
+function ProjectsResult({ data }: { data: ProjectsData }) {
+	return (
+		<div className="mt-3 space-y-2">
+			<div className="text-xs text-muted-foreground">
+				{data.total} project{data.total !== 1 ? "s" : ""} found
+			</div>
+			<div className="grid gap-2">
+				{data.projects.map((project) => (
+					<ProjectCard key={project.id} project={project} />
+				))}
+			</div>
+		</div>
+	);
+}
+
+function ProjectCard({ project }: { project: ProjectItem }) {
+	return (
+		<Card className="py-2">
+			<CardHeader className="p-3 pb-0">
+				<div className="flex items-center justify-between">
+					<CardTitle className="text-sm font-medium flex items-center gap-2">
+						<Folder className="h-4 w-4 text-muted-foreground" />
+						{project.name}
+					</CardTitle>
+					<Badge
+						variant={project.status === "active" ? "default" : "secondary"}
+					>
+						{project.kind}
+					</Badge>
+				</div>
+			</CardHeader>
+			<CardContent className="p-3 pt-2">
+				<div className="text-xs text-muted-foreground space-y-1">
+					{project.repository && (
+						<div className="flex items-center gap-1">
+							<GitBranch className="h-3 w-3" />
+							{project.repository.fullName}
+						</div>
+					)}
+					{project.deploymentUrl && (
+						<a
+							href={project.deploymentUrl}
+							target="_blank"
+							rel="noopener noreferrer"
+							className="flex items-center gap-1 hover:text-foreground"
+						>
+							<ExternalLink className="h-3 w-3" />
+							{project.deploymentUrl.replace(/^https?:\/\//, "")}
+						</a>
+					)}
+				</div>
+			</CardContent>
+		</Card>
+	);
+}
+
+// Utility function for relative time
+function getRelativeTime(dateString: string): string {
+	const date = new Date(dateString);
+	const now = new Date();
+	const diffMs = now.getTime() - date.getTime();
+	const diffMins = Math.floor(diffMs / 60000);
+	const diffHours = Math.floor(diffMs / 3600000);
+	const diffDays = Math.floor(diffMs / 86400000);
+
+	if (diffMins < 1) {
+		return "just now";
+	}
+	if (diffMins < 60) {
+		return `${diffMins}m ago`;
+	}
+	if (diffHours < 24) {
+		return `${diffHours}h ago`;
+	}
+	if (diffDays < 7) {
+		return `${diffDays}d ago`;
+	}
+	return date.toLocaleDateString();
+}
