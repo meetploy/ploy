@@ -4,6 +4,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
+import { apiCommand, parseApiArgs } from "./commands/api/index.js";
+import { authCommand, parseAuthArgs } from "./commands/auth/index.js";
 import { buildCommand, parseBuildArgs } from "./commands/build.js";
 import { typesCommand, parseTypesArgs } from "./commands/types.js";
 
@@ -13,9 +15,11 @@ const command = args[0];
 if (!command) {
 	console.error("Usage: ploy <command>");
 	console.error("\nAvailable commands:");
-	console.error("  build  Build your Ploy project");
-	console.error("  dev    Start development server");
-	console.error("  types  Generate TypeScript types from ploy.yaml");
+	console.error("  api     Interact with the Ploy API");
+	console.error("  auth    Manage authentication (login, logout)");
+	console.error("  build   Build your Ploy project");
+	console.error("  dev     Start development server");
+	console.error("  types   Generate TypeScript types from ploy.yaml");
 	process.exit(1);
 }
 
@@ -230,12 +234,20 @@ if (command === "dev") {
 } else if (command === "build") {
 	const options = parseBuildArgs(args.slice(1));
 	await buildCommand(options);
+} else if (command === "api") {
+	const options = parseApiArgs(args.slice(1));
+	await apiCommand(options);
+} else if (command === "auth") {
+	const options = parseAuthArgs(args.slice(1));
+	await authCommand(options);
 } else {
 	console.error(`Unknown command: ${command}`);
 	console.error("\nAvailable commands:");
-	console.error("  build  Build your Ploy project");
-	console.error("  dev    Start development server");
-	console.error("  types  Generate TypeScript types from ploy.yaml");
+	console.error("  api     Interact with the Ploy API");
+	console.error("  auth    Manage authentication (login, logout)");
+	console.error("  build   Build your Ploy project");
+	console.error("  dev     Start development server");
+	console.error("  types   Generate TypeScript types from ploy.yaml");
 
 	process.exit(1);
 }

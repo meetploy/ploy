@@ -411,7 +411,7 @@ export interface paths {
                         /** Format: uri */
                         redirect_uri: string;
                         client_id: string;
-                        client_secret: string;
+                        client_secret?: string;
                     };
                     "application/json": {
                         /** @enum {string} */
@@ -420,7 +420,7 @@ export interface paths {
                         /** Format: uri */
                         redirect_uri: string;
                         client_id: string;
-                        client_secret: string;
+                        client_secret?: string;
                     };
                 };
             };
