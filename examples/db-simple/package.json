@@ -5,7 +5,7 @@
 	"type": "module",
 	"main": "index.ts",
 	"scripts": {
-		"build": "tsc --noEmit && node ./node_modules/@meetploy/cli/dist/index.js build",
+		"build": "tsc --noEmit && ploy build",
 		"dev:test": "pnpm exec ploy dev",
 		"types": "ploy types -o env.d.ts"
 	},
