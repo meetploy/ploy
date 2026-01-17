@@ -777,6 +777,15 @@ export default {
 		});
 
 		let defaultEntrypoint = worker.getEntrypoint();
-		return await defaultEntrypoint.fetch(event);
+
+		// Emit timing markers for wall time calculation in tail handler
+		// This is needed because workerd doesn't populate wallTime in local dev mode
+		// eslint-disable-next-line no-console
+		console.log("[ploy:timing] request_start");
+		const response = await defaultEntrypoint.fetch(event);
+		// eslint-disable-next-line no-console
+		console.log("[ploy:timing] request_end");
+
+		return response;
 	},
 };
