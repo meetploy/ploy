@@ -13,6 +13,14 @@ import {
 	type PackageManagerName,
 } from "@meetploy/tools";
 
+import {
+	getCompatibilityFlags,
+	getCompatibilityDate,
+	DEFAULT_COMPATIBILITY_FLAGS,
+	DEFAULT_COMPATIBILITY_DATE,
+	type PloyConfig,
+} from "./ploy-config.js";
+
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
 export interface BuildNuxtOptions {
@@ -23,13 +31,15 @@ export interface BuildNuxtOptions {
 	customBuildCommand?: string;
 	environmentVariables?: Record<string, string>;
 	deploymentId?: string;
+	ployConfig?: PloyConfig | null;
 }
 
 export async function setupNuxtProject(
 	options: BuildNuxtOptions,
 	nuxtConfigFile: string,
 ): Promise<void> {
-	const { workingDir, projectDir, packageManager, deploymentId } = options;
+	const { workingDir, projectDir, packageManager, deploymentId, ployConfig } =
+		options;
 
 	if (deploymentId) {
 		await addLogEntry(
@@ -39,13 +49,21 @@ export async function setupNuxtProject(
 		);
 	}
 
+	// Get compatibility flags and date from config or use defaults
+	const compatibilityFlags = ployConfig
+		? getCompatibilityFlags(ployConfig)
+		: DEFAULT_COMPATIBILITY_FLAGS;
+	const compatibilityDate = ployConfig
+		? getCompatibilityDate(ployConfig)
+		: DEFAULT_COMPATIBILITY_DATE;
+
 	// Create wrangler.json for Nuxt (Nitro outputs to .output/server/)
 	const wranglerConfig = `{
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "nuxt-app",
 	"main": ".output/server/index.mjs",
-	"compatibility_flags": ["nodejs_compat"],
-	"compatibility_date": "2025-04-02",
+	"compatibility_flags": ${JSON.stringify(compatibilityFlags)},
+	"compatibility_date": "${compatibilityDate}",
 	"assets": {
 		"binding": "ASSETS",
 		"directory": ".output/public"

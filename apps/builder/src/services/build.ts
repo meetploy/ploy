@@ -60,6 +60,8 @@ export interface BuildFromDirectoryOptions {
 	installDir?: string;
 	/** The directory to run the build command in (for monorepos with buildCommandInInstallBase) */
 	buildCommandDir?: string;
+	/** Optional ploy config for build settings like compatibility flags */
+	ployConfig?: PloyConfig | null;
 }
 
 /**
@@ -79,6 +81,7 @@ export async function buildFromDirectory(
 		deploymentId,
 		installDir: customInstallDir,
 		buildCommandDir: customBuildCommandDir,
+		ployConfig,
 	} = options;
 
 	const isDynamic = projectKind === "dynamic";
@@ -152,6 +155,7 @@ export async function buildFromDirectory(
 			customOutDir,
 			environmentVariables,
 			deploymentId,
+			ployConfig,
 		});
 
 		return buildResult;
@@ -179,6 +183,7 @@ interface RunBuildOptions {
 	customOutDir?: string;
 	environmentVariables?: Record<string, string>;
 	deploymentId?: string;
+	ployConfig?: PloyConfig | null;
 }
 
 /**
@@ -196,6 +201,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 		customOutDir,
 		environmentVariables,
 		deploymentId,
+		ployConfig,
 	} = options;
 
 	// Track which project type we detected for the build phase
@@ -219,6 +225,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 				customBuildCommand,
 				environmentVariables,
 				deploymentId,
+				ployConfig,
 			});
 		} else {
 			// Not a Next.js project, check for Nuxt
@@ -235,6 +242,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 						customBuildCommand,
 						environmentVariables,
 						deploymentId,
+						ployConfig,
 					},
 					nuxtConfigFile,
 				);
@@ -253,6 +261,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 							customBuildCommand,
 							environmentVariables,
 							deploymentId,
+							ployConfig,
 						},
 						simpleWorkerEntrypoint,
 					);
@@ -278,6 +287,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 				customBuildCommand,
 				environmentVariables,
 				deploymentId,
+				ployConfig,
 			},
 			nextConfigFile,
 		);
@@ -292,6 +302,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 			customBuildCommand,
 			environmentVariables,
 			deploymentId,
+			ployConfig,
 		});
 	} else if (isDynamic && isSimpleWorker) {
 		outputDir = await buildSimpleWorker({
@@ -302,6 +313,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 			customBuildCommand,
 			environmentVariables,
 			deploymentId,
+			ployConfig,
 		});
 	} else {
 		outputDir = await buildStaticProject({
@@ -530,6 +542,7 @@ export async function buildProject(
 			deploymentId,
 			installDir: effectiveInstallDir,
 			buildCommandDir: effectiveBuildCommandDir,
+			ployConfig,
 		});
 
 		if (!result.success) {

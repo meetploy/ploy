@@ -13,6 +13,13 @@ import {
 	type PackageManagerName,
 } from "@meetploy/tools";
 
+import {
+	getCompatibilityFlags,
+	getCompatibilityDate,
+	DEFAULT_COMPATIBILITY_FLAGS,
+	DEFAULT_COMPATIBILITY_DATE,
+	type PloyConfig,
+} from "./ploy-config.js";
 import { modifyNextConfigForStandalone } from "./project-detector.js";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
@@ -82,12 +89,14 @@ export interface BuildNextJsOptions {
 	customBuildCommand?: string;
 	environmentVariables?: Record<string, string>;
 	deploymentId?: string;
+	ployConfig?: PloyConfig | null;
 }
 
 export async function setupNextJsProject(
 	options: BuildNextJsOptions,
 ): Promise<void> {
-	const { workingDir, projectDir, packageManager, deploymentId } = options;
+	const { workingDir, projectDir, packageManager, deploymentId, ployConfig } =
+		options;
 
 	const openNextConfig = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
 
@@ -102,12 +111,20 @@ export default defineCloudflareConfig({});
 
 	logger.info("Created open-next.config.ts");
 
+	// Get compatibility flags and date from config or use defaults
+	const compatibilityFlags = ployConfig
+		? getCompatibilityFlags(ployConfig)
+		: DEFAULT_COMPATIBILITY_FLAGS;
+	const compatibilityDate = ployConfig
+		? getCompatibilityDate(ployConfig)
+		: DEFAULT_COMPATIBILITY_DATE;
+
 	const wranglerConfig = `{
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "next-app",
 	"main": ".open-next/worker.js",
-	"compatibility_flags": ["nodejs_compat"],
-	"compatibility_date": "2025-04-02",
+	"compatibility_flags": ${JSON.stringify(compatibilityFlags)},
+	"compatibility_date": "${compatibilityDate}",
 	"assets": {
 		"binding": "ASSETS",
 		"directory": ".open-next/assets"

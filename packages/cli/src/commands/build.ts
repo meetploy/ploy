@@ -6,6 +6,9 @@ import {
 	getWorkerEntryPoint,
 	readPloyConfigSync,
 	validatePloyConfig,
+	getCompatibilityFlags,
+	getCompatibilityDate,
+	type PloyConfig,
 } from "@meetploy/tools/cli";
 
 interface BuildCommandOptions {
@@ -57,7 +60,10 @@ function readExistingWranglerConfig(cwd: string): WranglerConfig {
 	return {};
 }
 
-function runWranglerBuild(entrypoint: string): Promise<void> {
+function runWranglerBuild(
+	entrypoint: string,
+	ployConfig: PloyConfig,
+): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const cwd = process.cwd();
 		const packageManager = detectPackageManager();
@@ -66,11 +72,19 @@ function runWranglerBuild(entrypoint: string): Promise<void> {
 		const existingConfig = readExistingWranglerConfig(cwd);
 		const relativeEntrypoint = relative(cwd, entrypoint);
 
+		// Get compatibility flags and date from ploy config or use defaults
+		const compatibilityFlags = getCompatibilityFlags(ployConfig);
+		const compatibilityDate = getCompatibilityDate(ployConfig);
+
 		const wranglerConfig: WranglerConfig = {
 			...existingConfig,
 			main: relativeEntrypoint,
-			// Ensure compatibility_date is set if not already
-			compatibility_date: existingConfig.compatibility_date || "2025-01-01",
+			// Use compatibility date from config, or from existing wrangler config, or default
+			compatibility_date:
+				existingConfig.compatibility_date || compatibilityDate,
+			// Use compatibility flags from config, or defaults if not set in existing config
+			compatibility_flags:
+				existingConfig.compatibility_flags || compatibilityFlags,
 		};
 
 		// Write temporary wrangler config
@@ -144,8 +158,8 @@ export async function buildCommand(options: BuildCommandOptions = {}) {
 	console.log(`Using entrypoint: ${relative(cwd, entrypoint)}`);
 	console.log("");
 
-	// Run wrangler build with entrypoint
-	await runWranglerBuild(entrypoint);
+	// Run wrangler build with entrypoint and config
+	await runWranglerBuild(entrypoint, config);
 }
 
 export function parseBuildArgs(args: string[]): BuildCommandOptions {
