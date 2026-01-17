@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
 	getWorkerEntryPoint,
@@ -10,6 +11,19 @@ import {
 	getCompatibilityDate,
 	type PloyConfig,
 } from "@meetploy/tools/cli";
+
+/**
+ * Resolves the wrangler binary path from this package's dependencies.
+ * This ensures wrangler is found even when @meetploy/cli is a transitive dependency,
+ * since pnpm doesn't hoist transitive dependency binaries.
+ */
+function getWranglerBinPath(): string {
+	const wranglerMain = import.meta.resolve("wrangler");
+	const wranglerMainPath = fileURLToPath(wranglerMain);
+	// wrangler's main is at wrangler-dist/cli.js, bin is at bin/wrangler.js
+	const wranglerPackageDir = dirname(dirname(wranglerMainPath));
+	return join(wranglerPackageDir, "bin", "wrangler.js");
+}
 
 interface BuildCommandOptions {
 	config?: string;
@@ -21,25 +35,6 @@ interface WranglerConfig {
 	compatibility_date?: string;
 	compatibility_flags?: string[];
 	[key: string]: unknown;
-}
-
-function detectPackageManager(): "npm" | "yarn" | "pnpm" {
-	let dir = process.cwd();
-
-	// Walk up directories to find lockfile (for monorepo support)
-	while (dir !== "/") {
-		if (existsSync(join(dir, "pnpm-lock.yaml"))) {
-			return "pnpm";
-		}
-		if (existsSync(join(dir, "yarn.lock"))) {
-			return "yarn";
-		}
-		if (existsSync(join(dir, "package-lock.json"))) {
-			return "npm";
-		}
-		dir = join(dir, "..");
-	}
-	return "npm";
 }
 
 /**
@@ -74,7 +69,6 @@ function runWranglerBuild(
 ): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const cwd = process.cwd();
-		const packageManager = detectPackageManager();
 
 		// Read existing wrangler config and merge with detected entrypoint
 		const existingConfig = readExistingWranglerConfig(cwd);
@@ -101,19 +95,10 @@ function runWranglerBuild(
 		const tempConfigPath = join(cwd, ".wrangler-ploy-build.json");
 		writeFileSync(tempConfigPath, JSON.stringify(wranglerConfig, null, "\t"));
 
-		let command: string;
-		let args: string[];
-
-		if (packageManager === "npm") {
-			command = "npx";
-			args = ["wrangler", "build", "--config", tempConfigPath];
-		} else if (packageManager === "yarn") {
-			command = "yarn";
-			args = ["dlx", "wrangler", "build", "--config", tempConfigPath];
-		} else {
-			command = "pnpm";
-			args = ["exec", "wrangler", "build", "--config", tempConfigPath];
-		}
+		// Use the wrangler binary from this package's dependencies directly
+		const wranglerBin = getWranglerBinPath();
+		const command = "node";
+		const args = [wranglerBin, "build", "--config", tempConfigPath];
 
 		console.log(`Running: ${command} ${args.join(" ")}`);
 
