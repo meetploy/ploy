@@ -2,6 +2,8 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 
 import { apiAuth as auth } from "@/auth/config.js";
 
+import { db } from "@meetploy/db";
+
 import analyticsRoutes from "./analytics.js";
 import backupRoutes from "./backup.js";
 import billing from "./billing.js";
@@ -28,6 +30,43 @@ export const routes = new OpenAPIHono<ServerTypes>();
 
 // Middleware to verify authentication
 routes.use("/*", async (c, next) => {
+	// First, check for Bearer token in Authorization header (CLI auth)
+	const authHeader = c.req.header("authorization");
+	if (authHeader?.startsWith("Bearer ")) {
+		const token = authHeader.slice(7);
+
+		// Look up session by token directly
+		const session = await db.query.session.findFirst({
+			where: {
+				token,
+			},
+		});
+
+		if (session && session.expiresAt > new Date()) {
+			const user = await db.query.user.findFirst({
+				where: {
+					id: session.userId,
+				},
+			});
+
+			if (user) {
+				// Cast to match better-auth's expected user type
+				c.set("user", {
+					id: user.id,
+					name: user.name ?? "",
+					email: user.email,
+					emailVerified: user.emailVerified,
+					createdAt: user.createdAt,
+					updatedAt: user.updatedAt,
+					image: user.image,
+				});
+				c.set("session", session);
+				return await next();
+			}
+		}
+	}
+
+	// Fall back to cookie-based session (web UI auth)
 	const session = await auth.api.getSession({ headers: c.req.raw.headers });
 
 	if (!session?.user) {
