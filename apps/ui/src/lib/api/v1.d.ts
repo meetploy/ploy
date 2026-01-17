@@ -411,7 +411,7 @@ export interface paths {
                         /** Format: uri */
                         redirect_uri: string;
                         client_id: string;
-                        client_secret: string;
+                        client_secret?: string;
                     };
                     "application/json": {
                         /** @enum {string} */
@@ -420,7 +420,7 @@ export interface paths {
                         /** Format: uri */
                         redirect_uri: string;
                         client_id: string;
-                        client_secret: string;
+                        client_secret?: string;
                     };
                 };
             };
@@ -4981,6 +4981,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/org/{orgId}/db/{databaseId}/insights/query/{queryHash}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    timeRange?: "24h" | "7d" | "30d";
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    databaseId: string;
+                    queryHash: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Query detail with plan samples */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            query: {
+                                queryHash: string;
+                                queryText: string;
+                                queryType: string;
+                                totalCalls: number;
+                                totalDurationMs: number;
+                                avgDurationMs: number;
+                                maxDurationMs: number;
+                                totalRowsRead: number;
+                                totalRowsWritten: number;
+                            };
+                            planSamples: {
+                                id: string;
+                                createdAt: string;
+                                queryPlan: string;
+                                durationMs: number;
+                                rowsRead: number;
+                                rowsWritten: number;
+                            }[];
+                            timeRange: string;
+                        };
+                    };
+                };
+                /** @description Pro plan required or access denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            upgrade_url?: string;
+                        };
+                    };
+                };
+                /** @description Query not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/queue-bindings": {
         parameters: {
             query?: never;
@@ -6453,6 +6538,91 @@ export interface paths {
                         "application/json": {
                             message: string;
                             upgrade_url?: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/org/{orgId}/db/{databaseId}/insights/query/{queryHash}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    timeRange?: "24h" | "7d" | "30d";
+                };
+                header?: never;
+                path: {
+                    orgId: string;
+                    databaseId: string;
+                    queryHash: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Query detail with plan samples */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            query: {
+                                queryHash: string;
+                                queryText: string;
+                                queryType: string;
+                                totalCalls: number;
+                                totalDurationMs: number;
+                                avgDurationMs: number;
+                                maxDurationMs: number;
+                                totalRowsRead: number;
+                                totalRowsWritten: number;
+                            };
+                            planSamples: {
+                                id: string;
+                                createdAt: string;
+                                queryPlan: string;
+                                durationMs: number;
+                                rowsRead: number;
+                                rowsWritten: number;
+                            }[];
+                            timeRange: string;
+                        };
+                    };
+                };
+                /** @description Pro plan required or access denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            upgrade_url?: string;
+                        };
+                    };
+                };
+                /** @description Query not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
                         };
                     };
                 };

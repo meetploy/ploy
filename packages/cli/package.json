@@ -28,9 +28,10 @@
 		"dist/"
 	],
 	"scripts": {
-		"build": "tsup",
+		"build": "tsc --noEmit && tsup",
 		"dev": "tsup --watch",
 		"format": "eslint --fix . && prettier --write .",
+		"generate": "openapi-typescript ../../apps/api/openapi.json -o ./src/lib/api/v1.ts",
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
@@ -39,6 +40,7 @@
 		"chokidar": "^4.0.0",
 		"esbuild": "^0.24.0",
 		"hono": "^4.7.0",
+		"openapi-fetch": "0.14.0",
 		"workerd": "1.20260103.0",
 		"yaml": "2.8.1"
 	},
@@ -46,6 +48,7 @@
 		"@meetploy/emulator": "workspace:*",
 		"@meetploy/tools": "workspace:*",
 		"@types/better-sqlite3": "^7.6.12",
+		"openapi-typescript": "7.8.0",
 		"tsup": "^8.0.0"
 	}
 }

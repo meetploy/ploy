@@ -2,6 +2,8 @@
 
 import { BarChart3, Shield } from "lucide-react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useCallback } from "react";
 
 import { Button } from "@/lib/components/button";
 import {
@@ -13,6 +15,7 @@ import {
 } from "@/lib/components/card";
 
 import { InsightsSummary } from "./insights-summary";
+import { QueryDetailView } from "./query-detail-view";
 import { TopQueriesTable } from "./top-queries-table";
 
 interface InsightsTabProps {
@@ -27,6 +30,27 @@ export function InsightsTab({
 	organizationPlan,
 }: InsightsTabProps) {
 	const isPro = organizationPlan === "pro";
+	const router = useRouter();
+	const pathname = usePathname();
+	const searchParams = useSearchParams();
+
+	const selectedQueryHash = searchParams.get("query");
+
+	const handleSelectQuery = useCallback(
+		(queryHash: string) => {
+			const params = new URLSearchParams(searchParams.toString());
+			params.set("query", queryHash);
+			router.push(`${pathname}?${params.toString()}`);
+		},
+		[router, pathname, searchParams],
+	);
+
+	const handleBack = useCallback(() => {
+		const params = new URLSearchParams(searchParams.toString());
+		params.delete("query");
+		const queryString = params.toString();
+		router.push(queryString ? `${pathname}?${queryString}` : pathname);
+	}, [router, pathname, searchParams]);
 
 	if (!isPro) {
 		return (
@@ -54,6 +78,18 @@ export function InsightsTab({
 		);
 	}
 
+	// Show query detail view when a query is selected
+	if (selectedQueryHash) {
+		return (
+			<QueryDetailView
+				orgId={orgId}
+				databaseId={databaseId}
+				queryHash={selectedQueryHash}
+				onBack={handleBack}
+			/>
+		);
+	}
+
 	return (
 		<div className="space-y-6">
 			<div className="flex items-center gap-2">
@@ -63,7 +99,11 @@ export function InsightsTab({
 
 			<InsightsSummary orgId={orgId} databaseId={databaseId} />
 
-			<TopQueriesTable orgId={orgId} databaseId={databaseId} />
+			<TopQueriesTable
+				orgId={orgId}
+				databaseId={databaseId}
+				onSelectQuery={handleSelectQuery}
+			/>
 		</div>
 	);
 }

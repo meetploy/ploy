@@ -1,0 +1,392 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { deploymentCommand, parseDeploymentArgs } from "./deployment.js";
+
+// Mock the api-client module
+const mockClient = {
+	GET: vi.fn(),
+	POST: vi.fn(),
+};
+
+vi.mock("@/lib/api-client.js", () => ({
+	getApiClient: vi.fn(() => Promise.resolve(mockClient)),
+	ApiClientError: class ApiClientError extends Error {
+		status: number;
+		code?: string;
+		constructor(message: string, status: number, code?: string) {
+			super(message);
+			this.status = status;
+			this.code = code;
+		}
+	},
+}));
+
+describe("deployment command", () => {
+	let consoleOutput: string[];
+	let consoleErrorOutput: string[];
+	const originalLog = console.log;
+	const originalError = console.error;
+	const originalExit = process.exit;
+
+	beforeEach(() => {
+		consoleOutput = [];
+		consoleErrorOutput = [];
+		console.log = (...args: unknown[]) => {
+			consoleOutput.push(args.map(String).join(" "));
+		};
+		console.error = (...args: unknown[]) => {
+			consoleErrorOutput.push(args.map(String).join(" "));
+		};
+		// Mock process.exit to throw instead of exiting
+		process.exit = vi.fn((code?: number) => {
+			throw new Error(`process.exit(${code})`);
+		}) as never;
+		vi.clearAllMocks();
+	});
+
+	afterEach(() => {
+		console.log = originalLog;
+		console.error = originalError;
+		process.exit = originalExit;
+	});
+
+	describe("parseDeploymentArgs", () => {
+		it("parses view action with deployment ID", () => {
+			const options = parseDeploymentArgs(["view", "deploy123"]);
+			expect(options).toMatchInlineSnapshot(`
+				{
+				  "action": "view",
+				  "deploymentId": "deploy123",
+				}
+			`);
+		});
+
+		it("parses list action with project flag", () => {
+			const options = parseDeploymentArgs([
+				"list",
+				"--project",
+				"proj123",
+				"--limit",
+				"10",
+			]);
+			expect(options).toMatchInlineSnapshot(`
+				{
+				  "action": "list",
+				  "limit": 10,
+				  "projectId": "proj123",
+				}
+			`);
+		});
+
+		it("parses logs action with follow flag", () => {
+			const options = parseDeploymentArgs(["logs", "deploy123", "--follow"]);
+			expect(options).toMatchInlineSnapshot(`
+				{
+				  "action": "logs",
+				  "deploymentId": "deploy123",
+				  "follow": true,
+				}
+			`);
+		});
+
+		it("parses view with branch and commit filters", () => {
+			const options = parseDeploymentArgs([
+				"view",
+				"deploy123",
+				"--branch",
+				"main",
+				"--commit",
+				"abc1234",
+			]);
+			expect(options).toMatchInlineSnapshot(`
+				{
+				  "action": "view",
+				  "branch": "main",
+				  "commitSha": "abc1234",
+				  "deploymentId": "deploy123",
+				}
+			`);
+		});
+	});
+
+	describe("deploymentCommand - view", () => {
+		it("displays deployment details", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					deployment: {
+						id: "deploy123",
+						projectId: "proj456",
+						status: "success",
+						branch: "main",
+						commitSha: "abc12345678",
+						commitMessage: "feat: add new feature",
+						url: "https://example.ploy.app",
+						createdAt: "2024-01-15T10:30:00Z",
+						updatedAt: "2024-01-15T10:35:00Z",
+						project: {
+							id: "proj456",
+							name: "my-project",
+							deploymentUrl: "https://my-project.ploy.app",
+						},
+						repository: {
+							id: "repo123",
+							name: "my-repo",
+							fullName: "user/my-repo",
+						},
+					},
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await deploymentCommand({ action: "view", deploymentId: "deploy123" });
+
+			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
+				"
+				Deployment Details
+				==================
+
+				  ID:          deploy123
+				  Status:      success
+				  Project:     my-project
+				  Repository:  user/my-repo
+				  Branch:      main
+				  Commit:      abc12345
+				  Message:     feat: add new feature
+				  URL:         https://example.ploy.app
+				  Created:     1/15/2024, 10:30:00 AM
+				  Updated:     1/15/2024, 10:35:00 AM
+				"
+			`);
+		});
+
+		it("handles deployment not found error", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: undefined,
+				error: { message: "Deployment not found" },
+				response: { status: 404 },
+			});
+
+			await expect(
+				deploymentCommand({ action: "view", deploymentId: "invalid123" }),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
+				"Error: Deployment not found
+				The deployment was not found. Check the deployment ID."
+			`);
+		});
+
+		it("requires deployment ID", async () => {
+			await expect(deploymentCommand({ action: "view" })).rejects.toThrow(
+				"process.exit(1)",
+			);
+
+			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
+				"Error: Deployment ID is required
+
+				Usage: ploy api deployment view <deployment-id>"
+			`);
+		});
+	});
+
+	describe("deploymentCommand - logs", () => {
+		it("displays deployment logs", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					logs: [
+						{
+							id: "log1",
+							level: "info",
+							message: "Starting build...",
+							command: "build",
+							createdAt: "2024-01-15T10:30:00Z",
+						},
+						{
+							id: "log2",
+							level: "info",
+							message: "Installing dependencies",
+							command: "npm",
+							createdAt: "2024-01-15T10:30:05Z",
+						},
+						{
+							id: "log3",
+							level: "error",
+							message: "Build failed",
+							command: null,
+							createdAt: "2024-01-15T10:30:10Z",
+						},
+					],
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await deploymentCommand({ action: "logs", deploymentId: "deploy123" });
+
+			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
+				"Fetching logs for deployment deploy123...
+
+				10:30:00 AM INFO  [build] Starting build...
+				10:30:05 AM INFO  [npm] Installing dependencies
+				10:30:10 AM ERROR Build failed"
+			`);
+		});
+
+		it("handles empty logs", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: { logs: [] },
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await deploymentCommand({ action: "logs", deploymentId: "deploy123" });
+
+			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
+				"Fetching logs for deployment deploy123...
+
+				No logs available for this deployment."
+			`);
+		});
+	});
+
+	describe("deploymentCommand - list", () => {
+		it("lists deployments for a project", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					deployments: [
+						{
+							id: "deploy001",
+							status: "success",
+							branch: "main",
+							commitSha: "abc12345",
+							createdAt: "2024-01-15T10:30:00Z",
+						},
+						{
+							id: "deploy002",
+							status: "failure",
+							branch: "feature/test",
+							commitSha: "def67890",
+							createdAt: "2024-01-14T09:00:00Z",
+						},
+					],
+					total: 2,
+					limit: 20,
+					offset: 0,
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await deploymentCommand({
+				action: "list",
+				projectId: "proj123",
+				limit: 20,
+			});
+
+			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
+				"
+				Deployments
+				===========
+
+				ID          STATUS      BRANCH              COMMIT    CREATED
+				----------------------------------------------------------------------
+				deploy001  success     main                abc12345  1/15/2024
+				deploy002  failure     feature/test        def67890  1/14/2024
+				"
+			`);
+		});
+
+		it("handles no deployments", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					deployments: [],
+					total: 0,
+					limit: 20,
+					offset: 0,
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await deploymentCommand({
+				action: "list",
+				projectId: "proj123",
+			});
+
+			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(
+				`"No deployments found."`,
+			);
+		});
+
+		it("requires project ID for list", async () => {
+			await expect(deploymentCommand({ action: "list" })).rejects.toThrow(
+				"process.exit(1)",
+			);
+
+			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
+				"Error: --project is required for listing deployments
+
+				Usage: ploy api deployment list --project <project-id>"
+			`);
+		});
+	});
+
+	describe("deploymentCommand - retry", () => {
+		it("retries a deployment", async () => {
+			mockClient.POST.mockResolvedValueOnce({
+				data: {
+					success: true,
+					message: "Deployment retry initiated",
+					newDeploymentId: "deploy456",
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await deploymentCommand({ action: "retry", deploymentId: "deploy123" });
+
+			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
+				"Retrying deployment deploy123...
+
+				Deployment retry initiated successfully
+
+				  New Deployment ID: deploy456
+				  Message: Deployment retry initiated"
+			`);
+		});
+
+		it("handles retry error for non-failed deployment", async () => {
+			mockClient.POST.mockResolvedValueOnce({
+				data: undefined,
+				error: { message: "Cannot retry deployment" },
+				response: { status: 400 },
+			});
+
+			await expect(
+				deploymentCommand({ action: "retry", deploymentId: "deploy123" }),
+			).rejects.toThrow("process.exit(1)");
+
+			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
+				"Error: Cannot retry deployment
+				The deployment cannot be retried (may not be in a failed state)."
+			`);
+		});
+	});
+
+	describe("deploymentCommand - unknown action", () => {
+		it("shows error for unknown action", async () => {
+			await expect(deploymentCommand({ action: "unknown" })).rejects.toThrow(
+				"process.exit(1)",
+			);
+
+			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
+				"Unknown action: unknown
+
+				Available actions: retry, logs, view, list
+
+				Run 'ploy api deployment --help' for more information"
+			`);
+		});
+	});
+});
