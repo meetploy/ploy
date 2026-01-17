@@ -5,8 +5,8 @@
 	"type": "module",
 	"main": "src/index.ts",
 	"scripts": {
-		"build": "tsc --noEmit && wrangler build",
-		"dev:test": "pnpm exec ploy dev",
+		"build": "tsc --noEmit && ploy build",
+		"dev": "ploy dev",
 		"types": "ploy types"
 	},
 	"dependencies": {
