@@ -73,7 +73,7 @@ async function isNextJsProject(
 	configPath?: string,
 ): Promise<boolean> {
 	// Check ploy.yaml for kind: nextjs
-	const { readPloyConfig } = await import("@meetploy/tools");
+	const { readPloyConfig } = await import("@meetploy/tools/cli");
 	try {
 		const config = await readPloyConfig(projectDir, configPath);
 		if (config?.kind === "nextjs") {
