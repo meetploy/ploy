@@ -34,12 +34,12 @@ export function InsightsTab({
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
 
-	const selectedQueryHash = searchParams.get("queryHash");
+	const selectedQueryHash = searchParams.get("query");
 
 	const handleSelectQuery = useCallback(
 		(queryHash: string) => {
 			const params = new URLSearchParams(searchParams.toString());
-			params.set("queryHash", queryHash);
+			params.set("query", queryHash);
 			router.push(`${pathname}?${params.toString()}`);
 		},
 		[router, pathname, searchParams],
@@ -47,7 +47,7 @@ export function InsightsTab({
 
 	const handleBack = useCallback(() => {
 		const params = new URLSearchParams(searchParams.toString());
-		params.delete("queryHash");
+		params.delete("query");
 		const queryString = params.toString();
 		router.push(queryString ? `${pathname}?${queryString}` : pathname);
 	}, [router, pathname, searchParams]);
