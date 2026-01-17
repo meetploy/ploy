@@ -3,8 +3,8 @@ import { logger } from "@meetploy/logger";
 
 import { isBrowserUserAgent } from "./visitor-hash.js";
 
-const AGGREGATION_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
-const AGGREGATION_DELAY_MINUTES = 5; // Run 5 minutes past the hour
+const AGGREGATION_INTERVAL_MS = 60 * 1000; // 1 minute (run frequency)
+const HOUR_MS = 60 * 60 * 1000; // 1 hour (bucket size)
 
 let aggregatorTimeoutId: ReturnType<typeof setTimeout> | null = null;
 let isAggregating = false;
@@ -250,10 +250,10 @@ async function aggregateDeploymentHour(
 }
 
 /**
- * Aggregate analytics data for the previous completed hour
+ * Aggregate analytics data for an hourly bucket
  */
 async function aggregateHourlyData(hourStart: Date): Promise<void> {
-	const hourEnd = new Date(hourStart.getTime() + AGGREGATION_INTERVAL_MS);
+	const hourEnd = new Date(hourStart.getTime() + HOUR_MS);
 
 	logger.info("Starting hourly analytics aggregation", {
 		hourStart: hourStart.toISOString(),
@@ -300,22 +300,8 @@ async function aggregateHourlyData(hourStart: Date): Promise<void> {
  * Schedule the next aggregation run
  */
 function scheduleNextAggregation(): void {
-	const now = new Date();
-
-	// Calculate next run time (AGGREGATION_DELAY_MINUTES past the next hour)
-	const nextHour = new Date(now);
-	nextHour.setMinutes(AGGREGATION_DELAY_MINUTES, 0, 0);
-
-	if (nextHour <= now) {
-		// Already past this hour's run time, schedule for next hour
-		nextHour.setHours(nextHour.getHours() + 1);
-	}
-
-	const delay = nextHour.getTime() - now.getTime();
-
 	logger.debug("Scheduling next analytics aggregation", {
-		nextRun: nextHour.toISOString(),
-		delayMs: delay,
+		delayMs: AGGREGATION_INTERVAL_MS,
 	});
 
 	aggregatorTimeoutId = setTimeout(async () => {
@@ -328,12 +314,12 @@ function scheduleNextAggregation(): void {
 		isAggregating = true;
 
 		try {
-			// Aggregate the previous hour's data
-			const previousHourStart = new Date(nextHour);
-			previousHourStart.setHours(previousHourStart.getHours() - 1);
-			previousHourStart.setMinutes(0, 0, 0);
+			// Aggregate the current hour's data (partial/ongoing)
+			const now = new Date();
+			const currentHourStart = new Date(now);
+			currentHourStart.setMinutes(0, 0, 0);
 
-			await aggregateHourlyData(previousHourStart);
+			await aggregateHourlyData(currentHourStart);
 		} catch (error) {
 			logger.error("Error in scheduled analytics aggregation", {
 				error: error instanceof Error ? error : new Error(String(error)),
@@ -344,7 +330,7 @@ function scheduleNextAggregation(): void {
 
 		// Schedule the next run
 		scheduleNextAggregation();
-	}, delay);
+	}, AGGREGATION_INTERVAL_MS);
 }
 
 /**
@@ -358,15 +344,14 @@ export async function startAnalyticsAggregator(): Promise<void> {
 
 	logger.info("Starting analytics aggregator...");
 
-	// Run aggregation for the previous hour immediately on startup
+	// Run aggregation for the current hour immediately on startup
 	const now = new Date();
-	const previousHourStart = new Date(now);
-	previousHourStart.setMinutes(0, 0, 0);
-	previousHourStart.setHours(previousHourStart.getHours() - 1);
+	const currentHourStart = new Date(now);
+	currentHourStart.setMinutes(0, 0, 0);
 
 	try {
 		isAggregating = true;
-		await aggregateHourlyData(previousHourStart);
+		await aggregateHourlyData(currentHourStart);
 	} catch (error) {
 		logger.error("Error in initial analytics aggregation", {
 			error: error instanceof Error ? error : new Error(String(error)),
@@ -375,7 +360,7 @@ export async function startAnalyticsAggregator(): Promise<void> {
 		isAggregating = false;
 	}
 
-	// Schedule hourly aggregation
+	// Schedule per-minute aggregation
 	scheduleNextAggregation();
 
 	logger.info("Analytics aggregator started");

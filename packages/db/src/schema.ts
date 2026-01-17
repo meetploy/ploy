@@ -167,6 +167,7 @@ export enum RestoreStatus {
 
 export const InternalUsageKind = {
 	AI_SQL: "ai_sql",
+	AGENT_CHAT: "agent_chat",
 } as const;
 export type InternalUsageKind =
 	(typeof InternalUsageKind)[keyof typeof InternalUsageKind];

@@ -24,6 +24,7 @@
 		"@meetploy/db": "workspace:*",
 		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
+		"@meetploy/mcp": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/tools": "workspace:*",
 		"@octokit/auth-app": "8.1.1",

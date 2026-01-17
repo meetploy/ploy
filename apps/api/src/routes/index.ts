@@ -4,6 +4,7 @@ import { apiAuth as auth } from "@/auth/config.js";
 
 import { db } from "@meetploy/db";
 
+import agent from "./agent.js";
 import analyticsRoutes from "./analytics.js";
 import backupRoutes from "./backup.js";
 import billing from "./billing.js";
@@ -99,3 +100,4 @@ routes.route("/orgs", organizationDomains);
 routes.route("/orgs", dnsRecords);
 routes.route("/orgs", backupRoutes);
 routes.route("/orgs", orgAnalyticsRoutes);
+routes.route("/agent", agent);
