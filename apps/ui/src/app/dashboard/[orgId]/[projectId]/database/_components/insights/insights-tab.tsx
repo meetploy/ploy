@@ -2,7 +2,8 @@
 
 import { BarChart3, Shield } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useCallback } from "react";
 
 import { Button } from "@/lib/components/button";
 import {
@@ -29,9 +30,27 @@ export function InsightsTab({
 	organizationPlan,
 }: InsightsTabProps) {
 	const isPro = organizationPlan === "pro";
-	const [selectedQueryHash, setSelectedQueryHash] = useState<string | null>(
-		null,
+	const router = useRouter();
+	const pathname = usePathname();
+	const searchParams = useSearchParams();
+
+	const selectedQueryHash = searchParams.get("queryHash");
+
+	const handleSelectQuery = useCallback(
+		(queryHash: string) => {
+			const params = new URLSearchParams(searchParams.toString());
+			params.set("queryHash", queryHash);
+			router.push(`${pathname}?${params.toString()}`);
+		},
+		[router, pathname, searchParams],
 	);
+
+	const handleBack = useCallback(() => {
+		const params = new URLSearchParams(searchParams.toString());
+		params.delete("queryHash");
+		const queryString = params.toString();
+		router.push(queryString ? `${pathname}?${queryString}` : pathname);
+	}, [router, pathname, searchParams]);
 
 	if (!isPro) {
 		return (
@@ -66,7 +85,7 @@ export function InsightsTab({
 				orgId={orgId}
 				databaseId={databaseId}
 				queryHash={selectedQueryHash}
-				onBack={() => setSelectedQueryHash(null)}
+				onBack={handleBack}
 			/>
 		);
 	}
@@ -83,7 +102,7 @@ export function InsightsTab({
 			<TopQueriesTable
 				orgId={orgId}
 				databaseId={databaseId}
-				onSelectQuery={setSelectedQueryHash}
+				onSelectQuery={handleSelectQuery}
 			/>
 		</div>
 	);
