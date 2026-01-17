@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import OpenAI from "openai";
 import { z } from "zod";
 
-import { db } from "@meetploy/db";
+import { db, InternalUsageKind, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	createMcpTools,
@@ -261,6 +261,10 @@ agent.openapi(chatRoute, async (c) => {
 		result: unknown;
 	}> = [];
 
+	// Track total token usage across all LLM calls
+	let totalInputTokens = 0;
+	let totalOutputTokens = 0;
+
 	try {
 		let response = await getOpenAI().chat.completions.create({
 			model: "gpt-5.2",
@@ -268,6 +272,10 @@ agent.openapi(chatRoute, async (c) => {
 			tools: openAITools,
 			tool_choice: "auto",
 		});
+
+		// Accumulate token usage
+		totalInputTokens += response.usage?.prompt_tokens ?? 0;
+		totalOutputTokens += response.usage?.completion_tokens ?? 0;
 
 		let assistantMessage = response.choices[0].message;
 
@@ -363,6 +371,10 @@ agent.openapi(chatRoute, async (c) => {
 				tool_choice: "auto",
 			});
 
+			// Accumulate token usage
+			totalInputTokens += response.usage?.prompt_tokens ?? 0;
+			totalOutputTokens += response.usage?.completion_tokens ?? 0;
+
 			assistantMessage = response.choices[0].message;
 		}
 
@@ -374,7 +386,31 @@ agent.openapi(chatRoute, async (c) => {
 			userId: user.id,
 			organizationId,
 			toolCallCount: toolCallResults.length,
+			totalInputTokens,
+			totalOutputTokens,
 		});
+
+		// Log AI usage for billing
+		try {
+			await db.insert(tables.internalUsageLog).values({
+				organizationId,
+				projectId: null,
+				userId: user.id,
+				kind: InternalUsageKind.AGENT_CHAT,
+				model: "gpt-5.2",
+				inputTokens: totalInputTokens,
+				outputTokens: totalOutputTokens,
+				metadata: {
+					toolCallCount: toolCallResults.length,
+					toolsUsed: toolCallResults.map((tc) => tc.name),
+				},
+			});
+		} catch (logError) {
+			logger.warn("Failed to log AI agent usage", {
+				organizationId,
+				error: logError instanceof Error ? logError.message : String(logError),
+			});
+		}
 
 		return c.json({
 			response: finalResponse,
