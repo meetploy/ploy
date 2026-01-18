@@ -1,4 +1,10 @@
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	cpSync,
+	existsSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import { defineConfig } from "tsup";
@@ -59,6 +65,10 @@ export default defineConfig({
 		const destPath = join("dist", "dashboard-dist");
 
 		if (existsSync(emulatorDashboardPath)) {
+			// Remove existing dashboard-dist to avoid nested directory issues
+			if (existsSync(destPath)) {
+				rmSync(destPath, { recursive: true });
+			}
 			cpSync(emulatorDashboardPath, destPath, { recursive: true });
 			console.log("Copied dashboard-dist to dist/");
 		} else {

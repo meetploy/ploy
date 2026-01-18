@@ -23,10 +23,12 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
-	SqlCodeMirror,
 	SqlResultsTable,
-	type TableSchema,
 } from "@meetploy/storybook";
+import {
+	SqlCodeMirror,
+	type TableSchema,
+} from "@meetploy/storybook/sql-codemirror";
 
 import { TableSchemaSidebar } from "./table-schema-sidebar";
 

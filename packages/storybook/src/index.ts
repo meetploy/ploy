@@ -27,14 +27,7 @@ export {
 
 export { Skeleton } from "./components/ui/skeleton";
 
-// SQL Components
-export { SqlCodeMirror } from "./components/sql-codemirror";
-export type {
-	SqlCodeMirrorProps,
-	TableSchema,
-	Column,
-} from "./components/sql-codemirror";
-
+// SQL Results (SqlCodeMirror is in separate entry point to avoid bundling CodeMirror in all consumers)
 export { SqlResultsTable } from "./components/sql-results-table";
 export type {
 	SqlResultsTableProps,

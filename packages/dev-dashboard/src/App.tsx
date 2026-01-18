@@ -24,7 +24,7 @@ function Sidebar() {
 	const workflowBindings = config?.workflow ? Object.keys(config.workflow) : [];
 
 	return (
-		<aside className="fixed inset-y-0 left-0 z-10 w-64 flex-col border-r bg-background">
+		<aside className="fixed inset-y-0 left-0 z-10 w-64 flex flex-col border-r bg-background">
 			<div className="flex h-14 items-center border-b px-4">
 				<Link to="/" className="flex items-center gap-2 font-semibold">
 					<div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
