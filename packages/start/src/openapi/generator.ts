@@ -181,7 +181,8 @@ export function generateOpenAPIDocument(
 					content: routeConfig.response
 						? {
 								"application/json": {
-									schema: zodToJsonSchema(routeConfig.response, {
+									// Cast to any for zod v4 compatibility with zod-to-json-schema
+									schema: zodToJsonSchema(routeConfig.response as any, {
 										target: "openApi3",
 									}),
 								},
@@ -206,7 +207,10 @@ export function generateOpenAPIDocument(
 				required: true,
 				content: {
 					"application/json": {
-						schema: zodToJsonSchema(routeConfig.body, { target: "openApi3" }),
+						// Cast to any for zod v4 compatibility with zod-to-json-schema
+						schema: zodToJsonSchema(routeConfig.body as any, {
+							target: "openApi3",
+						}),
 					},
 				},
 			};

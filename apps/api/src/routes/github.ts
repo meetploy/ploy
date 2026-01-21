@@ -410,7 +410,7 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 	} catch (error) {
 		if (error instanceof z.ZodError) {
 			return c.json(
-				{ error: "Invalid request data", details: error.errors },
+				{ error: "Invalid request data", details: error.issues },
 				500,
 			);
 		}

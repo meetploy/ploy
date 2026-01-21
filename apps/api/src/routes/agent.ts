@@ -110,12 +110,14 @@ function zodToJsonSchema(schema: z.ZodType): Record<string, unknown> {
 
 	// Handle ZodOptional
 	if (schema instanceof z.ZodOptional) {
-		return zodToJsonSchema(schema.unwrap());
+		// Cast to any for zod v4 compatibility
+		return zodToJsonSchema((schema as any).unwrap());
 	}
 
 	// Handle ZodDefault
 	if (schema instanceof z.ZodDefault) {
-		return zodToJsonSchema(schema._def.innerType);
+		// Cast to any for zod v4 compatibility
+		return zodToJsonSchema((schema as any)._zod.def.innerType);
 	}
 
 	// Handle ZodString
@@ -182,7 +184,7 @@ const chatResponseSchema = z.object({
 		.array(
 			z.object({
 				name: z.string(),
-				arguments: z.record(z.unknown()),
+				arguments: z.record(z.string(), z.unknown()),
 				result: z.unknown(),
 			}),
 		)

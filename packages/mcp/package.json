@@ -22,9 +22,9 @@
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
-		"@modelcontextprotocol/sdk": "^1.12.0",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
-		"zod": "3.25.75"
+		"@modelcontextprotocol/sdk": "^1.12.0",
+		"zod": "4.3.5"
 	}
 }

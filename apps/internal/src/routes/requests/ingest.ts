@@ -23,7 +23,7 @@ const ingestRoute = createRoute({
 					schema: z.object({
 						url: z.string(),
 						method: z.string(),
-						headers: z.record(z.string()).optional(),
+						headers: z.record(z.string(), z.string()).optional(),
 						statusCode: z.number().optional(),
 						clientIp: z.string().optional(),
 						wallTime: z.number().optional(),

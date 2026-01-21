@@ -272,7 +272,7 @@ function validateTableName(tableName: string): boolean {
 
 // Schema definitions
 const dbResultSchema = z.object({
-	results: z.array(z.record(z.any())),
+	results: z.array(z.record(z.string(), z.any())),
 	success: z.boolean(),
 	meta: z.object({
 		duration: z.number(),
@@ -484,7 +484,7 @@ const getTableDataRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						data: z.array(z.record(z.any())),
+						data: z.array(z.record(z.string(), z.any())),
 						columns: z.array(z.string()),
 						total: z.number(),
 						limit: z.number(),
@@ -1273,7 +1273,7 @@ const getOrgTableDataRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						data: z.array(z.record(z.any())),
+						data: z.array(z.record(z.string(), z.any())),
 						columns: z.array(z.string()),
 						total: z.number(),
 						limit: z.number(),
