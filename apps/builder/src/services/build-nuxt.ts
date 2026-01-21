@@ -85,50 +85,70 @@ export async function setupNuxtProject(
 		);
 	}
 
-	const isWorkspace =
-		packageManager.name === "pnpm" && (await isPnpmWorkspace(projectDir));
-	if (isWorkspace) {
-		logger.debug("Detected pnpm workspace");
+	// Check if wrangler is already installed
+	const wranglerPath = join(projectDir, "node_modules", "wrangler");
+	let wranglerInstalled = false;
+	try {
+		await access(wranglerPath);
+		wranglerInstalled = true;
+		logger.info("wrangler already installed, skipping add");
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				"wrangler already installed, skipping add",
+			);
+		}
+	} catch {
+		// wrangler not installed, need to add it
 	}
 
-	const addCommand = getAddDevDependencyCommand(
-		packageManager.name as PackageManagerName,
-		["wrangler@4.53.0"],
-		isWorkspace,
-	);
+	if (!wranglerInstalled) {
+		const isWorkspace =
+			packageManager.name === "pnpm" && (await isPnpmWorkspace(projectDir));
+		if (isWorkspace) {
+			logger.debug("Detected pnpm workspace");
+		}
 
-	if (deploymentId) {
-		await addLogEntry(
-			deploymentId,
-			DeploymentLogLevel.INFO,
-			"Adding wrangler...",
+		const addCommand = getAddDevDependencyCommand(
+			packageManager.name as PackageManagerName,
+			["wrangler@4.53.0"],
+			isWorkspace,
 		);
-	}
 
-	logger.info("Adding wrangler", {
-		packageManager: packageManager.name,
-		isWorkspace,
-	});
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				"Adding wrangler...",
+			);
+		}
 
-	const addStartTime = Date.now();
-	const addResult = await execStream(addCommand, {
-		cwd: projectDir,
-		deploymentId,
-		command: addCommand,
-	});
+		logger.info("Adding wrangler", {
+			packageManager: packageManager.name,
+			isWorkspace,
+		});
 
-	if (addResult.exitCode !== 0) {
-		throw new Error(`Failed to add wrangler: ${addResult.stderr}`);
-	}
-
-	const addDuration = Date.now() - addStartTime;
-	if (deploymentId) {
-		await addLogEntry(
+		const addStartTime = Date.now();
+		const addResult = await execStream(addCommand, {
+			cwd: projectDir,
 			deploymentId,
-			DeploymentLogLevel.INFO,
-			`wrangler added in ${addDuration}ms`,
-			addCommand,
-		);
+			command: addCommand,
+		});
+
+		if (addResult.exitCode !== 0) {
+			throw new Error(`Failed to add wrangler: ${addResult.stderr}`);
+		}
+
+		const addDuration = Date.now() - addStartTime;
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`wrangler added in ${addDuration}ms`,
+				addCommand,
+			);
+		}
 	}
 }
 

@@ -6,7 +6,7 @@ packages:
 catalog:
   better-auth: 1.2.7
   workerd: 1.20260117.0
-  wrangler: 4.59.2
+  wrangler: 'catalog:'
 
 onlyBuiltDependencies:
   - '@parcel/watcher'

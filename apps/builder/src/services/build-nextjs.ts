@@ -136,52 +136,77 @@ export default defineCloudflareConfig({});
 
 	logger.info("Created wrangler.json");
 
-	const isWorkspace =
-		packageManager.name === "pnpm" && (await isPnpmWorkspace(projectDir));
-	if (isWorkspace) {
-		logger.debug("Detected pnpm workspace");
-	}
-
-	const addCommand = getAddDevDependencyCommand(
-		packageManager.name as PackageManagerName,
-		["@opennextjs/cloudflare@1.14.10", "wrangler@4.59.2"],
-		isWorkspace,
+	// Check if @opennextjs/cloudflare is already installed
+	const opennextPath = join(
+		projectDir,
+		"node_modules",
+		"@opennextjs",
+		"cloudflare",
 	);
-
-	if (deploymentId) {
-		await addLogEntry(
-			deploymentId,
-			DeploymentLogLevel.INFO,
-			"Adding @opennextjs/cloudflare...",
-		);
+	let opennextInstalled = false;
+	try {
+		await access(opennextPath);
+		opennextInstalled = true;
+		logger.info("@opennextjs/cloudflare already installed, skipping add");
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				"@opennextjs/cloudflare already installed, skipping add",
+			);
+		}
+	} catch {
+		// @opennextjs/cloudflare not installed, need to add it
 	}
 
-	logger.info("Adding @opennextjs/cloudflare", {
-		packageManager: packageManager.name,
-		isWorkspace,
-	});
+	if (!opennextInstalled) {
+		const isWorkspace =
+			packageManager.name === "pnpm" && (await isPnpmWorkspace(projectDir));
+		if (isWorkspace) {
+			logger.debug("Detected pnpm workspace");
+		}
 
-	const addStartTime = Date.now();
-	const addResult = await execStream(addCommand, {
-		cwd: projectDir,
-		deploymentId,
-		command: addCommand,
-	});
-
-	if (addResult.exitCode !== 0) {
-		throw new Error(
-			`Failed to add @opennextjs/cloudflare: ${addResult.stderr}`,
+		const addCommand = getAddDevDependencyCommand(
+			packageManager.name as PackageManagerName,
+			["@opennextjs/cloudflare@1.14.10", "wrangler@4.59.2"],
+			isWorkspace,
 		);
-	}
 
-	const addDuration = Date.now() - addStartTime;
-	if (deploymentId) {
-		await addLogEntry(
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				"Adding @opennextjs/cloudflare...",
+			);
+		}
+
+		logger.info("Adding @opennextjs/cloudflare", {
+			packageManager: packageManager.name,
+			isWorkspace,
+		});
+
+		const addStartTime = Date.now();
+		const addResult = await execStream(addCommand, {
+			cwd: projectDir,
 			deploymentId,
-			DeploymentLogLevel.INFO,
-			`@opennextjs/cloudflare added in ${addDuration}ms`,
-			addCommand,
-		);
+			command: addCommand,
+		});
+
+		if (addResult.exitCode !== 0) {
+			throw new Error(
+				`Failed to add @opennextjs/cloudflare: ${addResult.stderr}`,
+			);
+		}
+
+		const addDuration = Date.now() - addStartTime;
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				DeploymentLogLevel.INFO,
+				`@opennextjs/cloudflare added in ${addDuration}ms`,
+				addCommand,
+			);
+		}
 	}
 }
 
