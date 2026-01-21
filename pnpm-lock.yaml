@@ -12,9 +12,6 @@ catalogs:
     workerd:
       specifier: 1.20260117.0
       version: 1.20260117.0
-    wrangler:
-      specifier: 'catalog:'
-      version: 4.59.2
 
 overrides:
   '@types/react': 19.2.9
@@ -854,7 +851,7 @@ importers:
         specifier: 5.8.3
         version: 5.8.3
       wrangler:
-        specifier: 'catalog:'
+        specifier: 4.59.2
         version: 4.59.2
 
   examples/nextjs-db:
@@ -902,9 +899,6 @@ importers:
       typescript:
         specifier: 5.8.3
         version: 5.8.3
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.59.2
 
   examples/queue-simple:
     dependencies:
