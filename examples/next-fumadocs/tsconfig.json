@@ -1,34 +1,43 @@
 {
-	"compilerOptions": {
-		"target": "ESNext",
-		"noEmit": true,
-		"moduleResolution": "bundler",
-		"module": "esnext",
-		"jsx": "preserve",
-		"declaration": false,
-		"esModuleInterop": true,
-		"strict": true,
-		"allowJs": true,
-		"skipLibCheck": true,
-		"isolatedModules": true,
-		"incremental": true,
-		"paths": {
-			"@/*": ["./*"]
-		},
-		"plugins": [
-			{
-				"name": "next"
-			}
-		],
-		"lib": ["dom", "dom.iterable", "esnext"],
-		"resolveJsonModule": true
-	},
-	"include": [
-		"**/*.ts",
-		"**/*.tsx",
-		".next/types/**/*.ts",
-		".next-dev/types/**/*.ts",
-		".next/dev/types/**/*.ts"
-	],
-	"exclude": ["node_modules", "build.e2e.ts"]
+  "compilerOptions": {
+    "target": "ESNext",
+    "noEmit": true,
+    "moduleResolution": "bundler",
+    "module": "esnext",
+    "jsx": "react-jsx",
+    "declaration": false,
+    "esModuleInterop": true,
+    "strict": true,
+    "allowJs": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "incremental": true,
+    "paths": {
+      "@/*": [
+        "./*"
+      ]
+    },
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
+    "resolveJsonModule": true
+  },
+  "include": [
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next-dev/types/**/*.ts",
+    ".next/dev/types/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "build.e2e.ts"
+  ]
 }

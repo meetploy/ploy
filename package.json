@@ -41,7 +41,7 @@
 		"extends": "semantic-release-monorepo"
 	},
 	"dependencies": {
-		"@opennextjs/cloudflare": "1.11.0"
+		"@opennextjs/cloudflare": "1.14.10"
 	},
 	"devDependencies": {
 		"@abinnovision/eslint-config-react": "2.2.0",
