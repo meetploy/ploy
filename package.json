@@ -79,5 +79,11 @@
 	},
 	"disabledLinters": [
 		"eslint-plugin-tailwindcss"
-	]
+	],
+	"pnpm": {
+		"overrides": {
+			"@types/react": "19.1.13",
+			"@types/react-dom": "19.1.9"
+		}
+	}
 }
