@@ -1301,9 +1301,6 @@ importers:
       zod:
         specifier: 4.3.5
         version: 4.3.5
-      zod-to-json-schema:
-        specifier: ^3.24.5
-        version: 3.25.1(zod@4.3.5)
     devDependencies:
       drizzle-orm:
         specifier: 1.0.0-beta.1-57a367f
