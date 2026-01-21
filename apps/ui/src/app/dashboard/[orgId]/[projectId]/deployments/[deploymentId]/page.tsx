@@ -15,6 +15,32 @@ import { formatLogDateTime, formatLogTime } from "@/lib/utils";
 
 type TimeRange = "1m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
 
+function formatUnifiedMessage(message: unknown): string {
+	if (!message) {
+		return "";
+	}
+
+	if (typeof message === "string") {
+		return message;
+	}
+
+	if (typeof message === "object" && message !== null) {
+		const msg = message as { message?: string; payload?: unknown };
+		if (msg.message !== undefined) {
+			if (msg.payload !== undefined) {
+				return `${msg.message} ${JSON.stringify(msg.payload)}`;
+			}
+			return msg.message;
+		}
+
+		if (msg.payload !== undefined) {
+			return JSON.stringify(msg.payload);
+		}
+	}
+
+	return JSON.stringify(message);
+}
+
 export default function DeploymentDetailPage() {
 	const params = useParams();
 	const api = useApi();
@@ -613,9 +639,7 @@ export default function DeploymentDetailPage() {
 																: "text-gray-300"
 													}`}
 												>
-													{typeof log.message === "string"
-														? log.message
-														: JSON.stringify(log.message)}
+													{formatUnifiedMessage(log.message)}
 												</span>
 											</div>
 										))}
@@ -765,7 +789,9 @@ export default function DeploymentDetailPage() {
 																	: "text-gray-300"
 														}`}
 													>
-														<AnsiText>{log.message}</AnsiText>
+														<AnsiText>
+															{formatUnifiedMessage(log.message)}
+														</AnsiText>
 													</span>
 												</div>
 											))}
