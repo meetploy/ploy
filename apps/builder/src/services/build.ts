@@ -15,6 +15,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { detectMonorepo } from "@meetploy/tools";
 
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
 import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
@@ -479,6 +480,43 @@ export async function buildProject(
 
 		// Read ploy.yaml from the cloned repository
 		const ployConfig = await readPloyConfigFromDirectory(projectDir);
+
+		// Detect if this is a monorepo before trying to detect project type
+		const monorepoInfo = await detectMonorepo(projectDir);
+
+		if (monorepoInfo.isMonorepo) {
+			logger.info("Detected monorepo", {
+				type: monorepoInfo.type,
+				indicators: monorepoInfo.indicators,
+			});
+
+			// Check if a base directory is configured (from project settings or ploy.yaml)
+			const hasBaseConfigured = baseDirectory || basePath || ployConfig?.base;
+
+			if (!hasBaseConfigured) {
+				const indicatorsList = monorepoInfo.indicators.join(", ");
+				const errorMessage = `Monorepo detected (found: ${indicatorsList}). Please configure which project to build by either:
+1. Setting the base directory in project settings, or
+2. Adding a 'base' field in ploy.yaml (e.g., base: apps/my-app)
+
+For more information, see: https://docs.ploy.sh/monorepo`;
+
+				logger.error("Monorepo detected but no base directory configured", {
+					type: monorepoInfo.type,
+					indicators: monorepoInfo.indicators,
+				});
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						DeploymentLogLevel.ERROR,
+						errorMessage,
+					);
+				}
+
+				throw new Error(errorMessage);
+			}
+		}
 
 		// Apply ploy.yaml settings (override passed parameters)
 		let effectiveProjectKind = projectKind || "static";
