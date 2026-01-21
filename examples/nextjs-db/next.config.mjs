@@ -1,8 +1,6 @@
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 
-import type { NextConfig } from "next";
-
 // Initialize Ploy bindings for development (non-blocking)
 // This only runs during `next dev`, not during `next build`
 if (process.env.NODE_ENV === "development") {
@@ -17,7 +15,8 @@ const __dirname = dirname(__filename);
 // Monorepo root for proper standalone output structure
 const monorepoRoot = join(__dirname, "../../");
 
-const config: NextConfig = {
+/** @type {import('next').NextConfig} */
+const config = {
 	output: 'standalone',
 	outputFileTracingRoot: monorepoRoot,
 	turbopack: {
