@@ -213,6 +213,7 @@ export interface paths {
 								role: "owner" | "admin" | "developer" | "viewer";
 								/** @enum {string} */
 								status: "pending" | "accepted" | "expired" | "revoked";
+								/** Format: date-time */
 								expiresAt: string;
 								organization: {
 									id: string;
@@ -544,7 +545,9 @@ export interface paths {
 								emailVerified: boolean;
 								hasOrganization: boolean;
 								hasGitHubAccount: boolean;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 							};
 						};
@@ -633,7 +636,9 @@ export interface paths {
 								emailVerified: boolean;
 								hasOrganization: boolean;
 								hasGitHubAccount: boolean;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 							};
 							message: string;
@@ -809,7 +814,9 @@ export interface paths {
 								emailVerified: boolean;
 								hasOrganization: boolean;
 								hasGitHubAccount: boolean;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 							};
 							message: string;
@@ -873,7 +880,9 @@ export interface paths {
 						"application/json": {
 							project: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								name: string;
 								organizationId: string;
@@ -982,7 +991,9 @@ export interface paths {
 							message: string;
 							project: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								name: string;
 								organizationId: string;
@@ -1076,7 +1087,9 @@ export interface paths {
 							message: string;
 							project: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								name: string;
 								organizationId: string;
@@ -1169,7 +1182,9 @@ export interface paths {
 							message: string;
 							project: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								name: string;
 								organizationId: string;
@@ -1262,7 +1277,9 @@ export interface paths {
 							message: string;
 							project: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								name: string;
 								organizationId: string;
@@ -1354,7 +1371,9 @@ export interface paths {
 						"application/json": {
 							project: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								name: string;
 								organizationId: string;
@@ -1403,6 +1422,99 @@ export interface paths {
 					};
 				};
 				/** @description Repository not found. */
+				404: {
+					headers: {
+						[name: string]: unknown;
+					};
+					content: {
+						"application/json": {
+							message: string;
+						};
+					};
+				};
+			};
+		};
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/projects/{id}/deploy": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post: {
+			parameters: {
+				query?: never;
+				header?: never;
+				path: {
+					id: string;
+				};
+				cookie?: never;
+			};
+			requestBody?: {
+				content: {
+					"application/json": {
+						/** @description Git reference: commit SHA (full or short), branch name, tag name, or GitHub URL */
+						ref: string;
+					};
+				};
+			};
+			responses: {
+				/** @description Deployment created successfully. */
+				201: {
+					headers: {
+						[name: string]: unknown;
+					};
+					content: {
+						"application/json": {
+							success: boolean;
+							deployment: {
+								id: string;
+								commitSha: string;
+								branch: string;
+								commitMessage: string | null;
+								status: string;
+								url: string;
+							};
+							resolvedFrom: {
+								inputRef: string;
+								/** @enum {string} */
+								refType: "sha" | "branch" | "tag" | "url";
+							};
+							isNewDeployment: boolean;
+						};
+					};
+				};
+				/** @description Invalid ref or ref not found. */
+				400: {
+					headers: {
+						[name: string]: unknown;
+					};
+					content: {
+						"application/json": {
+							message: string;
+						};
+					};
+				};
+				/** @description Unauthorized. */
+				401: {
+					headers: {
+						[name: string]: unknown;
+					};
+					content: {
+						"application/json": {
+							message: string;
+						};
+					};
+				};
+				/** @description Project not found. */
 				404: {
 					headers: {
 						[name: string]: unknown;
@@ -2481,7 +2593,9 @@ export interface paths {
 						"application/json": {
 							organizations: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								name: string;
 								/** @enum {string} */
@@ -2523,7 +2637,9 @@ export interface paths {
 						"application/json": {
 							organization: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								name: string;
 								/** @enum {string} */
@@ -2573,7 +2689,9 @@ export interface paths {
 						"application/json": {
 							organization: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								name: string;
 								/** @enum {string} */
@@ -2667,7 +2785,9 @@ export interface paths {
 							message: string;
 							organization: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								name: string;
 								/** @enum {string} */
@@ -2735,7 +2855,9 @@ export interface paths {
 						"application/json": {
 							projects: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								name: string;
 								organizationId: string;
@@ -2769,6 +2891,7 @@ export interface paths {
 										| "failure"
 										| "timeout";
 									url: string;
+									/** Format: date-time */
 									createdAt: string;
 								} | null;
 								defaultBranchCustomDomain?: string | null;
@@ -2817,7 +2940,9 @@ export interface paths {
 								organizationId: string;
 								/** @enum {string} */
 								role: "owner" | "admin" | "developer" | "viewer";
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								user: {
 									id: string;
@@ -2866,7 +2991,9 @@ export interface paths {
 								organizationId: string;
 								/** @enum {string} */
 								role: "owner" | "admin" | "developer" | "viewer";
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								user: {
 									id: string;
@@ -2956,7 +3083,9 @@ export interface paths {
 								organizationId: string;
 								/** @enum {string} */
 								role: "owner" | "admin" | "developer" | "viewer";
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								user: {
 									id: string;
@@ -3003,7 +3132,9 @@ export interface paths {
 								id: string;
 								name: string;
 								region: string;
+								/** Format: date-time */
 								createdAt: string | null;
+								/** Format: date-time */
 								updatedAt: string | null;
 							}[];
 						};
@@ -3051,7 +3182,9 @@ export interface paths {
 								name: string;
 								maxAttempts: number;
 								visibilityTimeoutSeconds: number;
+								/** Format: date-time */
 								createdAt: string | null;
+								/** Format: date-time */
 								updatedAt: string | null;
 							}[];
 						};
@@ -3206,7 +3339,9 @@ export interface paths {
 							workflows: {
 								id: string;
 								name: string;
+								/** Format: date-time */
 								createdAt: string | null;
+								/** Format: date-time */
 								updatedAt: string | null;
 							}[];
 						};
@@ -3314,7 +3449,9 @@ export interface paths {
 								role: "owner" | "admin" | "developer" | "viewer";
 								/** @enum {string} */
 								status: "pending" | "accepted" | "expired" | "revoked";
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								expiresAt: string;
 								invitedBy: {
 									id: string;
@@ -3363,7 +3500,9 @@ export interface paths {
 								role: "owner" | "admin" | "developer" | "viewer";
 								/** @enum {string} */
 								status: "pending" | "accepted" | "expired" | "revoked";
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								expiresAt: string;
 								invitedBy: {
 									id: string;
@@ -3489,7 +3628,9 @@ export interface paths {
 								id: string;
 								code: string;
 								description: string | null;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 							}[];
 						};
@@ -3525,7 +3666,9 @@ export interface paths {
 								id: string;
 								code: string;
 								description: string | null;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 							};
 							message: string;
@@ -3650,12 +3793,15 @@ export interface paths {
 						"application/json": {
 							domains: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								projectId: string;
 								domain: string;
 								branch: string;
 								verified: boolean;
+								/** Format: date-time */
 								verifiedAt: string | null;
 							}[];
 						};
@@ -3691,12 +3837,15 @@ export interface paths {
 						"application/json": {
 							domain: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								projectId: string;
 								domain: string;
 								branch: string;
 								verified: boolean;
+								/** Format: date-time */
 								verifiedAt: string | null;
 							};
 							dnsInstructions: {
@@ -3847,12 +3996,15 @@ export interface paths {
 							message: string;
 							domain: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								projectId: string;
 								domain: string;
 								branch: string;
 								verified: boolean;
+								/** Format: date-time */
 								verifiedAt: string | null;
 							};
 						};
@@ -3911,7 +4063,9 @@ export interface paths {
 						"application/json": {
 							variables: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								projectId: string;
 								key: string;
@@ -3954,7 +4108,9 @@ export interface paths {
 						"application/json": {
 							variable: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								projectId: string;
 								key: string;
@@ -4096,7 +4252,9 @@ export interface paths {
 							message: string;
 							variable: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								projectId: string;
 								key: string;
@@ -6728,17 +6886,21 @@ export interface paths {
 						"application/json": {
 							domains: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								organizationId: string;
 								domain: string;
 								/** @enum {string} */
 								verificationStatus: "pending" | "verified" | "failed";
 								verificationToken: string;
+								/** Format: date-time */
 								verifiedAt: string | null;
 								/** @enum {string} */
 								dnsManagementMode: "ploy_managed" | "third_party";
 								nsVerified: boolean;
+								/** Format: date-time */
 								nsVerifiedAt: string | null;
 								assignedNameservers: string[] | null;
 							}[];
@@ -6779,17 +6941,21 @@ export interface paths {
 						"application/json": {
 							domain: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								organizationId: string;
 								domain: string;
 								/** @enum {string} */
 								verificationStatus: "pending" | "verified" | "failed";
 								verificationToken: string;
+								/** Format: date-time */
 								verifiedAt: string | null;
 								/** @enum {string} */
 								dnsManagementMode: "ploy_managed" | "third_party";
 								nsVerified: boolean;
+								/** Format: date-time */
 								nsVerifiedAt: string | null;
 								assignedNameservers: string[] | null;
 							};
@@ -6839,17 +7005,21 @@ export interface paths {
 						"application/json": {
 							domain: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								organizationId: string;
 								domain: string;
 								/** @enum {string} */
 								verificationStatus: "pending" | "verified" | "failed";
 								verificationToken: string;
+								/** Format: date-time */
 								verifiedAt: string | null;
 								/** @enum {string} */
 								dnsManagementMode: "ploy_managed" | "third_party";
 								nsVerified: boolean;
+								/** Format: date-time */
 								nsVerifiedAt: string | null;
 								assignedNameservers: string[] | null;
 							};
@@ -6917,17 +7087,21 @@ export interface paths {
 							message: string;
 							domain: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								organizationId: string;
 								domain: string;
 								/** @enum {string} */
 								verificationStatus: "pending" | "verified" | "failed";
 								verificationToken: string;
+								/** Format: date-time */
 								verifiedAt: string | null;
 								/** @enum {string} */
 								dnsManagementMode: "ploy_managed" | "third_party";
 								nsVerified: boolean;
+								/** Format: date-time */
 								nsVerifiedAt: string | null;
 								assignedNameservers: string[] | null;
 							};
@@ -6970,17 +7144,21 @@ export interface paths {
 							message: string;
 							domain?: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								organizationId: string;
 								domain: string;
 								/** @enum {string} */
 								verificationStatus: "pending" | "verified" | "failed";
 								verificationToken: string;
+								/** Format: date-time */
 								verifiedAt: string | null;
 								/** @enum {string} */
 								dnsManagementMode: "ploy_managed" | "third_party";
 								nsVerified: boolean;
+								/** Format: date-time */
 								nsVerifiedAt: string | null;
 								assignedNameservers: string[] | null;
 							};
@@ -7027,17 +7205,21 @@ export interface paths {
 							message: string;
 							domain?: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								organizationId: string;
 								domain: string;
 								/** @enum {string} */
 								verificationStatus: "pending" | "verified" | "failed";
 								verificationToken: string;
+								/** Format: date-time */
 								verifiedAt: string | null;
 								/** @enum {string} */
 								dnsManagementMode: "ploy_managed" | "third_party";
 								nsVerified: boolean;
+								/** Format: date-time */
 								nsVerifiedAt: string | null;
 								assignedNameservers: string[] | null;
 							};
@@ -7120,7 +7302,9 @@ export interface paths {
 						"application/json": {
 							records: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								organizationDomainId: string;
 								name: string;
@@ -7187,7 +7371,9 @@ export interface paths {
 						"application/json": {
 							record: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								organizationDomainId: string;
 								name: string;
@@ -7293,7 +7479,9 @@ export interface paths {
 							message: string;
 							record: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								organizationDomainId: string;
 								name: string;
@@ -7362,7 +7550,9 @@ export interface paths {
 						"application/json": {
 							record: {
 								id: string;
+								/** Format: date-time */
 								createdAt: string;
+								/** Format: date-time */
 								updatedAt: string;
 								organizationDomainId: string;
 								name: string;
