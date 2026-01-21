@@ -216,6 +216,16 @@ WORKDIR /app
 COPY --from=builder-prep /app/builder-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 COPY --from=base-builder /app/.tool-versions /tmp/.tool-versions
+
+# Pre-install common tool versions so user projects don't need to download them
+COPY infra/builder-tool-versions /tmp/builder-tool-versions
+RUN grep -v '^#' /tmp/builder-tool-versions | grep -v '^$' | while read tool version; do \
+    echo "Installing $tool $version..." && \
+    asdf install "$tool" "$version" || echo "Warning: Failed to install $tool $version"; \
+    done && \
+    asdf reshim && \
+    rm /tmp/builder-tool-versions
+
 ENV NODE_ENV=production
 CMD ["node", "--enable-source-maps", "dist/index.js"]
 
