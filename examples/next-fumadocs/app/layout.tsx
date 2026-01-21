@@ -1,7 +1,7 @@
 /* eslint-disable import/order */
 import "./global.css";
 
-import { RootProvider } from "fumadocs-ui/provider/next";
+import { RootProvider } from "fumadocs-ui/provider";
 
 import type { Metadata } from "next";
 import type { ReactNode } from "react";

@@ -4,7 +4,7 @@
     "noEmit": true,
     "moduleResolution": "bundler",
     "module": "esnext",
-    "jsx": "react-jsx",
+    "jsx": "preserve",
     "declaration": false,
     "esModuleInterop": true,
     "strict": true,
