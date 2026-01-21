@@ -137,6 +137,12 @@ export function CreateDeploymentDialog({
 							placeholder="main, v1.0.0, abc1234, or GitHub URL"
 							value={ref}
 							onChange={(e) => setRef(e.target.value)}
+							onKeyDown={(e) => {
+								if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+									e.preventDefault();
+									e.currentTarget.form?.requestSubmit();
+								}
+							}}
 							disabled={deployMutation.isPending}
 							autoFocus
 						/>
