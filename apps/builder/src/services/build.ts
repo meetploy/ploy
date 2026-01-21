@@ -499,7 +499,7 @@ export async function buildProject(
 1. Setting the base directory in project settings, or
 2. Adding a 'base' field in ploy.yaml (e.g., base: apps/my-app)
 
-For more information, see: https://docs.ploy.sh/monorepo`;
+For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 
 				logger.error("Monorepo detected but no base directory configured", {
 					type: monorepoInfo.type,
