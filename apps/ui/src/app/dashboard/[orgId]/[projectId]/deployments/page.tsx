@@ -6,6 +6,7 @@ import {
 	ExternalLink,
 	GitBranch,
 	GitCommit,
+	Plus,
 	RotateCw,
 	Undo2,
 } from "lucide-react";
@@ -13,6 +14,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
 import { Button } from "@/lib/components/button";
 import {
 	Tooltip,
@@ -43,6 +45,7 @@ export default function DeploymentsPage() {
 		null,
 	);
 	const [selectedBranch, setSelectedBranch] = useState<string>("");
+	const [isCreateDeploymentOpen, setIsCreateDeploymentOpen] = useState(false);
 
 	const deploymentUrl = selectedProject?.deploymentUrl;
 	const protocol =
@@ -185,6 +188,15 @@ export default function DeploymentsPage() {
 
 	return (
 		<div className="space-y-6 min-w-0 overflow-hidden">
+			<CreateDeploymentDialog
+				isOpen={isCreateDeploymentOpen}
+				setIsOpen={setIsCreateDeploymentOpen}
+				projectId={projectId}
+				onDeploymentCreated={() => {
+					refetch();
+					refetchProject();
+				}}
+			/>
 			{rollbackConfirmId && (
 				<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
 					<div className="bg-card border rounded-lg p-6 max-w-md mx-4">
@@ -221,29 +233,35 @@ export default function DeploymentsPage() {
 			)}
 			<div className="flex items-center justify-between">
 				<h1 className="text-2xl font-bold">Deployments</h1>
-				{branches.length > 0 && (
-					<div className="flex items-center gap-2">
-						<label
-							htmlFor="branch-filter"
-							className="text-sm text-muted-foreground"
-						>
-							Branch:
-						</label>
-						<select
-							id="branch-filter"
-							value={selectedBranch}
-							onChange={(e) => setSelectedBranch(e.target.value)}
-							className="rounded-md border border-input bg-background px-3 py-2 text-sm"
-						>
-							<option value="">All branches</option>
-							{branches.map((branch) => (
-								<option key={branch} value={branch}>
-									{branch}
-								</option>
-							))}
-						</select>
-					</div>
-				)}
+				<div className="flex items-center gap-3">
+					{branches.length > 0 && (
+						<div className="flex items-center gap-2">
+							<label
+								htmlFor="branch-filter"
+								className="text-sm text-muted-foreground"
+							>
+								Branch:
+							</label>
+							<select
+								id="branch-filter"
+								value={selectedBranch}
+								onChange={(e) => setSelectedBranch(e.target.value)}
+								className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+							>
+								<option value="">All branches</option>
+								{branches.map((branch) => (
+									<option key={branch} value={branch}>
+										{branch}
+									</option>
+								))}
+							</select>
+						</div>
+					)}
+					<Button size="sm" onClick={() => setIsCreateDeploymentOpen(true)}>
+						<Plus className="h-4 w-4 mr-1" />
+						Create Deployment
+					</Button>
+				</div>
 			</div>
 
 			{!data.deployments || data.deployments.length === 0 ? (

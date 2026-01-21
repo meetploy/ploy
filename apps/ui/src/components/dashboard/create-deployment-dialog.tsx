@@ -1,0 +1,211 @@
+"use client";
+
+import { Loader2, Rocket, GitCommit, GitBranch, Tag, Link } from "lucide-react";
+import { useMemo, useState } from "react";
+
+import { Button } from "@/lib/components/button";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "@/lib/components/dialog";
+import { Input } from "@/lib/components/input";
+import { Label } from "@/lib/components/label";
+import { toast } from "@/lib/components/use-toast";
+import { useApi } from "@/lib/fetch-client";
+
+interface CreateDeploymentDialogProps {
+	isOpen: boolean;
+	setIsOpen: (isOpen: boolean) => void;
+	projectId: string;
+	onDeploymentCreated: () => void;
+}
+
+type DetectedRefType = "Full SHA" | "Short SHA" | "GitHub URL" | "Branch/Tag";
+
+function detectRefType(ref: string): DetectedRefType {
+	if (/^[a-f0-9]{40}$/i.test(ref)) {
+		return "Full SHA";
+	}
+	if (/^[a-f0-9]{7,12}$/i.test(ref)) {
+		return "Short SHA";
+	}
+	if (ref.includes("github.com")) {
+		return "GitHub URL";
+	}
+	return "Branch/Tag";
+}
+
+function getRefTypeIcon(refType: DetectedRefType) {
+	switch (refType) {
+		case "Full SHA":
+		case "Short SHA":
+			return <GitCommit className="h-3 w-3" />;
+		case "GitHub URL":
+			return <Link className="h-3 w-3" />;
+		case "Branch/Tag":
+			return <GitBranch className="h-3 w-3" />;
+	}
+}
+
+export function CreateDeploymentDialog({
+	isOpen,
+	setIsOpen,
+	projectId,
+	onDeploymentCreated,
+}: CreateDeploymentDialogProps) {
+	const [ref, setRef] = useState("");
+	const api = useApi();
+
+	const deployMutation = api.useMutation("post", "/projects/{id}/deploy");
+
+	const detectedType = useMemo(() => {
+		if (!ref.trim()) {
+			return null;
+		}
+		return detectRefType(ref.trim());
+	}, [ref]);
+
+	const handleSubmit = async (e: React.FormEvent) => {
+		e.preventDefault();
+
+		if (!ref.trim()) {
+			toast({
+				title: "Git reference is required",
+				variant: "destructive",
+			});
+			return;
+		}
+
+		try {
+			const result = await deployMutation.mutateAsync({
+				params: { path: { id: projectId } },
+				body: { ref: ref.trim() },
+			});
+
+			if (result.isNewDeployment) {
+				toast({
+					title: "Deployment created",
+					description: `Deploying commit ${result.deployment.commitSha.substring(0, 7)} from ${result.resolvedFrom.refType}`,
+				});
+			} else {
+				toast({
+					title: "Deployment already in progress",
+					description: `Commit ${result.deployment.commitSha.substring(0, 7)} is already being deployed (${result.deployment.status})`,
+				});
+			}
+
+			onDeploymentCreated();
+			setRef("");
+			setIsOpen(false);
+		} catch (error) {
+			toast({
+				title: "Failed to create deployment",
+				description:
+					error instanceof Error ? error.message : "Unknown error occurred",
+				variant: "destructive",
+			});
+		}
+	};
+
+	return (
+		<Dialog
+			open={isOpen}
+			onOpenChange={(open) => {
+				setIsOpen(open);
+				if (!open) {
+					setRef("");
+				}
+			}}
+		>
+			<DialogContent className="sm:max-w-[500px]">
+				<DialogHeader>
+					<DialogTitle>Create Deployment</DialogTitle>
+					<DialogDescription>
+						Deploy a specific commit, branch, or tag from your repository.
+					</DialogDescription>
+				</DialogHeader>
+
+				<form onSubmit={handleSubmit} className="space-y-4">
+					<div className="space-y-2">
+						<Label htmlFor="ref">Git Reference</Label>
+						<Input
+							id="ref"
+							placeholder="main, v1.0.0, abc1234, or GitHub URL"
+							value={ref}
+							onChange={(e) => setRef(e.target.value)}
+							disabled={deployMutation.isPending}
+							autoFocus
+						/>
+						{detectedType && (
+							<p className="text-xs text-muted-foreground flex items-center gap-1">
+								{getRefTypeIcon(detectedType)}
+								Detected: {detectedType}
+							</p>
+						)}
+					</div>
+
+					<div className="bg-muted rounded-md p-3 text-sm space-y-1">
+						<p className="font-medium">Supported formats:</p>
+						<ul className="list-none text-muted-foreground text-xs space-y-1">
+							<li className="flex items-center gap-2">
+								<GitBranch className="h-3 w-3" />
+								Branch name:{" "}
+								<code className="bg-background px-1 rounded">main</code>,{" "}
+								<code className="bg-background px-1 rounded">
+									feature/new-ui
+								</code>
+							</li>
+							<li className="flex items-center gap-2">
+								<Tag className="h-3 w-3" />
+								Tag name:{" "}
+								<code className="bg-background px-1 rounded">v1.0.0</code>,{" "}
+								<code className="bg-background px-1 rounded">release-2024</code>
+							</li>
+							<li className="flex items-center gap-2">
+								<GitCommit className="h-3 w-3" />
+								Commit SHA:{" "}
+								<code className="bg-background px-1 rounded">abc1234</code> or
+								full 40-char SHA
+							</li>
+							<li className="flex items-center gap-2">
+								<Link className="h-3 w-3" />
+								GitHub URL: paste any commit/branch/tag URL
+							</li>
+						</ul>
+					</div>
+
+					<DialogFooter>
+						<Button
+							type="button"
+							variant="ghost"
+							onClick={() => setIsOpen(false)}
+							disabled={deployMutation.isPending}
+						>
+							Cancel
+						</Button>
+						<Button
+							type="submit"
+							disabled={!ref.trim() || deployMutation.isPending}
+						>
+							{deployMutation.isPending ? (
+								<>
+									<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+									Creating...
+								</>
+							) : (
+								<>
+									<Rocket className="mr-2 h-4 w-4" />
+									Deploy
+								</>
+							)}
+						</Button>
+					</DialogFooter>
+				</form>
+			</DialogContent>
+		</Dialog>
+	);
+}

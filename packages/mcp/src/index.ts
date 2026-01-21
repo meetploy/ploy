@@ -7,4 +7,5 @@ export {
 	getAnalyticsTool,
 	getLiveLogsTool,
 	getRequestLogsTool,
+	createDeploymentTool,
 } from "./tool-definitions.js";

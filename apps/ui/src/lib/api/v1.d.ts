@@ -1440,6 +1440,99 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{id}/deploy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description Git reference: commit SHA (full or short), branch name, tag name, or GitHub URL */
+                        ref: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Deployment created successfully. */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            success: boolean;
+                            deployment: {
+                                id: string;
+                                commitSha: string;
+                                branch: string;
+                                commitMessage: string | null;
+                                status: string;
+                                url: string;
+                            };
+                            resolvedFrom: {
+                                inputRef: string;
+                                /** @enum {string} */
+                                refType: "sha" | "branch" | "tag" | "url";
+                            };
+                            isNewDeployment: boolean;
+                        };
+                    };
+                };
+                /** @description Invalid ref or ref not found. */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Unauthorized. */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Project not found. */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{id}/live-logs": {
         parameters: {
             query?: never;

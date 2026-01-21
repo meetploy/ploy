@@ -8,6 +8,7 @@ import {
 	ExternalLink,
 	Folder,
 	GitBranch,
+	GitCommit,
 	Rocket,
 	XCircle,
 } from "lucide-react";
@@ -84,6 +85,23 @@ interface ProjectsData {
 	total: number;
 }
 
+interface CreateDeploymentData {
+	success: boolean;
+	deployment: {
+		id: string;
+		commitSha: string;
+		branch: string;
+		commitMessage: string | null;
+		status: string;
+		url: string;
+	};
+	resolvedFrom: {
+		inputRef: string;
+		refType: "sha" | "branch" | "tag" | "url";
+	};
+	message?: string;
+}
+
 interface ToolCall {
 	name: string;
 	arguments: Record<string, unknown>;
@@ -103,6 +121,12 @@ export function AIToolResultRenderer({ toolCall }: { toolCall: ToolCall }) {
 			return <DeploymentsResult data={toolCall.result as DeploymentsData} />;
 		case "list_projects":
 			return <ProjectsResult data={toolCall.result as ProjectsData} />;
+		case "create_deployment":
+			return (
+				<CreateDeploymentResult
+					data={toolCall.result as CreateDeploymentData}
+				/>
+			);
 		default:
 			return null;
 	}
@@ -324,4 +348,64 @@ function getRelativeTime(dateString: string): string {
 		return `${diffDays}d ago`;
 	}
 	return date.toLocaleDateString();
+}
+
+// Create Deployment Result Component
+function CreateDeploymentResult({ data }: { data: CreateDeploymentData }) {
+	const refTypeLabels: Record<string, string> = {
+		sha: "Commit SHA",
+		branch: "Branch",
+		tag: "Tag",
+		url: "GitHub URL",
+	};
+
+	return (
+		<Card className="mt-3">
+			<CardContent className="p-3">
+				<div className="flex items-center gap-2 text-green-600">
+					<CheckCircle2 className="h-4 w-4" />
+					<span className="font-medium">
+						{data.message || "Deployment Created"}
+					</span>
+				</div>
+				<div className="mt-2 space-y-1.5 text-sm">
+					<div className="flex items-center gap-2">
+						<span className="text-muted-foreground">Resolved from:</span>
+						<code className="bg-muted px-1.5 py-0.5 rounded text-xs">
+							{data.resolvedFrom.inputRef}
+						</code>
+						<Badge variant="secondary" className="text-xs">
+							{refTypeLabels[data.resolvedFrom.refType]}
+						</Badge>
+					</div>
+					<div className="flex items-center gap-2">
+						<GitCommit className="h-3.5 w-3.5 text-muted-foreground" />
+						<code className="text-xs">
+							{data.deployment.commitSha.substring(0, 7)}
+						</code>
+					</div>
+					<div className="flex items-center gap-2">
+						<GitBranch className="h-3.5 w-3.5 text-muted-foreground" />
+						<span className="text-xs">{data.deployment.branch}</span>
+					</div>
+					{data.deployment.commitMessage && (
+						<p className="text-xs text-muted-foreground truncate pl-5">
+							{data.deployment.commitMessage}
+						</p>
+					)}
+					<div className="flex items-center gap-2 pt-1">
+						<Rocket className="h-3.5 w-3.5 text-muted-foreground" />
+						<Badge
+							variant={
+								data.deployment.status === "pending" ? "secondary" : "default"
+							}
+							className="text-xs"
+						>
+							{data.deployment.status}
+						</Badge>
+					</div>
+				</div>
+			</CardContent>
+		</Card>
+	);
 }

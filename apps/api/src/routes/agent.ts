@@ -14,6 +14,7 @@ import {
 	getAnalyticsTool,
 	getLiveLogsTool,
 	getRequestLogsTool,
+	createDeploymentTool,
 } from "@meetploy/mcp";
 
 import type { ServerTypes } from "@/vars.js";
@@ -45,7 +46,7 @@ function getSystemPrompt(organizationId: string): string {
 IMPORTANT: The user is currently viewing organization ID: ${organizationId}
 Always use this organization ID when calling tools that require an organizationId parameter. Do not ask the user for their organization ID.
 
-You have access to the following tools to query the Ploy platform:
+You have access to the following tools to query and interact with the Ploy platform:
 - list_projects: List all projects in an organization
 - get_project_details: Get detailed information about a specific project
 - list_deployments: List deployments for a project or organization
@@ -53,6 +54,7 @@ You have access to the following tools to query the Ploy platform:
 - get_analytics: Get analytics and metrics
 - get_live_logs: Get runtime console logs from deployed applications
 - get_request_logs: Get HTTP request logs
+- create_deployment: Create a new deployment for a project from a git reference (commit SHA, branch, tag, or GitHub URL)
 
 When users ask questions:
 1. Use the appropriate tools to fetch data
@@ -162,6 +164,7 @@ const openAITools: ChatCompletionTool[] = [
 	toOpenAITool(getAnalyticsTool),
 	toOpenAITool(getLiveLogsTool),
 	toOpenAITool(getRequestLogsTool),
+	toOpenAITool(createDeploymentTool),
 ];
 
 const chatRequestSchema = z.object({
@@ -336,6 +339,9 @@ agent.openapi(chatRoute, async (c) => {
 							break;
 						case "get_request_logs":
 							result = await mcpTools.getRequestLogs(toolArgs);
+							break;
+						case "create_deployment":
+							result = await mcpTools.createDeployment(toolArgs);
 							break;
 						default:
 							result = { error: `Unknown tool: ${toolName}` };

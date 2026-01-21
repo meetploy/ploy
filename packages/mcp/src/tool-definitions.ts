@@ -126,6 +126,15 @@ export const getRequestLogsInput = z.object({
 		.describe("Maximum number of logs to return"),
 });
 
+export const createDeploymentInput = z.object({
+	projectId: z.string().describe("The project ID to deploy"),
+	ref: z
+		.string()
+		.describe(
+			"Git reference to deploy: commit SHA (full or short), branch name, tag name, or GitHub URL",
+		),
+});
+
 // Tool definitions for MCP
 export const listProjectsTool = {
 	name: "list_projects",
@@ -176,6 +185,13 @@ export const getRequestLogsTool = {
 	inputSchema: getRequestLogsInput,
 };
 
+export const createDeploymentTool = {
+	name: "create_deployment",
+	description:
+		"Create a new deployment for a project from a git reference. Accepts a commit SHA (full or short), branch name, tag name, or GitHub URL. The ref will be resolved to the underlying commit and a new build will be triggered.",
+	inputSchema: createDeploymentInput,
+};
+
 // Export all tools as an array
 export const allTools = [
 	listProjectsTool,
@@ -185,6 +201,7 @@ export const allTools = [
 	getAnalyticsTool,
 	getLiveLogsTool,
 	getRequestLogsTool,
+	createDeploymentTool,
 ];
 
 // Type exports
@@ -195,3 +212,4 @@ export type GetDeploymentLogsInput = z.infer<typeof getDeploymentLogsInput>;
 export type GetAnalyticsInput = z.infer<typeof getAnalyticsInput>;
 export type GetLiveLogsInput = z.infer<typeof getLiveLogsInput>;
 export type GetRequestLogsInput = z.infer<typeof getRequestLogsInput>;
+export type CreateDeploymentInput = z.infer<typeof createDeploymentInput>;
