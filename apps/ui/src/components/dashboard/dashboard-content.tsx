@@ -12,9 +12,12 @@ import {
 	Users,
 	Eye,
 	BarChart3,
+	Plus,
 } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 
+import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/lib/components/alert";
 import { Button } from "@/lib/components/button";
 import {
@@ -63,6 +66,7 @@ export function DashboardContent({
 }: DashboardContentProps) {
 	const api = useApi();
 	const config = useAppConfig();
+	const [isCreateDeploymentOpen, setIsCreateDeploymentOpen] = useState(false);
 
 	const repositoryId = project?.repositoryId;
 	const deploymentUrl = project?.deploymentUrl;
@@ -109,7 +113,7 @@ export function DashboardContent({
 
 	const installationDeleted = installationData?.installation?.deleted ?? false;
 
-	const { data: deploymentsData } = api.useQuery(
+	const { data: deploymentsData, refetch: refetchDeployments } = api.useQuery(
 		"get",
 		"/deployments",
 		{
@@ -180,6 +184,14 @@ export function DashboardContent({
 
 	return (
 		<div className="flex flex-col">
+			<CreateDeploymentDialog
+				isOpen={isCreateDeploymentOpen}
+				setIsOpen={setIsCreateDeploymentOpen}
+				projectId={projectId}
+				onDeploymentCreated={() => {
+					refetchDeployments();
+				}}
+			/>
 			<div className="flex-1 space-y-4 pt-6">
 				<div className="flex flex-col md:flex-row items-center justify-between space-y-2">
 					<div>
@@ -189,6 +201,14 @@ export function DashboardContent({
 						</p>
 					</div>
 					<div className="flex items-center space-x-2">
+						<Button
+							size="sm"
+							variant="outline"
+							onClick={() => setIsCreateDeploymentOpen(true)}
+						>
+							<Plus className="h-4 w-4 mr-1" />
+							Create Deployment
+						</Button>
 						{fullDeploymentUrl && (
 							<Button asChild>
 								<a
@@ -445,6 +465,14 @@ export function DashboardContent({
 							<CardDescription>Get started with Ploy</CardDescription>
 						</CardHeader>
 						<CardContent className="space-y-2 min-w-0">
+							<Button
+								variant="outline"
+								className="w-full justify-start"
+								onClick={() => setIsCreateDeploymentOpen(true)}
+							>
+								<Plus className="mr-2 h-4 w-4" />
+								Create Deployment
+							</Button>
 							{fullDeploymentUrl && (
 								<Button
 									asChild
