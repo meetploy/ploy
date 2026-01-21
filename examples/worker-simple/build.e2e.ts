@@ -11,9 +11,9 @@ import {
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
 
-describe("simple-worker build", () => {
+describe("worker-simple build", () => {
 	const ctx = createE2EContext({
-		testSuiteName: "simple-worker",
+		testSuiteName: "worker-simple",
 		projectDirname: import.meta.dirname,
 	});
 

@@ -47,8 +47,16 @@ Your deployments will be automatically built and deployed with instant previews 
    ```
 
 3. Build for production:
+
    ```bash
    pnpm build
+   ```
+
+4. Run tests:
+   ```bash
+   pnpm test:unit                            # Run unit tests
+   pnpm test:e2e                             # Run all e2e tests
+   pnpm test:e2e examples/worker-simple      # Run specific e2e test
    ```
 
 ## Folder Structure
