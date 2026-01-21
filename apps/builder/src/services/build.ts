@@ -495,13 +495,13 @@ export async function buildProject(
 
 			if (!hasBaseConfigured) {
 				const indicatorsList = monorepoInfo.indicators.join(", ");
-				const errorMessage = `Monorepo detected (found: ${indicatorsList}). Please configure which project to build by either:
+				const warningMessage = `Monorepo detected (found: ${indicatorsList}). If your build fails, you may need to configure which project to build by either:
 1. Setting the base directory in project settings, or
 2. Adding a 'base' field in ploy.yaml (e.g., base: apps/my-app)
 
 For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 
-				logger.error("Monorepo detected but no base directory configured", {
+				logger.warn("Monorepo detected but no base directory configured", {
 					type: monorepoInfo.type,
 					indicators: monorepoInfo.indicators,
 				});
@@ -509,12 +509,10 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 				if (deploymentId) {
 					await addLogEntry(
 						deploymentId,
-						DeploymentLogLevel.ERROR,
-						errorMessage,
+						DeploymentLogLevel.WARNING,
+						warningMessage,
 					);
 				}
-
-				throw new Error(errorMessage);
 			}
 		}
 
