@@ -1,9 +1,16 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
-import { LogsViewer } from "@/components/logs-viewer";
+import {
+	LogsViewer,
+	httpStatusField,
+	httpMethodField,
+	buildCommandField,
+	requestUrlField,
+	type SummaryField,
+} from "@/components/logs-viewer";
 import { Button } from "@/lib/components/button";
 import { useApi } from "@/lib/fetch-client";
 
@@ -181,6 +188,17 @@ export default function LogsPage() {
 		}
 	};
 
+	const summaryFields = useMemo((): SummaryField[] => {
+		switch (logType) {
+			case "live":
+				return [requestUrlField];
+			case "request":
+				return [httpStatusField, httpMethodField];
+			case "build":
+				return [buildCommandField];
+		}
+	}, [logType]);
+
 	const getDeploymentDisplay = (deploymentId: string) => {
 		const deployment = projectDeployments?.find((d) => d.id === deploymentId);
 		if (!deployment) {
@@ -346,8 +364,8 @@ export default function LogsPage() {
 						emptyMessage={getEmptyMessage()}
 						className="max-h-[600px]"
 						parseAnsi={logType === "build"}
-						showCommand={logType === "build"}
-						showRequestUrl={logType === "live"}
+						summaryFields={summaryFields}
+						showWallTime={logType === "request"}
 					/>
 				</div>
 			</div>

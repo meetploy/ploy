@@ -1,4 +1,11 @@
-import { LogsViewer, type LogEntry } from "./logs-viewer";
+import {
+	LogsViewer,
+	httpStatusField,
+	httpMethodField,
+	buildCommandField,
+	requestUrlField,
+	type LogEntry,
+} from "./logs-viewer";
 
 import type { Meta, StoryObj } from "@storybook/react";
 
@@ -13,13 +20,10 @@ const meta: Meta<typeof LogsViewer> = {
 			control: "boolean",
 			description: "Whether to parse ANSI escape codes in messages",
 		},
-		showCommand: {
+		showWallTime: {
 			control: "boolean",
-			description: "Whether to show the command column (for build logs)",
-		},
-		showRequestUrl: {
-			control: "boolean",
-			description: "Whether to show the request URL column (for live logs)",
+			description:
+				"Whether to show wall time after the message (for HTTP logs)",
 		},
 		autoScroll: {
 			control: "boolean",
@@ -172,7 +176,7 @@ export const BuildLogs: Story = {
 	args: {
 		logs: buildLogs,
 		parseAnsi: true,
-		showCommand: true,
+		summaryFields: [buildCommandField],
 		emptyMessage: "No build logs available",
 	},
 };
@@ -180,7 +184,7 @@ export const BuildLogs: Story = {
 export const LiveLogs: Story = {
 	args: {
 		logs: liveLogs,
-		showRequestUrl: true,
+		summaryFields: [requestUrlField],
 		emptyMessage: "No runtime logs yet",
 	},
 };
@@ -188,6 +192,8 @@ export const LiveLogs: Story = {
 export const RequestLogs: Story = {
 	args: {
 		logs: requestLogs,
+		summaryFields: [httpStatusField, httpMethodField],
+		showWallTime: true,
 		emptyMessage: "No requests yet",
 	},
 };

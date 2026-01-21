@@ -6,7 +6,14 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
-import { LogsViewer, type LogEntry } from "@/components/logs-viewer";
+import {
+	LogsViewer,
+	httpStatusField,
+	httpMethodField,
+	buildCommandField,
+	requestUrlField,
+	type LogEntry,
+} from "@/components/logs-viewer";
 import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
@@ -583,7 +590,7 @@ export default function DeploymentDetailPage() {
 								logs={(liveLogsData?.logs || []) as LogEntry[]}
 								isLoading={liveLogsLoading && !liveLogsData}
 								emptyMessage="No runtime logs yet. Logs will appear here when the deployment is accessed."
-								showRequestUrl
+								summaryFields={[requestUrlField]}
 							/>
 						</div>
 					)}
@@ -621,6 +628,8 @@ export default function DeploymentDetailPage() {
 								logs={requestLogs}
 								isLoading={requestLogsLoading && !requestLogsData}
 								emptyMessage="No requests yet. Requests will appear here when the deployment is accessed."
+								summaryFields={[httpStatusField, httpMethodField]}
+								showWallTime
 							/>
 						</div>
 					)}
@@ -645,7 +654,7 @@ export default function DeploymentDetailPage() {
 									logs={(logsData.logs || []) as LogEntry[]}
 									isLoading={logsLoading}
 									parseAnsi
-									showCommand
+									summaryFields={[buildCommandField]}
 								/>
 							</div>
 						)

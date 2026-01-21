@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useEffect, useRef } from "react";
+import { useMemo, useEffect, useRef, useCallback } from "react";
 
 import { cn, formatLogTime } from "@/lib/utils";
 
@@ -44,6 +44,25 @@ export interface LogEntry {
 	requestUrl?: string;
 }
 
+/**
+ * Summary field configuration for rendering fields before the message.
+ * Each field extracts a value from the log entry and renders it with styling.
+ */
+export interface SummaryField {
+	/** Unique key for React rendering */
+	key: string;
+	/** Width class (e.g., "w-16", "w-40") */
+	width: string;
+	/** Color class (e.g., "text-blue-400") */
+	color?: string;
+	/** Extract the value to display from the log entry */
+	getValue: (log: LogEntry) => string | number | null | undefined;
+	/** Optional color function based on the value */
+	getColor?: (value: string | number | null | undefined) => string;
+	/** Optional format function */
+	format?: (value: string | number | null | undefined) => string;
+}
+
 export interface LogsViewerProps {
 	logs: LogEntry[];
 	isLoading?: boolean;
@@ -52,10 +71,10 @@ export interface LogsViewerProps {
 	className?: string;
 	/** Whether to parse ANSI escape codes in messages (for build logs) */
 	parseAnsi?: boolean;
-	/** Whether to show the command column (for build logs) */
-	showCommand?: boolean;
-	/** Whether to show the request URL column (for live logs) */
-	showRequestUrl?: boolean;
+	/** Summary fields to display before the message */
+	summaryFields?: SummaryField[];
+	/** Whether to show wall time after the message (for HTTP logs) */
+	showWallTime?: boolean;
 }
 
 // ============================================================================
@@ -248,7 +267,11 @@ function getLevelColor(level: LogLevel): string {
 	}
 }
 
-function getHttpStatusColor(statusCode: number | null): string {
+// ============================================================================
+// Pre-built Summary Field Helpers
+// ============================================================================
+
+function getHttpStatusColor(statusCode: number | null | undefined): string {
 	if (!statusCode) {
 		return "text-gray-400";
 	}
@@ -264,6 +287,41 @@ function getHttpStatusColor(statusCode: number | null): string {
 	return "text-green-400";
 }
 
+/** Summary field for HTTP status code */
+export const httpStatusField: SummaryField = {
+	key: "http-status",
+	width: "w-10",
+	getValue: (log) => log.message?.http?.statusCode,
+	getColor: (value) => getHttpStatusColor(value as number | null | undefined),
+	format: (value) =>
+		value !== null && value !== undefined ? String(value) : "---",
+};
+
+/** Summary field for HTTP method */
+export const httpMethodField: SummaryField = {
+	key: "http-method",
+	width: "w-12",
+	color: "text-blue-400",
+	getValue: (log) => log.message?.http?.method,
+};
+
+/** Summary field for build command */
+export const buildCommandField: SummaryField = {
+	key: "build-command",
+	width: "w-40",
+	color: "text-blue-400",
+	getValue: (log) => log.command,
+	format: (value) => (value ? `[${value}]` : ""),
+};
+
+/** Summary field for request URL (live logs) */
+export const requestUrlField: SummaryField = {
+	key: "request-url",
+	width: "w-48",
+	color: "text-blue-400",
+	getValue: (log) => log.requestUrl,
+};
+
 export function LogsViewer({
 	logs,
 	isLoading = false,
@@ -271,8 +329,8 @@ export function LogsViewer({
 	emptyMessage = "No logs available",
 	className = "max-h-[250px]",
 	parseAnsi = false,
-	showCommand = false,
-	showRequestUrl = false,
+	summaryFields = [],
+	showWallTime = false,
 }: LogsViewerProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
 
@@ -282,70 +340,82 @@ export function LogsViewer({
 		}
 	}, [logs, autoScroll]);
 
-	const formatTimestamp = (log: LogEntry): string => {
+	const formatTimestamp = useCallback((log: LogEntry): string => {
 		const timestamp = log.timestamp || log.createdAt;
 		return formatLogTime(timestamp);
-	};
+	}, []);
 
-	const renderLogEntry = (log: LogEntry) => {
-		const http = log.message?.http;
-		const messageText = formatMessage(log.message);
-		const isHttpLog = !!http;
+	const renderSummaryField = useCallback(
+		(log: LogEntry, field: SummaryField) => {
+			const value = field.getValue(log);
+			if (value === null || value === undefined) {
+				return null;
+			}
 
-		return (
-			<div key={log.id} className="text-xs font-mono flex gap-3">
-				{/* Timestamp */}
-				<span className="text-gray-500 shrink-0 w-32">
-					{formatTimestamp(log)}
-				</span>
+			const displayValue = field.format ? field.format(value) : String(value);
+			if (!displayValue) {
+				return null;
+			}
 
-				{/* HTTP Status Code (for request logs) */}
-				{isHttpLog && (
-					<span
-						className={cn("shrink-0 w-16", getHttpStatusColor(http.statusCode))}
-					>
-						{http.statusCode || "---"}
-					</span>
-				)}
+			const colorClass = field.getColor
+				? field.getColor(value)
+				: field.color || "text-gray-300";
 
-				{/* HTTP Method (for request logs) */}
-				{isHttpLog && (
-					<span className="text-blue-400 shrink-0 w-12">{http.method}</span>
-				)}
-
-				{/* Command (for build logs) */}
-				{showCommand && log.command && (
-					<span className="text-blue-400 shrink-0 w-40 truncate">
-						[{log.command}]
-					</span>
-				)}
-
-				{/* Request URL (for live logs) */}
-				{showRequestUrl && log.requestUrl && (
-					<span className="text-blue-400 shrink-0 w-48 truncate">
-						{log.requestUrl}
-					</span>
-				)}
-
-				{/* Message */}
+			return (
 				<span
-					className={cn(
-						"break-all",
-						isHttpLog ? "text-gray-300" : getLevelColor(log.level),
-					)}
+					key={field.key}
+					className={cn("shrink-0 truncate", field.width, colorClass)}
 				>
-					{parseAnsi ? <AnsiText>{messageText}</AnsiText> : messageText}
+					{displayValue}
 				</span>
+			);
+		},
+		[],
+	);
 
-				{/* Wall Time (for request logs) */}
-				{isHttpLog && http.wallTime !== null && (
-					<span className="text-purple-400 shrink-0 ml-auto">
-						{http.wallTime.toFixed(2)}ms
+	const renderLogEntry = useCallback(
+		(log: LogEntry) => {
+			const messageText = formatMessage(log.message);
+			const isHttpLog = !!log.message?.http;
+			const wallTime = log.message?.http?.wallTime;
+
+			return (
+				<div key={log.id} className="text-xs font-mono flex gap-3">
+					{/* Timestamp */}
+					<span className="text-gray-500 shrink-0 w-32">
+						{formatTimestamp(log)}
 					</span>
-				)}
-			</div>
-		);
-	};
+
+					{/* Summary Fields */}
+					{summaryFields.map((field) => renderSummaryField(log, field))}
+
+					{/* Message */}
+					<span
+						className={cn(
+							"break-all",
+							isHttpLog ? "text-gray-300" : getLevelColor(log.level),
+						)}
+					>
+						{parseAnsi ? <AnsiText>{messageText}</AnsiText> : messageText}
+					</span>
+
+					{/* Wall Time (optional, typically for HTTP logs) */}
+					{showWallTime && wallTime !== null && wallTime !== undefined && (
+						<span className="text-purple-400 shrink-0 ml-auto">
+							{wallTime.toFixed(2)}ms
+						</span>
+					)}
+				</div>
+			);
+		},
+		[
+			formatTimestamp,
+			summaryFields,
+			renderSummaryField,
+			parseAnsi,
+			showWallTime,
+		],
+	);
 
 	if (isLoading && logs.length === 0) {
 		return (

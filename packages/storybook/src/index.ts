@@ -35,13 +35,21 @@ export type {
 } from "./components/sql-results-table";
 
 // Logs Viewer
-export { LogsViewer } from "./components/logs-viewer";
+export {
+	LogsViewer,
+	// Pre-built summary fields
+	httpStatusField,
+	httpMethodField,
+	buildCommandField,
+	requestUrlField,
+} from "./components/logs-viewer";
 export type {
 	LogsViewerProps,
 	LogEntry,
 	LogLevel,
 	UnifiedLogMessage,
 	HttpLogData,
+	SummaryField,
 } from "./components/logs-viewer";
 
 // Utils
