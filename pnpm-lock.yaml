@@ -1025,6 +1025,9 @@ importers:
       '@meetploy/logger':
         specifier: workspace:*
         version: link:../logger
+      '@meetploy/shared':
+        specifier: workspace:*
+        version: link:../shared
       hono:
         specifier: ^4.9.7
         version: 4.9.7

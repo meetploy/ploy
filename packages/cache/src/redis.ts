@@ -2,6 +2,8 @@ import { Redis } from "ioredis";
 
 import { logger } from "@meetploy/logger";
 
+import type { UnifiedLogMessage } from "@meetploy/shared";
+
 export const redisClient = new Redis({
 	host: process.env.REDIS_HOST || "localhost",
 	port: Number(process.env.REDIS_PORT) || 6380,
@@ -42,7 +44,7 @@ export interface QueuedLogEntry {
 	id: string;
 	deploymentId: string;
 	level: string;
-	message: string;
+	message: UnifiedLogMessage;
 	command?: string;
 	createdAt: string;
 }
@@ -60,7 +62,7 @@ export interface QueuedLiveLogEntry {
 	requestUrl: string;
 	level: string;
 	kind?: string;
-	message: unknown[];
+	message: UnifiedLogMessage;
 	metadata?: Record<string, unknown> | null;
 	timestamp: string;
 }

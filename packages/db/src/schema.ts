@@ -621,7 +621,7 @@ export const deploymentLog = pgTable(
 			.notNull()
 			.references(() => deployment.id, { onDelete: "cascade" }),
 		level: deploymentLogLevelEnum().notNull().default(DeploymentLogLevel.INFO),
-		message: text().notNull(),
+		message: jsonb().notNull(),
 		command: text(),
 	},
 	(table) => [

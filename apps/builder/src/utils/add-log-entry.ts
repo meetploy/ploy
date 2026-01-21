@@ -14,7 +14,7 @@ export function addLogEntry(
 		id: shortid(),
 		deploymentId,
 		level,
-		message,
+		message: { message },
 		command,
 		createdAt: new Date().toISOString(),
 	}).catch((error) => {

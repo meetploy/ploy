@@ -7,6 +7,7 @@ import { resolveDeployment } from "@/services/deployment-resolver.js";
 import { publishLiveLogEntry } from "@meetploy/cache";
 import { LiveLogLevel, shortid } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { formatToUnifiedLog } from "@meetploy/shared";
 
 import type { QueuedLiveLogEntry } from "@meetploy/cache";
 import type { TraceEvent } from "@meetploy/shared";
@@ -127,7 +128,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 					deploymentId,
 					requestUrl: url,
 					level: levelMap[log.level] || LiveLogLevel.LOG,
-					message: log.message,
+					message: formatToUnifiedLog(log.message),
 					metadata,
 					timestamp: log.timestamp
 						? new Date(log.timestamp).toISOString()

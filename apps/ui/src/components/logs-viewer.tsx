@@ -7,12 +7,34 @@ import { formatLogTime } from "@/lib/utils";
 
 type LogLevel = "info" | "error" | "warning" | "log" | "warn" | "debug";
 
+interface HttpLogData {
+	method: string;
+	path: string;
+	statusCode: number | null;
+	wallTime: number | null;
+	cpuTime?: number | null;
+	headers?: Record<string, string>;
+	clientIp?: string | null;
+	url?: string;
+	outcome?: string | null;
+	responseContentType?: string | null;
+	origin?: string | null;
+	requestSize?: number | null;
+	responseSize?: number | null;
+}
+
+interface UnifiedLogMessage {
+	message?: string;
+	payload?: unknown;
+	http?: HttpLogData;
+}
+
 interface BaseLog {
 	id: string;
 	createdAt?: string;
 	timestamp?: string;
 	level: LogLevel;
-	message?: string | unknown;
+	message?: UnifiedLogMessage;
 }
 
 interface BuildLog extends BaseLog {
@@ -23,15 +45,7 @@ interface LiveLog extends BaseLog {
 	requestUrl: string;
 }
 
-interface RequestLog {
-	id: string;
-	createdAt?: string;
-	timestamp?: string;
-	method: string;
-	path: string;
-	statusCode: number | null;
-	wallTime: number | null;
-}
+type RequestLog = BaseLog;
 
 export type LogType = "build" | "live" | "request";
 
@@ -42,6 +56,25 @@ interface LogsViewerProps {
 	autoScroll?: boolean;
 	emptyMessage?: string;
 	className?: string;
+}
+
+function formatUnifiedMessage(message?: UnifiedLogMessage): string {
+	if (!message) {
+		return "";
+	}
+
+	if (message.message !== undefined) {
+		if (message.payload !== undefined) {
+			return `${message.message} ${JSON.stringify(message.payload)}`;
+		}
+		return message.message;
+	}
+
+	if (message.payload !== undefined) {
+		return JSON.stringify(message.payload);
+	}
+
+	return "";
 }
 
 export function LogsViewer({
@@ -91,7 +124,7 @@ export function LogsViewer({
 				</span>
 			)}
 			<span className={`break-all ${getLevelColor(log.level)}`}>
-				<AnsiText>{log.message ? String(log.message) : ""}</AnsiText>
+				<AnsiText>{formatUnifiedMessage(log.message)}</AnsiText>
 			</span>
 		</div>
 	);
@@ -105,40 +138,43 @@ export function LogsViewer({
 				{log.requestUrl}
 			</span>
 			<span className={`break-all ${getLevelColor(log.level)}`}>
-				{log.message !== undefined
-					? typeof log.message === "string"
-						? log.message
-						: JSON.stringify(log.message)
-					: ""}
+				{formatUnifiedMessage(log.message)}
 			</span>
 		</div>
 	);
 
-	const renderRequestLog = (log: RequestLog) => (
-		<div key={log.id} className="text-xs font-mono flex gap-3">
-			<span className="text-gray-500 shrink-0 w-32">
-				{formatTimestamp(log)}
-			</span>
-			<span
-				className={`shrink-0 w-16 ${
-					log.statusCode && log.statusCode >= 400
-						? "text-red-400"
-						: log.statusCode && log.statusCode >= 300
-							? "text-yellow-400"
-							: "text-green-400"
-				}`}
-			>
-				{log.statusCode || "---"}
-			</span>
-			<span className="text-blue-400 shrink-0 w-12">{log.method}</span>
-			<span className="text-gray-300 break-all">{log.path}</span>
-			{log.wallTime !== null && (
-				<span className="text-purple-400 shrink-0 ml-auto">
-					{log.wallTime.toFixed(2)}ms
+	const renderRequestLog = (log: RequestLog) => {
+		const http = log.message?.http;
+		if (!http) {
+			return null;
+		}
+
+		return (
+			<div key={log.id} className="text-xs font-mono flex gap-3">
+				<span className="text-gray-500 shrink-0 w-32">
+					{formatTimestamp(log)}
 				</span>
-			)}
-		</div>
-	);
+				<span
+					className={`shrink-0 w-16 ${
+						http.statusCode && http.statusCode >= 400
+							? "text-red-400"
+							: http.statusCode && http.statusCode >= 300
+								? "text-yellow-400"
+								: "text-green-400"
+					}`}
+				>
+					{http.statusCode || "---"}
+				</span>
+				<span className="text-blue-400 shrink-0 w-12">{http.method}</span>
+				<span className="text-gray-300 break-all">{http.path}</span>
+				{http.wallTime !== null && (
+					<span className="text-purple-400 shrink-0 ml-auto">
+						{http.wallTime.toFixed(2)}ms
+					</span>
+				)}
+			</div>
+		);
+	};
 
 	const renderLog = (log: BuildLog | LiveLog | RequestLog) => {
 		switch (type) {

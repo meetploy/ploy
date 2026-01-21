@@ -1536,12 +1536,34 @@ projects.openapi(deployProject, async (c) => {
 	);
 });
 
+const httpLogDataSchema = z.object({
+	method: z.string(),
+	path: z.string(),
+	statusCode: z.number().nullable(),
+	wallTime: z.number().nullable(),
+	cpuTime: z.number().nullable().optional(),
+	headers: z.record(z.string(), z.string()).optional(),
+	clientIp: z.string().nullable().optional(),
+	url: z.string().optional(),
+	outcome: z.string().nullable().optional(),
+	responseContentType: z.string().nullable().optional(),
+	origin: z.string().nullable().optional(),
+	requestSize: z.number().nullable().optional(),
+	responseSize: z.number().nullable().optional(),
+});
+
+const unifiedLogMessageSchema = z.object({
+	message: z.string().optional(),
+	payload: z.unknown().optional(),
+	http: httpLogDataSchema.optional(),
+});
+
 const liveLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
 	requestUrl: z.string(),
 	level: z.enum(["log", "warn", "error", "info", "debug"]),
-	message: z.any(),
+	message: unifiedLogMessageSchema,
 	timestamp: z.string(),
 	deploymentId: z.string(),
 });
@@ -1549,23 +1571,17 @@ const liveLogSchema = z.object({
 const requestLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
-	method: z.string(),
-	path: z.string(),
-	url: z.string(),
-	statusCode: z.number().nullable(),
-	clientIp: z.string().nullable(),
-	wallTime: z.number().nullable(),
-	cpuTime: z.number().nullable(),
-	outcome: z.string().nullable(),
 	timestamp: z.string(),
 	deploymentId: z.string(),
+	level: z.enum(["log", "warn", "error", "info", "debug"]),
+	message: unifiedLogMessageSchema,
 });
 
 const deploymentLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
 	level: z.enum(["info", "error", "warning"]),
-	message: z.string(),
+	message: unifiedLogMessageSchema,
 	command: z.string().nullable(),
 	deploymentId: z.string(),
 });
@@ -1861,16 +1877,25 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 		logs: orderedLogs.map((log) => ({
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
-			method: log.method,
-			path: log.path,
-			url: log.url,
-			statusCode: log.statusCode,
-			clientIp: log.clientIp,
-			wallTime: log.wallTime,
-			cpuTime: log.cpuTime,
-			outcome: log.outcome,
 			timestamp: log.timestamp.toISOString(),
 			deploymentId: log.deploymentId,
+			level: "log" as const,
+			message: {
+				http: {
+					method: log.method,
+					path: log.path,
+					url: log.url,
+					statusCode: log.statusCode,
+					clientIp: log.clientIp,
+					wallTime: log.wallTime,
+					cpuTime: log.cpuTime,
+					outcome: log.outcome,
+					responseContentType: log.responseContentType,
+					origin: log.origin,
+					requestSize: log.requestSize,
+					responseSize: log.responseSize,
+				},
+			},
 		})),
 		total: Number(countResult?.count || 0),
 		limit,
