@@ -7,7 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
+import { z } from "zod/v4";
 
 import { useUser } from "@/hooks/useUser";
 import { useAuth } from "@/lib/auth-client";
