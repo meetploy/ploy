@@ -4,42 +4,16 @@ import { formatDuration, intervalToDuration } from "date-fns";
 import { ArrowLeft, ExternalLink, RotateCw, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 
-import { AnsiText } from "@/components/ansi-text";
+import { LogsViewer, type LogEntry } from "@/components/logs-viewer";
 import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
-import { formatLogDateTime, formatLogTime } from "@/lib/utils";
+import { formatLogDateTime } from "@/lib/utils";
 
 type TimeRange = "1m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
-
-function formatUnifiedMessage(message: unknown): string {
-	if (!message) {
-		return "";
-	}
-
-	if (typeof message === "string") {
-		return message;
-	}
-
-	if (typeof message === "object" && message !== null) {
-		const msg = message as { message?: string; payload?: unknown };
-		if (msg.message !== undefined) {
-			if (msg.payload !== undefined) {
-				return `${msg.message} ${JSON.stringify(msg.payload)}`;
-			}
-			return msg.message;
-		}
-
-		if (msg.payload !== undefined) {
-			return JSON.stringify(msg.payload);
-		}
-	}
-
-	return JSON.stringify(message);
-}
 
 export default function DeploymentDetailPage() {
 	const params = useParams();
@@ -58,9 +32,6 @@ export default function DeploymentDetailPage() {
 	const [requestLogsTimeRange, setRequestLogsTimeRange] = useState<
 		TimeRange | undefined
 	>(undefined);
-	const logsContainerRef = useRef<HTMLDivElement>(null);
-	const liveLogsContainerRef = useRef<HTMLDivElement>(null);
-	const requestLogsContainerRef = useRef<HTMLDivElement>(null);
 
 	// Fetch deployment with auto-refresh only when in progress
 	const { data, isLoading } = api.useQuery(
@@ -127,7 +98,7 @@ export default function DeploymentDetailPage() {
 		},
 		{
 			refetchOnMount: true,
-			refetchInterval: 5000, // Refresh every 5 seconds
+			refetchInterval: 5000,
 		},
 	);
 
@@ -148,7 +119,7 @@ export default function DeploymentDetailPage() {
 		},
 		{
 			refetchOnMount: true,
-			refetchInterval: 5000, // Refresh every 5 seconds
+			refetchInterval: 5000,
 		},
 	);
 
@@ -179,26 +150,25 @@ export default function DeploymentDetailPage() {
 		"/deployments/{deploymentId}/rollback",
 	);
 
-	useEffect(() => {
-		if (liveLogsContainerRef.current && liveLogsData?.logs.length) {
-			liveLogsContainerRef.current.scrollTop =
-				liveLogsContainerRef.current.scrollHeight;
+	// Transform request logs to unified format with http field
+	const requestLogs = useMemo((): LogEntry[] => {
+		if (!requestLogsData?.logs) {
+			return [];
 		}
-	}, [liveLogsData?.logs]);
-
-	useEffect(() => {
-		if (requestLogsContainerRef.current && requestLogsData?.logs.length) {
-			requestLogsContainerRef.current.scrollTop =
-				requestLogsContainerRef.current.scrollHeight;
-		}
+		return requestLogsData.logs.map((log) => ({
+			id: log.id,
+			timestamp: log.timestamp,
+			level: "info" as const,
+			message: {
+				http: {
+					method: log.method,
+					path: log.path,
+					statusCode: log.statusCode,
+					wallTime: log.wallTime,
+				},
+			},
+		}));
 	}, [requestLogsData?.logs]);
-
-	useEffect(() => {
-		if (logsContainerRef.current && logsData?.logs.length) {
-			logsContainerRef.current.scrollTop =
-				logsContainerRef.current.scrollHeight;
-		}
-	}, [logsData?.logs]);
 
 	const handleRetry = async () => {
 		setIsRetrying(true);
@@ -609,50 +579,12 @@ export default function DeploymentDetailPage() {
 									</select>
 								</div>
 							</div>
-							{liveLogsLoading && !liveLogsData ? (
-								<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto">
-									<div className="text-sm text-gray-400">Loading logs...</div>
-								</div>
-							) : liveLogsData && liveLogsData.logs.length > 0 ? (
-								<div
-									ref={liveLogsContainerRef}
-									className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto"
-								>
-									<div className="space-y-1">
-										{liveLogsData.logs.map((log) => (
-											<div
-												key={log.id}
-												className="text-xs font-mono flex gap-3"
-											>
-												<span className="text-gray-500 shrink-0 w-32">
-													{formatLogTime(log.timestamp)}
-												</span>
-												<span className="text-blue-400 shrink-0 w-48 truncate">
-													{log.requestUrl}
-												</span>
-												<span
-													className={`break-all ${
-														log.level === "error"
-															? "text-red-400"
-															: log.level === "warn"
-																? "text-yellow-400"
-																: "text-gray-300"
-													}`}
-												>
-													{formatUnifiedMessage(log.message)}
-												</span>
-											</div>
-										))}
-									</div>
-								</div>
-							) : (
-								<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto">
-									<div className="text-sm text-gray-400">
-										No runtime logs yet. Logs will appear here when the
-										deployment is accessed.
-									</div>
-								</div>
-							)}
+							<LogsViewer
+								logs={(liveLogsData?.logs || []) as LogEntry[]}
+								isLoading={liveLogsLoading && !liveLogsData}
+								emptyMessage="No runtime logs yet. Logs will appear here when the deployment is accessed."
+								showRequestUrl
+							/>
 						</div>
 					)}
 
@@ -685,60 +617,11 @@ export default function DeploymentDetailPage() {
 									</select>
 								</div>
 							</div>
-							{requestLogsLoading && !requestLogsData ? (
-								<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto">
-									<div className="text-sm text-gray-400">
-										Loading requests...
-									</div>
-								</div>
-							) : requestLogsData && requestLogsData.logs.length > 0 ? (
-								<div
-									ref={requestLogsContainerRef}
-									className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto"
-								>
-									<div className="space-y-1">
-										{requestLogsData.logs.map((log) => (
-											<div
-												key={log.id}
-												className="text-xs font-mono flex gap-3"
-											>
-												<span className="text-gray-500 shrink-0 w-32">
-													{formatLogTime(log.timestamp)}
-												</span>
-												<span
-													className={`shrink-0 w-16 ${
-														log.statusCode && log.statusCode >= 400
-															? "text-red-400"
-															: log.statusCode && log.statusCode >= 300
-																? "text-yellow-400"
-																: "text-green-400"
-													}`}
-												>
-													{log.statusCode || "---"}
-												</span>
-												<span className="text-blue-400 shrink-0 w-12">
-													{log.method}
-												</span>
-												<span className="text-gray-300 break-all">
-													{log.path}
-												</span>
-												{log.wallTime !== null && (
-													<span className="text-purple-400 shrink-0 ml-auto">
-														{log.wallTime.toFixed(2)}ms
-													</span>
-												)}
-											</div>
-										))}
-									</div>
-								</div>
-							) : (
-								<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto">
-									<div className="text-sm text-gray-400">
-										No requests yet. Requests will appear here when the
-										deployment is accessed.
-									</div>
-								</div>
-							)}
+							<LogsViewer
+								logs={requestLogs}
+								isLoading={requestLogsLoading && !requestLogsData}
+								emptyMessage="No requests yet. Requests will appear here when the deployment is accessed."
+							/>
 						</div>
 					)}
 
@@ -746,11 +629,10 @@ export default function DeploymentDetailPage() {
 					{isInProgress && (!logsData || logsData.logs.length === 0) ? (
 						<div className="border-t pt-4">
 							<h2 className="text-lg font-semibold mb-3">Build Logs</h2>
-							<div className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto">
-								<div className="text-sm text-gray-400">
-									Waiting for build runner...
-								</div>
-							</div>
+							<LogsViewer
+								logs={[]}
+								emptyMessage="Waiting for build runner..."
+							/>
 						</div>
 					) : (
 						logsData &&
@@ -759,45 +641,12 @@ export default function DeploymentDetailPage() {
 								<h2 className="text-lg font-semibold mb-3">
 									Build Logs ({logsData.total})
 								</h2>
-								<div
-									ref={logsContainerRef}
-									className="bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto max-h-[250px] overflow-y-auto"
-								>
-									{logsLoading ? (
-										<div className="text-sm text-gray-400">Loading logs...</div>
-									) : (
-										<div className="space-y-1">
-											{logsData.logs.map((log) => (
-												<div
-													key={log.id}
-													className="text-xs font-mono flex gap-3"
-												>
-													<span className="text-gray-500 shrink-0 w-32">
-														{formatLogTime(log.createdAt)}
-													</span>
-													{log.command && (
-														<span className="text-blue-400 shrink-0 w-40 truncate">
-															[{log.command}]
-														</span>
-													)}
-													<span
-														className={`break-all ${
-															log.level === "error"
-																? "text-red-400"
-																: log.level === "warning"
-																	? "text-yellow-400"
-																	: "text-gray-300"
-														}`}
-													>
-														<AnsiText>
-															{formatUnifiedMessage(log.message)}
-														</AnsiText>
-													</span>
-												</div>
-											))}
-										</div>
-									)}
-								</div>
+								<LogsViewer
+									logs={(logsData.logs || []) as LogEntry[]}
+									isLoading={logsLoading}
+									parseAnsi
+									showCommand
+								/>
 							</div>
 						)
 					)}

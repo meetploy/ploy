@@ -34,5 +34,15 @@ export type {
 	SqlResultsMeta,
 } from "./components/sql-results-table";
 
+// Logs Viewer
+export { LogsViewer } from "./components/logs-viewer";
+export type {
+	LogsViewerProps,
+	LogEntry,
+	LogLevel,
+	UnifiedLogMessage,
+	HttpLogData,
+} from "./components/logs-viewer";
+
 // Utils
-export { cn } from "./lib/utils";
+export { cn, formatLogTime } from "./lib/utils";

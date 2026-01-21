@@ -341,11 +341,13 @@ export default function LogsPage() {
 
 					<LogsViewer
 						logs={getCurrentLogs()}
-						type={logType === "build" ? "build" : logType}
 						isLoading={getCurrentLoading()}
 						autoScroll={liveLogsEnabled}
 						emptyMessage={getEmptyMessage()}
 						className="max-h-[600px]"
+						parseAnsi={logType === "build"}
+						showCommand={logType === "build"}
+						showRequestUrl={logType === "live"}
 					/>
 				</div>
 			</div>
