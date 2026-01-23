@@ -168,7 +168,7 @@ export default defineCloudflareConfig({});
 
 		const addCommand = getAddDevDependencyCommand(
 			packageManager.name as PackageManagerName,
-			["@opennextjs/cloudflare@1.14.10", "wrangler@4.59.2"],
+			["@opennextjs/cloudflare@1.15.1", "wrangler@4.59.2"],
 			isWorkspace,
 		);
 
