@@ -41,7 +41,7 @@
 	},
 	"dependencies": {
 		"@hono/zod-openapi": "1.2.0",
-		"@opennextjs/cloudflare": "1.14.10"
+		"@opennextjs/cloudflare": "1.15.1"
 	},
 	"devDependencies": {
 		"@abinnovision/eslint-config-react": "2.2.0",
