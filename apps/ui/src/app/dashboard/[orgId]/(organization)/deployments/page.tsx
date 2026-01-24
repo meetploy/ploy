@@ -1,36 +1,22 @@
 "use client";
 
-import { formatDistanceToNow } from "date-fns";
 import {
 	AlertCircle,
 	CheckCircle2,
-	Eye,
-	ExternalLink,
-	FolderGit2,
 	GitBranch,
 	GitCommit,
 	Loader2,
-	RotateCw,
 } from "lucide-react";
-import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 
-import { Button } from "@/lib/components/button";
-import {
-	Tooltip,
-	TooltipContent,
-	TooltipProvider,
-	TooltipTrigger,
-} from "@/lib/components/tooltip";
-import { useAppConfig } from "@/lib/config";
+import { DeploymentCard } from "@/components/deployment";
 import { useApi } from "@/lib/fetch-client";
-import { getStatusDisplay } from "@/lib/status-utils";
-import { formatLogDateTime } from "@/lib/utils";
+
+import { GlassContainer } from "@meetploy/storybook";
 
 export default function OrgDeploymentsPage() {
 	const api = useApi();
-	const config = useAppConfig();
 	const params = useParams();
 	const searchParams = useSearchParams();
 	const router = useRouter();
@@ -43,9 +29,6 @@ export default function OrgDeploymentsPage() {
 	const [retryingDeployments, setRetryingDeployments] = useState<Set<string>>(
 		new Set(),
 	);
-
-	const protocol =
-		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
 
 	// Determine if we're in "commit view" mode (linked from GitHub)
 	const isCommitView = !!commitSha && !!branch;
@@ -254,18 +237,18 @@ export default function OrgDeploymentsPage() {
 			</div>
 
 			{aggregateStatus && (
-				<div className="rounded-lg border bg-card p-4">
+				<GlassContainer rounded="xl" shadow="md" className="p-4">
 					<div className="flex items-center gap-3">
 						{aggregateStatus.icon}
 						<span className={`font-medium ${aggregateStatus.color}`}>
 							{aggregateStatus.message}
 						</span>
 					</div>
-				</div>
+				</GlassContainer>
 			)}
 
 			{!data.deployments || data.deployments.length === 0 ? (
-				<div className="rounded-lg border bg-card p-8 text-center">
+				<GlassContainer rounded="2xl" shadow="lg" className="p-8 text-center">
 					<GitCommit className="mx-auto h-12 w-12 text-muted-foreground" />
 					<h3 className="mt-4 text-lg font-medium">No deployments yet</h3>
 					<p className="mt-2 text-sm text-muted-foreground">
@@ -273,136 +256,25 @@ export default function OrgDeploymentsPage() {
 							? "No deployments found for this commit."
 							: "Deploy your projects by pushing to connected repositories."}
 					</p>
-				</div>
+				</GlassContainer>
 			) : (
 				<div className="space-y-4 min-w-0">
 					{data.deployments.map((deployment) => {
-						const statusDisplay = getStatusDisplay(deployment.status);
-						const isRetrying = retryingDeployments.has(deployment.id);
 						const canRetry =
 							deployment.status === "failure" ||
 							deployment.status === "success" ||
 							deployment.status === "timeout";
-						const deploymentUrl = deployment.project?.deploymentUrl;
 
 						return (
-							<div
+							<DeploymentCard
 								key={deployment.id}
-								className="rounded-lg border bg-card p-6 min-w-0 overflow-hidden"
-							>
-								<div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4 min-w-0 overflow-hidden">
-									<div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-										<div className="flex items-center gap-3 flex-wrap min-w-0">
-											<div className="flex items-center gap-2 flex-shrink-0">
-												<FolderGit2 className="h-4 w-4 text-muted-foreground" />
-												<Link
-													href={`/dashboard/${orgId}/${deployment.projectId}`}
-													className="font-medium hover:underline"
-												>
-													{deployment.project?.name || "Unknown Project"}
-												</Link>
-											</div>
-											<span
-												className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold flex-shrink-0 ${statusDisplay.color}`}
-											>
-												<span>{statusDisplay.icon}</span>
-												{statusDisplay.label}
-											</span>
-											<div className="inline-flex items-center gap-1 flex-shrink-0">
-												<span className="text-sm font-mono text-muted-foreground">
-													{deployment.commitSha.substring(0, 7)}
-												</span>
-												{deploymentUrl && (
-													<a
-														href={`${protocol}://${deploymentUrl}--${deployment.commitSha.substring(0, 7)}.${config.customDomain}`}
-														target="_blank"
-														rel="noopener noreferrer"
-														className="text-muted-foreground hover:text-blue-600 transition-colors"
-														title="View SHA preview deployment"
-														onClick={(e) => e.stopPropagation()}
-													>
-														<ExternalLink className="h-3 w-3" />
-													</a>
-												)}
-											</div>
-											<div className="inline-flex items-center gap-1 text-sm text-muted-foreground min-w-0">
-												<GitBranch className="h-3 w-3 flex-shrink-0" />
-												<span className="truncate">{deployment.branch}</span>
-											</div>
-											{deployment.prNumber && deployment.repository && (
-												<a
-													href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
-													target="_blank"
-													rel="noopener noreferrer"
-													className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors flex-shrink-0"
-													onClick={(e) => e.stopPropagation()}
-												>
-													PR #{deployment.prNumber}
-												</a>
-											)}
-										</div>
-										{deployment.commitMessage && (
-											<p
-												className="mt-2 text-sm text-muted-foreground truncate w-full"
-												title={deployment.commitMessage}
-											>
-												{deployment.commitMessage}
-											</p>
-										)}
-										{deployment.errorMessage && (
-											<pre className="mt-2 text-sm text-red-600 dark:text-red-400 font-mono whitespace-pre overflow-auto max-h-48">
-												{deployment.errorMessage}
-											</pre>
-										)}
-									</div>
-									<div className="flex flex-col md:items-end gap-2 flex-shrink-0">
-										<TooltipProvider>
-											<Tooltip>
-												<TooltipTrigger asChild>
-													<span className="text-xs text-muted-foreground cursor-default">
-														{formatDistanceToNow(
-															new Date(deployment.createdAt),
-															{ addSuffix: true },
-														)}
-													</span>
-												</TooltipTrigger>
-												<TooltipContent>
-													{formatLogDateTime(deployment.createdAt)}
-												</TooltipContent>
-											</Tooltip>
-										</TooltipProvider>
-										<div className="flex flex-col md:flex-row items-stretch md:items-center gap-2 w-full md:w-auto">
-											<Button
-												variant="outline"
-												size="sm"
-												className="h-7 text-xs justify-start md:justify-center"
-												asChild
-											>
-												<Link
-													href={`/dashboard/${orgId}/${deployment.projectId}/deployments/${deployment.id}`}
-												>
-													<Eye className="h-3 w-3 mr-1" />
-													View Details
-												</Link>
-											</Button>
-											{canRetry && (
-												<Button
-													variant="outline"
-													size="sm"
-													disabled={isRetrying}
-													onClick={(e) => handleRetry(deployment.id, e)}
-													className="h-7 text-xs justify-start md:justify-center"
-												>
-													<RotateCw
-														className={`h-3 w-3 mr-1 ${isRetrying ? "animate-spin" : ""}`}
-													/>
-													Retry
-												</Button>
-											)}
-										</div>
-									</div>
-								</div>
-							</div>
+								deployment={deployment}
+								orgId={orgId}
+								showProjectName={true}
+								isRetrying={retryingDeployments.has(deployment.id)}
+								canRetry={canRetry}
+								onRetry={handleRetry}
+							/>
 						);
 					})}
 				</div>

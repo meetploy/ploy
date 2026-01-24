@@ -286,18 +286,22 @@ export default function OrganizationOverview() {
 						<GlassContainer
 							rounded="2xl"
 							shadow="lg"
-							className="p-5 flex flex-col items-center justify-center h-full min-h-[180px] text-center group cursor-pointer hover:border-gray-300 dark:hover:border-white/[0.15] transition-all duration-200 border-dashed"
+							className="p-5 flex flex-col h-full min-h-[180px] group cursor-pointer hover:border-gray-300 dark:hover:border-white/[0.15] transition-all duration-200 border-dashed"
 							onClick={() => setIsNewProjectDialogOpen(true)}
 						>
-							<div className="w-10 h-10 rounded-full bg-gray-100 dark:bg-white/[0.06] flex items-center justify-center mb-4 group-hover:scale-110 transition-transform duration-200">
-								<Plus className="w-5 h-5 text-muted-foreground" />
+							<div className="flex items-start gap-4">
+								<div className="w-10 h-10 rounded-xl bg-gray-100 dark:bg-white/[0.06] flex items-center justify-center flex-shrink-0 group-hover:scale-105 transition-transform duration-200">
+									<Plus className="w-5 h-5 text-muted-foreground" />
+								</div>
+								<div>
+									<h3 className="text-base font-semibold mb-1">
+										Create New Project
+									</h3>
+									<p className="text-sm text-muted-foreground">
+										Add a new project to this organization
+									</p>
+								</div>
 							</div>
-							<h3 className="text-base font-semibold mb-1">
-								Create New Project
-							</h3>
-							<p className="text-sm text-muted-foreground max-w-[200px]">
-								Add a new project to this organization
-							</p>
 						</GlassContainer>
 					</div>
 				</section>
