@@ -256,55 +256,21 @@ export function AISearchBar() {
 
 	return (
 		<>
-			{/* Search trigger - styled like storybook Input */}
-			<button
-				onClick={() => setIsOpen(true)}
-				className={cn(
-					"relative flex items-center w-full max-w-[280px] h-9 overflow-hidden",
-					"border backdrop-blur-xl rounded-lg cursor-pointer",
-					"dark:shadow-[0_4px_16px_rgba(0,0,0,0.3)] shadow-[0_1px_4px_rgba(0,0,0,0.04)]",
-					"dark:bg-[#1a1a1a] bg-white",
-					"dark:border-white/[0.08] border-gray-200",
-					"transition-all duration-200",
-					"hover:dark:border-white/[0.15] hover:border-gray-300",
-				)}
-			>
-				{/* Gradient overlay */}
-				<div className="absolute inset-0 pointer-events-none z-0">
-					<div
-						className="absolute inset-0 dark:opacity-0 opacity-100"
-						style={{
-							background:
-								"radial-gradient(circle at top left, rgba(0, 0, 0, 0.06) 0%, transparent 50%)",
-						}}
-					/>
-					<div
-						className="absolute inset-0 opacity-0 dark:opacity-100"
-						style={{
-							background:
-								"radial-gradient(circle at top left, rgba(255, 255, 255, 0.08) 0%, transparent 50%)",
-						}}
-					/>
-				</div>
-
-				{/* Left icon */}
-				<div className="relative z-10 pl-3">
-					<Search className="w-4 h-4 dark:text-gray-400 text-gray-600" />
-				</div>
-
-				{/* Placeholder text */}
-				<span className="relative z-10 flex-1 text-left px-2 text-sm dark:text-gray-500 text-gray-400">
-					<span className="hidden lg:inline">Ask AI anything...</span>
-					<span className="inline lg:hidden">Search...</span>
-				</span>
-
-				{/* Keyboard shortcut */}
-				<div className="relative z-10 pr-3 hidden sm:flex">
-					<kbd className="flex h-5 select-none items-center gap-1 rounded border dark:border-white/[0.08] border-gray-200 dark:bg-white/[0.04] bg-gray-50 px-1.5 font-mono text-[10px] font-medium dark:text-gray-400 text-gray-500">
-						<span className="text-xs">⌘</span>K
-					</kbd>
-				</div>
-			</button>
+			{/* Search trigger */}
+			<div className="w-full max-w-[280px]" onClick={() => setIsOpen(true)}>
+				<Input
+					readOnly
+					placeholder="Ask AI anything..."
+					leftIcon={Search}
+					inputSize="sm"
+					className="cursor-pointer"
+					rightContent={
+						<kbd className="hidden sm:flex h-5 select-none items-center gap-1 rounded border dark:border-white/[0.08] border-gray-200 dark:bg-white/[0.04] bg-gray-50 px-1.5 font-mono text-[10px] font-medium dark:text-gray-400 text-gray-500">
+							<span className="text-xs">⌘</span>K
+						</kbd>
+					}
+				/>
+			</div>
 
 			{/* AI Chat Dialog */}
 			<Dialog open={isOpen} onOpenChange={setIsOpen}>
