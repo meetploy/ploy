@@ -1,7 +1,6 @@
 "use client";
 
 import { Sparkles } from "lucide-react";
-import Image from "next/image";
 
 import { AuthLink } from "@/components/shared/auth-link";
 import { Button } from "@/lib/components/button";
@@ -11,6 +10,7 @@ import { GlassContainer, Tag } from "@meetploy/storybook";
 
 import { AnimatedGroup } from "./animated-group";
 import { HeroCodeSamples } from "./hero-code-samples";
+import { HeroConsole } from "./hero-console";
 import { Navbar } from "./navbar";
 
 const transitionVariants = {
@@ -180,27 +180,8 @@ export function Hero({
 									...transitionVariants,
 								}}
 							>
-								<div className="relative -mr-56 mt-8 overflow-hidden px-2 sm:mr-0 sm:mt-12 md:mt-20">
-									<div
-										aria-hidden
-										className="bg-gradient-to-b to-background absolute inset-0 z-10 from-transparent from-35%"
-									/>
-									<div className="inset-shadow-2xs ring-background dark:inset-shadow-white/20 bg-background relative mx-auto max-w-6xl overflow-hidden rounded-2xl border p-4 shadow-lg shadow-zinc-950/15 ring-1">
-										<Image
-											className="bg-background relative hidden rounded-2xl dark:block"
-											src="/new-hero.png"
-											alt="app screen"
-											width={3386}
-											height={2092}
-										/>
-										<Image
-											className="z-2 border-border/25 relative rounded-2xl border dark:hidden"
-											src="/new-hero-light.png"
-											alt="app screen"
-											width={3394}
-											height={2102}
-										/>
-									</div>
+								<div className="mt-8 px-2 sm:mt-12 md:mt-20">
+									<HeroConsole />
 								</div>
 							</AnimatedGroup>
 						</div>

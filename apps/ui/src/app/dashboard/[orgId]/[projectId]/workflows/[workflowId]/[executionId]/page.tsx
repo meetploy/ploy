@@ -1,20 +1,14 @@
 "use client";
 
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ChevronLeft, Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
 import { StepTimeline } from "@/app/dashboard/[orgId]/[projectId]/workflows/_components/step-timeline";
 import { ExecutionStatusBadge } from "@/components/workflows";
-import { Button } from "@/lib/components/button";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
 import { useApi } from "@/lib/fetch-client";
+
+import { GlassContainer } from "@meetploy/storybook";
 
 function formatDuration(ms: number | null): string {
 	if (ms === null) {
@@ -27,6 +21,74 @@ function formatDuration(ms: number | null): string {
 		return `${(ms / 1000).toFixed(1)}s`;
 	}
 	return `${(ms / 60000).toFixed(1)}m`;
+}
+
+function MetricCard({
+	label,
+	value,
+	subValue,
+}: {
+	label: string;
+	value: string;
+	subValue?: string;
+}) {
+	return (
+		<GlassContainer rounded="xl" shadow="sm" className="p-6">
+			<div className="flex flex-col h-full justify-between">
+				<span className="text-sm font-medium dark:text-gray-400 text-gray-500 mb-4">
+					{label}
+				</span>
+				<div>
+					<div className="text-2xl font-bold dark:text-white text-gray-900">
+						{value}
+					</div>
+					{subValue && (
+						<div className="text-sm dark:text-gray-500 text-gray-500 mt-1">
+							{subValue}
+						</div>
+					)}
+				</div>
+			</div>
+		</GlassContainer>
+	);
+}
+
+function CodeBlock({
+	title,
+	description,
+	code,
+	noData,
+}: {
+	title: string;
+	description?: string;
+	code?: string;
+	noData?: string;
+}) {
+	return (
+		<GlassContainer rounded="xl" shadow="sm" className="flex flex-col h-full">
+			<div className="p-5 border-b dark:border-white/[0.08] border-gray-200">
+				<h3 className="text-sm font-medium dark:text-white text-gray-900">
+					{title}
+				</h3>
+				{description && (
+					<p className="text-xs dark:text-gray-500 text-gray-500 mt-1">
+						{description}
+					</p>
+				)}
+			</div>
+			<div className="p-5 overflow-auto flex-1 dark:bg-black/20 bg-gray-50/50">
+				{code ? (
+					<pre className="font-mono text-xs leading-relaxed dark:text-gray-300 text-gray-700 whitespace-pre-wrap">
+						{code}
+					</pre>
+				) : (
+					<span className="text-sm dark:text-gray-500 text-gray-500">
+						{noData || "No data"}
+					</span>
+				)}
+			</div>
+		</GlassContainer>
+	);
 }
 
 export default function ExecutionDetailPage() {
@@ -60,9 +122,9 @@ export default function ExecutionDetailPage() {
 	if (isLoading) {
 		return (
 			<div className="flex flex-col">
-				<div className="flex-1 space-y-4 pt-6">
+				<div className="flex-1 space-y-6 pt-6">
 					<div className="flex items-center justify-center py-16">
-						<Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+						<Loader2 className="h-8 w-8 animate-spin dark:text-gray-400 text-gray-500" />
 					</div>
 				</div>
 			</div>
@@ -72,8 +134,8 @@ export default function ExecutionDetailPage() {
 	if (error || !data) {
 		return (
 			<div className="flex flex-col">
-				<div className="flex-1 space-y-4 pt-6">
-					<div className="flex items-center justify-center py-16 text-muted-foreground">
+				<div className="flex-1 space-y-6 pt-6">
+					<div className="flex items-center justify-center py-16 dark:text-gray-500 text-gray-500">
 						Failed to load execution details
 					</div>
 				</div>
@@ -85,132 +147,106 @@ export default function ExecutionDetailPage() {
 
 	return (
 		<div className="flex flex-col">
-			<div className="flex-1 space-y-4 pt-6">
-				{/* Header */}
-				<div className="flex items-center gap-4">
-					<Link href={`/dashboard/${orgId}/${projectId}/workflows`}>
-						<Button variant="ghost" size="sm">
-							<ArrowLeft className="h-4 w-4 mr-2" />
-							Back to Workflows
-						</Button>
-					</Link>
-				</div>
+			<div className="flex-1 space-y-6 pt-6">
+				{/* Back Button */}
+				<Link
+					href={`/dashboard/${orgId}/${projectId}/workflows`}
+					className="flex items-center text-sm dark:text-gray-400 text-gray-500 dark:hover:text-white hover:text-gray-900 transition-colors mb-2"
+				>
+					<ChevronLeft className="w-4 h-4 mr-1" />
+					Back to Workflows
+				</Link>
 
+				{/* Header */}
 				<div className="flex items-center justify-between">
 					<div>
-						<h2 className="text-3xl font-bold tracking-tight">
+						<h1 className="text-3xl font-bold dark:text-white text-gray-900 mb-2">
 							Execution Details
-						</h2>
-						<p className="text-muted-foreground mt-1">
+						</h1>
+						<div className="text-sm dark:text-gray-500 text-gray-500">
 							{execution.workflowName}
-						</p>
+						</div>
 					</div>
 					<ExecutionStatusBadge status={execution.status} />
 				</div>
 
-				{/* Execution Info */}
-				<div className="grid gap-4 md:grid-cols-3">
-					<Card>
-						<CardHeader className="pb-2">
-							<CardTitle className="text-sm font-medium">Duration</CardTitle>
-						</CardHeader>
-						<CardContent>
-							<div className="text-2xl font-bold">
-								{formatDuration(execution.durationMs)}
-							</div>
-						</CardContent>
-					</Card>
-					<Card>
-						<CardHeader className="pb-2">
-							<CardTitle className="text-sm font-medium">Started</CardTitle>
-						</CardHeader>
-						<CardContent>
-							<div className="text-sm">
-								{execution.startedAt
-									? new Date(execution.startedAt).toLocaleString()
-									: "Not started"}
-							</div>
-						</CardContent>
-					</Card>
-					<Card>
-						<CardHeader className="pb-2">
-							<CardTitle className="text-sm font-medium">Completed</CardTitle>
-						</CardHeader>
-						<CardContent>
-							<div className="text-sm">
-								{execution.completedAt
-									? new Date(execution.completedAt).toLocaleString()
-									: "In progress"}
-							</div>
-						</CardContent>
-					</Card>
+				{/* Metrics Grid */}
+				<div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+					<MetricCard
+						label="Duration"
+						value={formatDuration(execution.durationMs)}
+					/>
+					<MetricCard
+						label="Started"
+						value={
+							execution.startedAt
+								? new Date(execution.startedAt).toLocaleString()
+								: "Not started"
+						}
+					/>
+					<MetricCard
+						label="Completed"
+						value={
+							execution.completedAt
+								? new Date(execution.completedAt).toLocaleString()
+								: "In progress"
+						}
+					/>
 				</div>
 
 				{/* Error Message */}
 				{execution.errorMessage && (
-					<Card className="border-red-200 dark:border-red-900">
-						<CardHeader className="pb-2">
-							<CardTitle className="text-sm font-medium text-red-600 dark:text-red-400">
-								Error
-							</CardTitle>
-						</CardHeader>
-						<CardContent>
-							<pre className="text-sm font-mono text-red-600 dark:text-red-400 whitespace-pre-wrap">
-								{execution.errorMessage}
-							</pre>
-						</CardContent>
-					</Card>
+					<GlassContainer
+						rounded="xl"
+						shadow="sm"
+						className="p-4 border-red-200 dark:border-red-500/20 bg-red-50 dark:bg-red-500/10"
+					>
+						<h3 className="text-sm font-medium text-red-600 dark:text-red-400 mb-2">
+							Error
+						</h3>
+						<pre className="text-sm font-mono text-red-600 dark:text-red-400 whitespace-pre-wrap">
+							{execution.errorMessage}
+						</pre>
+					</GlassContainer>
 				)}
 
-				{/* Input/Output */}
-				<div className="grid gap-4 md:grid-cols-2">
-					<Card>
-						<CardHeader>
-							<CardTitle className="text-sm font-medium">Input</CardTitle>
-							<CardDescription>Data passed to the workflow</CardDescription>
-						</CardHeader>
-						<CardContent>
-							{execution.input ? (
-								<pre className="text-xs font-mono bg-muted p-3 rounded overflow-x-auto">
-									{JSON.stringify(execution.input, null, 2)}
-								</pre>
-							) : (
-								<span className="text-muted-foreground text-sm">No input</span>
-							)}
-						</CardContent>
-					</Card>
-					<Card>
-						<CardHeader>
-							<CardTitle className="text-sm font-medium">Output</CardTitle>
-							<CardDescription>Result from the workflow</CardDescription>
-						</CardHeader>
-						<CardContent>
-							{execution.output ? (
-								<pre className="text-xs font-mono bg-muted p-3 rounded overflow-x-auto">
-									{JSON.stringify(execution.output, null, 2)}
-								</pre>
-							) : (
-								<span className="text-muted-foreground text-sm">
-									No output yet
-								</span>
-							)}
-						</CardContent>
-					</Card>
+				{/* Input/Output Grid */}
+				<div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-80">
+					<CodeBlock
+						title="Input"
+						description="Data passed to the workflow"
+						code={
+							execution.input
+								? JSON.stringify(execution.input, null, 2)
+								: undefined
+						}
+						noData="No input"
+					/>
+					<CodeBlock
+						title="Output"
+						description="Result from the workflow"
+						code={
+							execution.output
+								? JSON.stringify(execution.output, null, 2)
+								: undefined
+						}
+						noData="No output yet"
+					/>
 				</div>
 
-				{/* Step Timeline */}
-				<Card>
-					<CardHeader>
-						<CardTitle>Step Execution Timeline</CardTitle>
-						<CardDescription>
+				{/* Timeline Section */}
+				<GlassContainer rounded="2xl" shadow="lg" className="p-6">
+					<div className="mb-6">
+						<h2 className="text-lg font-semibold dark:text-white text-gray-900 mb-1">
+							Step Execution Timeline
+						</h2>
+						<p className="text-sm dark:text-gray-500 text-gray-500">
 							{steps.length} step{steps.length !== 1 ? "s" : ""} in this
 							execution
-						</CardDescription>
-					</CardHeader>
-					<CardContent>
-						<StepTimeline steps={steps} />
-					</CardContent>
-				</Card>
+						</p>
+					</div>
+					<StepTimeline steps={steps} />
+				</GlassContainer>
 			</div>
 		</div>
 	);

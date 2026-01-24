@@ -8,7 +8,7 @@ import {
 	XCircle,
 } from "lucide-react";
 
-import { Badge } from "@/lib/components/badge";
+import { Tag } from "@meetploy/storybook";
 
 interface QueueStatusBadgeProps {
 	status: string;
@@ -18,49 +18,35 @@ export function QueueStatusBadge({ status }: QueueStatusBadgeProps) {
 	switch (status) {
 		case "PENDING":
 			return (
-				<Badge variant="outline" className="gap-1">
-					<Clock className="h-3 w-3" />
+				<Tag variant="default" icon={<Clock />}>
 					Pending
-				</Badge>
+				</Tag>
 			);
 		case "PROCESSING":
 			return (
-				<Badge
-					variant="outline"
-					className="gap-1 border-blue-500 text-blue-500"
-				>
-					<Loader2 className="h-3 w-3 animate-spin" />
+				<Tag variant="blue" icon={<Loader2 className="animate-spin" />}>
 					Processing
-				</Badge>
+				</Tag>
 			);
 		case "ACKNOWLEDGED":
 			return (
-				<Badge
-					variant="outline"
-					className="gap-1 border-green-500 text-green-500"
-				>
-					<CheckCircle2 className="h-3 w-3" />
+				<Tag variant="success" icon={<CheckCircle2 />}>
 					Acknowledged
-				</Badge>
+				</Tag>
 			);
 		case "FAILED":
 			return (
-				<Badge variant="outline" className="gap-1 border-red-500 text-red-500">
-					<XCircle className="h-3 w-3" />
+				<Tag variant="error" icon={<XCircle />}>
 					Failed
-				</Badge>
+				</Tag>
 			);
 		case "DEAD_LETTER":
 			return (
-				<Badge
-					variant="outline"
-					className="gap-1 border-orange-500 text-orange-500"
-				>
-					<AlertCircle className="h-3 w-3" />
+				<Tag variant="orange" icon={<AlertCircle />}>
 					Dead Letter
-				</Badge>
+				</Tag>
 			);
 		default:
-			return <Badge variant="outline">{status}</Badge>;
+			return <Tag variant="default">{status}</Tag>;
 	}
 }

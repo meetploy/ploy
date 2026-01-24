@@ -8,7 +8,7 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
+} from "@meetploy/storybook";
 
 interface WorkflowsEmptyStateProps {
 	title?: string;

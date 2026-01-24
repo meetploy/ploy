@@ -1,6 +1,5 @@
 import CallToAction from "@/components/landing/cta";
 import { Faq } from "@/components/landing/faq";
-import { FeatureConsole } from "@/components/landing/feature-console";
 import Features from "@/components/landing/features";
 import Footer from "@/components/landing/footer";
 import { HeroRSC } from "@/components/landing/hero-rsc";
@@ -11,7 +10,6 @@ export default function Home() {
 		<>
 			<HeroRSC />
 			<Features />
-			<FeatureConsole />
 			<PricingPlans />
 			<Faq />
 			<CallToAction />
