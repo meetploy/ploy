@@ -1,106 +1,20 @@
 "use client";
 
-import { formatDistanceToNow } from "date-fns";
-import {
-	Check,
-	ChevronDown,
-	Clock,
-	Eye,
-	ExternalLink,
-	GitBranch,
-	GitCommit,
-	Globe,
-	Loader2,
-	Plus,
-	RotateCw,
-	Undo2,
-	X,
-} from "lucide-react";
-import Link from "next/link";
+import { ChevronDown, GitCommit, Plus, Undo2 } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
+import { DeploymentCard } from "@/components/deployment";
 import { Button } from "@/lib/components/button";
-import {
-	Tooltip,
-	TooltipContent,
-	TooltipProvider,
-	TooltipTrigger,
-} from "@/lib/components/tooltip";
-import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
-import { formatLogDateTime } from "@/lib/utils";
 
-import { GlassContainer, Tag } from "@meetploy/storybook";
-
-type StatusType =
-	| "pending"
-	| "syncing"
-	| "building"
-	| "uploading"
-	| "success"
-	| "failure"
-	| "timeout";
-
-const statusConfig: Record<
-	StatusType,
-	{
-		icon: React.ReactNode;
-		label: string;
-		variant:
-			| "default"
-			| "success"
-			| "error"
-			| "warning"
-			| "purple"
-			| "blue"
-			| "orange"
-			| "emerald";
-	}
-> = {
-	pending: {
-		icon: <Loader2 className="animate-spin" />,
-		label: "Pending",
-		variant: "default",
-	},
-	syncing: {
-		icon: <Loader2 className="animate-spin" />,
-		label: "Syncing",
-		variant: "blue",
-	},
-	building: {
-		icon: <Loader2 className="animate-spin" />,
-		label: "Building",
-		variant: "blue",
-	},
-	uploading: {
-		icon: <Loader2 className="animate-spin" />,
-		label: "Uploading",
-		variant: "blue",
-	},
-	success: {
-		icon: <Check />,
-		label: "Success",
-		variant: "success",
-	},
-	failure: {
-		icon: <X />,
-		label: "Failed",
-		variant: "error",
-	},
-	timeout: {
-		icon: <Clock />,
-		label: "Timeout",
-		variant: "orange",
-	},
-};
+import { GlassContainer } from "@meetploy/storybook";
 
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
 	const api = useApi();
-	const config = useAppConfig();
 	const params = useParams();
 	const orgId = params.orgId as string;
 	const projectId = params.projectId as string;
@@ -117,8 +31,6 @@ export default function DeploymentsPage() {
 	const [isCreateDeploymentOpen, setIsCreateDeploymentOpen] = useState(false);
 
 	const deploymentUrl = selectedProject?.deploymentUrl;
-	const protocol =
-		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
 
 	// Fetch project to get latest latestDeploymentId
 	const { data: projectData, refetch: refetchProject } = api.useQuery(
@@ -358,8 +270,6 @@ export default function DeploymentsPage() {
 			) : (
 				<div className="space-y-4 min-w-0">
 					{data.deployments.map((deployment) => {
-						const isRetrying = retryingDeployments.has(deployment.id);
-						const isRollingBack = rollingBackDeployments.has(deployment.id);
 						const canRetry =
 							deployment.status === "failure" ||
 							deployment.status === "success" ||
@@ -368,180 +278,19 @@ export default function DeploymentsPage() {
 						const isCurrent = deployment.id === latestDeploymentId;
 
 						return (
-							<GlassContainer
+							<DeploymentCard
 								key={deployment.id}
-								rounded="2xl"
-								shadow="lg"
-								className={`p-5 hover:border-gray-300 dark:hover:border-white/[0.15] transition-colors ${isCurrent ? "!border-emerald-500/30 dark:!border-emerald-500/30" : ""}`}
-							>
-								<div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
-									{/* Left Content */}
-									<div className="flex-1 min-w-0 space-y-3">
-										{/* Header Row: Badges & Metadata */}
-										<div className="flex flex-wrap items-center gap-3">
-											<Tag
-												icon={
-													statusConfig[deployment.status as StatusType]?.icon
-												}
-												variant={
-													statusConfig[deployment.status as StatusType]
-														?.variant || "default"
-												}
-											>
-												{statusConfig[deployment.status as StatusType]?.label ||
-													deployment.status}
-											</Tag>
-											{isCurrent && (
-												<Tag icon={<Globe />} variant="emerald">
-													Production
-												</Tag>
-											)}
-
-											<div className="flex items-center gap-3 text-sm text-muted-foreground ml-1">
-												<span className="flex items-center gap-1">
-													<span className="font-mono">
-														{deployment.commitSha.substring(0, 7)}
-													</span>
-													{deploymentUrl && (
-														<a
-															href={`${protocol}://${deploymentUrl}--${deployment.commitSha.substring(0, 7)}.${config.customDomain}`}
-															target="_blank"
-															rel="noopener noreferrer"
-															className="hover:text-foreground transition-colors"
-															title="View SHA preview deployment"
-															onClick={(e) => e.stopPropagation()}
-														>
-															<ExternalLink className="w-3 h-3" />
-														</a>
-													)}
-												</span>
-
-												<span className="flex items-center gap-1">
-													<GitBranch className="w-3 h-3" />
-													<span className="font-mono truncate max-w-[120px]">
-														{deployment.branch}
-													</span>
-													{deploymentUrl && (
-														<a
-															href={`${protocol}://${deploymentUrl}---${deployment.sanitizedBranch}.${config.customDomain}`}
-															target="_blank"
-															rel="noopener noreferrer"
-															className="hover:text-foreground transition-colors"
-															title="View branch deployment"
-															onClick={(e) => e.stopPropagation()}
-														>
-															<ExternalLink className="w-3 h-3" />
-														</a>
-													)}
-												</span>
-											</div>
-
-											{deployment.prNumber && deployment.repository && (
-												<a
-													href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
-													target="_blank"
-													rel="noopener noreferrer"
-													className="inline-flex"
-													onClick={(e) => e.stopPropagation()}
-												>
-													<Tag
-														variant="purple"
-														className="hover:dark:bg-purple-500/20 hover:bg-purple-100 transition-colors"
-													>
-														PR #{deployment.prNumber}
-													</Tag>
-												</a>
-											)}
-										</div>
-
-										{/* Commit Message */}
-										{deployment.commitMessage && (
-											<p
-												className="text-sm text-foreground/80 leading-relaxed truncate"
-												title={deployment.commitMessage}
-											>
-												{deployment.commitMessage}
-											</p>
-										)}
-
-										{/* Error Message */}
-										{deployment.errorMessage && (
-											<div className="text-red-600 dark:text-red-400 text-sm font-mono bg-red-50 dark:bg-red-900/10 px-3 py-2 rounded-lg border border-red-100 dark:border-red-900/20">
-												<pre className="whitespace-pre-wrap overflow-auto max-h-32">
-													{deployment.errorMessage}
-												</pre>
-											</div>
-										)}
-									</div>
-
-									{/* Right Content: Actions & Time */}
-									<div className="flex flex-row md:flex-col items-center md:items-end justify-between md:justify-start gap-4 md:gap-2 shrink-0">
-										<TooltipProvider>
-											<Tooltip>
-												<TooltipTrigger asChild>
-													<span className="text-xs text-muted-foreground whitespace-nowrap order-2 md:order-1 cursor-default">
-														{formatDistanceToNow(
-															new Date(deployment.createdAt),
-															{ addSuffix: true },
-														)}
-													</span>
-												</TooltipTrigger>
-												<TooltipContent>
-													{formatLogDateTime(deployment.createdAt)}
-												</TooltipContent>
-											</Tooltip>
-										</TooltipProvider>
-
-										<div className="flex items-center gap-2 order-1 md:order-2">
-											<Button
-												variant="outline"
-												size="sm"
-												className="h-8 text-xs"
-												asChild
-											>
-												<Link
-													href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
-												>
-													<Eye className="h-3 w-3 mr-1.5" />
-													View Details
-												</Link>
-											</Button>
-											{canRollback && !isCurrent && (
-												<Button
-													variant="outline"
-													size="sm"
-													disabled={isRollingBack}
-													onClick={(e) => {
-														e.preventDefault();
-														e.stopPropagation();
-														setRollbackConfirmId(deployment.id);
-													}}
-													className="h-8 text-xs"
-												>
-													<Undo2
-														className={`h-3 w-3 mr-1.5 ${isRollingBack ? "animate-spin" : ""}`}
-													/>
-													Rollback
-												</Button>
-											)}
-											{canRetry && (
-												<Button
-													variant="outline"
-													size="sm"
-													disabled={isRetrying}
-													onClick={(e) => handleRetry(deployment.id, e)}
-													className="h-8 text-xs"
-												>
-													<RotateCw
-														className={`h-3 w-3 mr-1.5 ${isRetrying ? "animate-spin" : ""}`}
-													/>
-													Retry
-												</Button>
-											)}
-										</div>
-									</div>
-								</div>
-							</GlassContainer>
+								deployment={deployment}
+								orgId={orgId}
+								deploymentUrl={deploymentUrl}
+								isRetrying={retryingDeployments.has(deployment.id)}
+								isRollingBack={rollingBackDeployments.has(deployment.id)}
+								isCurrent={isCurrent}
+								canRetry={canRetry}
+								canRollback={canRollback && !isCurrent}
+								onRetry={handleRetry}
+								onRollback={(id) => setRollbackConfirmId(id)}
+							/>
 						);
 					})}
 				</div>

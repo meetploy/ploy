@@ -1,6 +1,5 @@
 "use client";
 
-import { formatDistanceToNow } from "date-fns";
 import {
 	Check,
 	Clock,
@@ -17,16 +16,9 @@ import {
 import Link from "next/link";
 
 import { Button } from "@/lib/components/button";
-import {
-	Tooltip,
-	TooltipContent,
-	TooltipProvider,
-	TooltipTrigger,
-} from "@/lib/components/tooltip";
 import { useAppConfig } from "@/lib/config";
-import { formatLogDateTime } from "@/lib/utils";
 
-import { GlassContainer, Tag } from "@meetploy/storybook";
+import { GlassContainer, Tag, Time } from "@meetploy/storybook";
 
 type StatusType =
 	| "pending"
@@ -261,20 +253,10 @@ export function DeploymentCard({
 
 				{/* Right Content: Actions & Time */}
 				<div className="flex flex-row md:flex-col items-center md:items-end justify-between md:justify-start gap-4 md:gap-2 shrink-0">
-					<TooltipProvider>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<span className="text-xs text-muted-foreground whitespace-nowrap order-2 md:order-1 cursor-default">
-									{formatDistanceToNow(new Date(deployment.createdAt), {
-										addSuffix: true,
-									})}
-								</span>
-							</TooltipTrigger>
-							<TooltipContent>
-								{formatLogDateTime(deployment.createdAt)}
-							</TooltipContent>
-						</Tooltip>
-					</TooltipProvider>
+					<Time
+						timestamp={deployment.createdAt}
+						className="text-xs text-muted-foreground whitespace-nowrap order-2 md:order-1"
+					/>
 
 					<div className="flex items-center gap-2 order-1 md:order-2">
 						<Button variant="outline" size="sm" className="h-8 text-xs" asChild>

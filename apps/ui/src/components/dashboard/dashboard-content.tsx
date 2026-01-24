@@ -1,6 +1,5 @@
 "use client";
 
-import { formatDistanceToNow } from "date-fns";
 import {
 	Github,
 	GitCommit,
@@ -35,6 +34,7 @@ import {
 	CardTitle,
 	GlassContainer,
 	Tag,
+	Time,
 } from "@meetploy/storybook";
 
 import type { Project, Repository } from "@/lib/types";
@@ -174,11 +174,7 @@ export function DashboardContent({
 
 	const deployments = deploymentsData?.deployments ?? initialDeployments ?? [];
 	const lastDeployment = deployments[0];
-	const lastBuildTime = lastDeployment
-		? formatDistanceToNow(new Date(lastDeployment.createdAt), {
-				addSuffix: true,
-			})
-		: "Never";
+	const lastBuildTime = lastDeployment?.createdAt || null;
 	const lastBuildStatus = lastDeployment?.status || "N/A";
 
 	const currentDeployment = project?.latestDeploymentId
@@ -530,9 +526,12 @@ export function DashboardContent({
 										{getStatusDisplay(lastBuildStatus).label}
 									</span>
 								</div>
-								<p className="text-sm text-muted-foreground pl-11">
-									{lastBuildTime}
-								</p>
+								{lastBuildTime && (
+									<Time
+										timestamp={lastBuildTime}
+										className="text-sm text-muted-foreground pl-11"
+									/>
+								)}
 							</>
 						) : (
 							<p className="text-muted-foreground text-sm">No builds yet</p>
@@ -684,12 +683,10 @@ export function DashboardContent({
 														)}
 													</div>
 
-													<div className="text-xs text-muted-foreground whitespace-nowrap pt-1">
-														{formatDistanceToNow(
-															new Date(deployment.createdAt),
-															{ addSuffix: true },
-														)}
-													</div>
+													<Time
+														timestamp={deployment.createdAt}
+														className="text-xs text-muted-foreground whitespace-nowrap pt-1"
+													/>
 												</div>
 											</GlassContainer>
 										</Link>

@@ -29,7 +29,7 @@ type TableBrowserProps = ProjectTableBrowserProps | OrgTableBrowserProps;
 export function TableBrowser(props: TableBrowserProps) {
 	const { selectedTable, onSelectTable } = props;
 	const [offset, setOffset] = useState(0);
-	const limit = 100;
+	const limit = 10;
 
 	const api = useApi();
 
@@ -155,7 +155,7 @@ export function TableBrowser(props: TableBrowserProps) {
 				<SqlResultsTable
 					results={results}
 					title={selectedTable}
-					pageSize={25}
+					pageSize={limit}
 					meta={
 						total > 0
 							? {
@@ -165,6 +165,12 @@ export function TableBrowser(props: TableBrowserProps) {
 								}
 							: undefined
 					}
+					serverPagination={{
+						total,
+						offset,
+						limit,
+						onPageChange: setOffset,
+					}}
 				/>
 			)}
 		</div>

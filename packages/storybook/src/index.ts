@@ -1,6 +1,9 @@
 // UI Primitives
 export { Badge, badgeVariants, Tag } from "./components/ui/badge";
 
+export { Time } from "./components/time";
+export type { TimeProps } from "./components/time";
+
 export { Button, buttonVariants, TabButton } from "./components/ui/button";
 
 export { Input } from "./components/ui/input";

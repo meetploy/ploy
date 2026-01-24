@@ -426,8 +426,8 @@ export function LogsViewer({
 						"py-1.5 px-3 rounded-lg",
 						"font-mono text-xs sm:text-sm leading-relaxed",
 						"transition-colors duration-150",
-						"hover:dark:bg-white/[0.02] hover:bg-gray-50",
-						"border-b border-transparent hover:border-gray-100 dark:hover:border-white/[0.02]",
+						"hover:bg-gray-50 dark:hover:bg-white/[0.04]",
+						"border-b border-transparent hover:border-gray-100 dark:hover:border-white/[0.04]",
 					)}
 				>
 					{/* Timestamp */}

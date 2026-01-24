@@ -36,9 +36,8 @@ import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
-import { formatLogDateTime } from "@/lib/utils";
 
-import { Card, GlassContainer, Tag } from "@meetploy/storybook";
+import { Card, GlassContainer, Tag, Time } from "@meetploy/storybook";
 
 type TimeRange = "1m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
 
@@ -572,7 +571,7 @@ export default function DeploymentDetailPage() {
 										</div>
 										<div className="flex items-center gap-2 text-sm dark:text-white text-gray-900">
 											<Calendar className="w-4 h-4 text-muted-foreground" />
-											<span>{formatLogDateTime(deployment.createdAt)}</span>
+											<Time timestamp={deployment.createdAt} />
 										</div>
 									</div>
 
@@ -583,7 +582,7 @@ export default function DeploymentDetailPage() {
 											</div>
 											<div className="flex items-center gap-2 text-sm dark:text-white text-gray-900">
 												<CheckCircle className="w-4 h-4 text-muted-foreground" />
-												<span>{formatLogDateTime(deployment.completedAt)}</span>
+												<Time timestamp={deployment.completedAt} />
 											</div>
 										</div>
 									)}

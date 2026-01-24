@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { Time } from "@/components/time";
 import { GlassContainer } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
@@ -44,6 +45,13 @@ export interface SqlResultsTableProps {
 	pageSize?: number;
 	onExportCsv?: () => void;
 	onExportJson?: () => void;
+	// Server-side pagination props
+	serverPagination?: {
+		total: number;
+		offset: number;
+		limit: number;
+		onPageChange: (offset: number) => void;
+	};
 }
 
 function formatDuration(ms: number): string {
@@ -51,115 +59,6 @@ function formatDuration(ms: number): string {
 		return `${ms.toFixed(2)}ms`;
 	}
 	return `${(ms / 1000).toFixed(2)}s`;
-}
-
-function DateCell({
-	date,
-	rawValue,
-}: {
-	date: string | Date | number;
-	rawValue?: unknown;
-}) {
-	const [isHovered, setIsHovered] = useState(false);
-
-	// Handle numeric timestamps (seconds or milliseconds)
-	let dateObj: Date;
-	if (typeof date === "number") {
-		// If timestamp is in seconds (< year 2100 in ms), convert to ms
-		dateObj = new Date(date < 10000000000 ? date * 1000 : date);
-	} else {
-		dateObj = new Date(date);
-	}
-
-	const getRelativeTime = (d: Date) => {
-		const now = new Date();
-		const diffInSeconds = Math.floor((now.getTime() - d.getTime()) / 1000);
-		if (diffInSeconds < 60) {
-			return "just now";
-		}
-		if (diffInSeconds < 3600) {
-			return `${Math.floor(diffInSeconds / 60)}m ago`;
-		}
-		if (diffInSeconds < 86400) {
-			return `${Math.floor(diffInSeconds / 3600)}h ago`;
-		}
-		if (diffInSeconds < 604800) {
-			return `${Math.floor(diffInSeconds / 86400)}d ago`;
-		}
-		return d.toLocaleDateString();
-	};
-
-	const isoString = dateObj.toISOString();
-	const localString = dateObj.toLocaleString(undefined, {
-		year: "numeric",
-		month: "short",
-		day: "numeric",
-		hour: "numeric",
-		minute: "2-digit",
-		timeZoneName: "short",
-	});
-	const relativeString = getRelativeTime(dateObj);
-
-	return (
-		<div
-			className="relative inline-block"
-			onMouseEnter={() => setIsHovered(true)}
-			onMouseLeave={() => setIsHovered(false)}
-		>
-			<span className="cursor-help border-b border-dotted dark:border-gray-500 border-gray-400 dark:text-gray-300 text-gray-700">
-				{relativeString}
-			</span>
-
-			{/* Popover - using fixed positioning to escape overflow containers */}
-			<div
-				className={cn(
-					"absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-[9999] w-72",
-					"transition-all duration-200 ease-out origin-bottom",
-					isHovered
-						? "opacity-100 scale-100 translate-y-0"
-						: "opacity-0 scale-95 translate-y-2 pointer-events-none",
-				)}
-			>
-				<GlassContainer rounded="lg" shadow="lg" className="p-3 text-xs">
-					<div className="space-y-2.5">
-						{rawValue !== undefined && (
-							<div className="flex items-start gap-2">
-								<div>
-									<div className="text-[10px] uppercase tracking-wider text-gray-500 dark:text-gray-400 font-semibold mb-0.5">
-										Raw Value
-									</div>
-									<div className="font-mono text-gray-700 dark:text-gray-200 break-all leading-tight">
-										{String(rawValue)}
-									</div>
-								</div>
-							</div>
-						)}
-						<div className="flex items-start gap-2">
-							<div>
-								<div className="text-[10px] uppercase tracking-wider text-gray-500 dark:text-gray-400 font-semibold mb-0.5">
-									UTC ISO
-								</div>
-								<div className="font-mono text-gray-700 dark:text-gray-200 break-all leading-tight">
-									{isoString}
-								</div>
-							</div>
-						</div>
-						<div className="flex items-start gap-2">
-							<div>
-								<div className="text-[10px] uppercase tracking-wider text-gray-500 dark:text-gray-400 font-semibold mb-0.5">
-									Local Time
-								</div>
-								<div className="text-gray-700 dark:text-gray-200 leading-tight">
-									{localString}
-								</div>
-							</div>
-						</div>
-					</div>
-					<div className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 rotate-45 bg-white dark:bg-[#1a1a1a] border-b border-r border-gray-200 dark:border-white/[0.08]" />
-				</GlassContainer>
-			</div>
-		</div>
-	);
 }
 
 function isDateValue(value: unknown): boolean {
@@ -235,11 +134,21 @@ export function SqlResultsTable({
 	pageSize = 25,
 	onExportCsv,
 	onExportJson,
+	serverPagination,
 }: SqlResultsTableProps) {
 	const [searchQuery, setSearchQuery] = useState("");
 	const [sortConfig, setSortConfig] = useState<SortConfig>(null);
 	const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
 	const [currentPage, setCurrentPage] = useState(1);
+
+	// Server-side pagination calculations
+	const isServerPaginated = !!serverPagination;
+	const serverCurrentPage = serverPagination
+		? Math.floor(serverPagination.offset / serverPagination.limit) + 1
+		: 1;
+	const serverTotalPages = serverPagination
+		? Math.ceil(serverPagination.total / serverPagination.limit)
+		: 1;
 
 	// Infer columns from data if not provided
 	const columns = useMemo(() => {
@@ -359,8 +268,8 @@ export function SqlResultsTable({
 			case "date":
 				// Pass rawValue when it's a numeric timestamp for display on hover
 				return (
-					<DateCell
-						date={value as string | number}
+					<Time
+						timestamp={value as string | number}
 						rawValue={typeof value === "number" ? value : undefined}
 					/>
 				);
@@ -559,15 +468,38 @@ export function SqlResultsTable({
 			{/* Footer */}
 			<div className="p-4 border-t dark:border-white/[0.08] border-gray-200 flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
 				<div>
-					Showing{" "}
-					<span className="font-medium dark:text-white text-gray-900">
-						{paginatedData.length}
-					</span>{" "}
-					of{" "}
-					<span className="font-medium dark:text-white text-gray-900">
-						{sortedData.length}
-					</span>{" "}
-					results
+					{isServerPaginated ? (
+						<>
+							Showing{" "}
+							<span className="font-medium dark:text-white text-gray-900">
+								{serverPagination.offset + 1}
+							</span>
+							-
+							<span className="font-medium dark:text-white text-gray-900">
+								{Math.min(
+									serverPagination.offset + results.length,
+									serverPagination.total,
+								)}
+							</span>{" "}
+							of{" "}
+							<span className="font-medium dark:text-white text-gray-900">
+								{serverPagination.total}
+							</span>{" "}
+							total
+						</>
+					) : (
+						<>
+							Showing{" "}
+							<span className="font-medium dark:text-white text-gray-900">
+								{paginatedData.length}
+							</span>{" "}
+							of{" "}
+							<span className="font-medium dark:text-white text-gray-900">
+								{sortedData.length}
+							</span>{" "}
+							results
+						</>
+					)}
 					{selectedRows.size > 0 && (
 						<span className="ml-3 text-blue-500 font-medium">
 							{selectedRows.size} row{selectedRows.size !== 1 ? "s" : ""}{" "}
@@ -576,8 +508,70 @@ export function SqlResultsTable({
 					)}
 				</div>
 
-				{/* Pagination */}
-				{totalPages > 1 && (
+				{/* Server-side Pagination */}
+				{isServerPaginated && serverTotalPages > 1 && (
+					<div className="flex items-center gap-2">
+						<button
+							onClick={() =>
+								serverPagination.onPageChange(
+									Math.max(0, serverPagination.offset - serverPagination.limit),
+								)
+							}
+							disabled={serverCurrentPage === 1}
+							className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/[0.06] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+						>
+							<ChevronLeft className="w-4 h-4" />
+						</button>
+
+						<div className="flex items-center gap-1">
+							{Array.from({ length: Math.min(serverTotalPages, 5) }, (_, i) => {
+								let page: number;
+								if (serverTotalPages <= 5) {
+									page = i + 1;
+								} else if (serverCurrentPage <= 3) {
+									page = i + 1;
+								} else if (serverCurrentPage >= serverTotalPages - 2) {
+									page = serverTotalPages - 4 + i;
+								} else {
+									page = serverCurrentPage - 2 + i;
+								}
+								return (
+									<button
+										key={page}
+										onClick={() =>
+											serverPagination.onPageChange(
+												(page - 1) * serverPagination.limit,
+											)
+										}
+										className={cn(
+											"px-2.5 py-1 rounded-lg font-medium transition-colors",
+											serverCurrentPage === page
+												? "bg-blue-500/10 text-blue-600 dark:text-blue-400"
+												: "hover:bg-gray-100 dark:hover:bg-white/[0.06]",
+										)}
+									>
+										{page}
+									</button>
+								);
+							})}
+						</div>
+
+						<button
+							onClick={() =>
+								serverPagination.onPageChange(
+									serverPagination.offset + serverPagination.limit,
+								)
+							}
+							disabled={serverCurrentPage === serverTotalPages}
+							className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/[0.06] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+						>
+							<ChevronRight className="w-4 h-4" />
+						</button>
+					</div>
+				)}
+
+				{/* Client-side Pagination */}
+				{!isServerPaginated && totalPages > 1 && (
 					<div className="flex items-center gap-2">
 						<button
 							onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
