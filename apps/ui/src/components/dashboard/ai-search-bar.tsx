@@ -12,11 +12,11 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/lib/components/dialog";
-import { Input } from "@/lib/components/input";
-import { ScrollArea } from "@/lib/components/scroll-area";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useFetchClient } from "@/lib/fetch-client";
 import { cn } from "@/lib/utils";
+
+import { Input, ScrollArea } from "@meetploy/storybook";
 
 import { AIToolResultRenderer } from "./ai-components";
 
@@ -66,7 +66,6 @@ export function AISearchBar() {
 	const [messages, setMessages] = useState<Message[]>([]);
 	const [isLoading, setIsLoading] = useState(false);
 	const messagesEndRef = useRef<HTMLDivElement>(null);
-	const inputRef = useRef<HTMLInputElement>(null);
 
 	// Keyboard shortcut to open search
 	useEffect(() => {
@@ -84,13 +83,6 @@ export function AISearchBar() {
 
 		document.addEventListener("keydown", handleKeyDown);
 		return () => document.removeEventListener("keydown", handleKeyDown);
-	}, [isOpen]);
-
-	// Focus input when dialog opens
-	useEffect(() => {
-		if (isOpen && inputRef.current) {
-			setTimeout(() => inputRef.current?.focus(), 0);
-		}
 	}, [isOpen]);
 
 	// Scroll to bottom when new messages arrive
@@ -271,30 +263,37 @@ export function AISearchBar() {
 								</Button>
 							</div>
 						)}
-						<form onSubmit={handleSubmit} className="flex gap-2">
-							<Input
-								ref={inputRef}
-								value={query}
-								onChange={(e) => setQuery(e.target.value)}
-								placeholder={
-									selectedOrganization
-										? "Ask about your deployments, logs, analytics..."
-										: "Select an organization first"
-								}
-								disabled={isLoading || !selectedOrganization}
-								className="flex-1"
-							/>
-							<Button
-								type="submit"
-								disabled={!query.trim() || isLoading || !selectedOrganization}
-								size="icon"
-							>
-								{isLoading ? (
-									<Loader2 className="h-4 w-4 animate-spin" />
-								) : (
-									<Send className="h-4 w-4" />
-								)}
-							</Button>
+						<form onSubmit={handleSubmit} className="flex gap-2 items-end">
+							<div className="flex-1">
+								<Input
+									value={query}
+									onChange={(e) => setQuery(e.target.value)}
+									placeholder={
+										selectedOrganization
+											? "Ask about your deployments, logs, analytics..."
+											: "Select an organization first"
+									}
+									disabled={isLoading || !selectedOrganization}
+									leftIcon={Sparkles}
+									rightContent={
+										<Button
+											type="submit"
+											disabled={
+												!query.trim() || isLoading || !selectedOrganization
+											}
+											size="icon"
+											variant="ghost"
+											className="h-7 w-7"
+										>
+											{isLoading ? (
+												<Loader2 className="h-4 w-4 animate-spin" />
+											) : (
+												<Send className="h-4 w-4" />
+											)}
+										</Button>
+									}
+								/>
+							</div>
 						</form>
 						{!selectedOrganization && (
 							<p className="text-xs text-muted-foreground mt-2">

@@ -1,24 +1,17 @@
 "use client";
 
-import {
-	ChevronDown,
-	ChevronRight,
-	Columns3,
-	Key,
-	RefreshCw,
-	Table as TableIcon,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, RefreshCw, Table2 } from "lucide-react";
 import { useState } from "react";
 
-import { Button } from "@/lib/components/button";
 import {
 	Collapsible,
 	CollapsibleContent,
 	CollapsibleTrigger,
 } from "@/lib/components/collapsible";
-import { ScrollArea } from "@/lib/components/scroll-area";
 import { useApi } from "@/lib/fetch-client";
 import { cn } from "@/lib/utils";
+
+import { GlassContainer, ScrollArea } from "@meetploy/storybook";
 
 interface Column {
 	name: string;
@@ -58,59 +51,61 @@ function ColumnItem({
 	onInsertText?: (text: string) => void;
 }) {
 	return (
-		<button
+		<div
 			onClick={() => onInsertText?.(column.name)}
-			className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-muted"
+			className="text-xs dark:text-gray-500 text-gray-500 py-1 px-2 rounded dark:hover:bg-white/[0.04] hover:bg-black/[0.04] cursor-pointer flex justify-between"
 			title={`Click to insert "${column.name}"`}
 		>
-			{column.primaryKey ? (
-				<Key className="h-3 w-3 shrink-0 text-yellow-500" />
-			) : (
-				<Columns3 className="h-3 w-3 shrink-0 text-muted-foreground" />
-			)}
-			<span className="truncate font-mono">{column.name}</span>
-			<span className="ml-auto truncate text-muted-foreground">
-				{column.type}
-				{column.notNull && !column.primaryKey && " NOT NULL"}
-			</span>
-		</button>
+			<span>{column.name}</span>
+			<span className="dark:text-gray-600 text-gray-400">{column.type}</span>
+		</div>
 	);
 }
 
 function TableItem({
 	table,
 	onInsertText,
+	defaultExpanded = false,
 }: {
 	table: TableSchema;
 	onInsertText?: (text: string) => void;
+	defaultExpanded?: boolean;
 }) {
-	const [isOpen, setIsOpen] = useState(false);
+	const [isOpen, setIsOpen] = useState(defaultExpanded);
 
 	return (
 		<Collapsible open={isOpen} onOpenChange={setIsOpen}>
-			<CollapsibleTrigger className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted">
-				{isOpen ? (
-					<ChevronDown className="h-4 w-4 shrink-0" />
-				) : (
-					<ChevronRight className="h-4 w-4 shrink-0" />
-				)}
-				<TableIcon className="h-4 w-4 shrink-0 text-blue-500" />
-				<span
-					className="truncate font-medium cursor-pointer"
-					onClick={(e) => {
-						e.stopPropagation();
-						onInsertText?.(table.name);
-					}}
-					title={`Click to insert "${table.name}"`}
-				>
-					{table.name}
-				</span>
-				<span className="ml-auto text-xs text-muted-foreground">
+			<CollapsibleTrigger className="w-full flex items-center justify-between px-3 py-2 rounded-lg dark:hover:bg-white/[0.04] hover:bg-black/[0.04] transition-colors group">
+				<div className="flex items-center gap-2 overflow-hidden">
+					{isOpen ? (
+						<ChevronDown
+							size={14}
+							className="dark:text-gray-500 text-gray-400 flex-shrink-0"
+						/>
+					) : (
+						<ChevronRight
+							size={14}
+							className="dark:text-gray-500 text-gray-400 flex-shrink-0"
+						/>
+					)}
+					<Table2 size={14} className="text-blue-500 flex-shrink-0" />
+					<span
+						className="text-sm dark:text-gray-300 text-gray-700 truncate font-medium"
+						onClick={(e) => {
+							e.stopPropagation();
+							onInsertText?.(table.name);
+						}}
+						title={`Click to insert "${table.name}"`}
+					>
+						{table.name}
+					</span>
+				</div>
+				<span className="text-xs dark:text-gray-600 text-gray-400 flex-shrink-0">
 					{table.columns.length} cols
 				</span>
 			</CollapsibleTrigger>
 			<CollapsibleContent>
-				<div className="ml-4 border-l pl-2">
+				<div className="pl-9 pr-2 pb-2 space-y-1">
 					{table.columns.map((column) => (
 						<ColumnItem
 							key={column.name}
@@ -177,45 +172,54 @@ export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
 	const refetch = schemaQuery.refetch;
 
 	return (
-		<div className="flex h-full flex-col border-l bg-card">
-			<div className="flex items-center justify-between border-b px-3 py-2">
-				<h3 className="text-sm font-semibold">Tables</h3>
-				<Button
-					variant="ghost"
-					size="icon"
-					className="h-7 w-7"
+		<GlassContainer className="h-full flex flex-col" rounded="2xl" shadow="lg">
+			<div className="flex items-center justify-between p-4 border-b dark:border-white/[0.08] border-gray-200">
+				<h2 className="text-sm font-semibold dark:text-white text-gray-900">
+					Tables
+				</h2>
+				<button
 					onClick={() => refetch()}
 					disabled={isLoading}
+					className="w-7 h-7 flex items-center justify-center rounded-lg dark:hover:bg-white/[0.08] hover:bg-black/[0.06] transition-colors disabled:opacity-50"
+					title="Refresh tables"
 				>
-					<RefreshCw className={cn("h-4 w-4", isLoading && "animate-spin")} />
-				</Button>
+					<RefreshCw
+						className={cn(
+							"w-4 h-4 dark:text-gray-400 text-gray-500",
+							isLoading && "animate-spin",
+						)}
+					/>
+				</button>
 			</div>
-			<ScrollArea className="flex-1">
-				<div className="p-2">
-					{isLoading ? (
-						<p className="px-2 py-4 text-center text-sm text-muted-foreground">
-							Loading schema...
-						</p>
-					) : tables.length === 0 ? (
-						<p className="px-2 py-4 text-center text-sm text-muted-foreground">
-							No tables found
-						</p>
-					) : (
-						<div className="space-y-0.5">
-							{tables.map((table) => (
-								<TableItem
-									key={table.name}
-									table={table}
-									onInsertText={onInsertText}
-								/>
-							))}
-						</div>
-					)}
-				</div>
+
+			<ScrollArea className="flex-1 overflow-y-auto p-2 space-y-0.5">
+				{isLoading ? (
+					<p className="px-2 py-4 text-center text-sm dark:text-gray-500 text-gray-500">
+						Loading schema...
+					</p>
+				) : tables.length === 0 ? (
+					<p className="px-2 py-4 text-center text-sm dark:text-gray-500 text-gray-500">
+						No tables found
+					</p>
+				) : (
+					<div className="space-y-0.5">
+						{tables.map((table, index) => (
+							<TableItem
+								key={table.name}
+								table={table}
+								onInsertText={onInsertText}
+								defaultExpanded={index === 0}
+							/>
+						))}
+					</div>
+				)}
 			</ScrollArea>
-			<div className="border-t px-3 py-2 text-xs text-muted-foreground">
-				Click table/column names to insert
+
+			<div className="p-3 border-t dark:border-white/[0.08] border-gray-200 dark:bg-white/[0.02] bg-black/[0.02]">
+				<p className="text-xs dark:text-gray-600 text-gray-500 text-center">
+					Click table/column names to insert
+				</p>
 			</div>
-		</div>
+		</GlassContainer>
 	);
 }

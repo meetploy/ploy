@@ -17,14 +17,7 @@ import {
 import { Textarea } from "@/lib/components/textarea";
 import { useApi } from "@/lib/fetch-client";
 
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-	SqlResultsTable,
-} from "@meetploy/storybook";
+import { GlassContainer, SqlResultsTable } from "@meetploy/storybook";
 import {
 	SqlCodeMirror,
 	type TableSchema,
@@ -251,84 +244,98 @@ export function SqlEditor(props: SqlEditorProps) {
 				};
 
 	return (
-		<div className="grid grid-cols-1 gap-0 lg:grid-cols-[1fr_280px]">
+		<div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_280px]">
 			<div className="space-y-4">
-				<Card>
-					<CardHeader>
-						<div className="flex items-center justify-between">
-							<div>
-								<CardTitle>SQL Query</CardTitle>
-								<CardDescription>
-									Execute SQL queries against your database
-								</CardDescription>
+				<GlassContainer
+					className="flex flex-col min-h-[400px]"
+					rounded="2xl"
+					shadow="lg"
+				>
+					{/* Editor Header */}
+					<div className="flex items-center justify-between p-4 border-b dark:border-white/[0.08] border-gray-200">
+						<div>
+							<div className="flex items-center gap-2">
+								<h2 className="text-base font-semibold dark:text-white text-gray-900">
+									SQL Query
+								</h2>
 							</div>
-							{showAiButton && (
-								<Dialog open={aiDialogOpen} onOpenChange={setAiDialogOpen}>
-									<DialogTrigger asChild>
-										<Button variant="outline" size="sm" disabled={!isPro}>
-											<Sparkles className="mr-2 h-4 w-4" />
-											Generate with AI
-											{!isPro && (
-												<span className="ml-2 text-xs text-muted-foreground">
-													(Pro)
-												</span>
+							<p className="text-xs dark:text-gray-500 text-gray-500 mt-0.5">
+								Execute SQL queries against your database
+							</p>
+						</div>
+
+						{showAiButton && (
+							<Dialog open={aiDialogOpen} onOpenChange={setAiDialogOpen}>
+								<DialogTrigger asChild>
+									<button
+										disabled={!isPro}
+										className="flex items-center gap-2 px-3 py-1.5 rounded-lg dark:bg-white/[0.06] bg-black/[0.04] dark:hover:bg-white/[0.1] hover:bg-black/[0.08] border dark:border-white/[0.08] border-black/[0.05] text-xs font-medium dark:text-gray-200 text-gray-700 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+									>
+										<Sparkles size={14} className="text-purple-400" />
+										Generate with AI
+										{!isPro && (
+											<span className="text-xs dark:text-gray-500 text-gray-400">
+												(Pro)
+											</span>
+										)}
+									</button>
+								</DialogTrigger>
+								<DialogContent className="sm:max-w-[500px]">
+									<DialogHeader>
+										<DialogTitle>Generate SQL Query</DialogTitle>
+										<DialogDescription>
+											Describe what you want to query in natural language. The
+											AI will generate a SQL query based on your database
+											schema.
+										</DialogDescription>
+									</DialogHeader>
+									<div className="py-4">
+										<Textarea
+											value={aiPrompt}
+											onChange={(e) => setAiPrompt(e.target.value)}
+											onKeyDown={handleAiKeyDown}
+											placeholder="e.g., Show me the top 10 users by order count, including their email and total orders"
+											className="min-h-[100px]"
+										/>
+										<p className="mt-2 text-xs text-muted-foreground">
+											Press Cmd/Ctrl + Enter to generate
+										</p>
+									</div>
+									<DialogFooter>
+										<Button
+											variant="outline"
+											onClick={() => setAiDialogOpen(false)}
+										>
+											Cancel
+										</Button>
+										<Button
+											onClick={handleGenerateQuery}
+											disabled={generateMutation.isPending || !aiPrompt.trim()}
+										>
+											{generateMutation.isPending ? (
+												<>
+													<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+													Generating...
+												</>
+											) : (
+												<>
+													<Sparkles className="mr-2 h-4 w-4" />
+													Generate Query
+												</>
 											)}
 										</Button>
-									</DialogTrigger>
-									<DialogContent className="sm:max-w-[500px]">
-										<DialogHeader>
-											<DialogTitle>Generate SQL Query</DialogTitle>
-											<DialogDescription>
-												Describe what you want to query in natural language. The
-												AI will generate a SQL query based on your database
-												schema.
-											</DialogDescription>
-										</DialogHeader>
-										<div className="py-4">
-											<Textarea
-												value={aiPrompt}
-												onChange={(e) => setAiPrompt(e.target.value)}
-												onKeyDown={handleAiKeyDown}
-												placeholder="e.g., Show me the top 10 users by order count, including their email and total orders"
-												className="min-h-[100px]"
-											/>
-											<p className="mt-2 text-xs text-muted-foreground">
-												Press Cmd/Ctrl + Enter to generate
-											</p>
-										</div>
-										<DialogFooter>
-											<Button
-												variant="outline"
-												onClick={() => setAiDialogOpen(false)}
-											>
-												Cancel
-											</Button>
-											<Button
-												onClick={handleGenerateQuery}
-												disabled={
-													generateMutation.isPending || !aiPrompt.trim()
-												}
-											>
-												{generateMutation.isPending ? (
-													<>
-														<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-														Generating...
-													</>
-												) : (
-													<>
-														<Sparkles className="mr-2 h-4 w-4" />
-														Generate Query
-													</>
-												)}
-											</Button>
-										</DialogFooter>
-									</DialogContent>
-								</Dialog>
-							)}
-						</div>
-					</CardHeader>
-					<CardContent className="space-y-4">
-						<div ref={editorRef}>
+									</DialogFooter>
+								</DialogContent>
+							</Dialog>
+						)}
+					</div>
+
+					{/* Editor Area */}
+					<div className="flex-1 p-4 flex flex-col">
+						<div
+							ref={editorRef}
+							className="flex-1 relative rounded-xl overflow-hidden dark:bg-[#0f0f0f] bg-gray-50 border dark:border-white/[0.08] border-gray-200"
+						>
 							<SqlCodeMirror
 								value={query}
 								onChange={setQuery}
@@ -337,27 +344,33 @@ export function SqlEditor(props: SqlEditorProps) {
 								placeholder="SELECT * FROM users LIMIT 10;"
 							/>
 						</div>
-						<div className="flex items-center justify-between">
-							<span className="text-xs text-muted-foreground">
+
+						{/* Footer Actions */}
+						<div className="flex items-center justify-between mt-4">
+							<span className="text-xs dark:text-gray-600 text-gray-500">
 								Press Cmd/Ctrl + Enter to execute
 							</span>
-							<Button
+
+							<button
 								onClick={handleExecute}
 								disabled={executeMutation.isPending || !query.trim()}
+								className="flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-black hover:bg-gray-100 font-medium text-sm shadow-lg shadow-white/10 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-white dark:text-black"
 							>
-								<Play className="mr-2 h-4 w-4" />
+								<Play size={14} fill="currentColor" />
 								{executeMutation.isPending ? "Executing..." : "Execute"}
-							</Button>
+							</button>
 						</div>
-					</CardContent>
-				</Card>
+					</div>
+				</GlassContainer>
 
 				{error && (
-					<Card className="border-destructive/50">
-						<CardContent className="pt-6">
-							<p className="font-mono text-sm text-destructive">{error}</p>
-						</CardContent>
-					</Card>
+					<GlassContainer
+						rounded="2xl"
+						shadow="lg"
+						className="p-4 border-destructive/50"
+					>
+						<p className="font-mono text-sm text-destructive">{error}</p>
+					</GlassContainer>
 				)}
 
 				{result && (
@@ -370,7 +383,7 @@ export function SqlEditor(props: SqlEditorProps) {
 			</div>
 
 			{/* Table Schema Sidebar */}
-			<div className="hidden h-[500px] lg:block">
+			<div className="hidden h-full min-h-[400px] lg:block">
 				<TableSchemaSidebar {...sidebarProps} />
 			</div>
 		</div>

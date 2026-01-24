@@ -2,14 +2,6 @@
 
 import { useState } from "react";
 
-import { Badge } from "@/lib/components/badge";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
 import {
 	Select,
 	SelectContent,
@@ -18,15 +10,9 @@ import {
 	SelectValue,
 } from "@/lib/components/select";
 import { Skeleton } from "@/lib/components/skeleton";
-import {
-	Table,
-	TableBody,
-	TableCell,
-	TableHead,
-	TableHeader,
-	TableRow,
-} from "@/lib/components/table";
 import { useApi } from "@/lib/fetch-client";
+
+import { GlassContainer, Tag } from "@meetploy/storybook";
 
 interface TopQueriesTableProps {
 	orgId: string;
@@ -57,19 +43,26 @@ function formatNumber(num: number): string {
 	return num.toLocaleString();
 }
 
-const queryTypeColors: Record<string, string> = {
-	SELECT: "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
-	INSERT: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
-	UPDATE:
-		"bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
-	DELETE: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
-	CREATE:
-		"bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200",
-	DROP: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
-	ALTER:
-		"bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200",
-	PRAGMA: "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200",
-	OTHER: "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200",
+const queryTypeVariants: Record<
+	string,
+	| "default"
+	| "success"
+	| "error"
+	| "warning"
+	| "purple"
+	| "blue"
+	| "orange"
+	| "emerald"
+> = {
+	SELECT: "blue",
+	INSERT: "emerald",
+	UPDATE: "warning",
+	DELETE: "error",
+	CREATE: "purple",
+	DROP: "error",
+	ALTER: "orange",
+	PRAGMA: "default",
+	OTHER: "default",
 };
 
 export function TopQueriesTable({
@@ -101,128 +94,138 @@ export function TopQueriesTable({
 
 	if (isLoading) {
 		return (
-			<Card>
-				<CardHeader>
-					<CardTitle>Top Queries</CardTitle>
-				</CardHeader>
-				<CardContent>
-					<Skeleton className="h-64 w-full" />
-				</CardContent>
-			</Card>
+			<GlassContainer rounded="2xl" shadow="lg" className="p-6">
+				<div className="flex items-center justify-between mb-6">
+					<div>
+						<h3 className="text-lg font-semibold mb-1">Top Queries</h3>
+					</div>
+				</div>
+				<Skeleton className="h-64 w-full" />
+			</GlassContainer>
 		);
 	}
 
 	const queries = data?.topQueries || [];
 
 	return (
-		<Card>
-			<CardHeader>
-				<div className="flex items-center justify-between">
-					<div>
-						<CardTitle>Top Queries</CardTitle>
-						<CardDescription>
-							Sorted by {sortLabels[sortBy].toLowerCase()}
-						</CardDescription>
-					</div>
-					<div className="flex items-center gap-2">
-						<Select
-							value={timeRange}
-							onValueChange={(v) => setTimeRange(v as TimeRange)}
-						>
-							<SelectTrigger className="w-[140px]">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="24h">Last 24 hours</SelectItem>
-								<SelectItem value="7d">Last 7 days</SelectItem>
-								<SelectItem value="30d">Last 30 days</SelectItem>
-							</SelectContent>
-						</Select>
-						<Select
-							value={sortBy}
-							onValueChange={(v) => setSortBy(v as SortBy)}
-						>
-							<SelectTrigger className="w-[160px]">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value="duration">Total Duration</SelectItem>
-								<SelectItem value="calls">Times Called</SelectItem>
-								<SelectItem value="rowsRead">Rows Read</SelectItem>
-								<SelectItem value="rowsWritten">Rows Written</SelectItem>
-							</SelectContent>
-						</Select>
-					</div>
+		<GlassContainer rounded="2xl" shadow="lg" className="p-6">
+			<div className="flex items-center justify-between mb-6">
+				<div>
+					<h3 className="text-lg font-semibold mb-1">Top Queries</h3>
+					<p className="text-sm dark:text-gray-500 text-gray-500">
+						Sorted by {sortLabels[sortBy].toLowerCase()}
+					</p>
 				</div>
-			</CardHeader>
-			<CardContent>
-				{queries.length === 0 ? (
-					<div className="text-center py-8 text-muted-foreground">
-						No query data available for this time period.
-					</div>
-				) : (
-					<div className="overflow-x-auto">
-						<Table>
-							<TableHeader>
-								<TableRow>
-									<TableHead className="min-w-[300px]">Query</TableHead>
-									<TableHead>Type</TableHead>
-									<TableHead className="text-right">Calls</TableHead>
-									<TableHead className="text-right">Avg Duration</TableHead>
-									<TableHead className="text-right">Total Duration</TableHead>
-									<TableHead className="text-right">Rows Read</TableHead>
-									<TableHead className="text-right">Rows Written</TableHead>
-								</TableRow>
-							</TableHeader>
-							<TableBody>
-								{queries.map((query) => (
-									<TableRow
-										key={query.queryHash}
-										className={
-											onSelectQuery
-												? "cursor-pointer hover:bg-muted/50"
-												: undefined
-										}
-										onClick={() => onSelectQuery?.(query.queryHash)}
-									>
-										<TableCell className="font-mono text-xs max-w-[400px]">
-											<div className="truncate" title={query.queryText}>
-												{query.queryText}
-											</div>
-										</TableCell>
-										<TableCell>
-											<Badge
-												variant="secondary"
-												className={
-													queryTypeColors[query.queryType] ||
-													queryTypeColors.OTHER
+				<div className="flex items-center gap-3">
+					<Select
+						value={timeRange}
+						onValueChange={(v) => setTimeRange(v as TimeRange)}
+					>
+						<SelectTrigger className="w-[140px]">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="24h">Last 24 hours</SelectItem>
+							<SelectItem value="7d">Last 7 days</SelectItem>
+							<SelectItem value="30d">Last 30 days</SelectItem>
+						</SelectContent>
+					</Select>
+					<Select value={sortBy} onValueChange={(v) => setSortBy(v as SortBy)}>
+						<SelectTrigger className="w-[160px]">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="duration">Total Duration</SelectItem>
+							<SelectItem value="calls">Times Called</SelectItem>
+							<SelectItem value="rowsRead">Rows Read</SelectItem>
+							<SelectItem value="rowsWritten">Rows Written</SelectItem>
+						</SelectContent>
+					</Select>
+				</div>
+			</div>
+
+			{queries.length === 0 ? (
+				<div className="text-center py-8 text-muted-foreground">
+					No query data available for this time period.
+				</div>
+			) : (
+				<div className="w-full overflow-x-auto">
+					<table className="w-full text-left border-collapse">
+						<thead>
+							<tr className="border-b dark:border-white/[0.08] border-gray-200">
+								<th className="py-3 px-4 text-xs font-medium dark:text-gray-400 text-gray-500 uppercase tracking-wider w-1/3">
+									Query
+								</th>
+								<th className="py-3 px-4 text-xs font-medium dark:text-gray-400 text-gray-500 uppercase tracking-wider text-right">
+									Type
+								</th>
+								<th className="py-3 px-4 text-xs font-medium dark:text-gray-400 text-gray-500 uppercase tracking-wider text-right">
+									Calls
+								</th>
+								<th className="py-3 px-4 text-xs font-medium dark:text-gray-400 text-gray-500 uppercase tracking-wider text-right">
+									Avg Duration
+								</th>
+								<th className="py-3 px-4 text-xs font-medium dark:text-gray-400 text-gray-500 uppercase tracking-wider text-right">
+									Total Duration
+								</th>
+								<th className="py-3 px-4 text-xs font-medium dark:text-gray-400 text-gray-500 uppercase tracking-wider text-right">
+									Rows Read
+								</th>
+								<th className="py-3 px-4 text-xs font-medium dark:text-gray-400 text-gray-500 uppercase tracking-wider text-right">
+									Rows Written
+								</th>
+							</tr>
+						</thead>
+						<tbody>
+							{queries.map((query) => (
+								<tr
+									key={query.queryHash}
+									className={`group border-b dark:border-white/[0.04] border-gray-100 last:border-0 hover:bg-white/[0.02] dark:hover:bg-white/[0.02] transition-colors ${
+										onSelectQuery ? "cursor-pointer" : ""
+									}`}
+									onClick={() => onSelectQuery?.(query.queryHash)}
+								>
+									<td className="py-4 px-4">
+										<code
+											className="text-sm font-mono dark:text-gray-300 text-gray-700 block truncate max-w-md"
+											title={query.queryText}
+										>
+											{query.queryText}
+										</code>
+									</td>
+									<td className="py-4 px-4 text-right">
+										<div className="flex justify-end">
+											<Tag
+												variant={
+													queryTypeVariants[query.queryType] ||
+													queryTypeVariants.OTHER
 												}
 											>
 												{query.queryType}
-											</Badge>
-										</TableCell>
-										<TableCell className="text-right font-medium">
-											{formatNumber(query.totalCalls)}
-										</TableCell>
-										<TableCell className="text-right">
-											{formatDuration(query.avgDurationMs)}
-										</TableCell>
-										<TableCell className="text-right">
-											{formatDuration(query.totalDurationMs)}
-										</TableCell>
-										<TableCell className="text-right">
-											{formatNumber(query.totalRowsRead)}
-										</TableCell>
-										<TableCell className="text-right">
-											{formatNumber(query.totalRowsWritten)}
-										</TableCell>
-									</TableRow>
-								))}
-							</TableBody>
-						</Table>
-					</div>
-				)}
-			</CardContent>
-		</Card>
+											</Tag>
+										</div>
+									</td>
+									<td className="py-4 px-4 text-sm dark:text-gray-300 text-gray-700 text-right">
+										{formatNumber(query.totalCalls)}
+									</td>
+									<td className="py-4 px-4 text-sm dark:text-gray-300 text-gray-700 text-right">
+										{formatDuration(query.avgDurationMs)}
+									</td>
+									<td className="py-4 px-4 text-sm dark:text-gray-300 text-gray-700 text-right">
+										{formatDuration(query.totalDurationMs)}
+									</td>
+									<td className="py-4 px-4 text-sm dark:text-gray-300 text-gray-700 text-right">
+										{formatNumber(query.totalRowsRead)}
+									</td>
+									<td className="py-4 px-4 text-sm dark:text-gray-300 text-gray-700 text-right">
+										{formatNumber(query.totalRowsWritten)}
+									</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				</div>
+			)}
+		</GlassContainer>
 	);
 }
