@@ -1,19 +1,20 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
-import { Button } from "@/lib/components/button";
+import { toast } from "@/components/ui/use-toast";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Button,
 	Dialog,
 	DialogContent,
 	DialogDescription,
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
-} from "@/lib/components/dialog";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import { toast } from "@/lib/components/use-toast";
-import { useApi } from "@/lib/fetch-client";
+	Input,
+	Label,
+} from "@meetploy/storybook";
 
 import type { Organization } from "@/lib/types";
 import type React from "react";

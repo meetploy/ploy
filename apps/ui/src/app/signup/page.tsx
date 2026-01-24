@@ -9,18 +9,6 @@ import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod/v4";
 
-import { useUser } from "@/hooks/useUser";
-import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
-import { useAuth } from "@/lib/auth-client";
-import { Button } from "@/lib/components/button";
-import {
-	Dialog,
-	DialogContent,
-	DialogDescription,
-	DialogHeader,
-	DialogTitle,
-	DialogTrigger,
-} from "@/lib/components/dialog";
 import {
 	Form,
 	FormControl,
@@ -28,10 +16,23 @@ import {
 	FormItem,
 	FormLabel,
 	FormMessage,
-} from "@/lib/components/form";
-import { Input } from "@/lib/components/input";
-import { toast } from "@/lib/components/use-toast";
+} from "@/components/ui/form";
+import { toast } from "@/components/ui/use-toast";
+import { useUser } from "@/hooks/useUser";
+import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
+import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
+
+import {
+	Button,
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogHeader,
+	DialogTitle,
+	DialogTrigger,
+	Input,
+} from "@meetploy/storybook";
 
 const inviteCodeFormSchema = z.object({
 	inviteCode: z.string().min(1, { message: "Invite code is required" }),

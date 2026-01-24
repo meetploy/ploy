@@ -10,9 +10,6 @@ import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod/v4";
 
-import { useUser } from "@/hooks/useUser";
-import { useAuth, useAuthClient } from "@/lib/auth-client";
-import { Button } from "@/lib/components/button";
 import {
 	Form,
 	FormControl,
@@ -20,10 +17,13 @@ import {
 	FormItem,
 	FormLabel,
 	FormMessage,
-} from "@/lib/components/form";
-import { Input } from "@/lib/components/input";
-import { toast } from "@/lib/components/use-toast";
+} from "@/components/ui/form";
+import { toast } from "@/components/ui/use-toast";
+import { useUser } from "@/hooks/useUser";
+import { useAuth, useAuthClient } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
+
+import { Button, Input } from "@meetploy/storybook";
 
 const loginFormSchema = z.object({
 	email: z.string().email({ message: "Please enter a valid email address" }),

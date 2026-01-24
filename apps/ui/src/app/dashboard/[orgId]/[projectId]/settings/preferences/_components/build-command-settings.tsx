@@ -3,10 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import { Button } from "@/lib/components/button";
-import { Checkbox } from "@/lib/components/checkbox";
-import { Input } from "@/lib/components/input";
 import { useApi } from "@/lib/fetch-client";
+
+import { Button, Checkbox, Input } from "@meetploy/storybook";
 
 export function BuildCommandSettings({
 	projectId,

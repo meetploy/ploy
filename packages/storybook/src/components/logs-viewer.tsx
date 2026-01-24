@@ -476,7 +476,7 @@ export function LogsViewer({
 	const content = useMemo(() => {
 		if (isLoading && logs.length === 0) {
 			return (
-				<div className="flex items-center justify-center h-full">
+				<div className="flex items-center justify-center h-full p-6">
 					<div className="text-sm text-gray-500 dark:text-gray-400">
 						Loading logs...
 					</div>
@@ -486,7 +486,7 @@ export function LogsViewer({
 
 		if (logs.length === 0) {
 			return (
-				<div className="flex items-center justify-center h-full">
+				<div className="flex items-center justify-center h-full p-6">
 					<div className="text-sm text-gray-500 dark:text-gray-400">
 						{emptyMessage}
 					</div>

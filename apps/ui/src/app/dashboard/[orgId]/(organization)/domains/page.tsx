@@ -16,9 +16,16 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Tag } from "@/lib/components/badge";
-import { Button } from "@/lib/components/button";
+import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Button,
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -26,33 +33,20 @@ import {
 	DialogHeader,
 	DialogTitle,
 	DialogTrigger,
-} from "@/lib/components/dialog";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import {
+	Input,
+	Label,
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-} from "@/lib/components/select";
-import {
 	Table,
 	TableBody,
 	TableCell,
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/lib/components/table";
-import { useDashboardContext } from "@/lib/dashboard-context";
-import { useApi } from "@/lib/fetch-client";
-
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
+	Tag,
 } from "@meetploy/storybook";
 
 interface OrganizationDomain {

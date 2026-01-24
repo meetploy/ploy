@@ -5,9 +5,8 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 
-import { Button } from "@/lib/components/button";
-
 import {
+	Button,
 	Card,
 	CardContent,
 	CardDescription,

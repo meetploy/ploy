@@ -3,6 +3,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import * as React from "react";
 
+import { useToast } from "@/components/ui/use-toast";
+import { useApi } from "@/lib/fetch-client";
+
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -13,11 +16,9 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 	AlertDialogTrigger,
-} from "@/lib/components/alert-dialog";
-import { Button } from "@/lib/components/button";
-import { Separator } from "@/lib/components/separator";
-import { useToast } from "@/lib/components/use-toast";
-import { useApi } from "@/lib/fetch-client";
+	Button,
+	Separator,
+} from "@meetploy/storybook";
 
 interface DeleteProjectSettingsProps {
 	orgId: string;

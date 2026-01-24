@@ -17,11 +17,11 @@ redisClient.on("error", (err) =>
 	),
 );
 
-export const DEPLOYMENT_LOG_STREAM = "deployment_log_stream";
-export const DEPLOYMENT_LOG_CONSUMER_GROUP = "log_processors";
-export const DEPLOYMENT_LOG_CONSUMER_NAME =
+export const BUILD_LOG_STREAM = "build_log_stream";
+export const BUILD_LOG_CONSUMER_GROUP = "log_processors";
+export const BUILD_LOG_CONSUMER_NAME =
 	process.env.HOSTNAME || `consumer_${process.pid}`;
-export const DEPLOYMENT_LOG_DEAD_LETTER_STREAM = "deployment_log_dead_letter";
+export const BUILD_LOG_DEAD_LETTER_STREAM = "build_log_dead_letter";
 
 // Live log stream constants
 export const LIVE_LOG_STREAM = "live_log_stream";
@@ -108,14 +108,14 @@ export async function initLogStreamConsumerGroup(): Promise<void> {
 	try {
 		await redisClient.xgroup(
 			"CREATE",
-			DEPLOYMENT_LOG_STREAM,
-			DEPLOYMENT_LOG_CONSUMER_GROUP,
+			BUILD_LOG_STREAM,
+			BUILD_LOG_CONSUMER_GROUP,
 			"0",
 			"MKSTREAM",
 		);
 		logger.info("Created log stream consumer group", {
-			stream: DEPLOYMENT_LOG_STREAM,
-			group: DEPLOYMENT_LOG_CONSUMER_GROUP,
+			stream: BUILD_LOG_STREAM,
+			group: BUILD_LOG_CONSUMER_GROUP,
 		});
 	} catch (error) {
 		// BUSYGROUP error means group already exists, which is fine
@@ -137,7 +137,7 @@ export async function initLogStreamConsumerGroup(): Promise<void> {
 export async function publishLogEntry(entry: QueuedLogEntry): Promise<void> {
 	try {
 		await redisClient.xadd(
-			DEPLOYMENT_LOG_STREAM,
+			BUILD_LOG_STREAM,
 			"*",
 			"data",
 			JSON.stringify(entry),
@@ -163,14 +163,14 @@ export async function consumeLogEntries(
 		// Read new messages from the stream
 		const results = await redisClient.xreadgroup(
 			"GROUP",
-			DEPLOYMENT_LOG_CONSUMER_GROUP,
-			DEPLOYMENT_LOG_CONSUMER_NAME,
+			BUILD_LOG_CONSUMER_GROUP,
+			BUILD_LOG_CONSUMER_NAME,
 			"COUNT",
 			batchSize,
 			"BLOCK",
 			100, // Block for 100ms max
 			"STREAMS",
-			DEPLOYMENT_LOG_STREAM,
+			BUILD_LOG_STREAM,
 			">", // Only read new messages not delivered to other consumers
 		);
 
@@ -206,8 +206,8 @@ export async function consumeLogEntries(
 		// Handle NOGROUP error by auto-creating the consumer group
 		if (error instanceof Error && error.message.includes("NOGROUP")) {
 			logger.info("Consumer group does not exist, creating it automatically", {
-				stream: DEPLOYMENT_LOG_STREAM,
-				group: DEPLOYMENT_LOG_CONSUMER_GROUP,
+				stream: BUILD_LOG_STREAM,
+				group: BUILD_LOG_CONSUMER_GROUP,
 			});
 			try {
 				await initLogStreamConsumerGroup();
@@ -240,8 +240,8 @@ export async function acknowledgeLogEntries(
 
 	try {
 		await redisClient.xack(
-			DEPLOYMENT_LOG_STREAM,
-			DEPLOYMENT_LOG_CONSUMER_GROUP,
+			BUILD_LOG_STREAM,
+			BUILD_LOG_CONSUMER_GROUP,
 			...streamIds,
 		);
 		logger.debug("Acknowledged log entries", { count: streamIds.length });
@@ -275,8 +275,8 @@ export async function claimPendingLogEntries(
 
 		// Get pending messages info
 		const pendingInfo = await redisClient.xpending(
-			DEPLOYMENT_LOG_STREAM,
-			DEPLOYMENT_LOG_CONSUMER_GROUP,
+			BUILD_LOG_STREAM,
+			BUILD_LOG_CONSUMER_GROUP,
 			"-",
 			"+",
 			batchSize,
@@ -323,9 +323,9 @@ export async function claimPendingLogEntries(
 				try {
 					// Claim the message first to get its data
 					const claimedMessages = await redisClient.xclaim(
-						DEPLOYMENT_LOG_STREAM,
-						DEPLOYMENT_LOG_CONSUMER_GROUP,
-						DEPLOYMENT_LOG_CONSUMER_NAME,
+						BUILD_LOG_STREAM,
+						BUILD_LOG_CONSUMER_GROUP,
+						BUILD_LOG_CONSUMER_NAME,
 						0, // Claim immediately regardless of idle time
 						msgInfo.messageId,
 					);
@@ -374,9 +374,9 @@ export async function claimPendingLogEntries(
 
 		// Claim the messages
 		const claimedMessages = await redisClient.xclaim(
-			DEPLOYMENT_LOG_STREAM,
-			DEPLOYMENT_LOG_CONSUMER_GROUP,
-			DEPLOYMENT_LOG_CONSUMER_NAME,
+			BUILD_LOG_STREAM,
+			BUILD_LOG_CONSUMER_GROUP,
+			BUILD_LOG_CONSUMER_NAME,
 			0, // We already checked idle time with backoff
 			...messagesToClaim,
 		);
@@ -431,7 +431,7 @@ export async function claimPendingLogEntries(
  */
 export async function getLogQueueLength(): Promise<number> {
 	try {
-		return await redisClient.xlen(DEPLOYMENT_LOG_STREAM);
+		return await redisClient.xlen(BUILD_LOG_STREAM);
 	} catch (error) {
 		logger.error(
 			"Error getting log stream length",
@@ -447,8 +447,8 @@ export async function getLogQueueLength(): Promise<number> {
 export async function getPendingLogCount(): Promise<number> {
 	try {
 		const info = await redisClient.xpending(
-			DEPLOYMENT_LOG_STREAM,
-			DEPLOYMENT_LOG_CONSUMER_GROUP,
+			BUILD_LOG_STREAM,
+			BUILD_LOG_CONSUMER_GROUP,
 		);
 		// info format: [pendingCount, firstId, lastId, [[consumer, count], ...]]
 		if (info && Array.isArray(info) && info.length > 0) {
@@ -479,7 +479,7 @@ export async function moveToDeadLetterQueue(
 	try {
 		// Add to dead letter stream with metadata
 		await redisClient.xadd(
-			DEPLOYMENT_LOG_DEAD_LETTER_STREAM,
+			BUILD_LOG_DEAD_LETTER_STREAM,
 			"*",
 			"data",
 			JSON.stringify(entry),
@@ -493,8 +493,8 @@ export async function moveToDeadLetterQueue(
 
 		// Acknowledge the original message to remove it from pending
 		await redisClient.xack(
-			DEPLOYMENT_LOG_STREAM,
-			DEPLOYMENT_LOG_CONSUMER_GROUP,
+			BUILD_LOG_STREAM,
+			BUILD_LOG_CONSUMER_GROUP,
 			entry.streamId,
 		);
 

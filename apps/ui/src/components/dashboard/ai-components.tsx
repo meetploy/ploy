@@ -17,15 +17,18 @@ import {
 import { useState } from "react";
 
 import { AnalyticsMetricCard } from "@/components/analytics";
-import { Tag } from "@/lib/components/badge";
+import { cn } from "@/lib/utils";
+
 import {
+	Card,
+	CardContent,
+	CardHeader,
+	CardTitle,
 	Collapsible,
 	CollapsibleContent,
 	CollapsibleTrigger,
-} from "@/lib/components/collapsible";
-import { cn } from "@/lib/utils";
-
-import { Card, CardContent, CardHeader, CardTitle } from "@meetploy/storybook";
+	Tag,
+} from "@meetploy/storybook";
 
 // Types for tool results
 interface AnalyticsData {
@@ -117,7 +120,7 @@ const toolLabels: Record<string, string> = {
 	list_projects: "List Projects",
 	get_project_details: "Get Project Details",
 	list_deployments: "List Deployments",
-	get_deployment_logs: "Get Deployment Logs",
+	get_deployment_logs: "Get Build Logs",
 	get_analytics: "Get Analytics",
 	get_live_logs: "Get Live Logs",
 	get_request_logs: "Get Request Logs",

@@ -8,8 +8,6 @@ import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod/v4";
 
-import { useAuth } from "@/lib/auth-client";
-import { Button } from "@/lib/components/button";
 import {
 	Form,
 	FormControl,
@@ -17,9 +15,11 @@ import {
 	FormItem,
 	FormLabel,
 	FormMessage,
-} from "@/lib/components/form";
-import { Input } from "@/lib/components/input";
-import { toast } from "@/lib/components/use-toast";
+} from "@/components/ui/form";
+import { toast } from "@/components/ui/use-toast";
+import { useAuth } from "@/lib/auth-client";
+
+import { Button, Input } from "@meetploy/storybook";
 
 const resetPasswordSchema = z
 	.object({

@@ -3,10 +3,9 @@
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Button } from "@/lib/components/button";
-import { Label } from "@/lib/components/label";
-import { RadioGroup, RadioGroupItem } from "@/lib/components/radio-group";
 import { useApi } from "@/lib/fetch-client";
+
+import { Button, Label, RadioGroup, RadioGroupItem } from "@meetploy/storybook";
 
 interface ProjectKindSettingsProps {
 	projectId: string;

@@ -7,13 +7,14 @@ import {
 	WorkflowExecutionsTable,
 	type WorkflowExecution,
 } from "@/components/workflows";
+import { useApi } from "@/lib/fetch-client";
+
 import {
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
-} from "@/lib/components/select";
-import { useApi } from "@/lib/fetch-client";
+} from "@meetploy/storybook";
 
 interface WorkflowBinding {
 	id: string;

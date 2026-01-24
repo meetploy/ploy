@@ -41,7 +41,6 @@ function GlassContainer({
 				"border border-border",
 				roundedClasses[rounded],
 				shadowClasses[shadow],
-				"overflow-hidden",
 				className,
 			)}
 			{...props}

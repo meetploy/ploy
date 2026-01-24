@@ -5,14 +5,14 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAuth } from "@/lib/auth-client";
-import { Button } from "@/lib/components/button";
-import { toast } from "@/lib/components/use-toast";
 import { useAppConfig } from "@/lib/config";
 
 import {
+	Button,
 	Card,
 	CardContent,
 	CardDescription,

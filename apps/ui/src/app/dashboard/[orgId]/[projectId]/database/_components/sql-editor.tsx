@@ -4,8 +4,10 @@ import { Loader2, Play, Sparkles } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { Button } from "@/lib/components/button";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Button,
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -13,11 +15,10 @@ import {
 	DialogHeader,
 	DialogTitle,
 	DialogTrigger,
-} from "@/lib/components/dialog";
-import { Textarea } from "@/lib/components/textarea";
-import { useApi } from "@/lib/fetch-client";
-
-import { GlassContainer, SqlResultsTable } from "@meetploy/storybook";
+	GlassContainer,
+	SqlResultsTable,
+	Textarea,
+} from "@meetploy/storybook";
 import {
 	SqlCodeMirror,
 	type TableSchema,

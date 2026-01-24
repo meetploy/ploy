@@ -1,18 +1,19 @@
 import { formatDistanceToNow } from "date-fns";
 import { KeySquare, Trash2, Loader2 } from "lucide-react";
 
+import { toast } from "@/components/ui/use-toast";
 import { useAuthClient } from "@/lib/auth-client";
-import { Button } from "@/lib/components/button";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Button,
 	Table,
 	TableBody,
 	TableCell,
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/lib/components/table";
-import { toast } from "@/lib/components/use-toast";
-import { useApi } from "@/lib/fetch-client";
+} from "@meetploy/storybook";
 
 export function PasskeyList() {
 	const authClient = useAuthClient();

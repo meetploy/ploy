@@ -7,7 +7,7 @@ import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
-import { DeploymentLogLevel } from "@meetploy/db";
+import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 const gzipAsync = promisify(gzip);
@@ -258,7 +258,7 @@ export async function uploadToS3(
 
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			"Uploading worker and assets...",
 		);
 
@@ -349,7 +349,7 @@ export async function uploadToS3(
 
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`S3 upload completed in ${uploadDuration}ms`,
 			"S3 PutObject",
 		);
@@ -367,7 +367,7 @@ export async function uploadToS3(
 
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Upload done. ${uploadedFiles} files uploaded.`,
 		);
 
@@ -385,7 +385,7 @@ export async function uploadToS3(
 
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.ERROR,
+			BuildLogLevel.ERROR,
 			`Upload failed: ${error instanceof Error ? error.message : String(error)}`,
 		);
 

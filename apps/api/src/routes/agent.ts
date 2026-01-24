@@ -231,7 +231,7 @@ agent.openapi(chatRoute, async (c) => {
 	try {
 		// Use streamText with stopWhen for agentic loop
 		const result = await streamText({
-			model: getLLMGateway()("openai/gpt-4o-mini"),
+			model: getLLMGateway()("gpt-5.2"),
 			system: getSystemPrompt(organizationId),
 			messages,
 			tools,
@@ -272,7 +272,7 @@ agent.openapi(chatRoute, async (c) => {
 				projectId: null,
 				userId: user.id,
 				kind: InternalUsageKind.AGENT_CHAT,
-				model: "gpt-4o-mini",
+				model: "gpt-5.2",
 				inputTokens: usage.inputTokens,
 				outputTokens: usage.outputTokens,
 				metadata: {
@@ -378,7 +378,7 @@ agent.openapi(streamChatRoute, async (c) => {
 		try {
 			// Use streamText with stopWhen for agentic loop
 			const result = await streamText({
-				model: getLLMGateway()("openai/gpt-4o-mini"),
+				model: getLLMGateway()("gpt-5.2"),
 				system: getSystemPrompt(organizationId),
 				messages,
 				tools,
@@ -436,7 +436,7 @@ agent.openapi(streamChatRoute, async (c) => {
 					projectId: null,
 					userId: user.id,
 					kind: InternalUsageKind.AGENT_CHAT,
-					model: "gpt-4o-mini",
+					model: "gpt-5.2",
 					inputTokens: usage.inputTokens,
 					outputTokens: usage.outputTokens,
 					metadata: {

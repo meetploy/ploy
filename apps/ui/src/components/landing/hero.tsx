@@ -4,10 +4,9 @@ import { Sparkles } from "lucide-react";
 import Image from "next/image";
 
 import { AuthLink } from "@/components/shared/auth-link";
-import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
 
-import { Tag } from "@meetploy/storybook";
+import { Button, Tag } from "@meetploy/storybook";
 
 import { AnimatedGroup } from "./animated-group";
 import { FeatureConsole } from "./feature-console";

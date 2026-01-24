@@ -4,13 +4,16 @@ import { Check, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 
+import { useToast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
-import { Button } from "@/lib/components/button";
-import { Label } from "@/lib/components/label";
-import { Switch } from "@/lib/components/switch";
-import { useToast } from "@/lib/components/use-toast";
 
-import { GlassContainer, Tag } from "@meetploy/storybook";
+import {
+	Button,
+	GlassContainer,
+	Label,
+	Switch,
+	Tag,
+} from "@meetploy/storybook";
 
 interface SubscriptionStatus {
 	plan: "free" | "pro";

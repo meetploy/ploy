@@ -4,7 +4,7 @@ import { join } from "path";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
-import { DeploymentLogLevel } from "@meetploy/db";
+import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	getAddDevDependencyCommand,
@@ -44,7 +44,7 @@ export async function setupSimpleWorkerProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Detected simple worker with entrypoint: ${entrypoint}`,
 		);
 	}
@@ -76,7 +76,7 @@ export async function setupSimpleWorkerProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			"Created wrangler.json for simple worker",
 		);
 	}
@@ -91,7 +91,7 @@ export async function setupSimpleWorkerProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				"wrangler already installed, skipping add",
 			);
 		}
@@ -113,11 +113,7 @@ export async function setupSimpleWorkerProject(
 		);
 
 		if (deploymentId) {
-			await addLogEntry(
-				deploymentId,
-				DeploymentLogLevel.INFO,
-				"Adding wrangler...",
-			);
+			await addLogEntry(deploymentId, BuildLogLevel.INFO, "Adding wrangler...");
 		}
 
 		logger.info("Adding wrangler", {
@@ -140,7 +136,7 @@ export async function setupSimpleWorkerProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`wrangler added in ${addDuration}ms`,
 				addCommand,
 			);
@@ -165,7 +161,7 @@ export async function buildSimpleWorker(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Running custom build command: ${customBuildCommand}...`,
 			);
 		}
@@ -197,7 +193,7 @@ export async function buildSimpleWorker(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Custom build completed in ${customBuildDuration}ms`,
 				customBuildCommand,
 			);
@@ -212,7 +208,7 @@ export async function buildSimpleWorker(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			"Running wrangler build to bundle worker...",
 		);
 	}
@@ -242,7 +238,7 @@ export async function buildSimpleWorker(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Wrangler build completed in ${wranglerBuildDuration}ms`,
 			wranglerBuildCommand,
 		);
@@ -265,7 +261,7 @@ export async function buildSimpleWorker(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`dist directory size: ${distSizeOutput}`,
 				distDuCommand,
 			);
@@ -284,7 +280,7 @@ export async function buildSimpleWorker(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
 			);
 		}

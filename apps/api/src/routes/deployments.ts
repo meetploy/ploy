@@ -202,7 +202,7 @@ const rollbackDeploymentRoute = createRoute({
 	},
 });
 
-const deploymentLogSchema = z.object({
+const buildLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
 	level: z.enum(["info", "error", "warning"]),
@@ -227,7 +227,7 @@ const getDeploymentLogsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						logs: z.array(deploymentLogSchema),
+						logs: z.array(buildLogSchema),
 						total: z.number(),
 						limit: z.number(),
 						offset: z.number(),
@@ -795,9 +795,9 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	}
 
 	// Fetch logs
-	const logs = await db.query.deploymentLog.findMany({
+	const logs = await db.query.buildLog.findMany({
 		where: { deploymentId: { eq: deploymentId } },
-		orderBy: (deploymentLog, { asc }) => [asc(deploymentLog.id)],
+		orderBy: (buildLog, { asc }) => [asc(buildLog.id)],
 		limit,
 		offset,
 	});
@@ -805,8 +805,8 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	// Get total count
 	const [countResult] = await db
 		.select({ count: sql<number>`count(*)` })
-		.from(tables.deploymentLog)
-		.where(eq(tables.deploymentLog.deploymentId, deploymentId));
+		.from(tables.buildLog)
+		.where(eq(tables.buildLog.deploymentId, deploymentId));
 
 	return c.json({
 		logs: logs.map((log) => ({

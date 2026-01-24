@@ -1,8 +1,8 @@
 import { Rocket } from "lucide-react";
 import * as React from "react";
 
+import { Step } from "@/components/ui/stepper";
 import { useAuth } from "@/lib/auth-client";
-import { Step } from "@/lib/components/stepper";
 
 import {
 	Card,

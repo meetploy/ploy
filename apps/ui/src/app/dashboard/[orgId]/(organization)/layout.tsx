@@ -1,6 +1,6 @@
 import { DashboardLayoutClient } from "@/components/dashboard/dashboard-layout-client";
 import { UserProvider } from "@/components/providers/user-provider";
-import { SidebarProvider } from "@/lib/components/sidebar";
+import { SidebarProvider } from "@/components/ui/sidebar";
 import { fetchServerData } from "@/lib/server-api";
 
 import type { User } from "@/lib/types";

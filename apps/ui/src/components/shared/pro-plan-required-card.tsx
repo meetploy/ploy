@@ -1,8 +1,12 @@
 import { Crown } from "lucide-react";
 import Link from "next/link";
 
-import { Alert, AlertDescription, AlertTitle } from "@/lib/components/alert";
-import { Button } from "@/lib/components/button";
+import {
+	Alert,
+	AlertDescription,
+	AlertTitle,
+	Button,
+} from "@meetploy/storybook";
 
 interface ProPlanRequiredCardProps {
 	orgId: string;

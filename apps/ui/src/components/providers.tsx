@@ -6,8 +6,8 @@ import { ThemeProvider } from "next-themes";
 import { PostHogProvider } from "posthog-js/react";
 import { useMemo, useEffect } from "react";
 
-import { Toaster } from "@/lib/components/toaster";
-import { toast } from "@/lib/components/use-toast";
+import { Toaster } from "@/components/ui/toaster";
+import { toast } from "@/components/ui/use-toast";
 import { AppConfigProvider } from "@/lib/config";
 
 import type { AppConfig } from "@/lib/config-server";

@@ -4,13 +4,13 @@ import { Github, Loader2, ExternalLink, CheckCircle } from "lucide-react";
 import { usePostHog } from "posthog-js/react";
 import { useState } from "react";
 
+import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { useAuth } from "@/lib/auth-client";
-import { Button } from "@/lib/components/button";
-import { toast } from "@/lib/components/use-toast";
 import { useAppConfig } from "@/lib/config";
 
 import {
+	Button,
 	Card,
 	CardContent,
 	CardDescription,

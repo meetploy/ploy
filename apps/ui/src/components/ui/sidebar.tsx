@@ -15,24 +15,23 @@ import {
 } from "react";
 
 import { useIsMobile } from "@/hooks/use-mobile";
-import { Button } from "@/lib/components/button";
-import { Input } from "@/lib/components/input";
-import { Separator } from "@/lib/components/separator";
+
 import {
+	Button,
+	Input,
+	Separator,
 	Sheet,
 	SheetContent,
 	SheetDescription,
 	SheetHeader,
 	SheetTitle,
-} from "@/lib/components/sheet";
-import { Skeleton } from "@/lib/components/skeleton";
-import {
+	Skeleton,
 	Tooltip,
 	TooltipContent,
 	TooltipProvider,
 	TooltipTrigger,
-} from "@/lib/components/tooltip";
-import { cn } from "@/lib/utils";
+	cn,
+} from "@meetploy/storybook";
 
 import type { VariantProps } from "class-variance-authority";
 

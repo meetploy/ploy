@@ -11,8 +11,9 @@ import {
 	requestUrlField,
 	type SummaryField,
 } from "@/components/logs-viewer";
-import { Button } from "@/lib/components/button";
 import { useApi } from "@/lib/fetch-client";
+
+import { Tabs, TabsList, TabsTrigger } from "@meetploy/storybook";
 
 type LogType = "live" | "request" | "build";
 type TimeRange =
@@ -166,7 +167,7 @@ export default function LogsPage() {
 		}
 	};
 
-	const getCurrentTotal = () => {
+	const _getCurrentTotal = () => {
 		switch (logType) {
 			case "live":
 				return liveLogsData?.total || 0;
@@ -232,31 +233,16 @@ export default function LogsPage() {
 			</div>
 
 			<div className="space-y-4">
-				<div className="flex flex-wrap gap-4">
-					<div className="flex gap-2">
-						<Button
-							variant={logType === "live" ? "default" : "outline"}
-							size="sm"
-							onClick={() => setLogType("live")}
-						>
-							Runtime Logs
-						</Button>
-						<Button
-							variant={logType === "request" ? "default" : "outline"}
-							size="sm"
-							onClick={() => setLogType("request")}
-						>
-							Request Logs
-						</Button>
-						<Button
-							variant={logType === "build" ? "default" : "outline"}
-							size="sm"
-							onClick={() => setLogType("build")}
-						>
-							Build Logs
-						</Button>
-					</div>
-				</div>
+				<Tabs
+					value={logType}
+					onValueChange={(value) => setLogType(value as LogType)}
+				>
+					<TabsList>
+						<TabsTrigger value="live">Runtime Logs</TabsTrigger>
+						<TabsTrigger value="request">Request Logs</TabsTrigger>
+						<TabsTrigger value="build">Build Logs</TabsTrigger>
+					</TabsList>
+				</Tabs>
 
 				<div className="flex flex-wrap gap-3 items-center bg-card border rounded-lg p-4">
 					<div className="flex flex-col gap-1">
@@ -348,26 +334,16 @@ export default function LogsPage() {
 					)}
 				</div>
 
-				<div className="border rounded-lg p-4 bg-card">
-					<div className="flex items-center justify-between mb-3">
-						<h2 className="text-lg font-semibold">
-							{logType === "live" && "Runtime Logs"}
-							{logType === "request" && "Request Logs"}
-							{logType === "build" && "Build Logs"} ({getCurrentTotal()})
-						</h2>
-					</div>
-
-					<LogsViewer
-						logs={getCurrentLogs()}
-						isLoading={getCurrentLoading()}
-						autoScroll={liveLogsEnabled}
-						emptyMessage={getEmptyMessage()}
-						className="max-h-[600px]"
-						parseAnsi={logType === "build"}
-						summaryFields={summaryFields}
-						showWallTime={logType === "request"}
-					/>
-				</div>
+				<LogsViewer
+					logs={getCurrentLogs()}
+					isLoading={getCurrentLoading()}
+					autoScroll={liveLogsEnabled}
+					emptyMessage={getEmptyMessage()}
+					className="max-h-[600px]"
+					parseAnsi={logType === "build"}
+					summaryFields={summaryFields}
+					showWallTime={logType === "request"}
+				/>
 			</div>
 		</div>
 	);

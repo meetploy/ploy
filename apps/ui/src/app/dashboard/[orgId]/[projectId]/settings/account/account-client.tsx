@@ -3,22 +3,22 @@
 import { Github, CheckCircle, XCircle, Loader2 } from "lucide-react";
 import { useState } from "react";
 
+import { toast } from "@/components/ui/use-toast";
 import { useDeleteAccount, useUpdateUser } from "@/hooks/useUser";
 import { useUser } from "@/hooks/useUser";
 import { useAuth } from "@/lib/auth-client";
-import { Button } from "@/lib/components/button";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import { toast } from "@/lib/components/use-toast";
 import { useAppConfig } from "@/lib/config";
 
 import {
+	Button,
 	Card,
 	CardContent,
 	CardDescription,
 	CardFooter,
 	CardHeader,
 	CardTitle,
+	Input,
+	Label,
 } from "@meetploy/storybook";
 
 export function AccountClient() {

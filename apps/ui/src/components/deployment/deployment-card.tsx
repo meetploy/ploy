@@ -15,10 +15,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
-import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
 
-import { GlassContainer, Tag, Time } from "@meetploy/storybook";
+import { Button, GlassContainer, Tag, Time } from "@meetploy/storybook";
 
 type StatusType =
 	| "pending"

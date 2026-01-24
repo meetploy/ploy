@@ -3,11 +3,9 @@
 import { AlertCircle, CheckCircle, RefreshCw, Shield } from "lucide-react";
 import Link from "next/link";
 
-import { Button } from "@/lib/components/button";
-import { Skeleton } from "@/lib/components/skeleton";
 import { useApi } from "@/lib/fetch-client";
 
-import { GlassContainer, Tag } from "@meetploy/storybook";
+import { Button, GlassContainer, Skeleton, Tag } from "@meetploy/storybook";
 
 interface BackupStatusProps {
 	orgId: string;
