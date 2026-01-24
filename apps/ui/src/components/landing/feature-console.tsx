@@ -484,7 +484,7 @@ export function FeatureConsole({ autoLoop = false }: FeatureConsoleProps) {
 							</TabButton>
 							{autoLoop && index === activeIndex && (
 								<span
-									className="absolute bottom-0 left-0 h-[2px] bg-gradient-to-r from-transparent via-blue-500 to-transparent transition-all duration-75"
+									className="absolute bottom-0 left-0 h-[2px] bg-gradient-to-r from-transparent via-gray-400 dark:via-gray-500 to-transparent transition-all duration-75"
 									style={{ width: `${progress * 100}%` }}
 								/>
 							)}
