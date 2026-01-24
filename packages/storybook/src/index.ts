@@ -41,6 +41,8 @@ export { SqlResultsTable } from "./components/sql-results-table";
 export type {
 	SqlResultsTableProps,
 	SqlResultsMeta,
+	ColumnDefinition,
+	ColumnType,
 } from "./components/sql-results-table";
 
 // Logs Viewer

@@ -25,18 +25,22 @@ interface TableSchema {
 	columns: Column[];
 }
 
-interface ProjectTableSchemaSidebarProps {
+interface BaseProps {
+	onInsertText?: (text: string) => void;
+	onSelectTable?: (tableName: string) => void;
+	selectedTable?: string | null;
+}
+
+interface ProjectTableSchemaSidebarProps extends BaseProps {
 	mode: "project";
 	projectId: string;
 	bindingName: string;
-	onInsertText?: (text: string) => void;
 }
 
-interface OrgTableSchemaSidebarProps {
+interface OrgTableSchemaSidebarProps extends BaseProps {
 	mode: "org";
 	orgId: string;
 	databaseId: string;
-	onInsertText?: (text: string) => void;
 }
 
 type TableSchemaSidebarProps =
@@ -65,17 +69,40 @@ function ColumnItem({
 function TableItem({
 	table,
 	onInsertText,
+	onSelectTable,
+	isSelected = false,
 	defaultExpanded = false,
 }: {
 	table: TableSchema;
 	onInsertText?: (text: string) => void;
+	onSelectTable?: (tableName: string) => void;
+	isSelected?: boolean;
 	defaultExpanded?: boolean;
 }) {
 	const [isOpen, setIsOpen] = useState(defaultExpanded);
 
+	// If we have onSelectTable, use selection mode; otherwise use insert mode
+	const isSelectionMode = !!onSelectTable;
+
+	const handleTableClick = (e: React.MouseEvent) => {
+		if (isSelectionMode) {
+			e.stopPropagation();
+			onSelectTable?.(table.name);
+		} else {
+			onInsertText?.(table.name);
+		}
+	};
+
 	return (
 		<Collapsible open={isOpen} onOpenChange={setIsOpen}>
-			<CollapsibleTrigger className="w-full flex items-center justify-between px-3 py-2 rounded-lg dark:hover:bg-white/[0.04] hover:bg-black/[0.04] transition-colors group">
+			<CollapsibleTrigger
+				className={cn(
+					"w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors group",
+					isSelected
+						? "dark:bg-white/[0.08] bg-black/[0.06]"
+						: "dark:hover:bg-white/[0.04] hover:bg-black/[0.04]",
+				)}
+			>
 				<div className="flex items-center gap-2 overflow-hidden">
 					{isOpen ? (
 						<ChevronDown
@@ -90,12 +117,18 @@ function TableItem({
 					)}
 					<Table2 size={14} className="text-blue-500 flex-shrink-0" />
 					<span
-						className="text-sm dark:text-gray-300 text-gray-700 truncate font-medium"
-						onClick={(e) => {
-							e.stopPropagation();
-							onInsertText?.(table.name);
-						}}
-						title={`Click to insert "${table.name}"`}
+						className={cn(
+							"text-sm truncate font-medium",
+							isSelected
+								? "dark:text-white text-gray-900"
+								: "dark:text-gray-300 text-gray-700",
+						)}
+						onClick={handleTableClick}
+						title={
+							isSelectionMode
+								? `Select "${table.name}"`
+								: `Click to insert "${table.name}"`
+						}
 					>
 						{table.name}
 					</span>
@@ -120,8 +153,9 @@ function TableItem({
 }
 
 export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
-	const { onInsertText } = props;
+	const { onInsertText, onSelectTable, selectedTable } = props;
 	const api = useApi();
+	const isSelectionMode = !!onSelectTable;
 
 	// Project-level query
 	const projectSchemaQuery = api.useQuery(
@@ -208,7 +242,11 @@ export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
 								key={table.name}
 								table={table}
 								onInsertText={onInsertText}
-								defaultExpanded={index === 0}
+								onSelectTable={onSelectTable}
+								isSelected={selectedTable === table.name}
+								defaultExpanded={
+									isSelectionMode ? selectedTable === table.name : index === 0
+								}
 							/>
 						))}
 					</div>
@@ -217,7 +255,9 @@ export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
 
 			<div className="p-3 border-t dark:border-white/[0.08] border-gray-200 dark:bg-white/[0.02] bg-black/[0.02]">
 				<p className="text-xs dark:text-gray-600 text-gray-500 text-center">
-					Click table/column names to insert
+					{isSelectionMode
+						? "Click a table to view its data"
+						: "Click table/column names to insert"}
 				</p>
 			</div>
 		</GlassContainer>
