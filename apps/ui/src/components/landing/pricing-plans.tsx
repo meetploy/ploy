@@ -287,9 +287,9 @@ export function PricingPlans() {
 			id="pricing"
 		>
 			<div className="text-center mb-12">
-				<Tag variant="default" className="mb-6">
-					Pricing
-				</Tag>
+				<div className="flex justify-center mb-6">
+					<Tag variant="default">Pricing</Tag>
+				</div>
 				<h2 className="text-4xl md:text-5xl font-bold mb-6 tracking-tight">
 					Start for free, Scale with no fees
 				</h2>
