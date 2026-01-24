@@ -120,7 +120,7 @@ const toolLabels: Record<string, string> = {
 	list_projects: "List Projects",
 	get_project_details: "Get Project Details",
 	list_deployments: "List Deployments",
-	get_deployment_logs: "Get Deployment Logs",
+	get_deployment_logs: "Get Build Logs",
 	get_analytics: "Get Analytics",
 	get_live_logs: "Get Live Logs",
 	get_request_logs: "Get Request Logs",

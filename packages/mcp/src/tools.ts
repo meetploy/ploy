@@ -12,6 +12,7 @@ import {
 	ProjectStatus,
 	DeploymentStatus,
 	getGitHubToken,
+	type BuildLogLevel,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { getMaxBranchLength, sanitizeBranchForUrl } from "@meetploy/shared";
@@ -26,11 +27,7 @@ import type {
 	GetRequestLogsInput,
 	CreateDeploymentInput,
 } from "./tool-definitions.js";
-import type {
-	db as dbType,
-	DeploymentLogLevel,
-	LiveLogLevel,
-} from "@meetploy/db";
+import type { db as dbType, LiveLogLevel } from "@meetploy/db";
 
 export interface McpToolContext {
 	userId: string;
@@ -330,21 +327,17 @@ export function createMcpTools(context: McpToolContext) {
 			throw new Error("Deployment not found or you do not have access");
 		}
 
-		const conditions = [
-			eq(tables.deploymentLog.deploymentId, input.deploymentId),
-		];
+		const conditions = [eq(tables.buildLog.deploymentId, input.deploymentId)];
 
 		if (input.level) {
-			conditions.push(
-				eq(tables.deploymentLog.level, input.level as DeploymentLogLevel),
-			);
+			conditions.push(eq(tables.buildLog.level, input.level as BuildLogLevel));
 		}
 
 		const logs = await database
 			.select()
-			.from(tables.deploymentLog)
+			.from(tables.buildLog)
 			.where(and(...conditions))
-			.orderBy(tables.deploymentLog.createdAt)
+			.orderBy(tables.buildLog.createdAt)
 			.limit(input.limit || 20);
 
 		return {

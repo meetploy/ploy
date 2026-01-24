@@ -33,7 +33,7 @@ import type { ServerTypes } from "@/vars.js";
 import type {
 	ProjectKind,
 	ProjectVisibility,
-	DeploymentLogLevel,
+	BuildLogLevel,
 	LiveLogLevel,
 } from "@meetploy/db";
 
@@ -1577,7 +1577,7 @@ const requestLogSchema = z.object({
 	message: unifiedLogMessageSchema,
 });
 
-const deploymentLogSchema = z.object({
+const buildLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
 	level: z.enum(["info", "error", "warning"]),
@@ -1691,7 +1691,7 @@ const getProjectBuildLogsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						logs: z.array(deploymentLogSchema),
+						logs: z.array(buildLogSchema),
 						total: z.number(),
 						limit: z.number(),
 					}),
@@ -1950,26 +1950,24 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 
 	const conditions = [];
 	if (targetDeploymentId) {
-		conditions.push(eq(tables.deploymentLog.deploymentId, targetDeploymentId));
+		conditions.push(eq(tables.buildLog.deploymentId, targetDeploymentId));
 	} else {
-		conditions.push(inArray(tables.deploymentLog.deploymentId, deploymentIds));
+		conditions.push(inArray(tables.buildLog.deploymentId, deploymentIds));
 	}
 	if (filterLevel) {
-		conditions.push(
-			eq(tables.deploymentLog.level, filterLevel as DeploymentLogLevel),
-		);
+		conditions.push(eq(tables.buildLog.level, filterLevel as BuildLogLevel));
 	}
 
 	const logs = await db
 		.select()
-		.from(tables.deploymentLog)
+		.from(tables.buildLog)
 		.where(and(...conditions))
-		.orderBy(desc(tables.deploymentLog.id))
+		.orderBy(desc(tables.buildLog.id))
 		.limit(limit);
 
 	const [countResult] = await db
 		.select({ count: sql<number>`count(*)` })
-		.from(tables.deploymentLog)
+		.from(tables.buildLog)
 		.where(and(...conditions));
 
 	return c.json({

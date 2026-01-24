@@ -3,7 +3,7 @@ import { join } from "path";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
-import { DeploymentLogLevel } from "@meetploy/db";
+import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
@@ -40,7 +40,7 @@ export async function buildStaticProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			customBuildCommand
 				? `Running custom build command: ${customBuildCommand}...`
 				: "Running build...",
@@ -73,7 +73,7 @@ export async function buildStaticProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Build completed in ${buildDuration}ms`,
 			buildCommand,
 		);

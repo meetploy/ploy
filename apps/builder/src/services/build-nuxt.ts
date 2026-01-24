@@ -4,7 +4,7 @@ import { join } from "path";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
-import { DeploymentLogLevel } from "@meetploy/db";
+import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	getAddDevDependencyCommand,
@@ -44,7 +44,7 @@ export async function setupNuxtProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Detected Nuxt project: ${nuxtConfigFile}`,
 		);
 	}
@@ -80,7 +80,7 @@ export async function setupNuxtProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			"Created wrangler.json for Nuxt",
 		);
 	}
@@ -95,7 +95,7 @@ export async function setupNuxtProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				"wrangler already installed, skipping add",
 			);
 		}
@@ -117,11 +117,7 @@ export async function setupNuxtProject(
 		);
 
 		if (deploymentId) {
-			await addLogEntry(
-				deploymentId,
-				DeploymentLogLevel.INFO,
-				"Adding wrangler...",
-			);
+			await addLogEntry(deploymentId, BuildLogLevel.INFO, "Adding wrangler...");
 		}
 
 		logger.info("Adding wrangler", {
@@ -144,7 +140,7 @@ export async function setupNuxtProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`wrangler added in ${addDuration}ms`,
 				addCommand,
 			);
@@ -172,7 +168,7 @@ export async function buildNuxtProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			customBuildCommand
 				? `Running custom build command: ${customBuildCommand}...`
 				: "Running nuxt build...",
@@ -213,7 +209,7 @@ export async function buildNuxtProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`${customBuildCommand ? "Custom build" : "Nuxt build"} completed in ${nuxtBuildDuration}ms`,
 			nuxtBuildCommand,
 		);
@@ -234,7 +230,7 @@ export async function buildNuxtProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`.output directory size: ${sizeOutput}`,
 				duCommand,
 			);
@@ -249,7 +245,7 @@ export async function buildNuxtProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			"Running wrangler build to bundle worker...",
 		);
 	}
@@ -279,7 +275,7 @@ export async function buildNuxtProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Wrangler build completed in ${wranglerBuildDuration}ms`,
 			wranglerBuildCommand,
 		);
@@ -302,7 +298,7 @@ export async function buildNuxtProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`dist directory size: ${distSizeOutput}`,
 				distDuCommand,
 			);
@@ -321,7 +317,7 @@ export async function buildNuxtProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
 			);
 		}
@@ -340,7 +336,7 @@ export async function buildNuxtProject(
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
-					DeploymentLogLevel.INFO,
+					BuildLogLevel.INFO,
 					`dist/assets directory contains ${assetsContents.length} items`,
 				);
 			}

@@ -1,7 +1,7 @@
 import { exec } from "child_process";
 import { promisify } from "util";
 
-import { DeploymentLogLevel } from "@meetploy/db";
+import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { addLogEntry } from "./add-log-entry.js";
@@ -96,6 +96,6 @@ export async function logBuildToolVersions(
 
 	// Log to deployment logs if deploymentId is provided
 	if (deploymentId) {
-		await addLogEntry(deploymentId, DeploymentLogLevel.INFO, versionMessage);
+		await addLogEntry(deploymentId, BuildLogLevel.INFO, versionMessage);
 	}
 }

@@ -7,13 +7,7 @@ import { detectPackageManager } from "@/utils/lockfile-detector.js";
 import { logBuildToolVersions } from "@/utils/log-build-tool-versions.js";
 import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
-import {
-	db,
-	DeploymentLogLevel,
-	eq,
-	getGitHubToken,
-	tables,
-} from "@meetploy/db";
+import { db, BuildLogLevel, eq, getGitHubToken, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { detectMonorepo } from "@meetploy/tools";
 
@@ -112,7 +106,7 @@ export async function buildFromDirectory(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Installing dependencies with ${packageManager.name}...`,
 			);
 		}
@@ -139,7 +133,7 @@ export async function buildFromDirectory(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Dependencies installed in ${installDuration}ms`,
 				packageManager.installCommand,
 			);
@@ -337,7 +331,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Working directory contains ${workingDirContents.length} items: ${workingDirContents.join(", ")}`,
 		);
 	}
@@ -509,7 +503,7 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 				if (deploymentId) {
 					await addLogEntry(
 						deploymentId,
-						DeploymentLogLevel.WARNING,
+						BuildLogLevel.WARNING,
 						warningMessage,
 					);
 				}

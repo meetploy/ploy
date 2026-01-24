@@ -66,7 +66,7 @@ export enum DeploymentStatus {
 	TIMEOUT = "timeout",
 }
 
-export enum DeploymentLogLevel {
+export enum BuildLogLevel {
 	INFO = "info",
 	ERROR = "error",
 	WARNING = "warning",
@@ -200,9 +200,9 @@ export const deploymentStatusEnum = pgEnum(
 	"deployment_status",
 	enumToPgEnum(DeploymentStatus),
 );
-export const deploymentLogLevelEnum = pgEnum(
-	"deployment_log_level",
-	enumToPgEnum(DeploymentLogLevel),
+export const buildLogLevelEnum = pgEnum(
+	"build_log_level",
+	enumToPgEnum(BuildLogLevel),
 );
 export const liveLogLevelEnum = pgEnum(
 	"live_log_level",
@@ -612,21 +612,21 @@ export const githubInstallation = pgTable(
 	],
 );
 
-export const deploymentLog = pgTable(
-	"deployment_log",
+export const buildLog = pgTable(
+	"build_log",
 	{
 		id: text().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		deploymentId: text()
 			.notNull()
 			.references(() => deployment.id, { onDelete: "cascade" }),
-		level: deploymentLogLevelEnum().notNull().default(DeploymentLogLevel.INFO),
+		level: buildLogLevelEnum().notNull().default(BuildLogLevel.INFO),
 		message: jsonb().notNull(),
 		command: text(),
 	},
 	(table) => [
-		index("deployment_log_deployment_id_idx").on(table.deploymentId),
-		index("deployment_log_created_at_idx").on(table.createdAt),
+		index("build_log_deployment_id_idx").on(table.deploymentId),
+		index("build_log_created_at_idx").on(table.createdAt),
 	],
 );
 

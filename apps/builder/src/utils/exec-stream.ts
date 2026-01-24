@@ -3,7 +3,7 @@ import { spawn } from "child_process";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { getIsShuttingDown } from "@/worker.js";
 
-import { DeploymentLogLevel } from "@meetploy/db";
+import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { ChildProcess } from "child_process";
@@ -57,11 +57,11 @@ const stderrInfoPatterns = [
 function getStderrLogLevel(
 	message: string,
 	commandName?: string,
-): DeploymentLogLevel {
+): BuildLogLevel {
 	// Check general patterns that apply to any command
 	for (const pattern of stderrInfoPatterns) {
 		if (pattern.test(message)) {
-			return DeploymentLogLevel.INFO;
+			return BuildLogLevel.INFO;
 		}
 	}
 
@@ -69,12 +69,12 @@ function getStderrLogLevel(
 	if (commandName?.startsWith("git ")) {
 		for (const pattern of gitInfoPatterns) {
 			if (pattern.test(message)) {
-				return DeploymentLogLevel.INFO;
+				return BuildLogLevel.INFO;
 			}
 		}
 	}
 
-	return DeploymentLogLevel.ERROR;
+	return BuildLogLevel.ERROR;
 }
 
 interface ExecStreamOptions {
@@ -148,7 +148,7 @@ export async function execStream(
 			if (deploymentId) {
 				const lines = text.split("\n").filter((line) => line.trim());
 				for (const line of lines) {
-					addLogEntry(deploymentId, DeploymentLogLevel.INFO, line, commandName);
+					addLogEntry(deploymentId, BuildLogLevel.INFO, line, commandName);
 				}
 			}
 		});
@@ -197,7 +197,7 @@ export async function execStream(
 				activeProcesses.delete(deploymentId);
 				addLogEntry(
 					deploymentId,
-					DeploymentLogLevel.ERROR,
+					BuildLogLevel.ERROR,
 					`Command failed: ${error.message}`,
 					commandName,
 				);

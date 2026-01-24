@@ -241,7 +241,7 @@ Core tables:
 - `project` - Projects with deployment configurations
 - `repository` - Connected GitHub repositories
 - `deployment` - Deployment records with status tracking
-- `deployment_log` - Detailed deployment logs
+- `build_log` - Build logs for deployments
 - `github_installation` - GitHub App installations
 - `github_webhook` - Incoming GitHub webhook events
 - `passkey` - WebAuthn passkey credentials
