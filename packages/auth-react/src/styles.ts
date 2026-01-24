@@ -248,6 +248,176 @@ const css = `
   color: #6b7280;
   font-size: 14px;
 }
+
+/* Dark mode styles - supports both prefers-color-scheme and .dark class */
+@media (prefers-color-scheme: dark) {
+  .ploy-auth-card {
+    background-color: #1f2937;
+    border-color: #374151;
+  }
+
+  .ploy-auth-title {
+    color: #f9fafb;
+  }
+
+  .ploy-auth-subtitle {
+    color: #9ca3af;
+  }
+
+  .ploy-auth-label {
+    color: #d1d5db;
+  }
+
+  .ploy-auth-input {
+    background-color: #111827;
+    border-color: #374151;
+    color: #f9fafb;
+  }
+
+  .ploy-auth-input:focus {
+    border-color: #f9fafb;
+    box-shadow: 0 0 0 3px rgba(249, 250, 251, 0.1);
+  }
+
+  .ploy-auth-input::placeholder {
+    color: #6b7280;
+  }
+
+  .ploy-auth-error {
+    background-color: rgba(220, 38, 38, 0.1);
+    border-color: rgba(220, 38, 38, 0.3);
+    color: #fca5a5;
+  }
+
+  .ploy-auth-button {
+    background-color: #f9fafb;
+    color: #111827;
+  }
+
+  .ploy-auth-button:hover:not(:disabled) {
+    background-color: #e5e7eb;
+  }
+
+  .ploy-auth-footer-text {
+    color: #9ca3af;
+  }
+
+  .ploy-auth-footer-link {
+    color: #f9fafb;
+  }
+
+  .ploy-auth-branding {
+    color: #6b7280;
+    border-color: #374151;
+  }
+
+  .ploy-auth-branding-logo {
+    color: #9ca3af;
+  }
+
+  .ploy-auth-social-button {
+    background-color: #1f2937;
+    border-color: #374151;
+    color: #d1d5db;
+  }
+
+  .ploy-auth-social-button:hover {
+    background-color: #374151;
+  }
+
+  .ploy-auth-divider-line::before {
+    border-color: #374151;
+  }
+
+  .ploy-auth-divider-text {
+    background-color: #1f2937;
+    color: #9ca3af;
+  }
+}
+
+/* Class-based dark mode (for apps using .dark class like Tailwind) */
+.dark .ploy-auth-card {
+  background-color: #1f2937;
+  border-color: #374151;
+}
+
+.dark .ploy-auth-title {
+  color: #f9fafb;
+}
+
+.dark .ploy-auth-subtitle {
+  color: #9ca3af;
+}
+
+.dark .ploy-auth-label {
+  color: #d1d5db;
+}
+
+.dark .ploy-auth-input {
+  background-color: #111827;
+  border-color: #374151;
+  color: #f9fafb;
+}
+
+.dark .ploy-auth-input:focus {
+  border-color: #f9fafb;
+  box-shadow: 0 0 0 3px rgba(249, 250, 251, 0.1);
+}
+
+.dark .ploy-auth-input::placeholder {
+  color: #6b7280;
+}
+
+.dark .ploy-auth-error {
+  background-color: rgba(220, 38, 38, 0.1);
+  border-color: rgba(220, 38, 38, 0.3);
+  color: #fca5a5;
+}
+
+.dark .ploy-auth-button {
+  background-color: #f9fafb;
+  color: #111827;
+}
+
+.dark .ploy-auth-button:hover:not(:disabled) {
+  background-color: #e5e7eb;
+}
+
+.dark .ploy-auth-footer-text {
+  color: #9ca3af;
+}
+
+.dark .ploy-auth-footer-link {
+  color: #f9fafb;
+}
+
+.dark .ploy-auth-branding {
+  color: #6b7280;
+  border-color: #374151;
+}
+
+.dark .ploy-auth-branding-logo {
+  color: #9ca3af;
+}
+
+.dark .ploy-auth-social-button {
+  background-color: #1f2937;
+  border-color: #374151;
+  color: #d1d5db;
+}
+
+.dark .ploy-auth-social-button:hover {
+  background-color: #374151;
+}
+
+.dark .ploy-auth-divider-line::before {
+  border-color: #374151;
+}
+
+.dark .ploy-auth-divider-text {
+  background-color: #1f2937;
+  color: #9ca3af;
+}
 `;
 
 let injected = false;
