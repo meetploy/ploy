@@ -93,6 +93,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.projectWorkflowBinding.projectId,
 		}),
+		authBinding: r.one.projectAuthBinding({
+			from: r.project.id,
+			to: r.projectAuthBinding.projectId,
+		}),
 	},
 	passkey: {
 		user: r.one.user({
@@ -235,6 +239,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.database.id,
 			to: r.projectDatabaseBinding.databaseId,
 		}),
+		authBindings: r.many.projectAuthBinding({
+			from: r.database.id,
+			to: r.projectAuthBinding.databaseId,
+		}),
 		backupSnapshots: r.many.databaseBackupSnapshot({
 			from: r.database.id,
 			to: r.databaseBackupSnapshot.databaseId,
@@ -320,6 +328,16 @@ export const relations = defineRelations(schema, (r) => ({
 		workflow: r.one.workflow({
 			from: r.projectWorkflowBinding.workflowId,
 			to: r.workflow.id,
+		}),
+	},
+	projectAuthBinding: {
+		project: r.one.project({
+			from: r.projectAuthBinding.projectId,
+			to: r.project.id,
+		}),
+		database: r.one.database({
+			from: r.projectAuthBinding.databaseId,
+			to: r.database.id,
 		}),
 	},
 	queueMessage: {

@@ -124,6 +124,7 @@ const outboundWorker :Workerd.Worker = (
     (name = "ai", service = "ai"),
     (name = "d1", service = "d1"),
     (name = "broker", service = "broker"),
+    (name = "internal", service = "internal"),
     (name = "internet", service = "internet")
   ]
 );

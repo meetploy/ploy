@@ -15,6 +15,12 @@ export interface WorkflowBinding {
 	workflowName: string;
 }
 
+export interface AuthBinding {
+	bindingName: string;
+	databaseId: string;
+	jwtSecret: string;
+}
+
 export interface ResolvedDeployment {
 	projectId: string;
 	deploymentId: string;
@@ -24,6 +30,7 @@ export interface ResolvedDeployment {
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	authBinding?: AuthBinding;
 	ai?: boolean;
 }
 

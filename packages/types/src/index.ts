@@ -41,3 +41,6 @@ export type {
 	Ploy,
 	WorkflowHandlers,
 } from "./ploy.js";
+
+// Auth types
+export type { PloyAuth, PloyUser } from "./auth.js";

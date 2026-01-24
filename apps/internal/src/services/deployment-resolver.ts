@@ -28,6 +28,12 @@ interface WorkflowBinding {
 	workflowName: string;
 }
 
+interface AuthBinding {
+	bindingName: string;
+	databaseId: string;
+	jwtSecret: string;
+}
+
 async function getEnvironmentVariables(
 	projectId: string,
 ): Promise<Record<string, string>> {
@@ -97,6 +103,24 @@ async function getWorkflowBindings(
 	}));
 }
 
+async function getAuthBinding(projectId: string): Promise<AuthBinding | null> {
+	const binding = await db.query.projectAuthBinding.findFirst({
+		where: {
+			projectId,
+		},
+	});
+
+	if (!binding) {
+		return null;
+	}
+
+	return {
+		bindingName: binding.bindingName,
+		databaseId: binding.databaseId,
+		jwtSecret: binding.jwtSecret,
+	};
+}
+
 async function resolveViaOrganizationDomain(url: string): Promise<{
 	projectId: string;
 	deploymentId: string;
@@ -106,6 +130,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	authBinding?: AuthBinding;
 } | null> {
 	// Parse the hostname to find the org domain and subdomain
 	const parts = url.toLowerCase().split(".");
@@ -193,6 +218,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 		const databaseBindings = await getDatabaseBindings(project.id);
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
+		const authBinding = await getAuthBinding(project.id);
 
 		logger.debug("Resolved via organization domain", {
 			domain: url,
@@ -213,6 +239,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			authBinding: authBinding ?? undefined,
 		};
 	}
 
@@ -264,6 +291,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	authBinding?: AuthBinding;
 	ai?: boolean;
 }> {
 	// First, try to resolve via organization domain DNS records (for Ploy-managed DNS)
@@ -332,6 +360,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const databaseBindings = await getDatabaseBindings(project.id);
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
+		const authBinding = await getAuthBinding(project.id);
 
 		return {
 			projectId: project.id,
@@ -345,6 +374,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			authBinding: authBinding ?? undefined,
 			ai: project.ai || undefined,
 		};
 	}
@@ -408,6 +438,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const databaseBindings = await getDatabaseBindings(project.id);
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
+		const authBinding = await getAuthBinding(project.id);
 
 		return {
 			projectId: project.id,
@@ -420,6 +451,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			authBinding: authBinding ?? undefined,
 			ai: project.ai || undefined,
 		};
 	} else if (url.includes("--")) {
@@ -464,6 +496,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const databaseBindings = await getDatabaseBindings(project.id);
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
+		const authBinding = await getAuthBinding(project.id);
 
 		return {
 			projectId: deployment.projectId,
@@ -476,6 +509,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			authBinding: authBinding ?? undefined,
 			ai: project.ai || undefined,
 		};
 	} else {
@@ -525,6 +559,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const databaseBindings = await getDatabaseBindings(project.id);
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
+		const authBinding = await getAuthBinding(project.id);
 
 		return {
 			projectId: project.id,
@@ -537,6 +572,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			authBinding: authBinding ?? undefined,
 			ai: project.ai || undefined,
 		};
 	}
@@ -552,6 +588,7 @@ export async function resolveDeployment(url: string): Promise<{
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	authBinding?: AuthBinding;
 	ai?: boolean;
 }> {
 	try {

@@ -12,6 +12,7 @@ import {
 	real,
 	text,
 	timestamp,
+	unique,
 } from "drizzle-orm/pg-core";
 
 export const shortid = () => id();
@@ -1101,6 +1102,32 @@ export const projectWorkflowBinding = pgTable(
 			table.projectId,
 			table.bindingName,
 		),
+	],
+);
+
+// Project auth binding - stores auth configuration per project for Ploy Auth
+export const projectAuthBinding = pgTable(
+	"project_auth_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		databaseId: text()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+		jwtSecret: text().notNull(), // Per-project secret for signing JWTs
+	},
+	(table) => [
+		index("project_auth_binding_project_id_idx").on(table.projectId),
+		index("project_auth_binding_database_id_idx").on(table.databaseId),
+		unique("project_auth_binding_project_unique").on(table.projectId),
 	],
 );
 

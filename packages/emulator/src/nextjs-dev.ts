@@ -14,6 +14,8 @@ import type {
 	D1Database,
 	D1PreparedStatement,
 	D1Result,
+	PloyAuth,
+	PloyUser,
 } from "@meetploy/types";
 
 const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
@@ -156,6 +158,45 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 	};
 }
 
+/**
+ * Create a mock PloyAuth binding for local development.
+ * Proxies token verification to the emulator's mock server.
+ */
+function createDevPloyAuth(apiUrl: string): PloyAuth {
+	return {
+		async getUser(token: string): Promise<PloyUser | null> {
+			try {
+				const response = await fetch(`${apiUrl}/auth/me`, {
+					headers: {
+						Authorization: `Bearer ${token}`,
+					},
+				});
+
+				if (!response.ok) {
+					return null;
+				}
+
+				const data = (await response.json()) as { user: PloyUser };
+				return data.user;
+			} catch {
+				return null;
+			}
+		},
+		async verifyToken(token: string): Promise<boolean> {
+			try {
+				const response = await fetch(`${apiUrl}/auth/me`, {
+					headers: {
+						Authorization: `Bearer ${token}`,
+					},
+				});
+				return response.ok;
+			} catch {
+				return false;
+			}
+		},
+	};
+}
+
 // Store mock server and db manager for cleanup
 let mockServer: MockServer | null = null;
 let dbManager: DatabaseManager | null = null;
@@ -195,6 +236,75 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	}
 	(globalThis as Record<string, unknown>).__PLOY_DEV_INITIALIZED__ = true;
 
+	// Check if running under `pnpm ploy dev` which manages its own mock server
+	const cliMockServerUrl = process.env.PLOY_MOCK_SERVER_URL;
+	if (cliMockServerUrl) {
+		// When running under `ploy dev`, the CLI already started the mock server.
+		// We just need to set up the D1 clients to point to it.
+		const configPath = config?.configPath || "./ploy.yaml";
+		const projectDir = process.cwd();
+
+		let ployConfig: PloyConfig;
+		try {
+			ployConfig = readPloyConfig(projectDir, configPath);
+		} catch {
+			if (config?.bindings?.db) {
+				ployConfig = { db: config.bindings.db };
+			} else {
+				return;
+			}
+		}
+
+		if (config?.bindings?.db) {
+			ployConfig = { ...ployConfig, db: config.bindings.db };
+		}
+
+		const hasDbBindings =
+			ployConfig.db && Object.keys(ployConfig.db).length > 0;
+		const hasAuthConfig = !!ployConfig.auth;
+
+		if (!hasDbBindings && !hasAuthConfig) {
+			return;
+		}
+
+		// Build env object with mock bindings pointing to CLI's mock server
+		const env: PloyEnv = {};
+		if (hasDbBindings && ployConfig.db) {
+			for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
+				env[bindingName] = createDevD1(databaseId, cliMockServerUrl);
+			}
+		}
+
+		// Add PLOY_AUTH binding if auth is configured
+		if (hasAuthConfig) {
+			env.PLOY_AUTH = createDevPloyAuth(cliMockServerUrl);
+		}
+
+		// Store context globally
+		const context: PloyContext = { env, cf: undefined, ctx: undefined };
+		(globalThis as Record<string, unknown>).__PLOY_DEV_CONTEXT__ = context;
+		Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
+			get() {
+				return context;
+			},
+			configurable: true,
+		});
+
+		const bindingNames = Object.keys(env);
+		const features: string[] = [];
+		if (bindingNames.length > 0) {
+			features.push(`bindings: ${bindingNames.join(", ")}`);
+		}
+		if (hasAuthConfig) {
+			features.push("auth");
+		}
+		// eslint-disable-next-line no-console
+		console.log(
+			`[Ploy] Using CLI mock server at ${cliMockServerUrl} (${features.join(", ")})`,
+		);
+		return;
+	}
+
 	const configPath = config?.configPath || "./ploy.yaml";
 	const projectDir = process.cwd();
 
@@ -217,8 +327,11 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		ployConfig = { ...ployConfig, db: config.bindings.db };
 	}
 
-	// If no db bindings, nothing to do
-	if (!ployConfig.db || Object.keys(ployConfig.db).length === 0) {
+	// Check if we have any bindings that need the mock server
+	const hasDbBindings = ployConfig.db && Object.keys(ployConfig.db).length > 0;
+	const hasAuthConfig = !!ployConfig.auth;
+
+	if (!hasDbBindings && !hasAuthConfig) {
 		return;
 	}
 
@@ -236,8 +349,17 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	// Build env object with mock bindings
 	const env: PloyEnv = {};
 
-	for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
-		env[bindingName] = createDevD1(databaseId, apiUrl);
+	if (hasDbBindings && ployConfig.db) {
+		for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
+			env[bindingName] = createDevD1(databaseId, apiUrl);
+		}
+	}
+
+	// Add PLOY_AUTH binding if auth is configured
+	if (hasAuthConfig) {
+		env.PLOY_AUTH = createDevPloyAuth(apiUrl);
+		// Also set auth URL for client-side auth provider in development
+		process.env.NEXT_PUBLIC_PLOY_AUTH_URL = `${apiUrl}/auth`;
 	}
 
 	// Store context globally for sync access
@@ -258,9 +380,16 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	});
 
 	const bindingNames = Object.keys(env);
+	const features: string[] = [];
+	if (bindingNames.length > 0) {
+		features.push(`bindings: ${bindingNames.join(", ")}`);
+	}
+	if (hasAuthConfig) {
+		features.push("auth");
+	}
 	// eslint-disable-next-line no-console
 	console.log(
-		`[Ploy] Development context initialized with bindings: ${bindingNames.join(", ")}`,
+		`[Ploy] Development context initialized with ${features.join(", ")}`,
 	);
 	// eslint-disable-next-line no-console
 	console.log(`[Ploy] Mock server running at ${apiUrl}`);

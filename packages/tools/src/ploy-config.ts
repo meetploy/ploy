@@ -8,6 +8,17 @@ const readFileAsync = promisify(readFile);
 
 export type PloyConfigKind = "nextjs" | "static" | "dynamic" | "worker";
 
+/**
+ * Configuration for Ploy Auth - managed authentication for deployed applications.
+ */
+export interface PloyAuthConfig {
+	/**
+	 * The D1 database binding name for storing auth data (e.g., "AUTH_DB").
+	 * Must be uppercase with underscores.
+	 */
+	binding: string;
+}
+
 export interface PloyConfig {
 	kind?: PloyConfigKind;
 	build?: string;
@@ -19,6 +30,7 @@ export interface PloyConfig {
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
 	workflow?: Record<string, string>;
+	auth?: PloyAuthConfig;
 	compatibility_flags?: string[];
 	compatibility_date?: string;
 }
@@ -247,6 +259,30 @@ export function validatePloyConfig(
 		}
 	}
 
+	// Validate auth configuration
+	if (config.auth !== undefined) {
+		if (typeof config.auth !== "object" || config.auth === null) {
+			throw new Error(`'auth' in ${configFile} must be an object`);
+		}
+
+		if (!config.auth.binding) {
+			throw new Error(
+				`'auth.binding' is required in ${configFile} when auth is configured`,
+			);
+		}
+
+		if (typeof config.auth.binding !== "string") {
+			throw new Error(`'auth.binding' in ${configFile} must be a string`);
+		}
+
+		if (!BINDING_NAME_REGEX.test(config.auth.binding)) {
+			throw new Error(
+				`Invalid auth binding name '${config.auth.binding}' in ${configFile}. ` +
+					`Binding names must be uppercase with underscores (e.g., AUTH_DB, AUTH)`,
+			);
+		}
+	}
+
 	return validatedConfig;
 }
 
@@ -342,7 +378,13 @@ export function readAndValidatePloyConfigSync(
  * Checks if a PloyConfig has any bindings configured.
  */
 export function hasBindings(config: PloyConfig): boolean {
-	return !!(config.db || config.queue || config.workflow || config.ai);
+	return !!(
+		config.db ||
+		config.queue ||
+		config.workflow ||
+		config.ai ||
+		config.auth
+	);
 }
 
 /**

@@ -51,6 +51,13 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
+						authBinding: z
+							.object({
+								bindingName: z.string(),
+								databaseId: z.string(),
+								jwtSecret: z.string(),
+							})
+							.optional(),
 						ai: z.boolean().optional(),
 					}),
 				},
@@ -74,6 +81,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		databaseBindings: result.databaseBindings,
 		queueBindings: result.queueBindings,
 		workflowBindings: result.workflowBindings,
+		authBinding: result.authBinding,
 		ai: result.ai,
 	});
 });

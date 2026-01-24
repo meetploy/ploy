@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+
 import {
 	and,
 	db,
@@ -12,6 +14,7 @@ import {
 import { logger } from "@meetploy/logger";
 import { constructPloyUrls } from "@meetploy/shared";
 
+import { initializeAuthSchema } from "./auth-schema.js";
 import { buildProject, cleanupDynamicBuildDirectory } from "./build.js";
 import {
 	createGitHubDeployment,
@@ -499,6 +502,137 @@ async function performDeployment(
 						previousWorkflowId: existingBinding.workflowId,
 					});
 				}
+			}
+		}
+
+		// Process auth configuration from ploy.yaml
+		if (ployConfig.auth) {
+			const authBindingName = ployConfig.auth.binding;
+			// Derive database name from binding name (e.g., AUTH_DB -> auth_db)
+			const authDbName = authBindingName.toLowerCase();
+
+			logger.info("Processing auth configuration from ploy.yaml", {
+				bindingName: authBindingName,
+				dbName: authDbName,
+			});
+
+			// Find or create the database for auth
+			let database = await db.query.database.findFirst({
+				where: {
+					organizationId: project.organizationId,
+					name: authDbName,
+				},
+			});
+
+			if (!database) {
+				// Auto-create the database
+				const [newDatabase] = await db
+					.insert(tables.database)
+					.values({
+						name: authDbName,
+						organizationId: project.organizationId,
+						region: "us-central1",
+					})
+					.returning();
+
+				database = newDatabase;
+				logger.info("Auto-created database for auth from ploy.yaml", {
+					databaseId: database.id,
+					name: authDbName,
+					organizationId: project.organizationId,
+				});
+			}
+
+			// Create database binding so user can query ploy_users directly
+			const existingDbBinding = await db.query.projectDatabaseBinding.findFirst(
+				{
+					where: {
+						projectId,
+						bindingName: authBindingName,
+					},
+				},
+			);
+
+			if (!existingDbBinding) {
+				await db.insert(tables.projectDatabaseBinding).values({
+					projectId,
+					databaseId: database.id,
+					bindingName: authBindingName,
+				});
+
+				logger.info("Created database binding for auth from ploy.yaml", {
+					projectId,
+					databaseId: database.id,
+					bindingName: authBindingName,
+				});
+			} else if (existingDbBinding.databaseId !== database.id) {
+				await db
+					.update(tables.projectDatabaseBinding)
+					.set({ databaseId: database.id })
+					.where(eq(tables.projectDatabaseBinding.id, existingDbBinding.id));
+
+				logger.info("Updated database binding for auth from ploy.yaml", {
+					projectId,
+					databaseId: database.id,
+					bindingName: authBindingName,
+				});
+			}
+
+			// Find or create auth binding
+			const existingAuthBinding = await db.query.projectAuthBinding.findFirst({
+				where: {
+					projectId,
+				},
+			});
+
+			if (!existingAuthBinding) {
+				// Generate a secure JWT secret for this project
+				const jwtSecret = crypto.randomBytes(32).toString("hex");
+
+				await db.insert(tables.projectAuthBinding).values({
+					projectId,
+					databaseId: database.id,
+					bindingName: authBindingName,
+					jwtSecret,
+				});
+
+				logger.info("Created auth binding from ploy.yaml", {
+					projectId,
+					databaseId: database.id,
+					bindingName: authBindingName,
+				});
+
+				// Initialize auth schema in the D1 database
+				const dbServiceUrl = process.env.DB_SERVICE_URL;
+				if (dbServiceUrl) {
+					try {
+						await initializeAuthSchema(database.id, dbServiceUrl);
+					} catch (error) {
+						logger.error(
+							"Failed to initialize auth schema, continuing deployment",
+							error instanceof Error ? error : new Error(String(error)),
+						);
+					}
+				} else {
+					logger.warn(
+						"DB_SERVICE_URL not configured, skipping auth schema initialization",
+					);
+				}
+			} else if (existingAuthBinding.databaseId !== database.id) {
+				// Update existing auth binding
+				await db
+					.update(tables.projectAuthBinding)
+					.set({
+						databaseId: database.id,
+						bindingName: authBindingName,
+					})
+					.where(eq(tables.projectAuthBinding.id, existingAuthBinding.id));
+
+				logger.info("Updated auth binding from ploy.yaml", {
+					projectId,
+					databaseId: database.id,
+					bindingName: authBindingName,
+				});
 			}
 		}
 	}

@@ -135,6 +135,7 @@ services:
       - NODE_ENV=production
       - PORT=80
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
+      - DB_SERVICE_URL=${DB_SERVICE_URL:-http://db:80}
 
   # Handler Service
   handler:

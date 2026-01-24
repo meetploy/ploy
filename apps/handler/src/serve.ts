@@ -203,6 +203,60 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 	}
 }`;
 
+// Auth runtime code - provides auth methods for server-side use
+const AUTH_RUNTIME_CODE = `
+export function initializeAuth(databaseId, jwtSecret, internalUrl) {
+	async function makeAuthRequest(path, method, body, authToken) {
+		const headers = {
+			"Content-Type": "application/json",
+			"X-Ploy-Auth-DB": databaseId,
+			"X-Ploy-Auth-Secret": jwtSecret,
+		};
+		if (authToken) {
+			headers["Authorization"] = "Bearer " + authToken;
+		}
+		const response = await fetch(internalUrl + "/auth" + path, {
+			method,
+			headers,
+			body: body ? JSON.stringify(body) : undefined,
+		});
+		const data = await response.json();
+		if (!response.ok) {
+			const error = new Error(data.message || data.error || "Auth request failed");
+			error.status = response.status;
+			throw error;
+		}
+		return data;
+	}
+
+	return {
+		async signup(email, password, metadata) {
+			return await makeAuthRequest("/signup", "POST", { email, password, metadata });
+		},
+		async signin(email, password) {
+			return await makeAuthRequest("/signin", "POST", { email, password });
+		},
+		async signout(refreshToken) {
+			return await makeAuthRequest("/signout", "POST", { refreshToken });
+		},
+		async refresh(refreshToken) {
+			return await makeAuthRequest("/refresh", "POST", { refreshToken });
+		},
+		async getUser(accessToken) {
+			return await makeAuthRequest("/me", "GET", null, accessToken);
+		},
+		async verifyToken(accessToken) {
+			try {
+				await makeAuthRequest("/me", "GET", null, accessToken);
+				return true;
+			} catch {
+				return false;
+			}
+		},
+	};
+}
+`;
+
 // Ploy context runtime code - provides AsyncLocalStorage-based context for Next.js apps
 // This enables getPloyContext() to work from any Server Component or API route
 const PLOY_CONTEXT_RUNTIME_CODE = `
@@ -312,6 +366,10 @@ interface WrapperConfig {
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
 	workflowBindings: WorkflowBinding[];
+	authBinding?: {
+		databaseId: string;
+		jwtSecret: string;
+	};
 	/** Key for the handlers.js module if present (for Next.js queue/workflow handlers) */
 	handlersKey?: string;
 }
@@ -367,6 +425,17 @@ function generateWrapperCode(config: WrapperConfig): string {
 				`env.${b.bindingName} = __PLOY_WORKFLOW_${b.bindingName};`,
 			);
 		}
+	}
+
+	// Auth binding
+	if (config.authBinding) {
+		imports.push(
+			'import { initializeAuth } from "./__ploy_runtime/auth-runtime.js";',
+		);
+		initializations.push(
+			`const __PLOY_AUTH = initializeAuth("${config.authBinding.databaseId}", "${config.authBinding.jwtSecret}", "http://internal");`,
+		);
+		envInjections.push("env.PLOY_AUTH = __PLOY_AUTH;");
 	}
 
 	// Determine which module has queue/workflow handlers
@@ -530,6 +599,43 @@ export default {
 		let id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
 
+		// Handle Ploy Auth routes (/_ploy/auth/*)
+		if (pathname.startsWith("/_ploy/auth/")) {
+			const authBinding = deployment.authBinding;
+			if (!authBinding) {
+				return new Response(
+					JSON.stringify({ error: "Auth is not configured for this project" }),
+					{
+						status: 404,
+						headers: { "Content-Type": "application/json" },
+					},
+				);
+			}
+
+			// Forward to internal auth service
+			const authPath = pathname.replace("/_ploy/auth", "/auth");
+			const response = await env.internal.fetch(
+				`http://internal${authPath}${url.search}`,
+				{
+					method: event.method,
+					headers: {
+						"Content-Type":
+							event.headers.get("Content-Type") || "application/json",
+						Authorization: event.headers.get("Authorization") || "",
+						"X-Ploy-Auth-DB": authBinding.databaseId,
+						"X-Ploy-Auth-Secret": authBinding.jwtSecret,
+					},
+					body: event.method !== "GET" ? event.body : undefined,
+				},
+			);
+
+			// Return the response from auth service
+			return new Response(response.body, {
+				status: response.status,
+				headers: response.headers,
+			});
+		}
+
 		// Region-based routing for databases
 		const currentRegion = env.REGION || "us-central1";
 		const dbPrimaryRegion = env.DB_PRIMARY_REGION || "us-central1";
@@ -688,12 +794,16 @@ export default {
 
 			// Only inject runtimes if in primary region (for DB) or we have any bindings
 			const shouldInjectDB = currentRegion === dbPrimaryRegion && hasDBBindings;
+			const hasAuthBinding = !!deployment.authBinding;
 			const shouldInjectBindings =
-				shouldInjectDB || hasQueueBindings || hasWorkflowBindings;
+				shouldInjectDB ||
+				hasQueueBindings ||
+				hasWorkflowBindings ||
+				hasAuthBinding;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${shouldInjectBindings}, db=${hasDBBindings}, queue=${hasQueueBindings}, workflow=${hasWorkflowBindings}, hasHandlers=${hasHandlers}`,
+				`[Bindings] shouldInjectBindings=${shouldInjectBindings}, db=${hasDBBindings}, queue=${hasQueueBindings}, workflow=${hasWorkflowBindings}, auth=${hasAuthBinding}, hasHandlers=${hasHandlers}`,
 			);
 
 			if (shouldInjectBindings) {
@@ -723,6 +833,11 @@ export default {
 						js: WORKFLOW_RUNTIME_CODE,
 					};
 				}
+				if (hasAuthBinding) {
+					modules["__ploy_runtime/auth-runtime.js"] = {
+						js: AUTH_RUNTIME_CODE,
+					};
+				}
 
 				// Create wrapper module that initializes all bindings
 				const wrapperCode = generateWrapperCode({
@@ -732,6 +847,7 @@ export default {
 					databaseBindings: shouldInjectDB ? databaseBindings : [],
 					queueBindings,
 					workflowBindings,
+					authBinding: deployment.authBinding,
 					handlersKey,
 				});
 				modules["__ploy_wrapper.js"] = { js: wrapperCode };
