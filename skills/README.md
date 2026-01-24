@@ -16,6 +16,33 @@ Agent skills for building applications on Ploy. These skills provide AI coding a
 
 ## Installation
 
+### Recommended: npx add-skill
+
+The easiest way to install skills is using [`add-skill`](https://github.com/anthropics/add-skill), which works with any AI coding tool:
+
+```bash
+npx add-skill meetploy/ploy
+```
+
+This will prompt you to:
+
+1. Select which skills to install
+2. Choose your AI tool (Claude Code, Cursor, Windsurf, etc.)
+3. Automatically install to the correct location
+
+### Install specific skills
+
+```bash
+# Install only the skills you need
+npx add-skill meetploy/ploy/worker-basic
+npx add-skill meetploy/ploy/start-framework
+npx add-skill meetploy/ploy/db-drizzle
+```
+
+---
+
+## Manual Installation
+
 ### Claude Code
 
 Add to your `.claude/skills/` directory:

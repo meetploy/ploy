@@ -22,16 +22,40 @@ Ploy provides agent skills that give AI coding assistants the knowledge to scaff
 
 ## Quick Install
 
-### Claude Code
+The easiest way to install skills is using [`add-skill`](https://github.com/anthropics/add-skill), which works with any AI coding tool:
 
 ```bash
-# Clone and copy skills
+npx add-skill meetploy/ploy
+```
+
+This will prompt you to:
+
+1. Select which skills to install
+2. Choose your AI tool (Claude Code, Cursor, Windsurf, etc.)
+3. Automatically install to the correct location
+
+### Install specific skills
+
+```bash
+# Install only the skills you need
+npx add-skill meetploy/ploy/worker-basic
+npx add-skill meetploy/ploy/start-framework
+npx add-skill meetploy/ploy/db-drizzle
+```
+
+## Manual Installation
+
+<Accordions>
+<Accordion title="Claude Code">
+
+```bash
 git clone https://github.com/meetploy/ploy.git /tmp/ploy
 mkdir -p ~/.claude/skills
 cp -r /tmp/ploy/skills/* ~/.claude/skills/
 ```
 
-### Cursor
+</Accordion>
+<Accordion title="Cursor">
 
 Copy to your Cursor skills directory:
 
@@ -46,7 +70,8 @@ Or add to `.cursorrules` in your project:
 Include skills from: ./skills/
 ```
 
-### Windsurf
+</Accordion>
+<Accordion title="Windsurf">
 
 Add to `.windsurfrules`:
 
@@ -57,9 +82,13 @@ skills:
   # Add more as needed
 ```
 
-### Other Tools
+</Accordion>
+<Accordion title="Other Tools">
 
 For Codex, Aider, Cline, or any tool with custom instructions, add the contents of the relevant SKILL.md files to your system prompt or project context.
+
+</Accordion>
+</Accordions>
 
 ## Usage Examples
 
