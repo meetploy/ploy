@@ -12,6 +12,7 @@ import {
 	GitBranchPlus,
 	GitCommit,
 	Globe,
+	KeyRound,
 	LayoutDashboard,
 	ListChecks,
 	MoonIcon,
@@ -160,6 +161,11 @@ const ORGANIZATION_NAVIGATION = [
 		href: "databases",
 		label: "Databases",
 		icon: Database,
+	},
+	{
+		href: "auth",
+		label: "Auth",
+		icon: KeyRound,
 	},
 	{
 		href: "queues",

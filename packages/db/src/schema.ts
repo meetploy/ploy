@@ -1123,6 +1123,11 @@ export const projectAuthBinding = pgTable(
 			.references(() => database.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
 		jwtSecret: text().notNull(), // Per-project secret for signing JWTs
+		// Auth settings
+		accessTokenExpiry: integer().notNull().default(3600), // 1 hour in seconds
+		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
+		allowSignups: boolean().notNull().default(true), // Allow new user registrations
+		requireEmailVerification: boolean().notNull().default(false), // Require email verification
 	},
 	(table) => [
 		index("project_auth_binding_project_id_idx").on(table.projectId),
