@@ -2,13 +2,19 @@
 
 import { formatDistanceToNow } from "date-fns";
 import {
+	CheckCircle2,
+	ChevronDown,
+	Clock,
 	Eye,
 	ExternalLink,
 	GitBranch,
 	GitCommit,
+	Globe,
+	Loader2,
 	Plus,
 	RotateCw,
 	Undo2,
+	XCircle,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -25,8 +31,104 @@ import {
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
-import { getStatusDisplay } from "@/lib/status-utils";
 import { formatLogDateTime } from "@/lib/utils";
+
+import { GlassContainer } from "@meetploy/storybook";
+
+type StatusType =
+	| "pending"
+	| "syncing"
+	| "building"
+	| "uploading"
+	| "success"
+	| "failure"
+	| "timeout";
+
+const statusConfig: Record<
+	StatusType,
+	{
+		icon: React.ComponentType<{ className?: string }>;
+		label: string;
+		colors: string;
+	}
+> = {
+	pending: {
+		icon: Loader2,
+		label: "Pending",
+		colors:
+			"dark:bg-gray-500/10 bg-gray-50 dark:text-gray-400 text-gray-600 border-gray-200 dark:border-gray-500/20",
+	},
+	syncing: {
+		icon: Loader2,
+		label: "Syncing",
+		colors:
+			"dark:bg-blue-500/10 bg-blue-50 dark:text-blue-400 text-blue-600 border-blue-200 dark:border-blue-500/20",
+	},
+	building: {
+		icon: Loader2,
+		label: "Building",
+		colors:
+			"dark:bg-blue-500/10 bg-blue-50 dark:text-blue-400 text-blue-600 border-blue-200 dark:border-blue-500/20",
+	},
+	uploading: {
+		icon: Loader2,
+		label: "Uploading",
+		colors:
+			"dark:bg-blue-500/10 bg-blue-50 dark:text-blue-400 text-blue-600 border-blue-200 dark:border-blue-500/20",
+	},
+	success: {
+		icon: CheckCircle2,
+		label: "Success",
+		colors:
+			"dark:bg-green-500/10 bg-green-50 dark:text-green-400 text-green-600 border-green-200 dark:border-green-500/20",
+	},
+	failure: {
+		icon: XCircle,
+		label: "Failed",
+		colors:
+			"dark:bg-red-500/10 bg-red-50 dark:text-red-400 text-red-600 border-red-200 dark:border-red-500/20",
+	},
+	timeout: {
+		icon: Clock,
+		label: "Timeout",
+		colors:
+			"dark:bg-orange-500/10 bg-orange-50 dark:text-orange-400 text-orange-600 border-orange-200 dark:border-orange-500/20",
+	},
+};
+
+function StatusBadge({ status }: { status: StatusType }) {
+	const config = statusConfig[status] || statusConfig.pending;
+	const Icon = config.icon;
+	const isAnimated = ["pending", "syncing", "building", "uploading"].includes(
+		status,
+	);
+
+	return (
+		<GlassContainer
+			rounded="lg"
+			shadow="sm"
+			className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 ${config.colors}`}
+		>
+			<Icon
+				className={`w-3 h-3 flex-shrink-0 ${isAnimated ? "animate-spin" : ""}`}
+			/>
+			<span className="text-xs font-medium leading-none">{config.label}</span>
+		</GlassContainer>
+	);
+}
+
+function ProductionBadge() {
+	return (
+		<GlassContainer
+			rounded="lg"
+			shadow="sm"
+			className="inline-flex items-center gap-1.5 px-2.5 py-1.5 dark:bg-emerald-500/10 bg-emerald-50 dark:text-emerald-400 text-emerald-600 border-emerald-200 dark:border-emerald-500/20"
+		>
+			<Globe className="w-3 h-3 flex-shrink-0" />
+			<span className="text-xs font-medium leading-none">Production</span>
+		</GlassContainer>
+	);
+}
 
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
@@ -199,7 +301,11 @@ export default function DeploymentsPage() {
 			/>
 			{rollbackConfirmId && (
 				<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-					<div className="bg-card border rounded-lg p-6 max-w-md mx-4">
+					<GlassContainer
+						rounded="xl"
+						shadow="lg"
+						className="p-6 max-w-md mx-4"
+					>
 						<h2 className="text-lg font-bold mb-2">Confirm Rollback</h2>
 						<p className="text-sm text-muted-foreground mb-4">
 							Are you sure you want to rollback production to this deployment?
@@ -228,25 +334,35 @@ export default function DeploymentsPage() {
 									: "Rollback"}
 							</Button>
 						</div>
-					</div>
+					</GlassContainer>
 				</div>
 			)}
-			<div className="flex items-center justify-between">
-				<h1 className="text-2xl font-bold">Deployments</h1>
+
+			{/* Page Header */}
+			<div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+				<h1 className="text-2xl font-bold tracking-tight">Deployments</h1>
+
 				<div className="flex items-center gap-3">
 					{branches.length > 0 && (
-						<div className="flex items-center gap-2">
-							<label
-								htmlFor="branch-filter"
-								className="text-sm text-muted-foreground"
+						<div className="flex items-center gap-2 text-sm text-muted-foreground">
+							<span>Branch:</span>
+							<button
+								className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-border hover:border-gray-300 dark:hover:border-white/[0.15] transition-colors bg-background"
+								onClick={(e) => {
+									const select = e.currentTarget
+										.nextElementSibling as HTMLSelectElement;
+									select?.click();
+								}}
 							>
-								Branch:
-							</label>
+								<span className="text-foreground font-medium">
+									{selectedBranch || "All branches"}
+								</span>
+								<ChevronDown className="w-4 h-4" />
+							</button>
 							<select
-								id="branch-filter"
 								value={selectedBranch}
 								onChange={(e) => setSelectedBranch(e.target.value)}
-								className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+								className="sr-only"
 							>
 								<option value="">All branches</option>
 								{branches.map((branch) => (
@@ -265,17 +381,16 @@ export default function DeploymentsPage() {
 			</div>
 
 			{!data.deployments || data.deployments.length === 0 ? (
-				<div className="rounded-lg border bg-card p-8 text-center">
+				<GlassContainer rounded="2xl" shadow="lg" className="p-8 text-center">
 					<GitCommit className="mx-auto h-12 w-12 text-muted-foreground" />
 					<h3 className="mt-4 text-lg font-medium">No deployments yet</h3>
 					<p className="mt-2 text-sm text-muted-foreground">
 						Deploy your documentation by pushing to your connected repository.
 					</p>
-				</div>
+				</GlassContainer>
 			) : (
 				<div className="space-y-4 min-w-0">
 					{data.deployments.map((deployment) => {
-						const statusDisplay = getStatusDisplay(deployment.status);
 						const isRetrying = retryingDeployments.has(deployment.id);
 						const isRollingBack = rollingBackDeployments.has(deployment.id);
 						const canRetry =
@@ -286,88 +401,106 @@ export default function DeploymentsPage() {
 						const isCurrent = deployment.id === latestDeploymentId;
 
 						return (
-							<div
+							<GlassContainer
 								key={deployment.id}
-								className={`rounded-lg border p-6 min-w-0 overflow-hidden ${isCurrent ? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30" : "bg-card"}`}
+								rounded="2xl"
+								shadow="lg"
+								className={`p-5 hover:border-gray-300 dark:hover:border-white/[0.15] transition-colors ${isCurrent ? "!border-emerald-500/30 dark:!border-emerald-500/30" : ""}`}
 							>
-								<div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4 min-w-0 overflow-hidden">
-									<div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-										<div className="flex items-center gap-3 flex-wrap min-w-0">
-											<span
-												className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold flex-shrink-0 ${statusDisplay.color}`}
-											>
-												<span>{statusDisplay.icon}</span>
-												{statusDisplay.label}
-											</span>
-											{isCurrent && (
-												<span className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 flex-shrink-0">
-													Production
+								<div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+									{/* Left Content */}
+									<div className="flex-1 min-w-0 space-y-3">
+										{/* Header Row: Badges & Metadata */}
+										<div className="flex flex-wrap items-center gap-3">
+											<StatusBadge status={deployment.status as StatusType} />
+											{isCurrent && <ProductionBadge />}
+
+											<div className="flex items-center gap-3 text-sm text-muted-foreground ml-1">
+												<span className="flex items-center gap-1">
+													<span className="font-mono">
+														{deployment.commitSha.substring(0, 7)}
+													</span>
+													{deploymentUrl && (
+														<a
+															href={`${protocol}://${deploymentUrl}--${deployment.commitSha.substring(0, 7)}.${config.customDomain}`}
+															target="_blank"
+															rel="noopener noreferrer"
+															className="hover:text-foreground transition-colors"
+															title="View SHA preview deployment"
+															onClick={(e) => e.stopPropagation()}
+														>
+															<ExternalLink className="w-3 h-3" />
+														</a>
+													)}
 												</span>
-											)}
-											<div className="inline-flex items-center gap-1 flex-shrink-0">
-												<span className="text-sm font-mono text-muted-foreground">
-													{deployment.commitSha.substring(0, 7)}
+
+												<span className="flex items-center gap-1">
+													<GitBranch className="w-3 h-3" />
+													<span className="font-mono truncate max-w-[120px]">
+														{deployment.branch}
+													</span>
+													{deploymentUrl && (
+														<a
+															href={`${protocol}://${deploymentUrl}---${deployment.sanitizedBranch}.${config.customDomain}`}
+															target="_blank"
+															rel="noopener noreferrer"
+															className="hover:text-foreground transition-colors"
+															title="View branch deployment"
+															onClick={(e) => e.stopPropagation()}
+														>
+															<ExternalLink className="w-3 h-3" />
+														</a>
+													)}
 												</span>
-												{deploymentUrl && (
-													<a
-														href={`${protocol}://${deploymentUrl}--${deployment.commitSha.substring(0, 7)}.${config.customDomain}`}
-														target="_blank"
-														rel="noopener noreferrer"
-														className="text-muted-foreground hover:text-blue-600 transition-colors"
-														title="View SHA preview deployment"
-														onClick={(e) => e.stopPropagation()}
-													>
-														<ExternalLink className="h-3 w-3" />
-													</a>
-												)}
 											</div>
-											<div className="inline-flex items-center gap-1 text-sm text-muted-foreground min-w-0">
-												<GitBranch className="h-3 w-3 flex-shrink-0" />
-												<span className="truncate">{deployment.branch}</span>
-												{deploymentUrl && (
-													<a
-														href={`${protocol}://${deploymentUrl}---${deployment.sanitizedBranch}.${config.customDomain}`}
-														target="_blank"
-														rel="noopener noreferrer"
-														className="text-muted-foreground hover:text-blue-600 transition-colors flex-shrink-0"
-														title="View branch deployment"
-														onClick={(e) => e.stopPropagation()}
-													>
-														<ExternalLink className="h-3 w-3" />
-													</a>
-												)}
-											</div>
+
 											{deployment.prNumber && deployment.repository && (
 												<a
 													href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
 													target="_blank"
 													rel="noopener noreferrer"
-													className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors flex-shrink-0"
+													className="inline-flex"
 													onClick={(e) => e.stopPropagation()}
 												>
-													PR #{deployment.prNumber}
+													<GlassContainer
+														rounded="lg"
+														shadow="sm"
+														className="inline-flex items-center gap-1.5 px-2.5 py-1.5 dark:bg-purple-500/10 bg-purple-50 dark:text-purple-400 text-purple-600 border-purple-200 dark:border-purple-500/20 hover:dark:bg-purple-500/20 hover:bg-purple-100 transition-colors"
+													>
+														<span className="text-xs font-medium leading-none">
+															PR #{deployment.prNumber}
+														</span>
+													</GlassContainer>
 												</a>
 											)}
 										</div>
+
+										{/* Commit Message */}
 										{deployment.commitMessage && (
 											<p
-												className="mt-2 text-sm text-muted-foreground truncate w-full"
+												className="text-sm text-foreground/80 leading-relaxed truncate"
 												title={deployment.commitMessage}
 											>
 												{deployment.commitMessage}
 											</p>
 										)}
+
+										{/* Error Message */}
 										{deployment.errorMessage && (
-											<pre className="mt-2 text-sm text-red-600 dark:text-red-400 font-mono whitespace-pre overflow-auto max-h-48">
-												{deployment.errorMessage}
-											</pre>
+											<div className="text-red-600 dark:text-red-400 text-sm font-mono bg-red-50 dark:bg-red-900/10 px-3 py-2 rounded-lg border border-red-100 dark:border-red-900/20">
+												<pre className="whitespace-pre-wrap overflow-auto max-h-32">
+													{deployment.errorMessage}
+												</pre>
+											</div>
 										)}
 									</div>
-									<div className="flex flex-col md:items-end gap-2 flex-shrink-0">
+
+									{/* Right Content: Actions & Time */}
+									<div className="flex flex-row md:flex-col items-center md:items-end justify-between md:justify-start gap-4 md:gap-2 shrink-0">
 										<TooltipProvider>
 											<Tooltip>
 												<TooltipTrigger asChild>
-													<span className="text-xs text-muted-foreground cursor-default">
+													<span className="text-xs text-muted-foreground whitespace-nowrap order-2 md:order-1 cursor-default">
 														{formatDistanceToNow(
 															new Date(deployment.createdAt),
 															{ addSuffix: true },
@@ -379,21 +512,22 @@ export default function DeploymentsPage() {
 												</TooltipContent>
 											</Tooltip>
 										</TooltipProvider>
-										<div className="flex flex-col md:flex-row items-stretch md:items-center gap-2 w-full md:w-auto">
+
+										<div className="flex items-center gap-2 order-1 md:order-2">
 											<Button
 												variant="outline"
 												size="sm"
-												className="h-7 text-xs justify-start md:justify-center"
+												className="h-8 text-xs"
 												asChild
 											>
 												<Link
 													href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
 												>
-													<Eye className="h-3 w-3 mr-1" />
+													<Eye className="h-3 w-3 mr-1.5" />
 													View Details
 												</Link>
 											</Button>
-											{canRollback && (
+											{canRollback && !isCurrent && (
 												<Button
 													variant="outline"
 													size="sm"
@@ -403,10 +537,10 @@ export default function DeploymentsPage() {
 														e.stopPropagation();
 														setRollbackConfirmId(deployment.id);
 													}}
-													className="h-7 text-xs justify-start md:justify-center"
+													className="h-8 text-xs"
 												>
 													<Undo2
-														className={`h-3 w-3 mr-1 ${isRollingBack ? "animate-spin" : ""}`}
+														className={`h-3 w-3 mr-1.5 ${isRollingBack ? "animate-spin" : ""}`}
 													/>
 													Rollback
 												</Button>
@@ -417,10 +551,10 @@ export default function DeploymentsPage() {
 													size="sm"
 													disabled={isRetrying}
 													onClick={(e) => handleRetry(deployment.id, e)}
-													className="h-7 text-xs justify-start md:justify-center"
+													className="h-8 text-xs"
 												>
 													<RotateCw
-														className={`h-3 w-3 mr-1 ${isRetrying ? "animate-spin" : ""}`}
+														className={`h-3 w-3 mr-1.5 ${isRetrying ? "animate-spin" : ""}`}
 													/>
 													Retry
 												</Button>
@@ -428,7 +562,7 @@ export default function DeploymentsPage() {
 										</div>
 									</div>
 								</div>
-							</div>
+							</GlassContainer>
 						);
 					})}
 				</div>
