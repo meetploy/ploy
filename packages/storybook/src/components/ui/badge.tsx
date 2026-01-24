@@ -60,20 +60,20 @@ interface TagProps extends React.ComponentProps<"div"> {
 
 const tagVariantStyles = {
 	default:
-		"dark:text-gray-400 text-gray-600 dark:bg-gray-500/10 bg-gray-100 border-gray-200 dark:border-gray-500/20",
+		"text-gray-600 bg-gray-100 border-gray-200 dark:text-gray-400 dark:bg-gray-500/10 dark:border-gray-500/20",
 	success:
-		"text-green-600 dark:text-green-400 dark:bg-green-500/10 bg-green-50 border-green-200 dark:border-green-500/20",
+		"text-green-600 bg-green-50 border-green-200 dark:text-green-400 dark:bg-green-500/10 dark:border-green-500/20",
 	error:
-		"text-red-600 dark:text-red-400 dark:bg-red-500/10 bg-red-50 border-red-200 dark:border-red-500/20",
+		"text-red-600 bg-red-50 border-red-200 dark:text-red-400 dark:bg-red-500/10 dark:border-red-500/20",
 	warning:
-		"text-yellow-600 dark:text-yellow-400 dark:bg-yellow-500/10 bg-yellow-50 border-yellow-200 dark:border-yellow-500/20",
+		"text-yellow-600 bg-yellow-50 border-yellow-200 dark:text-yellow-400 dark:bg-yellow-500/10 dark:border-yellow-500/20",
 	purple:
-		"text-purple-600 dark:text-purple-400 dark:bg-purple-500/10 bg-purple-50 border-purple-200 dark:border-purple-500/20",
-	blue: "text-blue-600 dark:text-blue-400 dark:bg-blue-500/10 bg-blue-50 border-blue-200 dark:border-blue-500/20",
+		"text-purple-600 bg-purple-50 border-purple-200 dark:text-purple-400 dark:bg-purple-500/10 dark:border-purple-500/20",
+	blue: "text-blue-600 bg-blue-50 border-blue-200 dark:text-blue-400 dark:bg-blue-500/10 dark:border-blue-500/20",
 	orange:
-		"text-orange-600 dark:text-orange-400 dark:bg-orange-500/10 bg-orange-50 border-orange-200 dark:border-orange-500/20",
+		"text-orange-600 bg-orange-50 border-orange-200 dark:text-orange-400 dark:bg-orange-500/10 dark:border-orange-500/20",
 	emerald:
-		"text-emerald-600 dark:text-emerald-400 dark:bg-emerald-500/10 bg-emerald-50 border-emerald-200 dark:border-emerald-500/20",
+		"text-emerald-600 bg-emerald-50 border-emerald-200 dark:text-emerald-400 dark:bg-emerald-500/10 dark:border-emerald-500/20",
 };
 
 function Tag({
