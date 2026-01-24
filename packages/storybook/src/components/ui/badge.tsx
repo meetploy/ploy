@@ -48,9 +48,24 @@ function Badge({
 
 interface TagProps extends React.ComponentProps<"div"> {
 	icon?: React.ReactNode;
+	variant?: "default" | "success" | "error" | "warning" | "purple";
 }
 
-function Tag({ className, icon, children, ...props }: TagProps) {
+const tagVariantStyles = {
+	default: "dark:text-gray-400 text-gray-600",
+	success: "text-green-500 dark:text-green-400",
+	error: "text-red-500 dark:text-red-400",
+	warning: "text-yellow-500 dark:text-yellow-400",
+	purple: "text-purple-500 dark:text-purple-400",
+};
+
+function Tag({
+	className,
+	icon,
+	variant = "default",
+	children,
+	...props
+}: TagProps) {
 	return (
 		<GlassContainer
 			rounded="lg"
@@ -58,15 +73,14 @@ function Tag({ className, icon, children, ...props }: TagProps) {
 			className={cn("inline-block", className)}
 			{...props}
 		>
-			<div className="flex items-center gap-1.5 px-2.5 py-1.5">
-				{icon && (
-					<span className="flex-shrink-0 dark:text-gray-400 text-gray-600 [&>svg]:size-3">
-						{icon}
-					</span>
+			<div
+				className={cn(
+					"flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium",
+					tagVariantStyles[variant],
 				)}
-				<span className="text-xs dark:text-gray-400 text-gray-600 leading-none">
-					{children}
-				</span>
+			>
+				{icon && <span className="flex-shrink-0 [&>svg]:size-3">{icon}</span>}
+				<span className="leading-none">{children}</span>
 			</div>
 		</GlassContainer>
 	);
