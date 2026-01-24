@@ -4,7 +4,6 @@ import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import * as React from "react";
 
-import { GlassContainer } from "./card";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
@@ -85,17 +84,17 @@ function Tag({
 	...props
 }: TagProps) {
 	return (
-		<GlassContainer
-			rounded="lg"
-			shadow="sm"
-			className={cn("inline-block", tagVariantStyles[variant], className)}
+		<div
+			className={cn(
+				"inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border",
+				tagVariantStyles[variant],
+				className,
+			)}
 			{...props}
 		>
-			<div className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium">
-				{icon && <span className="flex-shrink-0 [&>svg]:size-3">{icon}</span>}
-				<span className="leading-none">{children}</span>
-			</div>
-		</GlassContainer>
+			{icon && <span className="flex-shrink-0 [&>svg]:size-3">{icon}</span>}
+			<span className="leading-none">{children}</span>
+		</div>
 	);
 }
 
