@@ -4,7 +4,9 @@ import {
 	Activity,
 	AlertTriangle,
 	CheckCircle2,
+	ChevronRight,
 	Clock,
+	Code2,
 	ExternalLink,
 	Folder,
 	GitBranch,
@@ -12,9 +14,15 @@ import {
 	Rocket,
 	XCircle,
 } from "lucide-react";
+import { useState } from "react";
 
 import { AnalyticsMetricCard } from "@/components/analytics";
 import { Tag } from "@/lib/components/badge";
+import {
+	Collapsible,
+	CollapsibleContent,
+	CollapsibleTrigger,
+} from "@/lib/components/collapsible";
 import { cn } from "@/lib/utils";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@meetploy/storybook";
@@ -104,7 +112,160 @@ interface ToolCall {
 	result?: unknown;
 }
 
-// Main dispatcher component
+// Tool name to human-readable label mapping
+const toolLabels: Record<string, string> = {
+	list_projects: "List Projects",
+	get_project_details: "Get Project Details",
+	list_deployments: "List Deployments",
+	get_deployment_logs: "Get Deployment Logs",
+	get_analytics: "Get Analytics",
+	get_live_logs: "Get Live Logs",
+	get_request_logs: "Get Request Logs",
+	create_deployment: "Create Deployment",
+};
+
+// Collapsible component to show all tool calls with their details
+export function AIToolCallsCollapsible({
+	toolCalls,
+}: {
+	toolCalls: ToolCall[];
+}) {
+	const [isOpen, setIsOpen] = useState(false);
+
+	if (!toolCalls || toolCalls.length === 0) {
+		return null;
+	}
+
+	return (
+		<Collapsible open={isOpen} onOpenChange={setIsOpen} className="mt-2">
+			<CollapsibleTrigger className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors group">
+				<ChevronRight
+					className={cn("h-3 w-3 transition-transform", isOpen && "rotate-90")}
+				/>
+				<Code2 className="h-3 w-3" />
+				<span>
+					{toolCalls.length} tool call{toolCalls.length !== 1 ? "s" : ""}
+				</span>
+			</CollapsibleTrigger>
+			<CollapsibleContent className="mt-2 space-y-2">
+				{toolCalls.map((tc, i) => (
+					<ToolCallDetail key={i} toolCall={tc} />
+				))}
+			</CollapsibleContent>
+		</Collapsible>
+	);
+}
+
+// Individual tool call detail component
+function ToolCallDetail({ toolCall }: { toolCall: ToolCall }) {
+	const [isOpen, setIsOpen] = useState(false);
+	const label = toolLabels[toolCall.name] || toolCall.name;
+
+	// Filter out internal/large fields from arguments display
+	const displayArgs = Object.entries(toolCall.arguments || {}).filter(
+		([key]) => !["organizationId"].includes(key),
+	);
+
+	return (
+		<div className="border border-border/50 rounded-md bg-muted/30 overflow-hidden">
+			<Collapsible open={isOpen} onOpenChange={setIsOpen}>
+				<CollapsibleTrigger className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs hover:bg-muted/50 transition-colors">
+					<div className="flex items-center gap-2 min-w-0">
+						<ChevronRight
+							className={cn(
+								"h-3 w-3 flex-shrink-0 text-muted-foreground transition-transform",
+								isOpen && "rotate-90",
+							)}
+						/>
+						<span className="font-medium truncate">{label}</span>
+						{displayArgs.length > 0 && (
+							<span className="text-muted-foreground truncate">
+								(
+								{displayArgs
+									.map(([k, v]) => `${k}: ${formatArgValue(v)}`)
+									.join(", ")}
+								)
+							</span>
+						)}
+					</div>
+					{toolCall.result !== undefined && toolCall.result !== null ? (
+						<Tag
+							variant="default"
+							className="text-[10px] px-1.5 py-0 flex-shrink-0"
+						>
+							{getResultSummary(toolCall)}
+						</Tag>
+					) : null}
+				</CollapsibleTrigger>
+				<CollapsibleContent>
+					<div className="border-t border-border/50 px-2.5 py-2 space-y-2">
+						{/* Arguments */}
+						<div>
+							<div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-1">
+								Query
+							</div>
+							<pre className="text-[11px] bg-background/50 rounded px-2 py-1.5 overflow-x-auto">
+								{JSON.stringify(toolCall.arguments, null, 2)}
+							</pre>
+						</div>
+						{/* Result */}
+						{toolCall.result !== undefined && toolCall.result !== null && (
+							<div>
+								<div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-1">
+									Result
+								</div>
+								<pre className="text-[11px] bg-background/50 rounded px-2 py-1.5 overflow-x-auto max-h-48 overflow-y-auto">
+									{JSON.stringify(toolCall.result, null, 2)}
+								</pre>
+							</div>
+						)}
+					</div>
+				</CollapsibleContent>
+			</Collapsible>
+		</div>
+	);
+}
+
+// Format argument value for display
+function formatArgValue(value: unknown): string {
+	if (typeof value === "string") {
+		return value.length > 20 ? `"${value.substring(0, 20)}..."` : `"${value}"`;
+	}
+	if (typeof value === "number" || typeof value === "boolean") {
+		return String(value);
+	}
+	return JSON.stringify(value);
+}
+
+// Get a brief summary of the result
+function getResultSummary(toolCall: ToolCall): string {
+	const result = toolCall.result as Record<string, unknown>;
+	if (!result) {
+		return "no result";
+	}
+
+	if ("total" in result && typeof result.total === "number") {
+		return `${result.total} items`;
+	}
+	if ("logs" in result && Array.isArray(result.logs)) {
+		return `${result.logs.length} logs`;
+	}
+	if ("deployments" in result && Array.isArray(result.deployments)) {
+		return `${result.deployments.length} deployments`;
+	}
+	if ("projects" in result && Array.isArray(result.projects)) {
+		return `${result.projects.length} projects`;
+	}
+	if ("success" in result) {
+		return result.success ? "success" : "failed";
+	}
+	if ("error" in result) {
+		return "error";
+	}
+	return "done";
+}
+
+// Main dispatcher component for rich tool results
 export function AIToolResultRenderer({ toolCall }: { toolCall: ToolCall }) {
 	if (!toolCall.result) {
 		return null;

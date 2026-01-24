@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 
 import { Input, ScrollArea } from "@meetploy/storybook";
 
-import { AIToolResultRenderer } from "./ai-components";
+import { AIToolCallsCollapsible, AIToolResultRenderer } from "./ai-components";
 
 // Compact markdown options for chat messages
 const chatMarkdownOptions = {
@@ -219,17 +219,27 @@ export function AISearchBar() {
 											)}
 										>
 											{message.role === "assistant" ? (
-												<Markdown options={chatMarkdownOptions}>
-													{message.content}
-												</Markdown>
+												<>
+													<Markdown options={chatMarkdownOptions}>
+														{message.content}
+													</Markdown>
+													{/* Rich tool result renderers for specific tools */}
+													{message.toolCalls?.map((tc, i) => (
+														<AIToolResultRenderer key={i} toolCall={tc} />
+													))}
+													{/* Collapsible section showing all tool calls with details */}
+													{message.toolCalls &&
+														message.toolCalls.length > 0 && (
+															<AIToolCallsCollapsible
+																toolCalls={message.toolCalls}
+															/>
+														)}
+												</>
 											) : (
 												<div className="whitespace-pre-wrap">
 													{message.content}
 												</div>
 											)}
-											{message.toolCalls?.map((tc, i) => (
-												<AIToolResultRenderer key={i} toolCall={tc} />
-											))}
 										</div>
 									</div>
 								))}
