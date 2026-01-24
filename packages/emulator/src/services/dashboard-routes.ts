@@ -259,6 +259,107 @@ export function createDashboardRoutes(
 				);
 			}
 		});
+
+		// Auth settings API
+		app.get("/api/auth/settings", (c) => {
+			try {
+				const db = dbManager.emulatorDb;
+				const settings = db
+					.prepare("SELECT * FROM auth_settings WHERE id = 1")
+					.get() as
+					| {
+							access_token_expiry: number;
+							refresh_token_expiry: number;
+							allow_signups: number;
+							require_email_verification: number;
+							updated_at: number;
+					  }
+					| undefined;
+
+				if (!settings) {
+					return c.json({
+						accessTokenExpiry: 3600,
+						refreshTokenExpiry: 2592000,
+						allowSignups: true,
+						requireEmailVerification: false,
+					});
+				}
+
+				return c.json({
+					accessTokenExpiry: settings.access_token_expiry,
+					refreshTokenExpiry: settings.refresh_token_expiry,
+					allowSignups: settings.allow_signups === 1,
+					requireEmailVerification: settings.require_email_verification === 1,
+				});
+			} catch (err) {
+				return c.json(
+					{ error: err instanceof Error ? err.message : String(err) },
+					500,
+				);
+			}
+		});
+
+		app.patch("/api/auth/settings", async (c) => {
+			try {
+				const body = (await c.req.json()) as {
+					accessTokenExpiry?: number;
+					refreshTokenExpiry?: number;
+					allowSignups?: boolean;
+					requireEmailVerification?: boolean;
+				};
+
+				const db = dbManager.emulatorDb;
+
+				// Build update query dynamically based on provided fields
+				const updates: string[] = [];
+				const values: (number | string)[] = [];
+
+				if (body.accessTokenExpiry !== undefined) {
+					updates.push("access_token_expiry = ?");
+					values.push(body.accessTokenExpiry);
+				}
+				if (body.refreshTokenExpiry !== undefined) {
+					updates.push("refresh_token_expiry = ?");
+					values.push(body.refreshTokenExpiry);
+				}
+				if (body.allowSignups !== undefined) {
+					updates.push("allow_signups = ?");
+					values.push(body.allowSignups ? 1 : 0);
+				}
+				if (body.requireEmailVerification !== undefined) {
+					updates.push("require_email_verification = ?");
+					values.push(body.requireEmailVerification ? 1 : 0);
+				}
+
+				if (updates.length > 0) {
+					updates.push("updated_at = strftime('%s', 'now')");
+					const sql = `UPDATE auth_settings SET ${updates.join(", ")} WHERE id = 1`;
+					db.prepare(sql).run(...values);
+				}
+
+				// Return updated settings
+				const settings = db
+					.prepare("SELECT * FROM auth_settings WHERE id = 1")
+					.get() as {
+					access_token_expiry: number;
+					refresh_token_expiry: number;
+					allow_signups: number;
+					require_email_verification: number;
+				};
+
+				return c.json({
+					accessTokenExpiry: settings.access_token_expiry,
+					refreshTokenExpiry: settings.refresh_token_expiry,
+					allowSignups: settings.allow_signups === 1,
+					requireEmailVerification: settings.require_email_verification === 1,
+				});
+			} catch (err) {
+				return c.json(
+					{ error: err instanceof Error ? err.message : String(err) },
+					500,
+				);
+			}
+		});
 	}
 
 	// Database API routes

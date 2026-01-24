@@ -83,6 +83,19 @@ CREATE INDEX IF NOT EXISTS idx_auth_refresh_tokens_user
   ON auth_refresh_tokens(user_id);
 CREATE INDEX IF NOT EXISTS idx_auth_refresh_tokens_hash
   ON auth_refresh_tokens(token_hash);
+
+-- Auth settings table
+CREATE TABLE IF NOT EXISTS auth_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  access_token_expiry INTEGER NOT NULL DEFAULT 3600,
+  refresh_token_expiry INTEGER NOT NULL DEFAULT 2592000,
+  allow_signups INTEGER NOT NULL DEFAULT 1,
+  require_email_verification INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER DEFAULT (strftime('%s', 'now'))
+);
+
+-- Insert default settings if not exists
+INSERT OR IGNORE INTO auth_settings (id) VALUES (1);
 `;
 
 export interface DatabaseManager {

@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	ChevronLeft,
 	ChevronRight,
@@ -6,6 +6,7 @@ import {
 	Loader2,
 	Play,
 	RefreshCw,
+	Settings,
 	Table as TableIcon,
 } from "lucide-react";
 import { useCallback, useState } from "react";
@@ -17,7 +18,10 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
+	Input,
+	Label,
 	SqlResultsTable,
+	Switch,
 	Table,
 	TableBody,
 	TableCell,
@@ -29,9 +33,12 @@ import { AuthSchemaSidebar } from "@/components/auth-schema-sidebar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
 	executeAuthQuery,
+	fetchAuthSettings,
 	fetchAuthTableData,
 	fetchAuthTables,
 	fetchConfig,
+	updateAuthSettings,
+	type AuthSettings,
 	type QueryResult,
 } from "@/lib/api";
 
@@ -48,8 +55,120 @@ function formatCellValue(value: unknown): string {
 	return String(value);
 }
 
+function formatDuration(seconds: number): string {
+	if (seconds < 60) {
+		return `${seconds} seconds`;
+	}
+	if (seconds < 3600) {
+		return `${Math.floor(seconds / 60)} minutes`;
+	}
+	if (seconds < 86400) {
+		const hours = Math.floor(seconds / 3600);
+		return `${hours} hour${hours > 1 ? "s" : ""}`;
+	}
+	const days = Math.floor(seconds / 86400);
+	return `${days} day${days > 1 ? "s" : ""}`;
+}
+
+function AuthSettingsPanel({
+	settings,
+	onUpdate,
+	isUpdating,
+}: {
+	settings: AuthSettings;
+	onUpdate: (settings: Partial<AuthSettings>) => void;
+	isUpdating: boolean;
+}) {
+	const [accessTokenExpiry, setAccessTokenExpiry] = useState(settings.accessTokenExpiry.toString());
+	const [refreshTokenExpiry, setRefreshTokenExpiry] = useState(settings.refreshTokenExpiry.toString());
+	const [allowSignups, setAllowSignups] = useState(settings.allowSignups);
+	const [requireEmailVerification, setRequireEmailVerification] = useState(
+		settings.requireEmailVerification,
+	);
+
+	const handleSave = () => {
+		onUpdate({
+			accessTokenExpiry: parseInt(accessTokenExpiry, 10),
+			refreshTokenExpiry: parseInt(refreshTokenExpiry, 10),
+			allowSignups,
+			requireEmailVerification,
+		});
+	};
+
+	const hasChanges =
+		parseInt(accessTokenExpiry, 10) !== settings.accessTokenExpiry ||
+		parseInt(refreshTokenExpiry, 10) !== settings.refreshTokenExpiry ||
+		allowSignups !== settings.allowSignups ||
+		requireEmailVerification !== settings.requireEmailVerification;
+
+	return (
+		<div className="space-y-6">
+			<div className="grid gap-4 md:grid-cols-2">
+				<div className="space-y-2">
+					<Label htmlFor="accessTokenExpiry">Access Token Expiry (seconds)</Label>
+					<Input
+						id="accessTokenExpiry"
+						type="number"
+						min={60}
+						max={86400}
+						value={accessTokenExpiry}
+						onChange={(e) => setAccessTokenExpiry(e.target.value)}
+					/>
+					<p className="text-xs text-muted-foreground">
+						Current: {formatDuration(parseInt(accessTokenExpiry, 10) || 0)} (min: 1 minute, max: 24
+						hours)
+					</p>
+				</div>
+
+				<div className="space-y-2">
+					<Label htmlFor="refreshTokenExpiry">Refresh Token Expiry (seconds)</Label>
+					<Input
+						id="refreshTokenExpiry"
+						type="number"
+						min={3600}
+						max={7776000}
+						value={refreshTokenExpiry}
+						onChange={(e) => setRefreshTokenExpiry(e.target.value)}
+					/>
+					<p className="text-xs text-muted-foreground">
+						Current: {formatDuration(parseInt(refreshTokenExpiry, 10) || 0)} (min: 1 hour, max: 90
+						days)
+					</p>
+				</div>
+			</div>
+
+			<div className="space-y-4">
+				<div className="flex items-center justify-between">
+					<div className="space-y-0.5">
+						<Label>Allow Signups</Label>
+						<p className="text-sm text-muted-foreground">Allow new users to create accounts</p>
+					</div>
+					<Switch checked={allowSignups} onCheckedChange={setAllowSignups} />
+				</div>
+
+				<div className="flex items-center justify-between">
+					<div className="space-y-0.5">
+						<Label>Require Email Verification</Label>
+						<p className="text-sm text-muted-foreground">
+							Users must verify their email before accessing the app
+						</p>
+					</div>
+					<Switch checked={requireEmailVerification} onCheckedChange={setRequireEmailVerification} />
+				</div>
+			</div>
+
+			<div className="flex justify-end">
+				<Button onClick={handleSave} disabled={!hasChanges || isUpdating}>
+					{isUpdating ? "Saving..." : "Save Settings"}
+				</Button>
+			</div>
+		</div>
+	);
+}
+
 export function AuthDatabasePage() {
-	const [activeTab, setActiveTab] = useState("query");
+	const queryClient = useQueryClient();
+	const [activeTab, setActiveTab] = useState("settings");
 	const [query, setQuery] = useState("");
 	const [result, setResult] = useState<QueryResult | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -65,6 +184,25 @@ export function AuthDatabasePage() {
 	});
 
 	const bindingName = configQuery.data?.auth?.binding || "AUTH";
+
+	// Fetch auth settings
+	const settingsQuery = useQuery({
+		queryKey: ["auth-settings"],
+		queryFn: fetchAuthSettings,
+		staleTime: 0,
+	});
+
+	// Update settings mutation
+	const updateSettingsMutation = useMutation({
+		mutationFn: updateAuthSettings,
+		onSuccess: () => {
+			queryClient.invalidateQueries({ queryKey: ["auth-settings"] });
+		},
+	});
+
+	const handleUpdateSettings = (newSettings: Partial<AuthSettings>) => {
+		updateSettingsMutation.mutate(newSettings);
+	};
 
 	// Insert text at cursor position
 	const handleInsertText = useCallback((text: string) => {
@@ -134,9 +272,39 @@ export function AuthDatabasePage() {
 
 				<Tabs value={activeTab} onValueChange={setActiveTab}>
 					<TabsList>
+						<TabsTrigger value="settings">
+							<Settings className="mr-2 h-4 w-4" />
+							Settings
+						</TabsTrigger>
 						<TabsTrigger value="query">SQL Editor</TabsTrigger>
 						<TabsTrigger value="tables">Tables</TabsTrigger>
 					</TabsList>
+
+					<TabsContent value="settings" className="mt-4">
+						<Card>
+							<CardHeader>
+								<CardTitle>Auth Settings</CardTitle>
+								<CardDescription>
+									Configure authentication settings for local development.
+								</CardDescription>
+							</CardHeader>
+							<CardContent>
+								{settingsQuery.isLoading ? (
+									<div className="flex items-center justify-center py-8">
+										<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+									</div>
+								) : settingsQuery.data ? (
+									<AuthSettingsPanel
+										settings={settingsQuery.data}
+										onUpdate={handleUpdateSettings}
+										isUpdating={updateSettingsMutation.isPending}
+									/>
+								) : (
+									<p className="text-muted-foreground">Failed to load settings</p>
+								)}
+							</CardContent>
+						</Card>
+					</TabsContent>
 
 					<TabsContent value="query" className="mt-4">
 						<div className="grid grid-cols-1 gap-0 lg:grid-cols-[1fr_280px]">

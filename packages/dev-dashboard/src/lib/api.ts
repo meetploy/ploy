@@ -181,3 +181,22 @@ export async function executeAuthQuery(query: string): Promise<QueryResult> {
 		body: JSON.stringify({ query }),
 	});
 }
+
+// Auth Settings APIs
+export interface AuthSettings {
+	accessTokenExpiry: number;
+	refreshTokenExpiry: number;
+	allowSignups: boolean;
+	requireEmailVerification: boolean;
+}
+
+export async function fetchAuthSettings(): Promise<AuthSettings> {
+	return request<AuthSettings>("/api/auth/settings");
+}
+
+export async function updateAuthSettings(settings: Partial<AuthSettings>): Promise<AuthSettings> {
+	return request<AuthSettings>("/api/auth/settings", {
+		method: "PATCH",
+		body: JSON.stringify(settings),
+	});
+}
