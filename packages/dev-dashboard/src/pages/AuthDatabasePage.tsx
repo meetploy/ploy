@@ -28,9 +28,12 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
 } from "@meetploy/storybook";
 import { AuthSchemaSidebar } from "@/components/auth-schema-sidebar";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
 	executeAuthQuery,
 	fetchAuthSettings,

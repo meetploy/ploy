@@ -2,8 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Columns3, Key, RefreshCw, Table as TableIcon } from "lucide-react";
 import { useState } from "react";
 
-import { Button, ScrollArea } from "@meetploy/storybook";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+	Button,
+	Collapsible,
+	CollapsibleContent,
+	CollapsibleTrigger,
+	ScrollArea,
+} from "@meetploy/storybook";
 import { fetchAuthSchema, type Column, type TableSchema } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
