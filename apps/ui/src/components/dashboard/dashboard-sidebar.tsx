@@ -142,6 +142,11 @@ const ORGANIZATION_NAVIGATION = [
 		icon: GitCommit,
 	},
 	{
+		href: "logs",
+		label: "Logs",
+		icon: ScrollText,
+	},
+	{
 		href: "analytics",
 		label: "Analytics",
 		icon: BarChart3,
