@@ -1,15 +1,26 @@
 {
-	"extends": "semantic-release-monorepo",
+	"branches": ["main"],
+	"tagFormat": "@meetploy/emulator@${version}",
 	"plugins": [
-		"@semantic-release/commit-analyzer",
-		"@semantic-release/release-notes-generator",
 		[
-			"@semantic-release/npm",
+			"@semantic-release/commit-analyzer",
 			{
-				"npmPublish": true,
-				"provenance": true
+				"preset": "angular",
+				"releaseRules": [
+					{ "type": "feat", "release": "minor" },
+					{ "type": "fix", "release": "patch" },
+					{ "type": "perf", "release": "patch" },
+					{ "type": "refactor", "release": "patch" }
+				]
 			}
 		],
-		"@semantic-release/github"
+		"@semantic-release/release-notes-generator",
+		[
+			"@semantic-release/exec",
+			{
+				"prepareCmd": "npm pkg set version=${nextRelease.version}",
+				"publishCmd": "npm publish --provenance --access public"
+			}
+		]
 	]
 }
