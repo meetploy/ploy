@@ -15,7 +15,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Badge } from "@/lib/components/badge";
+import { Tag } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
 import {
 	Dialog,
@@ -315,11 +315,7 @@ export default function DnsRecordsPage() {
 						<p className="text-sm text-muted-foreground mt-1 flex items-center gap-2">
 							<Globe className="h-4 w-4" />
 							{domain.domain}
-							{domain.nsVerified && (
-								<Badge variant="default" className="bg-green-600">
-									Active
-								</Badge>
-							)}
+							{domain.nsVerified && <Tag variant="success">Active</Tag>}
 						</p>
 					</div>
 					<Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
@@ -460,9 +456,9 @@ export default function DnsRecordsPage() {
 							<CardContent>
 								<div className="flex flex-wrap gap-2">
 									{domain.assignedNameservers.map((ns) => (
-										<Badge key={ns} variant="secondary" className="font-mono">
+										<Tag key={ns} className="font-mono">
 											{ns}
-										</Badge>
+										</Tag>
 									))}
 								</div>
 							</CardContent>
@@ -509,18 +505,10 @@ export default function DnsRecordsPage() {
 													: `${record.name}.${domain.domain}`}
 											</TableCell>
 											<TableCell>
-												<Badge variant="outline">
-													{record.type.toUpperCase()}
-												</Badge>
-												{record.ployRouting && (
-													<Badge variant="secondary" className="ml-1">
-														Ploy
-													</Badge>
-												)}
+												<Tag>{record.type.toUpperCase()}</Tag>
+												{record.ployRouting && <Tag className="ml-1">Ploy</Tag>}
 												{record.flattenCname && (
-													<Badge variant="secondary" className="ml-1">
-														Flattened
-													</Badge>
+													<Tag className="ml-1">Flattened</Tag>
 												)}
 											</TableCell>
 											<TableCell className="font-mono max-w-xs truncate">
@@ -577,9 +565,7 @@ export default function DnsRecordsPage() {
 						<div className="space-y-4 py-4">
 							<div className="space-y-2">
 								<Label>Type</Label>
-								<Badge variant="outline">
-									{editingRecord?.type.toUpperCase()}
-								</Badge>
+								<Tag>{editingRecord?.type.toUpperCase()}</Tag>
 							</div>
 							<div className="space-y-2">
 								<Label htmlFor="edit-content">Value</Label>

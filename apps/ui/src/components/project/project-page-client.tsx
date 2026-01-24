@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
-import { Badge } from "@/lib/components/badge";
+import { Tag } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
 
 import {
@@ -43,23 +43,13 @@ export function ProjectPageClient({
 						<div className="flex items-center gap-3 mb-2">
 							<BookOpen className="h-8 w-8 text-primary" />
 							<h1 className="text-3xl font-bold">{project.name}</h1>
-							<Badge
-								variant={
-									project.visibility === "private" ? "secondary" : "default"
-								}
-							>
-								{project.visibility === "private" ? (
-									<>
-										<Lock className="h-3 w-3 mr-1" />
-										Private
-									</>
-								) : (
-									<>
-										<Globe className="h-3 w-3 mr-1" />
-										Public
-									</>
-								)}
-							</Badge>
+							{project.visibility === "private" ? (
+								<Tag icon={<Lock className="h-3 w-3" />}>Private</Tag>
+							) : (
+								<Tag variant="success" icon={<Globe className="h-3 w-3" />}>
+									Public
+								</Tag>
+							)}
 						</div>
 						{project.description && (
 							<p className="text-lg text-muted-foreground max-w-2xl">
@@ -116,11 +106,7 @@ export function ProjectPageClient({
 							</div>
 							<div className="flex items-center gap-4 text-sm text-muted-foreground">
 								{repository.language && <span>{repository.language}</span>}
-								{repository.private && (
-									<Badge variant="secondary" className="text-xs">
-										Private
-									</Badge>
-								)}
+								{repository.private && <Tag className="text-xs">Private</Tag>}
 							</div>
 							<div className="flex gap-2">
 								<Button variant="outline" size="sm" asChild>
@@ -148,7 +134,7 @@ export function ProjectPageClient({
 						<div className="space-y-4">
 							<div className="flex items-center justify-between">
 								<span className="text-sm">Project Status</span>
-								<Badge variant="default">Active</Badge>
+								<Tag variant="success">Active</Tag>
 							</div>
 							<div className="flex items-center justify-between">
 								<span className="text-sm">Last Sync</span>

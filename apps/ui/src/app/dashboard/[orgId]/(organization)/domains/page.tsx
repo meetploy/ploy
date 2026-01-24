@@ -16,7 +16,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Badge } from "@/lib/components/badge";
+import { Tag } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
 import {
 	Dialog,
@@ -221,42 +221,33 @@ export default function DomainsPage() {
 		if (domain.dnsManagementMode === "ploy_managed") {
 			if (domain.nsVerified) {
 				return (
-					<Badge variant="default" className="gap-1 bg-green-600">
-						<CheckCircle2 className="h-3 w-3" />
+					<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
 						Active
-					</Badge>
+					</Tag>
 				);
 			}
 			return (
-				<Badge variant="outline" className="gap-1 text-yellow-600">
-					<Clock className="h-3 w-3" />
+				<Tag variant="warning" icon={<Clock className="h-3 w-3" />}>
 					Awaiting NS
-				</Badge>
+				</Tag>
 			);
 		}
 		// For third-party DNS, TXT verification is the key status
 		if (domain.verificationStatus === "verified") {
 			return (
-				<Badge variant="default" className="gap-1 bg-green-600">
-					<CheckCircle2 className="h-3 w-3" />
+				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
 					Active
-				</Badge>
+				</Tag>
 			);
 		}
 		if (domain.verificationStatus === "failed") {
 			return (
-				<Badge variant="destructive" className="gap-1">
-					<AlertCircle className="h-3 w-3" />
+				<Tag variant="error" icon={<AlertCircle className="h-3 w-3" />}>
 					Failed
-				</Badge>
+				</Tag>
 			);
 		}
-		return (
-			<Badge variant="outline" className="gap-1">
-				<Clock className="h-3 w-3" />
-				Pending
-			</Badge>
-		);
+		return <Tag icon={<Clock className="h-3 w-3" />}>Pending</Tag>;
 	};
 
 	if (isLoading) {

@@ -4,7 +4,7 @@ import { Trash2, Plus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Badge } from "@/lib/components/badge";
+import { Tag } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
 import { Checkbox } from "@/lib/components/checkbox";
 import {
@@ -331,11 +331,11 @@ export function EnvironmentVariablesSettings({
 						<div className="flex-1 space-y-1">
 							<div className="flex items-center gap-2">
 								<code className="text-sm font-mono">{variable.key}</code>
-								<Badge
-									variant={variable.kind === "secret" ? "default" : "secondary"}
+								<Tag
+									variant={variable.kind === "secret" ? "purple" : "default"}
 								>
 									{variable.kind}
-								</Badge>
+								</Tag>
 							</div>
 							<div className="flex items-center gap-2">
 								{variable.kind === "secret" ? (

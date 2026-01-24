@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 
 import { AnalyticsMetricCard } from "@/components/analytics";
-import { Badge } from "@/lib/components/badge";
+import { Tag } from "@/lib/components/badge";
 import { cn } from "@/lib/utils";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@meetploy/storybook";
@@ -290,11 +290,9 @@ function ProjectCard({ project }: { project: ProjectItem }) {
 						<Folder className="h-4 w-4 text-muted-foreground" />
 						{project.name}
 					</CardTitle>
-					<Badge
-						variant={project.status === "active" ? "default" : "secondary"}
-					>
+					<Tag variant={project.status === "active" ? "success" : "default"}>
 						{project.kind}
-					</Badge>
+					</Tag>
 				</div>
 			</CardHeader>
 			<CardContent className="p-3 pt-2">
@@ -370,9 +368,9 @@ function CreateDeploymentResult({ data }: { data: CreateDeploymentData }) {
 						<code className="bg-muted px-1.5 py-0.5 rounded text-xs">
 							{data.resolvedFrom.inputRef}
 						</code>
-						<Badge variant="secondary" className="text-xs">
+						<Tag className="text-xs">
 							{refTypeLabels[data.resolvedFrom.refType]}
-						</Badge>
+						</Tag>
 					</div>
 					<div className="flex items-center gap-2">
 						<GitCommit className="h-3.5 w-3.5 text-muted-foreground" />
@@ -391,14 +389,14 @@ function CreateDeploymentResult({ data }: { data: CreateDeploymentData }) {
 					)}
 					<div className="flex items-center gap-2 pt-1">
 						<Rocket className="h-3.5 w-3.5 text-muted-foreground" />
-						<Badge
+						<Tag
 							variant={
-								data.deployment.status === "pending" ? "secondary" : "default"
+								data.deployment.status === "pending" ? "warning" : "success"
 							}
 							className="text-xs"
 						>
 							{data.deployment.status}
-						</Badge>
+						</Tag>
 					</div>
 				</div>
 			</CardContent>

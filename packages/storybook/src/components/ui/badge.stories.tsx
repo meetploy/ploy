@@ -1,10 +1,10 @@
-import { Badge, Tag } from "./badge";
+import { Tag } from "./badge";
 
 import type { Meta, StoryObj } from "@storybook/react";
 
-const meta: Meta<typeof Badge> = {
+const meta: Meta<typeof Tag> = {
 	title: "UI/Badge",
-	component: Badge,
+	component: Tag,
 	parameters: {
 		layout: "centered",
 	},
@@ -14,11 +14,13 @@ const meta: Meta<typeof Badge> = {
 			control: "select",
 			options: [
 				"default",
-				"secondary",
-				"destructive",
-				"outline",
-				"tag",
-				"tag-active",
+				"success",
+				"error",
+				"warning",
+				"purple",
+				"blue",
+				"orange",
+				"emerald",
 			],
 		},
 	},
@@ -26,33 +28,6 @@ const meta: Meta<typeof Badge> = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
-
-export const Default: Story = {
-	args: {
-		children: "Badge",
-	},
-};
-
-export const Secondary: Story = {
-	args: {
-		variant: "secondary",
-		children: "Secondary",
-	},
-};
-
-export const Destructive: Story = {
-	args: {
-		variant: "destructive",
-		children: "Destructive",
-	},
-};
-
-export const Outline: Story = {
-	args: {
-		variant: "outline",
-		children: "Outline",
-	},
-};
 
 const BrainIcon = () => (
 	<svg
@@ -210,33 +185,69 @@ export const TagAllVariants: Story = {
 
 export const AllVariants: Story = {
 	render: () => (
-		<div className="space-y-4">
-			<div className="flex gap-2">
-				<Badge>Default</Badge>
-				<Badge variant="secondary">Secondary</Badge>
-				<Badge variant="destructive">Destructive</Badge>
-				<Badge variant="outline">Outline</Badge>
-			</div>
-			<div className="flex gap-8">
-				<div className="p-4 rounded-lg bg-white">
-					<p className="text-xs text-gray-500 mb-2">Light</p>
+		<div className="flex gap-8">
+			<div className="p-4 rounded-lg bg-white">
+				<p className="text-xs text-gray-500 mb-2">Light</p>
+				<div className="flex flex-col gap-2">
 					<div className="flex gap-2">
-						<Tag variant="blue" icon={<BrainIcon />}>
-							Intelligence
+						<Tag icon={<BrainIcon />}>Default</Tag>
+						<Tag variant="success" icon={<BrainIcon />}>
+							Success
 						</Tag>
-						<Tag variant="success" icon={<MathIcon />}>
-							Math
+						<Tag variant="error" icon={<BrainIcon />}>
+							Error
+						</Tag>
+					</div>
+					<div className="flex gap-2">
+						<Tag variant="warning" icon={<BrainIcon />}>
+							Warning
+						</Tag>
+						<Tag variant="purple" icon={<BrainIcon />}>
+							Purple
+						</Tag>
+						<Tag variant="blue" icon={<BrainIcon />}>
+							Blue
+						</Tag>
+					</div>
+					<div className="flex gap-2">
+						<Tag variant="orange" icon={<BrainIcon />}>
+							Orange
+						</Tag>
+						<Tag variant="emerald" icon={<BrainIcon />}>
+							Emerald
 						</Tag>
 					</div>
 				</div>
-				<div className="dark p-4 rounded-lg bg-[#0a0a0a]">
-					<p className="text-xs text-gray-500 mb-2">Dark</p>
+			</div>
+			<div className="dark p-4 rounded-lg bg-[#0a0a0a]">
+				<p className="text-xs text-gray-500 mb-2">Dark</p>
+				<div className="flex flex-col gap-2">
 					<div className="flex gap-2">
-						<Tag variant="blue" icon={<BrainIcon />}>
-							Intelligence
+						<Tag icon={<BrainIcon />}>Default</Tag>
+						<Tag variant="success" icon={<BrainIcon />}>
+							Success
 						</Tag>
-						<Tag variant="success" icon={<MathIcon />}>
-							Math
+						<Tag variant="error" icon={<BrainIcon />}>
+							Error
+						</Tag>
+					</div>
+					<div className="flex gap-2">
+						<Tag variant="warning" icon={<BrainIcon />}>
+							Warning
+						</Tag>
+						<Tag variant="purple" icon={<BrainIcon />}>
+							Purple
+						</Tag>
+						<Tag variant="blue" icon={<BrainIcon />}>
+							Blue
+						</Tag>
+					</div>
+					<div className="flex gap-2">
+						<Tag variant="orange" icon={<BrainIcon />}>
+							Orange
+						</Tag>
+						<Tag variant="emerald" icon={<BrainIcon />}>
+							Emerald
 						</Tag>
 					</div>
 				</div>

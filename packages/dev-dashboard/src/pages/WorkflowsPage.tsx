@@ -3,7 +3,6 @@ import { Ban, CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import {
-	Badge,
 	Card,
 	CardContent,
 	CardDescription,
@@ -15,6 +14,7 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
+	Tag,
 } from "@meetploy/storybook";
 import { fetchWorkflowExecutions, type WorkflowExecution } from "@/lib/api";
 
@@ -22,41 +22,32 @@ function ExecutionStatusBadge({ status }: { status: string }) {
 	switch (status) {
 		case "PENDING":
 			return (
-				<Badge variant="outline" className="gap-1">
-					<Clock className="h-3 w-3" />
-					Pending
-				</Badge>
+				<Tag icon={<Clock className="h-3 w-3" />}>Pending</Tag>
 			);
 		case "RUNNING":
 			return (
-				<Badge variant="outline" className="gap-1 border-blue-500 text-blue-500">
-					<Loader2 className="h-3 w-3 animate-spin" />
+				<Tag variant="blue" icon={<Loader2 className="h-3 w-3 animate-spin" />}>
 					Running
-				</Badge>
+				</Tag>
 			);
 		case "COMPLETED":
 			return (
-				<Badge variant="outline" className="gap-1 border-green-500 text-green-500">
-					<CheckCircle2 className="h-3 w-3" />
+				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
 					Completed
-				</Badge>
+				</Tag>
 			);
 		case "FAILED":
 			return (
-				<Badge variant="outline" className="gap-1 border-red-500 text-red-500">
-					<XCircle className="h-3 w-3" />
+				<Tag variant="error" icon={<XCircle className="h-3 w-3" />}>
 					Failed
-				</Badge>
+				</Tag>
 			);
 		case "CANCELLED":
 			return (
-				<Badge variant="outline" className="gap-1 border-gray-500 text-gray-500">
-					<Ban className="h-3 w-3" />
-					Cancelled
-				</Badge>
+				<Tag icon={<Ban className="h-3 w-3" />}>Cancelled</Tag>
 			);
 		default:
-			return <Badge variant="outline">{status}</Badge>;
+			return <Tag>{status}</Tag>;
 	}
 }
 

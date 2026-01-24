@@ -3,7 +3,7 @@
 import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
 
-import { Badge } from "@/lib/components/badge";
+import { Tag } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
 import {
 	Select,
@@ -57,19 +57,26 @@ function formatDateTime(isoString: string): string {
 	return date.toLocaleString();
 }
 
-const queryTypeColors: Record<string, string> = {
-	SELECT: "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
-	INSERT: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
-	UPDATE:
-		"bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200",
-	DELETE: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
-	CREATE:
-		"bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200",
-	DROP: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200",
-	ALTER:
-		"bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200",
-	PRAGMA: "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200",
-	OTHER: "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200",
+const queryTypeVariants: Record<
+	string,
+	| "default"
+	| "success"
+	| "error"
+	| "warning"
+	| "purple"
+	| "blue"
+	| "orange"
+	| "emerald"
+> = {
+	SELECT: "blue",
+	INSERT: "success",
+	UPDATE: "warning",
+	DELETE: "error",
+	CREATE: "purple",
+	DROP: "error",
+	ALTER: "orange",
+	PRAGMA: "default",
+	OTHER: "default",
 };
 
 export function QueryDetailView({
@@ -159,14 +166,9 @@ export function QueryDetailView({
 				<CardHeader>
 					<div className="flex items-center justify-between">
 						<CardTitle>Query Information</CardTitle>
-						<Badge
-							variant="secondary"
-							className={
-								queryTypeColors[query.queryType] || queryTypeColors.OTHER
-							}
-						>
+						<Tag variant={queryTypeVariants[query.queryType] || "default"}>
 							{query.queryType}
-						</Badge>
+						</Tag>
 					</div>
 				</CardHeader>
 				<CardContent className="space-y-4">

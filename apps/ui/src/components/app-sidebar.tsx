@@ -7,7 +7,7 @@ import { usePostHog } from "posthog-js/react";
 import { useUser } from "@/hooks/useUser";
 import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
 import { useAuth } from "@/lib/auth-client";
-import { Badge } from "@/lib/components/badge";
+import { Tag } from "@/lib/components/badge";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -76,7 +76,7 @@ export function AppSidebar() {
 			<SidebarContent>
 				<SidebarGroup>
 					<SidebarGroupLabel>
-						Social Worker Media <Badge className="ml-2">Admin</Badge>
+						Social Worker Media <Tag className="ml-2">Admin</Tag>
 					</SidebarGroupLabel>
 					<SidebarGroupContent>
 						<SidebarMenu>

@@ -13,7 +13,7 @@ import {
 import { useState } from "react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/lib/components/avatar";
-import { Badge } from "@/lib/components/badge";
+import { Tag } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
 import {
 	Dialog,
@@ -62,11 +62,11 @@ import {
 
 type Role = "owner" | "admin" | "developer" | "viewer";
 
-const roleColors: Record<Role, string> = {
-	owner: "bg-purple-100 text-purple-800",
-	admin: "bg-blue-100 text-blue-800",
-	developer: "bg-green-100 text-green-800",
-	viewer: "bg-gray-100 text-gray-800",
+const roleVariants: Record<Role, "purple" | "blue" | "success" | "default"> = {
+	owner: "purple",
+	admin: "blue",
+	developer: "success",
+	viewer: "default",
 };
 
 const roleLabels: Record<Role, string> = {
@@ -480,12 +480,9 @@ export default function OrganizationTeam() {
 													{invitation.email}
 												</TableCell>
 												<TableCell>
-													<Badge
-														variant="secondary"
-														className={roleColors[invitation.role]}
-													>
+													<Tag variant={roleVariants[invitation.role]}>
 														{roleLabels[invitation.role]}
-													</Badge>
+													</Tag>
 												</TableCell>
 												<TableCell className="text-muted-foreground">
 													{new Date(invitation.createdAt).toLocaleDateString()}
@@ -576,12 +573,9 @@ export default function OrganizationTeam() {
 												</div>
 											</TableCell>
 											<TableCell>
-												<Badge
-													variant="secondary"
-													className={roleColors[member.role]}
-												>
+												<Tag variant={roleVariants[member.role]}>
 													{roleLabels[member.role]}
-												</Badge>
+												</Tag>
 											</TableCell>
 											<TableCell className="text-muted-foreground">
 												{new Date(member.createdAt).toLocaleDateString()}
