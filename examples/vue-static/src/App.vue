@@ -20,7 +20,10 @@ const count = ref(0);
 	margin: 0 auto;
 	padding: 2rem;
 	text-align: center;
-	font-family: system-ui, -apple-system, sans-serif;
+	font-family:
+		system-ui,
+		-apple-system,
+		sans-serif;
 }
 
 h1 {

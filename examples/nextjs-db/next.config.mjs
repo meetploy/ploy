@@ -17,7 +17,7 @@ const monorepoRoot = join(__dirname, "../../");
 
 /** @type {import('next').NextConfig} */
 const config = {
-	output: 'standalone',
+	output: "standalone",
 	outputFileTracingRoot: monorepoRoot,
 	turbopack: {
 		root: monorepoRoot,

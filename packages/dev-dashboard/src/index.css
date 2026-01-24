@@ -1,4 +1,7 @@
 @import "tailwindcss";
+@source "../node_modules/@meetploy/storybook/dist/**/*.js";
+
+@custom-variant dark (@media (prefers-color-scheme: dark));
 
 @theme {
 	--color-background: oklch(1 0 0);

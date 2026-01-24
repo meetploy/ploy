@@ -24,9 +24,12 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
 } from "@meetploy/storybook";
 import { TableSchemaSidebar } from "@/components/table-schema-sidebar";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
 	executeQuery,
 	fetchTableData,
@@ -115,7 +118,7 @@ export function DatabasePage() {
 			<div className="flex-1 space-y-4 pt-6">
 				<h2 className="text-3xl font-bold tracking-tight">Database: {bindingName}</h2>
 
-				<Tabs value={activeTab} onValueChange={setActiveTab}>
+				<Tabs value={activeTab} onValueChange={setActiveTab} variant="pill">
 					<TabsList>
 						<TabsTrigger value="query">SQL Editor</TabsTrigger>
 						<TabsTrigger value="tables">Tables</TabsTrigger>

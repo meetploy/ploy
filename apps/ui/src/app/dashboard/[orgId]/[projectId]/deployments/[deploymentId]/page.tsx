@@ -361,7 +361,7 @@ export default function DeploymentDetailPage() {
 
 	if (isLoading) {
 		return (
-			<div className="max-w-5xl mx-auto space-y-8 py-8">
+			<div className="space-y-8 py-8">
 				<Button asChild variant="ghost" size="sm">
 					<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
 						<ArrowLeft className="mr-2 h-4 w-4" />
@@ -375,7 +375,7 @@ export default function DeploymentDetailPage() {
 
 	if (!data) {
 		return (
-			<div className="max-w-5xl mx-auto space-y-8 py-8">
+			<div className="space-y-8 py-8">
 				<Button asChild variant="ghost" size="sm">
 					<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
 						<ArrowLeft className="mr-2 h-4 w-4" />
@@ -411,7 +411,7 @@ export default function DeploymentDetailPage() {
 			: null;
 
 	return (
-		<div className="max-w-5xl mx-auto space-y-8 py-8">
+		<div className="space-y-8 py-8">
 			{/* Rollback Confirmation Modal */}
 			{showRollbackConfirm && (
 				<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">

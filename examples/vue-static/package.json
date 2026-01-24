@@ -5,6 +5,8 @@
 	"type": "module",
 	"scripts": {
 		"build": "vue-tsc --noEmit && vite build && cp -r dist/* dist-server/ 2>/dev/null || mkdir -p dist-server && cp -r dist/* dist-server/",
+		"format": "eslint --fix . && prettier --write .",
+		"lint": "eslint . && prettier --check .",
 		"preview": "vite preview",
 		"start": "npx serve dist-server -l 3000"
 	},

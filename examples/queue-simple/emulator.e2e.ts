@@ -22,7 +22,14 @@ describe("queue-simple emulator", () => {
 
 			emulatorProcess = spawn(
 				"pnpm",
-				["run", "dev:test", "--", "--port", String(EMULATOR_PORT), "--no-watch"],
+				[
+					"run",
+					"dev:test",
+					"--",
+					"--port",
+					String(EMULATOR_PORT),
+					"--no-watch",
+				],
 				{
 					cwd: projectDir,
 					stdio: ["pipe", "pipe", "pipe"],

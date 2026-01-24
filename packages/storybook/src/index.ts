@@ -111,6 +111,7 @@ export { Switch } from "./components/ui/switch";
 
 // Tabs
 export { Tabs, TabsList, TabsTrigger, TabsContent } from "./components/ui/tabs";
+export type { TabsVariant } from "./components/ui/tabs";
 
 // Progress
 export { Progress } from "./components/ui/progress";
