@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 export default function DashboardPage() {
-	const { user, isLoading, accessToken, signOut } = useAuth();
+	const { user, isLoading, signOut } = useAuth();
 	const router = useRouter();
 	const [protectedData, setProtectedData] = useState<string | null>(null);
 	const [apiError, setApiError] = useState<string | null>(null);
@@ -19,16 +19,12 @@ export default function DashboardPage() {
 	}, [user, isLoading, router]);
 
 	const fetchProtectedData = async () => {
-		if (!accessToken) return;
-
 		setApiLoading(true);
 		setApiError(null);
 
 		try {
 			const response = await fetch("/api/protected", {
-				headers: {
-					Authorization: `Bearer ${accessToken}`,
-				},
+				credentials: "include",
 			});
 
 			if (!response.ok) {

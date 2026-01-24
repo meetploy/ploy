@@ -1,5 +1,7 @@
 import { randomBytes, pbkdf2Sync, createHmac, timingSafeEqual } from "crypto";
 
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+
 import type Database from "better-sqlite3";
 import type { Context } from "hono";
 
@@ -170,6 +172,34 @@ function validatePassword(password: string): string | null {
 	return null;
 }
 
+// Cookie helper functions
+function setAuthCookies(
+	c: Context,
+	accessToken: string,
+	refreshToken: string,
+): void {
+	setCookie(c, "ploy_access_token", accessToken, {
+		httpOnly: true,
+		secure: false, // Dev environment
+		sameSite: "Lax",
+		path: "/",
+		maxAge: ACCESS_TOKEN_EXPIRY,
+	});
+
+	setCookie(c, "ploy_refresh_token", refreshToken, {
+		httpOnly: true,
+		secure: false, // Dev environment
+		sameSite: "Lax",
+		path: "/",
+		maxAge: REFRESH_TOKEN_EXPIRY,
+	});
+}
+
+function clearAuthCookies(c: Context): void {
+	deleteCookie(c, "ploy_access_token", { path: "/" });
+	deleteCookie(c, "ploy_refresh_token", { path: "/" });
+}
+
 // Auth handlers
 export function createAuthHandlers(db: Database.Database) {
 	// Signup handler
@@ -235,6 +265,9 @@ export function createAuthHandlers(db: Database.Database) {
 				 VALUES (?, ?, ?, ?, ?)`,
 			).run(tokenId, userId, refreshTokenHash, expiresAt.toISOString(), now);
 
+			// Set HttpOnly cookies
+			setAuthCookies(c, accessToken, refreshToken);
+
 			return c.json({
 				user: {
 					id: userId,
@@ -243,8 +276,6 @@ export function createAuthHandlers(db: Database.Database) {
 					createdAt: now,
 					metadata: metadata ?? null,
 				},
-				accessToken,
-				refreshToken,
 			});
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
@@ -301,6 +332,9 @@ export function createAuthHandlers(db: Database.Database) {
 				}
 			}
 
+			// Set HttpOnly cookies
+			setAuthCookies(c, accessToken, refreshToken);
+
 			return c.json({
 				user: {
 					id: user.id,
@@ -309,8 +343,6 @@ export function createAuthHandlers(db: Database.Database) {
 					createdAt: user.created_at,
 					metadata,
 				},
-				accessToken,
-				refreshToken,
 			});
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
@@ -321,15 +353,21 @@ export function createAuthHandlers(db: Database.Database) {
 	// Me handler
 	const meHandler = async (c: Context) => {
 		try {
+			// Try cookie first, then fall back to Authorization header
+			const cookieToken = getCookie(c, "ploy_access_token");
 			const authHeader = c.req.header("Authorization");
-			if (!authHeader || !authHeader.startsWith("Bearer ")) {
-				return c.json(
-					{ error: "Missing or invalid authorization header" },
-					401,
-				);
+			let token: string | undefined;
+
+			if (cookieToken) {
+				token = cookieToken;
+			} else if (authHeader && authHeader.startsWith("Bearer ")) {
+				token = authHeader.slice(7);
 			}
 
-			const token = authHeader.slice(7);
+			if (!token) {
+				return c.json({ error: "Missing authentication" }, 401);
+			}
+
 			const payload = verifyJWT(token);
 			if (!payload || payload.type !== "access") {
 				return c.json({ error: "Invalid or expired access token" }, 401);
@@ -375,8 +413,20 @@ export function createAuthHandlers(db: Database.Database) {
 	// Refresh handler
 	const refreshHandler = async (c: Context) => {
 		try {
-			const body = (await c.req.json()) as { refreshToken: string };
-			const { refreshToken: oldRefreshToken } = body;
+			let body: { refreshToken?: string } = {};
+			try {
+				body = (await c.req.json()) as { refreshToken?: string };
+			} catch {
+				// Body may be empty when using cookies
+			}
+
+			// Try cookie first, then fall back to body
+			const cookieToken = getCookie(c, "ploy_refresh_token");
+			const oldRefreshToken = cookieToken || body.refreshToken;
+
+			if (!oldRefreshToken) {
+				return c.json({ error: "Missing refresh token" }, 401);
+			}
 
 			// Verify JWT
 			const payload = verifyJWT(oldRefreshToken);
@@ -431,10 +481,10 @@ export function createAuthHandlers(db: Database.Database) {
 				 VALUES (?, ?, ?, ?, ?)`,
 			).run(tokenId, user.id, newTokenHash, expiresAt.toISOString(), now);
 
-			return c.json({
-				accessToken,
-				refreshToken: newRefreshToken,
-			});
+			// Set HttpOnly cookies
+			setAuthCookies(c, accessToken, newRefreshToken);
+
+			return c.json({ success: true });
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			return c.json({ error: message }, 500);
@@ -444,20 +494,31 @@ export function createAuthHandlers(db: Database.Database) {
 	// Signout handler
 	const signoutHandler = async (c: Context) => {
 		try {
-			const body = (await c.req.json()) as { refreshToken: string };
-			const { refreshToken } = body;
-
-			// Verify JWT
-			const payload = verifyJWT(refreshToken);
-			if (!payload || payload.type !== "refresh") {
-				return c.json({ error: "Invalid refresh token" }, 400);
+			let body: { refreshToken?: string } = {};
+			try {
+				body = (await c.req.json()) as { refreshToken?: string };
+			} catch {
+				// Body may be empty when using cookies
 			}
 
-			// Revoke the token
-			const tokenHash = hashToken(refreshToken);
-			db.prepare(
-				"UPDATE auth_refresh_tokens SET revoked = 1 WHERE token_hash = ?",
-			).run(tokenHash);
+			// Try cookie first, then fall back to body
+			const cookieToken = getCookie(c, "ploy_refresh_token");
+			const refreshToken = cookieToken || body.refreshToken;
+
+			if (refreshToken) {
+				// Verify JWT
+				const payload = verifyJWT(refreshToken);
+				if (payload && payload.type === "refresh") {
+					// Revoke the token
+					const tokenHash = hashToken(refreshToken);
+					db.prepare(
+						"UPDATE auth_refresh_tokens SET revoked = 1 WHERE token_hash = ?",
+					).run(tokenHash);
+				}
+			}
+
+			// Clear cookies
+			clearAuthCookies(c);
 
 			return c.json({ success: true });
 		} catch (err) {

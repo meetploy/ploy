@@ -2,14 +2,34 @@ import { getPloyContext } from "@meetploy/nextjs";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(request: Request) {
-	const authHeader = request.headers.get("Authorization");
+/**
+ * Helper to extract token from cookies header.
+ */
+function getTokenFromCookies(request: Request): string | null {
+	const cookieHeader = request.headers.get("Cookie");
+	if (!cookieHeader) return null;
 
-	if (!authHeader?.startsWith("Bearer ")) {
-		return Response.json({ error: "Unauthorized" }, { status: 401 });
+	const cookies = cookieHeader.split(";").map((c) => c.trim());
+	const tokenCookie = cookies.find((c) => c.startsWith("ploy_access_token="));
+	if (!tokenCookie) return null;
+
+	return tokenCookie.split("=")[1] || null;
+}
+
+export async function GET(request: Request) {
+	// Try cookie first, then fall back to Authorization header
+	let token = getTokenFromCookies(request);
+
+	if (!token) {
+		const authHeader = request.headers.get("Authorization");
+		if (authHeader?.startsWith("Bearer ")) {
+			token = authHeader.replace("Bearer ", "");
+		}
 	}
 
-	const token = authHeader.replace("Bearer ", "");
+	if (!token) {
+		return Response.json({ error: "Unauthorized" }, { status: 401 });
+	}
 
 	try {
 		const { env } = getPloyContext();

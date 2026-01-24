@@ -1,4 +1,5 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { deleteCookie, getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
@@ -17,7 +18,7 @@ const signoutRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						refreshToken: z.string(),
+						refreshToken: z.string().optional(),
 					}),
 				},
 			},
@@ -52,24 +53,34 @@ const signoutRoute = createRoute({
 });
 
 signoutRoutes.openapi(signoutRoute, async (c) => {
-	const { refreshToken } = c.req.valid("json");
+	const body = c.req.valid("json");
 	const headers = c.req.valid("header");
 	const databaseId = headers["x-ploy-auth-db"];
 	const jwtSecret = headers["x-ploy-auth-secret"];
 
-	// Verify the refresh token
-	const payload = verifyRefreshToken(refreshToken, jwtSecret);
-	if (!payload) {
-		throw new HTTPException(400, { message: "Invalid refresh token" });
+	// Try cookie first, then fall back to body
+	const cookieToken = getCookie(c, "ploy_refresh_token");
+	const refreshToken = cookieToken || body.refreshToken;
+
+	if (refreshToken) {
+		// Verify the refresh token
+		const payload = verifyRefreshToken(refreshToken, jwtSecret);
+		if (!payload) {
+			throw new HTTPException(400, { message: "Invalid refresh token" });
+		}
+
+		// Revoke the refresh token by marking it as revoked
+		const tokenHash = hashToken(refreshToken);
+		await d1Service.execute(
+			databaseId,
+			"UPDATE ploy_refresh_tokens SET revoked = 1 WHERE token_hash = ?",
+			[tokenHash],
+		);
 	}
 
-	// Revoke the refresh token by marking it as revoked
-	const tokenHash = hashToken(refreshToken);
-	await d1Service.execute(
-		databaseId,
-		"UPDATE ploy_refresh_tokens SET revoked = 1 WHERE token_hash = ?",
-		[tokenHash],
-	);
+	// Clear cookies
+	deleteCookie(c, "ploy_access_token", { path: "/" });
+	deleteCookie(c, "ploy_refresh_token", { path: "/" });
 
 	return c.json({ success: true }, 200);
 });

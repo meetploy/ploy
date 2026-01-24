@@ -8,45 +8,10 @@ import {
 	useState,
 } from "react";
 
-import type {
-	AuthContextValue,
-	AuthResponse,
-	PloyUser,
-	RefreshResponse,
-} from "./types.js";
+import type { AuthContextValue, PloyUser } from "./types.js";
 import type { ReactNode } from "react";
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-
-const TOKEN_STORAGE_KEY = "ploy_auth_tokens";
-
-interface StoredTokens {
-	accessToken: string;
-	refreshToken: string;
-}
-
-function getStoredTokens(): StoredTokens | null {
-	if (typeof window === "undefined") {
-		return null;
-	}
-	try {
-		const stored = localStorage.getItem(TOKEN_STORAGE_KEY);
-		return stored ? (JSON.parse(stored) as StoredTokens) : null;
-	} catch {
-		return null;
-	}
-}
-
-function setStoredTokens(tokens: StoredTokens | null): void {
-	if (typeof window === "undefined") {
-		return;
-	}
-	if (tokens) {
-		localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(tokens));
-	} else {
-		localStorage.removeItem(TOKEN_STORAGE_KEY);
-	}
-}
 
 interface AuthProviderProps {
 	children: ReactNode;
@@ -76,89 +41,62 @@ export function AuthProvider({
 	apiUrl = getDefaultApiUrl(),
 }: AuthProviderProps) {
 	const [user, setUser] = useState<PloyUser | null>(null);
-	const [accessToken, setAccessToken] = useState<string | null>(null);
 	const [isLoading, setIsLoading] = useState(true);
 
-	const fetchUser = useCallback(
-		async (token: string): Promise<PloyUser | null> => {
-			try {
-				const response = await fetch(`${apiUrl}/me`, {
-					headers: {
-						Authorization: `Bearer ${token}`,
-					},
-				});
-
-				if (!response.ok) {
-					return null;
-				}
-
-				const data = (await response.json()) as { user: PloyUser };
-				return data.user;
-			} catch {
-				return null;
-			}
-		},
-		[apiUrl],
-	);
-
-	const refreshSession = useCallback(async (): Promise<void> => {
-		const tokens = getStoredTokens();
-		if (!tokens?.refreshToken) {
-			setIsLoading(false);
-			return;
-		}
-
+	const fetchUser = useCallback(async (): Promise<PloyUser | null> => {
 		try {
-			const response = await fetch(`${apiUrl}/refresh`, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify({ refreshToken: tokens.refreshToken }),
+			const response = await fetch(`${apiUrl}/me`, {
+				credentials: "include",
 			});
 
 			if (!response.ok) {
-				setStoredTokens(null);
+				return null;
+			}
+
+			const data = (await response.json()) as { user: PloyUser };
+			return data.user;
+		} catch {
+			return null;
+		}
+	}, [apiUrl]);
+
+	const refreshSession = useCallback(async (): Promise<void> => {
+		try {
+			const response = await fetch(`${apiUrl}/refresh`, {
+				method: "POST",
+				credentials: "include",
+				headers: {
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({}),
+			});
+
+			if (!response.ok) {
 				setUser(null);
-				setAccessToken(null);
 				setIsLoading(false);
 				return;
 			}
 
-			const data = (await response.json()) as RefreshResponse;
-			setStoredTokens({
-				accessToken: data.accessToken,
-				refreshToken: data.refreshToken,
-			});
-			setAccessToken(data.accessToken);
-
-			const fetchedUser = await fetchUser(data.accessToken);
+			const fetchedUser = await fetchUser();
 			setUser(fetchedUser);
 		} catch {
-			setStoredTokens(null);
 			setUser(null);
-			setAccessToken(null);
 		} finally {
 			setIsLoading(false);
 		}
 	}, [apiUrl, fetchUser]);
 
 	useEffect(() => {
-		const tokens = getStoredTokens();
-		if (tokens?.accessToken) {
-			setAccessToken(tokens.accessToken);
-			fetchUser(tokens.accessToken).then((fetchedUser) => {
-				if (fetchedUser) {
-					setUser(fetchedUser);
-					setIsLoading(false);
-				} else {
-					// Token expired, try refreshing
-					refreshSession();
-				}
-			});
-		} else {
-			setIsLoading(false);
-		}
+		// Check if we have a valid session via cookies
+		fetchUser().then((fetchedUser) => {
+			if (fetchedUser) {
+				setUser(fetchedUser);
+				setIsLoading(false);
+			} else {
+				// Try refreshing the session
+				refreshSession();
+			}
+		});
 	}, [fetchUser, refreshSession]);
 
 	const signUp = useCallback(
@@ -166,9 +104,10 @@ export function AuthProvider({
 			email: string,
 			password: string,
 			metadata?: Record<string, unknown>,
-		): Promise<AuthResponse> => {
+		): Promise<PloyUser> => {
 			const response = await fetch(`${apiUrl}/signup`, {
 				method: "POST",
+				credentials: "include",
 				headers: {
 					"Content-Type": "application/json",
 				},
@@ -184,23 +123,19 @@ export function AuthProvider({
 				);
 			}
 
-			const data = (await response.json()) as AuthResponse;
-			setStoredTokens({
-				accessToken: data.accessToken,
-				refreshToken: data.refreshToken,
-			});
-			setAccessToken(data.accessToken);
+			const data = (await response.json()) as { user: PloyUser };
 			setUser(data.user);
 
-			return data;
+			return data.user;
 		},
 		[apiUrl],
 	);
 
 	const signIn = useCallback(
-		async (email: string, password: string): Promise<AuthResponse> => {
+		async (email: string, password: string): Promise<PloyUser> => {
 			const response = await fetch(`${apiUrl}/signin`, {
 				method: "POST",
+				credentials: "include",
 				headers: {
 					"Content-Type": "application/json",
 				},
@@ -216,45 +151,35 @@ export function AuthProvider({
 				);
 			}
 
-			const data = (await response.json()) as AuthResponse;
-			setStoredTokens({
-				accessToken: data.accessToken,
-				refreshToken: data.refreshToken,
-			});
-			setAccessToken(data.accessToken);
+			const data = (await response.json()) as { user: PloyUser };
 			setUser(data.user);
 
-			return data;
+			return data.user;
 		},
 		[apiUrl],
 	);
 
 	const signOut = useCallback(async (): Promise<void> => {
-		const tokens = getStoredTokens();
-		if (tokens?.refreshToken) {
-			try {
-				await fetch(`${apiUrl}/signout`, {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-					},
-					body: JSON.stringify({ refreshToken: tokens.refreshToken }),
-				});
-			} catch {
-				// Ignore errors during sign out
-			}
+		try {
+			await fetch(`${apiUrl}/signout`, {
+				method: "POST",
+				credentials: "include",
+				headers: {
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({}),
+			});
+		} catch {
+			// Ignore errors during sign out
 		}
 
-		setStoredTokens(null);
 		setUser(null);
-		setAccessToken(null);
 	}, [apiUrl]);
 
 	const value: AuthContextValue = {
 		user,
 		isLoading,
 		isAuthenticated: !!user,
-		accessToken,
 		signUp,
 		signIn,
 		signOut,

@@ -1,9 +1,12 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { id } from "@steebchen/id";
+import { setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import {
+	ACCESS_TOKEN_EXPIRY,
+	REFRESH_TOKEN_EXPIRY,
 	createAccessToken,
 	createRefreshToken,
 	hashPassword,
@@ -49,8 +52,6 @@ const signupRoute = createRoute({
 							createdAt: z.string(),
 							metadata: z.record(z.string(), z.unknown()).nullable(),
 						}),
-						accessToken: z.string(),
-						refreshToken: z.string(),
 					}),
 				},
 			},
@@ -146,6 +147,23 @@ signupRoutes.openapi(signupRoute, async (c) => {
 		[tokenId, userId, refreshTokenHash, expiresAt.toISOString(), now],
 	);
 
+	// Set HttpOnly cookies for tokens
+	setCookie(c, "ploy_access_token", accessToken, {
+		httpOnly: true,
+		secure: process.env.NODE_ENV === "production",
+		sameSite: "Lax",
+		path: "/",
+		maxAge: ACCESS_TOKEN_EXPIRY,
+	});
+
+	setCookie(c, "ploy_refresh_token", refreshToken, {
+		httpOnly: true,
+		secure: process.env.NODE_ENV === "production",
+		sameSite: "Lax",
+		path: "/",
+		maxAge: REFRESH_TOKEN_EXPIRY,
+	});
+
 	return c.json(
 		{
 			user: {
@@ -155,8 +173,6 @@ signupRoutes.openapi(signupRoute, async (c) => {
 				createdAt: now,
 				metadata: metadata ?? null,
 			},
-			accessToken,
-			refreshToken,
 		},
 		200,
 	);

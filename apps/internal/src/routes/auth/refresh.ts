@@ -1,9 +1,12 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { id } from "@steebchen/id";
+import { getCookie, setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import {
+	ACCESS_TOKEN_EXPIRY,
+	REFRESH_TOKEN_EXPIRY,
 	createAccessToken,
 	createRefreshToken,
 	hashToken,
@@ -37,7 +40,7 @@ const refreshRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						refreshToken: z.string(),
+						refreshToken: z.string().optional(),
 					}),
 				},
 			},
@@ -52,8 +55,7 @@ const refreshRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						accessToken: z.string(),
-						refreshToken: z.string(),
+						success: z.boolean(),
 					}),
 				},
 			},
@@ -73,10 +75,18 @@ const refreshRoute = createRoute({
 });
 
 refreshRoutes.openapi(refreshRoute, async (c) => {
-	const { refreshToken: oldRefreshToken } = c.req.valid("json");
+	const body = c.req.valid("json");
 	const headers = c.req.valid("header");
 	const databaseId = headers["x-ploy-auth-db"];
 	const jwtSecret = headers["x-ploy-auth-secret"];
+
+	// Try cookie first, then fall back to body
+	const cookieToken = getCookie(c, "ploy_refresh_token");
+	const oldRefreshToken = cookieToken || body.refreshToken;
+
+	if (!oldRefreshToken) {
+		throw new HTTPException(401, { message: "Missing refresh token" });
+	}
 
 	// Verify the refresh token JWT
 	const payload = verifyRefreshToken(oldRefreshToken, jwtSecret);
@@ -139,11 +149,22 @@ refreshRoutes.openapi(refreshRoute, async (c) => {
 		[id(), user.id, newTokenHash, expiresAt.toISOString(), now],
 	);
 
-	return c.json(
-		{
-			accessToken,
-			refreshToken: newRefreshToken,
-		},
-		200,
-	);
+	// Set HttpOnly cookies for tokens
+	setCookie(c, "ploy_access_token", accessToken, {
+		httpOnly: true,
+		secure: process.env.NODE_ENV === "production",
+		sameSite: "Lax",
+		path: "/",
+		maxAge: ACCESS_TOKEN_EXPIRY,
+	});
+
+	setCookie(c, "ploy_refresh_token", newRefreshToken, {
+		httpOnly: true,
+		secure: process.env.NODE_ENV === "production",
+		sameSite: "Lax",
+		path: "/",
+		maxAge: REFRESH_TOKEN_EXPIRY,
+	});
+
+	return c.json({ success: true }, 200);
 });

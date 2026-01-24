@@ -16,8 +16,8 @@ export interface DecodedJWT {
 	signature: string;
 }
 
-const ACCESS_TOKEN_TTL_SECONDS = 60 * 60; // 1 hour
-const REFRESH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
+export const ACCESS_TOKEN_EXPIRY = 60 * 60; // 1 hour
+export const REFRESH_TOKEN_EXPIRY = 60 * 60 * 24 * 30; // 30 days
 
 /**
  * Base64url encode a buffer or string
@@ -110,7 +110,7 @@ export function createAccessToken(
 		sub: userId,
 		email,
 		iat: now,
-		exp: now + ACCESS_TOKEN_TTL_SECONDS,
+		exp: now + ACCESS_TOKEN_EXPIRY,
 		type: "access",
 	};
 	return createJWT(payload, secret);
@@ -130,7 +130,7 @@ export function createRefreshToken(
 		sub: userId,
 		email,
 		iat: now,
-		exp: now + REFRESH_TOKEN_TTL_SECONDS,
+		exp: now + REFRESH_TOKEN_EXPIRY,
 		type: "refresh",
 	};
 
@@ -146,7 +146,7 @@ export function createRefreshToken(
 	return {
 		token,
 		tokenId,
-		expiresAt: new Date((now + REFRESH_TOKEN_TTL_SECONDS) * 1000),
+		expiresAt: new Date((now + REFRESH_TOKEN_EXPIRY) * 1000),
 	};
 }
 

@@ -40,12 +40,12 @@ export function SignUpForm({
 			setIsSubmitting(true);
 
 			try {
-				const result = await signUp(
+				const user = await signUp(
 					email,
 					password,
 					fields.length > 0 ? metadata : undefined,
 				);
-				onSuccess?.(result.user);
+				onSuccess?.(user);
 				if (redirectTo && typeof window !== "undefined") {
 					window.location.href = redirectTo;
 				}

@@ -26,8 +26,8 @@ export function SignInForm({
 			setIsSubmitting(true);
 
 			try {
-				const result = await signIn(email, password);
-				onSuccess?.(result.user);
+				const user = await signIn(email, password);
+				onSuccess?.(user);
 				if (redirectTo && typeof window !== "undefined") {
 					window.location.href = redirectTo;
 				}

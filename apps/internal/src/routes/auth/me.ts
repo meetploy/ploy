@@ -1,4 +1,5 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
@@ -65,13 +66,22 @@ meRoutes.openapi(meRoute, async (c) => {
 	const jwtSecret = headers["x-ploy-auth-secret"];
 	const authHeader = headers.authorization;
 
-	if (!authHeader || !authHeader.startsWith("Bearer ")) {
+	// Try cookie first, then fall back to Authorization header
+	const cookieToken = getCookie(c, "ploy_access_token");
+	let token: string | undefined;
+
+	if (cookieToken) {
+		token = cookieToken;
+	} else if (authHeader && authHeader.startsWith("Bearer ")) {
+		token = authHeader.slice(7);
+	}
+
+	if (!token) {
 		throw new HTTPException(401, {
-			message: "Missing or invalid authorization header",
+			message: "Missing authentication",
 		});
 	}
 
-	const token = authHeader.slice(7);
 	const payload = verifyAccessToken(token, jwtSecret);
 	if (!payload) {
 		throw new HTTPException(401, {

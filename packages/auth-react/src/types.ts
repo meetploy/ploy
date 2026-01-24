@@ -10,36 +10,18 @@ export interface PloyUser {
 }
 
 /**
- * Auth response containing user and tokens.
- */
-export interface AuthResponse {
-	user: PloyUser;
-	accessToken: string;
-	refreshToken: string;
-}
-
-/**
- * Token refresh response.
- */
-export interface RefreshResponse {
-	accessToken: string;
-	refreshToken: string;
-}
-
-/**
  * Auth context value.
  */
 export interface AuthContextValue {
 	user: PloyUser | null;
 	isLoading: boolean;
 	isAuthenticated: boolean;
-	accessToken: string | null;
 	signUp: (
 		email: string,
 		password: string,
 		metadata?: Record<string, unknown>,
-	) => Promise<AuthResponse>;
-	signIn: (email: string, password: string) => Promise<AuthResponse>;
+	) => Promise<PloyUser>;
+	signIn: (email: string, password: string) => Promise<PloyUser>;
 	signOut: () => Promise<void>;
 	refreshSession: () => Promise<void>;
 }
