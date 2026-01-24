@@ -36,6 +36,16 @@ export {
 
 export { Skeleton } from "./components/ui/skeleton";
 
+export { Dropdown } from "./components/ui/dropdown";
+export type {
+	DropdownProps,
+	DropdownItem,
+	DropdownSeparator,
+	DropdownLabel,
+	DropdownActionItem,
+	DropdownOption,
+} from "./components/ui/dropdown";
+
 // SQL Results (SqlCodeMirror is in separate entry point to avoid bundling CodeMirror in all consumers)
 export { SqlResultsTable } from "./components/sql-results-table";
 export type {

@@ -75,6 +75,10 @@ export interface LogsViewerProps {
 	summaryFields?: SummaryField[];
 	/** Whether to show wall time after the message (for HTTP logs) */
 	showWallTime?: boolean;
+	/** Optional title for the header */
+	title?: string;
+	/** Whether to show the header */
+	showHeader?: boolean;
 }
 
 // ============================================================================
@@ -83,22 +87,22 @@ export interface LogsViewerProps {
 
 const ANSI_COLORS: Record<string, string> = {
 	// Foreground colors
-	"30": "text-gray-900",
-	"31": "text-red-500",
-	"32": "text-green-500",
-	"33": "text-yellow-500",
-	"34": "text-blue-500",
-	"35": "text-purple-500",
-	"36": "text-cyan-500",
-	"37": "text-gray-300",
-	"90": "text-gray-500",
-	"91": "text-red-400",
-	"92": "text-green-400",
-	"93": "text-yellow-400",
-	"94": "text-blue-400",
-	"95": "text-purple-400",
-	"96": "text-cyan-400",
-	"97": "text-white",
+	"30": "text-gray-900 dark:text-gray-900",
+	"31": "text-red-600 dark:text-red-500",
+	"32": "text-green-600 dark:text-green-500",
+	"33": "text-yellow-600 dark:text-yellow-500",
+	"34": "text-blue-600 dark:text-blue-500",
+	"35": "text-purple-600 dark:text-purple-500",
+	"36": "text-cyan-600 dark:text-cyan-500",
+	"37": "text-gray-700 dark:text-gray-300",
+	"90": "text-gray-500 dark:text-gray-500",
+	"91": "text-red-500 dark:text-red-400",
+	"92": "text-green-500 dark:text-green-400",
+	"93": "text-yellow-500 dark:text-yellow-400",
+	"94": "text-blue-500 dark:text-blue-400",
+	"95": "text-purple-500 dark:text-purple-400",
+	"96": "text-cyan-500 dark:text-cyan-400",
+	"97": "text-gray-900 dark:text-white",
 	// Background colors
 	"40": "bg-gray-900",
 	"41": "bg-red-500",
@@ -255,15 +259,15 @@ function formatMessage(logMessage?: UnifiedLogMessage): string {
 function getLevelColor(level: LogLevel): string {
 	switch (level) {
 		case "error":
-			return "text-red-400";
+			return "text-red-500 dark:text-red-400";
 		case "warning":
 		case "warn":
-			return "text-yellow-400";
+			return "text-yellow-600 dark:text-yellow-400";
 		case "info":
 		case "log":
 		case "debug":
 		default:
-			return "text-gray-300";
+			return "text-gray-600 dark:text-gray-300";
 	}
 }
 
@@ -276,15 +280,15 @@ function getHttpStatusColor(statusCode: number | null | undefined): string {
 		return "text-gray-400";
 	}
 	if (statusCode >= 500) {
-		return "text-red-400";
+		return "text-red-500 dark:text-red-400";
 	}
 	if (statusCode >= 400) {
-		return "text-red-400";
+		return "text-red-500 dark:text-red-400";
 	}
 	if (statusCode >= 300) {
-		return "text-yellow-400";
+		return "text-yellow-600 dark:text-yellow-400";
 	}
-	return "text-green-400";
+	return "text-green-600 dark:text-green-400";
 }
 
 /** Summary field for HTTP status code */
@@ -301,7 +305,7 @@ export const httpStatusField: SummaryField = {
 export const httpMethodField: SummaryField = {
 	key: "http-method",
 	width: "w-12",
-	color: "text-blue-400",
+	color: "text-blue-600 dark:text-blue-400",
 	getValue: (log) => log.message?.http?.method,
 };
 
@@ -309,7 +313,7 @@ export const httpMethodField: SummaryField = {
 export const buildCommandField: SummaryField = {
 	key: "build-command",
 	width: "w-40",
-	color: "text-blue-400",
+	color: "text-blue-600 dark:text-blue-400",
 	getValue: (log) => log.command,
 	format: (value) => (value ? `[${value}]` : ""),
 };
@@ -318,19 +322,34 @@ export const buildCommandField: SummaryField = {
 export const requestUrlField: SummaryField = {
 	key: "request-url",
 	width: "w-48",
-	color: "text-blue-400",
+	color: "text-blue-600 dark:text-blue-400",
 	getValue: (log) => log.requestUrl,
 };
+
+// ============================================================================
+// Glass Container Styles
+// ============================================================================
+
+const glassContainerStyles = cn(
+	"relative overflow-hidden",
+	"dark:bg-[#1a1a1a] bg-white",
+	"border dark:border-white/[0.08] border-gray-200",
+	"backdrop-blur-xl",
+	"rounded-2xl",
+	"dark:shadow-[0_8px_32px_rgba(0,0,0,0.4)] shadow-[0_2px_8px_rgba(0,0,0,0.04)]",
+);
 
 export function LogsViewer({
 	logs,
 	isLoading = false,
 	autoScroll = true,
 	emptyMessage = "No logs available",
-	className = "max-h-[250px]",
+	className = "h-[400px]",
 	parseAnsi = false,
 	summaryFields = [],
 	showWallTime = false,
+	title,
+	showHeader = true,
 }: LogsViewerProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
 
@@ -359,7 +378,7 @@ export function LogsViewer({
 
 			const colorClass = field.getColor
 				? field.getColor(value)
-				: field.color || "text-gray-300";
+				: field.color || "text-gray-600 dark:text-gray-300";
 
 			return (
 				<span
@@ -380,9 +399,19 @@ export function LogsViewer({
 			const wallTime = log.message?.http?.wallTime;
 
 			return (
-				<div key={log.id} className="text-xs font-mono flex gap-3">
+				<div
+					key={log.id}
+					className={cn(
+						"flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4",
+						"py-1.5 px-3 rounded-lg",
+						"font-mono text-xs sm:text-sm leading-relaxed",
+						"transition-colors duration-150",
+						"hover:dark:bg-white/[0.02] hover:bg-gray-50",
+						"border-b border-transparent hover:border-gray-100 dark:hover:border-white/[0.02]",
+					)}
+				>
 					{/* Timestamp */}
-					<span className="text-gray-500 shrink-0 w-32">
+					<span className="text-gray-500 dark:text-gray-500 shrink-0 w-24 select-none">
 						{formatTimestamp(log)}
 					</span>
 
@@ -392,8 +421,10 @@ export function LogsViewer({
 					{/* Message */}
 					<span
 						className={cn(
-							"break-all",
-							isHttpLog ? "text-gray-300" : getLevelColor(log.level),
+							"flex-1 break-all whitespace-pre-wrap",
+							isHttpLog
+								? "text-gray-700 dark:text-gray-300"
+								: getLevelColor(log.level),
 						)}
 					>
 						{parseAnsi ? <AnsiText>{messageText}</AnsiText> : messageText}
@@ -401,7 +432,7 @@ export function LogsViewer({
 
 					{/* Wall Time (optional, typically for HTTP logs) */}
 					{showWallTime && wallTime !== null && wallTime !== undefined && (
-						<span className="text-purple-400 shrink-0 ml-auto">
+						<span className="text-purple-600 dark:text-purple-400 shrink-0 ml-auto tabular-nums">
 							{wallTime.toFixed(2)}ms
 						</span>
 					)}
@@ -417,41 +448,71 @@ export function LogsViewer({
 		],
 	);
 
-	if (isLoading && logs.length === 0) {
-		return (
-			<div
-				className={cn(
-					"bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto overflow-y-auto",
-					className,
-				)}
-			>
-				<div className="text-sm text-gray-400">Loading logs...</div>
-			</div>
-		);
-	}
+	const content = useMemo(() => {
+		if (isLoading && logs.length === 0) {
+			return (
+				<div className="flex items-center justify-center h-full">
+					<div className="text-sm text-gray-500 dark:text-gray-400">
+						Loading logs...
+					</div>
+				</div>
+			);
+		}
 
-	if (logs.length === 0) {
-		return (
-			<div
-				className={cn(
-					"bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto overflow-y-auto",
-					className,
-				)}
-			>
-				<div className="text-sm text-gray-400">{emptyMessage}</div>
-			</div>
-		);
-	}
+		if (logs.length === 0) {
+			return (
+				<div className="flex items-center justify-center h-full">
+					<div className="text-sm text-gray-500 dark:text-gray-400">
+						{emptyMessage}
+					</div>
+				</div>
+			);
+		}
+
+		return <div className="space-y-0.5 p-3">{logs.map(renderLogEntry)}</div>;
+	}, [isLoading, logs, emptyMessage, renderLogEntry]);
 
 	return (
-		<div
-			ref={containerRef}
-			className={cn(
-				"bg-gray-900 dark:bg-gray-950 rounded-lg p-4 overflow-x-auto overflow-y-auto",
-				className,
+		<div className={cn(glassContainerStyles, "flex flex-col", className)}>
+			{/* Gradient overlay - dark mode */}
+			<div
+				className="absolute inset-0 pointer-events-none dark:block hidden"
+				style={{
+					background:
+						"radial-gradient(circle at top left, rgba(255, 255, 255, 0.08) 0%, transparent 50%)",
+				}}
+			/>
+			{/* Gradient overlay - light mode */}
+			<div
+				className="absolute inset-0 pointer-events-none block dark:hidden"
+				style={{
+					background:
+						"radial-gradient(circle at top left, rgba(0, 0, 0, 0.06) 0%, transparent 50%)",
+				}}
+			/>
+
+			{/* Header */}
+			{showHeader && (
+				<div className="relative z-10 px-6 py-4 border-b dark:border-white/[0.08] border-gray-200 dark:bg-white/[0.02] bg-gray-50/50">
+					<h2 className="font-semibold text-sm tracking-wide text-gray-900 dark:text-white">
+						{title ?? "Logs"}
+						<span className="text-gray-500 dark:text-gray-500 ml-2 font-normal">
+							({logs.length})
+						</span>
+					</h2>
+				</div>
 			)}
-		>
-			<div className="space-y-1">{logs.map(renderLogEntry)}</div>
+
+			{/* Content */}
+			<div
+				ref={containerRef}
+				className={cn(
+					"relative z-10 flex-1 overflow-y-auto overflow-x-auto",
+					"scrollbar-thin scrollbar-thumb-gray-300 dark:scrollbar-thumb-white/10 scrollbar-track-transparent",
+				)}
+			>
+				{content}
+			</div>
 		</div>
 	);
 }

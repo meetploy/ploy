@@ -29,6 +29,10 @@ const meta: Meta<typeof LogsViewer> = {
 			control: "boolean",
 			description: "Whether to auto-scroll to the bottom when new logs appear",
 		},
+		showHeader: {
+			control: "boolean",
+			description: "Whether to show the header with title and count",
+		},
 	},
 };
 
@@ -172,12 +176,49 @@ const requestLogs: LogEntry[] = [
 	},
 ];
 
+// Generate more realistic runtime logs
+const runtimeLogs: LogEntry[] = [];
+for (let i = 91; i <= 100; i++) {
+	runtimeLogs.push({
+		id: `log-${i}-1`,
+		timestamp: new Date().toISOString(),
+		level: "info",
+		requestUrl: "http://testdb-370.ploy.io...",
+		message: { message: `Batch ${i}: executing 10 statements...` },
+	});
+	runtimeLogs.push({
+		id: `log-${i}-2`,
+		timestamp: new Date().toISOString(),
+		level: "info",
+		requestUrl: "http://testdb-370.ploy.io...",
+		message: { message: `Batch ${i}: got 0 results` },
+	});
+	runtimeLogs.push({
+		id: `log-${i}-3`,
+		timestamp: new Date().toISOString(),
+		level: "error",
+		requestUrl: "http://testdb-370.ploy.io...",
+		message: { message: `Batch ${i}: db.batch returned empty or null results` },
+	});
+}
+runtimeLogs.push({
+	id: "log-final",
+	timestamp: new Date().toISOString(),
+	level: "info",
+	requestUrl: "http://testdb-370.ploy.io...",
+	message: {
+		message: "Bulk insert complete: expected 1000, actually wrote 0 rows",
+	},
+});
+
 export const BuildLogs: Story = {
 	args: {
 		logs: buildLogs,
 		parseAnsi: true,
 		summaryFields: [buildCommandField],
 		emptyMessage: "No build logs available",
+		title: "Build Logs",
+		className: "h-[350px]",
 	},
 };
 
@@ -186,6 +227,8 @@ export const LiveLogs: Story = {
 		logs: liveLogs,
 		summaryFields: [requestUrlField],
 		emptyMessage: "No runtime logs yet",
+		title: "Runtime Logs",
+		className: "h-[350px]",
 	},
 };
 
@@ -195,6 +238,18 @@ export const RequestLogs: Story = {
 		summaryFields: [httpStatusField, httpMethodField],
 		showWallTime: true,
 		emptyMessage: "No requests yet",
+		title: "Request Logs",
+		className: "h-[350px]",
+	},
+};
+
+export const RuntimeLogsScrollable: Story = {
+	args: {
+		logs: runtimeLogs,
+		summaryFields: [requestUrlField],
+		emptyMessage: "No runtime logs yet",
+		title: "Runtime Logs",
+		className: "h-[500px]",
 	},
 };
 
@@ -202,6 +257,8 @@ export const Loading: Story = {
 	args: {
 		logs: [],
 		isLoading: true,
+		title: "Logs",
+		className: "h-[300px]",
 	},
 };
 
@@ -209,7 +266,43 @@ export const Empty: Story = {
 	args: {
 		logs: [],
 		emptyMessage: "No logs to display",
+		title: "Logs",
+		className: "h-[300px]",
 	},
+};
+
+export const NoHeader: Story = {
+	args: {
+		logs: liveLogs,
+		summaryFields: [requestUrlField],
+		showHeader: false,
+		className: "h-[300px]",
+	},
+};
+
+export const LightAndDark: Story = {
+	render: () => (
+		<div className="flex gap-8">
+			<div className="flex-1 p-6 rounded-xl bg-gray-100">
+				<p className="text-sm text-gray-600 mb-4 font-medium">Light Mode</p>
+				<LogsViewer
+					logs={runtimeLogs.slice(0, 12)}
+					summaryFields={[requestUrlField]}
+					title="Runtime Logs"
+					className="h-[400px]"
+				/>
+			</div>
+			<div className="flex-1 dark p-6 rounded-xl bg-[#0a0a0a]">
+				<p className="text-sm text-gray-400 mb-4 font-medium">Dark Mode</p>
+				<LogsViewer
+					logs={runtimeLogs.slice(0, 12)}
+					summaryFields={[requestUrlField]}
+					title="Runtime Logs"
+					className="h-[400px]"
+				/>
+			</div>
+		</div>
+	),
 };
 
 export const PayloadFallback: Story = {
@@ -245,5 +338,7 @@ export const PayloadFallback: Story = {
 			},
 		],
 		emptyMessage: "No logs",
+		title: "Payload Logs",
+		className: "h-[300px]",
 	},
 };
