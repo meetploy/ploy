@@ -48,15 +48,33 @@ function Badge({
 
 interface TagProps extends React.ComponentProps<"div"> {
 	icon?: React.ReactNode;
-	variant?: "default" | "success" | "error" | "warning" | "purple";
+	variant?:
+		| "default"
+		| "success"
+		| "error"
+		| "warning"
+		| "purple"
+		| "blue"
+		| "orange"
+		| "emerald";
 }
 
 const tagVariantStyles = {
-	default: "dark:text-gray-400 text-gray-600",
-	success: "text-green-500 dark:text-green-400",
-	error: "text-red-500 dark:text-red-400",
-	warning: "text-yellow-500 dark:text-yellow-400",
-	purple: "text-purple-500 dark:text-purple-400",
+	default:
+		"dark:text-gray-400 text-gray-600 dark:bg-gray-500/10 bg-gray-100 border-gray-200 dark:border-gray-500/20",
+	success:
+		"text-green-600 dark:text-green-400 dark:bg-green-500/10 bg-green-50 border-green-200 dark:border-green-500/20",
+	error:
+		"text-red-600 dark:text-red-400 dark:bg-red-500/10 bg-red-50 border-red-200 dark:border-red-500/20",
+	warning:
+		"text-yellow-600 dark:text-yellow-400 dark:bg-yellow-500/10 bg-yellow-50 border-yellow-200 dark:border-yellow-500/20",
+	purple:
+		"text-purple-600 dark:text-purple-400 dark:bg-purple-500/10 bg-purple-50 border-purple-200 dark:border-purple-500/20",
+	blue: "text-blue-600 dark:text-blue-400 dark:bg-blue-500/10 bg-blue-50 border-blue-200 dark:border-blue-500/20",
+	orange:
+		"text-orange-600 dark:text-orange-400 dark:bg-orange-500/10 bg-orange-50 border-orange-200 dark:border-orange-500/20",
+	emerald:
+		"text-emerald-600 dark:text-emerald-400 dark:bg-emerald-500/10 bg-emerald-50 border-emerald-200 dark:border-emerald-500/20",
 };
 
 function Tag({
@@ -70,15 +88,10 @@ function Tag({
 		<GlassContainer
 			rounded="lg"
 			shadow="sm"
-			className={cn("inline-block", className)}
+			className={cn("inline-block", tagVariantStyles[variant], className)}
 			{...props}
 		>
-			<div
-				className={cn(
-					"flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium",
-					tagVariantStyles[variant],
-				)}
-			>
+			<div className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium">
 				{icon && <span className="flex-shrink-0 [&>svg]:size-3">{icon}</span>}
 				<span className="leading-none">{children}</span>
 			</div>

@@ -2,7 +2,7 @@
 
 import { formatDistanceToNow } from "date-fns";
 import {
-	CheckCircle2,
+	Check,
 	ChevronDown,
 	Clock,
 	Eye,
@@ -14,7 +14,7 @@ import {
 	Plus,
 	RotateCw,
 	Undo2,
-	XCircle,
+	X,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -33,7 +33,7 @@ import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 import { formatLogDateTime } from "@/lib/utils";
 
-import { GlassContainer } from "@meetploy/storybook";
+import { GlassContainer, Tag } from "@meetploy/storybook";
 
 type StatusType =
 	| "pending"
@@ -47,88 +47,55 @@ type StatusType =
 const statusConfig: Record<
 	StatusType,
 	{
-		icon: React.ComponentType<{ className?: string }>;
+		icon: React.ReactNode;
 		label: string;
-		colors: string;
+		variant:
+			| "default"
+			| "success"
+			| "error"
+			| "warning"
+			| "purple"
+			| "blue"
+			| "orange"
+			| "emerald";
 	}
 > = {
 	pending: {
-		icon: Loader2,
+		icon: <Loader2 className="animate-spin" />,
 		label: "Pending",
-		colors:
-			"dark:bg-gray-500/10 bg-gray-50 dark:text-gray-400 text-gray-600 border-gray-200 dark:border-gray-500/20",
+		variant: "default",
 	},
 	syncing: {
-		icon: Loader2,
+		icon: <Loader2 className="animate-spin" />,
 		label: "Syncing",
-		colors:
-			"dark:bg-blue-500/10 bg-blue-50 dark:text-blue-400 text-blue-600 border-blue-200 dark:border-blue-500/20",
+		variant: "blue",
 	},
 	building: {
-		icon: Loader2,
+		icon: <Loader2 className="animate-spin" />,
 		label: "Building",
-		colors:
-			"dark:bg-blue-500/10 bg-blue-50 dark:text-blue-400 text-blue-600 border-blue-200 dark:border-blue-500/20",
+		variant: "blue",
 	},
 	uploading: {
-		icon: Loader2,
+		icon: <Loader2 className="animate-spin" />,
 		label: "Uploading",
-		colors:
-			"dark:bg-blue-500/10 bg-blue-50 dark:text-blue-400 text-blue-600 border-blue-200 dark:border-blue-500/20",
+		variant: "blue",
 	},
 	success: {
-		icon: CheckCircle2,
+		icon: <Check />,
 		label: "Success",
-		colors:
-			"dark:bg-green-500/10 bg-green-50 dark:text-green-400 text-green-600 border-green-200 dark:border-green-500/20",
+		variant: "success",
 	},
 	failure: {
-		icon: XCircle,
+		icon: <X />,
 		label: "Failed",
-		colors:
-			"dark:bg-red-500/10 bg-red-50 dark:text-red-400 text-red-600 border-red-200 dark:border-red-500/20",
+		variant: "error",
 	},
 	timeout: {
-		icon: Clock,
+		icon: <Clock />,
 		label: "Timeout",
-		colors:
-			"dark:bg-orange-500/10 bg-orange-50 dark:text-orange-400 text-orange-600 border-orange-200 dark:border-orange-500/20",
+		variant: "orange",
 	},
 };
-
-function StatusBadge({ status }: { status: StatusType }) {
-	const config = statusConfig[status] || statusConfig.pending;
-	const Icon = config.icon;
-	const isAnimated = ["pending", "syncing", "building", "uploading"].includes(
-		status,
-	);
-
-	return (
-		<GlassContainer
-			rounded="lg"
-			shadow="sm"
-			className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 ${config.colors}`}
-		>
-			<Icon
-				className={`w-3 h-3 flex-shrink-0 ${isAnimated ? "animate-spin" : ""}`}
-			/>
-			<span className="text-xs font-medium leading-none">{config.label}</span>
-		</GlassContainer>
-	);
-}
-
-function ProductionBadge() {
-	return (
-		<GlassContainer
-			rounded="lg"
-			shadow="sm"
-			className="inline-flex items-center gap-1.5 px-2.5 py-1.5 dark:bg-emerald-500/10 bg-emerald-50 dark:text-emerald-400 text-emerald-600 border-emerald-200 dark:border-emerald-500/20"
-		>
-			<Globe className="w-3 h-3 flex-shrink-0" />
-			<span className="text-xs font-medium leading-none">Production</span>
-		</GlassContainer>
-	);
-}
 
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
@@ -412,8 +379,23 @@ export default function DeploymentsPage() {
 									<div className="flex-1 min-w-0 space-y-3">
 										{/* Header Row: Badges & Metadata */}
 										<div className="flex flex-wrap items-center gap-3">
-											<StatusBadge status={deployment.status as StatusType} />
-											{isCurrent && <ProductionBadge />}
+											<Tag
+												icon={
+													statusConfig[deployment.status as StatusType]?.icon
+												}
+												variant={
+													statusConfig[deployment.status as StatusType]
+														?.variant || "default"
+												}
+											>
+												{statusConfig[deployment.status as StatusType]?.label ||
+													deployment.status}
+											</Tag>
+											{isCurrent && (
+												<Tag icon={<Globe />} variant="emerald">
+													Production
+												</Tag>
+											)}
 
 											<div className="flex items-center gap-3 text-sm text-muted-foreground ml-1">
 												<span className="flex items-center gap-1">
@@ -462,15 +444,12 @@ export default function DeploymentsPage() {
 													className="inline-flex"
 													onClick={(e) => e.stopPropagation()}
 												>
-													<GlassContainer
-														rounded="lg"
-														shadow="sm"
-														className="inline-flex items-center gap-1.5 px-2.5 py-1.5 dark:bg-purple-500/10 bg-purple-50 dark:text-purple-400 text-purple-600 border-purple-200 dark:border-purple-500/20 hover:dark:bg-purple-500/20 hover:bg-purple-100 transition-colors"
+													<Tag
+														variant="purple"
+														className="hover:dark:bg-purple-500/20 hover:bg-purple-100 transition-colors"
 													>
-														<span className="text-xs font-medium leading-none">
-															PR #{deployment.prNumber}
-														</span>
-													</GlassContainer>
+														PR #{deployment.prNumber}
+													</Tag>
 												</a>
 											)}
 										</div>
