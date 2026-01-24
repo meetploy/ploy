@@ -9,13 +9,6 @@ import {
 	QueueMessagesTable,
 	QueuesEmptyState,
 } from "@/components/queues";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@/lib/components/select";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
@@ -24,6 +17,11 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
 } from "@meetploy/storybook";
 
 interface QueueInfo {

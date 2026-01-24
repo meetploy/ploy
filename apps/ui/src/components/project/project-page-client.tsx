@@ -10,15 +10,14 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
-import { Tag } from "@/lib/components/badge";
-import { Button } from "@/lib/components/button";
-
 import {
+	Button,
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
+	Tag,
 } from "@meetploy/storybook";
 
 import type { Project, Repository } from "@/lib/types";

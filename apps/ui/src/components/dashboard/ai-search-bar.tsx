@@ -22,13 +22,19 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useDashboardNavigation } from "@/hooks/useDashboardNavigation";
-import { Button } from "@/lib/components/button";
-import { Dialog, DialogOverlay, DialogPortal } from "@/lib/components/dialog";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
-import { cn } from "@/lib/utils";
 
-import { GlassContainer, Input, ScrollArea } from "@meetploy/storybook";
+import {
+	Button,
+	cn,
+	Dialog,
+	DialogOverlay,
+	DialogPortal,
+	GlassContainer,
+	Input,
+	ScrollArea,
+} from "@meetploy/storybook";
 
 import {
 	AIToolCallsCollapsible,

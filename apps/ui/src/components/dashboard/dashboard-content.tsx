@@ -20,13 +20,15 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
-import { Alert, AlertDescription, AlertTitle } from "@/lib/components/alert";
-import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
 
 import {
+	Alert,
+	AlertDescription,
+	AlertTitle,
+	Button,
 	Card,
 	CardContent,
 	CardDescription,

@@ -4,16 +4,6 @@ import { ChevronUp, Settings, User2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 
-import { useUser } from "@/hooks/useUser";
-import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
-import { useAuth } from "@/lib/auth-client";
-import { Tag } from "@/lib/components/badge";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
-} from "@/lib/components/dropdown-menu";
 import {
 	Sidebar,
 	SidebarContent,
@@ -24,7 +14,18 @@ import {
 	SidebarMenu,
 	SidebarMenuButton,
 	SidebarMenuItem,
-} from "@/lib/components/sidebar";
+} from "@/components/ui/sidebar";
+import { useUser } from "@/hooks/useUser";
+import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
+import { useAuth } from "@/lib/auth-client";
+
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+	Tag,
+} from "@meetploy/storybook";
 
 // Menu items.
 const items = [

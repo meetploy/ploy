@@ -3,19 +3,20 @@
 import { Loader2, Rocket, GitCommit, GitBranch, Tag, Link } from "lucide-react";
 import { useMemo, useState } from "react";
 
-import { Button } from "@/lib/components/button";
+import { toast } from "@/components/ui/use-toast";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Button,
 	Dialog,
 	DialogContent,
 	DialogDescription,
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
-} from "@/lib/components/dialog";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import { toast } from "@/lib/components/use-toast";
-import { useApi } from "@/lib/fetch-client";
+	Input,
+	Label,
+} from "@meetploy/storybook";
 
 interface CreateDeploymentDialogProps {
 	isOpen: boolean;

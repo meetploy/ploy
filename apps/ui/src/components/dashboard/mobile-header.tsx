@@ -3,8 +3,8 @@
 import Link from "next/link";
 
 import { ModeToggle } from "@/components/mode-toggle";
+import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useDashboardNavigation } from "@/hooks/useDashboardNavigation";
-import { SidebarTrigger } from "@/lib/components/sidebar";
 import Logo from "@/lib/icons/Logo";
 
 export function MobileHeader() {

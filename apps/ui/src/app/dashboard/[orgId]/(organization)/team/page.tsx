@@ -12,10 +12,21 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { Avatar, AvatarFallback, AvatarImage } from "@/lib/components/avatar";
-import { Tag } from "@/lib/components/badge";
-import { Button } from "@/lib/components/button";
+import { toast } from "@/components/ui/use-toast";
+import { useAppConfig } from "@/lib/config";
+import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Avatar,
+	AvatarFallback,
+	AvatarImage,
+	Button,
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -23,41 +34,24 @@ import {
 	DialogHeader,
 	DialogTitle,
 	DialogTrigger,
-} from "@/lib/components/dialog";
-import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
-} from "@/lib/components/dropdown-menu";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import {
+	Input,
+	Label,
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-} from "@/lib/components/select";
-import {
 	Table,
 	TableBody,
 	TableCell,
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/lib/components/table";
-import { toast } from "@/lib/components/use-toast";
-import { useAppConfig } from "@/lib/config";
-import { useDashboardContext } from "@/lib/dashboard-context";
-import { useApi } from "@/lib/fetch-client";
-
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
+	Tag,
 } from "@meetploy/storybook";
 
 type Role = "owner" | "admin" | "developer" | "viewer";

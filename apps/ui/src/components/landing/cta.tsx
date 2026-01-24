@@ -1,7 +1,8 @@
 "use client";
 import { AuthLink } from "@/components/shared/auth-link";
-import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
+
+import { Button } from "@meetploy/storybook";
 
 export default function CallToAction() {
 	const config = useAppConfig();

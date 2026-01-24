@@ -4,21 +4,21 @@ import { useState } from "react";
 
 import { createAddPasskeyFunction } from "@/components/passkeys/add-passkey";
 import { PasskeyList } from "@/components/passkeys/passkey-list";
+import { toast } from "@/components/ui/use-toast";
 import { useUpdatePassword } from "@/hooks/useUser";
 import { useAuthClient } from "@/lib/auth-client";
-import { Button } from "@/lib/components/button";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import { Separator } from "@/lib/components/separator";
-import { toast } from "@/lib/components/use-toast";
 
 import {
+	Button,
 	Card,
 	CardContent,
 	CardDescription,
 	CardFooter,
 	CardHeader,
 	CardTitle,
+	Input,
+	Label,
+	Separator,
 } from "@meetploy/storybook";
 
 export default function SecurityPage() {

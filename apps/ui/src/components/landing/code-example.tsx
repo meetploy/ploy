@@ -5,9 +5,10 @@ import { useTheme } from "next-themes";
 import { Highlight, themes } from "prism-react-renderer";
 import { useState, useEffect } from "react";
 
-import { Button } from "@/lib/components/button";
-import { toast } from "@/lib/components/use-toast";
+import { toast } from "@/components/ui/use-toast";
 import { cn } from "@/lib/utils";
+
+import { Button } from "@meetploy/storybook";
 
 import type { Language } from "prism-react-renderer";
 import type { CSSProperties } from "react";

@@ -5,6 +5,12 @@ on:
     branches:
       - main
 
+permissions:
+  id-token: write # Required for npm OIDC
+  contents: write # Required for semantic-release to create tags and releases
+  issues: write # Required for semantic-release to comment on issues
+  pull-requests: write # Required for semantic-release to comment on PRs
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -13,47 +19,63 @@ jobs:
         uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Collect versions
+
+      - name: Get versions from .tool-versions
+        id: versions
         run: |
-          echo "nodejs_version=$(cat .tool-versions | grep 'nodejs' | cut -d ' ' -f 2)" >> "$GITHUB_ENV"
-          echo "pnpm_version=$(cat .tool-versions | grep 'pnpm' | cut -d ' ' -f 2)" >> "$GITHUB_ENV"
-      - uses: pnpm/action-setup@v4
+          if [ ! -f .tool-versions ]; then
+            echo "Error: .tool-versions file not found"
+            exit 1
+          fi
+          NODE_VERSION=$(grep nodejs .tool-versions | awk '{print $2}')
+          PNPM_VERSION=$(grep pnpm .tool-versions | awk '{print $2}')
+          echo "node-version=${NODE_VERSION}" >> $GITHUB_OUTPUT
+          echo "pnpm-version=${PNPM_VERSION}" >> $GITHUB_OUTPUT
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
         with:
-          version: ${{ env.pnpm_version }}
-      - uses: actions/setup-node@v5
+          version: ${{ steps.versions.outputs.pnpm-version }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.nodejs_version }}
+          node-version: ${{ steps.versions.outputs.node-version }}
           cache: pnpm
+          registry-url: https://registry.npmjs.org
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
       - name: Build
         run: pnpm build
+
       - name: Fix workspace deps
         run: |
           # replace workspace:* with * in all packages/*/package.json
           pnpm -r exec sed -i 's/"workspace:\*"/"\*"/g' "package.json"
+
       - name: Semantic Release (types)
         run: pnpm --filter @meetploy/types exec -- pnpm semantic-release
         env:
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+
       - name: Semantic Release (cli)
         run: pnpm --filter @meetploy/cli exec -- pnpm semantic-release
         env:
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+
       - name: Semantic Release (emulator)
         run: pnpm --filter @meetploy/emulator exec -- pnpm semantic-release
         env:
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+
       - name: Semantic Release (start)
         run: pnpm --filter @meetploy/start exec -- pnpm semantic-release
         env:
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+
       - name: Semantic Release (nextjs)
         run: pnpm --filter @meetploy/nextjs exec -- pnpm semantic-release
         env:
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}

@@ -3,6 +3,8 @@
 import { CheckCircle, Clock, Loader2, RotateCcw, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useApi } from "@/lib/fetch-client";
+
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -12,18 +14,15 @@ import {
 	AlertDialogFooter,
 	AlertDialogHeader,
 	AlertDialogTitle,
-} from "@/lib/components/alert-dialog";
-import { Button } from "@/lib/components/button";
-import { Skeleton } from "@/lib/components/skeleton";
-import {
+	Button,
+	Skeleton,
 	Table,
 	TableBody,
 	TableCell,
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/lib/components/table";
-import { useApi } from "@/lib/fetch-client";
+} from "@meetploy/storybook";
 
 import { PitrRestoreDialog } from "./pitr-restore-dialog";
 

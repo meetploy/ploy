@@ -1,7 +1,7 @@
 import { DashboardLayoutClient } from "@/components/dashboard/dashboard-layout-client";
 import { LastUsedProjectTracker } from "@/components/dashboard/last-used-project-tracker";
 import { UserProvider } from "@/components/providers/user-provider";
-import { SidebarProvider } from "@/lib/components/sidebar";
+import { SidebarProvider } from "@/components/ui/sidebar";
 import { fetchServerData } from "@/lib/server-api";
 
 import type { User } from "@/lib/types";

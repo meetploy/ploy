@@ -23,30 +23,25 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { Tag } from "@/lib/components/badge";
-import { Button } from "@/lib/components/button";
 import {
+	Button,
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
 	Table,
 	TableBody,
 	TableCell,
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/lib/components/table";
-import {
 	Tabs,
 	TabsContent,
 	TabsList,
 	TabsTrigger,
-} from "@/lib/components/tabs";
-import { Textarea } from "@/lib/components/textarea";
-
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
+	Tag,
+	Textarea,
 } from "@meetploy/storybook";
 
 export function AutoDeploysDemo() {

@@ -1,7 +1,8 @@
 import Link from "next/link";
 
-import { Button } from "@/lib/components/button";
 import Logo from "@/lib/icons/Logo";
+
+import { Button } from "@meetploy/storybook";
 
 export const AppHeader = () => (
 	<header className="sticky top-0 z-50 bg-background/80 backdrop-blur-sm border-b border-border">

@@ -163,6 +163,16 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - No unnecessary code comments
 - NEVER edit v1.d.ts files in apps/ui, they are automatically generated via `cd apps/ui && pnpm generate`
 
+### Creating New Packages
+
+When adding a new package to the monorepo, copy these configuration files from an existing package (e.g., `packages/shared`):
+
+- `.prettierignore` - Prettier ignore patterns
+- `.lintstagedrc.json` - Lint-staged configuration
+- `eslint.config.mjs` - ESLint configuration
+
+This ensures consistent linting and formatting across all packages.
+
 ### Component Reuse and Extraction
 
 **NEVER introduce duplicate components.** Before creating any new component, utility, hook, or type:

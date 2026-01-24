@@ -3,13 +3,14 @@
 import { useState } from "react";
 
 import { QueueMetricsCards, QueueMessagesTable } from "@/components/queues";
+import { useApi } from "@/lib/fetch-client";
+
 import {
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
-} from "@/lib/components/select";
-import { useApi } from "@/lib/fetch-client";
+} from "@meetploy/storybook";
 
 interface QueueBinding {
 	id: string;

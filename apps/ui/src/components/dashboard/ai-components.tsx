@@ -17,15 +17,18 @@ import {
 import { useState } from "react";
 
 import { AnalyticsMetricCard } from "@/components/analytics";
-import { Tag } from "@/lib/components/badge";
+import { cn } from "@/lib/utils";
+
 import {
+	Card,
+	CardContent,
+	CardHeader,
+	CardTitle,
 	Collapsible,
 	CollapsibleContent,
 	CollapsibleTrigger,
-} from "@/lib/components/collapsible";
-import { cn } from "@/lib/utils";
-
-import { Card, CardContent, CardHeader, CardTitle } from "@meetploy/storybook";
+	Tag,
+} from "@meetploy/storybook";
 
 // Types for tool results
 interface AnalyticsData {

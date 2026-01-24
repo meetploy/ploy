@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState } from "react";
 
-import { Stepper } from "@/lib/components/stepper";
+import { Stepper } from "@/components/ui/stepper";
 import { useApi } from "@/lib/fetch-client";
 
 import { Card, CardContent } from "@meetploy/storybook";

@@ -3,24 +3,26 @@ import { Plus, Loader2, Settings, Github } from "lucide-react";
 import { useState } from "react";
 
 import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
+import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { useAuth } from "@/lib/auth-client";
-import { Button } from "@/lib/components/button";
+import { useAppConfig } from "@/lib/config";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Button,
 	Dialog,
 	DialogContent,
 	DialogDescription,
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
-} from "@/lib/components/dialog";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import { RadioGroup, RadioGroupItem } from "@/lib/components/radio-group";
-import { Separator } from "@/lib/components/separator";
-import { toast } from "@/lib/components/use-toast";
-import { useAppConfig } from "@/lib/config";
-import { useApi } from "@/lib/fetch-client";
+	Input,
+	Label,
+	RadioGroup,
+	RadioGroupItem,
+	Separator,
+} from "@meetploy/storybook";
 
 import type { TemplateType } from "@/components/repository/repository-selector";
 import type { Organization, Project } from "@/lib/types";

@@ -2,14 +2,15 @@ import { MoonIcon, SunIcon, ComputerIcon } from "lucide-react";
 import { useTheme } from "next-themes";
 
 import { useHasMounted } from "@/hooks/useHasMounted";
-import { Button } from "@/lib/components/button";
+import { cn } from "@/lib/utils";
+
 import {
+	Button,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
-} from "@/lib/components/dropdown-menu";
-import { cn } from "@/lib/utils";
+} from "@meetploy/storybook";
 
 export function ModeToggle({ className }: { className?: string }) {
 	const hasMounted = useHasMounted();

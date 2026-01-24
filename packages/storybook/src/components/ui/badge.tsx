@@ -86,13 +86,13 @@ function Tag({
 	return (
 		<div
 			className={cn(
-				"inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border",
+				"inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border [&_svg]:w-3 [&_svg]:h-3",
 				tagVariantStyles[variant],
 				className,
 			)}
 			{...props}
 		>
-			{icon && <span className="flex-shrink-0 [&>svg]:size-3">{icon}</span>}
+			{icon && <span className="flex-shrink-0">{icon}</span>}
 			<span className="leading-none">{children}</span>
 		</div>
 	);

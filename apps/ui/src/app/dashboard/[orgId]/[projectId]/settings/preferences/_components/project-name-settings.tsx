@@ -4,10 +4,9 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Button } from "@/lib/components/button";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
 import { useApi } from "@/lib/fetch-client";
+
+import { Button, Input, Label } from "@meetploy/storybook";
 
 interface ProjectNameSettingsProps {
 	projectId: string;

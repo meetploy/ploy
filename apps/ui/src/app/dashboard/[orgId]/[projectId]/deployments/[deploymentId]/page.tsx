@@ -32,12 +32,11 @@ import {
 	requestUrlField,
 	type LogEntry,
 } from "@/components/logs-viewer";
-import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
 
-import { Card, GlassContainer, Tag, Time } from "@meetploy/storybook";
+import { Button, Card, GlassContainer, Tag, Time } from "@meetploy/storybook";
 
 type TimeRange = "1m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
 

@@ -1,19 +1,18 @@
 "use client";
 
 import { useDatabaseQueryParams } from "@/hooks/use-database-query-params";
+
 import {
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-} from "@/lib/components/select";
-import {
 	Tabs,
 	TabsContent,
 	TabsList,
 	TabsTrigger,
-} from "@/lib/components/tabs";
+} from "@meetploy/storybook";
 
 import { BackupTab } from "./backup/backup-tab";
 import { InsightsTab } from "./insights/insights-tab";

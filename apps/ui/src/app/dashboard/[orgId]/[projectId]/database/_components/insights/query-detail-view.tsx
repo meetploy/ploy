@@ -3,24 +3,22 @@
 import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
 
-import { Tag } from "@/lib/components/badge";
-import { Button } from "@/lib/components/button";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@/lib/components/select";
-import { Skeleton } from "@/lib/components/skeleton";
 import { useApi } from "@/lib/fetch-client";
 
 import {
+	Button,
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+	Skeleton,
+	Tag,
 } from "@meetploy/storybook";
 
 interface QueryDetailViewProps {

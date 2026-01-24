@@ -2,11 +2,11 @@
 
 import { CreditCard, Check, Loader2 } from "lucide-react";
 
-import { Button } from "@/lib/components/button";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
 import {
+	Button,
 	Card,
 	CardContent,
 	CardDescription,

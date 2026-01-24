@@ -10,18 +10,18 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { Button } from "@/lib/components/button";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Button,
+	GlassContainer,
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-} from "@/lib/components/select";
-import { Skeleton } from "@/lib/components/skeleton";
-import { useApi } from "@/lib/fetch-client";
-
-import { GlassContainer } from "@meetploy/storybook";
+	Skeleton,
+} from "@meetploy/storybook";
 
 interface InsightsSummaryProps {
 	orgId: string;

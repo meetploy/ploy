@@ -10,10 +10,9 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Button } from "@/lib/components/button";
-import { toast } from "@/lib/components/use-toast";
+import { toast } from "@/components/ui/use-toast";
 
-import { GlassContainer, TabButton } from "@meetploy/storybook";
+import { Button, GlassContainer, TabButton } from "@meetploy/storybook";
 
 const AUTO_CYCLE_INTERVAL = 5000;
 

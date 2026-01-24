@@ -6,11 +6,10 @@ import { useMemo, useState } from "react";
 
 import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
 import { DeploymentCard } from "@/components/deployment";
-import { Button } from "@/lib/components/button";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
-import { GlassContainer } from "@meetploy/storybook";
+import { Button, GlassContainer } from "@meetploy/storybook";
 
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();

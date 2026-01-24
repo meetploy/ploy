@@ -4,10 +4,10 @@
 		"@semantic-release/commit-analyzer",
 		"@semantic-release/release-notes-generator",
 		[
-			"@semantic-release/exec",
+			"@semantic-release/npm",
 			{
-				"prepareCmd": "npm pkg set version=${nextRelease.version} && echo '//registry.npmjs.org/:_authToken='$NPM_TOKEN > $HOME/.npmrc",
-				"publishCmd": "npm publish --access public"
+				"npmPublish": true,
+				"provenance": true
 			}
 		],
 		"@semantic-release/github"

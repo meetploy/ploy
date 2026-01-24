@@ -3,8 +3,8 @@ import { Check, X } from "lucide-react";
 import Link from "next/link";
 
 import { AuthLink } from "@/components/shared/auth-link";
-import { Tag } from "@/lib/components/badge";
-import { Button } from "@/lib/components/button";
+
+import { Button, Tag } from "@meetploy/storybook";
 
 const comparisonData = [
 	{

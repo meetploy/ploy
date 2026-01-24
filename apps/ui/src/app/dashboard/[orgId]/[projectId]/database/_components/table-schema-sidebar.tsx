@@ -3,15 +3,16 @@
 import { ChevronDown, ChevronRight, RefreshCw, Table2 } from "lucide-react";
 import { useState } from "react";
 
+import { useApi } from "@/lib/fetch-client";
+import { cn } from "@/lib/utils";
+
 import {
 	Collapsible,
 	CollapsibleContent,
 	CollapsibleTrigger,
-} from "@/lib/components/collapsible";
-import { useApi } from "@/lib/fetch-client";
-import { cn } from "@/lib/utils";
-
-import { GlassContainer, ScrollArea } from "@meetploy/storybook";
+	GlassContainer,
+	ScrollArea,
+} from "@meetploy/storybook";
 
 interface Column {
 	name: string;

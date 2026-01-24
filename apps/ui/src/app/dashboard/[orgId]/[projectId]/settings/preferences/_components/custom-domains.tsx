@@ -5,19 +5,22 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { ProPlanRequiredCard } from "@/components/shared/pro-plan-required-card";
-import { Alert, AlertDescription, AlertTitle } from "@/lib/components/alert";
-import { Button } from "@/lib/components/button";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Alert,
+	AlertDescription,
+	AlertTitle,
+	Button,
 	Dialog,
 	DialogContent,
 	DialogDescription,
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
-} from "@/lib/components/dialog";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import { useApi } from "@/lib/fetch-client";
+	Input,
+	Label,
+} from "@meetploy/storybook";
 
 interface CustomDomain {
 	id: string;

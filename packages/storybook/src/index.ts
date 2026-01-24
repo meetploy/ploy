@@ -49,6 +49,151 @@ export type {
 	DropdownOption,
 } from "./components/ui/dropdown";
 
+// Dialog
+export {
+	Dialog,
+	DialogClose,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogOverlay,
+	DialogPortal,
+	DialogTitle,
+	DialogTrigger,
+} from "./components/ui/dialog";
+
+// Alert Dialog
+export {
+	AlertDialog,
+	AlertDialogPortal,
+	AlertDialogOverlay,
+	AlertDialogTrigger,
+	AlertDialogContent,
+	AlertDialogHeader,
+	AlertDialogFooter,
+	AlertDialogTitle,
+	AlertDialogDescription,
+	AlertDialogAction,
+	AlertDialogCancel,
+} from "./components/ui/alert-dialog";
+
+// Select
+export {
+	Select,
+	SelectContent,
+	SelectGroup,
+	SelectItem,
+	SelectLabel,
+	SelectScrollDownButton,
+	SelectScrollUpButton,
+	SelectSeparator,
+	SelectTrigger,
+	SelectValue,
+} from "./components/ui/select";
+
+// Tooltip
+export {
+	Tooltip,
+	TooltipTrigger,
+	TooltipContent,
+	TooltipProvider,
+} from "./components/ui/tooltip";
+
+// Checkbox
+export { Checkbox } from "./components/ui/checkbox";
+
+// Radio Group
+export { RadioGroup, RadioGroupItem } from "./components/ui/radio-group";
+
+// Switch
+export { Switch } from "./components/ui/switch";
+
+// Tabs
+export { Tabs, TabsList, TabsTrigger, TabsContent } from "./components/ui/tabs";
+
+// Progress
+export { Progress } from "./components/ui/progress";
+
+// Separator
+export { Separator } from "./components/ui/separator";
+
+// Label
+export { Label } from "./components/ui/label";
+
+// Textarea
+export { Textarea } from "./components/ui/textarea";
+
+// Accordion
+export {
+	Accordion,
+	AccordionContent,
+	AccordionItem,
+	AccordionTrigger,
+} from "./components/ui/accordion";
+
+// Sheet
+export {
+	Sheet,
+	SheetTrigger,
+	SheetClose,
+	SheetContent,
+	SheetHeader,
+	SheetFooter,
+	SheetTitle,
+	SheetDescription,
+} from "./components/ui/sheet";
+
+// Collapsible
+export {
+	Collapsible,
+	CollapsibleTrigger,
+	CollapsibleContent,
+} from "./components/ui/collapsible";
+
+// Navigation Menu
+export {
+	NavigationMenu,
+	NavigationMenuList,
+	NavigationMenuItem,
+	NavigationMenuContent,
+	NavigationMenuTrigger,
+	NavigationMenuLink,
+	NavigationMenuIndicator,
+	NavigationMenuViewport,
+	navigationMenuTriggerStyle,
+} from "./components/ui/navigation-menu";
+
+// Avatar
+export { Avatar, AvatarImage, AvatarFallback } from "./components/ui/avatar";
+
+// Dropdown Menu (Radix-based)
+export {
+	DropdownMenu,
+	DropdownMenuTrigger,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuCheckboxItem,
+	DropdownMenuRadioItem,
+	DropdownMenuLabel,
+	DropdownMenuSeparator,
+	DropdownMenuShortcut,
+	DropdownMenuGroup,
+	DropdownMenuPortal,
+	DropdownMenuSub,
+	DropdownMenuSubContent,
+	DropdownMenuSubTrigger,
+	DropdownMenuRadioGroup,
+} from "./components/ui/dropdown-menu";
+
+// Alert
+export {
+	Alert,
+	AlertTitle,
+	AlertDescription,
+	alertVariants,
+} from "./components/ui/alert";
+
 // SQL Results (SqlCodeMirror is in separate entry point to avoid bundling CodeMirror in all consumers)
 export { SqlResultsTable } from "./components/sql-results-table";
 export type {
