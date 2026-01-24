@@ -1,4 +1,7 @@
+"use client";
+
 import {
+	ArrowRight,
 	Bot,
 	Database,
 	FileCode,
@@ -9,13 +12,14 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 
-import { GlowingEffect } from "./glowing-effect";
+import { GlassContainer, IconContainer } from "@meetploy/storybook";
 
-import type { ReactNode } from "react";
+import type { LucideIcon } from "lucide-react";
 
 export interface Feature {
 	slug: string;
-	icon: ReactNode;
+	icon: LucideIcon;
+	iconColor: string;
 	title: string;
 	description: string;
 }
@@ -23,49 +27,56 @@ export interface Feature {
 export const features: Feature[] = [
 	{
 		slug: "auto-deploys",
-		icon: <GitBranch className="h-8 w-8 text-emerald-500" />,
+		icon: GitBranch,
+		iconColor: "text-emerald-500",
 		title: "Auto Deploys",
 		description:
 			"Push to deploy with automatic preview environments for every pull request.",
 	},
 	{
 		slug: "workers",
-		icon: <Rocket className="h-8 w-8 text-orange-500" />,
+		icon: Rocket,
+		iconColor: "text-orange-500",
 		title: "Workers",
 		description:
 			"Run serverless functions at the edge using Cloudflare Workers runtime.",
 	},
 	{
 		slug: "static-sites",
-		icon: <FileCode className="h-8 w-8 text-blue-500" />,
+		icon: FileCode,
+		iconColor: "text-blue-500",
 		title: "Static Sites",
 		description:
 			"Deploy static sites and SPAs with instant global distribution and caching.",
 	},
 	{
 		slug: "database",
-		icon: <Database className="h-8 w-8 text-purple-500" />,
+		icon: Database,
+		iconColor: "text-purple-500",
 		title: "Database",
 		description:
 			"Managed SQLite databases with built-in SQL editor and AI-powered queries.",
 	},
 	{
 		slug: "queues",
-		icon: <ListTodo className="h-8 w-8 text-amber-500" />,
+		icon: ListTodo,
+		iconColor: "text-amber-500",
 		title: "Queues",
 		description:
 			"Reliable message queues for background jobs with retry logic and dead letter handling.",
 	},
 	{
 		slug: "workflows",
-		icon: <Workflow className="h-8 w-8 text-pink-500" />,
+		icon: Workflow,
+		iconColor: "text-pink-500",
 		title: "Workflows",
 		description:
 			"Durable workflow execution with automatic retries and step-by-step tracking.",
 	},
 	{
 		slug: "ai",
-		icon: <Bot className="h-8 w-8 text-cyan-500" />,
+		icon: Bot,
+		iconColor: "text-cyan-500",
 		title: "AI",
 		description:
 			"Built-in AI capabilities for SQL generation and intelligent automation.",
@@ -76,69 +87,73 @@ export default function Features() {
 	return (
 		<section
 			id="features"
-			className="py-20 border-b border-zinc-200 dark:border-zinc-800"
+			className="py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto"
 		>
-			<div className="container mx-auto px-4">
-				<h2 className="text-3xl font-bold tracking-tight mb-4 text-center text-zinc-900 dark:text-white">
+			<div className="text-center mb-16">
+				<h2 className="text-4xl md:text-5xl font-bold mb-6 tracking-tight">
 					Everything you need to ship fast
 				</h2>
-				<p className="text-center text-zinc-600 dark:text-zinc-400 mb-12 max-w-2xl mx-auto">
+				<p className="text-lg text-muted-foreground max-w-2xl mx-auto leading-relaxed">
 					From static sites to full-stack apps with databases, queues, and
 					background jobs—all on infrastructure you control.
 				</p>
-				<ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-					{features.map((feature) => (
-						<GridItem
-							key={feature.slug}
-							slug={feature.slug}
-							icon={feature.icon}
-							title={feature.title}
-							description={feature.description}
-						/>
-					))}
-				</ul>
+			</div>
+
+			<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+				{features.map((feature) => (
+					<FeatureCard
+						key={feature.slug}
+						slug={feature.slug}
+						icon={feature.icon}
+						iconColor={feature.iconColor}
+						title={feature.title}
+						description={feature.description}
+					/>
+				))}
 			</div>
 		</section>
 	);
 }
 
-interface GridItemProps {
+interface FeatureCardProps {
 	slug: string;
-	icon: ReactNode;
+	icon: LucideIcon;
+	iconColor: string;
 	title: string;
-	description: ReactNode;
+	description: string;
 }
 
-const GridItem = ({ slug, icon, title, description }: GridItemProps) => {
+const FeatureCard = ({
+	slug,
+	icon: Icon,
+	iconColor,
+	title,
+	description,
+}: FeatureCardProps) => {
 	return (
-		<li className="min-h-[14rem] list-none">
-			<Link href={`/features/${slug}`} className="block h-full">
-				<div className="relative h-full rounded-[1.25rem] border-[0.75px] border-border p-2 md:rounded-[1.5rem] md:p-3 transition-transform hover:scale-[1.02]">
-					<GlowingEffect
-						spread={40}
-						glow={true}
-						disabled={false}
-						proximity={64}
-						inactiveZone={0.01}
-						borderWidth={3}
-					/>
-					<div className="relative flex h-full flex-col justify-between gap-6 overflow-hidden rounded-xl border-[0.75px] bg-background p-6 shadow-sm dark:shadow-[0px_0px_27px_0px_rgba(45,45,45,0.3)] md:p-6">
-						<div className="relative flex flex-1 flex-col justify-between gap-3">
-							<div className="w-fit rounded-lg border-[0.75px] border-border bg-muted p-2">
-								{icon}
-							</div>
-							<div className="space-y-3">
-								<h3 className="pt-0.5 text-xl leading-[1.375rem] font-semibold font-sans tracking-[-0.04em] md:text-2xl md:leading-[1.875rem] text-balance text-foreground">
-									{title}
-								</h3>
-								<p className="[&_b]:md:font-semibold [&_strong]:md:font-semibold font-sans text-sm leading-[1.125rem] md:text-base md:leading-[1.375rem] text-muted-foreground">
-									{description}
-								</p>
-							</div>
-						</div>
-					</div>
+		<Link href={`/features/${slug}`} className="block h-full">
+			<GlassContainer
+				rounded="2xl"
+				shadow="lg"
+				className="p-6 h-full flex flex-col hover:border-gray-300 dark:hover:border-white/[0.15] group cursor-pointer transition-all duration-300 hover:scale-[1.02] active:scale-[0.98]"
+			>
+				<IconContainer
+					size="lg"
+					className="mb-6"
+					icon={<Icon className={iconColor} />}
+				/>
+
+				<div className="flex items-start justify-between gap-2 mb-3">
+					<h3 className="text-xl font-semibold group-hover:text-blue-500 transition-colors">
+						{title}
+					</h3>
+					<ArrowRight className="w-5 h-5 text-muted-foreground group-hover:text-blue-500 group-hover:translate-x-1 transition-all duration-300 flex-shrink-0 mt-0.5" />
 				</div>
-			</Link>
-		</li>
+
+				<p className="text-sm text-muted-foreground leading-relaxed">
+					{description}
+				</p>
+			</GlassContainer>
+		</Link>
 	);
 };

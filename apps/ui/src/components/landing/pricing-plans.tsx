@@ -5,19 +5,12 @@ import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 
 import { useUser } from "@/hooks/useUser";
-import { Badge } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardFooter,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
 import { Label } from "@/lib/components/label";
 import { Switch } from "@/lib/components/switch";
 import { useToast } from "@/lib/components/use-toast";
+
+import { GlassContainer, Tag } from "@meetploy/storybook";
 
 interface SubscriptionStatus {
 	plan: "free" | "pro";
@@ -289,166 +282,172 @@ export function PricingPlans() {
 	const discount = 20;
 
 	return (
-		<section className="w-full py-12 md:py-24 bg-muted/30" id="pricing">
-			<div className="container mx-auto px-4 md:px-6">
-				<div className="text-center mb-12">
-					<Badge variant="outline" className="mb-4">
-						Pricing
-					</Badge>
-					<h2 className="text-3xl font-bold tracking-tighter sm:text-4xl md:text-5xl mb-4">
-						Start for free, Scale with no fees
-					</h2>
-					<p className="text-xl text-muted-foreground max-w-3xl mx-auto">
-						Choose the plan that works best for your needs, with no hidden fees
-						or surprises. Start with a free 7-day trial on Pro plans.
-					</p>
+		<section
+			className="py-24 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto border-t border-border"
+			id="pricing"
+		>
+			<div className="text-center mb-12">
+				<Tag variant="default" className="mb-6">
+					Pricing
+				</Tag>
+				<h2 className="text-4xl md:text-5xl font-bold mb-6 tracking-tight">
+					Start for free, Scale with no fees
+				</h2>
+				<p className="text-lg text-muted-foreground max-w-2xl mx-auto leading-relaxed mb-8">
+					Choose the plan that works best for your needs, with no hidden fees or
+					surprises. Start with a free 7-day trial on Pro plans.
+				</p>
 
-					<div className="flex items-center justify-center mt-8 space-x-4">
+				<div className="flex items-center justify-center gap-4 mb-12">
+					<Label
+						htmlFor="billing-toggle"
+						className={
+							billingCycle === "monthly"
+								? "font-medium"
+								: "text-muted-foreground"
+						}
+					>
+						Monthly
+					</Label>
+					<Switch
+						id="billing-toggle"
+						checked={billingCycle === "annual"}
+						onCheckedChange={(checked: boolean) =>
+							setBillingCycle(checked ? "annual" : "monthly")
+						}
+					/>
+					<div className="flex items-center gap-2">
 						<Label
 							htmlFor="billing-toggle"
 							className={
-								billingCycle === "monthly"
+								billingCycle === "annual"
 									? "font-medium"
 									: "text-muted-foreground"
 							}
 						>
-							Monthly
+							Annual
 						</Label>
-						<Switch
-							id="billing-toggle"
-							checked={billingCycle === "annual"}
-							onCheckedChange={(checked: boolean) =>
-								setBillingCycle(checked ? "annual" : "monthly")
-							}
-						/>
-						<div className="flex items-center">
-							<Label
-								htmlFor="billing-toggle"
-								className={
-									billingCycle === "annual"
-										? "font-medium"
-										: "text-muted-foreground"
-								}
-							>
-								Annual
-							</Label>
-							<Badge variant="secondary" className="ml-2">
-								Save {discount}%
-							</Badge>
-						</div>
+						<Tag variant="success">Save {discount}%</Tag>
 					</div>
 				</div>
+			</div>
 
-				<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-					{plans.map((plan, index) => {
-						const isCurrentPlan =
-							subscriptionStatus?.plan === plan.name.toLowerCase();
-						const isLoading =
-							loading === plan.name.toLowerCase() ||
-							(plan.name === "Pro" &&
-								(loading === "cancel" || loading === "resume"));
+			<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 items-start">
+				{plans.map((plan, index) => {
+					const isCurrentPlan =
+						subscriptionStatus?.plan === plan.name.toLowerCase();
+					const isLoading =
+						loading === plan.name.toLowerCase() ||
+						(plan.name === "Pro" &&
+							(loading === "cancel" || loading === "resume"));
 
-						return (
-							<Card
-								key={index}
-								className={`flex flex-col relative ${
-									plan.popular ? "border-primary shadow-lg relative" : ""
-								} ${isCurrentPlan ? "ring-2 ring-primary" : ""}`}
-							>
-								{plan.popular && (
-									<div className="absolute top-0 right-0 transform translate-x-2 -translate-y-2">
-										<Badge className="bg-primary hover:bg-primary">
-											Free 7-day trial
-										</Badge>
-									</div>
-								)}
-								{isCurrentPlan && (
-									<div className="absolute top-0 left-0 transform -translate-x-2 -translate-y-2">
-										<Badge variant="secondary">Current Plan</Badge>
-									</div>
-								)}
-								<CardHeader>
-									<CardTitle>{plan.name}</CardTitle>
-									<CardDescription>{plan.description}</CardDescription>
-									<div className="mt-4">
-										<span className="text-3xl font-bold">
-											{plan.price[billingCycle]}
-										</span>
-										{plan.price[billingCycle] !== "Custom" &&
-											plan.price[billingCycle] !== "Free" &&
-											plan.price[billingCycle] !== "$0" && (
-												<span className="text-muted-foreground ml-1">
-													/{billingCycle === "monthly" ? "month" : "year"}
-												</span>
-											)}
-									</div>
-									{subscriptionStatus?.subscriptionCancelled &&
-										plan.name === "Pro" && (
-											<Badge variant="outline" className="mt-2">
-												Cancelled - Active until{" "}
-												{subscriptionStatus.planExpiresAt
-													? new Date(
-															subscriptionStatus.planExpiresAt,
-														).toLocaleDateString()
-													: "end of billing period"}
-											</Badge>
-										)}
-								</CardHeader>
-								<CardContent className="flex-grow">
-									<ul className="space-y-2">
-										{plan.features.map((feature, i) => (
-											<li key={i} className="flex items-center">
-												<Check className="h-4 w-4 mr-2 text-green-500" />
-												<span className="text-sm">{feature}</span>
-											</li>
-										))}
-									</ul>
-								</CardContent>
-								<CardFooter>
-									<Button
-										className={`w-full ${plan.popular ? "bg-primary hover:bg-primary/90" : ""}`}
-										variant={plan.popular ? "default" : "outline"}
-										disabled={plan.disabled || isLoading}
-										onClick={() => {
-											if (
-												plan.name === "Pro" &&
-												subscriptionStatus?.plan === "pro"
-											) {
-												if (subscriptionStatus.subscriptionCancelled) {
-													handleResumeSubscription();
-												} else {
-													handleCancelSubscription();
-												}
-											} else {
-												handlePlanSelection(plan.name);
-											}
-										}}
-									>
-										{isLoading && (
-											<Loader2 className="mr-2 h-4 w-4 animate-spin" />
-										)}
-										{plan.cta}
-									</Button>
-								</CardFooter>
-							</Card>
-						);
-					})}
-				</div>
-
-				<div className="mt-12 text-center">
-					<p className="text-muted-foreground">
-						All plans include access to our API, docs, and community support.
-						<br />
-						Need a custom solution?{" "}
-						<a
-							href="mailto:contact@meetploy.com"
-							className="text-primary hover:underline"
+					return (
+						<GlassContainer
+							key={index}
+							rounded="2xl"
+							shadow="lg"
+							className={`p-6 h-full flex flex-col relative ${
+								plan.popular
+									? "border-foreground/30 ring-1 ring-foreground/10"
+									: "hover:border-gray-300 dark:hover:border-white/[0.15]"
+							} ${isCurrentPlan ? "ring-2 ring-primary" : ""}`}
 						>
-							Contact our sales team
-						</a>
-						.
-					</p>
-				</div>
+							{plan.popular && (
+								<div className="absolute -top-3 right-6 bg-foreground text-background text-xs font-bold px-3 py-1 rounded-full shadow-lg">
+									Free 7-day trial
+								</div>
+							)}
+							{isCurrentPlan && (
+								<div className="absolute -top-3 left-6">
+									<Tag variant="blue">Current Plan</Tag>
+								</div>
+							)}
+
+							<div className="mb-8">
+								<h3 className="text-lg font-semibold mb-2">{plan.name}</h3>
+								<p className="text-sm text-muted-foreground mb-6 h-10">
+									{plan.description}
+								</p>
+
+								<div className="flex items-baseline gap-1">
+									<span className="text-4xl font-bold">
+										{plan.price[billingCycle]}
+									</span>
+									{plan.price[billingCycle] !== "Custom" &&
+										plan.price[billingCycle] !== "Free" &&
+										plan.price[billingCycle] !== "$0" && (
+											<span className="text-sm text-muted-foreground">
+												/{billingCycle === "monthly" ? "month" : "year"}
+											</span>
+										)}
+								</div>
+								{subscriptionStatus?.subscriptionCancelled &&
+									plan.name === "Pro" && (
+										<Tag variant="warning" className="mt-2">
+											Cancelled - Active until{" "}
+											{subscriptionStatus.planExpiresAt
+												? new Date(
+														subscriptionStatus.planExpiresAt,
+													).toLocaleDateString()
+												: "end of billing period"}
+										</Tag>
+									)}
+							</div>
+
+							<div className="flex-grow mb-8">
+								<ul className="space-y-3">
+									{plan.features.map((feature, i) => (
+										<li
+											key={i}
+											className="flex items-start gap-3 text-sm text-muted-foreground"
+										>
+											<Check className="w-4 h-4 text-green-500 mt-0.5 flex-shrink-0" />
+											<span>{feature}</span>
+										</li>
+									))}
+								</ul>
+							</div>
+
+							<Button
+								className={`w-full ${plan.popular ? "bg-foreground text-background hover:bg-foreground/90" : ""}`}
+								variant={plan.popular ? "default" : "outline"}
+								disabled={plan.disabled || isLoading}
+								onClick={() => {
+									if (
+										plan.name === "Pro" &&
+										subscriptionStatus?.plan === "pro"
+									) {
+										if (subscriptionStatus.subscriptionCancelled) {
+											handleResumeSubscription();
+										} else {
+											handleCancelSubscription();
+										}
+									} else {
+										handlePlanSelection(plan.name);
+									}
+								}}
+							>
+								{isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+								{plan.cta}
+							</Button>
+						</GlassContainer>
+					);
+				})}
+			</div>
+
+			<div className="mt-16 text-center">
+				<p className="text-sm text-muted-foreground">
+					All plans include access to our API, docs, and community support.
+					<br />
+					Need a custom solution?{" "}
+					<a
+						href="mailto:contact@meetploy.com"
+						className="text-foreground hover:underline"
+					>
+						Contact our sales team
+					</a>
+					.
+				</p>
 			</div>
 		</section>
 	);

@@ -1,11 +1,13 @@
 "use client";
 
-import { ArrowRight } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import Image from "next/image";
 
 import { AuthLink } from "@/components/shared/auth-link";
 import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
+
+import { GlassContainer, Tag } from "@meetploy/storybook";
 
 import { AnimatedGroup } from "./animated-group";
 import { HeroCodeSamples } from "./hero-code-samples";
@@ -60,44 +62,36 @@ export function Hero({
 								className="absolute inset-0 -z-10 size-full [background:radial-gradient(125%_125%_at_50%_100%,transparent_0%,var(--background)_75%)]"
 							/>
 							<div className="mx-auto max-w-7xl px-6">
-								{/* Open source badge - outside grid */}
-								<div className="mb-10 lg:mb-12">
-									<AnimatedGroup variants={transitionVariants}>
-										<a
-											href={config.githubUrl ?? ""}
-											target="_blank"
-											className="mx-auto lg:mx-0 hover:bg-background dark:hover:border-t-border bg-muted group flex w-fit items-center gap-4 rounded-full border p-1 pl-4 shadow-md shadow-black/5 transition-all duration-300 dark:border-t-white/5 dark:shadow-zinc-950"
-										>
-											<span className="text-foreground text-sm">
-												Ploy is fully open source
-											</span>
-											<span className="dark:border-background block h-4 w-0.5 border-l bg-white dark:bg-zinc-700" />
-
-											<div className="bg-background group-hover:bg-muted size-6 overflow-hidden rounded-full duration-500">
-												<div className="flex w-12 -translate-x-1/2 duration-500 ease-in-out group-hover:translate-x-0">
-													<span className="flex size-6">
-														<ArrowRight className="m-auto size-3" />
-													</span>
-													<span className="flex size-6">
-														<ArrowRight className="m-auto size-3" />
-													</span>
-												</div>
-											</div>
-										</a>
-									</AnimatedGroup>
-								</div>
-
 								{/* 2-column grid layout */}
-								<div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-center">
+								<div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-16 items-center">
 									{/* Column 1: Content */}
-									<div className="text-center lg:text-left">
+									<div className="text-center lg:text-left space-y-8">
+										{/* Open source badge */}
 										<AnimatedGroup variants={transitionVariants}>
-											<h1 className="max-w-4xl mx-auto lg:mx-0 text-balance text-4xl md:text-4xl xl:text-5xl font-bold leading-tight">
+											<a
+												href={config.githubUrl ?? ""}
+												target="_blank"
+												className="inline-block"
+											>
+												<Tag
+													icon={<Sparkles />}
+													variant="default"
+													className="hover:border-gray-300 dark:hover:border-white/20 transition-colors cursor-pointer"
+												>
+													Ploy is fully open source
+												</Tag>
+											</a>
+										</AnimatedGroup>
+
+										<AnimatedGroup variants={transitionVariants}>
+											<h1 className="max-w-4xl mx-auto lg:mx-0 text-balance text-5xl sm:text-6xl font-bold tracking-tight leading-[1.1]">
 												Deploy like Vercel.
 												<br />
-												Own your infrastructure.
+												<span className="text-transparent bg-clip-text bg-gradient-to-r from-foreground to-muted-foreground">
+													Own your infrastructure.
+												</span>
 											</h1>
-											<p className="mx-auto lg:mx-0 mt-8 max-w-2xl text-balance text-lg">
+											<p className="mx-auto lg:mx-0 mt-8 max-w-xl text-lg text-muted-foreground leading-relaxed">
 												Open-source deployment platform with git push deploys,
 												automatic PR previews, and scale-to-zero serverless.
 												Self-host free forever, or let us run it for you.
@@ -116,28 +110,24 @@ export function Hero({
 												},
 												...transitionVariants,
 											}}
-											className="mt-12 flex flex-col items-center lg:items-start justify-center lg:justify-start gap-2 md:flex-row"
+											className="flex flex-wrap items-center justify-center lg:justify-start gap-4"
 										>
-											<div
+											<Button
 												key={1}
-												className="bg-foreground/10 rounded-[14px] border p-0.5"
+												asChild
+												size="lg"
+												className="h-12 px-8 text-base"
 											>
-												<Button
-													asChild
-													size="lg"
-													className="rounded-xl px-5 text-base"
-												>
-													<AuthLink href="/signup">
-														<span className="text-nowrap">Start deploying</span>
-													</AuthLink>
-												</Button>
-											</div>
+												<AuthLink href="/signup">
+													<span className="text-nowrap">Start deploying</span>
+												</AuthLink>
+											</Button>
 											<Button
 												key={2}
 												asChild
 												size="lg"
 												variant="ghost"
-												className="h-10.5 rounded-xl px-5"
+												className="h-12 px-6 text-base text-muted-foreground hover:text-foreground"
 											>
 												<a href={config.docsUrl ?? ""} target="_blank">
 													<span className="text-nowrap">
@@ -149,7 +139,9 @@ export function Hero({
 									</div>
 
 									{/* Column 2: Code Example */}
-									<div className="hidden lg:block">
+									<div className="hidden lg:block relative">
+										{/* Glow Effect */}
+										<div className="absolute -inset-1 bg-gradient-to-r from-blue-500/20 to-purple-500/20 rounded-2xl blur-2xl opacity-50" />
 										<AnimatedGroup
 											variants={{
 												container: {
@@ -163,7 +155,13 @@ export function Hero({
 												...transitionVariants,
 											}}
 										>
-											<HeroCodeSamples />
+											<GlassContainer
+												rounded="xl"
+												shadow="lg"
+												className="relative overflow-hidden"
+											>
+												<HeroCodeSamples />
+											</GlassContainer>
 										</AnimatedGroup>
 									</div>
 								</div>
