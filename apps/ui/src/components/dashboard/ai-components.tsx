@@ -239,8 +239,9 @@ export function StreamingToolCall({ toolCalls }: { toolCalls: ToolCall[] }) {
 	);
 }
 
-// Individual streaming tool call item (compact, not collapsible during streaming)
+// Individual streaming tool call item (expandable to show full result)
 function StreamingToolCallItem({ toolCall }: { toolCall: ToolCall }) {
+	const [isOpen, setIsOpen] = useState(false);
 	const label = toolLabels[toolCall.name] || toolCall.name;
 
 	// Filter out internal fields from arguments display
@@ -248,28 +249,64 @@ function StreamingToolCallItem({ toolCall }: { toolCall: ToolCall }) {
 		([key]) => !["organizationId"].includes(key),
 	);
 
+	const hasResult = toolCall.result !== undefined && toolCall.result !== null;
+
 	return (
-		<div className="flex items-center justify-between gap-2 px-2 py-1 bg-background/50 rounded text-xs">
-			<div className="flex items-center gap-2 min-w-0">
-				<span className="font-medium truncate">{label}</span>
-				{displayArgs.length > 0 && (
-					<span className="text-muted-foreground truncate">
-						(
-						{displayArgs
-							.map(([k, v]) => `${k}: ${formatArgValue(v)}`)
-							.join(", ")}
-						)
-					</span>
-				)}
-			</div>
-			{toolCall.result !== undefined && toolCall.result !== null ? (
-				<Tag
-					variant="success"
-					className="text-[10px] px-1.5 py-0 flex-shrink-0"
-				>
-					{getResultSummary(toolCall)}
-				</Tag>
-			) : null}
+		<div className="bg-background/50 rounded text-xs overflow-hidden">
+			<Collapsible open={isOpen} onOpenChange={setIsOpen}>
+				<CollapsibleTrigger className="w-full flex items-center justify-between gap-2 px-2 py-1.5 hover:bg-muted/30 transition-colors">
+					<div className="flex items-center gap-2 min-w-0">
+						<ChevronRight
+							className={cn(
+								"h-3 w-3 flex-shrink-0 text-muted-foreground transition-transform",
+								isOpen && "rotate-90",
+							)}
+						/>
+						<span className="font-medium truncate">{label}</span>
+						{displayArgs.length > 0 && (
+							<span className="text-muted-foreground truncate">
+								(
+								{displayArgs
+									.map(([k, v]) => `${k}: ${formatArgValue(v)}`)
+									.join(", ")}
+								)
+							</span>
+						)}
+					</div>
+					{hasResult ? (
+						<Tag
+							variant="success"
+							className="text-[10px] px-1.5 py-0 flex-shrink-0"
+						>
+							{getResultSummary(toolCall)}
+						</Tag>
+					) : null}
+				</CollapsibleTrigger>
+				<CollapsibleContent>
+					<div className="border-t border-border/30 px-2 py-2 space-y-2">
+						{/* Arguments */}
+						<div>
+							<div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-1">
+								Query
+							</div>
+							<pre className="text-[11px] bg-muted/50 rounded px-2 py-1.5 overflow-x-auto">
+								{JSON.stringify(toolCall.arguments, null, 2)}
+							</pre>
+						</div>
+						{/* Result */}
+						{hasResult && (
+							<div>
+								<div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-1">
+									Result
+								</div>
+								<pre className="text-[11px] bg-muted/50 rounded px-2 py-1.5 overflow-x-auto max-h-48 overflow-y-auto">
+									{JSON.stringify(toolCall.result, null, 2)}
+								</pre>
+							</div>
+						)}
+					</div>
+				</CollapsibleContent>
+			</Collapsible>
 		</div>
 	);
 }
