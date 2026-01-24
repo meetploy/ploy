@@ -2,32 +2,26 @@
 
 import {
 	AlertCircle,
+	Check,
 	CheckCircle2,
-	Circle,
 	Clock,
-	FolderGit2,
+	FolderOpen,
 	Globe,
 	Loader2,
 	Plus,
 	Server,
-	XCircle,
+	X,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { NewProjectDialog } from "@/components/dashboard/new-project-dialog";
-import { Badge } from "@/lib/components/badge";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
+
+import { GlassContainer, Tag } from "@meetploy/storybook";
 
 import type { Project } from "@/lib/types";
 
@@ -38,24 +32,6 @@ interface OrganizationDomain {
 	dnsManagementMode: "ploy_managed" | "third_party";
 	nsVerified: boolean;
 }
-
-const getStatusIcon = (
-	status: string,
-): { Icon: React.ComponentType<{ className?: string }>; color: string } => {
-	switch (status) {
-		case "success":
-			return { Icon: CheckCircle2, color: "text-green-500" };
-		case "failure":
-			return { Icon: XCircle, color: "text-red-500" };
-		case "pending":
-		case "syncing":
-		case "building":
-		case "uploading":
-			return { Icon: Loader2, color: "text-blue-500" };
-		default:
-			return { Icon: Circle, color: "text-gray-500" };
-	}
-};
 
 export default function OrganizationOverview() {
 	const { selectedOrganization } = useDashboardContext();
@@ -94,45 +70,68 @@ export default function OrganizationOverview() {
 	const projects = projectsData?.projects || [];
 	const domains = (domainsData?.domains || []) as OrganizationDomain[];
 
-	const getDomainStatusBadge = (domain: OrganizationDomain) => {
+	const getDomainStatusTag = (domain: OrganizationDomain) => {
 		if (domain.dnsManagementMode === "ploy_managed") {
 			if (domain.nsVerified) {
 				return (
-					<Badge variant="default" className="gap-1 bg-green-600">
-						<CheckCircle2 className="h-3 w-3" />
+					<Tag icon={<CheckCircle2 />} variant="success">
 						Active
-					</Badge>
+					</Tag>
 				);
 			}
 			return (
-				<Badge variant="outline" className="gap-1 text-yellow-600">
-					<Clock className="h-3 w-3" />
+				<Tag icon={<Clock />} variant="warning">
 					Awaiting NS
-				</Badge>
+				</Tag>
 			);
 		}
 		if (domain.verificationStatus === "verified") {
 			return (
-				<Badge variant="default" className="gap-1 bg-green-600">
-					<CheckCircle2 className="h-3 w-3" />
+				<Tag icon={<CheckCircle2 />} variant="success">
 					Active
-				</Badge>
+				</Tag>
 			);
 		}
 		if (domain.verificationStatus === "failed") {
 			return (
-				<Badge variant="destructive" className="gap-1">
-					<AlertCircle className="h-3 w-3" />
+				<Tag icon={<AlertCircle />} variant="error">
 					Failed
-				</Badge>
+				</Tag>
 			);
 		}
 		return (
-			<Badge variant="outline" className="gap-1">
-				<Clock className="h-3 w-3" />
+			<Tag icon={<Clock />} variant="default">
 				Pending
-			</Badge>
+			</Tag>
 		);
+	};
+
+	const getProjectStatusTag = (status: string) => {
+		switch (status) {
+			case "success":
+				return (
+					<Tag icon={<Check />} variant="success">
+						Success
+					</Tag>
+				);
+			case "failure":
+				return (
+					<Tag icon={<X />} variant="error">
+						Failed
+					</Tag>
+				);
+			case "pending":
+			case "syncing":
+			case "building":
+			case "uploading":
+				return (
+					<Tag icon={<Loader2 className="animate-spin" />} variant="blue">
+						{status.charAt(0).toUpperCase() + status.slice(1)}
+					</Tag>
+				);
+			default:
+				return null;
+		}
 	};
 
 	const handleProjectCreated = (project: Project) => {
@@ -141,196 +140,167 @@ export default function OrganizationOverview() {
 
 	return (
 		<div className="flex flex-col">
-			<div className="flex-1 space-y-6 pt-6">
-				<div className="flex flex-col md:flex-row items-center justify-between space-y-2">
+			<div className="flex-1 space-y-8 pt-6">
+				{/* Header */}
+				<div className="flex flex-col md:flex-row md:items-start md:justify-between gap-6">
 					<div>
-						<h1 className="text-3xl font-bold tracking-tight">
+						<h1 className="text-3xl font-bold tracking-tight mb-2">
 							{selectedOrganization?.name || "Organization"} Overview
 						</h1>
-						<p className="text-sm text-muted-foreground mt-1">
+						<p className="text-muted-foreground">
 							View and manage domains and projects in this organization
 						</p>
 					</div>
 				</div>
 
 				{/* Domains Section */}
-				<div className="space-y-3">
-					<div className="flex items-center justify-between">
-						<h2 className="text-xl font-semibold tracking-tight">Domains</h2>
-						<Link href={`/dashboard/${orgId}/domains`}>
-							<span className="text-sm text-primary hover:underline">
-								Manage domains
-							</span>
+				<section>
+					<div className="flex items-center justify-between mb-4">
+						<h2 className="text-xl font-semibold">Domains</h2>
+						<Link
+							href={`/dashboard/${orgId}/domains`}
+							className="text-sm text-muted-foreground hover:text-foreground transition-colors"
+						>
+							Manage domains
 						</Link>
 					</div>
-					<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-						{domains.length === 0 ? (
-							<Link
-								href={`/dashboard/${orgId}/domains`}
-								className="block col-span-full"
+
+					{domains.length === 0 ? (
+						<Link href={`/dashboard/${orgId}/domains`} className="block">
+							<GlassContainer
+								rounded="2xl"
+								shadow="md"
+								className="p-5 flex items-center gap-4 group cursor-pointer hover:border-gray-300 dark:hover:border-white/[0.15] transition-all duration-200 border-dashed"
 							>
-								<Card className="border-dashed transition-all hover:border-primary hover:bg-accent/50">
-									<CardContent className="flex items-center gap-4 py-6">
-										<div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-											<Plus className="h-5 w-5 text-primary" />
-										</div>
-										<div>
-											<p className="font-medium">Add your first domain</p>
-											<p className="text-sm text-muted-foreground">
-												Set up DNS management for your apex domains
-											</p>
-										</div>
-									</CardContent>
-								</Card>
-							</Link>
-						) : (
-							domains.map((domain) => (
+								<div className="w-10 h-10 rounded-lg bg-gray-100 dark:bg-white/[0.06] flex items-center justify-center flex-shrink-0 group-hover:scale-105 transition-transform duration-200">
+									<Plus className="w-5 h-5 text-muted-foreground" />
+								</div>
+								<div>
+									<h3 className="text-base font-semibold mb-0.5">
+										Add your first domain
+									</h3>
+									<p className="text-sm text-muted-foreground">
+										Set up DNS management for your apex domains
+									</p>
+								</div>
+							</GlassContainer>
+						</Link>
+					) : (
+						<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+							{domains.map((domain) => (
 								<Link
 									key={domain.id}
 									href={`/dashboard/${orgId}/domains`}
 									className="block"
 								>
-									<Card className="h-full transition-all hover:shadow-md hover:border-primary/50">
-										<CardHeader className="pb-2">
-											<div className="flex items-start justify-between">
-												<div className="flex items-center gap-3">
-													<div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-														<Globe className="h-5 w-5 text-primary" />
-													</div>
-													<div>
-														<CardTitle className="text-lg">
-															{domain.domain}
-														</CardTitle>
-														<CardDescription className="text-xs mt-1 flex items-center gap-1">
-															{domain.dnsManagementMode === "ploy_managed" ? (
-																<>
-																	<Server className="h-3 w-3" />
-																	Ploy-managed
-																</>
-															) : (
-																<>
-																	<Globe className="h-3 w-3" />
-																	Third-party
-																</>
-															)}
-														</CardDescription>
-													</div>
-												</div>
+									<GlassContainer
+										rounded="2xl"
+										shadow="md"
+										className="p-5 h-full group cursor-pointer hover:border-gray-300 dark:hover:border-white/[0.15] transition-all duration-200"
+									>
+										<div className="flex items-start gap-4">
+											<div className="w-10 h-10 rounded-xl bg-gray-100 dark:bg-white/[0.06] flex items-center justify-center flex-shrink-0">
+												<Globe className="w-5 h-5 text-muted-foreground" />
 											</div>
-										</CardHeader>
-										<CardContent>{getDomainStatusBadge(domain)}</CardContent>
-									</Card>
+											<div className="flex-1 min-w-0">
+												<h3 className="text-base font-semibold mb-1 truncate">
+													{domain.domain}
+												</h3>
+												<p className="text-xs text-muted-foreground flex items-center gap-1 mb-3">
+													{domain.dnsManagementMode === "ploy_managed" ? (
+														<>
+															<Server className="h-3 w-3" />
+															Ploy-managed
+														</>
+													) : (
+														<>
+															<Globe className="h-3 w-3" />
+															Third-party
+														</>
+													)}
+												</p>
+												{getDomainStatusTag(domain)}
+											</div>
+										</div>
+									</GlassContainer>
 								</Link>
-							))
-						)}
-					</div>
-				</div>
+							))}
+						</div>
+					)}
+				</section>
 
 				{/* Projects Section */}
-				<div className="space-y-3">
-					<h2 className="text-xl font-semibold tracking-tight">Projects</h2>
+				<section>
+					<div className="flex items-center justify-between mb-6">
+						<h2 className="text-xl font-semibold">Projects</h2>
+					</div>
+
 					<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-						{projects.length === 0 ? (
-							<Card className="col-span-full">
-								<CardHeader>
-									<CardTitle>No Projects Yet</CardTitle>
-									<CardDescription>
-										This organization doesn&apos;t have any projects yet. Create
-										a project to get started.
-									</CardDescription>
-								</CardHeader>
-							</Card>
-						) : (
-							projects.map((project) => (
-								<Link
-									key={project.id}
-									href={`/dashboard/${orgId}/${project.id}`}
-									className="block"
+						{projects.map((project) => (
+							<Link
+								key={project.id}
+								href={`/dashboard/${orgId}/${project.id}`}
+								className="block"
+							>
+								<GlassContainer
+									rounded="2xl"
+									shadow="lg"
+									className="p-5 flex flex-col h-full min-h-[180px] group cursor-pointer hover:border-gray-300 dark:hover:border-white/[0.15] transition-all duration-200"
 								>
-									<Card className="h-full transition-all hover:shadow-md hover:border-primary/50">
-										<CardHeader>
-											<div className="flex items-start justify-between">
-												<div className="flex items-center gap-3">
-													<div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-														<FolderGit2 className="h-5 w-5 text-primary" />
-													</div>
-													<div>
-														<CardTitle className="text-lg">
-															{project.name}
-														</CardTitle>
-														<CardDescription className="text-xs mt-1">
-															{project.kind || "Project"}
-														</CardDescription>
-													</div>
-												</div>
+									<div className="flex items-start justify-between mb-6">
+										<div className="flex items-start gap-4">
+											<div className="w-10 h-10 rounded-xl bg-gray-100 dark:bg-white/[0.06] flex items-center justify-center flex-shrink-0">
+												<FolderOpen className="w-5 h-5 text-muted-foreground" />
 											</div>
-										</CardHeader>
-										<CardContent className="space-y-2">
-											{project.latestDeployment && (
-												<div className="flex items-center gap-2">
-													{(() => {
-														const { Icon, color } = getStatusIcon(
-															project.latestDeployment.status,
-														);
-														return (
-															<Icon
-																className={`h-4 w-4 ${color} ${
-																	project.latestDeployment.status ===
-																		"building" ||
-																	project.latestDeployment.status ===
-																		"syncing" ||
-																	project.latestDeployment.status ===
-																		"uploading"
-																		? "animate-spin"
-																		: ""
-																}`}
-															/>
-														);
-													})()}
-													<span className="text-xs text-muted-foreground capitalize">
-														{project.latestDeployment.status}
-													</span>
+											<div>
+												<h3 className="text-base font-semibold mb-1">
+													{project.name}
+												</h3>
+												<span className="text-xs text-muted-foreground capitalize">
+													{project.kind || "Project"}
+												</span>
+											</div>
+										</div>
+									</div>
+
+									<div className="mt-auto space-y-3">
+										{project.latestDeployment &&
+											getProjectStatusTag(project.latestDeployment.status)}
+										{project.latestDeployment?.status === "success" &&
+											(project.defaultBranchCustomDomain ||
+												project.deploymentUrl) && (
+												<div
+													className="text-sm text-muted-foreground truncate hover:text-foreground transition-colors"
+													onClick={(e) => e.stopPropagation()}
+												>
+													{project.defaultBranchCustomDomain ||
+														`${project.deploymentUrl}.${config.customDomain}`}
 												</div>
 											)}
-											{project.latestDeployment?.status === "success" &&
-												(project.defaultBranchCustomDomain ||
-													project.deploymentUrl) && (
-													<a
-														href={
-															project.defaultBranchCustomDomain
-																? `https://${project.defaultBranchCustomDomain}`
-																: `https://${project.deploymentUrl}.${config.customDomain}`
-														}
-														target="_blank"
-														rel="noopener noreferrer"
-														className="text-xs text-primary hover:underline truncate block"
-														onClick={(e) => e.stopPropagation()}
-													>
-														{project.defaultBranchCustomDomain ||
-															`${project.deploymentUrl}.${config.customDomain}`}
-													</a>
-												)}
-										</CardContent>
-									</Card>
-								</Link>
-							))
-						)}
-						<Card
-							className="h-full border-dashed transition-all hover:border-primary hover:bg-accent/50 cursor-pointer"
+									</div>
+								</GlassContainer>
+							</Link>
+						))}
+
+						{/* Create New Project Card */}
+						<GlassContainer
+							rounded="2xl"
+							shadow="lg"
+							className="p-5 flex flex-col items-center justify-center h-full min-h-[180px] text-center group cursor-pointer hover:border-gray-300 dark:hover:border-white/[0.15] transition-all duration-200 border-dashed"
 							onClick={() => setIsNewProjectDialogOpen(true)}
 						>
-							<CardHeader className="h-full flex flex-col items-center justify-center text-center">
-								<div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 mb-3">
-									<Plus className="h-5 w-5 text-primary" />
-								</div>
-								<CardTitle className="text-lg">Create New Project</CardTitle>
-								<CardDescription className="text-xs mt-1">
-									Add a new project to this organization
-								</CardDescription>
-							</CardHeader>
-						</Card>
+							<div className="w-10 h-10 rounded-full bg-gray-100 dark:bg-white/[0.06] flex items-center justify-center mb-4 group-hover:scale-110 transition-transform duration-200">
+								<Plus className="w-5 h-5 text-muted-foreground" />
+							</div>
+							<h3 className="text-base font-semibold mb-1">
+								Create New Project
+							</h3>
+							<p className="text-sm text-muted-foreground max-w-[200px]">
+								Add a new project to this organization
+							</p>
+						</GlassContainer>
 					</div>
-				</div>
+				</section>
 			</div>
 
 			<NewProjectDialog
