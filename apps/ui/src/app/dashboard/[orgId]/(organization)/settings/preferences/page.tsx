@@ -6,17 +6,18 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/lib/components/button";
+import { Input } from "@/lib/components/input";
+import { Label } from "@/lib/components/label";
+import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
+
 import {
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import { useDashboardContext } from "@/lib/dashboard-context";
-import { useApi } from "@/lib/fetch-client";
+} from "@meetploy/storybook";
 
 export default function PreferencesPage() {
 	const { selectedOrganization } = useDashboardContext();

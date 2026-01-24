@@ -10,12 +10,6 @@ import {
 	QueuesEmptyState,
 } from "@/components/queues";
 import {
-	Card,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
-import {
 	Select,
 	SelectContent,
 	SelectItem,
@@ -24,6 +18,13 @@ import {
 } from "@/lib/components/select";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
+
+import {
+	Card,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@meetploy/storybook";
 
 interface QueueInfo {
 	id: string;

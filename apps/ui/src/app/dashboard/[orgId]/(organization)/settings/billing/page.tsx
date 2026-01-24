@@ -3,15 +3,16 @@
 import { CreditCard, Check, Loader2 } from "lucide-react";
 
 import { Button } from "@/lib/components/button";
+import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
+
 import {
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import { useDashboardContext } from "@/lib/dashboard-context";
-import { useApi } from "@/lib/fetch-client";
+} from "@meetploy/storybook";
 
 const PRO_FEATURES = [
 	"Custom domains",

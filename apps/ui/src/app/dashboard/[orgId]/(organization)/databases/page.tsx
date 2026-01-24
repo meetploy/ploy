@@ -10,13 +10,6 @@ import { SqlEditor } from "@/app/dashboard/[orgId]/[projectId]/database/_compone
 import { TableBrowser } from "@/app/dashboard/[orgId]/[projectId]/database/_components/table-browser";
 import { useDatabaseQueryParams } from "@/hooks/use-database-query-params";
 import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
-import {
 	Select,
 	SelectContent,
 	SelectItem,
@@ -31,6 +24,14 @@ import {
 } from "@/lib/components/tabs";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
+
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@meetploy/storybook";
 
 interface DatabaseInfo {
 	id: string;

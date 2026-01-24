@@ -3,15 +3,11 @@
 import { useState } from "react";
 
 import { Button } from "@/lib/components/button";
-import {
-	Card,
-	CardContent,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
 import { Input } from "@/lib/components/input";
 import { Label } from "@/lib/components/label";
 import { RadioGroup, RadioGroupItem } from "@/lib/components/radio-group";
+
+import { Card, CardContent, CardHeader, CardTitle } from "@meetploy/storybook";
 
 interface ReferralStepProps {
 	onComplete?: (source: string, details?: string) => void;

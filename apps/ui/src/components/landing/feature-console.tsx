@@ -377,76 +377,62 @@ export function FeatureConsole() {
 	};
 
 	return (
-		<section className="py-20 px-4 sm:px-6 lg:px-8">
-			<div className="max-w-7xl mx-auto">
-				<div className="text-center mb-12">
-					<h2 className="text-3xl md:text-4xl font-bold tracking-tight mb-4">
-						See it in action
-					</h2>
-					<p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-						From serverless APIs to background jobs—explore what you can build
-						with Ploy.
-					</p>
-				</div>
-
-				<GlassContainer
-					rounded="2xl"
-					shadow="lg"
-					className="w-full max-w-2xl mx-auto overflow-hidden !p-0"
-				>
-					{/* Tabs Header */}
-					<div className="flex items-center px-4 border-b border-gray-200 dark:border-white/10 bg-gray-50/50 dark:bg-white/[0.02]">
-						{tabs.map((tab) => (
-							<button
-								key={tab.key}
-								onClick={() => setActiveTab(tab.key)}
-								className={cn(
-									"px-4 py-3 text-sm font-medium transition-colors relative",
-									activeTab === tab.key
-										? "text-gray-900 dark:text-white"
-										: "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300",
-								)}
-							>
-								{tab.label}
-								{activeTab === tab.key && (
-									<span className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-500" />
-								)}
-							</button>
-						))}
-					</div>
-
-					{/* Console Content */}
-					<div className="font-mono text-sm min-h-[400px]">
-						{showCode ? (
-							<CodeView code={codeSnippets[activeTab]} />
-						) : (
-							renderPreview()
+		<GlassContainer
+			rounded="2xl"
+			shadow="lg"
+			className="w-full max-w-4xl mx-auto overflow-hidden !p-0"
+		>
+			{/* Tabs Header */}
+			<div className="flex items-center px-4 border-b border-gray-200 dark:border-white/10 bg-gray-50/50 dark:bg-white/[0.02]">
+				{tabs.map((tab) => (
+					<button
+						key={tab.key}
+						onClick={() => setActiveTab(tab.key)}
+						className={cn(
+							"px-4 py-3 text-sm font-medium transition-colors relative",
+							activeTab === tab.key
+								? "text-gray-900 dark:text-white"
+								: "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300",
 						)}
-					</div>
-
-					{/* Action Footer */}
-					<div className="p-3 border-t border-gray-200 dark:border-white/10 flex items-center justify-between bg-gray-50/50 dark:bg-white/[0.02]">
-						<Button
-							variant="ghost"
-							size="sm"
-							className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white group"
-							asChild
-						>
-							<a href="/features/workers">
-								Learn more{" "}
-								<ArrowRight className="w-4 h-4 ml-1 group-hover:translate-x-0.5 transition-transform" />
-							</a>
-						</Button>
-						<Button
-							variant={showCode ? "default" : "outline"}
-							size="sm"
-							onClick={() => setShowCode(!showCode)}
-						>
-							<Code className="w-4 h-4 mr-1.5" /> Code
-						</Button>
-					</div>
-				</GlassContainer>
+					>
+						{tab.label}
+						{activeTab === tab.key && (
+							<span className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-500" />
+						)}
+					</button>
+				))}
 			</div>
-		</section>
+
+			{/* Console Content */}
+			<div className="font-mono text-sm min-h-[350px]">
+				{showCode ? (
+					<CodeView code={codeSnippets[activeTab]} />
+				) : (
+					renderPreview()
+				)}
+			</div>
+
+			{/* Action Footer */}
+			<div className="p-3 border-t border-gray-200 dark:border-white/10 flex items-center justify-between bg-gray-50/50 dark:bg-white/[0.02]">
+				<Button
+					variant="ghost"
+					size="sm"
+					className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white group"
+					asChild
+				>
+					<a href="/features/workers">
+						Learn more{" "}
+						<ArrowRight className="w-4 h-4 ml-1 group-hover:translate-x-0.5 transition-transform" />
+					</a>
+				</Button>
+				<Button
+					variant={showCode ? "default" : "outline"}
+					size="sm"
+					onClick={() => setShowCode(!showCode)}
+				>
+					<Code className="w-4 h-4 mr-1.5" /> Code
+				</Button>
+			</div>
+		</GlassContainer>
 	);
 }

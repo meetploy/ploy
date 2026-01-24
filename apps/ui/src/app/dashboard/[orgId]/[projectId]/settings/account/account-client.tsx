@@ -7,6 +7,11 @@ import { useDeleteAccount, useUpdateUser } from "@/hooks/useUser";
 import { useUser } from "@/hooks/useUser";
 import { useAuth } from "@/lib/auth-client";
 import { Button } from "@/lib/components/button";
+import { Input } from "@/lib/components/input";
+import { Label } from "@/lib/components/label";
+import { toast } from "@/lib/components/use-toast";
+import { useAppConfig } from "@/lib/config";
+
 import {
 	Card,
 	CardContent,
@@ -14,11 +19,7 @@ import {
 	CardFooter,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import { toast } from "@/lib/components/use-toast";
-import { useAppConfig } from "@/lib/config";
+} from "@meetploy/storybook";
 
 export function AccountClient() {
 	const { user } = useUser();

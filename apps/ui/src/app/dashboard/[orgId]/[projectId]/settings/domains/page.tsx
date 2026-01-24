@@ -1,13 +1,14 @@
 import { Suspense } from "react";
 
 import { CustomDomainsSettingsRsc } from "@/app/dashboard/[orgId]/[projectId]/settings/preferences/_components/custom-domains-rsc";
+
 import {
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
+} from "@meetploy/storybook";
 
 export default async function CustomDomainsPage({
 	params,

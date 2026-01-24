@@ -7,6 +7,11 @@ import { PasskeyList } from "@/components/passkeys/passkey-list";
 import { useUpdatePassword } from "@/hooks/useUser";
 import { useAuthClient } from "@/lib/auth-client";
 import { Button } from "@/lib/components/button";
+import { Input } from "@/lib/components/input";
+import { Label } from "@/lib/components/label";
+import { Separator } from "@/lib/components/separator";
+import { toast } from "@/lib/components/use-toast";
+
 import {
 	Card,
 	CardContent,
@@ -14,11 +19,7 @@ import {
 	CardFooter,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import { Separator } from "@/lib/components/separator";
-import { toast } from "@/lib/components/use-toast";
+} from "@meetploy/storybook";
 
 export default function SecurityPage() {
 	const [currentPassword, setCurrentPassword] = useState("");

@@ -6,13 +6,14 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 
 import { Button } from "@/lib/components/button";
+
 import {
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
+} from "@meetploy/storybook";
 
 import { InsightsSummary } from "./insights-summary";
 import { QueryDetailView } from "./query-detail-view";

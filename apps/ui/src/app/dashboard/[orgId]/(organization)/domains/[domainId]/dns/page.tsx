@@ -18,13 +18,6 @@ import { toast } from "sonner";
 import { Badge } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
 import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
-import {
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -51,6 +44,14 @@ import {
 	TableRow,
 } from "@/lib/components/table";
 import { useApi } from "@/lib/fetch-client";
+
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@meetploy/storybook";
 
 interface DnsRecord {
 	id: string;

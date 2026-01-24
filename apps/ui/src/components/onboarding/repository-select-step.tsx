@@ -7,18 +7,19 @@ import { useState } from "react";
 
 import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
 import { Button } from "@/lib/components/button";
+import { Separator } from "@/lib/components/separator";
+import { toast } from "@/lib/components/use-toast";
+import { useAppConfig } from "@/lib/config";
+import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
+
 import {
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import { Separator } from "@/lib/components/separator";
-import { toast } from "@/lib/components/use-toast";
-import { useAppConfig } from "@/lib/config";
-import { useDashboardContext } from "@/lib/dashboard-context";
-import { useApi } from "@/lib/fetch-client";
+} from "@meetploy/storybook";
 
 import type { TemplateType } from "@/components/repository/repository-selector";
 

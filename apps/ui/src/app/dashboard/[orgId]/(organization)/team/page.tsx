@@ -16,13 +16,6 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/lib/components/avatar";
 import { Badge } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
 import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
-import {
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -58,6 +51,14 @@ import { toast } from "@/lib/components/use-toast";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
+
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@meetploy/storybook";
 
 type Role = "owner" | "admin" | "developer" | "viewer";
 

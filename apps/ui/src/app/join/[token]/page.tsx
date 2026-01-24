@@ -9,15 +9,16 @@ import { useUser } from "@/hooks/useUser";
 import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAuth } from "@/lib/auth-client";
 import { Button } from "@/lib/components/button";
+import { toast } from "@/lib/components/use-toast";
+import { useAppConfig } from "@/lib/config";
+
 import {
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import { toast } from "@/lib/components/use-toast";
-import { useAppConfig } from "@/lib/config";
+} from "@meetploy/storybook";
 
 interface InvitationData {
 	id: string;

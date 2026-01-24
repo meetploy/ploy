@@ -26,13 +26,6 @@ import { useState } from "react";
 import { Badge } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
 import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
-import {
 	Table,
 	TableBody,
 	TableCell,
@@ -47,6 +40,14 @@ import {
 	TabsTrigger,
 } from "@/lib/components/tabs";
 import { Textarea } from "@/lib/components/textarea";
+
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@meetploy/storybook";
 
 export function AutoDeploysDemo() {
 	const deployments = [

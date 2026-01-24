@@ -19,13 +19,6 @@ import { toast } from "sonner";
 import { Badge } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
 import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
-import {
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -53,6 +46,14 @@ import {
 } from "@/lib/components/table";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
+
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@meetploy/storybook";
 
 interface OrganizationDomain {
 	id: string;

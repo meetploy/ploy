@@ -9,8 +9,8 @@ import { useAppConfig } from "@/lib/config";
 import { GlassContainer, Tag } from "@meetploy/storybook";
 
 import { AnimatedGroup } from "./animated-group";
+import { FeatureConsole } from "./feature-console";
 import { HeroCodeSamples } from "./hero-code-samples";
-import { HeroConsole } from "./hero-console";
 import { Navbar } from "./navbar";
 
 const transitionVariants = {
@@ -181,7 +181,7 @@ export function Hero({
 								}}
 							>
 								<div className="mt-8 px-2 sm:mt-12 md:mt-20">
-									<HeroConsole />
+									<FeatureConsole />
 								</div>
 							</AnimatedGroup>
 						</div>

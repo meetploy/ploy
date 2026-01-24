@@ -4,9 +4,10 @@ import { useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState } from "react";
 
-import { Card, CardContent } from "@/lib/components/card";
 import { Stepper } from "@/lib/components/stepper";
 import { useApi } from "@/lib/fetch-client";
+
+import { Card, CardContent } from "@meetploy/storybook";
 
 import { GitHubConnectStep } from "./github-connect-step";
 import { RepositorySelectStep } from "./repository-select-step";

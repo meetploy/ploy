@@ -6,13 +6,6 @@ import { useState } from "react";
 import { Badge } from "@/lib/components/badge";
 import { Button } from "@/lib/components/button";
 import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
-import {
 	Select,
 	SelectContent,
 	SelectItem,
@@ -21,6 +14,14 @@ import {
 } from "@/lib/components/select";
 import { Skeleton } from "@/lib/components/skeleton";
 import { useApi } from "@/lib/fetch-client";
+
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+} from "@meetploy/storybook";
 
 interface QueryDetailViewProps {
 	orgId: string;

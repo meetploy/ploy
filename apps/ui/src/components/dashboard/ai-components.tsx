@@ -15,13 +15,9 @@ import {
 
 import { AnalyticsMetricCard } from "@/components/analytics";
 import { Badge } from "@/lib/components/badge";
-import {
-	Card,
-	CardContent,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
 import { cn } from "@/lib/utils";
+
+import { Card, CardContent, CardHeader, CardTitle } from "@meetploy/storybook";
 
 // Types for tool results
 interface AnalyticsData {
