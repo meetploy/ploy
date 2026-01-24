@@ -63,10 +63,16 @@ export default function Login() {
 					posthog.capture("user_logged_in", { method: "passkey" });
 					router.push(callbackUrl || "/dashboard");
 				} else if (res?.error) {
-					toast({
-						title: res.error.message || "Passkey authentication failed",
-						variant: "destructive",
-					});
+					// Ignore cancellation errors - user chose not to use passkey
+					const errorMessage = res.error.message?.toLowerCase() || "";
+					const isCancelled =
+						errorMessage.includes("cancel") || errorMessage.includes("abort");
+					if (!isCancelled) {
+						toast({
+							title: res.error.message || "Passkey authentication failed",
+							variant: "destructive",
+						});
+					}
 				}
 			})
 			.catch(() => {
