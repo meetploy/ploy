@@ -117,14 +117,12 @@ export default {
 		// Batch operations
 		if (url.pathname === "/batch" && request.method === "POST") {
 			const statements = [
-				env.DB.prepare("INSERT INTO users (name, email) VALUES (?, ?)").bind(
-					"Batch User 1",
-					"batch1@example.com",
-				),
-				env.DB.prepare("INSERT INTO users (name, email) VALUES (?, ?)").bind(
-					"Batch User 2",
-					"batch2@example.com",
-				),
+				env.DB.prepare(
+					"INSERT OR REPLACE INTO users (name, email) VALUES (?, ?)",
+				).bind("Batch User 1", "batch1@example.com"),
+				env.DB.prepare(
+					"INSERT OR REPLACE INTO users (name, email) VALUES (?, ?)",
+				).bind("Batch User 2", "batch2@example.com"),
 			];
 
 			const results = await env.DB.batch(statements);

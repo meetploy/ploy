@@ -321,9 +321,18 @@ app.post("/", async (c) => {
 			}
 
 			case "batch": {
-				const results = req.statements!.map((stmt) =>
-					executeQuery(sqliteDb, stmt.query, stmt.params),
+				// Execute batch statements in a transaction for atomicity
+				// This matches Cloudflare D1's batch semantics where all statements
+				// succeed or all are rolled back
+				const executeBatch = sqliteDb.transaction(
+					(statements: Array<{ query: string; params?: unknown[] }>) => {
+						return statements.map((stmt) =>
+							executeQuery(sqliteDb, stmt.query, stmt.params),
+						);
+					},
 				);
+
+				const results = executeBatch(req.statements!);
 
 				// Log aggregated usage for batch if organizationId is provided
 				if (req.organizationId) {
