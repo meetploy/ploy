@@ -55,6 +55,9 @@ export default function Login() {
 
 	// Passkey autofill for password managers like 1Password
 	useEffect(() => {
+		if (!window.PublicKeyCredential) {
+			return;
+		}
 		authClient.signIn
 			.passkey({ autoFill: true })
 			.then((res) => {
