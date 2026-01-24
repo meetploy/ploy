@@ -85,7 +85,7 @@ function Input({
 							"disabled:opacity-50 disabled:cursor-not-allowed",
 							sizes[inputSize],
 							LeftIcon && "pl-2",
-							rightContent && "pr-2",
+							rightContent !== null && "pr-2",
 						)}
 						{...props}
 					/>

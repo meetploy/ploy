@@ -28,7 +28,7 @@
 		"dist/"
 	],
 	"scripts": {
-		"build": "vite build",
+		"build": "tsc --noEmit && vite build",
 		"dev": "concurrently \"vite build --watch\" \"storybook dev -p 6006 --ci\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",

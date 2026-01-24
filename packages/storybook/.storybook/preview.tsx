@@ -1,14 +1,13 @@
 import { useEffect } from "react";
 
-import type { Preview, ReactRenderer } from "@storybook/react";
-import type { DecoratorFunction } from "@storybook/types";
+import type { Decorator, Preview } from "@storybook/react";
 
 // eslint-disable-next-line import/order
 import "../src/styles.css";
 
 // Decorator to handle theme switching
-const WithTheme: DecoratorFunction<ReactRenderer> = (Story, context) => {
-	const theme = context.globals.theme || "light";
+const WithTheme: Decorator = (Story, context) => {
+	const theme = (context.globals.theme as string) || "light";
 
 	useEffect(() => {
 		const root = document.documentElement;
@@ -21,7 +20,7 @@ const WithTheme: DecoratorFunction<ReactRenderer> = (Story, context) => {
 		}
 	}, [theme]);
 
-	return Story();
+	return <Story />;
 };
 
 const preview: Preview = {

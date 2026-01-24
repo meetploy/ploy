@@ -106,17 +106,17 @@ export const TagBasic: Story = {
 	render: () => <Tag icon={<BrainIcon />}>Intelligence</Tag>,
 };
 
-export const TagWithProgress: Story = {
+export const TagWithIcon: Story = {
 	render: () => (
-		<Tag progress={60} icon={<BrainIcon />}>
+		<Tag variant="success" icon={<BrainIcon />}>
 			Intelligence
 		</Tag>
 	),
 };
 
-export const TagActive: Story = {
+export const TagSuccess: Story = {
 	render: () => (
-		<Tag progress={75} active icon={<MathIcon />}>
+		<Tag variant="success" icon={<MathIcon />}>
 			Math
 		</Tag>
 	),
@@ -125,13 +125,13 @@ export const TagActive: Story = {
 export const TagGroup: Story = {
 	render: () => (
 		<div className="flex gap-2">
-			<Tag progress={80} active icon={<BrainIcon />}>
+			<Tag variant="success" icon={<BrainIcon />}>
 				Intelligence
 			</Tag>
-			<Tag progress={45} icon={<CodeIcon />}>
+			<Tag variant="blue" icon={<CodeIcon />}>
 				Coding
 			</Tag>
-			<Tag progress={60} icon={<MathIcon />}>
+			<Tag variant="purple" icon={<MathIcon />}>
 				Math
 			</Tag>
 		</div>
@@ -144,13 +144,13 @@ export const TagLightAndDark: Story = {
 			<div className="p-8 rounded-lg bg-white">
 				<p className="text-sm text-gray-500 mb-4">Light Mode</p>
 				<div className="flex gap-2">
-					<Tag progress={80} active icon={<BrainIcon />}>
+					<Tag variant="success" icon={<BrainIcon />}>
 						Intelligence
 					</Tag>
-					<Tag progress={45} icon={<CodeIcon />}>
+					<Tag variant="blue" icon={<CodeIcon />}>
 						Coding
 					</Tag>
-					<Tag progress={60} icon={<MathIcon />}>
+					<Tag variant="purple" icon={<MathIcon />}>
 						Math
 					</Tag>
 				</div>
@@ -158,13 +158,13 @@ export const TagLightAndDark: Story = {
 			<div className="dark p-8 rounded-lg bg-[#0a0a0a]">
 				<p className="text-sm text-gray-500 mb-4">Dark Mode</p>
 				<div className="flex gap-2">
-					<Tag progress={80} active icon={<BrainIcon />}>
+					<Tag variant="success" icon={<BrainIcon />}>
 						Intelligence
 					</Tag>
-					<Tag progress={45} icon={<CodeIcon />}>
+					<Tag variant="blue" icon={<CodeIcon />}>
 						Coding
 					</Tag>
-					<Tag progress={60} icon={<MathIcon />}>
+					<Tag variant="purple" icon={<MathIcon />}>
 						Math
 					</Tag>
 				</div>
@@ -173,26 +173,35 @@ export const TagLightAndDark: Story = {
 	),
 };
 
-export const TagVariousProgress: Story = {
+export const TagAllVariants: Story = {
 	render: () => (
 		<div className="flex flex-col gap-2">
 			<div className="flex gap-2">
-				<Tag progress={0} icon={<BrainIcon />}>
-					0%
+				<Tag icon={<BrainIcon />}>Default</Tag>
+				<Tag variant="success" icon={<BrainIcon />}>
+					Success
 				</Tag>
-				<Tag progress={25} icon={<BrainIcon />}>
-					25%
-				</Tag>
-				<Tag progress={50} icon={<BrainIcon />}>
-					50%
+				<Tag variant="error" icon={<BrainIcon />}>
+					Error
 				</Tag>
 			</div>
 			<div className="flex gap-2">
-				<Tag progress={75} icon={<BrainIcon />}>
-					75%
+				<Tag variant="warning" icon={<BrainIcon />}>
+					Warning
 				</Tag>
-				<Tag progress={100} active icon={<BrainIcon />}>
-					100%
+				<Tag variant="purple" icon={<BrainIcon />}>
+					Purple
+				</Tag>
+				<Tag variant="blue" icon={<BrainIcon />}>
+					Blue
+				</Tag>
+			</div>
+			<div className="flex gap-2">
+				<Tag variant="orange" icon={<BrainIcon />}>
+					Orange
+				</Tag>
+				<Tag variant="emerald" icon={<BrainIcon />}>
+					Emerald
 				</Tag>
 			</div>
 		</div>
@@ -212,10 +221,10 @@ export const AllVariants: Story = {
 				<div className="p-4 rounded-lg bg-white">
 					<p className="text-xs text-gray-500 mb-2">Light</p>
 					<div className="flex gap-2">
-						<Tag progress={45} icon={<BrainIcon />}>
+						<Tag variant="blue" icon={<BrainIcon />}>
 							Intelligence
 						</Tag>
-						<Tag progress={60} active icon={<MathIcon />}>
+						<Tag variant="success" icon={<MathIcon />}>
 							Math
 						</Tag>
 					</div>
@@ -223,10 +232,10 @@ export const AllVariants: Story = {
 				<div className="dark p-4 rounded-lg bg-[#0a0a0a]">
 					<p className="text-xs text-gray-500 mb-2">Dark</p>
 					<div className="flex gap-2">
-						<Tag progress={45} icon={<BrainIcon />}>
+						<Tag variant="blue" icon={<BrainIcon />}>
 							Intelligence
 						</Tag>
-						<Tag progress={60} active icon={<MathIcon />}>
+						<Tag variant="success" icon={<MathIcon />}>
 							Math
 						</Tag>
 					</div>
