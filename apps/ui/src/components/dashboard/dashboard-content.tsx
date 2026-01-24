@@ -25,11 +25,11 @@ import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
 
 import {
-	GlassCard as Card,
-	GlassCardContent as CardContent,
-	GlassCardDescription as CardDescription,
-	GlassCardHeader as CardHeader,
-	GlassCardTitle as CardTitle,
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
 } from "@meetploy/storybook";
 
 import type { Project, Repository } from "@/lib/types";
@@ -357,6 +357,7 @@ export function DashboardContent({
 						<CardHeader>
 							<CardTitle className="flex items-center gap-2">
 								Current Deployment
+								<div className="bg-red">asdf</div>
 								{isProduction && (
 									<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
 										Production

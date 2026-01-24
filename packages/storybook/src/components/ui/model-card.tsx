@@ -1,49 +1,50 @@
 "use client";
 
-import { PlusIcon, ExternalLinkIcon } from "lucide-react";
+import { ExternalLinkIcon, PlusIcon } from "lucide-react";
+import * as React from "react";
 
-import { Button } from "./Button";
-import { Card } from "./Card";
-import { IconContainer } from "./IconContainer";
-import { Tag } from "./Tag";
-
-import type { LucideIcon } from "lucide-react";
+import { Tag } from "./badge";
+import { Button } from "./button";
+import { Card } from "./card";
+import { IconContainer } from "./icon-container";
+import { cn } from "@/lib/utils";
 
 interface Capability {
-	icon: LucideIcon;
+	icon: React.ReactNode;
 	label: string;
 }
 
-interface ModelCardProps {
-	icon: LucideIcon;
+interface ModelCardProps extends React.ComponentProps<"div"> {
+	icon: React.ReactNode;
 	name: string;
 	provider: string;
 	modelId: string;
 	capabilities: Capability[];
-	className?: string;
 }
 
-export function ModelCard({
-	icon: ModelIcon,
+function ModelCard({
+	icon,
 	name,
 	provider,
 	modelId,
 	capabilities,
-	className = "",
+	className,
+	...props
 }: ModelCardProps) {
 	return (
 		<Card
-			className={`
-        p-5
-        dark:hover:border-white/[0.15] hover:border-gray-300
-        transition-all duration-300
-        group
-        ${className}
-      `}
+			className={cn(
+				"p-5",
+				"dark:hover:border-white/[0.15] hover:border-gray-300",
+				"transition-all duration-300",
+				"group",
+				className,
+			)}
+			{...props}
 		>
 			<div className="flex items-start justify-between mb-6">
 				<div className="flex items-center gap-3">
-					<IconContainer icon={ModelIcon} filled />
+					<IconContainer icon={icon} />
 					<div>
 						<h3 className="dark:text-white text-gray-900 font-semibold text-sm">
 							{name}
@@ -65,14 +66,21 @@ export function ModelCard({
 						</div>
 					</div>
 				</div>
-				<Button variant="icon" icon={PlusIcon} />
+				<Button variant="icon" size="icon-sm">
+					<PlusIcon />
+				</Button>
 			</div>
 
 			<div className="flex flex-wrap gap-2">
 				{capabilities.map((cap, index) => (
-					<Tag key={index} icon={cap.icon} label={cap.label} />
+					<Tag key={index} icon={cap.icon}>
+						{cap.label}
+					</Tag>
 				))}
 			</div>
 		</Card>
 	);
 }
+
+export { ModelCard };
+export type { ModelCardProps, Capability };
