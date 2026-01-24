@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 @source "../../node_modules/@meetploy/storybook/dist";
+@source "../../node_modules/@meetploy/storybook/src";
 
 @plugin "tailwindcss-animate";
 @plugin "@tailwindcss/typography";

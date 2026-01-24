@@ -175,19 +175,31 @@ function Button({
 interface TabButtonProps extends React.ComponentProps<"button"> {
 	active?: boolean;
 	icon?: React.ElementType;
+	"data-state"?: string;
 }
 
 const TabButton = React.forwardRef<HTMLButtonElement, TabButtonProps>(
-	({ className, active = false, icon: Icon, children, ...props }, ref) => {
+	(
+		{
+			className,
+			active = false,
+			icon: Icon,
+			children,
+			"data-state": dataState,
+			...props
+		},
+		ref,
+	) => {
+		const isActive = active || dataState === "active";
 		return (
 			<button
 				ref={ref}
 				data-slot="tab-button"
+				data-state={dataState}
 				className={cn(
 					"group relative flex items-center gap-2 px-4 py-2 text-sm font-medium transition-colors duration-200 cursor-pointer",
 					"dark:text-gray-400 text-gray-600 dark:hover:text-white hover:text-gray-900",
-					active && "dark:text-white text-gray-900",
-					"data-[state=active]:dark:text-white data-[state=active]:text-gray-900",
+					isActive && "dark:text-white text-gray-900",
 					className,
 				)}
 				{...props}
@@ -199,8 +211,7 @@ const TabButton = React.forwardRef<HTMLButtonElement, TabButtonProps>(
 						"absolute bottom-0 left-0 right-0 h-[2px]",
 						"bg-gradient-to-r from-transparent dark:via-white/60 via-black/60 to-transparent",
 						"transition-transform duration-300",
-						active ? "scale-x-100" : "scale-x-0",
-						"group-data-[state=active]:scale-x-100",
+						isActive ? "scale-x-100" : "scale-x-0",
 					)}
 				/>
 			</button>
