@@ -29,6 +29,8 @@ interface BaseProps {
 	onInsertText?: (text: string) => void;
 	onSelectTable?: (tableName: string) => void;
 	selectedTable?: string | null;
+	/** When true, clicking a table both selects and expands it, collapsing others */
+	singleExpandMode?: boolean;
 }
 
 interface ProjectTableSchemaSidebarProps extends BaseProps {
@@ -71,24 +73,54 @@ function TableItem({
 	onInsertText,
 	onSelectTable,
 	isSelected = false,
-	defaultExpanded = false,
+	isExpanded,
+	onToggleExpand,
+	singleExpandMode = false,
 }: {
 	table: TableSchema;
 	onInsertText?: (text: string) => void;
 	onSelectTable?: (tableName: string) => void;
 	isSelected?: boolean;
-	defaultExpanded?: boolean;
+	isExpanded?: boolean;
+	onToggleExpand?: (tableName: string) => void;
+	singleExpandMode?: boolean;
 }) {
-	const [isOpen, setIsOpen] = useState(defaultExpanded);
+	const [localIsOpen, setLocalIsOpen] = useState(false);
+
+	// Use controlled state if provided, otherwise use local state
+	const isOpen = isExpanded !== undefined ? isExpanded : localIsOpen;
+	const setIsOpen = (open: boolean) => {
+		if (onToggleExpand) {
+			if (open) {
+				onToggleExpand(table.name);
+			} else if (!singleExpandMode) {
+				// Allow closing in non-single-expand mode
+				onToggleExpand("");
+			}
+		} else {
+			setLocalIsOpen(open);
+		}
+	};
 
 	// If we have onSelectTable, use selection mode; otherwise use insert mode
 	const isSelectionMode = !!onSelectTable;
 
-	const handleTableClick = (e: React.MouseEvent) => {
-		if (isSelectionMode) {
+	const handleRowClick = (e: React.MouseEvent) => {
+		if (isSelectionMode && singleExpandMode) {
+			// In single expand mode, clicking anywhere selects and expands
+			e.preventDefault();
 			e.stopPropagation();
 			onSelectTable?.(table.name);
-		} else {
+			onToggleExpand?.(table.name);
+		}
+	};
+
+	const handleTableNameClick = (e: React.MouseEvent) => {
+		if (isSelectionMode && !singleExpandMode) {
+			e.stopPropagation();
+			onSelectTable?.(table.name);
+		} else if (!isSelectionMode) {
+			e.stopPropagation();
 			onInsertText?.(table.name);
 		}
 	};
@@ -102,6 +134,9 @@ function TableItem({
 						? "dark:bg-white/[0.08] bg-black/[0.06]"
 						: "dark:hover:bg-white/[0.04] hover:bg-black/[0.04]",
 				)}
+				onClick={
+					singleExpandMode && isSelectionMode ? handleRowClick : undefined
+				}
 			>
 				<div className="flex items-center gap-2 overflow-hidden">
 					{isOpen ? (
@@ -123,7 +158,7 @@ function TableItem({
 								? "dark:text-white text-gray-900"
 								: "dark:text-gray-300 text-gray-700",
 						)}
-						onClick={handleTableClick}
+						onClick={!singleExpandMode ? handleTableNameClick : undefined}
 						title={
 							isSelectionMode
 								? `Select "${table.name}"`
@@ -153,9 +188,20 @@ function TableItem({
 }
 
 export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
-	const { onInsertText, onSelectTable, selectedTable } = props;
+	const { onInsertText, onSelectTable, selectedTable, singleExpandMode } =
+		props;
 	const api = useApi();
 	const isSelectionMode = !!onSelectTable;
+
+	// Track which table is expanded (for single expand mode)
+	const [expandedTable, setExpandedTable] = useState<string | null>(
+		selectedTable || null,
+	);
+
+	// Keep expanded table in sync with selected table in single expand mode
+	const handleToggleExpand = (tableName: string) => {
+		setExpandedTable(tableName || null);
+	};
 
 	// Project-level query
 	const projectSchemaQuery = api.useQuery(
@@ -244,9 +290,13 @@ export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
 								onInsertText={onInsertText}
 								onSelectTable={onSelectTable}
 								isSelected={selectedTable === table.name}
-								defaultExpanded={
-									isSelectionMode ? selectedTable === table.name : index === 0
+								isExpanded={
+									singleExpandMode ? expandedTable === table.name : undefined
 								}
+								onToggleExpand={
+									singleExpandMode ? handleToggleExpand : undefined
+								}
+								singleExpandMode={singleExpandMode}
 							/>
 						))}
 					</div>

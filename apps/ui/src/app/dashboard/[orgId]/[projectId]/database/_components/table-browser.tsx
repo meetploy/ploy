@@ -106,6 +106,7 @@ export function TableBrowser(props: TableBrowserProps) {
 					bindingName: props.bindingName,
 					onSelectTable: handleTableSelect,
 					selectedTable,
+					singleExpandMode: true,
 				}
 			: {
 					mode: "org" as const,
@@ -113,6 +114,7 @@ export function TableBrowser(props: TableBrowserProps) {
 					databaseId: props.databaseId,
 					onSelectTable: handleTableSelect,
 					selectedTable,
+					singleExpandMode: true,
 				};
 
 	return (

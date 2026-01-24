@@ -53,9 +53,23 @@ function formatDuration(ms: number): string {
 	return `${(ms / 1000).toFixed(2)}s`;
 }
 
-function DateCell({ date }: { date: string | Date }) {
+function DateCell({
+	date,
+	rawValue,
+}: {
+	date: string | Date | number;
+	rawValue?: unknown;
+}) {
 	const [isHovered, setIsHovered] = useState(false);
-	const dateObj = new Date(date);
+
+	// Handle numeric timestamps (seconds or milliseconds)
+	let dateObj: Date;
+	if (typeof date === "number") {
+		// If timestamp is in seconds (< year 2100 in ms), convert to ms
+		dateObj = new Date(date < 10000000000 ? date * 1000 : date);
+	} else {
+		dateObj = new Date(date);
+	}
 
 	const getRelativeTime = (d: Date) => {
 		const now = new Date();
@@ -96,10 +110,10 @@ function DateCell({ date }: { date: string | Date }) {
 				{relativeString}
 			</span>
 
-			{/* Popover */}
+			{/* Popover - using fixed positioning to escape overflow containers */}
 			<div
 				className={cn(
-					"absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-50 w-72",
+					"absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-[9999] w-72",
 					"transition-all duration-200 ease-out origin-bottom",
 					isHovered
 						? "opacity-100 scale-100 translate-y-0"
@@ -108,6 +122,18 @@ function DateCell({ date }: { date: string | Date }) {
 			>
 				<GlassContainer rounded="lg" shadow="lg" className="p-3 text-xs">
 					<div className="space-y-2.5">
+						{rawValue !== undefined && (
+							<div className="flex items-start gap-2">
+								<div>
+									<div className="text-[10px] uppercase tracking-wider text-gray-500 dark:text-gray-400 font-semibold mb-0.5">
+										Raw Value
+									</div>
+									<div className="font-mono text-gray-700 dark:text-gray-200 break-all leading-tight">
+										{String(rawValue)}
+									</div>
+								</div>
+							</div>
+						)}
 						<div className="flex items-start gap-2">
 							<div>
 								<div className="text-[10px] uppercase tracking-wider text-gray-500 dark:text-gray-400 font-semibold mb-0.5">
@@ -148,6 +174,29 @@ function isDateValue(value: unknown): boolean {
 	return datePatterns.some((pattern) => pattern.test(value));
 }
 
+/**
+ * Check if a column name suggests it contains date/timestamp values.
+ * Matches columns that:
+ * - Contain "created", "date", "updated" (case-insensitive)
+ * - End with "At" or "_at"
+ */
+function isDateColumnName(columnName: string): boolean {
+	const lowerName = columnName.toLowerCase();
+	// Check for common date-related keywords
+	if (
+		lowerName.includes("created") ||
+		lowerName.includes("date") ||
+		lowerName.includes("updated")
+	) {
+		return true;
+	}
+	// Check for common suffix patterns (createdAt, created_at, etc.)
+	if (columnName.endsWith("At") || lowerName.endsWith("_at")) {
+		return true;
+	}
+	return false;
+}
+
 function inferColumnType(
 	key: string,
 	results: Record<string, unknown>[],
@@ -161,6 +210,10 @@ function inferColumnType(
 
 		if (typeof value === "boolean") {
 			return "bool";
+		}
+		// Check if the column name suggests it's a date field and value is numeric
+		if (typeof value === "number" && isDateColumnName(key)) {
+			return "date";
 		}
 		if (typeof value === "number") {
 			return "number";
@@ -304,7 +357,13 @@ export function SqlResultsTable({
 					</div>
 				);
 			case "date":
-				return <DateCell date={value as string} />;
+				// Pass rawValue when it's a numeric timestamp for display on hover
+				return (
+					<DateCell
+						date={value as string | number}
+						rawValue={typeof value === "number" ? value : undefined}
+					/>
+				);
 			case "number":
 				return (
 					<span className="text-sm font-mono dark:text-gray-300 text-gray-700">
@@ -400,7 +459,7 @@ export function SqlResultsTable({
 			</div>
 
 			{/* Table */}
-			<div className="overflow-x-auto">
+			<div className="overflow-x-auto overflow-y-visible">
 				<table className="w-full text-left border-collapse font-mono">
 					<thead>
 						<tr className="border-b dark:border-white/[0.08] border-gray-200 bg-gray-50/50 dark:bg-white/[0.02]">
