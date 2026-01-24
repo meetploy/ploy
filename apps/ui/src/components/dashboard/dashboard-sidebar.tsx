@@ -72,8 +72,6 @@ import Logo from "@/lib/icons/Logo";
 import { buildUrlWithParams } from "@/lib/navigation-utils";
 import { cn } from "@/lib/utils";
 
-import { GlassContainer } from "@meetploy/storybook";
-
 import { OrganizationSwitcher } from "./organization-switcher";
 
 import type { Organization, User } from "@/lib/types";
@@ -265,28 +263,16 @@ function NavigationItem({
 	const href = buildUrl(item.href);
 	const active = isActive(item.href);
 
-	if (active) {
-		return (
-			<SidebarMenuItem>
-				<Link href={href} onClick={onClick} prefetch={true}>
-					<GlassContainer rounded="lg" shadow="sm" className="w-full">
-						<div className="flex items-center gap-3 px-3 py-2">
-							<item.icon className="h-4 w-4 text-foreground" />
-							<span className="text-sm font-medium text-foreground">
-								{item.label}
-							</span>
-						</div>
-					</GlassContainer>
-				</Link>
-			</SidebarMenuItem>
-		);
-	}
-
 	return (
 		<SidebarMenuItem>
 			<Link
 				href={href}
-				className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-200 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+				className={cn(
+					"flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-sm font-medium transition-all duration-200",
+					active
+						? "border-border bg-card text-foreground shadow-sm"
+						: "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+				)}
 				onClick={onClick}
 				prefetch={true}
 			>
@@ -370,35 +356,16 @@ function OrganizationSection({
 				<SidebarMenu>
 					{ORGANIZATION_NAVIGATION.map((item) => {
 						const active = isActive(item.href);
-						if (active) {
-							return (
-								<SidebarMenuItem key={item.href}>
-									<Link
-										href={`/dashboard/${orgId}/${item.href}`}
-										onClick={() => {
-											if (isMobile) {
-												toggleSidebar();
-											}
-										}}
-										prefetch={true}
-									>
-										<GlassContainer rounded="lg" shadow="sm" className="w-full">
-											<div className="flex items-center gap-3 px-3 py-2">
-												<item.icon className="h-4 w-4 text-foreground" />
-												<span className="text-sm font-medium text-foreground">
-													{item.label}
-												</span>
-											</div>
-										</GlassContainer>
-									</Link>
-								</SidebarMenuItem>
-							);
-						}
 						return (
 							<SidebarMenuItem key={item.href}>
 								<Link
 									href={`/dashboard/${orgId}/${item.href}`}
-									className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-200 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+									className={cn(
+										"flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-sm font-medium transition-all duration-200",
+										active
+											? "border-border bg-card text-foreground shadow-sm"
+											: "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+									)}
 									onClick={() => {
 										if (isMobile) {
 											toggleSidebar();
