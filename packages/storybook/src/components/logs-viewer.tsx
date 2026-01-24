@@ -1,5 +1,6 @@
 "use client";
 
+import { AlertCircle, AlertTriangle, Info } from "lucide-react";
 import { useMemo, useEffect, useRef, useCallback } from "react";
 
 import { cn, formatLogTime } from "@/lib/utils";
@@ -271,6 +272,25 @@ function getLevelColor(level: LogLevel): string {
 	}
 }
 
+function getLevelIcon(level: LogLevel) {
+	switch (level) {
+		case "error":
+			return (
+				<AlertCircle className="size-3.5 text-red-500 dark:text-red-400" />
+			);
+		case "warning":
+		case "warn":
+			return (
+				<AlertTriangle className="size-3.5 text-orange-500 dark:text-orange-400" />
+			);
+		case "info":
+		case "log":
+		case "debug":
+		default:
+			return <Info className="size-3.5 text-gray-400 dark:text-gray-500" />;
+	}
+}
+
 // ============================================================================
 // Pre-built Summary Field Helpers
 // ============================================================================
@@ -413,6 +433,11 @@ export function LogsViewer({
 					{/* Timestamp */}
 					<span className="text-gray-500 dark:text-gray-500 shrink-0 w-24 select-none">
 						{formatTimestamp(log)}
+					</span>
+
+					{/* Severity Icon */}
+					<span className="shrink-0 flex items-center justify-center w-4">
+						{getLevelIcon(log.level)}
 					</span>
 
 					{/* Summary Fields */}
