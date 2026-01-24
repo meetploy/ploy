@@ -8,13 +8,14 @@ import {
 	Copy,
 	Loader2,
 } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/lib/components/button";
 import { toast } from "@/lib/components/use-toast";
-import { cn } from "@/lib/utils";
 
-import { GlassContainer } from "@meetploy/storybook";
+import { GlassContainer, TabButton } from "@meetploy/storybook";
+
+const AUTO_CYCLE_INTERVAL = 5000;
 
 type TabKey = "workers" | "static" | "db" | "queue" | "workflows";
 
@@ -357,9 +358,97 @@ function CodeView({ code }: { code: string }) {
 	);
 }
 
-export function FeatureConsole() {
-	const [activeTab, setActiveTab] = useState<TabKey>("db");
+interface FeatureConsoleProps {
+	autoLoop?: boolean;
+}
+
+export function FeatureConsole({ autoLoop = false }: FeatureConsoleProps) {
+	const [activeIndex, setActiveIndex] = useState(0);
 	const [showCode, setShowCode] = useState(false);
+	const [progress, setProgress] = useState(0);
+	const progressRef = useRef<number>(0);
+	const animationFrameRef = useRef<number>(0);
+	const lastTimeRef = useRef<number>(0);
+	const containerRef = useRef<HTMLDivElement>(null);
+	const isPausedRef = useRef(false);
+
+	const activeTab = tabs[activeIndex].key;
+
+	useEffect(() => {
+		if (!autoLoop) {
+			return;
+		}
+
+		const container = containerRef.current;
+		if (!container) {
+			return;
+		}
+
+		const handlePointerEnter = () => {
+			isPausedRef.current = true;
+		};
+		const handlePointerLeave = () => {
+			isPausedRef.current = false;
+		};
+
+		container.addEventListener("pointerenter", handlePointerEnter);
+		container.addEventListener("pointerleave", handlePointerLeave);
+
+		return () => {
+			container.removeEventListener("pointerenter", handlePointerEnter);
+			container.removeEventListener("pointerleave", handlePointerLeave);
+		};
+	}, [autoLoop]);
+
+	const resetProgress = useCallback(() => {
+		progressRef.current = 0;
+		setProgress(0);
+		lastTimeRef.current = 0;
+	}, []);
+
+	useEffect(() => {
+		if (!autoLoop) {
+			return;
+		}
+
+		const animate = (timestamp: number) => {
+			if (isPausedRef.current) {
+				lastTimeRef.current = 0;
+				animationFrameRef.current = requestAnimationFrame(animate);
+				return;
+			}
+
+			if (!lastTimeRef.current) {
+				lastTimeRef.current = timestamp;
+			}
+
+			const deltaTime = timestamp - lastTimeRef.current;
+			lastTimeRef.current = timestamp;
+
+			progressRef.current += deltaTime / AUTO_CYCLE_INTERVAL;
+			setProgress(Math.min(progressRef.current, 1));
+
+			if (progressRef.current >= 1) {
+				setActiveIndex((prev) => (prev + 1) % tabs.length);
+				resetProgress();
+			}
+
+			animationFrameRef.current = requestAnimationFrame(animate);
+		};
+
+		animationFrameRef.current = requestAnimationFrame(animate);
+
+		return () => {
+			if (animationFrameRef.current) {
+				cancelAnimationFrame(animationFrameRef.current);
+			}
+		};
+	}, [autoLoop, resetProgress]);
+
+	const handleTabClick = (index: number) => {
+		setActiveIndex(index);
+		resetProgress();
+	};
 
 	const renderPreview = () => {
 		switch (activeTab) {
@@ -377,62 +466,63 @@ export function FeatureConsole() {
 	};
 
 	return (
-		<GlassContainer
-			rounded="2xl"
-			shadow="lg"
-			className="w-full max-w-4xl mx-auto overflow-hidden !p-0"
-		>
-			{/* Tabs Header */}
-			<div className="flex items-center px-4 border-b border-gray-200 dark:border-white/10 bg-gray-50/50 dark:bg-white/[0.02]">
-				{tabs.map((tab) => (
-					<button
-						key={tab.key}
-						onClick={() => setActiveTab(tab.key)}
-						className={cn(
-							"px-4 py-3 text-sm font-medium transition-colors relative",
-							activeTab === tab.key
-								? "text-gray-900 dark:text-white"
-								: "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300",
-						)}
+		<div ref={containerRef}>
+			<GlassContainer
+				rounded="2xl"
+				shadow="lg"
+				className="w-full max-w-4xl mx-auto overflow-hidden !p-0"
+			>
+				{/* Tabs Header */}
+				<div className="flex items-center px-2 border-b border-gray-200 dark:border-white/10 bg-gray-50/50 dark:bg-white/[0.02]">
+					{tabs.map((tab, index) => (
+						<div key={tab.key} className="relative">
+							<TabButton
+								active={index === activeIndex}
+								onClick={() => handleTabClick(index)}
+							>
+								{tab.label}
+							</TabButton>
+							{autoLoop && index === activeIndex && (
+								<span
+									className="absolute bottom-0 left-0 h-[2px] bg-gradient-to-r from-transparent via-blue-500 to-transparent transition-all duration-75"
+									style={{ width: `${progress * 100}%` }}
+								/>
+							)}
+						</div>
+					))}
+				</div>
+
+				{/* Console Content */}
+				<div className="font-mono text-sm min-h-[350px]">
+					{showCode ? (
+						<CodeView code={codeSnippets[activeTab]} />
+					) : (
+						renderPreview()
+					)}
+				</div>
+
+				{/* Action Footer */}
+				<div className="p-3 border-t border-gray-200 dark:border-white/10 flex items-center justify-between bg-gray-50/50 dark:bg-white/[0.02]">
+					<Button
+						variant="ghost"
+						size="sm"
+						className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white group"
+						asChild
 					>
-						{tab.label}
-						{activeTab === tab.key && (
-							<span className="absolute bottom-0 left-0 right-0 h-0.5 bg-blue-500" />
-						)}
-					</button>
-				))}
-			</div>
-
-			{/* Console Content */}
-			<div className="font-mono text-sm min-h-[350px]">
-				{showCode ? (
-					<CodeView code={codeSnippets[activeTab]} />
-				) : (
-					renderPreview()
-				)}
-			</div>
-
-			{/* Action Footer */}
-			<div className="p-3 border-t border-gray-200 dark:border-white/10 flex items-center justify-between bg-gray-50/50 dark:bg-white/[0.02]">
-				<Button
-					variant="ghost"
-					size="sm"
-					className="text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white group"
-					asChild
-				>
-					<a href="/features/workers">
-						Learn more{" "}
-						<ArrowRight className="w-4 h-4 ml-1 group-hover:translate-x-0.5 transition-transform" />
-					</a>
-				</Button>
-				<Button
-					variant={showCode ? "default" : "outline"}
-					size="sm"
-					onClick={() => setShowCode(!showCode)}
-				>
-					<Code className="w-4 h-4 mr-1.5" /> Code
-				</Button>
-			</div>
-		</GlassContainer>
+						<a href="/features/workers">
+							Learn more{" "}
+							<ArrowRight className="w-4 h-4 ml-1 group-hover:translate-x-0.5 transition-transform" />
+						</a>
+					</Button>
+					<Button
+						variant={showCode ? "default" : "outline"}
+						size="sm"
+						onClick={() => setShowCode(!showCode)}
+					>
+						<Code className="w-4 h-4 mr-1.5" /> Code
+					</Button>
+				</div>
+			</GlassContainer>
+		</div>
 	);
 }
