@@ -994,8 +994,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/types
       '@steebchen/id':
-        specifier: 1.3.0
-        version: 1.3.0
+        specifier: 1.4.0
+        version: 1.4.0
     devDependencies:
       typescript:
         specifier: 5.9.2
@@ -1100,8 +1100,8 @@ importers:
         specifier: 8.1.1
         version: 8.1.1
       '@steebchen/id':
-        specifier: 1.3.0
-        version: 1.3.0
+        specifier: 1.4.0
+        version: 1.4.0
       drizzle-orm:
         specifier: 1.0.0-beta.1-57a367f
         version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.5)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)
@@ -6087,8 +6087,8 @@ packages:
     peerDependencies:
       eslint: ^9
 
-  '@steebchen/id@1.3.0':
-    resolution: {integrity: sha512-igSNXZhW/SeNkpPHeA39mnDEEz9ThdeeyaHV4N5wnijcC0J8D2PuaUEbLPFeIdtc04uGSC/Ubufj78pl7I9SAA==}
+  '@steebchen/id@1.4.0':
+    resolution: {integrity: sha512-Tqv/M4kNZvFgw3ZcrO79Fc2brVTetBdvJRLXu6LBXM/jXV9KCaMC0z6/IPRzNKc06NqP+/d/1mSxfiqM87U1Yg==}
 
   '@steebchen/lint-base@1.0.6':
     resolution: {integrity: sha512-7vm5RhG4tz5zMhm3HKsfVyynBhp8xVoAvAZ0aR3w1Q2llItuwhnih5wmsy3H+DrWhXebiB65UVyICdGKrafFGg==}
@@ -19304,7 +19304,7 @@ snapshots:
       - typescript
       - vue-eslint-parser
 
-  '@steebchen/id@1.3.0': {}
+  '@steebchen/id@1.4.0': {}
 
   '@steebchen/lint-base@1.0.6(@steebchen/commitlint-config@1.5.2)(@steebchen/prettier-config@1.4.2(prettier@3.6.2))(@typescript-eslint/eslint-plugin@8.39.1(@typescript-eslint/parser@8.39.1(eslint@9.34.0(jiti@2.6.1))(typescript@5.9.2))(eslint@9.34.0(jiti@2.6.1))(typescript@5.9.2))(@typescript-eslint/parser@8.39.1(eslint@9.34.0(jiti@2.6.1))(typescript@5.9.2))(eslint-import-resolver-typescript@4.4.4)(eslint-plugin-react@7.37.5(eslint@9.34.0(jiti@2.6.1)))(eslint@9.34.0(jiti@2.6.1))(husky@9.1.7)(lint-staged@16.0.0)(prettier@3.6.2)(sort-package-json@3.4.0)(typescript@5.9.2)':
     dependencies:
