@@ -5,13 +5,7 @@
 		"moduleResolution": "bundler",
 		"strict": true,
 		"skipLibCheck": true,
-		"types": [
-			"@meetploy/types"
-		]
+		"types": ["@meetploy/types"]
 	},
-	"include": [
-		"src/**/*.ts",
-		"env.d.ts",
-		"env.d.ts"
-	]
+	"include": ["src/**/*.ts", "env.d.ts", "env.d.ts"]
 }

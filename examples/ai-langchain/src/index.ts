@@ -35,7 +35,6 @@ export default {
 					},
 				});
 
-				// eslint-disable-next-line @typescript-eslint/no-explicit-any
 				const agent = (createAgent as any)({
 					model,
 					tools: [getWeather],

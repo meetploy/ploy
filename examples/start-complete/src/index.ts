@@ -173,9 +173,7 @@ const worker = ploy<PloyEnv>()
 				.first<{ id: number; name: string; email: string }>();
 
 			return {
-				user: user
-					? { id: user.id, name: user.name, email: user.email }
-					: null,
+				user: user ? { id: user.id, name: user.name, email: user.email } : null,
 			};
 		},
 	)

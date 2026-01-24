@@ -161,7 +161,9 @@ export function InteractiveDemo() {
 				result={results.create}
 			/>
 
-			<p style={{ marginTop: "1rem", color: "var(--muted)", fontSize: "0.9rem" }}>
+			<p
+				style={{ marginTop: "1rem", color: "var(--muted)", fontSize: "0.9rem" }}
+			>
 				<strong>Tip:</strong> Refresh the page after creating users to see them
 				in the SSR section above.
 			</p>
