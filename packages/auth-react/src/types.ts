@@ -34,6 +34,8 @@ export interface SignInFormProps {
 	onError?: (error: Error) => void;
 	redirectTo?: string;
 	className?: string;
+	/** Callback when user clicks "Sign up" link */
+	onSignUpClick?: () => void;
 }
 
 /**
@@ -46,4 +48,6 @@ export interface SignUpFormProps {
 	className?: string;
 	/** Additional fields to include in the form */
 	fields?: string[];
+	/** Callback when user clicks "Sign in" link */
+	onSignInClick?: () => void;
 }
