@@ -27,6 +27,17 @@ const gitInfoPatterns = [
 	/^Your branch is up to date/,
 	/^Your branch is ahead of/,
 	/^Your branch is behind/,
+	// git checkout detached HEAD advice
+	/^Note: switching to/,
+	/^You are in 'detached HEAD' state/,
+	/^changes and commit them/,
+	/^state without impacting any branches/,
+	/^If you want to create a new branch/,
+	/^do so \(now or later\)/,
+	/^\s*git switch -c/,
+	/^Or undo this operation/,
+	/^\s*git switch -$/,
+	/^Turn off this advice/,
 	// git clone/fetch progress
 	/^Cloning into/,
 	/^Updating files:/,
@@ -37,11 +48,24 @@ const gitInfoPatterns = [
 	/^Unpacking objects:/,
 ];
 
+// Patterns for stderr messages that should be logged as INFO (non-git commands)
+const stderrInfoPatterns = [
+	// Next.js build skip message (expected when using --skipNextBuild)
+	/^WARN Skipping Next\.js build/,
+];
+
 function getStderrLogLevel(
 	message: string,
 	commandName?: string,
 ): DeploymentLogLevel {
-	// Only apply git-specific patterns to git commands
+	// Check general patterns that apply to any command
+	for (const pattern of stderrInfoPatterns) {
+		if (pattern.test(message)) {
+			return DeploymentLogLevel.INFO;
+		}
+	}
+
+	// Apply git-specific patterns to git commands
 	if (commandName?.startsWith("git ")) {
 		for (const pattern of gitInfoPatterns) {
 			if (pattern.test(message)) {
@@ -49,6 +73,7 @@ function getStderrLogLevel(
 			}
 		}
 	}
+
 	return DeploymentLogLevel.ERROR;
 }
 
