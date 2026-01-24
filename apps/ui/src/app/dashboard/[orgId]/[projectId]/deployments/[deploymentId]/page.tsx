@@ -1,7 +1,25 @@
 "use client";
 
 import { formatDuration, intervalToDuration } from "date-fns";
-import { ArrowLeft, ExternalLink, RotateCw, Undo2 } from "lucide-react";
+import {
+	ArrowLeft,
+	ExternalLink,
+	RotateCw,
+	Undo2,
+	GitBranch,
+	GitCommit,
+	GitMerge,
+	Calendar,
+	CheckCircle,
+	Clock,
+	Activity,
+	Server,
+	Wrench,
+	ChevronRight,
+	ChevronDown,
+	Globe,
+	XCircle,
+} from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -20,7 +38,131 @@ import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
 import { formatLogDateTime } from "@/lib/utils";
 
+import { Card, GlassContainer, Tag } from "@meetploy/storybook";
+
 type TimeRange = "1m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
+
+interface LinkCardProps {
+	icon: React.ElementType;
+	label: string;
+	subLabel: string;
+	url: string;
+}
+
+function LinkCard({ icon: Icon, label, subLabel, url }: LinkCardProps) {
+	return (
+		<GlassContainer rounded="xl" shadow="md" className="group">
+			<div className="flex items-center p-3 gap-3">
+				<GlassContainer
+					rounded="lg"
+					shadow="sm"
+					className="w-9 h-9 flex items-center justify-center flex-shrink-0"
+				>
+					<Icon className="w-4 h-4 text-muted-foreground" />
+				</GlassContainer>
+
+				<div className="flex-1 min-w-0">
+					<div className="flex items-baseline gap-2 mb-1">
+						<span className="font-semibold text-sm dark:text-white text-gray-900">
+							{label}
+						</span>
+						<span className="text-xs text-muted-foreground truncate">
+							{subLabel}
+						</span>
+					</div>
+					<a
+						href={`https://${url}`}
+						target="_blank"
+						rel="noopener noreferrer"
+						className="text-sm font-mono text-blue-500 hover:underline truncate block"
+					>
+						{url}
+					</a>
+				</div>
+
+				<a
+					href={`https://${url}`}
+					target="_blank"
+					rel="noopener noreferrer"
+					className="p-2 rounded-lg hover:bg-accent transition-colors"
+				>
+					<ExternalLink className="w-4 h-4 text-muted-foreground" />
+				</a>
+			</div>
+		</GlassContainer>
+	);
+}
+
+interface LogSectionProps {
+	icon: React.ElementType;
+	label: string;
+	count: number;
+	defaultExpanded?: boolean;
+	timeRange?: TimeRange;
+	onTimeRangeChange?: (range: TimeRange | undefined) => void;
+	children?: React.ReactNode;
+}
+
+function LogSection({
+	icon: Icon,
+	label,
+	count,
+	defaultExpanded = false,
+	timeRange,
+	onTimeRangeChange,
+	children,
+}: LogSectionProps) {
+	const [isExpanded, setIsExpanded] = useState(defaultExpanded);
+
+	return (
+		<div className="border-b border-border last:border-0">
+			<button
+				onClick={() => setIsExpanded(!isExpanded)}
+				className="w-full flex items-center justify-between px-4 py-3 hover:bg-accent/50 transition-colors"
+			>
+				<div className="flex items-center gap-3">
+					{isExpanded ? (
+						<ChevronDown className="w-4 h-4 text-muted-foreground" />
+					) : (
+						<ChevronRight className="w-4 h-4 text-muted-foreground" />
+					)}
+					<Icon className="w-4 h-4 text-muted-foreground" />
+					<span className="text-sm font-medium dark:text-white text-gray-900">
+						{label}
+					</span>
+					<span className="px-2 py-0.5 rounded-full text-xs font-medium bg-accent text-muted-foreground">
+						{count}
+					</span>
+				</div>
+				{onTimeRangeChange ? (
+					<select
+						value={timeRange || ""}
+						onChange={(e) => {
+							e.stopPropagation();
+							onTimeRangeChange((e.target.value as TimeRange) || undefined);
+						}}
+						onClick={(e) => e.stopPropagation()}
+						className="text-xs border rounded px-2 py-1 bg-background text-muted-foreground"
+					>
+						<option value="">Last 20 logs</option>
+						<option value="1m">Last 1 minute</option>
+						<option value="30m">Last 30 minutes</option>
+						<option value="1h">Last 1 hour</option>
+						<option value="4h">Last 4 hours</option>
+						<option value="12h">Last 12 hours</option>
+						<option value="24h">Last 24 hours</option>
+						<option value="7d">Last 7 days</option>
+						<option value="30d">Last 30 days</option>
+					</select>
+				) : (
+					<span className="text-xs text-muted-foreground">Last 20 logs</span>
+				)}
+			</button>
+
+			{isExpanded && children && <div className="px-4 pb-3">{children}</div>}
+		</div>
+	);
+}
 
 export default function DeploymentDetailPage() {
 	const params = useParams();
@@ -221,16 +363,13 @@ export default function DeploymentDetailPage() {
 
 	if (isLoading) {
 		return (
-			<div className="space-y-6">
-				<div className="flex items-center gap-4 mb-4">
-					<Button asChild variant="outline" size="sm">
-						<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
-							<ArrowLeft className="mr-2 h-4 w-4" />
-							Back to Deployments
-						</Link>
-					</Button>
-					<h1 className="text-2xl font-bold">Build Details</h1>
-				</div>
+			<div className="max-w-5xl mx-auto space-y-8 py-8">
+				<Button asChild variant="ghost" size="sm">
+					<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
+						<ArrowLeft className="mr-2 h-4 w-4" />
+						Back to Deployments
+					</Link>
+				</Button>
 				<div className="text-sm text-muted-foreground">Loading...</div>
 			</div>
 		);
@@ -238,16 +377,13 @@ export default function DeploymentDetailPage() {
 
 	if (!data) {
 		return (
-			<div className="space-y-6">
-				<div className="flex items-center gap-4 mb-4">
-					<Button asChild variant="outline" size="sm">
-						<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
-							<ArrowLeft className="mr-2 h-4 w-4" />
-							Back to Deployments
-						</Link>
-					</Button>
-					<h1 className="text-2xl font-bold">Build Details</h1>
-				</div>
+			<div className="max-w-5xl mx-auto space-y-8 py-8">
+				<Button asChild variant="ghost" size="sm">
+					<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
+						<ArrowLeft className="mr-2 h-4 w-4" />
+						Back to Deployments
+					</Link>
+				</Button>
 				<div className="text-sm text-red-600 dark:text-red-400">
 					Failed to load deployment details. Please try again later.
 				</div>
@@ -266,51 +402,93 @@ export default function DeploymentDetailPage() {
 	const canRollback = deployment.status === "success";
 	const isCurrent = projectData?.project.latestDeploymentId === deploymentId;
 
+	const duration =
+		deployment.completedAt && deployment.createdAt
+			? formatDuration(
+					intervalToDuration({
+						start: new Date(deployment.createdAt),
+						end: new Date(deployment.completedAt),
+					}),
+				)
+			: null;
+
 	return (
-		<div className="space-y-6">
+		<div className="max-w-5xl mx-auto space-y-8 py-8">
+			{/* Rollback Confirmation Modal */}
 			{showRollbackConfirm && (
 				<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-					<div className="bg-card border rounded-lg p-6 max-w-md mx-4">
-						<h2 className="text-lg font-bold mb-2">Confirm Rollback</h2>
-						<p className="text-sm text-muted-foreground mb-4">
-							Are you sure you want to rollback production to this deployment?
-							This will make this deployment the active production deployment.
-						</p>
-						<div className="flex gap-3 justify-end">
-							<Button
-								variant="outline"
-								size="sm"
-								onClick={() => setShowRollbackConfirm(false)}
-								disabled={isRollingBack}
-							>
-								Cancel
-							</Button>
-							<Button
-								variant="destructive"
-								size="sm"
-								onClick={handleRollback}
-								disabled={isRollingBack}
-							>
-								<Undo2
-									className={`mr-2 h-4 w-4 ${isRollingBack ? "animate-spin" : ""}`}
-								/>
-								{isRollingBack ? "Rolling back..." : "Rollback"}
-							</Button>
+					<Card className="max-w-md mx-4">
+						<div className="p-6">
+							<h2 className="text-lg font-bold mb-2">Confirm Rollback</h2>
+							<p className="text-sm text-muted-foreground mb-4">
+								Are you sure you want to rollback production to this deployment?
+								This will make this deployment the active production deployment.
+							</p>
+							<div className="flex gap-3 justify-end">
+								<Button
+									variant="outline"
+									size="sm"
+									onClick={() => setShowRollbackConfirm(false)}
+									disabled={isRollingBack}
+								>
+									Cancel
+								</Button>
+								<Button
+									variant="destructive"
+									size="sm"
+									onClick={handleRollback}
+									disabled={isRollingBack}
+								>
+									<Undo2
+										className={`mr-2 h-4 w-4 ${isRollingBack ? "animate-spin" : ""}`}
+									/>
+									{isRollingBack ? "Rolling back..." : "Rollback"}
+								</Button>
+							</div>
 						</div>
-					</div>
+					</Card>
 				</div>
 			)}
-			<div className="flex items-center justify-between mb-4">
-				<div className="flex items-center gap-4">
-					<Button asChild variant="outline" size="sm">
+
+			{/* Header */}
+			<header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+				<div className="space-y-2">
+					<Button asChild variant="ghost" size="sm" className="mb-2">
 						<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
 							<ArrowLeft className="mr-2 h-4 w-4" />
 							Back to Deployments
 						</Link>
 					</Button>
-					<h1 className="text-2xl font-bold">Build Details</h1>
+					{deployment.repository && (
+						<div className="flex items-center gap-2 text-sm text-muted-foreground">
+							<GitBranch className="w-4 h-4" />
+							<span>{deployment.repository.fullName.split("/")[0]}</span>
+							<span className="text-muted-foreground/50">/</span>
+							<span>{deployment.repository.fullName.split("/")[1]}</span>
+						</div>
+					)}
+					<h1 className="text-3xl font-bold tracking-tight dark:text-white text-gray-900">
+						{deployment.project.name}
+					</h1>
 				</div>
-				<div className="flex gap-2">
+
+				<div className="flex items-center gap-3 flex-wrap">
+					{deployment.status === "success" ? (
+						<Tag
+							variant="success"
+							icon={<CheckCircle className="w-3.5 h-3.5" />}
+						>
+							Success
+						</Tag>
+					) : deployment.status === "failure" ? (
+						<Tag variant="error" icon={<XCircle className="w-3.5 h-3.5" />}>
+							Failed
+						</Tag>
+					) : (
+						<Tag>{statusDisplay.label}</Tag>
+					)}
+					{isCurrent && <Tag>Production</Tag>}
+
 					{canRollback && (
 						<Button
 							variant="outline"
@@ -319,348 +497,247 @@ export default function DeploymentDetailPage() {
 							onClick={() => setShowRollbackConfirm(true)}
 						>
 							<Undo2 className="mr-2 h-4 w-4" />
-							Rollback to This
+							Rollback
 						</Button>
 					)}
 					{canRetry && (
-						<Button
-							variant="default"
-							size="sm"
-							disabled={isRetrying}
-							onClick={handleRetry}
-						>
+						<Button size="sm" disabled={isRetrying} onClick={handleRetry}>
 							<RotateCw
 								className={`mr-2 h-4 w-4 ${isRetrying ? "animate-spin" : ""}`}
 							/>
-							Retry Deployment
+							Retry
 						</Button>
 					)}
 				</div>
-			</div>
+			</header>
 
-			<div
-				className={`rounded-lg border p-8 min-w-0 overflow-hidden ${isCurrent ? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30" : "bg-card"}`}
-			>
-				<div className="flex items-start justify-between mb-6 gap-4 min-w-0">
-					<div className="min-w-0 flex-1">
-						<p className="text-sm text-muted-foreground truncate">
-							Project:{" "}
-							<span className="font-medium">{deployment.project.name}</span>
-						</p>
-						{deployment.repository && (
-							<p className="text-sm text-muted-foreground mt-1 truncate">
-								Repository:{" "}
-								<span className="font-medium">
-									{deployment.repository.fullName}
-								</span>
-							</p>
-						)}
-					</div>
-					<div className="flex items-center gap-2 flex-shrink-0">
-						<div
-							className={`flex items-center gap-2 px-4 py-2 rounded-full ${statusDisplay.color} ${statusDisplay.bgColor}`}
-						>
-							<span className="text-lg">{statusDisplay.icon}</span>
-							<span className="font-semibold">{statusDisplay.label}</span>
-						</div>
-						{isCurrent && (
-							<span className="inline-flex items-center gap-1 rounded-full px-4 py-2 text-sm font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
-								Production
-							</span>
-						)}
-					</div>
-				</div>
+			{/* Main Content */}
+			<main className="space-y-8">
+				{/* Commit Information */}
+				<div className="space-y-4">
+					<h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+						Commit Information
+					</h3>
 
-				<div className="space-y-6 min-w-0">
-					{/* Commit Information */}
-					<div className="border-t pt-4 min-w-0">
-						<h2 className="text-lg font-semibold mb-3">Commit Information</h2>
-						<div className="bg-muted rounded-lg p-4 space-y-2 min-w-0">
-							<div className="flex justify-between gap-4">
-								<span className="text-sm text-muted-foreground flex-shrink-0">
-									Commit SHA:
-								</span>
-								<span className="text-sm font-mono flex-shrink-0">
-									{deployment.commitSha.substring(0, 7)}
-								</span>
-							</div>
-							{deployment.commitMessage && (
-								<div className="flex justify-between gap-4 min-w-0">
-									<span className="text-sm text-muted-foreground flex-shrink-0">
-										Message:
-									</span>
-									<span
-										className="text-sm truncate"
-										title={deployment.commitMessage}
-									>
-										{deployment.commitMessage}
-									</span>
-								</div>
-							)}
-							{deployment.prNumber && deployment.repository && (
-								<div className="flex justify-between">
-									<span className="text-sm text-muted-foreground">
-										Pull Request:
-									</span>
-									<a
-										href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
-										target="_blank"
-										rel="noopener noreferrer"
-										className="text-sm text-purple-600 dark:text-purple-400 hover:underline"
-									>
-										#{deployment.prNumber}
-									</a>
-								</div>
-							)}
-							<div className="flex justify-between">
-								<span className="text-sm text-muted-foreground">Started:</span>
-								<span className="text-sm">
-									{deployment.startedAt
-										? formatLogDateTime(deployment.startedAt)
-										: "N/A"}
-								</span>
-							</div>
-							<div className="flex justify-between">
-								<span className="text-sm text-muted-foreground">Created:</span>
-								<span className="text-sm">
-									{formatLogDateTime(deployment.createdAt)}
-								</span>
-							</div>
-							{deployment.completedAt && (
-								<div className="flex justify-between">
-									<span className="text-sm text-muted-foreground">
-										Completed:
-									</span>
-									<span className="text-sm">
-										{formatLogDateTime(deployment.completedAt)}
-									</span>
-								</div>
-							)}
-							<div className="flex justify-between">
-								<span className="text-sm text-muted-foreground">Duration:</span>
-								<span className="text-sm">
-									{deployment.completedAt && deployment.createdAt
-										? formatDuration(
-												intervalToDuration({
-													start: new Date(deployment.createdAt),
-													end: new Date(deployment.completedAt),
-												}),
-											)
-										: "N/A"}
-								</span>
-							</div>
-						</div>
-					</div>
-
-					{/* Preview URLs */}
-					{deployment.previewUrls &&
-						!isInProgress &&
-						deployment.status === "success" && (
-							<div className="border-t pt-4 min-w-0">
-								<h2 className="text-lg font-semibold mb-3">Preview Links</h2>
-								<div className="space-y-3 min-w-0">
-									{deployment.previewUrls.production && (
-										<div className="bg-muted rounded-lg p-3 min-w-0 overflow-hidden">
-											<div className="flex items-center justify-between gap-2 min-w-0">
-												<div className="min-w-0 flex-1">
-													<p className="text-sm font-medium mb-1">
-														Production (Latest on {deployment.branch})
-													</p>
-													<a
-														href={`https://${deployment.previewUrls.production}.${config.customDomain}`}
-														target="_blank"
-														rel="noopener noreferrer"
-														className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-words block"
-													>
-														{deployment.previewUrls.production}.
-														{config.customDomain}
-													</a>
-												</div>
-												<ExternalLink className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-											</div>
+					<Card className="p-0">
+						<div className="p-4">
+							<div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+								{/* Left Column */}
+								<div className="space-y-4">
+									<div>
+										<div className="text-xs text-muted-foreground mb-2">
+											Commit SHA
 										</div>
-									)}
-									{deployment.previewUrls.customDomain && (
-										<div className="bg-muted rounded-lg p-3 min-w-0 overflow-hidden">
-											<div className="flex items-center justify-between gap-2 min-w-0">
-												<div className="min-w-0 flex-1">
-													<p className="text-sm font-medium mb-1">
-														Custom Domain (Latest on {deployment.branch})
-													</p>
-													<a
-														href={`https://${deployment.previewUrls.customDomain}`}
-														target="_blank"
-														rel="noopener noreferrer"
-														className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-words block"
-													>
-														{deployment.previewUrls.customDomain}
-													</a>
-												</div>
-												<ExternalLink className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-											</div>
-										</div>
-									)}
-									<div className="bg-muted rounded-lg p-3 min-w-0 overflow-hidden">
-										<div className="flex items-center justify-between gap-2 min-w-0">
-											<div className="min-w-0 flex-1">
-												<p className="text-sm font-medium mb-1">
-													SHA Preview (This Commit)
-												</p>
-												<a
-													href={`https://${deployment.previewUrls.sha}.${config.customDomain}`}
-													target="_blank"
-													rel="noopener noreferrer"
-													className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-words block"
-												>
-													{deployment.previewUrls.sha}.{config.customDomain}
-												</a>
-											</div>
-											<ExternalLink className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+										<div className="flex items-center gap-2">
+											<GitCommit className="w-4 h-4 text-muted-foreground" />
+											<span className="font-mono text-sm dark:text-white text-gray-900 bg-accent px-2 py-0.5 rounded">
+												{deployment.commitSha.substring(0, 7)}
+											</span>
 										</div>
 									</div>
-									{deployment.previewUrls.branch && (
-										<div className="bg-muted rounded-lg p-3 min-w-0 overflow-hidden">
-											<div className="flex items-center justify-between gap-2 min-w-0">
-												<div className="min-w-0 flex-1">
-													<p className="text-sm font-medium mb-1">
-														Branch Preview (Latest on {deployment.branch})
-													</p>
-													<a
-														href={`https://${deployment.previewUrls.branch}.${config.customDomain}`}
-														target="_blank"
-														rel="noopener noreferrer"
-														className="text-sm text-blue-600 dark:text-blue-400 hover:underline break-words block"
-													>
-														{deployment.previewUrls.branch}.
-														{config.customDomain}
-													</a>
-												</div>
-												<ExternalLink className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+
+									{deployment.commitMessage && (
+										<div>
+											<div className="text-xs text-muted-foreground mb-2">
+												Message
+											</div>
+											<div className="text-sm dark:text-white text-gray-900 font-medium">
+												{deployment.commitMessage}
+											</div>
+										</div>
+									)}
+
+									{deployment.prNumber && deployment.repository && (
+										<div>
+											<div className="text-xs text-muted-foreground mb-2">
+												Pull Request
+											</div>
+											<a
+												href={`https://github.com/${deployment.repository.fullName}/pull/${deployment.prNumber}`}
+												target="_blank"
+												rel="noopener noreferrer"
+												className="text-sm text-purple-500 hover:underline"
+											>
+												#{deployment.prNumber}
+											</a>
+										</div>
+									)}
+								</div>
+
+								{/* Right Column */}
+								<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+									<div>
+										<div className="text-xs text-muted-foreground mb-2">
+											Created
+										</div>
+										<div className="flex items-center gap-2 text-sm dark:text-white text-gray-900">
+											<Calendar className="w-4 h-4 text-muted-foreground" />
+											<span>{formatLogDateTime(deployment.createdAt)}</span>
+										</div>
+									</div>
+
+									{deployment.completedAt && (
+										<div>
+											<div className="text-xs text-muted-foreground mb-2">
+												Completed
+											</div>
+											<div className="flex items-center gap-2 text-sm dark:text-white text-gray-900">
+												<CheckCircle className="w-4 h-4 text-muted-foreground" />
+												<span>{formatLogDateTime(deployment.completedAt)}</span>
+											</div>
+										</div>
+									)}
+
+									{duration && (
+										<div>
+											<div className="text-xs text-muted-foreground mb-2">
+												Duration
+											</div>
+											<div className="flex items-center gap-2 text-sm dark:text-white text-gray-900">
+												<Clock className="w-4 h-4 text-muted-foreground" />
+												<span>{duration}</span>
 											</div>
 										</div>
 									)}
 								</div>
 							</div>
-						)}
+						</div>
+					</Card>
+				</div>
 
-					{/* Error Message */}
-					{deployment.errorMessage && (
-						<div className="border-t pt-4">
-							<h2 className="text-lg font-semibold text-red-900 dark:text-red-100 mb-3">
-								Error Details
-							</h2>
-							<div className="bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg p-4 min-w-0">
-								<pre className="text-sm text-red-900 dark:text-red-100 font-mono whitespace-pre overflow-auto max-h-96 max-w-lg">
+				{/* Preview Links */}
+				{deployment.previewUrls &&
+					!isInProgress &&
+					deployment.status === "success" && (
+						<div className="space-y-4">
+							<h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+								Preview Links
+							</h3>
+
+							<div className="space-y-3">
+								{deployment.previewUrls.production && (
+									<LinkCard
+										icon={Globe}
+										label="Production"
+										subLabel={`(Latest on ${deployment.branch})`}
+										url={`${deployment.previewUrls.production}.${config.customDomain}`}
+									/>
+								)}
+								{deployment.previewUrls.customDomain && (
+									<LinkCard
+										icon={Globe}
+										label="Custom Domain"
+										subLabel={`(Latest on ${deployment.branch})`}
+										url={deployment.previewUrls.customDomain}
+									/>
+								)}
+								<LinkCard
+									icon={GitMerge}
+									label="SHA Preview"
+									subLabel="(This Commit)"
+									url={`${deployment.previewUrls.sha}.${config.customDomain}`}
+								/>
+								{deployment.previewUrls.branch && (
+									<LinkCard
+										icon={GitBranch}
+										label="Branch Preview"
+										subLabel={`(Latest on ${deployment.branch})`}
+										url={`${deployment.previewUrls.branch}.${config.customDomain}`}
+									/>
+								)}
+							</div>
+						</div>
+					)}
+
+				{/* Error Message */}
+				{deployment.errorMessage && (
+					<div className="space-y-4">
+						<h3 className="text-xs font-semibold tracking-wider text-red-500 uppercase">
+							Error Details
+						</h3>
+						<Card className="border-red-500/50 dark:bg-red-950/20 bg-red-50/50">
+							<div className="p-4">
+								<pre className="text-sm text-red-900 dark:text-red-100 font-mono whitespace-pre-wrap overflow-auto max-h-96">
 									{deployment.errorMessage}
 								</pre>
 							</div>
-						</div>
-					)}
+						</Card>
+					</div>
+				)}
 
-					{/* Live Runtime Logs */}
-					{deployment.status === "success" && (
-						<div className="border-t pt-4">
-							<div className="flex items-center justify-between mb-3">
-								<h2 className="text-lg font-semibold">
-									Live Logs ({liveLogsData?.total || 0})
-								</h2>
-								<div className="flex gap-2">
-									<select
-										value={liveLogsTimeRange || ""}
-										onChange={(e) =>
-											setLiveLogsTimeRange(
-												(e.target.value as TimeRange) || undefined,
-											)
-										}
-										className="text-sm border rounded px-2 py-1 bg-background"
-									>
-										<option value="">Last 20 logs</option>
-										<option value="1m">Last 1 minute</option>
-										<option value="30m">Last 30 minutes</option>
-										<option value="1h">Last 1 hour</option>
-										<option value="4h">Last 4 hours</option>
-										<option value="12h">Last 12 hours</option>
-										<option value="24h">Last 24 hours</option>
-										<option value="7d">Last 7 days</option>
-										<option value="30d">Last 30 days</option>
-									</select>
-								</div>
-							</div>
-							<LogsViewer
-								logs={(liveLogsData?.logs || []) as LogEntry[]}
-								isLoading={liveLogsLoading && !liveLogsData}
-								emptyMessage="No runtime logs yet. Logs will appear here when the deployment is accessed."
-								summaryFields={[requestUrlField]}
-							/>
-						</div>
-					)}
+				{/* System Logs */}
+				<div className="space-y-3">
+					<h3 className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+						System Logs
+					</h3>
 
-					{/* Request Logs */}
-					{deployment.status === "success" && (
-						<div className="border-t pt-4">
-							<div className="flex items-center justify-between mb-3">
-								<h2 className="text-lg font-semibold">
-									Request Logs ({requestLogsData?.total || 0})
-								</h2>
-								<div className="flex gap-2">
-									<select
-										value={requestLogsTimeRange || ""}
-										onChange={(e) =>
-											setRequestLogsTimeRange(
-												(e.target.value as TimeRange) || undefined,
-											)
-										}
-										className="text-sm border rounded px-2 py-1 bg-background"
-									>
-										<option value="">Last 20 requests</option>
-										<option value="1m">Last 1 minute</option>
-										<option value="30m">Last 30 minutes</option>
-										<option value="1h">Last 1 hour</option>
-										<option value="4h">Last 4 hours</option>
-										<option value="12h">Last 12 hours</option>
-										<option value="24h">Last 24 hours</option>
-										<option value="7d">Last 7 days</option>
-										<option value="30d">Last 30 days</option>
-									</select>
-								</div>
-							</div>
-							<LogsViewer
-								logs={requestLogs}
-								isLoading={requestLogsLoading && !requestLogsData}
-								emptyMessage="No requests yet. Requests will appear here when the deployment is accessed."
-								summaryFields={[httpStatusField, httpMethodField]}
-								showWallTime
-							/>
-						</div>
-					)}
-
-					{/* Build Logs */}
-					{isInProgress && (!logsData || logsData.logs.length === 0) ? (
-						<div className="border-t pt-4">
-							<h2 className="text-lg font-semibold mb-3">Build Logs</h2>
-							<LogsViewer
-								logs={[]}
-								emptyMessage="Waiting for build runner..."
-							/>
-						</div>
-					) : (
-						logsData &&
-						logsData.logs.length > 0 && (
-							<div className="border-t pt-4">
-								<h2 className="text-lg font-semibold mb-3">
-									Build Logs ({logsData.total})
-								</h2>
+					<Card className="overflow-hidden p-0">
+						{/* Live Logs */}
+						{deployment.status === "success" && (
+							<LogSection
+								icon={Activity}
+								label="Live Logs"
+								count={liveLogsData?.total || 0}
+								timeRange={liveLogsTimeRange}
+								onTimeRangeChange={setLiveLogsTimeRange}
+							>
 								<LogsViewer
-									logs={(logsData.logs || []) as LogEntry[]}
+									logs={(liveLogsData?.logs || []) as LogEntry[]}
+									isLoading={liveLogsLoading && !liveLogsData}
+									emptyMessage="No runtime logs yet. Logs will appear here when the deployment is accessed."
+									summaryFields={[requestUrlField]}
+								/>
+							</LogSection>
+						)}
+
+						{/* Request Logs */}
+						{deployment.status === "success" && (
+							<LogSection
+								icon={Server}
+								label="Request Logs"
+								count={requestLogsData?.total || 0}
+								timeRange={requestLogsTimeRange}
+								onTimeRangeChange={setRequestLogsTimeRange}
+							>
+								<LogsViewer
+									logs={requestLogs}
+									isLoading={requestLogsLoading && !requestLogsData}
+									emptyMessage="No requests yet. Requests will appear here when the deployment is accessed."
+									summaryFields={[httpStatusField, httpMethodField]}
+									showWallTime
+								/>
+							</LogSection>
+						)}
+
+						{/* Build Logs */}
+						<LogSection
+							icon={Wrench}
+							label="Build Logs"
+							count={logsData?.total || 0}
+							defaultExpanded
+						>
+							{isInProgress && (!logsData || logsData.logs.length === 0) ? (
+								<LogsViewer
+									logs={[]}
+									emptyMessage="Waiting for build runner..."
+								/>
+							) : (
+								<LogsViewer
+									logs={(logsData?.logs || []) as LogEntry[]}
 									isLoading={logsLoading}
 									parseAnsi
 									summaryFields={[buildCommandField]}
 								/>
-							</div>
-						)
-					)}
+							)}
+						</LogSection>
+					</Card>
 				</div>
-			</div>
+			</main>
+
+			{/* Footer */}
+			<footer className="pt-8 pb-4 text-center text-xs text-muted-foreground">
+				<p>Deployment ID: {deploymentId}</p>
+			</footer>
 		</div>
 	);
 }
