@@ -127,17 +127,37 @@ const toolLabels: Record<string, string> = {
 // Collapsible component to show all tool calls with their details
 export function AIToolCallsCollapsible({
 	toolCalls,
+	defaultOpen = false,
 }: {
 	toolCalls: ToolCall[];
+	defaultOpen?: boolean;
 }) {
-	const [isOpen, setIsOpen] = useState(false);
+	const [isOpen, setIsOpen] = useState(defaultOpen);
 
 	if (!toolCalls || toolCalls.length === 0) {
 		return null;
 	}
 
+	// Group tool calls by round
+	const groupedByRound = toolCalls.reduce(
+		(acc, tc) => {
+			const round = (tc as ToolCall & { round?: number }).round || 1;
+			if (!acc[round]) {
+				acc[round] = [];
+			}
+			acc[round].push(tc);
+			return acc;
+		},
+		{} as Record<number, ToolCall[]>,
+	);
+
+	const rounds = Object.keys(groupedByRound)
+		.map(Number)
+		.sort((a, b) => a - b);
+	const hasMultipleRounds = rounds.length > 1;
+
 	return (
-		<Collapsible open={isOpen} onOpenChange={setIsOpen} className="mt-2">
+		<Collapsible open={isOpen} onOpenChange={setIsOpen} className="mb-2">
 			<CollapsibleTrigger className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors group">
 				<ChevronRight
 					className={cn("h-3 w-3 transition-transform", isOpen && "rotate-90")}
@@ -145,14 +165,112 @@ export function AIToolCallsCollapsible({
 				<Code2 className="h-3 w-3" />
 				<span>
 					{toolCalls.length} tool call{toolCalls.length !== 1 ? "s" : ""}
+					{hasMultipleRounds && ` in ${rounds.length} rounds`}
 				</span>
 			</CollapsibleTrigger>
 			<CollapsibleContent className="mt-2 space-y-2">
-				{toolCalls.map((tc, i) => (
-					<ToolCallDetail key={i} toolCall={tc} />
-				))}
+				{hasMultipleRounds
+					? // Show grouped by round
+						rounds.map((round) => (
+							<div key={round} className="space-y-1.5">
+								<div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+									Round {round}
+								</div>
+								{groupedByRound[round].map((tc, i) => (
+									<ToolCallDetail key={i} toolCall={tc} />
+								))}
+							</div>
+						))
+					: // Single round - no grouping header
+						toolCalls.map((tc, i) => <ToolCallDetail key={i} toolCall={tc} />)}
 			</CollapsibleContent>
 		</Collapsible>
+	);
+}
+
+// Streaming tool call display - shows tool calls as they arrive in real-time
+export function StreamingToolCall({ toolCalls }: { toolCalls: ToolCall[] }) {
+	// Group tool calls by round
+	const groupedByRound = toolCalls.reduce(
+		(acc, tc) => {
+			const round = (tc as ToolCall & { round?: number }).round || 1;
+			if (!acc[round]) {
+				acc[round] = [];
+			}
+			acc[round].push(tc);
+			return acc;
+		},
+		{} as Record<number, ToolCall[]>,
+	);
+
+	const rounds = Object.keys(groupedByRound)
+		.map(Number)
+		.sort((a, b) => a - b);
+	const hasMultipleRounds = rounds.length > 1;
+
+	return (
+		<div className="space-y-2">
+			{hasMultipleRounds ? (
+				// Show grouped by round
+				rounds.map((round) => (
+					<div key={round} className="space-y-1.5">
+						<div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+							<Code2 className="h-3 w-3" />
+							Round {round}
+						</div>
+						{groupedByRound[round].map((tc, i) => (
+							<StreamingToolCallItem key={i} toolCall={tc} />
+						))}
+					</div>
+				))
+			) : (
+				// Single round
+				<>
+					<div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+						<Code2 className="h-3 w-3" />
+						Tool calls
+					</div>
+					{toolCalls.map((tc, i) => (
+						<StreamingToolCallItem key={i} toolCall={tc} />
+					))}
+				</>
+			)}
+		</div>
+	);
+}
+
+// Individual streaming tool call item (compact, not collapsible during streaming)
+function StreamingToolCallItem({ toolCall }: { toolCall: ToolCall }) {
+	const label = toolLabels[toolCall.name] || toolCall.name;
+
+	// Filter out internal fields from arguments display
+	const displayArgs = Object.entries(toolCall.arguments || {}).filter(
+		([key]) => !["organizationId"].includes(key),
+	);
+
+	return (
+		<div className="flex items-center justify-between gap-2 px-2 py-1 bg-background/50 rounded text-xs">
+			<div className="flex items-center gap-2 min-w-0">
+				<span className="font-medium truncate">{label}</span>
+				{displayArgs.length > 0 && (
+					<span className="text-muted-foreground truncate">
+						(
+						{displayArgs
+							.map(([k, v]) => `${k}: ${formatArgValue(v)}`)
+							.join(", ")}
+						)
+					</span>
+				)}
+			</div>
+			{toolCall.result !== undefined && toolCall.result !== null ? (
+				<Tag
+					variant="success"
+					className="text-[10px] px-1.5 py-0 flex-shrink-0"
+				>
+					{getResultSummary(toolCall)}
+				</Tag>
+			) : null}
+		</div>
 	);
 }
 

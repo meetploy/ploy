@@ -13,12 +13,15 @@ import {
 	DialogTitle,
 } from "@/lib/components/dialog";
 import { useDashboardContext } from "@/lib/dashboard-context";
-import { useFetchClient } from "@/lib/fetch-client";
 import { cn } from "@/lib/utils";
 
 import { Input, ScrollArea } from "@meetploy/storybook";
 
-import { AIToolCallsCollapsible, AIToolResultRenderer } from "./ai-components";
+import {
+	AIToolCallsCollapsible,
+	AIToolResultRenderer,
+	StreamingToolCall,
+} from "./ai-components";
 
 // Compact markdown options for chat messages
 const chatMarkdownOptions = {
@@ -50,6 +53,7 @@ interface ToolCallResult {
 	name: string;
 	arguments: Record<string, unknown>;
 	result?: unknown;
+	round?: number;
 }
 
 interface Message {
@@ -60,12 +64,16 @@ interface Message {
 
 export function AISearchBar() {
 	const { selectedOrganization } = useDashboardContext();
-	const fetchClient = useFetchClient();
 	const [isOpen, setIsOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const [messages, setMessages] = useState<Message[]>([]);
 	const [isLoading, setIsLoading] = useState(false);
+	// Streaming state: tool calls that arrive before the final response
+	const [streamingToolCalls, setStreamingToolCalls] = useState<
+		ToolCallResult[]
+	>([]);
 	const messagesEndRef = useRef<HTMLDivElement>(null);
+	const abortControllerRef = useRef<AbortController | null>(null);
 
 	// Keyboard shortcut to open search
 	useEffect(() => {
@@ -85,10 +93,10 @@ export function AISearchBar() {
 		return () => document.removeEventListener("keydown", handleKeyDown);
 	}, [isOpen]);
 
-	// Scroll to bottom when new messages arrive
+	// Scroll to bottom when new messages or streaming tool calls arrive
 	useEffect(() => {
 		messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-	}, [messages, isLoading]);
+	}, [messages, isLoading, streamingToolCalls]);
 
 	const handleSubmit = useCallback(
 		async (e: React.FormEvent) => {
@@ -101,42 +109,146 @@ export function AISearchBar() {
 			setMessages((prev) => [...prev, userMessage]);
 			setQuery("");
 			setIsLoading(true);
+			setStreamingToolCalls([]);
+
+			// Create abort controller for this request
+			abortControllerRef.current = new AbortController();
 
 			try {
-				const response = await fetchClient.POST("/agent/chat", {
-					body: {
+				const response = await fetch("/api/agent/chat/stream", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify({
 						message: userMessage.content,
 						organizationId: selectedOrganization.id,
 						conversationHistory: messages,
-					},
+					}),
+					signal: abortControllerRef.current.signal,
 				});
 
-				if (!response.data) {
-					throw new Error("Failed to get response");
+				if (!response.ok) {
+					throw new Error(`HTTP error: ${response.status}`);
 				}
 
+				const reader = response.body?.getReader();
+				if (!reader) {
+					throw new Error("No response body");
+				}
+
+				const decoder = new TextDecoder();
+				let buffer = "";
+				const collectedToolCalls: ToolCallResult[] = [];
+				let finalResponse = "";
+
+				while (true) {
+					const { done, value } = await reader.read();
+					if (done) {
+						break;
+					}
+
+					buffer += decoder.decode(value, { stream: true });
+
+					// Parse SSE events from buffer
+					const lines = buffer.split("\n");
+					buffer = lines.pop() || ""; // Keep incomplete line in buffer
+
+					for (const line of lines) {
+						if (line.startsWith("event: ")) {
+							const eventType = line.slice(7).trim();
+							// Find the next data line
+							const dataLineIndex = lines.indexOf(line) + 1;
+							if (dataLineIndex < lines.length) {
+								const dataLine = lines[dataLineIndex];
+								if (dataLine.startsWith("data: ")) {
+									const data = dataLine.slice(6);
+									try {
+										const parsed = JSON.parse(data);
+
+										if (eventType === "tool_call") {
+											collectedToolCalls.push(parsed);
+											setStreamingToolCalls([...collectedToolCalls]);
+										} else if (eventType === "response") {
+											finalResponse = parsed.response;
+										} else if (eventType === "error") {
+											throw new Error(parsed.error);
+										}
+									} catch {
+										// Ignore parse errors for incomplete data
+									}
+								}
+							}
+						} else if (line.startsWith("data: ")) {
+							// Handle data without explicit event type
+							const data = line.slice(6);
+							try {
+								const parsed = JSON.parse(data);
+								if (parsed.response) {
+									finalResponse = parsed.response;
+								}
+							} catch {
+								// Ignore parse errors
+							}
+						}
+					}
+				}
+
+				// Process any remaining data in buffer
+				if (buffer.trim()) {
+					const lines = buffer.split("\n");
+					for (const line of lines) {
+						if (line.startsWith("data: ")) {
+							const data = line.slice(6);
+							try {
+								const parsed = JSON.parse(data);
+								if (parsed.response) {
+									finalResponse = parsed.response;
+								}
+							} catch {
+								// Ignore
+							}
+						}
+					}
+				}
+
+				// Create the final assistant message
 				const assistantMessage: Message = {
 					role: "assistant",
-					content: response.data.response || "I could not generate a response.",
-					toolCalls: response.data.toolCalls,
+					content: finalResponse || "I could not generate a response.",
+					toolCalls:
+						collectedToolCalls.length > 0 ? collectedToolCalls : undefined,
 				};
 				setMessages((prev) => [...prev, assistantMessage]);
+				setStreamingToolCalls([]);
 			} catch (error) {
+				if (error instanceof Error && error.name === "AbortError") {
+					// Request was aborted, don't show error
+					return;
+				}
 				const errorMessage: Message = {
 					role: "assistant",
 					content: `Sorry, I encountered an error: ${error instanceof Error ? error.message : "Unknown error"}`,
 				};
 				setMessages((prev) => [...prev, errorMessage]);
+				setStreamingToolCalls([]);
 			} finally {
 				setIsLoading(false);
+				abortControllerRef.current = null;
 			}
 		},
-		[query, selectedOrganization, isLoading, messages, fetchClient],
+		[query, selectedOrganization, isLoading, messages],
 	);
 
 	const clearConversation = () => {
+		// Abort any pending request
+		if (abortControllerRef.current) {
+			abortControllerRef.current.abort();
+		}
 		setMessages([]);
 		setQuery("");
+		setStreamingToolCalls([]);
+		setIsLoading(false);
 	};
 
 	return (
@@ -171,7 +283,7 @@ export function AISearchBar() {
 
 					{/* Messages area */}
 					<ScrollArea className="flex-1 px-6 overflow-hidden">
-						{messages.length === 0 ? (
+						{messages.length === 0 && !isLoading ? (
 							<div className="flex flex-col items-center justify-center h-full py-8 text-center">
 								<Bot className="h-12 w-12 text-muted-foreground mb-4" />
 								<p className="text-muted-foreground text-sm max-w-xs">
@@ -220,20 +332,22 @@ export function AISearchBar() {
 										>
 											{message.role === "assistant" ? (
 												<>
-													<Markdown options={chatMarkdownOptions}>
-														{message.content}
-													</Markdown>
-													{/* Rich tool result renderers for specific tools */}
-													{message.toolCalls?.map((tc, i) => (
-														<AIToolResultRenderer key={i} toolCall={tc} />
-													))}
-													{/* Collapsible section showing all tool calls with details */}
+													{/* Show tool calls first (grouped by round) */}
 													{message.toolCalls &&
 														message.toolCalls.length > 0 && (
 															<AIToolCallsCollapsible
 																toolCalls={message.toolCalls}
+																defaultOpen={false}
 															/>
 														)}
+													{/* Rich tool result renderers for specific tools */}
+													{message.toolCalls?.map((tc, i) => (
+														<AIToolResultRenderer key={i} toolCall={tc} />
+													))}
+													{/* Then the response text */}
+													<Markdown options={chatMarkdownOptions}>
+														{message.content}
+													</Markdown>
 												</>
 											) : (
 												<div className="whitespace-pre-wrap">
@@ -243,13 +357,27 @@ export function AISearchBar() {
 										</div>
 									</div>
 								))}
+								{/* Show streaming tool calls as they arrive */}
 								{isLoading && (
 									<div className="flex gap-3">
 										<div className="flex-shrink-0 w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
 											<Bot className="h-4 w-4 text-primary" />
 										</div>
-										<div className="bg-muted rounded-lg px-4 py-2">
-											<Loader2 className="h-4 w-4 animate-spin" />
+										<div className="bg-muted rounded-lg px-4 py-2 max-w-[85%]">
+											{streamingToolCalls.length > 0 ? (
+												<>
+													<StreamingToolCall toolCalls={streamingToolCalls} />
+													<div className="flex items-center gap-2 mt-2 text-xs text-muted-foreground">
+														<Loader2 className="h-3 w-3 animate-spin" />
+														<span>Processing...</span>
+													</div>
+												</>
+											) : (
+												<div className="flex items-center gap-2 text-sm text-muted-foreground">
+													<Loader2 className="h-4 w-4 animate-spin" />
+													<span>Thinking...</span>
+												</div>
+											)}
 										</div>
 									</div>
 								)}
