@@ -3,6 +3,9 @@ export { Badge, badgeVariants, Tag } from "./components/ui/badge";
 
 export { Button, buttonVariants, TabButton } from "./components/ui/button";
 
+export { Input } from "./components/ui/input";
+export type { InputProps } from "./components/ui/input";
+
 export {
 	GlassContainer,
 	Card,
