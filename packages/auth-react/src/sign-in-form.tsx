@@ -14,6 +14,7 @@ export function SignInForm({
 	redirectTo,
 	className,
 	onSignUpClick,
+	theme = "auto",
 }: SignInFormProps) {
 	useStyles();
 
@@ -47,7 +48,10 @@ export function SignInForm({
 	);
 
 	return (
-		<div className={`${styles.container} ${className || ""}`.trim()}>
+		<div
+			className={`${styles.container} ${className || ""}`.trim()}
+			{...(theme !== "auto" ? { "data-ploy-theme": theme } : {})}
+		>
 			<h1 className={styles.title}>Sign in</h1>
 
 			<form className={styles.form} onSubmit={handleSubmit}>

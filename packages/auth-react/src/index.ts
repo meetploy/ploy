@@ -5,6 +5,7 @@ export { injectStyles } from "./styles.js";
 
 export type {
 	AuthContextValue,
+	AuthTheme,
 	PloyUser,
 	SignInFormProps,
 	SignUpFormProps,

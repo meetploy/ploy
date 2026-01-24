@@ -418,6 +418,130 @@ const css = `
   background-color: #1f2937;
   color: #9ca3af;
 }
+
+/* Forced light theme (overrides both media query and .dark class) */
+[data-ploy-theme="light"] .ploy-auth-title,
+[data-ploy-theme="light"].ploy-auth-container .ploy-auth-title {
+  color: #111827;
+}
+
+[data-ploy-theme="light"] .ploy-auth-subtitle,
+[data-ploy-theme="light"].ploy-auth-container .ploy-auth-subtitle {
+  color: #6b7280;
+}
+
+[data-ploy-theme="light"] .ploy-auth-label,
+[data-ploy-theme="light"].ploy-auth-container .ploy-auth-label {
+  color: #374151;
+}
+
+[data-ploy-theme="light"] .ploy-auth-input,
+[data-ploy-theme="light"].ploy-auth-container .ploy-auth-input {
+  background-color: #ffffff;
+  border-color: #d1d5db;
+  color: #111827;
+}
+
+[data-ploy-theme="light"] .ploy-auth-input:focus,
+[data-ploy-theme="light"].ploy-auth-container .ploy-auth-input:focus {
+  border-color: #111827;
+  box-shadow: 0 0 0 3px rgba(17, 24, 39, 0.1);
+}
+
+[data-ploy-theme="light"] .ploy-auth-input::placeholder,
+[data-ploy-theme="light"].ploy-auth-container .ploy-auth-input::placeholder {
+  color: #9ca3af;
+}
+
+[data-ploy-theme="light"] .ploy-auth-error,
+[data-ploy-theme="light"].ploy-auth-container .ploy-auth-error {
+  background-color: #fef2f2;
+  border-color: #fecaca;
+  color: #dc2626;
+}
+
+[data-ploy-theme="light"] .ploy-auth-button,
+[data-ploy-theme="light"].ploy-auth-container .ploy-auth-button {
+  background-color: #2e2e2e;
+  color: #ffffff;
+}
+
+[data-ploy-theme="light"] .ploy-auth-button:hover:not(:disabled),
+[data-ploy-theme="light"].ploy-auth-container .ploy-auth-button:hover:not(:disabled) {
+  background-color: #1a1a1a;
+}
+
+[data-ploy-theme="light"] .ploy-auth-footer-text,
+[data-ploy-theme="light"].ploy-auth-container .ploy-auth-footer-text {
+  color: #6b7280;
+}
+
+[data-ploy-theme="light"] .ploy-auth-footer-link,
+[data-ploy-theme="light"].ploy-auth-container .ploy-auth-footer-link {
+  color: #111827;
+}
+
+/* Forced dark theme (overrides media query when not in dark mode) */
+[data-ploy-theme="dark"] .ploy-auth-title,
+[data-ploy-theme="dark"].ploy-auth-container .ploy-auth-title {
+  color: #f9fafb;
+}
+
+[data-ploy-theme="dark"] .ploy-auth-subtitle,
+[data-ploy-theme="dark"].ploy-auth-container .ploy-auth-subtitle {
+  color: #9ca3af;
+}
+
+[data-ploy-theme="dark"] .ploy-auth-label,
+[data-ploy-theme="dark"].ploy-auth-container .ploy-auth-label {
+  color: #d1d5db;
+}
+
+[data-ploy-theme="dark"] .ploy-auth-input,
+[data-ploy-theme="dark"].ploy-auth-container .ploy-auth-input {
+  background-color: #111827;
+  border-color: #374151;
+  color: #f9fafb;
+}
+
+[data-ploy-theme="dark"] .ploy-auth-input:focus,
+[data-ploy-theme="dark"].ploy-auth-container .ploy-auth-input:focus {
+  border-color: #f9fafb;
+  box-shadow: 0 0 0 3px rgba(249, 250, 251, 0.1);
+}
+
+[data-ploy-theme="dark"] .ploy-auth-input::placeholder,
+[data-ploy-theme="dark"].ploy-auth-container .ploy-auth-input::placeholder {
+  color: #6b7280;
+}
+
+[data-ploy-theme="dark"] .ploy-auth-error,
+[data-ploy-theme="dark"].ploy-auth-container .ploy-auth-error {
+  background-color: rgba(220, 38, 38, 0.1);
+  border-color: rgba(220, 38, 38, 0.3);
+  color: #fca5a5;
+}
+
+[data-ploy-theme="dark"] .ploy-auth-button,
+[data-ploy-theme="dark"].ploy-auth-container .ploy-auth-button {
+  background-color: #f9fafb;
+  color: #111827;
+}
+
+[data-ploy-theme="dark"] .ploy-auth-button:hover:not(:disabled),
+[data-ploy-theme="dark"].ploy-auth-container .ploy-auth-button:hover:not(:disabled) {
+  background-color: #e5e7eb;
+}
+
+[data-ploy-theme="dark"] .ploy-auth-footer-text,
+[data-ploy-theme="dark"].ploy-auth-container .ploy-auth-footer-text {
+  color: #9ca3af;
+}
+
+[data-ploy-theme="dark"] .ploy-auth-footer-link,
+[data-ploy-theme="dark"].ploy-auth-container .ploy-auth-footer-link {
+  color: #f9fafb;
+}
 `;
 
 let injected = false;

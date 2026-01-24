@@ -27,6 +27,14 @@ export interface AuthContextValue {
 }
 
 /**
+ * Theme mode for auth components.
+ * - 'auto': Follow system preference / .dark class (default)
+ * - 'light': Force light mode
+ * - 'dark': Force dark mode
+ */
+export type AuthTheme = "auto" | "light" | "dark";
+
+/**
  * Sign in form props.
  */
 export interface SignInFormProps {
@@ -36,6 +44,8 @@ export interface SignInFormProps {
 	className?: string;
 	/** Callback when user clicks "Sign up" link */
 	onSignUpClick?: () => void;
+	/** Theme mode: 'auto' (default), 'light', or 'dark' */
+	theme?: AuthTheme;
 }
 
 /**
@@ -50,4 +60,6 @@ export interface SignUpFormProps {
 	fields?: string[];
 	/** Callback when user clicks "Sign in" link */
 	onSignInClick?: () => void;
+	/** Theme mode: 'auto' (default), 'light', or 'dark' */
+	theme?: AuthTheme;
 }
