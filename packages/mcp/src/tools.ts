@@ -345,7 +345,7 @@ export function createMcpTools(context: McpToolContext) {
 			.from(tables.deploymentLog)
 			.where(and(...conditions))
 			.orderBy(tables.deploymentLog.createdAt)
-			.limit(input.limit || 100);
+			.limit(input.limit || 20);
 
 		return {
 			deployment: {
@@ -528,7 +528,7 @@ export function createMcpTools(context: McpToolContext) {
 			.from(tables.liveLog)
 			.where(and(...conditions))
 			.orderBy(desc(tables.liveLog.timestamp))
-			.limit(input.limit || 100);
+			.limit(input.limit || 20);
 
 		return {
 			projectId: input.projectId,
@@ -586,7 +586,7 @@ export function createMcpTools(context: McpToolContext) {
 				),
 			)
 			.orderBy(desc(tables.requestLog.timestamp))
-			.limit(input.limit || 100);
+			.limit(input.limit || 20);
 
 		return {
 			projectId: input.projectId,

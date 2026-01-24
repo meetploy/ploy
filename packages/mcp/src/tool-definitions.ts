@@ -52,8 +52,10 @@ export const getDeploymentLogsInput = z.object({
 	limit: z
 		.number()
 		.optional()
-		.default(100)
-		.describe("Maximum number of logs to return"),
+		.default(20)
+		.describe(
+			"Maximum number of logs to return (keep low to avoid expensive queries)",
+		),
 });
 
 export const getAnalyticsInput = z.object({
@@ -74,7 +76,9 @@ export const getLiveLogsInput = z.object({
 	level: z
 		.enum(["log", "warn", "error", "info", "debug"])
 		.optional()
-		.describe("Filter by log level"),
+		.describe(
+			"Filter by log level (recommended: filter by 'error' or 'warn' first)",
+		),
 	timeRange: z
 		.enum([
 			"30s",
@@ -90,13 +94,15 @@ export const getLiveLogsInput = z.object({
 			"30d",
 		])
 		.optional()
-		.default("1h")
-		.describe("Time range for logs"),
+		.default("30m")
+		.describe("Time range for logs (start with shorter ranges like 5m or 30m)"),
 	limit: z
 		.number()
 		.optional()
-		.default(100)
-		.describe("Maximum number of logs to return"),
+		.default(20)
+		.describe(
+			"Maximum number of logs to return (keep low to avoid expensive queries)",
+		),
 });
 
 export const getRequestLogsInput = z.object({
@@ -117,13 +123,15 @@ export const getRequestLogsInput = z.object({
 			"30d",
 		])
 		.optional()
-		.default("1h")
-		.describe("Time range for logs"),
+		.default("30m")
+		.describe("Time range for logs (start with shorter ranges like 5m or 30m)"),
 	limit: z
 		.number()
 		.optional()
-		.default(100)
-		.describe("Maximum number of logs to return"),
+		.default(20)
+		.describe(
+			"Maximum number of logs to return (keep low to avoid expensive queries)",
+		),
 });
 
 export const createDeploymentInput = z.object({

@@ -56,6 +56,18 @@ You have access to the following tools to query and interact with the Ploy platf
 - get_request_logs: Get HTTP request logs
 - create_deployment: Create a new deployment for a project from a git reference (commit SHA, branch, tag, or GitHub URL)
 
+CRITICAL - LOG QUERY GUIDELINES:
+When querying logs (get_deployment_logs, get_live_logs, get_request_logs), you MUST:
+1. ALWAYS set a low limit (10-20 rows) to prevent running expensive queries
+2. Use specific filters to narrow down results:
+   - For live logs: filter by level (error, warn) and use short timeRange (5m, 30m)
+   - For deployment logs: filter by level (error, warning) when looking for issues
+   - For request logs: use short timeRange (5m, 30m) initially
+3. Start with the most restrictive query first, then expand if needed
+4. When troubleshooting errors, start by filtering for level="error" with limit=15
+5. NEVER query logs without a limit - always specify limit=10 to limit=20
+6. If the user asks about "all logs" or doesn't specify filters, still use limit=15 and ask if they need more
+
 When users ask questions:
 1. Use the appropriate tools to fetch data
 2. Analyze the results and provide clear, actionable insights
