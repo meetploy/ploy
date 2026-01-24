@@ -21,3 +21,4 @@ tsconfig.tsbuildinfo
 .ploy
 packages/emulator/src/dashboard-dist/
 packages/emulator/dist/dashboard-dist/
+.playwright-mcp

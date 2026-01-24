@@ -1,10 +1,11 @@
 // UI Primitives
-export { Badge, badgeVariants } from "./components/ui/badge";
+export { Badge, badgeVariants, Tag } from "./components/ui/badge";
 
 export { Button, buttonVariants } from "./components/ui/button";
 
 export {
 	Card,
+	cardVariants,
 	CardHeader,
 	CardFooter,
 	CardTitle,
@@ -14,6 +15,21 @@ export {
 } from "./components/ui/card";
 
 export { ScrollArea, ScrollBar } from "./components/ui/scroll-area";
+
+// Glass Components (from Magic Patterns)
+export {
+	GlassContainer,
+	GlassCard,
+	GlassCardHeader,
+	GlassCardTitle,
+	GlassCardDescription,
+	GlassCardContent,
+	GlassCardFooter,
+	GlassTag,
+	GlassButton,
+	GlassIconContainer,
+	GlassModelCard,
+} from "./components/glass";
 
 export {
 	Table,

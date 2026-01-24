@@ -93,14 +93,14 @@ export function Hero({
 									<div className="text-center lg:text-left">
 										<AnimatedGroup variants={transitionVariants}>
 											<h1 className="max-w-4xl mx-auto lg:mx-0 text-balance text-4xl md:text-4xl xl:text-5xl font-bold leading-tight">
-												Deploy serverless apps
+												Deploy like Vercel.
 												<br />
-												on your infrastructure
+												Own your infrastructure.
 											</h1>
 											<p className="mx-auto lg:mx-0 mt-8 max-w-2xl text-balance text-lg">
-												Self-hostable Vercel alternative with full serverless
-												powers. Push to deploy, auto PR previews, scale to 0,
-												instant rollbacks, and more.
+												Open-source deployment platform with git push deploys,
+												automatic PR previews, and scale-to-zero serverless.
+												Self-host free forever, or let us run it for you.
 											</p>
 										</AnimatedGroup>
 

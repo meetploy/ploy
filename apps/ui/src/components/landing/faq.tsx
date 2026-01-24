@@ -22,7 +22,8 @@ export function Faq() {
 							Frequently Asked Questions
 						</h2>
 						<p className="max-w-[700px] text-gray-500 md:text-xl/relaxed lg:text-base/relaxed xl:text-xl/relaxed dark:text-gray-400">
-							Find answers to common questions about our services and offerings.
+							Everything you need to know about self-hosting, pricing, and
+							getting started.
 						</p>
 					</div>
 				</div>

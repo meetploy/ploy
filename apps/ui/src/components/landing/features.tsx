@@ -79,9 +79,13 @@ export default function Features() {
 			className="py-20 border-b border-zinc-200 dark:border-zinc-800"
 		>
 			<div className="container mx-auto px-4">
-				<h2 className="text-3xl font-bold tracking-tight mb-12 text-center text-zinc-900 dark:text-white">
-					Features
+				<h2 className="text-3xl font-bold tracking-tight mb-4 text-center text-zinc-900 dark:text-white">
+					Everything you need to ship fast
 				</h2>
+				<p className="text-center text-zinc-600 dark:text-zinc-400 mb-12 max-w-2xl mx-auto">
+					From static sites to full-stack apps with databases, queues, and
+					background jobs—all on infrastructure you control.
+				</p>
 				<ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
 					{features.map((feature) => (
 						<GridItem

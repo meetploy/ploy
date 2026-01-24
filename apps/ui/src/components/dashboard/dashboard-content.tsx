@@ -20,16 +20,17 @@ import { useState } from "react";
 import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/lib/components/alert";
 import { Button } from "@/lib/components/button";
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 import { getStatusDisplay } from "@/lib/status-utils";
+
+import {
+	GlassCard as Card,
+	GlassCardContent as CardContent,
+	GlassCardDescription as CardDescription,
+	GlassCardHeader as CardHeader,
+	GlassCardTitle as CardTitle,
+} from "@meetploy/storybook";
 
 import type { Project, Repository } from "@/lib/types";
 
@@ -195,8 +196,10 @@ export function DashboardContent({
 			<div className="flex-1 space-y-4 pt-6">
 				<div className="flex flex-col md:flex-row items-center justify-between space-y-2">
 					<div>
-						<h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
-						<p className="text-sm text-muted-foreground mt-1">
+						<h1 className="text-3xl font-bold tracking-tight dark:text-white text-gray-900">
+							Dashboard
+						</h1>
+						<p className="text-sm dark:text-gray-400 text-gray-500 mt-1">
 							Manage your projects and connected repositories
 						</p>
 					</div>
@@ -314,9 +317,9 @@ export function DashboardContent({
 
 				<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 min-w-0">
 					<Card className="min-w-0 overflow-hidden">
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">Live URLs</CardTitle>
-							<ExternalLink className="text-muted-foreground h-4 w-4 flex-shrink-0" />
+						<CardHeader>
+							<CardTitle>Live URLs</CardTitle>
+							<ExternalLink className="dark:text-gray-400 text-gray-500 h-4 w-4 flex-shrink-0" />
 						</CardHeader>
 						<CardContent className="min-w-0">
 							{fullDeploymentUrl || verifiedCustomDomain ? (
@@ -326,7 +329,7 @@ export function DashboardContent({
 											href={fullDeploymentUrl}
 											target="_blank"
 											rel="noopener noreferrer"
-											className="text-blue-600 hover:underline break-words block"
+											className="text-blue-500 hover:underline break-words block text-sm"
 										>
 											{fullDeploymentUrl}
 										</a>
@@ -336,29 +339,23 @@ export function DashboardContent({
 											href={`${protocol}://${verifiedCustomDomain.domain}`}
 											target="_blank"
 											rel="noopener noreferrer"
-											className="text-blue-600 hover:underline break-all block"
+											className="text-blue-500 hover:underline break-all block text-sm"
 										>
 											{protocol}://{verifiedCustomDomain.domain}
 										</a>
 									)}
 								</div>
 							) : (
-								<p className="text-muted-foreground text-sm">
+								<p className="dark:text-gray-400 text-gray-500 text-sm">
 									No deployment URL available
 								</p>
 							)}
 						</CardContent>
 					</Card>
 
-					<Card
-						className={`min-w-0 overflow-hidden ${
-							isProduction
-								? "border-green-500/30 bg-green-50/50 dark:bg-green-950/20"
-								: ""
-						}`}
-					>
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium flex items-center gap-2">
+					<Card className="min-w-0 overflow-hidden">
+						<CardHeader>
+							<CardTitle className="flex items-center gap-2">
 								Current Deployment
 								{isProduction && (
 									<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
@@ -366,14 +363,14 @@ export function DashboardContent({
 									</span>
 								)}
 							</CardTitle>
-							<GitBranch className="text-muted-foreground h-4 w-4 flex-shrink-0" />
+							<GitBranch className="dark:text-gray-400 text-gray-500 h-4 w-4 flex-shrink-0" />
 						</CardHeader>
 						<CardContent className="min-w-0">
 							{currentDeployment ? (
 								<div className="space-y-2 min-w-0 overflow-hidden">
 									<div className="flex items-center gap-2 min-w-0">
-										<GitBranch className="h-3 w-3 text-muted-foreground flex-shrink-0" />
-										<span className="text-sm font-medium truncate">
+										<GitBranch className="h-3 w-3 dark:text-gray-400 text-gray-500 flex-shrink-0" />
+										<span className="text-sm font-medium truncate dark:text-white text-gray-900">
 											{currentDeployment.branch}
 										</span>
 										{deploymentUrl && (
@@ -381,7 +378,7 @@ export function DashboardContent({
 												href={`${protocol}://${deploymentUrl}---${currentDeployment.sanitizedBranch}.${config.customDomain}`}
 												target="_blank"
 												rel="noopener noreferrer"
-												className="text-muted-foreground hover:text-blue-600 transition-colors flex-shrink-0"
+												className="dark:text-gray-400 text-gray-500 hover:text-blue-500 transition-colors flex-shrink-0"
 												title="View branch deployment"
 											>
 												<ExternalLink className="h-3 w-3" />
@@ -389,18 +386,18 @@ export function DashboardContent({
 										)}
 									</div>
 									<div className="flex items-center gap-2 min-w-0">
-										<GitCommit className="h-3 w-3 text-muted-foreground flex-shrink-0" />
+										<GitCommit className="h-3 w-3 dark:text-gray-400 text-gray-500 flex-shrink-0" />
 										{repository?.url ? (
 											<a
 												href={`${repository.url}/commit/${currentDeployment.commitSha}`}
 												target="_blank"
 												rel="noopener noreferrer"
-												className="text-sm font-mono text-blue-600 hover:underline flex-shrink-0"
+												className="text-sm font-mono text-blue-500 hover:underline flex-shrink-0"
 											>
 												{currentDeployment.commitSha.substring(0, 7)}
 											</a>
 										) : (
-											<span className="text-sm font-mono text-muted-foreground flex-shrink-0">
+											<span className="text-sm font-mono dark:text-gray-400 text-gray-500 flex-shrink-0">
 												{currentDeployment.commitSha.substring(0, 7)}
 											</span>
 										)}
@@ -409,7 +406,7 @@ export function DashboardContent({
 												href={`${protocol}://${deploymentUrl}--${currentDeployment.commitSha.substring(0, 7)}.${config.customDomain}`}
 												target="_blank"
 												rel="noopener noreferrer"
-												className="text-muted-foreground hover:text-blue-600 transition-colors flex-shrink-0"
+												className="dark:text-gray-400 text-gray-500 hover:text-blue-500 transition-colors flex-shrink-0"
 												title="View SHA preview deployment"
 											>
 												<ExternalLink className="h-3 w-3" />
@@ -418,7 +415,7 @@ export function DashboardContent({
 									</div>
 									{currentDeployment.commitMessage && (
 										<p
-											className="text-xs text-muted-foreground truncate w-full"
+											className="text-xs dark:text-gray-400 text-gray-500 truncate w-full"
 											title={currentDeployment.commitMessage}
 										>
 											{currentDeployment.commitMessage}
@@ -426,7 +423,7 @@ export function DashboardContent({
 									)}
 								</div>
 							) : (
-								<p className="text-muted-foreground text-sm">
+								<p className="dark:text-gray-400 text-gray-500 text-sm">
 									No deployments yet
 								</p>
 							)}
@@ -434,12 +431,12 @@ export function DashboardContent({
 					</Card>
 
 					<Card className="min-w-0 overflow-hidden">
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">Last Build</CardTitle>
-							<GitCommit className="text-muted-foreground h-4 w-4 flex-shrink-0" />
+						<CardHeader>
+							<CardTitle>Last Build</CardTitle>
+							<GitCommit className="dark:text-gray-400 text-gray-500 h-4 w-4 flex-shrink-0" />
 						</CardHeader>
 						<CardContent className="min-w-0">
-							<div className="text-2xl font-bold">
+							<div className="text-2xl font-bold dark:text-white text-gray-900">
 								{lastDeployment
 									? (() => {
 											const statusDisplay = getStatusDisplay(lastBuildStatus);
@@ -451,7 +448,7 @@ export function DashboardContent({
 										})()
 									: "Never"}
 							</div>
-							<p className="text-muted-foreground text-xs">
+							<p className="dark:text-gray-400 text-gray-500 text-xs">
 								{lastDeployment ? lastBuildTime : "No builds yet"}
 							</p>
 						</CardContent>
@@ -537,7 +534,7 @@ export function DashboardContent({
 						</CardHeader>
 						<CardContent className="min-w-0">
 							{deployments.length === 0 ? (
-								<div className="flex items-center justify-center h-32 text-muted-foreground">
+								<div className="flex items-center justify-center h-32 dark:text-gray-400 text-gray-500">
 									No deployments yet
 								</div>
 							) : (
@@ -572,10 +569,10 @@ export function DashboardContent({
 																	Production
 																</span>
 															)}
-															<span className="text-xs text-muted-foreground truncate">
+															<span className="text-xs dark:text-gray-400 text-gray-500 truncate">
 																{deployment.branch}
 															</span>
-															<span className="text-xs font-mono text-muted-foreground flex-shrink-0">
+															<span className="text-xs font-mono dark:text-gray-400 text-gray-500 flex-shrink-0">
 																{deployment.commitSha.substring(0, 7)}
 															</span>
 															{deployment.prNumber && deployment.repository && (
@@ -584,7 +581,7 @@ export function DashboardContent({
 																</span>
 															)}
 														</div>
-														<span className="text-xs text-muted-foreground whitespace-nowrap flex-shrink-0">
+														<span className="text-xs dark:text-gray-400 text-gray-500 whitespace-nowrap flex-shrink-0">
 															{formatDistanceToNow(
 																new Date(deployment.createdAt),
 																{ addSuffix: true },
@@ -593,7 +590,7 @@ export function DashboardContent({
 													</div>
 													{deployment.commitMessage && (
 														<p
-															className="text-xs text-muted-foreground truncate w-full"
+															className="text-xs dark:text-gray-400 text-gray-500 truncate w-full"
 															title={deployment.commitMessage}
 														>
 															{deployment.commitMessage}
@@ -618,7 +615,7 @@ export function DashboardContent({
 						</CardHeader>
 						<CardContent className="min-w-0">
 							{analyticsLoading ? (
-								<div className="flex items-center justify-center h-32 text-muted-foreground">
+								<div className="flex items-center justify-center h-32 dark:text-gray-400 text-gray-500">
 									Loading...
 								</div>
 							) : (
@@ -626,32 +623,38 @@ export function DashboardContent({
 									<div className="grid grid-cols-3 gap-4">
 										<div className="text-center">
 											<div className="flex items-center justify-center mb-1">
-												<Activity className="h-4 w-4 text-muted-foreground" />
+												<Activity className="h-4 w-4 dark:text-gray-400 text-gray-500" />
 											</div>
-											<p className="text-2xl font-bold">
+											<p className="text-2xl font-bold dark:text-white text-gray-900">
 												{analyticsSummary?.totalRequests?.toLocaleString() ||
 													"0"}
 											</p>
-											<p className="text-xs text-muted-foreground">Requests</p>
+											<p className="text-xs dark:text-gray-400 text-gray-500">
+												Requests
+											</p>
 										</div>
 										<div className="text-center">
 											<div className="flex items-center justify-center mb-1">
 												<Users className="h-4 w-4 text-blue-500" />
 											</div>
-											<p className="text-2xl font-bold">
+											<p className="text-2xl font-bold dark:text-white text-gray-900">
 												{analyticsSummary?.uniqueVisitors?.toLocaleString() ||
 													"0"}
 											</p>
-											<p className="text-xs text-muted-foreground">Visitors</p>
+											<p className="text-xs dark:text-gray-400 text-gray-500">
+												Visitors
+											</p>
 										</div>
 										<div className="text-center">
 											<div className="flex items-center justify-center mb-1">
 												<Eye className="h-4 w-4 text-green-500" />
 											</div>
-											<p className="text-2xl font-bold">
+											<p className="text-2xl font-bold dark:text-white text-gray-900">
 												{analyticsSummary?.pageviews?.toLocaleString() || "0"}
 											</p>
-											<p className="text-xs text-muted-foreground">Pageviews</p>
+											<p className="text-xs dark:text-gray-400 text-gray-500">
+												Pageviews
+											</p>
 										</div>
 									</div>
 									<Button asChild variant="outline" className="w-full">
