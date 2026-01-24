@@ -137,8 +137,8 @@ importers:
         specifier: ^0.7.2
         version: 0.7.2(hono@4.9.7)(zod@4.3.5)
       '@llmgateway/ai-sdk-provider':
-        specifier: 3.0.0
-        version: 3.0.0(ai@6.0.49(zod@4.3.5))(zod@4.3.5)
+        specifier: 3.1.0
+        version: 3.1.0(ai@6.0.49(zod@4.3.5))(zod@4.3.5)
       '@meetploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
@@ -3919,12 +3919,15 @@ packages:
   '@lezer/lr@1.4.7':
     resolution: {integrity: sha512-wNIFWdSUfX9Jc6ePMzxSPVgTVB4EOfDIwLQLWASyiUdHKaMsiilj9bYiGkGQCKVodd0x6bgQCV207PILGFCF9Q==}
 
-  '@llmgateway/ai-sdk-provider@3.0.0':
-    resolution: {integrity: sha512-O//Ro8Jhax9nL/78JDUrTJOKoozIqhh+DH6ouSxFgtmIeZQtuc8kj8REXCMEybhxA7jfdjS95kaD0DjqHyA4Eg==}
+  '@llmgateway/ai-sdk-provider@3.1.0':
+    resolution: {integrity: sha512-Pzxu/v77uRgBagyV8F2AH1RorEdubItY2Deli2p92VSUBNp/LkN1eHMOdIdpmMM2WXI3INDhrLkC+as5qOat6w==}
     engines: {node: '>=18'}
     peerDependencies:
       ai: ^6.0.0
       zod: ^3.24.1 || ^v4
+
+  '@llmgateway/models@1.0.1':
+    resolution: {integrity: sha512-IuFDXRS7t+epDsP/AM/6uMpwzLydpebVKN1hfphYzYv6lOfDylYoXxwCeupBYP5uynG07sFc63MuFc/TrIuQDA==}
 
   '@marijn/find-cluster-break@1.0.2':
     resolution: {integrity: sha512-l0h88YhZFyKdXIFNfSWpyjStDjGHwZ/U7iobcK1cQQD8sejsONdQtTVU+1wVN1PBw40PiiHB1vA5S7VTfQiP9g==}
@@ -16457,10 +16460,13 @@ snapshots:
     dependencies:
       '@lezer/common': 1.5.0
 
-  '@llmgateway/ai-sdk-provider@3.0.0(ai@6.0.49(zod@4.3.5))(zod@4.3.5)':
+  '@llmgateway/ai-sdk-provider@3.1.0(ai@6.0.49(zod@4.3.5))(zod@4.3.5)':
     dependencies:
+      '@llmgateway/models': 1.0.1
       ai: 6.0.49(zod@4.3.5)
       zod: 4.3.5
+
+  '@llmgateway/models@1.0.1': {}
 
   '@marijn/find-cluster-break@1.0.2': {}
 
