@@ -925,12 +925,16 @@ export const dbUsageLog = pgTable(
 		rowsWritten: integer().notNull().default(0),
 		price: text(),
 		processedAt: timestamp(),
+		insightsProcessedAt: timestamp(),
 		metadata: jsonb(),
 	},
 	(table) => [
 		index("db_usage_log_organization_id_idx").on(table.organizationId),
 		index("db_usage_log_database_id_idx").on(table.databaseId),
 		index("db_usage_log_processed_at_idx").on(table.processedAt),
+		index("db_usage_log_insights_processed_at_idx").on(
+			table.insightsProcessedAt,
+		),
 		index("db_usage_log_created_at_idx").on(table.createdAt),
 	],
 );
