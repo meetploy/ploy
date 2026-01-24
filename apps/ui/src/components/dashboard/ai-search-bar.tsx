@@ -12,6 +12,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/lib/components/dialog";
+import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { cn } from "@/lib/utils";
 
@@ -63,6 +64,7 @@ interface Message {
 }
 
 export function AISearchBar() {
+	const config = useAppConfig();
 	const { selectedOrganization } = useDashboardContext();
 	const [isOpen, setIsOpen] = useState(false);
 	const [query, setQuery] = useState("");
@@ -115,11 +117,12 @@ export function AISearchBar() {
 			abortControllerRef.current = new AbortController();
 
 			try {
-				const response = await fetch("/api/agent/chat/stream", {
+				const response = await fetch(`${config.apiUrl}/agent/chat/stream`, {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
 					},
+					credentials: "include",
 					body: JSON.stringify({
 						message: userMessage.content,
 						organizationId: selectedOrganization.id,
@@ -237,7 +240,7 @@ export function AISearchBar() {
 				abortControllerRef.current = null;
 			}
 		},
-		[query, selectedOrganization, isLoading, messages],
+		[query, selectedOrganization, isLoading, messages, config.apiUrl],
 	);
 
 	const clearConversation = () => {
