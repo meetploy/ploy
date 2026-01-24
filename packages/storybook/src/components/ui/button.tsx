@@ -184,7 +184,7 @@ const TabButton = React.forwardRef<HTMLButtonElement, TabButtonProps>(
 				ref={ref}
 				data-slot="tab-button"
 				className={cn(
-					"group relative flex items-center gap-2 px-4 py-2 text-sm font-medium transition-colors duration-200",
+					"group relative flex items-center gap-2 px-4 py-2 text-sm font-medium transition-colors duration-200 cursor-pointer",
 					"dark:text-gray-400 text-gray-600 dark:hover:text-white hover:text-gray-900",
 					active && "dark:text-white text-gray-900",
 					"data-[state=active]:dark:text-white data-[state=active]:text-gray-900",

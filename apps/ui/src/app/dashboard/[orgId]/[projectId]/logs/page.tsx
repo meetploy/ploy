@@ -13,7 +13,7 @@ import {
 } from "@/components/logs-viewer";
 import { useApi } from "@/lib/fetch-client";
 
-import { TabButton } from "@meetploy/storybook";
+import { Tabs, TabsList, TabsTrigger } from "@meetploy/storybook";
 
 type LogType = "live" | "request" | "build";
 type TimeRange =
@@ -233,26 +233,16 @@ export default function LogsPage() {
 			</div>
 
 			<div className="space-y-4">
-				<div className="flex border-b border-border">
-					<TabButton
-						active={logType === "live"}
-						onClick={() => setLogType("live")}
-					>
-						Runtime Logs
-					</TabButton>
-					<TabButton
-						active={logType === "request"}
-						onClick={() => setLogType("request")}
-					>
-						Request Logs
-					</TabButton>
-					<TabButton
-						active={logType === "build"}
-						onClick={() => setLogType("build")}
-					>
-						Build Logs
-					</TabButton>
-				</div>
+				<Tabs
+					value={logType}
+					onValueChange={(value) => setLogType(value as LogType)}
+				>
+					<TabsList>
+						<TabsTrigger value="live">Runtime Logs</TabsTrigger>
+						<TabsTrigger value="request">Request Logs</TabsTrigger>
+						<TabsTrigger value="build">Build Logs</TabsTrigger>
+					</TabsList>
+				</Tabs>
 
 				<div className="flex flex-wrap gap-3 items-center bg-card border rounded-lg p-4">
 					<div className="flex flex-col gap-1">
