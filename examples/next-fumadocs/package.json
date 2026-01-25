@@ -6,8 +6,8 @@
 	"scripts": {
 		"build": "tsc --noEmit && fumadocs-mdx && next build && mkdir -p .next/standalone/examples/next-fumadocs/.next/static && cp -r .next/static .next/standalone/examples/next-fumadocs/.next/ && test -d public && cp -r public .next/standalone/examples/next-fumadocs/ || true",
 		"format": "eslint --fix . && prettier --write .",
-		"lint": "eslint . && prettier --check .",
 		"postinstall": "fumadocs-mdx || true",
+		"lint-all": "eslint . && prettier --check .",
 		"start": "next start -H 0.0.0.0"
 	},
 	"dependencies": {
