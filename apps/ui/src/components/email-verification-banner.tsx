@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { toast } from "sonner";
 
-import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { useAppConfig } from "@/lib/config";
 
@@ -39,19 +39,15 @@ export function EmailVerificationBanner() {
 				throw new Error("Failed to send verification email");
 			}
 
-			toast({
-				title: "Verification email sent",
+			toast.success("Verification email sent", {
 				description: "Please check your inbox for the verification email.",
 			});
 		} catch (error) {
-			toast({
-				title: "Error",
-				description:
-					error instanceof Error
-						? error.message
-						: "Failed to send verification email",
-				variant: "destructive",
-			});
+			toast.error(
+				error instanceof Error
+					? error.message
+					: "Failed to send verification email",
+			);
 		} finally {
 			setIsResending(false);
 		}

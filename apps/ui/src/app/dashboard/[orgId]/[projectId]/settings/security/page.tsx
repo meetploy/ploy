@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { createAddPasskeyFunction } from "@/components/passkeys/add-passkey";
 import { PasskeyList } from "@/components/passkeys/passkey-list";
-import { toast } from "@/components/ui/use-toast";
 import { useUpdatePassword } from "@/hooks/useUser";
 import { useAuthClient } from "@/lib/auth-client";
 
@@ -32,11 +32,7 @@ export default function SecurityPage() {
 
 	const handleUpdatePassword = async () => {
 		if (newPassword !== confirmPassword) {
-			toast({
-				title: "Error",
-				description: "New passwords do not match",
-				variant: "destructive",
-			});
+			toast.error("New passwords do not match");
 			return;
 		}
 
@@ -52,17 +48,9 @@ export default function SecurityPage() {
 			setNewPassword("");
 			setConfirmPassword("");
 
-			toast({
-				title: "Success",
-				description: "Your password has been updated.",
-			});
+			toast.success("Your password has been updated.");
 		} catch (error) {
-			toast({
-				title: "Error",
-				description:
-					error instanceof Error ? error.message : "An error occurred",
-				variant: "destructive",
-			});
+			toast.error(error instanceof Error ? error.message : "An error occurred");
 		}
 	};
 

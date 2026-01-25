@@ -12,8 +12,8 @@ import {
 } from "lucide-react";
 import { usePostHog } from "posthog-js/react";
 import { useState, useMemo } from "react";
+import { toast } from "sonner";
 
-import { toast } from "@/components/ui/use-toast";
 import { useAppConfig } from "@/lib/config";
 import { useApi } from "@/lib/fetch-client";
 
@@ -128,18 +128,14 @@ export function RepositorySelector({
 	const handleRefresh = async () => {
 		posthog.capture("repositories_refreshed");
 		await refetchRepos();
-		toast({
-			title: "Repositories refreshed",
+		toast.success("Repositories refreshed", {
 			description: "Repository list has been updated.",
 		});
 	};
 
 	const handleCreateRepository = async () => {
 		if (!newRepoData.name.trim()) {
-			toast({
-				title: "Repository name is required",
-				variant: "destructive",
-			});
+			toast.error("Repository name is required");
 			return;
 		}
 
@@ -159,8 +155,7 @@ export function RepositorySelector({
 				template: selectedTemplate,
 			});
 
-			toast({
-				title: "Repository created successfully!",
+			toast.success("Repository created successfully!", {
 				description: `${newRepoData.name} has been created${selectedTemplate ? ` with ${selectedTemplate} template` : ""}.`,
 			});
 
@@ -192,11 +187,9 @@ export function RepositorySelector({
 				onRepositoryCreate(repository, selectedTemplate);
 			}
 		} catch (error) {
-			toast({
-				title: "Failed to create repository",
+			toast.error("Failed to create repository", {
 				description:
 					error instanceof Error ? error.message : "Unknown error occurred",
-				variant: "destructive",
 			});
 		}
 	};

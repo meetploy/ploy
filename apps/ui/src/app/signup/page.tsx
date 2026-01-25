@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 import { z } from "zod/v4";
 
 import {
@@ -17,7 +18,6 @@ import {
 	FormLabel,
 	FormMessage,
 } from "@/components/ui/form";
-import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAuth } from "@/lib/auth-client";
@@ -125,9 +125,7 @@ export default function Signup() {
 				} catch (error) {
 					console.error("Failed to load invitation details", error);
 					// Invitation might be invalid, show feedback and continue with normal signup
-					toast({
-						variant: "destructive",
-						title: "Unable to load invitation",
+					toast.error("Unable to load invitation", {
 						description:
 							"Your invitation link may be invalid or expired. You can still sign up normally.",
 					});
@@ -163,21 +161,14 @@ export default function Signup() {
 
 			if (response.ok && data.valid) {
 				setHasValidInviteCode(true);
-				toast({
-					title: "Invite code accepted",
+				toast.success("Invite code accepted", {
 					description: "You can now proceed to sign up.",
 				});
 			} else {
-				toast({
-					title: data.message || "Invalid invite code",
-					variant: "destructive",
-				});
+				toast.error(data.message || "Invalid invite code");
 			}
 		} catch {
-			toast({
-				title: "Failed to validate invite code",
-				variant: "destructive",
-			});
+			toast.error("Failed to validate invite code");
 		} finally {
 			setIsLoading(false);
 		}
@@ -194,14 +185,10 @@ export default function Signup() {
 			});
 
 			if (result.error) {
-				toast({
-					title: result.error.message || "Failed to create account",
-					variant: "destructive",
-				});
+				toast.error(result.error.message || "Failed to create account");
 			} else {
 				posthog.capture("user_signed_up", { method: "email" });
-				toast({
-					title: "Account created",
+				toast.success("Account created", {
 					description: "Please check your email to verify your account.",
 				});
 				// Redirect to dashboard - the useUser hook will handle the redirect
@@ -211,10 +198,7 @@ export default function Signup() {
 				}
 			}
 		} catch (error: unknown) {
-			toast({
-				title: (error as Error)?.message || "Failed to create account",
-				variant: "destructive",
-			});
+			toast.error((error as Error)?.message || "Failed to create account");
 		} finally {
 			setIsLoading(false);
 		}
@@ -237,23 +221,16 @@ export default function Signup() {
 			const data = await response.json();
 
 			if (response.ok && data.success) {
-				toast({
-					title: "Request submitted",
+				toast.success("Request submitted", {
 					description: data.message,
 				});
 				setIsRequestDialogOpen(false);
 				requestInviteForm.reset();
 			} else {
-				toast({
-					title: data.message || "Failed to submit request",
-					variant: "destructive",
-				});
+				toast.error(data.message || "Failed to submit request");
 			}
 		} catch {
-			toast({
-				title: "Failed to submit request",
-				variant: "destructive",
-			});
+			toast.error("Failed to submit request");
 		} finally {
 			setIsRequestLoading(false);
 		}
@@ -268,10 +245,7 @@ export default function Signup() {
 			});
 			posthog.capture("user_signed_up", { method: "github" });
 		} catch (error: unknown) {
-			toast({
-				title: (error as Error)?.message || "Failed to sign up with GitHub",
-				variant: "destructive",
-			});
+			toast.error((error as Error)?.message || "Failed to sign up with GitHub");
 		} finally {
 			setIsGitHubLoading(false);
 		}

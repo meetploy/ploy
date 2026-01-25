@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 import { z } from "zod/v4";
 
 import {
@@ -17,7 +18,6 @@ import {
 	FormLabel,
 	FormMessage,
 } from "@/components/ui/form";
-import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
 import { useAuth } from "@/lib/auth-client";
@@ -76,8 +76,7 @@ export default function InvitePage() {
 			const data = await response.json();
 
 			if (response.ok && data.valid) {
-				toast({
-					title: "Invite code accepted",
+				toast.success("Invite code accepted", {
 					description: "Setting up your account...",
 				});
 
@@ -87,17 +86,11 @@ export default function InvitePage() {
 				// Full page reload to fetch fresh user data with updated organization
 				window.location.href = "/dashboard";
 			} else {
-				toast({
-					title: data.message || "Invalid invite code",
-					variant: "destructive",
-				});
+				toast.error(data.message || "Invalid invite code");
 				setIsLoading(false);
 			}
 		} catch {
-			toast({
-				title: "Failed to validate invite code",
-				variant: "destructive",
-			});
+			toast.error("Failed to validate invite code");
 			setIsLoading(false);
 		}
 	}

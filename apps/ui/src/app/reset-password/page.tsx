@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 import { z } from "zod/v4";
 
 import {
@@ -16,7 +17,6 @@ import {
 	FormLabel,
 	FormMessage,
 } from "@/components/ui/form";
-import { toast } from "@/components/ui/use-toast";
 import { useAuth } from "@/lib/auth-client";
 
 import { Button, Input } from "@meetploy/storybook";
@@ -56,10 +56,8 @@ export default function ResetPassword() {
 
 	async function handleSubmit(values: z.infer<typeof resetPasswordSchema>) {
 		if (!token) {
-			toast({
-				title: "Invalid reset link",
+			toast.error("Invalid reset link", {
 				description: "Please request a new password reset link.",
-				variant: "destructive",
 			});
 			return;
 		}
@@ -72,14 +70,10 @@ export default function ResetPassword() {
 			});
 
 			if (result.error) {
-				toast({
-					title: result.error.message || "Failed to reset password",
-					variant: "destructive",
-				});
+				toast.error(result.error.message || "Failed to reset password");
 			} else {
 				setIsSuccess(true);
-				toast({
-					title: "Password reset successful",
+				toast.success("Password reset successful", {
 					description: "You can now sign in with your new password.",
 				});
 				setTimeout(() => {
@@ -87,10 +81,7 @@ export default function ResetPassword() {
 				}, 2000);
 			}
 		} catch (error: unknown) {
-			toast({
-				title: (error as Error)?.message || "Failed to reset password",
-				variant: "destructive",
-			});
+			toast.error((error as Error)?.message || "Failed to reset password");
 		} finally {
 			setIsLoading(false);
 		}

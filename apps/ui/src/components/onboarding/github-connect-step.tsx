@@ -3,8 +3,8 @@
 import { Github, Loader2, ExternalLink, CheckCircle } from "lucide-react";
 import { usePostHog } from "posthog-js/react";
 import { useState } from "react";
+import { toast } from "sonner";
 
-import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
@@ -45,10 +45,7 @@ export function GitHubConnectStep({
 			posthog.capture("github_oauth_connected", { context: "onboarding" });
 			onComplete?.();
 		} catch (error: unknown) {
-			toast({
-				title: (error as Error)?.message || "Failed to connect to GitHub",
-				variant: "destructive",
-			});
+			toast.error((error as Error)?.message || "Failed to connect to GitHub");
 		} finally {
 			setIsLoading(false);
 		}

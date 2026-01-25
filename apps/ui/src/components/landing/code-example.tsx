@@ -4,8 +4,7 @@ import { Copy } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Highlight, themes } from "prism-react-renderer";
 import { useState, useEffect } from "react";
-
-import { toast } from "@/components/ui/use-toast";
+import { toast } from "sonner";
 
 import { Button, cn } from "@meetploy/storybook";
 
@@ -90,18 +89,13 @@ export function CodeExample() {
 	const copyToClipboard = async (text: string, language: string) => {
 		try {
 			await navigator.clipboard.writeText(text);
-			toast({
-				title: "Copied to clipboard",
+			toast.success("Copied to clipboard", {
 				description: `${language} snippet has been copied to your clipboard.`,
-				duration: 3000,
 			});
 		} catch (err) {
 			console.error("Failed to copy text: ", err);
-			toast({
-				title: "Copy failed",
+			toast.error("Copy failed", {
 				description: "Could not copy to clipboard. Please try again.",
-				variant: "destructive",
-				duration: 3000,
 			});
 		}
 	};

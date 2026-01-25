@@ -2,8 +2,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import * as React from "react";
+import { toast } from "sonner";
 
-import { useToast } from "@/components/ui/use-toast";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -31,7 +31,6 @@ export function DeleteProjectSettings({
 	projectId,
 	projectName,
 }: DeleteProjectSettingsProps) {
-	const { toast } = useToast();
 	const queryClient = useQueryClient();
 	const router = useRouter();
 
@@ -43,8 +42,7 @@ export function DeleteProjectSettings({
 			}).queryKey;
 			void queryClient.invalidateQueries({ queryKey });
 
-			toast({
-				title: "Project deleted",
+			toast.success("Project deleted", {
 				description: "The project has been successfully deleted.",
 			});
 

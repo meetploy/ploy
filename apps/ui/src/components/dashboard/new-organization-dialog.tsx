@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { toast } from "sonner";
 
-import { toast } from "@/components/ui/use-toast";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -67,8 +67,7 @@ export function NewOrganizationDialog({
 			});
 
 			// Show success toast
-			toast({
-				title: "Organization created successfully",
+			toast.success("Organization created successfully", {
 				description: `${data.organization.name} has been created.`,
 			});
 		},

@@ -4,9 +4,9 @@ import { Github } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
-import { toast } from "@/components/ui/use-toast";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -103,16 +103,13 @@ export function RepositorySelectStep() {
 				});
 				organizationToUse = orgResult.organization;
 
-				toast({
-					title: "Organization created",
+				toast.success("Organization created", {
 					description: "A default organization has been created for you.",
 				});
 			} catch (error) {
-				toast({
-					title: "Failed to create organization",
+				toast.error("Failed to create organization", {
 					description:
 						error instanceof Error ? error.message : "Unknown error occurred",
-					variant: "destructive",
 				});
 				return;
 			}
@@ -142,19 +139,16 @@ export function RepositorySelectStep() {
 			// Mark onboarding as completed
 			await completeOnboardingMutation.mutateAsync({});
 
-			toast({
-				title: "Project created!",
+			toast.success("Project created!", {
 				description: `${repo.full_name} project has been created.`,
 			});
 
 			// Redirect to the project page
 			router.push(`/dashboard/${organizationToUse.id}/${result.project.id}`);
 		} catch (error) {
-			toast({
-				title: "Failed to create project",
+			toast.error("Failed to create project", {
 				description:
 					error instanceof Error ? error.message : "Unknown error occurred",
-				variant: "destructive",
 			});
 		}
 	};

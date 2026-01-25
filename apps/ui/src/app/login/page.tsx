@@ -8,6 +8,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
+import { toast } from "sonner";
 import { z } from "zod/v4";
 
 import {
@@ -18,7 +19,6 @@ import {
 	FormLabel,
 	FormMessage,
 } from "@/components/ui/form";
-import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { useAuth, useAuthClient } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
@@ -71,10 +71,7 @@ export default function Login() {
 					const isCancelled =
 						errorMessage.includes("cancel") || errorMessage.includes("abort");
 					if (!isCancelled) {
-						toast({
-							title: res.error.message || "Passkey authentication failed",
-							variant: "destructive",
-						});
+						toast.error(res.error.message || "Passkey authentication failed");
 					}
 				}
 			})
@@ -101,18 +98,12 @@ export default function Login() {
 			});
 
 			if (result.error) {
-				toast({
-					title: result.error.message || "Invalid email or password",
-					variant: "destructive",
-				});
+				toast.error(result.error.message || "Invalid email or password");
 			} else {
 				posthog.capture("user_logged_in", { method: "email" });
 			}
 		} catch (error: unknown) {
-			toast({
-				title: (error as Error)?.message || "Failed to sign in",
-				variant: "destructive",
-			});
+			toast.error((error as Error)?.message || "Failed to sign in");
 		} finally {
 			setIsLoading(false);
 		}
@@ -127,10 +118,7 @@ export default function Login() {
 			});
 			posthog.capture("user_logged_in", { method: "github" });
 		} catch (error: unknown) {
-			toast({
-				title: (error as Error)?.message || "Failed to sign in with GitHub",
-				variant: "destructive",
-			});
+			toast.error((error as Error)?.message || "Failed to sign in with GitHub");
 		} finally {
 			setIsGitHubLoading(false);
 		}
