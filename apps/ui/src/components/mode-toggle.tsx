@@ -2,10 +2,10 @@ import { MoonIcon, SunIcon, ComputerIcon } from "lucide-react";
 import { useTheme } from "next-themes";
 
 import { useHasMounted } from "@/hooks/useHasMounted";
-import { cn } from "@/lib/utils";
 
 import {
 	Button,
+	cn,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,

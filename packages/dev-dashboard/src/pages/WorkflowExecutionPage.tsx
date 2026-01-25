@@ -9,10 +9,10 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
+	cn,
 	Tag,
 } from "@meetploy/storybook";
 import { fetchWorkflowExecution, type WorkflowStep } from "@/lib/api";
-import { cn } from "@/lib/utils";
 
 function ExecutionStatusBadge({ status }: { status: string }) {
 	switch (status) {

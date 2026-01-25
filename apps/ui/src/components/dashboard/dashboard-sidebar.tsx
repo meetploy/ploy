@@ -56,9 +56,9 @@ import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-proje
 import { useAuth } from "@/lib/auth-client";
 import Logo from "@/lib/icons/Logo";
 import { buildUrlWithParams } from "@/lib/navigation-utils";
-import { cn } from "@/lib/utils";
 
 import {
+	cn,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,

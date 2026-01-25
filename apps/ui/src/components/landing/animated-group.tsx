@@ -3,7 +3,8 @@
 import React from "react";
 
 import { motion, type Variants } from "@/components/motion-wrapper";
-import { cn } from "@/lib/utils";
+
+import { cn } from "@meetploy/storybook";
 
 import type { ReactNode } from "react";
 

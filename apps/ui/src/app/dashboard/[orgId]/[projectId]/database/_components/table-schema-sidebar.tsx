@@ -4,9 +4,9 @@ import { ChevronDown, ChevronRight, RefreshCw, Table2 } from "lucide-react";
 import { useState } from "react";
 
 import { useApi } from "@/lib/fetch-client";
-import { cn } from "@/lib/utils";
 
 import {
+	cn,
 	Collapsible,
 	CollapsibleContent,
 	CollapsibleTrigger,

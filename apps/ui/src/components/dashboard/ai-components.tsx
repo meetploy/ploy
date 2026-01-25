@@ -17,13 +17,13 @@ import {
 import { useState } from "react";
 
 import { AnalyticsMetricCard } from "@/components/analytics";
-import { cn } from "@/lib/utils";
 
 import {
 	Card,
 	CardContent,
 	CardHeader,
 	CardTitle,
+	cn,
 	Collapsible,
 	CollapsibleContent,
 	CollapsibleTrigger,

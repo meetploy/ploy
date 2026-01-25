@@ -8,20 +8,7 @@ import { StepTimeline } from "@/app/dashboard/[orgId]/[projectId]/workflows/_com
 import { ExecutionStatusBadge } from "@/components/workflows";
 import { useApi } from "@/lib/fetch-client";
 
-import { GlassContainer } from "@meetploy/storybook";
-
-function formatDuration(ms: number | null): string {
-	if (ms === null) {
-		return "-";
-	}
-	if (ms < 1000) {
-		return `${ms}ms`;
-	}
-	if (ms < 60000) {
-		return `${(ms / 1000).toFixed(1)}s`;
-	}
-	return `${(ms / 60000).toFixed(1)}m`;
-}
+import { formatDuration, GlassContainer } from "@meetploy/storybook";
 
 function MetricCard({
 	label,
