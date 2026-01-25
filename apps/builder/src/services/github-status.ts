@@ -94,12 +94,15 @@ export async function updateAggregatedCommitStatus(
 			(d) => d.status === DeploymentStatus.SUCCESS,
 		);
 		const anyFailure = deployments.some(
-			(d) => d.status === DeploymentStatus.FAILURE,
+			(d) =>
+				d.status === DeploymentStatus.FAILURE ||
+				d.status === DeploymentStatus.TIMEOUT,
 		);
 		const allCompleted = deployments.every(
 			(d) =>
 				d.status === DeploymentStatus.SUCCESS ||
-				d.status === DeploymentStatus.FAILURE,
+				d.status === DeploymentStatus.FAILURE ||
+				d.status === DeploymentStatus.TIMEOUT,
 		);
 
 		let state: "pending" | "success" | "failure";
@@ -114,7 +117,9 @@ export async function updateAggregatedCommitStatus(
 		} else if (anyFailure && allCompleted) {
 			state = "failure";
 			const failedCount = deployments.filter(
-				(d) => d.status === DeploymentStatus.FAILURE,
+				(d) =>
+					d.status === DeploymentStatus.FAILURE ||
+					d.status === DeploymentStatus.TIMEOUT,
 			).length;
 			description =
 				deployments.length === 1
@@ -126,7 +131,8 @@ export async function updateAggregatedCommitStatus(
 			const completedCount = deployments.filter(
 				(d) =>
 					d.status === DeploymentStatus.SUCCESS ||
-					d.status === DeploymentStatus.FAILURE,
+					d.status === DeploymentStatus.FAILURE ||
+					d.status === DeploymentStatus.TIMEOUT,
 			).length;
 			description =
 				deployments.length === 1
