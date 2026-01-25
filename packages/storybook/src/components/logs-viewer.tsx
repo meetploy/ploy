@@ -38,7 +38,8 @@ export interface LogEntry {
 	createdAt?: string;
 	timestamp?: string;
 	level: LogLevel;
-	message?: UnifiedLogMessage;
+	/** Message can be a pre-formatted string (from API) or a UnifiedLogMessage object */
+	message?: UnifiedLogMessage | string;
 	/** Build command (for build logs) */
 	command?: string | null;
 	/** Request URL (for live logs) */
@@ -211,10 +212,16 @@ const MAX_PAYLOAD_PREVIEW_LENGTH = 80;
  * Formats a unified log message for display.
  * Priority: .message -> .payload?.message -> first chars of stringified .payload
  * For HTTP logs: generates "METHOD STATUS PATH" message
+ * Also handles pre-formatted string messages from the API.
  */
-function formatMessage(logMessage?: UnifiedLogMessage): string {
+function formatMessage(logMessage?: UnifiedLogMessage | string): string {
 	if (!logMessage) {
 		return "";
+	}
+
+	// Handle pre-formatted string messages from the API
+	if (typeof logMessage === "string") {
+		return logMessage;
 	}
 
 	// For HTTP request logs, generate message from HTTP data
@@ -311,11 +318,24 @@ function getHttpStatusColor(statusCode: number | null | undefined): string {
 	return "text-green-600 dark:text-green-400";
 }
 
+/**
+ * Safely extracts the http data from a log message.
+ * Returns undefined if the message is a string or doesn't have http data.
+ */
+function getHttpData(
+	message?: UnifiedLogMessage | string,
+): HttpLogData | undefined {
+	if (!message || typeof message === "string") {
+		return undefined;
+	}
+	return message.http;
+}
+
 /** Summary field for HTTP status code */
 export const httpStatusField: SummaryField = {
 	key: "http-status",
 	width: "w-10",
-	getValue: (log) => log.message?.http?.statusCode,
+	getValue: (log) => getHttpData(log.message)?.statusCode,
 	getColor: (value) => getHttpStatusColor(value as number | null | undefined),
 	format: (value) =>
 		value !== null && value !== undefined ? String(value) : "---",
@@ -326,7 +346,7 @@ export const httpMethodField: SummaryField = {
 	key: "http-method",
 	width: "w-12",
 	color: "text-blue-600 dark:text-blue-400",
-	getValue: (log) => log.message?.http?.method,
+	getValue: (log) => getHttpData(log.message)?.method,
 };
 
 /** Summary field for build command */
@@ -415,8 +435,9 @@ export function LogsViewer({
 	const renderLogEntry = useCallback(
 		(log: LogEntry) => {
 			const messageText = formatMessage(log.message);
-			const isHttpLog = !!log.message?.http;
-			const wallTime = log.message?.http?.wallTime;
+			const httpData = getHttpData(log.message);
+			const isHttpLog = !!httpData;
+			const wallTime = httpData?.wallTime;
 
 			return (
 				<div
