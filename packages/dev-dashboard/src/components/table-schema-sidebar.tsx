@@ -4,13 +4,13 @@ import { useState } from "react";
 
 import {
 	Button,
+	cn,
 	Collapsible,
 	CollapsibleContent,
 	CollapsibleTrigger,
 	ScrollArea,
 } from "@meetploy/storybook";
 import { fetchSchema, type Column, type TableSchema } from "@/lib/api";
-import { cn } from "@/lib/utils";
 
 interface TableSchemaSidebarProps {
 	bindingName: string;

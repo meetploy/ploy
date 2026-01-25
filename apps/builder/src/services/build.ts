@@ -425,19 +425,28 @@ export async function buildProject(
 			isMonorepo,
 		});
 
+		logger.info("Creating temp directory", { tempDir });
 		await mkdir(tempDir, { recursive: true });
+		logger.info("Temp directory created", { tempDir });
 
+		logger.info("Fetching repository from database", { repositoryId });
 		const [repository] = await db
 			.select()
 			.from(tables.repository)
 			.where(eq(tables.repository.id, repositoryId))
 			.limit(1);
+		logger.info("Repository fetched", { repositoryId, found: !!repository });
 
 		if (!repository) {
 			throw new Error(`Repository not found: ${repositoryId}`);
 		}
 
+		logger.info("Getting GitHub token for user", { userId: repository.userId });
 		const token = await getGitHubToken(repository.userId);
+		logger.info("GitHub token retrieved", {
+			userId: repository.userId,
+			hasToken: !!token,
+		});
 		if (!token) {
 			throw new Error("No GitHub token found for user");
 		}

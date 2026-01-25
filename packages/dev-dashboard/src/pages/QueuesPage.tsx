@@ -1,12 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import {
-	AlertCircle,
-	CheckCircle2,
-	Clock,
-	Loader2,
-	MailWarning,
-	XCircle,
-} from "lucide-react";
+import { CheckCircle2, Clock, Loader2, MailWarning, XCircle } from "lucide-react";
 import { useParams } from "react-router-dom";
 
 import {
@@ -21,44 +14,14 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
-	Tag,
 } from "@meetploy/storybook";
-import { fetchQueueMessages, fetchQueueMetrics, type QueueMessage, type QueueMetrics } from "@/lib/api";
-
-function QueueStatusBadge({ status }: { status: string }) {
-	switch (status) {
-		case "PENDING":
-			return (
-				<Tag icon={<Clock className="h-3 w-3" />}>Pending</Tag>
-			);
-		case "PROCESSING":
-			return (
-				<Tag variant="blue" icon={<Loader2 className="h-3 w-3 animate-spin" />}>
-					Processing
-				</Tag>
-			);
-		case "ACKNOWLEDGED":
-			return (
-				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
-					Acknowledged
-				</Tag>
-			);
-		case "FAILED":
-			return (
-				<Tag variant="error" icon={<XCircle className="h-3 w-3" />}>
-					Failed
-				</Tag>
-			);
-		case "DEAD_LETTER":
-			return (
-				<Tag variant="orange" icon={<AlertCircle className="h-3 w-3" />}>
-					Dead Letter
-				</Tag>
-			);
-		default:
-			return <Tag>{status}</Tag>;
-	}
-}
+import { QueueStatusBadge } from "@/components/status-badges";
+import {
+	fetchQueueMessages,
+	fetchQueueMetrics,
+	type QueueMessage,
+	type QueueMetrics,
+} from "@/lib/api";
 
 function QueueMetricsCards({
 	metrics,

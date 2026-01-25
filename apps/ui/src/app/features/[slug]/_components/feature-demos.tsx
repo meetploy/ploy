@@ -30,6 +30,7 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
+	formatDuration,
 	Table,
 	TableBody,
 	TableCell,
@@ -988,19 +989,6 @@ export function WorkflowsDemo() {
 			startedAt: "2024-01-15T10:15:00Z",
 		},
 	];
-
-	function formatDuration(ms: number | null): string {
-		if (ms === null) {
-			return "-";
-		}
-		if (ms < 1000) {
-			return `${ms}ms`;
-		}
-		if (ms < 60000) {
-			return `${(ms / 1000).toFixed(1)}s`;
-		}
-		return `${(ms / 60000).toFixed(1)}m`;
-	}
 
 	return (
 		<Card>

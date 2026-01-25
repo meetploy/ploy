@@ -4,74 +4,74 @@ import { Ban, CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
 
 import { Tag } from "@meetploy/storybook";
 
-interface ExecutionStatusBadgeProps {
+import type { ReactNode } from "react";
+
+interface StatusConfig {
+	variant:
+		| "default"
+		| "success"
+		| "error"
+		| "warning"
+		| "purple"
+		| "blue"
+		| "orange"
+		| "emerald";
+	icon: ReactNode;
+	label: string;
+}
+
+const statusConfigs: Record<string, StatusConfig> = {
+	PENDING: {
+		variant: "default",
+		icon: <Clock />,
+		label: "Pending",
+	},
+	RUNNING: {
+		variant: "blue",
+		icon: <Loader2 className="animate-spin" />,
+		label: "Running",
+	},
+	COMPLETED: {
+		variant: "success",
+		icon: <CheckCircle2 />,
+		label: "Completed",
+	},
+	FAILED: {
+		variant: "error",
+		icon: <XCircle />,
+		label: "Failed",
+	},
+	CANCELLED: {
+		variant: "default",
+		icon: <Ban />,
+		label: "Cancelled",
+	},
+};
+
+interface StatusBadgeProps {
 	status: string;
 }
 
-export function ExecutionStatusBadge({ status }: ExecutionStatusBadgeProps) {
-	switch (status) {
-		case "PENDING":
-			return (
-				<Tag variant="default" icon={<Clock />}>
-					Pending
-				</Tag>
-			);
-		case "RUNNING":
-			return (
-				<Tag variant="blue" icon={<Loader2 className="animate-spin" />}>
-					Running
-				</Tag>
-			);
-		case "COMPLETED":
-			return (
-				<Tag variant="success" icon={<CheckCircle2 />}>
-					Completed
-				</Tag>
-			);
-		case "FAILED":
-			return (
-				<Tag variant="error" icon={<XCircle />}>
-					Failed
-				</Tag>
-			);
-		case "CANCELLED":
-			return (
-				<Tag variant="default" icon={<Ban />}>
-					Cancelled
-				</Tag>
-			);
-		default:
-			return <Tag variant="default">{status}</Tag>;
+export function ExecutionStatusBadge({ status }: StatusBadgeProps) {
+	const config = statusConfigs[status];
+	if (!config) {
+		return <Tag variant="default">{status}</Tag>;
 	}
+	return (
+		<Tag variant={config.variant} icon={config.icon}>
+			{config.label}
+		</Tag>
+	);
 }
 
-export function StepStatusBadge({ status }: { status: string }) {
-	switch (status) {
-		case "PENDING":
-			return (
-				<Tag variant="default" icon={<Clock />}>
-					Pending
-				</Tag>
-			);
-		case "RUNNING":
-			return (
-				<Tag variant="blue" icon={<Loader2 className="animate-spin" />}>
-					Running
-				</Tag>
-			);
-		case "COMPLETED":
-			return (
-				<Tag variant="success" icon={<CheckCircle2 />}>
-					Completed
-				</Tag>
-			);
-		case "FAILED":
-			return (
-				<Tag variant="error" icon={<XCircle />}>
-					Failed
-				</Tag>
-			);
-		default:
-			return <Tag variant="default">{status}</Tag>;
+export function StepStatusBadge({ status }: StatusBadgeProps) {
+	const config = statusConfigs[status];
+	if (!config) {
+		return <Tag variant="default">{status}</Tag>;
 	}
+	return (
+		<Tag variant={config.variant} icon={config.icon}>
+			{config.label}
+		</Tag>
+	);
 }

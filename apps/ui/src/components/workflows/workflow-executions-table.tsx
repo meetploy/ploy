@@ -3,7 +3,7 @@
 import { ChevronRight, Loader2 } from "lucide-react";
 import Link from "next/link";
 
-import { GlassContainer } from "@meetploy/storybook";
+import { formatDuration, GlassContainer } from "@meetploy/storybook";
 
 import { ExecutionStatusBadge } from "./workflow-status-badge";
 
@@ -28,19 +28,6 @@ interface WorkflowExecutionsTableProps {
 	orgId: string;
 	projectId?: string;
 	workflowId: string;
-}
-
-function formatDuration(ms: number | null): string {
-	if (ms === null) {
-		return "-";
-	}
-	if (ms < 1000) {
-		return `${ms}ms`;
-	}
-	if (ms < 60000) {
-		return `${(ms / 1000).toFixed(1)}s`;
-	}
-	return `${(ms / 60000).toFixed(1)}m`;
 }
 
 export function WorkflowExecutionsTable({

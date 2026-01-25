@@ -2,6 +2,8 @@
 
 import { Clock } from "lucide-react";
 
+import { formatDuration } from "@meetploy/storybook";
+
 import type React from "react";
 
 interface Step {
@@ -17,19 +19,6 @@ interface Step {
 
 interface StepTimelineProps {
 	steps: any[];
-}
-
-function formatDuration(ms: number | null): string {
-	if (ms === null) {
-		return "-";
-	}
-	if (ms < 1000) {
-		return `${ms}ms`;
-	}
-	if (ms < 60000) {
-		return `${(ms / 1000).toFixed(1)}s`;
-	}
-	return `${(ms / 60000).toFixed(1)}m`;
 }
 
 function renderStepDetails(step: Step): React.ReactNode {

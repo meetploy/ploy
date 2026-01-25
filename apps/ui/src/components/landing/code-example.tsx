@@ -6,9 +6,8 @@ import { Highlight, themes } from "prism-react-renderer";
 import { useState, useEffect } from "react";
 
 import { toast } from "@/components/ui/use-toast";
-import { cn } from "@/lib/utils";
 
-import { Button } from "@meetploy/storybook";
+import { Button, cn } from "@meetploy/storybook";
 
 import type { Language } from "prism-react-renderer";
 import type { CSSProperties } from "react";
