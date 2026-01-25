@@ -250,19 +250,12 @@
     {
       "idx": 35,
       "version": "7",
-      "when": 1769194703115,
-      "tag": "1769194703_wandering_puff_adder",
-      "breakpoints": true
-    },
-    {
-      "idx": 36,
-      "version": "7",
       "when": 1769274451685,
       "tag": "1769274451_furry_viper",
       "breakpoints": true
     },
     {
-      "idx": 37,
+      "idx": 36,
       "version": "7",
       "when": 1769285616000,
       "tag": "1769285615_parched_the_twelve",

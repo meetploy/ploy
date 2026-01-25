@@ -1,1 +1,0 @@
-ALTER TABLE "deployment_log" ALTER COLUMN "message" SET DATA TYPE jsonb;
