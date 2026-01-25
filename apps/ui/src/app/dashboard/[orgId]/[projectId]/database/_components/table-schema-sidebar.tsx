@@ -284,7 +284,7 @@ export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
 					</p>
 				) : (
 					<div className="space-y-0.5">
-						{tables.map((table, index) => (
+						{tables.map((table) => (
 							<TableItem
 								key={table.name}
 								table={table}

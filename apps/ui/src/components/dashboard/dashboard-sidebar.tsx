@@ -434,7 +434,6 @@ function OrganizationSection({
 
 function ToolsResourcesSection({
 	toolsResources,
-	isActive,
 	isMobile,
 	toggleSidebar,
 }: {
@@ -444,7 +443,6 @@ function ToolsResourcesSection({
 		icon: LucideIcon;
 		internal: boolean;
 	}[];
-	isActive: (path: string) => boolean;
 	isMobile: boolean;
 	toggleSidebar: () => void;
 }) {
@@ -781,7 +779,6 @@ export function DashboardSidebar({
 
 				<ToolsResourcesSection
 					toolsResources={toolsResources}
-					isActive={isActive}
 					isMobile={isMobile}
 					toggleSidebar={toggleSidebar}
 				/>
