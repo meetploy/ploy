@@ -64,9 +64,13 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 
 		logger.info("Refreshing expired GitHub token", { userId });
 
-		const response = await fetch(
-			"https://github.com/login/oauth/access_token",
-			{
+		// Add timeout to prevent hanging on GitHub API
+		const controller = new AbortController();
+		const timeout = setTimeout(() => controller.abort(), 30000); // 30 second timeout
+
+		let response: Response;
+		try {
+			response = await fetch("https://github.com/login/oauth/access_token", {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
@@ -78,8 +82,24 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 					grant_type: "refresh_token",
 					refresh_token: accountRecord.refreshToken,
 				}),
-			},
-		);
+				signal: controller.signal,
+			});
+		} catch (fetchError) {
+			clearTimeout(timeout);
+			if (fetchError instanceof Error && fetchError.name === "AbortError") {
+				logger.error("GitHub token refresh timed out", { userId });
+			} else {
+				logger.error(
+					"GitHub token refresh fetch failed",
+					fetchError instanceof Error
+						? fetchError
+						: new Error(String(fetchError)),
+				);
+			}
+			// Return old token as fallback
+			return accountRecord.accessToken;
+		}
+		clearTimeout(timeout);
 
 		if (!response.ok) {
 			const responseText = await response.text();
