@@ -1580,7 +1580,27 @@ export interface paths {
 								requestUrl: string;
 								/** @enum {string} */
 								level: "log" | "warn" | "error" | "info" | "debug";
-								message?: unknown;
+								message: {
+									message?: string;
+									payload?: unknown;
+									http?: {
+										method: string;
+										path: string;
+										statusCode: number | null;
+										wallTime: number | null;
+										cpuTime?: number | null;
+										headers?: {
+											[key: string]: string;
+										};
+										clientIp?: string | null;
+										url?: string;
+										outcome?: string | null;
+										responseContentType?: string | null;
+										origin?: string | null;
+										requestSize?: number | null;
+										responseSize?: number | null;
+									};
+								};
 								timestamp: string;
 								deploymentId: string;
 							}[];
@@ -1642,16 +1662,31 @@ export interface paths {
 							logs: {
 								id: string;
 								createdAt: string;
-								method: string;
-								path: string;
-								url: string;
-								statusCode: number | null;
-								clientIp: string | null;
-								wallTime: number | null;
-								cpuTime: number | null;
-								outcome: string | null;
 								timestamp: string;
 								deploymentId: string;
+								/** @enum {string} */
+								level: "log" | "warn" | "error" | "info" | "debug";
+								message: {
+									message?: string;
+									payload?: unknown;
+									http?: {
+										method: string;
+										path: string;
+										statusCode: number | null;
+										wallTime: number | null;
+										cpuTime?: number | null;
+										headers?: {
+											[key: string]: string;
+										};
+										clientIp?: string | null;
+										url?: string;
+										outcome?: string | null;
+										responseContentType?: string | null;
+										origin?: string | null;
+										requestSize?: number | null;
+										responseSize?: number | null;
+									};
+								};
 							}[];
 							total: number;
 							limit: number;
@@ -1702,7 +1737,27 @@ export interface paths {
 								createdAt: string;
 								/** @enum {string} */
 								level: "info" | "error" | "warning";
-								message: string;
+								message: {
+									message?: string;
+									payload?: unknown;
+									http?: {
+										method: string;
+										path: string;
+										statusCode: number | null;
+										wallTime: number | null;
+										cpuTime?: number | null;
+										headers?: {
+											[key: string]: string;
+										};
+										clientIp?: string | null;
+										url?: string;
+										outcome?: string | null;
+										responseContentType?: string | null;
+										origin?: string | null;
+										requestSize?: number | null;
+										responseSize?: number | null;
+									};
+								};
 								command: string | null;
 								deploymentId: string;
 							}[];

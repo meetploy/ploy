@@ -2,9 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Database, GitBranch, Inbox, Info, Loader2, Shield } from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
-import { Button } from "@meetploy/storybook";
+import { Button, cn } from "@meetploy/storybook";
 import { fetchConfig } from "@/lib/api";
-import { cn } from "@/lib/utils";
 import { AuthDatabasePage } from "@/pages/AuthDatabasePage";
 import { DatabasePage } from "@/pages/DatabasePage";
 import { QueuesPage } from "@/pages/QueuesPage";

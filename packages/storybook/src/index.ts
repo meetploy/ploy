@@ -223,4 +223,4 @@ export type {
 } from "./components/logs-viewer";
 
 // Utils
-export { cn, formatLogTime } from "./lib/utils";
+export { cn, formatLogTime, formatDuration } from "./lib/utils";

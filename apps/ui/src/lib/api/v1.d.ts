@@ -2413,7 +2413,7 @@ export interface paths {
                                 requestUrl: string;
                                 /** @enum {string} */
                                 level: "log" | "warn" | "error" | "info" | "debug";
-                                message?: unknown;
+                                message: string;
                                 timestamp: string;
                             }[];
                             total: number;

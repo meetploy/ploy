@@ -67,3 +67,52 @@ export function formatToUnifiedLog(args: unknown[]): UnifiedLogMessage {
 
 	return { payload: args };
 }
+
+const MAX_PAYLOAD_PREVIEW_LENGTH = 80;
+
+/**
+ * Extracts a displayable string message from a UnifiedLogMessage.
+ *
+ * Priority:
+ * - .message if available
+ * - .payload?.message if payload is an object with message property
+ * - Stringified .payload (truncated)
+ *
+ * @param logMessage - The unified log message object
+ * @returns A string suitable for display
+ */
+export function formatUnifiedLogMessage(
+	logMessage: UnifiedLogMessage | null | undefined,
+): string {
+	if (!logMessage) {
+		return "";
+	}
+
+	// Primary: use .message if available
+	if (logMessage.message !== undefined && logMessage.message !== null) {
+		return logMessage.message;
+	}
+
+	// Fallback: check for .payload?.message
+	if (
+		logMessage.payload !== undefined &&
+		logMessage.payload !== null &&
+		typeof logMessage.payload === "object"
+	) {
+		const payload = logMessage.payload as Record<string, unknown>;
+		if (typeof payload.message === "string") {
+			return payload.message;
+		}
+	}
+
+	// Final fallback: stringify payload with truncation
+	if (logMessage.payload !== undefined && logMessage.payload !== null) {
+		const stringified = JSON.stringify(logMessage.payload);
+		if (stringified.length > MAX_PAYLOAD_PREVIEW_LENGTH) {
+			return stringified.substring(0, MAX_PAYLOAD_PREVIEW_LENGTH) + "...";
+		}
+		return stringified;
+	}
+
+	return "";
+}

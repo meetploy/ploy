@@ -133,9 +133,14 @@ export default function OrgDeploymentsPage() {
 		}
 
 		const allSuccess = data.deployments.every((d) => d.status === "success");
-		const anyFailure = data.deployments.some((d) => d.status === "failure");
+		const anyFailure = data.deployments.some(
+			(d) => d.status === "failure" || d.status === "timeout",
+		);
 		const allCompleted = data.deployments.every(
-			(d) => d.status === "success" || d.status === "failure",
+			(d) =>
+				d.status === "success" ||
+				d.status === "failure" ||
+				d.status === "timeout",
 		);
 
 		if (allSuccess) {
@@ -146,7 +151,7 @@ export default function OrgDeploymentsPage() {
 			};
 		} else if (anyFailure && allCompleted) {
 			const failedCount = data.deployments.filter(
-				(d) => d.status === "failure",
+				(d) => d.status === "failure" || d.status === "timeout",
 			).length;
 			return {
 				icon: <AlertCircle className="h-5 w-5 text-red-500" />,
@@ -155,7 +160,10 @@ export default function OrgDeploymentsPage() {
 			};
 		} else {
 			const completedCount = data.deployments.filter(
-				(d) => d.status === "success" || d.status === "failure",
+				(d) =>
+					d.status === "success" ||
+					d.status === "failure" ||
+					d.status === "timeout",
 			).length;
 			return {
 				icon: <Loader2 className="h-5 w-5 text-blue-500 animate-spin" />,

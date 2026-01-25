@@ -57,9 +57,9 @@ import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-proje
 import { useAuth } from "@/lib/auth-client";
 import Logo from "@/lib/icons/Logo";
 import { buildUrlWithParams } from "@/lib/navigation-utils";
-import { cn } from "@/lib/utils";
 
 import {
+	cn,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
@@ -440,7 +440,6 @@ function OrganizationSection({
 
 function ToolsResourcesSection({
 	toolsResources,
-	isActive,
 	isMobile,
 	toggleSidebar,
 }: {
@@ -450,7 +449,6 @@ function ToolsResourcesSection({
 		icon: LucideIcon;
 		internal: boolean;
 	}[];
-	isActive: (path: string) => boolean;
 	isMobile: boolean;
 	toggleSidebar: () => void;
 }) {
@@ -787,7 +785,6 @@ export function DashboardSidebar({
 
 				<ToolsResourcesSection
 					toolsResources={toolsResources}
-					isActive={isActive}
 					isMobile={isMobile}
 					toggleSidebar={toggleSidebar}
 				/>

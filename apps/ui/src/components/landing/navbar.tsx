@@ -6,10 +6,10 @@ import { useEffect, useState } from "react";
 import { AuthLink } from "@/components/shared/auth-link";
 import { useAppConfig } from "@/lib/config";
 import Logo from "@/lib/icons/Logo";
-import { cn } from "@/lib/utils";
 
 import {
 	Button,
+	cn,
 	NavigationMenu,
 	NavigationMenuContent,
 	NavigationMenuItem,

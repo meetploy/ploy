@@ -21,6 +21,13 @@ import {
 	Tag,
 } from "@meetploy/storybook";
 
+import {
+	formatDateTime,
+	formatDuration,
+	formatNumber,
+	queryTypeVariants,
+} from "./utils";
+
 interface QueryDetailViewProps {
 	orgId: string;
 	databaseId: string;
@@ -29,53 +36,6 @@ interface QueryDetailViewProps {
 }
 
 type TimeRange = "24h" | "7d" | "30d";
-
-function formatDuration(ms: number): string {
-	if (ms < 1000) {
-		return `${ms.toFixed(1)}ms`;
-	}
-	if (ms < 60000) {
-		return `${(ms / 1000).toFixed(2)}s`;
-	}
-	return `${(ms / 60000).toFixed(2)}m`;
-}
-
-function formatNumber(num: number): string {
-	if (num >= 1000000) {
-		return `${(num / 1000000).toFixed(2)}M`;
-	}
-	if (num >= 1000) {
-		return `${(num / 1000).toFixed(2)}K`;
-	}
-	return num.toLocaleString();
-}
-
-function formatDateTime(isoString: string): string {
-	const date = new Date(isoString);
-	return date.toLocaleString();
-}
-
-const queryTypeVariants: Record<
-	string,
-	| "default"
-	| "success"
-	| "error"
-	| "warning"
-	| "purple"
-	| "blue"
-	| "orange"
-	| "emerald"
-> = {
-	SELECT: "blue",
-	INSERT: "success",
-	UPDATE: "warning",
-	DELETE: "error",
-	CREATE: "purple",
-	DROP: "error",
-	ALTER: "orange",
-	PRAGMA: "default",
-	OTHER: "default",
-};
 
 export function QueryDetailView({
 	orgId,

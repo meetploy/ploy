@@ -61,20 +61,11 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 		});
 
 		for (const deployment of timedOutDeployments) {
-			const timeoutDuration =
-				deployment.status === DeploymentStatus.PENDING
-					? "24 hours"
-					: deployment.status === DeploymentStatus.SYNCING ||
-						  deployment.status === DeploymentStatus.BUILDING ||
-						  deployment.status === DeploymentStatus.UPLOADING
-						? "20 minutes"
-						: "an unknown period";
-
 			await db
 				.update(tables.deployment)
 				.set({
 					status: DeploymentStatus.TIMEOUT,
-					errorMessage: `Deployment timed out after ${timeoutDuration}`,
+					errorMessage: "Deployment timed out",
 					completedAt: now,
 				})
 				.where(

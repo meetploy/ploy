@@ -15,8 +15,10 @@ import {
 	sql,
 	tables,
 } from "@meetploy/db";
+import { formatUnifiedLogMessage } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
+import type { UnifiedLogMessage } from "@meetploy/shared";
 
 export const deployments = new OpenAPIHono<ServerTypes>();
 
@@ -244,7 +246,7 @@ const liveLogSchema = z.object({
 	createdAt: z.string(),
 	requestUrl: z.string(),
 	level: z.enum(["log", "warn", "error", "info", "debug"]),
-	message: z.any(),
+	message: z.string(),
 	timestamp: z.string(),
 });
 
@@ -813,7 +815,7 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
 			level: log.level,
-			message: log.message,
+			message: formatUnifiedLogMessage(log.message as UnifiedLogMessage),
 			command: log.command,
 		})),
 		total: Number(countResult?.count || 0),
@@ -882,7 +884,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 			createdAt: log.createdAt.toISOString(),
 			requestUrl: log.requestUrl,
 			level: log.level,
-			message: log.message,
+			message: formatUnifiedLogMessage(log.message as UnifiedLogMessage),
 			timestamp: log.timestamp.toISOString(),
 		})),
 		total: Number(countResult?.count || 0),
