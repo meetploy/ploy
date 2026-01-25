@@ -13,16 +13,9 @@ const config = {
 	distDir: process.env.NODE_ENV === "development" ? ".next-dev" : ".next",
 	output: "standalone",
 	reactStrictMode: true,
-	productionBrowserSourceMaps: true,
-	eslint: {
-		ignoreDuringBuilds: true,
-	},
-	webpack: (config, { isServer }) => {
-		if (isServer) {
-			config.devtool = "source-map";
-		}
-		return config;
-	},
+	// Force shiki and its dependencies to be bundled inline rather than externally imported
+	// This fixes "Failed to load external module shiki-xxx/core" error on Cloudflare Workers
+	transpilePackages: ["shiki", "@shikijs/core", "@shikijs/engine-oniguruma"],
 };
 
 export default withMDX(config);

@@ -15,13 +15,13 @@
 		"@meetploy/nextjs": "workspace:*",
 		"@meetploy/start": "workspace:*",
 		"@meetploy/types": "workspace:*",
-		"next": "16.1.2",
+		"next": "16.1.4",
 		"react": "19.2.3",
 		"react-dom": "19.2.3",
 		"zod": "4.3.5"
 	},
 	"devDependencies": {
-		"@opennextjs/cloudflare": "1.14.10",
+		"@opennextjs/cloudflare": "1.15.1",
 		"@types/node": "22.15.30",
 		"@types/react": "19.2.9",
 		"@types/react-dom": "19.2.3",

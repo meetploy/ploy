@@ -3,9 +3,11 @@ import { NextResponse } from "next/server";
 
 import type { NextRequest } from "next/server";
 
+export const runtime = "experimental-edge";
+
 const { rewrite: rewriteLLM } = rewritePath("/{/*path}", "/llms.mdx/{/*path}");
 
-export default function proxy(request: NextRequest) {
+export function middleware(request: NextRequest) {
 	if (isMarkdownPreferred(request)) {
 		if (request.nextUrl.pathname === "/") {
 			return NextResponse.rewrite(new URL("/llms.mdx/index", request.nextUrl));
