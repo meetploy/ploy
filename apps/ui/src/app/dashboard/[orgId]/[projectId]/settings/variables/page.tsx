@@ -6,7 +6,7 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
+} from "@meetploy/storybook";
 
 import { EnvironmentVariablesSettingsRsc } from "./_components/environment-variables-rsc";
 

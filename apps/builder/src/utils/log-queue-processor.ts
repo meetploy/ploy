@@ -10,7 +10,7 @@ import { db, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { StreamLogEntry } from "@meetploy/cache";
-import type { DeploymentLogLevel } from "@meetploy/db";
+import type { BuildLogLevel } from "@meetploy/db";
 
 const LOG_BATCH_SIZE = 100;
 const LOG_PROCESS_INTERVAL_MS = 1000;
@@ -34,7 +34,7 @@ async function processEntries(entries: StreamLogEntry[]): Promise<number> {
 	const values = entries.map((entry) => ({
 		id: entry.id,
 		deploymentId: entry.deploymentId,
-		level: entry.level as DeploymentLogLevel,
+		level: entry.level as BuildLogLevel,
 		message: entry.message,
 		command: entry.command,
 		createdAt: new Date(entry.createdAt),
@@ -42,7 +42,7 @@ async function processEntries(entries: StreamLogEntry[]): Promise<number> {
 
 	// Insert into database with ON CONFLICT DO NOTHING
 	// This handles duplicate messages from at-least-once delivery
-	await db.insert(tables.deploymentLog).values(values).onConflictDoNothing();
+	await db.insert(tables.buildLog).values(values).onConflictDoNothing();
 
 	// Only acknowledge AFTER successful insertion
 	// This ensures at-least-once delivery

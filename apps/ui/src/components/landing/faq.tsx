@@ -1,12 +1,11 @@
 "use client";
-import * as AccordionPrimitive from "@radix-ui/react-accordion";
-import { PlusIcon } from "lucide-react";
 
 import {
 	Accordion,
 	AccordionContent,
 	AccordionItem,
-} from "@/lib/components/accordion";
+	AccordionTrigger,
+} from "@meetploy/storybook";
 
 export function Faq() {
 	return (
@@ -22,7 +21,8 @@ export function Faq() {
 							Frequently Asked Questions
 						</h2>
 						<p className="max-w-[700px] text-gray-500 md:text-xl/relaxed lg:text-base/relaxed xl:text-xl/relaxed dark:text-gray-400">
-							Find answers to common questions about our services and offerings.
+							Everything you need to know about self-hosting, pricing, and
+							getting started.
 						</p>
 					</div>
 				</div>
@@ -37,17 +37,10 @@ export function Faq() {
 					>
 						{/* Item 1 – differentiation */}
 						<AccordionItem value="item-1" className="py-2">
-							<AccordionPrimitive.Header className="flex">
-								<AccordionPrimitive.Trigger className="focus-visible:border-ring focus-visible:ring-ring/50 flex flex-1 items-center justify-between gap-4 rounded-md py-2 text-left text-lg font-medium leading-6 transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&>svg>path:last-child]:origin-center [&>svg>path:last-child]:transition-all [&>svg>path:last-child]:duration-200 [&[data-state=open]>svg]:rotate-180 [&[data-state=open]>svg>path:last-child]:rotate-90 [&[data-state=open]>svg>path:last-child]:opacity-0 dark:text-gray-200">
-									What makes Ploy different from Vercel?
-									<PlusIcon
-										size={18}
-										className="pointer-events-none shrink-0 opacity-60 transition-transform duration-200"
-										aria-hidden="true"
-									/>
-								</AccordionPrimitive.Trigger>
-							</AccordionPrimitive.Header>
-							<AccordionContent className="overflow-hidden transition-all data-[state=open]:animate-accordion-down data-[state=closed]:animate-accordion-up text-gray-500 dark:text-gray-400 pb-2">
+							<AccordionTrigger className="text-lg font-medium leading-6 dark:text-gray-200 hover:no-underline">
+								What makes Ploy different from Vercel?
+							</AccordionTrigger>
+							<AccordionContent className="text-gray-500 dark:text-gray-400">
 								<p>Unlike Vercel, we offer:</p>
 								<ul className="list-disc pl-6 mt-2 space-y-1">
 									<li>
@@ -72,17 +65,10 @@ export function Faq() {
 
 						{/* Item 2 – frameworks */}
 						<AccordionItem value="item-2" className="py-2">
-							<AccordionPrimitive.Header className="flex">
-								<AccordionPrimitive.Trigger className="focus-visible:border-ring focus-visible:ring-ring/50 flex flex-1 items-center justify-between gap-4 rounded-md py-2 text-left text-lg font-medium leading-6 transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&>svg>path:last-child]:origin-center [&>svg>path:last-child]:transition-all [&>svg>path:last-child]:duration-200 [&[data-state=open]>svg]:rotate-180 [&[data-state=open]>svg>path:last-child]:rotate-90 [&[data-state=open]>svg>path:last-child]:opacity-0 dark:text-gray-200">
-									What frameworks do you support?
-									<PlusIcon
-										size={18}
-										className="pointer-events-none shrink-0 opacity-60 transition-transform duration-200"
-										aria-hidden="true"
-									/>
-								</AccordionPrimitive.Trigger>
-							</AccordionPrimitive.Header>
-							<AccordionContent className="overflow-hidden transition-all data-[state=open]:animate-accordion-down data-[state=closed]:animate-accordion-up text-gray-500 dark:text-gray-400 pb-2">
+							<AccordionTrigger className="text-lg font-medium leading-6 dark:text-gray-200 hover:no-underline">
+								What frameworks do you support?
+							</AccordionTrigger>
+							<AccordionContent className="text-gray-500 dark:text-gray-400">
 								We have first-class support for <strong>Next.js</strong> with
 								both Pages Router and App Router. API workers follow{" "}
 								<strong>Cloudflare Workers</strong> syntax, making it easy to
@@ -93,17 +79,10 @@ export function Faq() {
 
 						{/* Item 3 – preview deployments */}
 						<AccordionItem value="item-3" className="py-2">
-							<AccordionPrimitive.Header className="flex">
-								<AccordionPrimitive.Trigger className="focus-visible:border-ring focus-visible:ring-ring/50 flex flex-1 items-center justify-between gap-4 rounded-md py-2 text-left text-lg font-medium leading-6 transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&>svg>path:last-child]:origin-center [&>svg>path:last-child]:transition-all [&>svg>path:last-child]:duration-200 [&[data-state=open]>svg]:rotate-180 [&[data-state=open]>svg>path:last-child]:rotate-90 [&[data-state=open]>svg>path:last-child]:opacity-0 dark:text-gray-200">
-									How do preview deployments work?
-									<PlusIcon
-										size={18}
-										className="pointer-events-none shrink-0 opacity-60 transition-transform duration-200"
-										aria-hidden="true"
-									/>
-								</AccordionPrimitive.Trigger>
-							</AccordionPrimitive.Header>
-							<AccordionContent className="overflow-hidden transition-all data-[state=open]:animate-accordion-down data-[state=closed]:animate-accordion-up text-gray-500 dark:text-gray-400 pb-2">
+							<AccordionTrigger className="text-lg font-medium leading-6 dark:text-gray-200 hover:no-underline">
+								How do preview deployments work?
+							</AccordionTrigger>
+							<AccordionContent className="text-gray-500 dark:text-gray-400">
 								Every pull request automatically gets its own unique preview
 								URL. Changes are deployed instantly, allowing you to test and
 								share your work before merging. Preview deployments are isolated
@@ -113,17 +92,10 @@ export function Faq() {
 
 						{/* Item 4 – pricing */}
 						<AccordionItem value="item-4" className="py-2">
-							<AccordionPrimitive.Header className="flex">
-								<AccordionPrimitive.Trigger className="focus-visible:border-ring focus-visible:ring-ring/50 flex flex-1 items-center justify-between gap-4 rounded-md py-2 text-left text-lg font-medium leading-6 transition-all outline-none focus-visible:ring-[3px] disabled:pointer-events-none disabled:opacity-50 [&>svg>path:last-child]:origin-center [&>svg>path:last-child]:transition-all [&>svg>path:last-child]:duration-200 [&[data-state=open]>svg]:rotate-180 [&[data-state=open]>svg>path:last-child]:rotate-90 [&[data-state=open]>svg>path:last-child]:opacity-0 dark:text-gray-200">
-									How much does it cost?
-									<PlusIcon
-										size={18}
-										className="pointer-events-none shrink-0 opacity-60 transition-transform duration-200"
-										aria-hidden="true"
-									/>
-								</AccordionPrimitive.Trigger>
-							</AccordionPrimitive.Header>
-							<AccordionContent className="overflow-hidden transition-all data-[state=open]:animate-accordion-down data-[state=closed]:animate-accordion-up text-gray-500 dark:text-gray-400 pb-2">
+							<AccordionTrigger className="text-lg font-medium leading-6 dark:text-gray-200 hover:no-underline">
+								How much does it cost?
+							</AccordionTrigger>
+							<AccordionContent className="text-gray-500 dark:text-gray-400">
 								<p>Our pricing is simple and transparent:</p>
 								<ul className="list-disc pl-6 mt-2 space-y-1">
 									<li>

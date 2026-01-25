@@ -1,10 +1,17 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
 	--color-background: oklch(1 0 0);
 	--color-foreground: oklch(0.145 0 0);
 	--color-card: oklch(1 0 0);
 	--color-card-foreground: oklch(0.145 0 0);
+	--color-card-elevated: oklch(0.98 0 0);
+	--color-card-elevated-foreground: oklch(0.35 0 0);
+	--color-card-elevated-border: oklch(0.9 0 0);
+	--color-card-elevated-title: oklch(0.3 0 0);
+	--color-card-elevated-muted: oklch(0.55 0 0);
 	--color-popover: oklch(1 0 0);
 	--color-popover-foreground: oklch(0.145 0 0);
 	--color-primary: oklch(0.205 0 0);
@@ -20,6 +27,13 @@
 	--color-border: oklch(0.922 0 0);
 	--color-input: oklch(0.922 0 0);
 	--color-ring: oklch(0.708 0 0);
+	--color-tag: oklch(0.96 0 0);
+	--color-tag-foreground: oklch(0.45 0 0);
+	--color-tag-border: oklch(0.88 0 0);
+	--color-tag-active: oklch(0.92 0 0);
+	--color-tag-active-foreground: oklch(0.35 0 0);
+	--color-tag-active-border: oklch(0.82 0 0);
+	--color-tag-progress: oklch(0.85 0 0);
 	--color-chart-1: 0.646 0.222 41.116;
 	--color-chart-2: 0.6 0.118 184.704;
 	--color-chart-3: 0.398 0.07 227.392;
@@ -33,6 +47,11 @@
 	--color-foreground: oklch(0.985 0 0);
 	--color-card: oklch(0.145 0 0);
 	--color-card-foreground: oklch(0.985 0 0);
+	--color-card-elevated: oklch(0.09 0 0);
+	--color-card-elevated-foreground: oklch(0.7 0 0);
+	--color-card-elevated-border: oklch(0.14 0 0);
+	--color-card-elevated-title: oklch(0.7 0 0);
+	--color-card-elevated-muted: oklch(0.35 0 0);
 	--color-popover: oklch(0.145 0 0);
 	--color-popover-foreground: oklch(0.985 0 0);
 	--color-primary: oklch(0.985 0 0);
@@ -48,6 +67,13 @@
 	--color-border: oklch(0.269 0 0);
 	--color-input: oklch(0.269 0 0);
 	--color-ring: oklch(0.439 0 0);
+	--color-tag: oklch(0.12 0 0);
+	--color-tag-foreground: oklch(0.5 0 0);
+	--color-tag-border: oklch(0.15 0 0);
+	--color-tag-active: oklch(0.15 0 0);
+	--color-tag-active-foreground: oklch(0.6 0 0);
+	--color-tag-active-border: oklch(0.2 0 0);
+	--color-tag-progress: oklch(0.18 0 0);
 	--color-chart-1: 0.7 0.15 250;
 	--color-chart-2: 0.75 0.15 170;
 	--color-chart-3: 0.8 0.15 80;
@@ -61,6 +87,11 @@
 		--color-foreground: oklch(0.985 0 0);
 		--color-card: oklch(0.145 0 0);
 		--color-card-foreground: oklch(0.985 0 0);
+		--color-card-elevated: oklch(0.09 0 0);
+		--color-card-elevated-foreground: oklch(0.7 0 0);
+		--color-card-elevated-border: oklch(0.14 0 0);
+		--color-card-elevated-title: oklch(0.7 0 0);
+		--color-card-elevated-muted: oklch(0.35 0 0);
 		--color-popover: oklch(0.145 0 0);
 		--color-popover-foreground: oklch(0.985 0 0);
 		--color-primary: oklch(0.985 0 0);
@@ -76,6 +107,13 @@
 		--color-border: oklch(0.269 0 0);
 		--color-input: oklch(0.269 0 0);
 		--color-ring: oklch(0.439 0 0);
+		--color-tag: oklch(0.12 0 0);
+		--color-tag-foreground: oklch(0.5 0 0);
+		--color-tag-border: oklch(0.15 0 0);
+		--color-tag-active: oklch(0.15 0 0);
+		--color-tag-active-foreground: oklch(0.6 0 0);
+		--color-tag-active-border: oklch(0.2 0 0);
+		--color-tag-progress: oklch(0.18 0 0);
 		--color-chart-1: 0.7 0.15 250;
 		--color-chart-2: 0.75 0.15 170;
 		--color-chart-3: 0.8 0.15 80;

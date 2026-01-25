@@ -40,7 +40,9 @@
 			"persistent": true,
 			"cache": false
 		},
-		"lint": {},
+		"lint": {
+			"cache": false
+		},
 		"format": {
 			"cache": false
 		},

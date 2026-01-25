@@ -37,3 +37,50 @@ export function getTimeThreshold(
 	}
 	return new Date(now.getTime() - timeMs);
 }
+
+/**
+ * Generate all hourly buckets for a given time range.
+ * Returns timestamps aligned to the start of each hour.
+ */
+export function generateHourlyBuckets(
+	timeRange: string,
+	now: Date = new Date(),
+): string[] {
+	const timeMs = TIME_RANGE_MAP[timeRange as TimeRange];
+	if (!timeMs) {
+		return [];
+	}
+
+	const buckets: string[] = [];
+	const endTime = new Date(now);
+	// Align to start of current hour
+	endTime.setMinutes(0, 0, 0);
+
+	const startTime = new Date(endTime.getTime() - timeMs);
+	const endTimeMs = endTime.getTime();
+
+	// Generate hourly buckets from start to end
+	let currentMs = startTime.getTime();
+	const hourMs = 60 * 60 * 1000;
+
+	while (currentMs <= endTimeMs) {
+		buckets.push(new Date(currentMs).toISOString());
+		currentMs += hourMs;
+	}
+
+	return buckets;
+}
+
+/**
+ * Fill a time series with zeros for missing buckets.
+ * Takes existing data points and fills gaps with zero values.
+ */
+export function fillTimeSeriesWithZeros(
+	buckets: string[],
+	data: Map<string, { timestamp: string; value: number }>,
+): { timestamp: string; value: number }[] {
+	return buckets.map((timestamp) => {
+		const existing = data.get(timestamp);
+		return existing || { timestamp, value: 0 };
+	});
+}

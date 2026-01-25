@@ -4,7 +4,7 @@ import { join } from "path";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
-import { DeploymentLogLevel } from "@meetploy/db";
+import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	getAddDevDependencyCommand,
@@ -13,6 +13,13 @@ import {
 	type PackageManagerName,
 } from "@meetploy/tools";
 
+import {
+	getCompatibilityFlags,
+	getCompatibilityDate,
+	DEFAULT_COMPATIBILITY_FLAGS,
+	DEFAULT_COMPATIBILITY_DATE,
+	type PloyConfig,
+} from "./ploy-config.js";
 import { modifyNextConfigForStandalone } from "./project-detector.js";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
@@ -82,12 +89,14 @@ export interface BuildNextJsOptions {
 	customBuildCommand?: string;
 	environmentVariables?: Record<string, string>;
 	deploymentId?: string;
+	ployConfig?: PloyConfig | null;
 }
 
 export async function setupNextJsProject(
 	options: BuildNextJsOptions,
 ): Promise<void> {
-	const { workingDir, projectDir, packageManager, deploymentId } = options;
+	const { workingDir, projectDir, packageManager, deploymentId, ployConfig } =
+		options;
 
 	const openNextConfig = `import { defineCloudflareConfig } from "@opennextjs/cloudflare";
 
@@ -102,12 +111,20 @@ export default defineCloudflareConfig({});
 
 	logger.info("Created open-next.config.ts");
 
+	// Get compatibility flags and date from config or use defaults
+	const compatibilityFlags = ployConfig
+		? getCompatibilityFlags(ployConfig)
+		: DEFAULT_COMPATIBILITY_FLAGS;
+	const compatibilityDate = ployConfig
+		? getCompatibilityDate(ployConfig)
+		: DEFAULT_COMPATIBILITY_DATE;
+
 	const wranglerConfig = `{
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "next-app",
 	"main": ".open-next/worker.js",
-	"compatibility_flags": ["nodejs_compat"],
-	"compatibility_date": "2025-04-02",
+	"compatibility_flags": ${JSON.stringify(compatibilityFlags)},
+	"compatibility_date": "${compatibilityDate}",
 	"assets": {
 		"binding": "ASSETS",
 		"directory": ".open-next/assets"
@@ -119,52 +136,77 @@ export default defineCloudflareConfig({});
 
 	logger.info("Created wrangler.json");
 
-	const isWorkspace =
-		packageManager.name === "pnpm" && (await isPnpmWorkspace(projectDir));
-	if (isWorkspace) {
-		logger.debug("Detected pnpm workspace");
-	}
-
-	const addCommand = getAddDevDependencyCommand(
-		packageManager.name as PackageManagerName,
-		["@opennextjs/cloudflare@1.14.8", "wrangler@4.53.0"],
-		isWorkspace,
+	// Check if @opennextjs/cloudflare is already installed
+	const opennextPath = join(
+		projectDir,
+		"node_modules",
+		"@opennextjs",
+		"cloudflare",
 	);
-
-	if (deploymentId) {
-		await addLogEntry(
-			deploymentId,
-			DeploymentLogLevel.INFO,
-			"Adding @opennextjs/cloudflare...",
-		);
+	let opennextInstalled = false;
+	try {
+		await access(opennextPath);
+		opennextInstalled = true;
+		logger.info("@opennextjs/cloudflare already installed, skipping add");
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				"@opennextjs/cloudflare already installed, skipping add",
+			);
+		}
+	} catch {
+		// @opennextjs/cloudflare not installed, need to add it
 	}
 
-	logger.info("Adding @opennextjs/cloudflare", {
-		packageManager: packageManager.name,
-		isWorkspace,
-	});
+	if (!opennextInstalled) {
+		const isWorkspace =
+			packageManager.name === "pnpm" && (await isPnpmWorkspace(projectDir));
+		if (isWorkspace) {
+			logger.debug("Detected pnpm workspace");
+		}
 
-	const addStartTime = Date.now();
-	const addResult = await execStream(addCommand, {
-		cwd: projectDir,
-		deploymentId,
-		command: addCommand,
-	});
-
-	if (addResult.exitCode !== 0) {
-		throw new Error(
-			`Failed to add @opennextjs/cloudflare: ${addResult.stderr}`,
+		const addCommand = getAddDevDependencyCommand(
+			packageManager.name as PackageManagerName,
+			["@opennextjs/cloudflare@1.15.1", "wrangler@4.59.2"],
+			isWorkspace,
 		);
-	}
 
-	const addDuration = Date.now() - addStartTime;
-	if (deploymentId) {
-		await addLogEntry(
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				"Adding @opennextjs/cloudflare...",
+			);
+		}
+
+		logger.info("Adding @opennextjs/cloudflare", {
+			packageManager: packageManager.name,
+			isWorkspace,
+		});
+
+		const addStartTime = Date.now();
+		const addResult = await execStream(addCommand, {
+			cwd: projectDir,
 			deploymentId,
-			DeploymentLogLevel.INFO,
-			`@opennextjs/cloudflare added in ${addDuration}ms`,
-			addCommand,
-		);
+			command: addCommand,
+		});
+
+		if (addResult.exitCode !== 0) {
+			throw new Error(
+				`Failed to add @opennextjs/cloudflare: ${addResult.stderr}`,
+			);
+		}
+
+		const addDuration = Date.now() - addStartTime;
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`@opennextjs/cloudflare added in ${addDuration}ms`,
+				addCommand,
+			);
+		}
 	}
 }
 
@@ -196,7 +238,7 @@ export async function buildNextJsProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Running custom build command: ${customBuildCommand}...`,
 			);
 		}
@@ -228,7 +270,7 @@ export async function buildNextJsProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Custom build completed in ${customBuildDuration}ms`,
 				customBuildCommand,
 			);
@@ -249,7 +291,7 @@ export async function buildNextJsProject(
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
-					DeploymentLogLevel.INFO,
+					BuildLogLevel.INFO,
 					`.next directory size: ${sizeOutput}`,
 					duCommand,
 				);
@@ -267,7 +309,7 @@ export async function buildNextJsProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			"Running opennextjs-cloudflare build...",
 		);
 	}
@@ -297,7 +339,7 @@ export async function buildNextJsProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Build completed in ${buildDuration}ms`,
 			buildCommand,
 		);
@@ -311,7 +353,7 @@ export async function buildNextJsProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			"Running wrangler build to bundle worker...",
 		);
 	}
@@ -341,7 +383,7 @@ export async function buildNextJsProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Wrangler build completed in ${wranglerBuildDuration}ms`,
 			wranglerBuildCommand,
 		);
@@ -369,7 +411,7 @@ export async function buildNextJsProject(
 					if (deploymentId) {
 						await addLogEntry(
 							deploymentId,
-							DeploymentLogLevel.INFO,
+							BuildLogLevel.INFO,
 							`Copied WASM file: ${entry.name}`,
 						);
 					}
@@ -399,7 +441,7 @@ export async function buildNextJsProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`dist directory size: ${distSizeOutput}`,
 				distDuCommand,
 			);
@@ -418,7 +460,7 @@ export async function buildNextJsProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
 			);
 		}
@@ -437,7 +479,7 @@ export async function buildNextJsProject(
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
-					DeploymentLogLevel.INFO,
+					BuildLogLevel.INFO,
 					`dist/assets directory contains ${assetsContents.length} items`,
 				);
 			}
@@ -446,7 +488,7 @@ export async function buildNextJsProject(
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
-					DeploymentLogLevel.WARNING,
+					BuildLogLevel.WARNING,
 					"dist/assets directory not found - assets may not be available",
 				);
 			}
@@ -471,7 +513,7 @@ export async function buildNextJsProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Found Ploy handlers file: ${handlersFile}`,
 			);
 		}
@@ -490,7 +532,7 @@ export async function buildNextJsProject(
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
-					DeploymentLogLevel.INFO,
+					BuildLogLevel.INFO,
 					"Bundling Ploy handlers...",
 				);
 			}
@@ -513,7 +555,7 @@ export async function buildNextJsProject(
 				if (deploymentId) {
 					await addLogEntry(
 						deploymentId,
-						DeploymentLogLevel.WARNING,
+						BuildLogLevel.WARNING,
 						`Failed to bundle Ploy handlers: ${handlersResult.stderr}`,
 					);
 				}
@@ -527,7 +569,7 @@ export async function buildNextJsProject(
 				if (deploymentId) {
 					await addLogEntry(
 						deploymentId,
-						DeploymentLogLevel.INFO,
+						BuildLogLevel.INFO,
 						`Ploy handlers bundled in ${handlersDuration}ms`,
 					);
 				}
@@ -539,7 +581,7 @@ export async function buildNextJsProject(
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
-					DeploymentLogLevel.WARNING,
+					BuildLogLevel.WARNING,
 					`Error bundling Ploy handlers: ${error instanceof Error ? error.message : String(error)}`,
 				);
 			}

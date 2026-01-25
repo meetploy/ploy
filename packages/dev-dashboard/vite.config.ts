@@ -9,6 +9,17 @@ export default defineConfig({
 		alias: {
 			"@": resolve(__dirname, "./src"),
 		},
+		dedupe: [
+			"@codemirror/autocomplete",
+			"@codemirror/commands",
+			"@codemirror/lang-sql",
+			"@codemirror/language",
+			"@codemirror/state",
+			"@codemirror/view",
+			"@lezer/common",
+			"@lezer/highlight",
+			"@lezer/lr",
+		],
 	},
 	build: {
 		outDir: "../emulator/src/dashboard-dist",

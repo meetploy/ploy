@@ -3,6 +3,8 @@
 import { Calendar, CheckCircle, Clock, Loader2, XCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useApi } from "@/lib/fetch-client";
+
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -13,11 +15,10 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 	AlertDialogTrigger,
-} from "@/lib/components/alert-dialog";
-import { Button } from "@/lib/components/button";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import { useApi } from "@/lib/fetch-client";
+	Button,
+	Input,
+	Label,
+} from "@meetploy/storybook";
 
 interface PitrRestoreDialogProps {
 	orgId: string;

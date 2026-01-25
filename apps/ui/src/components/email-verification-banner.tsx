@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 
+import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
-import { Button } from "@/lib/components/button";
-import { toast } from "@/lib/components/use-toast";
 import { useAppConfig } from "@/lib/config";
+
+import { Button } from "@meetploy/storybook";
 
 export function EmailVerificationBanner() {
 	const { user } = useUser();

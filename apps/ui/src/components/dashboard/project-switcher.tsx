@@ -1,16 +1,16 @@
 import { ChevronsUpDown, Check, PlusCircle } from "lucide-react";
 import { useState } from "react";
 
-import { Button } from "@/lib/components/button";
 import {
+	Button,
 	DropdownMenu,
 	DropdownMenuContent,
+	DropdownMenuGroup,
 	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
-	DropdownMenuGroup,
-} from "@/lib/components/dropdown-menu";
+} from "@meetploy/storybook";
 
 import { NewProjectDialog } from "./new-project-dialog";
 

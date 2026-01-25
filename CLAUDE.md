@@ -43,6 +43,8 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 - `pnpm test:unit` - Run unit tests (\*.spec.ts files)
 - `pnpm test:e2e` - Run end-to-end tests (\*.e2e.ts files)
+- `pnpm test:e2e <pattern>` - Run a specific e2e test
+  - Example: `pnpm test:e2e examples/worker-simple`
 
 When running curl commands against the local API, you can use `test-token` as authentication.
 
@@ -57,7 +59,12 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ## Architecture Overview
 
-**Ploy** is a monorepo containing an open-source serverless deployment platform with GitHub integration and automated deployments:
+**Ploy** is a monorepo containing an open-source, self-hostable serverless deployment platform. It provides:
+
+- **Deployment Platform**: GitHub integration with automatic builds and branch deployments
+- **Serverless Runtime**: Workers using Cloudflare workerd with SQLite databases, message queues, and durable workflows
+- **AI Integration**: Built-in OpenAI-compatible gateway for AI-powered applications
+- **Developer Tools**: CLI with local emulator for development
 
 ### Guidelines
 
@@ -79,15 +86,29 @@ const installation = await db.query.githubInstallation.findFirst({
 
 TypeScript code which gets compiled to .js files. Do not look or edit files in `dist` directories or .js files. The imports are always `.js` because the project uses ESM.
 
-### Core Services
+### Apps
 
 - **API** (`apps/api`) - Backend API with GitHub integration, authentication, and webhooks (Hono + Zod + OpenAPI)
 - **UI** (`apps/ui`) - Main dashboard and application frontend (Next.js App Router + TanStack Query)
 - **Docs** (`apps/docs`) - Documentation site (Next.js + Fumadocs)
 - **Builder** (`apps/builder`) - Background builder for GitHub repository syncing and processing
 - **Handler** (`apps/handler`) - Edge handler using Cloudflare workerd runtime
+- **Worker** (`apps/worker`) - Background job processor for async tasks
+- **Internal** (`apps/internal`) - Internal API for handler-to-backend communication
+- **Broker** (`apps/broker`) - Message broker for queue and workflow coordination
+- **DB** (`apps/db`) - SQLite database service for D1 compatibility
+- **DNS Resolver** (`apps/dns-resolver`) - Custom DNS resolver for deployment routing
+- **Backup** (`apps/backup`) - Database backup service
 
-### Shared Packages
+### Public Packages (npm)
+
+- **@meetploy/cli** - Command-line interface for local development (`ploy dev`, `ploy build`)
+- **@meetploy/emulator** - Local development emulator for databases, queues, and workflows
+- **@meetploy/start** - SDK for building workers with queues, workflows, and databases
+- **@meetploy/nextjs** - Next.js integration package
+- **@meetploy/types** - TypeScript type definitions for workers
+
+### Internal Packages
 
 - **@meetploy/db** - Database schema, migrations, and utilities (Drizzle ORM + PostgreSQL)
 - **@meetploy/cache** - Redis caching layer (ioredis)
@@ -95,6 +116,16 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - **@meetploy/instrumentation** - OpenTelemetry instrumentation for tracing
 - **@meetploy/shared** - Lightweight shared utilities for all environments including workerd
 - **@meetploy/tools** - Internal utilities with heavier dependencies (Node.js only)
+- **@meetploy/storybook** - Shared UI components
+- **@meetploy/mcp** - Model Context Protocol integration
+- **@meetploy/dev-dashboard** - Local development dashboard UI
+
+### Other Directories
+
+- **examples/** - Example projects (ai-langchain, db-drizzle, worker-simple, workflow-simple, etc.)
+- **infra/** - Infrastructure and deployment configurations (Docker, Kubernetes)
+- **ee/** - Enterprise edition features
+- **templates/** - Project templates for `ploy init`
 
 ### Package Guidelines: shared vs tools
 
@@ -148,6 +179,12 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - For schema changes: Use `pnpm run setup` which will push schema and regenerate migrations
 - Always sync schema with `pnpm run setup` after table/column changes
 - Schema is defined in `packages/db/src/schema.ts`
+- **Migration conflicts**: Never resolve migration conflicts manually. Instead, reset migrations from main and regenerate:
+  ```bash
+  git restore --source=origin/main packages/db/migrations/
+  pnpm migrations
+  ```
+- Never write migrations manually. Only edit generated migration files if specifically asked.
 
 ### Code Standards
 
@@ -160,6 +197,16 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Apply DRY principles for code reuse
 - No unnecessary code comments
 - NEVER edit v1.d.ts files in apps/ui, they are automatically generated via `cd apps/ui && pnpm generate`
+
+### Creating New Packages
+
+When adding a new package to the monorepo, copy these configuration files from an existing package (e.g., `packages/shared`):
+
+- `.prettierignore` - Prettier ignore patterns
+- `.lintstagedrc.json` - Lint-staged configuration
+- `eslint.config.mjs` - ESLint configuration
+
+This ensures consistent linting and formatting across all packages.
 
 ### Component Reuse and Extraction
 
@@ -229,7 +276,7 @@ Core tables:
 - `project` - Projects with deployment configurations
 - `repository` - Connected GitHub repositories
 - `deployment` - Deployment records with status tracking
-- `deployment_log` - Detailed deployment logs
+- `build_log` - Build logs for deployments
 - `github_installation` - GitHub App installations
 - `github_webhook` - Incoming GitHub webhook events
 - `passkey` - WebAuthn passkey credentials

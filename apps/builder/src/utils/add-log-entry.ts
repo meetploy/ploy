@@ -2,11 +2,11 @@ import { publishLogEntry } from "@meetploy/cache";
 import { shortid } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-import type { DeploymentLogLevel } from "@meetploy/db";
+import type { BuildLogLevel } from "@meetploy/db";
 
 export function addLogEntry(
 	deploymentId: string,
-	level: DeploymentLogLevel,
+	level: BuildLogLevel,
 	message: string,
 	command?: string,
 ): void {
@@ -14,7 +14,7 @@ export function addLogEntry(
 		id: shortid(),
 		deploymentId,
 		level,
-		message,
+		message: { message },
 		command,
 		createdAt: new Date().toISOString(),
 	}).catch((error) => {

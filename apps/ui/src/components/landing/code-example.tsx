@@ -5,9 +5,10 @@ import { useTheme } from "next-themes";
 import { Highlight, themes } from "prism-react-renderer";
 import { useState, useEffect } from "react";
 
-import { Button } from "@/lib/components/button";
-import { toast } from "@/lib/components/use-toast";
+import { toast } from "@/components/ui/use-toast";
 import { cn } from "@/lib/utils";
+
+import { Button } from "@meetploy/storybook";
 
 import type { Language } from "prism-react-renderer";
 import type { CSSProperties } from "react";
@@ -113,12 +114,12 @@ export function CodeExample() {
 			<div className="container mx-auto px-4">
 				<div className="max-w-4xl mx-auto">
 					<h2 className="text-3xl font-bold tracking-tight mb-6 text-center text-zinc-900 dark:text-white">
-						Simple Deployment
+						Add a config file. Push to deploy.
 					</h2>
 
 					<p className="text-zinc-600 dark:text-zinc-400 text-center mb-10">
-						Configure once, deploy everywhere. From simple Next.js apps to
-						complex API workers.
+						One YAML file in your repo, and every git push triggers a build. No
+						CI/CD setup. No Docker knowledge required.
 					</p>
 
 					{/* Language Tabs */}
@@ -213,8 +214,8 @@ export function CodeExample() {
 					</div>
 
 					<p className="mt-6 text-center text-sm text-zinc-600 dark:text-zinc-400">
-						Ploy handles building, deploying, and scaling your applications
-						automatically with zero configuration required.
+						Ploy detects your framework, builds your app, and deploys it to your
+						infrastructure. Preview URLs for every PR included.
 					</p>
 				</div>
 			</div>

@@ -2,7 +2,7 @@
  * OpenAPI document generator from route definitions.
  */
 
-import { zodToJsonSchema } from "zod-to-json-schema";
+import { z } from "zod";
 
 import type { RouteDefinition, OpenAPIConfig } from "@/types.js";
 
@@ -114,8 +114,8 @@ function generateQueryParameters(querySchema: unknown): Parameter[] {
 	}
 
 	try {
-		const jsonSchema = zodToJsonSchema(querySchema as any, {
-			target: "openApi3",
+		const jsonSchema = z.toJSONSchema(querySchema as z.ZodType, {
+			target: "openapi-3.0",
 		});
 
 		if (
@@ -181,8 +181,8 @@ export function generateOpenAPIDocument(
 					content: routeConfig.response
 						? {
 								"application/json": {
-									schema: zodToJsonSchema(routeConfig.response, {
-										target: "openApi3",
+									schema: z.toJSONSchema(routeConfig.response, {
+										target: "openapi-3.0",
 									}),
 								},
 							}
@@ -206,7 +206,9 @@ export function generateOpenAPIDocument(
 				required: true,
 				content: {
 					"application/json": {
-						schema: zodToJsonSchema(routeConfig.body, { target: "openApi3" }),
+						schema: z.toJSONSchema(routeConfig.body, {
+							target: "openapi-3.0",
+						}),
 					},
 				},
 			};

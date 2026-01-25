@@ -11,9 +11,9 @@ import {
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
 
-describe("simple-worker build", () => {
+describe("worker-simple build", () => {
 	const ctx = createE2EContext({
-		testSuiteName: "simple-worker",
+		testSuiteName: "worker-simple",
 		projectDirname: import.meta.dirname,
 	});
 
@@ -48,7 +48,7 @@ describe("simple-worker build", () => {
 
 		const content = await readFile(indexPath, "utf-8");
 		expect(content).toContain("fetch");
-		expect(content).toContain("hi!");
+		expect(content).toContain("hello world");
 	}, 120000);
 
 	test("runs worker via handler", async () => {
@@ -72,7 +72,8 @@ describe("simple-worker build", () => {
 		const response = await fetch(ctx.testConfig.deploymentBaseUrl);
 
 		expect(response.status).toBe(200);
-		const text = await response.text();
-		expect(text).toBe("hi!");
+		const data = (await response.json()) as { message: string; id: string };
+		expect(data.message).toBe("hello world");
+		expect(data.id).toBeDefined();
 	}, 120000);
 });

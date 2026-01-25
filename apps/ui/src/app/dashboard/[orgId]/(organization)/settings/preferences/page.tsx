@@ -5,18 +5,19 @@ import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Button } from "@/lib/components/button";
+import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Button,
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import { useDashboardContext } from "@/lib/dashboard-context";
-import { useApi } from "@/lib/fetch-client";
+	Input,
+	Label,
+} from "@meetploy/storybook";
 
 export default function PreferencesPage() {
 	const { selectedOrganization } = useDashboardContext();

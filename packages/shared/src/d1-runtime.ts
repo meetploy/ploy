@@ -167,10 +167,12 @@ export const DB_RUNTIME_CODE_PRODUCTION = `export function initializeDB(database
 	return {
 		prepare(query) {
 			let boundParams = [];
-			return {
+			const stmt = {
+				__db_data: { query, params: boundParams },
 				bind(...values) {
 					boundParams = values;
-					return this;
+					stmt.__db_data = { query, params: boundParams };
+					return stmt;
 				},
 				async run() {
 					const response = await fetch(serviceUrl, {
@@ -218,6 +220,7 @@ export const DB_RUNTIME_CODE_PRODUCTION = `export function initializeDB(database
 					return arrayRows;
 				},
 			};
+			return stmt;
 		},
 		async dump() {
 			const response = await fetch(serviceUrl, {

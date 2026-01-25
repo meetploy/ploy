@@ -1,8 +1,9 @@
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 
-import type { Ploy } from "@meetploy/types";
 import { users } from "./schema.js";
+
+import type { Ploy } from "@meetploy/types";
 
 export default {
 	async fetch(request, env) {

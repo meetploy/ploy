@@ -63,7 +63,7 @@ COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=api... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=api
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=api
 
 # Builder for UI
 FROM base-builder AS ui-builder
@@ -72,7 +72,7 @@ COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=ui... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=ui
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=ui
 
 # Builder for Builder
 FROM base-builder AS builder-builder
@@ -81,7 +81,7 @@ COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=builder... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=builder
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=builder
 
 # Builder for Docs
 FROM base-builder AS docs-builder
@@ -90,7 +90,7 @@ COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=docs... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=docs
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=docs
 
 # Builder for Handler
 FROM base-builder AS handler-builder
@@ -99,7 +99,7 @@ COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handler... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=handler
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=handler
 
 # Builder for Internal
 FROM base-builder AS internal-builder
@@ -108,7 +108,7 @@ COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=internal... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=internal
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=internal
 
 # Builder for Worker
 FROM base-builder AS worker-builder
@@ -117,7 +117,7 @@ COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=worker... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=worker
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=worker
 
 # Builder for DB Service
 FROM base-builder AS db-builder
@@ -126,7 +126,7 @@ COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=db... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=db
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=db
 
 # Builder for Broker Service
 FROM base-builder AS broker-builder
@@ -135,7 +135,7 @@ COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=broker... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=broker
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=broker
 
 FROM debian:12-slim AS runtime
 
@@ -216,6 +216,16 @@ WORKDIR /app
 COPY --from=builder-prep /app/builder-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 COPY --from=base-builder /app/.tool-versions /tmp/.tool-versions
+
+# Pre-install common tool versions so user projects don't need to download them
+COPY infra/builder-tool-versions /tmp/builder-tool-versions
+RUN grep -v '^#' /tmp/builder-tool-versions | grep -v '^$' | while read tool version; do \
+    echo "Installing $tool $version..." && \
+    asdf install "$tool" "$version" || echo "Warning: Failed to install $tool $version"; \
+    done && \
+    asdf reshim && \
+    rm /tmp/builder-tool-versions
+
 ENV NODE_ENV=production
 CMD ["node", "--enable-source-maps", "dist/index.js"]
 
@@ -321,7 +331,7 @@ COPY --parents packages/**/package.json .
 COPY --parents apps/**/package.json .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=backup... install --frozen-lockfile
 COPY . .
-RUN --mount=type=cache,target=/app/.turbo pnpm run build --filter=backup
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=backup
 
 # Backup Service preparation stage
 FROM backup-builder AS backup-prep

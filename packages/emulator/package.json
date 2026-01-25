@@ -21,7 +21,7 @@
 		"dist/"
 	],
 	"scripts": {
-		"build": "pnpm build:dashboard && tsc && resolve-tspaths && cp -r src/dashboard-dist dist/dashboard-dist",
+		"build": "pnpm build:dashboard && tsc && resolve-tspaths && rm -rf dist/dashboard-dist && cp -r src/dashboard-dist dist/dashboard-dist",
 		"build:dashboard": "cd ../dev-dashboard && pnpm build",
 		"dev": "tsc-watch --onSuccess 'resolve-tspaths'",
 		"format": "eslint --fix . && prettier --write .",
@@ -36,7 +36,7 @@
 		"chokidar": "^4.0.0",
 		"esbuild": "^0.24.0",
 		"hono": "^4.7.0",
-		"workerd": "1.20260103.0"
+		"workerd": "1.20260117.0"
 	},
 	"devDependencies": {
 		"@meetploy/dev-dashboard": "workspace:*",

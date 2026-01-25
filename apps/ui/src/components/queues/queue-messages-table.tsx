@@ -2,21 +2,7 @@
 
 import { Loader2 } from "lucide-react";
 
-import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
-import {
-	Table,
-	TableBody,
-	TableCell,
-	TableHead,
-	TableHeader,
-	TableRow,
-} from "@/lib/components/table";
+import { GlassContainer } from "@meetploy/storybook";
 
 import { QueueStatusBadge } from "./queue-status-badge";
 
@@ -38,55 +24,73 @@ export function QueueMessagesTable({
 	isLoading,
 }: QueueMessagesTableProps) {
 	return (
-		<Card>
-			<CardHeader>
-				<CardTitle>Recent Messages</CardTitle>
-				<CardDescription>
+		<GlassContainer rounded="2xl" shadow="lg" className="p-0 overflow-hidden">
+			<div className="p-5 border-b dark:border-white/[0.08] border-gray-200">
+				<h2 className="text-lg font-semibold dark:text-white text-gray-900">
+					Recent Messages
+				</h2>
+				<p className="text-sm dark:text-gray-500 text-gray-600 mt-1">
 					Latest messages in this queue (auto-refreshes every 5 seconds)
-				</CardDescription>
-			</CardHeader>
-			<CardContent>
-				{isLoading ? (
-					<div className="flex items-center justify-center py-8">
-						<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-					</div>
-				) : !messages?.length ? (
-					<div className="flex items-center justify-center py-8 text-muted-foreground">
-						No messages in this queue
-					</div>
-				) : (
-					<Table>
-						<TableHeader>
-							<TableRow>
-								<TableHead>ID</TableHead>
-								<TableHead>Status</TableHead>
-								<TableHead>Payload</TableHead>
-								<TableHead>Attempt</TableHead>
-								<TableHead>Created</TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
+				</p>
+			</div>
+
+			{isLoading ? (
+				<div className="flex items-center justify-center py-8">
+					<Loader2 className="h-6 w-6 animate-spin dark:text-gray-400 text-gray-500" />
+				</div>
+			) : !messages?.length ? (
+				<div className="flex items-center justify-center py-8 dark:text-gray-500 text-gray-500">
+					No messages in this queue
+				</div>
+			) : (
+				<div className="overflow-x-auto">
+					<table className="w-full text-left text-sm">
+						<thead>
+							<tr className="dark:bg-white/[0.02] bg-black/[0.02] border-b dark:border-white/[0.08] border-gray-200">
+								<th className="px-5 py-3 font-medium dark:text-gray-400 text-gray-600">
+									ID
+								</th>
+								<th className="px-5 py-3 font-medium dark:text-gray-400 text-gray-600">
+									Status
+								</th>
+								<th className="px-5 py-3 font-medium dark:text-gray-400 text-gray-600">
+									Payload
+								</th>
+								<th className="px-5 py-3 font-medium dark:text-gray-400 text-gray-600">
+									Attempt
+								</th>
+								<th className="px-5 py-3 font-medium dark:text-gray-400 text-gray-600">
+									Created
+								</th>
+							</tr>
+						</thead>
+						<tbody className="divide-y dark:divide-white/[0.08] divide-gray-200">
 							{messages.map((message) => (
-								<TableRow key={message.id}>
-									<TableCell className="font-mono text-xs">
+								<tr
+									key={message.id}
+									className="group dark:hover:bg-white/[0.04] hover:bg-black/[0.02] transition-colors duration-200"
+								>
+									<td className="px-5 py-3.5 font-mono text-xs dark:text-gray-300 text-gray-700">
 										{message.id.slice(0, 8)}...
-									</TableCell>
-									<TableCell>
+									</td>
+									<td className="px-5 py-3.5">
 										<QueueStatusBadge status={message.status} />
-									</TableCell>
-									<TableCell className="max-w-[200px] truncate font-mono text-xs">
+									</td>
+									<td className="px-5 py-3.5 font-mono text-xs dark:text-gray-400 text-gray-600 max-w-xs truncate">
 										{JSON.stringify(message.payload)}
-									</TableCell>
-									<TableCell>{message.attempt}</TableCell>
-									<TableCell className="text-xs text-muted-foreground">
+									</td>
+									<td className="px-5 py-3.5 dark:text-gray-300 text-gray-700">
+										{message.attempt}
+									</td>
+									<td className="px-5 py-3.5 dark:text-gray-400 text-gray-500 whitespace-nowrap">
 										{new Date(message.createdAt).toLocaleString()}
-									</TableCell>
-								</TableRow>
+									</td>
+								</tr>
 							))}
-						</TableBody>
-					</Table>
-				)}
-			</CardContent>
-		</Card>
+						</tbody>
+					</table>
+				</div>
+			)}
+		</GlassContainer>
 	);
 }

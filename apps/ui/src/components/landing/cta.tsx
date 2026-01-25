@@ -1,7 +1,8 @@
 "use client";
 import { AuthLink } from "@/components/shared/auth-link";
-import { Button } from "@/lib/components/button";
 import { useAppConfig } from "@/lib/config";
+
+import { Button } from "@meetploy/storybook";
 
 export default function CallToAction() {
 	const config = useAppConfig();
@@ -10,11 +11,11 @@ export default function CallToAction() {
 			<div className="container mx-auto px-4">
 				<div className="max-w-3xl mx-auto text-center">
 					<h2 className="text-3xl font-bold tracking-tight mb-6 text-zinc-900 dark:text-white">
-						Ready to Deploy Your Next.js Apps?
+						Stop paying for deployments you don't control
 					</h2>
 					<p className="text-zinc-600 dark:text-zinc-400 mb-10">
-						Start using Ploy today and deploy with confidence on your own
-						infrastructure.
+						Get started in minutes. Self-host for free, or use our managed cloud
+						with a free tier.
 					</p>
 
 					<div className="flex flex-col sm:flex-row items-center justify-center gap-4">
@@ -22,7 +23,7 @@ export default function CallToAction() {
 							className="bg-zinc-900 dark:bg-white text-white dark:text-black hover:bg-zinc-700 dark:hover:bg-zinc-200 px-8 py-6 text-base w-full sm:w-auto font-medium"
 							asChild
 						>
-							<AuthLink href="/signup">Create Free Account</AuthLink>
+							<AuthLink href="/signup">Start deploying free</AuthLink>
 						</Button>
 						<Button
 							variant="outline"

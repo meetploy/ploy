@@ -5,28 +5,30 @@
 	"type": "module",
 	"scripts": {
 		"build": "tsc --noEmit && fumadocs-mdx && next build && mkdir -p .next/standalone/examples/next-fumadocs/.next/static && cp -r .next/static .next/standalone/examples/next-fumadocs/.next/ && test -d public && cp -r public .next/standalone/examples/next-fumadocs/ || true",
+		"format": "eslint --fix . && prettier --write .",
+		"lint": "eslint . && prettier --check .",
 		"postinstall": "fumadocs-mdx || true",
 		"start": "next start -H 0.0.0.0"
 	},
 	"dependencies": {
-		"fumadocs-core": "15.8.1",
-		"fumadocs-mdx": "12.0.1",
-		"fumadocs-ui": "15.8.1",
+		"fumadocs-core": "16.4.7",
+		"fumadocs-mdx": "14.2.6",
+		"fumadocs-ui": "16.4.7",
 		"lucide-react": "0.544.0",
-		"next": "15.5.9",
-		"react": "19.1.2",
-		"react-dom": "19.1.2",
+		"next": "16.1.2",
+		"react": "19.2.3",
+		"react-dom": "19.2.3",
 		"shiki": "3.13.0"
 	},
 	"devDependencies": {
-		"@opennextjs/cloudflare": "1.14.8",
+		"@opennextjs/cloudflare": "1.14.10",
 		"@tailwindcss/postcss": "4.1.12",
 		"@types/mdx": "2.0.13",
 		"@types/node": "22.15.30",
-		"@types/react": "19.1.13",
-		"@types/react-dom": "19.1.9",
+		"@types/react": "19.2.9",
+		"@types/react-dom": "19.2.3",
 		"tailwindcss": "4.1.12",
 		"typescript": "5.8.3",
-		"wrangler": "4.53.0"
+		"wrangler": "4.59.2"
 	}
 }

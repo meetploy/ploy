@@ -16,8 +16,8 @@ function CodeBlock({ code }: { code: string }) {
 	return (
 		<pre
 			style={{
-				background: "#1e1e1e",
-				color: "#d4d4d4",
+				background: "var(--code-bg)",
+				color: "var(--code-text)",
 				padding: "0.75rem",
 				borderRadius: "4px",
 				fontSize: "0.85rem",
@@ -45,7 +45,7 @@ function EndpointCard({
 	return (
 		<div
 			style={{
-				border: "1px solid #ddd",
+				border: "1px solid var(--card-border)",
 				borderRadius: "8px",
 				padding: "1rem",
 				marginBottom: "1rem",
@@ -60,7 +60,7 @@ function EndpointCard({
 					marginTop: "0.5rem",
 					padding: "0.5rem 1rem",
 					cursor: loading ? "wait" : "pointer",
-					background: "#0070f3",
+					background: "var(--primary)",
 					color: "white",
 					border: "none",
 					borderRadius: "4px",
@@ -72,7 +72,7 @@ function EndpointCard({
 				<pre
 					style={{
 						marginTop: "0.5rem",
-						background: "#f5f5f5",
+						background: "var(--card)",
 						padding: "0.5rem",
 						borderRadius: "4px",
 						fontSize: "0.85rem",
@@ -161,7 +161,9 @@ export function InteractiveDemo() {
 				result={results.create}
 			/>
 
-			<p style={{ marginTop: "1rem", color: "#666", fontSize: "0.9rem" }}>
+			<p
+				style={{ marginTop: "1rem", color: "var(--muted)", fontSize: "0.9rem" }}
+			>
 				<strong>Tip:</strong> Refresh the page after creating users to see them
 				in the SSR section above.
 			</p>

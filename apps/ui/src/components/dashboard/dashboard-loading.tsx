@@ -1,5 +1,4 @@
-import { Card, CardContent, CardHeader } from "@/lib/components/card";
-import { Skeleton } from "@/lib/components/skeleton";
+import { Card, CardContent, CardHeader, Skeleton } from "@meetploy/storybook";
 
 export function DashboardLoading() {
 	return (

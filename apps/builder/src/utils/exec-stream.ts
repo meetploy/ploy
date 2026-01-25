@@ -3,10 +3,79 @@ import { spawn } from "child_process";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { getIsShuttingDown } from "@/worker.js";
 
-import { DeploymentLogLevel } from "@meetploy/db";
+import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { ChildProcess } from "child_process";
+
+// Git outputs many informational messages to stderr that are not actual errors
+// These patterns match git stderr messages that should be logged as INFO
+const gitInfoPatterns = [
+	// git fetch messages
+	/^From https?:\/\//,
+	/^From git@/,
+	/^\s*[a-f0-9]+\.\.[a-f0-9]+\s+\S+\s*->\s*\S+/, // e.g. "f431fab..dcbac64 main -> origin/main"
+	/^\s*\* \[new branch\]/,
+	/^\s*\* \[new tag\]/,
+	/^\s*\+ [a-f0-9]+\.\.\.[a-f0-9]+/, // force update
+	// git checkout messages
+	/^Previous HEAD position was/,
+	/^HEAD is now at/,
+	/^Switched to branch/,
+	/^Switched to a new branch/,
+	/^Already on/,
+	/^Your branch is up to date/,
+	/^Your branch is ahead of/,
+	/^Your branch is behind/,
+	// git checkout detached HEAD advice
+	/^Note: switching to/,
+	/^You are in 'detached HEAD' state/,
+	/^changes and commit them/,
+	/^state without impacting any branches/,
+	/^If you want to create a new branch/,
+	/^do so \(now or later\)/,
+	/^\s*git switch -c/,
+	/^Or undo this operation/,
+	/^\s*git switch -$/,
+	/^Turn off this advice/,
+	// git clone/fetch progress
+	/^Cloning into/,
+	/^Updating files:/,
+	/^remote: Counting objects:/,
+	/^remote: Compressing objects:/,
+	/^Receiving objects:/,
+	/^Resolving deltas:/,
+	/^Unpacking objects:/,
+];
+
+// Patterns for stderr messages that should be logged as INFO (non-git commands)
+const stderrInfoPatterns = [
+	// Next.js build skip message (expected when using --skipNextBuild)
+	/^WARN Skipping Next\.js build/,
+];
+
+function getStderrLogLevel(
+	message: string,
+	commandName?: string,
+): BuildLogLevel {
+	// Check general patterns that apply to any command
+	for (const pattern of stderrInfoPatterns) {
+		if (pattern.test(message)) {
+			return BuildLogLevel.INFO;
+		}
+	}
+
+	// Apply git-specific patterns to git commands
+	if (commandName?.startsWith("git ")) {
+		for (const pattern of gitInfoPatterns) {
+			if (pattern.test(message)) {
+				return BuildLogLevel.INFO;
+			}
+		}
+	}
+
+	return BuildLogLevel.ERROR;
+}
 
 interface ExecStreamOptions {
 	cwd?: string;
@@ -79,7 +148,7 @@ export async function execStream(
 			if (deploymentId) {
 				const lines = text.split("\n").filter((line) => line.trim());
 				for (const line of lines) {
-					addLogEntry(deploymentId, DeploymentLogLevel.INFO, line, commandName);
+					addLogEntry(deploymentId, BuildLogLevel.INFO, line, commandName);
 				}
 			}
 		});
@@ -95,12 +164,8 @@ export async function execStream(
 			if (deploymentId) {
 				const lines = text.split("\n").filter((line) => line.trim());
 				for (const line of lines) {
-					addLogEntry(
-						deploymentId,
-						DeploymentLogLevel.ERROR,
-						line,
-						commandName,
-					);
+					const level = getStderrLogLevel(line, commandName);
+					addLogEntry(deploymentId, level, line, commandName);
 				}
 			}
 		});
@@ -132,7 +197,7 @@ export async function execStream(
 				activeProcesses.delete(deploymentId);
 				addLogEntry(
 					deploymentId,
-					DeploymentLogLevel.ERROR,
+					BuildLogLevel.ERROR,
 					`Command failed: ${error.message}`,
 					commandName,
 				);

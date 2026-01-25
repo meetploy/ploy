@@ -61,12 +61,29 @@ export async function setDefaultToolVersion(
 	const toolVersionsPath = join(projectDir, ".tool-versions");
 
 	// Check if .tool-versions already exists
+	let toolVersionsExists = false;
 	try {
 		await access(toolVersionsPath);
+		toolVersionsExists = true;
 		logger.debug(".tool-versions already exists", { path: toolVersionsPath });
-		return false;
 	} catch {
 		// File doesn't exist, continue to create it
+	}
+
+	// If .tool-versions exists, just run asdf install and return
+	if (toolVersionsExists) {
+		try {
+			await execAsync("asdf install", { cwd: projectDir });
+			logger.info("Successfully ran asdf install for existing .tool-versions", {
+				path: projectDir,
+			});
+		} catch (error) {
+			logger.warn("Failed to run asdf install for existing .tool-versions", {
+				path: projectDir,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+		return false;
 	}
 
 	// Try to read packageManager from package.json

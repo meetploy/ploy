@@ -3,7 +3,7 @@ import { join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
-import { DeploymentLogLevel } from "@meetploy/db";
+import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 export async function detectNextJsProject(
@@ -73,7 +73,7 @@ export async function modifyNextConfigForStandalone(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			"Modifying next.config to set output: 'standalone'...",
 		);
 	}
@@ -128,7 +128,7 @@ export async function modifyNextConfigForStandalone(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				"next.config modified successfully",
 			);
 		}

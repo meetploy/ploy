@@ -1,17 +1,15 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Github } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
+import { z } from "zod/v4";
 
-import { useUser } from "@/hooks/useUser";
-import { useAuth } from "@/lib/auth-client";
-import { Button } from "@/lib/components/button";
 import {
 	Form,
 	FormControl,
@@ -19,10 +17,13 @@ import {
 	FormItem,
 	FormLabel,
 	FormMessage,
-} from "@/lib/components/form";
-import { Input } from "@/lib/components/input";
-import { toast } from "@/lib/components/use-toast";
+} from "@/components/ui/form";
+import { toast } from "@/components/ui/use-toast";
+import { useUser } from "@/hooks/useUser";
+import { useAuth, useAuthClient } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
+
+import { Button, Input } from "@meetploy/storybook";
 
 const loginFormSchema = z.object({
 	email: z.string().email({ message: "Please enter a valid email address" }),
@@ -34,9 +35,12 @@ export default function Login() {
 	const [isLoading, setIsLoading] = useState(false);
 	const [isGitHubLoading, setIsGitHubLoading] = useState(false);
 	const { signIn } = useAuth();
+	const authClient = useAuthClient();
 	const config = useAppConfig();
 	const searchParams = useSearchParams();
 	const callbackUrl = searchParams.get("callbackUrl");
+	const router = useRouter();
+	const queryClient = useQueryClient();
 
 	// Redirect to dashboard if already authenticated (skip onboarding check for OAuth flow)
 	useUser({
@@ -48,6 +52,36 @@ export default function Login() {
 	useEffect(() => {
 		posthog.capture("page_viewed_login");
 	}, [posthog]);
+
+	// Passkey autofill for password managers like 1Password
+	useEffect(() => {
+		if (!window.PublicKeyCredential) {
+			return;
+		}
+		authClient.signIn
+			.passkey({ autoFill: true })
+			.then((res) => {
+				if (res?.data) {
+					queryClient.clear();
+					posthog.capture("user_logged_in", { method: "passkey" });
+					router.push(callbackUrl || "/dashboard");
+				} else if (res?.error) {
+					// Ignore cancellation errors - user chose not to use passkey
+					const errorMessage = res.error.message?.toLowerCase() || "";
+					const isCancelled =
+						errorMessage.includes("cancel") || errorMessage.includes("abort");
+					if (!isCancelled) {
+						toast({
+							title: res.error.message || "Passkey authentication failed",
+							variant: "destructive",
+						});
+					}
+				}
+			})
+			.catch(() => {
+				// Silently ignore - passkey autofill may not be available
+			});
+	}, [authClient.signIn, queryClient, posthog, router, callbackUrl]);
 
 	const form = useForm<z.infer<typeof loginFormSchema>>({
 		resolver: zodResolver(loginFormSchema),

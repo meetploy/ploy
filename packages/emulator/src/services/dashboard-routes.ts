@@ -9,11 +9,12 @@ import type { Hono } from "hono";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-// Look for dashboard-dist in both src/ (dev) and dist/ (built)
+// Look for dashboard-dist in various locations depending on how the code is run
 function findDashboardDistPath(): string | null {
 	const possiblePaths = [
-		join(__dirname, "..", "dashboard-dist"), // After build: dist/dashboard-dist
-		join(__dirname, "..", "..", "src", "dashboard-dist"), // During dev: src/dashboard-dist
+		join(__dirname, "dashboard-dist"), // Bundled CLI: dist/dashboard-dist (same dir as bundle)
+		join(__dirname, "..", "dashboard-dist"), // Emulator module: dist/services/../dashboard-dist
+		join(__dirname, "..", "..", "src", "dashboard-dist"), // Emulator dev: src/dashboard-dist
 	];
 
 	for (const p of possiblePaths) {
@@ -524,14 +525,12 @@ export function createDashboardRoutes(
 		});
 
 		// Serve index.html for all non-API routes (SPA routing)
+		// Note: /db, /queues, /workflows are SPA client-side routes that need index.html
+		// The mock service endpoints (/db POST, /queue/* POST, /workflow/* POST) don't conflict
+		// because this is a GET handler only
 		app.get("*", (c) => {
-			// Skip API routes
-			if (
-				c.req.path.startsWith("/api/") ||
-				c.req.path.startsWith("/db") ||
-				c.req.path.startsWith("/queue") ||
-				c.req.path.startsWith("/workflow")
-			) {
+			// Skip API routes - they have specific handlers
+			if (c.req.path.startsWith("/api/")) {
 				return c.notFound();
 			}
 

@@ -3,9 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import { Button } from "@/lib/components/button";
-import { Input } from "@/lib/components/input";
 import { useApi } from "@/lib/fetch-client";
+
+import { Button, Input } from "@meetploy/storybook";
 
 export function BaseDirectorySettings({
 	projectId,

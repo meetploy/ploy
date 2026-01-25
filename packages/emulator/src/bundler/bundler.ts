@@ -9,6 +9,54 @@ import { WORKFLOW_RUNTIME_CODE } from "@/runtime/workflow-runtime.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
 
+/**
+ * Node.js built-in modules that should be marked as external.
+ * These are resolved at runtime by workerd when nodejs_compat is enabled.
+ */
+const NODE_BUILTINS = [
+	"assert",
+	"async_hooks",
+	"buffer",
+	"child_process",
+	"cluster",
+	"console",
+	"constants",
+	"crypto",
+	"dgram",
+	"diagnostics_channel",
+	"dns",
+	"domain",
+	"events",
+	"fs",
+	"http",
+	"http2",
+	"https",
+	"inspector",
+	"module",
+	"net",
+	"os",
+	"path",
+	"perf_hooks",
+	"process",
+	"punycode",
+	"querystring",
+	"readline",
+	"repl",
+	"stream",
+	"string_decoder",
+	"sys",
+	"timers",
+	"tls",
+	"trace_events",
+	"tty",
+	"url",
+	"util",
+	"v8",
+	"vm",
+	"worker_threads",
+	"zlib",
+];
+
 export interface BundlerOptions {
 	projectDir: string;
 	tempDir: string;
@@ -212,7 +260,14 @@ export async function bundleWorker(options: BundlerOptions): Promise<string> {
 		outfile: bundlePath,
 		minify: false,
 		sourcemap: false,
-		external: ["cloudflare:*"],
+		external: [
+			// Cloudflare-specific modules
+			"cloudflare:*",
+			// Node.js built-ins with node: prefix
+			"node:*",
+			// Node.js built-ins without prefix (for dependencies that import bare names)
+			...NODE_BUILTINS,
+		],
 		alias: {
 			__ploy_user_worker__: entryPoint,
 		},

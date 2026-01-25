@@ -12,17 +12,21 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { Avatar, AvatarFallback, AvatarImage } from "@/lib/components/avatar";
-import { Badge } from "@/lib/components/badge";
-import { Button } from "@/lib/components/button";
+import { toast } from "@/components/ui/use-toast";
+import { useAppConfig } from "@/lib/config";
+import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Avatar,
+	AvatarFallback,
+	AvatarImage,
+	Button,
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import {
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -30,42 +34,33 @@ import {
 	DialogHeader,
 	DialogTitle,
 	DialogTrigger,
-} from "@/lib/components/dialog";
-import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
-} from "@/lib/components/dropdown-menu";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import {
+	Input,
+	Label,
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-} from "@/lib/components/select";
-import {
 	Table,
 	TableBody,
 	TableCell,
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/lib/components/table";
-import { toast } from "@/lib/components/use-toast";
-import { useAppConfig } from "@/lib/config";
-import { useDashboardContext } from "@/lib/dashboard-context";
-import { useApi } from "@/lib/fetch-client";
+	Tag,
+} from "@meetploy/storybook";
 
 type Role = "owner" | "admin" | "developer" | "viewer";
 
-const roleColors: Record<Role, string> = {
-	owner: "bg-purple-100 text-purple-800",
-	admin: "bg-blue-100 text-blue-800",
-	developer: "bg-green-100 text-green-800",
-	viewer: "bg-gray-100 text-gray-800",
+const roleVariants: Record<Role, "purple" | "blue" | "success" | "default"> = {
+	owner: "purple",
+	admin: "blue",
+	developer: "success",
+	viewer: "default",
 };
 
 const roleLabels: Record<Role, string> = {
@@ -479,12 +474,9 @@ export default function OrganizationTeam() {
 													{invitation.email}
 												</TableCell>
 												<TableCell>
-													<Badge
-														variant="secondary"
-														className={roleColors[invitation.role]}
-													>
+													<Tag variant={roleVariants[invitation.role]}>
 														{roleLabels[invitation.role]}
-													</Badge>
+													</Tag>
 												</TableCell>
 												<TableCell className="text-muted-foreground">
 													{new Date(invitation.createdAt).toLocaleDateString()}
@@ -575,12 +567,9 @@ export default function OrganizationTeam() {
 												</div>
 											</TableCell>
 											<TableCell>
-												<Badge
-													variant="secondary"
-													className={roleColors[member.role]}
-												>
+												<Tag variant={roleVariants[member.role]}>
 													{roleLabels[member.role]}
-												</Badge>
+												</Tag>
 											</TableCell>
 											<TableCell className="text-muted-foreground">
 												{new Date(member.createdAt).toLocaleDateString()}

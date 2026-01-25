@@ -34,24 +34,6 @@ import { useTheme } from "next-themes";
 import { usePostHog } from "posthog-js/react";
 import { useMemo, useState, useEffect } from "react";
 
-import { useDashboardNavigation } from "@/hooks/useDashboardNavigation";
-import { useUser } from "@/hooks/useUser";
-import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
-import { useAuth } from "@/lib/auth-client";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
-} from "@/lib/components/dropdown-menu";
-import {
-	Select,
-	SelectContent,
-	SelectItem,
-	SelectTrigger,
-	SelectValue,
-} from "@/lib/components/select";
 import {
 	Sidebar,
 	SidebarContent,
@@ -67,10 +49,27 @@ import {
 	SidebarMenuSubButton,
 	SidebarMenuSubItem,
 	useSidebar,
-} from "@/lib/components/sidebar";
+} from "@/components/ui/sidebar";
+import { useDashboardNavigation } from "@/hooks/useDashboardNavigation";
+import { useUser } from "@/hooks/useUser";
+import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
+import { useAuth } from "@/lib/auth-client";
 import Logo from "@/lib/icons/Logo";
 import { buildUrlWithParams } from "@/lib/navigation-utils";
 import { cn } from "@/lib/utils";
+
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@meetploy/storybook";
 
 import { OrganizationSwitcher } from "./organization-switcher";
 
@@ -141,6 +140,11 @@ const ORGANIZATION_NAVIGATION = [
 		href: "deployments",
 		label: "Deployments",
 		icon: GitCommit,
+	},
+	{
+		href: "logs",
+		label: "Logs",
+		icon: ScrollText,
 	},
 	{
 		href: "analytics",
@@ -261,16 +265,17 @@ function NavigationItem({
 }) {
 	const { buildUrl } = useDashboardNavigation();
 	const href = buildUrl(item.href);
+	const active = isActive(item.href);
 
 	return (
 		<SidebarMenuItem>
 			<Link
 				href={href}
 				className={cn(
-					"flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-					isActive(item.href)
-						? "bg-primary/10 text-primary"
-						: "text-foreground/70 hover:bg-accent hover:text-accent-foreground",
+					"flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-sm font-medium transition-all duration-200",
+					active
+						? "border-border bg-card text-foreground shadow-sm"
+						: "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
 				)}
 				onClick={onClick}
 				prefetch={true}
@@ -292,21 +297,25 @@ function ProjectSettingsSection({
 	toggleSidebar: () => void;
 }) {
 	const { buildUrl } = useDashboardNavigation();
+	const settingsActive =
+		isActive("settings/preferences") ||
+		isActive("settings/domains") ||
+		isActive("settings/variables");
 
 	return (
 		<SidebarMenuItem>
 			<div
 				className={cn(
-					"flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors cursor-pointer",
-					isActive("settings/preferences")
-						? "bg-primary/10 text-primary"
-						: "text-foreground/70 hover:bg-accent hover:text-accent-foreground",
+					"flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-200 cursor-pointer",
+					settingsActive
+						? "text-foreground"
+						: "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
 				)}
 			>
 				<Settings className="h-4 w-4" />
 				<span>Settings</span>
 			</div>
-			<SidebarMenuSub className="ml-7">
+			<SidebarMenuSub className="ml-4 border-l border-border pl-2 mt-1">
 				{PROJECT_SETTINGS.map((item) => (
 					<SidebarMenuSubItem key={item.href}>
 						<SidebarMenuSubButton asChild isActive={isActive(item.href)}>
@@ -344,49 +353,52 @@ function OrganizationSection({
 
 	return (
 		<SidebarGroup>
-			<SidebarGroupLabel className="text-muted-foreground px-2 text-xs font-medium">
+			<SidebarGroupLabel className="text-muted-foreground px-2 text-xs font-medium uppercase tracking-wider">
 				Organization
 			</SidebarGroupLabel>
 			<SidebarGroupContent className="mt-2">
 				<SidebarMenu>
-					{ORGANIZATION_NAVIGATION.map((item) => (
-						<SidebarMenuItem key={item.href}>
-							<Link
-								href={`/dashboard/${orgId}/${item.href}`}
-								className={cn(
-									"flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-									isActive(item.href)
-										? "bg-primary/10 text-primary"
-										: "text-foreground/70 hover:bg-accent hover:text-accent-foreground",
-								)}
-								onClick={() => {
-									if (isMobile) {
-										toggleSidebar();
-									}
-								}}
-								prefetch={true}
-							>
-								<item.icon className="h-4 w-4" />
-								<span>{item.label}</span>
-							</Link>
-						</SidebarMenuItem>
-					))}
+					{ORGANIZATION_NAVIGATION.map((item) => {
+						const active = isActive(item.href);
+						return (
+							<SidebarMenuItem key={item.href}>
+								<Link
+									href={`/dashboard/${orgId}/${item.href}`}
+									className={cn(
+										"flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-sm font-medium transition-all duration-200",
+										active
+											? "border-border bg-card text-foreground shadow-sm"
+											: "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+									)}
+									onClick={() => {
+										if (isMobile) {
+											toggleSidebar();
+										}
+									}}
+									prefetch={true}
+								>
+									<item.icon className="h-4 w-4" />
+									<span>{item.label}</span>
+								</Link>
+							</SidebarMenuItem>
+						);
+					})}
 					<SidebarMenuItem>
 						<div
 							className={cn(
-								"flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors cursor-pointer",
+								"flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-200 cursor-pointer",
 								isActive("settings/preferences") ||
 									isActive("settings/billing") ||
 									isActive("settings/transactions") ||
 									isActive("settings/policies")
-									? "bg-primary/10 text-primary"
-									: "text-foreground/70 hover:bg-accent hover:text-accent-foreground",
+									? "text-foreground"
+									: "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
 							)}
 						>
 							<Settings className="h-4 w-4" />
 							<span>Settings</span>
 						</div>
-						<SidebarMenuSub className="ml-7">
+						<SidebarMenuSub className="ml-4 border-l border-border pl-2 mt-1">
 							{ORGANIZATION_SETTINGS.map((item) => (
 								<SidebarMenuSubItem key={item.href}>
 									<SidebarMenuSubButton asChild isActive={isActive(item.href)}>
@@ -440,7 +452,7 @@ function ToolsResourcesSection({
 
 	return (
 		<SidebarGroup>
-			<SidebarGroupLabel className="text-muted-foreground px-2 text-xs font-medium">
+			<SidebarGroupLabel className="text-muted-foreground px-2 text-xs font-medium uppercase tracking-wider">
 				Tools & Resources
 			</SidebarGroupLabel>
 			<SidebarGroupContent className="mt-2">
@@ -450,12 +462,7 @@ function ToolsResourcesSection({
 							{item.internal ? (
 								<Link
 									href={buildUrl(item.href)}
-									className={cn(
-										"flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-										isActive(item.href)
-											? "bg-primary/10 text-primary"
-											: "text-foreground/70 hover:bg-accent hover:text-accent-foreground",
-									)}
+									className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-200 text-muted-foreground hover:bg-accent hover:text-accent-foreground"
 									onClick={() => {
 										if (isMobile) {
 											toggleSidebar();
@@ -471,10 +478,7 @@ function ToolsResourcesSection({
 									href={item.href}
 									target="_blank"
 									rel="noopener noreferrer"
-									className={cn(
-										"flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-										"text-foreground/70 hover:bg-accent hover:text-accent-foreground",
-									)}
+									className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-all duration-200 text-muted-foreground hover:bg-accent hover:text-accent-foreground group"
 									onClick={() => {
 										if (isMobile) {
 											toggleSidebar();
@@ -483,7 +487,7 @@ function ToolsResourcesSection({
 								>
 									<item.icon className="h-4 w-4" />
 									<span>{item.label}</span>
-									<ExternalLink className="ml-auto h-3 w-3" />
+									<ExternalLink className="ml-auto h-3 w-3 text-muted-foreground group-hover:text-foreground transition-colors" />
 								</a>
 							)}
 						</SidebarMenuItem>
@@ -743,7 +747,7 @@ export function DashboardSidebar({
 			<SidebarContent>
 				{isProjectPage && (
 					<SidebarGroup>
-						<SidebarGroupLabel className="text-muted-foreground px-2 text-xs font-medium">
+						<SidebarGroupLabel className="text-muted-foreground px-2 text-xs font-medium uppercase tracking-wider">
 							Project
 						</SidebarGroupLabel>
 						<SidebarGroupContent className="mt-2">

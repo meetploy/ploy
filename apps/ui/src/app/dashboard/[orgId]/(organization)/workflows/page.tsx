@@ -9,21 +9,20 @@ import {
 	WorkflowsEmptyState,
 	type WorkflowExecution,
 } from "@/components/workflows";
+import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
+
 import {
 	Card,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import {
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-} from "@/lib/components/select";
-import { useDashboardContext } from "@/lib/dashboard-context";
-import { useApi } from "@/lib/fetch-client";
+} from "@meetploy/storybook";
 
 interface WorkflowInfo {
 	id: string;

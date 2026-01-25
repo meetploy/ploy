@@ -3,7 +3,7 @@ import { access, rm } from "fs/promises";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
-import { DeploymentLogLevel } from "@meetploy/db";
+import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 export async function cloneOrUpdateRepository(
@@ -60,7 +60,7 @@ export async function cloneOrUpdateRepository(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Fetching latest data (commit: ${commitSha.substring(0, 7)})...`,
 			);
 		}
@@ -93,7 +93,7 @@ export async function cloneOrUpdateRepository(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Repository fetched in ${duration}ms`,
 				"git fetch",
 			);
@@ -103,7 +103,7 @@ export async function cloneOrUpdateRepository(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Cloning repository (commit: ${commitSha.substring(0, 7)})...`,
 			);
 		}
@@ -126,7 +126,7 @@ export async function cloneOrUpdateRepository(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Repository cloned in ${duration}ms`,
 				"git clone",
 			);
@@ -168,7 +168,7 @@ export async function cloneOrUpdateRepository(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Checking out commit ${commitSha.substring(0, 7)}...`,
 		);
 	}
@@ -188,7 +188,7 @@ export async function cloneOrUpdateRepository(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Checked out commit ${commitSha.substring(0, 7)}`,
 			"git checkout",
 		);
@@ -209,7 +209,7 @@ export async function cloneOrUpdateRepository(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			"Reset repository to clean state",
 			"git reset",
 		);
@@ -230,7 +230,7 @@ export async function cloneOrUpdateRepository(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			"Cleaned untracked files from repository",
 			"git clean",
 		);

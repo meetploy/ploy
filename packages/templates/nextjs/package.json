@@ -5,14 +5,14 @@
 	"type": "module",
 	"scripts": {},
 	"dependencies": {
-		"next": "15.1.0",
-		"react": "19.0.0",
-		"react-dom": "19.0.0"
+		"next": "15.5.9",
+		"react": "19.2.3",
+		"react-dom": "19.2.3"
 	},
 	"devDependencies": {
 		"@types/node": "22.10.2",
-		"@types/react": "19.0.1",
-		"@types/react-dom": "19.0.1",
+		"@types/react": "19.2.9",
+		"@types/react-dom": "19.2.3",
 		"typescript": "5.7.2"
 	}
 }

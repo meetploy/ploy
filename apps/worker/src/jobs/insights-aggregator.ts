@@ -58,7 +58,7 @@ export async function processInsightsAggregationJob(): Promise<void> {
 	while (hasMore) {
 		const logsWithInsights = await db.query.dbUsageLog.findMany({
 			where: {
-				processedAt: { isNull: true },
+				insightsProcessedAt: { isNull: true },
 			},
 			limit: BATCH_SIZE,
 		});
@@ -208,7 +208,7 @@ export async function processInsightsAggregationJob(): Promise<void> {
 				if (logIds.length > 0) {
 					await tx
 						.update(tables.dbUsageLog)
-						.set({ processedAt: now })
+						.set({ insightsProcessedAt: now })
 						.where(inArray(tables.dbUsageLog.id, logIds));
 				}
 			});
@@ -217,7 +217,7 @@ export async function processInsightsAggregationJob(): Promise<void> {
 			if (logIds.length > 0) {
 				await db
 					.update(tables.dbUsageLog)
-					.set({ processedAt: now })
+					.set({ insightsProcessedAt: now })
 					.where(inArray(tables.dbUsageLog.id, logIds));
 			}
 		}

@@ -1,7 +1,8 @@
 import { Star } from "lucide-react";
 
-import { Button } from "@/lib/components/button";
 import { getConfig } from "@/lib/config-server";
+
+import { Button } from "@meetploy/storybook";
 
 async function fetchGitHubStars(repo: string): Promise<number | null> {
 	try {

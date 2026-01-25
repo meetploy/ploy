@@ -8,11 +8,11 @@ const __dirname = dirname(__filename);
 const withMDX = createMDX();
 
 // Monorepo root for proper standalone output structure
-const monorepoRoot = join(__dirname, '../../');
+const monorepoRoot = join(__dirname, "../../");
 
 /** @type {import("next").NextConfig} */
 const config = {
-	output: 'standalone',
+	output: "standalone",
 	outputFileTracingRoot: monorepoRoot,
 	serverExternalPackages: ["shiki"],
 	turbopack: {

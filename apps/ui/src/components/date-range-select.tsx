@@ -8,7 +8,7 @@ import {
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
-} from "@/lib/components/dropdown-menu";
+} from "@meetploy/storybook";
 
 export interface DateRange {
 	start: Date;

@@ -13,8 +13,12 @@ import {
 import { usePostHog } from "posthog-js/react";
 import { useState, useMemo } from "react";
 
-import { Button } from "@/lib/components/button";
+import { toast } from "@/components/ui/use-toast";
+import { useAppConfig } from "@/lib/config";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Button,
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -22,13 +26,11 @@ import {
 	DialogHeader,
 	DialogTitle,
 	DialogTrigger,
-} from "@/lib/components/dialog";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import { RadioGroup, RadioGroupItem } from "@/lib/components/radio-group";
-import { toast } from "@/lib/components/use-toast";
-import { useAppConfig } from "@/lib/config";
-import { useApi } from "@/lib/fetch-client";
+	Input,
+	Label,
+	RadioGroup,
+	RadioGroupItem,
+} from "@meetploy/storybook";
 
 export type TemplateType = "nextjs" | "worker" | null;
 

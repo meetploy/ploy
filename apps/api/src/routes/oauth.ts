@@ -10,9 +10,30 @@ import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 
-const OAUTH_CLIENT_ID = process.env.OAUTH_CLIENT_ID;
-const OAUTH_CLIENT_SECRET = process.env.OAUTH_CLIENT_SECRET;
-const OAUTH_REDIRECT_URI = process.env.OAUTH_REDIRECT_URI;
+interface OAuthClient {
+	clientId: string;
+	clientSecret: string;
+	redirectUri: string;
+	isPublic: boolean;
+}
+
+function parseOAuthClients(): OAuthClient[] {
+	const clientIds =
+		process.env.OAUTH_CLIENT_ID?.split(",").map((s) => s.trim()) || [];
+	const clientSecrets =
+		process.env.OAUTH_CLIENT_SECRET?.split(",").map((s) => s.trim()) || [];
+	const redirectUris =
+		process.env.OAUTH_REDIRECT_URI?.split(",").map((s) => s.trim()) || [];
+
+	return clientIds.map((clientId, index) => ({
+		clientId,
+		clientSecret: clientSecrets[index] || "",
+		redirectUri: redirectUris[index] || "",
+		isPublic: clientId === "ploy-cli",
+	}));
+}
+
+const OAUTH_CLIENTS = parseOAuthClients();
 const UI_URL = process.env.UI_URL || "http://localhost:3002";
 const API_URL = process.env.API_URL || "http://localhost:4002";
 
@@ -55,7 +76,7 @@ const authorize = createRoute({
 oauth.openapi(authorize, async (c) => {
 	const { client_id, redirect_uri, state, scope } = c.req.valid("query");
 
-	if (!OAUTH_CLIENT_ID || !OAUTH_CLIENT_SECRET || !OAUTH_REDIRECT_URI) {
+	if (OAUTH_CLIENTS.length === 0) {
 		return c.json(
 			{
 				error: "server_error",
@@ -65,7 +86,8 @@ oauth.openapi(authorize, async (c) => {
 		);
 	}
 
-	if (client_id !== OAUTH_CLIENT_ID) {
+	const client = OAUTH_CLIENTS.find((cl) => cl.clientId === client_id);
+	if (!client) {
 		return c.json(
 			{
 				error: "invalid_client",
@@ -75,7 +97,7 @@ oauth.openapi(authorize, async (c) => {
 		);
 	}
 
-	if (redirect_uri !== OAUTH_REDIRECT_URI) {
+	if (client.redirectUri !== redirect_uri) {
 		return c.json(
 			{
 				error: "invalid_request",
@@ -219,10 +241,8 @@ oauth.openapi(token, async (c) => {
 
 	const { code, redirect_uri, client_id, client_secret } = body;
 
-	// Public clients (like CLI) don't require client_secret
-	const isPublicClient = client_id === "ploy-cli";
-
-	if (client_id !== OAUTH_CLIENT_ID) {
+	const client = OAUTH_CLIENTS.find((cl) => cl.clientId === client_id);
+	if (!client) {
 		return c.json(
 			{
 				error: "invalid_client",
@@ -233,7 +253,7 @@ oauth.openapi(token, async (c) => {
 	}
 
 	// Only validate client_secret for non-public clients
-	if (!isPublicClient && client_secret !== OAUTH_CLIENT_SECRET) {
+	if (!client.isPublic && client_secret !== client.clientSecret) {
 		return c.json(
 			{
 				error: "invalid_client",

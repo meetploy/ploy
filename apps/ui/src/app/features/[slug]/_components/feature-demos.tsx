@@ -23,30 +23,26 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { Badge } from "@/lib/components/badge";
-import { Button } from "@/lib/components/button";
 import {
+	Button,
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import {
 	Table,
 	TableBody,
 	TableCell,
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/lib/components/table";
-import {
 	Tabs,
 	TabsContent,
 	TabsList,
 	TabsTrigger,
-} from "@/lib/components/tabs";
-import { Textarea } from "@/lib/components/textarea";
+	Tag,
+	Textarea,
+} from "@meetploy/storybook";
 
 export function AutoDeploysDemo() {
 	const deployments = [
@@ -155,33 +151,24 @@ function DeploymentStatusBadge({ status }: { status: string }) {
 	switch (status) {
 		case "success":
 			return (
-				<Badge
-					variant="outline"
-					className="gap-1 border-green-500 text-green-500"
-				>
-					<CheckCircle2 className="h-3 w-3" />
+				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
 					Success
-				</Badge>
+				</Tag>
 			);
 		case "building":
 			return (
-				<Badge
-					variant="outline"
-					className="gap-1 border-blue-500 text-blue-500"
-				>
-					<Loader2 className="h-3 w-3 animate-spin" />
+				<Tag variant="blue" icon={<Loader2 className="h-3 w-3 animate-spin" />}>
 					Building
-				</Badge>
+				</Tag>
 			);
 		case "failed":
 			return (
-				<Badge variant="outline" className="gap-1 border-red-500 text-red-500">
-					<XCircle className="h-3 w-3" />
+				<Tag variant="error" icon={<XCircle className="h-3 w-3" />}>
 					Failed
-				</Badge>
+				</Tag>
 			);
 		default:
-			return <Badge variant="outline">{status}</Badge>;
+			return <Tag>{status}</Tag>;
 	}
 }
 
@@ -313,7 +300,7 @@ export function StaticSitesDemo() {
 										{asset.size}
 									</TableCell>
 									<TableCell>
-										<Badge variant="secondary">{asset.hits}</Badge>
+										<Tag>{asset.hits}</Tag>
 									</TableCell>
 								</TableRow>
 							))}
@@ -342,13 +329,12 @@ export function StaticSitesDemo() {
 									<span className="text-sm text-muted-foreground">
 										{region.latency}
 									</span>
-									<Badge
-										variant="outline"
-										className="gap-1 border-green-500 text-green-500"
+									<Tag
+										variant="success"
+										icon={<CheckCircle2 className="h-3 w-3" />}
 									>
-										<CheckCircle2 className="h-3 w-3" />
 										Healthy
-									</Badge>
+									</Tag>
 								</div>
 							</div>
 						))}
@@ -594,9 +580,9 @@ export function DatabaseDemo() {
 											{user.email}
 										</TableCell>
 										<TableCell>
-											<Badge variant={user.active ? "default" : "secondary"}>
+											<Tag variant={user.active ? "success" : "default"}>
 												{user.active ? "Yes" : "No"}
-											</Badge>
+											</Tag>
 										</TableCell>
 									</TableRow>
 								))}
@@ -664,9 +650,9 @@ export function DatabaseDemo() {
 												{user.email}
 											</TableCell>
 											<TableCell>
-												<Badge variant={user.active ? "default" : "secondary"}>
+												<Tag variant={user.active ? "success" : "default"}>
 													{user.active ? "Yes" : "No"}
-												</Badge>
+												</Tag>
 											</TableCell>
 										</TableRow>
 									))}
@@ -753,20 +739,19 @@ export function DatabaseDemo() {
 											{backup.id}
 										</TableCell>
 										<TableCell>
-											<Badge variant="secondary">{backup.type}</Badge>
+											<Tag>{backup.type}</Tag>
 										</TableCell>
 										<TableCell>{backup.size}</TableCell>
 										<TableCell className="text-sm text-muted-foreground">
 											{backup.createdAt}
 										</TableCell>
 										<TableCell>
-											<Badge
-												variant="outline"
-												className="gap-1 border-green-500 text-green-500"
+											<Tag
+												variant="success"
+												icon={<CheckCircle2 className="h-3 w-3" />}
 											>
-												<CheckCircle2 className="h-3 w-3" />
 												Completed
-											</Badge>
+											</Tag>
 										</TableCell>
 										<TableCell>
 											<Button variant="ghost" size="sm" disabled>
@@ -930,51 +915,33 @@ export function QueuesDemo() {
 function QueueStatusBadge({ status }: { status: string }) {
 	switch (status) {
 		case "PENDING":
-			return (
-				<Badge variant="outline" className="gap-1">
-					<Clock className="h-3 w-3" />
-					Pending
-				</Badge>
-			);
+			return <Tag icon={<Clock className="h-3 w-3" />}>Pending</Tag>;
 		case "PROCESSING":
 			return (
-				<Badge
-					variant="outline"
-					className="gap-1 border-blue-500 text-blue-500"
-				>
-					<Loader2 className="h-3 w-3 animate-spin" />
+				<Tag variant="blue" icon={<Loader2 className="h-3 w-3 animate-spin" />}>
 					Processing
-				</Badge>
+				</Tag>
 			);
 		case "ACKNOWLEDGED":
 			return (
-				<Badge
-					variant="outline"
-					className="gap-1 border-green-500 text-green-500"
-				>
-					<CheckCircle2 className="h-3 w-3" />
+				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
 					Acknowledged
-				</Badge>
+				</Tag>
 			);
 		case "FAILED":
 			return (
-				<Badge variant="outline" className="gap-1 border-red-500 text-red-500">
-					<XCircle className="h-3 w-3" />
+				<Tag variant="error" icon={<XCircle className="h-3 w-3" />}>
 					Failed
-				</Badge>
+				</Tag>
 			);
 		case "DEAD_LETTER":
 			return (
-				<Badge
-					variant="outline"
-					className="gap-1 border-orange-500 text-orange-500"
-				>
-					<AlertCircle className="h-3 w-3" />
+				<Tag variant="orange" icon={<AlertCircle className="h-3 w-3" />}>
 					Dead Letter
-				</Badge>
+				</Tag>
 			);
 		default:
-			return <Badge variant="outline">{status}</Badge>;
+			return <Tag>{status}</Tag>;
 	}
 }
 
@@ -1093,51 +1060,29 @@ export function WorkflowsDemo() {
 function ExecutionStatusBadge({ status }: { status: string }) {
 	switch (status) {
 		case "PENDING":
-			return (
-				<Badge variant="outline" className="gap-1">
-					<Clock className="h-3 w-3" />
-					Pending
-				</Badge>
-			);
+			return <Tag icon={<Clock className="h-3 w-3" />}>Pending</Tag>;
 		case "RUNNING":
 			return (
-				<Badge
-					variant="outline"
-					className="gap-1 border-blue-500 text-blue-500"
-				>
-					<Loader2 className="h-3 w-3 animate-spin" />
+				<Tag variant="blue" icon={<Loader2 className="h-3 w-3 animate-spin" />}>
 					Running
-				</Badge>
+				</Tag>
 			);
 		case "COMPLETED":
 			return (
-				<Badge
-					variant="outline"
-					className="gap-1 border-green-500 text-green-500"
-				>
-					<CheckCircle2 className="h-3 w-3" />
+				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
 					Completed
-				</Badge>
+				</Tag>
 			);
 		case "FAILED":
 			return (
-				<Badge variant="outline" className="gap-1 border-red-500 text-red-500">
-					<XCircle className="h-3 w-3" />
+				<Tag variant="error" icon={<XCircle className="h-3 w-3" />}>
 					Failed
-				</Badge>
+				</Tag>
 			);
 		case "CANCELLED":
-			return (
-				<Badge
-					variant="outline"
-					className="gap-1 border-gray-500 text-gray-500"
-				>
-					<Ban className="h-3 w-3" />
-					Cancelled
-				</Badge>
-			);
+			return <Tag icon={<Ban className="h-3 w-3" />}>Cancelled</Tag>;
 		default:
-			return <Badge variant="outline">{status}</Badge>;
+			return <Tag>{status}</Tag>;
 	}
 }
 
@@ -1200,7 +1145,7 @@ export function AIDemo() {
 						{exampleQueries.map((example, index) => (
 							<div key={index} className="space-y-2">
 								<div className="flex items-center gap-2">
-									<Badge variant="secondary">Prompt</Badge>
+									<Tag>Prompt</Tag>
 									<span className="text-sm">{example.prompt}</span>
 								</div>
 								<div className="rounded-lg border border-border bg-zinc-950 p-4">

@@ -1,4 +1,3 @@
-import { CodeExample } from "@/components/landing/code-example";
 import CallToAction from "@/components/landing/cta";
 import { Faq } from "@/components/landing/faq";
 import Features from "@/components/landing/features";
@@ -11,7 +10,6 @@ export default function Home() {
 		<>
 			<HeroRSC />
 			<Features />
-			<CodeExample />
 			<PricingPlans />
 			<Faq />
 			<CallToAction />

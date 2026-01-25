@@ -1,4 +1,4 @@
-import { toast } from "@/lib/components/use-toast";
+import { toast } from "@/components/ui/use-toast";
 
 // This function needs to be converted to a hook or used within a component
 // since we can't use hooks in a standalone function

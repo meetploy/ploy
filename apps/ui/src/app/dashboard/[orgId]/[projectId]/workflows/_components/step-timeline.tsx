@@ -1,8 +1,6 @@
 "use client";
 
-import { CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
-
-import { cn } from "@/lib/utils";
+import { Clock } from "lucide-react";
 
 import type React from "react";
 
@@ -34,40 +32,12 @@ function formatDuration(ms: number | null): string {
 	return `${(ms / 60000).toFixed(1)}m`;
 }
 
-function StepIcon({ status }: { status: string }) {
-	switch (status) {
-		case "COMPLETED":
-			return <CheckCircle2 className="h-5 w-5 text-green-500" />;
-		case "RUNNING":
-			return <Loader2 className="h-5 w-5 text-blue-500 animate-spin" />;
-		case "FAILED":
-			return <XCircle className="h-5 w-5 text-red-500" />;
-		case "PENDING":
-		default:
-			return <Clock className="h-5 w-5 text-gray-400" />;
-	}
-}
-
-function getStatusColor(status: string): string {
-	switch (status) {
-		case "COMPLETED":
-			return "bg-green-500";
-		case "RUNNING":
-			return "bg-blue-500";
-		case "FAILED":
-			return "bg-red-500";
-		case "PENDING":
-		default:
-			return "bg-gray-300 dark:bg-gray-600";
-	}
-}
-
 function renderStepDetails(step: Step): React.ReactNode {
 	return (
 		<>
 			{/* Error message */}
 			{step.errorMessage && (
-				<div className="mt-2 p-2 rounded bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300 text-sm font-mono">
+				<div className="mt-2 p-2 rounded dark:bg-red-950 bg-red-50 dark:text-red-300 text-red-700 text-sm font-mono">
 					{step.errorMessage}
 				</div>
 			)}
@@ -75,10 +45,10 @@ function renderStepDetails(step: Step): React.ReactNode {
 			{/* Output */}
 			{step.output && step.status === "COMPLETED" && (
 				<details className="mt-2">
-					<summary className="text-xs text-muted-foreground cursor-pointer hover:text-foreground">
+					<summary className="text-xs dark:text-gray-500 text-gray-500 cursor-pointer dark:hover:text-white hover:text-gray-900">
 						View output
 					</summary>
-					<pre className="mt-1 p-2 rounded bg-muted text-xs font-mono overflow-x-auto">
+					<pre className="mt-1 p-2 rounded dark:bg-white/[0.04] bg-black/[0.04] text-xs font-mono overflow-x-auto">
 						{JSON.stringify(step.output, null, 2)}
 					</pre>
 				</details>
@@ -90,7 +60,7 @@ function renderStepDetails(step: Step): React.ReactNode {
 export function StepTimeline({ steps }: StepTimelineProps) {
 	if (steps.length === 0) {
 		return (
-			<div className="text-center py-8 text-muted-foreground">
+			<div className="text-center py-8 dark:text-gray-500 text-gray-500">
 				No steps recorded for this execution
 			</div>
 		);
@@ -104,79 +74,64 @@ export function StepTimeline({ steps }: StepTimelineProps) {
 
 	return (
 		<div className="space-y-4">
-			{/* Duration bar visualization */}
+			{/* Progress Bar */}
 			{totalDuration > 0 && (
-				<div className="mb-6">
-					<div className="flex items-center justify-between text-sm text-muted-foreground mb-2">
+				<div className="mb-8">
+					<div className="flex justify-between text-xs dark:text-gray-400 text-gray-500 mb-2">
 						<span>Total Duration</span>
 						<span>{formatDuration(totalDuration)}</span>
 					</div>
-					<div className="h-3 bg-muted rounded-full overflow-hidden flex">
-						{steps.map((step, index) => {
-							const width = step.durationMs
-								? (step.durationMs / totalDuration) * 100
-								: 0;
-							return (
-								<div
-									key={step.id}
-									className={cn(
-										getStatusColor(step.status),
-										"h-full transition-all",
-										index > 0 && "border-l border-background",
-									)}
-									style={{ width: `${width}%` }}
-									title={`${step.stepName}: ${formatDuration(step.durationMs)}`}
-								/>
-							);
-						})}
+					<div className="h-2 w-full dark:bg-white/[0.1] bg-gray-200 rounded-full overflow-hidden">
+						<div
+							className="h-full dark:bg-gray-500 bg-gray-400 rounded-full opacity-50"
+							style={{
+								width: `${Math.min(100, (totalDuration / (totalDuration + 10)) * 100)}%`,
+							}}
+						/>
 					</div>
 				</div>
 			)}
 
-			{/* Step list */}
-			<div className="relative">
+			{/* Steps List */}
+			<div className="pl-2">
 				{steps.map((s, index) => {
 					const step = s as Step;
+					const isLast = index === steps.length - 1;
+
 					return (
-						<div key={step.id} className="relative pb-6 last:pb-0">
-							{/* Connecting line */}
-							{index < steps.length - 1 && (
-								<div
-									className={cn(
-										"absolute left-[9px] top-6 w-0.5 h-full -ml-px",
-										step.status === "COMPLETED"
-											? "bg-green-200 dark:bg-green-900"
-											: "bg-muted",
-									)}
-								/>
+						<div key={step.id} className="relative flex gap-4 group">
+							{/* Timeline Line */}
+							{!isLast && (
+								<div className="absolute left-[11px] top-7 bottom-0 w-[2px] dark:bg-white/[0.08] bg-gray-200 dark:group-hover:bg-white/[0.15] group-hover:bg-gray-300 transition-colors" />
 							)}
 
-							<div className="flex gap-4">
-								{/* Icon */}
-								<div className="flex-shrink-0 relative z-10 bg-background">
-									<StepIcon status={step.status} />
+							{/* Icon */}
+							<div className="relative z-10 flex-shrink-0 mt-1">
+								<div className="w-6 h-6 rounded-full dark:bg-white/[0.06] bg-gray-100 flex items-center justify-center border dark:border-white/[0.08] border-gray-200">
+									<Clock className="w-3 h-3 dark:text-gray-400 text-gray-500" />
 								</div>
+							</div>
 
-								{/* Content */}
-								<div className="flex-1 min-w-0">
-									<div className="flex items-center justify-between">
-										<div className="flex items-center gap-2">
-											<span className="font-medium">{step.stepName}</span>
-											<span className="text-xs text-muted-foreground">
-												(Step {step.stepIndex + 1})
-											</span>
-										</div>
-										<span className="text-sm font-mono text-muted-foreground">
-											{formatDuration(step.durationMs)}
+							{/* Content */}
+							<div className="flex-1 pb-8">
+								<div className="flex items-center justify-between mb-1">
+									<div className="flex items-center gap-2">
+										<span className="text-sm font-medium dark:text-white text-gray-900">
+											{step.stepName}
+										</span>
+										<span className="text-xs dark:text-gray-500 text-gray-500">
+											(Step {step.stepIndex + 1})
 										</span>
 									</div>
-
-									{renderStepDetails(step)}
-
-									<div className="mt-1 text-xs text-muted-foreground">
-										{new Date(step.createdAt).toLocaleString()}
-									</div>
+									<span className="text-xs font-mono dark:text-gray-400 text-gray-500">
+										{formatDuration(step.durationMs)}
+									</span>
 								</div>
+								<div className="text-xs dark:text-gray-600 text-gray-500">
+									{new Date(step.createdAt).toLocaleString()}
+								</div>
+
+								{renderStepDetails(step)}
 							</div>
 						</div>
 					);

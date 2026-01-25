@@ -4,7 +4,8 @@ import { notFound } from "next/navigation";
 
 import Footer from "@/components/landing/footer";
 import { Navbar } from "@/components/landing/navbar";
-import { Button } from "@/lib/components/button";
+
+import { Button } from "@meetploy/storybook";
 
 import {
 	AutoDeploysDemo,

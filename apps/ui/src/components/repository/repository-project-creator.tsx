@@ -6,15 +6,17 @@ import {
 	RepositorySelector,
 	type TemplateType,
 } from "@/components/repository/repository-selector";
+
 import {
 	Accordion,
 	AccordionContent,
 	AccordionItem,
 	AccordionTrigger,
-} from "@/lib/components/accordion";
-import { Label } from "@/lib/components/label";
-import { RadioGroup, RadioGroupItem } from "@/lib/components/radio-group";
-import { Separator } from "@/lib/components/separator";
+	Label,
+	RadioGroup,
+	RadioGroupItem,
+	Separator,
+} from "@meetploy/storybook";
 
 interface Repository {
 	id: number;

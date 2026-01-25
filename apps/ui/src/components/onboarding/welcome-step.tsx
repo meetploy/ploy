@@ -1,15 +1,16 @@
 import { Rocket } from "lucide-react";
 import * as React from "react";
 
+import { Step } from "@/components/ui/stepper";
 import { useAuth } from "@/lib/auth-client";
+
 import {
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import { Step } from "@/lib/components/stepper";
+} from "@meetploy/storybook";
 
 export function WelcomeStep() {
 	const { useSession } = useAuth();

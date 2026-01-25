@@ -6,7 +6,7 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
+} from "@meetploy/storybook";
 
 import { DeleteProjectSettingsRsc } from "./_components/archive-project-rsc";
 import { BaseDirectorySettingsRsc } from "./_components/base-directory-settings-rsc";

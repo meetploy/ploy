@@ -4,16 +4,6 @@ import { ChevronUp, Settings, User2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 
-import { useUser } from "@/hooks/useUser";
-import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
-import { useAuth } from "@/lib/auth-client";
-import { Badge } from "@/lib/components/badge";
-import {
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
-} from "@/lib/components/dropdown-menu";
 import {
 	Sidebar,
 	SidebarContent,
@@ -24,7 +14,18 @@ import {
 	SidebarMenu,
 	SidebarMenuButton,
 	SidebarMenuItem,
-} from "@/lib/components/sidebar";
+} from "@/components/ui/sidebar";
+import { useUser } from "@/hooks/useUser";
+import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-project";
+import { useAuth } from "@/lib/auth-client";
+
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+	Tag,
+} from "@meetploy/storybook";
 
 // Menu items.
 const items = [
@@ -76,7 +77,7 @@ export function AppSidebar() {
 			<SidebarContent>
 				<SidebarGroup>
 					<SidebarGroupLabel>
-						Social Worker Media <Badge className="ml-2">Admin</Badge>
+						Social Worker Media <Tag className="ml-2">Admin</Tag>
 					</SidebarGroupLabel>
 					<SidebarGroupContent>
 						<SidebarMenu>

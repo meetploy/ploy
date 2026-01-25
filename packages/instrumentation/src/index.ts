@@ -94,8 +94,11 @@ export async function shutdownInstrumentation(sdk: NodeSDK): Promise<void> {
 		await sdk.shutdown();
 		logger.info("OpenTelemetry SDK shut down successfully");
 	} catch (error) {
-		logger.error("Error shutting down OpenTelemetry SDK", error as Error);
-		throw error;
+		// Don't rethrow - failing to export traces shouldn't block graceful shutdown.
+		// This commonly happens in local/test environments without Google Cloud credentials.
+		logger.warn("Error shutting down OpenTelemetry SDK (non-critical)", {
+			err: error,
+		});
 	}
 }
 

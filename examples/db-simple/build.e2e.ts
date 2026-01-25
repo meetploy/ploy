@@ -150,7 +150,7 @@ describe("db-simple build", () => {
 		expect(data.raw[0]).toBeInstanceOf(Array); // Each row is an array
 	}, 30000);
 
-	test.skip("performs batch operations on database", async () => {
+	test("performs batch operations on database", async () => {
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/batch`, {
 			method: "POST",
 		});

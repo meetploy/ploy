@@ -211,13 +211,8 @@ export class PloyWorker<
 			"GET",
 			path,
 			config as RouteConfig<TParams, TQuery, z.ZodType, TResponse>,
-			handler as RouteHandlerFn<
-				TEnv,
-				TState,
-				z.infer<TParams>,
-				z.infer<TQuery>,
-				unknown
-			>,
+			// Cast via any for zod v4 type compatibility
+			handler as any,
 		);
 	}
 
@@ -381,13 +376,8 @@ export class PloyWorker<
 			"DELETE",
 			path,
 			config as RouteConfig<TParams, TQuery, z.ZodType, TResponse>,
-			handler as RouteHandlerFn<
-				TEnv,
-				TState,
-				z.infer<TParams>,
-				z.infer<TQuery>,
-				unknown
-			>,
+			// Cast via any for zod v4 type compatibility
+			handler as any,
 		);
 	}
 

@@ -5,8 +5,10 @@
 	"type": "module",
 	"main": "src/index.ts",
 	"scripts": {
-		"build": "tsc --noEmit && wrangler build",
+		"build": "tsc --noEmit && ploy build",
 		"dev:test": "pnpm exec ploy dev",
+		"format": "eslint --fix . && prettier --write .",
+		"lint": "eslint . && prettier --check .",
 		"types": "ploy types"
 	},
 	"dependencies": {

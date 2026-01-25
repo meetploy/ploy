@@ -32,6 +32,7 @@ export default defineConfig({
 			external: ["react", "react-dom", "react/jsx-runtime", "lucide-react"],
 			output: {
 				preserveModules: false,
+				banner: '"use client";',
 			},
 		},
 	},

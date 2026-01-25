@@ -7,7 +7,7 @@ import {
 	RefreshCw,
 	Table as TableIcon,
 } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { useParams } from "react-router-dom";
 
 import {
@@ -17,7 +17,6 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
-	SqlCodeMirror,
 	SqlResultsTable,
 	Table,
 	TableBody,
@@ -25,13 +24,14 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
-	type TableSchema,
+	Tabs,
+	TabsContent,
+	TabsList,
+	TabsTrigger,
 } from "@meetploy/storybook";
 import { TableSchemaSidebar } from "@/components/table-schema-sidebar";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
 	executeQuery,
-	fetchSchema,
 	fetchTableData,
 	fetchTables,
 	type QueryResult,
@@ -62,25 +62,9 @@ export function DatabasePage() {
 	const [offset, setOffset] = useState(0);
 	const limit = 50;
 
-	const editorRef = useRef<HTMLDivElement & { insertText?: (text: string) => void }>(null);
-
-	// Fetch schema for autocomplete
-	const schemaQuery = useQuery({
-		queryKey: ["schema", bindingName],
-		queryFn: () => fetchSchema(bindingName),
-		staleTime: 30000,
-		enabled: !!bindingName,
-	});
-
-	const schema = (schemaQuery.data?.tables as TableSchema[] | undefined) || [];
-
-	// Insert text at cursor position via CodeMirror
+	// Insert text at cursor position
 	const handleInsertText = useCallback((text: string) => {
-		if (editorRef.current?.insertText) {
-			editorRef.current.insertText(text);
-		} else {
-			setQuery((prev) => prev + text);
-		}
+		setQuery((prev) => prev + text);
 	}, []);
 
 	// Execute query mutation
@@ -134,7 +118,7 @@ export function DatabasePage() {
 			<div className="flex-1 space-y-4 pt-6">
 				<h2 className="text-3xl font-bold tracking-tight">Database: {bindingName}</h2>
 
-				<Tabs value={activeTab} onValueChange={setActiveTab}>
+				<Tabs value={activeTab} onValueChange={setActiveTab} variant="pill">
 					<TabsList>
 						<TabsTrigger value="query">SQL Editor</TabsTrigger>
 						<TabsTrigger value="tables">Tables</TabsTrigger>
@@ -149,15 +133,17 @@ export function DatabasePage() {
 										<CardDescription>Execute SQL queries against your database</CardDescription>
 									</CardHeader>
 									<CardContent className="space-y-4">
-										<div ref={editorRef}>
-											<SqlCodeMirror
-												value={query}
-												onChange={setQuery}
-												onExecute={handleExecute}
-												schema={schema}
-												placeholder="SELECT * FROM users LIMIT 10;"
-											/>
-										</div>
+										<textarea
+											value={query}
+											onChange={(e) => setQuery(e.target.value)}
+											onKeyDown={(e) => {
+												if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+													handleExecute();
+												}
+											}}
+											placeholder="SELECT * FROM users LIMIT 10;"
+											className="w-full h-32 p-2 font-mono text-sm border rounded bg-background"
+										/>
 										<div className="flex items-center justify-between">
 											<span className="text-xs text-muted-foreground">
 												Press Cmd/Ctrl + Enter to execute

@@ -3,8 +3,8 @@ import { Check, X } from "lucide-react";
 import Link from "next/link";
 
 import { AuthLink } from "@/components/shared/auth-link";
-import { Badge } from "@/lib/components/badge";
-import { Button } from "@/lib/components/button";
+
+import { Button, Tag } from "@meetploy/storybook";
 
 const comparisonData = [
 	{
@@ -113,9 +113,7 @@ export function Comparison() {
 		<section className="w-full py-12 md:py-24 lg:py-32 bg-background">
 			<div className="container px-4 md:px-6 max-w-5xl mx-auto">
 				<div className="text-center mb-12">
-					<Badge variant="outline" className="mb-4">
-						Compare platforms
-					</Badge>
+					<Tag className="mb-4">Compare platforms</Tag>
 					<h2 className="text-3xl font-bold tracking-tight mb-2 text-foreground">
 						Find the perfect fit
 					</h2>

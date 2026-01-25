@@ -4,27 +4,26 @@ import { Trash2, Plus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Badge } from "@/lib/components/badge";
-import { Button } from "@/lib/components/button";
-import { Checkbox } from "@/lib/components/checkbox";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Button,
+	Checkbox,
 	Dialog,
 	DialogContent,
 	DialogDescription,
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
-} from "@/lib/components/dialog";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import {
+	Input,
+	Label,
 	Tabs,
 	TabsContent,
 	TabsList,
 	TabsTrigger,
-} from "@/lib/components/tabs";
-import { Textarea } from "@/lib/components/textarea";
-import { useApi } from "@/lib/fetch-client";
+	Tag,
+	Textarea,
+} from "@meetploy/storybook";
 
 interface EnvironmentVariable {
 	id: string;
@@ -331,11 +330,11 @@ export function EnvironmentVariablesSettings({
 						<div className="flex-1 space-y-1">
 							<div className="flex items-center gap-2">
 								<code className="text-sm font-mono">{variable.key}</code>
-								<Badge
-									variant={variable.kind === "secret" ? "default" : "secondary"}
+								<Tag
+									variant={variable.kind === "secret" ? "purple" : "default"}
 								>
 									{variable.kind}
-								</Badge>
+								</Tag>
 							</div>
 							<div className="flex items-center gap-2">
 								{variable.kind === "secret" ? (

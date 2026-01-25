@@ -1,6 +1,5 @@
 "use client";
 
-import { formatDistanceToNow } from "date-fns";
 import {
 	Github,
 	GitCommit,
@@ -12,21 +11,33 @@ import {
 	Users,
 	Eye,
 	BarChart3,
+	Plus,
+	Layers,
+	Check,
+	X,
 } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 
-import { Alert, AlertDescription, AlertTitle } from "@/lib/components/alert";
-import { Button } from "@/lib/components/button";
+import { CreateDeploymentDialog } from "@/components/dashboard/create-deployment-dialog";
+import { useAppConfig } from "@/lib/config";
+import { useApi } from "@/lib/fetch-client";
+import { getStatusDisplay } from "@/lib/status-utils";
+
 import {
+	Alert,
+	AlertDescription,
+	AlertTitle,
+	Button,
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import { useAppConfig } from "@/lib/config";
-import { useApi } from "@/lib/fetch-client";
-import { getStatusDisplay } from "@/lib/status-utils";
+	GlassContainer,
+	Tag,
+	Time,
+} from "@meetploy/storybook";
 
 import type { Project, Repository } from "@/lib/types";
 
@@ -63,6 +74,7 @@ export function DashboardContent({
 }: DashboardContentProps) {
 	const api = useApi();
 	const config = useAppConfig();
+	const [isCreateDeploymentOpen, setIsCreateDeploymentOpen] = useState(false);
 
 	const repositoryId = project?.repositoryId;
 	const deploymentUrl = project?.deploymentUrl;
@@ -109,7 +121,7 @@ export function DashboardContent({
 
 	const installationDeleted = installationData?.installation?.deleted ?? false;
 
-	const { data: deploymentsData } = api.useQuery(
+	const { data: deploymentsData, refetch: refetchDeployments } = api.useQuery(
 		"get",
 		"/deployments",
 		{
@@ -164,11 +176,7 @@ export function DashboardContent({
 
 	const deployments = deploymentsData?.deployments ?? initialDeployments ?? [];
 	const lastDeployment = deployments[0];
-	const lastBuildTime = lastDeployment
-		? formatDistanceToNow(new Date(lastDeployment.createdAt), {
-				addSuffix: true,
-			})
-		: "Never";
+	const lastBuildTime = lastDeployment?.createdAt || null;
 	const lastBuildStatus = lastDeployment?.status || "N/A";
 
 	const currentDeployment = project?.latestDeploymentId
@@ -178,32 +186,90 @@ export function DashboardContent({
 
 	const isProduction = currentDeployment?.id === project?.latestDeploymentId;
 
+	const quickActions = [
+		{
+			icon: Plus,
+			label: "Create Deployment",
+			onClick: () => setIsCreateDeploymentOpen(true),
+		},
+		...(fullDeploymentUrl
+			? [
+					{
+						icon: ExternalLink,
+						label: "Visit Site",
+						href: fullDeploymentUrl,
+						external: true,
+					},
+				]
+			: []),
+		...(repository?.url
+			? [
+					{
+						icon: Github,
+						label: "View Repository",
+						href: repository.url,
+						external: true,
+					},
+				]
+			: []),
+		{
+			icon: Layers,
+			label: "View All Deployments",
+			href: `/dashboard/${orgId}/${projectId}/deployments`,
+		},
+		{
+			icon: Settings,
+			label: "Project Settings",
+			href: `/dashboard/${orgId}/${projectId}/settings`,
+		},
+	];
+
 	return (
 		<div className="flex flex-col">
-			<div className="flex-1 space-y-4 pt-6">
-				<div className="flex flex-col md:flex-row items-center justify-between space-y-2">
-					<div>
-						<h1 className="text-3xl font-bold tracking-tight">Dashboard</h1>
-						<p className="text-sm text-muted-foreground mt-1">
-							Manage your projects and connected repositories
-						</p>
-					</div>
-					<div className="flex items-center space-x-2">
-						{fullDeploymentUrl && (
-							<Button asChild>
-								<a
-									href={fullDeploymentUrl}
-									target="_blank"
-									rel="noopener noreferrer"
-								>
-									<ExternalLink className="mr-2 h-4 w-4" />
-									Visit Site
-								</a>
-							</Button>
-						)}
-					</div>
-				</div>
+			<CreateDeploymentDialog
+				isOpen={isCreateDeploymentOpen}
+				setIsOpen={setIsCreateDeploymentOpen}
+				projectId={projectId}
+				onDeploymentCreated={() => {
+					refetchDeployments();
+				}}
+			/>
 
+			{/* Dashboard Header */}
+			<div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8 pt-6">
+				<div>
+					<h1 className="text-3xl font-bold dark:text-white text-gray-900 mb-1">
+						Dashboard
+					</h1>
+					<p className="text-muted-foreground">
+						Manage your projects and connected repositories
+					</p>
+				</div>
+				<div className="flex items-center gap-3">
+					<Button
+						variant="outline"
+						onClick={() => setIsCreateDeploymentOpen(true)}
+					>
+						<Plus className="h-4 w-4 mr-2" />
+						Create Deployment
+					</Button>
+					{fullDeploymentUrl && (
+						<Button asChild>
+							<a
+								href={fullDeploymentUrl}
+								target="_blank"
+								rel="noopener noreferrer"
+							>
+								<ExternalLink className="mr-2 h-4 w-4" />
+								Visit Site
+							</a>
+						</Button>
+					)}
+				</div>
+			</div>
+
+			{/* Alerts */}
+			<div className="space-y-4 mb-6">
 				{!repositoryId && (
 					<Alert>
 						<AlertTriangle className="h-4 w-4" />
@@ -216,10 +282,10 @@ export function DashboardContent({
 				)}
 
 				{repositoryId && hasInstallation === false && (
-					<Card className="border-yellow-500 bg-yellow-50 dark:bg-yellow-950">
+					<Card className="border-yellow-500/50 dark:bg-yellow-950/20 bg-yellow-50/50">
 						<CardHeader>
-							<CardTitle className="flex items-center gap-2">
-								<AlertTriangle className="h-5 w-5 text-yellow-600" />
+							<CardTitle className="flex items-center gap-2 text-yellow-600 dark:text-yellow-400">
+								<AlertTriangle className="h-5 w-5" />
 								GitHub App Installation Required
 							</CardTitle>
 							<CardDescription className="text-yellow-800 dark:text-yellow-200">
@@ -291,352 +357,417 @@ export function DashboardContent({
 						</AlertDescription>
 					</Alert>
 				)}
+			</div>
 
-				<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 min-w-0">
-					<Card className="min-w-0 overflow-hidden">
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">Live URLs</CardTitle>
-							<ExternalLink className="text-muted-foreground h-4 w-4 flex-shrink-0" />
-						</CardHeader>
-						<CardContent className="min-w-0">
-							{fullDeploymentUrl || verifiedCustomDomain ? (
-								<div className="space-y-2 min-w-0">
-									{fullDeploymentUrl && (
-										<a
-											href={fullDeploymentUrl}
-											target="_blank"
-											rel="noopener noreferrer"
-											className="text-blue-600 hover:underline break-words block"
-										>
-											{fullDeploymentUrl}
-										</a>
-									)}
-									{verifiedCustomDomain && (
-										<a
-											href={`${protocol}://${verifiedCustomDomain.domain}`}
-											target="_blank"
-											rel="noopener noreferrer"
-											className="text-blue-600 hover:underline break-all block"
-										>
-											{protocol}://{verifiedCustomDomain.domain}
-										</a>
-									)}
-								</div>
-							) : (
-								<p className="text-muted-foreground text-sm">
-									No deployment URL available
-								</p>
-							)}
-						</CardContent>
-					</Card>
-
-					<Card
-						className={`min-w-0 overflow-hidden ${
-							isProduction
-								? "border-green-500/30 bg-green-50/50 dark:bg-green-950/20"
-								: ""
-						}`}
-					>
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium flex items-center gap-2">
-								Current Deployment
-								{isProduction && (
-									<span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200">
-										Production
-									</span>
-								)}
-							</CardTitle>
-							<GitBranch className="text-muted-foreground h-4 w-4 flex-shrink-0" />
-						</CardHeader>
-						<CardContent className="min-w-0">
-							{currentDeployment ? (
-								<div className="space-y-2 min-w-0 overflow-hidden">
-									<div className="flex items-center gap-2 min-w-0">
-										<GitBranch className="h-3 w-3 text-muted-foreground flex-shrink-0" />
-										<span className="text-sm font-medium truncate">
-											{currentDeployment.branch}
-										</span>
-										{deploymentUrl && (
-											<a
-												href={`${protocol}://${deploymentUrl}---${currentDeployment.sanitizedBranch}.${config.customDomain}`}
-												target="_blank"
-												rel="noopener noreferrer"
-												className="text-muted-foreground hover:text-blue-600 transition-colors flex-shrink-0"
-												title="View branch deployment"
-											>
-												<ExternalLink className="h-3 w-3" />
-											</a>
-										)}
-									</div>
-									<div className="flex items-center gap-2 min-w-0">
-										<GitCommit className="h-3 w-3 text-muted-foreground flex-shrink-0" />
-										{repository?.url ? (
-											<a
-												href={`${repository.url}/commit/${currentDeployment.commitSha}`}
-												target="_blank"
-												rel="noopener noreferrer"
-												className="text-sm font-mono text-blue-600 hover:underline flex-shrink-0"
-											>
-												{currentDeployment.commitSha.substring(0, 7)}
-											</a>
-										) : (
-											<span className="text-sm font-mono text-muted-foreground flex-shrink-0">
-												{currentDeployment.commitSha.substring(0, 7)}
-											</span>
-										)}
-										{deploymentUrl && (
-											<a
-												href={`${protocol}://${deploymentUrl}--${currentDeployment.commitSha.substring(0, 7)}.${config.customDomain}`}
-												target="_blank"
-												rel="noopener noreferrer"
-												className="text-muted-foreground hover:text-blue-600 transition-colors flex-shrink-0"
-												title="View SHA preview deployment"
-											>
-												<ExternalLink className="h-3 w-3" />
-											</a>
-										)}
-									</div>
-									{currentDeployment.commitMessage && (
-										<p
-											className="text-xs text-muted-foreground truncate w-full"
-											title={currentDeployment.commitMessage}
-										>
-											{currentDeployment.commitMessage}
-										</p>
-									)}
-								</div>
-							) : (
-								<p className="text-muted-foreground text-sm">
-									No deployments yet
-								</p>
-							)}
-						</CardContent>
-					</Card>
-
-					<Card className="min-w-0 overflow-hidden">
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">Last Build</CardTitle>
-							<GitCommit className="text-muted-foreground h-4 w-4 flex-shrink-0" />
-						</CardHeader>
-						<CardContent className="min-w-0">
-							<div className="text-2xl font-bold">
-								{lastDeployment
-									? (() => {
-											const statusDisplay = getStatusDisplay(lastBuildStatus);
-											return (
-												<span className={statusDisplay.color}>
-													{statusDisplay.icon} {statusDisplay.label}
-												</span>
-											);
-										})()
-									: "Never"}
-							</div>
-							<p className="text-muted-foreground text-xs">
-								{lastDeployment ? lastBuildTime : "No builds yet"}
-							</p>
-						</CardContent>
-					</Card>
-				</div>
-
-				<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 min-w-0">
-					<Card className="min-w-0 overflow-hidden">
-						<CardHeader>
-							<CardTitle>Quick Actions</CardTitle>
-							<CardDescription>Get started with Ploy</CardDescription>
-						</CardHeader>
-						<CardContent className="space-y-2 min-w-0">
-							{fullDeploymentUrl && (
-								<Button
-									asChild
-									variant="outline"
-									className="w-full justify-start"
-								>
+			{/* Dashboard Grid */}
+			<div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+				{/* Row 1 - Status Cards */}
+				<Card className="h-48 flex flex-col">
+					<CardHeader>
+						<CardTitle>Live URLs</CardTitle>
+						<Button variant="ghost" size="icon" asChild>
+							<a
+								href={fullDeploymentUrl || "#"}
+								target="_blank"
+								rel="noopener noreferrer"
+							>
+								<ExternalLink className="h-4 w-4" />
+							</a>
+						</Button>
+					</CardHeader>
+					<CardContent className="flex-1 flex items-center">
+						{fullDeploymentUrl || verifiedCustomDomain ? (
+							<div className="space-y-2">
+								{fullDeploymentUrl && (
 									<a
 										href={fullDeploymentUrl}
 										target="_blank"
 										rel="noopener noreferrer"
+										className="text-blue-500 hover:text-blue-400 transition-colors text-sm break-all block"
 									>
-										<ExternalLink className="mr-2 h-4 w-4" />
-										Visit Site
+										{fullDeploymentUrl}
 									</a>
-								</Button>
-							)}
-							{repository?.url && (
-								<Button
-									asChild
-									variant="outline"
-									className="w-full justify-start"
-								>
+								)}
+								{verifiedCustomDomain && (
 									<a
-										href={repository.url}
+										href={`${protocol}://${verifiedCustomDomain.domain}`}
 										target="_blank"
 										rel="noopener noreferrer"
+										className="text-blue-500 hover:text-blue-400 transition-colors text-sm break-all block"
 									>
-										<Github className="mr-2 h-4 w-4" />
-										View Repository
+										{protocol}://{verifiedCustomDomain.domain}
 									</a>
-								</Button>
-							)}
-							<Button
-								asChild
-								variant="outline"
-								className="w-full justify-start"
-							>
-								<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
-									<GitCommit className="mr-2 h-4 w-4" />
-									View All Deployments
-								</Link>
-							</Button>
-							<Button
-								asChild
-								variant="outline"
-								className="w-full justify-start"
-							>
-								<Link href={`/dashboard/${orgId}/${projectId}/settings`}>
-									<Settings className="mr-2 h-4 w-4" />
-									Project Settings
-								</Link>
-							</Button>
-						</CardContent>
-					</Card>
+								)}
+							</div>
+						) : (
+							<p className="text-muted-foreground text-sm">
+								No deployment URL available
+							</p>
+						)}
+					</CardContent>
+				</Card>
 
-					<Card className="min-w-0 overflow-hidden">
-						<CardHeader>
-							<CardTitle>Recent Deployments</CardTitle>
+				<Card className="h-48 flex flex-col">
+					<CardHeader>
+						<div className="flex items-center gap-3">
+							<CardTitle>Current Deployment</CardTitle>
+							{isProduction && <Tag variant="success">Production</Tag>}
+						</div>
+						<Button variant="ghost" size="icon" asChild>
+							<Link
+								href={`/dashboard/${orgId}/${projectId}/deployments/${currentDeployment?.id || ""}`}
+							>
+								<GitBranch className="h-4 w-4" />
+							</Link>
+						</Button>
+					</CardHeader>
+					<CardContent className="flex-1">
+						{currentDeployment ? (
+							<div className="space-y-3">
+								<div className="flex items-center gap-2 text-sm">
+									<GitBranch className="w-4 h-4 text-muted-foreground" />
+									<span className="dark:text-white text-gray-900 font-medium">
+										{currentDeployment.branch}
+									</span>
+									{deploymentUrl && (
+										<a
+											href={`${protocol}://${deploymentUrl}---${currentDeployment.sanitizedBranch}.${config.customDomain}`}
+											target="_blank"
+											rel="noopener noreferrer"
+											className="text-muted-foreground hover:text-blue-500 transition-colors"
+										>
+											<ExternalLink className="w-3 h-3" />
+										</a>
+									)}
+								</div>
+
+								<div className="flex items-center gap-2 text-sm">
+									<GitCommit className="w-4 h-4 text-muted-foreground" />
+									{repository?.url ? (
+										<a
+											href={`${repository.url}/commit/${currentDeployment.commitSha}`}
+											target="_blank"
+											rel="noopener noreferrer"
+											className="text-teal-500 font-mono hover:underline"
+										>
+											{currentDeployment.commitSha.substring(0, 7)}
+										</a>
+									) : (
+										<span className="text-muted-foreground font-mono">
+											{currentDeployment.commitSha.substring(0, 7)}
+										</span>
+									)}
+									{deploymentUrl && (
+										<a
+											href={`${protocol}://${deploymentUrl}--${currentDeployment.commitSha.substring(0, 7)}.${config.customDomain}`}
+											target="_blank"
+											rel="noopener noreferrer"
+											className="text-muted-foreground hover:text-blue-500 transition-colors"
+										>
+											<ExternalLink className="w-3 h-3" />
+										</a>
+									)}
+								</div>
+
+								{currentDeployment.commitMessage && (
+									<p
+										className="text-sm text-muted-foreground line-clamp-2"
+										title={currentDeployment.commitMessage}
+									>
+										{currentDeployment.commitMessage}
+									</p>
+								)}
+							</div>
+						) : (
+							<p className="text-muted-foreground text-sm">
+								No deployments yet
+							</p>
+						)}
+					</CardContent>
+				</Card>
+
+				<Card className="h-48 flex flex-col">
+					<CardHeader>
+						<CardTitle>Last Build</CardTitle>
+						<Button variant="ghost" size="icon" asChild>
+							<Link href={`/dashboard/${orgId}/${projectId}/deployments`}>
+								<Settings className="h-4 w-4" />
+							</Link>
+						</Button>
+					</CardHeader>
+					<CardContent className="flex-1 flex flex-col justify-center">
+						{lastDeployment ? (
+							<>
+								<div className="flex items-center gap-3 mb-2">
+									<div
+										className={`w-8 h-8 rounded-full flex items-center justify-center ${
+											lastBuildStatus === "success"
+												? "bg-green-500/20"
+												: lastBuildStatus === "failed"
+													? "bg-red-500/20"
+													: "bg-yellow-500/20"
+										}`}
+									>
+										{lastBuildStatus === "success" ? (
+											<Check className="w-5 h-5 text-green-500" />
+										) : lastBuildStatus === "failed" ? (
+											<X className="w-5 h-5 text-red-500" />
+										) : (
+											<Activity className="w-5 h-5 text-yellow-500" />
+										)}
+									</div>
+									<span
+										className={`text-xl font-bold ${
+											lastBuildStatus === "success"
+												? "text-green-500"
+												: lastBuildStatus === "failed"
+													? "text-red-500"
+													: "text-yellow-500"
+										}`}
+									>
+										{getStatusDisplay(lastBuildStatus).label}
+									</span>
+								</div>
+								{lastBuildTime && (
+									<Time
+										timestamp={lastBuildTime}
+										className="text-sm text-muted-foreground pl-11"
+									/>
+								)}
+							</>
+						) : (
+							<p className="text-muted-foreground text-sm">No builds yet</p>
+						)}
+					</CardContent>
+				</Card>
+
+				{/* Row 2 - Quick Actions and Recent Deployments */}
+				<Card>
+					<CardHeader>
+						<div>
+							<CardTitle className="text-lg">Quick Actions</CardTitle>
+							<CardDescription>Get started with Ploy</CardDescription>
+						</div>
+					</CardHeader>
+					<CardContent className="space-y-3">
+						{quickActions.map((action, index) => {
+							const ActionIcon = action.icon;
+							const content = (
+								<GlassContainer
+									rounded="lg"
+									shadow="sm"
+									className="group cursor-pointer hover:dark:bg-white/[0.05] hover:bg-black/[0.02] transition-colors"
+								>
+									<div className="flex items-center gap-3 px-4 py-3">
+										<ActionIcon className="w-4 h-4 text-muted-foreground group-hover:text-foreground transition-colors" />
+										<span className="text-sm text-muted-foreground group-hover:text-foreground transition-colors">
+											{action.label}
+										</span>
+									</div>
+								</GlassContainer>
+							);
+
+							if (action.onClick) {
+								return (
+									<button
+										key={index}
+										onClick={action.onClick}
+										className="w-full text-left"
+									>
+										{content}
+									</button>
+								);
+							}
+
+							if (action.external) {
+								return (
+									<a
+										key={index}
+										href={action.href}
+										target="_blank"
+										rel="noopener noreferrer"
+										className="block"
+									>
+										{content}
+									</a>
+								);
+							}
+
+							return (
+								<Link key={index} href={action.href || "#"} className="block">
+									{content}
+								</Link>
+							);
+						})}
+					</CardContent>
+				</Card>
+
+				<Card className="lg:col-span-2">
+					<CardHeader>
+						<div>
+							<CardTitle className="text-lg">Recent Deployments</CardTitle>
 							<CardDescription>
 								Latest builds from your connected repository
 							</CardDescription>
-						</CardHeader>
-						<CardContent className="min-w-0">
-							{deployments.length === 0 ? (
-								<div className="flex items-center justify-center h-32 text-muted-foreground">
-									No deployments yet
-								</div>
-							) : (
-								<div className="space-y-3">
-									{deployments.map((deployment) => {
-										const statusDisplay = getStatusDisplay(deployment.status);
-										const isCurrent =
-											deployment.id === project?.latestDeploymentId;
-										return (
-											<Link
-												key={deployment.id}
-												href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
-												className={`block rounded-lg border p-3 transition-colors hover:bg-accent ${
-													isCurrent
-														? "bg-green-50/50 dark:bg-green-950/20 border-green-500/30"
-														: "bg-card"
-												}`}
+						</div>
+					</CardHeader>
+					<CardContent>
+						{deployments.length === 0 ? (
+							<div className="flex items-center justify-center h-32 text-muted-foreground">
+								No deployments yet
+							</div>
+						) : (
+							<div className="space-y-4">
+								{deployments.map((deployment) => {
+									const statusDisplay = getStatusDisplay(deployment.status);
+									const isCurrent =
+										deployment.id === project?.latestDeploymentId;
+
+									return (
+										<Link
+											key={deployment.id}
+											href={`/dashboard/${orgId}/${projectId}/deployments/${deployment.id}`}
+											className="block"
+										>
+											<GlassContainer
+												rounded="xl"
+												shadow="sm"
+												className="p-4 hover:dark:bg-white/[0.03] hover:bg-black/[0.01] transition-colors"
 											>
-												<div className="space-y-2 min-w-0 overflow-hidden w-full">
-													<div className="flex items-center justify-between gap-2 min-w-0">
-														<div className="flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
-															<span
-																className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold flex-shrink-0 ${statusDisplay.color}`}
+												<div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+													<div className="space-y-2 flex-1 min-w-0">
+														<div className="flex flex-wrap items-center gap-2">
+															<Tag
+																icon={
+																	deployment.status === "success" ? (
+																		<Check />
+																	) : deployment.status === "failed" ? (
+																		<X />
+																	) : undefined
+																}
+																variant={
+																	deployment.status === "success"
+																		? "success"
+																		: deployment.status === "failed"
+																			? "error"
+																			: "default"
+																}
 															>
-																<span>{statusDisplay.icon}</span>
 																{statusDisplay.label}
-															</span>
+															</Tag>
+
 															{isCurrent && (
-																<span
-																	className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold flex-shrink-0 ${getStatusDisplay("success").color}`}
-																>
-																	Production
-																</span>
+																<Tag variant="success">Production</Tag>
 															)}
-															<span className="text-xs text-muted-foreground truncate">
+
+															<span className="text-sm text-muted-foreground font-mono">
 																{deployment.branch}
 															</span>
-															<span className="text-xs font-mono text-muted-foreground flex-shrink-0">
+
+															<span className="text-sm text-muted-foreground font-mono">
 																{deployment.commitSha.substring(0, 7)}
 															</span>
-															{deployment.prNumber && deployment.repository && (
-																<span className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 flex-shrink-0">
+
+															{deployment.prNumber && (
+																<Tag variant="purple">
 																	PR #{deployment.prNumber}
-																</span>
+																</Tag>
 															)}
 														</div>
-														<span className="text-xs text-muted-foreground whitespace-nowrap flex-shrink-0">
-															{formatDistanceToNow(
-																new Date(deployment.createdAt),
-																{ addSuffix: true },
-															)}
-														</span>
+
+														{deployment.commitMessage && (
+															<p
+																className="text-sm text-muted-foreground line-clamp-1"
+																title={deployment.commitMessage}
+															>
+																{deployment.commitMessage}
+															</p>
+														)}
 													</div>
-													{deployment.commitMessage && (
-														<p
-															className="text-xs text-muted-foreground truncate w-full"
-															title={deployment.commitMessage}
-														>
-															{deployment.commitMessage}
-														</p>
-													)}
+
+													<Time
+														timestamp={deployment.createdAt}
+														className="text-xs text-muted-foreground whitespace-nowrap pt-1"
+													/>
 												</div>
-											</Link>
+											</GlassContainer>
+										</Link>
+									);
+								})}
+							</div>
+						)}
+					</CardContent>
+				</Card>
+
+				{/* Row 3 - Analytics */}
+				<Card className="lg:col-span-3">
+					<CardHeader>
+						<div>
+							<div className="flex items-center gap-2 mb-1">
+								<BarChart3 className="w-5 h-5 text-muted-foreground" />
+								<CardTitle className="text-lg">Analytics Overview</CardTitle>
+							</div>
+							<CardDescription>Last 24 hours</CardDescription>
+						</div>
+					</CardHeader>
+					<CardContent>
+						{analyticsLoading ? (
+							<div className="flex items-center justify-center h-32 text-muted-foreground">
+								Loading...
+							</div>
+						) : (
+							<div className="space-y-8">
+								<div className="grid grid-cols-3 gap-4">
+									{[
+										{
+											icon: Activity,
+											label: "Requests",
+											value:
+												analyticsSummary?.totalRequests?.toLocaleString() ||
+												"0",
+										},
+										{
+											icon: Users,
+											label: "Visitors",
+											value:
+												analyticsSummary?.uniqueVisitors?.toLocaleString() ||
+												"0",
+										},
+										{
+											icon: Eye,
+											label: "Pageviews",
+											value:
+												analyticsSummary?.pageviews?.toLocaleString() || "0",
+										},
+									].map((metric, index) => {
+										const MetricIcon = metric.icon;
+										return (
+											<div
+												key={index}
+												className="flex flex-col items-center justify-center text-center"
+											>
+												<MetricIcon className="w-5 h-5 mb-3 text-muted-foreground" />
+												<div className="text-3xl font-bold dark:text-white text-gray-900 mb-1">
+													{metric.value}
+												</div>
+												<div className="text-xs text-muted-foreground uppercase tracking-wider">
+													{metric.label}
+												</div>
+											</div>
 										);
 									})}
 								</div>
-							)}
-						</CardContent>
-					</Card>
 
-					<Card className="min-w-0 overflow-hidden">
-						<CardHeader>
-							<CardTitle className="flex items-center gap-2">
-								<BarChart3 className="h-5 w-5" />
-								Analytics Overview
-							</CardTitle>
-							<CardDescription>Last 24 hours</CardDescription>
-						</CardHeader>
-						<CardContent className="min-w-0">
-							{analyticsLoading ? (
-								<div className="flex items-center justify-center h-32 text-muted-foreground">
-									Loading...
-								</div>
-							) : (
-								<div className="space-y-4">
-									<div className="grid grid-cols-3 gap-4">
-										<div className="text-center">
-											<div className="flex items-center justify-center mb-1">
-												<Activity className="h-4 w-4 text-muted-foreground" />
-											</div>
-											<p className="text-2xl font-bold">
-												{analyticsSummary?.totalRequests?.toLocaleString() ||
-													"0"}
-											</p>
-											<p className="text-xs text-muted-foreground">Requests</p>
-										</div>
-										<div className="text-center">
-											<div className="flex items-center justify-center mb-1">
-												<Users className="h-4 w-4 text-blue-500" />
-											</div>
-											<p className="text-2xl font-bold">
-												{analyticsSummary?.uniqueVisitors?.toLocaleString() ||
-													"0"}
-											</p>
-											<p className="text-xs text-muted-foreground">Visitors</p>
-										</div>
-										<div className="text-center">
-											<div className="flex items-center justify-center mb-1">
-												<Eye className="h-4 w-4 text-green-500" />
-											</div>
-											<p className="text-2xl font-bold">
-												{analyticsSummary?.pageviews?.toLocaleString() || "0"}
-											</p>
-											<p className="text-xs text-muted-foreground">Pageviews</p>
-										</div>
-									</div>
-									<Button asChild variant="outline" className="w-full">
-										<Link href={`/dashboard/${orgId}/${projectId}/analytics`}>
-											<BarChart3 className="mr-2 h-4 w-4" />
-											View Analytics
-										</Link>
-									</Button>
-								</div>
-							)}
-						</CardContent>
-					</Card>
-				</div>
+								<Button asChild variant="outline" className="w-full">
+									<Link href={`/dashboard/${orgId}/${projectId}/analytics`}>
+										<BarChart3 className="mr-2 h-4 w-4" />
+										View Analytics
+									</Link>
+								</Button>
+							</div>
+						)}
+					</CardContent>
+				</Card>
 			</div>
 		</div>
 	);

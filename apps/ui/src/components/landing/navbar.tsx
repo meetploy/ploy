@@ -4,18 +4,19 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { AuthLink } from "@/components/shared/auth-link";
-import { Button } from "@/lib/components/button";
+import { useAppConfig } from "@/lib/config";
+import Logo from "@/lib/icons/Logo";
+import { cn } from "@/lib/utils";
+
 import {
+	Button,
 	NavigationMenu,
 	NavigationMenuContent,
 	NavigationMenuItem,
 	NavigationMenuLink,
 	NavigationMenuList,
 	NavigationMenuTrigger,
-} from "@/lib/components/navigation-menu";
-import { useAppConfig } from "@/lib/config";
-import Logo from "@/lib/icons/Logo";
-import { cn } from "@/lib/utils";
+} from "@meetploy/storybook";
 
 import { ThemeToggle } from "./theme-toggle";
 

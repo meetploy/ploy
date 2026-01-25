@@ -8,12 +8,9 @@ import {
 	XCircle,
 } from "lucide-react";
 
-import {
-	Card,
-	CardContent,
-	CardHeader,
-	CardTitle,
-} from "@/lib/components/card";
+import { GlassContainer } from "@meetploy/storybook";
+
+import type { LucideIcon } from "lucide-react";
 
 interface QueueMetrics {
 	pending: number;
@@ -28,87 +25,89 @@ interface QueueMetricsCardsProps {
 	isLoading: boolean;
 }
 
+function StatusCard({
+	title,
+	count,
+	icon: Icon,
+	iconColor,
+	isLoading,
+}: {
+	title: string;
+	count: number;
+	icon: LucideIcon;
+	iconColor: string;
+	isLoading: boolean;
+}) {
+	return (
+		<GlassContainer
+			rounded="xl"
+			shadow="sm"
+			className="p-5 flex flex-col justify-between h-full"
+		>
+			<div className="flex justify-between items-start mb-4">
+				<span className="text-sm font-medium dark:text-gray-400 text-gray-600">
+					{title}
+				</span>
+				<div
+					className={`flex items-center justify-center w-8 h-8 rounded-lg dark:bg-white/[0.06] bg-black/[0.04] backdrop-blur-sm ${iconColor}`}
+				>
+					<Icon className="w-4 h-4" />
+				</div>
+			</div>
+			<div className="mt-auto">
+				{isLoading ? (
+					<Loader2 className="h-6 w-6 animate-spin dark:text-gray-400 text-gray-500" />
+				) : (
+					<span className="text-3xl font-semibold dark:text-white text-gray-900 tracking-tight">
+						{count}
+					</span>
+				)}
+			</div>
+		</GlassContainer>
+	);
+}
+
 export function QueueMetricsCards({
 	metrics,
 	isLoading,
 }: QueueMetricsCardsProps) {
 	return (
-		<div className="grid gap-4 md:grid-cols-5">
-			<Card>
-				<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-					<CardTitle className="text-sm font-medium">Pending</CardTitle>
-					<Clock className="h-4 w-4 text-muted-foreground" />
-				</CardHeader>
-				<CardContent>
-					<div className="text-2xl font-bold">
-						{isLoading ? (
-							<Loader2 className="h-5 w-5 animate-spin" />
-						) : (
-							(metrics?.pending ?? 0)
-						)}
-					</div>
-				</CardContent>
-			</Card>
-			<Card>
-				<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-					<CardTitle className="text-sm font-medium">Processing</CardTitle>
-					<Loader2 className="h-4 w-4 text-muted-foreground" />
-				</CardHeader>
-				<CardContent>
-					<div className="text-2xl font-bold">
-						{isLoading ? (
-							<Loader2 className="h-5 w-5 animate-spin" />
-						) : (
-							(metrics?.processing ?? 0)
-						)}
-					</div>
-				</CardContent>
-			</Card>
-			<Card>
-				<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-					<CardTitle className="text-sm font-medium">Acknowledged</CardTitle>
-					<CheckCircle2 className="h-4 w-4 text-green-500" />
-				</CardHeader>
-				<CardContent>
-					<div className="text-2xl font-bold">
-						{isLoading ? (
-							<Loader2 className="h-5 w-5 animate-spin" />
-						) : (
-							(metrics?.acknowledged ?? 0)
-						)}
-					</div>
-				</CardContent>
-			</Card>
-			<Card>
-				<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-					<CardTitle className="text-sm font-medium">Failed</CardTitle>
-					<XCircle className="h-4 w-4 text-red-500" />
-				</CardHeader>
-				<CardContent>
-					<div className="text-2xl font-bold">
-						{isLoading ? (
-							<Loader2 className="h-5 w-5 animate-spin" />
-						) : (
-							(metrics?.failed ?? 0)
-						)}
-					</div>
-				</CardContent>
-			</Card>
-			<Card>
-				<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-					<CardTitle className="text-sm font-medium">Dead Letter</CardTitle>
-					<MailWarning className="h-4 w-4 text-orange-500" />
-				</CardHeader>
-				<CardContent>
-					<div className="text-2xl font-bold">
-						{isLoading ? (
-							<Loader2 className="h-5 w-5 animate-spin" />
-						) : (
-							(metrics?.deadLetter ?? 0)
-						)}
-					</div>
-				</CardContent>
-			</Card>
+		<div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
+			<StatusCard
+				title="Pending"
+				count={metrics?.pending ?? 0}
+				icon={Clock}
+				iconColor="dark:text-gray-400 text-gray-500"
+				isLoading={isLoading}
+			/>
+			<StatusCard
+				title="Processing"
+				count={metrics?.processing ?? 0}
+				icon={Loader2}
+				iconColor="dark:text-blue-400 text-blue-500"
+				isLoading={isLoading}
+			/>
+			<StatusCard
+				title="Acknowledged"
+				count={metrics?.acknowledged ?? 0}
+				icon={CheckCircle2}
+				iconColor="dark:text-green-400 text-green-500"
+				isLoading={isLoading}
+			/>
+			<StatusCard
+				title="Failed"
+				count={metrics?.failed ?? 0}
+				icon={XCircle}
+				iconColor="dark:text-red-400 text-red-500"
+				isLoading={isLoading}
+			/>
+			<StatusCard
+				title="Dead Letter"
+				count={metrics?.deadLetter ?? 0}
+				icon={MailWarning}
+				iconColor="dark:text-orange-400 text-orange-500"
+				isLoading={isLoading}
+			/>
 		</div>
 	);
 }

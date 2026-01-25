@@ -1,41 +1,38 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { createLLMGateway } from "@llmgateway/ai-sdk-provider";
+import { stepCountIs, streamText, tool } from "ai";
 import { HTTPException } from "hono/http-exception";
-import OpenAI from "openai";
+import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 
 import { db, InternalUsageKind, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	createMcpTools,
-	listProjectsTool,
-	getProjectDetailsTool,
-	listDeploymentsTool,
-	getDeploymentLogsTool,
-	getAnalyticsTool,
-	getLiveLogsTool,
-	getRequestLogsTool,
+	listProjectsInput,
+	getProjectDetailsInput,
+	listDeploymentsInput,
+	getDeploymentLogsInput,
+	getAnalyticsInput,
+	getLiveLogsInput,
+	getRequestLogsInput,
+	createDeploymentInput,
 } from "@meetploy/mcp";
 
 import type { ServerTypes } from "@/vars.js";
-import type {
-	ChatCompletionMessageParam,
-	ChatCompletionTool,
-} from "openai/resources/chat/completions";
 
 export const agent = new OpenAPIHono<ServerTypes>();
 
-// Lazy-initialize OpenAI client to avoid errors during build/codegen
-// Uses LLM Gateway as the API endpoint
-let openaiClient: OpenAI | null = null;
+// Lazy-initialize LLM Gateway provider
+let llmGateway: ReturnType<typeof createLLMGateway> | null = null;
 
-function getOpenAI(): OpenAI {
-	if (!openaiClient) {
-		openaiClient = new OpenAI({
-			apiKey: process.env.LLM_GATEWAY_API_KEY,
-			baseURL: "https://api.llmgateway.io/v1",
+function getLLMGateway() {
+	if (!llmGateway) {
+		llmGateway = createLLMGateway({
+			apiKey: process.env.LLM_GATEWAY_API_KEY!,
 		});
 	}
-	return openaiClient;
+	return llmGateway;
 }
 
 // System prompt for the AI agent
@@ -45,7 +42,7 @@ function getSystemPrompt(organizationId: string): string {
 IMPORTANT: The user is currently viewing organization ID: ${organizationId}
 Always use this organization ID when calling tools that require an organizationId parameter. Do not ask the user for their organization ID.
 
-You have access to the following tools to query the Ploy platform:
+You have access to the following tools to query and interact with the Ploy platform:
 - list_projects: List all projects in an organization
 - get_project_details: Get detailed information about a specific project
 - list_deployments: List deployments for a project or organization
@@ -53,6 +50,19 @@ You have access to the following tools to query the Ploy platform:
 - get_analytics: Get analytics and metrics
 - get_live_logs: Get runtime console logs from deployed applications
 - get_request_logs: Get HTTP request logs
+- create_deployment: Create a new deployment for a project from a git reference (commit SHA, branch, tag, or GitHub URL)
+
+CRITICAL - LOG QUERY GUIDELINES:
+When querying logs (get_deployment_logs, get_live_logs, get_request_logs), you MUST:
+1. ALWAYS set a low limit (10-20 rows) to prevent running expensive queries
+2. Use specific filters to narrow down results:
+   - For live logs: filter by level (error, warn) and use short timeRange (5m, 30m)
+   - For deployment logs: filter by level (error, warning) when looking for issues
+   - For request logs: use short timeRange (5m, 30m) initially
+3. Start with the most restrictive query first, then expand if needed
+4. When troubleshooting errors, start by filtering for level="error" with limit=15
+5. NEVER query logs without a limit - always specify limit=10 to limit=20
+6. If the user asks about "all logs" or doesn't specify filters, still use limit=15 and ask if they need more
 
 When users ask questions:
 1. Use the appropriate tools to fetch data
@@ -64,103 +74,59 @@ When users ask questions:
 Always be helpful and proactive in suggesting relevant information the user might want to know.`;
 }
 
-// Convert our tool definitions to OpenAI format
-function toOpenAITool(tool: {
-	name: string;
-	description: string;
-	inputSchema: z.ZodType;
-}): ChatCompletionTool {
+// Create AI SDK tools from MCP tools context
+function createAITools(mcpTools: ReturnType<typeof createMcpTools>) {
 	return {
-		type: "function",
-		function: {
-			name: tool.name,
-			description: tool.description,
-			parameters: zodToJsonSchema(tool.inputSchema),
-		},
+		list_projects: tool({
+			description:
+				"List all projects in an organization. Use this to see what projects exist, their status, deployment URLs, and basic information.",
+			inputSchema: listProjectsInput,
+			execute: async (args) => await mcpTools.listProjects(args),
+		}),
+		get_project_details: tool({
+			description:
+				"Get detailed information about a specific project including its configuration, latest deployment, repository info, and settings.",
+			inputSchema: getProjectDetailsInput,
+			execute: async (args) => await mcpTools.getProjectDetails(args),
+		}),
+		list_deployments: tool({
+			description:
+				"List deployments for a project or organization. Shows deployment status, commit info, URLs, and timing information.",
+			inputSchema: listDeploymentsInput,
+			execute: async (args) => await mcpTools.listDeployments(args),
+		}),
+		get_deployment_logs: tool({
+			description:
+				"Get build/deployment logs for a specific deployment. Useful for troubleshooting failed deployments or understanding build processes.",
+			inputSchema: getDeploymentLogsInput,
+			execute: async (args) => await mcpTools.getDeploymentLogs(args),
+		}),
+		get_analytics: tool({
+			description:
+				"Get analytics and metrics for an organization or project. Includes deployment counts, success rates, request counts, and error rates.",
+			inputSchema: getAnalyticsInput,
+			execute: async (args) => await mcpTools.getAnalytics(args),
+		}),
+		get_live_logs: tool({
+			description:
+				"Get runtime console logs from deployed applications. Shows console.log, console.error, etc. output from running code.",
+			inputSchema: getLiveLogsInput,
+			execute: async (args) => await mcpTools.getLiveLogs(args),
+		}),
+		get_request_logs: tool({
+			description:
+				"Get HTTP request logs for a project. Shows incoming requests, response codes, timing, and client information.",
+			inputSchema: getRequestLogsInput,
+			execute: async (args) => await mcpTools.getRequestLogs(args),
+		}),
+		create_deployment: tool({
+			description:
+				"Create a new deployment for a project from a git reference. Accepts a commit SHA (full or short), branch name, tag name, or GitHub URL. The ref will be resolved to the underlying commit and a new build will be triggered.",
+			inputSchema: createDeploymentInput,
+			execute: async (args) => await mcpTools.createDeployment(args),
+		}),
 	};
 }
-
-// Simple Zod to JSON Schema converter for our use case
-function zodToJsonSchema(schema: z.ZodType): Record<string, unknown> {
-	// Handle ZodObject
-	if (schema instanceof z.ZodObject) {
-		const shape = schema.shape;
-		const properties: Record<string, unknown> = {};
-		const required: string[] = [];
-
-		for (const [key, value] of Object.entries(shape)) {
-			const zodValue = value as z.ZodType;
-			properties[key] = zodToJsonSchema(zodValue);
-
-			// Check if required (not optional)
-			if (
-				!(zodValue instanceof z.ZodOptional) &&
-				!(zodValue instanceof z.ZodDefault)
-			) {
-				required.push(key);
-			}
-		}
-
-		return {
-			type: "object",
-			properties,
-			required: required.length > 0 ? required : undefined,
-		};
-	}
-
-	// Handle ZodOptional
-	if (schema instanceof z.ZodOptional) {
-		return zodToJsonSchema(schema.unwrap());
-	}
-
-	// Handle ZodDefault
-	if (schema instanceof z.ZodDefault) {
-		return zodToJsonSchema(schema._def.innerType);
-	}
-
-	// Handle ZodString
-	if (schema instanceof z.ZodString) {
-		const result: Record<string, unknown> = { type: "string" };
-		if (schema.description) {
-			result.description = schema.description;
-		}
-		return result;
-	}
-
-	// Handle ZodNumber
-	if (schema instanceof z.ZodNumber) {
-		const result: Record<string, unknown> = { type: "number" };
-		if (schema.description) {
-			result.description = schema.description;
-		}
-		return result;
-	}
-
-	// Handle ZodEnum
-	if (schema instanceof z.ZodEnum) {
-		const result: Record<string, unknown> = {
-			type: "string",
-			enum: schema.options,
-		};
-		if (schema.description) {
-			result.description = schema.description;
-		}
-		return result;
-	}
-
-	// Fallback
-	return { type: "string" };
-}
-
-const openAITools: ChatCompletionTool[] = [
-	toOpenAITool(listProjectsTool),
-	toOpenAITool(getProjectDetailsTool),
-	toOpenAITool(listDeploymentsTool),
-	toOpenAITool(getDeploymentLogsTool),
-	toOpenAITool(getAnalyticsTool),
-	toOpenAITool(getLiveLogsTool),
-	toOpenAITool(getRequestLogsTool),
-];
 
 const chatRequestSchema = z.object({
 	message: z.string().min(1).max(2000),
@@ -182,7 +148,7 @@ const chatResponseSchema = z.object({
 		.array(
 			z.object({
 				name: z.string(),
-				arguments: z.record(z.unknown()),
+				arguments: z.record(z.string(), z.unknown()),
 				result: z.unknown(),
 			}),
 		)
@@ -213,6 +179,7 @@ const chatRoute = createRoute({
 	},
 });
 
+// Non-streaming endpoint for backwards compatibility
 agent.openapi(chatRoute, async (c) => {
 	const user = c.get("user");
 	if (!user) {
@@ -238,21 +205,21 @@ agent.openapi(chatRoute, async (c) => {
 		});
 	}
 
-	// Create MCP tools context
+	// Create MCP tools context and AI SDK tools
 	const mcpTools = createMcpTools({
 		userId: user.id,
 		organizationIds: orgIds,
 		db,
 	});
+	const tools = createAITools(mcpTools);
 
 	// Build conversation messages
-	const messages: ChatCompletionMessageParam[] = [
-		{ role: "system", content: getSystemPrompt(organizationId) },
+	const messages = [
 		...conversationHistory.map((msg) => ({
 			role: msg.role as "user" | "assistant",
 			content: msg.content,
 		})),
-		{ role: "user", content: message },
+		{ role: "user" as const, content: message },
 	];
 
 	const toolCallResults: Array<{
@@ -261,133 +228,41 @@ agent.openapi(chatRoute, async (c) => {
 		result: unknown;
 	}> = [];
 
-	// Track total token usage across all LLM calls
-	let totalInputTokens = 0;
-	let totalOutputTokens = 0;
-
 	try {
-		let response = await getOpenAI().chat.completions.create({
-			model: "gpt-5.2",
+		// Use streamText with stopWhen for agentic loop
+		const result = await streamText({
+			model: getLLMGateway()("gpt-5.2"),
+			system: getSystemPrompt(organizationId),
 			messages,
-			tools: openAITools,
-			tool_choice: "auto",
+			tools,
+			stopWhen: stepCountIs(10), // Allow up to 10 tool call rounds
+			onStepFinish: (step) => {
+				// Collect tool calls from each step
+				if (step.toolCalls) {
+					for (const tc of step.toolCalls) {
+						const toolResult = step.toolResults?.find(
+							(tr) => tr.toolCallId === tc.toolCallId,
+						);
+						toolCallResults.push({
+							name: tc.toolName,
+							arguments: tc.input as Record<string, unknown>,
+							result: toolResult?.output,
+						});
+					}
+				}
+			},
 		});
 
-		// Accumulate token usage
-		totalInputTokens += response.usage?.prompt_tokens ?? 0;
-		totalOutputTokens += response.usage?.completion_tokens ?? 0;
-
-		let assistantMessage = response.choices[0].message;
-
-		// Handle tool calls in a loop
-		while (
-			assistantMessage.tool_calls &&
-			assistantMessage.tool_calls.length > 0
-		) {
-			logger.info("AI agent tool calls", {
-				toolCalls: assistantMessage.tool_calls.map((tc) => {
-					if ("function" in tc) {
-						return tc.function.name;
-					}
-					return "unknown";
-				}),
-			});
-
-			// Add assistant message with tool calls
-			// Note: content can be null when there are tool_calls, but some APIs require a string
-			messages.push({
-				...assistantMessage,
-				content: assistantMessage.content ?? "",
-			});
-
-			// Execute each tool call
-			for (const toolCall of assistantMessage.tool_calls) {
-				if (!("function" in toolCall)) {
-					continue;
-				}
-
-				const toolName = toolCall.function.name;
-				const toolArgs = JSON.parse(toolCall.function.arguments);
-
-				logger.info("Executing tool", { toolName, toolArgs });
-
-				let result: unknown;
-				try {
-					switch (toolName) {
-						case "list_projects":
-							result = await mcpTools.listProjects(toolArgs);
-							break;
-						case "get_project_details":
-							result = await mcpTools.getProjectDetails(toolArgs);
-							break;
-						case "list_deployments":
-							result = await mcpTools.listDeployments(toolArgs);
-							break;
-						case "get_deployment_logs":
-							result = await mcpTools.getDeploymentLogs(toolArgs);
-							break;
-						case "get_analytics":
-							result = await mcpTools.getAnalytics(toolArgs);
-							break;
-						case "get_live_logs":
-							result = await mcpTools.getLiveLogs(toolArgs);
-							break;
-						case "get_request_logs":
-							result = await mcpTools.getRequestLogs(toolArgs);
-							break;
-						default:
-							result = { error: `Unknown tool: ${toolName}` };
-					}
-				} catch (error) {
-					logger.error(
-						"Tool execution error",
-						error instanceof Error ? error : new Error(String(error)),
-					);
-					result = {
-						error:
-							error instanceof Error ? error.message : "Tool execution failed",
-					};
-				}
-
-				toolCallResults.push({
-					name: toolName,
-					arguments: toolArgs,
-					result,
-				});
-
-				// Add tool result to messages
-				messages.push({
-					role: "tool",
-					tool_call_id: toolCall.id,
-					content: JSON.stringify(result),
-				});
-			}
-
-			// Get next response
-			response = await getOpenAI().chat.completions.create({
-				model: "gpt-5.2",
-				messages,
-				tools: openAITools,
-				tool_choice: "auto",
-			});
-
-			// Accumulate token usage
-			totalInputTokens += response.usage?.prompt_tokens ?? 0;
-			totalOutputTokens += response.usage?.completion_tokens ?? 0;
-
-			assistantMessage = response.choices[0].message;
-		}
-
-		const finalResponse =
-			assistantMessage.content ||
-			"I apologize, but I couldn't generate a response.";
+		// Consume the full response
+		const finalResponse = await result.text;
+		const usage = await result.usage;
 
 		logger.info("AI agent response generated", {
 			userId: user.id,
 			organizationId,
 			toolCallCount: toolCallResults.length,
-			totalInputTokens,
-			totalOutputTokens,
+			totalInputTokens: usage.inputTokens,
+			totalOutputTokens: usage.outputTokens,
 		});
 
 		// Log AI usage for billing
@@ -398,8 +273,8 @@ agent.openapi(chatRoute, async (c) => {
 				userId: user.id,
 				kind: InternalUsageKind.AGENT_CHAT,
 				model: "gpt-5.2",
-				inputTokens: totalInputTokens,
-				outputTokens: totalOutputTokens,
+				inputTokens: usage.inputTokens,
+				outputTokens: usage.outputTokens,
 				metadata: {
 					toolCallCount: toolCallResults.length,
 					toolsUsed: toolCallResults.map((tc) => tc.name),
@@ -413,7 +288,8 @@ agent.openapi(chatRoute, async (c) => {
 		}
 
 		return c.json({
-			response: finalResponse,
+			response:
+				finalResponse || "I apologize, but I couldn't generate a response.",
 			toolCalls: toolCallResults.length > 0 ? toolCallResults : undefined,
 		});
 	} catch (error) {
@@ -425,6 +301,188 @@ agent.openapi(chatRoute, async (c) => {
 			message: "Failed to process AI request",
 		});
 	}
+});
+
+// Streaming chat endpoint using Server-Sent Events
+const streamChatRoute = createRoute({
+	method: "post",
+	path: "/chat/stream",
+	request: {
+		body: {
+			content: {
+				"application/json": {
+					schema: chatRequestSchema,
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			description: "SSE stream of AI agent events",
+		},
+	},
+});
+
+agent.openapi(streamChatRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { message, organizationId, conversationHistory } = c.req.valid("json");
+
+	// Verify user has access to this organization
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: {
+			userId: user.id,
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	if (!orgIds.includes(organizationId)) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	return streamSSE(c, async (stream) => {
+		// Create MCP tools context and AI SDK tools
+		const mcpTools = createMcpTools({
+			userId: user.id,
+			organizationIds: orgIds,
+			db,
+		});
+		const tools = createAITools(mcpTools);
+
+		// Build conversation messages
+		const messages = [
+			...conversationHistory.map((msg) => ({
+				role: msg.role as "user" | "assistant",
+				content: msg.content,
+			})),
+			{ role: "user" as const, content: message },
+		];
+
+		const toolCallResults: Array<{
+			name: string;
+			arguments: Record<string, unknown>;
+			result: unknown;
+			round: number;
+		}> = [];
+
+		let roundNumber = 0;
+
+		try {
+			// Use streamText with stopWhen for agentic loop
+			const result = await streamText({
+				model: getLLMGateway()("gpt-5.2"),
+				system: getSystemPrompt(organizationId),
+				messages,
+				tools,
+				stopWhen: stepCountIs(10), // Allow up to 10 tool call rounds
+				onStepFinish: async (step) => {
+					// Stream tool calls as they complete
+					if (step.toolCalls && step.toolCalls.length > 0) {
+						roundNumber++;
+
+						logger.info("AI agent tool calls (streaming)", {
+							round: roundNumber,
+							toolCalls: step.toolCalls.map((tc) => tc.toolName),
+						});
+
+						for (const tc of step.toolCalls) {
+							const toolResult = step.toolResults?.find(
+								(tr) => tr.toolCallId === tc.toolCallId,
+							);
+
+							const toolCallResult = {
+								name: tc.toolName,
+								arguments: tc.input as Record<string, unknown>,
+								result: toolResult?.output,
+								round: roundNumber,
+							};
+
+							toolCallResults.push(toolCallResult);
+
+							// Stream the tool call result immediately
+							await stream.writeSSE({
+								event: "tool_call",
+								data: JSON.stringify(toolCallResult),
+							});
+						}
+					}
+				},
+			});
+
+			// Consume the full response
+			const finalResponse = await result.text;
+			const usage = await result.usage;
+
+			logger.info("AI agent response generated (streaming)", {
+				userId: user.id,
+				organizationId,
+				toolCallCount: toolCallResults.length,
+				totalInputTokens: usage.inputTokens,
+				totalOutputTokens: usage.outputTokens,
+			});
+
+			// Log AI usage for billing
+			try {
+				await db.insert(tables.internalUsageLog).values({
+					organizationId,
+					projectId: null,
+					userId: user.id,
+					kind: InternalUsageKind.AGENT_CHAT,
+					model: "gpt-5.2",
+					inputTokens: usage.inputTokens,
+					outputTokens: usage.outputTokens,
+					metadata: {
+						toolCallCount: toolCallResults.length,
+						toolsUsed: toolCallResults.map((tc) => tc.name),
+					},
+				});
+			} catch (logError) {
+				logger.warn("Failed to log AI agent usage (streaming)", {
+					organizationId,
+					error:
+						logError instanceof Error ? logError.message : String(logError),
+				});
+			}
+
+			// Stream the final response
+			await stream.writeSSE({
+				event: "response",
+				data: JSON.stringify({
+					response:
+						finalResponse || "I apologize, but I couldn't generate a response.",
+				}),
+			});
+
+			// Signal completion
+			await stream.writeSSE({
+				event: "done",
+				data: JSON.stringify({ success: true }),
+			});
+		} catch (error) {
+			logger.error(
+				"AI agent error (streaming)",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+
+			await stream.writeSSE({
+				event: "error",
+				data: JSON.stringify({
+					error:
+						error instanceof Error
+							? error.message
+							: "Failed to process request",
+				}),
+			});
+		}
+	});
 });
 
 export default agent;

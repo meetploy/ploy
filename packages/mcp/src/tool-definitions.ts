@@ -52,8 +52,10 @@ export const getDeploymentLogsInput = z.object({
 	limit: z
 		.number()
 		.optional()
-		.default(100)
-		.describe("Maximum number of logs to return"),
+		.default(20)
+		.describe(
+			"Maximum number of logs to return (keep low to avoid expensive queries)",
+		),
 });
 
 export const getAnalyticsInput = z.object({
@@ -74,7 +76,9 @@ export const getLiveLogsInput = z.object({
 	level: z
 		.enum(["log", "warn", "error", "info", "debug"])
 		.optional()
-		.describe("Filter by log level"),
+		.describe(
+			"Filter by log level (recommended: filter by 'error' or 'warn' first)",
+		),
 	timeRange: z
 		.enum([
 			"30s",
@@ -90,13 +94,15 @@ export const getLiveLogsInput = z.object({
 			"30d",
 		])
 		.optional()
-		.default("1h")
-		.describe("Time range for logs"),
+		.default("30m")
+		.describe("Time range for logs (start with shorter ranges like 5m or 30m)"),
 	limit: z
 		.number()
 		.optional()
-		.default(100)
-		.describe("Maximum number of logs to return"),
+		.default(20)
+		.describe(
+			"Maximum number of logs to return (keep low to avoid expensive queries)",
+		),
 });
 
 export const getRequestLogsInput = z.object({
@@ -117,13 +123,24 @@ export const getRequestLogsInput = z.object({
 			"30d",
 		])
 		.optional()
-		.default("1h")
-		.describe("Time range for logs"),
+		.default("30m")
+		.describe("Time range for logs (start with shorter ranges like 5m or 30m)"),
 	limit: z
 		.number()
 		.optional()
-		.default(100)
-		.describe("Maximum number of logs to return"),
+		.default(20)
+		.describe(
+			"Maximum number of logs to return (keep low to avoid expensive queries)",
+		),
+});
+
+export const createDeploymentInput = z.object({
+	projectId: z.string().describe("The project ID to deploy"),
+	ref: z
+		.string()
+		.describe(
+			"Git reference to deploy: commit SHA (full or short), branch name, tag name, or GitHub URL",
+		),
 });
 
 // Tool definitions for MCP
@@ -176,6 +193,13 @@ export const getRequestLogsTool = {
 	inputSchema: getRequestLogsInput,
 };
 
+export const createDeploymentTool = {
+	name: "create_deployment",
+	description:
+		"Create a new deployment for a project from a git reference. Accepts a commit SHA (full or short), branch name, tag name, or GitHub URL. The ref will be resolved to the underlying commit and a new build will be triggered.",
+	inputSchema: createDeploymentInput,
+};
+
 // Export all tools as an array
 export const allTools = [
 	listProjectsTool,
@@ -185,6 +209,7 @@ export const allTools = [
 	getAnalyticsTool,
 	getLiveLogsTool,
 	getRequestLogsTool,
+	createDeploymentTool,
 ];
 
 // Type exports
@@ -195,3 +220,4 @@ export type GetDeploymentLogsInput = z.infer<typeof getDeploymentLogsInput>;
 export type GetAnalyticsInput = z.infer<typeof getAnalyticsInput>;
 export type GetLiveLogsInput = z.infer<typeof getLiveLogsInput>;
 export type GetRequestLogsInput = z.infer<typeof getRequestLogsInput>;
+export type CreateDeploymentInput = z.infer<typeof createDeploymentInput>;

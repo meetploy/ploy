@@ -1,4 +1,6 @@
 {
+	"branches": ["main"],
+	"tagFormat": "@meetploy/emulator@${version}",
 	"extends": "semantic-release-monorepo",
 	"plugins": [
 		"@semantic-release/commit-analyzer",
@@ -6,10 +8,9 @@
 		[
 			"@semantic-release/exec",
 			{
-				"prepareCmd": "npm pkg set version=${nextRelease.version} && echo '//registry.npmjs.org/:_authToken='$NPM_TOKEN > $HOME/.npmrc",
-				"publishCmd": "npm publish --access public"
+				"prepareCmd": "npm pkg set version=${nextRelease.version}",
+				"publishCmd": "npm publish --provenance --access public"
 			}
-		],
-		"@semantic-release/github"
+		]
 	]
 }

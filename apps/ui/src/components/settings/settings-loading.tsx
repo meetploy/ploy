@@ -1,4 +1,4 @@
-import { Skeleton } from "@/lib/components/skeleton";
+import { Skeleton } from "@meetploy/storybook";
 
 export function SettingsLoading() {
 	return (

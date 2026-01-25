@@ -4,7 +4,7 @@ import { join } from "path";
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
 
-import { DeploymentLogLevel } from "@meetploy/db";
+import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	getAddDevDependencyCommand,
@@ -12,6 +12,14 @@ import {
 	isPnpmWorkspace,
 	type PackageManagerName,
 } from "@meetploy/tools";
+
+import {
+	getCompatibilityFlags,
+	getCompatibilityDate,
+	DEFAULT_COMPATIBILITY_FLAGS,
+	DEFAULT_COMPATIBILITY_DATE,
+	type PloyConfig,
+} from "./ploy-config.js";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
@@ -23,29 +31,39 @@ export interface BuildNuxtOptions {
 	customBuildCommand?: string;
 	environmentVariables?: Record<string, string>;
 	deploymentId?: string;
+	ployConfig?: PloyConfig | null;
 }
 
 export async function setupNuxtProject(
 	options: BuildNuxtOptions,
 	nuxtConfigFile: string,
 ): Promise<void> {
-	const { workingDir, projectDir, packageManager, deploymentId } = options;
+	const { workingDir, projectDir, packageManager, deploymentId, ployConfig } =
+		options;
 
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Detected Nuxt project: ${nuxtConfigFile}`,
 		);
 	}
+
+	// Get compatibility flags and date from config or use defaults
+	const compatibilityFlags = ployConfig
+		? getCompatibilityFlags(ployConfig)
+		: DEFAULT_COMPATIBILITY_FLAGS;
+	const compatibilityDate = ployConfig
+		? getCompatibilityDate(ployConfig)
+		: DEFAULT_COMPATIBILITY_DATE;
 
 	// Create wrangler.json for Nuxt (Nitro outputs to .output/server/)
 	const wranglerConfig = `{
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "nuxt-app",
 	"main": ".output/server/index.mjs",
-	"compatibility_flags": ["nodejs_compat"],
-	"compatibility_date": "2025-04-02",
+	"compatibility_flags": ${JSON.stringify(compatibilityFlags)},
+	"compatibility_date": "${compatibilityDate}",
 	"assets": {
 		"binding": "ASSETS",
 		"directory": ".output/public"
@@ -62,55 +80,71 @@ export async function setupNuxtProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			"Created wrangler.json for Nuxt",
 		);
 	}
 
-	const isWorkspace =
-		packageManager.name === "pnpm" && (await isPnpmWorkspace(projectDir));
-	if (isWorkspace) {
-		logger.debug("Detected pnpm workspace");
+	// Check if wrangler is already installed
+	const wranglerPath = join(projectDir, "node_modules", "wrangler");
+	let wranglerInstalled = false;
+	try {
+		await access(wranglerPath);
+		wranglerInstalled = true;
+		logger.info("wrangler already installed, skipping add");
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				"wrangler already installed, skipping add",
+			);
+		}
+	} catch {
+		// wrangler not installed, need to add it
 	}
 
-	const addCommand = getAddDevDependencyCommand(
-		packageManager.name as PackageManagerName,
-		["wrangler@4.53.0"],
-		isWorkspace,
-	);
+	if (!wranglerInstalled) {
+		const isWorkspace =
+			packageManager.name === "pnpm" && (await isPnpmWorkspace(projectDir));
+		if (isWorkspace) {
+			logger.debug("Detected pnpm workspace");
+		}
 
-	if (deploymentId) {
-		await addLogEntry(
-			deploymentId,
-			DeploymentLogLevel.INFO,
-			"Adding wrangler...",
+		const addCommand = getAddDevDependencyCommand(
+			packageManager.name as PackageManagerName,
+			["wrangler@4.53.0"],
+			isWorkspace,
 		);
-	}
 
-	logger.info("Adding wrangler", {
-		packageManager: packageManager.name,
-		isWorkspace,
-	});
+		if (deploymentId) {
+			await addLogEntry(deploymentId, BuildLogLevel.INFO, "Adding wrangler...");
+		}
 
-	const addStartTime = Date.now();
-	const addResult = await execStream(addCommand, {
-		cwd: projectDir,
-		deploymentId,
-		command: addCommand,
-	});
+		logger.info("Adding wrangler", {
+			packageManager: packageManager.name,
+			isWorkspace,
+		});
 
-	if (addResult.exitCode !== 0) {
-		throw new Error(`Failed to add wrangler: ${addResult.stderr}`);
-	}
-
-	const addDuration = Date.now() - addStartTime;
-	if (deploymentId) {
-		await addLogEntry(
+		const addStartTime = Date.now();
+		const addResult = await execStream(addCommand, {
+			cwd: projectDir,
 			deploymentId,
-			DeploymentLogLevel.INFO,
-			`wrangler added in ${addDuration}ms`,
-			addCommand,
-		);
+			command: addCommand,
+		});
+
+		if (addResult.exitCode !== 0) {
+			throw new Error(`Failed to add wrangler: ${addResult.stderr}`);
+		}
+
+		const addDuration = Date.now() - addStartTime;
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`wrangler added in ${addDuration}ms`,
+				addCommand,
+			);
+		}
 	}
 }
 
@@ -134,7 +168,7 @@ export async function buildNuxtProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			customBuildCommand
 				? `Running custom build command: ${customBuildCommand}...`
 				: "Running nuxt build...",
@@ -175,7 +209,7 @@ export async function buildNuxtProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`${customBuildCommand ? "Custom build" : "Nuxt build"} completed in ${nuxtBuildDuration}ms`,
 			nuxtBuildCommand,
 		);
@@ -196,7 +230,7 @@ export async function buildNuxtProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`.output directory size: ${sizeOutput}`,
 				duCommand,
 			);
@@ -211,7 +245,7 @@ export async function buildNuxtProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			"Running wrangler build to bundle worker...",
 		);
 	}
@@ -241,7 +275,7 @@ export async function buildNuxtProject(
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Wrangler build completed in ${wranglerBuildDuration}ms`,
 			wranglerBuildCommand,
 		);
@@ -264,7 +298,7 @@ export async function buildNuxtProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`dist directory size: ${distSizeOutput}`,
 				distDuCommand,
 			);
@@ -283,7 +317,7 @@ export async function buildNuxtProject(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
 			);
 		}
@@ -302,7 +336,7 @@ export async function buildNuxtProject(
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
-					DeploymentLogLevel.INFO,
+					BuildLogLevel.INFO,
 					`dist/assets directory contains ${assetsContents.length} items`,
 				);
 			}

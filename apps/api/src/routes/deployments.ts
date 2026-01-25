@@ -15,8 +15,10 @@ import {
 	sql,
 	tables,
 } from "@meetploy/db";
+import { formatUnifiedLogMessage } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
+import type { UnifiedLogMessage } from "@meetploy/shared";
 
 export const deployments = new OpenAPIHono<ServerTypes>();
 
@@ -202,7 +204,7 @@ const rollbackDeploymentRoute = createRoute({
 	},
 });
 
-const deploymentLogSchema = z.object({
+const buildLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
 	level: z.enum(["info", "error", "warning"]),
@@ -227,7 +229,7 @@ const getDeploymentLogsRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
-						logs: z.array(deploymentLogSchema),
+						logs: z.array(buildLogSchema),
 						total: z.number(),
 						limit: z.number(),
 						offset: z.number(),
@@ -244,7 +246,7 @@ const liveLogSchema = z.object({
 	createdAt: z.string(),
 	requestUrl: z.string(),
 	level: z.enum(["log", "warn", "error", "info", "debug"]),
-	message: z.any(),
+	message: z.string(),
 	timestamp: z.string(),
 });
 
@@ -795,9 +797,9 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	}
 
 	// Fetch logs
-	const logs = await db.query.deploymentLog.findMany({
+	const logs = await db.query.buildLog.findMany({
 		where: { deploymentId: { eq: deploymentId } },
-		orderBy: (deploymentLog, { asc }) => [asc(deploymentLog.id)],
+		orderBy: (buildLog, { asc }) => [asc(buildLog.id)],
 		limit,
 		offset,
 	});
@@ -805,15 +807,15 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	// Get total count
 	const [countResult] = await db
 		.select({ count: sql<number>`count(*)` })
-		.from(tables.deploymentLog)
-		.where(eq(tables.deploymentLog.deploymentId, deploymentId));
+		.from(tables.buildLog)
+		.where(eq(tables.buildLog.deploymentId, deploymentId));
 
 	return c.json({
 		logs: logs.map((log) => ({
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
 			level: log.level,
-			message: log.message,
+			message: formatUnifiedLogMessage(log.message as UnifiedLogMessage),
 			command: log.command,
 		})),
 		total: Number(countResult?.count || 0),
@@ -882,7 +884,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 			createdAt: log.createdAt.toISOString(),
 			requestUrl: log.requestUrl,
 			level: log.level,
-			message: log.message,
+			message: formatUnifiedLogMessage(log.message as UnifiedLogMessage),
 			timestamp: log.timestamp.toISOString(),
 		})),
 		total: Number(countResult?.count || 0),

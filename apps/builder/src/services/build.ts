@@ -7,14 +7,9 @@ import { detectPackageManager } from "@/utils/lockfile-detector.js";
 import { logBuildToolVersions } from "@/utils/log-build-tool-versions.js";
 import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
-import {
-	db,
-	DeploymentLogLevel,
-	eq,
-	getGitHubToken,
-	tables,
-} from "@meetploy/db";
+import { db, BuildLogLevel, eq, getGitHubToken, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { detectMonorepo } from "@meetploy/tools";
 
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
 import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
@@ -60,6 +55,8 @@ export interface BuildFromDirectoryOptions {
 	installDir?: string;
 	/** The directory to run the build command in (for monorepos with buildCommandInInstallBase) */
 	buildCommandDir?: string;
+	/** Optional ploy config for build settings like compatibility flags */
+	ployConfig?: PloyConfig | null;
 }
 
 /**
@@ -79,6 +76,7 @@ export async function buildFromDirectory(
 		deploymentId,
 		installDir: customInstallDir,
 		buildCommandDir: customBuildCommandDir,
+		ployConfig,
 	} = options;
 
 	const isDynamic = projectKind === "dynamic";
@@ -108,7 +106,7 @@ export async function buildFromDirectory(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Installing dependencies with ${packageManager.name}...`,
 			);
 		}
@@ -135,7 +133,7 @@ export async function buildFromDirectory(
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
-				DeploymentLogLevel.INFO,
+				BuildLogLevel.INFO,
 				`Dependencies installed in ${installDuration}ms`,
 				packageManager.installCommand,
 			);
@@ -152,6 +150,7 @@ export async function buildFromDirectory(
 			customOutDir,
 			environmentVariables,
 			deploymentId,
+			ployConfig,
 		});
 
 		return buildResult;
@@ -179,6 +178,7 @@ interface RunBuildOptions {
 	customOutDir?: string;
 	environmentVariables?: Record<string, string>;
 	deploymentId?: string;
+	ployConfig?: PloyConfig | null;
 }
 
 /**
@@ -196,6 +196,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 		customOutDir,
 		environmentVariables,
 		deploymentId,
+		ployConfig,
 	} = options;
 
 	// Track which project type we detected for the build phase
@@ -219,6 +220,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 				customBuildCommand,
 				environmentVariables,
 				deploymentId,
+				ployConfig,
 			});
 		} else {
 			// Not a Next.js project, check for Nuxt
@@ -235,6 +237,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 						customBuildCommand,
 						environmentVariables,
 						deploymentId,
+						ployConfig,
 					},
 					nuxtConfigFile,
 				);
@@ -253,6 +256,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 							customBuildCommand,
 							environmentVariables,
 							deploymentId,
+							ployConfig,
 						},
 						simpleWorkerEntrypoint,
 					);
@@ -278,6 +282,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 				customBuildCommand,
 				environmentVariables,
 				deploymentId,
+				ployConfig,
 			},
 			nextConfigFile,
 		);
@@ -292,6 +297,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 			customBuildCommand,
 			environmentVariables,
 			deploymentId,
+			ployConfig,
 		});
 	} else if (isDynamic && isSimpleWorker) {
 		outputDir = await buildSimpleWorker({
@@ -302,6 +308,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 			customBuildCommand,
 			environmentVariables,
 			deploymentId,
+			ployConfig,
 		});
 	} else {
 		outputDir = await buildStaticProject({
@@ -324,7 +331,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 	if (deploymentId) {
 		await addLogEntry(
 			deploymentId,
-			DeploymentLogLevel.INFO,
+			BuildLogLevel.INFO,
 			`Working directory contains ${workingDirContents.length} items: ${workingDirContents.join(", ")}`,
 		);
 	}
@@ -468,6 +475,41 @@ export async function buildProject(
 		// Read ploy.yaml from the cloned repository
 		const ployConfig = await readPloyConfigFromDirectory(projectDir);
 
+		// Detect if this is a monorepo before trying to detect project type
+		const monorepoInfo = await detectMonorepo(projectDir);
+
+		if (monorepoInfo.isMonorepo) {
+			logger.info("Detected monorepo", {
+				type: monorepoInfo.type,
+				indicators: monorepoInfo.indicators,
+			});
+
+			// Check if a base directory is configured (from project settings or ploy.yaml)
+			const hasBaseConfigured = baseDirectory || basePath || ployConfig?.base;
+
+			if (!hasBaseConfigured) {
+				const indicatorsList = monorepoInfo.indicators.join(", ");
+				const warningMessage = `Monorepo detected (found: ${indicatorsList}). If your build fails, you may need to configure which project to build by either:
+1. Setting the base directory in project settings, or
+2. Adding a 'base' field in ploy.yaml (e.g., base: apps/my-app)
+
+For more information, see: https://docs.meetploy.com/configuration#monorepo`;
+
+				logger.warn("Monorepo detected but no base directory configured", {
+					type: monorepoInfo.type,
+					indicators: monorepoInfo.indicators,
+				});
+
+				if (deploymentId) {
+					await addLogEntry(
+						deploymentId,
+						BuildLogLevel.WARNING,
+						warningMessage,
+					);
+				}
+			}
+		}
+
 		// Apply ploy.yaml settings (override passed parameters)
 		let effectiveProjectKind = projectKind || "static";
 		let effectiveBuildCommand = customBuildCommand;
@@ -530,6 +572,7 @@ export async function buildProject(
 			deploymentId,
 			installDir: effectiveInstallDir,
 			buildCommandDir: effectiveBuildCommandDir,
+			ployConfig,
 		});
 
 		if (!result.success) {

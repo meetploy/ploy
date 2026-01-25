@@ -19,6 +19,42 @@ export interface PloyConfig {
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
 	workflow?: Record<string, string>;
+	compatibility_flags?: string[];
+	compatibility_date?: string;
+}
+
+/**
+ * Default compatibility flags for worker builds.
+ */
+export const DEFAULT_COMPATIBILITY_FLAGS = ["nodejs_compat_v2"];
+
+/**
+ * Default compatibility date for worker builds.
+ */
+export const DEFAULT_COMPATIBILITY_DATE = "2025-04-02";
+
+/**
+ * Returns the compatibility flags to use, merging defaults with config-specified flags.
+ * Config flags are appended to the default flags.
+ */
+export function getCompatibilityFlags(config: PloyConfig): string[] {
+	if (!config.compatibility_flags || config.compatibility_flags.length === 0) {
+		return DEFAULT_COMPATIBILITY_FLAGS;
+	}
+	// Merge defaults with config flags, deduplicating
+	const allFlags = [
+		...DEFAULT_COMPATIBILITY_FLAGS,
+		...config.compatibility_flags,
+	];
+	return [...new Set(allFlags)];
+}
+
+/**
+ * Returns the compatibility date to use.
+ * Uses config-specified date if provided, otherwise returns the default.
+ */
+export function getCompatibilityDate(config: PloyConfig): string {
+	return config.compatibility_date || DEFAULT_COMPATIBILITY_DATE;
 }
 
 export interface PloyConfigValidationOptions {
@@ -178,6 +214,37 @@ export function validatePloyConfig(
 
 	if (config.monorepo !== undefined && typeof config.monorepo !== "boolean") {
 		throw new Error(`'monorepo' in ${configFile} must be a boolean`);
+	}
+
+	// Validate compatibility_flags
+	if (config.compatibility_flags !== undefined) {
+		if (!Array.isArray(config.compatibility_flags)) {
+			throw new Error(
+				`'compatibility_flags' in ${configFile} must be an array of strings`,
+			);
+		}
+		for (const flag of config.compatibility_flags) {
+			if (typeof flag !== "string") {
+				throw new Error(
+					`'compatibility_flags' in ${configFile} must contain only strings`,
+				);
+			}
+		}
+	}
+
+	// Validate compatibility_date
+	if (config.compatibility_date !== undefined) {
+		if (typeof config.compatibility_date !== "string") {
+			throw new Error(
+				`'compatibility_date' in ${configFile} must be a string in YYYY-MM-DD format`,
+			);
+		}
+		// Validate date format (YYYY-MM-DD)
+		if (!/^\d{4}-\d{2}-\d{2}$/.test(config.compatibility_date)) {
+			throw new Error(
+				`'compatibility_date' in ${configFile} must be in YYYY-MM-DD format (e.g., 2025-04-02)`,
+			);
+		}
 	}
 
 	return validatedConfig;

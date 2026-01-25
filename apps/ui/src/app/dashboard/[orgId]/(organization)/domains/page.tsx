@@ -16,16 +16,16 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Badge } from "@/lib/components/badge";
-import { Button } from "@/lib/components/button";
+import { useDashboardContext } from "@/lib/dashboard-context";
+import { useApi } from "@/lib/fetch-client";
+
 import {
+	Button,
 	Card,
 	CardContent,
 	CardDescription,
 	CardHeader,
 	CardTitle,
-} from "@/lib/components/card";
-import {
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -33,26 +33,21 @@ import {
 	DialogHeader,
 	DialogTitle,
 	DialogTrigger,
-} from "@/lib/components/dialog";
-import { Input } from "@/lib/components/input";
-import { Label } from "@/lib/components/label";
-import {
+	Input,
+	Label,
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-} from "@/lib/components/select";
-import {
 	Table,
 	TableBody,
 	TableCell,
 	TableHead,
 	TableHeader,
 	TableRow,
-} from "@/lib/components/table";
-import { useDashboardContext } from "@/lib/dashboard-context";
-import { useApi } from "@/lib/fetch-client";
+	Tag,
+} from "@meetploy/storybook";
 
 interface OrganizationDomain {
 	id: string;
@@ -220,42 +215,33 @@ export default function DomainsPage() {
 		if (domain.dnsManagementMode === "ploy_managed") {
 			if (domain.nsVerified) {
 				return (
-					<Badge variant="default" className="gap-1 bg-green-600">
-						<CheckCircle2 className="h-3 w-3" />
+					<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
 						Active
-					</Badge>
+					</Tag>
 				);
 			}
 			return (
-				<Badge variant="outline" className="gap-1 text-yellow-600">
-					<Clock className="h-3 w-3" />
+				<Tag variant="warning" icon={<Clock className="h-3 w-3" />}>
 					Awaiting NS
-				</Badge>
+				</Tag>
 			);
 		}
 		// For third-party DNS, TXT verification is the key status
 		if (domain.verificationStatus === "verified") {
 			return (
-				<Badge variant="default" className="gap-1 bg-green-600">
-					<CheckCircle2 className="h-3 w-3" />
+				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
 					Active
-				</Badge>
+				</Tag>
 			);
 		}
 		if (domain.verificationStatus === "failed") {
 			return (
-				<Badge variant="destructive" className="gap-1">
-					<AlertCircle className="h-3 w-3" />
+				<Tag variant="error" icon={<AlertCircle className="h-3 w-3" />}>
 					Failed
-				</Badge>
+				</Tag>
 			);
 		}
-		return (
-			<Badge variant="outline" className="gap-1">
-				<Clock className="h-3 w-3" />
-				Pending
-			</Badge>
-		);
+		return <Tag icon={<Clock className="h-3 w-3" />}>Pending</Tag>;
 	};
 
 	if (isLoading) {

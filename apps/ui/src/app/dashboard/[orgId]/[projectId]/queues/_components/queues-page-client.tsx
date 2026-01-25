@@ -3,14 +3,14 @@
 import { useState } from "react";
 
 import { QueueMetricsCards, QueueMessagesTable } from "@/components/queues";
+import { useApi } from "@/lib/fetch-client";
+
 import {
 	Select,
 	SelectContent,
 	SelectItem,
 	SelectTrigger,
-	SelectValue,
-} from "@/lib/components/select";
-import { useApi } from "@/lib/fetch-client";
+} from "@meetploy/storybook";
 
 interface QueueBinding {
 	id: string;
@@ -68,48 +68,66 @@ export function QueuesPageClient({
 
 	return (
 		<div className="flex flex-col">
-			<div className="flex-1 space-y-4 pt-6">
-				<div className="flex items-center justify-between">
-					<h2 className="text-3xl font-bold tracking-tight">Queues</h2>
+			<div className="flex-1 space-y-8 pt-6">
+				{/* Header Section */}
+				<header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+					<div>
+						<h1 className="text-3xl font-bold dark:text-white text-gray-900 tracking-tight">
+							Queues
+						</h1>
+						{currentBinding && (
+							<div className="flex items-center gap-6 mt-2 text-sm dark:text-gray-500 text-gray-600 font-medium">
+								<span>Max attempts: {currentBinding.maxAttempts}</span>
+								<span>
+									Visibility timeout: {currentBinding.visibilityTimeoutSeconds}s
+								</span>
+							</div>
+						)}
+					</div>
+
 					{bindings.length >= 1 && (
-						<div className="flex items-center gap-2">
-							<span className="text-sm text-muted-foreground">Queue:</span>
-							<Select
-								value={selectedQueueId}
-								onValueChange={setSelectedQueueId}
-							>
-								<SelectTrigger className="w-[200px]">
-									<SelectValue placeholder="Select queue" />
-								</SelectTrigger>
-								<SelectContent>
-									{bindings.map((binding) => (
-										<SelectItem key={binding.id} value={binding.queueId}>
-											{binding.queueName}
-											<span className="ml-2 text-xs text-muted-foreground">
-												({binding.bindingName})
+						<div className="w-full md:w-64">
+							<div className="flex items-center gap-3">
+								<span className="text-sm dark:text-gray-400 text-gray-500">
+									Queue:
+								</span>
+								<Select
+									value={selectedQueueId}
+									onValueChange={setSelectedQueueId}
+								>
+									<SelectTrigger className="flex-1 dark:bg-[#1a1a1a] bg-white dark:border-white/[0.08] border-gray-200">
+										<div className="flex items-center gap-2">
+											<span className="text-sm font-medium dark:text-white text-gray-900">
+												{currentBinding?.queueName || "Select queue"}
 											</span>
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
+											<span className="text-xs dark:text-gray-600 text-gray-400 uppercase tracking-wider">
+												({currentBinding?.bindingName || ""})
+											</span>
+										</div>
+									</SelectTrigger>
+									<SelectContent>
+										{bindings.map((binding) => (
+											<SelectItem key={binding.id} value={binding.queueId}>
+												{binding.queueName}
+												<span className="ml-2 text-xs text-muted-foreground">
+													({binding.bindingName})
+												</span>
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</div>
 						</div>
 					)}
-				</div>
+				</header>
 
-				{currentBinding && (
-					<div className="flex items-center gap-4 text-sm text-muted-foreground">
-						<span>Max attempts: {currentBinding.maxAttempts}</span>
-						<span>
-							Visibility timeout: {currentBinding.visibilityTimeoutSeconds}s
-						</span>
-					</div>
-				)}
-
+				{/* Status Cards Grid */}
 				<QueueMetricsCards
 					metrics={metricsData?.metrics}
 					isLoading={metricsLoading}
 				/>
 
+				{/* Message Table Section */}
 				<QueueMessagesTable
 					messages={messagesData?.messages}
 					isLoading={messagesLoading}

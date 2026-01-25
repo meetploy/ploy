@@ -4,7 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 
-import { Button } from "@/lib/components/button";
+import { Button } from "@meetploy/storybook";
 
 import { AISearchBar } from "./ai-search-bar";
 import { ProjectSwitcher } from "./project-switcher";
