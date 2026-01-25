@@ -16,8 +16,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v6
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Get versions from .tool-versions
@@ -38,7 +39,7 @@ jobs:
           version: ${{ steps.versions.outputs.pnpm-version }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: ${{ steps.versions.outputs.node-version }}
           cache: pnpm
@@ -52,30 +53,34 @@ jobs:
 
       - name: Fix workspace deps
         run: |
-          # replace workspace:* with * in all packages/*/package.json
-          pnpm -r exec sed -i 's/"workspace:\*"/"\*"/g' "package.json"
+          pnpm -r exec sed -i 's/"workspace:\*"/"*"/g' "package.json"
 
       - name: Semantic Release (types)
-        run: pnpm --filter @meetploy/types exec -- pnpm semantic-release
+        working-directory: packages/types
+        run: pnpm semantic-release
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Semantic Release (cli)
-        run: pnpm --filter @meetploy/cli exec -- pnpm semantic-release
+        working-directory: packages/cli
+        run: pnpm semantic-release
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Semantic Release (emulator)
-        run: pnpm --filter @meetploy/emulator exec -- pnpm semantic-release
+        working-directory: packages/emulator
+        run: pnpm semantic-release
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Semantic Release (start)
-        run: pnpm --filter @meetploy/start exec -- pnpm semantic-release
+        working-directory: packages/start
+        run: pnpm semantic-release
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
       - name: Semantic Release (nextjs)
-        run: pnpm --filter @meetploy/nextjs exec -- pnpm semantic-release
+        working-directory: packages/nextjs
+        run: pnpm semantic-release
         env:
           GITHUB_TOKEN: ${{ github.token }}
