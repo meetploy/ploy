@@ -3,8 +3,8 @@
 import { Check, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
-import { toast } from "sonner";
 
+import { useToast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 
 import {
@@ -24,6 +24,7 @@ interface SubscriptionStatus {
 
 export function PricingPlans() {
 	const { user } = useUser();
+	const { toast } = useToast();
 	const router = useRouter();
 	const [billingCycle, setBillingCycle] = useState<"monthly" | "annual">(
 		"monthly",
@@ -86,11 +87,13 @@ export function PricingPlans() {
 			// Redirect to Stripe Checkout
 			window.location.href = checkoutUrl;
 		} catch (error: unknown) {
-			toast.error("Subscription failed", {
+			toast({
+				title: "Subscription failed",
 				description:
 					error instanceof Error
 						? error.message
 						: "Failed to create checkout session. Please try again.",
+				variant: "destructive",
 			});
 			setLoading(null);
 		}
@@ -116,17 +119,20 @@ export function PricingPlans() {
 				throw new Error(error);
 			}
 
-			toast.success("Subscription cancelled", {
+			toast({
+				title: "Subscription cancelled",
 				description:
 					"Your subscription will remain active until the end of the billing period.",
 			});
 			await fetchSubscriptionStatus();
 		} catch (error: unknown) {
-			toast.error("Cancellation failed", {
+			toast({
+				title: "Cancellation failed",
 				description:
 					error instanceof Error
 						? error.message
 						: "Failed to cancel subscription. Please try again.",
+				variant: "destructive",
 			});
 		} finally {
 			setLoading(null);
@@ -153,16 +159,19 @@ export function PricingPlans() {
 				throw new Error(error);
 			}
 
-			toast.success("Subscription resumed", {
+			toast({
+				title: "Subscription resumed",
 				description: "Your Pro subscription has been reactivated.",
 			});
 			await fetchSubscriptionStatus();
 		} catch (error: unknown) {
-			toast.error("Resume failed", {
+			toast({
+				title: "Resume failed",
 				description:
 					error instanceof Error
 						? error.message
 						: "Failed to resume subscription. Please try again.",
+				variant: "destructive",
 			});
 		} finally {
 			setLoading(null);

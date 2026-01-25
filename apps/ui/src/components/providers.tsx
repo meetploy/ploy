@@ -5,9 +5,9 @@ import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { ThemeProvider } from "next-themes";
 import { PostHogProvider } from "posthog-js/react";
 import { useMemo, useEffect } from "react";
-import { toast } from "sonner";
 
-import { Toaster } from "@/components/ui/sonner";
+import { Toaster } from "@/components/ui/toaster";
+import { toast } from "@/components/ui/use-toast";
 import { AppConfigProvider } from "@/lib/config";
 
 import type { AppConfig } from "@/lib/config-server";
@@ -37,7 +37,7 @@ export function Providers({ children, config }: ProvidersProps) {
 								(error instanceof Error
 									? error.message
 									: "An unknown error occurred.");
-							toast.error(errorMessage);
+							toast({ title: errorMessage, variant: "destructive" });
 						},
 					},
 				},

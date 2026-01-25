@@ -1,4 +1,4 @@
-import { toast } from "sonner";
+import { toast } from "@/components/ui/use-toast";
 
 // This function needs to be converted to a hook or used within a component
 // since we can't use hooks in a standalone function
@@ -10,17 +10,23 @@ export function createAddPasskeyFunction(authClient: any) {
 			});
 
 			if (result?.error) {
-				toast.error("Error adding passkey", {
+				toast({
+					title: "Error adding passkey",
 					description: result.error.message || "Please try again",
 				});
 				return;
 			}
 
-			toast.success("Passkey added", {
+			toast({
+				title: "Passkey added",
 				description: "You can now sign in using your passkey",
 			});
 		} catch {
-			toast.error("An unexpected error occurred");
+			toast({
+				title: "Error adding passkey",
+				description: "An unexpected error occurred",
+				variant: "destructive",
+			});
 		}
 	};
 }

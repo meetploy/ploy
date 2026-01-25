@@ -1,7 +1,7 @@
 import { formatDistanceToNow } from "date-fns";
 import { KeySquare, Trash2, Loader2 } from "lucide-react";
-import { toast } from "sonner";
 
+import { toast } from "@/components/ui/use-toast";
 import { useAuthClient } from "@/lib/auth-client";
 import { useApi } from "@/lib/fetch-client";
 
@@ -34,7 +34,8 @@ export function PasskeyList() {
 		variables: deletingId,
 	} = api.useMutation("delete", "/user/me/passkeys/{id}", {
 		onSuccess: () => {
-			toast.success("Passkey deleted", {
+			toast({
+				title: "Passkey deleted",
 				description: "Your passkey has been removed.",
 			});
 

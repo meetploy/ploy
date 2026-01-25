@@ -9,7 +9,8 @@ import {
 	Loader2,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { toast } from "sonner";
+
+import { toast } from "@/components/ui/use-toast";
 
 import { Button, GlassContainer, TabButton } from "@meetploy/storybook";
 
@@ -326,8 +327,10 @@ function CodeView({ code }: { code: string }) {
 	const copyToClipboard = async () => {
 		try {
 			await navigator.clipboard.writeText(code);
-			toast.success("Copied to clipboard", {
+			toast({
+				title: "Copied to clipboard",
 				description: "Code snippet has been copied.",
+				duration: 3000,
 			});
 		} catch (err) {
 			console.error("Failed to copy text: ", err);

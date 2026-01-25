@@ -11,8 +11,8 @@ import {
 	Clock,
 } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
 
+import { toast } from "@/components/ui/use-toast";
 import { useAppConfig } from "@/lib/config";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
@@ -161,7 +161,10 @@ export default function OrganizationTeam() {
 						{ params: { path: { id: selectedOrganization?.id ?? "" } } },
 					],
 				});
-				toast.success("Member role updated successfully");
+				toast({
+					title: "Success",
+					description: "Member role updated successfully",
+				});
 			},
 		},
 	);
@@ -178,14 +181,21 @@ export default function OrganizationTeam() {
 						{ params: { path: { id: selectedOrganization?.id ?? "" } } },
 					],
 				});
-				toast.success("Member removed successfully");
+				toast({
+					title: "Success",
+					description: "Member removed successfully",
+				});
 			},
 		},
 	);
 
 	const handleInviteMember = async () => {
 		if (!newMemberEmail || !selectedOrganization?.id) {
-			toast.error("Please enter an email address");
+			toast({
+				title: "Error",
+				description: "Please enter an email address",
+				variant: "destructive",
+			});
 			return;
 		}
 
@@ -210,13 +220,24 @@ export default function OrganizationTeam() {
 				setIsInviteMemberOpen(false);
 				setNewMemberEmail("");
 				setNewMemberRole("developer");
-				toast.success("Invitation sent successfully");
+				toast({
+					title: "Success",
+					description: "Invitation sent successfully",
+				});
 				void fetchInvitations();
 			} else {
-				toast.error(data.message || "Failed to send invitation");
+				toast({
+					title: "Error",
+					description: data.message || "Failed to send invitation",
+					variant: "destructive",
+				});
 			}
 		} catch {
-			toast.error("Failed to send invitation");
+			toast({
+				title: "Error",
+				description: "Failed to send invitation",
+				variant: "destructive",
+			});
 		} finally {
 			setIsInviting(false);
 		}
@@ -237,13 +258,24 @@ export default function OrganizationTeam() {
 			);
 
 			if (response.ok) {
-				toast.success("Invitation resent successfully");
+				toast({
+					title: "Success",
+					description: "Invitation resent successfully",
+				});
 			} else {
 				const data = await response.json();
-				toast.error(data.message || "Failed to resend invitation");
+				toast({
+					title: "Error",
+					description: data.message || "Failed to resend invitation",
+					variant: "destructive",
+				});
 			}
 		} catch {
-			toast.error("Failed to resend invitation");
+			toast({
+				title: "Error",
+				description: "Failed to resend invitation",
+				variant: "destructive",
+			});
 		}
 	};
 
@@ -262,14 +294,25 @@ export default function OrganizationTeam() {
 			);
 
 			if (response.ok) {
-				toast.success("Invitation revoked");
+				toast({
+					title: "Success",
+					description: "Invitation revoked",
+				});
 				void fetchInvitations();
 			} else {
 				const data = await response.json();
-				toast.error(data.message || "Failed to revoke invitation");
+				toast({
+					title: "Error",
+					description: data.message || "Failed to revoke invitation",
+					variant: "destructive",
+				});
 			}
 		} catch {
-			toast.error("Failed to revoke invitation");
+			toast({
+				title: "Error",
+				description: "Failed to revoke invitation",
+				variant: "destructive",
+			});
 		}
 	};
 

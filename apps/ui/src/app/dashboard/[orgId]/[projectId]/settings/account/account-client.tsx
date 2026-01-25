@@ -2,8 +2,8 @@
 
 import { Github, CheckCircle, XCircle, Loader2 } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
 
+import { toast } from "@/components/ui/use-toast";
 import { useDeleteAccount, useUpdateUser } from "@/hooks/useUser";
 import { useUser } from "@/hooks/useUser";
 import { useAuth } from "@/lib/auth-client";
@@ -42,9 +42,17 @@ export function AccountClient() {
 				},
 			});
 
-			toast.success("Your account information has been updated.");
+			toast({
+				title: "Success",
+				description: "Your account information has been updated.",
+			});
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : "An error occurred");
+			toast({
+				title: "Error",
+				description:
+					error instanceof Error ? error.message : "An error occurred",
+				variant: "destructive",
+			});
 		}
 	};
 
@@ -60,9 +68,17 @@ export function AccountClient() {
 		try {
 			await deleteAccountMutation.mutateAsync({});
 
-			toast.success("Your account has been successfully deleted.");
+			toast({
+				title: "Account Deleted",
+				description: "Your account has been successfully deleted.",
+			});
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : "An error occurred");
+			toast({
+				title: "Error",
+				description:
+					error instanceof Error ? error.message : "An error occurred",
+				variant: "destructive",
+			});
 		}
 	};
 
@@ -73,9 +89,15 @@ export function AccountClient() {
 				provider: "github",
 				callbackURL: config.authCallbackUrl,
 			});
-			toast.success("GitHub account connected successfully.");
+			toast({
+				title: "Success",
+				description: "GitHub account connected successfully.",
+			});
 		} catch (error: unknown) {
-			toast.error((error as Error)?.message || "Failed to connect to GitHub");
+			toast({
+				title: (error as Error)?.message || "Failed to connect to GitHub",
+				variant: "destructive",
+			});
 		} finally {
 			setIsConnectingGitHub(false);
 		}

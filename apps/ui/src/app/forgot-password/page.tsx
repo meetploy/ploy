@@ -5,7 +5,6 @@ import { Loader2, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { toast } from "sonner";
 import { z } from "zod/v4";
 
 import {
@@ -16,6 +15,7 @@ import {
 	FormLabel,
 	FormMessage,
 } from "@/components/ui/form";
+import { toast } from "@/components/ui/use-toast";
 import { useAuth } from "@/lib/auth-client";
 
 import { Button, Input } from "@meetploy/storybook";
@@ -45,7 +45,10 @@ export default function ForgotPassword() {
 			});
 			setIsSubmitted(true);
 		} catch (error: unknown) {
-			toast.error((error as Error)?.message || "Failed to send reset email");
+			toast({
+				title: (error as Error)?.message || "Failed to send reset email",
+				variant: "destructive",
+			});
 		} finally {
 			setIsLoading(false);
 		}

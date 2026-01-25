@@ -2,8 +2,8 @@
 
 import { Loader2, Rocket, GitCommit, GitBranch, Tag, Link } from "lucide-react";
 import { useMemo, useState } from "react";
-import { toast } from "sonner";
 
+import { toast } from "@/components/ui/use-toast";
 import { useApi } from "@/lib/fetch-client";
 
 import {
@@ -74,7 +74,10 @@ export function CreateDeploymentDialog({
 		e.preventDefault();
 
 		if (!ref.trim()) {
-			toast.error("Git reference is required");
+			toast({
+				title: "Git reference is required",
+				variant: "destructive",
+			});
 			return;
 		}
 
@@ -85,11 +88,13 @@ export function CreateDeploymentDialog({
 			});
 
 			if (result.isNewDeployment) {
-				toast.success("Deployment created", {
+				toast({
+					title: "Deployment created",
 					description: `Deploying commit ${result.deployment.commitSha.substring(0, 7)} from ${result.resolvedFrom.refType}`,
 				});
 			} else {
-				toast.info("Deployment already in progress", {
+				toast({
+					title: "Deployment already in progress",
 					description: `Commit ${result.deployment.commitSha.substring(0, 7)} is already being deployed (${result.deployment.status})`,
 				});
 			}
@@ -98,9 +103,11 @@ export function CreateDeploymentDialog({
 			setRef("");
 			setIsOpen(false);
 		} catch (error) {
-			toast.error("Failed to create deployment", {
+			toast({
+				title: "Failed to create deployment",
 				description:
 					error instanceof Error ? error.message : "Unknown error occurred",
+				variant: "destructive",
 			});
 		}
 	};

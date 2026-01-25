@@ -4,8 +4,8 @@ import { Loader2, CheckCircle, XCircle, Github } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
 
+import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { setOrgInvitationCookie } from "@/lib/actions/org-invitation";
 import { useAuth } from "@/lib/auth-client";
@@ -101,7 +101,8 @@ export default function JoinPage() {
 			const data = await response.json();
 
 			if (response.ok) {
-				toast.success("Invitation accepted", {
+				toast({
+					title: "Invitation accepted",
 					description: `You are now a member of ${invitation?.organization.name}`,
 				});
 				router.push(`/dashboard/${data.organizationId}`);
@@ -109,10 +110,16 @@ export default function JoinPage() {
 				// User needs to sign in first - redirect to login with return URL
 				router.push(`/login?redirect=/join/${token}`);
 			} else {
-				toast.error(data.message || "Failed to accept invitation");
+				toast({
+					title: data.message || "Failed to accept invitation",
+					variant: "destructive",
+				});
 			}
 		} catch {
-			toast.error("Failed to accept invitation");
+			toast({
+				title: "Failed to accept invitation",
+				variant: "destructive",
+			});
 		} finally {
 			setIsAccepting(false);
 		}
@@ -128,7 +135,10 @@ export default function JoinPage() {
 				callbackURL: `/join/${token}`,
 			});
 		} catch (error: unknown) {
-			toast.error((error as Error)?.message || "Failed to sign in with GitHub");
+			toast({
+				title: (error as Error)?.message || "Failed to sign in with GitHub",
+				variant: "destructive",
+			});
 			setIsGitHubLoading(false);
 		}
 	}

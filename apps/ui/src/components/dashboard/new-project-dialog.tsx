@@ -1,9 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Loader2, Settings, Github } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
 
 import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
+import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
 import { useAuth } from "@/lib/auth-client";
 import { useAppConfig } from "@/lib/config";
@@ -94,7 +94,8 @@ export function NewProjectDialog({
 				);
 			}
 
-			toast.success("Project created successfully", {
+			toast({
+				title: "Project created successfully",
 				description: `${data.project.name} has been created.`,
 			});
 		},
@@ -132,7 +133,10 @@ export function NewProjectDialog({
 
 	const handleCreateNewRepo = async () => {
 		if (!newRepoData.name.trim()) {
-			toast.error("Repository name is required");
+			toast({
+				title: "Repository name is required",
+				variant: "destructive",
+			});
 			return;
 		}
 
@@ -150,7 +154,8 @@ export function NewProjectDialog({
 				},
 			});
 
-			toast.success("Repository created successfully!", {
+			toast({
+				title: "Repository created successfully!",
 				description: `${newRepoData.name} has been created${selectedTemplate ? ` with ${selectedTemplate} template` : ""}.`,
 			});
 
@@ -175,9 +180,11 @@ export function NewProjectDialog({
 				}
 			}
 		} catch (error) {
-			toast.error("Failed to create repository", {
+			toast({
+				title: "Failed to create repository",
 				description:
 					error instanceof Error ? error.message : "Unknown error occurred",
+				variant: "destructive",
 			});
 		}
 	};
@@ -194,7 +201,10 @@ export function NewProjectDialog({
 				callbackURL: config.authCallbackUrl,
 			});
 		} catch (error: unknown) {
-			toast.error((error as Error)?.message || "Failed to connect to GitHub");
+			toast({
+				title: (error as Error)?.message || "Failed to connect to GitHub",
+				variant: "destructive",
+			});
 		} finally {
 			setIsConnectingGitHub(false);
 		}
