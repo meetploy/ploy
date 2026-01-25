@@ -4,9 +4,9 @@ import { ChevronDown, ChevronRight, RefreshCw, Table2 } from "lucide-react";
 import { useState } from "react";
 
 import { useApi } from "@/lib/fetch-client";
-import { cn } from "@/lib/utils";
 
 import {
+	cn,
 	Collapsible,
 	CollapsibleContent,
 	CollapsibleTrigger,
@@ -284,7 +284,7 @@ export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
 					</p>
 				) : (
 					<div className="space-y-0.5">
-						{tables.map((table, index) => (
+						{tables.map((table) => (
 							<TableItem
 								key={table.name}
 								table={table}

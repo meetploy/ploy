@@ -1,9 +1,8 @@
-import { type ClassValue, clsx } from "clsx";
-import { twMerge } from "tailwind-merge";
-
-export function cn(...inputs: ClassValue[]) {
-	return twMerge(clsx(inputs));
-}
+/**
+ * Re-export common utilities from storybook for convenience.
+ * Prefer importing directly from @meetploy/storybook in new code.
+ */
+export { cn, formatLogTime, formatDuration } from "@meetploy/storybook";
 
 /**
  * Formats a context size number into a human-readable string with k/M suffixes
@@ -21,18 +20,6 @@ export function formatContextSize(contextSize?: number): string {
 		return `${(contextSize / 1000).toFixed(contextSize % 1000 === 0 ? 0 : 1)}k`;
 	}
 	return contextSize.toString();
-}
-
-/**
- * Formats a timestamp to show time in the user's browser timezone
- * @param timestamp - ISO timestamp string or Date object
- * @returns Formatted time string (e.g., "2:30:45 PM")
- */
-export function formatLogTime(timestamp?: string | Date | null): string {
-	if (!timestamp) {
-		return "";
-	}
-	return new Date(timestamp).toLocaleTimeString();
 }
 
 /**

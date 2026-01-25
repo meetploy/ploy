@@ -23,32 +23,14 @@ import {
 	Skeleton,
 } from "@meetploy/storybook";
 
+import { formatDuration, formatNumber } from "./utils";
+
 interface InsightsSummaryProps {
 	orgId: string;
 	databaseId: string;
 }
 
 type TimeRange = "24h" | "7d" | "30d";
-
-function formatDuration(ms: number): string {
-	if (ms < 1000) {
-		return `${ms.toFixed(1)}ms`;
-	}
-	if (ms < 60000) {
-		return `${(ms / 1000).toFixed(2)}s`;
-	}
-	return `${(ms / 60000).toFixed(2)}m`;
-}
-
-function formatNumber(num: number): string {
-	if (num >= 1000000) {
-		return `${(num / 1000000).toFixed(2)}M`;
-	}
-	if (num >= 1000) {
-		return `${(num / 1000).toFixed(2)}K`;
-	}
-	return num.toLocaleString();
-}
 
 export function InsightsSummary({ orgId, databaseId }: InsightsSummaryProps) {
 	const [timeRange, setTimeRange] = useState<TimeRange>("24h");

@@ -1,5 +1,8 @@
+import { addLogEntry } from "@/utils/add-log-entry.js";
+
 import {
 	and,
+	BuildLogLevel,
 	db,
 	DeploymentStatus,
 	eq,
@@ -608,6 +611,11 @@ async function countRepositoryFiles(
 
 		if (!repository) {
 			logger.error("Repository not found", { repositoryId });
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.ERROR,
+				`Repository not found: ${repositoryId}`,
+			);
 			return 0;
 		}
 
@@ -618,6 +626,11 @@ async function countRepositoryFiles(
 				userId: repository.userId,
 				repositoryId,
 			});
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.ERROR,
+				"No GitHub token found. Please reconnect your GitHub account.",
+			);
 			return 0;
 		}
 
@@ -665,9 +678,19 @@ async function countRepositoryFiles(
 
 		return mdxFiles.length;
 	} catch (error) {
+		const errorMessage = error instanceof Error ? error.message : String(error);
+		const errorStack = error instanceof Error ? error.stack : undefined;
+
 		logger.error(
 			`Failed to count files for repository ${repositoryId}`,
 			error instanceof Error ? error : new Error(String(error)),
+		);
+
+		// Add build log entry with full error details
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.ERROR,
+			`Failed to sync repository: ${errorMessage}${errorStack ? `\n\nStack trace:\n${errorStack}` : ""}`,
 		);
 
 		// Update deployment with error
@@ -675,7 +698,7 @@ async function countRepositoryFiles(
 			.update(tables.deployment)
 			.set({
 				status: DeploymentStatus.FAILURE,
-				errorMessage: error instanceof Error ? error.message : String(error),
+				errorMessage,
 				completedAt: new Date(),
 			})
 			.where(
@@ -741,6 +764,11 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		if (!deployment || !deployment.project) {
 			logger.error("Deployment or project not found", { deploymentId });
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.ERROR,
+				"Deployment or project not found. The deployment record may have been deleted.",
+			);
 			return;
 		}
 
@@ -761,6 +789,11 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		const repository = deployment.project.repository;
 		if (!repository) {
 			logger.error("Repository not found for deployment", { deploymentId });
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.ERROR,
+				"Repository not found. The repository may have been disconnected from the project.",
+			);
 			return;
 		}
 
@@ -798,6 +831,12 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 					projectId: deployment.project.id,
 					waitTime: Date.now() - startWaitTime,
 				});
+
+				addLogEntry(
+					deploymentId,
+					BuildLogLevel.ERROR,
+					"Deployment timed out waiting for previous deployment on the same branch to complete. Please try again.",
+				);
 
 				await db
 					.update(tables.deployment)
@@ -845,6 +884,34 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				userId: repository.userId,
 				repositoryId,
 			});
+
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.ERROR,
+				"No GitHub token found. Please reconnect your GitHub account to continue deployments.",
+			);
+
+			// Mark deployment as failed
+			await db
+				.update(tables.deployment)
+				.set({
+					status: DeploymentStatus.FAILURE,
+					errorMessage:
+						"No GitHub token found. Please reconnect your GitHub account.",
+					completedAt: new Date(),
+				})
+				.where(
+					and(
+						eq(tables.deployment.id, deploymentId),
+						inArray(tables.deployment.status, [
+							DeploymentStatus.PENDING,
+							DeploymentStatus.SYNCING,
+							DeploymentStatus.BUILDING,
+							DeploymentStatus.UPLOADING,
+						]),
+					),
+				);
+
 			return;
 		}
 
@@ -907,6 +974,13 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				"Building documentation...",
 			);
 		}
+
+		// Log deployment start
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.INFO,
+			`Starting deployment for ${repository.fullName}@${commitSha.substring(0, 7)} on branch ${deployment.branch}`,
+		);
 
 		// Count files
 		await countRepositoryFiles(repositoryId, deploymentId, commitSha);
@@ -979,9 +1053,19 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			environmentUrl,
 		});
 	} catch (error) {
+		const errorMessage = error instanceof Error ? error.message : String(error);
+		const errorStack = error instanceof Error ? error.stack : undefined;
+
 		logger.error(
 			"Deployment job processing failed",
 			error instanceof Error ? error : new Error(String(error)),
+		);
+
+		// Add build log entry with full error details
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.ERROR,
+			`Deployment failed: ${errorMessage}${errorStack ? `\n\nStack trace:\n${errorStack}` : ""}`,
 		);
 
 		// Try to mark status check as failed
@@ -1001,9 +1085,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 					const appToken = await getGitHubAppInstallationToken(repositoryId);
 					const appOctokit = appToken ? createOctokit(appToken) : octokit;
 
-					// Extract error message and truncate if needed (GitHub limit is 140 chars)
-					const errorMessage =
-						error instanceof Error ? error.message : String(error);
+					// Truncate error message for GitHub (limit is 140 chars)
 					const truncatedError =
 						errorMessage.length > 100
 							? `${errorMessage.substring(0, 97)}...`
@@ -1084,8 +1166,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 					.update(tables.deployment)
 					.set({
 						status: DeploymentStatus.FAILURE,
-						errorMessage:
-							error instanceof Error ? error.message : String(error),
+						errorMessage,
 						completedAt: new Date(),
 					})
 					.where(
