@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Ban, CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import {
@@ -8,61 +8,16 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
+	formatDuration,
 	Table,
 	TableBody,
 	TableCell,
 	TableHead,
 	TableHeader,
 	TableRow,
-	Tag,
 } from "@meetploy/storybook";
+import { ExecutionStatusBadge } from "@/components/status-badges";
 import { fetchWorkflowExecutions, type WorkflowExecution } from "@/lib/api";
-
-function ExecutionStatusBadge({ status }: { status: string }) {
-	switch (status) {
-		case "PENDING":
-			return (
-				<Tag icon={<Clock className="h-3 w-3" />}>Pending</Tag>
-			);
-		case "RUNNING":
-			return (
-				<Tag variant="blue" icon={<Loader2 className="h-3 w-3 animate-spin" />}>
-					Running
-				</Tag>
-			);
-		case "COMPLETED":
-			return (
-				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
-					Completed
-				</Tag>
-			);
-		case "FAILED":
-			return (
-				<Tag variant="error" icon={<XCircle className="h-3 w-3" />}>
-					Failed
-				</Tag>
-			);
-		case "CANCELLED":
-			return (
-				<Tag icon={<Ban className="h-3 w-3" />}>Cancelled</Tag>
-			);
-		default:
-			return <Tag>{status}</Tag>;
-	}
-}
-
-function formatDuration(ms: number | null): string {
-	if (ms === null) {
-		return "-";
-	}
-	if (ms < 1000) {
-		return `${ms}ms`;
-	}
-	if (ms < 60000) {
-		return `${(ms / 1000).toFixed(1)}s`;
-	}
-	return `${(ms / 60000).toFixed(1)}m`;
-}
 
 function WorkflowExecutionsTable({
 	executions,
