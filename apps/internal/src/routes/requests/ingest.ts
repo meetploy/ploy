@@ -113,7 +113,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 
 		logger.error("Failed to ingest request log", {
 			url: payload.url,
-			error: error instanceof Error ? error.message : String(error),
+			err: error,
 		});
 
 		throw new HTTPException(500, {

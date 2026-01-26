@@ -35,7 +35,7 @@ async function processEntries(
 	const processedAt = new Date();
 	const values = entries.map((entry) => ({
 		id: entry.id,
-		createdAt: new Date(entry.createdAt),
+		createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date(),
 		deploymentId: entry.deploymentId,
 		method: entry.method,
 		path: entry.path,
@@ -46,7 +46,7 @@ async function processEntries(
 		wallTime: entry.wallTime,
 		cpuTime: entry.cpuTime,
 		outcome: entry.outcome,
-		timestamp: new Date(entry.timestamp),
+		timestamp: entry.timestamp ? new Date(entry.timestamp) : new Date(),
 		processedAt,
 		// Analytics fields
 		responseContentType: entry.responseContentType,
@@ -56,8 +56,17 @@ async function processEntries(
 		visitorHash: entry.visitorHash,
 	}));
 
-	// Insert into database with ON CONFLICT DO NOTHING
-	await db.insert(tables.requestLog).values(values).onConflictDoNothing();
+	try {
+		// Insert into database with ON CONFLICT DO NOTHING
+		await db.insert(tables.requestLog).values(values).onConflictDoNothing();
+	} catch (error) {
+		logger.error("Failed to insert request log entries", {
+			err: error,
+			entryCount: entries.length,
+			firstEntryId: entries[0]?.id,
+		});
+		throw error;
+	}
 
 	// Only acknowledge AFTER successful insertion
 	const streamIds = entries.map((e) => e.streamId);
@@ -88,7 +97,7 @@ export async function processRequestLogQueue(): Promise<number> {
 		});
 	} catch (error) {
 		logger.error("Error processing request log queue", {
-			err: error instanceof Error ? error : new Error(String(error)),
+			err: error,
 			maxRetries: MAX_LOG_RETRY_COUNT,
 		});
 	} finally {
@@ -126,7 +135,7 @@ async function processPendingMessages(): Promise<number> {
 		});
 	} catch (error) {
 		logger.error("Error processing pending request log entries", {
-			err: error instanceof Error ? error : new Error(String(error)),
+			err: error,
 			maxRetries: MAX_LOG_RETRY_COUNT,
 		});
 	} finally {
@@ -156,29 +165,26 @@ export async function startRequestLogQueueProcessor(): Promise<void> {
 			});
 		}
 	} catch (error) {
-		logger.error(
-			"Error recovering pending request log messages on startup",
-			error instanceof Error ? error : new Error(String(error)),
-		);
+		logger.error("Error recovering pending request log messages on startup", {
+			err: error,
+		});
 	}
 
 	// Start main processing loop
 	processorIntervalId = setInterval(() => {
 		processRequestLogQueue().catch((error) => {
-			logger.error(
-				"Error in request log queue processor interval",
-				error instanceof Error ? error : new Error(String(error)),
-			);
+			logger.error("Error in request log queue processor interval", {
+				err: error,
+			});
 		});
 	}, LOG_PROCESS_INTERVAL_MS);
 
 	// Start pending message recovery loop
 	pendingClaimIntervalId = setInterval(() => {
 		processPendingMessages().catch((error) => {
-			logger.error(
-				"Error in pending request log message claim interval",
-				error instanceof Error ? error : new Error(String(error)),
-			);
+			logger.error("Error in pending request log message claim interval", {
+				err: error,
+			});
 		});
 	}, PENDING_CLAIM_INTERVAL_MS);
 
