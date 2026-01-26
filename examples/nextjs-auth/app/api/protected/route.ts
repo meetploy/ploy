@@ -10,7 +10,7 @@ function getTokenFromCookies(request: Request): string | null {
 	if (!cookieHeader) return null;
 
 	const cookies = cookieHeader.split(";").map((c) => c.trim());
-	const tokenCookie = cookies.find((c) => c.startsWith("ploy_access_token="));
+	const tokenCookie = cookies.find((c) => c.startsWith("ploy_session="));
 	if (!tokenCookie) return null;
 
 	return tokenCookie.split("=")[1] || null;

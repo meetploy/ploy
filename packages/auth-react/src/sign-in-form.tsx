@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 
 import { useAuth } from "./auth-provider.js";
+import { ChevronRightIcon, ShieldCheckIcon } from "./icons.js";
 import { styles, useStyles } from "./styles.js";
 
 import type { SignInFormProps } from "./types.js";
@@ -52,64 +53,86 @@ export function SignInForm({
 			className={`${styles.container} ${className || ""}`.trim()}
 			{...(theme !== "auto" ? { "data-ploy-theme": theme } : {})}
 		>
-			<h1 className={styles.title}>Sign in</h1>
-
-			<form className={styles.form} onSubmit={handleSubmit}>
-				<div className={styles.field}>
-					<label htmlFor="ploy-signin-email" className={styles.label}>
-						Email address
-					</label>
-					<input
-						type="email"
-						id="ploy-signin-email"
-						value={email}
-						onChange={(e) => setEmail(e.target.value)}
-						required
-						autoComplete="email"
-						disabled={isSubmitting}
-						className={styles.input}
-					/>
+			<div className={styles.card}>
+				<div className={styles.header}>
+					<h1 className={styles.title}>Sign in to your account</h1>
+					<p className={styles.subtitle}>
+						Welcome back! Please sign in to continue
+					</p>
 				</div>
 
-				<div className={styles.field}>
-					<label htmlFor="ploy-signin-password" className={styles.label}>
-						Password
-					</label>
-					<input
-						type="password"
-						id="ploy-signin-password"
-						value={password}
-						onChange={(e) => setPassword(e.target.value)}
-						required
-						autoComplete="current-password"
-						disabled={isSubmitting}
-						className={styles.input}
-					/>
-				</div>
-
-				{error && (
-					<div className={styles.error} role="alert">
-						{error}
+				<form className={styles.form} onSubmit={handleSubmit}>
+					<div className={styles.field}>
+						<label htmlFor="ploy-signin-email" className={styles.label}>
+							Email address
+						</label>
+						<input
+							type="email"
+							id="ploy-signin-email"
+							value={email}
+							onChange={(e) => setEmail(e.target.value)}
+							required
+							autoComplete="email"
+							disabled={isSubmitting}
+							className={styles.input}
+						/>
 					</div>
-				)}
 
-				<button type="submit" disabled={isSubmitting} className={styles.button}>
-					{isSubmitting ? "Signing in..." : "Sign in"}
-				</button>
-			</form>
+					<div className={styles.field}>
+						<label htmlFor="ploy-signin-password" className={styles.label}>
+							Password
+						</label>
+						<input
+							type="password"
+							id="ploy-signin-password"
+							value={password}
+							onChange={(e) => setPassword(e.target.value)}
+							required
+							autoComplete="current-password"
+							disabled={isSubmitting}
+							className={styles.input}
+						/>
+					</div>
 
-			{onSignUpClick && (
-				<p className={styles.footerText}>
-					Don&apos;t have an account?{" "}
+					{error && (
+						<div className={styles.error} role="alert">
+							{error}
+						</div>
+					)}
+
 					<button
-						type="button"
-						onClick={onSignUpClick}
-						className={styles.footerLink}
+						type="submit"
+						disabled={isSubmitting}
+						className={styles.button}
 					>
-						Sign up
+						{isSubmitting ? "Signing in..." : "Continue"}
+						<ChevronRightIcon className={styles.buttonIcon} />
 					</button>
-				</p>
-			)}
+				</form>
+
+				<div className={styles.footer}>
+					{onSignUpClick && (
+						<p className={styles.footerText}>
+							Don&apos;t have an account?{" "}
+							<button
+								type="button"
+								onClick={onSignUpClick}
+								className={styles.footerLink}
+							>
+								Sign up
+							</button>
+						</p>
+					)}
+
+					<div className={styles.branding}>
+						<span>Secured by</span>
+						<div className={styles.brandingLogo}>
+							<ShieldCheckIcon className={styles.brandingIcon} />
+							<span>Ploy Auth</span>
+						</div>
+					</div>
+				</div>
+			</div>
 		</div>
 	);
 }

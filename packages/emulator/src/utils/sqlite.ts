@@ -68,8 +68,8 @@ CREATE TABLE IF NOT EXISTS auth_users (
 CREATE INDEX IF NOT EXISTS idx_auth_users_email
   ON auth_users(email);
 
--- Auth refresh tokens table
-CREATE TABLE IF NOT EXISTS auth_refresh_tokens (
+-- Auth sessions table
+CREATE TABLE IF NOT EXISTS auth_sessions (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
   token_hash TEXT UNIQUE NOT NULL,
@@ -79,18 +79,18 @@ CREATE TABLE IF NOT EXISTS auth_refresh_tokens (
   FOREIGN KEY (user_id) REFERENCES auth_users(id) ON DELETE CASCADE
 );
 
-CREATE INDEX IF NOT EXISTS idx_auth_refresh_tokens_user
-  ON auth_refresh_tokens(user_id);
-CREATE INDEX IF NOT EXISTS idx_auth_refresh_tokens_hash
-  ON auth_refresh_tokens(token_hash);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_user
+  ON auth_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_hash
+  ON auth_sessions(token_hash);
 
 -- Auth settings table
 CREATE TABLE IF NOT EXISTS auth_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  access_token_expiry INTEGER NOT NULL DEFAULT 3600,
-  refresh_token_expiry INTEGER NOT NULL DEFAULT 2592000,
+  session_token_expiry INTEGER NOT NULL DEFAULT 604800,
   allow_signups INTEGER NOT NULL DEFAULT 1,
   require_email_verification INTEGER NOT NULL DEFAULT 0,
+  require_name INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER DEFAULT (strftime('%s', 'now'))
 );
 

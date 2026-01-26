@@ -34,7 +34,7 @@ const css = `
   font-size: 20px;
   font-weight: 700;
   color: #111827;
-  margin: 0 0 24px 0;
+  margin: 0 0 8px 0;
 }
 
 .ploy-auth-subtitle {

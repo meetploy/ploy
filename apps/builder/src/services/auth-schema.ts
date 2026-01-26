@@ -16,8 +16,8 @@ CREATE TABLE IF NOT EXISTS ploy_users (
   metadata TEXT
 );
 
--- Refresh tokens for session management
-CREATE TABLE IF NOT EXISTS ploy_refresh_tokens (
+-- Sessions for session-based authentication
+CREATE TABLE IF NOT EXISTS ploy_sessions (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES ploy_users(id) ON DELETE CASCADE,
   token_hash TEXT UNIQUE NOT NULL,
@@ -28,14 +28,14 @@ CREATE TABLE IF NOT EXISTS ploy_refresh_tokens (
 
 -- Indexes for efficient lookups
 CREATE INDEX IF NOT EXISTS idx_ploy_users_email ON ploy_users(email);
-CREATE INDEX IF NOT EXISTS idx_ploy_refresh_tokens_user_id ON ploy_refresh_tokens(user_id);
-CREATE INDEX IF NOT EXISTS idx_ploy_refresh_tokens_hash ON ploy_refresh_tokens(token_hash);
-CREATE INDEX IF NOT EXISTS idx_ploy_refresh_tokens_expires ON ploy_refresh_tokens(expires_at);
+CREATE INDEX IF NOT EXISTS idx_ploy_sessions_user_id ON ploy_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_ploy_sessions_hash ON ploy_sessions(token_hash);
+CREATE INDEX IF NOT EXISTS idx_ploy_sessions_expires ON ploy_sessions(expires_at);
 `;
 
 /**
  * Initializes the auth schema in a D1 database.
- * This creates the ploy_users and ploy_refresh_tokens tables if they don't exist.
+ * This creates the ploy_users and ploy_sessions tables if they don't exist.
  *
  * @param databaseId The ID of the D1 database to initialize
  * @param dbServiceUrl The URL of the D1 service (from environment)

@@ -8,6 +8,7 @@ Agent skills for building applications on Ploy. These skills provide AI coding a
 |-------|-------------|
 | `worker-basic` | Build a basic Cloudflare Worker on Ploy |
 | `nextjs-app` | Build a Next.js application on Ploy |
+| `nextjs-auth` | Add authentication to Next.js apps with Ploy Auth |
 | `db-drizzle` | Add D1 database with Drizzle ORM to Ploy workers |
 | `nextjs-db` | Build a Next.js app with D1 database on Ploy |
 | `queue-handler` | Add message queues to Ploy workers |
@@ -37,6 +38,7 @@ This will prompt you to:
 npx add-skill meetploy/ploy/worker-basic
 npx add-skill meetploy/ploy/start-framework
 npx add-skill meetploy/ploy/db-drizzle
+npx add-skill meetploy/ploy/nextjs-auth
 ```
 
 ---
@@ -82,6 +84,7 @@ Add to your Cascade rules in `.windsurfrules`:
 skills:
   - path: ./skills/worker-basic/SKILL.md
   - path: ./skills/nextjs-app/SKILL.md
+  - path: ./skills/nextjs-auth/SKILL.md
   - path: ./skills/db-drizzle/SKILL.md
   - path: ./skills/nextjs-db/SKILL.md
   - path: ./skills/queue-handler/SKILL.md
@@ -108,6 +111,7 @@ Add to your `.aider.conf.yml`:
 read:
   - skills/worker-basic/SKILL.md
   - skills/nextjs-app/SKILL.md
+  - skills/nextjs-auth/SKILL.md
   - skills/db-drizzle/SKILL.md
   - skills/nextjs-db/SKILL.md
   - skills/queue-handler/SKILL.md
@@ -124,6 +128,7 @@ Add to your Cline configuration:
   "skills": [
     "skills/worker-basic/SKILL.md",
     "skills/nextjs-app/SKILL.md",
+    "skills/nextjs-auth/SKILL.md",
     "skills/db-drizzle/SKILL.md",
     "skills/nextjs-db/SKILL.md",
     "skills/queue-handler/SKILL.md",
@@ -144,6 +149,7 @@ Once installed, ask your AI assistant to:
 - "Create a new Ploy worker"
 - "Add database support to my worker"
 - "Build a Next.js app with database access"
+- "Add authentication to my Next.js app"
 - "Add message queue processing"
 - "Create a durable workflow for order processing"
 - "Build a REST API with Ploy Start"
@@ -166,6 +172,15 @@ Builds Next.js applications with:
 - API routes
 - Dynamic routing
 - Metadata and SEO
+
+### nextjs-auth
+
+Adds authentication to Next.js apps:
+- Ploy Auth configuration
+- AuthProvider setup
+- SignInForm and SignUpForm components
+- Protected routes and API routes
+- Session management
 
 ### db-drizzle
 

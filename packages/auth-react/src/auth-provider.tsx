@@ -60,44 +60,16 @@ export function AuthProvider({
 		}
 	}, [apiUrl]);
 
-	const refreshSession = useCallback(async (): Promise<void> => {
-		try {
-			const response = await fetch(`${apiUrl}/refresh`, {
-				method: "POST",
-				credentials: "include",
-				headers: {
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify({}),
-			});
-
-			if (!response.ok) {
-				setUser(null);
-				setIsLoading(false);
-				return;
-			}
-
-			const fetchedUser = await fetchUser();
-			setUser(fetchedUser);
-		} catch {
-			setUser(null);
-		} finally {
-			setIsLoading(false);
-		}
-	}, [apiUrl, fetchUser]);
-
 	useEffect(() => {
 		// Check if we have a valid session via cookies
-		fetchUser().then((fetchedUser) => {
-			if (fetchedUser) {
+		fetchUser()
+			.then((fetchedUser) => {
 				setUser(fetchedUser);
+			})
+			.finally(() => {
 				setIsLoading(false);
-			} else {
-				// Try refreshing the session
-				refreshSession();
-			}
-		});
-	}, [fetchUser, refreshSession]);
+			});
+	}, [fetchUser]);
 
 	const signUp = useCallback(
 		async (
@@ -183,7 +155,6 @@ export function AuthProvider({
 		signUp,
 		signIn,
 		signOut,
-		refreshSession,
 	};
 
 	return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

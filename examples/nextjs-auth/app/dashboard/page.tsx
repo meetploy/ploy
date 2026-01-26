@@ -99,13 +99,13 @@ export default function DashboardPage() {
 					<dt style={{ fontWeight: "bold", marginBottom: "0.25rem" }}>Email</dt>
 					<dd style={{ marginBottom: "1rem", marginLeft: 0 }}>{user.email}</dd>
 
-					{user.metadata?.name && (
+					{typeof user.metadata?.name === "string" && (
 						<>
 							<dt style={{ fontWeight: "bold", marginBottom: "0.25rem" }}>
 								Name
 							</dt>
 							<dd style={{ marginBottom: "1rem", marginLeft: 0 }}>
-								{user.metadata.name as string}
+								{user.metadata.name}
 							</dd>
 						</>
 					)}

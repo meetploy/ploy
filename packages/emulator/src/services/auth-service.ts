@@ -16,15 +16,6 @@ interface AuthUser {
 	metadata: string | null;
 }
 
-interface RefreshToken {
-	id: string;
-	user_id: string;
-	token_hash: string;
-	expires_at: string;
-	created_at: string;
-	revoked: number;
-}
-
 // Utility functions
 function generateId(): string {
 	return randomBytes(16).toString("hex");
@@ -53,8 +44,7 @@ function hashToken(token: string): string {
 
 // JWT functions (simple implementation for dev)
 const JWT_SECRET = "ploy-emulator-dev-secret";
-const ACCESS_TOKEN_EXPIRY = 60 * 60; // 1 hour
-const REFRESH_TOKEN_EXPIRY = 30 * 24 * 60 * 60; // 30 days
+const SESSION_TOKEN_EXPIRY = 7 * 24 * 60 * 60; // 7 days
 
 function base64UrlEncode(str: string): string {
 	return Buffer.from(str)
@@ -77,7 +67,6 @@ interface JWTPayload {
 	email: string;
 	iat: number;
 	exp: number;
-	type: "access" | "refresh";
 	jti?: string;
 }
 
@@ -124,35 +113,23 @@ function verifyJWT(token: string): JWTPayload | null {
 	}
 }
 
-function createAccessToken(userId: string, email: string): string {
-	const now = Math.floor(Date.now() / 1000);
-	return createJWT({
-		sub: userId,
-		email,
-		iat: now,
-		exp: now + ACCESS_TOKEN_EXPIRY,
-		type: "access",
-	});
-}
-
-function createRefreshToken(
+function createSessionToken(
 	userId: string,
 	email: string,
-): { token: string; tokenId: string; expiresAt: Date } {
+): { token: string; sessionId: string; expiresAt: Date } {
 	const now = Math.floor(Date.now() / 1000);
-	const tokenId = generateId();
+	const sessionId = generateId();
 	const token = createJWT({
 		sub: userId,
 		email,
 		iat: now,
-		exp: now + REFRESH_TOKEN_EXPIRY,
-		type: "refresh",
-		jti: tokenId,
+		exp: now + SESSION_TOKEN_EXPIRY,
+		jti: sessionId,
 	});
 	return {
 		token,
-		tokenId,
-		expiresAt: new Date((now + REFRESH_TOKEN_EXPIRY) * 1000),
+		sessionId,
+		expiresAt: new Date((now + SESSION_TOKEN_EXPIRY) * 1000),
 	};
 }
 
@@ -173,31 +150,18 @@ function validatePassword(password: string): string | null {
 }
 
 // Cookie helper functions
-function setAuthCookies(
-	c: Context,
-	accessToken: string,
-	refreshToken: string,
-): void {
-	setCookie(c, "ploy_access_token", accessToken, {
+function setSessionCookie(c: Context, sessionToken: string): void {
+	setCookie(c, "ploy_session", sessionToken, {
 		httpOnly: true,
 		secure: false, // Dev environment
 		sameSite: "Lax",
 		path: "/",
-		maxAge: ACCESS_TOKEN_EXPIRY,
-	});
-
-	setCookie(c, "ploy_refresh_token", refreshToken, {
-		httpOnly: true,
-		secure: false, // Dev environment
-		sameSite: "Lax",
-		path: "/",
-		maxAge: REFRESH_TOKEN_EXPIRY,
+		maxAge: SESSION_TOKEN_EXPIRY,
 	});
 }
 
-function clearAuthCookies(c: Context): void {
-	deleteCookie(c, "ploy_access_token", { path: "/" });
-	deleteCookie(c, "ploy_refresh_token", { path: "/" });
+function clearSessionCookie(c: Context): void {
+	deleteCookie(c, "ploy_session", { path: "/" });
 }
 
 // Auth handlers
@@ -250,23 +214,22 @@ export function createAuthHandlers(db: Database.Database) {
 				metadata ? JSON.stringify(metadata) : null,
 			);
 
-			// Create tokens
-			const accessToken = createAccessToken(userId, email.toLowerCase());
+			// Create session token
 			const {
-				token: refreshToken,
-				tokenId,
+				token: sessionToken,
+				sessionId,
 				expiresAt,
-			} = createRefreshToken(userId, email.toLowerCase());
+			} = createSessionToken(userId, email.toLowerCase());
 
-			// Store refresh token
-			const refreshTokenHash = hashToken(refreshToken);
+			// Store session
+			const sessionTokenHash = hashToken(sessionToken);
 			db.prepare(
-				`INSERT INTO auth_refresh_tokens (id, user_id, token_hash, expires_at, created_at)
+				`INSERT INTO auth_sessions (id, user_id, token_hash, expires_at, created_at)
 				 VALUES (?, ?, ?, ?, ?)`,
-			).run(tokenId, userId, refreshTokenHash, expiresAt.toISOString(), now);
+			).run(sessionId, userId, sessionTokenHash, expiresAt.toISOString(), now);
 
-			// Set HttpOnly cookies
-			setAuthCookies(c, accessToken, refreshToken);
+			// Set HttpOnly cookie
+			setSessionCookie(c, sessionToken);
 
 			return c.json({
 				user: {
@@ -306,21 +269,20 @@ export function createAuthHandlers(db: Database.Database) {
 				return c.json({ error: "Invalid credentials" }, 401);
 			}
 
-			// Create tokens
-			const accessToken = createAccessToken(user.id, user.email);
+			// Create session token
 			const {
-				token: refreshToken,
-				tokenId,
+				token: sessionToken,
+				sessionId,
 				expiresAt,
-			} = createRefreshToken(user.id, user.email);
+			} = createSessionToken(user.id, user.email);
 
-			// Store refresh token
-			const refreshTokenHash = hashToken(refreshToken);
+			// Store session
+			const sessionTokenHash = hashToken(sessionToken);
 			const now = new Date().toISOString();
 			db.prepare(
-				`INSERT INTO auth_refresh_tokens (id, user_id, token_hash, expires_at, created_at)
+				`INSERT INTO auth_sessions (id, user_id, token_hash, expires_at, created_at)
 				 VALUES (?, ?, ?, ?, ?)`,
-			).run(tokenId, user.id, refreshTokenHash, expiresAt.toISOString(), now);
+			).run(sessionId, user.id, sessionTokenHash, expiresAt.toISOString(), now);
 
 			// Parse metadata
 			let metadata: Record<string, unknown> | null = null;
@@ -332,8 +294,8 @@ export function createAuthHandlers(db: Database.Database) {
 				}
 			}
 
-			// Set HttpOnly cookies
-			setAuthCookies(c, accessToken, refreshToken);
+			// Set HttpOnly cookie
+			setSessionCookie(c, sessionToken);
 
 			return c.json({
 				user: {
@@ -354,7 +316,7 @@ export function createAuthHandlers(db: Database.Database) {
 	const meHandler = async (c: Context) => {
 		try {
 			// Try cookie first, then fall back to Authorization header
-			const cookieToken = getCookie(c, "ploy_access_token");
+			const cookieToken = getCookie(c, "ploy_session");
 			const authHeader = c.req.header("Authorization");
 			let token: string | undefined;
 
@@ -369,8 +331,8 @@ export function createAuthHandlers(db: Database.Database) {
 			}
 
 			const payload = verifyJWT(token);
-			if (!payload || payload.type !== "access") {
-				return c.json({ error: "Invalid or expired access token" }, 401);
+			if (!payload) {
+				return c.json({ error: "Invalid or expired session" }, 401);
 			}
 
 			// Get user from database
@@ -410,115 +372,26 @@ export function createAuthHandlers(db: Database.Database) {
 		}
 	};
 
-	// Refresh handler
-	const refreshHandler = async (c: Context) => {
-		try {
-			let body: { refreshToken?: string } = {};
-			try {
-				body = (await c.req.json()) as { refreshToken?: string };
-			} catch {
-				// Body may be empty when using cookies
-			}
-
-			// Try cookie first, then fall back to body
-			const cookieToken = getCookie(c, "ploy_refresh_token");
-			const oldRefreshToken = cookieToken || body.refreshToken;
-
-			if (!oldRefreshToken) {
-				return c.json({ error: "Missing refresh token" }, 401);
-			}
-
-			// Verify JWT
-			const payload = verifyJWT(oldRefreshToken);
-			if (!payload || payload.type !== "refresh") {
-				return c.json({ error: "Invalid refresh token" }, 401);
-			}
-
-			// Check if token exists and is not revoked
-			const tokenHash = hashToken(oldRefreshToken);
-			const storedToken = db
-				.prepare(
-					"SELECT * FROM auth_refresh_tokens WHERE token_hash = ? AND revoked = 0",
-				)
-				.get(tokenHash) as RefreshToken | undefined;
-
-			if (!storedToken) {
-				return c.json({ error: "Refresh token has been revoked" }, 401);
-			}
-
-			// Check expiration in database
-			if (new Date(storedToken.expires_at) < new Date()) {
-				return c.json({ error: "Refresh token has expired" }, 401);
-			}
-
-			// Get user
-			const user = db
-				.prepare("SELECT id, email FROM auth_users WHERE id = ?")
-				.get(payload.sub) as { id: string; email: string } | undefined;
-
-			if (!user) {
-				return c.json({ error: "User not found" }, 401);
-			}
-
-			// Revoke old token
-			db.prepare(
-				"UPDATE auth_refresh_tokens SET revoked = 1 WHERE token_hash = ?",
-			).run(tokenHash);
-
-			// Create new tokens
-			const accessToken = createAccessToken(user.id, user.email);
-			const {
-				token: newRefreshToken,
-				tokenId,
-				expiresAt,
-			} = createRefreshToken(user.id, user.email);
-
-			// Store new refresh token
-			const newTokenHash = hashToken(newRefreshToken);
-			const now = new Date().toISOString();
-			db.prepare(
-				`INSERT INTO auth_refresh_tokens (id, user_id, token_hash, expires_at, created_at)
-				 VALUES (?, ?, ?, ?, ?)`,
-			).run(tokenId, user.id, newTokenHash, expiresAt.toISOString(), now);
-
-			// Set HttpOnly cookies
-			setAuthCookies(c, accessToken, newRefreshToken);
-
-			return c.json({ success: true });
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			return c.json({ error: message }, 500);
-		}
-	};
-
 	// Signout handler
 	const signoutHandler = async (c: Context) => {
 		try {
-			let body: { refreshToken?: string } = {};
-			try {
-				body = (await c.req.json()) as { refreshToken?: string };
-			} catch {
-				// Body may be empty when using cookies
-			}
+			// Get session token from cookie
+			const sessionToken = getCookie(c, "ploy_session");
 
-			// Try cookie first, then fall back to body
-			const cookieToken = getCookie(c, "ploy_refresh_token");
-			const refreshToken = cookieToken || body.refreshToken;
-
-			if (refreshToken) {
+			if (sessionToken) {
 				// Verify JWT
-				const payload = verifyJWT(refreshToken);
-				if (payload && payload.type === "refresh") {
-					// Revoke the token
-					const tokenHash = hashToken(refreshToken);
+				const payload = verifyJWT(sessionToken);
+				if (payload) {
+					// Revoke the session
+					const tokenHash = hashToken(sessionToken);
 					db.prepare(
-						"UPDATE auth_refresh_tokens SET revoked = 1 WHERE token_hash = ?",
+						"UPDATE auth_sessions SET revoked = 1 WHERE token_hash = ?",
 					).run(tokenHash);
 				}
 			}
 
-			// Clear cookies
-			clearAuthCookies(c);
+			// Clear session cookie
+			clearSessionCookie(c);
 
 			return c.json({ success: true });
 		} catch (err) {
@@ -531,7 +404,6 @@ export function createAuthHandlers(db: Database.Database) {
 		signupHandler,
 		signinHandler,
 		meHandler,
-		refreshHandler,
 		signoutHandler,
 	};
 }

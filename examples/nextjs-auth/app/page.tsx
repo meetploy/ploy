@@ -111,9 +111,9 @@ export default function HomePage() {
 						<p style={{ marginBottom: "0.5rem" }}>
 							<strong>Signed in as:</strong> {user.email}
 						</p>
-						{user.metadata?.name && (
+						{typeof user.metadata?.name === "string" && (
 							<p style={{ marginBottom: "0.5rem" }}>
-								<strong>Name:</strong> {user.metadata.name as string}
+								<strong>Name:</strong> {user.metadata.name}
 							</p>
 						)}
 						<p style={{ marginBottom: "1rem", color: "var(--muted)" }}>

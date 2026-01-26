@@ -1,14 +1,11 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
-import { id } from "@steebchen/id";
 import { setCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import {
-	ACCESS_TOKEN_EXPIRY,
-	REFRESH_TOKEN_EXPIRY,
-	createAccessToken,
-	createRefreshToken,
+	SESSION_TOKEN_EXPIRY,
+	createSessionToken,
 	hashToken,
 	verifyPassword,
 } from "@/services/auth/index.js";
@@ -101,22 +98,21 @@ signinRoutes.openapi(signinRoute, async (c) => {
 		throw new HTTPException(401, { message: "Invalid credentials" });
 	}
 
-	// Create tokens
-	const accessToken = createAccessToken(user.id, user.email, jwtSecret);
-	const { token: refreshToken, expiresAt } = createRefreshToken(
-		user.id,
-		user.email,
-		jwtSecret,
-	);
+	// Create session token
+	const {
+		token: sessionToken,
+		sessionId,
+		expiresAt,
+	} = createSessionToken(user.id, user.email, jwtSecret);
 
-	// Store refresh token
-	const refreshTokenHash = hashToken(refreshToken);
+	// Store session
+	const sessionTokenHash = hashToken(sessionToken);
 	const now = new Date().toISOString();
 	await d1Service.execute(
 		databaseId,
-		`INSERT INTO ploy_refresh_tokens (id, user_id, token_hash, expires_at, created_at)
+		`INSERT INTO ploy_sessions (id, user_id, token_hash, expires_at, created_at)
 		 VALUES (?, ?, ?, ?, ?)`,
-		[id(), user.id, refreshTokenHash, expiresAt.toISOString(), now],
+		[sessionId, user.id, sessionTokenHash, expiresAt.toISOString(), now],
 	);
 
 	// Parse metadata
@@ -129,21 +125,13 @@ signinRoutes.openapi(signinRoute, async (c) => {
 		}
 	}
 
-	// Set HttpOnly cookies for tokens
-	setCookie(c, "ploy_access_token", accessToken, {
+	// Set HttpOnly cookie for session
+	setCookie(c, "ploy_session", sessionToken, {
 		httpOnly: true,
 		secure: process.env.NODE_ENV === "production",
 		sameSite: "Lax",
 		path: "/",
-		maxAge: ACCESS_TOKEN_EXPIRY,
-	});
-
-	setCookie(c, "ploy_refresh_token", refreshToken, {
-		httpOnly: true,
-		secure: process.env.NODE_ENV === "production",
-		sameSite: "Lax",
-		path: "/",
-		maxAge: REFRESH_TOKEN_EXPIRY,
+		maxAge: SESSION_TOKEN_EXPIRY,
 	});
 
 	return c.json(

@@ -7,6 +7,7 @@ import {
 	FileCode,
 	GitBranch,
 	ListTodo,
+	Lock,
 	Rocket,
 	Workflow,
 } from "lucide-react";
@@ -80,6 +81,14 @@ export const features: Feature[] = [
 		title: "AI",
 		description:
 			"Built-in AI capabilities for SQL generation and intelligent automation.",
+	},
+	{
+		slug: "auth",
+		icon: Lock,
+		iconColor: "text-rose-500",
+		title: "Auth",
+		description:
+			"Managed user authentication with email/password, session tokens, and React components.",
 	},
 ];
 

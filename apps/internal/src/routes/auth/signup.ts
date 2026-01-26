@@ -5,10 +5,8 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import {
-	ACCESS_TOKEN_EXPIRY,
-	REFRESH_TOKEN_EXPIRY,
-	createAccessToken,
-	createRefreshToken,
+	SESSION_TOKEN_EXPIRY,
+	createSessionToken,
 	hashPassword,
 	hashToken,
 	validateEmail,
@@ -130,38 +128,29 @@ signupRoutes.openapi(signupRoute, async (c) => {
 		],
 	);
 
-	// Create tokens
-	const accessToken = createAccessToken(userId, email.toLowerCase(), jwtSecret);
+	// Create session token
 	const {
-		token: refreshToken,
-		tokenId,
+		token: sessionToken,
+		sessionId,
 		expiresAt,
-	} = createRefreshToken(userId, email.toLowerCase(), jwtSecret);
+	} = createSessionToken(userId, email.toLowerCase(), jwtSecret);
 
-	// Store refresh token
-	const refreshTokenHash = hashToken(refreshToken);
+	// Store session
+	const sessionTokenHash = hashToken(sessionToken);
 	await d1Service.execute(
 		databaseId,
-		`INSERT INTO ploy_refresh_tokens (id, user_id, token_hash, expires_at, created_at)
+		`INSERT INTO ploy_sessions (id, user_id, token_hash, expires_at, created_at)
 		 VALUES (?, ?, ?, ?, ?)`,
-		[tokenId, userId, refreshTokenHash, expiresAt.toISOString(), now],
+		[sessionId, userId, sessionTokenHash, expiresAt.toISOString(), now],
 	);
 
-	// Set HttpOnly cookies for tokens
-	setCookie(c, "ploy_access_token", accessToken, {
+	// Set HttpOnly cookie for session
+	setCookie(c, "ploy_session", sessionToken, {
 		httpOnly: true,
 		secure: process.env.NODE_ENV === "production",
 		sameSite: "Lax",
 		path: "/",
-		maxAge: ACCESS_TOKEN_EXPIRY,
-	});
-
-	setCookie(c, "ploy_refresh_token", refreshToken, {
-		httpOnly: true,
-		secure: process.env.NODE_ENV === "production",
-		sameSite: "Lax",
-		path: "/",
-		maxAge: REFRESH_TOKEN_EXPIRY,
+		maxAge: SESSION_TOKEN_EXPIRY,
 	});
 
 	return c.json(

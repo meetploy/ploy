@@ -4,13 +4,13 @@ import { useState } from "react";
 
 import {
 	Button,
+	cn,
 	Collapsible,
 	CollapsibleContent,
 	CollapsibleTrigger,
 	ScrollArea,
 } from "@meetploy/storybook";
 import { fetchAuthSchema, type Column, type TableSchema } from "@/lib/api";
-import { cn } from "@/lib/utils";
 
 interface AuthSchemaSidebarProps {
 	onInsertText?: (text: string) => void;

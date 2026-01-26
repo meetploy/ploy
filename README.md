@@ -19,6 +19,7 @@ Ploy is an open-source, self-hostable serverless deployment platform. Deploy web
 - **Message Queues**: Durable message queues for background job processing with automatic retries
 - **Workflows**: Multi-step durable workflows with state persistence and automatic recovery
 - **AI Integration**: Built-in OpenAI-compatible AI gateway for building AI-powered applications
+- **Authentication**: Managed user authentication with email/password and session management
 
 ### Developer Experience
 
@@ -111,6 +112,7 @@ Visit [meetploy.com/docs](https://meetploy.com/docs) for full documentation.
 - `@meetploy/start` - SDK for building workers with queues, workflows, and databases
 - `@meetploy/nextjs` - Next.js integration package
 - `@meetploy/types` - TypeScript type definitions
+- `@meetploy/auth-react` - React components for Ploy Auth
 - `@meetploy/db` - Database schema and migrations (Drizzle ORM)
 - `@meetploy/cache` - Redis caching layer
 - `@meetploy/logger` - Structured logging

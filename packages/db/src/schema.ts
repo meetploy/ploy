@@ -1128,6 +1128,7 @@ export const projectAuthBinding = pgTable(
 		refreshTokenExpiry: integer().notNull().default(2592000), // 30 days in seconds
 		allowSignups: boolean().notNull().default(true), // Allow new user registrations
 		requireEmailVerification: boolean().notNull().default(false), // Require email verification
+		requireName: boolean().notNull().default(false), // Require name during signup
 	},
 	(table) => [
 		index("project_auth_binding_project_id_idx").on(table.projectId),

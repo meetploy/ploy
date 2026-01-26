@@ -184,10 +184,10 @@ export async function executeAuthQuery(query: string): Promise<QueryResult> {
 
 // Auth Settings APIs
 export interface AuthSettings {
-	accessTokenExpiry: number;
-	refreshTokenExpiry: number;
+	sessionTokenExpiry: number;
 	allowSignups: boolean;
 	requireEmailVerification: boolean;
+	requireName: boolean;
 }
 
 export async function fetchAuthSettings(): Promise<AuthSettings> {

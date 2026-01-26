@@ -29,7 +29,7 @@ The `binding` specifies which D1 database to use for storing users. Ploy automat
 When you enable auth, Ploy:
 
 1. Creates or uses an existing D1 database based on the binding name
-2. Initializes `ploy_users` and `ploy_refresh_tokens` tables
+2. Initializes `ploy_users` and `ploy_sessions` tables
 3. Exposes auth endpoints at `/_ploy/auth/*` for browser clients
 4. Provides an internal `http://auth/` URL for server-side access
 5. Generates a per-project JWT secret for signing tokens
@@ -38,19 +38,19 @@ When you enable auth, Ploy:
 
 All endpoints are available at `/_ploy/auth/*`:
 
-| Endpoint   | Method | Description                       |
-| ---------- | ------ | --------------------------------- |
-| `/signup`  | POST   | Create a new user account         |
-| `/signin`  | POST   | Sign in with email and password   |
-| `/signout` | POST   | Revoke a refresh token            |
-| `/refresh` | POST   | Get new access and refresh tokens |
-| `/me`      | GET    | Get the current user              |
+| Endpoint   | Method | Description                     |
+| ---------- | ------ | ------------------------------- |
+| `/signup`  | POST   | Create a new user account       |
+| `/signin`  | POST   | Sign in with email and password |
+| `/signout` | POST   | Revoke the current session      |
+| `/me`      | GET    | Get the current user            |
 
 ### Sign Up
 
 ```typescript
 const response = await fetch("/_ploy/auth/signup", {
 	method: "POST",
+	credentials: "include",
 	headers: { "Content-Type": "application/json" },
 	body: JSON.stringify({
 		email: "user@example.com",
@@ -59,7 +59,8 @@ const response = await fetch("/_ploy/auth/signup", {
 	}),
 });
 
-const { user, accessToken, refreshToken } = await response.json();
+const { user } = await response.json();
+// Session cookie is automatically set
 ```
 
 ### Sign In
@@ -67,6 +68,7 @@ const { user, accessToken, refreshToken } = await response.json();
 ```typescript
 const response = await fetch("/_ploy/auth/signin", {
 	method: "POST",
+	credentials: "include",
 	headers: { "Content-Type": "application/json" },
 	body: JSON.stringify({
 		email: "user@example.com",
@@ -74,31 +76,18 @@ const response = await fetch("/_ploy/auth/signin", {
 	}),
 });
 
-const { user, accessToken, refreshToken } = await response.json();
+const { user } = await response.json();
+// Session cookie is automatically set
 ```
 
 ### Get Current User
 
 ```typescript
 const response = await fetch("/_ploy/auth/me", {
-	headers: {
-		Authorization: `Bearer ${accessToken}`,
-	},
+	credentials: "include",
 });
 
 const { user } = await response.json();
-```
-
-### Refresh Tokens
-
-```typescript
-const response = await fetch("/_ploy/auth/refresh", {
-	method: "POST",
-	headers: { "Content-Type": "application/json" },
-	body: JSON.stringify({ refreshToken }),
-});
-
-const { accessToken, refreshToken: newRefreshToken } = await response.json();
 ```
 
 ### Sign Out
@@ -106,9 +95,9 @@ const { accessToken, refreshToken: newRefreshToken } = await response.json();
 ```typescript
 await fetch("/_ploy/auth/signout", {
 	method: "POST",
-	headers: { "Content-Type": "application/json" },
-	body: JSON.stringify({ refreshToken }),
+	credentials: "include",
 });
+// Session cookie is cleared
 ```
 
 ## Server-Side Authentication
@@ -141,7 +130,7 @@ The `PLOY_AUTH` binding provides:
 
 ```typescript
 interface PloyAuth {
-	// Get user from access token
+	// Get user from session token
 	getUser(token: string): Promise<PloyUser | null>;
 
 	// Verify token signature without fetching user
@@ -157,14 +146,18 @@ interface PloyUser {
 }
 ```
 
-## Token Lifecycle
+## Session Management
 
-- **Access tokens**: Valid for 1 hour, used for API authentication
-- **Refresh tokens**: Valid for 30 days, used to obtain new access tokens
+Sessions are managed via secure httpOnly cookies:
+
+- **Session tokens**: Valid for 7 days
+- **Cookie name**: `ploy_session`
+- **Cookie flags**: httpOnly, SameSite=Lax, Secure (in production)
 
 <Callout type="info">
-	Store refresh tokens securely (e.g., httpOnly cookies) and use access tokens
-	for API requests.
+	Session tokens are stored in httpOnly cookies, preventing XSS attacks. The
+	cookie is automatically sent with every request when using `credentials:
+	"include"`.
 </Callout>
 
 ## Security Features
@@ -173,9 +166,10 @@ Ploy Auth includes built-in security measures:
 
 - **Password hashing**: PBKDF2 with 100,000 iterations and SHA-512
 - **JWT signing**: HMAC-SHA256 with per-project secrets
-- **Token expiration**: Automatic expiration of access and refresh tokens
+- **Session expiration**: 7-day session tokens with revocation support
 - **Email validation**: Server-side email format validation
 - **Password requirements**: Minimum 8 characters
+- **Secure cookies**: httpOnly cookies prevent XSS attacks
 
 ## User Metadata
 
@@ -184,6 +178,7 @@ Store additional user data in the `metadata` field during signup:
 ```typescript
 const response = await fetch("/_ploy/auth/signup", {
 	method: "POST",
+	credentials: "include",
 	headers: { "Content-Type": "application/json" },
 	body: JSON.stringify({
 		email: "user@example.com",

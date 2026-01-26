@@ -1,10 +1,7 @@
 export {
-	ACCESS_TOKEN_EXPIRY,
-	REFRESH_TOKEN_EXPIRY,
-	createAccessToken,
-	createRefreshToken,
-	verifyAccessToken,
-	verifyRefreshToken,
+	SESSION_TOKEN_EXPIRY,
+	createSessionToken,
+	verifySessionToken,
 	hashToken,
 } from "./jwt.js";
 

@@ -82,62 +82,44 @@ function AuthSettingsPanel({
 	onUpdate: (settings: Partial<AuthSettings>) => void;
 	isUpdating: boolean;
 }) {
-	const [accessTokenExpiry, setAccessTokenExpiry] = useState(settings.accessTokenExpiry.toString());
-	const [refreshTokenExpiry, setRefreshTokenExpiry] = useState(settings.refreshTokenExpiry.toString());
+	const [sessionTokenExpiry, setSessionTokenExpiry] = useState(settings.sessionTokenExpiry.toString());
 	const [allowSignups, setAllowSignups] = useState(settings.allowSignups);
 	const [requireEmailVerification, setRequireEmailVerification] = useState(
 		settings.requireEmailVerification,
 	);
+	const [requireName, setRequireName] = useState(settings.requireName);
 
 	const handleSave = () => {
 		onUpdate({
-			accessTokenExpiry: parseInt(accessTokenExpiry, 10),
-			refreshTokenExpiry: parseInt(refreshTokenExpiry, 10),
+			sessionTokenExpiry: parseInt(sessionTokenExpiry, 10),
 			allowSignups,
 			requireEmailVerification,
+			requireName,
 		});
 	};
 
 	const hasChanges =
-		parseInt(accessTokenExpiry, 10) !== settings.accessTokenExpiry ||
-		parseInt(refreshTokenExpiry, 10) !== settings.refreshTokenExpiry ||
+		parseInt(sessionTokenExpiry, 10) !== settings.sessionTokenExpiry ||
 		allowSignups !== settings.allowSignups ||
-		requireEmailVerification !== settings.requireEmailVerification;
+		requireEmailVerification !== settings.requireEmailVerification ||
+		requireName !== settings.requireName;
 
 	return (
 		<div className="space-y-6">
-			<div className="grid gap-4 md:grid-cols-2">
-				<div className="space-y-2">
-					<Label htmlFor="accessTokenExpiry">Access Token Expiry (seconds)</Label>
-					<Input
-						id="accessTokenExpiry"
-						type="number"
-						min={60}
-						max={86400}
-						value={accessTokenExpiry}
-						onChange={(e) => setAccessTokenExpiry(e.target.value)}
-					/>
-					<p className="text-xs text-muted-foreground">
-						Current: {formatDuration(parseInt(accessTokenExpiry, 10) || 0)} (min: 1 minute, max: 24
-						hours)
-					</p>
-				</div>
-
-				<div className="space-y-2">
-					<Label htmlFor="refreshTokenExpiry">Refresh Token Expiry (seconds)</Label>
-					<Input
-						id="refreshTokenExpiry"
-						type="number"
-						min={3600}
-						max={7776000}
-						value={refreshTokenExpiry}
-						onChange={(e) => setRefreshTokenExpiry(e.target.value)}
-					/>
-					<p className="text-xs text-muted-foreground">
-						Current: {formatDuration(parseInt(refreshTokenExpiry, 10) || 0)} (min: 1 hour, max: 90
-						days)
-					</p>
-				</div>
+			<div className="space-y-2">
+				<Label htmlFor="sessionTokenExpiry">Session Token Expiry (seconds)</Label>
+				<Input
+					id="sessionTokenExpiry"
+					type="number"
+					min={3600}
+					max={7776000}
+					value={sessionTokenExpiry}
+					onChange={(e) => setSessionTokenExpiry(e.target.value)}
+				/>
+				<p className="text-xs text-muted-foreground">
+					Current: {formatDuration(parseInt(sessionTokenExpiry, 10) || 0)} (min: 1 hour, max: 90
+					days)
+				</p>
 			</div>
 
 			<div className="space-y-4">
@@ -157,6 +139,16 @@ function AuthSettingsPanel({
 						</p>
 					</div>
 					<Switch checked={requireEmailVerification} onCheckedChange={setRequireEmailVerification} />
+				</div>
+
+				<div className="flex items-center justify-between">
+					<div className="space-y-0.5">
+						<Label>Require Name</Label>
+						<p className="text-sm text-muted-foreground">
+							Require users to enter their name during sign up
+						</p>
+					</div>
+					<Switch checked={requireName} onCheckedChange={setRequireName} />
 				</div>
 			</div>
 

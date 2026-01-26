@@ -3,7 +3,7 @@ import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { verifyAccessToken } from "@/services/auth/index.js";
+import { verifySessionToken } from "@/services/auth/index.js";
 import { d1Service } from "@/services/d1.js";
 
 import type { ServerTypes } from "@/vars.js";
@@ -67,7 +67,7 @@ meRoutes.openapi(meRoute, async (c) => {
 	const authHeader = headers.authorization;
 
 	// Try cookie first, then fall back to Authorization header
-	const cookieToken = getCookie(c, "ploy_access_token");
+	const cookieToken = getCookie(c, "ploy_session");
 	let token: string | undefined;
 
 	if (cookieToken) {
@@ -82,10 +82,10 @@ meRoutes.openapi(meRoute, async (c) => {
 		});
 	}
 
-	const payload = verifyAccessToken(token, jwtSecret);
+	const payload = verifySessionToken(token, jwtSecret);
 	if (!payload) {
 		throw new HTTPException(401, {
-			message: "Invalid or expired access token",
+			message: "Invalid or expired session",
 		});
 	}
 

@@ -1842,6 +1842,7 @@ const authBindingSchema = z.object({
 	refreshTokenExpiry: z.number(),
 	allowSignups: z.boolean(),
 	requireEmailVerification: z.boolean(),
+	requireName: z.boolean(),
 	createdAt: z.coerce.date(),
 	updatedAt: z.coerce.date(),
 });
@@ -1939,6 +1940,7 @@ organization.openapi(getOrganizationAuthBindings, async (c) => {
 			refreshTokenExpiry: b.refreshTokenExpiry,
 			allowSignups: b.allowSignups,
 			requireEmailVerification: b.requireEmailVerification,
+			requireName: b.requireName,
 			createdAt: b.createdAt,
 			updatedAt: b.updatedAt,
 		})),
@@ -1950,6 +1952,7 @@ const updateAuthBindingSettingsSchema = z.object({
 	refreshTokenExpiry: z.number().min(3600).max(7776000).optional(), // 1 hour to 90 days
 	allowSignups: z.boolean().optional(),
 	requireEmailVerification: z.boolean().optional(),
+	requireName: z.boolean().optional(),
 });
 
 const updateOrganizationAuthBinding = createRoute({
@@ -2088,6 +2091,7 @@ organization.openapi(updateOrganizationAuthBinding, async (c) => {
 			refreshTokenExpiry: updated.refreshTokenExpiry,
 			allowSignups: updated.allowSignups,
 			requireEmailVerification: updated.requireEmailVerification,
+			requireName: updated.requireName,
 			createdAt: updated.createdAt,
 			updatedAt: updated.updatedAt,
 		},

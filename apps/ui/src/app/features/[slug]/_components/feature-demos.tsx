@@ -13,12 +13,17 @@ import {
 	GitCommit,
 	Globe,
 	History,
+	Key,
 	Loader2,
+	Lock,
 	MailWarning,
 	Play,
 	RefreshCw,
+	ShieldCheck,
 	Sparkles,
 	Table as TableIcon,
+	UserPlus,
+	Users,
 	XCircle,
 } from "lucide-react";
 import { useState } from "react";
@@ -1146,6 +1151,244 @@ export function AIDemo() {
 					</div>
 				</CardContent>
 			</Card>
+		</div>
+	);
+}
+
+export function AuthDemo() {
+	const users = [
+		{
+			id: "usr_a1b2c3d4",
+			email: "alice@example.com",
+			emailVerified: true,
+			createdAt: "2024-01-15T10:30:00Z",
+			lastSignIn: "2 minutes ago",
+		},
+		{
+			id: "usr_e5f6g7h8",
+			email: "bob@example.com",
+			emailVerified: true,
+			createdAt: "2024-01-14T08:15:00Z",
+			lastSignIn: "1 hour ago",
+		},
+		{
+			id: "usr_i9j0k1l2",
+			email: "carol@example.com",
+			emailVerified: false,
+			createdAt: "2024-01-13T14:45:00Z",
+			lastSignIn: "3 days ago",
+		},
+		{
+			id: "usr_m3n4o5p6",
+			email: "david@example.com",
+			emailVerified: true,
+			createdAt: "2024-01-12T09:00:00Z",
+			lastSignIn: "5 hours ago",
+		},
+		{
+			id: "usr_q7r8s9t0",
+			email: "eve@example.com",
+			emailVerified: true,
+			createdAt: "2024-01-10T16:20:00Z",
+			lastSignIn: "1 day ago",
+		},
+	];
+
+	const sessions = [
+		{
+			id: "sess_abc123",
+			userId: "usr_a1b2c3d4",
+			email: "alice@example.com",
+			expiresAt: "2024-01-22T10:30:00Z",
+			createdAt: "2024-01-15T10:30:00Z",
+			revoked: false,
+		},
+		{
+			id: "sess_def456",
+			userId: "usr_e5f6g7h8",
+			email: "bob@example.com",
+			expiresAt: "2024-01-21T08:15:00Z",
+			createdAt: "2024-01-14T08:15:00Z",
+			revoked: false,
+		},
+		{
+			id: "sess_ghi789",
+			userId: "usr_a1b2c3d4",
+			email: "alice@example.com",
+			expiresAt: "2024-01-20T10:30:00Z",
+			createdAt: "2024-01-13T10:30:00Z",
+			revoked: true,
+		},
+	];
+
+	return (
+		<div className="space-y-6">
+			<div className="grid gap-4 md:grid-cols-4">
+				<Card>
+					<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+						<CardTitle className="text-sm font-medium">Total Users</CardTitle>
+						<Users className="h-4 w-4 text-muted-foreground" />
+					</CardHeader>
+					<CardContent>
+						<div className="text-2xl font-bold">1,247</div>
+						<p className="text-xs text-muted-foreground">+12 this week</p>
+					</CardContent>
+				</Card>
+				<Card>
+					<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+						<CardTitle className="text-sm font-medium">
+							Active Sessions
+						</CardTitle>
+						<Key className="h-4 w-4 text-muted-foreground" />
+					</CardHeader>
+					<CardContent>
+						<div className="text-2xl font-bold">342</div>
+						<p className="text-xs text-muted-foreground">Currently active</p>
+					</CardContent>
+				</Card>
+				<Card>
+					<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+						<CardTitle className="text-sm font-medium">
+							Sign Ups Today
+						</CardTitle>
+						<UserPlus className="h-4 w-4 text-muted-foreground" />
+					</CardHeader>
+					<CardContent>
+						<div className="text-2xl font-bold">18</div>
+						<p className="text-xs text-muted-foreground">+5 from yesterday</p>
+					</CardContent>
+				</Card>
+				<Card>
+					<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+						<CardTitle className="text-sm font-medium">
+							Email Verified
+						</CardTitle>
+						<ShieldCheck className="h-4 w-4 text-green-500" />
+					</CardHeader>
+					<CardContent>
+						<div className="text-2xl font-bold">94%</div>
+						<p className="text-xs text-muted-foreground">1,172 of 1,247</p>
+					</CardContent>
+				</Card>
+			</div>
+
+			<Tabs defaultValue="users">
+				<TabsList>
+					<TabsTrigger value="users">Users</TabsTrigger>
+					<TabsTrigger value="sessions">Sessions</TabsTrigger>
+				</TabsList>
+
+				<TabsContent value="users" className="mt-4">
+					<Card>
+						<CardHeader>
+							<CardTitle>Recent Users</CardTitle>
+							<CardDescription>Users who signed up recently</CardDescription>
+						</CardHeader>
+						<CardContent>
+							<Table>
+								<TableHeader>
+									<TableRow>
+										<TableHead>ID</TableHead>
+										<TableHead>Email</TableHead>
+										<TableHead>Verified</TableHead>
+										<TableHead>Created</TableHead>
+										<TableHead>Last Sign In</TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									{users.map((user) => (
+										<TableRow key={user.id}>
+											<TableCell className="font-mono text-xs">
+												{user.id.slice(0, 12)}...
+											</TableCell>
+											<TableCell className="font-mono text-sm">
+												{user.email}
+											</TableCell>
+											<TableCell>
+												{user.emailVerified ? (
+													<Tag
+														variant="success"
+														icon={<CheckCircle2 className="h-3 w-3" />}
+													>
+														Verified
+													</Tag>
+												) : (
+													<Tag icon={<Clock className="h-3 w-3" />}>
+														Pending
+													</Tag>
+												)}
+											</TableCell>
+											<TableCell className="text-sm text-muted-foreground">
+												{new Date(user.createdAt).toLocaleDateString()}
+											</TableCell>
+											<TableCell className="text-sm text-muted-foreground">
+												{user.lastSignIn}
+											</TableCell>
+										</TableRow>
+									))}
+								</TableBody>
+							</Table>
+						</CardContent>
+					</Card>
+				</TabsContent>
+
+				<TabsContent value="sessions" className="mt-4">
+					<Card>
+						<CardHeader>
+							<CardTitle>Active Sessions</CardTitle>
+							<CardDescription>User sessions with 7-day expiry</CardDescription>
+						</CardHeader>
+						<CardContent>
+							<Table>
+								<TableHeader>
+									<TableRow>
+										<TableHead>Session ID</TableHead>
+										<TableHead>User</TableHead>
+										<TableHead>Status</TableHead>
+										<TableHead>Created</TableHead>
+										<TableHead>Expires</TableHead>
+									</TableRow>
+								</TableHeader>
+								<TableBody>
+									{sessions.map((session) => (
+										<TableRow key={session.id}>
+											<TableCell className="font-mono text-xs">
+												{session.id}
+											</TableCell>
+											<TableCell className="font-mono text-sm">
+												{session.email}
+											</TableCell>
+											<TableCell>
+												{session.revoked ? (
+													<Tag
+														variant="error"
+														icon={<XCircle className="h-3 w-3" />}
+													>
+														Revoked
+													</Tag>
+												) : (
+													<Tag
+														variant="success"
+														icon={<Lock className="h-3 w-3" />}
+													>
+														Active
+													</Tag>
+												)}
+											</TableCell>
+											<TableCell className="text-sm text-muted-foreground">
+												{new Date(session.createdAt).toLocaleDateString()}
+											</TableCell>
+											<TableCell className="text-sm text-muted-foreground">
+												{new Date(session.expiresAt).toLocaleDateString()}
+											</TableCell>
+										</TableRow>
+									))}
+								</TableBody>
+							</Table>
+						</CardContent>
+					</Card>
+				</TabsContent>
+			</Tabs>
 		</div>
 	);
 }

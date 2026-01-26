@@ -64,7 +64,6 @@ export async function startMockServer(
 		app.post("/auth/signup", authHandlers.signupHandler);
 		app.post("/auth/signin", authHandlers.signinHandler);
 		app.get("/auth/me", authHandlers.meHandler);
-		app.post("/auth/refresh", authHandlers.refreshHandler);
 		app.post("/auth/signout", authHandlers.signoutHandler);
 	}
 

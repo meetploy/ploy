@@ -39,6 +39,7 @@ interface AuthBinding {
 	refreshTokenExpiry: number;
 	allowSignups: boolean;
 	requireEmailVerification: boolean;
+	requireName: boolean;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -82,6 +83,7 @@ function AuthSettingsPanel({
 	const [requireEmailVerification, setRequireEmailVerification] = useState(
 		authBinding.requireEmailVerification,
 	);
+	const [requireName, setRequireName] = useState(authBinding.requireName);
 
 	const handleSave = () => {
 		onUpdate({
@@ -89,6 +91,7 @@ function AuthSettingsPanel({
 			refreshTokenExpiry: parseInt(refreshTokenExpiry, 10),
 			allowSignups,
 			requireEmailVerification,
+			requireName,
 		});
 	};
 
@@ -96,7 +99,8 @@ function AuthSettingsPanel({
 		parseInt(accessTokenExpiry, 10) !== authBinding.accessTokenExpiry ||
 		parseInt(refreshTokenExpiry, 10) !== authBinding.refreshTokenExpiry ||
 		allowSignups !== authBinding.allowSignups ||
-		requireEmailVerification !== authBinding.requireEmailVerification;
+		requireEmailVerification !== authBinding.requireEmailVerification ||
+		requireName !== authBinding.requireName;
 
 	return (
 		<div className="space-y-6">
@@ -160,6 +164,16 @@ function AuthSettingsPanel({
 						checked={requireEmailVerification}
 						onCheckedChange={setRequireEmailVerification}
 					/>
+				</div>
+
+				<div className="flex items-center justify-between">
+					<div className="space-y-0.5">
+						<Label>Require Name</Label>
+						<p className="text-sm text-muted-foreground">
+							Require users to enter their name during sign up
+						</p>
+					</div>
+					<Switch checked={requireName} onCheckedChange={setRequireName} />
 				</div>
 			</div>
 

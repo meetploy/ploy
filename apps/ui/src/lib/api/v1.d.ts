@@ -3455,6 +3455,7 @@ export interface paths {
                                 refreshTokenExpiry: number;
                                 allowSignups: boolean;
                                 requireEmailVerification: boolean;
+                                requireName: boolean;
                                 /** Format: date-time */
                                 createdAt: string | null;
                                 /** Format: date-time */
@@ -3503,6 +3504,7 @@ export interface paths {
                         refreshTokenExpiry?: number;
                         allowSignups?: boolean;
                         requireEmailVerification?: boolean;
+                        requireName?: boolean;
                     };
                 };
             };
@@ -3526,6 +3528,7 @@ export interface paths {
                                 refreshTokenExpiry: number;
                                 allowSignups: boolean;
                                 requireEmailVerification: boolean;
+                                requireName: boolean;
                                 /** Format: date-time */
                                 createdAt: string | null;
                                 /** Format: date-time */

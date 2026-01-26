@@ -78,7 +78,7 @@ export function createDashboardRoutes(
 				const tables = db
 					.prepare(
 						`SELECT name FROM sqlite_master
-						 WHERE type='table' AND (name = 'auth_users' OR name = 'auth_refresh_tokens')
+						 WHERE type='table' AND (name = 'auth_users' OR name = 'auth_sessions')
 						 ORDER BY name`,
 					)
 					.all() as Array<{ name: string }>;
@@ -96,7 +96,7 @@ export function createDashboardRoutes(
 			const tableName = c.req.param("tableName");
 
 			// Only allow auth tables
-			if (tableName !== "auth_users" && tableName !== "auth_refresh_tokens") {
+			if (tableName !== "auth_users" && tableName !== "auth_sessions") {
 				return c.json({ error: "Table not found" }, 404);
 			}
 
@@ -152,34 +152,32 @@ export function createDashboardRoutes(
 			try {
 				const db = dbManager.emulatorDb;
 
-				const tables = ["auth_users", "auth_refresh_tokens"].map(
-					(tableName) => {
-						const columnsResult = db
-							.prepare(`PRAGMA table_info("${tableName}")`)
-							.all() as Array<{
-							name: string;
-							type: string;
-							notnull: number;
-							pk: number;
-						}>;
+				const tables = ["auth_users", "auth_sessions"].map((tableName) => {
+					const columnsResult = db
+						.prepare(`PRAGMA table_info("${tableName}")`)
+						.all() as Array<{
+						name: string;
+						type: string;
+						notnull: number;
+						pk: number;
+					}>;
 
-						// Filter out password_hash for auth_users display
-						const visibleColumns =
-							tableName === "auth_users"
-								? columnsResult.filter((col) => col.name !== "password_hash")
-								: columnsResult;
+					// Filter out password_hash for auth_users display
+					const visibleColumns =
+						tableName === "auth_users"
+							? columnsResult.filter((col) => col.name !== "password_hash")
+							: columnsResult;
 
-						return {
-							name: tableName,
-							columns: visibleColumns.map((col) => ({
-								name: col.name,
-								type: col.type,
-								notNull: col.notnull === 1,
-								primaryKey: col.pk === 1,
-							})),
-						};
-					},
-				);
+					return {
+						name: tableName,
+						columns: visibleColumns.map((col) => ({
+							name: col.name,
+							type: col.type,
+							notNull: col.notnull === 1,
+							primaryKey: col.pk === 1,
+						})),
+					};
+				});
 
 				return c.json({ tables });
 			} catch (err) {
@@ -208,7 +206,7 @@ export function createDashboardRoutes(
 			}
 
 			// Check that query only references auth tables
-			const allowedTables = ["auth_users", "auth_refresh_tokens"];
+			const allowedTables = ["auth_users", "auth_sessions"];
 			const hasDisallowedTable = !allowedTables.some(
 				(table) =>
 					query.toLowerCase().includes(`from ${table}`) ||
@@ -219,7 +217,7 @@ export function createDashboardRoutes(
 				return c.json(
 					{
 						error:
-							"Query must reference auth tables (auth_users or auth_refresh_tokens)",
+							"Query must reference auth tables (auth_users or auth_sessions)",
 					},
 					400,
 				);
@@ -268,28 +266,28 @@ export function createDashboardRoutes(
 					.prepare("SELECT * FROM auth_settings WHERE id = 1")
 					.get() as
 					| {
-							access_token_expiry: number;
-							refresh_token_expiry: number;
+							session_token_expiry: number;
 							allow_signups: number;
 							require_email_verification: number;
+							require_name: number;
 							updated_at: number;
 					  }
 					| undefined;
 
 				if (!settings) {
 					return c.json({
-						accessTokenExpiry: 3600,
-						refreshTokenExpiry: 2592000,
+						sessionTokenExpiry: 604800,
 						allowSignups: true,
 						requireEmailVerification: false,
+						requireName: false,
 					});
 				}
 
 				return c.json({
-					accessTokenExpiry: settings.access_token_expiry,
-					refreshTokenExpiry: settings.refresh_token_expiry,
+					sessionTokenExpiry: settings.session_token_expiry,
 					allowSignups: settings.allow_signups === 1,
 					requireEmailVerification: settings.require_email_verification === 1,
+					requireName: settings.require_name === 1,
 				});
 			} catch (err) {
 				return c.json(
@@ -302,10 +300,10 @@ export function createDashboardRoutes(
 		app.patch("/api/auth/settings", async (c) => {
 			try {
 				const body = (await c.req.json()) as {
-					accessTokenExpiry?: number;
-					refreshTokenExpiry?: number;
+					sessionTokenExpiry?: number;
 					allowSignups?: boolean;
 					requireEmailVerification?: boolean;
+					requireName?: boolean;
 				};
 
 				const db = dbManager.emulatorDb;
@@ -314,13 +312,9 @@ export function createDashboardRoutes(
 				const updates: string[] = [];
 				const values: (number | string)[] = [];
 
-				if (body.accessTokenExpiry !== undefined) {
-					updates.push("access_token_expiry = ?");
-					values.push(body.accessTokenExpiry);
-				}
-				if (body.refreshTokenExpiry !== undefined) {
-					updates.push("refresh_token_expiry = ?");
-					values.push(body.refreshTokenExpiry);
+				if (body.sessionTokenExpiry !== undefined) {
+					updates.push("session_token_expiry = ?");
+					values.push(body.sessionTokenExpiry);
 				}
 				if (body.allowSignups !== undefined) {
 					updates.push("allow_signups = ?");
@@ -329,6 +323,10 @@ export function createDashboardRoutes(
 				if (body.requireEmailVerification !== undefined) {
 					updates.push("require_email_verification = ?");
 					values.push(body.requireEmailVerification ? 1 : 0);
+				}
+				if (body.requireName !== undefined) {
+					updates.push("require_name = ?");
+					values.push(body.requireName ? 1 : 0);
 				}
 
 				if (updates.length > 0) {
@@ -341,17 +339,17 @@ export function createDashboardRoutes(
 				const settings = db
 					.prepare("SELECT * FROM auth_settings WHERE id = 1")
 					.get() as {
-					access_token_expiry: number;
-					refresh_token_expiry: number;
+					session_token_expiry: number;
 					allow_signups: number;
 					require_email_verification: number;
+					require_name: number;
 				};
 
 				return c.json({
-					accessTokenExpiry: settings.access_token_expiry,
-					refreshTokenExpiry: settings.refresh_token_expiry,
+					sessionTokenExpiry: settings.session_token_expiry,
 					allowSignups: settings.allow_signups === 1,
 					requireEmailVerification: settings.require_email_verification === 1,
+					requireName: settings.require_name === 1,
 				});
 			} catch (err) {
 				return c.json(

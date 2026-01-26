@@ -7,7 +7,7 @@ export interface JWTPayload {
 	email: string;
 	iat: number; // issued at (seconds)
 	exp: number; // expiration (seconds)
-	type: "access" | "refresh";
+	jti?: string; // session id for revocation tracking
 }
 
 export interface DecodedJWT {
@@ -16,8 +16,7 @@ export interface DecodedJWT {
 	signature: string;
 }
 
-export const ACCESS_TOKEN_EXPIRY = 60 * 60; // 1 hour
-export const REFRESH_TOKEN_EXPIRY = 60 * 60 * 24 * 30; // 30 days
+export const SESSION_TOKEN_EXPIRY = 60 * 60 * 24 * 7; // 7 days
 
 /**
  * Base64url encode a buffer or string
@@ -98,90 +97,35 @@ function verifyJWT(token: string, secret: string): DecodedJWT | null {
 }
 
 /**
- * Create an access token for a user
+ * Create a session token for a user
  */
-export function createAccessToken(
+export function createSessionToken(
 	userId: string,
 	email: string,
 	secret: string,
-): string {
+): { token: string; sessionId: string; expiresAt: Date } {
 	const now = Math.floor(Date.now() / 1000);
+	const sessionId = id();
 	const payload: JWTPayload = {
 		sub: userId,
 		email,
 		iat: now,
-		exp: now + ACCESS_TOKEN_EXPIRY,
-		type: "access",
+		exp: now + SESSION_TOKEN_EXPIRY,
+		jti: sessionId,
 	};
-	return createJWT(payload, secret);
-}
-
-/**
- * Create a refresh token for a user
- */
-export function createRefreshToken(
-	userId: string,
-	email: string,
-	secret: string,
-): { token: string; tokenId: string; expiresAt: Date } {
-	const now = Math.floor(Date.now() / 1000);
-	const tokenId = id();
-	const payload: JWTPayload = {
-		sub: userId,
-		email,
-		iat: now,
-		exp: now + REFRESH_TOKEN_EXPIRY,
-		type: "refresh",
-	};
-
-	// Include token ID in the payload for revocation tracking
-	const extendedPayload = { ...payload, jti: tokenId };
-	const header = { alg: "HS256", typ: "JWT" };
-	const headerEncoded = base64UrlEncode(JSON.stringify(header));
-	const payloadEncoded = base64UrlEncode(JSON.stringify(extendedPayload));
-	const dataToSign = `${headerEncoded}.${payloadEncoded}`;
-	const signature = createSignature(dataToSign, secret);
-	const token = `${dataToSign}.${signature}`;
+	const token = createJWT(payload, secret);
 
 	return {
 		token,
-		tokenId,
-		expiresAt: new Date((now + REFRESH_TOKEN_EXPIRY) * 1000),
+		sessionId,
+		expiresAt: new Date((now + SESSION_TOKEN_EXPIRY) * 1000),
 	};
 }
 
 /**
- * Verify an access token and return the payload
+ * Verify a session token and return the payload
  */
-export function verifyAccessToken(
-	token: string,
-	secret: string,
-): JWTPayload | null {
-	const decoded = verifyJWT(token, secret);
-	if (!decoded) {
-		return null;
-	}
-
-	const { payload } = decoded;
-
-	// Check token type
-	if (payload.type !== "access") {
-		return null;
-	}
-
-	// Check expiration
-	const now = Math.floor(Date.now() / 1000);
-	if (payload.exp < now) {
-		return null;
-	}
-
-	return payload;
-}
-
-/**
- * Verify a refresh token and return the payload with token ID
- */
-export function verifyRefreshToken(
+export function verifySessionToken(
 	token: string,
 	secret: string,
 ): (JWTPayload & { jti: string }) | null {
@@ -192,18 +136,13 @@ export function verifyRefreshToken(
 
 	const payload = decoded.payload as JWTPayload & { jti?: string };
 
-	// Check token type
-	if (payload.type !== "refresh") {
-		return null;
-	}
-
 	// Check expiration
 	const now = Math.floor(Date.now() / 1000);
 	if (payload.exp < now) {
 		return null;
 	}
 
-	// Ensure token ID exists
+	// Ensure session ID exists
 	if (!payload.jti) {
 		return null;
 	}
@@ -212,7 +151,7 @@ export function verifyRefreshToken(
 }
 
 /**
- * Hash a refresh token for storage
+ * Hash a session token for storage
  */
 export function hashToken(token: string): string {
 	return crypto.createHash("sha256").update(token).digest("hex");

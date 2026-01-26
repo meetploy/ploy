@@ -23,7 +23,6 @@ export interface AuthContextValue {
 	) => Promise<PloyUser>;
 	signIn: (email: string, password: string) => Promise<PloyUser>;
 	signOut: () => Promise<void>;
-	refreshSession: () => Promise<void>;
 }
 
 /**
