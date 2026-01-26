@@ -192,6 +192,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Use conventional commit message format and limit the commit message title to max 50 characters
 - When writing pull request titles, use the conventional commit message format and limit to max 50 characters
 - Do not --amend commits after pushing to remote
+- **Lock file conflicts**: When resolving conflicts involving `pnpm-lock.yaml`, just run `pnpm install` to automatically resolve them
 - Always use pnpm for package management
 - Use cookies for user-settings which are not saved in the database to ensure SSR works
 - Apply DRY principles for code reuse
