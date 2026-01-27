@@ -1,0 +1,6 @@
+{
+	"title": "Next.js",
+	"description": "Next.js Integration Documentation",
+	"icon": "Box",
+	"pages": ["index", "database", "queues", "workflows"]
+}
