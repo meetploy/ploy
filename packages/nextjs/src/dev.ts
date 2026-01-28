@@ -24,6 +24,134 @@ import type {
 
 const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
 
+// Store queue processor interval for cleanup
+let queueProcessorInterval: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * Create a queue processor that polls for messages and delivers them to the handler URL.
+ */
+function startQueueProcessor(
+	queueBindings: Record<string, string>,
+	apiUrl: string,
+	handlerUrl: string,
+): void {
+	if (queueProcessorInterval) {
+		return;
+	}
+
+	async function processQueues(): Promise<void> {
+		for (const [bindingName, queueName] of Object.entries(queueBindings)) {
+			await processQueue(bindingName, queueName);
+		}
+	}
+
+	async function processQueue(
+		bindingName: string,
+		queueName: string,
+	): Promise<void> {
+		try {
+			// Receive messages from the queue via mock server
+			const receiveResponse = await fetch(`${apiUrl}/queue/receive`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					queueName,
+					maxMessages: 10,
+					visibilityTimeoutSeconds: 30,
+				}),
+			});
+
+			if (!receiveResponse.ok) {
+				return;
+			}
+
+			const receiveResult = (await receiveResponse.json()) as {
+				success: boolean;
+				messages?: Array<{
+					id: string;
+					payload: unknown;
+					attempt: number;
+					deliveryId: string;
+				}>;
+			};
+
+			if (!receiveResult.success || !receiveResult.messages?.length) {
+				return;
+			}
+
+			// Process each message by calling the handler URL
+			for (const message of receiveResult.messages) {
+				try {
+					const handlerResponse = await fetch(handlerUrl, {
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							"X-Ploy-Queue-Delivery": "true",
+							"X-Ploy-Queue-Name": queueName,
+							"X-Ploy-Queue-Binding": bindingName,
+							"X-Ploy-Message-Id": message.id,
+							"X-Ploy-Delivery-Id": message.deliveryId,
+							"X-Ploy-Message-Attempt": String(message.attempt),
+						},
+						body: JSON.stringify(message.payload),
+					});
+
+					if (handlerResponse.ok) {
+						// Acknowledge successful processing
+						await fetch(`${apiUrl}/queue/ack`, {
+							method: "POST",
+							headers: { "Content-Type": "application/json" },
+							body: JSON.stringify({
+								messageId: message.id,
+								deliveryId: message.deliveryId,
+							}),
+						});
+					} else {
+						// Retry on failure
+						await fetch(`${apiUrl}/queue/retry`, {
+							method: "POST",
+							headers: { "Content-Type": "application/json" },
+							body: JSON.stringify({
+								messageId: message.id,
+								deliveryId: message.deliveryId,
+							}),
+						});
+					}
+				} catch {
+					// Retry on error
+					await fetch(`${apiUrl}/queue/retry`, {
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							messageId: message.id,
+							deliveryId: message.deliveryId,
+						}),
+					}).catch(() => {});
+				}
+			}
+		} catch {
+			// Ignore errors in queue polling
+		}
+	}
+
+	queueProcessorInterval = setInterval(() => {
+		processQueues().catch(() => {});
+	}, 1000);
+
+	// eslint-disable-next-line no-console
+	console.log(`[Ploy] Queue processor started, delivering to ${handlerUrl}`);
+}
+
+/**
+ * Stop the queue processor.
+ */
+function stopQueueProcessor(): void {
+	if (queueProcessorInterval) {
+		clearInterval(queueProcessorInterval);
+		queueProcessorInterval = null;
+	}
+}
+
 /**
  * Create a mock D1Database for local development.
  * Proxies requests to the emulator's mock server.
@@ -502,5 +630,33 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		console.log(
 			`[Ploy] Development context initialized (${features.join(", ")})`,
 		);
+	}
+
+	// Start queue processor if queue bindings and handler URL are configured
+	if (bindings?.queue && Object.keys(bindings.queue).length > 0) {
+		const handlerUrl = config?.queueHandlerUrl;
+		if (handlerUrl) {
+			startQueueProcessor(bindings.queue, apiUrl, handlerUrl);
+
+			// Set up cleanup on process exit
+			const cleanup = () => {
+				stopQueueProcessor();
+			};
+
+			process.on("exit", cleanup);
+			process.on("SIGINT", () => {
+				cleanup();
+				process.exit(0);
+			});
+			process.on("SIGTERM", () => {
+				cleanup();
+				process.exit(0);
+			});
+		} else {
+			// eslint-disable-next-line no-console
+			console.log(
+				"[Ploy] Queue bindings configured. To process messages, add a queueHandlerUrl to initPloyForDev().",
+			);
+		}
 	}
 }

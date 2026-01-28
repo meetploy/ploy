@@ -5,7 +5,12 @@ import { fileURLToPath } from "url";
 // This only runs during `next dev`, not during `next build`
 if (process.env.NODE_ENV === "development") {
 	const { initPloyForDev } = await import("@meetploy/nextjs");
-	await initPloyForDev();
+	// Get the port from the command line args or default to 3000
+	const port = process.env.PORT || 3000;
+	await initPloyForDev({
+		// Enable queue processing by specifying the handler URL
+		queueHandlerUrl: `http://localhost:${port}/api/queue-handler`,
+	});
 }
 
 const __filename = fileURLToPath(import.meta.url);

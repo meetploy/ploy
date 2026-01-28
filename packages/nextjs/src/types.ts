@@ -135,7 +135,13 @@ export interface PloyDevConfig {
 	};
 	/**
 	 * API URL for local development.
-	 * @default "http://localhost:4002"
+	 * @default "http://localhost:4003"
 	 */
 	apiUrl?: string;
+	/**
+	 * URL for the queue handler endpoint in your Next.js app.
+	 * If provided, a queue processor will poll for messages and deliver them here.
+	 * @example "http://localhost:3000/api/queue-handler"
+	 */
+	queueHandlerUrl?: string;
 }
