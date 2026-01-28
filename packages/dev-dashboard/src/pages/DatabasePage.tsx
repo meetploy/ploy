@@ -118,7 +118,7 @@ export function DatabasePage() {
 			<div className="flex-1 space-y-4 pt-6">
 				<h2 className="text-3xl font-bold tracking-tight">Database: {bindingName}</h2>
 
-				<Tabs value={activeTab} onValueChange={setActiveTab} variant="pill">
+				<Tabs value={activeTab} onValueChange={setActiveTab}>
 					<TabsList>
 						<TabsTrigger value="query">SQL Editor</TabsTrigger>
 						<TabsTrigger value="tables">Tables</TabsTrigger>
