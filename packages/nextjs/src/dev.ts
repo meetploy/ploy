@@ -1,8 +1,8 @@
 /**
  * Development mode support for Ploy Next.js integration.
  *
- * Provides initPloyForDev() which sets up mock D1 clients that proxy
- * to the local Ploy API for development with `next dev`.
+ * Provides initPloyForDev() which sets up mock D1, Queue, and Workflow
+ * clients that proxy to the local Ploy API for development with `next dev`.
  */
 
 import type { PloyContext, PloyDevConfig, PloyEnv } from "./types.js";
@@ -12,6 +12,14 @@ import type {
 	D1Result,
 	PloyAuth,
 	PloyUser,
+	QueueBinding,
+	QueueBatchMessage,
+	QueueSendOptions,
+	QueueSendResult,
+	QueueSendBatchResult,
+	WorkflowBinding,
+	WorkflowExecution,
+	WorkflowTriggerResult,
 } from "@meetploy/types";
 
 const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
@@ -163,6 +171,173 @@ function createDevPloyAuth(apiUrl: string): PloyAuth {
 }
 
 /**
+ * Create a mock QueueBinding for local development.
+ * Proxies requests to the emulator's mock server.
+ */
+function createDevQueue(queueName: string, apiUrl: string): QueueBinding {
+	return {
+		async send(
+			payload: unknown,
+			opts?: QueueSendOptions,
+		): Promise<QueueSendResult> {
+			const response = await fetch(`${apiUrl}/queue/send`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					queueName,
+					payload,
+					delaySeconds: opts?.delaySeconds,
+				}),
+			});
+			if (!response.ok) {
+				throw new Error(`Queue send failed: ${await response.text()}`);
+			}
+			const result = (await response.json()) as {
+				success: boolean;
+				messageId?: string;
+				error?: string;
+			};
+			if (!result.success) {
+				throw new Error(result.error || "Queue send failed");
+			}
+			return { messageId: result.messageId! };
+		},
+
+		async sendBatch(
+			messages: QueueBatchMessage[],
+		): Promise<QueueSendBatchResult> {
+			const response = await fetch(`${apiUrl}/queue/batch-send`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					queueName,
+					messages,
+				}),
+			});
+			if (!response.ok) {
+				throw new Error(`Queue batch send failed: ${await response.text()}`);
+			}
+			const result = (await response.json()) as {
+				success: boolean;
+				messageIds?: string[];
+				error?: string;
+			};
+			if (!result.success) {
+				throw new Error(result.error || "Queue batch send failed");
+			}
+			return { messageIds: result.messageIds! };
+		},
+	};
+}
+
+/**
+ * Create a mock WorkflowBinding for local development.
+ * Proxies requests to the emulator's mock server.
+ */
+function createDevWorkflow(
+	workflowName: string,
+	apiUrl: string,
+): WorkflowBinding {
+	return {
+		async trigger(input?: unknown): Promise<WorkflowTriggerResult> {
+			const response = await fetch(`${apiUrl}/workflow/trigger`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ workflowName, input }),
+			});
+			if (!response.ok) {
+				throw new Error(`Workflow trigger failed: ${await response.text()}`);
+			}
+			const result = (await response.json()) as {
+				success: boolean;
+				executionId?: string;
+				error?: string;
+			};
+			if (!result.success) {
+				throw new Error(result.error || "Workflow trigger failed");
+			}
+			return { executionId: result.executionId! };
+		},
+
+		async getExecution(id: string): Promise<WorkflowExecution> {
+			const response = await fetch(`${apiUrl}/workflow/status`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId: id }),
+			});
+			if (!response.ok) {
+				throw new Error(`Workflow status failed: ${await response.text()}`);
+			}
+			const result = (await response.json()) as {
+				success: boolean;
+				execution?: {
+					id: string;
+					status: string;
+					output?: unknown;
+					error?: string;
+				};
+				error?: string;
+			};
+			if (!result.success) {
+				throw new Error(result.error || "Workflow status failed");
+			}
+			const exec = result.execution!;
+			return {
+				id: exec.id,
+				status: exec.status as WorkflowExecution["status"],
+				output: exec.output,
+				errorMessage: exec.error,
+			};
+		},
+
+		async cancel(id: string): Promise<void> {
+			const response = await fetch(`${apiUrl}/workflow/cancel`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId: id }),
+			});
+			if (!response.ok) {
+				throw new Error(`Workflow cancel failed: ${await response.text()}`);
+			}
+			const result = (await response.json()) as {
+				success: boolean;
+				error?: string;
+			};
+			if (!result.success) {
+				throw new Error(result.error || "Workflow cancel failed");
+			}
+		},
+	};
+}
+
+/**
+ * Parse a YAML section to extract key-value bindings.
+ */
+function parseYamlSection(
+	content: string,
+	sectionName: string,
+): Record<string, string> {
+	const regex = new RegExp(
+		`^${sectionName}:\\s*\\n((?:\\s+\\w+:\\s*.+\\n?)+)`,
+		"m",
+	);
+	const match = content.match(regex);
+	if (!match) {
+		return {};
+	}
+
+	const bindings: Record<string, string> = {};
+	const bindingLines = match[1].matchAll(/^\s+(\w+):\s*(.+)$/gm);
+	for (const line of bindingLines) {
+		const bindingName = line[1].trim();
+		const value = line[2].trim();
+		bindings[bindingName] = value;
+	}
+
+	return bindings;
+}
+
+/**
  * Parse ploy.yaml to extract binding configuration.
  */
 async function parseBindingsFromConfig(
@@ -179,32 +354,25 @@ async function parseBindingsFromConfig(
 		// Check for auth config
 		const hasAuth = /^auth:\s*\n/m.test(content);
 
-		// Simple YAML parsing for db bindings
-		// Format expected:
-		// db:
-		//   DB: database-id-here
-		const dbMatch = content.match(/^db:\s*\n((?:\s+\w+:\s*.+\n?)+)/m);
-		if (!dbMatch) {
-			return { db: {}, auth: hasAuth };
-		}
+		// Parse all binding sections
+		const dbBindings = parseYamlSection(content, "db");
+		const queueBindings = parseYamlSection(content, "queue");
+		const workflowBindings = parseYamlSection(content, "workflow");
 
-		const dbBindings: Record<string, string> = {};
-		const bindingLines = dbMatch[1].matchAll(/^\s+(\w+):\s*(.+)$/gm);
-		for (const match of bindingLines) {
-			const bindingName = match[1].trim();
-			const databaseId = match[2].trim();
-			dbBindings[bindingName] = databaseId;
-		}
-
-		return { db: dbBindings, auth: hasAuth };
+		return {
+			db: dbBindings,
+			queue: queueBindings,
+			workflow: workflowBindings,
+			auth: hasAuth,
+		};
 	} catch (error) {
 		// File not found or parse error - return empty bindings
 		if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-			return { db: {} };
+			return { db: {}, queue: {}, workflow: {} };
 		}
 		// eslint-disable-next-line no-console
 		console.warn("[Ploy] Failed to parse ploy.yaml:", error);
-		return { db: {} };
+		return { db: {}, queue: {}, workflow: {} };
 	}
 }
 
@@ -262,8 +430,12 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	const configPath = config?.configPath || "./ploy.yaml";
 
 	// Get bindings from config or ploy.yaml
-	let bindings: { db?: Record<string, string>; auth?: boolean } =
-		config?.bindings ?? {};
+	let bindings: {
+		db?: Record<string, string>;
+		queue?: Record<string, string>;
+		workflow?: Record<string, string>;
+		auth?: boolean;
+	} = config?.bindings ?? {};
 	const parsedConfig = await parseBindingsFromConfig(configPath);
 	if (!config?.bindings) {
 		bindings = parsedConfig;
@@ -278,6 +450,20 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	if (bindings?.db) {
 		for (const [bindingName, databaseId] of Object.entries(bindings.db)) {
 			env[bindingName] = createDevD1(databaseId, apiUrl);
+		}
+	}
+
+	if (bindings?.queue) {
+		for (const [bindingName, queueName] of Object.entries(bindings.queue)) {
+			env[bindingName] = createDevQueue(queueName, apiUrl);
+		}
+	}
+
+	if (bindings?.workflow) {
+		for (const [bindingName, workflowName] of Object.entries(
+			bindings.workflow,
+		)) {
+			env[bindingName] = createDevWorkflow(workflowName, apiUrl);
 		}
 	}
 

@@ -7,6 +7,14 @@ import type {
 	D1PreparedStatement as D1PreparedStatementType,
 	D1Result as D1ResultType,
 	D1ResultMeta as D1ResultMetaType,
+	QueueBinding as QueueBindingType,
+	QueueSendOptions as QueueSendOptionsType,
+	QueueSendResult as QueueSendResultType,
+	QueueBatchMessage as QueueBatchMessageType,
+	QueueSendBatchResult as QueueSendBatchResultType,
+	WorkflowBinding as WorkflowBindingType,
+	WorkflowExecution as WorkflowExecutionType,
+	WorkflowTriggerResult as WorkflowTriggerResultType,
 } from "@meetploy/types";
 
 // Re-export D1 types for convenience
@@ -14,6 +22,18 @@ export type D1Database = D1DatabaseType;
 export type D1PreparedStatement = D1PreparedStatementType;
 export type D1Result<T = unknown> = D1ResultType<T>;
 export type D1ResultMeta = D1ResultMetaType;
+
+// Re-export Queue types for convenience
+export type QueueBinding = QueueBindingType;
+export type QueueSendOptions = QueueSendOptionsType;
+export type QueueSendResult = QueueSendResultType;
+export type QueueBatchMessage = QueueBatchMessageType;
+export type QueueSendBatchResult = QueueSendBatchResultType;
+
+// Re-export Workflow types for convenience
+export type WorkflowBinding = WorkflowBindingType;
+export type WorkflowExecution = WorkflowExecutionType;
+export type WorkflowTriggerResult = WorkflowTriggerResultType;
 
 /**
  * Cloudflare request properties (cf object).
@@ -108,6 +128,10 @@ export interface PloyDevConfig {
 	bindings?: {
 		/** Map of binding name to database ID */
 		db?: Record<string, string>;
+		/** Map of binding name to queue name */
+		queue?: Record<string, string>;
+		/** Map of binding name to workflow name */
+		workflow?: Record<string, string>;
 	};
 	/**
 	 * API URL for local development.

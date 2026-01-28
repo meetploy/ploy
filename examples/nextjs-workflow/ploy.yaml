@@ -1,0 +1,5 @@
+kind: dynamic
+build: pnpm build
+out: dist
+workflow:
+  DATA_FLOW: data_processing
