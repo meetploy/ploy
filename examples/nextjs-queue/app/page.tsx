@@ -53,73 +53,122 @@ export default function HomePage() {
 	}
 
 	return (
-		<main style={{ padding: "2rem", maxWidth: "800px", margin: "0 auto" }}>
+		<main className="container">
+			<style>{`
+				.container {
+					padding: 2rem;
+					max-width: 800px;
+					margin: 0 auto;
+					color: light-dark(#1a1a1a, #e5e5e5);
+				}
+				.subtitle {
+					margin-bottom: 1.5rem;
+					color: light-dark(#666, #999);
+				}
+				.section {
+					margin-bottom: 2rem;
+					padding: 1rem;
+					border: 1px solid light-dark(#ddd, #444);
+					border-radius: 8px;
+					background: light-dark(#fff, #1a1a1a);
+				}
+				.section h2 {
+					margin-top: 0;
+				}
+				.field {
+					margin-bottom: 0.5rem;
+				}
+				.field label {
+					display: block;
+					margin-bottom: 0.25rem;
+				}
+				.input {
+					padding: 0.5rem;
+					border: 1px solid light-dark(#ccc, #555);
+					border-radius: 4px;
+					background: light-dark(#fff, #2a2a2a);
+					color: light-dark(#1a1a1a, #e5e5e5);
+				}
+				.input::placeholder {
+					color: light-dark(#999, #666);
+				}
+				.btn {
+					padding: 0.5rem 1rem;
+					font-size: 1rem;
+					border: 1px solid light-dark(#ccc, #555);
+					border-radius: 4px;
+					background: light-dark(#f5f5f5, #333);
+					color: light-dark(#1a1a1a, #e5e5e5);
+					cursor: pointer;
+				}
+				.btn:hover:not(:disabled) {
+					background: light-dark(#e5e5e5, #444);
+				}
+				.btn:disabled {
+					cursor: wait;
+					opacity: 0.7;
+				}
+				.results {
+					display: flex;
+					flex-direction: column;
+					gap: 8px;
+				}
+				.result {
+					padding: 0.75rem;
+					border-radius: 4px;
+					font-family: monospace;
+					font-size: 0.875rem;
+					color: #1a1a1a;
+				}
+				.result-success {
+					background-color: #d4edda;
+					border: 1px solid #28a745;
+				}
+				.result-error {
+					background-color: #f8d7da;
+					border: 1px solid #dc3545;
+				}
+				code {
+					background: light-dark(#f0f0f0, #333);
+					padding: 0.125rem 0.25rem;
+					border-radius: 3px;
+				}
+			`}</style>
+
 			<h1>Next.js Queue Example</h1>
-			<p style={{ marginBottom: "1.5rem", color: "#666" }}>
+			<p className="subtitle">
 				Demonstrates queue bindings via <code>getPloyContext()</code>
 			</p>
 
-			<section
-				style={{
-					marginBottom: "2rem",
-					padding: "1rem",
-					border: "1px solid #ddd",
-					borderRadius: "8px",
-				}}
-			>
-				<h2 style={{ marginTop: 0 }}>Send Test Message</h2>
-				<button
-					onClick={sendTestMessage}
-					disabled={loading}
-					style={{
-						padding: "0.5rem 1rem",
-						fontSize: "1rem",
-						cursor: loading ? "wait" : "pointer",
-					}}
-				>
+			<section className="section">
+				<h2>Send Test Message</h2>
+				<button onClick={sendTestMessage} disabled={loading} className="btn">
 					{loading ? "Sending..." : "Send Test Message"}
 				</button>
 			</section>
 
-			<section
-				style={{
-					marginBottom: "2rem",
-					padding: "1rem",
-					border: "1px solid #ddd",
-					borderRadius: "8px",
-				}}
-			>
-				<h2 style={{ marginTop: 0 }}>Send Custom Message</h2>
-				<div style={{ marginBottom: "0.5rem" }}>
-					<label style={{ display: "block", marginBottom: "0.25rem" }}>
-						Action:
-					</label>
+			<section className="section">
+				<h2>Send Custom Message</h2>
+				<div className="field">
+					<label>Action:</label>
 					<input
 						type="text"
 						value={customAction}
 						onChange={(e) => setCustomAction(e.target.value)}
-						style={{ padding: "0.5rem", width: "200px" }}
+						className="input"
+						style={{ width: "200px" }}
 					/>
 				</div>
-				<div style={{ marginBottom: "0.5rem" }}>
-					<label style={{ display: "block", marginBottom: "0.25rem" }}>
-						Data (JSON):
-					</label>
+				<div className="field">
+					<label>Data (JSON):</label>
 					<textarea
 						value={customData}
 						onChange={(e) => setCustomData(e.target.value)}
-						style={{ padding: "0.5rem", width: "300px", height: "60px" }}
+						className="input"
+						style={{ width: "300px", height: "60px" }}
 					/>
 				</div>
-				<button
-					onClick={sendCustomMessage}
-					disabled={loading}
-					style={{
-						padding: "0.5rem 1rem",
-						fontSize: "1rem",
-						cursor: loading ? "wait" : "pointer",
-					}}
-				>
+				<button onClick={sendCustomMessage} disabled={loading} className="btn">
 					{loading ? "Sending..." : "Send Custom Message"}
 				</button>
 			</section>
@@ -127,18 +176,11 @@ export default function HomePage() {
 			{results.length > 0 && (
 				<section>
 					<h2>Results</h2>
-					<div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+					<div className="results">
 						{results.map((result, i) => (
 							<div
 								key={i}
-								style={{
-									padding: "0.75rem",
-									borderRadius: "4px",
-									backgroundColor: result.success ? "#e6ffe6" : "#ffe6e6",
-									border: `1px solid ${result.success ? "#4caf50" : "#f44336"}`,
-									fontFamily: "monospace",
-									fontSize: "0.875rem",
-								}}
+								className={`result ${result.success ? "result-success" : "result-error"}`}
 							>
 								{result.success ? (
 									<>
