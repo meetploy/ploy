@@ -11,6 +11,15 @@ import {
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
 
+/**
+ * Extract session token from Set-Cookie header
+ */
+function extractSessionToken(setCookieHeader: string | null): string | null {
+	if (!setCookieHeader) return null;
+	const match = setCookieHeader.match(/ploy_session=([^;]+)/);
+	return match ? match[1] : null;
+}
+
 describe("nextjs-auth build", () => {
 	const ctx = createE2EContext({
 		testSuiteName: "nextjs-auth",
@@ -72,7 +81,7 @@ describe("nextjs-auth build", () => {
 		expect(homeText).toContain("Next.js Auth Example");
 	}, 300000);
 
-	test("signup creates new user and returns tokens", async () => {
+	test("signup creates new user and returns session", async () => {
 		const uniqueEmail = `test-${Date.now()}@example.com`;
 
 		const signupResponse = await fetch(
@@ -91,18 +100,18 @@ describe("nextjs-auth build", () => {
 		expect(signupResponse.status).toBe(200);
 		const signupData = (await signupResponse.json()) as {
 			user: { id: string; email: string; metadata: Record<string, unknown> };
-			accessToken: string;
-			refreshToken: string;
 		};
 
 		expect(signupData.user).toBeDefined();
 		expect(signupData.user.email).toBe(uniqueEmail);
 		expect(signupData.user.metadata?.name).toBe("Test User");
-		expect(signupData.accessToken).toBeDefined();
-		expect(signupData.refreshToken).toBeDefined();
+
+		// Check that session cookie is set (session token is in HttpOnly cookie, not response body)
+		const setCookie = signupResponse.headers.get("set-cookie");
+		expect(setCookie).toContain("ploy_session=");
 	}, 60000);
 
-	test("signin with valid credentials returns tokens", async () => {
+	test("signin with valid credentials returns session", async () => {
 		const uniqueEmail = `signin-${Date.now()}@example.com`;
 		const password = "testpassword123";
 
@@ -126,13 +135,13 @@ describe("nextjs-auth build", () => {
 		expect(signinResponse.status).toBe(200);
 		const signinData = (await signinResponse.json()) as {
 			user: { id: string; email: string };
-			accessToken: string;
-			refreshToken: string;
 		};
 
 		expect(signinData.user.email).toBe(uniqueEmail);
-		expect(signinData.accessToken).toBeDefined();
-		expect(signinData.refreshToken).toBeDefined();
+
+		// Check that session cookie is set (session token is in HttpOnly cookie, not response body)
+		const setCookie = signinResponse.headers.get("set-cookie");
+		expect(setCookie).toContain("ploy_session=");
 	}, 60000);
 
 	test("signin with invalid credentials returns error", async () => {
@@ -149,8 +158,8 @@ describe("nextjs-auth build", () => {
 		);
 
 		expect(signinResponse.status).toBe(401);
-		const signinData = (await signinResponse.json()) as { error: string };
-		expect(signinData.error).toBeDefined();
+		const signinData = (await signinResponse.json()) as { message: string };
+		expect(signinData.message).toBeDefined();
 	}, 60000);
 
 	test("me endpoint returns user with valid token", async () => {
@@ -169,15 +178,18 @@ describe("nextjs-auth build", () => {
 			},
 		);
 
-		const { accessToken } = (await signupResponse.json()) as {
-			accessToken: string;
-		};
+		// Extract session token from Set-Cookie header
+		const setCookie = signupResponse.headers.get("set-cookie");
+		const sessionToken = extractSessionToken(setCookie);
+		expect(sessionToken).toBeTruthy();
 
-		// Call me endpoint
+		// Call me endpoint with session token cookie
 		const meResponse = await fetch(
 			`${ctx.testConfig.deploymentBaseUrl}/_ploy/auth/me`,
 			{
-				headers: { Authorization: `Bearer ${accessToken}` },
+				headers: {
+					Cookie: `ploy_session=${sessionToken}`,
+				},
 			},
 		);
 
@@ -196,49 +208,10 @@ describe("nextjs-auth build", () => {
 		expect(meResponse.status).toBe(401);
 	}, 60000);
 
-	test("refresh endpoint returns new tokens", async () => {
-		const uniqueEmail = `refresh-${Date.now()}@example.com`;
-
-		// Sign up to get tokens
-		const signupResponse = await fetch(
-			`${ctx.testConfig.deploymentBaseUrl}/_ploy/auth/signup`,
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					email: uniqueEmail,
-					password: "testpassword123",
-				}),
-			},
-		);
-
-		const { refreshToken: oldRefreshToken } = (await signupResponse.json()) as {
-			refreshToken: string;
-		};
-
-		// Refresh tokens
-		const refreshResponse = await fetch(
-			`${ctx.testConfig.deploymentBaseUrl}/_ploy/auth/refresh`,
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ refreshToken: oldRefreshToken }),
-			},
-		);
-
-		expect(refreshResponse.status).toBe(200);
-		const refreshData = (await refreshResponse.json()) as {
-			accessToken: string;
-			refreshToken: string;
-		};
-		expect(refreshData.accessToken).toBeDefined();
-		expect(refreshData.refreshToken).toBeDefined();
-	}, 60000);
-
-	test("signout revokes refresh token", async () => {
+	test("signout clears session", async () => {
 		const uniqueEmail = `signout-${Date.now()}@example.com`;
 
-		// Sign up to get tokens
+		// Sign up to get session
 		const signupResponse = await fetch(
 			`${ctx.testConfig.deploymentBaseUrl}/_ploy/auth/signup`,
 			{
@@ -251,17 +224,21 @@ describe("nextjs-auth build", () => {
 			},
 		);
 
-		const { refreshToken } = (await signupResponse.json()) as {
-			refreshToken: string;
-		};
+		// Extract session token from Set-Cookie header
+		const signupSetCookie = signupResponse.headers.get("set-cookie");
+		const sessionToken = extractSessionToken(signupSetCookie);
+		expect(sessionToken).toBeTruthy();
 
 		// Sign out
 		const signoutResponse = await fetch(
 			`${ctx.testConfig.deploymentBaseUrl}/_ploy/auth/signout`,
 			{
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ refreshToken }),
+				headers: {
+					"Content-Type": "application/json",
+					Cookie: `ploy_session=${sessionToken}`,
+				},
+				body: JSON.stringify({}),
 			},
 		);
 
@@ -269,17 +246,21 @@ describe("nextjs-auth build", () => {
 		const signoutData = (await signoutResponse.json()) as { success: boolean };
 		expect(signoutData.success).toBe(true);
 
-		// Verify refresh token no longer works
-		const refreshResponse = await fetch(
-			`${ctx.testConfig.deploymentBaseUrl}/_ploy/auth/refresh`,
+		// Check that session cookie is cleared
+		const setCookie = signoutResponse.headers.get("set-cookie");
+		expect(setCookie).toContain("ploy_session=");
+
+		// Verify session no longer works
+		const meResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/_ploy/auth/me`,
 			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ refreshToken }),
+				headers: {
+					Cookie: `ploy_session=${sessionToken}`,
+				},
 			},
 		);
 
-		expect(refreshResponse.status).toBe(401);
+		expect(meResponse.status).toBe(401);
 	}, 60000);
 
 	test("duplicate signup returns conflict error", async () => {
@@ -309,8 +290,10 @@ describe("nextjs-auth build", () => {
 		);
 
 		expect(duplicateResponse.status).toBe(409);
-		const duplicateData = (await duplicateResponse.json()) as { error: string };
-		expect(duplicateData.error).toContain("already exists");
+		const duplicateData = (await duplicateResponse.json()) as {
+			message: string;
+		};
+		expect(duplicateData.message).toContain("already exists");
 	}, 60000);
 
 	test("signup with weak password returns error", async () => {
@@ -327,7 +310,7 @@ describe("nextjs-auth build", () => {
 		);
 
 		expect(signupResponse.status).toBe(400);
-		const signupData = (await signupResponse.json()) as { error: string };
-		expect(signupData.error).toContain("8 characters");
+		const signupData = (await signupResponse.json()) as { message: string };
+		expect(signupData.message).toContain("at least 8 characters");
 	}, 60000);
 });

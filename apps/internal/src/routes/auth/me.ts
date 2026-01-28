@@ -3,7 +3,7 @@ import { getCookie } from "hono/cookie";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { verifySessionToken } from "@/services/auth/index.js";
+import { hashToken, verifySessionToken } from "@/services/auth/index.js";
 import { d1Service } from "@/services/d1.js";
 
 import type { ServerTypes } from "@/vars.js";
@@ -86,6 +86,20 @@ meRoutes.openapi(meRoute, async (c) => {
 	if (!payload) {
 		throw new HTTPException(401, {
 			message: "Invalid or expired session",
+		});
+	}
+
+	// Check if session is revoked
+	const tokenHash = hashToken(token);
+	const sessions = await d1Service.query<{ revoked: number }>(
+		databaseId,
+		"SELECT revoked FROM ploy_sessions WHERE token_hash = ?",
+		[tokenHash],
+	);
+	const session = sessions[0];
+	if (!session || session.revoked === 1) {
+		throw new HTTPException(401, {
+			message: "Session has been revoked",
 		});
 	}
 

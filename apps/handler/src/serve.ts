@@ -622,6 +622,7 @@ export default {
 						"Content-Type":
 							event.headers.get("Content-Type") || "application/json",
 						Authorization: event.headers.get("Authorization") || "",
+						Cookie: event.headers.get("Cookie") || "",
 						"X-Ploy-Auth-DB": authBinding.databaseId,
 						"X-Ploy-Auth-Secret": authBinding.jwtSecret,
 					},
