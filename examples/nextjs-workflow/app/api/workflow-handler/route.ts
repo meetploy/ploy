@@ -1,17 +1,26 @@
 import { NextResponse } from "next/server";
 
+import { getPloyContext } from "@meetploy/nextjs";
+
+import ploy from "../../ploy";
+
+import type { WorkflowStep } from "@meetploy/types";
+
 /**
  * Workflow handler endpoint for development mode.
  *
- * In production, workflow executions are handled by the ploy.ts handler via workerd.
- * In development with Next.js, this endpoint receives workflow executions from
- * the initPloyForDev() trigger and runs them with step context.
+ * This endpoint receives workflow executions from the emulator
+ * and invokes the actual ploy.ts workflow handler, just like workerd does in production.
  */
 export async function POST(request: Request) {
+	// Get the mock server URL from environment or default
+	const apiUrl = process.env.PLOY_MOCK_SERVER_URL || "http://localhost:4003";
+	let executionId: string | null = null;
+
 	try {
 		// Extract workflow headers
 		const workflowName = request.headers.get("X-Ploy-Workflow-Name");
-		const executionId = request.headers.get("X-Ploy-Execution-Id");
+		executionId = request.headers.get("X-Ploy-Execution-Id");
 
 		if (!workflowName || !executionId) {
 			return NextResponse.json(
@@ -30,13 +39,28 @@ export async function POST(request: Request) {
 			input,
 		});
 
-		// Get the mock server URL from environment or default
-		const apiUrl = process.env.PLOY_MOCK_SERVER_URL || "http://localhost:4003";
+		// Get the Ploy context (env bindings)
+		const { env } = getPloyContext();
 
-		// Create step context for tracking workflow progress
+		// Check if the workflow exists in ploy.ts
+		if (!ploy.workflows || !(workflowName in ploy.workflows)) {
+			const errorMessage = `Unknown workflow: ${workflowName}`;
+			await fetch(`${apiUrl}/workflow/fail`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId, error: errorMessage }),
+			});
+			return NextResponse.json(
+				{ success: false, error: errorMessage },
+				{ status: 400 },
+			);
+		}
+
+		// Create the step context that proxies to the mock server
+		const execId = executionId;
 		let stepIndex = 0;
 
-		const step = {
+		const step: WorkflowStep = {
 			async run<T>(
 				stepName: string,
 				fn: () => T | Promise<T>,
@@ -50,7 +74,7 @@ export async function POST(request: Request) {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({
-						executionId,
+						executionId: execId,
 						stepName,
 						stepIndex: currentStepIndex,
 					}),
@@ -84,7 +108,7 @@ export async function POST(request: Request) {
 							method: "POST",
 							headers: { "Content-Type": "application/json" },
 							body: JSON.stringify({
-								executionId,
+								executionId: execId,
 								stepName,
 								output: result,
 								durationMs,
@@ -111,7 +135,7 @@ export async function POST(request: Request) {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({
-						executionId,
+						executionId: execId,
 						stepName,
 						error: lastError?.message || "Step execution failed",
 						durationMs,
@@ -128,7 +152,7 @@ export async function POST(request: Request) {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({
-						executionId,
+						executionId: execId,
 						stepName: sleepStepName,
 						stepIndex: stepIndex - 1,
 					}),
@@ -142,7 +166,7 @@ export async function POST(request: Request) {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({
-						executionId,
+						executionId: execId,
 						stepName: sleepStepName,
 						output: { sleptMs: durationMs },
 						durationMs,
@@ -151,87 +175,34 @@ export async function POST(request: Request) {
 			},
 		};
 
-		// Run the workflow based on name
-		// This is where you would dispatch to different workflow functions
-		// For this example, we implement data_processing inline
-		if (workflowName === "data_processing") {
-			const typedInput = input as { action: string; value: number };
-			const steps: string[] = [];
+		// Get the workflow function from ploy.ts
+		const workflowFn =
+			ploy.workflows[workflowName as keyof typeof ploy.workflows];
 
-			// Step 1: Validate input
-			const validation = await step.run("validate", async () => {
-				if (!typedInput.action) {
-					throw new Error("Missing action");
-				}
-				steps.push("validate");
-				return {
-					valid: true,
-					action: typedInput.action,
-					value: typedInput.value,
-				};
-			});
-
-			// Step 2: Process the value based on action
-			const processed = await step.run("process", async () => {
-				let result: number;
-				switch (validation.action) {
-					case "double":
-						result = validation.value * 2;
-						break;
-					case "square":
-						result = validation.value * validation.value;
-						break;
-					case "increment":
-						result = validation.value + 1;
-						break;
-					default:
-						result = validation.value;
-				}
-				steps.push("process");
-				return { processedValue: result };
-			});
-
-			const output = {
-				action: typedInput.action,
-				originalValue: typedInput.value,
-				processedValue: processed.processedValue,
-				steps,
-			};
-
-			// Mark workflow as complete
-			await fetch(`${apiUrl}/workflow/complete`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, output }),
-			});
-
-			// eslint-disable-next-line no-console
-			console.log("[Workflow Handler] Workflow completed:", output);
-
-			return NextResponse.json({ success: true, output });
-		}
-
-		// Unknown workflow
-		const errorMessage = `Unknown workflow: ${workflowName}`;
-		await fetch(`${apiUrl}/workflow/fail`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ executionId, error: errorMessage }),
+		// Invoke the actual ploy.ts workflow with the step context
+		const output = await workflowFn({
+			input,
+			step,
+			env: env as PloyEnv,
 		});
 
-		return NextResponse.json(
-			{ success: false, error: errorMessage },
-			{ status: 400 },
-		);
+		// Mark workflow as complete
+		await fetch(`${apiUrl}/workflow/complete`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ executionId, output }),
+		});
+
+		// eslint-disable-next-line no-console
+		console.log("[Workflow Handler] Workflow completed:", output);
+
+		return NextResponse.json({ success: true, output });
 	} catch (error) {
 		// eslint-disable-next-line no-console
 		console.error("[Workflow Handler] Error:", error);
 
 		// Try to mark workflow as failed
-		const executionId = request.headers.get("X-Ploy-Execution-Id");
 		if (executionId) {
-			const apiUrl =
-				process.env.PLOY_MOCK_SERVER_URL || "http://localhost:4003";
 			await fetch(`${apiUrl}/workflow/fail`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
