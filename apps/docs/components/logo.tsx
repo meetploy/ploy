@@ -8,12 +8,14 @@ export type LogoProps = Omit<
 };
 
 export const Logo = ({ className, ...props }: LogoProps) => (
-	<Image
-		src="/logo.png"
-		alt="Ploy"
-		width={32}
-		height={32}
-		className={className}
-		{...props}
-	/>
+	<div className="h-8 w-8 rounded-full bg-black dark:bg-white flex items-center justify-center">
+		<Image
+			src="/logo.png"
+			alt="Ploy"
+			width={24}
+			height={24}
+			className={className}
+			{...props}
+		/>
+	</div>
 );

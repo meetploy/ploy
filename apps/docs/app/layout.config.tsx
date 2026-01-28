@@ -14,7 +14,9 @@ export const baseOptions: BaseLayoutProps = {
 		url: "/",
 		title: (
 			<>
-				<Image src="/logo.png" alt="Ploy" width={24} height={24} />
+				<div className="h-6 w-6 rounded-full bg-black dark:bg-white flex items-center justify-center">
+					<Image src="/logo.png" alt="Ploy" width={18} height={18} />
+				</div>
 				Ploy
 			</>
 		),
