@@ -64,6 +64,7 @@ NOTE: these commands can only be run in the root directory of the repository, no
 - **Deployment Platform**: GitHub integration with automatic builds and branch deployments
 - **Serverless Runtime**: Workers using Cloudflare workerd with SQLite databases, message queues, and durable workflows
 - **AI Integration**: Built-in OpenAI-compatible gateway for AI-powered applications
+- **Authentication**: Managed user auth with email/password, session management, and React components
 - **Developer Tools**: CLI with local emulator for development
 
 ### Guidelines
@@ -107,6 +108,7 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - **@meetploy/start** - SDK for building workers with queues, workflows, and databases
 - **@meetploy/nextjs** - Next.js integration package
 - **@meetploy/types** - TypeScript type definitions for workers
+- **@meetploy/auth-react** - React components for Ploy Auth (AuthProvider, SignInForm, SignUpForm)
 
 ### Internal Packages
 

@@ -1,0 +1,29 @@
+{
+	"name": "nextjs-auth",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "tsc --noEmit && next build && mkdir -p .next/standalone/examples/nextjs-auth/.next/static && cp -r .next/static .next/standalone/examples/nextjs-auth/.next/ && test -d public && cp -r public .next/standalone/examples/nextjs-auth/ || true",
+		"start": "next start -H 0.0.0.0",
+		"types": "ploy types"
+	},
+	"dependencies": {
+		"@meetploy/auth-react": "workspace:*",
+		"@meetploy/cli": "workspace:*",
+		"@meetploy/nextjs": "workspace:*",
+		"@meetploy/types": "workspace:*",
+		"next": "16.1.2",
+		"react": "19.2.3",
+		"react-dom": "19.2.3"
+	},
+	"devDependencies": {
+		"@opennextjs/cloudflare": "1.14.10",
+		"@types/node": "22.15.30",
+		"@types/react": "19.2.9",
+		"@types/react-dom": "19.2.3",
+		"esbuild": "0.27.2",
+		"typescript": "5.8.3",
+		"wrangler": "4.59.2"
+	}
+}

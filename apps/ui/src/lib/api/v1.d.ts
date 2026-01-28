@@ -3417,6 +3417,152 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{id}/auth-bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    projectId?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List of auth bindings for the organization */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            authBindings: {
+                                id: string;
+                                projectId: string;
+                                projectName: string;
+                                databaseId: string;
+                                databaseName: string;
+                                bindingName: string;
+                                accessTokenExpiry: number;
+                                refreshTokenExpiry: number;
+                                allowSignups: boolean;
+                                requireEmailVerification: boolean;
+                                requireName: boolean;
+                                /** Format: date-time */
+                                createdAt: string | null;
+                                /** Format: date-time */
+                                updatedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{id}/auth-bindings/{authBindingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    authBindingId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        accessTokenExpiry?: number;
+                        refreshTokenExpiry?: number;
+                        allowSignups?: boolean;
+                        requireEmailVerification?: boolean;
+                        requireName?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Auth binding updated successfully */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            authBinding: {
+                                id: string;
+                                projectId: string;
+                                projectName: string;
+                                databaseId: string;
+                                databaseName: string;
+                                bindingName: string;
+                                accessTokenExpiry: number;
+                                refreshTokenExpiry: number;
+                                allowSignups: boolean;
+                                requireEmailVerification: boolean;
+                                requireName: boolean;
+                                /** Format: date-time */
+                                createdAt: string | null;
+                                /** Format: date-time */
+                                updatedAt: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Access denied */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Auth binding not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/orgs/{id}/invitations": {
         parameters: {
             query?: never;

@@ -10,6 +10,8 @@ import type {
 	D1Database,
 	D1PreparedStatement,
 	D1Result,
+	PloyAuth,
+	PloyUser,
 } from "@meetploy/types";
 
 const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
@@ -122,11 +124,50 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 }
 
 /**
+ * Create a mock PloyAuth binding for local development.
+ * Proxies token verification to the emulator's mock server.
+ */
+function createDevPloyAuth(apiUrl: string): PloyAuth {
+	return {
+		async getUser(token: string): Promise<PloyUser | null> {
+			try {
+				const response = await fetch(`${apiUrl}/auth/me`, {
+					headers: {
+						Authorization: `Bearer ${token}`,
+					},
+				});
+
+				if (!response.ok) {
+					return null;
+				}
+
+				const data = (await response.json()) as { user: PloyUser };
+				return data.user;
+			} catch {
+				return null;
+			}
+		},
+		async verifyToken(token: string): Promise<boolean> {
+			try {
+				const response = await fetch(`${apiUrl}/auth/me`, {
+					headers: {
+						Authorization: `Bearer ${token}`,
+					},
+				});
+				return response.ok;
+			} catch {
+				return false;
+			}
+		},
+	};
+}
+
+/**
  * Parse ploy.yaml to extract binding configuration.
  */
 async function parseBindingsFromConfig(
 	configPath: string,
-): Promise<PloyDevConfig["bindings"]> {
+): Promise<PloyDevConfig["bindings"] & { auth?: boolean }> {
 	try {
 		// Dynamic imports to avoid bundling in production
 		const fs = await import("node:fs/promises");
@@ -135,13 +176,16 @@ async function parseBindingsFromConfig(
 		const resolvedPath = path.resolve(process.cwd(), configPath);
 		const content = await fs.readFile(resolvedPath, "utf-8");
 
+		// Check for auth config
+		const hasAuth = /^auth:\s*\n/m.test(content);
+
 		// Simple YAML parsing for db bindings
 		// Format expected:
 		// db:
 		//   DB: database-id-here
 		const dbMatch = content.match(/^db:\s*\n((?:\s+\w+:\s*.+\n?)+)/m);
 		if (!dbMatch) {
-			return { db: {} };
+			return { db: {}, auth: hasAuth };
 		}
 
 		const dbBindings: Record<string, string> = {};
@@ -152,7 +196,7 @@ async function parseBindingsFromConfig(
 			dbBindings[bindingName] = databaseId;
 		}
 
-		return { db: dbBindings };
+		return { db: dbBindings, auth: hasAuth };
 	} catch (error) {
 		// File not found or parse error - return empty bindings
 		if (error instanceof Error && "code" in error && error.code === "ENOENT") {
@@ -218,9 +262,14 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	const configPath = config?.configPath || "./ploy.yaml";
 
 	// Get bindings from config or ploy.yaml
-	let bindings = config?.bindings;
-	if (!bindings) {
-		bindings = await parseBindingsFromConfig(configPath);
+	let bindings: { db?: Record<string, string>; auth?: boolean } =
+		config?.bindings ?? {};
+	const parsedConfig = await parseBindingsFromConfig(configPath);
+	if (!config?.bindings) {
+		bindings = parsedConfig;
+	} else {
+		// Merge with parsed auth config
+		bindings.auth = parsedConfig.auth;
 	}
 
 	// Build env object with mock bindings
@@ -230,6 +279,11 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		for (const [bindingName, databaseId] of Object.entries(bindings.db)) {
 			env[bindingName] = createDevD1(databaseId, apiUrl);
 		}
+	}
+
+	// Add PLOY_AUTH binding if auth is configured
+	if (bindings?.auth) {
+		env.PLOY_AUTH = createDevPloyAuth(apiUrl);
 	}
 
 	// Store context globally for sync access
@@ -249,11 +303,18 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		configurable: true,
 	});
 
-	const bindingNames = Object.keys(env);
+	const features: string[] = [];
+	const bindingNames = Object.keys(env).filter((k) => k !== "PLOY_AUTH");
 	if (bindingNames.length > 0) {
+		features.push(`bindings: ${bindingNames.join(", ")}`);
+	}
+	if (bindings?.auth) {
+		features.push("auth");
+	}
+	if (features.length > 0) {
 		// eslint-disable-next-line no-console
 		console.log(
-			`[Ploy] Development context initialized with bindings: ${bindingNames.join(", ")}`,
+			`[Ploy] Development context initialized (${features.join(", ")})`,
 		);
 	}
 }

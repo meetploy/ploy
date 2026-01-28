@@ -65,8 +65,300 @@ export function createDashboardRoutes(
 			db: config.db,
 			queue: config.queue,
 			workflow: config.workflow,
+			auth: config.auth,
 		});
 	});
+
+	// Auth Database API routes (uses emulatorDb for auth tables)
+	if (config.auth) {
+		app.get("/api/auth/tables", (c) => {
+			try {
+				const db = dbManager.emulatorDb;
+				// Only return auth-related tables
+				const tables = db
+					.prepare(
+						`SELECT name FROM sqlite_master
+						 WHERE type='table' AND (name = 'auth_users' OR name = 'auth_sessions')
+						 ORDER BY name`,
+					)
+					.all() as Array<{ name: string }>;
+
+				return c.json({ tables });
+			} catch (err) {
+				return c.json(
+					{ error: err instanceof Error ? err.message : String(err) },
+					500,
+				);
+			}
+		});
+
+		app.get("/api/auth/tables/:tableName", (c) => {
+			const tableName = c.req.param("tableName");
+
+			// Only allow auth tables
+			if (tableName !== "auth_users" && tableName !== "auth_sessions") {
+				return c.json({ error: "Table not found" }, 404);
+			}
+
+			const limit = parseInt(c.req.query("limit") || "50", 10);
+			const offset = parseInt(c.req.query("offset") || "0", 10);
+
+			try {
+				const db = dbManager.emulatorDb;
+
+				// Get columns
+				const columnsResult = db
+					.prepare(`PRAGMA table_info("${tableName}")`)
+					.all() as Array<{ name: string }>;
+				const columns = columnsResult.map((col) => col.name);
+
+				// Get total count
+				const countResult = db
+					.prepare(`SELECT COUNT(*) as count FROM "${tableName}"`)
+					.get() as { count: number };
+				const total = countResult.count;
+
+				// Get data (hide sensitive fields for auth_users)
+				let data: Record<string, unknown>[];
+				if (tableName === "auth_users") {
+					// Don't expose password_hash
+					data = db
+						.prepare(
+							`SELECT id, email, email_verified, created_at, updated_at, metadata FROM "${tableName}" LIMIT ? OFFSET ?`,
+						)
+						.all(limit, offset) as Record<string, unknown>[];
+				} else {
+					data = db
+						.prepare(`SELECT * FROM "${tableName}" LIMIT ? OFFSET ?`)
+						.all(limit, offset) as Record<string, unknown>[];
+				}
+
+				// Filter out password_hash from columns for auth_users
+				const visibleColumns =
+					tableName === "auth_users"
+						? columns.filter((c) => c !== "password_hash")
+						: columns;
+
+				return c.json({ data, columns: visibleColumns, total });
+			} catch (err) {
+				return c.json(
+					{ error: err instanceof Error ? err.message : String(err) },
+					500,
+				);
+			}
+		});
+
+		app.get("/api/auth/schema", (c) => {
+			try {
+				const db = dbManager.emulatorDb;
+
+				const tables = ["auth_users", "auth_sessions"].map((tableName) => {
+					const columnsResult = db
+						.prepare(`PRAGMA table_info("${tableName}")`)
+						.all() as Array<{
+						name: string;
+						type: string;
+						notnull: number;
+						pk: number;
+					}>;
+
+					// Filter out password_hash for auth_users display
+					const visibleColumns =
+						tableName === "auth_users"
+							? columnsResult.filter((col) => col.name !== "password_hash")
+							: columnsResult;
+
+					return {
+						name: tableName,
+						columns: visibleColumns.map((col) => ({
+							name: col.name,
+							type: col.type,
+							notNull: col.notnull === 1,
+							primaryKey: col.pk === 1,
+						})),
+					};
+				});
+
+				return c.json({ tables });
+			} catch (err) {
+				return c.json(
+					{ error: err instanceof Error ? err.message : String(err) },
+					500,
+				);
+			}
+		});
+
+		app.post("/api/auth/query", async (c) => {
+			const body = await c.req.json();
+			const { query } = body as { query: string };
+
+			if (!query) {
+				return c.json({ error: "Query is required" }, 400);
+			}
+
+			// Only allow SELECT queries on auth tables for safety
+			const normalizedQuery = query.trim().toUpperCase();
+			if (!normalizedQuery.startsWith("SELECT")) {
+				return c.json(
+					{ error: "Only SELECT queries are allowed on auth tables" },
+					400,
+				);
+			}
+
+			// Check that query only references auth tables
+			const allowedTables = ["auth_users", "auth_sessions"];
+			const hasDisallowedTable = !allowedTables.some(
+				(table) =>
+					query.toLowerCase().includes(`from ${table}`) ||
+					query.toLowerCase().includes(`join ${table}`),
+			);
+
+			if (hasDisallowedTable) {
+				return c.json(
+					{
+						error:
+							"Query must reference auth tables (auth_users or auth_sessions)",
+					},
+					400,
+				);
+			}
+
+			try {
+				const db = dbManager.emulatorDb;
+				const startTime = Date.now();
+				const stmt = db.prepare(query);
+				const results = stmt.all() as Record<string, unknown>[];
+
+				// Remove password_hash from results if present
+				const sanitizedResults = results.map((row) => {
+					const { password_hash: _, ...rest } = row;
+					return rest;
+				});
+
+				const duration = Date.now() - startTime;
+				return c.json({
+					results: sanitizedResults,
+					success: true,
+					meta: {
+						duration,
+						rows_read: results.length,
+						rows_written: 0,
+					},
+				});
+			} catch (err) {
+				return c.json(
+					{
+						results: [],
+						success: false,
+						error: err instanceof Error ? err.message : String(err),
+						meta: { duration: 0, rows_read: 0, rows_written: 0 },
+					},
+					400,
+				);
+			}
+		});
+
+		// Auth settings API
+		app.get("/api/auth/settings", (c) => {
+			try {
+				const db = dbManager.emulatorDb;
+				const settings = db
+					.prepare("SELECT * FROM auth_settings WHERE id = 1")
+					.get() as
+					| {
+							session_token_expiry: number;
+							allow_signups: number;
+							require_email_verification: number;
+							require_name: number;
+							updated_at: number;
+					  }
+					| undefined;
+
+				if (!settings) {
+					return c.json({
+						sessionTokenExpiry: 604800,
+						allowSignups: true,
+						requireEmailVerification: false,
+						requireName: false,
+					});
+				}
+
+				return c.json({
+					sessionTokenExpiry: settings.session_token_expiry,
+					allowSignups: settings.allow_signups === 1,
+					requireEmailVerification: settings.require_email_verification === 1,
+					requireName: settings.require_name === 1,
+				});
+			} catch (err) {
+				return c.json(
+					{ error: err instanceof Error ? err.message : String(err) },
+					500,
+				);
+			}
+		});
+
+		app.patch("/api/auth/settings", async (c) => {
+			try {
+				const body = (await c.req.json()) as {
+					sessionTokenExpiry?: number;
+					allowSignups?: boolean;
+					requireEmailVerification?: boolean;
+					requireName?: boolean;
+				};
+
+				const db = dbManager.emulatorDb;
+
+				// Build update query dynamically based on provided fields
+				const updates: string[] = [];
+				const values: (number | string)[] = [];
+
+				if (body.sessionTokenExpiry !== undefined) {
+					updates.push("session_token_expiry = ?");
+					values.push(body.sessionTokenExpiry);
+				}
+				if (body.allowSignups !== undefined) {
+					updates.push("allow_signups = ?");
+					values.push(body.allowSignups ? 1 : 0);
+				}
+				if (body.requireEmailVerification !== undefined) {
+					updates.push("require_email_verification = ?");
+					values.push(body.requireEmailVerification ? 1 : 0);
+				}
+				if (body.requireName !== undefined) {
+					updates.push("require_name = ?");
+					values.push(body.requireName ? 1 : 0);
+				}
+
+				if (updates.length > 0) {
+					updates.push("updated_at = strftime('%s', 'now')");
+					const sql = `UPDATE auth_settings SET ${updates.join(", ")} WHERE id = 1`;
+					db.prepare(sql).run(...values);
+				}
+
+				// Return updated settings
+				const settings = db
+					.prepare("SELECT * FROM auth_settings WHERE id = 1")
+					.get() as {
+					session_token_expiry: number;
+					allow_signups: number;
+					require_email_verification: number;
+					require_name: number;
+				};
+
+				return c.json({
+					sessionTokenExpiry: settings.session_token_expiry,
+					allowSignups: settings.allow_signups === 1,
+					requireEmailVerification: settings.require_email_verification === 1,
+					requireName: settings.require_name === 1,
+				});
+			} catch (err) {
+				return c.json(
+					{ error: err instanceof Error ? err.message : String(err) },
+					500,
+				);
+			}
+		});
+	}
 
 	// Database API routes
 	app.post("/api/db/:binding/query", async (c) => {

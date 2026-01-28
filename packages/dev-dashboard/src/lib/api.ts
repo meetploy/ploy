@@ -1,10 +1,15 @@
 // API client for local dev dashboard
 // All requests go to the mock server which is running on the same port
 
+export interface PloyAuthConfig {
+	binding: string;
+}
+
 export interface PloyConfig {
 	db?: Record<string, { name: string }>;
 	queue?: Record<string, { name: string; maxAttempts?: number; visibilityTimeoutSeconds?: number }>;
 	workflow?: Record<string, { name: string; className: string }>;
+	auth?: PloyAuthConfig;
 }
 
 export interface QueryResult {
@@ -151,4 +156,47 @@ export async function fetchWorkflowExecution(
 	return request<{ execution: WorkflowExecution; steps: WorkflowStep[] }>(
 		`/api/workflow/${bindingName}/executions/${executionId}`,
 	);
+}
+
+// Auth Database APIs
+export async function fetchAuthTables(): Promise<{ tables: TableInfo[] }> {
+	return request<{ tables: TableInfo[] }>("/api/auth/tables");
+}
+
+export async function fetchAuthTableData(
+	tableName: string,
+	limit: number,
+	offset: number,
+): Promise<{ data: Record<string, unknown>[]; columns: string[]; total: number }> {
+	return request(`/api/auth/tables/${tableName}?limit=${limit}&offset=${offset}`);
+}
+
+export async function fetchAuthSchema(): Promise<{ tables: TableSchema[] }> {
+	return request<{ tables: TableSchema[] }>("/api/auth/schema");
+}
+
+export async function executeAuthQuery(query: string): Promise<QueryResult> {
+	return request<QueryResult>("/api/auth/query", {
+		method: "POST",
+		body: JSON.stringify({ query }),
+	});
+}
+
+// Auth Settings APIs
+export interface AuthSettings {
+	sessionTokenExpiry: number;
+	allowSignups: boolean;
+	requireEmailVerification: boolean;
+	requireName: boolean;
+}
+
+export async function fetchAuthSettings(): Promise<AuthSettings> {
+	return request<AuthSettings>("/api/auth/settings");
+}
+
+export async function updateAuthSettings(settings: Partial<AuthSettings>): Promise<AuthSettings> {
+	return request<AuthSettings>("/api/auth/settings", {
+		method: "PATCH",
+		body: JSON.stringify(settings),
+	});
 }

@@ -15,6 +15,7 @@ import {
 	QueuesDemo,
 	WorkflowsDemo,
 	AIDemo,
+	AuthDemo,
 } from "./_components/feature-demos";
 import { featureData } from "./_data/features";
 
@@ -59,6 +60,7 @@ const demoComponents: Record<string, React.ComponentType> = {
 	queues: QueuesDemo,
 	workflows: WorkflowsDemo,
 	ai: AIDemo,
+	auth: AuthDemo,
 };
 
 export default async function FeaturePage({ params }: FeaturePageProps) {

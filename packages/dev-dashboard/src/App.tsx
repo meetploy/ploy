@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { Database, GitBranch, Inbox, Loader2 } from "lucide-react";
+import { Database, GitBranch, Inbox, Info, Loader2, Shield } from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { Button, cn } from "@meetploy/storybook";
 import { fetchConfig } from "@/lib/api";
+import { AuthDatabasePage } from "@/pages/AuthDatabasePage";
 import { DatabasePage } from "@/pages/DatabasePage";
 import { QueuesPage } from "@/pages/QueuesPage";
 import { WorkflowExecutionPage } from "@/pages/WorkflowExecutionPage";
@@ -64,6 +65,33 @@ function Sidebar() {
 							</div>
 						)}
 
+						{/* Auth Section */}
+						{config?.auth && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Auth
+								</h3>
+								<div className="space-y-1">
+									<Link to="/auth">
+										<Button
+											variant={location.pathname === "/auth" ? "secondary" : "ghost"}
+											className={cn(
+												"w-full justify-start",
+												location.pathname === "/auth" && "bg-muted",
+											)}
+										>
+											<Shield className="mr-2 h-4 w-4" />
+											<span className="flex-1 text-left">{config.auth.binding}</span>
+											<Info
+												className="h-3.5 w-3.5 text-muted-foreground"
+												title="Ploy Auth tables (users & sessions)"
+											/>
+										</Button>
+									</Link>
+								</div>
+							</div>
+						)}
+
 						{/* Queue Section */}
 						{queueBindings.length > 0 && (
 							<div>
@@ -114,11 +142,14 @@ function Sidebar() {
 							</div>
 						)}
 
-						{dbBindings.length === 0 && queueBindings.length === 0 && workflowBindings.length === 0 && (
-							<div className="px-2 py-4 text-center text-sm text-muted-foreground">
-								No bindings configured in ploy.yaml
-							</div>
-						)}
+						{dbBindings.length === 0 &&
+							queueBindings.length === 0 &&
+							workflowBindings.length === 0 &&
+							!config?.auth && (
+								<div className="px-2 py-4 text-center text-sm text-muted-foreground">
+									No bindings configured in ploy.yaml
+								</div>
+							)}
 					</div>
 				)}
 			</nav>
@@ -141,6 +172,9 @@ function HomePage() {
 
 		if (dbBindings.length > 0) {
 			return <Navigate to={`/db/${dbBindings[0]}`} replace />;
+		}
+		if (config.auth) {
+			return <Navigate to="/auth" replace />;
 		}
 		if (queueBindings.length > 0) {
 			return <Navigate to={`/queues/${queueBindings[0]}`} replace />;
@@ -173,6 +207,7 @@ export function App() {
 					<Routes>
 						<Route path="/" element={<HomePage />} />
 						<Route path="/db/:binding" element={<DatabasePage />} />
+						<Route path="/auth" element={<AuthDatabasePage />} />
 						<Route path="/queues/:binding" element={<QueuesPage />} />
 						<Route path="/workflows/:binding" element={<WorkflowsPage />} />
 						<Route path="/workflows/:binding/:executionId" element={<WorkflowExecutionPage />} />
