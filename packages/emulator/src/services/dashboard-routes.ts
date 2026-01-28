@@ -718,7 +718,7 @@ export function createDashboardRoutes(
 
 			const execution = db
 				.prepare(
-					`SELECT id, workflow_name, status, error, started_at, completed_at, created_at
+					`SELECT id, workflow_name, status, input, output, error, started_at, completed_at, created_at
 					 FROM workflow_executions
 					 WHERE id = ?`,
 				)
@@ -727,6 +727,8 @@ export function createDashboardRoutes(
 						id: string;
 						workflow_name: string;
 						status: string;
+						input: string | null;
+						output: string | null;
 						error: string | null;
 						started_at: number | null;
 						completed_at: number | null;
@@ -760,6 +762,8 @@ export function createDashboardRoutes(
 				execution: {
 					id: execution.id,
 					status: execution.status.toUpperCase(),
+					input: execution.input ? JSON.parse(execution.input) : null,
+					output: execution.output ? JSON.parse(execution.output) : null,
 					startedAt: execution.started_at
 						? new Date(execution.started_at * 1000).toISOString()
 						: null,

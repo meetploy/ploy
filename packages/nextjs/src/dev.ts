@@ -134,6 +134,7 @@ function startQueueProcessor(
 					attempt: number;
 					deliveryId: string;
 				}>;
+				error?: string;
 			};
 
 			if (!receiveResult.success || !receiveResult.messages?.length) {
@@ -200,7 +201,9 @@ function startQueueProcessor(
 	}, 1000);
 
 	// eslint-disable-next-line no-console
-	console.log(`[Ploy] Queue processor started, delivering to ${handlerUrl}`);
+	console.log(
+		`[Ploy] Queue processor started, polling ${apiUrl}/queue/receive, delivering to ${handlerUrl}`,
+	);
 }
 
 /**
@@ -591,7 +594,7 @@ async function parseBindingsFromConfig(
  *
  * For queue and workflow handlers, it automatically imports your ploy.ts file
  * and registers the handlers. You just need to create a route file at
- * `app/_ploy/[[...path]]/route.ts` with:
+ * `app/ploy-handler/[[...path]]/route.ts` with:
  *
  * ```typescript
  * export { GET, POST } from "@meetploy/nextjs/handler";
@@ -710,7 +713,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	// Determine the handler URL
 	const port = process.env.PORT || "3000";
 	const handlerUrl =
-		config?.queueHandlerUrl || `http://localhost:${port}/_ploy/handler`;
+		config?.queueHandlerUrl || `http://localhost:${port}/ploy-handler`;
 
 	// Auto-import ploy.ts and register handlers
 	const hasQueueBindings =

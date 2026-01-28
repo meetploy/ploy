@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 const NEXT_PORT = 3011;
 const NEXT_URL = `http://localhost:${NEXT_PORT}`;
+// Dashboard port is NEXT_PORT + 1000
+const EMULATOR_API_URL = `http://localhost:${NEXT_PORT + 1000}`;
 
 describe("nextjs-workflow emulator", () => {
 	let devProcess: ChildProcess | null = null;
@@ -182,4 +184,55 @@ describe("nextjs-workflow emulator", () => {
 		const executionIds = data.map((d) => d.executionId);
 		expect(new Set(executionIds).size).toBe(3);
 	});
+
+	test("workflow execution completes successfully within 10 seconds", async () => {
+		// Trigger a workflow
+		const response = await fetch(`${NEXT_URL}/api/workflow`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ action: "double", value: 5 }),
+		});
+
+		const data = (await response.json()) as {
+			success: boolean;
+			executionId?: string;
+		};
+
+		expect(data.success).toBe(true);
+		expect(data.executionId).toBeDefined();
+
+		// Poll the emulator dashboard API for workflow completion
+		const maxAttempts = 20; // 20 attempts * 500ms = 10 seconds
+		let execution: { status: string; output?: unknown } | null = null;
+
+		for (let i = 0; i < maxAttempts; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 500));
+
+			const statusResponse = await fetch(
+				`${EMULATOR_API_URL}/api/workflow/DATA_FLOW/executions/${data.executionId}`,
+			);
+
+			if (statusResponse.ok) {
+				const statusData = (await statusResponse.json()) as {
+					execution?: { status: string; output?: unknown };
+				};
+
+				if (
+					statusData.execution?.status === "COMPLETED" ||
+					statusData.execution?.status === "FAILED"
+				) {
+					execution = statusData.execution;
+					break;
+				}
+			}
+		}
+
+		expect(execution).not.toBeNull();
+		expect(execution?.status).toBe("COMPLETED");
+		expect(execution?.output).toMatchObject({
+			action: "double",
+			originalValue: 5,
+			processedValue: 10,
+		});
+	}, 15000);
 });

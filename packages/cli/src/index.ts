@@ -169,6 +169,8 @@ async function startNextJsDev(options: {
 				...process.env,
 				// Set environment variable so initPloyForDev knows the mock server URL
 				PLOY_MOCK_SERVER_URL: `http://localhost:${dashboard.port}`,
+				// Set PORT so initPloyForDev can construct the correct handler URL
+				PORT: String(nextPort),
 			},
 		});
 	} else {
@@ -179,6 +181,7 @@ async function startNextJsDev(options: {
 			env: {
 				...process.env,
 				PLOY_MOCK_SERVER_URL: `http://localhost:${dashboard.port}`,
+				PORT: String(nextPort),
 			},
 		});
 	}

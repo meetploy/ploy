@@ -6,7 +6,7 @@
  * their own handler routes.
  *
  * @example
- * Create `app/_ploy/[[...path]]/route.ts`:
+ * Create `app/ploy-handler/[[...path]]/route.ts`:
  * ```typescript
  * export { GET, POST } from "@meetploy/nextjs/handler";
  * ```
@@ -50,13 +50,58 @@ export function registerHandlers(handlers: PloyHandlers): void {
 	(globalThis as Record<symbol, unknown>)[PLOY_HANDLERS_SYMBOL] = handlers;
 }
 
+// Paths to search for ploy.ts handlers (same as in dev.ts)
+const PLOY_HANDLERS_PATHS = [
+	"ploy.ts",
+	"ploy.js",
+	"src/ploy.ts",
+	"src/ploy.js",
+	"app/ploy.ts",
+	"app/ploy.js",
+];
+
 /**
  * Get the registered handlers.
+ * If handlers aren't registered yet (e.g., in a worker process), try to load them.
  */
-function getHandlers(): PloyHandlers | undefined {
-	return (globalThis as Record<symbol, unknown>)[PLOY_HANDLERS_SYMBOL] as
-		| PloyHandlers
-		| undefined;
+async function getHandlers(): Promise<PloyHandlers | undefined> {
+	let handlers = (globalThis as Record<symbol, unknown>)[
+		PLOY_HANDLERS_SYMBOL
+	] as PloyHandlers | undefined;
+
+	// If handlers aren't registered, try to load them dynamically
+	// This handles the case where the request handler runs in a different process
+	// than where initPloyForDev() was called
+	if (!handlers && typeof process !== "undefined" && process.cwd) {
+		try {
+			const fs = await import("node:fs/promises");
+			const path = await import("node:path");
+			const cwd = process.cwd();
+
+			for (const handlerPath of PLOY_HANDLERS_PATHS) {
+				const fullPath = path.resolve(cwd, handlerPath);
+				try {
+					await fs.access(fullPath);
+					const fileUrl = `file://${fullPath}`;
+					const module = await import(fileUrl);
+					handlers = module.default || module;
+
+					if (handlers && (handlers.message || handlers.workflows)) {
+						// Cache for future requests
+						(globalThis as Record<symbol, unknown>)[PLOY_HANDLERS_SYMBOL] =
+							handlers;
+						break;
+					}
+				} catch {
+					// File doesn't exist or import failed, continue searching
+				}
+			}
+		} catch {
+			// Ignore errors in dynamic loading
+		}
+	}
+
+	return handlers;
 }
 
 /**
@@ -79,7 +124,7 @@ async function createResponse(
  * Handle queue message delivery from the queue processor.
  */
 async function handleQueueMessage(request: Request): Promise<Response> {
-	const handlers = getHandlers();
+	const handlers = await getHandlers();
 	if (!handlers?.message) {
 		return await createResponse(
 			{ success: false, error: "No queue handler registered" },
@@ -142,7 +187,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 	const apiUrl = process.env.PLOY_MOCK_SERVER_URL || "http://localhost:4003";
 	let executionId: string | null = null;
 
-	const handlers = getHandlers();
+	const handlers = await getHandlers();
 	if (!handlers?.workflows) {
 		return await createResponse(
 			{ success: false, error: "No workflow handlers registered" },
@@ -349,7 +394,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
  * GET handler - returns status info.
  */
 export async function GET(): Promise<Response> {
-	const handlers = getHandlers();
+	const handlers = await getHandlers();
 	return await createResponse({
 		ploy: true,
 		development: true,

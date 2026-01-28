@@ -1,9 +1,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 const NEXT_PORT = 3010;
 const NEXT_URL = `http://localhost:${NEXT_PORT}`;
+// Dashboard port is NEXT_PORT + 1000
+const EMULATOR_API_URL = `http://localhost:${NEXT_PORT + 1000}`;
 
 describe("nextjs-queue emulator", () => {
 	let devProcess: ChildProcess | null = null;
@@ -71,6 +75,10 @@ describe("nextjs-queue emulator", () => {
 	}
 
 	beforeAll(async () => {
+		// Clean up old emulator data from previous test runs
+		const projectDir = import.meta.dirname;
+		await rm(join(projectDir, ".ploy"), { recursive: true, force: true });
+
 		await startPloyDev();
 	}, 120000);
 
@@ -150,4 +158,30 @@ describe("nextjs-queue emulator", () => {
 		const messageIds = data.map((d) => d.messageId);
 		expect(new Set(messageIds).size).toBe(3);
 	});
+
+	test("queue messages are processed successfully", async () => {
+		// Wait for the queue to drain completely (all messages from previous tests + this one)
+		// This verifies that the queue processor is working and messages get acknowledged
+		const maxAttempts = 30; // 30 attempts * 500ms = 15 seconds
+		let queueEmpty = false;
+
+		for (let i = 0; i < maxAttempts; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 500));
+
+			const messagesResponse = await fetch(
+				`${EMULATOR_API_URL}/api/queue/TASKS/messages?limit=100`,
+			);
+			const messagesData = (await messagesResponse.json()) as {
+				messages: Array<{ id: string; status: string }>;
+			};
+
+			// Check if the queue is completely empty (all messages processed)
+			if (!messagesData.messages || messagesData.messages.length === 0) {
+				queueEmpty = true;
+				break;
+			}
+		}
+
+		expect(queueEmpty).toBe(true);
+	}, 20000);
 });
