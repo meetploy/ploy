@@ -1,0 +1,380 @@
+/**
+ * Ploy development handler for Next.js.
+ *
+ * This module provides route handlers for queue and workflow processing
+ * during local development. It eliminates the need for users to create
+ * their own handler routes.
+ *
+ * @example
+ * Create `app/_ploy/[[...path]]/route.ts`:
+ * ```typescript
+ * export { GET, POST } from "@meetploy/nextjs/handler";
+ * ```
+ *
+ * @packageDocumentation
+ */
+
+import { getPloyContext } from "./context.js";
+
+import type { PloyEnv } from "./types.js";
+import type {
+	ExecutionContext,
+	QueueMessageEvent,
+	WorkflowStep,
+} from "@meetploy/types";
+
+// Global storage for handlers imported from ploy.ts
+const PLOY_HANDLERS_SYMBOL = Symbol.for("__ploy-handlers__");
+
+interface PloyHandlers {
+	message?: (
+		event: QueueMessageEvent,
+		env: PloyEnv,
+		ctx: ExecutionContext,
+	) => Promise<void>;
+	workflows?: Record<
+		string,
+		(context: {
+			input: unknown;
+			step: WorkflowStep;
+			env: PloyEnv;
+		}) => Promise<unknown>
+	>;
+}
+
+/**
+ * Register handlers from ploy.ts for use by the development handler.
+ * Called by initPloyForDev() after importing the user's ploy.ts.
+ */
+export function registerHandlers(handlers: PloyHandlers): void {
+	(globalThis as Record<symbol, unknown>)[PLOY_HANDLERS_SYMBOL] = handlers;
+}
+
+/**
+ * Get the registered handlers.
+ */
+function getHandlers(): PloyHandlers | undefined {
+	return (globalThis as Record<symbol, unknown>)[PLOY_HANDLERS_SYMBOL] as
+		| PloyHandlers
+		| undefined;
+}
+
+/**
+ * Create a NextResponse (we import dynamically to avoid bundling issues).
+ */
+async function createResponse(
+	body: unknown,
+	init?: ResponseInit,
+): Promise<Response> {
+	return new Response(JSON.stringify(body), {
+		...init,
+		headers: {
+			"Content-Type": "application/json",
+			...init?.headers,
+		},
+	});
+}
+
+/**
+ * Handle queue message delivery from the queue processor.
+ */
+async function handleQueueMessage(request: Request): Promise<Response> {
+	const handlers = getHandlers();
+	if (!handlers?.message) {
+		return await createResponse(
+			{ success: false, error: "No queue handler registered" },
+			{ status: 404 },
+		);
+	}
+
+	try {
+		const queueName = request.headers.get("X-Ploy-Queue-Name");
+		const messageId = request.headers.get("X-Ploy-Message-Id");
+		const attempt = request.headers.get("X-Ploy-Message-Attempt");
+
+		if (!queueName || !messageId) {
+			return createResponse(
+				{ success: false, error: "Missing queue headers" },
+				{ status: 400 },
+			);
+		}
+
+		const payload = await request.json();
+		const { env } = getPloyContext();
+
+		const event: QueueMessageEvent = {
+			id: messageId,
+			queueName,
+			payload,
+			attempt: parseInt(attempt || "1", 10),
+			timestamp: new Date(),
+		};
+
+		const ctx: ExecutionContext = {
+			waitUntil: () => {},
+			passThroughOnException: () => {},
+		};
+
+		await handlers.message(event, env as PloyEnv, ctx);
+
+		return createResponse({
+			success: true,
+			processed: true,
+			messageId,
+		});
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.error("[Ploy Handler] Queue error:", error);
+		return await createResponse(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			{ status: 500 },
+		);
+	}
+}
+
+/**
+ * Handle workflow execution from the workflow dispatcher.
+ */
+async function handleWorkflowExecution(request: Request): Promise<Response> {
+	const apiUrl = process.env.PLOY_MOCK_SERVER_URL || "http://localhost:4003";
+	let executionId: string | null = null;
+
+	const handlers = getHandlers();
+	if (!handlers?.workflows) {
+		return await createResponse(
+			{ success: false, error: "No workflow handlers registered" },
+			{ status: 404 },
+		);
+	}
+
+	try {
+		const workflowName = request.headers.get("X-Ploy-Workflow-Name");
+		executionId = request.headers.get("X-Ploy-Execution-Id");
+
+		if (!workflowName || !executionId) {
+			return createResponse(
+				{ success: false, error: "Missing workflow headers" },
+				{ status: 400 },
+			);
+		}
+
+		const input = await request.json();
+
+		// eslint-disable-next-line no-console
+		console.log("[Ploy Handler] Starting workflow:", {
+			workflowName,
+			executionId,
+		});
+
+		const { env } = getPloyContext();
+
+		if (!(workflowName in handlers.workflows)) {
+			const errorMessage = `Unknown workflow: ${workflowName}`;
+			await fetch(`${apiUrl}/workflow/fail`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId, error: errorMessage }),
+			});
+			return createResponse(
+				{ success: false, error: errorMessage },
+				{ status: 400 },
+			);
+		}
+
+		// Create the step context
+		const execId = executionId;
+		let stepIndex = 0;
+
+		const step: WorkflowStep = {
+			async run<T>(
+				stepName: string,
+				fn: () => T | Promise<T>,
+				options?: { retries?: number },
+			): Promise<T> {
+				const currentStepIndex = stepIndex++;
+				const maxRetries = options?.retries ?? 0;
+
+				const startResponse = await fetch(`${apiUrl}/workflow/step/start`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						executionId: execId,
+						stepName,
+						stepIndex: currentStepIndex,
+					}),
+				});
+
+				if (!startResponse.ok) {
+					throw new Error(
+						`Failed to start step: ${await startResponse.text()}`,
+					);
+				}
+
+				const startResult = (await startResponse.json()) as {
+					success: boolean;
+					alreadyCompleted?: boolean;
+					output?: T;
+				};
+
+				if (startResult.alreadyCompleted) {
+					return startResult.output as T;
+				}
+
+				const startTime = Date.now();
+				let lastError: Error | null = null;
+
+				for (let attempt = 0; attempt <= maxRetries; attempt++) {
+					try {
+						const result = await fn();
+						const durationMs = Date.now() - startTime;
+
+						await fetch(`${apiUrl}/workflow/step/complete`, {
+							method: "POST",
+							headers: { "Content-Type": "application/json" },
+							body: JSON.stringify({
+								executionId: execId,
+								stepName,
+								output: result,
+								durationMs,
+							}),
+						});
+
+						return result;
+					} catch (error) {
+						lastError =
+							error instanceof Error ? error : new Error(String(error));
+						if (attempt < maxRetries) {
+							await new Promise<void>((resolve) => {
+								setTimeout(
+									resolve,
+									Math.min(1000 * Math.pow(2, attempt), 30000),
+								);
+							});
+						}
+					}
+				}
+
+				const durationMs = Date.now() - startTime;
+				await fetch(`${apiUrl}/workflow/step/fail`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						executionId: execId,
+						stepName,
+						error: lastError?.message || "Step execution failed",
+						durationMs,
+					}),
+				});
+
+				throw lastError;
+			},
+
+			async sleep(durationMs: number): Promise<void> {
+				const sleepStepName = "__sleep_" + stepIndex++;
+
+				await fetch(`${apiUrl}/workflow/step/start`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						executionId: execId,
+						stepName: sleepStepName,
+						stepIndex: stepIndex - 1,
+					}),
+				});
+
+				await new Promise<void>((resolve) => {
+					setTimeout(resolve, durationMs);
+				});
+
+				await fetch(`${apiUrl}/workflow/step/complete`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						executionId: execId,
+						stepName: sleepStepName,
+						output: { sleptMs: durationMs },
+						durationMs,
+					}),
+				});
+			},
+		};
+
+		const workflowFn = handlers.workflows[workflowName];
+		const output = await workflowFn({
+			input,
+			step,
+			env: env as PloyEnv,
+		});
+
+		// Mark workflow as complete
+		await fetch(`${apiUrl}/workflow/complete`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ executionId, output }),
+		});
+
+		// eslint-disable-next-line no-console
+		console.log("[Ploy Handler] Workflow completed:", output);
+
+		return createResponse({ success: true, output });
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.error("[Ploy Handler] Workflow error:", error);
+
+		if (executionId) {
+			await fetch(`${apiUrl}/workflow/fail`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					executionId,
+					error: error instanceof Error ? error.message : String(error),
+				}),
+			}).catch(() => {});
+		}
+
+		return await createResponse(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			{ status: 500 },
+		);
+	}
+}
+
+/**
+ * GET handler - returns status info.
+ */
+export async function GET(): Promise<Response> {
+	const handlers = getHandlers();
+	return await createResponse({
+		ploy: true,
+		development: true,
+		hasQueueHandler: !!handlers?.message,
+		hasWorkflowHandlers: !!handlers?.workflows,
+		workflowNames: handlers?.workflows ? Object.keys(handlers.workflows) : [],
+	});
+}
+
+/**
+ * POST handler - processes queue messages and workflow executions.
+ */
+export async function POST(request: Request): Promise<Response> {
+	// Check for queue message delivery
+	if (request.headers.get("X-Ploy-Queue-Delivery") === "true") {
+		return await handleQueueMessage(request);
+	}
+
+	// Check for workflow execution
+	if (request.headers.get("X-Ploy-Workflow-Execution") === "true") {
+		return await handleWorkflowExecution(request);
+	}
+
+	return await createResponse(
+		{ success: false, error: "Unknown request type" },
+		{ status: 400 },
+	);
+}

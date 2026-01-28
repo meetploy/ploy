@@ -5,6 +5,8 @@
  * clients that proxy to the local Ploy API for development with `next dev`.
  */
 
+import { registerHandlers } from "./handler.js";
+
 import type { PloyContext, PloyDevConfig, PloyEnv } from "./types.js";
 import type {
 	D1Database,
@@ -29,6 +31,62 @@ let queueProcessorInterval: ReturnType<typeof setInterval> | null = null;
 
 // Store workflow handler URL for use by createDevWorkflow
 let workflowHandlerUrlGlobal: string | undefined;
+
+// Paths to search for ploy.ts handlers (same as builder)
+const PLOY_HANDLERS_PATHS = [
+	"ploy.ts",
+	"ploy.js",
+	"src/ploy.ts",
+	"src/ploy.js",
+	"app/ploy.ts",
+	"app/ploy.js",
+];
+
+/**
+ * Find and import the user's ploy.ts handlers file.
+ */
+async function findAndImportHandlers(): Promise<{
+	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
+	workflows?: Record<
+		string,
+		(context: {
+			input: unknown;
+			step: unknown;
+			env: unknown;
+		}) => Promise<unknown>
+	>;
+} | null> {
+	try {
+		const fs = await import("node:fs/promises");
+		const path = await import("node:path");
+
+		const cwd = process.cwd();
+
+		for (const handlerPath of PLOY_HANDLERS_PATHS) {
+			const fullPath = path.resolve(cwd, handlerPath);
+			try {
+				await fs.access(fullPath);
+				// File exists, try to import it
+				// Use file:// URL for cross-platform compatibility
+				const fileUrl = `file://${fullPath}`;
+				const module = await import(fileUrl);
+				const handlers = module.default || module;
+
+				if (handlers && (handlers.message || handlers.workflows)) {
+					// eslint-disable-next-line no-console
+					console.log(`[Ploy] Loaded handlers from ${handlerPath}`);
+					return handlers;
+				}
+			} catch {
+				// File doesn't exist or import failed, continue searching
+			}
+		}
+
+		return null;
+	} catch {
+		return null;
+	}
+}
 
 /**
  * Create a queue processor that polls for messages and delivers them to the handler URL.
@@ -531,13 +589,21 @@ async function parseBindingsFromConfig(
  * The function parses your ploy.yaml file to discover database bindings
  * and creates mock D1 clients that proxy to the local Ploy API.
  *
+ * For queue and workflow handlers, it automatically imports your ploy.ts file
+ * and registers the handlers. You just need to create a route file at
+ * `app/_ploy/[[...path]]/route.ts` with:
+ *
+ * ```typescript
+ * export { GET, POST } from "@meetploy/nextjs/handler";
+ * ```
+ *
  * @example
  * ```typescript
  * // next.config.ts
  * import type { NextConfig } from "next";
- * import { initPloyForDev } from "@meetploy/nextjs";
  *
  * if (process.env.NODE_ENV === "development") {
+ *   const { initPloyForDev } = await import("@meetploy/nextjs");
  *   await initPloyForDev();
  * }
  *
@@ -546,17 +612,6 @@ async function parseBindingsFromConfig(
  * };
  *
  * export default nextConfig;
- * ```
- *
- * @example
- * ```typescript
- * // With manual binding configuration
- * await initPloyForDev({
- *   bindings: {
- *     db: { DB: "my-database-id" }
- *   },
- *   apiUrl: "http://localhost:4002"
- * });
  * ```
  */
 export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
@@ -652,47 +707,55 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		);
 	}
 
-	// Start queue processor if queue bindings and handler URL are configured
-	if (bindings?.queue && Object.keys(bindings.queue).length > 0) {
-		const handlerUrl = config?.queueHandlerUrl;
-		if (handlerUrl) {
-			startQueueProcessor(bindings.queue, apiUrl, handlerUrl);
+	// Determine the handler URL
+	const port = process.env.PORT || "3000";
+	const handlerUrl =
+		config?.queueHandlerUrl || `http://localhost:${port}/_ploy/handler`;
 
-			// Set up cleanup on process exit
-			const cleanup = () => {
-				stopQueueProcessor();
-			};
+	// Auto-import ploy.ts and register handlers
+	const hasQueueBindings =
+		bindings?.queue && Object.keys(bindings.queue).length > 0;
+	const hasWorkflowBindings =
+		bindings?.workflow && Object.keys(bindings.workflow).length > 0;
 
-			process.on("exit", cleanup);
-			process.on("SIGINT", () => {
-				cleanup();
-				process.exit(0);
-			});
-			process.on("SIGTERM", () => {
-				cleanup();
-				process.exit(0);
-			});
+	if (hasQueueBindings || hasWorkflowBindings) {
+		const handlers = await findAndImportHandlers();
+		if (handlers) {
+			// Register handlers for use by the /_ploy/handler route
+			registerHandlers(handlers);
+
+			// Start queue processor if queue bindings exist
+			if (hasQueueBindings && handlers.message) {
+				startQueueProcessor(bindings!.queue!, apiUrl, handlerUrl);
+
+				// Set up cleanup on process exit
+				const cleanup = () => {
+					stopQueueProcessor();
+				};
+
+				process.on("exit", cleanup);
+				process.on("SIGINT", () => {
+					cleanup();
+					process.exit(0);
+				});
+				process.on("SIGTERM", () => {
+					cleanup();
+					process.exit(0);
+				});
+			}
+
+			// Set workflow handler URL for dispatch
+			if (hasWorkflowBindings && handlers.workflows) {
+				workflowHandlerUrlGlobal = handlerUrl;
+				// eslint-disable-next-line no-console
+				console.log(
+					`[Ploy] Workflow executions will be dispatched to ${handlerUrl}`,
+				);
+			}
 		} else {
 			// eslint-disable-next-line no-console
 			console.log(
-				"[Ploy] Queue bindings configured. To process messages, add a queueHandlerUrl to initPloyForDev().",
-			);
-		}
-	}
-
-	// Set workflow handler URL if workflow bindings and handler URL are configured
-	if (bindings?.workflow && Object.keys(bindings.workflow).length > 0) {
-		const handlerUrl = config?.workflowHandlerUrl;
-		if (handlerUrl) {
-			workflowHandlerUrlGlobal = handlerUrl;
-			// eslint-disable-next-line no-console
-			console.log(
-				`[Ploy] Workflow executions will be dispatched to ${handlerUrl}`,
-			);
-		} else {
-			// eslint-disable-next-line no-console
-			console.log(
-				"[Ploy] Workflow bindings configured. To execute workflows, add a workflowHandlerUrl to initPloyForDev().",
+				"[Ploy] Queue/workflow bindings configured but no ploy.ts handlers found.",
 			);
 		}
 	}

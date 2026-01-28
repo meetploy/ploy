@@ -14,6 +14,11 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js",
 			"require": "./dist/index.js"
+		},
+		"./handler": {
+			"types": "./dist/handler.d.ts",
+			"import": "./dist/handler.js",
+			"require": "./dist/handler.js"
 		}
 	},
 	"module": "./dist/index.js",
