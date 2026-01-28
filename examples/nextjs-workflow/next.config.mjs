@@ -5,7 +5,12 @@ import { fileURLToPath } from "url";
 // This only runs during `next dev`, not during `next build`
 if (process.env.NODE_ENV === "development") {
 	const { initPloyForDev } = await import("@meetploy/nextjs");
-	await initPloyForDev();
+	// Get the port from the command line args or default to 3000
+	const port = process.env.PORT || 3000;
+	await initPloyForDev({
+		// Enable workflow execution by specifying the handler URL
+		workflowHandlerUrl: `http://localhost:${port}/api/workflow-handler`,
+	});
 }
 
 const __filename = fileURLToPath(import.meta.url);

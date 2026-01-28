@@ -27,6 +27,9 @@ const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
 // Store queue processor interval for cleanup
 let queueProcessorInterval: ReturnType<typeof setInterval> | null = null;
 
+// Store workflow handler URL for use by createDevWorkflow
+let workflowHandlerUrlGlobal: string | undefined;
+
 /**
  * Create a queue processor that polls for messages and delivers them to the handler URL.
  */
@@ -384,6 +387,23 @@ function createDevWorkflow(
 			if (!result.success) {
 				throw new Error(result.error || "Workflow trigger failed");
 			}
+
+			// Dispatch the workflow execution to the handler URL (fire and forget)
+			if (workflowHandlerUrlGlobal) {
+				fetch(workflowHandlerUrlGlobal, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"X-Ploy-Workflow-Execution": "true",
+						"X-Ploy-Workflow-Name": workflowName,
+						"X-Ploy-Execution-Id": result.executionId!,
+					},
+					body: JSON.stringify(input),
+				}).catch(() => {
+					// Ignore errors - the workflow will be marked as failed if needed
+				});
+			}
+
 			return { executionId: result.executionId! };
 		},
 
@@ -656,6 +676,23 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			// eslint-disable-next-line no-console
 			console.log(
 				"[Ploy] Queue bindings configured. To process messages, add a queueHandlerUrl to initPloyForDev().",
+			);
+		}
+	}
+
+	// Set workflow handler URL if workflow bindings and handler URL are configured
+	if (bindings?.workflow && Object.keys(bindings.workflow).length > 0) {
+		const handlerUrl = config?.workflowHandlerUrl;
+		if (handlerUrl) {
+			workflowHandlerUrlGlobal = handlerUrl;
+			// eslint-disable-next-line no-console
+			console.log(
+				`[Ploy] Workflow executions will be dispatched to ${handlerUrl}`,
+			);
+		} else {
+			// eslint-disable-next-line no-console
+			console.log(
+				"[Ploy] Workflow bindings configured. To execute workflows, add a workflowHandlerUrl to initPloyForDev().",
 			);
 		}
 	}

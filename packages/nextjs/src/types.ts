@@ -144,4 +144,10 @@ export interface PloyDevConfig {
 	 * @example "http://localhost:3000/api/queue-handler"
 	 */
 	queueHandlerUrl?: string;
+	/**
+	 * URL for the workflow handler endpoint in your Next.js app.
+	 * If provided, workflow executions will be dispatched to this URL.
+	 * @example "http://localhost:3000/api/workflow-handler"
+	 */
+	workflowHandlerUrl?: string;
 }
