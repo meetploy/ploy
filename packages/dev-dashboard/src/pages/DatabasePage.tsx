@@ -8,7 +8,7 @@ import {
 	Table as TableIcon,
 } from "lucide-react";
 import { useCallback, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 
 import {
 	Button,
@@ -53,14 +53,52 @@ function formatCellValue(value: unknown): string {
 export function DatabasePage() {
 	const { binding } = useParams<{ binding: string }>();
 	const bindingName = binding || "";
+	const [searchParams, setSearchParams] = useSearchParams();
 
-	const [activeTab, setActiveTab] = useState("query");
+	// Get state from URL query params
+	const activeTab = searchParams.get("tab") || "query";
+	const selectedTable = searchParams.get("table");
+	const offset = Number(searchParams.get("offset")) || 0;
+
 	const [query, setQuery] = useState("");
 	const [result, setResult] = useState<QueryResult | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const [selectedTable, setSelectedTable] = useState<string | null>(null);
-	const [offset, setOffset] = useState(0);
 	const limit = 50;
+
+	// Update URL query params
+	const setActiveTab = (tab: string) => {
+		setSearchParams((prev) => {
+			const next = new URLSearchParams(prev);
+			next.set("tab", tab);
+			return next;
+		});
+	};
+
+	const setSelectedTable = (table: string | null) => {
+		setSearchParams((prev) => {
+			const next = new URLSearchParams(prev);
+			if (table) {
+				next.set("table", table);
+			} else {
+				next.delete("table");
+			}
+			// Reset offset when changing tables
+			next.delete("offset");
+			return next;
+		});
+	};
+
+	const setOffset = (newOffset: number) => {
+		setSearchParams((prev) => {
+			const next = new URLSearchParams(prev);
+			if (newOffset > 0) {
+				next.set("offset", String(newOffset));
+			} else {
+				next.delete("offset");
+			}
+			return next;
+		});
+	};
 
 	// Insert text at cursor position
 	const handleInsertText = useCallback((text: string) => {
@@ -110,7 +148,6 @@ export function DatabasePage() {
 
 	const handleTableSelect = (tableName: string) => {
 		setSelectedTable(tableName);
-		setOffset(0);
 	};
 
 	return (
