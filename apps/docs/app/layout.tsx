@@ -7,6 +7,7 @@ import { Inter } from "next/font/google";
 import { ConfigProvider } from "@/lib/context";
 import { PostHogProvider } from "@/lib/providers";
 
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 const inter = Inter({
@@ -14,6 +15,24 @@ const inter = Inter({
 });
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+	metadataBase: new URL("https://docs.meetploy.com"),
+	title: "Ploy Docs",
+	description:
+		"Documentation for Ploy - Self-hostable Vercel alternative with full serverless powers.",
+	icons: {
+		icon: "/favicon/favicon.ico",
+		apple: "/favicon/apple-touch-icon.png",
+	},
+	openGraph: {
+		title: "Ploy Docs",
+		description:
+			"Documentation for Ploy - Self-hostable Vercel alternative with full serverless powers.",
+		images: ["/opengraph.png"],
+		type: "website",
+	},
+};
 
 export default function Layout({ children }: { children: ReactNode }) {
 	// Access environment variables directly on the server
