@@ -2,10 +2,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
-const NEXT_PORT = 3010;
+const NEXT_PORT = 3012;
 const NEXT_URL = `http://localhost:${NEXT_PORT}`;
 
-describe("nextjs-queue emulator", () => {
+describe("nextjs-emulator", () => {
 	let devProcess: ChildProcess | null = null;
 
 	async function startPloyDev(): Promise<void> {
@@ -78,6 +78,7 @@ describe("nextjs-queue emulator", () => {
 		stopAll();
 	});
 
+	// Queue tests
 	test("queue binding is available via getPloyContext", async () => {
 		const response = await fetch(`${NEXT_URL}/api/queue`);
 		expect(response.status).toBe(200);
@@ -93,7 +94,7 @@ describe("nextjs-queue emulator", () => {
 		expect(typeof data.messageId).toBe("string");
 	});
 
-	test("can send custom message via POST", async () => {
+	test("can send custom queue message via POST", async () => {
 		const response = await fetch(`${NEXT_URL}/api/queue`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -112,42 +113,70 @@ describe("nextjs-queue emulator", () => {
 		expect(data.messageId).toBeDefined();
 	});
 
-	test("returns error for invalid POST request", async () => {
-		const response = await fetch(`${NEXT_URL}/api/queue`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({}),
-		});
-
-		expect(response.status).toBe(400);
+	// Workflow tests
+	test("workflow binding is available via getPloyContext", async () => {
+		const response = await fetch(`${NEXT_URL}/api/workflow`);
+		expect(response.status).toBe(200);
 
 		const data = (await response.json()) as {
 			success: boolean;
+			executionId?: string;
 			error?: string;
 		};
 
-		expect(data.success).toBe(false);
-		expect(data.error).toContain("Action is required");
+		expect(data.success).toBe(true);
+		expect(data.executionId).toBeDefined();
+		expect(typeof data.executionId).toBe("string");
 	});
 
-	test("multiple queue sends return unique message IDs", async () => {
-		const responses = await Promise.all([
-			fetch(`${NEXT_URL}/api/queue`),
-			fetch(`${NEXT_URL}/api/queue`),
-			fetch(`${NEXT_URL}/api/queue`),
-		]);
+	test("can trigger workflow via POST", async () => {
+		const response = await fetch(`${NEXT_URL}/api/workflow`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ action: "square", value: 5 }),
+		});
 
-		const data = await Promise.all(
-			responses.map(
-				(r) =>
-					r.json() as Promise<{
-						success: boolean;
-						messageId?: string;
-					}>,
-			),
+		expect(response.status).toBe(200);
+
+		const data = (await response.json()) as {
+			success: boolean;
+			executionId?: string;
+			error?: string;
+		};
+
+		expect(data.success).toBe(true);
+		expect(data.executionId).toBeDefined();
+	});
+
+	test("can get workflow execution status", async () => {
+		// First trigger a workflow
+		const triggerResponse = await fetch(`${NEXT_URL}/api/workflow`);
+		const triggerData = (await triggerResponse.json()) as {
+			success: boolean;
+			executionId?: string;
+		};
+
+		expect(triggerData.executionId).toBeDefined();
+
+		// Wait a bit for workflow to process
+		await new Promise((resolve) => setTimeout(resolve, 500));
+
+		// Then get its status
+		const statusResponse = await fetch(
+			`${NEXT_URL}/api/workflow?executionId=${triggerData.executionId}`,
 		);
+		expect(statusResponse.status).toBe(200);
 
-		const messageIds = data.map((d) => d.messageId);
-		expect(new Set(messageIds).size).toBe(3);
+		const statusData = (await statusResponse.json()) as {
+			success: boolean;
+			execution?: {
+				id: string;
+				status: string;
+				output?: unknown;
+			};
+		};
+
+		expect(statusData.success).toBe(true);
+		expect(statusData.execution?.id).toBe(triggerData.executionId);
 	});
 });

@@ -4,8 +4,8 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 export const metadata: Metadata = {
-	title: "Next.js DB Example",
-	description: "Example Next.js app with Ploy DB bindings",
+	title: "Next.js Emulator Example",
+	description: "Example Next.js app with Ploy queue and workflow bindings",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

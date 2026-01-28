@@ -2,19 +2,23 @@ import { NextResponse } from "next/server";
 
 import { getPloyContext } from "@meetploy/nextjs";
 
+interface User {
+	id: number;
+	name: string;
+	email: string;
+	created_at: string;
+}
+
 export async function GET() {
 	const { env } = getPloyContext();
 
 	try {
-		// Send a message to the queue
-		const { messageId } = await env.TASKS.send({
-			action: "test",
-			data: { timestamp: Date.now() },
-		});
+		const result = await env.DB.prepare("SELECT * FROM users").all<User>();
 
 		return NextResponse.json({
 			success: true,
-			messageId,
+			users: result.results,
+			count: result.results.length,
 		});
 	} catch (error) {
 		return NextResponse.json(
@@ -31,26 +35,27 @@ export async function POST(request: Request) {
 	const { env } = getPloyContext();
 
 	try {
-		const body = (await request.json()) as { action?: string; data?: unknown };
+		const body = (await request.json()) as { name?: string; email?: string };
 
-		if (!body.action) {
+		if (!body.name || !body.email) {
 			return NextResponse.json(
 				{
 					success: false,
-					error: "Action is required",
+					error: "Name and email are required",
 				},
 				{ status: 400 },
 			);
 		}
 
-		const { messageId } = await env.TASKS.send({
-			action: body.action,
-			data: body.data || {},
-		});
+		const result = await env.DB.prepare(
+			"INSERT INTO users (name, email) VALUES (?, ?)",
+		)
+			.bind(body.name, body.email)
+			.run();
 
 		return NextResponse.json({
 			success: true,
-			messageId,
+			meta: result.meta,
 		});
 	} catch (error) {
 		return NextResponse.json(

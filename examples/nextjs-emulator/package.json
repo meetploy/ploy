@@ -1,13 +1,14 @@
 {
-	"name": "nextjs-workflow",
+	"name": "nextjs-emulator",
 	"version": "0.0.0",
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "tsc --noEmit && next build && mkdir -p .next/standalone/examples/nextjs-workflow/.next/static && cp -r .next/static .next/standalone/examples/nextjs-workflow/.next/ && test -d public && cp -r public .next/standalone/examples/nextjs-workflow/ || true",
+		"build": "tsc --noEmit && next build && mkdir -p .next/standalone/examples/nextjs-emulator/.next/static && cp -r .next/static .next/standalone/examples/nextjs-emulator/.next/ && test -d public && cp -r public .next/standalone/examples/nextjs-emulator/ || true",
 		"format": "eslint --fix . && prettier --write .",
 		"lint-all": "eslint . && prettier --check .",
 		"start": "next start -H 0.0.0.0",
+		"test:playwright": "playwright test",
 		"types": "ploy types"
 	},
 	"dependencies": {
@@ -22,6 +23,7 @@
 	},
 	"devDependencies": {
 		"@opennextjs/cloudflare": "1.15.1",
+		"@playwright/test": "1.52.0",
 		"@types/node": "22.15.30",
 		"@types/react": "19.2.9",
 		"@types/react-dom": "19.2.3",

@@ -5,7 +5,7 @@ export default defineConfig({
 	plugins: [tsconfigPaths()],
 	test: {
 		include: ["**/*.e2e.ts"],
-		exclude: ["**/node_modules/**", "**/dist/**", "**/.next/**", "**/.open-next/**", ".conductor/**"],
+		exclude: ["**/node_modules/**", "**/dist/**", "**/.next/**", "**/.open-next/**", ".conductor/**", "**/*.playwright.ts"],
 		environment: "node",
 		testTimeout: 60000, // Longer timeout for e2e tests
 		hookTimeout: 30000, // Timeout for hooks

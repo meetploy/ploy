@@ -14,12 +14,12 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
+	Time,
 } from "@meetploy/storybook";
 import {
 	EmptyState,
 	LoadingState,
 	PageHeader,
-	Timestamp,
 	TruncatedId,
 } from "@/components/shared";
 import { ExecutionStatusBadge } from "@/components/status-badges";
@@ -76,7 +76,7 @@ function WorkflowExecutionsTable({
 									</TableCell>
 									<TableCell>
 										{execution.startedAt ? (
-											<Timestamp date={execution.startedAt} />
+											<Time timestamp={execution.startedAt} />
 										) : (
 											"-"
 										)}

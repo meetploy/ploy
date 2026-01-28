@@ -14,13 +14,13 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
+	Time,
 } from "@meetploy/storybook";
 import {
 	EmptyState,
 	LoadingState,
 	MetricCard,
 	PageHeader,
-	Timestamp,
 	TruncatedId,
 } from "@/components/shared";
 import { QueueStatusBadge } from "@/components/status-badges";
@@ -119,7 +119,7 @@ function QueueMessagesTable({
 									</TableCell>
 									<TableCell>{message.attempt}</TableCell>
 									<TableCell>
-										<Timestamp date={message.createdAt} />
+										<Time timestamp={message.createdAt} />
 									</TableCell>
 								</TableRow>
 							))}

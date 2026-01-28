@@ -6,8 +6,36 @@ export async function GET(request: Request) {
 	const { env } = getPloyContext();
 	const url = new URL(request.url);
 	const executionId = url.searchParams.get("executionId");
+	const list = url.searchParams.get("list");
 
 	try {
+		// If list=true, fetch workflow executions from the emulator
+		if (list === "true") {
+			try {
+				const apiUrl =
+					process.env.PLOY_MOCK_SERVER_URL || "http://localhost:4003";
+				const response = await fetch(
+					`${apiUrl}/api/workflow/DATA_FLOW/executions?limit=20`,
+				);
+				if (!response.ok) {
+					return NextResponse.json({
+						success: true,
+						executions: [],
+					});
+				}
+				const data = (await response.json()) as { executions?: unknown[] };
+				return NextResponse.json({
+					success: true,
+					executions: data.executions || [],
+				});
+			} catch {
+				return NextResponse.json({
+					success: true,
+					executions: [],
+				});
+			}
+		}
+
 		// If executionId is provided, get workflow status
 		if (executionId) {
 			const execution = await env.DATA_FLOW.getExecution(executionId);

@@ -11,6 +11,7 @@ import {
 	CardTitle,
 	cn,
 	formatDuration,
+	Time,
 } from "@meetploy/storybook";
 import { EmptyState, LoadingState, TruncatedId } from "@/components/shared";
 import { ExecutionStatusBadge } from "@/components/status-badges";
@@ -135,7 +136,7 @@ function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 								)}
 
 								<div className="mt-1 text-xs text-muted-foreground">
-									{new Date(step.createdAt).toLocaleString()}
+									<Time timestamp={step.createdAt} />
 								</div>
 							</div>
 						</div>
@@ -186,9 +187,13 @@ export function WorkflowExecutionPage() {
 									<div>
 										<CardTitle>Execution Details</CardTitle>
 										<CardDescription>
-											{execution.startedAt
-												? `Started ${new Date(execution.startedAt).toLocaleString()}`
-												: "Not started yet"}
+											{execution.startedAt ? (
+												<>
+													Started <Time timestamp={execution.startedAt} />
+												</>
+											) : (
+												"Not started yet"
+											)}
 										</CardDescription>
 									</div>
 									<ExecutionStatusBadge status={execution.status} />
@@ -209,14 +214,14 @@ export function WorkflowExecutionPage() {
 									<div>
 										<p className="text-sm text-muted-foreground">Created</p>
 										<p className="font-mono text-sm">
-											{new Date(execution.createdAt).toLocaleString()}
+											<Time timestamp={execution.createdAt} />
 										</p>
 									</div>
 									{execution.completedAt && (
 										<div>
 											<p className="text-sm text-muted-foreground">Completed</p>
 											<p className="font-mono text-sm">
-												{new Date(execution.completedAt).toLocaleString()}
+												<Time timestamp={execution.completedAt} />
 											</p>
 										</div>
 									)}

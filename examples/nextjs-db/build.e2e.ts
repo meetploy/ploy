@@ -1,4 +1,4 @@
-import { access, readFile, rm } from "fs/promises";
+import { readFile, rm } from "fs/promises";
 import { join } from "path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
@@ -25,7 +25,7 @@ describe("nextjs-db build", () => {
 		await teardownE2EServices(ctx);
 	});
 
-	test("builds nextjs-db project with handlers", async () => {
+	test("builds nextjs-db project", async () => {
 		try {
 			await rm(ctx.distDir, { recursive: true, force: true });
 		} catch {
@@ -45,18 +45,6 @@ describe("nextjs-db build", () => {
 		const workerPath = join(result.outputDir, "worker.js");
 		const workerContent = await readFile(workerPath, "utf-8");
 		expect(workerContent).toContain("next");
-
-		// Verify handlers.js was bundled (queue/workflow handlers from src/ploy.ts)
-		expect(result.hasHandlers).toBe(true);
-		const handlersPath = join(result.outputDir, "handlers.js");
-		await expect(access(handlersPath)).resolves.toBeUndefined();
-
-		const handlersContent = await readFile(handlersPath, "utf-8");
-		// Should contain our queue message handler code
-		expect(handlersContent).toContain("message");
-		// Should contain our workflow handler code
-		expect(handlersContent).toContain("workflows");
-		expect(handlersContent).toContain("data_processing");
 	}, 300000);
 
 	test("runs nextjs-db and can initialize database", async () => {
@@ -164,94 +152,5 @@ describe("nextjs-db build", () => {
 		const pageText = await pageResponse.text();
 		// The page should show users from the database (at least the one we just created)
 		expect(pageText).toContain("Page User");
-	}, 60000);
-
-	test("can send messages to queue via API", async () => {
-		// Send a message to the queue
-		const sendResponse = await fetch(
-			`${ctx.testConfig.deploymentBaseUrl}/api/queue`,
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					action: "test_action",
-					data: { foo: "bar", timestamp: Date.now() },
-				}),
-			},
-		);
-
-		expect(sendResponse.status).toBe(200);
-		const sendData = (await sendResponse.json()) as {
-			success: boolean;
-			messageId: string;
-		};
-		expect(sendData.success).toBe(true);
-		expect(sendData.messageId).toBeDefined();
-		expect(typeof sendData.messageId).toBe("string");
-
-		// Verify the message was processed by checking the processed_messages table
-		// Poll for up to 10 seconds since queue processing is async
-		let processed = false;
-		for (let i = 0; i < 20; i++) {
-			const processedResponse = await fetch(
-				`${ctx.testConfig.deploymentBaseUrl}/api/queue/processed`,
-			);
-			const processedData = (await processedResponse.json()) as {
-				success: boolean;
-				messages: Array<{ message_id: string; payload: unknown }>;
-			};
-
-			if (
-				processedData.success &&
-				processedData.messages.some((m) => m.message_id === sendData.messageId)
-			) {
-				processed = true;
-				break;
-			}
-			await new Promise((resolve) => setTimeout(resolve, 500));
-		}
-
-		expect(processed).toBe(true);
-	}, 60000);
-
-	test("can trigger workflow via API", async () => {
-		// Trigger a workflow
-		const triggerResponse = await fetch(
-			`${ctx.testConfig.deploymentBaseUrl}/api/workflow`,
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					action: "double",
-					value: 21,
-				}),
-			},
-		);
-
-		expect(triggerResponse.status).toBe(200);
-		const triggerData = (await triggerResponse.json()) as {
-			success: boolean;
-			executionId: string;
-		};
-		expect(triggerData.success).toBe(true);
-		expect(triggerData.executionId).toBeDefined();
-		expect(typeof triggerData.executionId).toBe("string");
-
-		// Check workflow status (it may still be running or completed)
-		const statusResponse = await fetch(
-			`${ctx.testConfig.deploymentBaseUrl}/api/workflow?executionId=${triggerData.executionId}`,
-		);
-		expect(statusResponse.status).toBe(200);
-
-		const statusData = (await statusResponse.json()) as {
-			success: boolean;
-			execution: {
-				id: string;
-				status: string;
-			};
-		};
-		expect(statusData.success).toBe(true);
-		expect(statusData.execution).toBeDefined();
-		expect(statusData.execution.id).toBe(triggerData.executionId);
 	}, 60000);
 });

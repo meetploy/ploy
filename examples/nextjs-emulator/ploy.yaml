@@ -3,3 +3,5 @@ build: pnpm build
 out: dist
 queue:
   TASKS: tasks
+workflow:
+  DATA_FLOW: data_processing

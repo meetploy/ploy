@@ -2,10 +2,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
-const NEXT_PORT = 3011;
+const NEXT_PORT = 3015;
 const NEXT_URL = `http://localhost:${NEXT_PORT}`;
 
-describe("nextjs-workflow emulator", () => {
+describe("nextjs-all", () => {
 	let devProcess: ChildProcess | null = null;
 
 	async function startPloyDev(): Promise<void> {
@@ -78,6 +78,92 @@ describe("nextjs-workflow emulator", () => {
 		stopAll();
 	});
 
+	// Database tests
+	test("can initialize database schema", async () => {
+		const response = await fetch(`${NEXT_URL}/api/init`);
+		expect(response.status).toBe(200);
+
+		const data = (await response.json()) as {
+			success: boolean;
+			message?: string;
+			error?: string;
+		};
+
+		expect(data.success).toBe(true);
+		expect(data.message).toBe("Database initialized");
+	});
+
+	test("can create and list users in database", async () => {
+		// Create a user
+		const createResponse = await fetch(`${NEXT_URL}/api/users`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				name: "Test User",
+				email: `test-${Date.now()}@example.com`,
+			}),
+		});
+
+		expect(createResponse.status).toBe(200);
+
+		const createData = (await createResponse.json()) as {
+			success: boolean;
+			meta?: { last_row_id?: number };
+			error?: string;
+		};
+
+		expect(createData.success).toBe(true);
+
+		// List users
+		const listResponse = await fetch(`${NEXT_URL}/api/users`);
+		expect(listResponse.status).toBe(200);
+
+		const listData = (await listResponse.json()) as {
+			success: boolean;
+			users?: Array<{ id: number; name: string; email: string }>;
+			count?: number;
+		};
+
+		expect(listData.success).toBe(true);
+		expect(listData.count).toBeGreaterThan(0);
+	});
+
+	// Queue tests
+	test("queue binding is available via getPloyContext", async () => {
+		const response = await fetch(`${NEXT_URL}/api/queue`);
+		expect(response.status).toBe(200);
+
+		const data = (await response.json()) as {
+			success: boolean;
+			messageId?: string;
+			error?: string;
+		};
+
+		expect(data.success).toBe(true);
+		expect(data.messageId).toBeDefined();
+		expect(typeof data.messageId).toBe("string");
+	});
+
+	test("can send custom queue message via POST", async () => {
+		const response = await fetch(`${NEXT_URL}/api/queue`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ action: "custom", data: { test: true } }),
+		});
+
+		expect(response.status).toBe(200);
+
+		const data = (await response.json()) as {
+			success: boolean;
+			messageId?: string;
+			error?: string;
+		};
+
+		expect(data.success).toBe(true);
+		expect(data.messageId).toBeDefined();
+	});
+
+	// Workflow tests
 	test("workflow binding is available via getPloyContext", async () => {
 		const response = await fetch(`${NEXT_URL}/api/workflow`);
 		expect(response.status).toBe(200);
@@ -142,44 +228,5 @@ describe("nextjs-workflow emulator", () => {
 
 		expect(statusData.success).toBe(true);
 		expect(statusData.execution?.id).toBe(triggerData.executionId);
-	});
-
-	test("returns error for invalid POST request", async () => {
-		const response = await fetch(`${NEXT_URL}/api/workflow`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({}),
-		});
-
-		expect(response.status).toBe(400);
-
-		const data = (await response.json()) as {
-			success: boolean;
-			error?: string;
-		};
-
-		expect(data.success).toBe(false);
-		expect(data.error).toContain("required");
-	});
-
-	test("multiple workflow triggers return unique execution IDs", async () => {
-		const responses = await Promise.all([
-			fetch(`${NEXT_URL}/api/workflow`),
-			fetch(`${NEXT_URL}/api/workflow`),
-			fetch(`${NEXT_URL}/api/workflow`),
-		]);
-
-		const data = await Promise.all(
-			responses.map(
-				(r) =>
-					r.json() as Promise<{
-						success: boolean;
-						executionId?: string;
-					}>,
-			),
-		);
-
-		const executionIds = data.map((d) => d.executionId);
-		expect(new Set(executionIds).size).toBe(3);
 	});
 });

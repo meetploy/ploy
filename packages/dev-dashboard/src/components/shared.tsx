@@ -33,16 +33,6 @@ export function TruncatedId({ id }: { id: string }) {
 }
 
 /**
- * Displays a formatted timestamp.
- */
-export function Timestamp({ date }: { date: string | Date }) {
-	const d = typeof date === "string" ? new Date(date) : date;
-	return (
-		<span className="text-xs text-muted-foreground">{d.toLocaleString()}</span>
-	);
-}
-
-/**
  * A metric card for displaying a single statistic.
  */
 export function MetricCard({

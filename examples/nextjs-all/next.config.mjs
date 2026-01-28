@@ -1,15 +1,11 @@
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 
-// Initialize Ploy bindings for development
+// Initialize Ploy bindings for development (non-blocking)
 // This only runs during `next dev`, not during `next build`
 if (process.env.NODE_ENV === "development") {
-	const { initPloyForDev } = await import("@meetploy/nextjs");
-	// Get the port from the command line args or default to 3000
-	const port = process.env.PORT || 3000;
-	await initPloyForDev({
-		// Enable workflow execution by specifying the handler URL
-		workflowHandlerUrl: `http://localhost:${port}/api/workflow-handler`,
+	import("@meetploy/nextjs").then(({ initPloyForDev }) => {
+		initPloyForDev();
 	});
 }
 
