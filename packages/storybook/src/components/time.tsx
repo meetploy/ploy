@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Clipboard } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { GlassContainer } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -24,8 +24,11 @@ function getRelativeTime(date: Date): string {
 	const now = new Date();
 	const diffInSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
 
-	if (diffInSeconds < 60) {
+	if (diffInSeconds < 5) {
 		return "just now";
+	}
+	if (diffInSeconds < 60) {
+		return `${diffInSeconds}s ago`;
 	}
 	if (diffInSeconds < 3600) {
 		return `${Math.floor(diffInSeconds / 60)}m ago`;
@@ -95,7 +98,17 @@ export function Time({
 	forceOpen = false,
 }: TimeProps) {
 	const [isHovered, setIsHovered] = useState(false);
+	const [, setTick] = useState(0);
 	const isOpen = forceOpen || isHovered;
+
+	// Refresh the component every second to update relative time
+	useEffect(() => {
+		const interval = setInterval(() => {
+			setTick((t) => t + 1);
+		}, 1000);
+
+		return () => clearInterval(interval);
+	}, []);
 
 	if (!timestamp) {
 		return null;
