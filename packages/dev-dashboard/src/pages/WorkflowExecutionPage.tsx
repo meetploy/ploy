@@ -12,6 +12,7 @@ import {
 	cn,
 	formatDuration,
 } from "@meetploy/storybook";
+import { EmptyState, LoadingState, TruncatedId } from "@/components/shared";
 import { ExecutionStatusBadge } from "@/components/status-badges";
 import { fetchWorkflowExecution, type WorkflowStep } from "@/lib/api";
 
@@ -45,11 +46,7 @@ function getStatusColor(status: string): string {
 
 function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 	if (steps.length === 0) {
-		return (
-			<div className="text-center py-8 text-muted-foreground">
-				No steps recorded for this execution
-			</div>
-		);
+		return <EmptyState>No steps recorded for this execution</EmptyState>;
 	}
 
 	// Calculate total duration for the progress bar
@@ -175,14 +172,12 @@ export function WorkflowExecutionPage() {
 						</Button>
 					</Link>
 					<h2 className="text-3xl font-bold tracking-tight">
-						Execution: {execId.slice(0, 8)}...
+						Execution: <TruncatedId id={execId} />
 					</h2>
 				</div>
 
 				{isLoading ? (
-					<div className="flex items-center justify-center py-8">
-						<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-					</div>
+					<LoadingState />
 				) : execution ? (
 					<>
 						<Card>
@@ -245,7 +240,7 @@ export function WorkflowExecutionPage() {
 						</Card>
 					</>
 				) : (
-					<div className="text-center py-8 text-muted-foreground">Execution not found</div>
+					<EmptyState>Execution not found</EmptyState>
 				)}
 			</div>
 		</div>

@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import {
@@ -16,6 +15,13 @@ import {
 	TableHeader,
 	TableRow,
 } from "@meetploy/storybook";
+import {
+	EmptyState,
+	LoadingState,
+	PageHeader,
+	Timestamp,
+	TruncatedId,
+} from "@/components/shared";
 import { ExecutionStatusBadge } from "@/components/status-badges";
 import { fetchWorkflowExecutions, type WorkflowExecution } from "@/lib/api";
 
@@ -36,13 +42,9 @@ function WorkflowExecutionsTable({
 			</CardHeader>
 			<CardContent>
 				{isLoading ? (
-					<div className="flex items-center justify-center py-8">
-						<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-					</div>
+					<LoadingState />
 				) : !executions?.length ? (
-					<div className="flex items-center justify-center py-8 text-muted-foreground">
-						No executions for this workflow
-					</div>
+					<EmptyState>No executions for this workflow</EmptyState>
 				) : (
 					<Table>
 						<TableHeader>
@@ -58,8 +60,8 @@ function WorkflowExecutionsTable({
 						<TableBody>
 							{executions.map((execution) => (
 								<TableRow key={execution.id}>
-									<TableCell className="font-mono text-xs">
-										{execution.id.slice(0, 8)}...
+									<TableCell>
+										<TruncatedId id={execution.id} />
 									</TableCell>
 									<TableCell>
 										<ExecutionStatusBadge status={execution.status} />
@@ -72,10 +74,12 @@ function WorkflowExecutionsTable({
 									<TableCell className="text-sm">
 										{formatDuration(execution.durationMs)}
 									</TableCell>
-									<TableCell className="text-xs text-muted-foreground">
-										{execution.startedAt
-											? new Date(execution.startedAt).toLocaleString()
-											: "-"}
+									<TableCell>
+										{execution.startedAt ? (
+											<Timestamp date={execution.startedAt} />
+										) : (
+											"-"
+										)}
 									</TableCell>
 									<TableCell>
 										<Link
@@ -109,7 +113,7 @@ export function WorkflowsPage() {
 	return (
 		<div className="flex flex-col">
 			<div className="flex-1 space-y-4 pt-6">
-				<h2 className="text-3xl font-bold tracking-tight">Workflow: {bindingName}</h2>
+				<PageHeader title={`Workflow: ${bindingName}`} />
 
 				<WorkflowExecutionsTable
 					executions={executionsData?.executions}

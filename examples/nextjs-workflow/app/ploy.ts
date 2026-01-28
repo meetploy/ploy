@@ -25,7 +25,11 @@ export default {
 				return { valid: true, action: input.action, value: input.value };
 			});
 
-			// Step 2: Process the value based on action
+			// Step 2: Sleep to simulate processing time (3 seconds)
+			await step.sleep(3000);
+			steps.push("sleep");
+
+			// Step 3: Process the value based on action
 			const processed = await step.run("process", async () => {
 				let result: number;
 				switch (validation.action) {
