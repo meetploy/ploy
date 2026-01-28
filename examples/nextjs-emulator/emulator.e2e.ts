@@ -195,9 +195,9 @@ describe("nextjs-emulator", () => {
 		expect(data.messageId).toBeDefined();
 
 		// Poll for up to 10 seconds waiting for the message to be processed
-		// When processed successfully, the message is deleted from the queue
+		// When processed successfully, the message status changes to ACKNOWLEDGED
 		const maxAttempts = 20; // 20 attempts * 500ms = 10 seconds
-		let processed = false;
+		let processedMessage: { id: string; status: string } | null = null;
 
 		for (let i = 0; i < maxAttempts; i++) {
 			await new Promise((resolve) => setTimeout(resolve, 500));
@@ -209,17 +209,18 @@ describe("nextjs-emulator", () => {
 				messages: Array<{ id: string; status: string }>;
 			};
 
-			// Check if the message is no longer in the queue (successfully processed)
+			// Check if the message has been acknowledged
 			const message = messagesData.messages?.find(
 				(m) => m.id === data.messageId,
 			);
-			if (!message) {
-				processed = true;
+			if (message?.status === "ACKNOWLEDGED") {
+				processedMessage = message;
 				break;
 			}
 		}
 
-		expect(processed).toBe(true);
+		expect(processedMessage).not.toBeNull();
+		expect(processedMessage?.status).toBe("ACKNOWLEDGED");
 	}, 15000);
 
 	test("workflow execution completes and shows success in dashboard within 10s", async () => {

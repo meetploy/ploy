@@ -129,12 +129,14 @@ export function createQueueHandlers(db: Database.Database) {
 			const body = await c.req.json();
 			const { messageId, deliveryId } = body;
 
+			const now = Math.floor(Date.now() / 1000);
 			const result = db
 				.prepare(
-					`DELETE FROM queue_messages
+					`UPDATE queue_messages
+					 SET status = 'acknowledged', updated_at = ?
 					 WHERE id = ? AND delivery_id = ?`,
 				)
-				.run(messageId, deliveryId);
+				.run(now, messageId, deliveryId);
 
 			if (result.changes === 0) {
 				return c.json(
@@ -258,7 +260,9 @@ export function createQueueProcessor(
 				});
 
 				if (response.ok) {
-					db.prepare(`DELETE FROM queue_messages WHERE id = ?`).run(row.id);
+					db.prepare(
+						`UPDATE queue_messages SET status = 'acknowledged', updated_at = ? WHERE id = ?`,
+					).run(now, row.id);
 				} else {
 					db.prepare(
 						`UPDATE queue_messages
