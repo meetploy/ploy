@@ -2,7 +2,8 @@ import type Database from "better-sqlite3";
 import type { Context } from "hono";
 
 export interface DBRequest {
-	bindingName: string;
+	bindingName?: string;
+	databaseId?: string;
 	method: "prepare" | "exec" | "batch" | "dump";
 	query?: string;
 	params?: unknown[];
@@ -27,9 +28,16 @@ export function createDbHandler(
 
 		try {
 			const body = (await c.req.json()) as DBRequest;
-			const { bindingName, method, query, params, statements } = body;
+			const { bindingName, databaseId, method, query, params, statements } =
+				body;
 
-			const db = getDatabase(bindingName);
+			// Support both bindingName (worker runtime) and databaseId (Next.js dev)
+			const dbName = bindingName ?? databaseId;
+			if (!dbName) {
+				return c.json({ error: "Missing bindingName or databaseId" }, 400);
+			}
+
+			const db = getDatabase(dbName);
 
 			if (method === "prepare" && query) {
 				const stmt = db.prepare(query);
