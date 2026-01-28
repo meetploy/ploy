@@ -314,6 +314,12 @@ interface Env {
 	DB_STORAGE_DIR?: string;
 	REGION?: string;
 	DB_PRIMARY_REGION?: string;
+	DEPLOYMENT_CACHE_TTL_MS?: string;
+	DEPLOYMENT_CACHE_NEGATIVE_TTL_MS?: string;
+}
+
+interface CachedDeployment {
+	deployment: ResolvedDeployment | null;
 }
 
 interface WorkerConfig {
@@ -569,17 +575,29 @@ export default {
 
 		let deployment: ResolvedDeployment | null;
 		try {
-			// Cache the deployment resolution for 5 seconds
-			deployment = await env.memoryCache.read(
+			// Cache TTL configuration (in milliseconds)
+			// Positive cache (found deployments): default 5 seconds
+			// Negative cache (404s): default 30 seconds to prevent repeated lookups
+			const positiveTtlMs = env.DEPLOYMENT_CACHE_TTL_MS
+				? Number(env.DEPLOYMENT_CACHE_TTL_MS)
+				: 5000;
+			const negativeTtlMs = env.DEPLOYMENT_CACHE_NEGATIVE_TTL_MS
+				? Number(env.DEPLOYMENT_CACHE_NEGATIVE_TTL_MS)
+				: 30000;
+
+			const cached = await env.memoryCache.read<CachedDeployment>(
 				`deployment:${host}`,
 				async () => {
 					const resolved = await resolveDeployment(host, env.internal);
+					const isNegative = resolved === null;
+					const ttl = isNegative ? negativeTtlMs : positiveTtlMs;
 					return {
-						value: resolved,
-						expiration: Date.now() + 5000, // 5 seconds TTL
+						value: { deployment: resolved },
+						expiration: Date.now() + ttl,
 					};
 				},
 			);
+			deployment = cached.deployment;
 		} catch (error) {
 			const formattedError = formatError(error);
 			// eslint-disable-next-line no-console

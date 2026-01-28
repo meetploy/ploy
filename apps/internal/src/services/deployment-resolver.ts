@@ -604,12 +604,20 @@ export async function resolveDeployment(url: string): Promise<{
 		return await resolveDeploymentUncached(url);
 	}
 
+	// Cache durations are configurable via environment variables
+	const freshSeconds = process.env.DEPLOYMENT_RESOLVER_FRESH_SECONDS
+		? Number(process.env.DEPLOYMENT_RESOLVER_FRESH_SECONDS)
+		: 10;
+	const staleSeconds = process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS
+		? Number(process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS)
+		: 20;
+
 	return await getSWRCache(
 		`deployment-resolver:${url.toLowerCase()}`,
 		() => resolveDeploymentUncached(url),
 		{
-			freshSeconds: 10,
-			staleSeconds: 20,
+			freshSeconds,
+			staleSeconds,
 		},
 	);
 }

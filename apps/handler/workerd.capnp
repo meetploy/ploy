@@ -86,7 +86,9 @@ const worker :Workerd.Worker = (
     (name = "S3_SECRET_ACCESS_KEY", fromEnvironment = "S3_SECRET_ACCESS_KEY"),
     (name = "D1_STORAGE_DIR", fromEnvironment = "D1_STORAGE_DIR"),
     (name = "REGION", fromEnvironment = "REGION"),
-    (name = "D1_PRIMARY_REGION", fromEnvironment = "D1_PRIMARY_REGION")
+    (name = "D1_PRIMARY_REGION", fromEnvironment = "D1_PRIMARY_REGION"),
+    (name = "DEPLOYMENT_CACHE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_TTL_MS"),
+    (name = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS")
   ],
   tails = ["log"]
 );
