@@ -242,51 +242,6 @@ export default function HomePage() {
 			</p>
 
 			<section className="section">
-				<h2>
-					Workflow Executions{" "}
-					<span className="refresh-indicator">(auto-refreshes every 1s)</span>
-				</h2>
-				{workflowStatus?.executions?.length ? (
-					<table className="status-table">
-						<thead>
-							<tr>
-								<th>ID</th>
-								<th>Status</th>
-								<th>Steps</th>
-								<th>Duration</th>
-								<th>Created</th>
-							</tr>
-						</thead>
-						<tbody>
-							{workflowStatus.executions.map((exec) => (
-								<tr key={exec.id}>
-									<td>
-										<code>{exec.id.slice(0, 8)}...</code>
-									</td>
-									<td>
-										<span
-											className={`status-badge status-${exec.status.toLowerCase()}`}
-										>
-											{exec.status}
-										</span>
-									</td>
-									<td>
-										{exec.stepsCompleted}/{exec.stepsCount}
-									</td>
-									<td>{formatDuration(exec.durationMs)}</td>
-									<td>{new Date(exec.createdAt).toLocaleTimeString()}</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
-				) : (
-					<p style={{ color: "light-dark(#666, #999)" }}>
-						No workflow executions yet. Trigger a workflow below.
-					</p>
-				)}
-			</section>
-
-			<section className="section">
 				<h2>Trigger Default Workflow</h2>
 				<button onClick={triggerDefault} disabled={loading} className="btn">
 					{loading ? "Triggering..." : "Trigger Workflow"}
@@ -382,6 +337,51 @@ export default function HomePage() {
 					</div>
 				</section>
 			)}
+
+			<section className="section">
+				<h2>
+					Workflow Executions{" "}
+					<span className="refresh-indicator">(auto-refreshes every 1s)</span>
+				</h2>
+				{workflowStatus?.executions?.length ? (
+					<table className="status-table">
+						<thead>
+							<tr>
+								<th>ID</th>
+								<th>Status</th>
+								<th>Steps</th>
+								<th>Duration</th>
+								<th>Created</th>
+							</tr>
+						</thead>
+						<tbody>
+							{workflowStatus.executions.map((exec) => (
+								<tr key={exec.id}>
+									<td>
+										<code>{exec.id.slice(0, 8)}...</code>
+									</td>
+									<td>
+										<span
+											className={`status-badge status-${exec.status.toLowerCase()}`}
+										>
+											{exec.status}
+										</span>
+									</td>
+									<td>
+										{exec.stepsCompleted}/{exec.stepsCount}
+									</td>
+									<td>{formatDuration(exec.durationMs)}</td>
+									<td>{new Date(exec.createdAt).toLocaleTimeString()}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				) : (
+					<p style={{ color: "light-dark(#666, #999)" }}>
+						No workflow executions yet. Trigger a workflow below.
+					</p>
+				)}
+			</section>
 		</main>
 	);
 }

@@ -202,51 +202,6 @@ export default function HomePage() {
 			</p>
 
 			<section className="section">
-				<h2>
-					Queue Status{" "}
-					<span className="refresh-indicator">(auto-refreshes every 1s)</span>
-				</h2>
-				{queueStatus?.messages?.length ? (
-					<table className="status-table">
-						<thead>
-							<tr>
-								<th>ID</th>
-								<th>Status</th>
-								<th>Payload</th>
-								<th>Attempt</th>
-								<th>Created</th>
-							</tr>
-						</thead>
-						<tbody>
-							{queueStatus.messages.map((msg) => (
-								<tr key={msg.id}>
-									<td>
-										<code>{msg.id.slice(0, 8)}...</code>
-									</td>
-									<td>
-										<span
-											className={`status-badge status-${msg.status.toLowerCase()}`}
-										>
-											{msg.status}
-										</span>
-									</td>
-									<td>
-										<code>{JSON.stringify(msg.payload).slice(0, 40)}</code>
-									</td>
-									<td>{msg.attempt}</td>
-									<td>{new Date(msg.createdAt).toLocaleTimeString()}</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
-				) : (
-					<p style={{ color: "light-dark(#666, #999)" }}>
-						No messages in queue yet. Send a message below.
-					</p>
-				)}
-			</section>
-
-			<section className="section">
 				<h2>Send Test Message</h2>
 				<button onClick={sendTestMessage} disabled={loading} className="btn">
 					{loading ? "Sending..." : "Send Test Message"}
@@ -302,6 +257,51 @@ export default function HomePage() {
 					</div>
 				</section>
 			)}
+
+			<section className="section mt-4">
+				<h2>
+					Queue Status{" "}
+					<span className="refresh-indicator">(auto-refreshes every 1s)</span>
+				</h2>
+				{queueStatus?.messages?.length ? (
+					<table className="status-table">
+						<thead>
+							<tr>
+								<th>ID</th>
+								<th>Status</th>
+								<th>Payload</th>
+								<th>Attempt</th>
+								<th>Created</th>
+							</tr>
+						</thead>
+						<tbody>
+							{queueStatus.messages.map((msg) => (
+								<tr key={msg.id}>
+									<td>
+										<code>{msg.id.slice(0, 8)}...</code>
+									</td>
+									<td>
+										<span
+											className={`status-badge status-${msg.status.toLowerCase()}`}
+										>
+											{msg.status}
+										</span>
+									</td>
+									<td>
+										<code>{JSON.stringify(msg.payload).slice(0, 40)}</code>
+									</td>
+									<td>{msg.attempt}</td>
+									<td>{new Date(msg.createdAt).toLocaleTimeString()}</td>
+								</tr>
+							))}
+						</tbody>
+					</table>
+				) : (
+					<p style={{ color: "light-dark(#666, #999)" }}>
+						No messages in queue yet. Send a message below.
+					</p>
+				)}
+			</section>
 		</main>
 	);
 }
