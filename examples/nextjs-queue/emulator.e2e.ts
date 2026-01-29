@@ -160,10 +160,18 @@ describe("nextjs-queue emulator", () => {
 	});
 
 	test("queue messages are processed successfully", async () => {
-		// Wait for the queue to drain completely (all messages from previous tests + this one)
-		// This verifies that the queue processor is working and messages get acknowledged
-		const maxAttempts = 30; // 30 attempts * 500ms = 15 seconds
-		let queueEmpty = false;
+		// Send a fresh message to verify processing works
+		const response = await fetch(`${NEXT_URL}/api/queue`);
+		const data = (await response.json()) as {
+			success: boolean;
+			messageId?: string;
+		};
+		expect(data.success).toBe(true);
+		expect(data.messageId).toBeDefined();
+
+		// Poll for up to 10 seconds waiting for the message to be acknowledged
+		const maxAttempts = 20; // 20 attempts * 500ms = 10 seconds
+		let processedMessage: { id: string; status: string } | null = null;
 
 		for (let i = 0; i < maxAttempts; i++) {
 			await new Promise((resolve) => setTimeout(resolve, 500));
@@ -175,13 +183,17 @@ describe("nextjs-queue emulator", () => {
 				messages: Array<{ id: string; status: string }>;
 			};
 
-			// Check if the queue is completely empty (all messages processed)
-			if (!messagesData.messages || messagesData.messages.length === 0) {
-				queueEmpty = true;
+			// Check if our message has been acknowledged
+			const message = messagesData.messages?.find(
+				(m) => m.id === data.messageId,
+			);
+			if (message?.status === "ACKNOWLEDGED") {
+				processedMessage = message;
 				break;
 			}
 		}
 
-		expect(queueEmpty).toBe(true);
-	}, 20000);
+		expect(processedMessage).not.toBeNull();
+		expect(processedMessage?.status).toBe("ACKNOWLEDGED");
+	}, 15000);
 });

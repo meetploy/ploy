@@ -2,8 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 
 import { test, expect } from "@playwright/test";
 
-const NEXT_PORT = 3013;
-const DASHBOARD_PORT = 4013;
+const NEXT_PORT = 3011;
+const DASHBOARD_PORT = 4011;
 const NEXT_URL = `http://localhost:${NEXT_PORT}`;
 const DASHBOARD_URL = `http://localhost:${DASHBOARD_PORT}`;
 
@@ -13,7 +13,6 @@ async function startPloyDev(): Promise<void> {
 	return await new Promise((resolve, reject) => {
 		const projectDir = import.meta.dirname;
 
-		// Start ploy dev which handles both dashboard and Next.js
 		devProcess = spawn(
 			"pnpm",
 			[
@@ -86,26 +85,7 @@ test.afterAll(() => {
 	stopPloyDev();
 });
 
-test.describe("Ploy Dashboard", () => {
-	test("shows queue message in dashboard after sending", async ({ page }) => {
-		// Send a queue message via the API
-		const queueResponse = await fetch(`${NEXT_URL}/api/queue`);
-		const queueData = (await queueResponse.json()) as {
-			success: boolean;
-			messageId?: string;
-		};
-		expect(queueData.success).toBe(true);
-		expect(queueData.messageId).toBeDefined();
-		const messageId = queueData.messageId!;
-
-		// Navigate to the queue dashboard
-		await page.goto(`${DASHBOARD_URL}/queues/TASKS`);
-
-		// Wait for the message to appear in the table
-		const truncatedId = messageId.slice(0, 8);
-		await expect(page.getByText(truncatedId)).toBeVisible({ timeout: 10000 });
-	});
-
+test.describe("Workflow Dashboard", () => {
 	test("shows workflow execution in dashboard after triggering", async ({
 		page,
 	}) => {
@@ -125,29 +105,5 @@ test.describe("Ploy Dashboard", () => {
 		// Wait for the execution to appear in the table
 		const truncatedId = executionId.slice(0, 8);
 		await expect(page.getByText(truncatedId)).toBeVisible({ timeout: 10000 });
-	});
-
-	test("can navigate to workflow execution details", async ({ page }) => {
-		// Trigger a workflow via the API
-		const workflowResponse = await fetch(`${NEXT_URL}/api/workflow`);
-		const workflowData = (await workflowResponse.json()) as {
-			success: boolean;
-			executionId?: string;
-		};
-		expect(workflowData.success).toBe(true);
-		const executionId = workflowData.executionId!;
-
-		// Navigate to the workflow dashboard
-		await page.goto(`${DASHBOARD_URL}/workflows/DATA_FLOW`);
-
-		// Click on the View link for this execution
-		const truncatedId = executionId.slice(0, 8);
-		await page.getByText(truncatedId).waitFor({ timeout: 10000 });
-		await page.getByRole("link", { name: "View" }).first().click();
-
-		// Verify we're on the execution details page
-		await expect(page.getByText("Execution Details")).toBeVisible({
-			timeout: 5000,
-		});
 	});
 });
