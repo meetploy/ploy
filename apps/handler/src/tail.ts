@@ -1,6 +1,8 @@
+import { id } from "@steebchen/id";
+
 import { formatError } from "@/error.js";
 
-import { shouldLogRequest } from "@meetploy/shared";
+import { extractTraceId, shouldLogRequest } from "@meetploy/shared";
 
 import type { TraceEvent } from "@meetploy/shared";
 
@@ -23,6 +25,11 @@ export default {
 				// Skip internal requests, localhost, and IP addresses
 				continue;
 			}
+
+			// Extract trace ID from request headers or generate a new one
+			// This allows request correlation across logs and request entries
+			const requestHeaders = event.event?.request?.headers || {};
+			const traceId = extractTraceId(requestHeaders) || id();
 
 			// Send logs to internal API
 			try {
@@ -61,6 +68,7 @@ export default {
 					},
 					body: JSON.stringify({
 						url: requestUrl,
+						traceId,
 						event: eventWithExceptions,
 					}),
 				});
@@ -73,7 +81,6 @@ export default {
 			// Send request log to internal API
 			if (event.event?.request) {
 				try {
-					const requestHeaders = event.event.request.headers || {};
 					const origin =
 						requestHeaders["origin"] ||
 						requestHeaders["Origin"] ||
@@ -89,6 +96,7 @@ export default {
 						},
 						body: JSON.stringify({
 							url: requestUrl,
+							traceId,
 							method: event.event.request.method,
 							headers: event.event.request.headers,
 							statusCode: event.event.response?.status,

@@ -22,6 +22,7 @@ export interface HttpLogData {
  * - `message`: For string-based logs (e.g., console.log("hello"))
  * - `payload`: For non-string or additional data (e.g., console.log({ key: 'value' }))
  * - `http`: For HTTP request logs
+ * - `traceId`: Optional trace ID for request correlation (from X-Trace-Id header or auto-generated)
  *
  * Only one of these fields is required.
  */
@@ -29,6 +30,7 @@ export interface UnifiedLogMessage {
 	message?: string;
 	payload?: unknown;
 	http?: HttpLogData;
+	traceId?: string;
 }
 
 /**

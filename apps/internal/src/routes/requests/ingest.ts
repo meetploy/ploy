@@ -22,6 +22,7 @@ const ingestRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						url: z.string(),
+						traceId: z.string().optional(),
 						method: z.string(),
 						headers: z.record(z.string(), z.string()).optional(),
 						statusCode: z.number().optional(),
@@ -93,6 +94,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			responseContentType,
 			origin: payload.origin,
 			visitorHash,
+			traceId: payload.traceId,
 		};
 		// Fire-and-forget: don't await to avoid blocking the response
 		publishRequestLogEntry(entry);

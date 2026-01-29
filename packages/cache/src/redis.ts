@@ -65,6 +65,7 @@ export interface QueuedLiveLogEntry {
 	message: UnifiedLogMessage;
 	metadata?: Record<string, unknown> | null;
 	timestamp: string;
+	traceId?: string;
 }
 
 export interface StreamLiveLogEntry extends QueuedLiveLogEntry {
@@ -93,6 +94,7 @@ export interface QueuedRequestLogEntry {
 	requestSize?: number;
 	responseSize?: number;
 	visitorHash?: string;
+	traceId?: string;
 }
 
 export interface StreamRequestLogEntry extends QueuedRequestLogEntry {

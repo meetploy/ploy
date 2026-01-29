@@ -438,6 +438,9 @@ importers:
       '@meetploy/types':
         specifier: workspace:*
         version: link:../../packages/types
+      '@steebchen/id':
+        specifier: 1.4.0
+        version: 1.4.0
       '@steebchen/s3mini':
         specifier: 0.7.0
         version: 0.7.0

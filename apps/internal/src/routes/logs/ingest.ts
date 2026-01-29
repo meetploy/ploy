@@ -73,6 +73,7 @@ const ingestRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						url: z.string(),
+						traceId: z.string().optional(),
 						event: traceEventSchema,
 					}),
 				},
@@ -94,8 +95,9 @@ const ingestRoute = createRoute({
 });
 
 logsRoutes.openapi(ingestRoute, async (c) => {
-	const { url, event } = c.req.valid("json") as {
+	const { url, traceId, event } = c.req.valid("json") as {
 		url: string;
+		traceId?: string;
 		event: TraceEvent;
 	};
 
@@ -133,6 +135,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 					timestamp: log.timestamp
 						? new Date(log.timestamp).toISOString()
 						: new Date().toISOString(),
+					traceId,
 				};
 				// Fire-and-forget: don't await to avoid blocking the response
 				publishLiveLogEntry(entry);
