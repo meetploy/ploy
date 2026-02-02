@@ -45,11 +45,20 @@ export default {
 					})) || []),
 				];
 
+				// Generate IDs and timestamps at the source (before HTTP latency)
+				// to ensure accurate timing regardless of network delays
+				const now = new Date().toISOString();
+				const logsWithIds = logs.map((log) => ({
+					...log,
+					id: id(),
+					createdAt: now,
+				}));
+
 				// Create a plain object copy to avoid serialization issues
 				// Parse and stringify to ensure all nested objects are serializable
 				const eventWithExceptions: TraceEvent = JSON.parse(
 					JSON.stringify({
-						logs,
+						logs: logsWithIds,
 						eventTimestamp: event.eventTimestamp,
 						event: event.event,
 						outcome: event.outcome,
@@ -89,12 +98,18 @@ export default {
 					const userAgent =
 						requestHeaders["user-agent"] || requestHeaders["User-Agent"];
 
+					// Generate ID and timestamp at the source (before HTTP latency)
+					const requestLogId = id();
+					const requestLogCreatedAt = new Date().toISOString();
+
 					await env.internal.fetch("http://internal/requests/ingest", {
 						method: "POST",
 						headers: {
 							"Content-Type": "application/json",
 						},
 						body: JSON.stringify({
+							id: requestLogId,
+							createdAt: requestLogCreatedAt,
 							url: requestUrl,
 							traceId,
 							method: event.event.request.method,

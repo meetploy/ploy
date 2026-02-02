@@ -6,7 +6,6 @@ import { resolveDeployment } from "@/services/deployment-resolver.js";
 import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
 
 import { publishRequestLogEntry } from "@meetploy/cache";
-import { shortid } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { QueuedRequestLogEntry } from "@meetploy/cache";
@@ -21,6 +20,8 @@ const ingestRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
+						id: z.string(),
+						createdAt: z.string(),
 						url: z.string(),
 						traceId: z.string().optional(),
 						method: z.string(),
@@ -74,9 +75,10 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 		const responseContentType = inferContentType(path);
 
 		// Publish request log to Redis stream for async processing
+		// Use pre-generated id and createdAt from handler to ensure accurate timing
 		const entry: QueuedRequestLogEntry = {
-			id: shortid(),
-			createdAt: new Date().toISOString(),
+			id: payload.id,
+			createdAt: payload.createdAt,
 			deploymentId,
 			method: payload.method,
 			path,
@@ -89,7 +91,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			outcome: payload.outcome,
 			timestamp: payload.eventTimestamp
 				? new Date(payload.eventTimestamp).toISOString()
-				: new Date().toISOString(),
+				: payload.createdAt,
 			// Analytics fields
 			responseContentType,
 			origin: payload.origin,

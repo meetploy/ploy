@@ -5,12 +5,11 @@ import { z } from "zod";
 import { resolveDeployment } from "@/services/deployment-resolver.js";
 
 import { publishLiveLogEntry } from "@meetploy/cache";
-import { LiveLogLevel, shortid } from "@meetploy/db";
+import { LiveLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { formatToUnifiedLog } from "@meetploy/shared";
 
 import type { QueuedLiveLogEntry } from "@meetploy/cache";
-import type { TraceEvent } from "@meetploy/shared";
 
 export const logsRoutes = new OpenAPIHono();
 
@@ -18,6 +17,8 @@ const traceEventSchema = z.object({
 	logs: z
 		.array(
 			z.object({
+				id: z.string(),
+				createdAt: z.string(),
 				level: z.string(),
 				message: z.array(z.unknown()),
 				timestamp: z.number(),
@@ -94,11 +95,28 @@ const ingestRoute = createRoute({
 	},
 });
 
+interface IngestLog {
+	id: string;
+	createdAt: string;
+	level: string;
+	message: unknown[];
+	timestamp: number;
+}
+
+interface IngestEvent {
+	logs?: IngestLog[];
+	event?: {
+		request?: {
+			headers?: Record<string, string>;
+		};
+	};
+}
+
 logsRoutes.openapi(ingestRoute, async (c) => {
 	const { url, traceId, event } = c.req.valid("json") as {
 		url: string;
 		traceId?: string;
-		event: TraceEvent;
+		event: IngestEvent;
 	};
 
 	try {
@@ -123,10 +141,11 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 			};
 
 			// Publish each log entry to Redis stream (fire-and-forget)
+			// Use pre-generated id and createdAt from handler to ensure accurate timing
 			for (const log of event.logs) {
 				const entry: QueuedLiveLogEntry = {
-					id: shortid(),
-					createdAt: new Date().toISOString(),
+					id: log.id,
+					createdAt: log.createdAt,
 					deploymentId,
 					requestUrl: url,
 					level: levelMap[log.level] || LiveLogLevel.LOG,
@@ -134,7 +153,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 					metadata,
 					timestamp: log.timestamp
 						? new Date(log.timestamp).toISOString()
-						: new Date().toISOString(),
+						: log.createdAt,
 					traceId,
 				};
 				// Fire-and-forget: don't await to avoid blocking the response
