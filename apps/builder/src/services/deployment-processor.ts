@@ -15,7 +15,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { constructPloyUrls } from "@meetploy/shared";
+import { constructPloyUrls, substituteEnvVars } from "@meetploy/shared";
 
 import { initializeAuthSchema } from "./auth-schema.js";
 import { buildProject, cleanupDynamicBuildDirectory } from "./build.js";
@@ -147,7 +147,7 @@ async function performDeployment(
 
 	// Construct PLOY URLs
 	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-	const { shaUrl, branchUrl, liveUrl, url } = constructPloyUrls(
+	const ployUrls = constructPloyUrls(
 		project.deploymentUrl,
 		deployment.commitSha,
 		deployment.branch,
@@ -155,19 +155,23 @@ async function performDeployment(
 		customDomainRecord?.domain,
 	);
 
-	// Enrich environment variables with PLOY URLs
+	// Substitute $PLOY_* variables in user environment variables and add PLOY URLs
+	const substitutedEnvVars = substituteEnvVars(
+		userEnvironmentVariables,
+		ployUrls,
+	);
 	const environmentVariables = {
-		...userEnvironmentVariables,
-		PLOY_URL: url,
-		PLOY_SHA_URL: shaUrl,
-		PLOY_BRANCH_URL: branchUrl,
-		PLOY_LIVE_URL: liveUrl,
+		...substitutedEnvVars,
+		PLOY_URL: ployUrls.url,
+		PLOY_SHA_URL: ployUrls.shaUrl,
+		PLOY_BRANCH_URL: ployUrls.branchUrl,
+		PLOY_LIVE_URL: ployUrls.liveUrl,
 	};
 
 	logger.info("Fetched environment variables for deployment", {
 		projectId,
 		count: Object.keys(userEnvironmentVariables).length,
-		ployUrlsAdded: 3,
+		ployUrlsAdded: 4,
 	});
 
 	logger.info(`Starting build`, {

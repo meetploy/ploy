@@ -90,18 +90,20 @@ export function getMaxBranchLength(baseDeploymentUrl: string): number {
 	);
 }
 
+export interface PloyUrls {
+	shaUrl: string;
+	branchUrl: string;
+	liveUrl: string;
+	url: string;
+}
+
 export function constructPloyUrls(
 	baseDeploymentUrl: string,
 	commitSha: string,
 	branch: string,
 	customDomainSuffix: string,
 	customDomain?: string | null,
-): {
-	shaUrl: string;
-	branchUrl: string;
-	liveUrl: string;
-	url: string;
-} {
+): PloyUrls {
 	const shortCommitSha = commitSha.substring(0, 7);
 
 	// Calculate max branch length to ensure subdomain stays under 63 chars
@@ -123,4 +125,36 @@ export function constructPloyUrls(
 		liveUrl,
 		url,
 	};
+}
+
+/**
+ * Substitutes $PLOY_* variables in environment variable values.
+ * Supported variables: $PLOY_URL, $PLOY_SHA_URL, $PLOY_BRANCH_URL, $PLOY_LIVE_URL
+ *
+ * @example
+ * // User sets NEXT_PUBLIC_BASE_URL = "$PLOY_URL"
+ * // After substitution: NEXT_PUBLIC_BASE_URL = "https://myapp---main.ploy.app"
+ */
+export function substituteEnvVars(
+	userEnvVars: Record<string, string>,
+	ployUrls: PloyUrls,
+): Record<string, string> {
+	const substitutions: Record<string, string> = {
+		$PLOY_URL: ployUrls.url,
+		$PLOY_SHA_URL: ployUrls.shaUrl,
+		$PLOY_BRANCH_URL: ployUrls.branchUrl,
+		$PLOY_LIVE_URL: ployUrls.liveUrl,
+	};
+
+	const result: Record<string, string> = {};
+
+	for (const [key, value] of Object.entries(userEnvVars)) {
+		let substitutedValue = value;
+		for (const [placeholder, replacement] of Object.entries(substitutions)) {
+			substitutedValue = substitutedValue.replaceAll(placeholder, replacement);
+		}
+		result[key] = substitutedValue;
+	}
+
+	return result;
 }

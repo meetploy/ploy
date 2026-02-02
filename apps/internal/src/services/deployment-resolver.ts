@@ -9,7 +9,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { constructPloyUrls } from "@meetploy/shared";
+import { constructPloyUrls, substituteEnvVars } from "@meetploy/shared";
 
 interface DatabaseBinding {
 	bindingName: string;
@@ -265,7 +265,7 @@ async function enrichWithPloyUrls(
 	}
 
 	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-	const { shaUrl, branchUrl, liveUrl, url } = constructPloyUrls(
+	const ployUrls = constructPloyUrls(
 		project.deploymentUrl,
 		deployment.commitSha,
 		deployment.branch,
@@ -273,12 +273,14 @@ async function enrichWithPloyUrls(
 		customDomain,
 	);
 
+	// Substitute $PLOY_* variables in user environment variables and add PLOY URLs
+	const substitutedEnvVars = substituteEnvVars(environmentVariables, ployUrls);
 	return {
-		...environmentVariables,
-		PLOY_URL: url,
-		PLOY_SHA_URL: shaUrl,
-		PLOY_BRANCH_URL: branchUrl,
-		PLOY_LIVE_URL: liveUrl,
+		...substitutedEnvVars,
+		PLOY_URL: ployUrls.url,
+		PLOY_SHA_URL: ployUrls.shaUrl,
+		PLOY_BRANCH_URL: ployUrls.branchUrl,
+		PLOY_LIVE_URL: ployUrls.liveUrl,
 	};
 }
 
