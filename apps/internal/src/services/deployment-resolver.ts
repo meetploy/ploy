@@ -265,7 +265,7 @@ async function enrichWithPloyUrls(
 	}
 
 	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-	const { shaUrl, branchUrl, previewUrl } = constructPloyUrls(
+	const { shaUrl, branchUrl, liveUrl, url } = constructPloyUrls(
 		project.deploymentUrl,
 		deployment.commitSha,
 		deployment.branch,
@@ -275,9 +275,10 @@ async function enrichWithPloyUrls(
 
 	return {
 		...environmentVariables,
-		PLOY_URL_SHA_URL: shaUrl,
+		PLOY_URL: url,
+		PLOY_SHA_URL: shaUrl,
 		PLOY_BRANCH_URL: branchUrl,
-		PLOY_PREVIEW_URL: previewUrl,
+		PLOY_LIVE_URL: liveUrl,
 	};
 }
 

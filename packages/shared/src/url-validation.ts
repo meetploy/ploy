@@ -99,7 +99,8 @@ export function constructPloyUrls(
 ): {
 	shaUrl: string;
 	branchUrl: string;
-	previewUrl: string;
+	liveUrl: string;
+	url: string;
 } {
 	const shortCommitSha = commitSha.substring(0, 7);
 
@@ -111,11 +112,15 @@ export function constructPloyUrls(
 	const branchUrl = `${baseDeploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
 	const baseUrl = `${baseDeploymentUrl}.${customDomainSuffix}`;
 
-	const previewUrl = customDomain || baseUrl;
+	// liveUrl is the production URL (custom domain or base URL without branch)
+	const liveUrl = customDomain || baseUrl;
+	// url is the recommended URL for this deployment (custom domain if available, otherwise branch URL)
+	const url = customDomain || branchUrl;
 
 	return {
 		shaUrl,
 		branchUrl,
-		previewUrl,
+		liveUrl,
+		url,
 	};
 }

@@ -147,7 +147,7 @@ async function performDeployment(
 
 	// Construct PLOY URLs
 	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-	const { shaUrl, branchUrl, previewUrl } = constructPloyUrls(
+	const { shaUrl, branchUrl, liveUrl, url } = constructPloyUrls(
 		project.deploymentUrl,
 		deployment.commitSha,
 		deployment.branch,
@@ -158,9 +158,10 @@ async function performDeployment(
 	// Enrich environment variables with PLOY URLs
 	const environmentVariables = {
 		...userEnvironmentVariables,
-		PLOY_URL_SHA_URL: shaUrl,
+		PLOY_URL: url,
+		PLOY_SHA_URL: shaUrl,
 		PLOY_BRANCH_URL: branchUrl,
-		PLOY_PREVIEW_URL: previewUrl,
+		PLOY_LIVE_URL: liveUrl,
 	};
 
 	logger.info("Fetched environment variables for deployment", {
