@@ -1,5 +1,5 @@
 import config from "@steebchen/eslint-config";
-import react from "@abinnovision/eslint-config-react";
+import { react } from "@abinnovision/eslint-config-react";
 
 export default [
 	...config,

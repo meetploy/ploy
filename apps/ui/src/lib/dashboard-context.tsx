@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, use, useMemo, type ReactNode } from "react";
 
 import type { Organization, Project } from "@/lib/types";
 
@@ -12,7 +12,7 @@ const DashboardContext = createContext<DashboardContextType | undefined>(
 );
 
 export const useDashboardContext = () => {
-	const context = useContext(DashboardContext);
+	const context = use(DashboardContext);
 	if (!context) {
 		throw new Error(
 			"useDashboardContext must be used within DashboardProvider",
@@ -37,11 +37,7 @@ export const DashboardProvider = ({
 		[selectedOrganization, selectedProject],
 	);
 
-	return (
-		<DashboardContext.Provider value={value}>
-			{children}
-		</DashboardContext.Provider>
-	);
+	return <DashboardContext value={value}>{children}</DashboardContext>;
 };
 
 export { DashboardContext };

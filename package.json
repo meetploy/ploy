@@ -44,7 +44,7 @@
 		"@opennextjs/cloudflare": "1.15.1"
 	},
 	"devDependencies": {
-		"@abinnovision/eslint-config-react": "2.2.0",
+		"@abinnovision/eslint-config-react": "3.0.2",
 		"@semantic-release/exec": "7.0.3",
 		"@steebchen/commitlint-config": "^1.5.2",
 		"@steebchen/eslint-config": "^1.10.0",
