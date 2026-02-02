@@ -209,6 +209,8 @@ export default defineCloudflareConfig({});
 			cwd: projectDir,
 			deploymentId,
 			command: addCommand,
+			// Use NODE_ENV=development to ensure devDependencies are not pruned
+			env: { NODE_ENV: "development" },
 		});
 
 		if (addResult.exitCode !== 0) {

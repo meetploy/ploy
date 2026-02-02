@@ -161,7 +161,7 @@ export function getAddDevDependencyCommand(
 }
 
 /**
- * Generates the command to run an executable (npx/yarn/pnpm exec)
+ * Generates the command to run an executable (npx/yarn/pnpm)
  */
 export function getRunCommand(
 	packageManager: PackageManagerName,
@@ -173,7 +173,6 @@ export function getRunCommand(
 		case "yarn":
 			return `yarn ${command}`;
 		case "pnpm":
-			// pnpm requires 'exec' to run binaries from node_modules/.bin
-			return `pnpm exec ${command}`;
+			return `pnpm ${command}`;
 	}
 }
