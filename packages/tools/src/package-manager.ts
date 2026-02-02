@@ -161,6 +161,28 @@ export function getAddDevDependencyCommand(
 }
 
 /**
+ * Generates the command to add dependencies based on package manager
+ */
+export function getAddDependencyCommand(
+	packageManager: PackageManagerName,
+	packages: string[],
+	isPnpmWorkspace = false,
+): string {
+	const packageList = packages.join(" ");
+
+	switch (packageManager) {
+		case "npm":
+			return `npm install ${packageList}`;
+		case "yarn":
+			return `yarn add ${packageList}`;
+		case "pnpm":
+			return isPnpmWorkspace
+				? `pnpm add -w ${packageList}`
+				: `pnpm add ${packageList}`;
+	}
+}
+
+/**
  * Generates the command to run an executable (npx/yarn/pnpm)
  */
 export function getRunCommand(
