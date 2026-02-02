@@ -6,6 +6,9 @@
 # Node 24.x (current)
 nodejs 24.13.0
 # Node 22.x (active LTS)
+nodejs 22.19.0
+nodejs 22.18.0
+nodejs 22.17.0
 nodejs 22.16.0
 nodejs 22.15.0
 nodejs 22.14.0
