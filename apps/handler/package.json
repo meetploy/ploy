@@ -21,7 +21,7 @@
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/types": "workspace:*",
-		"@steebchen/id": "1.4.0",
+		"@steebchen/id": "1.5.0",
 		"@steebchen/s3mini": "0.7.0",
 		"workerd": "catalog:"
 	},

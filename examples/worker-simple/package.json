@@ -13,7 +13,7 @@
 	"dependencies": {
 		"@meetploy/cli": "workspace:*",
 		"@meetploy/types": "workspace:*",
-		"@steebchen/id": "1.4.0"
+		"@steebchen/id": "1.5.0"
 	},
 	"devDependencies": {
 		"typescript": "5.9.2",
