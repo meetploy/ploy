@@ -177,6 +177,9 @@ export async function buildFromDirectory(
 			cwd: installDir,
 			deploymentId,
 			command: packageManager.installCommand,
+			// Use NODE_ENV=development to ensure devDependencies are installed
+			// (needed for build tools like TypeScript, bundlers, etc.)
+			env: { NODE_ENV: "development" },
 		});
 
 		if (installResult.exitCode !== 0) {
