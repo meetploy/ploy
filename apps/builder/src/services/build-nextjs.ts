@@ -7,7 +7,7 @@ import { execStream } from "@/utils/exec-stream.js";
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
-	getAddDependencyCommand,
+	getAddDevDependencyCommand,
 	getRunCommand,
 	isPnpmWorkspace,
 	type PackageManagerName,
@@ -183,7 +183,7 @@ export default defineCloudflareConfig({});
 			logger.debug("Detected pnpm workspace");
 		}
 
-		const addCommand = getAddDependencyCommand(
+		const addCommand = getAddDevDependencyCommand(
 			packageManager.name as PackageManagerName,
 			packagesToAdd,
 			isWorkspace,

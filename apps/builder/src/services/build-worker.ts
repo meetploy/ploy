@@ -7,7 +7,7 @@ import { execStream } from "@/utils/exec-stream.js";
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
-	getAddDependencyCommand,
+	getAddDevDependencyCommand,
 	getRunCommand,
 	isPnpmWorkspace,
 	type PackageManagerName,
@@ -106,7 +106,7 @@ export async function setupSimpleWorkerProject(
 			logger.debug("Detected pnpm workspace");
 		}
 
-		const addCommand = getAddDependencyCommand(
+		const addCommand = getAddDevDependencyCommand(
 			packageManager.name as PackageManagerName,
 			["wrangler@4.53.0"],
 			isWorkspace,
