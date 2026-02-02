@@ -1,12 +1,5 @@
 import { closeRedisClient } from "@meetploy/cache";
-import {
-	closeCachedDatabase,
-	closeDatabase,
-	db,
-	DeploymentStatus,
-	eq,
-	tables,
-} from "@meetploy/db";
+import { closeDatabase, db, DeploymentStatus, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { processPendingDeployments } from "./services/deployment-processor.js";
@@ -242,11 +235,7 @@ export async function stopWorker(): Promise<void> {
 
 	// Close database and Redis connections
 	try {
-		await Promise.all([
-			closeDatabase(),
-			closeCachedDatabase(),
-			closeRedisClient(),
-		]);
+		await Promise.all([closeDatabase(), closeRedisClient()]);
 		logger.info("All connections closed successfully");
 	} catch (error) {
 		logger.error(

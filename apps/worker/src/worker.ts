@@ -1,5 +1,5 @@
 import { closeRedisClient } from "@meetploy/cache";
-import { closeCachedDatabase, closeDatabase } from "@meetploy/db";
+import { closeDatabase } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { executeJob, JOBS } from "./jobs/registry.js";
@@ -168,11 +168,7 @@ export async function stopWorker(): Promise<void> {
 	jobSemaphore = null;
 
 	try {
-		await Promise.all([
-			closeDatabase(),
-			closeCachedDatabase(),
-			closeRedisClient(),
-		]);
+		await Promise.all([closeDatabase(), closeRedisClient()]);
 		logger.info("All connections closed successfully");
 	} catch (error) {
 		logger.error(

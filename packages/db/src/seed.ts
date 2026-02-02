@@ -3,7 +3,6 @@ import { eq } from "drizzle-orm";
 import { redisClient } from "@meetploy/cache";
 
 import {
-	closeCachedDatabase,
 	closeDatabase,
 	db,
 	OrganizationPlan,
@@ -113,7 +112,7 @@ async function seed() {
 		.where(eq(tables.project.id, "test-project-id"));
 
 	// Cleanup all connections
-	await Promise.all([closeDatabase(), closeCachedDatabase()]);
+	await closeDatabase();
 
 	await redisClient.quit();
 }
