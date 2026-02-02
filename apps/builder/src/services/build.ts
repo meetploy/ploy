@@ -26,6 +26,62 @@ import {
 import type { PloyConfig } from "./ploy-config.js";
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
+/**
+ * Extracts a meaningful error message from command output.
+ * Package managers like pnpm often output error messages to stdout, not stderr,
+ * while stderr may contain unrelated warnings (like Node.js deprecation warnings).
+ * This function looks for error patterns and extracts the last meaningful lines.
+ */
+function extractErrorMessage(stdout: string, stderr: string): string {
+	// Patterns that indicate actual error lines (case-insensitive)
+	const errorPatterns = [
+		/ERR_PNPM/i,
+		/ELIFECYCLE/i,
+		/Command failed/i,
+		/Error:/i,
+		/npm ERR!/i,
+		/error\[/i, // e.g., error[E0432]
+		/failed with exit code/i,
+		/cannot find module/i,
+		/not found/i,
+	];
+
+	// Combine stdout and stderr for analysis
+	const combined = `${stdout}\n${stderr}`;
+	const lines = combined.split("\n").filter((line) => line.trim());
+
+	// Find lines that match error patterns
+	const errorLines: string[] = [];
+	for (const line of lines) {
+		for (const pattern of errorPatterns) {
+			if (pattern.test(line)) {
+				errorLines.push(line.trim());
+				break;
+			}
+		}
+	}
+
+	// If we found error lines, return the last few (most relevant)
+	if (errorLines.length > 0) {
+		// Return the last 3 error lines, or all if fewer
+		const relevantErrors = errorLines.slice(-3);
+		return relevantErrors.join("\n");
+	}
+
+	// Fall back to the last few non-empty lines if no patterns matched
+	const lastLines = lines.slice(-5).filter((line) => {
+		// Filter out noise like deprecation warnings
+		return !line.includes("DeprecationWarning") && !line.includes("--trace-");
+	});
+
+	if (lastLines.length > 0) {
+		return lastLines.join("\n");
+	}
+
+	// Last resort: return stderr or a generic message
+	return stderr.trim() || "Unknown error";
+}
+
 // Re-export for backward compatibility
 export { modifyNextConfigForStandalone } from "./project-detector.js";
 
@@ -124,9 +180,11 @@ export async function buildFromDirectory(
 		});
 
 		if (installResult.exitCode !== 0) {
-			throw new Error(
-				`Failed to install dependencies: ${installResult.stderr}`,
+			const errorMessage = extractErrorMessage(
+				installResult.stdout,
+				installResult.stderr,
 			);
+			throw new Error(`Failed to install dependencies: ${errorMessage}`);
 		}
 
 		const installDuration = Date.now() - installStartTime;
