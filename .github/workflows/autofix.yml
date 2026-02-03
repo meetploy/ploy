@@ -19,4 +19,4 @@ jobs:
             if [ "$changed_migrations" -gt 1 ]; then
               git restore --source=origin/main packages/db/migrations/
             fi
-            pnpm migrations && pnpm build:core && pnpm generate && pnpm format
+            pnpm migrations && pnpm build:core && pnpm install && pnpm generate && pnpm format
