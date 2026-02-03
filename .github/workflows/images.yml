@@ -7,8 +7,7 @@ on:
     branches:
       - main
       - hotfix
-  # temp: disable
-  # pull_request: {}
+  pull_request: {}
   #   paths:
   #     - "**/package.json"
   #     - "**/tsconfig.json"
