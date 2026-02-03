@@ -8,12 +8,6 @@ on:
       - main
       - hotfix
   pull_request: {}
-  #   paths:
-  #     - "**/package.json"
-  #     - "**/tsconfig.json"
-  #     - "pnpm-lock.yaml"
-  #     - "infra/**"
-  #     - ".github/workflows/images.yml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
