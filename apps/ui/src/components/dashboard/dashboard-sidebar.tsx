@@ -11,7 +11,6 @@ import {
 	FolderKanban,
 	GitBranchPlus,
 	GitCommit,
-	Globe,
 	KeyRound,
 	LayoutDashboard,
 	ListChecks,
@@ -122,10 +121,6 @@ const PROJECT_SETTINGS = [
 		label: "Preferences",
 	},
 	{
-		href: "settings/domains",
-		label: "Custom Domains",
-	},
-	{
 		href: "settings/variables",
 		label: "Variables",
 	},
@@ -176,11 +171,6 @@ const ORGANIZATION_NAVIGATION = [
 		href: "workflows",
 		label: "Workflows",
 		icon: GitBranchPlus,
-	},
-	{
-		href: "domains",
-		label: "Domains",
-		icon: Globe,
 	},
 ] as const;
 
@@ -304,9 +294,7 @@ function ProjectSettingsSection({
 }) {
 	const { buildUrl } = useDashboardNavigation();
 	const settingsActive =
-		isActive("settings/preferences") ||
-		isActive("settings/domains") ||
-		isActive("settings/variables");
+		isActive("settings/preferences") || isActive("settings/variables");
 
 	return (
 		<SidebarMenuItem>

@@ -23,6 +23,7 @@
 		"@llmgateway/ai-sdk-provider": "3.1.0",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
+		"@meetploy/extensions": "workspace:*",
 		"@meetploy/instrumentation": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/mcp": "workspace:*",

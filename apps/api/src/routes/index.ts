@@ -3,21 +3,19 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { apiAuth as auth } from "@/auth/config.js";
 
 import { db } from "@meetploy/db";
+import { apiRoutesRegistry, loadPlugins } from "@meetploy/extensions";
 
 import agent from "./agent.js";
 import analyticsRoutes from "./analytics.js";
 import backupRoutes from "./backup.js";
 import billing from "./billing.js";
-import customDomains from "./custom-domains.js";
 import dbRoutes from "./db.js";
 import { deployments } from "./deployments.js";
-import dnsRecords from "./dns-records.js";
 import environmentVariables from "./environment-variables.js";
 import { github } from "./github.js";
 import { invitations } from "./invitations.js";
 import { inviteCodes } from "./invite-codes.js";
 import orgAnalyticsRoutes from "./org-analytics.js";
-import organizationDomains from "./organization-domains.js";
 import organization from "./organization.js";
 import projects from "./projects.js";
 import queueRoutes from "./queues.js";
@@ -80,6 +78,7 @@ routes.use("/*", async (c, next) => {
 	return await next();
 });
 
+// Core routes (always available)
 routes.route("/user", user);
 routes.route("/projects", projects);
 routes.route("/repositories", repositories);
@@ -88,7 +87,6 @@ routes.route("/github", github);
 routes.route("/orgs", organization);
 routes.route("/orgs", invitations);
 routes.route("/invite-codes", inviteCodes);
-routes.route("/custom-domains", customDomains);
 routes.route("/environment-variables", environmentVariables);
 routes.route("/billing", billing);
 routes.route("/projects", dbRoutes);
@@ -96,8 +94,13 @@ routes.route("/projects", queueRoutes);
 routes.route("/projects", workflowRoutes);
 routes.route("/projects", analyticsRoutes);
 routes.route("/orgs", dbRoutes);
-routes.route("/orgs", organizationDomains);
-routes.route("/orgs", dnsRecords);
 routes.route("/orgs", backupRoutes);
 routes.route("/orgs", orgAnalyticsRoutes);
 routes.route("/agent", agent);
+
+// Load and apply plugin routes (custom domains, org domains, DNS records)
+// These are provided by the private @ploy-private/plugins package in SaaS mode
+// In self-host mode, these routes are not available
+loadPlugins().then(() => {
+	apiRoutesRegistry.apply(routes);
+});

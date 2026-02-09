@@ -1,12 +1,26 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { z } from "zod";
 
-import { db, DnsManagementMode } from "@meetploy/db";
+import { caddyVerifyRegistry, loadPlugins } from "@meetploy/extensions";
 import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const caddyRoutes = new OpenAPIHono<ServerTypes>();
+
+// Track if we've initialized
+let initialized = false;
+
+async function ensureInitialized(): Promise<void> {
+	if (initialized) {
+		return;
+	}
+
+	// Load any private plugins (custom domains, org domains verification)
+	await loadPlugins();
+
+	initialized = true;
+}
 
 const caddyVerifyRoute = createRoute({
 	method: "get",
@@ -43,74 +57,17 @@ const caddyVerifyRoute = createRoute({
 	},
 });
 
-// Helper to check if domain is managed by organization domain with ployRouting
-async function checkOrganizationDomain(domain: string): Promise<boolean> {
-	const parts = domain.toLowerCase().split(".");
-
-	// Try to find a matching organization domain (longest match first)
-	for (let i = 0; i < parts.length - 1; i++) {
-		const testApex = parts.slice(i).join(".");
-		const subdomain = i === 0 ? "@" : parts.slice(0, i).join(".");
-
-		const orgDomain = await db.query.organizationDomain.findFirst({
-			where: {
-				domain: { eq: testApex },
-				dnsManagementMode: { eq: DnsManagementMode.PLOY_MANAGED },
-				nsVerified: true,
-			},
-		});
-
-		if (!orgDomain) {
-			continue;
-		}
-
-		// Found an org domain, check for ployRouting DNS record
-		const dnsRecord = await db.query.dnsRecord.findFirst({
-			where: {
-				organizationDomainId: { eq: orgDomain.id },
-				name: { eq: subdomain },
-				ployRouting: true,
-			},
-		});
-
-		if (dnsRecord) {
-			return true;
-		}
-	}
-
-	return false;
-}
-
 caddyRoutes.openapi(caddyVerifyRoute, async (c) => {
 	const { domain } = c.req.valid("query");
 
 	logger.info("Caddy domain verification request", { domain });
 
-	// Check custom domains first
-	const customDomain = await db.query.customDomain.findFirst({
-		where: { domain: { eq: domain.toLowerCase() } },
-	});
+	await ensureInitialized();
 
-	if (customDomain) {
-		logger.info("Domain verified - custom domain exists", {
-			domain,
-			customDomainId: customDomain.id,
-			projectId: customDomain.projectId,
-		});
+	const result = await caddyVerifyRegistry.verify(domain);
 
-		return c.json(
-			{
-				allowed: true,
-				domain,
-			},
-			200,
-		);
-	}
-
-	// Check organization domains with ployRouting
-	const isOrgDomain = await checkOrganizationDomain(domain);
-	if (isOrgDomain) {
-		logger.info("Domain verified - organization domain with ployRouting", {
+	if (result.allowed) {
+		logger.info("Domain verified", {
 			domain,
 		});
 
@@ -123,15 +80,16 @@ caddyRoutes.openapi(caddyVerifyRoute, async (c) => {
 		);
 	}
 
-	logger.warn("Domain verification failed - domain not found", {
+	logger.warn("Domain verification failed", {
 		domain,
+		message: result.message,
 	});
 
 	return c.json(
 		{
 			allowed: false,
 			domain,
-			message: "Domain not found in custom domains or organization domains",
+			message: result.message || "Domain not found",
 		},
 		403,
 	);
