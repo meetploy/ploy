@@ -104,20 +104,22 @@ export function constructPloyUrls(
 	customDomainSuffix: string,
 	customDomain?: string | null,
 ): PloyUrls {
+	const protocol =
+		process.env.NODE_ENV === "production" ? "https://" : "http://";
 	const shortCommitSha = commitSha.substring(0, 7);
 
 	// Calculate max branch length to ensure subdomain stays under 63 chars
 	const maxBranchLength = getMaxBranchLength(baseDeploymentUrl);
 	const sanitizedBranch = sanitizeBranchForUrl(branch, maxBranchLength);
 
-	const shaUrl = `${baseDeploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-	const branchUrl = `${baseDeploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
-	const baseUrl = `${baseDeploymentUrl}.${customDomainSuffix}`;
+	const shaUrl = `${protocol}${baseDeploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+	const branchUrl = `${protocol}${baseDeploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
+	const baseUrl = `${protocol}${baseDeploymentUrl}.${customDomainSuffix}`;
 
 	// liveUrl is the production URL (custom domain or base URL without branch)
-	const liveUrl = customDomain || baseUrl;
+	const liveUrl = customDomain ? `${protocol}${customDomain}` : baseUrl;
 	// url is the recommended URL for this deployment (custom domain if available, otherwise branch URL)
-	const url = customDomain || branchUrl;
+	const url = customDomain ? `${protocol}${customDomain}` : branchUrl;
 
 	return {
 		shaUrl,
