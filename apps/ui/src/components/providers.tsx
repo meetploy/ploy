@@ -53,10 +53,11 @@ export function Providers({ children, config }: ProvidersProps) {
 
 	// Set up Crisp if configured
 	useEffect(() => {
-		if (config.crispId) {
+		const crispId = config.crispId;
+		if (crispId) {
 			// Dynamically import Crisp to avoid SSR issues
 			import("crisp-sdk-web").then(({ Crisp }) => {
-				Crisp.configure(config.crispId);
+				Crisp.configure(crispId);
 			});
 		}
 	}, [config.crispId]);
