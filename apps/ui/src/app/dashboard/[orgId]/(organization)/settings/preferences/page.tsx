@@ -92,7 +92,9 @@ export default function PreferencesPage() {
 									<Input
 										id="org-name"
 										value={organizationName}
-										onChange={(e) => setOrganizationName(e.target.value)}
+										onChange={(e) => {
+											setOrganizationName(e.target.value);
+										}}
 										placeholder="Enter organization name"
 										maxLength={255}
 									/>

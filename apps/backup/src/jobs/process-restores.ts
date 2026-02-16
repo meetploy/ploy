@@ -46,8 +46,8 @@ export async function processRestoresJob(): Promise<void> {
 			restoreId: restore.id,
 			databaseId: database.id,
 			organizationId: organization.id,
-			snapshotId: restore.snapshotId || undefined,
-			targetTimestamp: restore.targetTimestamp || undefined,
+			snapshotId: restore.snapshotId ?? undefined,
+			targetTimestamp: restore.targetTimestamp ?? undefined,
 		});
 	} catch (error) {
 		logger.error("Restore processing failed", {

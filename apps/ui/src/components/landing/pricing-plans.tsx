@@ -315,9 +315,9 @@ export function PricingPlans() {
 					<Switch
 						id="billing-toggle"
 						checked={billingCycle === "annual"}
-						onCheckedChange={(checked: boolean) =>
-							setBillingCycle(checked ? "annual" : "monthly")
-						}
+						onCheckedChange={(checked: boolean) => {
+							setBillingCycle(checked ? "annual" : "monthly");
+						}}
 					/>
 					<div className="flex items-center gap-2">
 						<Label

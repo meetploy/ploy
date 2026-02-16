@@ -1,8 +1,11 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/unbound-method */
 import { trace, SpanKind } from "@opentelemetry/api";
 import { Hono } from "hono";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
 import { createTracingMiddleware } from "./middleware.js";
+
+import type { Span, Tracer } from "@opentelemetry/api";
 
 // Mock the logger
 vi.mock("@meetploy/logger", () => ({
@@ -13,8 +16,8 @@ vi.mock("@meetploy/logger", () => ({
 
 describe("TracingMiddleware with Force Trace Header", () => {
 	let app: Hono;
-	let mockTracer: any;
-	let mockSpan: any;
+	let mockTracer: Tracer;
+	let mockSpan: Span;
 
 	beforeEach(() => {
 		// Create mock span
@@ -28,16 +31,23 @@ describe("TracingMiddleware with Force Trace Header", () => {
 			setStatus: vi.fn(),
 			recordException: vi.fn(),
 			end: vi.fn(),
-		};
+		} as unknown as Span;
 
 		// Create mock tracer
 		mockTracer = {
 			startActiveSpan: vi
 				.fn()
-				.mockImplementation((name, options, parentContext, fn) => {
-					return fn(mockSpan);
-				}),
-		};
+				.mockImplementation(
+					(
+						_name: string,
+						_options: unknown,
+						_parentContext: unknown,
+						fn: (span: Span) => unknown,
+					) => {
+						return fn(mockSpan);
+					},
+				),
+		} as unknown as Tracer;
 
 		// Mock trace.getTracer
 		vi.spyOn(trace, "getTracer").mockReturnValue(mockTracer);

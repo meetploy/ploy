@@ -401,14 +401,18 @@ export default function OrganizationTeam() {
 										type="email"
 										placeholder="user@example.com"
 										value={newMemberEmail}
-										onChange={(e) => setNewMemberEmail(e.target.value)}
+										onChange={(e) => {
+											setNewMemberEmail(e.target.value);
+										}}
 									/>
 								</div>
 								<div className="space-y-2">
 									<Label htmlFor="role">Role</Label>
 									<Select
 										value={newMemberRole}
-										onValueChange={(value) => setNewMemberRole(value as Role)}
+										onValueChange={(value) => {
+											setNewMemberRole(value as Role);
+										}}
 									>
 										<SelectTrigger>
 											<SelectValue />
@@ -427,7 +431,9 @@ export default function OrganizationTeam() {
 							<DialogFooter>
 								<Button
 									variant="outline"
-									onClick={() => setIsInviteMemberOpen(false)}
+									onClick={() => {
+										setIsInviteMemberOpen(false);
+									}}
 								>
 									Cancel
 								</Button>
@@ -589,7 +595,9 @@ export default function OrganizationTeam() {
 													</DropdownMenuTrigger>
 													<DropdownMenuContent align="end">
 														<DropdownMenuItem
-															onClick={() => handleOpenChangeRole(member)}
+															onClick={() => {
+																handleOpenChangeRole(member);
+															}}
 														>
 															<UserCog className="mr-2 h-4 w-4" />
 															Change Role
@@ -643,7 +651,9 @@ export default function OrganizationTeam() {
 							<Label htmlFor="change-role">Role</Label>
 							<Select
 								value={newRole}
-								onValueChange={(value) => setNewRole(value as Role)}
+								onValueChange={(value) => {
+									setNewRole(value as Role);
+								}}
 							>
 								<SelectTrigger>
 									<SelectValue />
@@ -665,7 +675,9 @@ export default function OrganizationTeam() {
 					<DialogFooter>
 						<Button
 							variant="outline"
-							onClick={() => setIsChangeRoleOpen(false)}
+							onClick={() => {
+								setIsChangeRoleOpen(false);
+							}}
 						>
 							Cancel
 						</Button>

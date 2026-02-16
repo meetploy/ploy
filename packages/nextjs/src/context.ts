@@ -59,9 +59,9 @@ export function getPloyContext(
 	options?: GetPloyContextOptions,
 ): PloyContext | Promise<PloyContext> {
 	// Try AsyncLocalStorage first (production runtime)
-	const alsContext = (globalThis as unknown as Record<symbol, PloyContext>)[
-		PLOY_CONTEXT_SYMBOL
-	];
+	const alsContext = (
+		globalThis as unknown as Record<symbol, PloyContext | undefined>
+	)[PLOY_CONTEXT_SYMBOL];
 	if (alsContext) {
 		return options?.async ? Promise.resolve(alsContext) : alsContext;
 	}

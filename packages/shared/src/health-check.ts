@@ -23,7 +23,7 @@ export interface HealthCheckDependencies {
 		execute: (query: string) => Promise<unknown>;
 	};
 	logger: {
-		error: (message: string, error?: object | Error | undefined) => void;
+		error: (message: string, error?: object | Error) => void;
 	};
 }
 
@@ -38,10 +38,9 @@ export class HealthChecker {
 
 	private withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 		const timeoutPromise = new Promise<T>((_, reject) => {
-			setTimeout(
-				() => reject(new Error(`Operation timed out after ${timeoutMs}ms`)),
-				timeoutMs,
-			);
+			setTimeout(() => {
+				reject(new Error(`Operation timed out after ${String(timeoutMs)}ms`));
+			}, timeoutMs);
 		});
 		return Promise.race([promise, timeoutPromise]);
 	}
@@ -117,14 +116,24 @@ export class HealthChecker {
 					health.redis.error = errorMessage.includes("timed out")
 						? "Redis check timed out"
 						: "Redis connection failed";
-					logger.error("Redis healthcheck failed", result.reason);
+					logger.error(
+						"Redis healthcheck failed",
+						result.reason instanceof Error
+							? result.reason
+							: new Error(String(result.reason)),
+					);
 				} else if (checkIndex === 1) {
 					// Database check failed
 					health.status = "error";
 					health.database.error = errorMessage.includes("timed out")
 						? "Database check timed out"
 						: "Database connection failed";
-					logger.error("Database healthcheck failed", result.reason);
+					logger.error(
+						"Database healthcheck failed",
+						result.reason instanceof Error
+							? result.reason
+							: new Error(String(result.reason)),
+					);
 				}
 			}
 		}
@@ -159,7 +168,7 @@ export class HealthChecker {
 		return {
 			response: {
 				message,
-				version: version || process.env.APP_VERSION || "v0.0.0-unknown",
+				version: version ?? process.env.APP_VERSION ?? "v0.0.0-unknown",
 				health,
 			},
 			statusCode,

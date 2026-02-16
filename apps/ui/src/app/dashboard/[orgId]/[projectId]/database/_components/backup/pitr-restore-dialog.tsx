@@ -239,7 +239,13 @@ export function PitrRestoreDialog({
 
 				<AlertDialogFooter>
 					{restoreState === "completed" || restoreState === "failed" ? (
-						<Button onClick={() => handleOpenChange(false)}>Close</Button>
+						<Button
+							onClick={() => {
+								handleOpenChange(false);
+							}}
+						>
+							Close
+						</Button>
 					) : (
 						<>
 							<AlertDialogCancel disabled={isProcessing}>

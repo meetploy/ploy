@@ -19,6 +19,7 @@ import type { PgTable } from "drizzle-orm/pg-core";
  * @param uniqueKey The column name that serves as the unique identifier (usually 'id')
  * @returns The result of the insert operation
  */
+
 async function upsert<T extends Record<string, any>>(
 	table: PgTable<any>,
 	values: T,

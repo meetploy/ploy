@@ -142,7 +142,7 @@ export function AIToolCallsCollapsible({
 	}
 
 	// Group tool calls by round
-	const groupedByRound = toolCalls.reduce(
+	const groupedByRound = toolCalls.reduce<Record<number, ToolCall[]>>(
 		(acc, tc) => {
 			const round = (tc as ToolCall & { round?: number }).round || 1;
 			if (!acc[round]) {
@@ -151,7 +151,7 @@ export function AIToolCallsCollapsible({
 			acc[round].push(tc);
 			return acc;
 		},
-		{} as Record<number, ToolCall[]>,
+		{},
 	);
 
 	const rounds = Object.keys(groupedByRound)
@@ -194,7 +194,7 @@ export function AIToolCallsCollapsible({
 // Streaming tool call display - shows tool calls as they arrive in real-time
 export function StreamingToolCall({ toolCalls }: { toolCalls: ToolCall[] }) {
 	// Group tool calls by round
-	const groupedByRound = toolCalls.reduce(
+	const groupedByRound = toolCalls.reduce<Record<number, ToolCall[]>>(
 		(acc, tc) => {
 			const round = (tc as ToolCall & { round?: number }).round || 1;
 			if (!acc[round]) {
@@ -203,7 +203,7 @@ export function StreamingToolCall({ toolCalls }: { toolCalls: ToolCall[] }) {
 			acc[round].push(tc);
 			return acc;
 		},
-		{} as Record<number, ToolCall[]>,
+		{},
 	);
 
 	const rounds = Object.keys(groupedByRound)

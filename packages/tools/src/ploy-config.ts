@@ -67,7 +67,7 @@ export function getCompatibilityFlags(config: PloyConfig): string[] {
  * Uses config-specified date if provided, otherwise returns the default.
  */
 export function getCompatibilityDate(config: PloyConfig): string {
-	return config.compatibility_date || DEFAULT_COMPATIBILITY_DATE;
+	return config.compatibility_date ?? DEFAULT_COMPATIBILITY_DATE;
 }
 
 export interface PloyConfigValidationOptions {
@@ -101,10 +101,6 @@ function validateBindings(
 ): void {
 	if (bindings === undefined) {
 		return;
-	}
-
-	if (typeof bindings !== "object" || bindings === null) {
-		throw new Error(`'${bindingType}' in ${configFile} must be an object`);
 	}
 
 	for (const [bindingName, resourceName] of Object.entries(bindings)) {
@@ -263,10 +259,6 @@ export function validatePloyConfig(
 
 	// Validate auth configuration
 	if (config.auth !== undefined) {
-		if (typeof config.auth !== "object" || config.auth === null) {
-			throw new Error(`'auth' in ${configFile} must be an object`);
-		}
-
 		if (!config.auth.binding) {
 			throw new Error(
 				`'auth.binding' is required in ${configFile} when auth is configured`,
@@ -298,7 +290,7 @@ export async function readPloyConfig(
 	projectDir: string,
 	configPath?: string,
 ): Promise<PloyConfig | null> {
-	const configFile = configPath || "ploy.yaml";
+	const configFile = configPath ?? "ploy.yaml";
 	const fullPath = join(projectDir, configFile);
 
 	try {
@@ -325,7 +317,7 @@ export function readPloyConfigSync(
 	projectDir: string,
 	configPath?: string,
 ): PloyConfig {
-	const configFile = configPath || "ploy.yaml";
+	const configFile = configPath ?? "ploy.yaml";
 	const fullPath = join(projectDir, configFile);
 
 	if (!existsSync(fullPath)) {
@@ -348,7 +340,7 @@ export async function readAndValidatePloyConfig(
 	configPath?: string,
 	validationOptions?: PloyConfigValidationOptions,
 ): Promise<PloyConfig | null> {
-	const configFile = configPath || "ploy.yaml";
+	const configFile = configPath ?? "ploy.yaml";
 	const config = await readPloyConfig(projectDir, configPath);
 
 	if (!config) {
@@ -371,7 +363,7 @@ export function readAndValidatePloyConfigSync(
 	configPath?: string,
 	validationOptions?: PloyConfigValidationOptions,
 ): PloyConfig {
-	const configFile = configPath || "ploy.yaml";
+	const configFile = configPath ?? "ploy.yaml";
 	const config = readPloyConfigSync(projectDir, configPath);
 	return validatePloyConfig(config, configFile, validationOptions);
 }

@@ -115,7 +115,9 @@ function LogSection({
 	return (
 		<div className="border-b border-border last:border-0">
 			<button
-				onClick={() => setIsExpanded(!isExpanded)}
+				onClick={() => {
+					setIsExpanded(!isExpanded);
+				}}
 				className="w-full flex items-center justify-between px-4 py-3 hover:bg-accent/50 transition-colors"
 			>
 				<div className="flex items-center gap-3">
@@ -139,7 +141,9 @@ function LogSection({
 							e.stopPropagation();
 							onTimeRangeChange((e.target.value as TimeRange) || undefined);
 						}}
-						onClick={(e) => e.stopPropagation()}
+						onClick={(e) => {
+							e.stopPropagation();
+						}}
 						className="text-xs border rounded px-2 py-1 bg-background text-muted-foreground"
 					>
 						<option value="">Last 20 logs</option>
@@ -426,7 +430,9 @@ export default function DeploymentDetailPage() {
 								<Button
 									variant="outline"
 									size="sm"
-									onClick={() => setShowRollbackConfirm(false)}
+									onClick={() => {
+										setShowRollbackConfirm(false);
+									}}
 									disabled={isRollingBack}
 								>
 									Cancel
@@ -492,7 +498,9 @@ export default function DeploymentDetailPage() {
 							variant="outline"
 							size="sm"
 							disabled={isRollingBack}
-							onClick={() => setShowRollbackConfirm(true)}
+							onClick={() => {
+								setShowRollbackConfirm(true);
+							}}
 						>
 							<Undo2 className="mr-2 h-4 w-4" />
 							Rollback

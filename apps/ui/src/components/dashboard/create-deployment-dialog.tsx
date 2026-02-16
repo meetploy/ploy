@@ -137,7 +137,9 @@ export function CreateDeploymentDialog({
 							id="ref"
 							placeholder="main, v1.0.0, abc1234, or GitHub URL"
 							value={ref}
-							onChange={(e) => setRef(e.target.value)}
+							onChange={(e) => {
+								setRef(e.target.value);
+							}}
 							onKeyDown={(e) => {
 								if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
 									e.preventDefault();
@@ -189,7 +191,9 @@ export function CreateDeploymentDialog({
 						<Button
 							type="button"
 							variant="ghost"
-							onClick={() => setIsOpen(false)}
+							onClick={() => {
+								setIsOpen(false);
+							}}
 							disabled={deployMutation.isPending}
 						>
 							Cancel

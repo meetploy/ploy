@@ -285,7 +285,9 @@ function PaletteView({
 						type="text"
 						placeholder="Search or ask AI..."
 						value={query}
-						onChange={(e) => setQuery(e.target.value)}
+						onChange={(e) => {
+							setQuery(e.target.value);
+						}}
 						onKeyDown={onKeyDown}
 						className="flex-1 bg-transparent border-none outline-none text-lg text-foreground placeholder-muted-foreground h-10"
 						autoFocus
@@ -311,7 +313,9 @@ function PaletteView({
 									icon={action.icon}
 									label={action.label}
 									sublabel={action.sublabel}
-									onClick={() => onNavigate(action.href)}
+									onClick={() => {
+										onNavigate(action.href);
+									}}
 									active={index === selectedIndex}
 								/>
 							))}
@@ -343,7 +347,9 @@ function PaletteView({
 								<QueryBadge
 									key={suggestion}
 									label={suggestion}
-									onClick={() => onSelectSuggestion(suggestion)}
+									onClick={() => {
+										onSelectSuggestion(suggestion);
+									}}
 								/>
 							))}
 						</div>
@@ -504,7 +510,9 @@ function ChatView({
 					<div className="flex-1">
 						<Input
 							value={query}
-							onChange={(e) => setQuery(e.target.value)}
+							onChange={(e) => {
+								setQuery(e.target.value);
+							}}
 							placeholder={
 								selectedOrganization
 									? "Ask about your deployments, logs, analytics..."
@@ -586,7 +594,9 @@ export function AISearchBar() {
 		};
 
 		document.addEventListener("keydown", handleKeyDown);
-		return () => document.removeEventListener("keydown", handleKeyDown);
+		return () => {
+			document.removeEventListener("keydown", handleKeyDown);
+		};
 	}, [isOpen]);
 
 	// Reset view when dialog closes
@@ -978,7 +988,12 @@ export function AISearchBar() {
 	return (
 		<>
 			{/* Search trigger */}
-			<div className="w-full max-w-[280px]" onClick={() => setIsOpen(true)}>
+			<div
+				className="w-full max-w-[280px]"
+				onClick={() => {
+					setIsOpen(true);
+				}}
+			>
 				<Input
 					readOnly
 					placeholder="Ask AI anything..."

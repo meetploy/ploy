@@ -83,9 +83,9 @@ export function RepositoryProjectCreator({
 							<Label>Project Type</Label>
 							<RadioGroup
 								value={deploymentKind}
-								onValueChange={(value) =>
-									setDeploymentKind(value as "static" | "dynamic")
-								}
+								onValueChange={(value) => {
+									setDeploymentKind(value as "static" | "dynamic");
+								}}
 								className="flex flex-col space-y-2"
 							>
 								<div className="flex items-start space-x-3 space-y-0">

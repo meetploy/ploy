@@ -55,7 +55,9 @@ export function ProjectKindSettings({
 				<Label>Project Kind</Label>
 				<RadioGroup
 					value={kind}
-					onValueChange={(v) => setKind(v as typeof kind)}
+					onValueChange={(v) => {
+						setKind(v as typeof kind);
+					}}
 				>
 					<div className="flex items-start space-x-2">
 						<RadioGroupItem value="static" id="static" />

@@ -13,7 +13,9 @@ function applySystemTheme() {
 
 applySystemTheme();
 
-window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applySystemTheme);
+window
+	.matchMedia("(prefers-color-scheme: dark)")
+	.addEventListener("change", applySystemTheme);
 
 const queryClient = new QueryClient({
 	defaultOptions: {

@@ -39,12 +39,12 @@ export const redisClient = new Redis({
 	password: process.env.REDIS_PASSWORD,
 });
 
-redisClient.on("error", (err: unknown) =>
+redisClient.on("error", (err: unknown) => {
 	logger.error(
 		"Redis Client Error for auth",
 		err instanceof Error ? err : new Error(String(err)),
-	),
-);
+	);
+});
 
 export interface RateLimitConfig {
 	keyPrefix: string;
@@ -700,6 +700,7 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 					);
 				}
 			}
+			// eslint-disable-next-line no-useless-return
 			return;
 		}),
 		after: createAuthMiddleware(async (ctx) => {

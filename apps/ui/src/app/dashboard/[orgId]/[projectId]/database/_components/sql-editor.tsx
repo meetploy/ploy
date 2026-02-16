@@ -293,7 +293,9 @@ export function SqlEditor(props: SqlEditorProps) {
 									<div className="py-4">
 										<Textarea
 											value={aiPrompt}
-											onChange={(e) => setAiPrompt(e.target.value)}
+											onChange={(e) => {
+												setAiPrompt(e.target.value);
+											}}
 											onKeyDown={handleAiKeyDown}
 											placeholder="e.g., Show me the top 10 users by order count, including their email and total orders"
 											className="min-h-[100px]"
@@ -305,7 +307,9 @@ export function SqlEditor(props: SqlEditorProps) {
 									<DialogFooter>
 										<Button
 											variant="outline"
-											onClick={() => setAiDialogOpen(false)}
+											onClick={() => {
+												setAiDialogOpen(false);
+											}}
 										>
 											Cancel
 										</Button>

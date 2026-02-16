@@ -111,7 +111,9 @@ export function NewOrganizationDialog({
 							<Input
 								id="org-name"
 								value={orgName}
-								onChange={(e) => setOrgName(e.target.value)}
+								onChange={(e) => {
+									setOrgName(e.target.value);
+								}}
 								className="col-span-3"
 								placeholder="Acme Inc."
 								disabled={createOrgMutation.isPending}
@@ -122,7 +124,9 @@ export function NewOrganizationDialog({
 						<Button
 							type="button"
 							variant="ghost"
-							onClick={() => setIsOpen(false)}
+							onClick={() => {
+								setIsOpen(false);
+							}}
 							disabled={createOrgMutation.isPending}
 						>
 							Cancel

@@ -83,10 +83,10 @@ async function getHandlers(): Promise<PloyHandlers | undefined> {
 				try {
 					await fs.access(fullPath);
 					const fileUrl = `file://${fullPath}`;
-					const module = await import(fileUrl);
-					handlers = module.default || module;
+					const module = (await import(fileUrl)) as Record<string, unknown>;
+					handlers = (module.default ?? module) as PloyHandlers;
 
-					if (handlers && (handlers.message || handlers.workflows)) {
+					if (handlers && (handlers.message ?? handlers.workflows)) {
 						// Cache for future requests
 						(globalThis as Record<symbol, unknown>)[PLOY_HANDLERS_SYMBOL] =
 							handlers;
@@ -151,7 +151,7 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 			id: messageId,
 			queueName,
 			payload,
-			attempt: parseInt(attempt || "1", 10),
+			attempt: parseInt(attempt ?? "1", 10),
 			timestamp: new Date(),
 		};
 
@@ -160,7 +160,7 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 			passThroughOnException: () => {},
 		};
 
-		await handlers.message(event, env as PloyEnv, ctx);
+		await handlers.message(event, env, ctx);
 
 		return createResponse({
 			success: true,
@@ -184,7 +184,7 @@ async function handleQueueMessage(request: Request): Promise<Response> {
  * Handle workflow execution from the workflow dispatcher.
  */
 async function handleWorkflowExecution(request: Request): Promise<Response> {
-	const apiUrl = process.env.PLOY_MOCK_SERVER_URL || "http://localhost:4003";
+	const apiUrl = process.env.PLOY_MOCK_SERVER_URL ?? "http://localhost:4003";
 	let executionId: string | null = null;
 
 	const handlers = await getHandlers();
@@ -309,7 +309,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 					body: JSON.stringify({
 						executionId: execId,
 						stepName,
-						error: lastError?.message || "Step execution failed",
+						error: lastError?.message ?? "Step execution failed",
 						durationMs,
 					}),
 				});
@@ -351,7 +351,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 		const output = await workflowFn({
 			input,
 			step,
-			env: env as PloyEnv,
+			env: env,
 		});
 
 		// Mark workflow as complete

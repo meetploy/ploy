@@ -147,7 +147,9 @@ export function DateRangeSelect({ value, onChange }: DateRangeSelectProps) {
 				{RELATIVE_TIME_OPTIONS.map((option) => (
 					<DropdownMenuItem
 						key={option.value}
-						onClick={() => handleSelect(option)}
+						onClick={() => {
+							handleSelect(option);
+						}}
 					>
 						{option.label}
 					</DropdownMenuItem>

@@ -95,9 +95,7 @@ export class PloyWorker<
 	/**
 	 * Enable OpenAPI documentation.
 	 */
-	public openapi(
-		config: OpenAPIConfig,
-	): PloyWorker<TEnv, TState, TRoutes, TQueues, TWorkflows> {
+	public openapi(config: OpenAPIConfig): this {
 		this._openapi = config;
 		return this;
 	}

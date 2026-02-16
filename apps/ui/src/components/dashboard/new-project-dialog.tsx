@@ -297,7 +297,9 @@ export function NewProjectDialog({
 								<div className="flex justify-center">
 									<Button
 										variant="outline"
-										onClick={() => setIsCreatingNewRepo(true)}
+										onClick={() => {
+											setIsCreatingNewRepo(true);
+										}}
 										disabled={createProjectMutation.isPending}
 									>
 										<Plus className="h-4 w-4 mr-2" />
@@ -313,9 +315,9 @@ export function NewProjectDialog({
 										id="repo-name"
 										placeholder="my-awesome-project"
 										value={newRepoData.name}
-										onChange={(e) =>
-											setNewRepoData({ ...newRepoData, name: e.target.value })
-										}
+										onChange={(e) => {
+											setNewRepoData({ ...newRepoData, name: e.target.value });
+										}}
 										disabled={
 											createRepoMutation.isPending ||
 											createProjectMutation.isPending
@@ -330,12 +332,12 @@ export function NewProjectDialog({
 										id="repo-description"
 										placeholder="A brief description of your project"
 										value={newRepoData.description}
-										onChange={(e) =>
+										onChange={(e) => {
 											setNewRepoData({
 												...newRepoData,
 												description: e.target.value,
-											})
-										}
+											});
+										}}
 										disabled={
 											createRepoMutation.isPending ||
 											createProjectMutation.isPending
@@ -346,9 +348,9 @@ export function NewProjectDialog({
 									<Label className="mb-3 block">Template</Label>
 									<RadioGroup
 										value={selectedTemplate || ""}
-										onValueChange={(value) =>
-											setSelectedTemplate(value as TemplateType)
-										}
+										onValueChange={(value) => {
+											setSelectedTemplate(value as TemplateType);
+										}}
 										className="flex flex-col space-y-2"
 										disabled={
 											createRepoMutation.isPending ||
@@ -397,12 +399,12 @@ export function NewProjectDialog({
 										type="checkbox"
 										id="private-repo"
 										checked={newRepoData.private}
-										onChange={(e) =>
+										onChange={(e) => {
 											setNewRepoData({
 												...newRepoData,
 												private: e.target.checked,
-											})
-										}
+											});
+										}}
 										disabled={
 											createRepoMutation.isPending ||
 											createProjectMutation.isPending

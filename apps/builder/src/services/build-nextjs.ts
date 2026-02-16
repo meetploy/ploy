@@ -1,8 +1,12 @@
 import { access, copyFile, readdir, writeFile } from "fs/promises";
 import { join } from "path";
 
-import { addLogEntry } from "@/utils/add-log-entry.js";
-import { execStream } from "@/utils/exec-stream.js";
+import { addLogEntry as _addLogEntry } from "@/utils/add-log-entry.js";
+import {
+	execStream as _execStream,
+	type ExecStreamOptions,
+	type ExecStreamResult,
+} from "@/utils/exec-stream.js";
 
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -23,6 +27,18 @@ import {
 import { modifyNextConfigForStandalone } from "./project-detector.js";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
+
+const addLogEntry = _addLogEntry as (
+	deploymentId: string,
+	level: BuildLogLevel,
+	message: string,
+	command?: string,
+) => void;
+
+const execStream = _execStream as (
+	command: string | string[],
+	options?: ExecStreamOptions,
+) => Promise<ExecStreamResult>;
 
 /**
  * Paths to check for Ploy handlers file (queue/workflow handlers).

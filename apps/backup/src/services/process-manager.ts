@@ -8,8 +8,8 @@ import { BackupStatus, db, eq, sql, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 const CONFIG_DIR =
-	process.env.LITESTREAM_CONFIG_DIR || "/tmp/litestream-configs";
-const LITESTREAM_BINARY = process.env.LITESTREAM_BINARY || "litestream";
+	process.env.LITESTREAM_CONFIG_DIR ?? "/tmp/litestream-configs";
+const LITESTREAM_BINARY = process.env.LITESTREAM_BINARY ?? "litestream";
 
 const runningProcesses = new Map<string, ChildProcess>();
 
@@ -43,7 +43,10 @@ export async function startBackupProcess(
 
 	const configContent = generateLitestreamConfig(
 		organizationId,
-		databases.map((d) => ({ id: d.id, region: d.region })),
+		databases.map((d) => ({ id: d.id, region: d.region })) as Array<{
+			id: string;
+			region: string;
+		}>,
 	);
 	const configPath = getConfigPath(organizationId);
 
@@ -80,14 +83,14 @@ export async function startBackupProcess(
 		},
 	);
 
-	litestreamProcess.stdout?.on("data", (data: Buffer) => {
+	litestreamProcess.stdout.on("data", (data: Buffer) => {
 		logger.debug("Litestream stdout", {
 			organizationId,
 			data: data.toString().trim(),
 		});
 	});
 
-	litestreamProcess.stderr?.on("data", (data: Buffer) => {
+	litestreamProcess.stderr.on("data", (data: Buffer) => {
 		const message = data.toString().trim();
 		if (message.includes("error") || message.includes("Error")) {
 			logger.warn("Litestream stderr", { organizationId, data: message });
@@ -96,52 +99,65 @@ export async function startBackupProcess(
 		}
 	});
 
-	litestreamProcess.on("exit", async (code) => {
-		logger.info("Litestream process exited", { organizationId, code });
-		runningProcesses.delete(organizationId);
+	litestreamProcess.on(
+		"exit",
+		(code) =>
+			void (async () => {
+				logger.info("Litestream process exited", { organizationId, code });
+				runningProcesses.delete(organizationId);
 
-		try {
-			await db
-				.update(tables.organizationBackup)
-				.set({
-					status: code === 0 ? BackupStatus.INACTIVE : BackupStatus.ERROR,
-					processId: null,
-					lastError: code !== 0 ? `Process exited with code ${code}` : null,
-					lastErrorAt: code !== 0 ? new Date() : undefined,
-				})
-				.where(eq(tables.organizationBackup.organizationId, organizationId));
-		} catch (error) {
-			logger.error("Failed to update backup status on exit", {
-				organizationId,
-				error: error instanceof Error ? error.message : String(error),
-			});
-		}
-	});
+				try {
+					await db
+						.update(tables.organizationBackup)
+						.set({
+							status: code === 0 ? BackupStatus.INACTIVE : BackupStatus.ERROR,
+							processId: null,
+							lastError:
+								code !== 0 ? `Process exited with code ${String(code)}` : null,
+							lastErrorAt: code !== 0 ? new Date() : undefined,
+						})
+						.where(
+							eq(tables.organizationBackup.organizationId, organizationId),
+						);
+				} catch (error) {
+					logger.error("Failed to update backup status on exit", {
+						organizationId,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
+			})(),
+	);
 
-	litestreamProcess.on("error", async (error) => {
-		logger.error("Litestream process error", {
-			organizationId,
-			error: error.message,
-		});
-		runningProcesses.delete(organizationId);
+	litestreamProcess.on(
+		"error",
+		(error) =>
+			void (async () => {
+				logger.error("Litestream process error", {
+					organizationId,
+					error: error.message,
+				});
+				runningProcesses.delete(organizationId);
 
-		try {
-			await db
-				.update(tables.organizationBackup)
-				.set({
-					status: BackupStatus.ERROR,
-					processId: null,
-					lastError: error.message,
-					lastErrorAt: new Date(),
-				})
-				.where(eq(tables.organizationBackup.organizationId, organizationId));
-		} catch (dbError) {
-			logger.error("Failed to update backup status on error", {
-				organizationId,
-				error: dbError instanceof Error ? dbError.message : String(dbError),
-			});
-		}
-	});
+				try {
+					await db
+						.update(tables.organizationBackup)
+						.set({
+							status: BackupStatus.ERROR,
+							processId: null,
+							lastError: error.message,
+							lastErrorAt: new Date(),
+						})
+						.where(
+							eq(tables.organizationBackup.organizationId, organizationId),
+						);
+				} catch (dbError) {
+					logger.error("Failed to update backup status on error", {
+						organizationId,
+						error: dbError instanceof Error ? dbError.message : String(dbError),
+					});
+				}
+			})(),
+	);
 
 	runningProcesses.set(organizationId, litestreamProcess);
 

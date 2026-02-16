@@ -115,7 +115,9 @@ function AuthSettingsPanel({
 						min={60}
 						max={86400}
 						value={accessTokenExpiry}
-						onChange={(e) => setAccessTokenExpiry(e.target.value)}
+						onChange={(e) => {
+							setAccessTokenExpiry(e.target.value);
+						}}
 					/>
 					<p className="text-xs text-muted-foreground">
 						Current: {formatDuration(parseInt(accessTokenExpiry, 10) || 0)}{" "}
@@ -133,7 +135,9 @@ function AuthSettingsPanel({
 						min={3600}
 						max={7776000}
 						value={refreshTokenExpiry}
-						onChange={(e) => setRefreshTokenExpiry(e.target.value)}
+						onChange={(e) => {
+							setRefreshTokenExpiry(e.target.value);
+						}}
 					/>
 					<p className="text-xs text-muted-foreground">
 						Current: {formatDuration(parseInt(refreshTokenExpiry, 10) || 0)}{" "}

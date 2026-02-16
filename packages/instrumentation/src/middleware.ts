@@ -46,7 +46,7 @@ export function createTracingMiddleware(options: TracingMiddlewareOptions) {
 			"http.method": method,
 			"http.url": c.req.url,
 			"http.route": path,
-			"http.user_agent": c.req.header("user-agent") || "",
+			"http.user_agent": c.req.header("user-agent") ?? "",
 			"http.remote_addr": getClientIp(c),
 		};
 
@@ -56,12 +56,12 @@ export function createTracingMiddleware(options: TracingMiddlewareOptions) {
 		}
 
 		// Check for error-indicating headers or patterns
-		const ua = (c.req.header("user-agent") || "").toLowerCase();
+		const ua = (c.req.header("user-agent") ?? "").toLowerCase();
 		if (/error|test/.test(ua)) {
 			attributes["sampling.likely_error"] = true;
 		}
 
-		return await tracer.startActiveSpan(
+		await tracer.startActiveSpan(
 			spanName,
 			{
 				kind: SpanKind.SERVER,

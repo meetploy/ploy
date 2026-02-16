@@ -20,8 +20,8 @@ async function startServer() {
 
 	// Initialize tracing for API service
 	try {
-		sdk = await initializeInstrumentation({
-			serviceName: process.env.OTEL_SERVICE_NAME || "ploy-api",
+		sdk = initializeInstrumentation({
+			serviceName: process.env.OTEL_SERVICE_NAME ?? "ploy-api",
 			projectId: process.env.GOOGLE_CLOUD_PROJECT,
 		});
 	} catch (error) {
@@ -109,8 +109,8 @@ const gracefulShutdown = async (signal: string, server: ServerType) => {
 // Start the server
 startServer()
 	.then((server) => {
-		process.on("SIGTERM", () => gracefulShutdown("SIGTERM", server));
-		process.on("SIGINT", () => gracefulShutdown("SIGINT", server));
+		process.on("SIGTERM", () => void gracefulShutdown("SIGTERM", server));
+		process.on("SIGINT", () => void gracefulShutdown("SIGINT", server));
 
 		process.on("uncaughtException", (error) => {
 			logger.error("Uncaught exception", error);
@@ -122,7 +122,7 @@ startServer()
 			process.exit(1);
 		});
 	})
-	.catch((error) => {
+	.catch((error: unknown) => {
 		logger.error(
 			"Failed to start server",
 			error instanceof Error ? error : new Error(String(error)),

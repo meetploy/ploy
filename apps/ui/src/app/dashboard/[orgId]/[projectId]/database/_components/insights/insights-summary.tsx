@@ -80,7 +80,9 @@ export function InsightsSummary({ orgId, databaseId }: InsightsSummaryProps) {
 				<div className="flex items-center gap-2">
 					<Select
 						value={timeRange}
-						onValueChange={(v) => setTimeRange(v as TimeRange)}
+						onValueChange={(v) => {
+							setTimeRange(v as TimeRange);
+						}}
 					>
 						<SelectTrigger className="w-[140px]">
 							<SelectValue />

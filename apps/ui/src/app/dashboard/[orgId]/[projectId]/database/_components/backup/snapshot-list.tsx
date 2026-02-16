@@ -274,7 +274,13 @@ export function SnapshotList({
 
 					<AlertDialogFooter>
 						{restoreState === "completed" || restoreState === "failed" ? (
-							<Button onClick={() => handleDialogClose(false)}>Close</Button>
+							<Button
+								onClick={() => {
+									handleDialogClose(false);
+								}}
+							>
+								Close
+							</Button>
 						) : (
 							<>
 								<AlertDialogCancel disabled={isProcessing}>

@@ -1,12 +1,21 @@
 import { spawn } from "child_process";
 
-import { addLogEntry } from "@/utils/add-log-entry.js";
-import { getIsShuttingDown } from "@/worker.js";
+import { addLogEntry as _addLogEntry } from "@/utils/add-log-entry.js";
+import { getIsShuttingDown as _getIsShuttingDown } from "@/worker.js";
 
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { ChildProcess } from "child_process";
+
+const addLogEntry = _addLogEntry as (
+	deploymentId: string,
+	level: BuildLogLevel,
+	message: string,
+	command?: string,
+) => void;
+
+const getIsShuttingDown = _getIsShuttingDown as () => boolean;
 
 // Git outputs many informational messages to stderr that are not actual errors
 // These patterns match git stderr messages that should be logged as INFO
@@ -77,14 +86,14 @@ function getStderrLogLevel(
 	return BuildLogLevel.ERROR;
 }
 
-interface ExecStreamOptions {
+export interface ExecStreamOptions {
 	cwd?: string;
 	env?: NodeJS.ProcessEnv;
 	deploymentId?: string;
 	command?: string;
 }
 
-interface ExecStreamResult {
+export interface ExecStreamResult {
 	stdout: string;
 	stderr: string;
 	exitCode: number;
@@ -137,7 +146,7 @@ export async function execStream(
 		let stdout = "";
 		let stderr = "";
 
-		child.stdout?.on("data", (data: Buffer) => {
+		child.stdout.on("data", (data: Buffer) => {
 			const text = data.toString();
 			stdout += text;
 
@@ -153,7 +162,7 @@ export async function execStream(
 			}
 		});
 
-		child.stderr?.on("data", (data: Buffer) => {
+		child.stderr.on("data", (data: Buffer) => {
 			const text = data.toString();
 			stderr += text;
 
@@ -187,7 +196,7 @@ export async function execStream(
 			resolve({
 				stdout,
 				stderr,
-				exitCode: code || 0,
+				exitCode: code ?? 0,
 				isShutdown,
 			});
 		});

@@ -190,7 +190,9 @@ export function DashboardContent({
 		{
 			icon: Plus,
 			label: "Create Deployment",
-			onClick: () => setIsCreateDeploymentOpen(true),
+			onClick: () => {
+				setIsCreateDeploymentOpen(true);
+			},
 		},
 		...(fullDeploymentUrl
 			? [
@@ -248,7 +250,9 @@ export function DashboardContent({
 				<div className="flex items-center gap-3">
 					<Button
 						variant="outline"
-						onClick={() => setIsCreateDeploymentOpen(true)}
+						onClick={() => {
+							setIsCreateDeploymentOpen(true);
+						}}
 					>
 						<Plus className="h-4 w-4 mr-2" />
 						Create Deployment

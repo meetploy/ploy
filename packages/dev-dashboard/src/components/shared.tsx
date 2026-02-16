@@ -54,11 +54,7 @@ export function MetricCard({
 			</CardHeader>
 			<CardContent>
 				<div className="text-2xl font-bold">
-					{isLoading ? (
-						<Loader2 className="h-5 w-5 animate-spin" />
-					) : (
-						value
-					)}
+					{isLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : value}
 				</div>
 			</CardContent>
 		</Card>

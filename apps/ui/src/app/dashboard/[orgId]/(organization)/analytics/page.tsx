@@ -148,7 +148,9 @@ export default function OrgAnalyticsPage({
 					</Button>
 					<Select
 						value={timeRange}
-						onValueChange={(v) => setTimeRange(v as TimeRange)}
+						onValueChange={(v) => {
+							setTimeRange(v as TimeRange);
+						}}
 					>
 						<SelectTrigger className="w-[140px]">
 							<SelectValue />

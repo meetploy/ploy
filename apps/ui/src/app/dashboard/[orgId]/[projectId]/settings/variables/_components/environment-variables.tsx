@@ -358,7 +358,9 @@ export function EnvironmentVariablesSettings({
 							<Button
 								variant="outline"
 								size="sm"
-								onClick={() => handleOpenDialog(variable)}
+								onClick={() => {
+									handleOpenDialog(variable);
+								}}
 							>
 								Edit
 							</Button>
@@ -380,7 +382,12 @@ export function EnvironmentVariablesSettings({
 		<div className="space-y-6">
 			<div className="space-y-4">
 				<div className="flex items-center justify-between">
-					<Button size="sm" onClick={() => handleOpenDialog()}>
+					<Button
+						size="sm"
+						onClick={() => {
+							handleOpenDialog();
+						}}
+					>
 						<Plus className="mr-2 h-4 w-4" />
 						Add Variable
 					</Button>
@@ -405,7 +412,9 @@ export function EnvironmentVariablesSettings({
 									<Input
 										id="key"
 										value={newKey}
-										onChange={(e) => setNewKey(e.target.value.toUpperCase())}
+										onChange={(e) => {
+											setNewKey(e.target.value.toUpperCase());
+										}}
 										placeholder="DATABASE_URL"
 										required={!editingVariable}
 									/>
@@ -420,7 +429,9 @@ export function EnvironmentVariablesSettings({
 										id="value"
 										type="text"
 										value={newValue}
-										onChange={(e) => setNewValue(e.target.value)}
+										onChange={(e) => {
+											setNewValue(e.target.value);
+										}}
 										placeholder="postgres://..."
 										required={!editingVariable}
 									/>
@@ -435,9 +446,9 @@ export function EnvironmentVariablesSettings({
 										id="secret"
 										checked={newKind === "secret"}
 										disabled={editingVariable?.kind === "secret"}
-										onCheckedChange={(checked) =>
-											setNewKind(checked ? "secret" : "plaintext")
-										}
+										onCheckedChange={(checked) => {
+											setNewKind(checked ? "secret" : "plaintext");
+										}}
 									/>
 									<Label
 										htmlFor="secret"
@@ -493,9 +504,9 @@ export function EnvironmentVariablesSettings({
 											<Input
 												id="key"
 												value={newKey}
-												onChange={(e) =>
-													setNewKey(e.target.value.toUpperCase())
-												}
+												onChange={(e) => {
+													setNewKey(e.target.value.toUpperCase());
+												}}
 												placeholder="DATABASE_URL"
 												required
 											/>
@@ -510,7 +521,9 @@ export function EnvironmentVariablesSettings({
 												id="value"
 												type="text"
 												value={newValue}
-												onChange={(e) => setNewValue(e.target.value)}
+												onChange={(e) => {
+													setNewValue(e.target.value);
+												}}
 												placeholder="postgres://..."
 												required
 											/>
@@ -519,9 +532,9 @@ export function EnvironmentVariablesSettings({
 											<Checkbox
 												id="secret"
 												checked={newKind === "secret"}
-												onCheckedChange={(checked) =>
-													setNewKind(checked ? "secret" : "plaintext")
-												}
+												onCheckedChange={(checked) => {
+													setNewKind(checked ? "secret" : "plaintext");
+												}}
 											/>
 											<Label
 												htmlFor="secret"
@@ -556,7 +569,9 @@ export function EnvironmentVariablesSettings({
 											<Textarea
 												id="bulkPaste"
 												value={bulkPasteValue}
-												onChange={(e) => setBulkPasteValue(e.target.value)}
+												onChange={(e) => {
+													setBulkPasteValue(e.target.value);
+												}}
 												placeholder={`NEXT_PUBLIC_TEST_ENV_VAR=public-var
 TEST_ENV_VAR=private-var
 
@@ -573,9 +588,9 @@ ANOTHER_VAR=123`}
 											<Checkbox
 												id="bulkSecret"
 												checked={newKind === "secret"}
-												onCheckedChange={(checked) =>
-													setNewKind(checked ? "secret" : "plaintext")
-												}
+												onCheckedChange={(checked) => {
+													setNewKind(checked ? "secret" : "plaintext");
+												}}
 											/>
 											<Label
 												htmlFor="bulkSecret"
