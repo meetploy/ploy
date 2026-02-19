@@ -11,7 +11,7 @@ describe("state-simple emulator", () => {
 	let emulatorProcess: ChildProcess | null = null;
 
 	async function startEmulator(): Promise<void> {
-		return await new Promise((resolve, reject) => {
+		await new Promise((resolve, reject) => {
 			const projectDir = import.meta.dirname;
 
 			// Clean up any existing .ploy data
@@ -46,7 +46,7 @@ describe("state-simple emulator", () => {
 				process.stdout.write(`[emulator stdout] ${output}`);
 				if (!started && output.includes("Emulator running")) {
 					started = true;
-					setTimeout(() => resolve(), 500);
+					setTimeout(() => resolve(undefined), 500);
 				}
 			});
 
@@ -56,7 +56,7 @@ describe("state-simple emulator", () => {
 				process.stderr.write(`[emulator stderr] ${output}`);
 				if (!started && output.includes("Emulator running")) {
 					started = true;
-					setTimeout(() => resolve(), 500);
+					setTimeout(() => resolve(undefined), 500);
 				}
 			});
 
