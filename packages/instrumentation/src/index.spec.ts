@@ -24,10 +24,12 @@ vi.mock("@opentelemetry/sdk-node", () => ({
 }));
 
 vi.mock("@google-cloud/opentelemetry-cloud-trace-exporter", () => ({
+	// eslint-disable-next-line @typescript-eslint/no-extraneous-class
 	TraceExporter: class MockTraceExporter {},
 }));
 
 vi.mock("@google-cloud/opentelemetry-cloud-trace-propagator", () => ({
+	// eslint-disable-next-line @typescript-eslint/no-extraneous-class
 	CloudPropagator: class MockCloudPropagator {},
 }));
 
@@ -52,7 +54,7 @@ describe("HeaderBasedForceSampler", () => {
 		delete process.env.GOOGLE_CLOUD_PROJECT;
 	});
 
-	it("should initialize instrumentation successfully", async () => {
+	it("should initialize instrumentation successfully", () => {
 		const sdk = initializeInstrumentation({
 			serviceName: "test-service",
 			projectId: "test-project",
@@ -61,7 +63,7 @@ describe("HeaderBasedForceSampler", () => {
 		expect(sdk).toBeDefined();
 	});
 
-	it("should force sampling when x-force-trace header is present with value 'true'", async () => {
+	it("should force sampling when x-force-trace header is present with value 'true'", () => {
 		// Set up a low sampling rate to ensure normal requests wouldn't be sampled
 		process.env.OTEL_SAMPLE_RATE = "0";
 
@@ -75,7 +77,7 @@ describe("HeaderBasedForceSampler", () => {
 		expect(sdk).toBeDefined();
 	});
 
-	it("should force sampling when x-force-trace header is present with value '1'", async () => {
+	it("should force sampling when x-force-trace header is present with value '1'", () => {
 		process.env.OTEL_SAMPLE_RATE = "0";
 
 		const sdk = initializeInstrumentation({
@@ -86,7 +88,7 @@ describe("HeaderBasedForceSampler", () => {
 		expect(sdk).toBeDefined();
 	});
 
-	it("should not force sampling when x-force-trace header is present with invalid value", async () => {
+	it("should not force sampling when x-force-trace header is present with invalid value", () => {
 		process.env.OTEL_SAMPLE_RATE = "0";
 
 		const sdk = initializeInstrumentation({
@@ -97,7 +99,7 @@ describe("HeaderBasedForceSampler", () => {
 		expect(sdk).toBeDefined();
 	});
 
-	it("should fallback to base sampler when x-force-trace header is not present", async () => {
+	it("should fallback to base sampler when x-force-trace header is not present", () => {
 		process.env.OTEL_SAMPLE_RATE = "1";
 
 		const sdk = initializeInstrumentation({
@@ -108,7 +110,7 @@ describe("HeaderBasedForceSampler", () => {
 		expect(sdk).toBeDefined();
 	});
 
-	it("should use ErrorAwareSampler when OTEL_ERROR_SAMPLE_RATE is different from OTEL_SAMPLE_RATE", async () => {
+	it("should use ErrorAwareSampler when OTEL_ERROR_SAMPLE_RATE is different from OTEL_SAMPLE_RATE", () => {
 		process.env.OTEL_SAMPLE_RATE = "0.1";
 		process.env.OTEL_ERROR_SAMPLE_RATE = "1.0";
 
@@ -120,7 +122,7 @@ describe("HeaderBasedForceSampler", () => {
 		expect(sdk).toBeDefined();
 	});
 
-	it("should use normal sampler when OTEL_ERROR_SAMPLE_RATE is not set", async () => {
+	it("should use normal sampler when OTEL_ERROR_SAMPLE_RATE is not set", () => {
 		process.env.OTEL_SAMPLE_RATE = "0.5";
 
 		const sdk = initializeInstrumentation({
@@ -131,7 +133,7 @@ describe("HeaderBasedForceSampler", () => {
 		expect(sdk).toBeDefined();
 	});
 
-	it("should handle invalid OTEL_ERROR_SAMPLE_RATE gracefully", async () => {
+	it("should handle invalid OTEL_ERROR_SAMPLE_RATE gracefully", () => {
 		process.env.OTEL_SAMPLE_RATE = "0.5";
 		process.env.OTEL_ERROR_SAMPLE_RATE = "invalid";
 

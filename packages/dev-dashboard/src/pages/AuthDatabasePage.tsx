@@ -82,7 +82,9 @@ function AuthSettingsPanel({
 	onUpdate: (settings: Partial<AuthSettings>) => void;
 	isUpdating: boolean;
 }) {
-	const [sessionTokenExpiry, setSessionTokenExpiry] = useState(settings.sessionTokenExpiry.toString());
+	const [sessionTokenExpiry, setSessionTokenExpiry] = useState(
+		settings.sessionTokenExpiry.toString(),
+	);
 	const [allowSignups, setAllowSignups] = useState(settings.allowSignups);
 	const [requireEmailVerification, setRequireEmailVerification] = useState(
 		settings.requireEmailVerification,
@@ -107,7 +109,9 @@ function AuthSettingsPanel({
 	return (
 		<div className="space-y-6">
 			<div className="space-y-2">
-				<Label htmlFor="sessionTokenExpiry">Session Token Expiry (seconds)</Label>
+				<Label htmlFor="sessionTokenExpiry">
+					Session Token Expiry (seconds)
+				</Label>
 				<Input
 					id="sessionTokenExpiry"
 					type="number"
@@ -117,8 +121,8 @@ function AuthSettingsPanel({
 					onChange={(e) => setSessionTokenExpiry(e.target.value)}
 				/>
 				<p className="text-xs text-muted-foreground">
-					Current: {formatDuration(parseInt(sessionTokenExpiry, 10) || 0)} (min: 1 hour, max: 90
-					days)
+					Current: {formatDuration(parseInt(sessionTokenExpiry, 10) || 0)} (min:
+					1 hour, max: 90 days)
 				</p>
 			</div>
 
@@ -126,7 +130,9 @@ function AuthSettingsPanel({
 				<div className="flex items-center justify-between">
 					<div className="space-y-0.5">
 						<Label>Allow Signups</Label>
-						<p className="text-sm text-muted-foreground">Allow new users to create accounts</p>
+						<p className="text-sm text-muted-foreground">
+							Allow new users to create accounts
+						</p>
 					</div>
 					<Switch checked={allowSignups} onCheckedChange={setAllowSignups} />
 				</div>
@@ -138,7 +144,10 @@ function AuthSettingsPanel({
 							Users must verify their email before accessing the app
 						</p>
 					</div>
-					<Switch checked={requireEmailVerification} onCheckedChange={setRequireEmailVerification} />
+					<Switch
+						checked={requireEmailVerification}
+						onCheckedChange={setRequireEmailVerification}
+					/>
 				</div>
 
 				<div className="flex items-center justify-between">
@@ -252,15 +261,18 @@ export function AuthDatabasePage() {
 	return (
 		<div className="flex flex-col">
 			<div className="flex-1 space-y-4 pt-6">
-				<h2 className="text-3xl font-bold tracking-tight">Auth: {bindingName}</h2>
+				<h2 className="text-3xl font-bold tracking-tight">
+					Auth: {bindingName}
+				</h2>
 
 				<div className="flex items-start gap-3 rounded-lg border bg-muted/50 p-4">
 					<Info className="h-5 w-5 mt-0.5 text-blue-500 shrink-0" />
 					<div>
 						<p className="font-medium">Ploy Auth Database</p>
 						<p className="text-sm text-muted-foreground">
-							This is the Ploy Auth database containing user accounts and refresh tokens. Password
-							hashes are hidden for security. Only SELECT queries are allowed.
+							This is the Ploy Auth database containing user accounts and
+							refresh tokens. Password hashes are hidden for security. Only
+							SELECT queries are allowed.
 						</p>
 					</div>
 				</div>
@@ -295,7 +307,9 @@ export function AuthDatabasePage() {
 										isUpdating={updateSettingsMutation.isPending}
 									/>
 								) : (
-									<p className="text-muted-foreground">Failed to load settings</p>
+									<p className="text-muted-foreground">
+										Failed to load settings
+									</p>
 								)}
 							</CardContent>
 						</Card>
@@ -341,13 +355,19 @@ export function AuthDatabasePage() {
 								{error && (
 									<Card className="border-destructive/50">
 										<CardContent className="pt-6">
-											<p className="font-mono text-sm text-destructive">{error}</p>
+											<p className="font-mono text-sm text-destructive">
+												{error}
+											</p>
 										</CardContent>
 									</Card>
 								)}
 
 								{result && (
-									<SqlResultsTable results={result.results} meta={result.meta} error={result.error} />
+									<SqlResultsTable
+										results={result.results}
+										meta={result.meta}
+										error={result.error}
+									/>
 								)}
 							</div>
 
@@ -377,7 +397,9 @@ export function AuthDatabasePage() {
 									{tablesQuery.isLoading ? (
 										<p className="text-sm text-muted-foreground">Loading...</p>
 									) : tables.length === 0 ? (
-										<p className="text-sm text-muted-foreground">No tables found</p>
+										<p className="text-sm text-muted-foreground">
+											No tables found
+										</p>
 									) : (
 										<div className="space-y-1">
 											{tables.map((table) => (
@@ -385,7 +407,9 @@ export function AuthDatabasePage() {
 													key={table.name}
 													onClick={() => handleTableSelect(table.name)}
 													className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-muted ${
-														selectedTable === table.name ? "bg-muted font-medium" : ""
+														selectedTable === table.name
+															? "bg-muted font-medium"
+															: ""
 													}`}
 												>
 													<TableIcon className="h-4 w-4 shrink-0" />
@@ -400,8 +424,12 @@ export function AuthDatabasePage() {
 							{/* Table Data */}
 							<Card className="md:col-span-3">
 								<CardHeader>
-									<CardTitle>{selectedTable ? selectedTable : "Select a Table"}</CardTitle>
-									{selectedTable && <CardDescription>{total} total rows</CardDescription>}
+									<CardTitle>
+										{selectedTable ? selectedTable : "Select a Table"}
+									</CardTitle>
+									{selectedTable && (
+										<CardDescription>{total} total rows</CardDescription>
+									)}
 								</CardHeader>
 								<CardContent>
 									{!selectedTable ? (
@@ -413,7 +441,9 @@ export function AuthDatabasePage() {
 											<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
 										</div>
 									) : tableData.length === 0 ? (
-										<p className="py-8 text-center text-muted-foreground">No data in this table</p>
+										<p className="py-8 text-center text-muted-foreground">
+											No data in this table
+										</p>
 									) : (
 										<div className="space-y-4">
 											<div className="overflow-x-auto rounded-md border">
@@ -431,7 +461,10 @@ export function AuthDatabasePage() {
 														{tableData.map((row, idx) => (
 															<TableRow key={idx}>
 																{columns.map((col) => (
-																	<TableCell key={col} className="font-mono text-sm">
+																	<TableCell
+																		key={col}
+																		className="font-mono text-sm"
+																	>
 																		{formatCellValue(row[col])}
 																	</TableCell>
 																))}
@@ -444,14 +477,17 @@ export function AuthDatabasePage() {
 											{/* Pagination */}
 											<div className="flex items-center justify-between">
 												<span className="text-sm text-muted-foreground">
-													Showing {offset + 1} - {Math.min(offset + limit, total)} of {total}
+													Showing {offset + 1} -{" "}
+													{Math.min(offset + limit, total)} of {total}
 												</span>
 												<div className="flex gap-2">
 													<Button
 														variant="outline"
 														size="sm"
 														disabled={offset === 0}
-														onClick={() => setOffset(Math.max(0, offset - limit))}
+														onClick={() =>
+															setOffset(Math.max(0, offset - limit))
+														}
 													>
 														<ChevronLeft className="mr-1 h-4 w-4" />
 														Previous

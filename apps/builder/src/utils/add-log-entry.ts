@@ -17,7 +17,7 @@ export function addLogEntry(
 		message: { message },
 		command,
 		createdAt: new Date().toISOString(),
-	}).catch((error) => {
+	}).catch((error: unknown) => {
 		logger.error(
 			"Failed to publish log entry to queue",
 			error instanceof Error ? error : new Error(String(error)),

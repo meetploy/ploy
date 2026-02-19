@@ -131,7 +131,9 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 			setIsScrolled(window.scrollY > 50);
 		};
 		window.addEventListener("scroll", handleScroll);
-		return () => window.removeEventListener("scroll", handleScroll);
+		return () => {
+			window.removeEventListener("scroll", handleScroll);
+		};
 	}, []);
 
 	return (
@@ -163,7 +165,9 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 							</Link>
 
 							<button
-								onClick={() => setMenuState(!menuState)}
+								onClick={() => {
+									setMenuState(!menuState);
+								}}
 								aria-label={menuState ? "Close Menu" : "Open Menu"}
 								className="relative z-20 -m-2.5 -mr-4 block cursor-pointer p-2.5 lg:hidden"
 							>

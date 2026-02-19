@@ -121,7 +121,9 @@ export function AccountClient() {
 								<Input
 									id="name"
 									value={name}
-									onChange={(e) => setName(e.target.value)}
+									onChange={(e) => {
+										setName(e.target.value);
+									}}
 								/>
 							</div>
 							<div className="space-y-2">
@@ -129,7 +131,9 @@ export function AccountClient() {
 								<Input
 									id="email"
 									value={email}
-									onChange={(e) => setEmail(e.target.value)}
+									onChange={(e) => {
+										setEmail(e.target.value);
+									}}
 								/>
 							</div>
 						</CardContent>

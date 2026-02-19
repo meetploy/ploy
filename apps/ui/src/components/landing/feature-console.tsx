@@ -477,7 +477,9 @@ export function FeatureConsole({ autoLoop = false }: FeatureConsoleProps) {
 						<div key={tab.key} className="relative">
 							<TabButton
 								active={index === activeIndex}
-								onClick={() => handleTabClick(index)}
+								onClick={() => {
+									handleTabClick(index);
+								}}
 							>
 								{tab.label}
 							</TabButton>
@@ -516,7 +518,9 @@ export function FeatureConsole({ autoLoop = false }: FeatureConsoleProps) {
 					<Button
 						variant={showCode ? "default" : "outline"}
 						size="sm"
-						onClick={() => setShowCode(!showCode)}
+						onClick={() => {
+							setShowCode(!showCode);
+						}}
 					>
 						<Code className="w-4 h-4 mr-1.5" /> Code
 					</Button>

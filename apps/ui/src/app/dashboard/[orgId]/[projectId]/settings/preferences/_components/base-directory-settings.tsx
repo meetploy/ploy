@@ -89,7 +89,9 @@ export function BaseDirectorySettings({
 					id="base-directory"
 					type="text"
 					value={baseDirectory}
-					onChange={(e) => setBaseDirectory(e.target.value)}
+					onChange={(e) => {
+						setBaseDirectory(e.target.value);
+					}}
 					placeholder="e.g., apps/web"
 					className="max-w-md"
 				/>
@@ -109,7 +111,9 @@ export function BaseDirectorySettings({
 					id="install-base"
 					type="text"
 					value={installBase}
-					onChange={(e) => setInstallBase(e.target.value)}
+					onChange={(e) => {
+						setInstallBase(e.target.value);
+					}}
 					placeholder="e.g., apps/web"
 					className="max-w-md"
 				/>
@@ -127,7 +131,9 @@ export function BaseDirectorySettings({
 					id="output-directory"
 					type="text"
 					value={outputDirectory}
-					onChange={(e) => setOutputDirectory(e.target.value)}
+					onChange={(e) => {
+						setOutputDirectory(e.target.value);
+					}}
 					placeholder="out"
 					className="max-w-md"
 				/>

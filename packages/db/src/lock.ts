@@ -32,7 +32,7 @@ export async function acquireLock(
 				});
 			} catch (insertError) {
 				const actualError =
-					(insertError as { cause?: unknown })?.cause || insertError;
+					(insertError as { cause?: unknown }).cause ?? insertError;
 				if (hasErrorCode(actualError) && actualError.code === "23505") {
 					throw new Error("LOCK_EXISTS");
 				}

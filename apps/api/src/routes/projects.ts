@@ -734,14 +734,15 @@ projects.openapi(createProject, async (c) => {
 	}
 
 	const body = c.req.valid("json");
-	let {
-		name,
+	const {
+		name: bodyName,
 		organizationId,
 		repositoryId,
 		description,
 		visibility = "public",
 		kind = "static",
 	} = body;
+	let name = bodyName;
 
 	const userOrganization = await db.query.userOrganization.findFirst({
 		where: {

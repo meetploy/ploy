@@ -673,7 +673,7 @@ export default {
 
 		const { projectId, deploymentId, projectKind, environmentVariables, ai } =
 			deployment;
-		let id = `d-${projectId}-${deploymentId}`;
+		const id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
 
 		// Handle Ploy Auth routes (/_ploy/auth/*)
@@ -857,7 +857,7 @@ export default {
 			}
 		}
 
-		let worker = env.loader.get(id, async () => {
+		const worker = env.loader.get(id, async () => {
 			const { modules, hasHandlers } = await loadModulesFromFiles(fsDir, env);
 
 			// The bundled worker.js is now loaded directly
@@ -982,7 +982,7 @@ export default {
 			};
 		});
 
-		let defaultEntrypoint = worker.getEntrypoint();
+		const defaultEntrypoint = worker.getEntrypoint();
 		return await defaultEntrypoint.fetch(event);
 	},
 };

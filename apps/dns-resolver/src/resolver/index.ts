@@ -22,11 +22,11 @@ import {
 import type { DnsPacket, DnsAnswer as Dns2Answer } from "dns2";
 
 // Get configured domain (from CUSTOM_DOMAIN env var)
-const CUSTOM_DOMAIN = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+const CUSTOM_DOMAIN = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 
 // DNS resolver IP addresses - all NS hostnames resolve to these
-const DNS_RESOLVER_IPV4 = process.env.DNS_RESOLVER_IPV4 || "127.0.0.1";
-const DNS_RESOLVER_IPV6 = process.env.DNS_RESOLVER_IPV6 || "::1";
+const DNS_RESOLVER_IPV4 = process.env.DNS_RESOLVER_IPV4 ?? "127.0.0.1";
+const DNS_RESOLVER_IPV6 = process.env.DNS_RESOLVER_IPV6 ?? "::1";
 
 // Check if query is for a Ploy nameserver hostname (e.g., ada.ns.ploy.io)
 function isPloyNameserverQuery(name: string): boolean {
@@ -78,7 +78,7 @@ export async function resolveDnsQuery(
 			apexDomain = testApex;
 			orgDomainId = orgDomain.id;
 			subdomain = i === 0 ? "@" : parts.slice(0, i).join(".");
-			assignedNameservers = orgDomain.assignedNameservers || null;
+			assignedNameservers = orgDomain.assignedNameservers ?? null;
 
 			// If traffic arrives but domain is not yet verified, trigger auto-verification
 			if (!orgDomain.nsVerified) {

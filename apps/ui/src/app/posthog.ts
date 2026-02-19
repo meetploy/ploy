@@ -9,7 +9,7 @@ export default function PostHogClient() {
 		return null;
 	}
 
-	const posthogClient = new PostHog(config.posthogKey!, {
+	const posthogClient = new PostHog(config.posthogKey, {
 		host: config.posthogHost,
 		flushAt: 1,
 		flushInterval: 0,

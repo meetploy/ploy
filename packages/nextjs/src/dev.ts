@@ -69,10 +69,24 @@ async function findAndImportHandlers(): Promise<{
 				// File exists, try to import it
 				// Use file:// URL for cross-platform compatibility
 				const fileUrl = `file://${fullPath}`;
-				const module = await import(fileUrl);
-				const handlers = module.default || module;
+				const module = (await import(fileUrl)) as Record<string, unknown>;
+				const handlers = (module.default ?? module) as {
+					message?: (
+						event: unknown,
+						env: unknown,
+						ctx: unknown,
+					) => Promise<void>;
+					workflows?: Record<
+						string,
+						(context: {
+							input: unknown;
+							step: unknown;
+							env: unknown;
+						}) => Promise<unknown>
+					>;
+				};
 
-				if (handlers && (handlers.message || handlers.workflows)) {
+				if (handlers && (handlers.message ?? handlers.workflows)) {
 					// eslint-disable-next-line no-console
 					console.log(`[Ploy] Loaded handlers from ${handlerPath}`);
 					return handlers;
@@ -304,7 +318,7 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 		): Promise<D1Result<T>[]> {
 			const stmts = statements.map((s) => {
 				const data = (s as { __db_data?: unknown }).__db_data;
-				return data || s;
+				return data ?? s;
 			});
 			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
@@ -390,7 +404,7 @@ function createDevQueue(queueName: string, apiUrl: string): QueueBinding {
 				error?: string;
 			};
 			if (!result.success) {
-				throw new Error(result.error || "Queue send failed");
+				throw new Error(result.error ?? "Queue send failed");
 			}
 			return { messageId: result.messageId! };
 		},
@@ -415,7 +429,7 @@ function createDevQueue(queueName: string, apiUrl: string): QueueBinding {
 				error?: string;
 			};
 			if (!result.success) {
-				throw new Error(result.error || "Queue batch send failed");
+				throw new Error(result.error ?? "Queue batch send failed");
 			}
 			return { messageIds: result.messageIds! };
 		},
@@ -446,7 +460,7 @@ function createDevWorkflow(
 				error?: string;
 			};
 			if (!result.success) {
-				throw new Error(result.error || "Workflow trigger failed");
+				throw new Error(result.error ?? "Workflow trigger failed");
 			}
 
 			// Dispatch the workflow execution to the handler URL (fire and forget)
@@ -488,7 +502,7 @@ function createDevWorkflow(
 				error?: string;
 			};
 			if (!result.success) {
-				throw new Error(result.error || "Workflow status failed");
+				throw new Error(result.error ?? "Workflow status failed");
 			}
 			const exec = result.execution!;
 			return {
@@ -513,7 +527,7 @@ function createDevWorkflow(
 				error?: string;
 			};
 			if (!result.success) {
-				throw new Error(result.error || "Workflow cancel failed");
+				throw new Error(result.error ?? "Workflow cancel failed");
 			}
 		},
 	};
@@ -576,7 +590,11 @@ async function parseBindingsFromConfig(
 		};
 	} catch (error) {
 		// File not found or parse error - return empty bindings
-		if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+		if (
+			error instanceof Error &&
+			"code" in error &&
+			(error as NodeJS.ErrnoException).code === "ENOENT"
+		) {
 			return { db: {}, queue: {}, workflow: {} };
 		}
 		// eslint-disable-next-line no-console
@@ -630,10 +648,10 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	(globalThis as Record<string, unknown>).__PLOY_DEV_INITIALIZED__ = true;
 
 	const apiUrl =
-		config?.apiUrl ||
-		process.env.PLOY_MOCK_SERVER_URL ||
+		config?.apiUrl ??
+		process.env.PLOY_MOCK_SERVER_URL ??
 		"http://localhost:4003";
-	const configPath = config?.configPath || "./ploy.yaml";
+	const configPath = config?.configPath ?? "./ploy.yaml";
 
 	// Get bindings from config or ploy.yaml
 	let bindings: {
@@ -729,7 +747,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 			// Start queue processor if queue bindings exist
 			if (hasQueueBindings && handlers.message) {
-				startQueueProcessor(bindings!.queue!, apiUrl, handlerUrl);
+				startQueueProcessor(bindings.queue!, apiUrl, handlerUrl);
 
 				// Set up cleanup on process exit
 				const cleanup = () => {

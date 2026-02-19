@@ -546,7 +546,9 @@ export function DatabaseDemo() {
 					<CardContent className="space-y-4">
 						<Textarea
 							value={query}
-							onChange={(e) => setQuery(e.target.value)}
+							onChange={(e) => {
+								setQuery(e.target.value);
+							}}
 							placeholder="SELECT * FROM users LIMIT 10;"
 							className="min-h-[120px] font-mono text-sm"
 						/>
@@ -612,7 +614,9 @@ export function DatabaseDemo() {
 								{tables.map((table) => (
 									<button
 										key={table.name}
-										onClick={() => setSelectedTable(table.name)}
+										onClick={() => {
+											setSelectedTable(table.name);
+										}}
 										className={`flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-muted ${
 											selectedTable === table.name ? "bg-muted font-medium" : ""
 										}`}
@@ -1113,7 +1117,9 @@ export function AIDemo() {
 				<CardContent className="space-y-4">
 					<Textarea
 						value={prompt}
-						onChange={(e) => setPrompt(e.target.value)}
+						onChange={(e) => {
+							setPrompt(e.target.value);
+						}}
 						placeholder="e.g., Show me the top 10 users by order count, including their email and total orders"
 						className="min-h-[100px]"
 					/>

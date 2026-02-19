@@ -66,7 +66,7 @@ export function SignUpForm({
 
 	return (
 		<div
-			className={`${styles.container} ${className || ""}`.trim()}
+			className={`${styles.container} ${className ?? ""}`.trim()}
 			{...(theme !== "auto" ? { "data-ploy-theme": theme } : {})}
 		>
 			<div className={styles.card}>
@@ -77,7 +77,12 @@ export function SignUpForm({
 					</p>
 				</div>
 
-				<form className={styles.form} onSubmit={handleSubmit}>
+				<form
+					className={styles.form}
+					onSubmit={(e) => {
+						void handleSubmit(e);
+					}}
+				>
 					<div className={styles.field}>
 						<label htmlFor="ploy-signup-email" className={styles.label}>
 							Email address
@@ -86,7 +91,9 @@ export function SignUpForm({
 							type="email"
 							id="ploy-signup-email"
 							value={email}
-							onChange={(e) => setEmail(e.target.value)}
+							onChange={(e) => {
+								setEmail(e.target.value);
+							}}
 							required
 							autoComplete="email"
 							disabled={isSubmitting}
@@ -102,7 +109,9 @@ export function SignUpForm({
 							type="password"
 							id="ploy-signup-password"
 							value={password}
-							onChange={(e) => setPassword(e.target.value)}
+							onChange={(e) => {
+								setPassword(e.target.value);
+							}}
 							required
 							autoComplete="new-password"
 							disabled={isSubmitting}
@@ -124,7 +133,9 @@ export function SignUpForm({
 								id={`ploy-signup-${field}`}
 								type="text"
 								value={metadata[field] || ""}
-								onChange={(e) => handleMetadataChange(field, e.target.value)}
+								onChange={(e) => {
+									handleMetadataChange(field, e.target.value);
+								}}
 								disabled={isSubmitting}
 								className={styles.input}
 							/>

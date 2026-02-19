@@ -91,7 +91,7 @@ export function formatUnifiedLogMessage(
 	}
 
 	// Primary: use .message if available
-	if (logMessage.message !== undefined && logMessage.message !== null) {
+	if (logMessage.message !== undefined) {
 		return logMessage.message;
 	}
 

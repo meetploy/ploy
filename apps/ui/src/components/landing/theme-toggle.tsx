@@ -53,7 +53,9 @@ export function ThemeToggle({ className }: ThemeToggleProps) {
 					: "bg-white border border-zinc-200",
 				className,
 			)}
-			onClick={() => setTheme(isDark ? "light" : "dark")}
+			onClick={() => {
+				setTheme(isDark ? "light" : "dark");
+			}}
 			role="button"
 			tabIndex={0}
 		>

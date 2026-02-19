@@ -83,7 +83,7 @@ const GlowingEffect = memo(
 
 					const currentAngle =
 						parseFloat(element.style.getPropertyValue("--start")) || 0;
-					let targetAngle =
+					const targetAngle =
 						(180 * Math.atan2(mouseY - center[1], mouseX - center[0])) /
 							Math.PI +
 						90;
@@ -108,8 +108,12 @@ const GlowingEffect = memo(
 				return;
 			}
 
-			const handleScroll = () => handleMove();
-			const handlePointerMove = (e: PointerEvent) => handleMove(e);
+			const handleScroll = () => {
+				handleMove();
+			};
+			const handlePointerMove = (e: PointerEvent) => {
+				handleMove(e);
+			};
 
 			window.addEventListener("scroll", handleScroll, { passive: true });
 			document.body.addEventListener("pointermove", handlePointerMove, {

@@ -280,7 +280,7 @@ function createCallbackServer(
 					</html>
 				`);
 				server?.close();
-				reject(err);
+				reject(err instanceof Error ? err : new Error(String(err)));
 			}
 		});
 

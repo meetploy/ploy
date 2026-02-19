@@ -217,7 +217,9 @@ export default function OrgDeploymentsPage() {
 							<select
 								id="project-filter"
 								value={projectIdFilter || ""}
-								onChange={(e) => handleProjectFilterChange(e.target.value)}
+								onChange={(e) => {
+									handleProjectFilterChange(e.target.value);
+								}}
 								className="rounded-md border border-input bg-background px-3 py-2 text-sm"
 							>
 								<option value="">All projects</option>

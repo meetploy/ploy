@@ -193,7 +193,9 @@ export default function DeploymentsPage() {
 							<Button
 								variant="outline"
 								size="sm"
-								onClick={() => setRollbackConfirmId(null)}
+								onClick={() => {
+									setRollbackConfirmId(null);
+								}}
 								disabled={rollingBackDeployments.has(rollbackConfirmId)}
 							>
 								Cancel
@@ -239,7 +241,9 @@ export default function DeploymentsPage() {
 							</button>
 							<select
 								value={selectedBranch}
-								onChange={(e) => setSelectedBranch(e.target.value)}
+								onChange={(e) => {
+									setSelectedBranch(e.target.value);
+								}}
 								className="sr-only"
 							>
 								<option value="">All branches</option>
@@ -251,7 +255,12 @@ export default function DeploymentsPage() {
 							</select>
 						</div>
 					)}
-					<Button size="sm" onClick={() => setIsCreateDeploymentOpen(true)}>
+					<Button
+						size="sm"
+						onClick={() => {
+							setIsCreateDeploymentOpen(true);
+						}}
+					>
 						<Plus className="h-4 w-4 mr-1" />
 						Create Deployment
 					</Button>
@@ -288,7 +297,9 @@ export default function DeploymentsPage() {
 								canRetry={canRetry}
 								canRollback={canRollback && !isCurrent}
 								onRetry={handleRetry}
-								onRollback={(id) => setRollbackConfirmId(id)}
+								onRollback={(id) => {
+									setRollbackConfirmId(id);
+								}}
 							/>
 						);
 					})}

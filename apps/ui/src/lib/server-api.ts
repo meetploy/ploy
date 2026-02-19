@@ -12,7 +12,7 @@ export async function createServerApiClient() {
 
 	const key = "better-auth.session_token";
 	// Get session cookie for authentication
-	const sessionCookie = cookieStore.get(`${key}`);
+	const sessionCookie = cookieStore.get(key);
 	const secureSessionCookie = cookieStore.get(`__Secure-${key}`);
 
 	return createFetchClient<paths>({

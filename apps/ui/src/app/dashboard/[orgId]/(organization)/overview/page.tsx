@@ -271,7 +271,9 @@ export default function OrganizationOverview() {
 												project.deploymentUrl) && (
 												<div
 													className="text-sm text-muted-foreground truncate hover:text-foreground transition-colors"
-													onClick={(e) => e.stopPropagation()}
+													onClick={(e) => {
+														e.stopPropagation();
+													}}
 												>
 													{project.defaultBranchCustomDomain ||
 														`${project.deploymentUrl}.${config.customDomain}`}
@@ -287,7 +289,9 @@ export default function OrganizationOverview() {
 							rounded="2xl"
 							shadow="lg"
 							className="p-5 flex flex-col h-full min-h-[180px] group cursor-pointer hover:border-gray-300 dark:hover:border-white/[0.15] transition-all duration-200 border-dashed"
-							onClick={() => setIsNewProjectDialogOpen(true)}
+							onClick={() => {
+								setIsNewProjectDialogOpen(true);
+							}}
 						>
 							<div className="flex items-start gap-4">
 								<div className="w-10 h-10 rounded-xl bg-gray-100 dark:bg-white/[0.06] flex items-center justify-center flex-shrink-0 group-hover:scale-105 transition-transform duration-200">

@@ -2,6 +2,8 @@
  * HTTP Router with pattern matching and validation.
  */
 
+import { z } from "zod";
+
 import type {
 	RouteDefinition,
 	RouteContext,
@@ -72,7 +74,7 @@ function parseQuery(searchParams: URLSearchParams): Record<string, string> {
  */
 function createResponseHelpers() {
 	return {
-		json: <T>(data: T, status = 200): Response => {
+		json: (data: unknown, status = 200): Response => {
 			return new Response(JSON.stringify(data), {
 				status,
 				headers: { "Content-Type": "application/json" },
@@ -176,14 +178,14 @@ export class Router<TEnv, TState> {
 		state: TState,
 		finalHandler: () => Promise<Response>,
 	): Promise<Response> {
-		let currentState = state as Record<string, unknown>;
+		const currentState = state as Record<string, unknown>;
 
 		const middlewareCtx: MiddlewareContext<TEnv, TState> = {
 			request,
 			env,
 			state: state,
 			ctx: executionCtx,
-			set: <K extends string, V>(key: K, value: V) => {
+			set: (key: string, value: unknown) => {
 				currentState[key] = value;
 			},
 		};
@@ -225,7 +227,10 @@ export class Router<TEnv, TState> {
 			const result = config.params.safeParse(rawParams);
 			if (!result.success) {
 				return helpers.json(
-					{ error: "Invalid path parameters", details: result.error.flatten() },
+					{
+						error: "Invalid path parameters",
+						details: z.treeifyError(result.error),
+					},
 					400,
 				);
 			}
@@ -241,7 +246,7 @@ export class Router<TEnv, TState> {
 				return helpers.json(
 					{
 						error: "Invalid query parameters",
-						details: result.error.flatten(),
+						details: z.treeifyError(result.error),
 					},
 					400,
 				);
@@ -253,11 +258,14 @@ export class Router<TEnv, TState> {
 		let body: unknown;
 		if (config.body && ["POST", "PUT", "PATCH"].includes(route.method)) {
 			try {
-				const rawBody = await request.json();
+				const rawBody: unknown = await request.json();
 				const result = config.body.safeParse(rawBody);
 				if (!result.success) {
 					return helpers.json(
-						{ error: "Invalid request body", details: result.error.flatten() },
+						{
+							error: "Invalid request body",
+							details: z.treeifyError(result.error),
+						},
 						400,
 					);
 				}
@@ -288,19 +296,14 @@ export class Router<TEnv, TState> {
 				return result;
 			}
 
-			// Validate response if schema exists
-			if (config.response) {
-				const validationResult = config.response.safeParse(result);
-				if (!validationResult.success) {
-					// eslint-disable-next-line no-console
-					console.error("Response validation failed:", validationResult.error);
-					return helpers.json({ error: "Internal server error" }, 500);
-				}
-				return helpers.json(validationResult.data);
+			// Validate response
+			const validationResult = config.response.safeParse(result);
+			if (!validationResult.success) {
+				// eslint-disable-next-line no-console
+				console.error("Response validation failed:", validationResult.error);
+				return helpers.json({ error: "Internal server error" }, 500);
 			}
-
-			// Return result as JSON
-			return helpers.json(result);
+			return helpers.json(validationResult.data);
 		} catch (error) {
 			// eslint-disable-next-line no-console
 			console.error("Route handler error:", error);

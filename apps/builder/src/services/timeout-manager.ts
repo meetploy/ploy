@@ -93,15 +93,13 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 					deploymentId: deployment.id,
 					branchLockKey,
 				});
-			} catch (error) {
+			} catch (error: unknown) {
 				// Lock may not exist, which is fine, but log unexpected errors at warn level
+				const errorMessage =
+					error instanceof Error ? error.message : String(error);
 				const isLockNotFound =
-					error &&
-					typeof error === "object" &&
-					"message" in error &&
-					typeof (error as any).message === "string" &&
-					((error as any).message.includes("lock not found") ||
-						(error as any).message.includes("does not exist"));
+					errorMessage.includes("lock not found") ||
+					errorMessage.includes("does not exist");
 				if (isLockNotFound) {
 					logger.debug(
 						"Could not release branch lock for timed out deployment (lock not found)",
@@ -128,15 +126,13 @@ export async function checkDeploymentTimeouts(): Promise<void> {
 					deploymentId: deployment.id,
 					deploymentLockKey,
 				});
-			} catch (error) {
+			} catch (error: unknown) {
 				// Lock may not exist, which is fine, but log unexpected errors at warn level
+				const errorMessage =
+					error instanceof Error ? error.message : String(error);
 				const isLockNotFound =
-					error &&
-					typeof error === "object" &&
-					"message" in error &&
-					typeof (error as any).message === "string" &&
-					((error as any).message.includes("lock not found") ||
-						(error as any).message.includes("does not exist"));
+					errorMessage.includes("lock not found") ||
+					errorMessage.includes("does not exist");
 				if (isLockNotFound) {
 					logger.debug(
 						"Could not release deployment lock for timed out deployment (lock not found)",

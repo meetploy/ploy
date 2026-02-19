@@ -9,7 +9,6 @@ import { toast } from "@/components/ui/use-toast";
 
 import { Button, cn } from "@meetploy/storybook";
 
-import type { Language } from "prism-react-renderer";
 import type { CSSProperties } from "react";
 
 const codeExamples = {
@@ -127,7 +126,9 @@ export function CodeExample() {
 							{Object.entries(codeExamples).map(([key, example]) => (
 								<button
 									key={key}
-									onClick={() => setActiveTab(key as keyof typeof codeExamples)}
+									onClick={() => {
+										setActiveTab(key as keyof typeof codeExamples);
+									}}
 									className={`px-3 py-2 text-sm font-medium rounded-md transition-colors ${
 										activeTab === key
 											? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
@@ -163,7 +164,7 @@ export function CodeExample() {
 						<div className="relative bg-white dark:bg-zinc-950">
 							<Highlight
 								code={currentExample.code}
-								language={currentExample.language as Language}
+								language={currentExample.language}
 								theme={
 									mounted && resolvedTheme === "dark"
 										? themes.dracula

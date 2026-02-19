@@ -283,16 +283,18 @@ export default function DomainsPage() {
 										id="domain"
 										placeholder="example.com"
 										value={newDomain}
-										onChange={(e) => setNewDomain(e.target.value)}
+										onChange={(e) => {
+											setNewDomain(e.target.value);
+										}}
 									/>
 								</div>
 								<div className="space-y-2">
 									<Label htmlFor="dns-mode">DNS Management</Label>
 									<Select
 										value={dnsMode}
-										onValueChange={(v) =>
-											setDnsMode(v as "ploy_managed" | "third_party")
-										}
+										onValueChange={(v) => {
+											setDnsMode(v as "ploy_managed" | "third_party");
+										}}
 									>
 										<SelectTrigger>
 											<SelectValue />
@@ -322,7 +324,9 @@ export default function DomainsPage() {
 							<DialogFooter>
 								<Button
 									variant="outline"
-									onClick={() => setIsAddDialogOpen(false)}
+									onClick={() => {
+										setIsAddDialogOpen(false);
+									}}
 								>
 									Cancel
 								</Button>
@@ -396,7 +400,9 @@ export default function DomainsPage() {
 															<Button
 																variant="outline"
 																size="sm"
-																onClick={() => handleVerifyDomain(domain.id)}
+																onClick={() => {
+																	handleVerifyDomain(domain.id);
+																}}
 																disabled={verifyingDomainId === domain.id}
 															>
 																{verifyingDomainId === domain.id ? (
@@ -412,7 +418,9 @@ export default function DomainsPage() {
 															<Button
 																variant="outline"
 																size="sm"
-																onClick={() => handleVerifyNs(domain.id)}
+																onClick={() => {
+																	handleVerifyNs(domain.id);
+																}}
 																disabled={verifyingNsDomainId === domain.id}
 															>
 																{verifyingNsDomainId === domain.id ? (
@@ -437,7 +445,9 @@ export default function DomainsPage() {
 													<Button
 														variant="ghost"
 														size="sm"
-														onClick={() => handleDeleteDomain(domain.id)}
+														onClick={() => {
+															handleDeleteDomain(domain.id);
+														}}
 														disabled={deleteDomainMutation.isPending}
 													>
 														<Trash2 className="h-4 w-4 text-destructive" />

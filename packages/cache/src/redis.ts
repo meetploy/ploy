@@ -10,12 +10,12 @@ export const redisClient = new Redis({
 	password: process.env.REDIS_PASSWORD,
 });
 
-redisClient.on("error", (err) =>
+redisClient.on("error", (err) => {
 	logger.error(
 		"Redis Client Error",
 		err instanceof Error ? err : new Error(String(err)),
-	),
-);
+	);
+});
 
 export const BUILD_LOG_STREAM = "build_log_stream";
 export const BUILD_LOG_CONSUMER_GROUP = "log_processors";

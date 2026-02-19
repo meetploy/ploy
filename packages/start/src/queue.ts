@@ -2,6 +2,8 @@
  * Queue handler builder with typed payloads and validation.
  */
 
+import { z } from "zod";
+
 import type {
 	QueueConfig,
 	QueueDefinition,
@@ -14,7 +16,6 @@ import type {
 	ExecutionContext,
 	MessageHandler,
 } from "@meetploy/types";
-import type { z } from "zod";
 
 /**
  * Build a message handler from registered queue handlers.
@@ -44,7 +45,7 @@ export function buildMessageHandler<TEnv, TState>(
 			// eslint-disable-next-line no-console
 			console.error(
 				`Invalid queue payload for ${event.queueName}:`,
-				parseResult.error.flatten(),
+				z.treeifyError(parseResult.error),
 			);
 			throw new Error(
 				`Queue payload validation failed: ${parseResult.error.message}`,

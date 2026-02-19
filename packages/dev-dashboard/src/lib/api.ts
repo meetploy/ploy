@@ -7,7 +7,10 @@ export interface PloyAuthConfig {
 
 export interface PloyConfig {
 	db?: Record<string, { name: string }>;
-	queue?: Record<string, { name: string; maxAttempts?: number; visibilityTimeoutSeconds?: number }>;
+	queue?: Record<
+		string,
+		{ name: string; maxAttempts?: number; visibilityTimeoutSeconds?: number }
+	>;
 	cache?: Record<string, string>;
 	workflow?: Record<string, { name: string; className: string }>;
 	auth?: PloyAuthConfig;
@@ -104,14 +107,19 @@ export async function fetchConfig(): Promise<PloyConfig> {
 }
 
 // Database APIs
-export async function executeQuery(bindingName: string, query: string): Promise<QueryResult> {
+export async function executeQuery(
+	bindingName: string,
+	query: string,
+): Promise<QueryResult> {
 	return request<QueryResult>(`/api/db/${bindingName}/query`, {
 		method: "POST",
 		body: JSON.stringify({ query }),
 	});
 }
 
-export async function fetchTables(bindingName: string): Promise<{ tables: TableInfo[] }> {
+export async function fetchTables(
+	bindingName: string,
+): Promise<{ tables: TableInfo[] }> {
 	return request<{ tables: TableInfo[] }>(`/api/db/${bindingName}/tables`);
 }
 
@@ -120,11 +128,19 @@ export async function fetchTableData(
 	tableName: string,
 	limit: number,
 	offset: number,
-): Promise<{ data: Record<string, unknown>[]; columns: string[]; total: number }> {
-	return request(`/api/db/${bindingName}/tables/${tableName}?limit=${limit}&offset=${offset}`);
+): Promise<{
+	data: Record<string, unknown>[];
+	columns: string[];
+	total: number;
+}> {
+	return request(
+		`/api/db/${bindingName}/tables/${tableName}?limit=${limit}&offset=${offset}`,
+	);
 }
 
-export async function fetchSchema(bindingName: string): Promise<{ tables: TableSchema[] }> {
+export async function fetchSchema(
+	bindingName: string,
+): Promise<{ tables: TableSchema[] }> {
 	return request<{ tables: TableSchema[] }>(`/api/db/${bindingName}/schema`);
 }
 
@@ -154,15 +170,21 @@ export async function fetchCacheEntries(
 }
 
 // Queue APIs
-export async function fetchQueueMetrics(bindingName: string): Promise<{ metrics: QueueMetrics }> {
-	return request<{ metrics: QueueMetrics }>(`/api/queue/${bindingName}/metrics`);
+export async function fetchQueueMetrics(
+	bindingName: string,
+): Promise<{ metrics: QueueMetrics }> {
+	return request<{ metrics: QueueMetrics }>(
+		`/api/queue/${bindingName}/metrics`,
+	);
 }
 
 export async function fetchQueueMessages(
 	bindingName: string,
 	limit: number = 10,
 ): Promise<{ messages: QueueMessage[] }> {
-	return request<{ messages: QueueMessage[] }>(`/api/queue/${bindingName}/messages?limit=${limit}`);
+	return request<{ messages: QueueMessage[] }>(
+		`/api/queue/${bindingName}/messages?limit=${limit}`,
+	);
 }
 
 // Workflow APIs
@@ -193,8 +215,14 @@ export async function fetchAuthTableData(
 	tableName: string,
 	limit: number,
 	offset: number,
-): Promise<{ data: Record<string, unknown>[]; columns: string[]; total: number }> {
-	return request(`/api/auth/tables/${tableName}?limit=${limit}&offset=${offset}`);
+): Promise<{
+	data: Record<string, unknown>[];
+	columns: string[];
+	total: number;
+}> {
+	return request(
+		`/api/auth/tables/${tableName}?limit=${limit}&offset=${offset}`,
+	);
 }
 
 export async function fetchAuthSchema(): Promise<{ tables: TableSchema[] }> {
@@ -220,7 +248,9 @@ export async function fetchAuthSettings(): Promise<AuthSettings> {
 	return request<AuthSettings>("/api/auth/settings");
 }
 
-export async function updateAuthSettings(settings: Partial<AuthSettings>): Promise<AuthSettings> {
+export async function updateAuthSettings(
+	settings: Partial<AuthSettings>,
+): Promise<AuthSettings> {
 	return request<AuthSettings>("/api/auth/settings", {
 		method: "PATCH",
 		body: JSON.stringify(settings),

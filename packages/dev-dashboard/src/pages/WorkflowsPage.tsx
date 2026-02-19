@@ -38,7 +38,9 @@ function WorkflowExecutionsTable({
 		<Card>
 			<CardHeader>
 				<CardTitle>Recent Executions</CardTitle>
-				<CardDescription>Workflow executions (auto-refreshes every 5 seconds)</CardDescription>
+				<CardDescription>
+					Workflow executions (auto-refreshes every 5 seconds)
+				</CardDescription>
 			</CardHeader>
 			<CardContent>
 				{isLoading ? (
