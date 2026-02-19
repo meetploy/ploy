@@ -96,6 +96,15 @@ CREATE TABLE IF NOT EXISTS auth_settings (
 
 -- Insert default settings if not exists
 INSERT OR IGNORE INTO auth_settings (id) VALUES (1);
+
+-- Cache entries table
+CREATE TABLE IF NOT EXISTS cache_entries (
+  cache_name TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  PRIMARY KEY (cache_name, key)
+);
 `;
 
 export interface DatabaseManager {
