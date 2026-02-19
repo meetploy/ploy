@@ -74,18 +74,15 @@ describe("cache-simple build", () => {
 
 	test("sets and gets a cache value", async () => {
 		// Set a value
-		const setResponse = await fetch(
-			`${ctx.testConfig.deploymentBaseUrl}/set`,
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					key: "test-key",
-					value: "hello-cache",
-					ttl: 60,
-				}),
-			},
-		);
+		const setResponse = await fetch(`${ctx.testConfig.deploymentBaseUrl}/set`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "test-key",
+				value: "hello-cache",
+				ttl: 60,
+			}),
+		});
 
 		expect(setResponse.status).toBe(200);
 		const setData = await setResponse.json();
