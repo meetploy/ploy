@@ -48,9 +48,9 @@ function parsePackageManager(
 
 /**
  * Ensures a .tool-versions file exists in the project directory with a package manager version.
- * If .tool-versions already exists, it is not modified.
- * If packageManager is defined in package.json, that package manager and version is used.
- * Otherwise, pnpm with the default version is used.
+ * If .tool-versions already exists, runs `asdf install` to install the specified versions.
+ * If .tool-versions does not exist, creates one with the package manager version from
+ * package.json (or defaults to pnpm) but does not run `asdf install`.
  *
  * @param projectDir - The directory to check/create .tool-versions in
  * @returns Whether a new .tool-versions file was created
@@ -130,28 +130,6 @@ export async function setDefaultToolVersion(
 		name: packageManagerName,
 		version: packageManagerVersion,
 	});
-
-	// Run asdf install to ensure the version is available
-	try {
-		await execAsync("asdf install", { cwd: projectDir });
-		logger.info("Successfully ran asdf install", {
-			path: projectDir,
-			name: packageManagerName,
-			version: packageManagerVersion,
-		});
-	} catch (error) {
-		const errorMessage = error instanceof Error ? error.message : String(error);
-		logger.error("Failed to run asdf install", {
-			path: projectDir,
-			name: packageManagerName,
-			version: packageManagerVersion,
-			error: errorMessage,
-		});
-		throw new Error(
-			`Failed to install ${packageManagerName}@${packageManagerVersion}: ${errorMessage}. ` +
-				`Please check that the version specified in your package.json packageManager field is valid.`,
-		);
-	}
 
 	return true;
 }
