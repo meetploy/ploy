@@ -136,7 +136,7 @@ export async function updateAggregatedCommitStatus(
 			).length;
 			description =
 				deployments.length === 1
-					? "Building documentation..."
+					? "Building..."
 					: `Deploying ${deployments.length} project(s)... (${completedCount}/${deployments.length} complete)`;
 		}
 

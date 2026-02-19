@@ -89,7 +89,7 @@ async function seed() {
 		githubId: 123456789,
 		name: "docs-repo",
 		fullName: "testuser/docs-repo",
-		description: "Sample documentation repository",
+		description: "Sample repository",
 		url: "https://github.com/testuser/docs-repo",
 		cloneUrl: "https://github.com/testuser/docs-repo.git",
 		sshUrl: "git@github.com:testuser/docs-repo.git",

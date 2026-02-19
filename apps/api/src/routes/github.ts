@@ -327,18 +327,18 @@ github.openapi(createGithubRepository, async (c) => {
 			// No template specified - create initial .mdx file (legacy behavior)
 			const initialContent = `---
 title: Welcome
-description: Welcome to the documentation
+description: Welcome to ${repo.name}
 ---
 
 # ${repo.name}
 
-Welcome to your ${repo.name} documentation!
+Welcome to your ${repo.name} project!
 
-This is automatically generated documentation for your repository. You can edit this file and add more .mdx files to build comprehensive documentation.
+This is an automatically generated file for your repository. You can edit this file and add more .mdx files to build your project.
 
 ## Getting Started
 
-Start by editing this file or adding new .mdx files to your repository. Your documentation will be automatically synced with Ploy whenever you push changes.
+Start by editing this file or adding new .mdx files to your repository. Your project will be automatically synced with Ploy whenever you push changes.
 `;
 
 			try {
@@ -346,7 +346,7 @@ Start by editing this file or adding new .mdx files to your repository. Your doc
 					owner: repo.owner.login,
 					repo: repo.name,
 					path: "index.mdx",
-					message: "Add initial documentation",
+					message: "Add initial file",
 					content: Buffer.from(initialContent).toString("base64"),
 				});
 			} catch (fileError) {

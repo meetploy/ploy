@@ -119,7 +119,7 @@ export function RepositorySelectStep() {
 		}
 
 		try {
-			// Create documentation project
+			// Create project
 			const projectData: CreateProjectData = {
 				name: repo.name,
 				organizationId: organizationToUse.id,
@@ -133,7 +133,7 @@ export function RepositorySelectStep() {
 				body: projectData,
 			});
 
-			posthog.capture("documentation_project_created", {
+			posthog.capture("project_created", {
 				context: "onboarding",
 				repository_name: repo.full_name,
 				project_id: result.project.id,

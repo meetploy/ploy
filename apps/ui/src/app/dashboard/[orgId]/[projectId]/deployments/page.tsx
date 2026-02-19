@@ -263,7 +263,7 @@ export default function DeploymentsPage() {
 					<GitCommit className="mx-auto h-12 w-12 text-muted-foreground" />
 					<h3 className="mt-4 text-lg font-medium">No deployments yet</h3>
 					<p className="mt-2 text-sm text-muted-foreground">
-						Deploy your documentation by pushing to your connected repository.
+						Deploy your project by pushing to your connected repository.
 					</p>
 				</GlassContainer>
 			) : (

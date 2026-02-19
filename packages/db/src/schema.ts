@@ -489,7 +489,7 @@ export const repository = pgTable(
 			onDelete: "set null",
 		}),
 		status: repositoryStatusEnum().notNull().default(RepositoryStatus.ACTIVE),
-		syncEnabled: boolean().notNull().default(true), // Whether to sync documentation
+		syncEnabled: boolean().notNull().default(true),
 		lastSyncAt: timestamp(), // Last successful sync
 	},
 	(table) => [

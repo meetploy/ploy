@@ -797,7 +797,7 @@ async function countRepositoryFiles(
 				!file.path.toLowerCase().endsWith("readme.md"),
 		);
 
-		logger.info("Found documentation files", {
+		logger.info("Found files", {
 			repositoryId,
 			fileCount: mdxFiles.length,
 		});
@@ -1112,7 +1112,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				githubDeploymentId,
 				"pending",
 				environmentUrl,
-				"Building documentation...",
+				"Building...",
 			);
 		}
 
