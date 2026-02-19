@@ -48,9 +48,10 @@ function parsePackageManager(
 
 /**
  * Ensures a .tool-versions file exists in the project directory with a package manager version.
- * If .tool-versions already exists, runs `asdf install` to install the specified versions.
+ * If .tool-versions already exists, runs `asdf install` to install the specified tool versions.
  * If .tool-versions does not exist, creates one with the package manager version from
- * package.json (or defaults to pnpm) but does not run `asdf install`.
+ * package.json (or defaults to pnpm) without running `asdf install` (the tools are expected
+ * to already be available in the builder image).
  *
  * @param projectDir - The directory to check/create .tool-versions in
  * @returns Whether a new .tool-versions file was created
@@ -70,7 +71,7 @@ export async function setDefaultToolVersion(
 		// File doesn't exist, continue to create it
 	}
 
-	// If .tool-versions exists, just run asdf install and return
+	// If .tool-versions exists, run asdf install and return
 	if (toolVersionsExists) {
 		try {
 			await execAsync("asdf install", { cwd: projectDir });
