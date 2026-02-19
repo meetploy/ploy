@@ -109,13 +109,12 @@ async function performDeployment(
 			},
 		});
 
-	const userEnvironmentVariables = environmentVariablesRecords.reduce(
-		(acc, variable) => {
-			acc[variable.key] = variable.value;
-			return acc;
-		},
-		{} as Record<string, string>,
-	);
+	const userEnvironmentVariables = environmentVariablesRecords.reduce<
+		Record<string, string>
+	>((acc, variable) => {
+		acc[variable.key] = variable.value;
+		return acc;
+	}, {});
 
 	// Fetch deployment info to enrich with PLOY URLs
 	const deployment = await db.query.deployment.findFirst({
@@ -1011,7 +1010,9 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				retryDelay,
 			});
 			await new Promise<void>((resolve) => {
-				setTimeout(() => resolve(), retryDelay);
+				setTimeout(() => {
+					resolve();
+				}, retryDelay);
 			});
 
 			// Exponential backoff: double the delay, but cap at max

@@ -201,7 +201,7 @@ export class EmulatorServer {
 			this.options.verbose,
 		);
 
-		return await new Promise((resolve, reject) => {
+		await new Promise((resolve, reject) => {
 			// Get the directory of the workerd binary for PATH
 			const workerdBinDir = dirname(workerdBin);
 
@@ -231,7 +231,7 @@ export class EmulatorServer {
 					(output.includes("Listening") || output.includes("running"))
 				) {
 					started = true;
-					resolve();
+					resolve(undefined);
 				}
 			});
 
@@ -248,7 +248,7 @@ export class EmulatorServer {
 
 				if (!started && output.includes("Listening")) {
 					started = true;
-					resolve();
+					resolve(undefined);
 				}
 			});
 
@@ -274,7 +274,7 @@ export class EmulatorServer {
 			setTimeout(() => {
 				if (!started) {
 					started = true;
-					resolve();
+					resolve(undefined);
 				}
 			}, 2000);
 		});

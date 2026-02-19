@@ -63,7 +63,8 @@ routes.use("/*", async (c, next) => {
 					image: user.image,
 				});
 				c.set("session", session);
-				return await next();
+				await next();
+				return;
 			}
 		}
 	}
@@ -78,7 +79,8 @@ routes.use("/*", async (c, next) => {
 	c.set("user", session.user);
 	c.set("session", session.session);
 
-	return await next();
+	await next();
+	return undefined;
 });
 
 routes.route("/user", user);

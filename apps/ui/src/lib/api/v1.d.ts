@@ -5975,7 +5975,7 @@ export interface paths {
                                 key: string;
                                 value: string;
                             }[];
-                            total: number;
+                            hasMore: boolean;
                             limit: number;
                             offset: number;
                         };
@@ -6135,7 +6135,7 @@ export interface paths {
                                 key: string;
                                 value: string;
                             }[];
-                            total: number;
+                            hasMore: boolean;
                             limit: number;
                             offset: number;
                         };
@@ -7406,7 +7406,7 @@ export interface paths {
                                 key: string;
                                 value: string;
                             }[];
-                            total: number;
+                            hasMore: boolean;
                             limit: number;
                             offset: number;
                         };
@@ -7566,7 +7566,7 @@ export interface paths {
                                 key: string;
                                 value: string;
                             }[];
-                            total: number;
+                            hasMore: boolean;
                             limit: number;
                             offset: number;
                         };

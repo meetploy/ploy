@@ -8,9 +8,9 @@ export const redisClient = new Redis({
 	password: process.env.REDIS_PASSWORD,
 });
 
-redisClient.on("error", (err: unknown) =>
+redisClient.on("error", (err: unknown) => {
 	logger.error(
 		"Redis Client Error for internal",
 		err instanceof Error ? err : new Error(String(err)),
-	),
-);
+	);
+});

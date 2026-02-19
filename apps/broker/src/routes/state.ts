@@ -26,16 +26,9 @@ interface StateDeleteRequest {
 
 const KV_TABLE_INIT = `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`;
 
-// Track which state databases have been initialized
-const initializedDatabases = new Set<string>();
-
 const D1_SERVICE_URL = process.env.D1_SERVICE_URL || "http://localhost:4004";
 
 async function ensureKVTable(stateId: string): Promise<void> {
-	if (initializedDatabases.has(stateId)) {
-		return;
-	}
-
 	const response = await fetch(`${D1_SERVICE_URL}/`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
@@ -50,8 +43,11 @@ async function ensureKVTable(stateId: string): Promise<void> {
 		const errorText = await response.text();
 		throw new Error(`Failed to initialize state KV table: ${errorText}`);
 	}
+}
 
-	initializedDatabases.add(stateId);
+function isTableMissingError(error: unknown): boolean {
+	const msg = error instanceof Error ? error.message : String(error);
+	return msg.includes("no such table: kv");
 }
 
 async function d1Query(
@@ -85,17 +81,21 @@ export const stateRoutes = new Hono();
 stateRoutes.post("/get", async (c) => {
 	try {
 		const req: StateGetRequest = await c.req.json();
-		await ensureKVTable(req.stateId);
 
-		const result = await d1Query(
-			req.stateId,
-			req.organizationId,
-			"SELECT value FROM kv WHERE key = ?",
-			[req.key],
-		);
-
-		const row = result.results[0] as { value: string } | undefined;
-		return c.json({ success: true, value: row?.value ?? null });
+		try {
+			const result = await d1Query(
+				req.stateId,
+				req.organizationId,
+				"SELECT value FROM kv WHERE key = ?",
+				[req.key],
+			);
+			const row = result.results[0] as { value: string } | undefined;
+			return c.json({ success: true, value: row?.value ?? null });
+		} catch (error) {
+			if (!isTableMissingError(error)) throw error;
+			await ensureKVTable(req.stateId);
+			return c.json({ success: true, value: null });
+		}
 	} catch (error) {
 		logger.error("State get failed", {
 			error: error instanceof Error ? error.message : String(error),
@@ -113,14 +113,24 @@ stateRoutes.post("/get", async (c) => {
 stateRoutes.post("/set", async (c) => {
 	try {
 		const req: StateSetRequest = await c.req.json();
-		await ensureKVTable(req.stateId);
 
-		await d1Query(
-			req.stateId,
-			req.organizationId,
-			"INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
-			[req.key, req.value],
-		);
+		try {
+			await d1Query(
+				req.stateId,
+				req.organizationId,
+				"INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
+				[req.key, req.value],
+			);
+		} catch (error) {
+			if (!isTableMissingError(error)) throw error;
+			await ensureKVTable(req.stateId);
+			await d1Query(
+				req.stateId,
+				req.organizationId,
+				"INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
+				[req.key, req.value],
+			);
+		}
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -140,14 +150,19 @@ stateRoutes.post("/set", async (c) => {
 stateRoutes.post("/delete", async (c) => {
 	try {
 		const req: StateDeleteRequest = await c.req.json();
-		await ensureKVTable(req.stateId);
 
-		await d1Query(
-			req.stateId,
-			req.organizationId,
-			"DELETE FROM kv WHERE key = ?",
-			[req.key],
-		);
+		try {
+			await d1Query(
+				req.stateId,
+				req.organizationId,
+				"DELETE FROM kv WHERE key = ?",
+				[req.key],
+			);
+		} catch (error) {
+			if (!isTableMissingError(error)) throw error;
+			await ensureKVTable(req.stateId);
+			// Table was just created, nothing to delete
+		}
 
 		return c.json({ success: true });
 	} catch (error) {

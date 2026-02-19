@@ -13,7 +13,9 @@ export function createOctokit(auth: string): Octokit {
 		log: {
 			debug: () => {},
 			info: () => {},
-			warn: (message: string) => logger.warn(message),
+			warn: (message: string) => {
+				logger.warn(message);
+			},
 			error: (message: string) => {
 				if (message.includes("404")) {
 					logger.warn(message);
@@ -149,12 +151,12 @@ export async function updateAggregatedCommitStatus(
 
 		if (deploymentsWithProjects.length === 1) {
 			// Single deployment: link directly to the deployment detail page
-			const deployment = deploymentsWithProjects[0]!;
+			const deployment = deploymentsWithProjects[0];
 			const project = deployment.project!;
 			targetUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deployment.id}`;
 		} else if (deploymentsWithProjects.length > 1) {
 			// Multiple deployments: link to org deployments page with commit filter
-			const firstProject = deploymentsWithProjects[0]!.project!;
+			const firstProject = deploymentsWithProjects[0].project!;
 			targetUrl = `${uiUrl}/dashboard/${firstProject.organizationId}/deployments?commitSha=${commitSha}&branch=${encodeURIComponent(branch)}`;
 		}
 

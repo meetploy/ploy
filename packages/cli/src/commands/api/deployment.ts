@@ -138,7 +138,7 @@ async function retryDeployment(deploymentId: string): Promise<void> {
 				response?.status || 500,
 			);
 		}
-		const retryResult = data as RetryDeploymentResponse;
+		const retryResult = data;
 		console.log("");
 		console.log("Deployment retry initiated successfully");
 		console.log("");

@@ -19,7 +19,7 @@ export default async function StatePage({
 
 	const bindingsData = await fetchServerData<{ bindings: StateBinding[] }>(
 		"GET",
-		"/projects/{id}/state-bindings" as any,
+		"/projects/{id}/state-bindings",
 		{
 			params: {
 				path: {

@@ -12,6 +12,77 @@ const stateRoutes = new OpenAPIHono<ServerTypes>();
 
 const DB_SERVICE_URL = process.env.DB_SERVICE_URL || "http://localhost:4004";
 
+const KV_TABLE_INIT = `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`;
+
+async function ensureKVTable(stateId: string): Promise<void> {
+	const response = await httpClient(`${DB_SERVICE_URL}/`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			databaseId: stateId,
+			method: "exec",
+			query: KV_TABLE_INIT,
+		}),
+	});
+
+	if (!response.ok) {
+		const errorText = await response.text();
+		throw new Error(`Failed to initialize state KV table: ${errorText}`);
+	}
+}
+
+function isTableMissingError(error: unknown): boolean {
+	const msg = error instanceof Error ? error.message : String(error);
+	return msg.includes("no such table: kv");
+}
+
+async function queryStateEntries(
+	stateId: string,
+	limit: number,
+	offset: number,
+	search: string | undefined,
+): Promise<{
+	entries: Array<{ key: string; value: string }>;
+	hasMore: boolean;
+}> {
+	const fetchLimit = limit + 1;
+	const dataQuery = search
+		? "SELECT key, value FROM kv WHERE key LIKE ? ORDER BY key LIMIT ? OFFSET ?"
+		: "SELECT key, value FROM kv ORDER BY key LIMIT ? OFFSET ?";
+	const dataParams = search
+		? [`%${search}%`, fetchLimit, offset]
+		: [fetchLimit, offset];
+
+	const dataResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			databaseId: stateId,
+			method: "prepare",
+			query: dataQuery,
+			params: dataParams,
+		}),
+	});
+
+	const dataResult = await dataResponse.json();
+
+	if (!dataResult.success) {
+		throw new Error(dataResult.error || "Failed to fetch state entries");
+	}
+
+	const allRows = (dataResult.results || []) as Array<{
+		key: string;
+		value: string;
+	}>;
+	const hasMore = allRows.length > limit;
+	const entries = allRows.slice(0, limit).map((row) => ({
+		key: row.key,
+		value: row.value,
+	}));
+
+	return { entries, hasMore };
+}
+
 // Helper to verify user has access to project
 async function verifyProjectAccess(
 	userId: string,
@@ -258,48 +329,24 @@ stateRoutes.openapi(browseOrgStateEntriesRoute, async (c) => {
 	}
 
 	try {
-		// Fetch limit+1 to determine if there are more pages
-		const fetchLimit = limit + 1;
-		const dataQuery = search
-			? "SELECT key, value FROM kv WHERE key LIKE ? ORDER BY key LIMIT ? OFFSET ?"
-			: "SELECT key, value FROM kv ORDER BY key LIMIT ? OFFSET ?";
-		const dataParams = search
-			? [`%${search}%`, fetchLimit, offset]
-			: [fetchLimit, offset];
-
-		const dataResponse = await httpClient(`${DB_SERVICE_URL}/`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				databaseId: stateId,
-				method: "prepare",
-				query: dataQuery,
-				params: dataParams,
-			}),
-		});
-
-		const dataResult = await dataResponse.json();
-
-		if (!dataResult.success) {
-			throw new HTTPException(500, {
-				message: dataResult.error || "Failed to fetch state entries",
-			});
+		let result: {
+			entries: Array<{ key: string; value: string }>;
+			hasMore: boolean;
+		};
+		try {
+			result = await queryStateEntries(stateId, limit, offset, search);
+		} catch (error) {
+			if (!isTableMissingError(error)) {
+				throw error;
+			}
+			await ensureKVTable(stateId);
+			result = await queryStateEntries(stateId, limit, offset, search);
 		}
-
-		const allRows = (dataResult.results || []) as Array<{
-			key: string;
-			value: string;
-		}>;
-		const hasMore = allRows.length > limit;
-		const entries = allRows.slice(0, limit).map((row) => ({
-			key: row.key,
-			value: row.value,
-		}));
 
 		return c.json(
 			{
-				entries,
-				hasMore,
+				entries: result.entries,
+				hasMore: result.hasMore,
 				limit,
 				offset,
 			},
@@ -501,48 +548,24 @@ stateRoutes.openapi(browseStateEntriesRoute, async (c) => {
 	}
 
 	try {
-		// Fetch limit+1 to determine if there are more pages
-		const fetchLimit = limit + 1;
-		const dataQuery = search
-			? "SELECT key, value FROM kv WHERE key LIKE ? ORDER BY key LIMIT ? OFFSET ?"
-			: "SELECT key, value FROM kv ORDER BY key LIMIT ? OFFSET ?";
-		const dataParams = search
-			? [`%${search}%`, fetchLimit, offset]
-			: [fetchLimit, offset];
-
-		const dataResponse = await httpClient(`${DB_SERVICE_URL}/`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				databaseId: stateId,
-				method: "prepare",
-				query: dataQuery,
-				params: dataParams,
-			}),
-		});
-
-		const dataResult = await dataResponse.json();
-
-		if (!dataResult.success) {
-			throw new HTTPException(500, {
-				message: dataResult.error || "Failed to fetch state entries",
-			});
+		let result: {
+			entries: Array<{ key: string; value: string }>;
+			hasMore: boolean;
+		};
+		try {
+			result = await queryStateEntries(stateId, limit, offset, search);
+		} catch (error) {
+			if (!isTableMissingError(error)) {
+				throw error;
+			}
+			await ensureKVTable(stateId);
+			result = await queryStateEntries(stateId, limit, offset, search);
 		}
-
-		const allRows = (dataResult.results || []) as Array<{
-			key: string;
-			value: string;
-		}>;
-		const hasMore = allRows.length > limit;
-		const entries = allRows.slice(0, limit).map((row) => ({
-			key: row.key,
-			value: row.value,
-		}));
 
 		return c.json(
 			{
-				entries,
-				hasMore,
+				entries: result.entries,
+				hasMore: result.hasMore,
 				limit,
 				offset,
 			},

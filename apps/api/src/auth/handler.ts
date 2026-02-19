@@ -41,7 +41,8 @@ authHandler.use("*", async (c, next) => {
 					image: user.image,
 				});
 				c.set("session", session);
-				return await next();
+				await next();
+				return;
 			}
 		}
 	}
@@ -52,12 +53,13 @@ authHandler.use("*", async (c, next) => {
 	if (!session) {
 		c.set("user", null);
 		c.set("session", null);
-		return await next();
+		await next();
+		return;
 	}
 
 	c.set("user", session.user);
 	c.set("session", session.session);
-	return await next();
+	await next();
 });
 
 authHandler.on(["POST", "GET"], "/auth/*", (c) => {

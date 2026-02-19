@@ -719,7 +719,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 	return c.json({
 		success: true,
 		message: "Deployment retry initiated",
-		newDeploymentId: newDeployment[0]!.id,
+		newDeploymentId: newDeployment[0].id,
 	});
 });
 

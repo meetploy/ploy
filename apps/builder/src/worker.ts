@@ -141,7 +141,6 @@ export async function startWorker() {
 
 	await startLogQueueProcessor();
 
-	// eslint-disable-next-line no-unmodified-loop-condition
 	while (!shouldStop) {
 		try {
 			await processPendingDeployments(deploymentSemaphore);
@@ -209,7 +208,6 @@ export async function stopWorker(): Promise<void> {
 	const maxWaitTime = 15000; // 15 seconds timeout
 	const startTime = Date.now();
 
-	// eslint-disable-next-line no-unmodified-loop-condition
 	while (isWorkerRunning) {
 		if (Date.now() - startTime > maxWaitTime) {
 			logger.warn("Worker stop timeout exceeded, forcing shutdown");

@@ -103,7 +103,9 @@ export async function startMockServer(
 					port: info.port,
 					close: () =>
 						new Promise<void>((res) => {
-							server.close(() => res());
+							server.close(() => {
+								res();
+							});
 						}),
 				});
 			},

@@ -55,13 +55,10 @@ async function getEnvironmentVariables(
 		},
 	});
 
-	return variables.reduce(
-		(acc, variable) => {
-			acc[variable.key] = variable.value;
-			return acc;
-		},
-		{} as Record<string, string>,
-	);
+	return variables.reduce<Record<string, string>>((acc, variable) => {
+		acc[variable.key] = variable.value;
+		return acc;
+	}, {});
 }
 
 async function getDatabaseBindings(
@@ -445,7 +442,6 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	// Strip custom domain suffix if present
 	const customDomain = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
 	if (customDomain && url.endsWith(`.${customDomain}`)) {
-		// eslint-disable-next-line no-param-reassign
 		url = url.slice(0, -customDomain.length - 1);
 	}
 
@@ -453,8 +449,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	if (url.includes("---")) {
 		// Branch-based lookup: baseurl---sanitizedBranch
 		const parts = url.split("---");
-		const baseUrl = parts[0]!;
-		const sanitizedBranchFromUrl = parts[1]!;
+		const baseUrl = parts[0];
+		const sanitizedBranchFromUrl = parts[1];
 
 		const project = await db.query.project.findFirst({
 			where: { deploymentUrl: baseUrl },

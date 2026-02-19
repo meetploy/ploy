@@ -53,7 +53,9 @@ function CopyButton({ value }: { value: string }) {
 		try {
 			await navigator.clipboard.writeText(value);
 			setCopied(true);
-			setTimeout(() => setCopied(false), 2000);
+			setTimeout(() => {
+				setCopied(false);
+			}, 2000);
 		} catch {
 			// Fallback for older browsers
 			const textarea = document.createElement("textarea");
@@ -63,7 +65,9 @@ function CopyButton({ value }: { value: string }) {
 			document.execCommand("copy");
 			document.body.removeChild(textarea);
 			setCopied(true);
-			setTimeout(() => setCopied(false), 2000);
+			setTimeout(() => {
+				setCopied(false);
+			}, 2000);
 		}
 	};
 
@@ -107,7 +111,9 @@ export function Time({
 			setTick((t) => t + 1);
 		}, 1000);
 
-		return () => clearInterval(interval);
+		return () => {
+			clearInterval(interval);
+		};
 	}, []);
 
 	if (!timestamp) {
@@ -137,8 +143,12 @@ export function Time({
 	return (
 		<div
 			className={cn("relative inline-block", className)}
-			onMouseEnter={() => setIsHovered(true)}
-			onMouseLeave={() => setIsHovered(false)}
+			onMouseEnter={() => {
+				setIsHovered(true);
+			}}
+			onMouseLeave={() => {
+				setIsHovered(false);
+			}}
 		>
 			<time
 				dateTime={isoString}

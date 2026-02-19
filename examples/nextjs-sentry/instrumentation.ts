@@ -10,7 +10,5 @@ export async function register() {
 
 export const onRequestError = async (...args: unknown[]) => {
 	const { captureRequestError } = await import("@sentry/nextjs");
-	return await (captureRequestError as (...args: unknown[]) => Promise<void>)(
-		...args,
-	);
+	await (captureRequestError as (...args: unknown[]) => Promise<void>)(...args);
 };

@@ -35,7 +35,7 @@ class Semaphore {
 			return;
 		}
 
-		return await new Promise<void>((resolve) => {
+		await new Promise<void>((resolve) => {
 			this.waiting.push(resolve);
 		});
 	}
@@ -64,7 +64,6 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 
 	activeJobCount++;
 
-	// eslint-disable-next-line no-unmodified-loop-condition
 	while (!shouldStop) {
 		try {
 			const lockAcquired = await acquireLock(job.lockKey);
@@ -111,7 +110,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 }
 
 async function sleep(ms: number): Promise<void> {
-	return await new Promise<void>((resolve) => {
+	await new Promise<void>((resolve) => {
 		setTimeout(resolve, ms);
 	});
 }
@@ -154,7 +153,6 @@ export async function stopWorker(): Promise<void> {
 	const maxWaitTime = 15000;
 	const startTime = Date.now();
 
-	// eslint-disable-next-line no-unmodified-loop-condition
 	while (activeJobCount > 0 && isWorkerRunning) {
 		if (Date.now() - startTime > maxWaitTime) {
 			logger.warn("Worker stop timeout exceeded, forcing shutdown", {

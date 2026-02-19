@@ -54,7 +54,7 @@ async function query<T>(
 		throw new Error(`D1 query error: ${errorMsg}`);
 	}
 
-	return (result as DBResult<T>).results;
+	return result.results;
 }
 
 /**
