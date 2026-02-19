@@ -35,16 +35,6 @@ jobs:
           node-version: ${{ env.nodejs_version }}
           cache: pnpm
 
-      - name: Install asdf
-        run: |
-          git clone https://github.com/asdf-vm/asdf.git ~/.asdf --branch v0.15.0
-          echo "$HOME/.asdf/bin" >> $GITHUB_PATH
-          echo "$HOME/.asdf/shims" >> $GITHUB_PATH
-          . "$HOME/.asdf/asdf.sh"
-          asdf plugin add nodejs || true
-          asdf plugin add pnpm || true
-          asdf plugin add yarn || true
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
