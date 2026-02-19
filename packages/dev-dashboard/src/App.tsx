@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { Database, GitBranch, Inbox, Info, Loader2, Shield } from "lucide-react";
+import { Database, GitBranch, HardDrive, Inbox, Info, Loader2, Shield } from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { Button, cn } from "@meetploy/storybook";
 import { fetchConfig } from "@/lib/api";
 import { AuthDatabasePage } from "@/pages/AuthDatabasePage";
+import { CachePage } from "@/pages/CachePage";
 import { DatabasePage } from "@/pages/DatabasePage";
 import { QueuesPage } from "@/pages/QueuesPage";
 import { WorkflowExecutionPage } from "@/pages/WorkflowExecutionPage";
@@ -21,6 +22,7 @@ function Sidebar() {
 
 	const dbBindings = config?.db ? Object.keys(config.db) : [];
 	const queueBindings = config?.queue ? Object.keys(config.queue) : [];
+	const cacheBindings = config?.cache ? Object.keys(config.cache) : [];
 	const workflowBindings = config?.workflow ? Object.keys(config.workflow) : [];
 
 	return (
@@ -117,6 +119,31 @@ function Sidebar() {
 							</div>
 						)}
 
+						{/* Cache Section */}
+						{cacheBindings.length > 0 && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Cache
+								</h3>
+								<div className="space-y-1">
+									{cacheBindings.map((binding) => {
+										const isActive = location.pathname === `/cache/${binding}`;
+										return (
+											<Link key={binding} to={`/cache/${binding}`}>
+												<Button
+													variant={isActive ? "secondary" : "ghost"}
+													className={cn("w-full justify-start", isActive && "bg-muted")}
+												>
+													<HardDrive className="mr-2 h-4 w-4" />
+													{binding}
+												</Button>
+											</Link>
+										);
+									})}
+								</div>
+							</div>
+						)}
+
 						{/* Workflow Section */}
 						{workflowBindings.length > 0 && (
 							<div>
@@ -144,6 +171,7 @@ function Sidebar() {
 
 						{dbBindings.length === 0 &&
 							queueBindings.length === 0 &&
+							cacheBindings.length === 0 &&
 							workflowBindings.length === 0 &&
 							!config?.auth && (
 								<div className="px-2 py-4 text-center text-sm text-muted-foreground">
@@ -168,6 +196,7 @@ function HomePage() {
 	if (!isLoading && config) {
 		const dbBindings = config.db ? Object.keys(config.db) : [];
 		const queueBindings = config.queue ? Object.keys(config.queue) : [];
+		const cacheBindings = config.cache ? Object.keys(config.cache) : [];
 		const workflowBindings = config.workflow ? Object.keys(config.workflow) : [];
 
 		if (dbBindings.length > 0) {
@@ -178,6 +207,9 @@ function HomePage() {
 		}
 		if (queueBindings.length > 0) {
 			return <Navigate to={`/queues/${queueBindings[0]}`} replace />;
+		}
+		if (cacheBindings.length > 0) {
+			return <Navigate to={`/cache/${cacheBindings[0]}`} replace />;
 		}
 		if (workflowBindings.length > 0) {
 			return <Navigate to={`/workflows/${workflowBindings[0]}`} replace />;
@@ -209,6 +241,7 @@ export function App() {
 						<Route path="/db/:binding" element={<DatabasePage />} />
 						<Route path="/auth" element={<AuthDatabasePage />} />
 						<Route path="/queues/:binding" element={<QueuesPage />} />
+						<Route path="/cache/:binding" element={<CachePage />} />
 						<Route path="/workflows/:binding" element={<WorkflowsPage />} />
 						<Route path="/workflows/:binding/:executionId" element={<WorkflowExecutionPage />} />
 					</Routes>
