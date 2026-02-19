@@ -36,10 +36,11 @@ jobs:
           cache: pnpm
 
       - name: Install asdf
-        uses: asdf-vm/actions/setup@v3
-
-      - name: Install asdf plugins
         run: |
+          git clone https://github.com/asdf-vm/asdf.git ~/.asdf --branch v0.15.0
+          echo "$HOME/.asdf/bin" >> $GITHUB_PATH
+          echo "$HOME/.asdf/shims" >> $GITHUB_PATH
+          . "$HOME/.asdf/asdf.sh"
           asdf plugin add nodejs || true
           asdf plugin add pnpm || true
           asdf plugin add yarn || true
