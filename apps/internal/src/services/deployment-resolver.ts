@@ -34,6 +34,12 @@ interface CacheBinding {
 	cacheName: string;
 }
 
+interface StateBinding {
+	bindingName: string;
+	stateId: string;
+	stateName: string;
+}
+
 interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
@@ -126,6 +132,23 @@ async function getCacheBindings(projectId: string): Promise<CacheBinding[]> {
 	}));
 }
 
+async function getStateBindings(projectId: string): Promise<StateBinding[]> {
+	const bindings = await db.query.projectStateBinding.findMany({
+		where: {
+			projectId,
+		},
+		with: {
+			state: true,
+		},
+	});
+
+	return bindings.map((b) => ({
+		bindingName: b.bindingName,
+		stateId: b.stateId,
+		stateName: b.state?.name || "",
+	}));
+}
+
 async function getAuthBinding(projectId: string): Promise<AuthBinding | null> {
 	const binding = await db.query.projectAuthBinding.findFirst({
 		where: {
@@ -153,6 +176,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	cacheBindings?: CacheBinding[];
+	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
 	authBinding?: AuthBinding;
 } | null> {
@@ -243,6 +267,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
 		const cacheBindings = await getCacheBindings(project.id);
+		const stateBindings = await getStateBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		logger.debug("Resolved via organization domain", {
@@ -263,6 +288,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 				databaseBindings.length > 0 ? databaseBindings : undefined,
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
+			stateBindings: stateBindings.length > 0 ? stateBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
@@ -322,6 +348,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	cacheBindings?: CacheBinding[];
+	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
@@ -393,6 +420,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
 		const cacheBindings = await getCacheBindings(project.id);
+		const stateBindings = await getStateBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		return {
@@ -406,6 +434,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 				databaseBindings.length > 0 ? databaseBindings : undefined,
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
+			stateBindings: stateBindings.length > 0 ? stateBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
@@ -473,6 +502,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
 		const cacheBindings = await getCacheBindings(project.id);
+		const stateBindings = await getStateBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		return {
@@ -485,6 +515,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 				databaseBindings.length > 0 ? databaseBindings : undefined,
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
+			stateBindings: stateBindings.length > 0 ? stateBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
@@ -533,6 +564,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
 		const cacheBindings = await getCacheBindings(project.id);
+		const stateBindings = await getStateBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		return {
@@ -545,6 +577,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 				databaseBindings.length > 0 ? databaseBindings : undefined,
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
+			stateBindings: stateBindings.length > 0 ? stateBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
@@ -598,6 +631,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
 		const cacheBindings = await getCacheBindings(project.id);
+		const stateBindings = await getStateBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		return {
@@ -610,6 +644,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 				databaseBindings.length > 0 ? databaseBindings : undefined,
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
 			cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
+			stateBindings: stateBindings.length > 0 ? stateBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
@@ -628,6 +663,7 @@ export async function resolveDeployment(url: string): Promise<{
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	cacheBindings?: CacheBinding[];
+	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;

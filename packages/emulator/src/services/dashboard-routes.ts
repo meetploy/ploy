@@ -65,6 +65,7 @@ export function createDashboardRoutes(
 			db: config.db,
 			queue: config.queue,
 			cache: config.cache,
+			state: config.state,
 			workflow: config.workflow,
 			auth: config.auth,
 		});
@@ -682,6 +683,78 @@ export function createDashboardRoutes(
 				limit,
 				offset,
 			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// State API routes
+	app.get("/api/state/:binding/entries", (c) => {
+		const binding = c.req.param("binding");
+		const stateName = config.state?.[binding];
+		const limit = parseInt(c.req.query("limit") || "20", 10);
+		const offset = parseInt(c.req.query("offset") || "0", 10);
+		const search = c.req.query("search") || "";
+
+		if (!stateName) {
+			return c.json({ error: "State binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			if (search) {
+				const total = (
+					db
+						.prepare(
+							`SELECT COUNT(*) as count FROM state_entries
+							 WHERE state_name = ? AND key LIKE ?`,
+						)
+						.get(stateName, `%${search}%`) as { count: number }
+				).count;
+
+				const entries = db
+					.prepare(
+						`SELECT key, value
+						 FROM state_entries
+						 WHERE state_name = ? AND key LIKE ?
+						 ORDER BY key ASC
+						 LIMIT ? OFFSET ?`,
+					)
+					.all(stateName, `%${search}%`, limit, offset) as Array<{
+					key: string;
+					value: string;
+				}>;
+
+				return c.json({ entries, total, limit, offset });
+			}
+
+			const total = (
+				db
+					.prepare(
+						`SELECT COUNT(*) as count FROM state_entries
+						 WHERE state_name = ?`,
+					)
+					.get(stateName) as { count: number }
+			).count;
+
+			const entries = db
+				.prepare(
+					`SELECT key, value
+					 FROM state_entries
+					 WHERE state_name = ?
+					 ORDER BY key ASC
+					 LIMIT ? OFFSET ?`,
+				)
+				.all(stateName, limit, offset) as Array<{
+				key: string;
+				value: string;
+			}>;
+
+			return c.json({ entries, total, limit, offset });
 		} catch (err) {
 			return c.json(
 				{ error: err instanceof Error ? err.message : String(err) },

@@ -16,6 +16,7 @@ import type {
 	DatabaseBinding,
 	QueueBinding,
 	ResolvedDeployment,
+	StateBinding,
 	WorkflowBinding,
 } from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
@@ -300,6 +301,48 @@ export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) 
 	};
 }`;
 
+// State runtime code - provides get/set/delete via broker (durable KV, no TTL)
+const STATE_RUNTIME_CODE = `
+export function initializeState(stateId, stateName, organizationId, serviceUrl) {
+	return {
+		async get(key) {
+			const response = await fetch(serviceUrl + "state/get", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ stateId, stateName, organizationId, key }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("State get failed: " + errorText);
+			}
+			const result = await response.json();
+			return result.value ?? null;
+		},
+		async set(key, value) {
+			const response = await fetch(serviceUrl + "state/set", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ stateId, stateName, organizationId, key, value }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("State set failed: " + errorText);
+			}
+		},
+		async delete(key) {
+			const response = await fetch(serviceUrl + "state/delete", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ stateId, stateName, organizationId, key }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("State delete failed: " + errorText);
+			}
+		},
+	};
+}`;
+
 // Ploy context runtime code - provides AsyncLocalStorage-based context for Next.js apps
 // This enables getPloyContext() to work from any Server Component or API route
 const PLOY_CONTEXT_RUNTIME_CODE = `
@@ -415,6 +458,7 @@ interface WrapperConfig {
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
 	cacheBindings: CacheBinding[];
+	stateBindings: StateBinding[];
 	workflowBindings: WorkflowBinding[];
 	authBinding?: {
 		databaseId: string;
@@ -473,6 +517,21 @@ function generateWrapperCode(config: WrapperConfig): string {
 			);
 			envInjections.push(
 				`env.${b.bindingName} = __PLOY_CACHE_${b.bindingName};`,
+			);
+		}
+	}
+
+	// State bindings
+	if (config.stateBindings.length > 0) {
+		imports.push(
+			'import { initializeState } from "./__ploy_runtime/state-runtime.js";',
+		);
+		for (const b of config.stateBindings) {
+			initializations.push(
+				`const __PLOY_STATE_${b.bindingName} = initializeState("${b.stateId}", "${b.stateName}", "${config.organizationId}", "http://broker/");`,
+			);
+			envInjections.push(
+				`env.${b.bindingName} = __PLOY_STATE_${b.bindingName};`,
 			);
 		}
 	}
@@ -722,16 +781,19 @@ export default {
 		const databaseBindings = deployment.databaseBindings || [];
 		const queueBindings = deployment.queueBindings || [];
 		const cacheBindings = deployment.cacheBindings || [];
+		const stateBindings = deployment.stateBindings || [];
 		const workflowBindings = deployment.workflowBindings || [];
 		const hasDBBindings = databaseBindings.length > 0;
 		const hasQueueBindings = queueBindings.length > 0;
 		const hasCacheBindings = cacheBindings.length > 0;
+		const hasStateBindings = stateBindings.length > 0;
 		const hasWorkflowBindings = workflowBindings.length > 0;
 		const hasAI = ai === true;
 		const _hasAnyBindings =
 			hasDBBindings ||
 			hasQueueBindings ||
 			hasCacheBindings ||
+			hasStateBindings ||
 			hasWorkflowBindings;
 
 		// Forward to primary region if deployment uses databases and we're not in primary region
@@ -882,12 +944,13 @@ export default {
 				shouldInjectDB ||
 				hasQueueBindings ||
 				hasCacheBindings ||
+				hasStateBindings ||
 				hasWorkflowBindings ||
 				hasAuthBinding;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${shouldInjectBindings}, db=${hasDBBindings}, queue=${hasQueueBindings}, cache=${hasCacheBindings}, workflow=${hasWorkflowBindings}, auth=${hasAuthBinding}, hasHandlers=${hasHandlers}`,
+				`[Bindings] shouldInjectBindings=${shouldInjectBindings}, db=${hasDBBindings}, queue=${hasQueueBindings}, cache=${hasCacheBindings}, state=${hasStateBindings}, workflow=${hasWorkflowBindings}, auth=${hasAuthBinding}, hasHandlers=${hasHandlers}`,
 			);
 
 			if (shouldInjectBindings) {
@@ -917,6 +980,11 @@ export default {
 						js: CACHE_RUNTIME_CODE,
 					};
 				}
+				if (hasStateBindings) {
+					modules["__ploy_runtime/state-runtime.js"] = {
+						js: STATE_RUNTIME_CODE,
+					};
+				}
 				if (hasWorkflowBindings) {
 					modules["__ploy_runtime/workflow-runtime.js"] = {
 						js: WORKFLOW_RUNTIME_CODE,
@@ -936,6 +1004,7 @@ export default {
 					databaseBindings: shouldInjectDB ? databaseBindings : [],
 					queueBindings,
 					cacheBindings,
+					stateBindings,
 					workflowBindings,
 					authBinding: deployment.authBinding,
 					handlersKey,

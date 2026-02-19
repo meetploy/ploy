@@ -1,0 +1,16 @@
+{
+	"name": "state-simple",
+	"private": true,
+	"scripts": {
+		"build": "esbuild index.ts --bundle --format=esm --outdir=dist --external:node:*",
+		"dev": "ploy dev",
+		"dev:test": "ploy dev"
+	},
+	"dependencies": {
+		"@meetploy/types": "workspace:*"
+	},
+	"devDependencies": {
+		"esbuild": "^0.24.0",
+		"vitest": "^3.0.4"
+	}
+}

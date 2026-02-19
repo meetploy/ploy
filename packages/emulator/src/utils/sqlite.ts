@@ -105,6 +105,14 @@ CREATE TABLE IF NOT EXISTS cache_entries (
   expires_at INTEGER NOT NULL,
   PRIMARY KEY (cache_name, key)
 );
+
+-- State entries table (durable key-value store, no expiry)
+CREATE TABLE IF NOT EXISTS state_entries (
+  state_name TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (state_name, key)
+);
 `;
 
 export interface DatabaseManager {

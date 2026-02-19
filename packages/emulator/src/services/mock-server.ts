@@ -6,6 +6,7 @@ import { createCacheHandlers } from "./cache-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
 import { createQueueHandlers } from "./queue-service.js";
+import { createStateHandlers } from "./state-service.js";
 import { createWorkflowHandlers } from "./workflow-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
@@ -65,6 +66,13 @@ export async function startMockServer(
 		app.post("/cache/get", cacheHandlers.getHandler);
 		app.post("/cache/set", cacheHandlers.setHandler);
 		app.post("/cache/delete", cacheHandlers.deleteHandler);
+	}
+
+	if (config.state) {
+		const stateHandlers = createStateHandlers(dbManager.emulatorDb);
+		app.post("/state/get", stateHandlers.getHandler);
+		app.post("/state/set", stateHandlers.setHandler);
+		app.post("/state/delete", stateHandlers.deleteHandler);
 	}
 
 	if (config.auth) {

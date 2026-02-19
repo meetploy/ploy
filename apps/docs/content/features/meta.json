@@ -2,5 +2,14 @@
 	"title": "Features",
 	"description": "Ploy Feature Documentation",
 	"icon": "Sparkles",
-	"pages": ["workers", "db", "auth", "queues", "workflows", "ai"]
+	"pages": [
+		"workers",
+		"db",
+		"auth",
+		"cache",
+		"state",
+		"queues",
+		"workflows",
+		"ai"
+	]
 }
