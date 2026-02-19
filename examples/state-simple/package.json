@@ -1,16 +1,22 @@
 {
 	"name": "state-simple",
+	"version": "0.0.0",
 	"private": true,
+	"type": "module",
+	"main": "index.ts",
 	"scripts": {
-		"build": "esbuild index.ts --bundle --format=esm --outdir=dist --external:node:*",
-		"dev": "ploy dev",
-		"dev:test": "ploy dev"
+		"build": "tsc --noEmit && ploy build",
+		"dev:test": "pnpm exec ploy dev",
+		"format": "eslint --fix . && prettier --write .",
+		"lint-all": "eslint . && prettier --check .",
+		"types": "ploy types -o env.d.ts"
 	},
 	"dependencies": {
+		"@meetploy/cli": "workspace:*",
 		"@meetploy/types": "workspace:*"
 	},
 	"devDependencies": {
-		"esbuild": "^0.24.0",
-		"vitest": "^3.0.4"
+		"typescript": "5.9.2",
+		"wrangler": "4.53.0"
 	}
 }
