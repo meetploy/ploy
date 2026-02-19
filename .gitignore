@@ -23,4 +23,3 @@ packages/emulator/src/dashboard-dist/
 packages/emulator/dist/dashboard-dist/
 .playwright-mcp
 .claude/ralph-loop.local.md
-examples/**/.tool-versions
