@@ -2,7 +2,6 @@
 .source
 .open-next
 .wrangler
-.tool-versions
 node_modules
 dist
 open-next.config.ts
