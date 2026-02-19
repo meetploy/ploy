@@ -194,6 +194,7 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 				| undefined;
 
 			if (existing && existing.status === "completed") {
+				// Step already completed — return cached result (idempotency)
 				return c.json({
 					success: true,
 					alreadyCompleted: true,
@@ -206,8 +207,10 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 			const now = Math.floor(Date.now() / 1000);
 
 			if (existing) {
+				// Step exists but was not completed (e.g. worker crashed mid-step).
+				// Reset it to running so the handler re-executes it.
 				db.prepare(
-					`UPDATE workflow_steps SET status = 'running' WHERE execution_id = ? AND step_name = ?`,
+					`UPDATE workflow_steps SET status = 'running', error = NULL WHERE execution_id = ? AND step_name = ?`,
 				).run(executionId, stepName);
 			} else {
 				db.prepare(
@@ -323,6 +326,60 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 		completeHandler,
 		failHandler,
 	};
+}
+
+const WORKFLOW_STALL_TIMEOUT_S = 5 * 60; // 5 minutes in seconds
+
+export function startStalledWorkflowRecovery(
+	db: Database.Database,
+	workerUrl: string,
+	intervalMs = 5000,
+): NodeJS.Timeout {
+	return setInterval(() => {
+		try {
+			const stallThreshold =
+				Math.floor(Date.now() / 1000) - WORKFLOW_STALL_TIMEOUT_S;
+
+			const stalledExecutions = db
+				.prepare(
+					`SELECT id, workflow_name, input FROM workflow_executions
+					 WHERE status = 'running' AND started_at < ?`,
+				)
+				.all(stallThreshold) as Array<{
+				id: string;
+				workflow_name: string;
+				input: string | null;
+			}>;
+
+			for (const execution of stalledExecutions) {
+				// Reset any RUNNING steps back to pending so they can re-execute
+				db.prepare(
+					`UPDATE workflow_steps SET status = 'pending', error = NULL
+					 WHERE execution_id = ? AND status = 'running'`,
+				).run(execution.id);
+
+				// Reset execution to running with fresh started_at and re-dispatch
+				const now = Math.floor(Date.now() / 1000);
+				db.prepare(
+					`UPDATE workflow_executions SET started_at = ? WHERE id = ?`,
+				).run(now, execution.id);
+
+				const input = execution.input ? JSON.parse(execution.input) : null;
+				fetch(workerUrl, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"X-Ploy-Workflow-Execution": "true",
+						"X-Ploy-Workflow-Name": execution.workflow_name,
+						"X-Ploy-Execution-Id": execution.id,
+					},
+					body: JSON.stringify(input),
+				}).catch(() => {});
+			}
+		} catch {
+			// Ignore errors in recovery polling
+		}
+	}, intervalMs);
 }
 
 export interface WorkflowExecutor {

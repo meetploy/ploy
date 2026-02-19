@@ -1,11 +1,19 @@
-import { eq } from "drizzle-orm";
+import { eq, and, lt } from "drizzle-orm";
 
-import { db, tables, WorkflowExecutionStatus } from "@meetploy/db";
+import {
+	db,
+	tables,
+	WorkflowExecutionStatus,
+	WorkflowStepExecutionStatus,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
 const WORKFLOW_POLL_INTERVAL =
 	Number(process.env.WORKFLOW_POLL_INTERVAL) || 1000;
+// How long a workflow can stay RUNNING before we consider it stalled
+const WORKFLOW_STALL_TIMEOUT_MS =
+	Number(process.env.WORKFLOW_STALL_TIMEOUT_MS) || 5 * 60 * 1000; // 5 minutes
 
 async function processWorkflowExecution(
 	execution: typeof tables.workflowExecution.$inferSelect,
@@ -82,8 +90,65 @@ async function processWorkflowExecution(
 	}
 }
 
+async function recoverStalledWorkflows(): Promise<void> {
+	const stallThreshold = new Date(Date.now() - WORKFLOW_STALL_TIMEOUT_MS);
+
+	try {
+		// Find RUNNING workflows whose startedAt is older than the stall threshold
+		const stalledExecutions = await db.query.workflowExecution.findMany({
+			where: and(
+				eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
+				lt(tables.workflowExecution.startedAt, stallThreshold),
+			),
+			limit: 10,
+			orderBy: (t, { asc }) => asc(t.startedAt),
+		});
+
+		for (const execution of stalledExecutions) {
+			logger.info("Recovering stalled workflow execution", {
+				executionId: execution.id,
+				workflowName: execution.workflowName,
+				startedAt: execution.startedAt,
+			});
+
+			// Reset any RUNNING steps back to PENDING so they can re-execute
+			await db
+				.update(tables.workflowStepExecution)
+				.set({ status: WorkflowStepExecutionStatus.PENDING })
+				.where(
+					and(
+						eq(
+							tables.workflowStepExecution.workflowExecutionId,
+							execution.id,
+						),
+						eq(
+							tables.workflowStepExecution.status,
+							WorkflowStepExecutionStatus.RUNNING,
+						),
+					),
+				);
+
+			// Reset the execution to PENDING so the poller picks it up
+			await db
+				.update(tables.workflowExecution)
+				.set({
+					status: WorkflowExecutionStatus.PENDING,
+					startedAt: null,
+				})
+				.where(eq(tables.workflowExecution.id, execution.id));
+		}
+	} catch (error) {
+		logger.error("Error recovering stalled workflows", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
 async function pollWorkflowExecutions(): Promise<void> {
 	try {
+		// Recover stalled workflows first
+		await recoverStalledWorkflows();
+
 		// Find pending workflow executions
 		const pendingExecutions = await db.query.workflowExecution.findMany({
 			where: { status: WorkflowExecutionStatus.PENDING },

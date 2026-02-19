@@ -189,14 +189,34 @@ workflowRoutes.post("/step/start", async (c) => {
 		});
 
 		if (existingStep) {
-			// Return existing step state for idempotency
+			if (existingStep.status === WorkflowStepExecutionStatus.COMPLETED) {
+				// Step already completed — return cached result (idempotency)
+				return c.json({
+					success: true,
+					stepId: existingStep.id,
+					status: existingStep.status,
+					output: existingStep.output,
+					alreadyCompleted: true,
+				});
+			}
+
+			// Step exists but was not completed (e.g. worker crashed mid-step).
+			// Reset it to RUNNING so the handler re-executes it.
+			await db
+				.update(tables.workflowStepExecution)
+				.set({
+					status: WorkflowStepExecutionStatus.RUNNING,
+					errorMessage: null,
+				})
+				.where(
+					eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey),
+				);
+
 			return c.json({
 				success: true,
 				stepId: existingStep.id,
-				status: existingStep.status,
-				output: existingStep.output,
-				alreadyCompleted:
-					existingStep.status === WorkflowStepExecutionStatus.COMPLETED,
+				status: WorkflowStepExecutionStatus.RUNNING,
+				alreadyCompleted: false,
 			});
 		}
 

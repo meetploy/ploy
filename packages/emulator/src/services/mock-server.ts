@@ -11,7 +11,10 @@ import { createFsHandlers } from "./fs-service.js";
 import { createQueueHandlers } from "./queue-service.js";
 import { createStateHandlers } from "./state-service.js";
 import { createTimerHandlers } from "./timer-service.js";
-import { createWorkflowHandlers } from "./workflow-service.js";
+import {
+	createWorkflowHandlers,
+	startStalledWorkflowRecovery,
+} from "./workflow-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
@@ -50,6 +53,7 @@ export async function startMockServer(
 		app.post("/queue/retry", queueHandlers.retryHandler);
 	}
 
+	let stalledRecoveryInterval: NodeJS.Timeout | undefined;
 	if (config.workflow) {
 		const workflowHandlers = createWorkflowHandlers(
 			dbManager.emulatorDb,
@@ -63,6 +67,13 @@ export async function startMockServer(
 		app.post("/workflow/step/fail", workflowHandlers.stepFailHandler);
 		app.post("/workflow/complete", workflowHandlers.completeHandler);
 		app.post("/workflow/fail", workflowHandlers.failHandler);
+
+		if (options.workerUrl) {
+			stalledRecoveryInterval = startStalledWorkflowRecovery(
+				dbManager.emulatorDb,
+				options.workerUrl,
+			);
+		}
 	}
 
 	if (config.cache) {
@@ -123,6 +134,9 @@ export async function startMockServer(
 					port: info.port,
 					close: () =>
 						new Promise<void>((res) => {
+							if (stalledRecoveryInterval) {
+								clearInterval(stalledRecoveryInterval);
+							}
 							server.close(() => {
 								res();
 							});
