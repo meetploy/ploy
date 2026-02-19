@@ -301,12 +301,7 @@ export function createDashboardRoutes(
 
 		app.patch("/api/auth/settings", async (c) => {
 			try {
-				const body = (await c.req.json()) as {
-					sessionTokenExpiry?: number;
-					allowSignups?: boolean;
-					requireEmailVerification?: boolean;
-					requireName?: boolean;
-				};
+				const body = await c.req.json();
 
 				const db = dbManager.emulatorDb;
 
@@ -705,56 +700,42 @@ export function createDashboardRoutes(
 
 		try {
 			const db = dbManager.emulatorDb;
+			const fetchLimit = limit + 1;
 
-			if (search) {
-				const total = (
-					db
+			const entries = search
+				? (db
 						.prepare(
-							`SELECT COUNT(*) as count FROM state_entries
-							 WHERE state_name = ? AND key LIKE ?`,
-						)
-						.get(stateName, `%${search}%`) as { count: number }
-				).count;
-
-				const entries = db
-					.prepare(
-						`SELECT key, value
+							`SELECT key, value
 						 FROM state_entries
 						 WHERE state_name = ? AND key LIKE ?
 						 ORDER BY key ASC
 						 LIMIT ? OFFSET ?`,
-					)
-					.all(stateName, `%${search}%`, limit, offset) as Array<{
-					key: string;
-					value: string;
-				}>;
-
-				return c.json({ entries, total, limit, offset });
-			}
-
-			const total = (
-				db
-					.prepare(
-						`SELECT COUNT(*) as count FROM state_entries
-						 WHERE state_name = ?`,
-					)
-					.get(stateName) as { count: number }
-			).count;
-
-			const entries = db
-				.prepare(
-					`SELECT key, value
+						)
+						.all(stateName, `%${search}%`, fetchLimit, offset) as Array<{
+						key: string;
+						value: string;
+					}>)
+				: (db
+						.prepare(
+							`SELECT key, value
 					 FROM state_entries
 					 WHERE state_name = ?
 					 ORDER BY key ASC
 					 LIMIT ? OFFSET ?`,
-				)
-				.all(stateName, limit, offset) as Array<{
-				key: string;
-				value: string;
-			}>;
+						)
+						.all(stateName, fetchLimit, offset) as Array<{
+						key: string;
+						value: string;
+					}>);
 
-			return c.json({ entries, total, limit, offset });
+			const hasMore = entries.length > limit;
+
+			return c.json({
+				entries: entries.slice(0, limit),
+				hasMore,
+				limit,
+				offset,
+			});
 		} catch (err) {
 			return c.json(
 				{ error: err instanceof Error ? err.message : String(err) },

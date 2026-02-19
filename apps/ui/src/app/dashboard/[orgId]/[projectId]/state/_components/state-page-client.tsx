@@ -81,9 +81,8 @@ export function StatePageClient({ projectId, bindings }: StatePageClientProps) {
 	});
 
 	const entries = (entriesData?.entries as StateEntry[]) || [];
-	const total = entriesData?.total ?? 0;
+	const hasMore = entriesData?.hasMore ?? false;
 	const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
-	const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
 	const handleSearch = (e: React.FormEvent) => {
 		e.preventDefault();
@@ -153,29 +152,14 @@ export function StatePageClient({ projectId, bindings }: StatePageClientProps) {
 					)}
 				</header>
 
-				{/* Metrics */}
-				<div className="grid gap-4 md:grid-cols-2">
-					<Card>
-						<CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-							<CardTitle className="text-sm font-medium">
-								Total Entries
-							</CardTitle>
-							<Search className="h-4 w-4 text-muted-foreground" />
-						</CardHeader>
-						<CardContent>
-							<div className="text-2xl font-bold">
-								{entriesLoading ? "..." : total}
-							</div>
-						</CardContent>
-					</Card>
-				</div>
-
 				{/* Search */}
 				<form onSubmit={handleSearch} className="flex gap-2">
 					<Input
 						placeholder="Search by key..."
 						value={searchInput}
-						onChange={(e) => setSearchInput(e.target.value)}
+						onChange={(e) => {
+							setSearchInput(e.target.value);
+						}}
 						className="max-w-sm"
 					/>
 					<Button type="submit" variant="outline" size="sm">
@@ -242,16 +226,16 @@ export function StatePageClient({ projectId, bindings }: StatePageClientProps) {
 				</Card>
 
 				{/* Pagination */}
-				{total > PAGE_SIZE && (
+				{(offset > 0 || hasMore) && (
 					<div className="flex items-center justify-between">
-						<p className="text-sm text-muted-foreground">
-							Page {currentPage} of {totalPages} ({total} total entries)
-						</p>
+						<p className="text-sm text-muted-foreground">Page {currentPage}</p>
 						<div className="flex gap-2">
 							<Button
 								variant="outline"
 								size="sm"
-								onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+								onClick={() => {
+									setOffset(Math.max(0, offset - PAGE_SIZE));
+								}}
 								disabled={offset === 0}
 							>
 								<ChevronLeft className="h-4 w-4" />
@@ -260,8 +244,10 @@ export function StatePageClient({ projectId, bindings }: StatePageClientProps) {
 							<Button
 								variant="outline"
 								size="sm"
-								onClick={() => setOffset(offset + PAGE_SIZE)}
-								disabled={offset + PAGE_SIZE >= total}
+								onClick={() => {
+									setOffset(offset + PAGE_SIZE);
+								}}
+								disabled={!hasMore}
 							>
 								Next
 								<ChevronRight className="h-4 w-4" />

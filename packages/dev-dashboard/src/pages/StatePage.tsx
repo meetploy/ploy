@@ -18,7 +18,7 @@ import {
 	TableHeader,
 	TableRow,
 } from "@meetploy/storybook";
-import { EmptyState, LoadingState, MetricCard, PageHeader } from "@/components/shared";
+import { EmptyState, LoadingState, PageHeader } from "@/components/shared";
 import { fetchStateEntries, type StateEntry } from "@/lib/api";
 
 const PAGE_SIZE = 20;
@@ -82,9 +82,8 @@ export function StatePage() {
 		refetchInterval: 5000,
 	});
 
-	const total = data?.total ?? 0;
+	const hasMore = data?.hasMore ?? false;
 	const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
-	const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
 	const handleSearch = (e: React.FormEvent) => {
 		e.preventDefault();
@@ -96,15 +95,6 @@ export function StatePage() {
 		<div className="flex flex-col">
 			<div className="flex-1 space-y-4 pt-6">
 				<PageHeader title={`State: ${bindingName}`} />
-
-				<div className="grid gap-4 md:grid-cols-2">
-					<MetricCard
-						title="Total Entries"
-						value={total}
-						icon={<Search className="h-4 w-4 text-muted-foreground" />}
-						isLoading={isLoading}
-					/>
-				</div>
 
 				<form onSubmit={handleSearch} className="flex gap-2">
 					<Input
@@ -135,10 +125,10 @@ export function StatePage() {
 
 				<StateEntriesTable entries={data?.entries} isLoading={isLoading} />
 
-				{total > PAGE_SIZE && (
+				{(offset > 0 || hasMore) && (
 					<div className="flex items-center justify-between">
 						<p className="text-sm text-muted-foreground">
-							Page {currentPage} of {totalPages} ({total} total entries)
+							Page {currentPage}
 						</p>
 						<div className="flex gap-2">
 							<Button
@@ -154,7 +144,7 @@ export function StatePage() {
 								variant="outline"
 								size="sm"
 								onClick={() => setOffset(offset + PAGE_SIZE)}
-								disabled={offset + PAGE_SIZE >= total}
+								disabled={!hasMore}
 							>
 								Next
 								<ChevronRight className="h-4 w-4" />

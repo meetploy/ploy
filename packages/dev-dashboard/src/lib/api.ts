@@ -178,7 +178,7 @@ export interface StateEntry {
 
 export interface StateEntriesResult {
 	entries: StateEntry[];
-	total: number;
+	hasMore: boolean;
 	limit: number;
 	offset: number;
 }

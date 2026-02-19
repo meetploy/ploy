@@ -178,7 +178,7 @@ const browseOrgStateEntriesRoute = createRoute({
 								value: z.string(),
 							}),
 						),
-						total: z.number(),
+						hasMore: z.boolean(),
 						limit: z.number(),
 						offset: z.number(),
 					}),
@@ -258,36 +258,14 @@ stateRoutes.openapi(browseOrgStateEntriesRoute, async (c) => {
 	}
 
 	try {
-		// Get total count (with optional search filter)
-		const countQuery = search
-			? "SELECT COUNT(*) as total FROM kv WHERE key LIKE ?"
-			: "SELECT COUNT(*) as total FROM kv";
-		const countParams = search ? [`%${search}%`] : [];
-
-		const countResponse = await httpClient(`${DB_SERVICE_URL}/`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				databaseId: stateId,
-				method: "prepare",
-				query: countQuery,
-				params: countParams,
-			}),
-		});
-
-		const countResult = await countResponse.json();
-		const total =
-			countResult.success && countResult.results?.[0]
-				? countResult.results[0].total || 0
-				: 0;
-
-		// Get paginated entries (with optional search filter)
+		// Fetch limit+1 to determine if there are more pages
+		const fetchLimit = limit + 1;
 		const dataQuery = search
 			? "SELECT key, value FROM kv WHERE key LIKE ? ORDER BY key LIMIT ? OFFSET ?"
 			: "SELECT key, value FROM kv ORDER BY key LIMIT ? OFFSET ?";
 		const dataParams = search
-			? [`%${search}%`, limit, offset]
-			: [limit, offset];
+			? [`%${search}%`, fetchLimit, offset]
+			: [fetchLimit, offset];
 
 		const dataResponse = await httpClient(`${DB_SERVICE_URL}/`, {
 			method: "POST",
@@ -308,15 +286,20 @@ stateRoutes.openapi(browseOrgStateEntriesRoute, async (c) => {
 			});
 		}
 
+		const allRows = (dataResult.results || []) as Array<{
+			key: string;
+			value: string;
+		}>;
+		const hasMore = allRows.length > limit;
+		const entries = allRows.slice(0, limit).map((row) => ({
+			key: row.key,
+			value: row.value,
+		}));
+
 		return c.json(
 			{
-				entries: (dataResult.results || []).map(
-					(row: { key: string; value: string }) => ({
-						key: row.key,
-						value: row.value,
-					}),
-				),
-				total,
+				entries,
+				hasMore,
 				limit,
 				offset,
 			},
@@ -448,7 +431,7 @@ const browseStateEntriesRoute = createRoute({
 								value: z.string(),
 							}),
 						),
-						total: z.number(),
+						hasMore: z.boolean(),
 						limit: z.number(),
 						offset: z.number(),
 					}),
@@ -518,36 +501,14 @@ stateRoutes.openapi(browseStateEntriesRoute, async (c) => {
 	}
 
 	try {
-		// Get total count (with optional search filter)
-		const countQuery = search
-			? "SELECT COUNT(*) as total FROM kv WHERE key LIKE ?"
-			: "SELECT COUNT(*) as total FROM kv";
-		const countParams = search ? [`%${search}%`] : [];
-
-		const countResponse = await httpClient(`${DB_SERVICE_URL}/`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				databaseId: stateId,
-				method: "prepare",
-				query: countQuery,
-				params: countParams,
-			}),
-		});
-
-		const countResult = await countResponse.json();
-		const total =
-			countResult.success && countResult.results?.[0]
-				? countResult.results[0].total || 0
-				: 0;
-
-		// Get paginated entries (with optional search filter)
+		// Fetch limit+1 to determine if there are more pages
+		const fetchLimit = limit + 1;
 		const dataQuery = search
 			? "SELECT key, value FROM kv WHERE key LIKE ? ORDER BY key LIMIT ? OFFSET ?"
 			: "SELECT key, value FROM kv ORDER BY key LIMIT ? OFFSET ?";
 		const dataParams = search
-			? [`%${search}%`, limit, offset]
-			: [limit, offset];
+			? [`%${search}%`, fetchLimit, offset]
+			: [fetchLimit, offset];
 
 		const dataResponse = await httpClient(`${DB_SERVICE_URL}/`, {
 			method: "POST",
@@ -568,15 +529,20 @@ stateRoutes.openapi(browseStateEntriesRoute, async (c) => {
 			});
 		}
 
+		const allRows = (dataResult.results || []) as Array<{
+			key: string;
+			value: string;
+		}>;
+		const hasMore = allRows.length > limit;
+		const entries = allRows.slice(0, limit).map((row) => ({
+			key: row.key,
+			value: row.value,
+		}));
+
 		return c.json(
 			{
-				entries: (dataResult.results || []).map(
-					(row: { key: string; value: string }) => ({
-						key: row.key,
-						value: row.value,
-					}),
-				),
-				total,
+				entries,
+				hasMore,
 				limit,
 				offset,
 			},
