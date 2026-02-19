@@ -35,6 +35,15 @@ jobs:
           node-version: ${{ env.nodejs_version }}
           cache: pnpm
 
+      - name: Install asdf
+        uses: asdf-vm/actions/setup@v3
+
+      - name: Install asdf plugins
+        run: |
+          asdf plugin add nodejs || true
+          asdf plugin add pnpm || true
+          asdf plugin add yarn || true
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
