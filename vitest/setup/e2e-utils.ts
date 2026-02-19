@@ -40,6 +40,12 @@ export interface WorkflowBinding {
 	workflowId?: string;
 }
 
+export interface CacheBinding {
+	bindingName: string;
+	cacheName: string;
+	cacheId?: string;
+}
+
 export interface AuthBinding {
 	bindingName: string;
 	databaseId?: string;
@@ -115,6 +121,7 @@ export interface TestDatabaseConfig {
 	dbBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	cacheBindings?: CacheBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 }
@@ -340,6 +347,37 @@ export async function setupTestDatabase(
 		}
 	}
 
+	// Set up cache bindings if configured
+	if (config.cacheBindings && config.cacheBindings.length > 0) {
+		for (const binding of config.cacheBindings) {
+			// Create the cache resource if it doesn't exist
+			const cacheId = `${config.organizationId}-${binding.cacheName}`;
+			await db
+				.insert(tables.cache)
+				.values({
+					id: cacheId,
+					name: binding.cacheName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store cacheId for cleanup
+			binding.cacheId = cacheId;
+
+			// Create the project cache binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectCacheBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					cacheId: cacheId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
 	// Set up auth binding if configured
 	if (config.authBinding) {
 		const authDbName = config.authBinding.bindingName.toLowerCase();
@@ -466,6 +504,22 @@ export async function cleanupTestDatabase(
 					await db
 						.delete(tables.workflow)
 						.where(eq(tables.workflow.id, binding.workflowId));
+				}
+			}
+		}
+
+		// Clean up cache bindings
+		if (config.cacheBindings && config.cacheBindings.length > 0) {
+			for (const binding of config.cacheBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectCacheBinding)
+					.where(eq(tables.projectCacheBinding.id, bindingId));
+
+				if (binding.cacheId) {
+					await db
+						.delete(tables.cache)
+						.where(eq(tables.cache.id, binding.cacheId));
 				}
 			}
 		}
@@ -641,6 +695,18 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
+	if (ployConfig?.cache) {
+		ctx.testConfig.cacheBindings = Object.entries(ployConfig.cache).map(
+			([bindingName, cacheName]) => ({
+				bindingName,
+				cacheName,
+			}),
+		);
+		console.log(
+			`Found cache bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.cacheBindings)}`,
+		);
+	}
+
 	if (ployConfig?.auth) {
 		ctx.testConfig.authBinding = {
 			bindingName: ployConfig.auth.binding,
@@ -686,13 +752,15 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[handler]",
 	});
 
-	// Start queue service if queue or workflow bindings are configured
+	// Start broker service if queue, workflow, or cache bindings are configured
 	const hasQueueBindings =
 		ctx.testConfig.queueBindings && ctx.testConfig.queueBindings.length > 0;
 	const hasWorkflowBindings =
 		ctx.testConfig.workflowBindings &&
 		ctx.testConfig.workflowBindings.length > 0;
-	if (hasQueueBindings || hasWorkflowBindings) {
+	const hasCacheBindings =
+		ctx.testConfig.cacheBindings && ctx.testConfig.cacheBindings.length > 0;
+	if (hasQueueBindings || hasWorkflowBindings || hasCacheBindings) {
 		console.log("Starting broker service...");
 		ctx.queueProcess = startService({
 			filter: "broker",

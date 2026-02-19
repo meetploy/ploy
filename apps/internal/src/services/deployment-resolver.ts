@@ -28,6 +28,12 @@ interface WorkflowBinding {
 	workflowName: string;
 }
 
+interface CacheBinding {
+	bindingName: string;
+	cacheId: string;
+	cacheName: string;
+}
+
 interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
@@ -103,6 +109,23 @@ async function getWorkflowBindings(
 	}));
 }
 
+async function getCacheBindings(projectId: string): Promise<CacheBinding[]> {
+	const bindings = await db.query.projectCacheBinding.findMany({
+		where: {
+			projectId,
+		},
+		with: {
+			cache: true,
+		},
+	});
+
+	return bindings.map((b) => ({
+		bindingName: b.bindingName,
+		cacheId: b.cacheId,
+		cacheName: b.cache?.name || "",
+	}));
+}
+
 async function getAuthBinding(projectId: string): Promise<AuthBinding | null> {
 	const binding = await db.query.projectAuthBinding.findFirst({
 		where: {
@@ -129,6 +152,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
+	cacheBindings?: CacheBinding[];
 	workflowBindings?: WorkflowBinding[];
 	authBinding?: AuthBinding;
 } | null> {
@@ -218,6 +242,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 		const databaseBindings = await getDatabaseBindings(project.id);
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
+		const cacheBindings = await getCacheBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		logger.debug("Resolved via organization domain", {
@@ -237,6 +262,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 			databaseBindings:
 				databaseBindings.length > 0 ? databaseBindings : undefined,
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
+			cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
@@ -295,6 +321,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
+	cacheBindings?: CacheBinding[];
 	workflowBindings?: WorkflowBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
@@ -365,6 +392,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const databaseBindings = await getDatabaseBindings(project.id);
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
+		const cacheBindings = await getCacheBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		return {
@@ -377,6 +405,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			databaseBindings:
 				databaseBindings.length > 0 ? databaseBindings : undefined,
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
+			cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
@@ -443,6 +472,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const databaseBindings = await getDatabaseBindings(project.id);
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
+		const cacheBindings = await getCacheBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		return {
@@ -454,6 +484,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			databaseBindings:
 				databaseBindings.length > 0 ? databaseBindings : undefined,
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
+			cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
@@ -501,6 +532,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const databaseBindings = await getDatabaseBindings(project.id);
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
+		const cacheBindings = await getCacheBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		return {
@@ -512,6 +544,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			databaseBindings:
 				databaseBindings.length > 0 ? databaseBindings : undefined,
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
+			cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
@@ -564,6 +597,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const databaseBindings = await getDatabaseBindings(project.id);
 		const queueBindings = await getQueueBindings(project.id);
 		const workflowBindings = await getWorkflowBindings(project.id);
+		const cacheBindings = await getCacheBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		return {
@@ -575,6 +609,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			databaseBindings:
 				databaseBindings.length > 0 ? databaseBindings : undefined,
 			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
+			cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
@@ -592,6 +627,7 @@ export async function resolveDeployment(url: string): Promise<{
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
+	cacheBindings?: CacheBinding[];
 	workflowBindings?: WorkflowBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
