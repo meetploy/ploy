@@ -281,6 +281,8 @@ async function enrichWithPloyUrls(
 		PLOY_SHA_URL: ployUrls.shaUrl,
 		PLOY_BRANCH_URL: ployUrls.branchUrl,
 		PLOY_LIVE_URL: ployUrls.liveUrl,
+		PLOY_BRANCH: ployUrls.branch,
+		PLOY_COMMIT: ployUrls.commit,
 	};
 }
 
