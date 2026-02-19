@@ -1,34 +1,12 @@
 import { join } from "path";
 
-import { addLogEntry as _addLogEntry } from "@/utils/add-log-entry.js";
-import {
-	execStream as _execStream,
-	type ExecStreamResult,
-} from "@/utils/exec-stream.js";
+import { addLogEntry } from "@/utils/add-log-entry.js";
+import { execStream } from "@/utils/exec-stream.js";
 
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
-
-const addLogEntry = _addLogEntry as (
-	deploymentId: string,
-	level: BuildLogLevel,
-	message: string,
-	command?: string,
-) => void;
-
-interface ExecStreamOptions {
-	cwd?: string;
-	env?: NodeJS.ProcessEnv;
-	deploymentId?: string;
-	command?: string;
-}
-
-const execStream = _execStream as (
-	command: string | string[],
-	options?: ExecStreamOptions,
-) => Promise<ExecStreamResult>;
 
 export interface BuildStaticOptions {
 	workingDir: string;
@@ -51,13 +29,13 @@ export async function buildStaticProject(
 		deploymentId,
 	} = options;
 
-	const buildCommand =
-		customBuildCommand ??
-		(packageManager.name === "npm"
+	const buildCommand = customBuildCommand
+		? customBuildCommand
+		: packageManager.name === "npm"
 			? "npm run build"
 			: packageManager.name === "yarn"
 				? "yarn run build"
-				: "pnpm run build");
+				: "pnpm run build";
 
 	if (deploymentId) {
 		await addLogEntry(

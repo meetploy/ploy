@@ -52,15 +52,11 @@ export async function detectMonorepo(
 	const hasPackageJson = await fileExists(packageJsonPath);
 	if (hasPackageJson) {
 		try {
-			const packageJson = JSON.parse(
-				await readFile(packageJsonPath, "utf-8"),
-			) as { workspaces?: string[] | { packages?: string[] } };
+			const packageJson = JSON.parse(await readFile(packageJsonPath, "utf-8"));
 			if (
 				packageJson.workspaces &&
 				(Array.isArray(packageJson.workspaces) ||
-					(typeof packageJson.workspaces === "object" &&
-						"packages" in packageJson.workspaces &&
-						packageJson.workspaces.packages))
+					packageJson.workspaces.packages)
 			) {
 				indicators.push("package.json workspaces");
 				// Only set type if not already set by pnpm-workspace
@@ -79,28 +75,36 @@ export async function detectMonorepo(
 	const hasLerna = await fileExists(join(projectDir, "lerna.json"));
 	if (hasLerna) {
 		indicators.push("lerna.json");
-		type ??= "lerna";
+		if (!type) {
+			type = "lerna";
+		}
 	}
 
 	// Check for nx.json
 	const hasNx = await fileExists(join(projectDir, "nx.json"));
 	if (hasNx) {
 		indicators.push("nx.json");
-		type ??= "nx";
+		if (!type) {
+			type = "nx";
+		}
 	}
 
 	// Check for turbo.json
 	const hasTurbo = await fileExists(join(projectDir, "turbo.json"));
 	if (hasTurbo) {
 		indicators.push("turbo.json");
-		type ??= "turbo";
+		if (!type) {
+			type = "turbo";
+		}
 	}
 
 	// Check for rush.json
 	const hasRush = await fileExists(join(projectDir, "rush.json"));
 	if (hasRush) {
 		indicators.push("rush.json");
-		type ??= "rush";
+		if (!type) {
+			type = "rush";
+		}
 	}
 
 	return {
