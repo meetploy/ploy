@@ -15,6 +15,12 @@ export interface WorkflowBinding {
 	workflowName: string;
 }
 
+export interface CacheBinding {
+	bindingName: string;
+	cacheId: string;
+	cacheName: string;
+}
+
 export interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
@@ -29,6 +35,7 @@ export interface ResolvedDeployment {
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
+	cacheBindings?: CacheBinding[];
 	workflowBindings?: WorkflowBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;

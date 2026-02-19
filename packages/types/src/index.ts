@@ -43,5 +43,8 @@ export type {
 	WorkflowHandlers,
 } from "./ploy.js";
 
+// Cache types
+export type { CacheBinding } from "./cache.js";
+
 // Auth types
 export type { PloyAuth, PloyUser } from "./auth.js";

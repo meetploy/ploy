@@ -93,6 +93,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.projectWorkflowBinding.projectId,
 		}),
+		cacheBindings: r.many.projectCacheBinding({
+			from: r.project.id,
+			to: r.projectCacheBinding.projectId,
+		}),
 		authBinding: r.one.projectAuthBinding({
 			from: r.project.id,
 			to: r.projectAuthBinding.projectId,
@@ -328,6 +332,26 @@ export const relations = defineRelations(schema, (r) => ({
 		workflow: r.one.workflow({
 			from: r.projectWorkflowBinding.workflowId,
 			to: r.workflow.id,
+		}),
+	},
+	cache: {
+		organization: r.one.organization({
+			from: r.cache.organizationId,
+			to: r.organization.id,
+		}),
+		bindings: r.many.projectCacheBinding({
+			from: r.cache.id,
+			to: r.projectCacheBinding.cacheId,
+		}),
+	},
+	projectCacheBinding: {
+		project: r.one.project({
+			from: r.projectCacheBinding.projectId,
+			to: r.project.id,
+		}),
+		cache: r.one.cache({
+			from: r.projectCacheBinding.cacheId,
+			to: r.cache.id,
 		}),
 	},
 	projectAuthBinding: {

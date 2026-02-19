@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
 import { createAuthHandlers } from "./auth-service.js";
+import { createCacheHandlers } from "./cache-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
 import { createQueueHandlers } from "./queue-service.js";
@@ -57,6 +58,13 @@ export async function startMockServer(
 		app.post("/workflow/step/fail", workflowHandlers.stepFailHandler);
 		app.post("/workflow/complete", workflowHandlers.completeHandler);
 		app.post("/workflow/fail", workflowHandlers.failHandler);
+	}
+
+	if (config.cache) {
+		const cacheHandlers = createCacheHandlers(dbManager.emulatorDb);
+		app.post("/cache/get", cacheHandlers.getHandler);
+		app.post("/cache/set", cacheHandlers.setHandler);
+		app.post("/cache/delete", cacheHandlers.deleteHandler);
 	}
 
 	if (config.auth) {

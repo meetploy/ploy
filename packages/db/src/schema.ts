@@ -1105,6 +1105,55 @@ export const projectWorkflowBinding = pgTable(
 	],
 );
 
+// Cache resource (organization-scoped)
+export const cache = pgTable(
+	"cache",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		index("cache_organization_id_idx").on(table.organizationId),
+		index("cache_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+// Project cache binding
+export const projectCacheBinding = pgTable(
+	"project_cache_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		cacheId: text()
+			.notNull()
+			.references(() => cache.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_cache_binding_project_id_idx").on(table.projectId),
+		index("project_cache_binding_cache_id_idx").on(table.cacheId),
+		index("project_cache_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
 // Project auth binding - stores auth configuration per project for Ploy Auth
 export const projectAuthBinding = pgTable(
 	"project_auth_binding",
