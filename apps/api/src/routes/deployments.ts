@@ -15,7 +15,11 @@ import {
 	sql,
 	tables,
 } from "@meetploy/db";
-import { formatUnifiedLogMessage } from "@meetploy/shared";
+import {
+	formatUnifiedLogMessage,
+	getMaxBranchLength,
+	sanitizeBranchForUrl,
+} from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 import type { UnifiedLogMessage } from "@meetploy/shared";
@@ -692,6 +696,11 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 	// Generate deployment-specific URL with short commit SHA
 	const shortCommitSha = deployment.commitSha.substring(0, 7);
 	const deploymentUrl = `${deployment.project.deploymentUrl}--${shortCommitSha}`;
+	const maxBranchLength = getMaxBranchLength(deployment.project.deploymentUrl);
+	const sanitizedBranch = sanitizeBranchForUrl(
+		deployment.branch,
+		maxBranchLength,
+	);
 
 	const newDeployment = await db
 		.insert(tables.deployment)
@@ -700,6 +709,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 			commitSha: deployment.commitSha,
 			commitMessage: deployment.commitMessage,
 			branch: deployment.branch,
+			sanitizedBranch,
 			prNumber: deployment.prNumber,
 			status: DeploymentStatus.PENDING,
 			url: deploymentUrl,
