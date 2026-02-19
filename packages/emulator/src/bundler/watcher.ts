@@ -1,3 +1,5 @@
+import { basename } from "node:path";
+
 import { watch, type FSWatcher } from "chokidar";
 
 import * as logger from "@/utils/logger.js";
@@ -5,6 +7,47 @@ import * as logger from "@/utils/logger.js";
 export interface FileWatcher {
 	start: () => void;
 	stop: () => void;
+}
+
+// Directory names that should never be watched.
+// Hidden dirs (starting with .) are handled separately.
+const IGNORED_DIRS = new Set(["node_modules", "dist", "coverage", "build"]);
+
+// File names that should never trigger a rebuild notification.
+const IGNORED_FILES = new Set([
+	"pnpm-lock.yaml",
+	"package-lock.json",
+	"yarn.lock",
+]);
+
+/**
+ * Chokidar v4 `ignored` must be a function, regex, or exact path — not a glob.
+ * This function checks both directory and file ignore rules.
+ */
+function isIgnored(filePath: string): boolean {
+	const name = basename(filePath);
+
+	// Ignore hidden files and directories (starting with .)
+	if (name.startsWith(".")) {
+		return true;
+	}
+
+	// Ignore specific directory names
+	if (IGNORED_DIRS.has(name)) {
+		return true;
+	}
+
+	// Ignore specific file names
+	if (IGNORED_FILES.has(name)) {
+		return true;
+	}
+
+	// Ignore .log files
+	if (name.endsWith(".log")) {
+		return true;
+	}
+
+	return false;
 }
 
 export function createFileWatcher(
@@ -48,32 +91,12 @@ export function createFileWatcher(
 			watcher = watch(srcDir, {
 				persistent: true,
 				ignoreInitial: true,
-				ignored: [
-					"**/node_modules/**",
-					"**/dist/**",
-					"**/.*", // All hidden files and directories
-					"**/.*/**", // All contents inside hidden directories
-					"**/coverage/**",
-					"**/build/**",
-					"**/*.log",
-					"**/pnpm-lock.yaml",
-					"**/package-lock.json",
-					"**/yarn.lock",
-				],
+				ignored: isIgnored,
 			});
 
 			watcher.on("error", (err) => {
-				// Log but don't crash on EMFILE errors - the watcher may still work
-				// for some directories even if it can't watch all of them
 				const error = err as NodeJS.ErrnoException;
-				if (error.code === "EMFILE") {
-					logger.warn(
-						"Warning: Too many open files. Some file changes may not be detected.",
-					);
-					logger.warn(
-						"Consider increasing your system's file descriptor limit (ulimit -n).",
-					);
-				} else {
+				if (error.code !== "EMFILE") {
 					logger.error(`File watcher error: ${error.message || String(err)}`);
 				}
 			});
