@@ -95,6 +95,8 @@ export interface PloyUrls {
 	branchUrl: string;
 	liveUrl: string;
 	url: string;
+	branch: string;
+	commit: string;
 }
 
 export function constructPloyUrls(
@@ -104,32 +106,36 @@ export function constructPloyUrls(
 	customDomainSuffix: string,
 	customDomain?: string | null,
 ): PloyUrls {
+	const protocol =
+		process.env.NODE_ENV === "production" ? "https://" : "http://";
 	const shortCommitSha = commitSha.substring(0, 7);
 
 	// Calculate max branch length to ensure subdomain stays under 63 chars
 	const maxBranchLength = getMaxBranchLength(baseDeploymentUrl);
 	const sanitizedBranch = sanitizeBranchForUrl(branch, maxBranchLength);
 
-	const shaUrl = `${baseDeploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
-	const branchUrl = `${baseDeploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
-	const baseUrl = `${baseDeploymentUrl}.${customDomainSuffix}`;
+	const shaUrl = `${protocol}${baseDeploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
+	const branchUrl = `${protocol}${baseDeploymentUrl}---${sanitizedBranch}.${customDomainSuffix}`;
+	const baseUrl = `${protocol}${baseDeploymentUrl}.${customDomainSuffix}`;
 
 	// liveUrl is the production URL (custom domain or base URL without branch)
-	const liveUrl = customDomain || baseUrl;
+	const liveUrl = customDomain ? `${protocol}${customDomain}` : baseUrl;
 	// url is the recommended URL for this deployment (custom domain if available, otherwise branch URL)
-	const url = customDomain || branchUrl;
+	const url = customDomain ? `${protocol}${customDomain}` : branchUrl;
 
 	return {
 		shaUrl,
 		branchUrl,
 		liveUrl,
 		url,
+		branch,
+		commit: commitSha,
 	};
 }
 
 /**
  * Substitutes $PLOY_* variables in environment variable values.
- * Supported variables: $PLOY_URL, $PLOY_SHA_URL, $PLOY_BRANCH_URL, $PLOY_LIVE_URL
+ * Supported variables: $PLOY_URL, $PLOY_SHA_URL, $PLOY_BRANCH_URL, $PLOY_LIVE_URL, $PLOY_BRANCH, $PLOY_COMMIT
  *
  * @example
  * // User sets NEXT_PUBLIC_BASE_URL = "$PLOY_URL"
@@ -144,6 +150,8 @@ export function substituteEnvVars(
 		$PLOY_SHA_URL: ployUrls.shaUrl,
 		$PLOY_BRANCH_URL: ployUrls.branchUrl,
 		$PLOY_LIVE_URL: ployUrls.liveUrl,
+		$PLOY_BRANCH: ployUrls.branch,
+		$PLOY_COMMIT: ployUrls.commit,
 	};
 
 	const result: Record<string, string> = {};
