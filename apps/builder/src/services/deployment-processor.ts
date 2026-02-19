@@ -166,12 +166,14 @@ async function performDeployment(
 		PLOY_SHA_URL: ployUrls.shaUrl,
 		PLOY_BRANCH_URL: ployUrls.branchUrl,
 		PLOY_LIVE_URL: ployUrls.liveUrl,
+		PLOY_BRANCH: ployUrls.branch,
+		PLOY_COMMIT: ployUrls.commit,
 	};
 
 	logger.info("Fetched environment variables for deployment", {
 		projectId,
 		count: Object.keys(userEnvironmentVariables).length,
-		ployUrlsAdded: 4,
+		ployUrlsAdded: 6,
 	});
 
 	logger.info(`Starting build`, {

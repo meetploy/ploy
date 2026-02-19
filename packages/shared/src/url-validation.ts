@@ -95,6 +95,8 @@ export interface PloyUrls {
 	branchUrl: string;
 	liveUrl: string;
 	url: string;
+	branch: string;
+	commit: string;
 }
 
 export function constructPloyUrls(
@@ -126,12 +128,14 @@ export function constructPloyUrls(
 		branchUrl,
 		liveUrl,
 		url,
+		branch,
+		commit: commitSha,
 	};
 }
 
 /**
  * Substitutes $PLOY_* variables in environment variable values.
- * Supported variables: $PLOY_URL, $PLOY_SHA_URL, $PLOY_BRANCH_URL, $PLOY_LIVE_URL
+ * Supported variables: $PLOY_URL, $PLOY_SHA_URL, $PLOY_BRANCH_URL, $PLOY_LIVE_URL, $PLOY_BRANCH, $PLOY_COMMIT
  *
  * @example
  * // User sets NEXT_PUBLIC_BASE_URL = "$PLOY_URL"
@@ -146,6 +150,8 @@ export function substituteEnvVars(
 		$PLOY_SHA_URL: ployUrls.shaUrl,
 		$PLOY_BRANCH_URL: ployUrls.branchUrl,
 		$PLOY_LIVE_URL: ployUrls.liveUrl,
+		$PLOY_BRANCH: ployUrls.branch,
+		$PLOY_COMMIT: ployUrls.commit,
 	};
 
 	const result: Record<string, string> = {};
