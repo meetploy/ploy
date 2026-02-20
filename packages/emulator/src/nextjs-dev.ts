@@ -339,7 +339,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	ensureDataDir(projectDir);
 
 	// Initialize SQLite databases
-	dbManager = initializeDatabases(projectDir);
+	dbManager = await initializeDatabases(projectDir);
 
 	// Start mock server
 	mockServer = await startMockServer(dbManager, ployConfig, {});

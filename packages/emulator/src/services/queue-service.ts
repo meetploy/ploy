@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type Database from "better-sqlite3";
+import type { WrappedDatabase } from "@/utils/sqlite.js";
 import type { Context } from "hono";
 
 export interface QueueMessage {
@@ -14,7 +14,7 @@ export interface QueueMessage {
 	createdAt: number;
 }
 
-export function createQueueHandlers(db: Database.Database) {
+export function createQueueHandlers(db: WrappedDatabase) {
 	const sendHandler = async (c: Context) => {
 		try {
 			const body: {
@@ -211,7 +211,7 @@ export interface QueueProcessor {
 }
 
 export function createQueueProcessor(
-	db: Database.Database,
+	db: WrappedDatabase,
 	queueBindings: Record<string, string>,
 	workerUrl: string,
 ): QueueProcessor {

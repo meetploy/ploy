@@ -66,7 +66,7 @@ export async function startDevDashboard(
 	ensureDataDir(projectDir);
 
 	// Initialize SQLite databases
-	const dbManager = initializeDatabases(projectDir);
+	const dbManager = await initializeDatabases(projectDir);
 	logger.debug("Initialized databases", verbose);
 
 	// Start mock server with dashboard enabled

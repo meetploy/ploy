@@ -29,12 +29,10 @@ export default defineConfig({
 		"@meetploy/shared",
 		"@meetploy/types",
 	],
-	// Keep external: native modules and large dependencies
+	// Keep external: large dependencies that should remain as npm dependencies
 	external: [
-		// Native modules
-		"better-sqlite3",
+		"sql.js",
 		"workerd",
-		// Large dependencies that should remain as npm dependencies
 		"hono",
 		"@hono/node-server",
 		"esbuild",
@@ -42,10 +40,6 @@ export default defineConfig({
 		"yaml",
 	],
 	treeshake: true,
-	// Add createRequire for native modules
-	banner: {
-		js: 'import { createRequire } from "module"; const require = createRequire(import.meta.url);',
-	},
 	// Add shebang to index.js and copy dashboard-dist after build
 	async onSuccess() {
 		// Add shebang to index.js

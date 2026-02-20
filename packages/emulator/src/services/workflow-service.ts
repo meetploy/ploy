@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type Database from "better-sqlite3";
+import type { WrappedDatabase } from "@/utils/sqlite.js";
 import type { Context } from "hono";
 
 export interface WorkflowExecution {
@@ -28,7 +28,7 @@ export interface WorkflowStep {
 }
 
 export function createWorkflowHandlers(
-	db: Database.Database,
+	db: WrappedDatabase,
 	workerUrl?: string,
 ) {
 	const triggerHandler = async (c: Context) => {
@@ -336,9 +336,7 @@ export interface WorkflowExecutor {
 	) => Promise<string>;
 }
 
-export function createWorkflowExecutor(
-	db: Database.Database,
-): WorkflowExecutor {
+export function createWorkflowExecutor(db: WrappedDatabase): WorkflowExecutor {
 	return {
 		triggerWorkflow(
 			workflowName: string,

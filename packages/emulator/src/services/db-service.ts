@@ -1,4 +1,4 @@
-import type Database from "better-sqlite3";
+import type { WrappedDatabase } from "@/utils/sqlite.js";
 import type { Context } from "hono";
 
 export interface DBRequest {
@@ -21,7 +21,7 @@ export interface DBResult<T = unknown> {
 }
 
 export function createDbHandler(
-	getDatabase: (bindingName: string) => Database.Database,
+	getDatabase: (bindingName: string) => WrappedDatabase,
 ) {
 	return async (c: Context) => {
 		const startTime = Date.now();

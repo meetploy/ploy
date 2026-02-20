@@ -79,7 +79,7 @@ export class EmulatorServer {
 			ensureDataDir(this.projectDir);
 			logger.debug(`Temp dir: ${this.tempDir}`, this.options.verbose);
 
-			this.dbManager = initializeDatabases(this.projectDir);
+			this.dbManager = await initializeDatabases(this.projectDir);
 			logger.debug("Initialized databases", this.options.verbose);
 
 			const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;

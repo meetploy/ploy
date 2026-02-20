@@ -1,8 +1,180 @@
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
-import Database from "better-sqlite3";
+import initSqlJs from "sql.js";
 
 import { ensureDataDir } from "./paths.js";
+
+import type {
+	BindParams,
+	Database as SqlJsDatabase,
+	SqlJsStatic,
+	SqlValue,
+} from "sql.js";
+
+// Singleton SQL.js initialization
+let sqlJsPromise: Promise<SqlJsStatic> | null = null;
+
+function getSqlJs(): Promise<SqlJsStatic> {
+	if (!sqlJsPromise) {
+		sqlJsPromise = initSqlJs();
+	}
+	return sqlJsPromise;
+}
+
+// --- Compatibility wrapper ---
+// Provides a better-sqlite3-like API on top of sql.js so that
+// all service files can remain unchanged.
+
+export interface RunResult {
+	changes: number;
+	lastInsertRowid: number | bigint;
+}
+
+export interface WrappedStatement {
+	all: (...params: unknown[]) => unknown[];
+	get: (...params: unknown[]) => unknown | undefined;
+	run: (...params: unknown[]) => RunResult;
+}
+
+export interface WrappedDatabase {
+	prepare: (sql: string) => WrappedStatement;
+	exec: (sql: string) => void;
+	pragma: (pragma: string) => unknown;
+	transaction: <T>(fn: () => T) => () => T;
+	serialize: () => Uint8Array;
+	close: () => void;
+}
+
+function bindParams(params: unknown[]): BindParams | undefined {
+	if (params.length === 0) {
+		return undefined;
+	}
+	// Flatten: if a single array argument is passed, use it directly
+	if (params.length === 1 && Array.isArray(params[0])) {
+		return params[0] as BindParams;
+	}
+	return params as BindParams;
+}
+
+function rowToObject(
+	columns: string[],
+	values: SqlValue[],
+): Record<string, unknown> {
+	const obj: Record<string, unknown> = {};
+	for (let i = 0; i < columns.length; i++) {
+		obj[columns[i]] = values[i];
+	}
+	return obj;
+}
+
+function createWrappedDatabase(
+	db: SqlJsDatabase,
+	filePath?: string,
+): WrappedDatabase {
+	// Auto-persist helper: writes the database to disk after mutations
+	function persist(): void {
+		if (filePath) {
+			const data = db.export();
+			const dir = dirname(filePath);
+			if (!existsSync(dir)) {
+				mkdirSync(dir, { recursive: true });
+			}
+			writeFileSync(filePath, Buffer.from(data));
+		}
+	}
+
+	function prepare(sql: string): WrappedStatement {
+		return {
+			all(...params: unknown[]): unknown[] {
+				const bound = bindParams(params);
+				const results = db.exec(sql, bound);
+				if (results.length === 0) {
+					return [];
+				}
+				const { columns, values } = results[0];
+				return values.map((row) => rowToObject(columns, row));
+			},
+			get(...params: unknown[]): unknown | undefined {
+				const bound = bindParams(params);
+				const stmt = db.prepare(sql);
+				if (bound) {
+					stmt.bind(bound);
+				}
+				if (stmt.step()) {
+					const columns = stmt.getColumnNames();
+					const values = stmt.get();
+					stmt.free();
+					return rowToObject(columns, values);
+				}
+				stmt.free();
+				return undefined;
+			},
+			run(...params: unknown[]): RunResult {
+				const bound = bindParams(params);
+				db.run(sql, bound);
+				const changes = db.getRowsModified();
+				persist();
+				return { changes, lastInsertRowid: 0 };
+			},
+		};
+	}
+
+	function exec(sql: string): void {
+		db.exec(sql);
+		persist();
+	}
+
+	function pragma(pragmaStr: string): unknown {
+		// Parse "key = value" pragmas
+		const eqIndex = pragmaStr.indexOf("=");
+		if (eqIndex !== -1) {
+			const key = pragmaStr.slice(0, eqIndex).trim();
+			const value = pragmaStr.slice(eqIndex + 1).trim();
+			db.run(`PRAGMA ${key} = ${value}`);
+			persist();
+			return undefined;
+		}
+		// Query pragma
+		const results = db.exec(`PRAGMA ${pragmaStr}`);
+		if (results.length === 0) {
+			return undefined;
+		}
+		const { columns, values } = results[0];
+		if (values.length === 0) {
+			return undefined;
+		}
+		return rowToObject(columns, values[0]);
+	}
+
+	function transaction<T>(fn: () => T): () => T {
+		return () => {
+			db.run("BEGIN TRANSACTION");
+			try {
+				const result = fn();
+				db.run("COMMIT");
+				persist();
+				return result;
+			} catch (err) {
+				db.run("ROLLBACK");
+				throw err;
+			}
+		};
+	}
+
+	function serialize(): Uint8Array {
+		return db.export();
+	}
+
+	function close(): void {
+		persist();
+		db.close();
+	}
+
+	return { prepare, exec, pragma, transaction, serialize, close };
+}
+
+// --- Public API ---
 
 const EMULATOR_SCHEMA = `
 -- Queue messages table
@@ -126,23 +298,41 @@ CREATE TABLE IF NOT EXISTS fs_entries (
 `;
 
 export interface DatabaseManager {
-	emulatorDb: Database.Database;
-	getD1Database: (bindingName: string) => Database.Database;
+	emulatorDb: WrappedDatabase;
+	getD1Database: (bindingName: string) => WrappedDatabase;
 	close: () => void;
 }
 
-export function initializeDatabases(projectDir: string): DatabaseManager {
-	const dataDir = ensureDataDir(projectDir);
-	const d1Databases = new Map<string, Database.Database>();
+function openDatabase(SQL: SqlJsStatic, filePath: string): WrappedDatabase {
+	let db: SqlJsDatabase;
+	if (existsSync(filePath)) {
+		const buffer = readFileSync(filePath);
+		db = new SQL.Database(buffer);
+	} else {
+		const dir = dirname(filePath);
+		if (!existsSync(dir)) {
+			mkdirSync(dir, { recursive: true });
+		}
+		db = new SQL.Database();
+	}
+	return createWrappedDatabase(db, filePath);
+}
 
-	const emulatorDb = new Database(join(dataDir, "emulator.db"));
+export async function initializeDatabases(
+	projectDir: string,
+): Promise<DatabaseManager> {
+	const dataDir = ensureDataDir(projectDir);
+	const d1Databases = new Map<string, WrappedDatabase>();
+	const SQL = await getSqlJs();
+
+	const emulatorDb = openDatabase(SQL, join(dataDir, "emulator.db"));
 	emulatorDb.pragma("journal_mode = WAL");
 	emulatorDb.exec(EMULATOR_SCHEMA);
 
-	function getD1Database(bindingName: string): Database.Database {
+	function getD1Database(bindingName: string): WrappedDatabase {
 		let db = d1Databases.get(bindingName);
 		if (!db) {
-			db = new Database(join(dataDir, "db", `${bindingName}.db`));
+			db = openDatabase(SQL, join(dataDir, "db", `${bindingName}.db`));
 			db.pragma("journal_mode = WAL");
 			d1Databases.set(bindingName, db);
 		}

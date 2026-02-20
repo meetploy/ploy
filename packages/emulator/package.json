@@ -32,14 +32,14 @@
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/tools": "workspace:*",
 		"@meetploy/types": "workspace:*",
-		"better-sqlite3": "^11.8.1",
 		"chokidar": "^4.0.0",
 		"esbuild": "^0.24.0",
 		"hono": "^4.7.0",
+		"sql.js": "^1.12.0",
 		"workerd": "1.20260117.0"
 	},
 	"devDependencies": {
 		"@meetploy/dev-dashboard": "workspace:*",
-		"@types/better-sqlite3": "^7.6.12"
+		"@types/sql.js": "1.4.9"
 	}
 }

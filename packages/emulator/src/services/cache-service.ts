@@ -1,7 +1,7 @@
-import type Database from "better-sqlite3";
+import type { WrappedDatabase } from "@/utils/sqlite.js";
 import type { Context } from "hono";
 
-export function createCacheHandlers(db: Database.Database) {
+export function createCacheHandlers(db: WrappedDatabase) {
 	const getHandler = async (c: Context) => {
 		const body: { cacheName: string; key: string } = await c.req.json();
 		const { cacheName, key } = body;

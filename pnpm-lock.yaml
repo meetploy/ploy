@@ -193,7 +193,7 @@ importers:
         version: 16.5.0
       drizzle-zod:
         specifier: 0.7.1
-        version: 0.7.1(drizzle-orm@1.0.0-beta.1-c0277c0(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@11.10.0)(gel@2.1.0)(kysely@0.27.6)(pg@8.16.3))(zod@4.3.5)
+        version: 0.7.1(drizzle-orm@1.0.0-beta.1-c0277c0(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/sql.js@1.4.9)(better-sqlite3@11.10.0)(gel@2.1.0)(kysely@0.27.6)(pg@8.16.3)(sql.js@1.14.0))(zod@4.3.5)
       hono:
         specifier: ^4.9.7
         version: 4.9.7
@@ -266,7 +266,7 @@ importers:
         version: 10.6.0
       drizzle-orm:
         specifier: 1.0.0-beta.1-57a367f
-        version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)
+        version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/sql.js@1.4.9)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)(sql.js@1.14.0)
       hono:
         specifier: ^4.7.12
         version: 4.9.7
@@ -355,7 +355,7 @@ importers:
         version: 2.1.0
       drizzle-orm:
         specifier: 1.0.0-beta.1-57a367f
-        version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)
+        version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/sql.js@1.4.9)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)(sql.js@1.14.0)
       hono:
         specifier: ^4.7.12
         version: 4.9.7
@@ -812,7 +812,7 @@ importers:
         version: link:../../packages/types
       drizzle-orm:
         specifier: ^0.38.3
-        version: 0.38.4(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/react@19.2.9)(better-sqlite3@11.10.0)(kysely@0.27.6)(pg@8.16.3)(react@19.2.3)
+        version: 0.38.4(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/react@19.2.9)(@types/sql.js@1.4.9)(better-sqlite3@11.10.0)(kysely@0.27.6)(pg@8.16.3)(react@19.2.3)(sql.js@1.14.0)
     devDependencies:
       typescript:
         specifier: 5.9.2
@@ -1198,7 +1198,7 @@ importers:
         version: link:../../packages/types
       drizzle-orm:
         specifier: 1.0.0-beta.1-57a367f
-        version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)
+        version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/sql.js@1.4.9)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)(sql.js@1.14.0)
     devDependencies:
       typescript:
         specifier: 5.9.2
@@ -1338,9 +1338,6 @@ importers:
       '@hono/node-server':
         specifier: ^1.13.0
         version: 1.19.9(hono@4.9.7)
-      better-sqlite3:
-        specifier: ^11.8.1
-        version: 11.10.0
       chokidar:
         specifier: ^4.0.0
         version: 4.0.3
@@ -1353,6 +1350,9 @@ importers:
       openapi-fetch:
         specifier: 0.14.0
         version: 0.14.0
+      sql.js:
+        specifier: ^1.12.0
+        version: 1.14.0
       workerd:
         specifier: 1.20260117.0
         version: 1.20260117.0
@@ -1369,9 +1369,6 @@ importers:
       '@meetploy/tools':
         specifier: workspace:*
         version: link:../tools
-      '@types/better-sqlite3':
-        specifier: ^7.6.12
-        version: 7.6.13
       api:
         specifier: workspace:*
         version: link:../../apps/api
@@ -1398,7 +1395,7 @@ importers:
         version: 1.5.0
       drizzle-orm:
         specifier: 1.0.0-beta.1-57a367f
-        version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)
+        version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/sql.js@1.4.9)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)(sql.js@1.14.0)
       pg:
         specifier: ^8.16.3
         version: 8.16.3
@@ -1497,9 +1494,6 @@ importers:
       '@meetploy/types':
         specifier: workspace:*
         version: link:../types
-      better-sqlite3:
-        specifier: ^11.8.1
-        version: 11.10.0
       chokidar:
         specifier: ^4.0.0
         version: 4.0.3
@@ -1509,6 +1503,9 @@ importers:
       hono:
         specifier: ^4.7.0
         version: 4.9.7
+      sql.js:
+        specifier: ^1.12.0
+        version: 1.14.0
       workerd:
         specifier: 1.20260117.0
         version: 1.20260117.0
@@ -1516,9 +1513,9 @@ importers:
       '@meetploy/dev-dashboard':
         specifier: workspace:*
         version: link:../dev-dashboard
-      '@types/better-sqlite3':
-        specifier: ^7.6.12
-        version: 7.6.13
+      '@types/sql.js':
+        specifier: 1.4.9
+        version: 1.4.9
 
   packages/instrumentation:
     dependencies:
@@ -1605,7 +1602,7 @@ importers:
     devDependencies:
       drizzle-orm:
         specifier: 1.0.0-beta.1-57a367f
-        version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)
+        version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/sql.js@1.4.9)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)(sql.js@1.14.0)
 
   packages/storybook:
     dependencies:
@@ -7502,6 +7499,9 @@ packages:
   '@types/doctrine@0.0.9':
     resolution: {integrity: sha512-eOIHzCUSH7SMfonMG1LsC2f8vxBFtho6NGBznK41R84YzPuvSBzrhEps33IsQiOW9+VL6NQ9DbjQJznk/S4uRA==}
 
+  '@types/emscripten@1.41.5':
+    resolution: {integrity: sha512-cMQm7pxu6BxtHyqJ7mQZ2kXWV5SLmugybFdHCBbJ5eHzOo6VhBckEgAT3//rP5FwPHNPeEiq4SmQ5ucBwsOo4Q==}
+
   '@types/eslint-scope@3.7.7':
     resolution: {integrity: sha512-MzMFlSLBqNF2gcHWO0G1vP/YQyfvrxZ0bF+u7mzUdZ1/xK4A4sru+nraZz5i3iEIk1l1uyicaDVTB4QbbEkAYg==}
 
@@ -7584,6 +7584,9 @@ packages:
 
   '@types/resolve@1.20.6':
     resolution: {integrity: sha512-A4STmOXPhMUtHH+S6ymgE2GiBSMqf4oTvcQZMcHzokuTLVYzXTB8ttjcgxOVaAp2lGwEdzZ0J+cRbbeevQj1UQ==}
+
+  '@types/sql.js@1.4.9':
+    resolution: {integrity: sha512-ep8b36RKHlgWPqjNG9ToUrPiwkhwh0AEzy883mO5Xnd+cL6VBH1EvSjBAAuxLUFF2Vn/moE3Me6v9E1Lo+48GQ==}
 
   '@types/tedious@4.0.14':
     resolution: {integrity: sha512-KHPsfX/FoVbUGbyYvk1q9MMQHLPeRZhRJZdO45Q4YjvFkv4hMNghCWTvy7rdKessBsmtz4euWCWAB6/tVpI1Iw==}
@@ -13220,6 +13223,9 @@ packages:
 
   sprintf-js@1.0.3:
     resolution: {integrity: sha512-D9cPgkvLlV3t3IzL0D0YLvGA9Ahk4PcvVwUbN0dSGr1aP0Nrt4AEnTUbuGvquEC0mA64Gqt1fzirlRs5ibXx8g==}
+
+  sql.js@1.14.0:
+    resolution: {integrity: sha512-NXYh+kFqLiYRCNAaHD0PcbjFgXyjuolEKLMk5vRt2DgPENtF1kkNzzMlg42dUk5wIsH8MhUzsRhaUxIisoSlZQ==}
 
   stable-hash-x@0.2.0:
     resolution: {integrity: sha512-o3yWv49B/o4QZk5ZcsALc6t0+eCelPc44zZsLtCQnZPDwFpDYSWcDnrv2TtMmMbQ7uKo3J0HTURCqckw23czNQ==}
@@ -21708,6 +21714,8 @@ snapshots:
 
   '@types/doctrine@0.0.9': {}
 
+  '@types/emscripten@1.41.5': {}
+
   '@types/eslint-scope@3.7.7':
     dependencies:
       '@types/eslint': 9.6.1
@@ -21807,6 +21815,11 @@ snapshots:
       csstype: 3.2.3
 
   '@types/resolve@1.20.6': {}
+
+  '@types/sql.js@1.4.9':
+    dependencies:
+      '@types/emscripten': 1.41.5
+      '@types/node': 20.19.19
 
   '@types/tedious@4.0.14':
     dependencies:
@@ -23415,42 +23428,48 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  drizzle-orm@0.38.4(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/react@19.2.9)(better-sqlite3@11.10.0)(kysely@0.27.6)(pg@8.16.3)(react@19.2.3):
+  drizzle-orm@0.38.4(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/react@19.2.9)(@types/sql.js@1.4.9)(better-sqlite3@11.10.0)(kysely@0.27.6)(pg@8.16.3)(react@19.2.3)(sql.js@1.14.0):
     optionalDependencies:
       '@cloudflare/workers-types': 4.20251221.0
       '@opentelemetry/api': 1.9.0
       '@types/better-sqlite3': 7.6.13
       '@types/pg': 8.15.6
       '@types/react': 19.2.9
+      '@types/sql.js': 1.4.9
       better-sqlite3: 11.10.0
       kysely: 0.27.6
       pg: 8.16.3
       react: 19.2.3
+      sql.js: 1.14.0
 
-  drizzle-orm@1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3):
+  drizzle-orm@1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/sql.js@1.4.9)(better-sqlite3@11.10.0)(gel@2.1.0)(pg@8.16.3)(sql.js@1.14.0):
     optionalDependencies:
       '@cloudflare/workers-types': 4.20251221.0
       '@opentelemetry/api': 1.9.0
       '@types/better-sqlite3': 7.6.13
       '@types/pg': 8.15.6
+      '@types/sql.js': 1.4.9
       better-sqlite3: 11.10.0
       gel: 2.1.0
       pg: 8.16.3
+      sql.js: 1.14.0
 
-  drizzle-orm@1.0.0-beta.1-c0277c0(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@11.10.0)(gel@2.1.0)(kysely@0.27.6)(pg@8.16.3):
+  drizzle-orm@1.0.0-beta.1-c0277c0(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/sql.js@1.4.9)(better-sqlite3@11.10.0)(gel@2.1.0)(kysely@0.27.6)(pg@8.16.3)(sql.js@1.14.0):
     optionalDependencies:
       '@cloudflare/workers-types': 4.20251221.0
       '@opentelemetry/api': 1.9.0
       '@types/better-sqlite3': 7.6.13
       '@types/pg': 8.15.6
+      '@types/sql.js': 1.4.9
       better-sqlite3: 11.10.0
       gel: 2.1.0
       kysely: 0.27.6
       pg: 8.16.3
+      sql.js: 1.14.0
 
-  drizzle-zod@0.7.1(drizzle-orm@1.0.0-beta.1-c0277c0(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@11.10.0)(gel@2.1.0)(kysely@0.27.6)(pg@8.16.3))(zod@4.3.5):
+  drizzle-zod@0.7.1(drizzle-orm@1.0.0-beta.1-c0277c0(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/sql.js@1.4.9)(better-sqlite3@11.10.0)(gel@2.1.0)(kysely@0.27.6)(pg@8.16.3)(sql.js@1.14.0))(zod@4.3.5):
     dependencies:
-      drizzle-orm: 1.0.0-beta.1-c0277c0(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@11.10.0)(gel@2.1.0)(kysely@0.27.6)(pg@8.16.3)
+      drizzle-orm: 1.0.0-beta.1-c0277c0(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(@types/sql.js@1.4.9)(better-sqlite3@11.10.0)(gel@2.1.0)(kysely@0.27.6)(pg@8.16.3)(sql.js@1.14.0)
       zod: 4.3.5
 
   dunder-proto@1.0.1:
@@ -28123,6 +28142,8 @@ snapshots:
       through: 2.3.8
 
   sprintf-js@1.0.3: {}
+
+  sql.js@1.14.0: {}
 
   stable-hash-x@0.2.0: {}
 

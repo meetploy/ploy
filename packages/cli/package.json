@@ -36,11 +36,11 @@
 	},
 	"dependencies": {
 		"@hono/node-server": "^1.13.0",
-		"better-sqlite3": "^11.8.1",
 		"chokidar": "^4.0.0",
 		"esbuild": "^0.24.0",
 		"hono": "^4.7.0",
 		"openapi-fetch": "0.14.0",
+		"sql.js": "^1.12.0",
 		"workerd": "1.20260117.0",
 		"wrangler": "4.59.2",
 		"yaml": "2.8.1"
@@ -48,7 +48,6 @@
 	"devDependencies": {
 		"@meetploy/emulator": "workspace:*",
 		"@meetploy/tools": "workspace:*",
-		"@types/better-sqlite3": "^7.6.12",
 		"api": "workspace:*",
 		"openapi-typescript": "7.8.0",
 		"tsup": "^8.0.0"
