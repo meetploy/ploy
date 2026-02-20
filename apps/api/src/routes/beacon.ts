@@ -118,7 +118,7 @@ beacon.openapi(beaconRoute, async (c) => {
 			: "unknown";
 
 	// Send the installation data to PostHog for anonymous tracking
-	posthog.capture({
+	posthog?.capture({
 		distinctId: beaconData.uuid,
 		event: "self_hosted_installation_beacon",
 		properties: {

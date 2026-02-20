@@ -1,6 +1,16 @@
 import { PostHog } from "posthog-node";
 
-export const posthog = new PostHog(process.env.POSTHOG_KEY ?? "key", {
-	host: process.env.POSTHOG_HOST ?? "none",
-	disabled: !process.env.POSTHOG_KEY || !process.env.POSTHOG_HOST,
-});
+function createPostHogClient(): PostHog | null {
+	const key = process.env.POSTHOG_KEY;
+	const host = process.env.POSTHOG_HOST;
+	if (!key || !host) {
+		return null;
+	}
+	try {
+		return new PostHog(key, { host });
+	} catch {
+		return null;
+	}
+}
+
+export const posthog = createPostHogClient();
