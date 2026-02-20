@@ -335,72 +335,70 @@ export function startStalledWorkflowRecovery(
 	workerUrl: string,
 	intervalMs = 5000,
 ): NodeJS.Timeout {
-	return setInterval(async () => {
-		try {
-			const stallThreshold =
-				Math.floor(Date.now() / 1000) - WORKFLOW_STALL_TIMEOUT_S;
-
-			const stalledExecutions = db
-				.prepare(
-					`SELECT id, workflow_name, input FROM workflow_executions
-					 WHERE status = 'running' AND started_at < ?`,
-				)
-				.all(stallThreshold) as Array<{
-				id: string;
-				workflow_name: string;
-				input: string | null;
-			}>;
-
-			for (const execution of stalledExecutions) {
-				// Reset any RUNNING steps back to pending so they can re-execute
-				db.prepare(
-					`UPDATE workflow_steps SET status = 'pending', error = NULL
-					 WHERE execution_id = ? AND status = 'running'`,
-				).run(execution.id);
-
-				let input: unknown = null;
-				if (execution.input) {
-					try {
-						input = JSON.parse(execution.input);
-					} catch {
-						// Skip this execution if its input payload is malformed
-						continue;
-					}
-				}
-
+	return setInterval(
+		() =>
+			void (async () => {
 				try {
-					const response = await fetch(workerUrl, {
-						method: "POST",
-						headers: {
-							"Content-Type": "application/json",
-							"X-Ploy-Workflow-Execution": "true",
-							"X-Ploy-Workflow-Name": execution.workflow_name,
-							"X-Ploy-Execution-Id": execution.id,
-						},
-						body: JSON.stringify(input),
-					});
+					const stallThreshold =
+						Math.floor(Date.now() / 1000) - WORKFLOW_STALL_TIMEOUT_S;
 
-					if (response.ok) {
-						// Only update started_at after successful dispatch
-						const now = Math.floor(Date.now() / 1000);
+					const stalledExecutions = db
+						.prepare(
+							`SELECT id, workflow_name, input FROM workflow_executions
+					 WHERE status = 'running' AND started_at < ?`,
+						)
+						.all(stallThreshold) as Array<{
+						id: string;
+						workflow_name: string;
+						input: string | null;
+					}>;
+
+					for (const execution of stalledExecutions) {
+						// Reset any RUNNING steps back to pending so they can re-execute
 						db.prepare(
-							`UPDATE workflow_executions SET started_at = ? WHERE id = ?`,
-						).run(now, execution.id);
+							`UPDATE workflow_steps SET status = 'pending', error = NULL
+					 WHERE execution_id = ? AND status = 'running'`,
+						).run(execution.id);
+
+						let input: unknown = null;
+						if (execution.input) {
+							try {
+								input = JSON.parse(execution.input);
+							} catch {
+								// Skip this execution if its input payload is malformed
+								continue;
+							}
+						}
+
+						try {
+							const response = await fetch(workerUrl, {
+								method: "POST",
+								headers: {
+									"Content-Type": "application/json",
+									"X-Ploy-Workflow-Execution": "true",
+									"X-Ploy-Workflow-Name": execution.workflow_name,
+									"X-Ploy-Execution-Id": execution.id,
+								},
+								body: JSON.stringify(input),
+							});
+
+							if (response.ok) {
+								// Only update started_at after successful dispatch
+								const now = Math.floor(Date.now() / 1000);
+								db.prepare(
+									`UPDATE workflow_executions SET started_at = ? WHERE id = ?`,
+								).run(now, execution.id);
+							}
+						} catch {
+							// Dispatch failed - leave started_at unchanged so recovery retries sooner
+						}
 					}
-				} catch (error) {
-					// Dispatch failed - leave started_at unchanged so recovery retries sooner
-					console.warn(
-						"Failed to dispatch stalled workflow for recovery",
-						{ executionId: execution.id, error },
-					);
+				} catch {
+					// Ignore errors in recovery polling
 				}
-			}
-		} catch (error) {
-			console.warn("Error during stalled workflow recovery polling", {
-				error,
-			});
-		}
-	}, intervalMs);
+			})(),
+		intervalMs,
+	);
 }
 
 export interface WorkflowExecutor {
