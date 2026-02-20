@@ -834,6 +834,22 @@ importers:
         specifier: 4.53.0
         version: 4.53.0(@cloudflare/workers-types@4.20251221.0)
 
+  examples/env-vars:
+    dependencies:
+      '@meetploy/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@meetploy/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+    devDependencies:
+      typescript:
+        specifier: 5.9.2
+        version: 5.9.2
+      wrangler:
+        specifier: 4.53.0
+        version: 4.53.0(@cloudflare/workers-types@4.20251221.0)
+
   examples/next-fumadocs:
     dependencies:
       fumadocs-core:

@@ -65,11 +65,13 @@ export interface BundlerOptions {
 	entryPoint: string;
 	config: PloyConfig;
 	mockServiceUrl: string;
+	envVars?: Record<string, string>;
 }
 
 function generateWrapperCode(
 	config: PloyConfig,
 	mockServiceUrl: string,
+	envVars?: Record<string, string>,
 ): string {
 	const imports: string[] = [];
 	const bindings: string[] = [];
@@ -185,6 +187,20 @@ function generateWrapperCode(
   }`
 		: "";
 
+	// Generate env.vars object from resolved env vars
+	const envVarsEntries =
+		envVars && Object.keys(envVars).length > 0
+			? Object.entries(envVars)
+					.map(
+						([key, value]) =>
+							`    ${JSON.stringify(key)}: ${JSON.stringify(value)}`,
+					)
+					.join(",\n")
+			: "";
+	const envVarsCode = envVarsEntries
+		? `\n    injectedEnv.vars = {\n${envVarsEntries}\n    };`
+		: "";
+
 	return `${imports.join("\n")}
 
 const ployBindings = {
@@ -193,7 +209,7 @@ ${bindings.join("\n")}
 
 export default {
   async fetch(request, env, ctx) {
-    const injectedEnv = { ...env, ...ployBindings };
+    const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
     ${workflowHandlerCode}
     ${queueHandlerCode}
 
@@ -206,7 +222,7 @@ export default {
 
   async scheduled(event, env, ctx) {
     if (userWorker.scheduled) {
-      const injectedEnv = { ...env, ...ployBindings };
+      const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
       return userWorker.scheduled(event, injectedEnv, ctx);
     }
   }
@@ -289,9 +305,10 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 }
 
 export async function bundleWorker(options: BundlerOptions): Promise<string> {
-	const { projectDir, tempDir, entryPoint, config, mockServiceUrl } = options;
+	const { projectDir, tempDir, entryPoint, config, mockServiceUrl, envVars } =
+		options;
 
-	const wrapperCode = generateWrapperCode(config, mockServiceUrl);
+	const wrapperCode = generateWrapperCode(config, mockServiceUrl, envVars);
 	const wrapperPath = join(tempDir, "wrapper.ts");
 	writeFileSync(wrapperPath, wrapperCode);
 

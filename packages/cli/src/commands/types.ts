@@ -55,6 +55,14 @@ function generateEnvType(config: PloyConfig): string {
 	const imports: string[] = [];
 	const properties: string[] = [];
 
+	// Add env vars as vars: { KEY: string; ... }
+	if (config.env && Object.keys(config.env).length > 0) {
+		const varProps = Object.keys(config.env)
+			.map((key) => `\t\t${key}: string;`)
+			.join("\n");
+		properties.push(`\tvars: {\n${varProps}\n\t};`);
+	}
+
 	// Add AI_URL and AI_TOKEN if ai: true is set
 	if (config.ai) {
 		properties.push("\tAI_URL: string;");
@@ -159,6 +167,7 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 
 	// Check if there are any bindings to generate
 	const hasBindings =
+		config.env ||
 		config.ai ||
 		config.db ||
 		config.queue ||

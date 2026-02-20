@@ -380,6 +380,22 @@ export function EnvironmentVariablesSettings({
 
 	return (
 		<div className="space-y-6">
+			<div className="rounded-md border border-yellow-500/30 bg-yellow-500/5 p-3">
+				<p className="text-sm text-yellow-600 dark:text-yellow-400">
+					Variables must be defined in your{" "}
+					<code className="rounded bg-yellow-500/10 px-1 py-0.5 text-xs font-mono">
+						ploy.yaml
+					</code>{" "}
+					<code className="rounded bg-yellow-500/10 px-1 py-0.5 text-xs font-mono">
+						env
+					</code>{" "}
+					section first. Only variables declared with a{" "}
+					<code className="rounded bg-yellow-500/10 px-1 py-0.5 text-xs font-mono">
+						$VAR
+					</code>{" "}
+					reference in ploy.yaml will use values set here.
+				</p>
+			</div>
 			<div className="space-y-4">
 				<div className="flex items-center justify-between">
 					<Button
@@ -488,8 +504,9 @@ export function EnvironmentVariablesSettings({
 							<DialogHeader>
 								<DialogTitle>Add Environment Variables</DialogTitle>
 								<DialogDescription>
-									Add environment variables to your project. You can add them
-									one at a time or paste multiple variables.
+									Add environment variables to your project. Variables must be
+									defined in your ploy.yaml env section with a $VAR reference to
+									use values set here.
 								</DialogDescription>
 							</DialogHeader>
 							<Tabs defaultValue="single" className="w-full">

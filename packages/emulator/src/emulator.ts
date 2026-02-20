@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { bundleWorker } from "./bundler/bundler.js";
 import { createFileWatcher, type FileWatcher } from "./bundler/watcher.js";
+import { resolveEnvVars } from "./config/env.js";
 import {
 	readPloyConfig,
 	getWorkerEntryPoint,
@@ -39,6 +40,7 @@ export class EmulatorServer {
 	private workerdProcess: ChildProcess | null = null;
 	private fileWatcher: FileWatcher | null = null;
 	private queueProcessor: QueueProcessor | null = null;
+	private resolvedEnvVars: Record<string, string> = {};
 
 	public constructor(options: EmulatorOptions = {}) {
 		// Default dashboard port is emulator port + 1000 (e.g., 9787 for 8787)
@@ -63,6 +65,15 @@ export class EmulatorServer {
 				`Loaded config: ${JSON.stringify(this.config)}`,
 				this.options.verbose,
 			);
+
+			// Resolve env vars from config + .env file + process.env
+			this.resolvedEnvVars = resolveEnvVars(this.projectDir, this.config);
+			if (Object.keys(this.resolvedEnvVars).length > 0) {
+				logger.debug(
+					`Resolved env vars: ${Object.keys(this.resolvedEnvVars).join(", ")}`,
+					this.options.verbose,
+				);
+			}
 
 			this.tempDir = ensureTempDir(this.projectDir);
 			ensureDataDir(this.projectDir);
@@ -136,6 +147,11 @@ export class EmulatorServer {
 				`  Dashboard: http://${this.options.host}:${String(this.mockServer.port)}`,
 			);
 
+			if (Object.keys(this.resolvedEnvVars).length > 0) {
+				logger.log(
+					`  Env vars: ${Object.keys(this.resolvedEnvVars).join(", ")}`,
+				);
+			}
 			if (this.config.db) {
 				logger.log(`  DB bindings: ${Object.keys(this.config.db).join(", ")}`);
 			}
@@ -179,6 +195,7 @@ export class EmulatorServer {
 			entryPoint,
 			config: this.config,
 			mockServiceUrl,
+			envVars: this.resolvedEnvVars,
 		});
 	}
 

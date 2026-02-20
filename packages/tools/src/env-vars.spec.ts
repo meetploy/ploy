@@ -1,0 +1,228 @@
+import { mkdir, rm, writeFile } from "fs/promises";
+import { tmpdir } from "os";
+import { join } from "path";
+
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+
+import { parseDotEnv, loadDotEnvSync, resolveEnvVars } from "./ploy-config.js";
+
+describe("parseDotEnv", () => {
+	test("should parse simple KEY=value pairs", () => {
+		const result = parseDotEnv("FOO=bar\nBAZ=qux");
+		expect(result).toEqual({ FOO: "bar", BAZ: "qux" });
+	});
+
+	test("should ignore comments and empty lines", () => {
+		const result = parseDotEnv(
+			"# this is a comment\n\nFOO=bar\n# another comment\nBAZ=qux\n",
+		);
+		expect(result).toEqual({ FOO: "bar", BAZ: "qux" });
+	});
+
+	test("should strip surrounding double quotes", () => {
+		const result = parseDotEnv('FOO="bar baz"');
+		expect(result).toEqual({ FOO: "bar baz" });
+	});
+
+	test("should strip surrounding single quotes", () => {
+		const result = parseDotEnv("FOO='bar baz'");
+		expect(result).toEqual({ FOO: "bar baz" });
+	});
+
+	test("should handle values with equals signs", () => {
+		const result = parseDotEnv("FOO=bar=baz");
+		expect(result).toEqual({ FOO: "bar=baz" });
+	});
+
+	test("should handle empty values", () => {
+		const result = parseDotEnv("FOO=");
+		expect(result).toEqual({ FOO: "" });
+	});
+
+	test("should skip lines without equals", () => {
+		const result = parseDotEnv("INVALID\nFOO=bar");
+		expect(result).toEqual({ FOO: "bar" });
+	});
+
+	test("should trim whitespace around keys and values", () => {
+		const result = parseDotEnv("  FOO  =  bar  ");
+		expect(result).toEqual({ FOO: "bar" });
+	});
+});
+
+describe("loadDotEnvSync", () => {
+	let testDir: string;
+
+	beforeEach(async () => {
+		testDir = join(tmpdir(), `env-test-${String(Date.now())}`);
+		await mkdir(testDir, { recursive: true });
+	});
+
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+
+	test("should load .env file from directory", async () => {
+		await writeFile(join(testDir, ".env"), "FOO=bar\nBAZ=qux\n");
+		const result = loadDotEnvSync(testDir);
+		expect(result).toEqual({ FOO: "bar", BAZ: "qux" });
+	});
+
+	test("should return empty object if .env does not exist", () => {
+		const result = loadDotEnvSync(testDir);
+		expect(result).toEqual({});
+	});
+});
+
+describe("resolveEnvVars", () => {
+	test("should resolve $VAR references from dotEnv", () => {
+		const configEnv = { FOO: "$FOO", BAR: "$BAR" };
+		const dotEnv = { FOO: "from-dotenv", BAR: "also-dotenv" };
+		const processEnv = {};
+
+		const result = resolveEnvVars(configEnv, dotEnv, processEnv);
+		expect(result).toEqual({ FOO: "from-dotenv", BAR: "also-dotenv" });
+	});
+
+	test("should resolve $VAR references from processEnv when not in dotEnv", () => {
+		const configEnv = { FOO: "$FOO" };
+		const dotEnv = {};
+		const processEnv = { FOO: "from-process" };
+
+		const result = resolveEnvVars(configEnv, dotEnv, processEnv);
+		expect(result).toEqual({ FOO: "from-process" });
+	});
+
+	test("should prefer dotEnv over processEnv", () => {
+		const configEnv = { FOO: "$FOO" };
+		const dotEnv = { FOO: "from-dotenv" };
+		const processEnv = { FOO: "from-process" };
+
+		const result = resolveEnvVars(configEnv, dotEnv, processEnv);
+		expect(result).toEqual({ FOO: "from-dotenv" });
+	});
+
+	test("should use hardcoded values as-is", () => {
+		const configEnv = { FOO: "hardcoded-value", BAR: "another-value" };
+		const dotEnv = {};
+		const processEnv = {};
+
+		const result = resolveEnvVars(configEnv, dotEnv, processEnv);
+		expect(result).toEqual({ FOO: "hardcoded-value", BAR: "another-value" });
+	});
+
+	test("should handle mix of $refs and hardcoded values", () => {
+		const configEnv = {
+			FOO: "$FOO",
+			BAR: "hardcoded",
+			BAZ: "$BAZ",
+		};
+		const dotEnv = { FOO: "from-dotenv" };
+		const processEnv = { BAZ: "from-process" };
+
+		const result = resolveEnvVars(configEnv, dotEnv, processEnv);
+		expect(result).toEqual({
+			FOO: "from-dotenv",
+			BAR: "hardcoded",
+			BAZ: "from-process",
+		});
+	});
+
+	test("should omit unresolved $VAR references", () => {
+		const configEnv = { FOO: "$FOO", BAR: "$MISSING" };
+		const dotEnv = { FOO: "exists" };
+		const processEnv = {};
+
+		const result = resolveEnvVars(configEnv, dotEnv, processEnv);
+		expect(result).toEqual({ FOO: "exists" });
+		expect(result).not.toHaveProperty("BAR");
+	});
+
+	test("should handle empty config env", () => {
+		const result = resolveEnvVars({}, {}, {});
+		expect(result).toEqual({});
+	});
+
+	test("should resolve $VAR where var name differs from key", () => {
+		const configEnv = { MY_KEY: "$SOME_OTHER_VAR" };
+		const dotEnv = { SOME_OTHER_VAR: "the-value" };
+		const processEnv = {};
+
+		const result = resolveEnvVars(configEnv, dotEnv, processEnv);
+		expect(result).toEqual({ MY_KEY: "the-value" });
+	});
+});
+
+describe("env vars integration with .env file", () => {
+	let testDir: string;
+
+	beforeEach(async () => {
+		testDir = join(tmpdir(), `env-integration-${String(Date.now())}`);
+		await mkdir(testDir, { recursive: true });
+	});
+
+	afterEach(async () => {
+		await rm(testDir, { recursive: true, force: true });
+	});
+
+	test("should load .env and resolve $refs from ploy.yaml env section", async () => {
+		await writeFile(
+			join(testDir, ".env"),
+			"SECRET_KEY=my-secret-123\nAPI_URL=https://api.example.com\n",
+		);
+
+		const configEnv = {
+			SECRET_KEY: "$SECRET_KEY",
+			API_URL: "$API_URL",
+			APP_NAME: "my-app",
+		};
+
+		const dotEnv = loadDotEnvSync(testDir);
+		const result = resolveEnvVars(configEnv, dotEnv, {});
+
+		expect(result).toEqual({
+			SECRET_KEY: "my-secret-123",
+			API_URL: "https://api.example.com",
+			APP_NAME: "my-app",
+		});
+	});
+
+	test("should not inject env vars not declared in ploy.yaml env section", async () => {
+		await writeFile(
+			join(testDir, ".env"),
+			"SECRET_KEY=my-secret\nEXTRA_VAR=should-not-appear\n",
+		);
+
+		const configEnv = {
+			SECRET_KEY: "$SECRET_KEY",
+		};
+
+		const dotEnv = loadDotEnvSync(testDir);
+		const result = resolveEnvVars(configEnv, dotEnv, {});
+
+		expect(result).toEqual({ SECRET_KEY: "my-secret" });
+		expect(result).not.toHaveProperty("EXTRA_VAR");
+	});
+
+	test("production project can override only $refs, not hardcoded values", async () => {
+		// In production, env vars come from the deployment resolver (environmentVariables).
+		// Only $refs can be overridden by the production environment.
+		// Hardcoded values in ploy.yaml are always used as-is.
+
+		const configEnv = {
+			FOO: "$FOO", // can be overridden in production
+			BAR: "hardcoded", // cannot be overridden, always "hardcoded"
+		};
+
+		// Simulate production env vars (from deployment resolver)
+		const productionEnv = { FOO: "production-value", BAR: "ignored" };
+
+		// In production, $refs are resolved from the production env
+		const result = resolveEnvVars(configEnv, {}, productionEnv);
+
+		expect(result).toEqual({
+			FOO: "production-value",
+			BAR: "hardcoded",
+		});
+	});
+});
