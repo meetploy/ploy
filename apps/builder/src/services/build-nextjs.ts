@@ -272,7 +272,7 @@ export async function buildNextJsProject(
 		const customBuildResult = await execStream(customBuildCommand, {
 			cwd: buildCommandDir,
 			env: {
-				...(environmentVariables || {}),
+				...(environmentVariables ?? {}),
 				NODE_ENV: "production",
 			},
 			deploymentId,
@@ -280,7 +280,9 @@ export async function buildNextJsProject(
 		});
 
 		if (customBuildResult.exitCode !== 0) {
-			throw new Error(`Custom build failed: ${customBuildResult.stderr}`);
+			throw new Error(
+				`Custom build failed: ${String(customBuildResult.stderr)}`,
+			);
 		}
 
 		const customBuildDuration = Date.now() - customBuildStartTime;
@@ -290,7 +292,7 @@ export async function buildNextJsProject(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`Custom build completed in ${customBuildDuration}ms`,
+				`Custom build completed in ${String(customBuildDuration)}ms`,
 				customBuildCommand,
 			);
 		}
@@ -304,14 +306,14 @@ export async function buildNextJsProject(
 		});
 
 		if (duResult.exitCode === 0) {
-			const sizeOutput = duResult.stdout.trim();
+			const sizeOutput = String(duResult.stdout).trim();
 			logger.info(".next directory size", { size: sizeOutput });
 
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
-					`.next directory size: ${sizeOutput}`,
+					`.next directory size: ${String(sizeOutput)}`,
 					duCommand,
 				);
 			}
@@ -341,7 +343,7 @@ export async function buildNextJsProject(
 	const buildResult = await execStream(buildCommand, {
 		cwd: workingDir,
 		env: {
-			...(environmentVariables || {}),
+			...(environmentVariables ?? {}),
 			NODE_ENV: "production",
 		},
 		deploymentId,
@@ -349,7 +351,7 @@ export async function buildNextJsProject(
 	});
 
 	if (buildResult.exitCode !== 0) {
-		throw new Error(`Build failed: ${buildResult.stderr}`);
+		throw new Error(`Build failed: ${String(buildResult.stderr)}`);
 	}
 
 	const buildDuration = Date.now() - buildStartTime;
@@ -359,7 +361,7 @@ export async function buildNextJsProject(
 		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
-			`Build completed in ${buildDuration}ms`,
+			`Build completed in ${String(buildDuration)}ms`,
 			buildCommand,
 		);
 	}
@@ -385,7 +387,7 @@ export async function buildNextJsProject(
 	const wranglerBuildResult = await execStream(wranglerBuildCommand, {
 		cwd: workingDir,
 		env: {
-			...(environmentVariables || {}),
+			...(environmentVariables ?? {}),
 			NODE_ENV: "production",
 		},
 		deploymentId,
@@ -393,7 +395,9 @@ export async function buildNextJsProject(
 	});
 
 	if (wranglerBuildResult.exitCode !== 0) {
-		throw new Error(`Wrangler build failed: ${wranglerBuildResult.stderr}`);
+		throw new Error(
+			`Wrangler build failed: ${String(wranglerBuildResult.stderr)}`,
+		);
 	}
 
 	const wranglerBuildDuration = Date.now() - wranglerBuildStartTime;
@@ -403,7 +407,7 @@ export async function buildNextJsProject(
 		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
-			`Wrangler build completed in ${wranglerBuildDuration}ms`,
+			`Wrangler build completed in ${String(wranglerBuildDuration)}ms`,
 			wranglerBuildCommand,
 		);
 	}
@@ -454,14 +458,14 @@ export async function buildNextJsProject(
 	});
 
 	if (distDuResult.exitCode === 0) {
-		const distSizeOutput = distDuResult.stdout.trim();
+		const distSizeOutput = String(distDuResult.stdout).trim();
 		logger.info("dist directory size", { size: distSizeOutput });
 
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`dist directory size: ${distSizeOutput}`,
+				`dist directory size: ${String(distSizeOutput)}`,
 				distDuCommand,
 			);
 		}
@@ -480,7 +484,7 @@ export async function buildNextJsProject(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
+				`dist directory contains ${String(distContents.length)} items: ${distContents.join(", ")}`,
 			);
 		}
 
@@ -499,7 +503,7 @@ export async function buildNextJsProject(
 				await addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
-					`dist/assets directory contains ${assetsContents.length} items`,
+					`dist/assets directory contains ${String(assetsContents.length)} items`,
 				);
 			}
 		} catch {
@@ -518,7 +522,7 @@ export async function buildNextJsProject(
 			error instanceof Error ? error : new Error(String(error)),
 		);
 		throw new Error(
-			`dist output directory not found at ${outputDir}: ${error}`,
+			`dist output directory not found at ${outputDir}: ${String(error)}`,
 		);
 	}
 
@@ -560,7 +564,7 @@ export async function buildNextJsProject(
 			const handlersResult = await execStream(esbuildCommand, {
 				cwd: workingDir,
 				env: {
-					...(environmentVariables || {}),
+					...(environmentVariables ?? {}),
 					NODE_ENV: "production",
 				},
 				deploymentId,
@@ -575,7 +579,7 @@ export async function buildNextJsProject(
 					await addLogEntry(
 						deploymentId,
 						BuildLogLevel.WARNING,
-						`Failed to bundle Ploy handlers: ${handlersResult.stderr}`,
+						`Failed to bundle Ploy handlers: ${String(handlersResult.stderr)}`,
 					);
 				}
 			} else {
@@ -589,7 +593,7 @@ export async function buildNextJsProject(
 					await addLogEntry(
 						deploymentId,
 						BuildLogLevel.INFO,
-						`Ploy handlers bundled in ${handlersDuration}ms`,
+						`Ploy handlers bundled in ${String(handlersDuration)}ms`,
 					);
 				}
 			}

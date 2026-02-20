@@ -30,10 +30,15 @@ export function Providers({ children, config }: ProvidersProps) {
 						retry: false,
 					},
 					mutations: {
-						onError: (error: any) => {
+						onError: (error: unknown) => {
+							const err = error as Record<string, unknown> | undefined;
+							const nestedError = err?.error as
+								| Record<string, unknown>
+								| undefined;
 							const errorMessage =
-								error?.error?.message ||
-								error?.message ||
+								(typeof nestedError?.message === "string" &&
+									nestedError.message) ||
+								(typeof err?.message === "string" && err.message) ||
 								(error instanceof Error
 									? error.message
 									: "An unknown error occurred.");
@@ -56,7 +61,7 @@ export function Providers({ children, config }: ProvidersProps) {
 		const crispId = config.crispId;
 		if (crispId) {
 			// Dynamically import Crisp to avoid SSR issues
-			import("crisp-sdk-web").then(({ Crisp }) => {
+			void import("crisp-sdk-web").then(({ Crisp }) => {
 				Crisp.configure(crispId);
 			});
 		}

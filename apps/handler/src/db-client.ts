@@ -17,7 +17,10 @@ export function createDBBinding(
 				bind(...values: unknown[]) {
 					boundParams = values;
 					// Store data for batch operations
-					(stmt as any)._data = { query, params: boundParams };
+					(stmt as unknown as Record<string, unknown>)._data = {
+						query,
+						params: boundParams,
+					};
 					return stmt;
 				},
 
@@ -38,7 +41,7 @@ export function createDBBinding(
 						throw new Error(`DB query failed: ${errorText}`);
 					}
 
-					return await response.json();
+					return (await response.json()) as D1Result<T>;
 				},
 
 				async all<T = unknown>(): Promise<D1Result<T>> {
@@ -109,7 +112,9 @@ export function createDBBinding(
 
 			for (const stmt of statements) {
 				// Store query and params on statement object for batch
-				const stmtData = (stmt as any)._data;
+				const stmtData = (stmt as unknown as Record<string, unknown>)._data as
+					| { query: string; params?: unknown[] }
+					| undefined;
 				if (stmtData) {
 					stmts.push(stmtData);
 				}
@@ -129,7 +134,7 @@ export function createDBBinding(
 				throw new Error(`DB batch failed: ${response.statusText}`);
 			}
 
-			return await response.json();
+			return (await response.json()) as D1Result<T>[];
 		},
 
 		async exec(query: string): Promise<D1Result> {
@@ -147,7 +152,7 @@ export function createDBBinding(
 				throw new Error(`DB exec failed: ${response.statusText}`);
 			}
 
-			return await response.json();
+			return (await response.json()) as D1Result;
 		},
 	};
 

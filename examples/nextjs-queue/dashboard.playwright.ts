@@ -10,7 +10,7 @@ const DASHBOARD_URL = `http://localhost:${DASHBOARD_PORT}`;
 let devProcess: ChildProcess | null = null;
 
 async function startPloyDev(): Promise<void> {
-	await new Promise((resolve, reject) => {
+	await new Promise<void>((resolve, reject) => {
 		const projectDir = import.meta.dirname;
 
 		devProcess = spawn(

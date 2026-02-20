@@ -66,6 +66,7 @@ async function performDeployment(
 		.where(eq(tables.repository.id, repositoryId))
 		.limit(1);
 
+	// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 	if (!repository) {
 		throw new Error(`Repository not found: ${repositoryId}`);
 	}
@@ -89,15 +90,15 @@ async function performDeployment(
 		throw new Error(`Project not found: ${projectId}`);
 	}
 
-	const basePath = project.base || undefined;
+	const basePath = project.base ?? undefined;
 	const isMonorepo = project.monorepo;
-	const baseDirectory = project.baseDirectory || undefined;
-	const installBase = project.installBase || undefined;
-	const buildCommandInInstallBase = project.buildCommandInInstallBase || false;
+	const baseDirectory = project.baseDirectory ?? undefined;
+	const installBase = project.installBase ?? undefined;
+	const buildCommandInInstallBase = project.buildCommandInInstallBase ?? false;
 
 	// Get build settings from database (ploy.yaml will override these during build)
-	const customBuildCommand = project.buildCommand || undefined;
-	const customOutDir = project.outputDirectory || undefined;
+	const customBuildCommand = project.buildCommand ?? undefined;
+	const customOutDir = project.outputDirectory ?? undefined;
 
 	// Fetch environment variables for the project
 	const environmentVariablesRecords =
@@ -145,7 +146,7 @@ async function performDeployment(
 	});
 
 	// Construct PLOY URLs
-	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+	const customDomainSuffix = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 	const ployUrls = constructPloyUrls(
 		project.deploymentUrl,
 		deployment.commitSha,
@@ -221,7 +222,7 @@ async function performDeployment(
 				),
 			);
 
-		throw new Error(`Build failed: ${buildResult.error}`);
+		throw new Error(`Build failed: ${String(buildResult.error)}`);
 	}
 
 	// Process ploy.yaml config after successful build
@@ -687,7 +688,7 @@ async function performDeployment(
 				),
 			);
 
-		throw new Error(`Upload failed: ${uploadResult.error}`);
+		throw new Error(`Upload failed: ${String(uploadResult.error)}`);
 	}
 
 	logger.info("Deployment completed", {
@@ -749,6 +750,7 @@ async function countRepositoryFiles(
 			.where(eq(tables.repository.id, repositoryId))
 			.limit(1);
 
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		if (!repository) {
 			logger.error("Repository not found", { repositoryId });
 			addLogEntry(
@@ -902,6 +904,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			limit: 1,
 		});
 
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		if (!deployment || !deployment.project) {
 			logger.error("Deployment or project not found", { deploymentId });
 			addLogEntry(
@@ -927,6 +930,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		}
 
 		const repository = deployment.project.repository;
+
 		if (!repository) {
 			logger.error("Repository not found for deployment", { deploymentId });
 			addLogEntry(
@@ -1414,6 +1418,7 @@ export async function processPendingDeployments(
 
 		// Process each deployment concurrently
 		const promises = deployments.map(async (deployment) => {
+			// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 			if (!deploymentSemaphore) {
 				return;
 			}
@@ -1455,7 +1460,7 @@ export async function processPendingDeployments(
 
 		// Don't await here - let deployments run in background
 		// The semaphore will control concurrency
-		Promise.all(promises);
+		void Promise.all(promises);
 	} catch (error) {
 		logger.error(
 			"Error in processPendingDeployments",

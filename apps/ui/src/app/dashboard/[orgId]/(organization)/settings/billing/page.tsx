@@ -124,12 +124,12 @@ export default function BillingPage() {
 								<div>
 									<p className="text-sm text-muted-foreground">Plan</p>
 									<p className="text-2xl font-bold capitalize mt-1">
-										{selectedOrganization?.plan || "Free"}
+										{selectedOrganization?.plan ?? "Free"}
 									</p>
 								</div>
 								{isPro && (
 									<Button
-										onClick={handleManageSubscription}
+										onClick={() => void handleManageSubscription()}
 										variant="outline"
 										className="w-full"
 										disabled={portalMutation.isPending}
@@ -167,7 +167,7 @@ export default function BillingPage() {
 										))}
 									</ul>
 									<Button
-										onClick={handleCheckout}
+										onClick={() => void handleCheckout()}
 										className="w-full"
 										disabled={checkoutMutation.isPending}
 									>

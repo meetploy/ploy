@@ -53,13 +53,13 @@ export async function httpClient(
 
 		span.setAttributes({
 			"http.status_code": response.status,
-			"http.response.size": response.headers.get("content-length") || "",
+			"http.response.size": response.headers.get("content-length") ?? "",
 		});
 
 		if (!response.ok) {
 			span.setStatus({
 				code: response.status >= 500 ? 2 : 1, // ERROR : OK
-				message: `HTTP ${response.status}`,
+				message: `HTTP ${String(response.status)}`,
 			});
 		}
 

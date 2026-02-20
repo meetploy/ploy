@@ -17,7 +17,7 @@ const TooltipContent = ({
 	sideOffset = 4,
 	...props
 }: React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Content> & {
-	ref?: React.RefObject<React.ElementRef<
+	ref?: React.RefObject<React.ComponentRef<
 		typeof TooltipPrimitive.Content
 	> | null>;
 }) => (

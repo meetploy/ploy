@@ -198,7 +198,6 @@ export function SqlCodeMirror({
 			view.destroy();
 			viewRef.current = null;
 		};
-		// eslint-disable-next-line
 	}, []);
 
 	// Update SQL extension when schema changes

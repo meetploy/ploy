@@ -107,7 +107,7 @@ export async function modifyNextConfigForStandalone(
 			// - defineNextConfig({
 			const modifiedConfig = originalConfig.replace(
 				/((?:const\s+\w+(?:\s*:\s*[^=]+)?\s*=|export\s+default|defineNextConfig\()\s*\{)(\s*)/,
-				(match, p1, p2) => {
+				(_match: string, p1: string, p2: string) => {
 					// If there's whitespace after {, preserve it and add output
 					if (p2.includes("\n")) {
 						return `${p1}\n  output: 'standalone',${p2}`;
@@ -137,6 +137,6 @@ export async function modifyNextConfigForStandalone(
 			"Failed to modify next.config",
 			error instanceof Error ? error : new Error(String(error)),
 		);
-		throw new Error(`Failed to modify next.config: ${error}`);
+		throw new Error(`Failed to modify next.config: ${String(error)}`);
 	}
 }

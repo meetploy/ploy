@@ -130,12 +130,16 @@ async function retryDeployment(deploymentId: string): Promise<void> {
 			{
 				params: { path: { deploymentId } },
 			},
-		)) as { data?: RetryDeploymentResponse; error?: any; response: Response };
+		)) as {
+			data?: RetryDeploymentResponse;
+			error?: { message?: string };
+			response: Response;
+		};
 
 		if (error || !data) {
 			throw new ApiClientError(
-				error?.message || "Failed to retry deployment",
-				response?.status || 500,
+				error?.message ?? "Failed to retry deployment",
+				response.status,
 			);
 		}
 		const retryResult = data;
@@ -176,12 +180,16 @@ async function viewDeploymentLogs(
 			{
 				params: { path: { deploymentId } },
 			},
-		)) as { data?: DeploymentLogsResponse; error?: any; response: Response };
+		)) as {
+			data?: DeploymentLogsResponse;
+			error?: { message?: string };
+			response: Response;
+		};
 
 		if (error || !data) {
 			throw new ApiClientError(
-				error?.message || "Failed to fetch logs",
-				response?.status || 500,
+				error?.message ?? "Failed to fetch logs",
+				response.status,
 			);
 		}
 
@@ -221,12 +229,16 @@ async function viewDeployment(
 			{
 				params: { path: { deploymentId } },
 			},
-		)) as { data?: DeploymentResponse; error?: any; response: Response };
+		)) as {
+			data?: DeploymentResponse;
+			error?: { message?: string };
+			response: Response;
+		};
 
 		if (error || !data) {
 			throw new ApiClientError(
-				error?.message || "Failed to fetch deployment",
-				response?.status || 500,
+				error?.message ?? "Failed to fetch deployment",
+				response.status,
 			);
 		}
 
@@ -297,15 +309,19 @@ async function listDeployments(
 				query: {
 					projectId: options.projectId,
 					branch: options.branch,
-					limit: options.limit?.toString() || "20",
+					limit: options.limit?.toString() ?? "20",
 				},
 			},
-		})) as { data?: DeploymentsListResponse; error?: any; response: Response };
+		})) as {
+			data?: DeploymentsListResponse;
+			error?: { message?: string };
+			response: Response;
+		};
 
 		if (error || !data) {
 			throw new ApiClientError(
-				error?.message || "Failed to list deployments",
-				response?.status || 500,
+				error?.message ?? "Failed to list deployments",
+				response.status,
 			);
 		}
 
@@ -334,7 +350,7 @@ async function listDeployments(
 		for (const d of deployments) {
 			const id = d.id.substring(0, Math.min(10, d.id.length));
 			const status = d.status.padEnd(10);
-			const branchSource = d.branch || "-";
+			const branchSource = d.branch ?? "-";
 			const branch = branchSource
 				.substring(0, Math.min(18, branchSource.length))
 				.padEnd(20);

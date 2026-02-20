@@ -3,8 +3,8 @@ import type { Context } from "hono";
 
 export function createCacheHandlers(db: Database.Database) {
 	const getHandler = async (c: Context) => {
-		const body = await c.req.json();
-		const { cacheName, key } = body as { cacheName: string; key: string };
+		const body: { cacheName: string; key: string } = await c.req.json();
+		const { cacheName, key } = body;
 
 		const now = Math.floor(Date.now() / 1000);
 		const row = db
@@ -17,13 +17,13 @@ export function createCacheHandlers(db: Database.Database) {
 	};
 
 	const setHandler = async (c: Context) => {
-		const body = await c.req.json();
-		const { cacheName, key, value, ttl } = body as {
+		const body: {
 			cacheName: string;
 			key: string;
 			value: string;
 			ttl: number;
-		};
+		} = await c.req.json();
+		const { cacheName, key, value, ttl } = body;
 
 		const now = Math.floor(Date.now() / 1000);
 		const expiresAt = now + ttl;
@@ -36,8 +36,8 @@ export function createCacheHandlers(db: Database.Database) {
 	};
 
 	const deleteHandler = async (c: Context) => {
-		const body = await c.req.json();
-		const { cacheName, key } = body as { cacheName: string; key: string };
+		const body: { cacheName: string; key: string } = await c.req.json();
+		const { cacheName, key } = body;
 
 		db.prepare(
 			`DELETE FROM cache_entries WHERE cache_name = ? AND key = ?`,

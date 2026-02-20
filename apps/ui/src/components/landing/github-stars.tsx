@@ -21,7 +21,7 @@ async function fetchGitHubStars(repo: string): Promise<number | null> {
 			return null;
 		}
 
-		const data = await res.json();
+		const data = (await res.json()) as { stargazers_count: number };
 		return data.stargazers_count;
 	} catch (error) {
 		console.warn(`Error fetching GitHub stars for ${repo}:`, error);

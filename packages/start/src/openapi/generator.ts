@@ -118,12 +118,7 @@ function generateQueryParameters(querySchema: unknown): Parameter[] {
 			target: "openapi-3.0",
 		});
 
-		if (
-			typeof jsonSchema === "object" &&
-			jsonSchema !== null &&
-			"properties" in jsonSchema &&
-			typeof jsonSchema.properties === "object"
-		) {
+		if (typeof jsonSchema === "object" && "properties" in jsonSchema) {
 			const required =
 				"required" in jsonSchema && Array.isArray(jsonSchema.required)
 					? jsonSchema.required
@@ -146,6 +141,41 @@ function generateQueryParameters(querySchema: unknown): Parameter[] {
 }
 
 /**
+ * Typed route config shape for OpenAPI generation.
+ */
+interface SafeRouteConfig {
+	params?: z.ZodType;
+	query?: z.ZodType;
+	body?: z.ZodType;
+	response: z.ZodType;
+	summary?: string;
+	description?: string;
+	tags?: string[];
+}
+
+/**
+ * Typed route shape for OpenAPI generation.
+ */
+interface SafeRoute {
+	method: string;
+	path: string;
+	config: SafeRouteConfig;
+}
+
+/**
+ * Typed OpenAPI config shape.
+ */
+interface SafeOpenAPIConfig {
+	path: string;
+	info: {
+		title: string;
+		version: string;
+		description?: string;
+	};
+	servers?: Array<{ url: string; description?: string }>;
+}
+
+/**
  * Generate OpenAPI document from route definitions.
  */
 export function generateOpenAPIDocument(
@@ -153,15 +183,16 @@ export function generateOpenAPIDocument(
 	config: OpenAPIConfig,
 ): OpenAPIDocument {
 	const paths: Record<string, Record<string, PathOperation>> = {};
+	const safeConfig = config as unknown as SafeOpenAPIConfig;
 
-	for (const route of routes) {
+	for (const route of routes as unknown as SafeRoute[]) {
 		const openApiPath = convertPathToOpenAPI(route.path);
 
-		if (!paths[openApiPath]) {
+		if (!(openApiPath in paths)) {
 			paths[openApiPath] = {};
 		}
 
-		const { config: routeConfig } = route;
+		const routeConfig: SafeRouteConfig = route.config;
 
 		// Build parameters
 		const parameters: Parameter[] = [
@@ -178,15 +209,13 @@ export function generateOpenAPIDocument(
 			responses: {
 				"200": {
 					description: "Successful response",
-					content: routeConfig.response
-						? {
-								"application/json": {
-									schema: z.toJSONSchema(routeConfig.response, {
-										target: "openapi-3.0",
-									}),
-								},
-							}
-						: undefined,
+					content: {
+						"application/json": {
+							schema: z.toJSONSchema(routeConfig.response, {
+								target: "openapi-3.0",
+							}),
+						},
+					},
 				},
 				"400": {
 					description: "Bad request - validation error",
@@ -219,8 +248,8 @@ export function generateOpenAPIDocument(
 
 	return {
 		openapi: "3.1.0",
-		info: config.info,
-		servers: config.servers,
+		info: safeConfig.info,
+		servers: safeConfig.servers,
 		paths,
 	};
 }

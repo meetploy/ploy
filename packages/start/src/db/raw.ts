@@ -146,15 +146,13 @@ export function createRawD1(d1: D1Database): RawD1Helpers {
  *   });
  * ```
  */
-export function withRawD1<TBinding extends string>(
-	binding: TBinding,
-): <TEnv extends Record<string, unknown>>(ctx: {
-	env: TEnv;
+export function withRawD1(binding: string): (ctx: {
+	env: Record<string, unknown>;
 	request: Request;
-}) => { rawDb: RawD1Helpers } {
-	return <TEnv extends Record<string, unknown>>(ctx: { env: TEnv }) => ({
-		rawDb: createRawD1(
-			(ctx.env as Record<string, unknown>)[binding] as D1Database,
-		),
+}) => {
+	rawDb: RawD1Helpers;
+} {
+	return (ctx: { env: Record<string, unknown> }) => ({
+		rawDb: createRawD1(ctx.env[binding] as D1Database),
 	});
 }

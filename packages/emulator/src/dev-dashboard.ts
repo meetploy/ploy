@@ -75,7 +75,10 @@ export async function startDevDashboard(
 		dashboardEnabled: true,
 	});
 
-	logger.debug(`Mock server started on port ${mockServer.port}`, verbose);
+	logger.debug(
+		`Mock server started on port ${String(mockServer.port)}`,
+		verbose,
+	);
 
 	// Log bindings info
 	if (config.db) {

@@ -419,7 +419,7 @@ function ChatView({
 					<div className="space-y-4 py-4">
 						{messages.map((message, index) => (
 							<div
-								key={index}
+								key={`${message.role}-${index}`}
 								className={cn(
 									"flex gap-3",
 									message.role === "user" ? "justify-end" : "justify-start",
@@ -449,7 +449,10 @@ function ChatView({
 											)}
 											{/* Rich tool result renderers for specific tools */}
 											{message.toolCalls?.map((tc, i) => (
-												<AIToolResultRenderer key={i} toolCall={tc} />
+												<AIToolResultRenderer
+													key={`${tc.name}-${i}`}
+													toolCall={tc}
+												/>
 											))}
 											{/* Then the response text */}
 											<Markdown options={chatMarkdownOptions}>
@@ -648,7 +651,7 @@ export function AISearchBar() {
 				selectedIndex < filteredActions.length
 			) {
 				const selectedAction = filteredActions[selectedIndex];
-				if (orgId) {
+				if (orgId && selectedAction) {
 					router.push(`/dashboard/${orgId}/${selectedAction.href}`);
 					setIsOpen(false);
 					return;
@@ -712,7 +715,7 @@ export function AISearchBar() {
 
 					// Parse SSE events from buffer
 					const lines = buffer.split("\n");
-					buffer = lines.pop() || ""; // Keep incomplete line in buffer
+					buffer = lines.pop() ?? ""; // Keep incomplete line in buffer
 
 					for (const line of lines) {
 						if (line.startsWith("event: ")) {
@@ -781,7 +784,7 @@ export function AISearchBar() {
 				};
 				setMessages((prev) => [...prev, assistantMessage]);
 				setStreamingToolCalls([]);
-			} catch (error) {
+			} catch (error: unknown) {
 				if (error instanceof Error && error.name === "AbortError") {
 					// Request was aborted, don't show error
 					return;
@@ -869,7 +872,7 @@ export function AISearchBar() {
 
 								// Parse SSE events from buffer
 								const lines = buffer.split("\n");
-								buffer = lines.pop() || "";
+								buffer = lines.pop() ?? "";
 
 								for (const line of lines) {
 									if (line.startsWith("event: ")) {

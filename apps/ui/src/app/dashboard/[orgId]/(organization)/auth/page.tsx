@@ -224,7 +224,7 @@ export default function OrganizationAuth() {
 	);
 
 	const projects = useMemo(
-		() => (projectsData?.projects as Project[]) || [],
+		() => (projectsData?.projects as Project[]) ?? [],
 		[projectsData?.projects],
 	);
 
@@ -260,7 +260,7 @@ export default function OrganizationAuth() {
 	);
 
 	const authBindings = useMemo(
-		() => (data?.authBindings as AuthBinding[]) || [],
+		() => (data?.authBindings as AuthBinding[]) ?? [],
 		[data?.authBindings],
 	);
 
@@ -297,7 +297,7 @@ export default function OrganizationAuth() {
 			body: settings,
 		});
 
-		refetch();
+		await refetch();
 	};
 
 	if (isLoadingProjects || isLoading) {
@@ -343,7 +343,7 @@ export default function OrganizationAuth() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || "all"}
+								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -405,7 +405,7 @@ export default function OrganizationAuth() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || "all"}
+								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -427,7 +427,7 @@ export default function OrganizationAuth() {
 									Auth Config:
 								</span>
 								<Select
-									value={currentAuthBinding?.id || ""}
+									value={currentAuthBinding?.id ?? ""}
 									onValueChange={setSelectedAuthBindingId}
 								>
 									<SelectTrigger className="w-[200px]">

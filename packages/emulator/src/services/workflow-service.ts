@@ -33,7 +33,10 @@ export function createWorkflowHandlers(
 ) {
 	const triggerHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
+			const body: {
+				workflowName: string;
+				input: unknown;
+			} = await c.req.json();
 			const { workflowName, input } = body;
 
 			const id = randomUUID();
@@ -69,7 +72,7 @@ export function createWorkflowHandlers(
 
 	const statusHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
+			const body: { executionId: string } = await c.req.json();
 			const { executionId } = body;
 
 			const execution = db
@@ -115,8 +118,12 @@ export function createWorkflowHandlers(
 					id: execution.id,
 					workflowName: execution.workflow_name,
 					status: execution.status,
-					input: execution.input ? JSON.parse(execution.input) : null,
-					output: execution.output ? JSON.parse(execution.output) : null,
+					input: execution.input
+						? (JSON.parse(execution.input) as unknown)
+						: null,
+					output: execution.output
+						? (JSON.parse(execution.output) as unknown)
+						: null,
 					error: execution.error,
 					startedAt: execution.started_at
 						? new Date(execution.started_at * 1000).toISOString()
@@ -128,7 +135,7 @@ export function createWorkflowHandlers(
 						stepName: s.step_name,
 						stepIndex: s.step_index,
 						status: s.status,
-						output: s.output ? JSON.parse(s.output) : null,
+						output: s.output ? (JSON.parse(s.output) as unknown) : null,
 						error: s.error,
 						durationMs: s.duration_ms,
 					})),
@@ -142,7 +149,7 @@ export function createWorkflowHandlers(
 
 	const cancelHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
+			const body: { executionId: string } = await c.req.json();
 			const { executionId } = body;
 
 			const now = Math.floor(Date.now() / 1000);
@@ -170,7 +177,11 @@ export function createWorkflowHandlers(
 
 	const stepStartHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
+			const body: {
+				executionId: string;
+				stepName: string;
+				stepIndex: number;
+			} = await c.req.json();
 			const { executionId, stepName, stepIndex } = body;
 
 			const existing = db
@@ -189,7 +200,9 @@ export function createWorkflowHandlers(
 				return c.json({
 					success: true,
 					alreadyCompleted: true,
-					output: existing.output ? JSON.parse(existing.output) : null,
+					output: existing.output
+						? (JSON.parse(existing.output) as unknown)
+						: null,
 				});
 			}
 
@@ -215,7 +228,12 @@ export function createWorkflowHandlers(
 
 	const stepCompleteHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
+			const body: {
+				executionId: string;
+				stepName: string;
+				output: unknown;
+				durationMs: number;
+			} = await c.req.json();
 			const { executionId, stepName, output, durationMs } = body;
 
 			db.prepare(
@@ -233,7 +251,12 @@ export function createWorkflowHandlers(
 
 	const stepFailHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
+			const body: {
+				executionId: string;
+				stepName: string;
+				error: string;
+				durationMs: number;
+			} = await c.req.json();
 			const { executionId, stepName, error, durationMs } = body;
 
 			db.prepare(
@@ -251,7 +274,10 @@ export function createWorkflowHandlers(
 
 	const completeHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
+			const body: {
+				executionId: string;
+				output: unknown;
+			} = await c.req.json();
 			const { executionId, output } = body;
 
 			const now = Math.floor(Date.now() / 1000);
@@ -270,7 +296,10 @@ export function createWorkflowHandlers(
 
 	const failHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
+			const body: {
+				executionId: string;
+				error: string;
+			} = await c.req.json();
 			const { executionId, error } = body;
 
 			const now = Math.floor(Date.now() / 1000);
@@ -311,7 +340,7 @@ export function createWorkflowExecutor(
 	db: Database.Database,
 ): WorkflowExecutor {
 	return {
-		async triggerWorkflow(
+		triggerWorkflow(
 			workflowName: string,
 			input: unknown,
 			workerUrl: string,
@@ -335,7 +364,7 @@ export function createWorkflowExecutor(
 				body: JSON.stringify(input),
 			}).catch(() => {});
 
-			return id;
+			return Promise.resolve(id);
 		},
 	};
 }

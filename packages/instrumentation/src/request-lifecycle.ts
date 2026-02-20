@@ -46,12 +46,12 @@ export function createRequestLifecycleMiddleware(
 			if (status >= 500) {
 				span.setStatus({
 					code: SpanStatusCode.ERROR,
-					message: `Request ended with status ${status}`,
+					message: `Request ended with status ${String(status)}`,
 				});
 			} else if (status >= 400) {
 				span.setStatus({
 					code: SpanStatusCode.UNSET,
-					message: `Client error ${status}`,
+					message: `Client error ${String(status)}`,
 				});
 			} else {
 				span.setStatus({

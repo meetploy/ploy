@@ -79,7 +79,7 @@ export async function processInsightsAggregationJob(): Promise<void> {
 			logIds.push(log.id);
 			const metadata = log.metadata as DbUsageLogMetadata | null;
 
-			if (metadata?.queryHash && metadata?.queryText) {
+			if (metadata?.queryHash && metadata.queryText) {
 				const periodStart = getHourStart(log.createdAt);
 				const key = JSON.stringify({
 					databaseId: log.databaseId,
@@ -88,7 +88,7 @@ export async function processInsightsAggregationJob(): Promise<void> {
 				} as AggregateKey);
 
 				const existing = aggregates.get(key);
-				const durationMs = metadata.durationMs || 0;
+				const durationMs = metadata.durationMs ?? 0;
 
 				if (existing) {
 					existing.totalCalls += 1;
@@ -99,7 +99,7 @@ export async function processInsightsAggregationJob(): Promise<void> {
 				} else {
 					aggregates.set(key, {
 						queryText: metadata.queryText,
-						queryType: metadata.queryType || "OTHER",
+						queryType: metadata.queryType ?? "OTHER",
 						totalCalls: 1,
 						totalDurationMs: durationMs,
 						maxDurationMs: durationMs,
@@ -112,7 +112,7 @@ export async function processInsightsAggregationJob(): Promise<void> {
 				if (metadata.queryPlan) {
 					const minuteStart = getMinuteStart(log.createdAt);
 					const sampleKey = `${log.databaseId}:${metadata.queryHash}:${minuteStart.toISOString()}`;
-					const currentCount = planSampleCounts.get(sampleKey) || 0;
+					const currentCount = planSampleCounts.get(sampleKey) ?? 0;
 
 					if (currentCount < MAX_PLAN_SAMPLES_PER_MINUTE) {
 						planSampleCounts.set(sampleKey, currentCount + 1);
@@ -120,7 +120,7 @@ export async function processInsightsAggregationJob(): Promise<void> {
 							databaseId: log.databaseId,
 							queryHash: metadata.queryHash,
 							queryText: metadata.queryText,
-							queryType: metadata.queryType || "OTHER",
+							queryType: metadata.queryType ?? "OTHER",
 							queryPlan: metadata.queryPlan,
 							durationMs,
 							rowsRead: log.rowsRead,

@@ -140,7 +140,7 @@ function Button({
 		<Comp
 			data-slot="button"
 			className={cn(buttonVariants({ variant, size, className }))}
-			disabled={disabled || isLoading}
+			disabled={disabled === true || isLoading}
 			{...props}
 		>
 			{/* Gradient overlay for glass morphism effect */}

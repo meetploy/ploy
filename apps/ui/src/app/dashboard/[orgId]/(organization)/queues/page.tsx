@@ -87,7 +87,7 @@ export default function OrganizationQueues() {
 	);
 
 	const projects = useMemo(
-		() => (projectsData?.projects as Project[]) || [],
+		() => (projectsData?.projects as Project[]) ?? [],
 		[projectsData?.projects],
 	);
 
@@ -121,7 +121,7 @@ export default function OrganizationQueues() {
 	);
 
 	const queues = useMemo(
-		() => (data?.queues as QueueInfo[]) || [],
+		() => (data?.queues as QueueInfo[]) ?? [],
 		[data?.queues],
 	);
 
@@ -129,7 +129,7 @@ export default function OrganizationQueues() {
 		if (selectedQueueId && queues.some((q) => q.id === selectedQueueId)) {
 			return selectedQueueId;
 		}
-		return queues[0]?.id || null;
+		return queues[0]?.id ?? null;
 	}, [queues, selectedQueueId]);
 
 	const currentQueue = queues.find((q) => q.id === currentQueueId);
@@ -216,7 +216,7 @@ export default function OrganizationQueues() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || "all"}
+								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -255,7 +255,7 @@ export default function OrganizationQueues() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || "all"}
+								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -275,7 +275,7 @@ export default function OrganizationQueues() {
 							<div className="flex items-center gap-2">
 								<span className="text-sm text-muted-foreground">Queue:</span>
 								<Select
-									value={currentQueueId || ""}
+									value={currentQueueId ?? ""}
 									onValueChange={updateQueueQueryParam}
 								>
 									<SelectTrigger className="w-[200px]">

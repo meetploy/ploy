@@ -77,14 +77,14 @@ function getStderrLogLevel(
 	return BuildLogLevel.ERROR;
 }
 
-interface ExecStreamOptions {
+export interface ExecStreamOptions {
 	cwd?: string;
 	env?: NodeJS.ProcessEnv;
 	deploymentId?: string;
 	command?: string;
 }
 
-interface ExecStreamResult {
+export interface ExecStreamResult {
 	stdout: string;
 	stderr: string;
 	exitCode: number;
@@ -137,6 +137,7 @@ export async function execStream(
 		let stdout = "";
 		let stderr = "";
 
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		child.stdout?.on("data", (data: Buffer) => {
 			const text = data.toString();
 			stdout += text;
@@ -153,6 +154,7 @@ export async function execStream(
 			}
 		});
 
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		child.stderr?.on("data", (data: Buffer) => {
 			const text = data.toString();
 			stderr += text;
@@ -187,7 +189,7 @@ export async function execStream(
 			resolve({
 				stdout,
 				stderr,
-				exitCode: code || 0,
+				exitCode: code ?? 0,
 				isShutdown,
 			});
 		});

@@ -452,7 +452,7 @@ dnsRecords.openapi(createPloyRouteRoute, async (c) => {
 	}
 
 	// Get the custom domain target (handler address)
-	const customDomainTarget = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+	const customDomainTarget = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 
 	// Create CNAME record pointing to Ploy handler
 	const [newRecord] = await db
@@ -466,7 +466,7 @@ dnsRecords.openapi(createPloyRouteRoute, async (c) => {
 			flattenCname: subdomain === "@",
 			ployRouting: true,
 			projectId,
-			branch: branch || project.repository?.defaultBranch || null,
+			branch: branch ?? project.repository?.defaultBranch ?? null,
 			proxied: false,
 		})
 		.returning();

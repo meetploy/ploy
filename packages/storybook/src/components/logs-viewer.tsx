@@ -229,11 +229,11 @@ function formatMessage(logMessage?: UnifiedLogMessage | string): string {
 	if (logMessage.http) {
 		const { method, statusCode, path } = logMessage.http;
 		const status = statusCode ?? "---";
-		return `${method} ${status} ${path}`;
+		return `${method} ${String(status)} ${path}`;
 	}
 
 	// Primary: use .message if available
-	if (logMessage.message !== undefined && logMessage.message !== null) {
+	if (logMessage.message !== undefined) {
 		return logMessage.message;
 	}
 
@@ -356,7 +356,7 @@ export const buildCommandField: SummaryField = {
 	width: "w-40",
 	color: "text-blue-600 dark:text-blue-400",
 	getValue: (log) => log.command,
-	format: (value) => (value ? `[${value}]` : ""),
+	format: (value) => (value ? `[${String(value)}]` : ""),
 };
 
 /** Summary field for request URL (live logs) */
@@ -401,7 +401,7 @@ export function LogsViewer({
 	}, [logs, autoScroll]);
 
 	const formatTimestamp = useCallback((log: LogEntry): string => {
-		const timestamp = log.timestamp || log.createdAt;
+		const timestamp = log.timestamp ?? log.createdAt;
 		return formatLogTime(timestamp);
 	}, []);
 
@@ -419,7 +419,7 @@ export function LogsViewer({
 
 			const colorClass = field.getColor
 				? field.getColor(value)
-				: field.color || "text-gray-600 dark:text-gray-300";
+				: (field.color ?? "text-gray-600 dark:text-gray-300");
 
 			return (
 				<span

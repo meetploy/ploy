@@ -166,27 +166,27 @@ export default function AnalyticsPage({
 			<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
 				<AnalyticsMetricCard
 					title="Total Requests"
-					value={summary?.totalRequests?.toLocaleString() || "0"}
+					value={summary?.totalRequests?.toLocaleString() ?? "0"}
 					icon={Activity}
 					isLoading={summaryLoading}
 				/>
 				<AnalyticsMetricCard
 					title="Unique Visitors"
-					value={summary?.uniqueVisitors?.toLocaleString() || "0"}
+					value={summary?.uniqueVisitors?.toLocaleString() ?? "0"}
 					icon={Users}
 					iconColor="text-blue-500"
 					isLoading={summaryLoading}
 				/>
 				<AnalyticsMetricCard
 					title="Pageviews"
-					value={summary?.pageviews?.toLocaleString() || "0"}
+					value={summary?.pageviews?.toLocaleString() ?? "0"}
 					icon={Eye}
 					iconColor="text-green-500"
 					isLoading={summaryLoading}
 				/>
 				<AnalyticsMetricCard
 					title="Errors"
-					value={summary?.errors?.toLocaleString() || "0"}
+					value={summary?.errors?.toLocaleString() ?? "0"}
 					icon={AlertTriangle}
 					iconColor="text-red-500"
 					isLoading={summaryLoading}
@@ -208,25 +208,25 @@ export default function AnalyticsPage({
 			<div className="grid gap-4 md:grid-cols-2">
 				<AnalyticsChart
 					title="Requests Over Time"
-					data={requestsData?.data || []}
+					data={requestsData?.data ?? []}
 					isLoading={requestsLoading}
 					color="oklch(var(--color-chart-1))"
 				/>
 				<AnalyticsChart
 					title="Unique Visitors Over Time"
-					data={visitorsData?.data || []}
+					data={visitorsData?.data ?? []}
 					isLoading={visitorsLoading}
 					color="oklch(var(--color-chart-2))"
 				/>
 				<AnalyticsChart
 					title="Pageviews Over Time"
-					data={pageviewsData?.data || []}
+					data={pageviewsData?.data ?? []}
 					isLoading={pageviewsLoading}
 					color="oklch(var(--color-chart-3))"
 				/>
 				<AnalyticsChart
 					title="Errors Over Time"
-					data={errorsData?.data || []}
+					data={errorsData?.data ?? []}
 					isLoading={errorsLoading}
 					color="oklch(var(--color-chart-5))"
 				/>
@@ -234,7 +234,7 @@ export default function AnalyticsPage({
 
 			{/* Top Paths */}
 			<AnalyticsTopPaths
-				paths={topPathsData?.paths || []}
+				paths={topPathsData?.paths ?? []}
 				isLoading={topPathsLoading}
 			/>
 

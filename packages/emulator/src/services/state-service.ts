@@ -3,8 +3,8 @@ import type { Context } from "hono";
 
 export function createStateHandlers(db: Database.Database) {
 	const getHandler = async (c: Context) => {
-		const body = await c.req.json();
-		const { stateName, key } = body as { stateName: string; key: string };
+		const body: { stateName: string; key: string } = await c.req.json();
+		const { stateName, key } = body;
 
 		const row = db
 			.prepare(
@@ -16,12 +16,12 @@ export function createStateHandlers(db: Database.Database) {
 	};
 
 	const setHandler = async (c: Context) => {
-		const body = await c.req.json();
-		const { stateName, key, value } = body as {
+		const body: {
 			stateName: string;
 			key: string;
 			value: string;
-		};
+		} = await c.req.json();
+		const { stateName, key, value } = body;
 
 		db.prepare(
 			`INSERT OR REPLACE INTO state_entries (state_name, key, value) VALUES (?, ?, ?)`,
@@ -31,8 +31,8 @@ export function createStateHandlers(db: Database.Database) {
 	};
 
 	const deleteHandler = async (c: Context) => {
-		const body = await c.req.json();
-		const { stateName, key } = body as { stateName: string; key: string };
+		const body: { stateName: string; key: string } = await c.req.json();
+		const { stateName, key } = body;
 
 		db.prepare(
 			`DELETE FROM state_entries WHERE state_name = ? AND key = ?`,

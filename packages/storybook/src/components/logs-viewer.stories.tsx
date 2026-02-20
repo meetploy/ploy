@@ -180,25 +180,27 @@ const requestLogs: LogEntry[] = [
 const runtimeLogs: LogEntry[] = [];
 for (let i = 91; i <= 100; i++) {
 	runtimeLogs.push({
-		id: `log-${i}-1`,
+		id: `log-${String(i)}-1`,
 		timestamp: new Date().toISOString(),
 		level: "info",
 		requestUrl: "http://testdb-370.ploy.io...",
-		message: { message: `Batch ${i}: executing 10 statements...` },
+		message: { message: `Batch ${String(i)}: executing 10 statements...` },
 	});
 	runtimeLogs.push({
-		id: `log-${i}-2`,
+		id: `log-${String(i)}-2`,
 		timestamp: new Date().toISOString(),
 		level: "info",
 		requestUrl: "http://testdb-370.ploy.io...",
-		message: { message: `Batch ${i}: got 0 results` },
+		message: { message: `Batch ${String(i)}: got 0 results` },
 	});
 	runtimeLogs.push({
-		id: `log-${i}-3`,
+		id: `log-${String(i)}-3`,
 		timestamp: new Date().toISOString(),
 		level: "error",
 		requestUrl: "http://testdb-370.ploy.io...",
-		message: { message: `Batch ${i}: db.batch returned empty or null results` },
+		message: {
+			message: `Batch ${String(i)}: db.batch returned empty or null results`,
+		},
 	});
 }
 runtimeLogs.push({

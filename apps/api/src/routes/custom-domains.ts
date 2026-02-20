@@ -253,7 +253,15 @@ customDomains.openapi(listCustomDomainsRoute, async (c) => {
 		},
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 
 	const project = await db.query.project.findFirst({
 		where: {
@@ -307,7 +315,15 @@ customDomains.openapi(createCustomDomainRoute, async (c) => {
 		},
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 
 	const project = await db.query.project.findFirst({
 		where: {
@@ -333,7 +349,7 @@ customDomains.openapi(createCustomDomainRoute, async (c) => {
 		(uo) => uo.organization?.id === project.organizationId,
 	);
 
-	const plan = userOrganization?.organization?.plan || OrganizationPlan.FREE;
+	const plan = userOrganization?.organization?.plan ?? OrganizationPlan.FREE;
 
 	if (plan !== OrganizationPlan.PRO) {
 		throw new HTTPException(403, {
@@ -355,8 +371,8 @@ customDomains.openapi(createCustomDomainRoute, async (c) => {
 		});
 	}
 
-	const defaultBranch = project.repository?.defaultBranch || "main";
-	const targetBranch = branch || defaultBranch;
+	const defaultBranch = project.repository?.defaultBranch ?? "main";
+	const targetBranch = branch ?? defaultBranch;
 
 	const existingDomainInProject = await db.query.customDomain.findFirst({
 		where: {
@@ -408,7 +424,7 @@ customDomains.openapi(createCustomDomainRoute, async (c) => {
 		branch: targetBranch,
 	});
 
-	const customDomainTarget = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+	const customDomainTarget = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 
 	return c.json(
 		{
@@ -446,7 +462,15 @@ customDomains.openapi(updateCustomDomainRoute, async (c) => {
 		},
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 
 	const project = await db.query.project.findFirst({
 		where: {
@@ -482,7 +506,7 @@ customDomains.openapi(updateCustomDomainRoute, async (c) => {
 		});
 	}
 
-	const updateData: any = {};
+	const updateData: Record<string, string> = {};
 	if (branch !== undefined) {
 		updateData.branch = branch;
 	}
@@ -526,7 +550,15 @@ customDomains.openapi(deleteCustomDomainRoute, async (c) => {
 		},
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 
 	const project = await db.query.project.findFirst({
 		where: {

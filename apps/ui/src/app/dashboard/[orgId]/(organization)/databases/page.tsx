@@ -78,7 +78,7 @@ export default function OrganizationDatabases() {
 	);
 
 	const projects = useMemo(
-		() => (projectsData?.projects as Project[]) || [],
+		() => (projectsData?.projects as Project[]) ?? [],
 		[projectsData?.projects],
 	);
 
@@ -115,7 +115,7 @@ export default function OrganizationDatabases() {
 	);
 
 	const databases = useMemo(
-		() => (data?.databases as DatabaseInfo[]) || [],
+		() => (data?.databases as DatabaseInfo[]) ?? [],
 		[data?.databases],
 	);
 
@@ -177,7 +177,7 @@ export default function OrganizationDatabases() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || "all"}
+								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -255,7 +255,7 @@ export default function OrganizationDatabases() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || "all"}
+								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -275,7 +275,7 @@ export default function OrganizationDatabases() {
 							<div className="flex items-center gap-2">
 								<span className="text-sm text-muted-foreground">Database:</span>
 								<Select
-									value={selectedDatabaseId || ""}
+									value={selectedDatabaseId ?? ""}
 									onValueChange={setSelectedDatabaseId}
 								>
 									<SelectTrigger className="w-[200px]">
@@ -326,7 +326,7 @@ export default function OrganizationDatabases() {
 							<InsightsTab
 								orgId={selectedOrganization.id}
 								databaseId={selectedDatabaseId}
-								organizationPlan={selectedOrganization.plan || "free"}
+								organizationPlan={selectedOrganization.plan ?? "free"}
 							/>
 						</TabsContent>
 
@@ -335,7 +335,7 @@ export default function OrganizationDatabases() {
 								mode="org"
 								orgId={selectedOrganization.id}
 								databaseId={selectedDatabaseId}
-								organizationPlan={selectedOrganization.plan || "free"}
+								organizationPlan={selectedOrganization.plan ?? "free"}
 							/>
 						</TabsContent>
 
@@ -355,7 +355,7 @@ export default function OrganizationDatabases() {
 									orgId={selectedOrganization.id}
 									databaseId={selectedDatabaseId}
 									databaseName={currentDatabase.name}
-									organizationPlan={selectedOrganization.plan || "free"}
+									organizationPlan={selectedOrganization.plan ?? "free"}
 								/>
 							)}
 						</TabsContent>

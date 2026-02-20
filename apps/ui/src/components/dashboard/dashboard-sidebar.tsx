@@ -808,7 +808,7 @@ export function DashboardSidebar({
 							user={user}
 							isMobile={isMobile}
 							toggleSidebar={toggleSidebar}
-							onLogout={logout}
+							onLogout={() => void logout()}
 						/>
 					</SidebarMenuItem>
 				</SidebarMenu>

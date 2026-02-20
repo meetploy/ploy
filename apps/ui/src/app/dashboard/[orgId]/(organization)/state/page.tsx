@@ -102,7 +102,7 @@ export default function OrganizationState() {
 	});
 
 	const projects = useMemo(
-		() => (projectsData?.projects as Project[]) || [],
+		() => (projectsData?.projects as Project[]) ?? [],
 		[projectsData?.projects],
 	);
 
@@ -133,7 +133,7 @@ export default function OrganizationState() {
 	});
 
 	const states = useMemo(
-		() => (statesData?.states as StateInfo[]) || [],
+		() => (statesData?.states as StateInfo[]) ?? [],
 		[statesData?.states],
 	);
 
@@ -141,7 +141,7 @@ export default function OrganizationState() {
 		if (selectedStateId && states.some((s) => s.id === selectedStateId)) {
 			return selectedStateId;
 		}
-		return states[0]?.id || null;
+		return states[0]?.id ?? null;
 	}, [states, selectedStateId]);
 
 	const currentState = states.find((s) => s.id === currentStateId);
@@ -175,7 +175,7 @@ export default function OrganizationState() {
 		refetchInterval: 5000,
 	});
 
-	const entries = (entriesData?.entries as StateEntry[]) || [];
+	const entries = (entriesData?.entries as StateEntry[]) ?? [];
 	const hasMore = entriesData?.hasMore ?? false;
 	const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
 
@@ -228,7 +228,7 @@ export default function OrganizationState() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || "all"}
+								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -306,7 +306,7 @@ export default function OrganizationState() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || "all"}
+								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -328,7 +328,7 @@ export default function OrganizationState() {
 									State Store:
 								</span>
 								<Select
-									value={currentStateId || ""}
+									value={currentStateId ?? ""}
 									onValueChange={updateStateQueryParam}
 								>
 									<SelectTrigger className="w-[200px]">

@@ -44,7 +44,7 @@ export interface S3EnvBindings {
 export function getS3Config(env: S3EnvBindings): S3Config | null {
 	const bucket = env.S3_BUCKET;
 	const endpoint = env.S3_ENDPOINT;
-	const region = env.S3_REGION || "us-east-1";
+	const region = env.S3_REGION ?? "us-east-1";
 	const accessKeyId = env.S3_ACCESS_KEY_ID;
 	const secretAccessKey = env.S3_SECRET_ACCESS_KEY;
 
@@ -81,7 +81,11 @@ export function createS3Client(
 	if (s3Service) {
 		customFetch = async (url: RequestInfo | URL, init?: RequestInit) => {
 			const fullUrl =
-				typeof url === "string" ? url : (url as any).url || url.toString();
+				typeof url === "string"
+					? url
+					: url instanceof URL
+						? url.toString()
+						: url.url;
 
 			return await s3Service.fetch(fullUrl, init);
 		};
@@ -136,7 +140,7 @@ async function loadModulesFromS3(
 			// eslint-disable-next-line no-console
 			console.error("Failed to load worker.js and index.js:", formattedError);
 			throw new Error(
-				`Failed to load bundled worker (tried worker.js and index.js): ${formattedError.message}`,
+				`Failed to load bundled worker (tried worker.js and index.js): ${String(formattedError.message)}`,
 			);
 		}
 	}
@@ -184,7 +188,7 @@ async function loadModulesFromS3(
 							modules[`${obj.Key}?module`] = { data: wasmContent };
 							// eslint-disable-next-line no-console
 							console.log(
-								`Loaded WASM module: ${obj.Key}, size: ${wasmContent.byteLength}`,
+								`Loaded WASM module: ${obj.Key}, size: ${String(wasmContent.byteLength)}`,
 							);
 						}
 					} catch (error) {

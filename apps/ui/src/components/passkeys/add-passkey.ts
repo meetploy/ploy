@@ -2,6 +2,7 @@ import { toast } from "@/components/ui/use-toast";
 
 // This function needs to be converted to a hook or used within a component
 // since we can't use hooks in a standalone function
+
 export function createAddPasskeyFunction(authClient: any) {
 	return async function addPasskey() {
 		try {
@@ -12,7 +13,7 @@ export function createAddPasskeyFunction(authClient: any) {
 			if (result?.error) {
 				toast({
 					title: "Error adding passkey",
-					description: result.error.message || "Please try again",
+					description: result.error.message ?? "Please try again",
 				});
 				return;
 			}

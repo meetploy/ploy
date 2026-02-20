@@ -252,11 +252,11 @@ export function SqlResultsTable({
 			);
 		}
 
-		const colType = col.type || "string";
+		const colType = col.type ?? "string";
 
 		switch (colType) {
 			case "bool":
-				return value ? (
+				return value === true ? (
 					<div className="flex items-center justify-center w-6 h-6 rounded-full dark:bg-white/[0.06] bg-black/[0.04] dark:text-gray-300 text-gray-700">
 						<Check className="w-3.5 h-3.5" />
 					</div>
@@ -276,7 +276,9 @@ export function SqlResultsTable({
 			case "number":
 				return (
 					<span className="text-sm font-mono dark:text-gray-300 text-gray-700">
-						{typeof value === "number" ? value.toLocaleString() : String(value)}
+						{typeof value === "number"
+							? value.toLocaleString()
+							: JSON.stringify(value)}
 					</span>
 				);
 			default:
@@ -289,7 +291,9 @@ export function SqlResultsTable({
 				}
 				return (
 					<span className="text-sm dark:text-gray-300 text-gray-700">
-						{String(value)}
+						{typeof value === "object"
+							? JSON.stringify(value)
+							: String(value as string | number | boolean)}
 					</span>
 				);
 		}
@@ -344,7 +348,7 @@ export function SqlResultsTable({
 						/>
 					</div>
 
-					{(onExportCsv || onExportJson) && (
+					{(onExportCsv ?? onExportJson) && (
 						<div className="flex items-center gap-2 border-l dark:border-white/[0.08] border-gray-200 pl-3 ml-1">
 							{onExportCsv && (
 								<button
@@ -447,7 +451,7 @@ export function SqlResultsTable({
 									</td>
 									{columns.map((col) => (
 										<td
-											key={`${idx}-${col.key}`}
+											key={`${String(idx)}-${col.key}`}
 											className="p-4 whitespace-nowrap"
 										>
 											{renderCell(row, col)}
