@@ -172,18 +172,18 @@ export async function startRequestLogQueueProcessor(): Promise<void> {
 
 	// Start main processing loop
 	processorIntervalId = setInterval(() => {
-		processRequestLogQueue().catch((error) => {
+		processRequestLogQueue().catch((error: unknown) => {
 			logger.error("Error in request log queue processor interval", {
-				err: error,
+				err: error instanceof Error ? error : new Error(String(error)),
 			});
 		});
 	}, LOG_PROCESS_INTERVAL_MS);
 
 	// Start pending message recovery loop
 	pendingClaimIntervalId = setInterval(() => {
-		processPendingMessages().catch((error) => {
+		processPendingMessages().catch((error: unknown) => {
 			logger.error("Error in pending request log message claim interval", {
-				err: error,
+				err: error instanceof Error ? error : new Error(String(error)),
 			});
 		});
 	}, PENDING_CLAIM_INTERVAL_MS);
@@ -212,12 +212,10 @@ export async function stopRequestLogQueueProcessor(): Promise<void> {
 	let totalFlushed = 0;
 
 	// First, process any new messages
-	while (true) {
-		const processed = await processRequestLogQueue();
-		if (processed === 0) {
-			break;
-		}
+	let processed = await processRequestLogQueue();
+	while (processed > 0) {
 		totalFlushed += processed;
+		processed = await processRequestLogQueue();
 	}
 
 	// Then process any pending messages

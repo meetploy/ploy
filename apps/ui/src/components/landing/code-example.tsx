@@ -153,7 +153,10 @@ export function CodeExample() {
 								size="sm"
 								className="h-8 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
 								onClick={() =>
-									copyToClipboard(currentExample.code, currentExample.label)
+									void copyToClipboard(
+										currentExample.code,
+										currentExample.label,
+									)
 								}
 							>
 								<Copy className="h-4 w-4 mr-1" />
@@ -180,9 +183,17 @@ export function CodeExample() {
 								}: {
 									className: string;
 									style: CSSProperties;
-									tokens: any[];
-									getLineProps: (props: any) => any;
-									getTokenProps: (props: any) => any;
+									tokens: {
+										types: string[];
+										content: string;
+										empty?: boolean;
+									}[][];
+									getLineProps: (
+										props: Record<string, unknown>,
+									) => Record<string, unknown>;
+									getTokenProps: (
+										props: Record<string, unknown>,
+									) => Record<string, unknown>;
 								}) => (
 									<pre
 										className={cn(
@@ -196,11 +207,11 @@ export function CodeExample() {
 											overflowX: "auto",
 										}}
 									>
-										{tokens.map((line: any, i: number) => {
+										{tokens.map((line, i) => {
 											const lineProps = getLineProps({ line });
 											return (
 												<div key={i} {...lineProps}>
-													{line.map((token: any, key: number) => {
+													{line.map((token, key) => {
 														const tokenProps = getTokenProps({ token });
 														return <span key={key} {...tokenProps} />;
 													})}

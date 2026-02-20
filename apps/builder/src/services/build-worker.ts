@@ -129,7 +129,7 @@ export async function setupSimpleWorkerProject(
 		});
 
 		if (addResult.exitCode !== 0) {
-			throw new Error(`Failed to add wrangler: ${addResult.stderr}`);
+			throw new Error(`Failed to add wrangler: ${String(addResult.stderr)}`);
 		}
 
 		const addDuration = Date.now() - addStartTime;
@@ -137,7 +137,7 @@ export async function setupSimpleWorkerProject(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`wrangler added in ${addDuration}ms`,
+				`wrangler added in ${String(addDuration)}ms`,
 				addCommand,
 			);
 		}
@@ -176,7 +176,7 @@ export async function buildSimpleWorker(
 		const customBuildResult = await execStream(customBuildCommand, {
 			cwd: buildCommandDir,
 			env: {
-				...(environmentVariables || {}),
+				...(environmentVariables ?? {}),
 				NODE_ENV: "production",
 			},
 			deploymentId,
@@ -184,7 +184,9 @@ export async function buildSimpleWorker(
 		});
 
 		if (customBuildResult.exitCode !== 0) {
-			throw new Error(`Custom build failed: ${customBuildResult.stderr}`);
+			throw new Error(
+				`Custom build failed: ${String(customBuildResult.stderr)}`,
+			);
 		}
 
 		const customBuildDuration = Date.now() - customBuildStartTime;
@@ -194,7 +196,7 @@ export async function buildSimpleWorker(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`Custom build completed in ${customBuildDuration}ms`,
+				`Custom build completed in ${String(customBuildDuration)}ms`,
 				customBuildCommand,
 			);
 		}
@@ -221,7 +223,7 @@ export async function buildSimpleWorker(
 	const wranglerBuildResult = await execStream(wranglerBuildCommand, {
 		cwd: workingDir,
 		env: {
-			...(environmentVariables || {}),
+			...(environmentVariables ?? {}),
 			NODE_ENV: "production",
 		},
 		deploymentId,
@@ -229,7 +231,9 @@ export async function buildSimpleWorker(
 	});
 
 	if (wranglerBuildResult.exitCode !== 0) {
-		throw new Error(`Wrangler build failed: ${wranglerBuildResult.stderr}`);
+		throw new Error(
+			`Wrangler build failed: ${String(wranglerBuildResult.stderr)}`,
+		);
 	}
 
 	const wranglerBuildDuration = Date.now() - wranglerBuildStartTime;
@@ -239,7 +243,7 @@ export async function buildSimpleWorker(
 		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
-			`Wrangler build completed in ${wranglerBuildDuration}ms`,
+			`Wrangler build completed in ${String(wranglerBuildDuration)}ms`,
 			wranglerBuildCommand,
 		);
 	}
@@ -255,14 +259,14 @@ export async function buildSimpleWorker(
 	});
 
 	if (distDuResult.exitCode === 0) {
-		const distSizeOutput = distDuResult.stdout.trim();
+		const distSizeOutput = String(distDuResult.stdout).trim();
 		logger.info("dist directory size", { size: distSizeOutput });
 
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`dist directory size: ${distSizeOutput}`,
+				`dist directory size: ${String(distSizeOutput)}`,
 				distDuCommand,
 			);
 		}
@@ -281,7 +285,7 @@ export async function buildSimpleWorker(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
+				`dist directory contains ${String(distContents.length)} items: ${distContents.join(", ")}`,
 			);
 		}
 	} catch (error) {
@@ -290,7 +294,7 @@ export async function buildSimpleWorker(
 			error instanceof Error ? error : new Error(String(error)),
 		);
 		throw new Error(
-			`dist output directory not found at ${outputDir}: ${error}`,
+			`dist output directory not found at ${outputDir}: ${String(error)}`,
 		);
 	}
 

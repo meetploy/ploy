@@ -26,13 +26,17 @@ async function gracefulShutdown(): Promise<void> {
 }
 
 // Handle graceful shutdown
-process.on("SIGTERM", gracefulShutdown);
-process.on("SIGINT", gracefulShutdown);
+process.on("SIGTERM", () => {
+	void gracefulShutdown();
+});
+process.on("SIGINT", () => {
+	void gracefulShutdown();
+});
 
 // Handle uncaught exceptions
 process.on("uncaughtException", (error) => {
 	logger.error("Uncaught exception", error);
-	gracefulShutdown();
+	void gracefulShutdown();
 });
 
 process.on("unhandledRejection", (reason) => {
@@ -40,12 +44,12 @@ process.on("unhandledRejection", (reason) => {
 		"Unhandled promise rejection",
 		reason instanceof Error ? reason : new Error(String(reason)),
 	);
-	gracefulShutdown();
+	void gracefulShutdown();
 });
 
 // Start the worker
 logger.info("Starting worker application...");
-startWorker().catch((error) => {
+startWorker().catch((error: unknown) => {
 	logger.error(
 		"Failed to start worker",
 		error instanceof Error ? error : new Error(String(error)),

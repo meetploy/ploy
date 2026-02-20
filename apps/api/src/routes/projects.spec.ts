@@ -13,7 +13,7 @@ describe("project limits", () => {
 
 	it("should use free plan as default when plan is null", () => {
 		const plan = null;
-		const effectivePlan = plan || "free";
+		const effectivePlan = plan ?? "free";
 		const limit = PROJECT_LIMITS[effectivePlan];
 
 		expect(limit).toBe(10);

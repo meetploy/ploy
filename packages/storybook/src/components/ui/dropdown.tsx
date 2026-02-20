@@ -186,7 +186,7 @@ export function Dropdown({
 			if (item.type === "separator") {
 				return (
 					<DropdownMenuPrimitive.Separator
-						key={`separator-${index}`}
+						key={`separator-${String(index)}`}
 						className={separatorStyles}
 					/>
 				);
@@ -195,7 +195,7 @@ export function Dropdown({
 			if (item.type === "label") {
 				return (
 					<DropdownMenuPrimitive.Label
-						key={`label-${index}`}
+						key={`label-${String(index)}`}
 						className={labelStyles}
 					>
 						{item.label}
@@ -205,9 +205,7 @@ export function Dropdown({
 
 			const Icon = item.icon;
 			const isSelected =
-				item.type === "option"
-					? item.value === value
-					: item.type === "item" && item.selected;
+				item.type === "option" ? item.value === value : item.selected;
 			const isDestructive =
 				item.type === "item" && item.variant === "destructive";
 
@@ -243,7 +241,7 @@ export function Dropdown({
 			if (item.type === "item" && item.href) {
 				return (
 					<DropdownMenuPrimitive.Item
-						key={`item-${index}`}
+						key={`item-${String(index)}`}
 						className={cn(itemStyles, isDestructive && destructiveItemStyles)}
 						disabled={item.disabled}
 						asChild
@@ -261,7 +259,7 @@ export function Dropdown({
 
 			return (
 				<DropdownMenuPrimitive.Item
-					key={`item-${index}`}
+					key={`item-${String(index)}`}
 					className={cn(itemStyles, isDestructive && destructiveItemStyles)}
 					disabled={item.type === "item" ? item.disabled : item.disabled}
 					onSelect={() => {
@@ -283,7 +281,7 @@ export function Dropdown({
 		if (width === "trigger") {
 			return { minWidth: "var(--radix-dropdown-menu-trigger-width)" };
 		}
-		return { width: `${width}px` };
+		return { width: `${String(width)}px` };
 	}, [width]);
 
 	return (

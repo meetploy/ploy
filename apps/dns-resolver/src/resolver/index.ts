@@ -119,7 +119,7 @@ export async function resolveDnsQuery(
 	}
 
 	// Check cache
-	const cacheKey = `${normalizedName}:${type}`;
+	const cacheKey = `${normalizedName}:${String(type)}`;
 	const cached = await getCachedResponse(cacheKey);
 	if (cached) {
 		logger.debug("Returning cached DNS response", { cacheKey });

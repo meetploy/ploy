@@ -89,7 +89,7 @@ async function getQueueBindings(projectId: string): Promise<QueueBinding[]> {
 	return bindings.map((b) => ({
 		bindingName: b.bindingName,
 		queueId: b.queueId,
-		queueName: b.queue?.name || "",
+		queueName: b.queue?.name ?? "",
 	}));
 }
 
@@ -108,7 +108,7 @@ async function getWorkflowBindings(
 	return bindings.map((b) => ({
 		bindingName: b.bindingName,
 		workflowId: b.workflowId,
-		workflowName: b.workflow?.name || "",
+		workflowName: b.workflow?.name ?? "",
 	}));
 }
 
@@ -125,7 +125,7 @@ async function getCacheBindings(projectId: string): Promise<CacheBinding[]> {
 	return bindings.map((b) => ({
 		bindingName: b.bindingName,
 		cacheId: b.cacheId,
-		cacheName: b.cache?.name || "",
+		cacheName: b.cache?.name ?? "",
 	}));
 }
 
@@ -142,7 +142,7 @@ async function getStateBindings(projectId: string): Promise<StateBinding[]> {
 	return bindings.map((b) => ({
 		bindingName: b.bindingName,
 		stateId: b.stateId,
-		stateName: b.state?.name || "",
+		stateName: b.state?.name ?? "",
 	}));
 }
 
@@ -243,9 +243,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 		}
 
 		// Fall back to latest deployment if no branch specified or branch deployment not found
-		if (!deploymentId) {
-			deploymentId = project.latestDeploymentId;
-		}
+		deploymentId ??= project.latestDeploymentId;
 
 		if (!deploymentId) {
 			throw new HTTPException(404, {
@@ -313,7 +311,7 @@ async function enrichWithPloyUrls(
 		return environmentVariables;
 	}
 
-	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+	const customDomainSuffix = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 	const ployUrls = constructPloyUrls(
 		project.deploymentUrl,
 		deployment.commitSha,
@@ -440,7 +438,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	}
 
 	// Strip custom domain suffix if present
-	const customDomain = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+	const customDomain = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 	if (customDomain && url.endsWith(`.${customDomain}`)) {
 		url = url.slice(0, -customDomain.length - 1);
 	}

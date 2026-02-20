@@ -57,7 +57,7 @@ export default function DeploymentsPage() {
 		{
 			params: {
 				query: {
-					projectId: projectId || "",
+					projectId: projectId ?? "",
 					...(selectedBranch && { branch: selectedBranch }),
 					limit: "50",
 				},
@@ -173,8 +173,8 @@ export default function DeploymentsPage() {
 				setIsOpen={setIsCreateDeploymentOpen}
 				projectId={projectId}
 				onDeploymentCreated={() => {
-					refetch();
-					refetchProject();
+					void refetch();
+					void refetchProject();
 				}}
 			/>
 			{rollbackConfirmId && (
@@ -203,7 +203,7 @@ export default function DeploymentsPage() {
 							<Button
 								variant="destructive"
 								size="sm"
-								onClick={() => handleRollback(rollbackConfirmId)}
+								onClick={() => void handleRollback(rollbackConfirmId)}
 								disabled={rollingBackDeployments.has(rollbackConfirmId)}
 							>
 								<Undo2

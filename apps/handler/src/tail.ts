@@ -28,21 +28,21 @@ export default {
 
 			// Extract trace ID from request headers or generate a new one
 			// This allows request correlation across logs and request entries
-			const requestHeaders = event.event?.request?.headers || {};
-			const traceId = extractTraceId(requestHeaders) || id();
+			const requestHeaders = event.event?.request?.headers ?? {};
+			const traceId = extractTraceId(requestHeaders) ?? id();
 
 			// Send logs to internal API
 			try {
 				// Add exceptions as error-level logs with full stack traces
 				const logs = [
-					...(event.logs || []),
+					...(event.logs ?? []),
 					...(event.exceptions?.map((exception) => ({
 						level: "error",
 						message: exception.stack
 							? [exception.name, exception.message, exception.stack]
 							: [exception.name, exception.message],
 						timestamp: exception.timestamp,
-					})) || []),
+					})) ?? []),
 				];
 
 				// Generate IDs and timestamps at the source (before HTTP latency)
@@ -56,7 +56,7 @@ export default {
 
 				// Create a plain object copy to avoid serialization issues
 				// Parse and stringify to ensure all nested objects are serializable
-				const eventWithExceptions: TraceEvent = JSON.parse(
+				const eventWithExceptions = JSON.parse(
 					JSON.stringify({
 						logs: logsWithIds,
 						eventTimestamp: event.eventTimestamp,
@@ -68,7 +68,7 @@ export default {
 						truncated: event.truncated,
 						executionModel: event.executionModel,
 					}),
-				);
+				) as TraceEvent;
 
 				await env.internal.fetch("http://internal/logs/ingest", {
 					method: "POST",

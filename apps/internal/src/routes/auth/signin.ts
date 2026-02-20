@@ -81,34 +81,64 @@ signinRoutes.openapi(signinRoute, async (c) => {
 	const jwtSecret = headers["x-ploy-auth-secret"];
 
 	// Find user
-	const users = await d1Service.query<StoredUser>(
+	const typedD1Query = (
+		d1Service as {
+			query: (
+				databaseId: string,
+				sql: string,
+				params?: unknown[],
+			) => Promise<unknown[]>;
+		}
+	).query;
+	const typedD1Execute = (
+		d1Service as {
+			execute: (
+				databaseId: string,
+				sql: string,
+				params?: unknown[],
+			) => Promise<void>;
+		}
+	).execute;
+	const users = (await typedD1Query(
 		databaseId,
 		"SELECT * FROM ploy_users WHERE email = ?",
 		[email.toLowerCase()],
-	);
-
-	const user = users[0];
+	)) as StoredUser[];
+	const user = users[0] as StoredUser | undefined;
 	if (!user) {
 		throw new HTTPException(401, { message: "Invalid credentials" });
 	}
 
 	// Verify password
-	const isValid = await verifyPassword(password, user.password_hash);
+	const typedVerifyPassword = verifyPassword as (
+		password: string,
+		hash: string,
+	) => Promise<boolean>;
+	const isValid: boolean = await typedVerifyPassword(
+		password,
+		user.password_hash,
+	);
 	if (!isValid) {
 		throw new HTTPException(401, { message: "Invalid credentials" });
 	}
 
 	// Create session token
+	const typedCreateSessionToken = createSessionToken as (
+		userId: string,
+		email: string,
+		secret: string,
+	) => { token: string; sessionId: string; expiresAt: Date };
+	const typedHashToken = hashToken as (token: string) => string;
 	const {
 		token: sessionToken,
 		sessionId,
 		expiresAt,
-	} = createSessionToken(user.id, user.email, jwtSecret);
+	} = typedCreateSessionToken(user.id, user.email, jwtSecret);
 
 	// Store session
-	const sessionTokenHash = hashToken(sessionToken);
+	const sessionTokenHash: string = typedHashToken(sessionToken);
 	const now = new Date().toISOString();
-	await d1Service.execute(
+	await typedD1Execute(
 		databaseId,
 		`INSERT INTO ploy_sessions (id, user_id, token_hash, expires_at, created_at)
 		 VALUES (?, ?, ?, ?, ?)`,
@@ -126,7 +156,7 @@ signinRoutes.openapi(signinRoute, async (c) => {
 	}
 
 	// Set HttpOnly cookie for session
-	setCookie(c, "ploy_session", sessionToken, {
+	setCookie(c, "ploy_session" as string, sessionToken, {
 		httpOnly: true,
 		secure: process.env.NODE_ENV === "production",
 		sameSite: "Lax",

@@ -5,7 +5,7 @@ import { logger } from "@meetploy/logger";
 import type { UnifiedLogMessage } from "@meetploy/shared";
 
 export const redisClient = new Redis({
-	host: process.env.REDIS_HOST || "localhost",
+	host: process.env.REDIS_HOST ?? "localhost",
 	port: Number(process.env.REDIS_PORT) || 6380,
 	password: process.env.REDIS_PASSWORD,
 });
@@ -20,21 +20,21 @@ redisClient.on("error", (err) => {
 export const BUILD_LOG_STREAM = "build_log_stream";
 export const BUILD_LOG_CONSUMER_GROUP = "log_processors";
 export const BUILD_LOG_CONSUMER_NAME =
-	process.env.HOSTNAME || `consumer_${process.pid}`;
+	process.env.HOSTNAME ?? `consumer_${String(process.pid)}`;
 export const BUILD_LOG_DEAD_LETTER_STREAM = "build_log_dead_letter";
 
 // Live log stream constants
 export const LIVE_LOG_STREAM = "live_log_stream";
 export const LIVE_LOG_CONSUMER_GROUP = "live_log_processors";
 export const LIVE_LOG_CONSUMER_NAME =
-	process.env.HOSTNAME || `live_consumer_${process.pid}`;
+	process.env.HOSTNAME ?? `live_consumer_${String(process.pid)}`;
 export const LIVE_LOG_DEAD_LETTER_STREAM = "live_log_dead_letter";
 
 // Request log stream constants
 export const REQUEST_LOG_STREAM = "request_log_stream";
 export const REQUEST_LOG_CONSUMER_GROUP = "request_log_processors";
 export const REQUEST_LOG_CONSUMER_NAME =
-	process.env.HOSTNAME || `request_consumer_${process.pid}`;
+	process.env.HOSTNAME ?? `request_consumer_${String(process.pid)}`;
 export const REQUEST_LOG_DEAD_LETTER_STREAM = "request_log_dead_letter";
 
 export const MAX_LOG_RETRY_COUNT = 15;
@@ -176,7 +176,7 @@ export async function consumeLogEntries(
 			">", // Only read new messages not delivered to other consumers
 		);
 
-		if (!results || results.length === 0) {
+		if (results.length === 0) {
 			return entries;
 		}
 
@@ -284,7 +284,7 @@ export async function claimPendingLogEntries(
 			batchSize,
 		);
 
-		if (!pendingInfo || pendingInfo.length === 0) {
+		if (pendingInfo.length === 0) {
 			return entries;
 		}
 
@@ -332,27 +332,23 @@ export async function claimPendingLogEntries(
 						msgInfo.messageId,
 					);
 
-					if (claimedMessages && claimedMessages.length > 0) {
+					if (claimedMessages.length > 0) {
 						const [messageId, fields] = claimedMessages[0] as [
 							string,
 							string[],
 						];
-						if (fields) {
-							const dataIndex = fields.indexOf("data");
-							if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
-								const data = JSON.parse(
-									fields[dataIndex + 1],
-								) as QueuedLogEntry;
-								const entry: StreamLogEntry = {
-									...data,
-									streamId: messageId,
-									deliveryCount: msgInfo.deliveryCount,
-								};
-								await moveToDeadLetterQueue(
-									entry,
-									`Exceeded max retry count of ${MAX_LOG_RETRY_COUNT}`,
-								);
-							}
+						const dataIndex = fields.indexOf("data");
+						if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
+							const data = JSON.parse(fields[dataIndex + 1]) as QueuedLogEntry;
+							const entry: StreamLogEntry = {
+								...data,
+								streamId: messageId,
+								deliveryCount: msgInfo.deliveryCount,
+							};
+							await moveToDeadLetterQueue(
+								entry,
+								`Exceeded max retry count of ${String(MAX_LOG_RETRY_COUNT)}`,
+							);
 						}
 					}
 				} catch (dlqError) {
@@ -383,16 +379,13 @@ export async function claimPendingLogEntries(
 			...messagesToClaim,
 		);
 
-		if (!claimedMessages || claimedMessages.length === 0) {
+		if (claimedMessages.length === 0) {
 			return entries;
 		}
 
 		// Parse claimed messages
 		for (const message of claimedMessages) {
 			const [messageId, fields] = message as [string, string[]];
-			if (!fields) {
-				continue;
-			}
 
 			try {
 				const dataIndex = fields.indexOf("data");
@@ -453,7 +446,7 @@ export async function getPendingLogCount(): Promise<number> {
 			BUILD_LOG_CONSUMER_GROUP,
 		);
 		// info format: [pendingCount, firstId, lastId, [[consumer, count], ...]]
-		if (info && Array.isArray(info) && info.length > 0) {
+		if (Array.isArray(info) && info.length > 0) {
 			return info[0] as number;
 		}
 		return 0;
@@ -598,7 +591,7 @@ export async function consumeLiveLogEntries(
 			">",
 		);
 
-		if (!results || results.length === 0) {
+		if (results.length === 0) {
 			return entries;
 		}
 
@@ -702,7 +695,7 @@ export async function claimPendingLiveLogEntries(
 			batchSize,
 		);
 
-		if (!pendingInfo || pendingInfo.length === 0) {
+		if (pendingInfo.length === 0) {
 			return entries;
 		}
 
@@ -746,27 +739,25 @@ export async function claimPendingLiveLogEntries(
 						msgInfo.messageId,
 					);
 
-					if (claimedMessages && claimedMessages.length > 0) {
+					if (claimedMessages.length > 0) {
 						const [messageId, fields] = claimedMessages[0] as [
 							string,
 							string[],
 						];
-						if (fields) {
-							const dataIndex = fields.indexOf("data");
-							if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
-								const data = JSON.parse(
-									fields[dataIndex + 1],
-								) as QueuedLiveLogEntry;
-								const entry: StreamLiveLogEntry = {
-									...data,
-									streamId: messageId,
-									deliveryCount: msgInfo.deliveryCount,
-								};
-								await moveLiveLogToDeadLetterQueue(
-									entry,
-									`Exceeded max retry count of ${MAX_LOG_RETRY_COUNT}`,
-								);
-							}
+						const dataIndex = fields.indexOf("data");
+						if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
+							const data = JSON.parse(
+								fields[dataIndex + 1],
+							) as QueuedLiveLogEntry;
+							const entry: StreamLiveLogEntry = {
+								...data,
+								streamId: messageId,
+								deliveryCount: msgInfo.deliveryCount,
+							};
+							await moveLiveLogToDeadLetterQueue(
+								entry,
+								`Exceeded max retry count of ${String(MAX_LOG_RETRY_COUNT)}`,
+							);
 						}
 					}
 				} catch (dlqError) {
@@ -795,15 +786,12 @@ export async function claimPendingLiveLogEntries(
 			...messagesToClaim,
 		);
 
-		if (!claimedMessages || claimedMessages.length === 0) {
+		if (claimedMessages.length === 0) {
 			return entries;
 		}
 
 		for (const message of claimedMessages) {
 			const [messageId, fields] = message as [string, string[]];
-			if (!fields) {
-				continue;
-			}
 
 			try {
 				const dataIndex = fields.indexOf("data");
@@ -848,7 +836,7 @@ export async function getPendingLiveLogCount(): Promise<number> {
 			LIVE_LOG_STREAM,
 			LIVE_LOG_CONSUMER_GROUP,
 		);
-		if (info && Array.isArray(info) && info.length > 0) {
+		if (Array.isArray(info) && info.length > 0) {
 			return info[0] as number;
 		}
 		return 0;
@@ -984,7 +972,7 @@ export async function consumeRequestLogEntries(
 			">",
 		);
 
-		if (!results || results.length === 0) {
+		if (results.length === 0) {
 			return entries;
 		}
 
@@ -1090,7 +1078,7 @@ export async function claimPendingRequestLogEntries(
 			batchSize,
 		);
 
-		if (!pendingInfo || pendingInfo.length === 0) {
+		if (pendingInfo.length === 0) {
 			return entries;
 		}
 
@@ -1134,27 +1122,25 @@ export async function claimPendingRequestLogEntries(
 						msgInfo.messageId,
 					);
 
-					if (claimedMessages && claimedMessages.length > 0) {
+					if (claimedMessages.length > 0) {
 						const [messageId, fields] = claimedMessages[0] as [
 							string,
 							string[],
 						];
-						if (fields) {
-							const dataIndex = fields.indexOf("data");
-							if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
-								const data = JSON.parse(
-									fields[dataIndex + 1],
-								) as QueuedRequestLogEntry;
-								const entry: StreamRequestLogEntry = {
-									...data,
-									streamId: messageId,
-									deliveryCount: msgInfo.deliveryCount,
-								};
-								await moveRequestLogToDeadLetterQueue(
-									entry,
-									`Exceeded max retry count of ${MAX_LOG_RETRY_COUNT}`,
-								);
-							}
+						const dataIndex = fields.indexOf("data");
+						if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
+							const data = JSON.parse(
+								fields[dataIndex + 1],
+							) as QueuedRequestLogEntry;
+							const entry: StreamRequestLogEntry = {
+								...data,
+								streamId: messageId,
+								deliveryCount: msgInfo.deliveryCount,
+							};
+							await moveRequestLogToDeadLetterQueue(
+								entry,
+								`Exceeded max retry count of ${String(MAX_LOG_RETRY_COUNT)}`,
+							);
 						}
 					}
 				} catch (dlqError) {
@@ -1183,15 +1169,12 @@ export async function claimPendingRequestLogEntries(
 			...messagesToClaim,
 		);
 
-		if (!claimedMessages || claimedMessages.length === 0) {
+		if (claimedMessages.length === 0) {
 			return entries;
 		}
 
 		for (const message of claimedMessages) {
 			const [messageId, fields] = message as [string, string[]];
-			if (!fields) {
-				continue;
-			}
 
 			try {
 				const dataIndex = fields.indexOf("data");
@@ -1238,7 +1221,7 @@ export async function getPendingRequestLogCount(): Promise<number> {
 			REQUEST_LOG_STREAM,
 			REQUEST_LOG_CONSUMER_GROUP,
 		);
-		if (info && Array.isArray(info) && info.length > 0) {
+		if (Array.isArray(info) && info.length > 0) {
 			return info[0] as number;
 		}
 		return 0;
@@ -1331,9 +1314,9 @@ export async function consumeFromQueue(
 	}
 }
 
-export async function closeRedisClient(): Promise<void> {
+export function closeRedisClient(): void {
 	try {
-		await redisClient.disconnect();
+		redisClient.disconnect();
 		logger.info("Redis client disconnected");
 	} catch (error) {
 		logger.error(

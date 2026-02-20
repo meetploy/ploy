@@ -27,7 +27,7 @@ export function createDbHandler(
 		const startTime = Date.now();
 
 		try {
-			const body = await c.req.json();
+			const body: DBRequest = await c.req.json();
 			const { bindingName, databaseId, method, query, params, statements } =
 				body;
 

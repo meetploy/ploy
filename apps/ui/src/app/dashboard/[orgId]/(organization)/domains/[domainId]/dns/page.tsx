@@ -139,7 +139,7 @@ export default function DnsRecordsPage() {
 			},
 			onError: (error: unknown) => {
 				const err = error as { message?: string };
-				toast.error(err.message || "Failed to create DNS record");
+				toast.error(err.message ?? "Failed to create DNS record");
 			},
 		},
 	);
@@ -163,7 +163,7 @@ export default function DnsRecordsPage() {
 			},
 			onError: (error: unknown) => {
 				const err = error as { message?: string };
-				toast.error(err.message || "Failed to update DNS record");
+				toast.error(err.message ?? "Failed to update DNS record");
 			},
 		},
 	);
@@ -261,12 +261,12 @@ export default function DnsRecordsPage() {
 		setRecordType(record.type);
 		setRecordContent(record.content);
 		setRecordTtl(record.ttl.toString());
-		setRecordPriority(record.priority?.toString() || "");
+		setRecordPriority(record.priority?.toString() ?? "");
 		setFlattenCname(record.flattenCname);
 	};
 
 	const domain = domainData?.domain as OrganizationDomain | undefined;
-	const records = (recordsData?.records || []) as DnsRecord[];
+	const records = (recordsData?.records ?? []) as DnsRecord[];
 
 	const isLoading = isDomainLoading || isRecordsLoading;
 

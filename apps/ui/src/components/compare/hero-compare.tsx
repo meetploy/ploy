@@ -101,9 +101,9 @@ export function HeroCompare({ content }: HeroCompareProps) {
 
 									{heroContent.badges && heroContent.badges.length > 0 && (
 										<div className="flex flex-wrap gap-2 justify-center mt-8">
-											{heroContent.badges.map((badge, index) => (
+											{heroContent.badges.map((badge) => (
 												<span
-													key={index}
+													key={badge}
 													className="inline-flex items-center rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary ring-1 ring-inset ring-primary/20"
 												>
 													{badge}

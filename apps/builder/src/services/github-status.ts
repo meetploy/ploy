@@ -115,7 +115,7 @@ export async function updateAggregatedCommitStatus(
 			description =
 				deployments.length === 1
 					? "Project deployed successfully"
-					: `All ${deployments.length} projects deployed successfully`;
+					: `All ${String(deployments.length)} projects deployed successfully`;
 		} else if (anyFailure && allCompleted) {
 			state = "failure";
 			const failedCount = deployments.filter(
@@ -126,7 +126,7 @@ export async function updateAggregatedCommitStatus(
 			description =
 				deployments.length === 1
 					? "Deployment failed"
-					: `${failedCount} of ${deployments.length} deployments failed`;
+					: `${String(failedCount)} of ${String(deployments.length)} deployments failed`;
 		} else {
 			// Still pending - some deployments are in progress
 			state = "pending";
@@ -139,7 +139,7 @@ export async function updateAggregatedCommitStatus(
 			description =
 				deployments.length === 1
 					? "Building..."
-					: `Deploying ${deployments.length} project(s)... (${completedCount}/${deployments.length} complete)`;
+					: `Deploying ${String(deployments.length)} project(s)... (${String(completedCount)}/${String(deployments.length)} complete)`;
 		}
 
 		// Construct the target URL for the commit check
@@ -152,12 +152,16 @@ export async function updateAggregatedCommitStatus(
 		if (deploymentsWithProjects.length === 1) {
 			// Single deployment: link directly to the deployment detail page
 			const deployment = deploymentsWithProjects[0];
-			const project = deployment.project!;
-			targetUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deployment.id}`;
+			const project = deployment.project;
+			if (project) {
+				targetUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deployment.id}`;
+			}
 		} else if (deploymentsWithProjects.length > 1) {
 			// Multiple deployments: link to org deployments page with commit filter
-			const firstProject = deploymentsWithProjects[0].project!;
-			targetUrl = `${uiUrl}/dashboard/${firstProject.organizationId}/deployments?commitSha=${commitSha}&branch=${encodeURIComponent(branch)}`;
+			const firstProject = deploymentsWithProjects[0].project;
+			if (firstProject) {
+				targetUrl = `${uiUrl}/dashboard/${firstProject.organizationId}/deployments?commitSha=${commitSha}&branch=${encodeURIComponent(branch)}`;
+			}
 		}
 
 		await createCommitStatus(
@@ -201,6 +205,7 @@ export async function updateConsolidatedPrCommentForCommit(
 			.where(eq(tables.repository.id, repositoryId))
 			.limit(1);
 
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		if (!repository) {
 			logger.warn("Repository not found for PR comment update", {
 				repositoryId,
@@ -242,7 +247,7 @@ export async function updateConsolidatedPrCommentForCommit(
 		}
 
 		// Build project deployment info array
-		const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+		const customDomainSuffix = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 		const shortCommitSha = commitSha.substring(0, 7);
 		const uiUrl = getUiUrl(logger);
 
@@ -250,7 +255,7 @@ export async function updateConsolidatedPrCommentForCommit(
 			.filter((d) => d.project && d.project.deploymentUrl) // Only include projects with deployment URLs
 			.map((d) => {
 				// TypeScript now knows project is not null due to filter above
-				const project = d.project!;
+				const project = d.project!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
 				const branchPreviewUrl = `${project.deploymentUrl}---${d.sanitizedBranch}.${customDomainSuffix}`;
 				const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
 				const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${d.id}`;
@@ -407,7 +412,7 @@ export async function getDeploymentEnvironmentUrl(
 	defaultBranch: string,
 	baseDeploymentUrl: string,
 ): Promise<string> {
-	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+	const customDomainSuffix = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 	const isProduction = branch === defaultBranch;
 
 	if (isProduction) {

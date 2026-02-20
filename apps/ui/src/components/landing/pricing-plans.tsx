@@ -36,7 +36,7 @@ export function PricingPlans() {
 	// Fetch subscription status for authenticated users
 	useEffect(() => {
 		if (user) {
-			fetchSubscriptionStatus();
+			void fetchSubscriptionStatus();
 		}
 	}, [user]);
 
@@ -46,7 +46,7 @@ export function PricingPlans() {
 				credentials: "include",
 			});
 			if (response.ok) {
-				const status = await response.json();
+				const status = (await response.json()) as SubscriptionStatus;
 				setSubscriptionStatus(status);
 			}
 		} catch (error) {
@@ -82,7 +82,9 @@ export function PricingPlans() {
 				throw new Error(error);
 			}
 
-			const { checkoutUrl } = await response.json();
+			const { checkoutUrl } = (await response.json()) as {
+				checkoutUrl: string;
+			};
 
 			// Redirect to Stripe Checkout
 			window.location.href = checkoutUrl;
@@ -187,7 +189,7 @@ export function PricingPlans() {
 				router.push("mailto:contact@meetploy.com");
 				return;
 			case "Pro":
-				handleCreateProSubscription();
+				void handleCreateProSubscription();
 				return;
 		}
 
@@ -336,7 +338,7 @@ export function PricingPlans() {
 			</div>
 
 			<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 items-start">
-				{plans.map((plan, index) => {
+				{plans.map((plan) => {
 					const isCurrentPlan =
 						subscriptionStatus?.plan === plan.name.toLowerCase();
 					const isLoading =
@@ -346,7 +348,7 @@ export function PricingPlans() {
 
 					return (
 						<GlassContainer
-							key={index}
+							key={plan.name}
 							rounded="2xl"
 							shadow="lg"
 							className={`p-6 h-full flex flex-col relative ${
@@ -399,9 +401,9 @@ export function PricingPlans() {
 
 							<div className="flex-grow mb-8">
 								<ul className="space-y-3">
-									{plan.features.map((feature, i) => (
+									{plan.features.map((feature) => (
 										<li
-											key={i}
+											key={feature}
 											className="flex items-start gap-3 text-sm text-muted-foreground"
 										>
 											<Check className="w-4 h-4 text-green-500 mt-0.5 flex-shrink-0" />
@@ -421,9 +423,9 @@ export function PricingPlans() {
 										subscriptionStatus?.plan === "pro"
 									) {
 										if (subscriptionStatus.subscriptionCancelled) {
-											handleResumeSubscription();
+											void handleResumeSubscription();
 										} else {
-											handleCancelSubscription();
+											void handleCancelSubscription();
 										}
 									} else {
 										handlePlanSelection(plan.name);

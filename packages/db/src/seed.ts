@@ -10,7 +10,7 @@ import {
 	tables,
 } from "./index.js";
 
-import type { PgTable } from "drizzle-orm/pg-core";
+import type { PgTable, TableConfig } from "drizzle-orm/pg-core";
 
 /**
  * Universal upsert function that handles inserting data with conflict resolution
@@ -20,16 +20,21 @@ import type { PgTable } from "drizzle-orm/pg-core";
  * @returns The result of the insert operation
  */
 
-async function upsert<T extends Record<string, any>>(
-	table: PgTable<any>,
-	values: T,
+async function upsert<T extends TableConfig>(
+	table: PgTable<T>,
+
+	values: any,
 	uniqueKey = "id",
 ) {
 	return await db
+
 		.insert(table)
+		// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
 		.values(values)
 		.onConflictDoUpdate({
+			// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
 			target: table[uniqueKey as keyof typeof table] as any,
+			// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
 			set: values,
 		});
 }

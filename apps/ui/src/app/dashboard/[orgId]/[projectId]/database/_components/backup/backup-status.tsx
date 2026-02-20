@@ -104,8 +104,8 @@ export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 		);
 	}
 
-	const status = (data?.status as keyof typeof statusConfig) || "inactive";
-	const config = statusConfig[status] || statusConfig.inactive;
+	const status = (data?.status as keyof typeof statusConfig) ?? "inactive";
+	const config = statusConfig[status] ?? statusConfig.inactive;
 	const StatusIcon = config.icon;
 	const isSpinning = status === "starting" || status === "stopping";
 
@@ -143,7 +143,7 @@ export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 						Databases Backed Up
 					</span>
 					<span className="text-2xl font-bold dark:text-white text-gray-900">
-						{data?.databaseCount || 0}
+						{data?.databaseCount ?? 0}
 					</span>
 				</div>
 

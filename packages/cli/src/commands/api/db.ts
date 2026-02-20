@@ -165,12 +165,16 @@ async function listTables(options: DbCommandOptions): Promise<void> {
 			{
 				params: { path: { orgId, databaseId: databaseName } },
 			},
-		)) as { data?: DatabaseTablesResponse; error?: any; response: Response };
+		)) as {
+			data?: DatabaseTablesResponse;
+			error?: { message?: string };
+			response: Response;
+		};
 
 		if (error || !data) {
 			throw new ApiClientError(
-				error?.message || "Failed to fetch tables",
-				response?.status || 500,
+				error?.message ?? "Failed to fetch tables",
+				response.status,
 			);
 		}
 
@@ -192,18 +196,22 @@ async function listTables(options: DbCommandOptions): Promise<void> {
 				response: schemaResponse,
 			} = (await client.GET("/projects/org/{orgId}/db/{databaseId}/schema", {
 				params: { path: { orgId, databaseId: databaseName } },
-			})) as { data?: DatabaseSchemaResponse; error?: any; response: Response };
+			})) as {
+				data?: DatabaseSchemaResponse;
+				error?: { message?: string };
+				response: Response;
+			};
 
 			if (schemaError || !schemaData) {
 				throw new ApiClientError(
-					schemaError?.message || "Failed to fetch schema",
-					schemaResponse?.status || 500,
+					schemaError?.message ?? "Failed to fetch schema",
+					schemaResponse.status,
 				);
 			}
 
 			const schemaResult = schemaData;
 			for (const table of schemaResult.tables) {
-				console.log(`Table: ${table.name}`);
+				console.log(`Table: ${String(table.name)}`);
 				console.log("-".repeat(40));
 
 				// Column header
@@ -221,8 +229,8 @@ async function listTables(options: DbCommandOptions): Promise<void> {
 					const pk = col.primaryKey ? "YES" : "";
 					console.log(
 						"  " +
-							col.name.padEnd(20) +
-							col.type.padEnd(15) +
+							String(col.name).padEnd(20) +
+							String(col.type).padEnd(15) +
 							nullable.padEnd(10) +
 							pk,
 					);
@@ -236,7 +244,7 @@ async function listTables(options: DbCommandOptions): Promise<void> {
 
 			for (const table of tablesResult.tables) {
 				// The API only returns table name, not row count or size
-				console.log(table.name.padEnd(30) + "-".padEnd(12) + "-");
+				console.log(String(table.name).padEnd(30) + "-".padEnd(12) + "-");
 			}
 		}
 		console.log("");
@@ -290,12 +298,16 @@ async function viewAnalytics(options: DbCommandOptions): Promise<void> {
 					},
 				},
 			},
-		)) as { data?: DatabaseInsightsResponse; error?: any; response: Response };
+		)) as {
+			data?: DatabaseInsightsResponse;
+			error?: { message?: string };
+			response: Response;
+		};
 
 		if (error || !data) {
 			throw new ApiClientError(
-				error?.message || "Failed to fetch analytics",
-				response?.status || 500,
+				error?.message ?? "Failed to fetch analytics",
+				response.status,
 			);
 		}
 
@@ -304,15 +316,15 @@ async function viewAnalytics(options: DbCommandOptions): Promise<void> {
 		console.log("Database Analytics");
 		console.log("==================");
 		console.log("");
-		console.log(`  Period:            ${insightsResult.timeRange}`);
+		console.log(`  Period:            ${String(insightsResult.timeRange)}`);
 		console.log(
-			`  Total Queries:     ${insightsResult.summary.totalQueries.toLocaleString()}`,
+			`  Total Queries:     ${String(insightsResult.summary.totalQueries.toLocaleString())}`,
 		);
 		console.log(
-			`  Total Rows Read:   ${insightsResult.summary.totalRowsRead.toLocaleString()}`,
+			`  Total Rows Read:   ${String(insightsResult.summary.totalRowsRead.toLocaleString())}`,
 		);
 		console.log(
-			`  Total Rows Written: ${insightsResult.summary.totalRowsWritten.toLocaleString()}`,
+			`  Total Rows Written: ${String(insightsResult.summary.totalRowsWritten.toLocaleString())}`,
 		);
 		const avgDuration =
 			insightsResult.summary.totalQueries > 0
@@ -329,15 +341,21 @@ async function viewAnalytics(options: DbCommandOptions): Promise<void> {
 
 			for (let i = 0; i < insightsResult.topQueries.length; i++) {
 				const insight = insightsResult.topQueries[i];
-				console.log(`${i + 1}. ${truncateQuery(insight.queryText, 60)}`);
-				console.log(`   Calls: ${insight.totalCalls.toLocaleString()}`);
-				console.log(`   Avg Duration: ${insight.avgDurationMs.toFixed(2)}ms`);
 				console.log(
-					`   Total Duration: ${insight.totalDurationMs.toFixed(2)}ms`,
+					`${String(i + 1)}. ${truncateQuery(String(insight.queryText), 60)}`,
 				);
-				console.log(`   Rows Read: ${insight.totalRowsRead.toLocaleString()}`);
+				console.log(`   Calls: ${String(insight.totalCalls.toLocaleString())}`);
 				console.log(
-					`   Rows Written: ${insight.totalRowsWritten.toLocaleString()}`,
+					`   Avg Duration: ${String(insight.avgDurationMs.toFixed(2))}ms`,
+				);
+				console.log(
+					`   Total Duration: ${String(insight.totalDurationMs.toFixed(2))}ms`,
+				);
+				console.log(
+					`   Rows Read: ${String(insight.totalRowsRead.toLocaleString())}`,
+				);
+				console.log(
+					`   Rows Written: ${String(insight.totalRowsWritten.toLocaleString())}`,
 				);
 				console.log("");
 			}
@@ -377,12 +395,16 @@ async function listDatabases(options: DbCommandOptions): Promise<void> {
 						: undefined,
 				},
 			},
-		)) as { data?: DatabasesListResponse; error?: any; response: Response };
+		)) as {
+			data?: DatabasesListResponse;
+			error?: { message?: string };
+			response: Response;
+		};
 
 		if (error || !data) {
 			throw new ApiClientError(
-				error?.message || "Failed to list databases",
-				response?.status || 500,
+				error?.message ?? "Failed to list databases",
+				response.status,
 			);
 		}
 
@@ -404,13 +426,13 @@ async function listDatabases(options: DbCommandOptions): Promise<void> {
 		console.log("-".repeat(80));
 
 		for (const db of databases) {
-			const id = db.id.substring(0, Math.min(24, db.id.length));
-			const name = db.name
-				.substring(0, Math.min(23, db.name.length))
+			const id = String(db.id).substring(0, Math.min(24, String(db.id).length));
+			const name = String(db.name)
+				.substring(0, Math.min(23, String(db.name).length))
 				.padEnd(25);
-			const region = (db.region || "-").padEnd(15);
+			const region = (String(db.region) || "-").padEnd(15);
 			const created = db.createdAt
-				? new Date(db.createdAt).toLocaleDateString()
+				? new Date(String(db.createdAt)).toLocaleDateString()
 				: "-";
 
 			console.log(`${id}  ${name}${region}${created}`);

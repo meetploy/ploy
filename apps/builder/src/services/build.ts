@@ -138,9 +138,9 @@ export async function buildFromDirectory(
 	const isDynamic = projectKind === "dynamic";
 
 	// Default install and build directories to projectDir
-	const installDir = customInstallDir || projectDir;
+	const installDir = customInstallDir ?? projectDir;
 	const workingDir = projectDir;
-	const buildCommandDir = customBuildCommandDir || workingDir;
+	const buildCommandDir = customBuildCommandDir ?? workingDir;
 
 	try {
 		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {
@@ -163,7 +163,7 @@ export async function buildFromDirectory(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`Installing dependencies with ${packageManager.name}...`,
+				`Installing dependencies with ${String(packageManager.name)}...`,
 			);
 		}
 
@@ -195,7 +195,7 @@ export async function buildFromDirectory(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`Dependencies installed in ${installDuration}ms`,
+				`Dependencies installed in ${String(installDuration)}ms`,
 				packageManager.installCommand,
 			);
 		}
@@ -393,7 +393,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
-			`Working directory contains ${workingDirContents.length} items: ${workingDirContents.join(", ")}`,
+			`Working directory contains ${String(workingDirContents.length)} items: ${workingDirContents.join(", ")}`,
 		);
 	}
 
@@ -431,7 +431,7 @@ export async function buildProject(
 	buildCommandInInstallBase?: boolean,
 	projectId?: string,
 ): Promise<BuildResult> {
-	const buildDir = process.env.BUILD_DIR || "/tmp/build";
+	const buildDir = process.env.BUILD_DIR ?? "/tmp/build";
 	const isDynamic = projectKind === "dynamic";
 
 	// Get projectId from deployment if not provided
@@ -450,13 +450,13 @@ export async function buildProject(
 	// Use projectId for directory if available, otherwise fall back to repositoryId with timestamp
 	const dirName = effectiveProjectId
 		? `ploy-${isDynamic ? "dynamic" : "static"}-${effectiveProjectId}`
-		: `ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${Date.now()}`;
+		: `ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${String(Date.now())}`;
 
 	const tempDir = join(buildDir, dirName);
 	const projectDir = join(tempDir, "project");
 
 	// Use baseDirectory for the build working directory, fallback to basePath for backward compatibility
-	const effectiveBaseDir = baseDirectory || basePath;
+	const effectiveBaseDir = baseDirectory ?? basePath;
 	const workingDir = effectiveBaseDir
 		? join(projectDir, effectiveBaseDir)
 		: projectDir;
@@ -498,6 +498,7 @@ export async function buildProject(
 			.limit(1);
 		logger.info("Repository fetched", { repositoryId, found: !!repository });
 
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		if (!repository) {
 			throw new Error(`Repository not found: ${repositoryId}`);
 		}
@@ -555,7 +556,7 @@ export async function buildProject(
 			});
 
 			// Check if a base directory is configured (from project settings or ploy.yaml)
-			const hasBaseConfigured = baseDirectory || basePath || ployConfig?.base;
+			const hasBaseConfigured = baseDirectory ?? basePath ?? ployConfig?.base;
 
 			if (!hasBaseConfigured) {
 				const indicatorsList = monorepoInfo.indicators.join(", ");
@@ -581,7 +582,7 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 		}
 
 		// Apply ploy.yaml settings (override passed parameters)
-		let effectiveProjectKind = projectKind || "static";
+		let effectiveProjectKind = projectKind ?? "static";
 		let effectiveBuildCommand = customBuildCommand;
 		let effectiveOutDir = customOutDir;
 		let effectiveWorkingDir = workingDir;
@@ -646,7 +647,7 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 		});
 
 		if (!result.success) {
-			throw new Error(result.error || "Build failed");
+			throw new Error(result.error ?? "Build failed");
 		}
 
 		logger.info(
@@ -704,7 +705,7 @@ export async function cleanupDynamicBuildDirectory(
 
 		// Check if this is a projectId-based directory (doesn't have timestamp)
 		// Format: ploy-{dynamic|static}-{projectId} vs ploy-{dynamic|static}-{repositoryId}-{timestamp}
-		const dirName = tempDir.split("/").pop() || "";
+		const dirName = tempDir.split("/").pop() ?? "";
 		const parts = dirName.split("-");
 
 		// If directory name has exactly 3 parts (ploy-{type}-{id}), it's projectId-based

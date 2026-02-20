@@ -40,7 +40,7 @@ export interface PloyDevConfig {
 }
 
 interface PloyEnv {
-	[key: string]: D1Database | unknown;
+	[key: string]: unknown;
 }
 
 interface PloyContext {
@@ -139,7 +139,7 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 		): Promise<D1Result<T>[]> {
 			const stmts = statements.map((s) => {
 				const data = (s as { __db_data?: unknown }).__db_data;
-				return data || s;
+				return data ?? s;
 			});
 			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
@@ -241,7 +241,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	if (cliMockServerUrl) {
 		// When running under `ploy dev`, the CLI already started the mock server.
 		// We just need to set up the D1 clients to point to it.
-		const configPath = config?.configPath || "./ploy.yaml";
+		const configPath = config?.configPath ?? "./ploy.yaml";
 		const projectDir = process.cwd();
 
 		let ployConfig: PloyConfig;
@@ -305,7 +305,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		return;
 	}
 
-	const configPath = config?.configPath || "./ploy.yaml";
+	const configPath = config?.configPath ?? "./ploy.yaml";
 	const projectDir = process.cwd();
 
 	// Read ploy.yaml config or use manual bindings
@@ -344,7 +344,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	// Start mock server
 	mockServer = await startMockServer(dbManager, ployConfig, {});
 
-	const apiUrl = `http://localhost:${mockServer.port}`;
+	const apiUrl = `http://localhost:${String(mockServer.port)}`;
 
 	// Build env object with mock bindings
 	const env: PloyEnv = {};
@@ -413,13 +413,15 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		}
 	});
 
-	process.on("SIGINT", async () => {
-		await cleanup();
-		process.exit(0);
+	process.on("SIGINT", () => {
+		void cleanup().then(() => {
+			process.exit(0);
+		});
 	});
 
-	process.on("SIGTERM", async () => {
-		await cleanup();
-		process.exit(0);
+	process.on("SIGTERM", () => {
+		void cleanup().then(() => {
+			process.exit(0);
+		});
 	});
 }

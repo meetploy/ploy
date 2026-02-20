@@ -228,7 +228,7 @@ export default function OrganizationTeam() {
 			} else {
 				toast({
 					title: "Error",
-					description: data.message || "Failed to send invitation",
+					description: data.message ?? "Failed to send invitation",
 					variant: "destructive",
 				});
 			}
@@ -266,7 +266,7 @@ export default function OrganizationTeam() {
 				const data = await response.json();
 				toast({
 					title: "Error",
-					description: data.message || "Failed to resend invitation",
+					description: data.message ?? "Failed to resend invitation",
 					variant: "destructive",
 				});
 			}
@@ -303,7 +303,7 @@ export default function OrganizationTeam() {
 				const data = await response.json();
 				toast({
 					title: "Error",
-					description: data.message || "Failed to revoke invitation",
+					description: data.message ?? "Failed to revoke invitation",
 					variant: "destructive",
 				});
 			}
@@ -362,7 +362,7 @@ export default function OrganizationTeam() {
 				.toUpperCase()
 				.slice(0, 2);
 		}
-		return email[0]?.toUpperCase() || "U";
+		return email[0]?.toUpperCase() ?? "U";
 	};
 
 	return (
@@ -373,7 +373,7 @@ export default function OrganizationTeam() {
 						<h1 className="text-3xl font-bold tracking-tight">Team</h1>
 						<p className="text-sm text-muted-foreground mt-1">
 							Manage team members for{" "}
-							{selectedOrganization?.name || "your organization"}
+							{selectedOrganization?.name ?? "your organization"}
 						</p>
 					</div>
 					<Dialog
@@ -437,7 +437,10 @@ export default function OrganizationTeam() {
 								>
 									Cancel
 								</Button>
-								<Button onClick={handleInviteMember} disabled={isInviting}>
+								<Button
+									onClick={() => void handleInviteMember()}
+									disabled={isInviting}
+								>
 									{isInviting ? "Sending..." : "Send Invitation"}
 								</Button>
 							</DialogFooter>
@@ -496,7 +499,7 @@ export default function OrganizationTeam() {
 															variant="ghost"
 															size="icon"
 															onClick={() =>
-																handleResendInvitation(invitation.id)
+																void handleResendInvitation(invitation.id)
 															}
 															title="Resend invitation"
 														>
@@ -506,7 +509,7 @@ export default function OrganizationTeam() {
 															variant="ghost"
 															size="icon"
 															onClick={() =>
-																handleRevokeInvitation(invitation.id)
+																void handleRevokeInvitation(invitation.id)
 															}
 															title="Revoke invitation"
 														>
@@ -555,14 +558,14 @@ export default function OrganizationTeam() {
 											<TableCell>
 												<div className="flex items-center gap-3">
 													<Avatar className="h-8 w-8">
-														<AvatarImage src={member.user.image || undefined} />
+														<AvatarImage src={member.user.image ?? undefined} />
 														<AvatarFallback>
 															{getInitials(member.user.name, member.user.email)}
 														</AvatarFallback>
 													</Avatar>
 													<div>
 														<div className="font-medium">
-															{member.user.name || member.user.email}
+															{member.user.name ?? member.user.email}
 														</div>
 														{member.user.name && (
 															<div className="text-sm text-muted-foreground">
@@ -607,7 +610,7 @@ export default function OrganizationTeam() {
 															onClick={() => {
 																if (
 																	confirm(
-																		`Are you sure you want to remove ${member.user.name || member.user.email}?`,
+																		`Are you sure you want to remove ${member.user.name ?? member.user.email}?`,
 																	)
 																) {
 																	removeMemberMutation.mutate({
@@ -643,7 +646,7 @@ export default function OrganizationTeam() {
 						<DialogTitle>Change Member Role</DialogTitle>
 						<DialogDescription>
 							Update the role for{" "}
-							{selectedMember?.user.name || selectedMember?.user.email}
+							{selectedMember?.user.name ?? selectedMember?.user.email}
 						</DialogDescription>
 					</DialogHeader>
 					<div className="space-y-4 py-4">

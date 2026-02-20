@@ -81,7 +81,7 @@ export function createTracingMiddleware(options: TracingMiddlewareOptions) {
 					const status = c.res.status;
 					span.setAttributes({
 						"http.status_code": status,
-						"http.response.size": c.res.headers.get("content-length") || "",
+						"http.response.size": c.res.headers.get("content-length") ?? "",
 					});
 
 					// Set span status
@@ -99,11 +99,11 @@ export function createTracingMiddleware(options: TracingMiddlewareOptions) {
 					c.res.headers.set("x-trace-id", spanContext.traceId);
 
 					// Add X-Cloud-Trace-Context header for downstream services
-					const traceFlags = spanContext.traceFlags || 0;
+					const traceFlags = spanContext.traceFlags;
 					const samplingFlag = traceFlags & 1 ? 1 : 0;
 					c.res.headers.set(
 						"x-cloud-trace-context",
-						`${spanContext.traceId}/${BigInt(`0x${spanContext.spanId}`).toString(10)};o=${samplingFlag}`,
+						`${spanContext.traceId}/${BigInt(`0x${spanContext.spanId}`).toString(10)};o=${String(samplingFlag)}`,
 					);
 				} catch (error) {
 					// Record exception in span
@@ -133,9 +133,9 @@ export function createTracingMiddleware(options: TracingMiddlewareOptions) {
 function getClientIp(c: Context): string {
 	// Enhanced client IP detection logic (from API version)
 	return (
-		c.req.header("cf-connecting-ip") ||
-		c.req.header("x-forwarded-for")?.split(",")[0] ||
-		c.req.header("remote-addr") ||
+		c.req.header("cf-connecting-ip") ??
+		c.req.header("x-forwarded-for")?.split(",")[0] ??
+		c.req.header("remote-addr") ??
 		""
 	);
 }

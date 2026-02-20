@@ -133,7 +133,7 @@ export function DeploymentCard({
 		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
 
 	const effectiveDeploymentUrl =
-		deploymentUrl || deployment.project?.deploymentUrl;
+		deploymentUrl ?? deployment.project?.deploymentUrl;
 
 	return (
 		<GlassContainer
@@ -153,18 +153,18 @@ export function DeploymentCard({
 									href={`/dashboard/${orgId}/${deployment.projectId}`}
 									className="font-medium hover:underline"
 								>
-									{deployment.project?.name || "Unknown Project"}
+									{deployment.project?.name ?? "Unknown Project"}
 								</Link>
 							</div>
 						)}
 						<Tag
 							icon={statusConfig[deployment.status as StatusType]?.icon}
 							variant={
-								statusConfig[deployment.status as StatusType]?.variant ||
+								statusConfig[deployment.status as StatusType]?.variant ??
 								"default"
 							}
 						>
-							{statusConfig[deployment.status as StatusType]?.label ||
+							{statusConfig[deployment.status as StatusType]?.label ??
 								deployment.status}
 						</Tag>
 						{isCurrent && (

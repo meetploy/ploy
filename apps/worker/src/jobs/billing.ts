@@ -25,13 +25,11 @@ export async function processBillingJob(): Promise<void> {
 	};
 
 	// Process project-based billing (request logs, live logs)
-	let hasMoreProjects = true;
 
-	while (hasMoreProjects) {
+	for (;;) {
 		const projectWithLogs = await findProjectWithUnprocessedLogs();
 
 		if (!projectWithLogs) {
-			hasMoreProjects = false;
 			break;
 		}
 
@@ -67,14 +65,12 @@ export async function processBillingJob(): Promise<void> {
 	}
 
 	// Process internal usage billing (AI SQL generation, etc.)
-	let hasMoreInternalUsage = true;
 
-	while (hasMoreInternalUsage) {
+	for (;;) {
 		const orgWithInternalUsage =
 			await findOrganizationWithUnprocessedInternalUsage();
 
 		if (!orgWithInternalUsage) {
-			hasMoreInternalUsage = false;
 			break;
 		}
 
@@ -107,13 +103,11 @@ export async function processBillingJob(): Promise<void> {
 	}
 
 	// Process DB usage billing
-	let hasMoreDBUsage = true;
 
-	while (hasMoreDBUsage) {
+	for (;;) {
 		const orgWithDBUsage = await findOrganizationWithUnprocessedDBUsage();
 
 		if (!orgWithDBUsage) {
-			hasMoreDBUsage = false;
 			break;
 		}
 

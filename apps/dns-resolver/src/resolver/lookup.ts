@@ -26,8 +26,12 @@ export function autoVerifyDomain(domainId: string, domain: string): void {
 		.then(() => {
 			logger.info("Auto-verified domain via DNS traffic", { domainId, domain });
 		})
-		.catch((err) => {
-			logger.error("Failed to auto-verify domain", { domainId, domain, err });
+		.catch((err: unknown) => {
+			logger.error("Failed to auto-verify domain", {
+				domainId,
+				domain,
+				err: String(err),
+			});
 		});
 }
 

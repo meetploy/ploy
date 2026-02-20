@@ -18,6 +18,7 @@ export async function GET(
 	}
 
 	return generateOGImage({
+		// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 		title: page.data.title,
 		// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 		description: page.data.description,

@@ -34,7 +34,7 @@ export async function generateProjectDeploymentUrl(
 	// Try up to 100 times to find a unique deployment URL
 	for (let attempt = 0; attempt < 100; attempt++) {
 		const randomNumber = Math.floor(Math.random() * 900) + 100;
-		const deploymentName = `${slug}-${randomNumber}`;
+		const deploymentName = `${slug}-${String(randomNumber)}`;
 
 		// Check if this deployment URL is already taken by another project
 		const existingProject = await db.query.project.findFirst({
@@ -97,7 +97,7 @@ export async function generateUniqueProjectName(
 	const maxAttempts = 1000;
 
 	for (let attempt = 0; attempt < maxAttempts; attempt++) {
-		const candidateName = `${nameWithoutSuffix}-${suffix}`;
+		const candidateName = `${nameWithoutSuffix}-${String(suffix)}`;
 
 		const existing = await db.query.project.findFirst({
 			where: {
@@ -125,7 +125,7 @@ export async function generateUniqueProjectName(
 		baseName,
 		organizationId,
 	});
-	return `${nameWithoutSuffix}-${Date.now()}`;
+	return `${nameWithoutSuffix}-${String(Date.now())}`;
 }
 
 export async function createPendingDeployment(
@@ -168,10 +168,10 @@ export async function createPendingDeployment(
 			.values({
 				projectId,
 				commitSha,
-				commitMessage: commitMessage || null,
+				commitMessage: commitMessage ?? null,
 				branch,
 				sanitizedBranch,
-				prNumber: prNumber || null,
+				prNumber: prNumber ?? null,
 				status: DeploymentStatus.PENDING,
 				url: deploymentUrl,
 				startedAt: new Date(),
@@ -182,7 +182,7 @@ export async function createPendingDeployment(
 			deploymentId: deployment.id,
 			projectId,
 			commitSha,
-			commitMessage: commitMessage || null,
+			commitMessage: commitMessage ?? null,
 			branch,
 			url: deploymentUrl,
 		});

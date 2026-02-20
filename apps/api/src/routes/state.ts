@@ -10,7 +10,7 @@ import type { ServerTypes } from "@/vars.js";
 
 const stateRoutes = new OpenAPIHono<ServerTypes>();
 
-const DB_SERVICE_URL = process.env.DB_SERVICE_URL || "http://localhost:4004";
+const DB_SERVICE_URL = process.env.DB_SERVICE_URL ?? "http://localhost:4004";
 
 const KV_TABLE_INIT = `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`;
 
@@ -64,13 +64,17 @@ async function queryStateEntries(
 		}),
 	});
 
-	const dataResult = await dataResponse.json();
+	const dataResult = (await dataResponse.json()) as {
+		success: boolean;
+		error?: string;
+		results?: Array<{ key: string; value: string }>;
+	};
 
 	if (!dataResult.success) {
-		throw new Error(dataResult.error || "Failed to fetch state entries");
+		throw new Error(dataResult.error ?? "Failed to fetch state entries");
 	}
 
-	const allRows = (dataResult.results || []) as Array<{
+	const allRows = (dataResult.results ?? []) as Array<{
 		key: string;
 		value: string;
 	}>;
@@ -216,7 +220,7 @@ stateRoutes.openapi(listOrgStatesRoute, async (c) => {
 				name: s.name,
 				createdAt: s.createdAt.toISOString(),
 				updatedAt: s.updatedAt.toISOString(),
-				bindingsCount: s.bindings?.length || 0,
+				bindingsCount: s.bindings?.length ?? 0,
 			})),
 		},
 		200,
@@ -309,8 +313,8 @@ stateRoutes.openapi(browseOrgStateEntriesRoute, async (c) => {
 	const { orgId, stateId } = c.req.param();
 	const { limit: limitStr, offset: offsetStr, search } = c.req.valid("query");
 
-	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 500);
-	const offset = Math.max(0, parseInt(offsetStr || "0", 10));
+	const limit = Math.min(Math.max(1, parseInt(limitStr ?? "50", 10)), 500);
+	const offset = Math.max(0, parseInt(offsetStr ?? "0", 10));
 
 	await verifyOrgAccess(user.id, orgId);
 
@@ -445,7 +449,7 @@ stateRoutes.openapi(listStateBindingsRoute, async (c) => {
 				id: b.id,
 				bindingName: b.bindingName,
 				stateId: b.stateId,
-				stateName: b.state?.name || "unknown",
+				stateName: b.state?.name ?? "unknown",
 			})),
 		},
 		200,
@@ -528,8 +532,8 @@ stateRoutes.openapi(browseStateEntriesRoute, async (c) => {
 	const { id, stateId } = c.req.param();
 	const { limit: limitStr, offset: offsetStr, search } = c.req.valid("query");
 
-	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 500);
-	const offset = Math.max(0, parseInt(offsetStr || "0", 10));
+	const limit = Math.min(Math.max(1, parseInt(limitStr ?? "50", 10)), 500);
+	const offset = Math.max(0, parseInt(offsetStr ?? "0", 10));
 
 	await verifyProjectAccess(user.id, id);
 

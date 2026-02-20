@@ -79,7 +79,8 @@ export default function LogsPage() {
 	);
 
 	const effectiveDeploymentId =
-		selectedDeployment || projectData?.project.latestDeploymentId || undefined;
+		(selectedDeployment || projectData?.project.latestDeploymentId) ??
+		undefined;
 
 	const { data: liveLogsData, isLoading: liveLogsLoading } = api.useQuery(
 		"get",
@@ -148,11 +149,11 @@ export default function LogsPage() {
 	const getCurrentLogs = () => {
 		switch (logType) {
 			case "live":
-				return liveLogsData?.logs || [];
+				return liveLogsData?.logs ?? [];
 			case "request":
-				return requestLogsData?.logs || [];
+				return requestLogsData?.logs ?? [];
 			case "build":
-				return buildLogsData?.logs || [];
+				return buildLogsData?.logs ?? [];
 		}
 	};
 
@@ -170,11 +171,11 @@ export default function LogsPage() {
 	const _getCurrentTotal = () => {
 		switch (logType) {
 			case "live":
-				return liveLogsData?.total || 0;
+				return liveLogsData?.total ?? 0;
 			case "request":
-				return requestLogsData?.total || 0;
+				return requestLogsData?.total ?? 0;
 			case "build":
-				return buildLogsData?.total || 0;
+				return buildLogsData?.total ?? 0;
 		}
 	};
 
@@ -279,7 +280,7 @@ export default function LogsPage() {
 								Time Range
 							</label>
 							<select
-								value={timeRange || ""}
+								value={timeRange ?? ""}
 								onChange={(e) => {
 									setTimeRange((e.target.value as TimeRange) || undefined);
 								}}
@@ -305,7 +306,7 @@ export default function LogsPage() {
 						<div className="flex flex-col gap-1">
 							<label className="text-xs text-muted-foreground">Log Level</label>
 							<select
-								value={logLevel || ""}
+								value={logLevel ?? ""}
 								onChange={(e) => {
 									setLogLevel((e.target.value as LogLevel) || undefined);
 								}}
@@ -325,7 +326,7 @@ export default function LogsPage() {
 						<div className="flex flex-col gap-1">
 							<label className="text-xs text-muted-foreground">Log Level</label>
 							<select
-								value={logLevel || ""}
+								value={logLevel ?? ""}
 								onChange={(e) => {
 									setLogLevel((e.target.value as BuildLogLevel) || undefined);
 								}}

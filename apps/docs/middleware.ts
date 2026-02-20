@@ -5,7 +5,8 @@ import type { NextRequest } from "next/server";
 
 export const runtime = "experimental-edge";
 
-const { rewrite: rewriteLLM } = rewritePath("/{/*path}", "/llms.mdx/{/*path}");
+const rewritePathResult = rewritePath("/{/*path}", "/llms.mdx/{/*path}");
+const rewriteLLM = rewritePathResult.rewrite.bind(rewritePathResult);
 
 export function middleware(request: NextRequest) {
 	if (isMarkdownPreferred(request)) {

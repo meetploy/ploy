@@ -67,8 +67,8 @@ export default function OrganizationOverview() {
 		{ enabled: !!orgId },
 	);
 
-	const projects = projectsData?.projects || [];
-	const domains = (domainsData?.domains || []) as OrganizationDomain[];
+	const projects = projectsData?.projects ?? [];
+	const domains = (domainsData?.domains ?? []) as OrganizationDomain[];
 
 	const getDomainStatusTag = (domain: OrganizationDomain) => {
 		if (domain.dnsManagementMode === "ploy_managed") {
@@ -145,7 +145,7 @@ export default function OrganizationOverview() {
 				<div className="flex flex-col md:flex-row md:items-start md:justify-between gap-6">
 					<div>
 						<h1 className="text-3xl font-bold tracking-tight mb-2">
-							{selectedOrganization?.name || "Organization"} Overview
+							{selectedOrganization?.name ?? "Organization"} Overview
 						</h1>
 						<p className="text-muted-foreground">
 							View and manage domains and projects in this organization
@@ -257,7 +257,7 @@ export default function OrganizationOverview() {
 													{project.name}
 												</h3>
 												<span className="text-xs text-muted-foreground capitalize">
-													{project.kind || "Project"}
+													{project.kind ?? "Project"}
 												</span>
 											</div>
 										</div>

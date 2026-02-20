@@ -87,7 +87,7 @@ export function RepositorySelector({
 		refetch: refetchRepos,
 	} = api.useQuery(
 		"get",
-		"/github/repositories" as any,
+		"/github/repositories" as never,
 		{
 			params: {
 				query: {
@@ -96,16 +96,16 @@ export function RepositorySelector({
 					source: "database",
 				},
 			},
-		} as any,
+		} as never,
 	);
 
 	const createRepoMutation = api.useMutation(
 		"post",
-		"/github/repositories" as any,
+		"/github/repositories" as never,
 	);
 
 	const filteredRepos = useMemo(() => {
-		const repositories = reposData?.repositories || [];
+		const repositories = reposData?.repositories ?? [];
 		let filtered = repositories;
 
 		if (searchQuery) {
@@ -149,7 +149,7 @@ export function RepositorySelector({
 					name: newRepoData.name,
 					description: newRepoData.description,
 					private: newRepoData.private,
-					template: selectedTemplate || undefined,
+					template: selectedTemplate ?? undefined,
 				},
 			});
 
@@ -178,15 +178,15 @@ export function RepositorySelector({
 					id: result.githubId,
 					name: result.name,
 					full_name: result.fullName,
-					description: result.description || undefined,
+					description: result.description ?? undefined,
 					private: result.private,
 					html_url: result.url,
 					default_branch: result.defaultBranch,
-					language: result.language || undefined,
+					language: result.language ?? undefined,
 					stargazers_count: result.stargazersCount,
 					forks_count: result.forksCount,
 					updated_at: result.updatedAt,
-					pushed_at: result.pushedAt || "",
+					pushed_at: result.pushedAt ?? "",
 					connected: false,
 				};
 				onRepositoryCreate(repository, selectedTemplate);
@@ -227,7 +227,7 @@ export function RepositorySelector({
 					<Button
 						variant="outline"
 						size="icon"
-						onClick={handleRefresh}
+						onClick={() => void handleRefresh()}
 						disabled={isLoadingRepos}
 						className="shrink-0"
 					>
@@ -287,7 +287,7 @@ export function RepositorySelector({
 									<div>
 										<Label className="mb-3 block">Template</Label>
 										<RadioGroup
-											value={selectedTemplate || ""}
+											value={selectedTemplate ?? ""}
 											onValueChange={(value) => {
 												setSelectedTemplate(value as TemplateType);
 											}}
@@ -352,7 +352,7 @@ export function RepositorySelector({
 										Cancel
 									</Button>
 									<Button
-										onClick={handleCreateRepository}
+										onClick={() => void handleCreateRepository()}
 										disabled={createRepoMutation.isPending}
 									>
 										{createRepoMutation.isPending ? (
