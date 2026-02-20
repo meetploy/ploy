@@ -103,8 +103,8 @@ export function createDashboardRoutes(
 				return c.json({ error: "Table not found" }, 404);
 			}
 
-			const limit = parseInt(c.req.query("limit") || "50", 10);
-			const offset = parseInt(c.req.query("offset") || "0", 10);
+			const limit = parseInt(c.req.query("limit") ?? "50", 10);
+			const offset = parseInt(c.req.query("offset") ?? "0", 10);
 
 			try {
 				const db = dbManager.emulatorDb;
@@ -192,8 +192,8 @@ export function createDashboardRoutes(
 		});
 
 		app.post("/api/auth/query", async (c) => {
-			const body = await c.req.json();
-			const { query } = body as { query: string };
+			const body: { query: string } = await c.req.json();
+			const { query } = body;
 
 			if (!query) {
 				return c.json({ error: "Query is required" }, 400);
@@ -302,7 +302,12 @@ export function createDashboardRoutes(
 
 		app.patch("/api/auth/settings", async (c) => {
 			try {
-				const body = await c.req.json();
+				const body: {
+					sessionTokenExpiry?: number;
+					allowSignups?: boolean;
+					requireEmailVerification?: boolean;
+					requireName?: boolean;
+				} = await c.req.json();
 
 				const db = dbManager.emulatorDb;
 
@@ -367,8 +372,8 @@ export function createDashboardRoutes(
 			return c.json({ error: `Database binding '${binding}' not found` }, 404);
 		}
 
-		const body = await c.req.json();
-		const { query } = body as { query: string };
+		const body: { query: string } = await c.req.json();
+		const { query } = body;
 
 		if (!query) {
 			return c.json({ error: "Query is required" }, 400);
@@ -449,8 +454,8 @@ export function createDashboardRoutes(
 		}
 
 		const tableName = c.req.param("tableName");
-		const limit = parseInt(c.req.query("limit") || "50", 10);
-		const offset = parseInt(c.req.query("offset") || "0", 10);
+		const limit = parseInt(c.req.query("limit") ?? "50", 10);
+		const offset = parseInt(c.req.query("offset") ?? "0", 10);
 
 		try {
 			const db = dbManager.getD1Database(resourceName);
@@ -588,7 +593,7 @@ export function createDashboardRoutes(
 	app.get("/api/queue/:binding/messages", (c) => {
 		const binding = c.req.param("binding");
 		const queueName = config.queue?.[binding];
-		const limit = parseInt(c.req.query("limit") || "10", 10);
+		const limit = parseInt(c.req.query("limit") ?? "10", 10);
 
 		if (!queueName) {
 			return c.json({ error: "Queue not found" }, 404);
@@ -617,7 +622,7 @@ export function createDashboardRoutes(
 				messages: messages.map((m) => ({
 					id: m.id,
 					status: m.status.toUpperCase(),
-					payload: JSON.parse(m.payload),
+					payload: JSON.parse(m.payload) as unknown,
 					attempt: m.attempt,
 					createdAt: new Date(m.created_at * 1000).toISOString(),
 				})),
@@ -634,8 +639,8 @@ export function createDashboardRoutes(
 	app.get("/api/cache/:binding/entries", (c) => {
 		const binding = c.req.param("binding");
 		const cacheName = config.cache?.[binding];
-		const limit = parseInt(c.req.query("limit") || "20", 10);
-		const offset = parseInt(c.req.query("offset") || "0", 10);
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+		const offset = parseInt(c.req.query("offset") ?? "0", 10);
 		const now = Math.floor(Date.now() / 1000);
 
 		if (!cacheName) {
@@ -691,9 +696,9 @@ export function createDashboardRoutes(
 	app.get("/api/state/:binding/entries", (c) => {
 		const binding = c.req.param("binding");
 		const stateName = config.state?.[binding];
-		const limit = parseInt(c.req.query("limit") || "20", 10);
-		const offset = parseInt(c.req.query("offset") || "0", 10);
-		const search = c.req.query("search") || "";
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+		const offset = parseInt(c.req.query("offset") ?? "0", 10);
+		const search = c.req.query("search") ?? "";
 
 		if (!stateName) {
 			return c.json({ error: "State binding not found" }, 404);
@@ -749,7 +754,7 @@ export function createDashboardRoutes(
 	app.get("/api/workflow/:binding/executions", (c) => {
 		const binding = c.req.param("binding");
 		const workflowConfig = config.workflow?.[binding];
-		const limit = parseInt(c.req.query("limit") || "20", 10);
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
 
 		if (!workflowConfig) {
 			return c.json({ error: "Workflow not found" }, 404);
@@ -875,8 +880,12 @@ export function createDashboardRoutes(
 				execution: {
 					id: execution.id,
 					status: execution.status.toUpperCase(),
-					input: execution.input ? JSON.parse(execution.input) : null,
-					output: execution.output ? JSON.parse(execution.output) : null,
+					input: execution.input
+						? (JSON.parse(execution.input) as unknown)
+						: null,
+					output: execution.output
+						? (JSON.parse(execution.output) as unknown)
+						: null,
 					startedAt: execution.started_at
 						? new Date(execution.started_at * 1000).toISOString()
 						: null,
@@ -897,7 +906,7 @@ export function createDashboardRoutes(
 					stepName: s.step_name,
 					stepIndex: s.step_index,
 					status: s.status.toUpperCase(),
-					output: s.output ? JSON.parse(s.output) : null,
+					output: s.output ? (JSON.parse(s.output) as unknown) : null,
 					errorMessage: s.error,
 					durationMs: s.duration_ms,
 					createdAt: new Date(s.created_at * 1000).toISOString(),

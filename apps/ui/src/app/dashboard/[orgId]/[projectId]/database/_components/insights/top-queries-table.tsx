@@ -72,7 +72,7 @@ export function TopQueriesTable({
 		);
 	}
 
-	const queries = data?.topQueries || [];
+	const queries = data?.topQueries ?? [];
 
 	return (
 		<GlassContainer rounded="2xl" shadow="lg" className="p-6">
@@ -173,7 +173,7 @@ export function TopQueriesTable({
 												variant={
 													localQueryTypeVariants[
 														query.queryType as keyof typeof localQueryTypeVariants
-													] || queryTypeVariants.OTHER
+													] ?? queryTypeVariants.OTHER
 												}
 											>
 												{query.queryType}

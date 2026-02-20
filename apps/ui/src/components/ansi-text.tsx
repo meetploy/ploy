@@ -78,7 +78,7 @@ function parseAnsi(text: string): Segment[] {
 		}
 
 		// Parse the ANSI codes
-		const codes = match[1].split(";");
+		const codes = match[1]?.split(";") ?? [];
 		for (const code of codes) {
 			if (code === "0" || code === "") {
 				// Reset

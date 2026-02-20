@@ -10,7 +10,7 @@ const Avatar = ({
 	className,
 	...props
 }: React.ComponentPropsWithoutRef<typeof AvatarPrimitive.Root> & {
-	ref?: React.RefObject<React.ElementRef<typeof AvatarPrimitive.Root> | null>;
+	ref?: React.RefObject<React.ComponentRef<typeof AvatarPrimitive.Root> | null>;
 }) => (
 	<AvatarPrimitive.Root
 		ref={ref}
@@ -28,7 +28,9 @@ const AvatarImage = ({
 	className,
 	...props
 }: React.ComponentPropsWithoutRef<typeof AvatarPrimitive.Image> & {
-	ref?: React.RefObject<React.ElementRef<typeof AvatarPrimitive.Image> | null>;
+	ref?: React.RefObject<React.ComponentRef<
+		typeof AvatarPrimitive.Image
+	> | null>;
 }) => (
 	<AvatarPrimitive.Image
 		ref={ref}
@@ -43,7 +45,7 @@ const AvatarFallback = ({
 	className,
 	...props
 }: React.ComponentPropsWithoutRef<typeof AvatarPrimitive.Fallback> & {
-	ref?: React.RefObject<React.ElementRef<
+	ref?: React.RefObject<React.ComponentRef<
 		typeof AvatarPrimitive.Fallback
 	> | null>;
 }) => (

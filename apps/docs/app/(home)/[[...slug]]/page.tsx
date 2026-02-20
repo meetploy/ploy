@@ -85,19 +85,23 @@ export default async function Page(props: {
 				<MDXContent
 					components={getMDXComponents({
 						// this allows you to link to other pages with relative file paths
+						// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
 						a: createRelativeLink(source, page),
 					})}
 				/>
 			</DocsBody>
 			<Feedback
-				onRateAction={async (url, feedback) => {
-					"use server";
+				onRateAction={
+					// eslint-disable-next-line @typescript-eslint/require-await
+					async (url, feedback) => {
+						"use server";
 
-					posthog.capture("on_rate_docs", feedback);
-					return {
-						githubUrl: `https://github.com/theopenco/llmgateway/blob/main/apps/docs/content${url}.mdx`,
-					};
-				}}
+						posthog.capture("on_rate_docs", feedback);
+						return {
+							githubUrl: `https://github.com/theopenco/llmgateway/blob/main/apps/docs/content${url}.mdx`,
+						};
+					}
+				}
 			/>
 		</DocsPage>
 	);

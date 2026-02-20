@@ -15,7 +15,7 @@ import type { ServerTypes } from "@/vars.js";
 export const aiRoutes = new OpenAPIHono<ServerTypes>();
 
 const LLM_GATEWAY_BASE_URL =
-	process.env.LLM_GATEWAY_BASE_URL || "https://api.llmgateway.io";
+	process.env.LLM_GATEWAY_BASE_URL ?? "https://api.llmgateway.io";
 
 const SECRET_KEY = "ploy-ai-token-secret-key-change-in-production";
 
@@ -64,7 +64,7 @@ async function verifyToken(token: string): Promise<TokenPayload | null> {
 		}
 
 		const payloadStr = base64UrlDecode(payloadB64);
-		const payload: TokenPayload = JSON.parse(payloadStr);
+		const payload = JSON.parse(payloadStr) as TokenPayload;
 
 		if (payload.exp < Date.now()) {
 			return null;
@@ -86,7 +86,7 @@ aiRoutes.all("/*", async (c) => {
 
 	const url = new URL(c.req.url);
 	const token =
-		url.searchParams.get("token") ||
+		url.searchParams.get("token") ??
 		c.req.header("Authorization")?.replace("Bearer ", "");
 
 	let projectId: string | undefined;
@@ -175,7 +175,7 @@ aiRoutes.all("/*", async (c) => {
 		const responseHeaders = new Headers();
 		responseHeaders.set(
 			"Content-Type",
-			response.headers.get("Content-Type") || "application/json",
+			response.headers.get("Content-Type") ?? "application/json",
 		);
 
 		const responseBody = await response.text();
@@ -190,8 +190,12 @@ aiRoutes.all("/*", async (c) => {
 		// Create live log entry with AI cost if deployment ID is available
 		if (deploymentId && response.ok) {
 			try {
-				const responseData = JSON.parse(responseBody);
-				const aiCost = responseData?.usage?.cost_usd_total;
+				const responseData = JSON.parse(responseBody) as Record<
+					string,
+					unknown
+				>;
+				const usage = responseData.usage as Record<string, unknown> | undefined;
+				const aiCost = usage?.cost_usd_total as number | undefined;
 
 				// Extract response metadata without the choices field for privacy
 				const { choices: _choices, ...responseMetadata } = responseData;
@@ -210,17 +214,16 @@ aiRoutes.all("/*", async (c) => {
 					metadata: {
 						organizationId,
 						projectId,
-						hasUsageData: aiCost !== undefined && aiCost !== null,
+						hasUsageData: aiCost !== undefined,
 						response: responseMetadata,
 					},
-					price:
-						aiCost !== undefined && aiCost !== null ? String(aiCost) : null,
+					price: aiCost !== undefined ? String(aiCost) : null,
 				});
 
 				logger.info("Created AI live log", {
 					deploymentId,
 					projectId,
-					aiCost: aiCost || "none",
+					aiCost: aiCost ?? "none",
 				});
 			} catch (error) {
 				logger.warn("Failed to create AI live log", {

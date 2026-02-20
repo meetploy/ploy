@@ -72,7 +72,7 @@ export function EmailVerificationBanner() {
 					<Button
 						variant="outline"
 						size="sm"
-						onClick={handleResendVerification}
+						onClick={() => void handleResendVerification()}
 						disabled={isResending}
 						className="border-yellow-300 text-yellow-800 hover:bg-yellow-100 dark:border-yellow-700 dark:text-yellow-200 dark:hover:bg-yellow-800/30"
 					>

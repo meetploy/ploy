@@ -126,7 +126,7 @@ export function QueryDetailView({
 				<CardHeader>
 					<div className="flex items-center justify-between">
 						<CardTitle>Query Information</CardTitle>
-						<Tag variant={queryTypeVariants[query.queryType] || "default"}>
+						<Tag variant={queryTypeVariants[query.queryType] ?? "default"}>
 							{query.queryType}
 						</Tag>
 					</div>

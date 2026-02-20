@@ -24,7 +24,7 @@ export default function PreferencesPage() {
 	const api = useApi();
 	const queryClient = useQueryClient();
 	const [organizationName, setOrganizationName] = useState(
-		selectedOrganization?.name || "",
+		selectedOrganization?.name ?? "",
 	);
 
 	const updateOrgMutation = api.useMutation("patch", "/orgs/{id}", {
@@ -100,7 +100,7 @@ export default function PreferencesPage() {
 									/>
 								</div>
 								<Button
-									onClick={handleSave}
+									onClick={() => void handleSave()}
 									disabled={updateOrgMutation.isPending || !hasChanges}
 								>
 									{updateOrgMutation.isPending && (

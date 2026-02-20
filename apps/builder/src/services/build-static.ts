@@ -29,13 +29,13 @@ export async function buildStaticProject(
 		deploymentId,
 	} = options;
 
-	const buildCommand = customBuildCommand
-		? customBuildCommand
-		: packageManager.name === "npm"
+	const buildCommand =
+		customBuildCommand ??
+		(packageManager.name === "npm"
 			? "npm run build"
 			: packageManager.name === "yarn"
 				? "yarn run build"
-				: "pnpm run build";
+				: "pnpm run build");
 
 	if (deploymentId) {
 		await addLogEntry(
@@ -56,7 +56,7 @@ export async function buildStaticProject(
 	const buildResult = await execStream(buildCommand, {
 		cwd: workingDir,
 		env: {
-			...(environmentVariables || {}),
+			...(environmentVariables ?? {}),
 			NODE_ENV: "production",
 		},
 		deploymentId,
@@ -64,7 +64,7 @@ export async function buildStaticProject(
 	});
 
 	if (buildResult.exitCode !== 0) {
-		throw new Error(`Build failed: ${buildResult.stderr}`);
+		throw new Error(`Build failed: ${String(buildResult.stderr)}`);
 	}
 
 	const buildDuration = Date.now() - buildStartTime;
@@ -74,10 +74,10 @@ export async function buildStaticProject(
 		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
-			`Build completed in ${buildDuration}ms`,
+			`Build completed in ${String(buildDuration)}ms`,
 			buildCommand,
 		);
 	}
 
-	return join(workingDir, customOutDir || "out");
+	return join(workingDir, customOutDir ?? "out");
 }

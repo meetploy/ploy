@@ -72,7 +72,7 @@ async function getHandlers(): Promise<PloyHandlers | undefined> {
 	// If handlers aren't registered, try to load them dynamically
 	// This handles the case where the request handler runs in a different process
 	// than where initPloyForDev() was called
-	if (!handlers && typeof process !== "undefined" && process.cwd) {
+	if (!handlers) {
 		try {
 			const fs = await import("node:fs/promises");
 			const path = await import("node:path");
@@ -86,7 +86,7 @@ async function getHandlers(): Promise<PloyHandlers | undefined> {
 					const module = (await import(fileUrl)) as Record<string, unknown>;
 					handlers = (module.default ?? module) as PloyHandlers;
 
-					if (handlers && (handlers.message ?? handlers.workflows)) {
+					if (handlers.message ?? handlers.workflows) {
 						// Cache for future requests
 						(globalThis as Record<symbol, unknown>)[PLOY_HANDLERS_SYMBOL] =
 							handlers;
@@ -107,15 +107,12 @@ async function getHandlers(): Promise<PloyHandlers | undefined> {
 /**
  * Create a NextResponse (we import dynamically to avoid bundling issues).
  */
-async function createResponse(
-	body: unknown,
-	init?: ResponseInit,
-): Promise<Response> {
+function createResponse(body: unknown, init?: ResponseInit): Response {
 	return new Response(JSON.stringify(body), {
 		...init,
 		headers: {
 			"Content-Type": "application/json",
-			...init?.headers,
+			...(init?.headers as Record<string, string> | undefined),
 		},
 	});
 }
@@ -126,7 +123,7 @@ async function createResponse(
 async function handleQueueMessage(request: Request): Promise<Response> {
 	const handlers = await getHandlers();
 	if (!handlers?.message) {
-		return await createResponse(
+		return createResponse(
 			{ success: false, error: "No queue handler registered" },
 			{ status: 404 },
 		);
@@ -144,7 +141,7 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 			);
 		}
 
-		const payload = await request.json();
+		const payload: unknown = await request.json();
 		const { env } = getPloyContext();
 
 		const event: QueueMessageEvent = {
@@ -170,7 +167,7 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 	} catch (error) {
 		// eslint-disable-next-line no-console
 		console.error("[Ploy Handler] Queue error:", error);
-		return await createResponse(
+		return createResponse(
 			{
 				success: false,
 				error: error instanceof Error ? error.message : String(error),
@@ -189,7 +186,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 
 	const handlers = await getHandlers();
 	if (!handlers?.workflows) {
-		return await createResponse(
+		return createResponse(
 			{ success: false, error: "No workflow handlers registered" },
 			{ status: 404 },
 		);
@@ -206,7 +203,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			);
 		}
 
-		const input = await request.json();
+		const input: unknown = await request.json();
 
 		// eslint-disable-next-line no-console
 		console.log("[Ploy Handler] Starting workflow:", {
@@ -314,11 +311,11 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 					}),
 				});
 
-				throw lastError;
+				throw lastError ?? new Error("Step execution failed");
 			},
 
 			async sleep(durationMs: number): Promise<void> {
-				const sleepStepName = "__sleep_" + stepIndex++;
+				const sleepStepName = `__sleep_${String(stepIndex++)}`;
 
 				await fetch(`${apiUrl}/workflow/step/start`, {
 					method: "POST",
@@ -380,7 +377,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			}).catch(() => {});
 		}
 
-		return await createResponse(
+		return createResponse(
 			{
 				success: false,
 				error: error instanceof Error ? error.message : String(error),
@@ -395,7 +392,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
  */
 export async function GET(): Promise<Response> {
 	const handlers = await getHandlers();
-	return await createResponse({
+	return createResponse({
 		ploy: true,
 		development: true,
 		hasQueueHandler: !!handlers?.message,
@@ -418,7 +415,7 @@ export async function POST(request: Request): Promise<Response> {
 		return await handleWorkflowExecution(request);
 	}
 
-	return await createResponse(
+	return createResponse(
 		{ success: false, error: "Unknown request type" },
 		{ status: 400 },
 	);

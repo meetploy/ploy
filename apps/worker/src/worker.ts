@@ -13,7 +13,7 @@ let isShuttingDown = false;
 let activeJobCount = 0;
 
 const MAX_CONCURRENT_JOBS = parseInt(
-	process.env.MAX_CONCURRENT_JOBS || "3",
+	process.env.MAX_CONCURRENT_JOBS ?? "3",
 	10,
 );
 
@@ -56,6 +56,10 @@ class Semaphore {
 
 let jobSemaphore: Semaphore | null = null;
 
+function getShouldStop(): boolean {
+	return shouldStop;
+}
+
 async function runJobLoop(job: WorkerJob): Promise<void> {
 	logger.info(`Starting job loop: ${job.name}`, {
 		intervalMs: job.intervalMs,
@@ -64,7 +68,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 
 	activeJobCount++;
 
-	while (!shouldStop) {
+	while (!getShouldStop()) {
 		try {
 			const lockAcquired = await acquireLock(job.lockKey);
 
@@ -90,7 +94,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 				await releaseLock(job.lockKey);
 			}
 
-			if (!shouldStop) {
+			if (!getShouldStop()) {
 				await sleep(job.intervalMs);
 			}
 		} catch (error) {
@@ -99,7 +103,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 				error instanceof Error ? error : new Error(String(error)),
 			);
 
-			if (!shouldStop) {
+			if (!getShouldStop()) {
 				await sleep(job.intervalMs);
 			}
 		}
@@ -153,7 +157,7 @@ export async function stopWorker(): Promise<void> {
 	const maxWaitTime = 15000;
 	const startTime = Date.now();
 
-	while (activeJobCount > 0 && isWorkerRunning) {
+	while (activeJobCount > 0) {
 		if (Date.now() - startTime > maxWaitTime) {
 			logger.warn("Worker stop timeout exceeded, forcing shutdown", {
 				activeJobCount,

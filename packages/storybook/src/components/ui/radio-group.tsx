@@ -10,7 +10,7 @@ const RadioGroup = ({
 	className,
 	...props
 }: React.ComponentPropsWithoutRef<typeof RadioGroupPrimitive.Root> & {
-	ref?: React.RefObject<React.ElementRef<
+	ref?: React.RefObject<React.ComponentRef<
 		typeof RadioGroupPrimitive.Root
 	> | null>;
 }) => {
@@ -29,7 +29,7 @@ const RadioGroupItem = ({
 	className,
 	...props
 }: React.ComponentPropsWithoutRef<typeof RadioGroupPrimitive.Item> & {
-	ref?: React.RefObject<React.ElementRef<
+	ref?: React.RefObject<React.ComponentRef<
 		typeof RadioGroupPrimitive.Item
 	> | null>;
 }) => {

@@ -344,7 +344,7 @@ function CodeView({ code }: { code: string }) {
 					variant="outline"
 					size="sm"
 					className="text-xs"
-					onClick={copyToClipboard}
+					onClick={() => void copyToClipboard()}
 				>
 					<Copy className="w-3 h-3 mr-1.5" />
 					Copy

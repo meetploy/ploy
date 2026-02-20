@@ -85,7 +85,10 @@ function verifyJWT(token: string, secret: string): DecodedJWT | null {
 	}
 
 	try {
-		const header = JSON.parse(base64UrlDecode(headerEncoded).toString());
+		const header = JSON.parse(base64UrlDecode(headerEncoded).toString()) as {
+			alg: string;
+			typ: string;
+		};
 		const payload = JSON.parse(
 			base64UrlDecode(payloadEncoded).toString(),
 		) as JWTPayload;

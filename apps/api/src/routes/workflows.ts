@@ -120,7 +120,7 @@ workflowRoutes.openapi(listWorkflowBindingsRoute, async (c) => {
 				id: b.id,
 				bindingName: b.bindingName,
 				workflowId: b.workflowId,
-				workflowName: b.workflow?.name || "unknown",
+				workflowName: b.workflow?.name ?? "unknown",
 			})),
 		},
 		200,
@@ -203,8 +203,8 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 	const { id, workflowId } = c.req.param();
 	const { status, limit: limitStr, offset: offsetStr } = c.req.valid("query");
 
-	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 100);
-	const offset = Math.max(0, parseInt(offsetStr || "0", 10));
+	const limit = Math.min(Math.max(1, parseInt(limitStr ?? "50", 10)), 100);
+	const offset = Math.max(0, parseInt(offsetStr ?? "0", 10));
 
 	await verifyProjectAccess(user.id, id);
 
@@ -263,11 +263,11 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 	return c.json(
 		{
 			executions: executions.map((e) => {
-				const stepsCount = e.stepExecutions?.length || 0;
+				const stepsCount = e.stepExecutions?.length ?? 0;
 				const stepsCompleted =
 					e.stepExecutions?.filter(
 						(s) => s.status === WorkflowStepExecutionStatus.COMPLETED,
-					).length || 0;
+					).length ?? 0;
 
 				let durationMs: number | null = null;
 				if (e.startedAt && e.completedAt) {
@@ -278,8 +278,8 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 					id: e.id,
 					workflowName: e.workflowName,
 					status: e.status,
-					startedAt: e.startedAt?.toISOString() || null,
-					completedAt: e.completedAt?.toISOString() || null,
+					startedAt: e.startedAt?.toISOString() ?? null,
+					completedAt: e.completedAt?.toISOString() ?? null,
 					durationMs,
 					stepsCount,
 					stepsCompleted,
@@ -423,12 +423,12 @@ workflowRoutes.openapi(getExecutionDetailsRoute, async (c) => {
 				input: execution.input,
 				output: execution.output,
 				errorMessage: execution.errorMessage,
-				startedAt: execution.startedAt?.toISOString() || null,
-				completedAt: execution.completedAt?.toISOString() || null,
+				startedAt: execution.startedAt?.toISOString() ?? null,
+				completedAt: execution.completedAt?.toISOString() ?? null,
 				durationMs,
 				createdAt: execution.createdAt.toISOString(),
 			},
-			steps: (execution.stepExecutions || []).map((s) => ({
+			steps: (execution.stepExecutions ?? []).map((s) => ({
 				id: s.id,
 				stepName: s.stepName,
 				stepIndex: s.stepIndex,

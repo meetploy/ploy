@@ -377,13 +377,13 @@ export function readAndValidatePloyConfigSync(
  */
 export function hasBindings(config: PloyConfig): boolean {
 	return !!(
-		config.db ||
-		config.queue ||
-		config.cache ||
-		config.state ||
-		config.fs ||
-		config.workflow ||
-		config.ai ||
+		config.db ??
+		config.queue ??
+		config.cache ??
+		config.state ??
+		config.fs ??
+		config.workflow ??
+		config.ai ??
 		config.auth
 	);
 }

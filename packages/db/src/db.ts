@@ -12,8 +12,8 @@ export const pool = new Pool({
 	connectionString:
 		process.env.DATABASE_URL ?? "postgres://postgres:pw@localhost:5433/ploy",
 	// Connection pool limits and timeouts
-	max: parseInt(process.env.DB_POOL_MAX || "5", 10), // Maximum connections per process (default 5)
-	min: parseInt(process.env.DB_POOL_MIN || "0", 10), // Minimum idle connections (default 0, connect on demand)
+	max: parseInt(process.env.DB_POOL_MAX ?? "5", 10), // Maximum connections per process (default 5)
+	min: parseInt(process.env.DB_POOL_MIN ?? "0", 10), // Minimum idle connections (default 0, connect on demand)
 	idleTimeoutMillis: 30000, // Close idle connections after 30 seconds
 	connectionTimeoutMillis: 10000, // Fail to connect after 10 seconds
 	statement_timeout: 60000, // Kill queries after 60 seconds

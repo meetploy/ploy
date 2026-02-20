@@ -25,6 +25,7 @@ export const source = loader({
 		return undefined;
 	},
 	baseUrl: "/",
+
 	source: docs.toFumadocsSource(),
 	pageTree: {
 		attachFile,
@@ -32,11 +33,14 @@ export const source = loader({
 });
 
 export async function getLLMText(page: InferPageType<typeof source>) {
+	// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call
 	const processed = await page.data.getText("processed");
 
-	return `# ${page.data.title} (${page.url})
+	/* eslint-disable @typescript-eslint/restrict-template-expressions */
+	return `# ${String(page.data.title)} (${page.url})
 
 ${processed}`;
+	/* eslint-enable @typescript-eslint/restrict-template-expressions */
 }
 
 export const openapi = createOpenAPI({

@@ -177,7 +177,7 @@ export class RedisCache extends Cache {
 			);
 		}
 
-		return [String(tables)];
+		return [typeof tables === "string" ? tables : JSON.stringify(tables)];
 	}
 
 	private normalizeTags(tags?: string | string[]): string[] {

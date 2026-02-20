@@ -63,7 +63,7 @@ export default async function BlogEntryPage({ params }: BlogEntryPageProps) {
 								<div className="mb-8">
 									<Image
 										src={entry.image.src}
-										alt={entry.image.alt || entry.title}
+										alt={entry.image.alt ?? entry.title}
 										width={entry.image.width}
 										height={entry.image.height}
 										className="w-full rounded-lg object-cover"
@@ -108,18 +108,18 @@ export async function generateMetadata({
 
 	return {
 		title: `${entry.title} - Blog - Ploy`,
-		description: entry.summary || "Ploy blog post",
+		description: entry.summary ?? "Ploy blog post",
 		openGraph: {
 			title: `${entry.title} - Blog - Ploy`,
-			description: entry.summary || "Ploy blog post",
+			description: entry.summary ?? "Ploy blog post",
 			type: "article",
 			images: entry.image
 				? [
 						{
 							url: entry.image.src,
-							width: entry.image.width || 800,
-							height: entry.image.height || 400,
-							alt: entry.image.alt || entry.title,
+							width: entry.image.width ?? 800,
+							height: entry.image.height ?? 400,
+							alt: entry.image.alt ?? entry.title,
 						},
 					]
 				: ["/opengraph.png"],
@@ -127,7 +127,7 @@ export async function generateMetadata({
 		twitter: {
 			card: "summary_large_image",
 			title: `${entry.title} - Blog - Ploy`,
-			description: entry.summary || "Ploy blog post",
+			description: entry.summary ?? "Ploy blog post",
 		},
 	};
 }

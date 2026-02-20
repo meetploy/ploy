@@ -72,6 +72,6 @@ export async function resolveDeployment(
 		return null;
 	}
 
-	const resp = await resolveResponse.json();
+	const resp: unknown = await resolveResponse.json();
 	return resp as ResolvedDeployment;
 }

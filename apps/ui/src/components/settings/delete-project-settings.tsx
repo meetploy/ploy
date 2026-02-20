@@ -110,7 +110,7 @@ export function DeleteProjectSettings({
 						<AlertDialogFooter>
 							<AlertDialogCancel>Cancel</AlertDialogCancel>
 							<AlertDialogAction
-								onClick={handleDeleteProject}
+								onClick={() => void handleDeleteProject()}
 								disabled={deleteProject.isPending}
 								className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
 							>

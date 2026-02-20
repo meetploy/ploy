@@ -117,9 +117,9 @@ queueRoutes.openapi(listQueueBindingsRoute, async (c) => {
 				id: b.id,
 				bindingName: b.bindingName,
 				queueId: b.queueId,
-				queueName: b.queue?.name || "unknown",
-				maxAttempts: b.queue?.maxAttempts || 3,
-				visibilityTimeoutSeconds: b.queue?.visibilityTimeoutSeconds || 30,
+				queueName: b.queue?.name ?? "unknown",
+				maxAttempts: b.queue?.maxAttempts ?? 3,
+				visibilityTimeoutSeconds: b.queue?.visibilityTimeoutSeconds ?? 30,
 			})),
 		},
 		200,
@@ -248,7 +248,7 @@ queueRoutes.openapi(getQueueMetricsRoute, async (c) => {
 	return c.json(
 		{
 			queueId,
-			queueName: binding.queue?.name || "unknown",
+			queueName: binding.queue?.name ?? "unknown",
 			metrics,
 		},
 		200,
@@ -334,8 +334,8 @@ queueRoutes.openapi(getQueueMessagesRoute, async (c) => {
 	const { id, queueId } = c.req.param();
 	const { status, limit: limitStr, offset: offsetStr } = c.req.valid("query");
 
-	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 100);
-	const offset = Math.max(0, parseInt(offsetStr || "0", 10));
+	const limit = Math.min(Math.max(1, parseInt(limitStr ?? "50", 10)), 100);
+	const offset = Math.max(0, parseInt(offsetStr ?? "0", 10));
 
 	await verifyProjectAccess(user.id, id);
 

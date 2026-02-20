@@ -37,3 +37,5 @@ jobs:
         run: |
           set -eux
           ${{ inputs.cmd }}
+        env:
+          TURBO_CONCURRENCY: 4

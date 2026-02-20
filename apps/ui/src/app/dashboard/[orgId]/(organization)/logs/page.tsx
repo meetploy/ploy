@@ -108,7 +108,7 @@ export default function OrganizationLogsPage() {
 	);
 
 	const projects = useMemo(
-		() => (projectsData?.projects as Project[]) || [],
+		() => (projectsData?.projects as Project[]) ?? [],
 		[projectsData?.projects],
 	);
 
@@ -117,7 +117,7 @@ export default function OrganizationLogsPage() {
 		if (projectIdParam && projects.some((p) => p.id === projectIdParam)) {
 			return projectIdParam;
 		}
-		return projects[0]?.id || null;
+		return projects[0]?.id ?? null;
 	}, [projects, projectIdParam]);
 
 	const selectedProject = projects.find((p) => p.id === selectedProjectId);
@@ -143,12 +143,12 @@ export default function OrganizationLogsPage() {
 		() =>
 			(deploymentsData?.deployments as Deployment[])?.filter(
 				(d) => d.projectId === selectedProjectId,
-			) || [],
+			) ?? [],
 		[deploymentsData?.deployments, selectedProjectId],
 	);
 
 	const effectiveDeploymentId =
-		selectedDeployment || selectedProject?.latestDeploymentId || undefined;
+		(selectedDeployment || selectedProject?.latestDeploymentId) ?? undefined;
 
 	// Live logs query
 	const { data: liveLogsData, isLoading: liveLogsLoading } = api.useQuery(
@@ -220,11 +220,11 @@ export default function OrganizationLogsPage() {
 	const getCurrentLogs = () => {
 		switch (logType) {
 			case "live":
-				return liveLogsData?.logs || [];
+				return liveLogsData?.logs ?? [];
 			case "request":
-				return requestLogsData?.logs || [];
+				return requestLogsData?.logs ?? [];
 			case "build":
-				return buildLogsData?.logs || [];
+				return buildLogsData?.logs ?? [];
 		}
 	};
 
@@ -322,7 +322,7 @@ export default function OrganizationLogsPage() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || ""}
+								value={selectedProjectId ?? ""}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -399,7 +399,7 @@ export default function OrganizationLogsPage() {
 										Time Range
 									</label>
 									<select
-										value={timeRange || ""}
+										value={timeRange ?? ""}
 										onChange={(e) => {
 											setTimeRange((e.target.value as TimeRange) || undefined);
 										}}
@@ -427,7 +427,7 @@ export default function OrganizationLogsPage() {
 										Log Level
 									</label>
 									<select
-										value={logLevel || ""}
+										value={logLevel ?? ""}
 										onChange={(e) => {
 											setLogLevel((e.target.value as LogLevel) || undefined);
 										}}
@@ -449,7 +449,7 @@ export default function OrganizationLogsPage() {
 										Log Level
 									</label>
 									<select
-										value={logLevel || ""}
+										value={logLevel ?? ""}
 										onChange={(e) => {
 											setLogLevel(
 												(e.target.value as BuildLogLevel) || undefined,

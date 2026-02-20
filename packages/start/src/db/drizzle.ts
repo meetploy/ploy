@@ -54,10 +54,9 @@ export function createDrizzle<
  * ```
  */
 export function withDrizzle<
-	TBinding extends string,
 	TSchema extends Record<string, unknown> = Record<string, never>,
 >(
-	binding: TBinding,
+	binding: string,
 	schema?: TSchema,
 ): (ctx: { env: unknown; request: Request }) => {
 	db: DrizzleD1Database<TSchema>;

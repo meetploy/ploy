@@ -20,7 +20,7 @@ export class HeaderBasedForceSampler implements Sampler {
 	): SamplingResult {
 		// Check if force-trace header is present in the attributes
 		// The header should be set as an attribute by the middleware
-		if (attributes && attributes["http.header.x-force-trace"]) {
+		if (attributes["http.header.x-force-trace"]) {
 			const forceTrace = attributes["http.header.x-force-trace"];
 			if (forceTrace === "true" || forceTrace === "1") {
 				return {

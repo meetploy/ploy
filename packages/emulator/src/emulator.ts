@@ -40,7 +40,7 @@ export class EmulatorServer {
 	private fileWatcher: FileWatcher | null = null;
 	private queueProcessor: QueueProcessor | null = null;
 
-	constructor(options: EmulatorOptions = {}) {
+	public constructor(options: EmulatorOptions = {}) {
 		// Default dashboard port is emulator port + 1000 (e.g., 9787 for 8787)
 		const port = options.port ?? 8787;
 		this.options = {
@@ -54,7 +54,7 @@ export class EmulatorServer {
 		this.projectDir = process.cwd();
 	}
 
-	async start(): Promise<void> {
+	public async start(): Promise<void> {
 		logger.log("Starting Ploy emulator...");
 
 		try {
@@ -71,7 +71,7 @@ export class EmulatorServer {
 			this.dbManager = initializeDatabases(this.projectDir);
 			logger.debug("Initialized databases", this.options.verbose);
 
-			const workerUrl = `http://${this.options.host}:${this.options.port}`;
+			const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
 			// Use configured dashboard port (also serves as mock server)
 			const dashboardPort = this.options.dashboardPort;
 			this.mockServer = await startMockServer(this.dbManager, this.config, {
@@ -80,11 +80,11 @@ export class EmulatorServer {
 				dashboardEnabled: true,
 			});
 			logger.debug(
-				`Mock server started on port ${this.mockServer.port}`,
+				`Mock server started on port ${String(this.mockServer.port)}`,
 				this.options.verbose,
 			);
 
-			const mockServiceUrl = `http://localhost:${this.mockServer.port}`;
+			const mockServiceUrl = `http://localhost:${String(this.mockServer.port)}`;
 
 			const entryPoint = getWorkerEntryPoint(this.projectDir, this.config);
 			logger.debug(`Entry point: ${entryPoint}`, this.options.verbose);
@@ -119,7 +119,7 @@ export class EmulatorServer {
 			}
 
 			if (this.config.queue) {
-				const workerUrl = `http://${this.options.host}:${this.options.port}`;
+				const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
 				this.queueProcessor = createQueueProcessor(
 					this.dbManager.emulatorDb,
 					this.config.queue,
@@ -130,10 +130,10 @@ export class EmulatorServer {
 			}
 
 			logger.success(
-				`Emulator running at http://${this.options.host}:${this.options.port}`,
+				`Emulator running at http://${this.options.host}:${String(this.options.port)}`,
 			);
 			logger.log(
-				`  Dashboard: http://${this.options.host}:${this.mockServer.port}`,
+				`  Dashboard: http://${this.options.host}:${String(this.mockServer.port)}`,
 			);
 
 			if (this.config.db) {
@@ -218,7 +218,7 @@ export class EmulatorServer {
 				shell: true,
 				env: {
 					...process.env,
-					PATH: `${workerdBinDir}:${process.env.PATH || ""}`,
+					PATH: `${workerdBinDir}:${process.env.PATH ?? ""}`,
 				},
 			});
 
@@ -266,13 +266,13 @@ export class EmulatorServer {
 
 			this.workerdProcess.on("exit", (code) => {
 				if (code !== 0 && code !== null) {
-					logger.error(`workerd exited with code ${code}`);
+					logger.error(`workerd exited with code ${String(code)}`);
 					if (stderrOutput) {
 						logger.error(`workerd stderr: ${stderrOutput.trim()}`);
 					}
 				}
 				if (!started) {
-					reject(new Error(`workerd exited with code ${code}`));
+					reject(new Error(`workerd exited with code ${String(code)}`));
 				}
 			});
 
@@ -323,17 +323,18 @@ export class EmulatorServer {
 	}
 
 	private setupSignalHandlers(): void {
-		const handler = async () => {
+		const handler = () => {
 			logger.log("\nShutting down...");
-			await this.stop();
-			process.exit(0);
+			void this.stop().then(() => {
+				process.exit(0);
+			});
 		};
 
 		process.on("SIGINT", handler);
 		process.on("SIGTERM", handler);
 	}
 
-	async stop(): Promise<void> {
+	public async stop(): Promise<void> {
 		if (this.queueProcessor) {
 			this.queueProcessor.stop();
 			this.queueProcessor = null;

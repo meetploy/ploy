@@ -27,7 +27,7 @@ async function sendBeacon(data: BeaconData): Promise<void> {
 	if (!response.ok) {
 		const errorText = await response.text();
 		throw new Error(
-			`Failed to send beacon: ${response.status} ${response.statusText} - ${errorText}`,
+			`Failed to send beacon: ${String(response.status)} ${response.statusText} - ${errorText}`,
 		);
 	}
 }
@@ -76,7 +76,7 @@ export async function sendInstallationBeacon(): Promise<void> {
 			uuid: installation.uuid,
 			type: installation.type,
 			timestamp: new Date().toISOString(),
-			version: process.env.APP_VERSION || "v0.0.0-unknown",
+			version: process.env.APP_VERSION ?? "v0.0.0-unknown",
 		});
 
 		logger.info("Installation beacon sent successfully");

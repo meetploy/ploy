@@ -39,7 +39,7 @@ export function getSamplerConfig() {
 			normalDescription = "0% (never sample)";
 		} else {
 			normalSampler = new TraceIdRatioBasedSampler(rate);
-			normalDescription = `${Math.round(rate * 100)}% (ratio-based)`;
+			normalDescription = `${String(Math.round(rate * 100))}% (ratio-based)`;
 		}
 	}
 
@@ -67,7 +67,7 @@ export function getSamplerConfig() {
 			errorDescription = "0% (never sample)";
 		} else {
 			errorSampler = new TraceIdRatioBasedSampler(rate);
-			errorDescription = `${Math.round(rate * 100)}% (ratio-based)`;
+			errorDescription = `${String(Math.round(rate * 100))}% (ratio-based)`;
 		}
 	}
 

@@ -425,8 +425,8 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 			buildLogs: deployment.buildLogs,
 			createdAt: deployment.createdAt.toISOString(),
 			updatedAt: deployment.updatedAt.toISOString(),
-			startedAt: deployment.startedAt?.toISOString() || null,
-			completedAt: deployment.completedAt?.toISOString() || null,
+			startedAt: deployment.startedAt?.toISOString() ?? null,
+			completedAt: deployment.completedAt?.toISOString() ?? null,
 			project: {
 				id: deployment.project.id,
 				name: deployment.project.name,
@@ -459,8 +459,8 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 		offset: offsetStr,
 	} = c.req.valid("query");
 
-	const limit = Math.min(parseInt(limitStr || "20", 10), 100);
-	const offset = parseInt(offsetStr || "0", 10);
+	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
+	const offset = parseInt(offsetStr ?? "0", 10);
 
 	// Get user's repositories to filter projects
 	const userRepos = await db
@@ -536,8 +536,8 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 			buildLogs: d.deployment.buildLogs,
 			createdAt: d.deployment.createdAt.toISOString(),
 			updatedAt: d.deployment.updatedAt.toISOString(),
-			startedAt: d.deployment.startedAt?.toISOString() || null,
-			completedAt: d.deployment.completedAt?.toISOString() || null,
+			startedAt: d.deployment.startedAt?.toISOString() ?? null,
+			completedAt: d.deployment.completedAt?.toISOString() ?? null,
 			project: {
 				id: d.project.id,
 				name: d.project.name,
@@ -567,7 +567,7 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 		limit: limitStr,
 	} = c.req.valid("query");
 
-	const limit = Math.min(parseInt(limitStr || "50", 10), 100);
+	const limit = Math.min(parseInt(limitStr ?? "50", 10), 100);
 
 	// Verify user has access to this organization
 	const userOrg = await db.query.userOrganization.findFirst({
@@ -645,8 +645,8 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 			buildLogs: d.deployment.buildLogs,
 			createdAt: d.deployment.createdAt.toISOString(),
 			updatedAt: d.deployment.updatedAt.toISOString(),
-			startedAt: d.deployment.startedAt?.toISOString() || null,
-			completedAt: d.deployment.completedAt?.toISOString() || null,
+			startedAt: d.deployment.startedAt?.toISOString() ?? null,
+			completedAt: d.deployment.completedAt?.toISOString() ?? null,
 			project: {
 				id: d.project.id,
 				name: d.project.name,
@@ -660,7 +660,7 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 					}
 				: null,
 		})),
-		total: Number(countResult?.count || 0),
+		total: Number(countResult?.count ?? 0),
 	});
 });
 
@@ -778,8 +778,8 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	const { deploymentId } = c.req.valid("param");
 	const { limit: limitStr, offset: offsetStr } = c.req.valid("query");
 
-	const limit = Math.min(parseInt(limitStr || "1000", 10), 5000);
-	const offset = parseInt(offsetStr || "0", 10);
+	const limit = Math.min(parseInt(limitStr ?? "1000", 10), 5000);
+	const offset = parseInt(offsetStr ?? "0", 10);
 
 	// Get deployment and verify access
 	const [deployment] = await db.query.deployment.findMany({
@@ -828,7 +828,7 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 			message: formatUnifiedLogMessage(log.message as UnifiedLogMessage),
 			command: log.command,
 		})),
-		total: Number(countResult?.count || 0),
+		total: Number(countResult?.count ?? 0),
 		limit,
 		offset,
 	});
@@ -839,7 +839,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 	const { deploymentId } = c.req.valid("param");
 	const { limit: limitStr, timeRange } = c.req.valid("query");
 
-	const limit = Math.min(parseInt(limitStr || "20", 10), 100);
+	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
 
 	// Get deployment and verify access
 	const [deployment] = await db.query.deployment.findMany({
@@ -897,7 +897,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 			message: formatUnifiedLogMessage(log.message as UnifiedLogMessage),
 			timestamp: log.timestamp.toISOString(),
 		})),
-		total: Number(countResult?.count || 0),
+		total: Number(countResult?.count ?? 0),
 		limit,
 	});
 });
@@ -907,7 +907,7 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 	const { deploymentId } = c.req.valid("param");
 	const { limit: limitStr, timeRange } = c.req.valid("query");
 
-	const limit = Math.min(parseInt(limitStr || "20", 10), 100);
+	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
 
 	// Get deployment and verify access
 	const [deployment] = await db.query.deployment.findMany({
@@ -970,7 +970,7 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 			outcome: log.outcome,
 			timestamp: log.timestamp.toISOString(),
 		})),
-		total: Number(countResult?.count || 0),
+		total: Number(countResult?.count ?? 0),
 		limit,
 	});
 });

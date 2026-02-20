@@ -68,17 +68,17 @@ export function createFileWatcher(
 			clearTimeout(debounceTimer);
 		}
 
-		debounceTimer = setTimeout(async () => {
+		debounceTimer = setTimeout(() => {
 			if (isRebuilding) {
 				return;
 			}
 
 			isRebuilding = true;
-			try {
-				await onRebuild();
-			} finally {
-				isRebuilding = false;
-			}
+			onRebuild()
+				.finally(() => {
+					isRebuilding = false;
+				})
+				.catch(() => {});
 		}, 100);
 	}
 
@@ -127,7 +127,7 @@ export function createFileWatcher(
 			}
 
 			if (watcher) {
-				watcher.close();
+				void watcher.close();
 				watcher = null;
 			}
 		},

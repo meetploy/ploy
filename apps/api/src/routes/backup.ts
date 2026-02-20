@@ -112,9 +112,9 @@ backupRoutes.openapi(getBackupStatusRoute, async (c) => {
 
 	return c.json({
 		enabled: isPro,
-		status: backup?.status || BackupStatus.INACTIVE,
-		lastHeartbeat: backup?.lastHeartbeat?.toISOString() || null,
-		lastError: backup?.lastError || null,
+		status: backup?.status ?? BackupStatus.INACTIVE,
+		lastHeartbeat: backup?.lastHeartbeat?.toISOString() ?? null,
+		lastError: backup?.lastError ?? null,
 		databaseCount: databases.length,
 	});
 });
@@ -161,8 +161,8 @@ backupRoutes.openapi(listSnapshotsRoute, async (c) => {
 	const { orgId, databaseId } = c.req.param();
 	const { limit: limitStr, offset: offsetStr } = c.req.valid("query");
 
-	const limit = Math.min(parseInt(limitStr || "20", 10), 100);
-	const offset = parseInt(offsetStr || "0", 10);
+	const limit = Math.min(parseInt(limitStr ?? "20", 10), 100);
+	const offset = parseInt(offsetStr ?? "0", 10);
 
 	await verifyDatabaseAccess(user.id, orgId, databaseId);
 
@@ -260,7 +260,7 @@ backupRoutes.openapi(requestRestoreRoute, async (c) => {
 		.insert(tables.databaseRestore)
 		.values({
 			databaseId,
-			snapshotId: snapshotId || null,
+			snapshotId: snapshotId ?? null,
 			targetTimestamp: targetTimestamp ? new Date(targetTimestamp) : null,
 			requestedByUserId: user.id,
 			status: RestoreStatus.PENDING,
@@ -329,7 +329,7 @@ backupRoutes.openapi(getRestoreStatusRoute, async (c) => {
 		id: restore.id,
 		status: restore.status,
 		createdAt: restore.createdAt.toISOString(),
-		completedAt: restore.completedAt?.toISOString() || null,
+		completedAt: restore.completedAt?.toISOString() ?? null,
 		errorMessage: restore.errorMessage,
 	});
 });
@@ -374,7 +374,7 @@ backupRoutes.openapi(listRestoresRoute, async (c) => {
 	const { orgId, databaseId } = c.req.param();
 	const { limit: limitStr } = c.req.valid("query");
 
-	const limit = Math.min(parseInt(limitStr || "10", 10), 50);
+	const limit = Math.min(parseInt(limitStr ?? "10", 10), 50);
 
 	await verifyDatabaseAccess(user.id, orgId, databaseId);
 
@@ -389,7 +389,7 @@ backupRoutes.openapi(listRestoresRoute, async (c) => {
 			id: r.id,
 			status: r.status,
 			createdAt: r.createdAt.toISOString(),
-			completedAt: r.completedAt?.toISOString() || null,
+			completedAt: r.completedAt?.toISOString() ?? null,
 			errorMessage: r.errorMessage,
 		})),
 	});

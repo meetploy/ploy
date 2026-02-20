@@ -46,7 +46,9 @@ const beaconRoute = createRoute({
 /**
  * Extracts IP address from request headers, supporting both GCP and Cloudflare
  */
-function extractClientIP(c: any): string | null {
+function extractClientIP(c: {
+	req: { header: (name: string) => string | undefined };
+}): string | null {
 	// Cloudflare provides the connecting IP
 	const cfConnectingIP = c.req.header("CF-Connecting-IP");
 	if (cfConnectingIP) {
@@ -67,13 +69,15 @@ function extractClientIP(c: any): string | null {
 	}
 
 	// Last resort: direct connection IP (may be proxy/load balancer)
-	return c.req.header("Remote-Addr") || null;
+	return c.req.header("Remote-Addr") ?? null;
 }
 
 /**
  * Extracts region/country information from request headers
  */
-function extractRegionInfo(c: any): { country?: string; region?: string } {
+function extractRegionInfo(c: {
+	req: { header: (name: string) => string | undefined };
+}): { country?: string; region?: string } {
 	const result: { country?: string; region?: string } = {};
 
 	// Cloudflare provides country code
@@ -108,8 +112,8 @@ beacon.openapi(beaconRoute, async (c) => {
 	// Determine cloud provider based on headers
 	const cloudProvider = c.req.header("CF-Ray")
 		? "cloudflare"
-		: c.req.header("X-Google-Cloud-Region") ||
-			  c.req.header("X-Cloud-Trace-Context")
+		: (c.req.header("X-Google-Cloud-Region") ??
+			  c.req.header("X-Cloud-Trace-Context"))
 			? "gcp"
 			: "unknown";
 

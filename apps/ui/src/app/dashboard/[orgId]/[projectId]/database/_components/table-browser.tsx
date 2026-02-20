@@ -42,7 +42,7 @@ export function TableBrowser(props: TableBrowserProps) {
 				path: {
 					id: props.mode === "project" ? props.projectId : "",
 					bindingName: props.mode === "project" ? props.bindingName : "",
-					tableName: selectedTable || "",
+					tableName: selectedTable ?? "",
 				},
 				query: { limit: String(limit), offset: String(offset) },
 			},
@@ -62,7 +62,7 @@ export function TableBrowser(props: TableBrowserProps) {
 				path: {
 					orgId: props.mode === "org" ? props.orgId : "",
 					databaseId: props.mode === "org" ? props.databaseId : "",
-					tableName: selectedTable || "",
+					tableName: selectedTable ?? "",
 				},
 				query: { limit: String(limit), offset: String(offset) },
 			},
@@ -85,9 +85,9 @@ export function TableBrowser(props: TableBrowserProps) {
 		setOffset(0);
 	};
 
-	const data = tableData?.data || [];
-	const columns = tableData?.columns || [];
-	const total = tableData?.total || 0;
+	const data = tableData?.data ?? [];
+	const columns = tableData?.columns ?? [];
+	const total = tableData?.total ?? 0;
 
 	// Convert API response to SqlResultsTable format
 	const results = data.map((row) => {

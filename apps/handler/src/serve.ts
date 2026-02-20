@@ -497,7 +497,7 @@ async function fetchAssetFromS3(
 		const contentEncoding = response.headers.get("content-encoding");
 		return {
 			content,
-			contentEncoding: contentEncoding || undefined,
+			contentEncoding: contentEncoding ?? undefined,
 		};
 	} catch (error) {
 		const formattedError = formatError(error);
@@ -542,7 +542,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.databaseBindings) {
 			initializations.push(
-				`const __PLOY_DB_${b.bindingName} = initializeDB("${b.databaseId}", "${config.organizationId}", "http://d1/");`,
+				`const __PLOY_DB_${String(b.bindingName)} = initializeDB("${String(b.databaseId)}", "${String(config.organizationId)}", "http://d1/");`,
 			);
 			envInjections.push(`env.${b.bindingName} = __PLOY_DB_${b.bindingName};`);
 		}
@@ -826,9 +826,9 @@ export default {
 					method: event.method,
 					headers: {
 						"Content-Type":
-							event.headers.get("Content-Type") || "application/json",
-						Authorization: event.headers.get("Authorization") || "",
-						Cookie: event.headers.get("Cookie") || "",
+							event.headers.get("Content-Type") ?? "application/json",
+						Authorization: event.headers.get("Authorization") ?? "",
+						Cookie: event.headers.get("Cookie") ?? "",
 						"X-Ploy-Auth-DB": authBinding.databaseId,
 						"X-Ploy-Auth-Secret": authBinding.jwtSecret,
 					},
@@ -844,16 +844,16 @@ export default {
 		}
 
 		// Region-based routing for databases
-		const currentRegion = env.REGION || "us-central1";
-		const dbPrimaryRegion = env.DB_PRIMARY_REGION || "us-central1";
+		const currentRegion = env.REGION ?? "us-central1";
+		const dbPrimaryRegion = env.DB_PRIMARY_REGION ?? "us-central1";
 
 		// Check if this deployment uses bindings
-		const databaseBindings = deployment.databaseBindings || [];
-		const queueBindings = deployment.queueBindings || [];
-		const cacheBindings = deployment.cacheBindings || [];
-		const stateBindings = deployment.stateBindings || [];
-		const fsBindings = deployment.fsBindings || [];
-		const workflowBindings = deployment.workflowBindings || [];
+		const databaseBindings = deployment.databaseBindings ?? [];
+		const queueBindings = deployment.queueBindings ?? [];
+		const cacheBindings = deployment.cacheBindings ?? [];
+		const stateBindings = deployment.stateBindings ?? [];
+		const fsBindings = deployment.fsBindings ?? [];
+		const workflowBindings = deployment.workflowBindings ?? [];
 		const hasDBBindings = databaseBindings.length > 0;
 		const hasQueueBindings = queueBindings.length > 0;
 		const hasCacheBindings = cacheBindings.length > 0;
@@ -903,7 +903,7 @@ export default {
 
 			if (asset) {
 				const ext = filePath.substring(filePath.lastIndexOf("."));
-				const contentType = MIME_TYPES[ext] || "application/octet-stream";
+				const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
 
 				const headers: Record<string, string> = {
 					"Content-Type": contentType,
@@ -975,7 +975,7 @@ export default {
 
 			if (asset) {
 				const ext = pathname.substring(pathname.lastIndexOf("."));
-				const contentType = MIME_TYPES[ext] || "application/octet-stream";
+				const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
 
 				const headers: Record<string, string> = {
 					"Content-Type": contentType,
@@ -998,7 +998,7 @@ export default {
 			// The bundled worker.js is now loaded directly
 			// Find the worker.js module key, fallback to index.js for simple workers
 			const workerKey =
-				Object.keys(modules).find((key) => key.endsWith("worker.js")) ||
+				Object.keys(modules).find((key) => key.endsWith("worker.js")) ??
 				Object.keys(modules).find((key) => key.endsWith("index.js"));
 
 			if (!workerKey) {
@@ -1024,7 +1024,7 @@ export default {
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${shouldInjectBindings}, db=${hasDBBindings}, queue=${hasQueueBindings}, cache=${hasCacheBindings}, state=${hasStateBindings}, fs=${hasFsBindings}, workflow=${hasWorkflowBindings}, auth=${hasAuthBinding}, hasHandlers=${hasHandlers}`,
+				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, auth=${String(hasAuthBinding)}, hasHandlers=${String(hasHandlers)}`,
 			);
 
 			if (shouldInjectBindings) {
