@@ -371,7 +371,8 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 				throw new Error("File storage get failed: " + errorText);
 			}
 			const result = await response.json();
-			return result.value ?? null;
+			if (!result.found) return null;
+			return { body: result.body, contentType: result.metadata?.contentType ?? "application/octet-stream", size: result.metadata?.size ?? 0 };
 		},
 		async delete(key) {
 			const response = await fetch(serviceUrl + "fs/delete", {
@@ -394,7 +395,8 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 				const errorText = await response.text();
 				throw new Error("File storage list failed: " + errorText);
 			}
-			return await response.json();
+			const result = await response.json();
+			return { keys: result.keys ?? [] };
 		},
 	};
 }`;
