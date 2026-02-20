@@ -2,13 +2,8 @@ import { toast } from "@/components/ui/use-toast";
 
 // This function needs to be converted to a hook or used within a component
 // since we can't use hooks in a standalone function
-export function createAddPasskeyFunction(authClient: {
-	passkey: {
-		addPasskey: (opts: {
-			authenticatorAttachment: string;
-		}) => Promise<{ error?: { message?: string } } | null>;
-	};
-}) {
+
+export function createAddPasskeyFunction(authClient: any) {
 	return async function addPasskey() {
 		try {
 			const result = await authClient.passkey.addPasskey({

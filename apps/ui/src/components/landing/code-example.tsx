@@ -9,8 +9,6 @@ import { toast } from "@/components/ui/use-toast";
 
 import { Button, cn } from "@meetploy/storybook";
 
-import type { CSSProperties } from "react";
-
 const codeExamples = {
 	config: {
 		label: "ploy.yaml",
@@ -180,20 +178,6 @@ export function CodeExample() {
 									tokens,
 									getLineProps,
 									getTokenProps,
-								}: {
-									className: string;
-									style: CSSProperties;
-									tokens: {
-										types: string[];
-										content: string;
-										empty?: boolean;
-									}[][];
-									getLineProps: (
-										props: Record<string, unknown>,
-									) => Record<string, unknown>;
-									getTokenProps: (
-										props: Record<string, unknown>,
-									) => Record<string, unknown>;
 								}) => (
 									<pre
 										className={cn(

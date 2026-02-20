@@ -87,7 +87,8 @@ export function RepositorySelector({
 		refetch: refetchRepos,
 	} = api.useQuery(
 		"get",
-		"/github/repositories" as never,
+
+		"/github/repositories" as any,
 		{
 			params: {
 				query: {
@@ -96,12 +97,13 @@ export function RepositorySelector({
 					source: "database",
 				},
 			},
-		} as never,
+		} as any,
 	);
 
 	const createRepoMutation = api.useMutation(
 		"post",
-		"/github/repositories" as never,
+
+		"/github/repositories" as any,
 	);
 
 	const filteredRepos = useMemo(() => {
