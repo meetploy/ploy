@@ -398,9 +398,7 @@ describe("fs-simple emulator", () => {
 
 		const getResponse = await fetch(`${EMULATOR_URL}/get?key=icon.svg`);
 		expect(getResponse.status).toBe(200);
-		expect(getResponse.headers.get("Content-Type")).toContain(
-			"image/svg+xml",
-		);
+		expect(getResponse.headers.get("Content-Type")).toContain("image/svg+xml");
 		expect(await getResponse.text()).toBe(svg);
 	});
 
@@ -475,9 +473,7 @@ describe("fs-simple emulator", () => {
 		});
 		expect(putResponse.status).toBe(200);
 
-		const getResponse = await fetch(
-			`${EMULATOR_URL}/get?key=config.yaml`,
-		);
+		const getResponse = await fetch(`${EMULATOR_URL}/get?key=config.yaml`);
 		expect(getResponse.status).toBe(200);
 		expect(getResponse.headers.get("Content-Type")).toContain("text/yaml");
 		expect(await getResponse.text()).toBe(yaml);
@@ -494,9 +490,7 @@ describe("fs-simple emulator", () => {
 		});
 		expect(putResponse.status).toBe(200);
 
-		const getResponse = await fetch(
-			`${EMULATOR_URL}/get?key=mystery-file`,
-		);
+		const getResponse = await fetch(`${EMULATOR_URL}/get?key=mystery-file`);
 		expect(getResponse.status).toBe(200);
 		expect(getResponse.headers.get("Content-Type")).toContain(
 			"application/octet-stream",
