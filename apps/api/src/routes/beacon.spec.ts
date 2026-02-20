@@ -35,7 +35,7 @@ describe("beacon endpoint", () => {
 		});
 
 		// Verify PostHog was called with correct data including new tracking fields
-		expect(posthog.capture).toHaveBeenCalledWith({
+		expect(posthog!.capture).toHaveBeenCalledWith({
 			distinctId: beaconData.uuid,
 			event: "self_hosted_installation_beacon",
 			properties: {
@@ -73,7 +73,7 @@ describe("beacon endpoint", () => {
 		expect(response.status).toBe(200);
 
 		// Verify PostHog was called with Cloudflare data
-		expect(posthog.capture).toHaveBeenCalledWith({
+		expect(posthog!.capture).toHaveBeenCalledWith({
 			distinctId: beaconData.uuid,
 			event: "self_hosted_installation_beacon",
 			properties: {
@@ -110,7 +110,7 @@ describe("beacon endpoint", () => {
 		expect(response.status).toBe(200);
 
 		// Verify PostHog was called with GCP data
-		expect(posthog.capture).toHaveBeenCalledWith({
+		expect(posthog!.capture).toHaveBeenCalledWith({
 			distinctId: beaconData.uuid,
 			event: "self_hosted_installation_beacon",
 			properties: {
@@ -145,7 +145,7 @@ describe("beacon endpoint", () => {
 		expect(response.status).toBe(200);
 
 		// Verify PostHog was called with X-Real-IP data
-		expect(posthog.capture).toHaveBeenCalledWith({
+		expect(posthog!.capture).toHaveBeenCalledWith({
 			distinctId: beaconData.uuid,
 			event: "self_hosted_installation_beacon",
 			properties: {
