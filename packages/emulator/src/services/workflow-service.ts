@@ -358,9 +358,18 @@ export function startStalledWorkflowRecovery(
 					 WHERE execution_id = ? AND status = 'running'`,
 				).run(execution.id);
 
-				const input = execution.input ? JSON.parse(execution.input) : null;
+				let input: unknown = null;
+				if (execution.input) {
+					try {
+						input = JSON.parse(execution.input);
+					} catch {
+						// Skip this execution if its input payload is malformed
+						continue;
+					}
+				}
+
 				try {
-					await fetch(workerUrl, {
+					const response = await fetch(workerUrl, {
 						method: "POST",
 						headers: {
 							"Content-Type": "application/json",
@@ -371,17 +380,25 @@ export function startStalledWorkflowRecovery(
 						body: JSON.stringify(input),
 					});
 
-					// Only update started_at after successful dispatch
-					const now = Math.floor(Date.now() / 1000);
-					db.prepare(
-						`UPDATE workflow_executions SET started_at = ? WHERE id = ?`,
-					).run(now, execution.id);
-				} catch {
+					if (response.ok) {
+						// Only update started_at after successful dispatch
+						const now = Math.floor(Date.now() / 1000);
+						db.prepare(
+							`UPDATE workflow_executions SET started_at = ? WHERE id = ?`,
+						).run(now, execution.id);
+					}
+				} catch (error) {
 					// Dispatch failed - leave started_at unchanged so recovery retries sooner
+					console.warn(
+						"Failed to dispatch stalled workflow for recovery",
+						{ executionId: execution.id, error },
+					);
 				}
 			}
-		} catch {
-			// Ignore errors in recovery polling
+		} catch (error) {
+			console.warn("Error during stalled workflow recovery polling", {
+				error,
+			});
 		}
 	}, intervalMs);
 }

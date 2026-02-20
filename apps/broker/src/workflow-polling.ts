@@ -111,31 +111,37 @@ async function recoverStalledWorkflows(): Promise<void> {
 				startedAt: execution.startedAt,
 			});
 
-			// Reset any RUNNING steps back to PENDING so they can re-execute
-			await db
-				.update(tables.workflowStepExecution)
-				.set({ status: WorkflowStepExecutionStatus.PENDING, errorMessage: null })
-				.where(
-					and(
-						eq(
-							tables.workflowStepExecution.workflowExecutionId,
-							execution.id,
+			// Perform step and execution resets atomically
+			await db.transaction(async (tx) => {
+				// Reset any RUNNING steps back to PENDING so they can re-execute
+				await tx
+					.update(tables.workflowStepExecution)
+					.set({
+						status: WorkflowStepExecutionStatus.PENDING,
+						errorMessage: null,
+					})
+					.where(
+						and(
+							eq(
+								tables.workflowStepExecution.workflowExecutionId,
+								execution.id,
+							),
+							eq(
+								tables.workflowStepExecution.status,
+								WorkflowStepExecutionStatus.RUNNING,
+							),
 						),
-						eq(
-							tables.workflowStepExecution.status,
-							WorkflowStepExecutionStatus.RUNNING,
-						),
-					),
-				);
+					);
 
-			// Reset the execution to PENDING so the poller picks it up
-			await db
-				.update(tables.workflowExecution)
-				.set({
-					status: WorkflowExecutionStatus.PENDING,
-					startedAt: null,
-				})
-				.where(eq(tables.workflowExecution.id, execution.id));
+				// Reset the execution to PENDING so the poller picks it up
+				await tx
+					.update(tables.workflowExecution)
+					.set({
+						status: WorkflowExecutionStatus.PENDING,
+						startedAt: null,
+					})
+					.where(eq(tables.workflowExecution.id, execution.id));
+			});
 		}
 	} catch (error) {
 		logger.error("Error recovering stalled workflows", {
