@@ -69,26 +69,28 @@ describe("fs-simple build", () => {
 
 		expect(response.status).toBe(200);
 		const text = await response.text();
-		expect(text).toBe("FS Test Worker");
+		expect(text).toContain("FS Storage Worker");
+		expect(text).toContain("PUT a file");
 	}, 120000);
 
-	test("puts and gets a file", async () => {
-		// Put a file
-		const putResponse = await fetch(`${ctx.testConfig.deploymentBaseUrl}/put`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				key: "test-file.txt",
-				value: "hello-fs",
-				contentType: "text/plain",
-			}),
-		});
+	test("puts and gets a .txt file", async () => {
+		const putResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/put`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					key: "test-file.txt",
+					value: "hello-fs",
+					contentType: "text/plain",
+				}),
+			},
+		);
 
 		expect(putResponse.status).toBe(200);
 		const putData = await putResponse.json();
 		expect(putData.success).toBe(true);
 
-		// Get the file
 		const getResponse = await fetch(
 			`${ctx.testConfig.deploymentBaseUrl}/get?key=test-file.txt`,
 		);
@@ -97,6 +99,140 @@ describe("fs-simple build", () => {
 		expect(getResponse.headers.get("Content-Type")).toContain("text/plain");
 		const body = await getResponse.text();
 		expect(body).toBe("hello-fs");
+	}, 30000);
+
+	test("puts and gets a .html file", async () => {
+		const html = "<html><body><h1>Hello</h1></body></html>";
+		const putResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/put`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					key: "page.html",
+					value: html,
+					contentType: "text/html",
+				}),
+			},
+		);
+
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/get?key=page.html`,
+		);
+
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain("text/html");
+		expect(await getResponse.text()).toBe(html);
+	}, 30000);
+
+	test("puts and gets a .json file", async () => {
+		const json = '{"name": "ploy", "version": 1}';
+		const putResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/put`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					key: "data.json",
+					value: json,
+					contentType: "application/json",
+				}),
+			},
+		);
+
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/get?key=data.json`,
+		);
+
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain(
+			"application/json",
+		);
+		expect(await getResponse.text()).toBe(json);
+	}, 30000);
+
+	test("puts and gets a .png file (base64)", async () => {
+		const base64Png =
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+		const putResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/put`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					key: "image.png",
+					value: base64Png,
+					contentType: "image/png",
+				}),
+			},
+		);
+
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/get?key=image.png`,
+		);
+
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain("image/png");
+		expect(await getResponse.text()).toBe(base64Png);
+	}, 30000);
+
+	test("puts and gets a .md file", async () => {
+		const md = "# README\n\nThis is markdown.";
+		const putResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/put`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					key: "readme.md",
+					value: md,
+					contentType: "text/markdown",
+				}),
+			},
+		);
+
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/get?key=readme.md`,
+		);
+
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain(
+			"text/markdown",
+		);
+		expect(await getResponse.text()).toBe(md);
+	}, 30000);
+
+	test("puts and gets extensionless file", async () => {
+		const putResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/put`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					key: "LICENSE",
+					value: "MIT License",
+					contentType: "text/plain",
+				}),
+			},
+		);
+
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/get?key=LICENSE`,
+		);
+
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain("text/plain");
+		expect(await getResponse.text()).toBe("MIT License");
 	}, 30000);
 
 	test("returns 404 for missing file", async () => {
@@ -108,7 +244,6 @@ describe("fs-simple build", () => {
 	}, 30000);
 
 	test("deletes a file and verifies removal", async () => {
-		// Put a file first
 		await fetch(`${ctx.testConfig.deploymentBaseUrl}/put`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -119,7 +254,6 @@ describe("fs-simple build", () => {
 			}),
 		});
 
-		// Delete it
 		const deleteResponse = await fetch(
 			`${ctx.testConfig.deploymentBaseUrl}/delete`,
 			{
@@ -133,7 +267,6 @@ describe("fs-simple build", () => {
 		const deleteData = await deleteResponse.json();
 		expect(deleteData.success).toBe(true);
 
-		// Verify it's gone
 		const getResponse = await fetch(
 			`${ctx.testConfig.deploymentBaseUrl}/get?key=delete-me.txt`,
 		);
@@ -141,8 +274,7 @@ describe("fs-simple build", () => {
 		expect(getResponse.status).toBe(404);
 	}, 30000);
 
-	test("lists files", async () => {
-		// Put some files
+	test("lists files with prefix filter", async () => {
 		await fetch(`${ctx.testConfig.deploymentBaseUrl}/put`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -163,7 +295,6 @@ describe("fs-simple build", () => {
 			}),
 		});
 
-		// List with prefix
 		const listResponse = await fetch(
 			`${ctx.testConfig.deploymentBaseUrl}/list?prefix=list-test/`,
 		);

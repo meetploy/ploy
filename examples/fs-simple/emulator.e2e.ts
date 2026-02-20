@@ -102,12 +102,15 @@ describe("fs-simple emulator", () => {
 		stopEmulator();
 	});
 
-	test("returns worker info on root endpoint", async () => {
+	test("returns usage info on root endpoint", async () => {
 		const response = await fetch(EMULATOR_URL);
 		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toContain("text/plain");
 
 		const text = await response.text();
-		expect(text).toBe("FS Test Worker");
+		expect(text).toContain("FS Storage Worker");
+		expect(text).toContain("PUT a file");
+		expect(text).toContain("GET a file");
 	});
 
 	test("put a file and get it back", async () => {
@@ -258,5 +261,246 @@ describe("fs-simple emulator", () => {
 
 		const body = await response.text();
 		expect(body).toBe("2");
+	});
+
+	test("put and get .txt file", async () => {
+		const putResponse = await fetch(`${EMULATOR_URL}/put`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "hello.txt",
+				value: "Hello, world!",
+				contentType: "text/plain",
+			}),
+		});
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(`${EMULATOR_URL}/get?key=hello.txt`);
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain("text/plain");
+		expect(await getResponse.text()).toBe("Hello, world!");
+	});
+
+	test("put and get .html file", async () => {
+		const html = "<html><body><h1>Hello</h1></body></html>";
+		const putResponse = await fetch(`${EMULATOR_URL}/put`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "page.html",
+				value: html,
+				contentType: "text/html",
+			}),
+		});
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(`${EMULATOR_URL}/get?key=page.html`);
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain("text/html");
+		expect(await getResponse.text()).toBe(html);
+	});
+
+	test("put and get .json file", async () => {
+		const json = '{"name": "ploy", "version": 1}';
+		const putResponse = await fetch(`${EMULATOR_URL}/put`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "data.json",
+				value: json,
+				contentType: "application/json",
+			}),
+		});
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(`${EMULATOR_URL}/get?key=data.json`);
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain(
+			"application/json",
+		);
+		expect(await getResponse.text()).toBe(json);
+	});
+
+	test("put and get .css file", async () => {
+		const css = "body { color: red; }";
+		const putResponse = await fetch(`${EMULATOR_URL}/put`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "styles.css",
+				value: css,
+				contentType: "text/css",
+			}),
+		});
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(`${EMULATOR_URL}/get?key=styles.css`);
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain("text/css");
+		expect(await getResponse.text()).toBe(css);
+	});
+
+	test("put and get .js file", async () => {
+		const js = 'console.log("hello");';
+		const putResponse = await fetch(`${EMULATOR_URL}/put`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "script.js",
+				value: js,
+				contentType: "application/javascript",
+			}),
+		});
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(`${EMULATOR_URL}/get?key=script.js`);
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain(
+			"application/javascript",
+		);
+		expect(await getResponse.text()).toBe(js);
+	});
+
+	test("put and get .xml file", async () => {
+		const xml = '<?xml version="1.0"?><root><item>test</item></root>';
+		const putResponse = await fetch(`${EMULATOR_URL}/put`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "data.xml",
+				value: xml,
+				contentType: "application/xml",
+			}),
+		});
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(`${EMULATOR_URL}/get?key=data.xml`);
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain(
+			"application/xml",
+		);
+		expect(await getResponse.text()).toBe(xml);
+	});
+
+	test("put and get .svg file", async () => {
+		const svg =
+			'<svg xmlns="http://www.w3.org/2000/svg"><circle r="10"/></svg>';
+		const putResponse = await fetch(`${EMULATOR_URL}/put`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "icon.svg",
+				value: svg,
+				contentType: "image/svg+xml",
+			}),
+		});
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(`${EMULATOR_URL}/get?key=icon.svg`);
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain(
+			"image/svg+xml",
+		);
+		expect(await getResponse.text()).toBe(svg);
+	});
+
+	test("put and get .png file (base64)", async () => {
+		// 1x1 red pixel PNG in base64
+		const base64Png =
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+		const putResponse = await fetch(`${EMULATOR_URL}/put`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "image.png",
+				value: base64Png,
+				contentType: "image/png",
+			}),
+		});
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(`${EMULATOR_URL}/get?key=image.png`);
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain("image/png");
+		expect(await getResponse.text()).toBe(base64Png);
+	});
+
+	test("put and get extensionless file", async () => {
+		const putResponse = await fetch(`${EMULATOR_URL}/put`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "LICENSE",
+				value: "MIT License",
+				contentType: "text/plain",
+			}),
+		});
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(`${EMULATOR_URL}/get?key=LICENSE`);
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain("text/plain");
+		expect(await getResponse.text()).toBe("MIT License");
+	});
+
+	test("put and get .csv file", async () => {
+		const csv = "name,age\nAlice,30\nBob,25";
+		const putResponse = await fetch(`${EMULATOR_URL}/put`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "data.csv",
+				value: csv,
+				contentType: "text/csv",
+			}),
+		});
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(`${EMULATOR_URL}/get?key=data.csv`);
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain("text/csv");
+		expect(await getResponse.text()).toBe(csv);
+	});
+
+	test("put and get .yaml file", async () => {
+		const yaml = "name: ploy\nversion: 1";
+		const putResponse = await fetch(`${EMULATOR_URL}/put`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "config.yaml",
+				value: yaml,
+				contentType: "text/yaml",
+			}),
+		});
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(
+			`${EMULATOR_URL}/get?key=config.yaml`,
+		);
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain("text/yaml");
+		expect(await getResponse.text()).toBe(yaml);
+	});
+
+	test("put file without contentType defaults to octet-stream", async () => {
+		const putResponse = await fetch(`${EMULATOR_URL}/put`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				key: "mystery-file",
+				value: "some bytes",
+			}),
+		});
+		expect(putResponse.status).toBe(200);
+
+		const getResponse = await fetch(
+			`${EMULATOR_URL}/get?key=mystery-file`,
+		);
+		expect(getResponse.status).toBe(200);
+		expect(getResponse.headers.get("Content-Type")).toContain(
+			"application/octet-stream",
+		);
+		expect(await getResponse.text()).toBe("some bytes");
 	});
 });
