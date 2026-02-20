@@ -227,9 +227,8 @@ export class EmulatorServer {
 
 			this.workerdProcess.stdout?.on("data", (data: Buffer) => {
 				const output = data.toString();
-				if (this.options.verbose) {
-					process.stdout.write(output);
-				}
+				// Always forward stdout (includes worker console.log output)
+				logger.log(`[workerd stdout] ${output.trim()}`);
 
 				if (
 					!started &&
