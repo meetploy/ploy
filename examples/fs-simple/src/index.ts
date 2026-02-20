@@ -71,37 +71,37 @@ export default {
 
 ## PUT a file
 
-  curl -X POST http://localhost:3000/put \\
+  curl -X POST http://localhost:8787/put \\
     -H "Content-Type: application/json" \\
     -d '{"key": "hello.txt", "value": "Hello, world!", "contentType": "text/plain"}'
 
-  curl -X POST http://localhost:3000/put \\
+  curl -X POST http://localhost:8787/put \\
     -H "Content-Type: application/json" \\
     -d '{"key": "page.html", "value": "<html><body><h1>Hello</h1></body></html>", "contentType": "text/html"}'
 
-  curl -X POST http://localhost:3000/put \\
+  curl -X POST http://localhost:8787/put \\
     -H "Content-Type: application/json" \\
     -d '{"key": "data.json", "value": "{\\"name\\": \\"ploy\\", \\"version\\": 1}", "contentType": "application/json"}'
 
-  curl -X POST http://localhost:3000/put \\
+  curl -X POST http://localhost:8787/put \\
     -H "Content-Type: application/json" \\
     -d '{"key": "image.png", "value": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==", "contentType": "image/png"}'
 
 ## GET a file
 
-  curl http://localhost:3000/get?key=hello.txt
-  curl http://localhost:3000/get?key=page.html
-  curl http://localhost:3000/get?key=data.json
-  curl http://localhost:3000/get?key=image.png -o downloaded.png
+  curl http://localhost:8787/get?key=hello.txt
+  curl http://localhost:8787/get?key=page.html
+  curl http://localhost:8787/get?key=data.json
+  curl http://localhost:8787/get?key=image.png -o downloaded.png
 
 ## LIST all files
 
-  curl http://localhost:3000/list
-  curl http://localhost:3000/list?prefix=docs/
+  curl http://localhost:8787/list
+  curl http://localhost:8787/list?prefix=docs/
 
 ## DELETE a file
 
-  curl -X POST http://localhost:3000/delete \\
+  curl -X POST http://localhost:8787/delete \\
     -H "Content-Type: application/json" \\
     -d '{"key": "hello.txt"}'
 `;
