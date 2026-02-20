@@ -1033,7 +1033,6 @@ export default {
 				modules,
 
 				env: {
-					...environmentVariables,
 					// Inject AI bindings only if ai: true in ploy.yaml
 					...(hasAI
 						? {
@@ -1041,7 +1040,11 @@ export default {
 								AI_TOKEN: await createToken(projectId, deploymentId),
 							}
 						: {}),
-					// No need to inject DB - it's handled by the wrapper
+					// Environment variables are injected under env.vars
+					...(environmentVariables &&
+					Object.keys(environmentVariables).length > 0
+						? { vars: environmentVariables }
+						: {}),
 				},
 
 				// Outbound worker handles AI routing and internet access
