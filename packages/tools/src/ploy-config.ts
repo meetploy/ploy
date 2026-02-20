@@ -27,6 +27,7 @@ export interface PloyConfig {
 	base?: string;
 	monorepo?: boolean;
 	ai?: boolean;
+	env?: Record<string, string>;
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
 	cache?: Record<string, string>;
@@ -213,6 +214,26 @@ export function validatePloyConfig(
 	validatedConfig.base = validateRelativePath(config.base, "base", configFile);
 	validatedConfig.main = validateRelativePath(config.main, "main", configFile);
 
+	// Validate env configuration
+	if (config.env !== undefined) {
+		if (typeof config.env !== "object" || config.env === null) {
+			throw new Error(`'env' in ${configFile} must be a map of KEY: value`);
+		}
+		for (const [key, value] of Object.entries(config.env)) {
+			if (!BINDING_NAME_REGEX.test(key)) {
+				throw new Error(
+					`Invalid env key '${key}' in ${configFile}. ` +
+						`Env keys must be uppercase with underscores (e.g., FOO, MY_VAR)`,
+				);
+			}
+			if (typeof value !== "string") {
+				throw new Error(
+					`Env key '${key}' in ${configFile} must have a string value`,
+				);
+			}
+		}
+	}
+
 	// Validate binding configurations
 	validateBindings(config.db, "db", configFile);
 	validateBindings(config.queue, "queue", configFile);
@@ -377,6 +398,7 @@ export function readAndValidatePloyConfigSync(
  */
 export function hasBindings(config: PloyConfig): boolean {
 	return !!(
+		config.env ??
 		config.db ??
 		config.queue ??
 		config.cache ??
@@ -386,6 +408,82 @@ export function hasBindings(config: PloyConfig): boolean {
 		config.ai ??
 		config.auth
 	);
+}
+
+/**
+ * Parses a .env file and returns a map of key-value pairs.
+ * Supports basic KEY=value format, quoted values, and comments.
+ */
+export function parseDotEnv(content: string): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const line of content.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed || trimmed.startsWith("#")) {
+			continue;
+		}
+		const eqIndex = trimmed.indexOf("=");
+		if (eqIndex === -1) {
+			continue;
+		}
+		const key = trimmed.slice(0, eqIndex).trim();
+		let value = trimmed.slice(eqIndex + 1).trim();
+		// Strip surrounding quotes
+		if (
+			(value.startsWith('"') && value.endsWith('"')) ||
+			(value.startsWith("'") && value.endsWith("'"))
+		) {
+			value = value.slice(1, -1);
+		}
+		result[key] = value;
+	}
+	return result;
+}
+
+/**
+ * Loads a .env file from the given directory.
+ * Returns an empty record if the file doesn't exist.
+ */
+export function loadDotEnvSync(projectDir: string): Record<string, string> {
+	const envPath = join(projectDir, ".env");
+	if (!existsSync(envPath)) {
+		return {};
+	}
+	const content = readFileSync(envPath, "utf-8");
+	return parseDotEnv(content);
+}
+
+/**
+ * Resolves env vars from ploy.yaml config.
+ *
+ * For each entry in config.env:
+ * - If the value starts with '$', it's a reference to the parent environment
+ *   or .env file. The variable name after '$' is looked up in the .env file
+ *   first, then in process.env.
+ * - Otherwise, the value is used as-is (hardcoded).
+ *
+ * @param configEnv The env section from ploy.yaml
+ * @param dotEnv Variables loaded from .env file
+ * @param processEnv Variables from the parent process environment
+ * @returns Resolved key-value pairs for env.vars
+ */
+export function resolveEnvVars(
+	configEnv: Record<string, string>,
+	dotEnv: Record<string, string>,
+	processEnv: Record<string, string | undefined>,
+): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const [key, value] of Object.entries(configEnv)) {
+		if (value.startsWith("$")) {
+			const refName = value.slice(1);
+			const resolved = dotEnv[refName] ?? processEnv[refName];
+			if (resolved !== undefined) {
+				result[key] = resolved;
+			}
+		} else {
+			result[key] = value;
+		}
+	}
+	return result;
 }
 
 /**
