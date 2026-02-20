@@ -43,7 +43,9 @@ export default function HomePage() {
 
 		fetchStatus();
 		const interval = setInterval(fetchStatus, 1000);
-		return () => clearInterval(interval);
+		return () => {
+			clearInterval(interval);
+		};
 	}, []);
 
 	async function sendTestMessage() {
@@ -215,7 +217,9 @@ export default function HomePage() {
 					<input
 						type="text"
 						value={customAction}
-						onChange={(e) => setCustomAction(e.target.value)}
+						onChange={(e) => {
+							setCustomAction(e.target.value);
+						}}
 						className="input"
 						style={{ width: "200px" }}
 					/>
@@ -224,7 +228,9 @@ export default function HomePage() {
 					<label>Data (JSON):</label>
 					<textarea
 						value={customData}
-						onChange={(e) => setCustomData(e.target.value)}
+						onChange={(e) => {
+							setCustomData(e.target.value);
+						}}
 						className="input"
 						style={{ width: "300px", height: "60px" }}
 					/>

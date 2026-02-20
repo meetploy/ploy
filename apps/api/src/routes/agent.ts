@@ -216,7 +216,7 @@ agent.openapi(chatRoute, async (c) => {
 	// Build conversation messages
 	const messages = [
 		...conversationHistory.map((msg) => ({
-			role: msg.role as "user" | "assistant",
+			role: msg.role,
 			content: msg.content,
 		})),
 		{ role: "user" as const, content: message },
@@ -360,7 +360,7 @@ agent.openapi(streamChatRoute, async (c) => {
 		// Build conversation messages
 		const messages = [
 			...conversationHistory.map((msg) => ({
-				role: msg.role as "user" | "assistant",
+				role: msg.role,
 				content: msg.content,
 			})),
 			{ role: "user" as const, content: message },

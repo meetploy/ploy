@@ -169,11 +169,7 @@ export function createAuthHandlers(db: Database.Database) {
 	// Signup handler
 	const signupHandler = async (c: Context) => {
 		try {
-			const body = (await c.req.json()) as {
-				email: string;
-				password: string;
-				metadata?: Record<string, unknown>;
-			};
+			const body = await c.req.json();
 			const { email, password, metadata } = body;
 
 			// Validate email
@@ -249,10 +245,7 @@ export function createAuthHandlers(db: Database.Database) {
 	// Signin handler
 	const signinHandler = async (c: Context) => {
 		try {
-			const body = (await c.req.json()) as {
-				email: string;
-				password: string;
-			};
+			const body = await c.req.json();
 			const { email, password } = body;
 
 			// Find user

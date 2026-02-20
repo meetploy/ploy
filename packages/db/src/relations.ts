@@ -37,6 +37,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.workflow.organizationId,
 		}),
+		states: r.many.state({
+			from: r.organization.id,
+			to: r.state.organizationId,
+		}),
 		domains: r.many.organizationDomain({
 			from: r.organization.id,
 			to: r.organizationDomain.organizationId,
@@ -96,6 +100,10 @@ export const relations = defineRelations(schema, (r) => ({
 		cacheBindings: r.many.projectCacheBinding({
 			from: r.project.id,
 			to: r.projectCacheBinding.projectId,
+		}),
+		stateBindings: r.many.projectStateBinding({
+			from: r.project.id,
+			to: r.projectStateBinding.projectId,
 		}),
 		authBinding: r.one.projectAuthBinding({
 			from: r.project.id,
@@ -352,6 +360,26 @@ export const relations = defineRelations(schema, (r) => ({
 		cache: r.one.cache({
 			from: r.projectCacheBinding.cacheId,
 			to: r.cache.id,
+		}),
+	},
+	state: {
+		organization: r.one.organization({
+			from: r.state.organizationId,
+			to: r.organization.id,
+		}),
+		bindings: r.many.projectStateBinding({
+			from: r.state.id,
+			to: r.projectStateBinding.stateId,
+		}),
+	},
+	projectStateBinding: {
+		project: r.one.project({
+			from: r.projectStateBinding.projectId,
+			to: r.project.id,
+		}),
+		state: r.one.state({
+			from: r.projectStateBinding.stateId,
+			to: r.state.id,
 		}),
 	},
 	projectAuthBinding: {

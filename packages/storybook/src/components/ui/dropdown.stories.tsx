@@ -73,7 +73,9 @@ const userMenuItems: DropdownItem[] = [
 		label: "Log out",
 		icon: LogOut,
 		variant: "destructive",
-		onClick: () => alert("Logging out..."),
+		onClick: () => {
+			alert("Logging out...");
+		},
 	},
 ];
 
@@ -96,14 +98,18 @@ function OrganizationSwitcherStory() {
 			label: org.name,
 			icon: Building2,
 			selected: org.id === selectedOrgId,
-			onClick: () => setSelectedOrgId(org.id),
+			onClick: () => {
+				setSelectedOrgId(org.id);
+			},
 		})),
 		{ type: "separator" },
 		{
 			type: "item",
 			label: "New Organization",
 			icon: Plus,
-			onClick: () => alert("Create new org"),
+			onClick: () => {
+				alert("Create new org");
+			},
 		},
 	];
 

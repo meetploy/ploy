@@ -85,6 +85,14 @@ function generateEnvType(config: PloyConfig): string {
 		}
 	}
 
+	// Add state bindings
+	if (config.state) {
+		imports.push("StateBinding");
+		for (const bindingName of Object.keys(config.state)) {
+			properties.push(`\t${bindingName}: StateBinding;`);
+		}
+	}
+
 	// Add workflow bindings
 	if (config.workflow) {
 		imports.push("WorkflowBinding");
@@ -151,7 +159,12 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 
 	// Check if there are any bindings to generate
 	const hasBindings =
-		config.ai || config.db || config.queue || config.cache || config.workflow;
+		config.ai ||
+		config.db ||
+		config.queue ||
+		config.cache ||
+		config.state ||
+		config.workflow;
 
 	if (!hasBindings) {
 		console.log("No bindings found in ploy.yaml. Generating empty Env.");

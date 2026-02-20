@@ -6,6 +6,7 @@ import { build, type BuildOptions, type Plugin } from "esbuild";
 import { CACHE_RUNTIME_CODE } from "@/runtime/cache-runtime.js";
 import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
 import { QUEUE_RUNTIME_CODE } from "@/runtime/queue-runtime.js";
+import { STATE_RUNTIME_CODE } from "@/runtime/state-runtime.js";
 import { WORKFLOW_RUNTIME_CODE } from "@/runtime/workflow-runtime.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
@@ -96,6 +97,15 @@ function generateWrapperCode(
 		for (const [bindingName, cacheName] of Object.entries(config.cache)) {
 			bindings.push(
 				`  ${bindingName}: initializeCache("${cacheName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.state) {
+		imports.push('import { initializeState } from "__ploy_state_runtime__";');
+		for (const [bindingName, stateName] of Object.entries(config.state)) {
+			bindings.push(
+				`  ${bindingName}: initializeState("${stateName}", "${mockServiceUrl}"),`,
 			);
 		}
 	}
@@ -224,6 +234,11 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 				namespace: "ploy-runtime",
 			}));
 
+			build.onResolve({ filter: /^__ploy_state_runtime__$/ }, () => ({
+				path: "__ploy_state_runtime__",
+				namespace: "ploy-runtime",
+			}));
+
 			build.onResolve({ filter: /^__ploy_workflow_runtime__$/ }, () => ({
 				path: "__ploy_workflow_runtime__",
 				namespace: "ploy-runtime",
@@ -250,6 +265,14 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 				{ filter: /^__ploy_cache_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
 					contents: CACHE_RUNTIME_CODE,
+					loader: "ts",
+				}),
+			);
+
+			build.onLoad(
+				{ filter: /^__ploy_state_runtime__$/, namespace: "ploy-runtime" },
+				() => ({
+					contents: STATE_RUNTIME_CODE,
 					loader: "ts",
 				}),
 			);

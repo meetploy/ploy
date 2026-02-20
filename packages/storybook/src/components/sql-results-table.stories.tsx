@@ -90,8 +90,12 @@ export const UsersTable: Story = {
 			rows_read: 5,
 			rows_written: 0,
 		},
-		onExportCsv: () => alert("Export CSV clicked"),
-		onExportJson: () => alert("Export JSON clicked"),
+		onExportCsv: () => {
+			alert("Export CSV clicked");
+		},
+		onExportJson: () => {
+			alert("Export JSON clicked");
+		},
 	},
 };
 

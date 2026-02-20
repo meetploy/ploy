@@ -14,7 +14,6 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-import type { TemplateType } from "@/lib/templates.js";
 import type { ServerTypes } from "@/vars.js";
 
 export const github = new OpenAPIHono<ServerTypes>();
@@ -241,9 +240,7 @@ github.openapi(createGithubRepository, async (c) => {
 		// Push template files if a template is specified
 		if (validatedData.template && isValidTemplate(validatedData.template)) {
 			try {
-				const templateFiles = getTemplateFiles(
-					validatedData.template as TemplateType,
-				);
+				const templateFiles = getTemplateFiles(validatedData.template);
 
 				logger.info("Pushing template files to repository", {
 					repository: repo.full_name,

@@ -46,5 +46,8 @@ export type {
 // Cache types
 export type { CacheBinding } from "./cache.js";
 
+// State types
+export type { StateBinding } from "./state.js";
+
 // Auth types
 export type { PloyAuth, PloyUser } from "./auth.js";

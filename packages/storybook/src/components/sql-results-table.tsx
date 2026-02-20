@@ -337,7 +337,9 @@ export function SqlResultsTable({
 							type="text"
 							placeholder="Search results..."
 							value={searchQuery}
-							onChange={(e) => setSearchQuery(e.target.value)}
+							onChange={(e) => {
+								setSearchQuery(e.target.value);
+							}}
 							className="pl-9 pr-4 py-2 rounded-lg text-sm bg-gray-100 dark:bg-white/[0.06] border border-transparent focus:bg-white dark:focus:bg-black focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none transition-all w-full sm:w-64 dark:text-white text-gray-900 placeholder-gray-500"
 						/>
 					</div>
@@ -387,7 +389,9 @@ export function SqlResultsTable({
 								<th
 									key={col.key}
 									className="p-4 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 cursor-pointer hover:text-blue-500 dark:hover:text-blue-400 transition-colors select-none group"
-									onClick={() => handleSort(col.key)}
+									onClick={() => {
+										handleSort(col.key);
+									}}
 								>
 									<div className="flex items-center gap-1">
 										{col.label}
@@ -435,7 +439,9 @@ export function SqlResultsTable({
 										<input
 											type="checkbox"
 											checked={selectedRows.has(idx)}
-											onChange={() => toggleRow(idx)}
+											onChange={() => {
+												toggleRow(idx);
+											}}
 											className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 bg-transparent"
 										/>
 									</td>
@@ -512,11 +518,11 @@ export function SqlResultsTable({
 				{isServerPaginated && serverTotalPages > 1 && (
 					<div className="flex items-center gap-2">
 						<button
-							onClick={() =>
+							onClick={() => {
 								serverPagination.onPageChange(
 									Math.max(0, serverPagination.offset - serverPagination.limit),
-								)
-							}
+								);
+							}}
 							disabled={serverCurrentPage === 1}
 							className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/[0.06] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
 						>
@@ -538,11 +544,11 @@ export function SqlResultsTable({
 								return (
 									<button
 										key={page}
-										onClick={() =>
+										onClick={() => {
 											serverPagination.onPageChange(
 												(page - 1) * serverPagination.limit,
-											)
-										}
+											);
+										}}
 										className={cn(
 											"px-2.5 py-1 rounded-lg font-medium transition-colors",
 											serverCurrentPage === page
@@ -557,11 +563,11 @@ export function SqlResultsTable({
 						</div>
 
 						<button
-							onClick={() =>
+							onClick={() => {
 								serverPagination.onPageChange(
 									serverPagination.offset + serverPagination.limit,
-								)
-							}
+								);
+							}}
 							disabled={serverCurrentPage === serverTotalPages}
 							className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/[0.06] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
 						>
@@ -574,7 +580,9 @@ export function SqlResultsTable({
 				{!isServerPaginated && totalPages > 1 && (
 					<div className="flex items-center gap-2">
 						<button
-							onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+							onClick={() => {
+								setCurrentPage((p) => Math.max(1, p - 1));
+							}}
 							disabled={currentPage === 1}
 							className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/[0.06] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
 						>
@@ -597,7 +605,9 @@ export function SqlResultsTable({
 								return (
 									<button
 										key={page}
-										onClick={() => setCurrentPage(page)}
+										onClick={() => {
+											setCurrentPage(page);
+										}}
 										className={cn(
 											"px-2.5 py-1 rounded-lg font-medium transition-colors",
 											currentPage === page
@@ -612,7 +622,9 @@ export function SqlResultsTable({
 						</div>
 
 						<button
-							onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+							onClick={() => {
+								setCurrentPage((p) => Math.min(totalPages, p + 1));
+							}}
 							disabled={currentPage === totalPages}
 							className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/[0.06] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
 						>

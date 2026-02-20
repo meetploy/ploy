@@ -18,7 +18,12 @@ export default function GlobalError({
 		<html lang="en">
 			<body>
 				<h2>Something went wrong!</h2>
-				<button type="button" onClick={() => reset()}>
+				<button
+					type="button"
+					onClick={() => {
+						reset();
+					}}
+				>
 					Try again
 				</button>
 			</body>

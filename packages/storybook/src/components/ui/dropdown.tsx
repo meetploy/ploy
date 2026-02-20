@@ -264,7 +264,9 @@ export function Dropdown({
 					key={`item-${index}`}
 					className={cn(itemStyles, isDestructive && destructiveItemStyles)}
 					disabled={item.type === "item" ? item.disabled : item.disabled}
-					onSelect={() => handleItemClick(item)}
+					onSelect={() => {
+						handleItemClick(item);
+					}}
 				>
 					{content}
 				</DropdownMenuPrimitive.Item>

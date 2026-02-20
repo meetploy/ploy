@@ -65,6 +65,7 @@ export function createDashboardRoutes(
 			db: config.db,
 			queue: config.queue,
 			cache: config.cache,
+			state: config.state,
 			workflow: config.workflow,
 			auth: config.auth,
 		});
@@ -300,12 +301,7 @@ export function createDashboardRoutes(
 
 		app.patch("/api/auth/settings", async (c) => {
 			try {
-				const body = (await c.req.json()) as {
-					sessionTokenExpiry?: number;
-					allowSignups?: boolean;
-					requireEmailVerification?: boolean;
-					requireName?: boolean;
-				};
+				const body = await c.req.json();
 
 				const db = dbManager.emulatorDb;
 
@@ -679,6 +675,64 @@ export function createDashboardRoutes(
 					expiresAt: new Date(e.expires_at * 1000).toISOString(),
 				})),
 				total,
+				limit,
+				offset,
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// State API routes
+	app.get("/api/state/:binding/entries", (c) => {
+		const binding = c.req.param("binding");
+		const stateName = config.state?.[binding];
+		const limit = parseInt(c.req.query("limit") || "20", 10);
+		const offset = parseInt(c.req.query("offset") || "0", 10);
+		const search = c.req.query("search") || "";
+
+		if (!stateName) {
+			return c.json({ error: "State binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+			const fetchLimit = limit + 1;
+
+			const entries = search
+				? (db
+						.prepare(
+							`SELECT key, value
+						 FROM state_entries
+						 WHERE state_name = ? AND key LIKE ?
+						 ORDER BY key ASC
+						 LIMIT ? OFFSET ?`,
+						)
+						.all(stateName, `%${search}%`, fetchLimit, offset) as Array<{
+						key: string;
+						value: string;
+					}>)
+				: (db
+						.prepare(
+							`SELECT key, value
+					 FROM state_entries
+					 WHERE state_name = ?
+					 ORDER BY key ASC
+					 LIMIT ? OFFSET ?`,
+						)
+						.all(stateName, fetchLimit, offset) as Array<{
+						key: string;
+						value: string;
+					}>);
+
+			const hasMore = entries.length > limit;
+
+			return c.json({
+				entries: entries.slice(0, limit),
+				hasMore,
 				limit,
 				offset,
 			});

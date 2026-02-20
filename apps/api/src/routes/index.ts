@@ -22,6 +22,7 @@ import organization from "./organization.js";
 import projects from "./projects.js";
 import queueRoutes from "./queues.js";
 import { repositories } from "./repositories.js";
+import stateRoutes from "./state.js";
 import { user } from "./user.js";
 import workflowRoutes from "./workflows.js";
 
@@ -62,7 +63,8 @@ routes.use("/*", async (c, next) => {
 					image: user.image,
 				});
 				c.set("session", session);
-				return await next();
+				await next();
+				return;
 			}
 		}
 	}
@@ -77,7 +79,8 @@ routes.use("/*", async (c, next) => {
 	c.set("user", session.user);
 	c.set("session", session.session);
 
-	return await next();
+	await next();
+	return undefined;
 });
 
 routes.route("/user", user);
@@ -94,8 +97,10 @@ routes.route("/billing", billing);
 routes.route("/projects", dbRoutes);
 routes.route("/projects", queueRoutes);
 routes.route("/projects", workflowRoutes);
+routes.route("/projects", stateRoutes);
 routes.route("/projects", analyticsRoutes);
 routes.route("/orgs", dbRoutes);
+routes.route("/orgs", stateRoutes);
 routes.route("/orgs", organizationDomains);
 routes.route("/orgs", dnsRecords);
 routes.route("/orgs", backupRoutes);

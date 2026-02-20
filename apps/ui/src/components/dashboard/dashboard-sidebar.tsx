@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import {
+	Archive,
 	BarChart3,
 	ChevronUp,
 	ComputerIcon,
@@ -110,6 +111,11 @@ const PROJECT_NAVIGATION = [
 		icon: ListChecks,
 	},
 	{
+		href: "state",
+		label: "State",
+		icon: Archive,
+	},
+	{
 		href: "workflows",
 		label: "Workflows",
 		icon: GitBranchPlus,
@@ -171,6 +177,11 @@ const ORGANIZATION_NAVIGATION = [
 		href: "queues",
 		label: "Queues",
 		icon: ListChecks,
+	},
+	{
+		href: "state",
+		label: "State",
+		icon: Archive,
 	},
 	{
 		href: "workflows",

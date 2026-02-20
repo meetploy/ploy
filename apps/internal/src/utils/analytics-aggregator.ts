@@ -388,7 +388,7 @@ export async function stopAnalyticsAggregator(): Promise<void> {
 		await new Promise<void>((resolve) => {
 			setTimeout(resolve, 1000);
 		});
-		return await waitForAggregation();
+		await waitForAggregation();
 	};
 	await waitForAggregation();
 

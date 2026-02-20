@@ -12,6 +12,7 @@ export interface PloyConfig {
 		{ name: string; maxAttempts?: number; visibilityTimeoutSeconds?: number }
 	>;
 	cache?: Record<string, string>;
+	state?: Record<string, string>;
 	workflow?: Record<string, { name: string; className: string }>;
 	auth?: PloyAuthConfig;
 }
@@ -166,6 +167,34 @@ export async function fetchCacheEntries(
 ): Promise<CacheEntriesResult> {
 	return request<CacheEntriesResult>(
 		`/api/cache/${bindingName}/entries?limit=${limit}&offset=${offset}`,
+	);
+}
+
+// State APIs
+export interface StateEntry {
+	key: string;
+	value: string;
+}
+
+export interface StateEntriesResult {
+	entries: StateEntry[];
+	hasMore: boolean;
+	limit: number;
+	offset: number;
+}
+
+export async function fetchStateEntries(
+	bindingName: string,
+	limit: number = 20,
+	offset: number = 0,
+	search: string = "",
+): Promise<StateEntriesResult> {
+	const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+	if (search) {
+		params.set("search", search);
+	}
+	return request<StateEntriesResult>(
+		`/api/state/${bindingName}/entries?${params.toString()}`,
 	);
 }
 
