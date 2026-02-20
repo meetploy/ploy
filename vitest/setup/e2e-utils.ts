@@ -52,6 +52,12 @@ export interface StateBinding {
 	stateId?: string;
 }
 
+export interface FileStorageBinding {
+	bindingName: string;
+	fsName: string;
+	fsId?: string;
+}
+
 export interface AuthBinding {
 	bindingName: string;
 	databaseId?: string;
@@ -129,6 +135,7 @@ export interface TestDatabaseConfig {
 	workflowBindings?: WorkflowBinding[];
 	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
+	fileStorageBindings?: FileStorageBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 }
@@ -416,6 +423,37 @@ export async function setupTestDatabase(
 		}
 	}
 
+	// Set up file storage bindings if configured
+	if (config.fileStorageBindings && config.fileStorageBindings.length > 0) {
+		for (const binding of config.fileStorageBindings) {
+			// Create the fileStorage resource if it doesn't exist
+			const fsId = `${config.organizationId}-${binding.fsName}`;
+			await db
+				.insert(tables.fileStorage)
+				.values({
+					id: fsId,
+					name: binding.fsName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store fsId for cleanup
+			binding.fsId = fsId;
+
+			// Create the project file storage binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectFileStorageBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					fileStorageId: fsId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
 	// Set up auth binding if configured
 	if (config.authBinding) {
 		const authDbName = config.authBinding.bindingName.toLowerCase();
@@ -558,6 +596,22 @@ export async function cleanupTestDatabase(
 					await db
 						.delete(tables.cache)
 						.where(eq(tables.cache.id, binding.cacheId));
+				}
+			}
+		}
+
+		// Clean up file storage bindings
+		if (config.fileStorageBindings && config.fileStorageBindings.length > 0) {
+			for (const binding of config.fileStorageBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectFileStorageBinding)
+					.where(eq(tables.projectFileStorageBinding.id, bindingId));
+
+				if (binding.fsId) {
+					await db
+						.delete(tables.fileStorage)
+						.where(eq(tables.fileStorage.id, binding.fsId));
 				}
 			}
 		}
@@ -773,6 +827,15 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
+	if (ployConfig?.fs) {
+		ctx.testConfig.fileStorageBindings = Object.entries(ployConfig.fs).map(
+			([bindingName, fsName]) => ({ bindingName, fsName: fsName as string }),
+		);
+		console.log(
+			`Found file storage bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.fileStorageBindings)}`,
+		);
+	}
+
 	if (ployConfig?.auth) {
 		ctx.testConfig.authBinding = {
 			bindingName: ployConfig.auth.binding,
@@ -818,7 +881,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[handler]",
 	});
 
-	// Start broker service if queue, workflow, cache, or state bindings are configured
+	// Start broker service if queue, workflow, cache, state, or file storage bindings are configured
 	const hasQueueBindings =
 		ctx.testConfig.queueBindings && ctx.testConfig.queueBindings.length > 0;
 	const hasWorkflowBindings =
@@ -828,12 +891,22 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		ctx.testConfig.cacheBindings && ctx.testConfig.cacheBindings.length > 0;
 	const hasStateBindings =
 		ctx.testConfig.stateBindings && ctx.testConfig.stateBindings.length > 0;
-	if (hasQueueBindings || hasWorkflowBindings || hasCacheBindings || hasStateBindings) {
+	const hasFsBindings =
+		ctx.testConfig.fileStorageBindings &&
+		ctx.testConfig.fileStorageBindings.length > 0;
+	if (hasQueueBindings || hasWorkflowBindings || hasCacheBindings || hasStateBindings || hasFsBindings) {
 		console.log("Starting broker service...");
 		ctx.queueProcess = startService({
 			filter: "broker",
 			cwd: ctx.repoRoot,
-			env: { NODE_ENV: "test" },
+			env: {
+				NODE_ENV: "test",
+				S3_BUCKET: "ploy",
+				S3_ENDPOINT: "http://localhost:9000",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "minioadmin",
+				S3_SECRET_ACCESS_KEY: "minioadmin",
+			},
 			logPrefix: "[broker]",
 		});
 	}

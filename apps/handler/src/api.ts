@@ -27,6 +27,12 @@ export interface StateBinding {
 	stateName: string;
 }
 
+export interface FsBinding {
+	bindingName: string;
+	fsId: string;
+	fsName: string;
+}
+
 export interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
@@ -44,6 +50,7 @@ export interface ResolvedDeployment {
 	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
+	fsBindings?: FsBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 }

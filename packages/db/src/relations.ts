@@ -41,6 +41,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.state.organizationId,
 		}),
+		fileStorages: r.many.fileStorage({
+			from: r.organization.id,
+			to: r.fileStorage.organizationId,
+		}),
 		domains: r.many.organizationDomain({
 			from: r.organization.id,
 			to: r.organizationDomain.organizationId,
@@ -104,6 +108,10 @@ export const relations = defineRelations(schema, (r) => ({
 		stateBindings: r.many.projectStateBinding({
 			from: r.project.id,
 			to: r.projectStateBinding.projectId,
+		}),
+		fileStorageBindings: r.many.projectFileStorageBinding({
+			from: r.project.id,
+			to: r.projectFileStorageBinding.projectId,
 		}),
 		authBinding: r.one.projectAuthBinding({
 			from: r.project.id,
@@ -380,6 +388,26 @@ export const relations = defineRelations(schema, (r) => ({
 		state: r.one.state({
 			from: r.projectStateBinding.stateId,
 			to: r.state.id,
+		}),
+	},
+	fileStorage: {
+		organization: r.one.organization({
+			from: r.fileStorage.organizationId,
+			to: r.organization.id,
+		}),
+		bindings: r.many.projectFileStorageBinding({
+			from: r.fileStorage.id,
+			to: r.projectFileStorageBinding.fileStorageId,
+		}),
+	},
+	projectFileStorageBinding: {
+		project: r.one.project({
+			from: r.projectFileStorageBinding.projectId,
+			to: r.project.id,
+		}),
+		fileStorage: r.one.fileStorage({
+			from: r.projectFileStorageBinding.fileStorageId,
+			to: r.fileStorage.id,
 		}),
 	},
 	projectAuthBinding: {

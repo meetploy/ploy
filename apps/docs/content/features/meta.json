@@ -9,6 +9,7 @@
 		"auth",
 		"cache",
 		"state",
+		"file-storage",
 		"queues",
 		"workflows",
 		"ai"

@@ -13,6 +13,7 @@ export interface PloyConfig {
 	>;
 	cache?: Record<string, string>;
 	state?: Record<string, string>;
+	fs?: Record<string, string>;
 	workflow?: Record<string, { name: string; className: string }>;
 	auth?: PloyAuthConfig;
 }
@@ -284,4 +285,29 @@ export async function updateAuthSettings(
 		method: "PATCH",
 		body: JSON.stringify(settings),
 	});
+}
+
+// File Storage APIs
+export interface FileStorageEntry {
+	key: string;
+	size: number;
+	contentType: string;
+	createdAt: string;
+}
+
+export interface FileStorageEntriesResult {
+	entries: FileStorageEntry[];
+	total: number;
+	limit: number;
+	offset: number;
+}
+
+export async function fetchFileStorageEntries(
+	bindingName: string,
+	limit: number = 20,
+	offset: number = 0,
+): Promise<FileStorageEntriesResult> {
+	return request<FileStorageEntriesResult>(
+		`/api/fs/${bindingName}/entries?limit=${limit}&offset=${offset}`,
+	);
 }

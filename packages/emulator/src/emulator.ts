@@ -165,6 +165,11 @@ export class EmulatorServer {
 					`  Cache bindings: ${Object.keys(this.config.cache).join(", ")}`,
 				);
 			}
+			if (this.config.fs) {
+				logger.log(
+					`  File Storage bindings: ${Object.keys(this.config.fs).join(", ")}`,
+				);
+			}
 			if (this.config.workflow) {
 				logger.log(
 					`  Workflow bindings: ${Object.keys(this.config.workflow).join(", ")}`,

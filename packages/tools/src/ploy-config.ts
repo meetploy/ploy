@@ -32,6 +32,7 @@ export interface PloyConfig {
 	queue?: Record<string, string>;
 	cache?: Record<string, string>;
 	state?: Record<string, string>;
+	fs?: Record<string, string>;
 	workflow?: Record<string, string>;
 	auth?: PloyAuthConfig;
 	compatibility_flags?: string[];
@@ -238,6 +239,7 @@ export function validatePloyConfig(
 	validateBindings(config.queue, "queue", configFile);
 	validateBindings(config.cache, "cache", configFile);
 	validateBindings(config.state, "state", configFile);
+	validateBindings(config.fs, "fs", configFile);
 	validateBindings(config.workflow, "workflow", configFile);
 
 	// Validate boolean fields
@@ -401,6 +403,7 @@ export function hasBindings(config: PloyConfig): boolean {
 		config.queue ??
 		config.cache ??
 		config.state ??
+		config.fs ??
 		config.workflow ??
 		config.ai ??
 		config.auth
