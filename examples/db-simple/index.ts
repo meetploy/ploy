@@ -4,10 +4,6 @@ export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 
-		// Log for testing that console.log output is forwarded from workerd
-		// eslint-disable-next-line no-console
-		console.log("PLOY_CONSOLE_TEST: handling request", url.pathname);
-
 		// Initialize database with a users table
 		if (url.pathname === "/init") {
 			await env.DB.exec(`

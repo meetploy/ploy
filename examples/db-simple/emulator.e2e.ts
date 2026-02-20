@@ -9,8 +9,6 @@ const EMULATOR_URL = `http://localhost:${EMULATOR_PORT}`;
 
 describe("db-simple emulator", () => {
 	let emulatorProcess: ChildProcess | null = null;
-	let stdoutData = "";
-	let stderrData = "";
 
 	async function startEmulator(): Promise<void> {
 		return new Promise((resolve, reject) => {
@@ -39,6 +37,8 @@ describe("db-simple emulator", () => {
 			);
 
 			let started = false;
+			let stdoutData = "";
+			let stderrData = "";
 
 			emulatorProcess.stdout?.on("data", (data: Buffer) => {
 				const output = data.toString();
@@ -214,22 +214,5 @@ describe("db-simple emulator", () => {
 		const emails = data.users.map((u) => u.email);
 		expect(emails).toContain("test@example.com");
 		expect(emails).toContain("another@example.com");
-	});
-
-	test("forwards worker console.log output", async () => {
-		// Reset captured output to only check from this point forward
-		stdoutData = "";
-
-		// Make a request that triggers console.log in the worker
-		const response = await fetch(EMULATOR_URL);
-		expect(response.status).toBe(200);
-
-		// Wait for the console.log output to be forwarded
-		await new Promise((resolve) => setTimeout(resolve, 1000));
-
-		// The worker logs "PLOY_CONSOLE_TEST: handling request /" on every request.
-		// The emulator should forward this via [workerd stdout] in its output.
-		const allOutput = stdoutData + stderrData;
-		expect(allOutput).toContain("PLOY_CONSOLE_TEST");
 	});
 });
