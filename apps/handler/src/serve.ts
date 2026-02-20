@@ -12,6 +12,7 @@ import { createToken } from "@/token.js";
 import { DB_RUNTIME_CODE_PRODUCTION } from "@meetploy/shared";
 
 import type {
+	AlarmBinding,
 	CacheBinding,
 	DatabaseBinding,
 	FsBinding,
@@ -401,6 +402,52 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 	};
 }`;
 
+// Alarm runtime code - provides set/get/delete via broker
+const ALARM_RUNTIME_CODE = `
+let __alarmDeploymentHost = null;
+export function __setAlarmDeploymentHost(host) { __alarmDeploymentHost = host; }
+
+export function initializeAlarm(alarmId, alarmName, organizationId, serviceUrl) {
+	return {
+		async set(id, scheduledTime, payload) {
+			const time = scheduledTime instanceof Date ? scheduledTime.getTime() : scheduledTime;
+			const response = await fetch(serviceUrl + "alarm/set", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ alarmId, alarmName, organizationId, deploymentHost: __alarmDeploymentHost, id, scheduledTime: time, payload }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("Alarm set failed: " + errorText);
+			}
+		},
+		async get(id) {
+			const response = await fetch(serviceUrl + "alarm/get", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ alarmId, id }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("Alarm get failed: " + errorText);
+			}
+			const result = await response.json();
+			return result.entry ?? null;
+		},
+		async delete(id) {
+			const response = await fetch(serviceUrl + "alarm/delete", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ alarmId, id }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("Alarm delete failed: " + errorText);
+			}
+		},
+	};
+}`;
+
 // Ploy context runtime code - provides AsyncLocalStorage-based context for Next.js apps
 // This enables getPloyContext() to work from any Server Component or API route
 const PLOY_CONTEXT_RUNTIME_CODE = `
@@ -519,6 +566,7 @@ interface WrapperConfig {
 	stateBindings: StateBinding[];
 	fsBindings: FsBinding[];
 	workflowBindings: WorkflowBinding[];
+	alarmBindings: AlarmBinding[];
 	authBinding?: {
 		databaseId: string;
 		jwtSecret: string;
@@ -623,6 +671,21 @@ function generateWrapperCode(config: WrapperConfig): string {
 		}
 	}
 
+	// Alarm bindings
+	if (config.alarmBindings.length > 0) {
+		imports.push(
+			'import { initializeAlarm, __setAlarmDeploymentHost } from "./__ploy_runtime/alarm-runtime.js";',
+		);
+		for (const b of config.alarmBindings) {
+			initializations.push(
+				`const __PLOY_ALARM_${b.bindingName} = initializeAlarm("${b.alarmId}", "${b.alarmName}", "${config.organizationId}", "http://broker/");`,
+			);
+			envInjections.push(
+				`env.${b.bindingName} = __PLOY_ALARM_${b.bindingName};`,
+			);
+		}
+	}
+
 	// Auth binding
 	if (config.authBinding) {
 		imports.push(
@@ -701,6 +764,34 @@ function generateWrapperCode(config: WrapperConfig): string {
 		}`
 			: "";
 
+	// Build alarm fire handler if there are alarm bindings
+	const alarmFireHandler =
+		config.alarmBindings.length > 0
+			? `
+		// Handle internal alarm fire requests
+		const alarmFireHeader = request.headers.get("X-Ploy-Alarm-Fire");
+		const alarmName = request.headers.get("X-Ploy-Alarm-Name");
+		if (alarmFireHeader && ${handlerSource}.alarm) {
+			try {
+				const body = await request.json();
+				const event = {
+					id: request.headers.get("X-Ploy-Alarm-Id") || "",
+					scheduledTime: body.scheduledTime,
+					payload: body.payload,
+				};
+				await ${handlerSource}.alarm(event, env, { waitUntil: () => {} });
+				return new Response(JSON.stringify({ success: true }), {
+					headers: { "Content-Type": "application/json" },
+				});
+			} catch (error) {
+				return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+					status: 500,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+		}`
+			: "";
+
 	// Set deployment host for queue and workflow triggers (prefer Host header for internal routing)
 	const setQueueHostCall =
 		config.queueBindings.length > 0
@@ -709,6 +800,10 @@ function generateWrapperCode(config: WrapperConfig): string {
 	const setWorkflowHostCall =
 		config.workflowBindings.length > 0
 			? `__setDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
+			: "";
+	const setAlarmHostCall =
+		config.alarmBindings.length > 0
+			? `__setAlarmDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
 			: "";
 
 	// Import handlers module if present (for Next.js apps with separate queue/workflow handlers)
@@ -727,9 +822,11 @@ export default {
 	async fetch(request, env, ctx) {
 		${setQueueHostCall}
 		${setWorkflowHostCall}
+		${setAlarmHostCall}
 		${envInjections.join("\n\t\t")}
 		${queueMessageHandler}
 		${workflowExecutionHandler}
+		${alarmFireHandler}
 
 		// Handle internal cron trigger delivery requests
 		if (request.headers.get("X-Ploy-Cron-Trigger") === "true" && ${handlerSource}.scheduled) {
@@ -882,12 +979,14 @@ export default {
 		const stateBindings = deployment.stateBindings ?? [];
 		const fsBindings = deployment.fsBindings ?? [];
 		const workflowBindings = deployment.workflowBindings ?? [];
+		const alarmBindings = deployment.alarmBindings ?? [];
 		const hasDBBindings = databaseBindings.length > 0;
 		const hasQueueBindings = queueBindings.length > 0;
 		const hasCacheBindings = cacheBindings.length > 0;
 		const hasStateBindings = stateBindings.length > 0;
 		const hasFsBindings = fsBindings.length > 0;
 		const hasWorkflowBindings = workflowBindings.length > 0;
+		const hasAlarmBindings = alarmBindings.length > 0;
 		const hasAI = ai === true;
 		const _hasAnyBindings =
 			hasDBBindings ||
@@ -895,7 +994,8 @@ export default {
 			hasCacheBindings ||
 			hasStateBindings ||
 			hasFsBindings ||
-			hasWorkflowBindings;
+			hasWorkflowBindings ||
+			hasAlarmBindings;
 
 		// Forward to primary region if deployment uses databases and we're not in primary region
 		if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
@@ -1048,11 +1148,12 @@ export default {
 				hasStateBindings ||
 				hasFsBindings ||
 				hasWorkflowBindings ||
+				hasAlarmBindings ||
 				hasAuthBinding;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, auth=${String(hasAuthBinding)}, hasHandlers=${String(hasHandlers)}`,
+				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, alarm=${String(hasAlarmBindings)}, auth=${String(hasAuthBinding)}, hasHandlers=${String(hasHandlers)}`,
 			);
 
 			if (shouldInjectBindings) {
@@ -1097,6 +1198,11 @@ export default {
 						js: WORKFLOW_RUNTIME_CODE,
 					};
 				}
+				if (hasAlarmBindings) {
+					modules["__ploy_runtime/alarm-runtime.js"] = {
+						js: ALARM_RUNTIME_CODE,
+					};
+				}
 				if (hasAuthBinding) {
 					modules["__ploy_runtime/auth-runtime.js"] = {
 						js: AUTH_RUNTIME_CODE,
@@ -1114,6 +1220,7 @@ export default {
 					stateBindings,
 					fsBindings,
 					workflowBindings,
+					alarmBindings,
 					authBinding: deployment.authBinding,
 					handlersKey,
 				});

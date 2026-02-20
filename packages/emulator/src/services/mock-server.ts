@@ -3,6 +3,7 @@ import { Hono } from "hono";
 
 import { getDataDir } from "@/utils/paths.js";
 
+import { createAlarmHandlers } from "./alarm-service.js";
 import { createAuthHandlers } from "./auth-service.js";
 import { createCacheHandlers } from "./cache-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
@@ -85,6 +86,13 @@ export async function startMockServer(
 		app.post("/fs/get", fsHandlers.getHandler);
 		app.post("/fs/delete", fsHandlers.deleteHandler);
 		app.post("/fs/list", fsHandlers.listHandler);
+	}
+
+	if (config.alarm) {
+		const alarmHandlers = createAlarmHandlers(dbManager.emulatorDb);
+		app.post("/alarm/set", alarmHandlers.setHandler);
+		app.post("/alarm/get", alarmHandlers.getHandler);
+		app.post("/alarm/delete", alarmHandlers.deleteHandler);
 	}
 
 	if (config.auth) {

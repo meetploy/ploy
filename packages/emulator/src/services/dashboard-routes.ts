@@ -69,6 +69,7 @@ export function createDashboardRoutes(
 			fs: config.fs,
 			workflow: config.workflow,
 			cron: config.cron,
+			alarm: config.alarm,
 			auth: config.auth,
 		});
 	});
@@ -1019,6 +1020,152 @@ export function createDashboardRoutes(
 					completedAt: e.completed_at
 						? new Date(e.completed_at * 1000).toISOString()
 						: null,
+					createdAt: new Date(e.created_at * 1000).toISOString(),
+				})),
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// Alarm API routes
+	app.get("/api/alarm/:binding/entries", (c) => {
+		const binding = c.req.param("binding");
+		const alarmName = config.alarm?.[binding];
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+		const offset = parseInt(c.req.query("offset") ?? "0", 10);
+
+		if (!alarmName) {
+			return c.json({ error: "Alarm binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const total = (
+				db
+					.prepare(
+						`SELECT COUNT(*) as count FROM alarm_entries WHERE alarm_name = ?`,
+					)
+					.get(alarmName) as { count: number }
+			).count;
+
+			const entries = db
+				.prepare(
+					`SELECT id, scheduled_time, payload, status, created_at
+					 FROM alarm_entries
+					 WHERE alarm_name = ?
+					 ORDER BY scheduled_time DESC
+					 LIMIT ? OFFSET ?`,
+				)
+				.all(alarmName, limit, offset) as Array<{
+				id: string;
+				scheduled_time: number;
+				payload: string | null;
+				status: string;
+				created_at: number;
+			}>;
+
+			return c.json({
+				entries: entries.map((e) => ({
+					id: e.id,
+					scheduledTime: new Date(e.scheduled_time * 1000).toISOString(),
+					payload: e.payload ? (JSON.parse(e.payload) as unknown) : null,
+					status: e.status.toUpperCase(),
+					createdAt: new Date(e.created_at * 1000).toISOString(),
+				})),
+				total,
+				limit,
+				offset,
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	app.get("/api/alarm/:binding/metrics", (c) => {
+		const binding = c.req.param("binding");
+		const alarmName = config.alarm?.[binding];
+
+		if (!alarmName) {
+			return c.json({ error: "Alarm binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const metrics = { pending: 0, fired: 0 };
+
+			const statusCounts = db
+				.prepare(
+					`SELECT status, COUNT(*) as count
+					 FROM alarm_entries
+					 WHERE alarm_name = ?
+					 GROUP BY status`,
+				)
+				.all(alarmName) as Array<{ status: string; count: number }>;
+
+			for (const row of statusCounts) {
+				if (row.status === "pending") {
+					metrics.pending = row.count;
+				} else if (row.status === "fired") {
+					metrics.fired = row.count;
+				}
+			}
+
+			return c.json({ metrics });
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	app.get("/api/alarm/:binding/executions", (c) => {
+		const binding = c.req.param("binding");
+		const alarmName = config.alarm?.[binding];
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+
+		if (!alarmName) {
+			return c.json({ error: "Alarm binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const executions = db
+				.prepare(
+					`SELECT id, alarm_id, scheduled_time, status, error, duration_ms, created_at
+					 FROM alarm_executions
+					 WHERE alarm_name = ?
+					 ORDER BY created_at DESC
+					 LIMIT ?`,
+				)
+				.all(alarmName, limit) as Array<{
+				id: number;
+				alarm_id: string;
+				scheduled_time: number;
+				status: string;
+				error: string | null;
+				duration_ms: number | null;
+				created_at: number;
+			}>;
+
+			return c.json({
+				executions: executions.map((e) => ({
+					id: e.id,
+					alarmId: e.alarm_id,
+					scheduledTime: new Date(e.scheduled_time * 1000).toISOString(),
+					status: e.status.toUpperCase(),
+					error: e.error,
+					durationMs: e.duration_ms,
 					createdAt: new Date(e.created_at * 1000).toISOString(),
 				})),
 			});

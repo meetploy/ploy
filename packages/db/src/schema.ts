@@ -1645,3 +1645,87 @@ export const projectAnalyticsHourly = pgTable(
 		),
 	],
 );
+
+// ============================================
+// Alarms
+// ============================================
+
+export enum AlarmEntryStatus {
+	PENDING = "pending",
+	FIRED = "fired",
+	CANCELLED = "cancelled",
+}
+
+export const alarmEntryStatusEnum = pgEnum(
+	"alarm_entry_status",
+	enumToPgEnum(AlarmEntryStatus),
+);
+
+export const alarm = pgTable(
+	"alarm",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		index("alarm_organization_id_idx").on(table.organizationId),
+		index("alarm_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+export const projectAlarmBinding = pgTable(
+	"project_alarm_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		alarmId: text()
+			.notNull()
+			.references(() => alarm.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_alarm_binding_project_id_idx").on(table.projectId),
+		index("project_alarm_binding_alarm_id_idx").on(table.alarmId),
+		index("project_alarm_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+export const alarmEntry = pgTable(
+	"alarm_entry",
+	{
+		id: text().notNull(),
+		alarmId: text()
+			.notNull()
+			.references(() => alarm.id, { onDelete: "cascade" }),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		deploymentHost: text(),
+		scheduledTime: timestamp().notNull(),
+		payload: jsonb(),
+		status: text().notNull().default(AlarmEntryStatus.PENDING),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		index("alarm_entry_status_time_idx").on(table.status, table.scheduledTime),
+		index("alarm_entry_alarm_id_idx").on(table.alarmId),
+	],
+);

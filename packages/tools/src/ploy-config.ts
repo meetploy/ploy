@@ -35,6 +35,7 @@ export interface PloyConfig {
 	fs?: Record<string, string>;
 	workflow?: Record<string, string>;
 	cron?: Record<string, string>;
+	alarm?: Record<string, string>;
 	auth?: PloyAuthConfig;
 	compatibility_flags?: string[];
 	compatibility_date?: string;
@@ -283,6 +284,7 @@ export function validatePloyConfig(
 	validateBindings(config.fs, "fs", configFile);
 	validateBindings(config.workflow, "workflow", configFile);
 	validateCronBindings(config.cron, configFile);
+	validateBindings(config.alarm, "alarm", configFile);
 
 	// Validate boolean fields
 	if (config.ai !== undefined && typeof config.ai !== "boolean") {
@@ -448,6 +450,7 @@ export function hasBindings(config: PloyConfig): boolean {
 		config.fs ??
 		config.workflow ??
 		config.cron ??
+		config.alarm ??
 		config.ai ??
 		config.auth
 	);

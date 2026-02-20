@@ -97,6 +97,41 @@ export function ExecutionStatusBadge({ status }: StatusBadgeProps) {
 	);
 }
 
+const alarmStatusConfigs: Record<string, StatusConfig> = {
+	PENDING: {
+		variant: "default",
+		icon: <Clock className="h-3 w-3" />,
+		label: "Pending",
+	},
+	FIRED: {
+		variant: "success",
+		icon: <CheckCircle2 className="h-3 w-3" />,
+		label: "Fired",
+	},
+	COMPLETED: {
+		variant: "success",
+		icon: <CheckCircle2 className="h-3 w-3" />,
+		label: "Completed",
+	},
+	FAILED: {
+		variant: "error",
+		icon: <XCircle className="h-3 w-3" />,
+		label: "Failed",
+	},
+};
+
+export function AlarmStatusBadge({ status }: StatusBadgeProps) {
+	const config = alarmStatusConfigs[status];
+	if (!config) {
+		return <Tag>{status}</Tag>;
+	}
+	return (
+		<Tag variant={config.variant} icon={config.icon}>
+			{config.label}
+		</Tag>
+	);
+}
+
 export function QueueStatusBadge({ status }: StatusBadgeProps) {
 	const config = queueStatusConfigs[status];
 	if (!config) {

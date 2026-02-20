@@ -139,6 +139,35 @@ CREATE TABLE IF NOT EXISTS cron_executions (
 
 CREATE INDEX IF NOT EXISTS idx_cron_executions_name
   ON cron_executions(cron_name, triggered_at);
+
+-- Alarm entries table (durable one-shot timers)
+CREATE TABLE IF NOT EXISTS alarm_entries (
+  id TEXT NOT NULL,
+  alarm_name TEXT NOT NULL,
+  scheduled_time INTEGER NOT NULL,
+  payload TEXT,
+  status TEXT DEFAULT 'pending',
+  created_at INTEGER DEFAULT (strftime('%s', 'now')),
+  PRIMARY KEY (alarm_name, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_alarm_entries_status_time
+  ON alarm_entries(status, scheduled_time);
+
+-- Alarm execution log
+CREATE TABLE IF NOT EXISTS alarm_executions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  alarm_id TEXT NOT NULL,
+  alarm_name TEXT NOT NULL,
+  scheduled_time INTEGER NOT NULL,
+  status TEXT DEFAULT 'pending',
+  error TEXT,
+  duration_ms INTEGER,
+  created_at INTEGER DEFAULT (strftime('%s', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_alarm_executions_name
+  ON alarm_executions(alarm_name, created_at);
 `;
 
 export interface DatabaseManager {

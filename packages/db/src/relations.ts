@@ -45,6 +45,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.fileStorage.organizationId,
 		}),
+		alarms: r.many.alarm({
+			from: r.organization.id,
+			to: r.alarm.organizationId,
+		}),
 		domains: r.many.organizationDomain({
 			from: r.organization.id,
 			to: r.organizationDomain.organizationId,
@@ -112,6 +116,10 @@ export const relations = defineRelations(schema, (r) => ({
 		fileStorageBindings: r.many.projectFileStorageBinding({
 			from: r.project.id,
 			to: r.projectFileStorageBinding.projectId,
+		}),
+		alarmBindings: r.many.projectAlarmBinding({
+			from: r.project.id,
+			to: r.projectAlarmBinding.projectId,
 		}),
 		authBinding: r.one.projectAuthBinding({
 			from: r.project.id,
@@ -518,6 +526,36 @@ export const relations = defineRelations(schema, (r) => ({
 		deployment: r.one.deployment({
 			from: r.projectAnalyticsHourly.deploymentId,
 			to: r.deployment.id,
+		}),
+	},
+	alarm: {
+		organization: r.one.organization({
+			from: r.alarm.organizationId,
+			to: r.organization.id,
+		}),
+		bindings: r.many.projectAlarmBinding({
+			from: r.alarm.id,
+			to: r.projectAlarmBinding.alarmId,
+		}),
+		entries: r.many.alarmEntry({
+			from: r.alarm.id,
+			to: r.alarmEntry.alarmId,
+		}),
+	},
+	projectAlarmBinding: {
+		project: r.one.project({
+			from: r.projectAlarmBinding.projectId,
+			to: r.project.id,
+		}),
+		alarm: r.one.alarm({
+			from: r.projectAlarmBinding.alarmId,
+			to: r.alarm.id,
+		}),
+	},
+	alarmEntry: {
+		alarm: r.one.alarm({
+			from: r.alarmEntry.alarmId,
+			to: r.alarm.id,
 		}),
 	},
 }));

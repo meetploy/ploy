@@ -3,6 +3,7 @@
  * Core types for defining Ploy handlers and exports.
  */
 
+import type { AlarmEvent } from "./alarm.js";
 import type { QueueMessageEvent } from "./queue.js";
 import type { ScheduledHandler } from "./scheduled.js";
 import type { WorkflowHandler } from "./workflow.js";
@@ -21,6 +22,15 @@ export type FetchHandler<TEnv = unknown> = (
  */
 export type MessageHandler<TEnv = unknown> = (
 	event: QueueMessageEvent,
+	env: TEnv,
+	ctx: ExecutionContext,
+) => void | Promise<void>;
+
+/**
+ * The alarm handler function signature for durable alarms.
+ */
+export type AlarmHandler<TEnv = unknown> = (
+	event: AlarmEvent,
 	env: TEnv,
 	ctx: ExecutionContext,
 ) => void | Promise<void>;
@@ -86,6 +96,14 @@ export interface Ploy<TEnv = unknown> {
 	 * @param ctx - Execution context.
 	 */
 	message?: MessageHandler<TEnv>;
+
+	/**
+	 * Handle durable alarm events.
+	 * @param event - The alarm event.
+	 * @param env - Environment bindings.
+	 * @param ctx - Execution context.
+	 */
+	alarm?: AlarmHandler<TEnv>;
 
 	/**
 	 * Workflow handlers defined by this worker.

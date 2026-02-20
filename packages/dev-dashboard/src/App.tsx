@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import {
 	Archive,
+	Bell,
 	Database,
 	FolderOpen,
 	GitBranch,
@@ -14,6 +15,7 @@ import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { Button, cn } from "@meetploy/storybook";
 import { fetchConfig } from "@/lib/api";
+import { AlarmsPage } from "@/pages/AlarmsPage";
 import { AuthDatabasePage } from "@/pages/AuthDatabasePage";
 import { CachePage } from "@/pages/CachePage";
 import { FileStoragePage } from "@/pages/FileStoragePage";
@@ -38,6 +40,7 @@ function Sidebar() {
 	const stateBindings = config?.state ? Object.keys(config.state) : [];
 	const fsBindings = config?.fs ? Object.keys(config.fs) : [];
 	const workflowBindings = config?.workflow ? Object.keys(config.workflow) : [];
+	const alarmBindings = config?.alarm ? Object.keys(config.alarm) : [];
 
 	return (
 		<aside className="fixed inset-y-0 left-0 z-10 w-64 flex flex-col border-r bg-background">
@@ -248,12 +251,41 @@ function Sidebar() {
 							</div>
 						)}
 
+						{/* Alarms Section */}
+						{alarmBindings.length > 0 && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Alarms
+								</h3>
+								<div className="space-y-1">
+									{alarmBindings.map((binding) => {
+										const isActive = location.pathname === `/alarms/${binding}`;
+										return (
+											<Link key={binding} to={`/alarms/${binding}`}>
+												<Button
+													variant={isActive ? "secondary" : "ghost"}
+													className={cn(
+														"w-full justify-start",
+														isActive && "bg-muted",
+													)}
+												>
+													<Bell className="mr-2 h-4 w-4" />
+													{binding}
+												</Button>
+											</Link>
+										);
+									})}
+								</div>
+							</div>
+						)}
+
 						{dbBindings.length === 0 &&
 							queueBindings.length === 0 &&
 							cacheBindings.length === 0 &&
 							stateBindings.length === 0 &&
 							fsBindings.length === 0 &&
 							workflowBindings.length === 0 &&
+							alarmBindings.length === 0 &&
 							!config?.auth && (
 								<div className="px-2 py-4 text-center text-sm text-muted-foreground">
 									No bindings configured in ploy.yaml
@@ -305,6 +337,10 @@ function HomePage() {
 		if (workflowBindings.length > 0) {
 			return <Navigate to={`/workflows/${workflowBindings[0]}`} replace />;
 		}
+		const alarmBindings = config.alarm ? Object.keys(config.alarm) : [];
+		if (alarmBindings.length > 0) {
+			return <Navigate to={`/alarms/${alarmBindings[0]}`} replace />;
+		}
 	}
 
 	return (
@@ -336,6 +372,7 @@ export function App() {
 						<Route path="/cache/:binding" element={<CachePage />} />
 						<Route path="/state/:binding" element={<StatePage />} />
 						<Route path="/fs/:binding" element={<FileStoragePage />} />
+						<Route path="/alarms/:binding" element={<AlarmsPage />} />
 						<Route path="/workflows/:binding" element={<WorkflowsPage />} />
 						<Route
 							path="/workflows/:binding/:executionId"

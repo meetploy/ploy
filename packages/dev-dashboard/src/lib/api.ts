@@ -15,6 +15,7 @@ export interface PloyConfig {
 	state?: Record<string, string>;
 	fs?: Record<string, string>;
 	workflow?: Record<string, { name: string; className: string }>;
+	alarm?: Record<string, string>;
 	auth?: PloyAuthConfig;
 }
 
@@ -233,6 +234,57 @@ export async function fetchWorkflowExecution(
 ): Promise<{ execution: WorkflowExecution; steps: WorkflowStep[] }> {
 	return request<{ execution: WorkflowExecution; steps: WorkflowStep[] }>(
 		`/api/workflow/${bindingName}/executions/${executionId}`,
+	);
+}
+
+// Alarm APIs
+export interface AlarmEntry {
+	id: string;
+	scheduledTime: string;
+	payload: unknown;
+	status: string;
+	createdAt: string;
+}
+
+export interface AlarmMetrics {
+	pending: number;
+	fired: number;
+}
+
+export interface AlarmExecution {
+	id: number;
+	alarmId: string;
+	scheduledTime: string;
+	status: string;
+	error: string | null;
+	durationMs: number | null;
+	createdAt: string;
+}
+
+export async function fetchAlarmEntries(
+	bindingName: string,
+	limit: number = 20,
+	offset: number = 0,
+): Promise<{ entries: AlarmEntry[]; total: number; limit: number; offset: number }> {
+	return request(
+		`/api/alarm/${bindingName}/entries?limit=${limit}&offset=${offset}`,
+	);
+}
+
+export async function fetchAlarmMetrics(
+	bindingName: string,
+): Promise<{ metrics: AlarmMetrics }> {
+	return request<{ metrics: AlarmMetrics }>(
+		`/api/alarm/${bindingName}/metrics`,
+	);
+}
+
+export async function fetchAlarmExecutions(
+	bindingName: string,
+	limit: number = 20,
+): Promise<{ executions: AlarmExecution[] }> {
+	return request<{ executions: AlarmExecution[] }>(
+		`/api/alarm/${bindingName}/executions?limit=${limit}`,
 	);
 }
 
