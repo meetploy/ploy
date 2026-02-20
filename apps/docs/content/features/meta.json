@@ -4,6 +4,7 @@
 	"icon": "Sparkles",
 	"pages": [
 		"workers",
+		"env-vars",
 		"db",
 		"auth",
 		"cache",
