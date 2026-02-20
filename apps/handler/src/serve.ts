@@ -14,6 +14,7 @@ import { DB_RUNTIME_CODE_PRODUCTION } from "@meetploy/shared";
 import type {
 	CacheBinding,
 	DatabaseBinding,
+	FsBinding,
 	QueueBinding,
 	ResolvedDeployment,
 	StateBinding,
@@ -343,6 +344,61 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 	};
 }`;
 
+// File storage runtime code - provides put/get/delete/list via broker
+const FS_RUNTIME_CODE = `
+export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) {
+	return {
+		async put(key, value, options) {
+			const response = await fetch(serviceUrl + "fs/put", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ fsId, fsName, organizationId, key, value, contentType: options?.contentType }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("File storage put failed: " + errorText);
+			}
+			return await response.json();
+		},
+		async get(key) {
+			const response = await fetch(serviceUrl + "fs/get", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ fsId, fsName, organizationId, key }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("File storage get failed: " + errorText);
+			}
+			const result = await response.json();
+			return result.value ?? null;
+		},
+		async delete(key) {
+			const response = await fetch(serviceUrl + "fs/delete", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ fsId, fsName, organizationId, key }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("File storage delete failed: " + errorText);
+			}
+		},
+		async list(options) {
+			const response = await fetch(serviceUrl + "fs/list", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ fsId, fsName, organizationId, prefix: options?.prefix, limit: options?.limit }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("File storage list failed: " + errorText);
+			}
+			return await response.json();
+		},
+	};
+}`;
+
 // Ploy context runtime code - provides AsyncLocalStorage-based context for Next.js apps
 // This enables getPloyContext() to work from any Server Component or API route
 const PLOY_CONTEXT_RUNTIME_CODE = `
@@ -459,6 +515,7 @@ interface WrapperConfig {
 	queueBindings: QueueBinding[];
 	cacheBindings: CacheBinding[];
 	stateBindings: StateBinding[];
+	fsBindings: FsBinding[];
 	workflowBindings: WorkflowBinding[];
 	authBinding?: {
 		databaseId: string;
@@ -533,6 +590,19 @@ function generateWrapperCode(config: WrapperConfig): string {
 			envInjections.push(
 				`env.${b.bindingName} = __PLOY_STATE_${b.bindingName};`,
 			);
+		}
+	}
+
+	// File storage bindings
+	if (config.fsBindings.length > 0) {
+		imports.push(
+			'import { initializeFileStorage } from "./__ploy_runtime/fs-runtime.js";',
+		);
+		for (const b of config.fsBindings) {
+			initializations.push(
+				`const __PLOY_FS_${b.bindingName} = initializeFileStorage("${b.fsId}", "${b.fsName}", "${config.organizationId}", "http://broker/");`,
+			);
+			envInjections.push(`env.${b.bindingName} = __PLOY_FS_${b.bindingName};`);
 		}
 	}
 
@@ -782,11 +852,13 @@ export default {
 		const queueBindings = deployment.queueBindings || [];
 		const cacheBindings = deployment.cacheBindings || [];
 		const stateBindings = deployment.stateBindings || [];
+		const fsBindings = deployment.fsBindings || [];
 		const workflowBindings = deployment.workflowBindings || [];
 		const hasDBBindings = databaseBindings.length > 0;
 		const hasQueueBindings = queueBindings.length > 0;
 		const hasCacheBindings = cacheBindings.length > 0;
 		const hasStateBindings = stateBindings.length > 0;
+		const hasFsBindings = fsBindings.length > 0;
 		const hasWorkflowBindings = workflowBindings.length > 0;
 		const hasAI = ai === true;
 		const _hasAnyBindings =
@@ -794,6 +866,7 @@ export default {
 			hasQueueBindings ||
 			hasCacheBindings ||
 			hasStateBindings ||
+			hasFsBindings ||
 			hasWorkflowBindings;
 
 		// Forward to primary region if deployment uses databases and we're not in primary region
@@ -945,12 +1018,13 @@ export default {
 				hasQueueBindings ||
 				hasCacheBindings ||
 				hasStateBindings ||
+				hasFsBindings ||
 				hasWorkflowBindings ||
 				hasAuthBinding;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${shouldInjectBindings}, db=${hasDBBindings}, queue=${hasQueueBindings}, cache=${hasCacheBindings}, state=${hasStateBindings}, workflow=${hasWorkflowBindings}, auth=${hasAuthBinding}, hasHandlers=${hasHandlers}`,
+				`[Bindings] shouldInjectBindings=${shouldInjectBindings}, db=${hasDBBindings}, queue=${hasQueueBindings}, cache=${hasCacheBindings}, state=${hasStateBindings}, fs=${hasFsBindings}, workflow=${hasWorkflowBindings}, auth=${hasAuthBinding}, hasHandlers=${hasHandlers}`,
 			);
 
 			if (shouldInjectBindings) {
@@ -985,6 +1059,11 @@ export default {
 						js: STATE_RUNTIME_CODE,
 					};
 				}
+				if (hasFsBindings) {
+					modules["__ploy_runtime/fs-runtime.js"] = {
+						js: FS_RUNTIME_CODE,
+					};
+				}
 				if (hasWorkflowBindings) {
 					modules["__ploy_runtime/workflow-runtime.js"] = {
 						js: WORKFLOW_RUNTIME_CODE,
@@ -1005,6 +1084,7 @@ export default {
 					queueBindings,
 					cacheBindings,
 					stateBindings,
+					fsBindings,
 					workflowBindings,
 					authBinding: deployment.authBinding,
 					handlersKey,

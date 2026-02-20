@@ -1203,6 +1203,55 @@ export const projectStateBinding = pgTable(
 	],
 );
 
+// File storage resource (organization-scoped) - S3/R2-like file storage
+export const fileStorage = pgTable(
+	"file_storage",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		index("file_storage_organization_id_idx").on(table.organizationId),
+		index("file_storage_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+// Project file storage binding
+export const projectFileStorageBinding = pgTable(
+	"project_file_storage_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		fileStorageId: text()
+			.notNull()
+			.references(() => fileStorage.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_file_storage_binding_project_id_idx").on(table.projectId),
+		index("project_file_storage_binding_fs_id_idx").on(table.fileStorageId),
+		index("project_file_storage_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
 // Project auth binding - stores auth configuration per project for Ploy Auth
 export const projectAuthBinding = pgTable(
 	"project_auth_binding",

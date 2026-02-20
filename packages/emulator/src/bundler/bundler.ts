@@ -5,6 +5,7 @@ import { build, type BuildOptions, type Plugin } from "esbuild";
 
 import { CACHE_RUNTIME_CODE } from "@/runtime/cache-runtime.js";
 import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
+import { FS_RUNTIME_CODE } from "@/runtime/fs-runtime.js";
 import { QUEUE_RUNTIME_CODE } from "@/runtime/queue-runtime.js";
 import { STATE_RUNTIME_CODE } from "@/runtime/state-runtime.js";
 import { WORKFLOW_RUNTIME_CODE } from "@/runtime/workflow-runtime.js";
@@ -106,6 +107,17 @@ function generateWrapperCode(
 		for (const [bindingName, stateName] of Object.entries(config.state)) {
 			bindings.push(
 				`  ${bindingName}: initializeState("${stateName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.fs) {
+		imports.push(
+			'import { initializeFileStorage } from "__ploy_fs_runtime__";',
+		);
+		for (const [bindingName, fsName] of Object.entries(config.fs)) {
+			bindings.push(
+				`  ${bindingName}: initializeFileStorage("${fsName}", "${mockServiceUrl}"),`,
 			);
 		}
 	}
@@ -239,6 +251,11 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 				namespace: "ploy-runtime",
 			}));
 
+			build.onResolve({ filter: /^__ploy_fs_runtime__$/ }, () => ({
+				path: "__ploy_fs_runtime__",
+				namespace: "ploy-runtime",
+			}));
+
 			build.onResolve({ filter: /^__ploy_workflow_runtime__$/ }, () => ({
 				path: "__ploy_workflow_runtime__",
 				namespace: "ploy-runtime",
@@ -273,6 +290,14 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 				{ filter: /^__ploy_state_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
 					contents: STATE_RUNTIME_CODE,
+					loader: "ts",
+				}),
+			);
+
+			build.onLoad(
+				{ filter: /^__ploy_fs_runtime__$/, namespace: "ploy-runtime" },
+				() => ({
+					contents: FS_RUNTIME_CODE,
 					loader: "ts",
 				}),
 			);

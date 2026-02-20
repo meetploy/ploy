@@ -5,7 +5,7 @@ import { db } from "@meetploy/db";
 import { generateUniqueProjectName } from "./deployment.js";
 
 vi.mock("@meetploy/db", async (importOriginal) => {
-	const actual = await importOriginal();
+	const actual: Record<string, unknown> = await importOriginal();
 	return {
 		...actual,
 		db: {

@@ -66,6 +66,7 @@ export function createDashboardRoutes(
 			queue: config.queue,
 			cache: config.cache,
 			state: config.state,
+			fs: config.fs,
 			workflow: config.workflow,
 			auth: config.auth,
 		});
@@ -901,6 +902,60 @@ export function createDashboardRoutes(
 					durationMs: s.duration_ms,
 					createdAt: new Date(s.created_at * 1000).toISOString(),
 				})),
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// File Storage API routes
+	app.get("/api/fs/:binding/entries", (c) => {
+		const binding = c.req.param("binding");
+		const fsName = config.fs?.[binding];
+		const limit = parseInt(c.req.query("limit") || "20", 10);
+		const offset = parseInt(c.req.query("offset") || "0", 10);
+
+		if (!fsName) {
+			return c.json({ error: "File storage binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const total = (
+				db
+					.prepare(`SELECT COUNT(*) as count FROM fs_entries WHERE fs_name = ?`)
+					.get(fsName) as { count: number }
+			).count;
+
+			const entries = db
+				.prepare(
+					`SELECT key, size, content_type, created_at
+					 FROM fs_entries
+					 WHERE fs_name = ?
+					 ORDER BY key ASC
+					 LIMIT ? OFFSET ?`,
+				)
+				.all(fsName, limit, offset) as Array<{
+				key: string;
+				size: number;
+				content_type: string;
+				created_at: number;
+			}>;
+
+			return c.json({
+				entries: entries.map((e) => ({
+					key: e.key,
+					size: e.size,
+					contentType: e.content_type,
+					createdAt: new Date(e.created_at * 1000).toISOString(),
+				})),
+				total,
+				limit,
+				offset,
 			});
 		} catch (err) {
 			return c.json(

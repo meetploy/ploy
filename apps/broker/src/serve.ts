@@ -6,6 +6,7 @@ import { logger } from "@meetploy/logger";
 import { startQueuePolling } from "./queue-polling.js";
 import { cacheRoutes } from "./routes/cache.js";
 import { stateRoutes } from "./routes/state.js";
+import { fsRoutes } from "./routes/fs.js";
 import { queueRoutes } from "./routes/queue.js";
 import { workflowRoutes } from "./routes/workflow.js";
 import { startWorkflowPolling } from "./workflow-polling.js";
@@ -18,6 +19,7 @@ app.get("/", (c) => c.text("Broker Service OK"));
 // Mount routes
 app.route("/cache", cacheRoutes);
 app.route("/state", stateRoutes);
+app.route("/fs", fsRoutes);
 app.route("/queue", queueRoutes);
 app.route("/workflow", workflowRoutes);
 

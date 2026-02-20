@@ -52,6 +52,12 @@ export interface StateBinding {
 	stateId?: string;
 }
 
+export interface FileStorageBinding {
+	bindingName: string;
+	fsName: string;
+	fsId?: string;
+}
+
 export interface AuthBinding {
 	bindingName: string;
 	databaseId?: string;
@@ -129,6 +135,7 @@ export interface TestDatabaseConfig {
 	workflowBindings?: WorkflowBinding[];
 	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
+	fileStorageBindings?: FileStorageBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 }
@@ -416,6 +423,37 @@ export async function setupTestDatabase(
 		}
 	}
 
+	// Set up file storage bindings if configured
+	if (config.fileStorageBindings && config.fileStorageBindings.length > 0) {
+		for (const binding of config.fileStorageBindings) {
+			// Create the fileStorage resource if it doesn't exist
+			const fsId = `${config.organizationId}-${binding.fsName}`;
+			await db
+				.insert(tables.fileStorage)
+				.values({
+					id: fsId,
+					name: binding.fsName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store fsId for cleanup
+			binding.fsId = fsId;
+
+			// Create the project file storage binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectFileStorageBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					fileStorageId: fsId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
 	// Set up auth binding if configured
 	if (config.authBinding) {
 		const authDbName = config.authBinding.bindingName.toLowerCase();
@@ -558,6 +596,22 @@ export async function cleanupTestDatabase(
 					await db
 						.delete(tables.cache)
 						.where(eq(tables.cache.id, binding.cacheId));
+				}
+			}
+		}
+
+		// Clean up file storage bindings
+		if (config.fileStorageBindings && config.fileStorageBindings.length > 0) {
+			for (const binding of config.fileStorageBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectFileStorageBinding)
+					.where(eq(tables.projectFileStorageBinding.id, bindingId));
+
+				if (binding.fsId) {
+					await db
+						.delete(tables.fileStorage)
+						.where(eq(tables.fileStorage.id, binding.fsId));
 				}
 			}
 		}
@@ -770,6 +824,15 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 		console.log(
 			`Found state bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.stateBindings)}`,
+		);
+	}
+
+	if (ployConfig?.fs) {
+		ctx.testConfig.fileStorageBindings = Object.entries(ployConfig.fs).map(
+			([bindingName, fsName]) => ({ bindingName, fsName: fsName as string }),
+		);
+		console.log(
+			`Found file storage bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.fileStorageBindings)}`,
 		);
 	}
 
