@@ -210,8 +210,8 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 				// Step exists but was not completed (e.g. worker crashed mid-step).
 				// Reset it to running so the handler re-executes it.
 				db.prepare(
-					`UPDATE workflow_steps SET status = 'running', error = NULL WHERE execution_id = ? AND step_name = ?`,
-				).run(executionId, stepName);
+					`UPDATE workflow_steps SET status = 'running', error = NULL WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
+				).run(executionId, stepName, stepIndex);
 			} else {
 				db.prepare(
 					`INSERT INTO workflow_steps (execution_id, step_name, step_index, status, created_at)
@@ -335,7 +335,7 @@ export function startStalledWorkflowRecovery(
 	workerUrl: string,
 	intervalMs = 5000,
 ): NodeJS.Timeout {
-	return setInterval(() => {
+	return setInterval(async () => {
 		try {
 			const stallThreshold =
 				Math.floor(Date.now() / 1000) - WORKFLOW_STALL_TIMEOUT_S;
@@ -358,23 +358,27 @@ export function startStalledWorkflowRecovery(
 					 WHERE execution_id = ? AND status = 'running'`,
 				).run(execution.id);
 
-				// Reset execution to running with fresh started_at and re-dispatch
-				const now = Math.floor(Date.now() / 1000);
-				db.prepare(
-					`UPDATE workflow_executions SET started_at = ? WHERE id = ?`,
-				).run(now, execution.id);
-
 				const input = execution.input ? JSON.parse(execution.input) : null;
-				fetch(workerUrl, {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						"X-Ploy-Workflow-Execution": "true",
-						"X-Ploy-Workflow-Name": execution.workflow_name,
-						"X-Ploy-Execution-Id": execution.id,
-					},
-					body: JSON.stringify(input),
-				}).catch(() => {});
+				try {
+					await fetch(workerUrl, {
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							"X-Ploy-Workflow-Execution": "true",
+							"X-Ploy-Workflow-Name": execution.workflow_name,
+							"X-Ploy-Execution-Id": execution.id,
+						},
+						body: JSON.stringify(input),
+					});
+
+					// Only update started_at after successful dispatch
+					const now = Math.floor(Date.now() / 1000);
+					db.prepare(
+						`UPDATE workflow_executions SET started_at = ? WHERE id = ?`,
+					).run(now, execution.id);
+				} catch {
+					// Dispatch failed - leave started_at unchanged so recovery retries sooner
+				}
 			}
 		} catch {
 			// Ignore errors in recovery polling

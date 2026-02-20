@@ -291,9 +291,12 @@ describe("stalled workflow recovery", () => {
 	beforeEach(() => {
 		db = new Database(":memory:");
 		db.exec(SCHEMA);
+		vi.useFakeTimers();
 	});
 
 	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
 		db.close();
 	});
 
@@ -327,8 +330,8 @@ describe("stalled workflow recovery", () => {
 			100,
 		);
 
-		// Wait for one polling cycle
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		// Advance fake timers to trigger one polling cycle
+		await vi.advanceTimersByTimeAsync(200);
 		clearInterval(interval);
 
 		// The stuck step should have been reset to pending
@@ -357,8 +360,6 @@ describe("stalled workflow recovery", () => {
 				}),
 			}),
 		);
-
-		vi.unstubAllGlobals();
 	});
 
 	test("does not recover workflows that are still within the stall timeout", async () => {
@@ -379,8 +380,8 @@ describe("stalled workflow recovery", () => {
 			100,
 		);
 
-		// Wait for one polling cycle
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		// Advance fake timers to trigger one polling cycle
+		await vi.advanceTimersByTimeAsync(200);
 		clearInterval(interval);
 
 		// fetch should NOT have been called
@@ -391,8 +392,6 @@ describe("stalled workflow recovery", () => {
 			.prepare(`SELECT status FROM workflow_executions WHERE id = ?`)
 			.get(executionId) as { status: string };
 		expect(execution.status).toBe("running");
-
-		vi.unstubAllGlobals();
 	});
 
 	test("does not recover completed or failed workflows", async () => {
@@ -419,12 +418,11 @@ describe("stalled workflow recovery", () => {
 			100,
 		);
 
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		// Advance fake timers to trigger one polling cycle
+		await vi.advanceTimersByTimeAsync(200);
 		clearInterval(interval);
 
 		// fetch should NOT have been called
 		expect(fetchSpy).not.toHaveBeenCalled();
-
-		vi.unstubAllGlobals();
 	});
 });

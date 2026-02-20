@@ -1,4 +1,4 @@
-import { eq, and, lt } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 
 import {
 	db,
@@ -96,10 +96,10 @@ async function recoverStalledWorkflows(): Promise<void> {
 	try {
 		// Find RUNNING workflows whose startedAt is older than the stall threshold
 		const stalledExecutions = await db.query.workflowExecution.findMany({
-			where: and(
-				eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
-				lt(tables.workflowExecution.startedAt, stallThreshold),
-			),
+			where: {
+				status: WorkflowExecutionStatus.RUNNING,
+				startedAt: { lt: stallThreshold },
+			},
 			limit: 10,
 			orderBy: (t, { asc }) => asc(t.startedAt),
 		});
@@ -114,7 +114,7 @@ async function recoverStalledWorkflows(): Promise<void> {
 			// Reset any RUNNING steps back to PENDING so they can re-execute
 			await db
 				.update(tables.workflowStepExecution)
-				.set({ status: WorkflowStepExecutionStatus.PENDING })
+				.set({ status: WorkflowStepExecutionStatus.PENDING, errorMessage: null })
 				.where(
 					and(
 						eq(
