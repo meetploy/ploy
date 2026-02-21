@@ -39,14 +39,14 @@ Each key is a trigger name (uppercase with underscores) and the value is a stand
 ## Basic Example
 
 ```typescript title="src/index.ts"
-import type { Ploy, ScheduledEvent } from "@meetploy/types";
+import type { Ploy } from "@meetploy/types";
 
 export default {
 	async fetch(request, env) {
 		return new Response("Hello from cron worker!");
 	},
 
-	async scheduled(event: ScheduledEvent) {
+	async scheduled(event) {
 		console.log(`Cron triggered: ${event.cron}`);
 		console.log(
 			`Scheduled time: ${new Date(event.scheduledTime).toISOString()}`,
@@ -110,7 +110,7 @@ cron:
 Use the `event.cron` property to distinguish which trigger fired:
 
 ```typescript
-async scheduled(event: ScheduledEvent) {
+async scheduled(event) {
   switch (event.cron) {
     case "0 * * * *":
       await runCleanup();
@@ -166,7 +166,7 @@ cron:
 ```
 
 ```typescript
-async scheduled(event: ScheduledEvent, env: PloyEnv) {
+async scheduled(event, env) {
   // Query your database
   const staleRecords = await env.DB.prepare(
     "SELECT id FROM records WHERE updated_at < ?"

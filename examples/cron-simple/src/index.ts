@@ -1,4 +1,4 @@
-import type { Ploy, ScheduledEvent } from "@meetploy/types";
+import type { Ploy } from "@meetploy/types";
 
 let lastCronRun: { cron: string; time: string } | null = null;
 let cronRunCount = 0;
@@ -35,7 +35,7 @@ curl ${baseUrl}/status
 		});
 	},
 
-	async scheduled(event: ScheduledEvent) {
+	async scheduled(event) {
 		cronRunCount++;
 		lastCronRun = {
 			cron: event.cron,
