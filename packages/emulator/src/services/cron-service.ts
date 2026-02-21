@@ -47,6 +47,12 @@ function parseCronField(field: string, min: number, max: number): CronField {
 				}
 			}
 
+			if (start < min || start > max || end < min || end > max) {
+				throw new Error(
+					`Cron field range ${start}-${end} is out of bounds (${min}-${max})`,
+				);
+			}
+
 			for (let i = start; i <= end; i += step) {
 				values.add(i);
 			}
@@ -58,6 +64,11 @@ function parseCronField(field: string, min: number, max: number): CronField {
 		if (rangeMatch) {
 			const start = parseInt(rangeMatch[1], 10);
 			const end = parseInt(rangeMatch[2], 10);
+			if (start < min || start > max || end < min || end > max) {
+				throw new Error(
+					`Cron field range ${start}-${end} is out of bounds (${min}-${max})`,
+				);
+			}
 			for (let i = start; i <= end; i++) {
 				values.add(i);
 			}
@@ -66,9 +77,17 @@ function parseCronField(field: string, min: number, max: number): CronField {
 
 		// Handle single values
 		const num = parseInt(trimmed, 10);
-		if (!isNaN(num)) {
-			values.add(num);
+		if (isNaN(num)) {
+			throw new Error(
+				`Invalid cron field value: '${trimmed}' (expected number, range, step, or wildcard)`,
+			);
 		}
+		if (num < min || num > max) {
+			throw new Error(
+				`Cron field value ${num} is out of range (${min}-${max})`,
+			);
+		}
+		values.add(num);
 	}
 
 	return { values };
@@ -144,8 +163,7 @@ export function createCronScheduler(
 
 	async function checkCrons(): Promise<void> {
 		const now = new Date();
-		const currentMinute =
-			now.getMinutes() + now.getHours() * 60 + now.getDate() * 1440;
+		const currentMinute = Math.floor(now.getTime() / 60000);
 
 		// Only check once per minute
 		if (currentMinute === lastCheckedMinute) {
