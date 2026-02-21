@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { build, type BuildOptions, type Plugin } from "esbuild";
 
+import { ALARM_RUNTIME_CODE } from "@/runtime/alarm-runtime.js";
 import { CACHE_RUNTIME_CODE } from "@/runtime/cache-runtime.js";
 import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
 import { FS_RUNTIME_CODE } from "@/runtime/fs-runtime.js";
@@ -135,6 +136,15 @@ function generateWrapperCode(
 		}
 	}
 
+	if (config.alarm) {
+		imports.push('import { initializeAlarm } from "__ploy_alarm_runtime__";');
+		for (const [bindingName, alarmName] of Object.entries(config.alarm)) {
+			bindings.push(
+				`  ${bindingName}: initializeAlarm("${alarmName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
 	imports.push('import userWorker from "__ploy_user_worker__";');
 
 	const workflowHandlerCode = config.workflow
@@ -201,6 +211,35 @@ function generateWrapperCode(
   }`
 		: "";
 
+	const alarmHandlerCode = config.alarm
+		? `
+  // Handle alarm fire delivery
+  if (request.headers.get("X-Ploy-Alarm-Fire") === "true") {
+    const alarmId = request.headers.get("X-Ploy-Alarm-Id");
+    const alarmName = request.headers.get("X-Ploy-Alarm-Name");
+    const alarmTime = request.headers.get("X-Ploy-Alarm-Time");
+    if (alarmId && userWorker.alarm) {
+      const body = await request.json().catch(() => ({}));
+      try {
+        await userWorker.alarm({
+          id: alarmId,
+          scheduledTime: parseInt(alarmTime || "0", 10),
+          payload: body.payload,
+          intervalMs: body.intervalMs
+        }, injectedEnv, ctx);
+        return new Response(JSON.stringify({ success: true }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (error) {
+        return new Response(JSON.stringify({ success: false, error: String(error) }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+  }`
+		: "";
+
 	const queueHandlerCode = config.queue
 		? `
   // Handle queue message delivery
@@ -257,6 +296,7 @@ export default {
   async fetch(request, env, ctx) {
     const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
     ${cronHandlerCode}
+    ${alarmHandlerCode}
     ${workflowHandlerCode}
     ${queueHandlerCode}
 
@@ -312,6 +352,11 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 				namespace: "ploy-runtime",
 			}));
 
+			build.onResolve({ filter: /^__ploy_alarm_runtime__$/ }, () => ({
+				path: "__ploy_alarm_runtime__",
+				namespace: "ploy-runtime",
+			}));
+
 			// Load runtime code from strings
 			build.onLoad(
 				{ filter: /^__ploy_db_runtime__$/, namespace: "ploy-runtime" },
@@ -357,6 +402,14 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 				{ filter: /^__ploy_workflow_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
 					contents: WORKFLOW_RUNTIME_CODE,
+					loader: "ts",
+				}),
+			);
+
+			build.onLoad(
+				{ filter: /^__ploy_alarm_runtime__$/, namespace: "ploy-runtime" },
+				() => ({
+					contents: ALARM_RUNTIME_CODE,
 					loader: "ts",
 				}),
 			);

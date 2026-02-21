@@ -13,6 +13,10 @@ import {
 } from "./config/ploy-config.js";
 import { writeWorkerdConfig } from "./config/workerd-config.js";
 import {
+	createAlarmProcessor,
+	type AlarmProcessor,
+} from "./services/alarm-service.js";
+import {
 	createCronScheduler,
 	type CronScheduler,
 } from "./services/cron-service.js";
@@ -45,6 +49,7 @@ export class EmulatorServer {
 	private fileWatcher: FileWatcher | null = null;
 	private queueProcessor: QueueProcessor | null = null;
 	private cronScheduler: CronScheduler | null = null;
+	private alarmProcessor: AlarmProcessor | null = null;
 	private resolvedEnvVars: Record<string, string> = {};
 
 	public constructor(options: EmulatorOptions = {}) {
@@ -156,6 +161,16 @@ export class EmulatorServer {
 				logger.debug("Cron scheduler started", this.options.verbose);
 			}
 
+			if (this.config.alarm) {
+				const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
+				this.alarmProcessor = createAlarmProcessor(
+					this.dbManager.emulatorDb,
+					workerUrl,
+				);
+				this.alarmProcessor.start();
+				logger.debug("Alarm processor started", this.options.verbose);
+			}
+
 			logger.success(
 				`Emulator running at http://${this.options.host}:${String(this.options.port)}`,
 			);
@@ -195,6 +210,11 @@ export class EmulatorServer {
 				for (const [name, expr] of Object.entries(this.config.cron)) {
 					logger.log(`  Cron: ${name} = ${expr}`);
 				}
+			}
+			if (this.config.alarm) {
+				logger.log(
+					`  Alarm bindings: ${Object.keys(this.config.alarm).join(", ")}`,
+				);
 			}
 
 			this.setupSignalHandlers();
@@ -375,6 +395,11 @@ export class EmulatorServer {
 		if (this.cronScheduler) {
 			this.cronScheduler.stop();
 			this.cronScheduler = null;
+		}
+
+		if (this.alarmProcessor) {
+			this.alarmProcessor.stop();
+			this.alarmProcessor = null;
 		}
 
 		if (this.queueProcessor) {
