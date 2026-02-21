@@ -38,7 +38,7 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 		deploymentId: entry.deploymentId,
 		requestUrl: entry.requestUrl,
 		level: entry.level as LiveLogLevel,
-		kind: (entry.kind || "standard") as LiveLogKind,
+		kind: (entry.kind ?? "standard") as LiveLogKind,
 		message: entry.message,
 		metadata: entry.metadata,
 		timestamp: new Date(entry.timestamp),
@@ -153,7 +153,7 @@ export async function startLiveLogQueueProcessor(): Promise<void> {
 
 	// Start main processing loop
 	processorIntervalId = setInterval(() => {
-		processLiveLogQueue().catch((error) => {
+		processLiveLogQueue().catch((error: unknown) => {
 			logger.error(
 				"Error in live log queue processor interval",
 				error instanceof Error ? error : new Error(String(error)),
@@ -163,7 +163,7 @@ export async function startLiveLogQueueProcessor(): Promise<void> {
 
 	// Start pending message recovery loop
 	pendingClaimIntervalId = setInterval(() => {
-		processPendingMessages().catch((error) => {
+		processPendingMessages().catch((error: unknown) => {
 			logger.error(
 				"Error in pending live log message claim interval",
 				error instanceof Error ? error : new Error(String(error)),
@@ -195,12 +195,10 @@ export async function stopLiveLogQueueProcessor(): Promise<void> {
 	let totalFlushed = 0;
 
 	// First, process any new messages
-	while (true) {
-		const processed = await processLiveLogQueue();
-		if (processed === 0) {
-			break;
-		}
+	let processed = await processLiveLogQueue();
+	while (processed > 0) {
 		totalFlushed += processed;
+		processed = await processLiveLogQueue();
 	}
 
 	// Then process any pending messages

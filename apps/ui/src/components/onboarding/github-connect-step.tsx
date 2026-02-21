@@ -46,7 +46,7 @@ export function GitHubConnectStep({
 			onComplete?.();
 		} catch (error: unknown) {
 			toast({
-				title: (error as Error)?.message || "Failed to connect to GitHub",
+				title: (error as Error)?.message ?? "Failed to connect to GitHub",
 				variant: "destructive",
 			});
 		} finally {
@@ -141,7 +141,7 @@ export function GitHubConnectStep({
 
 								<div className="flex gap-3">
 									<Button
-										onClick={handleConnectGitHub}
+										onClick={() => void handleConnectGitHub()}
 										className="flex-1"
 										disabled={isLoading}
 									>

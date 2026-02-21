@@ -106,7 +106,9 @@ export function QueryDetailView({
 				</div>
 				<Select
 					value={timeRange}
-					onValueChange={(v) => setTimeRange(v as TimeRange)}
+					onValueChange={(v) => {
+						setTimeRange(v as TimeRange);
+					}}
 				>
 					<SelectTrigger className="w-[140px]">
 						<SelectValue />
@@ -124,7 +126,7 @@ export function QueryDetailView({
 				<CardHeader>
 					<div className="flex items-center justify-between">
 						<CardTitle>Query Information</CardTitle>
-						<Tag variant={queryTypeVariants[query.queryType] || "default"}>
+						<Tag variant={queryTypeVariants[query.queryType] ?? "default"}>
 							{query.queryType}
 						</Tag>
 					</div>

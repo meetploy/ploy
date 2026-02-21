@@ -79,7 +79,8 @@ export default function LogsPage() {
 	);
 
 	const effectiveDeploymentId =
-		selectedDeployment || projectData?.project.latestDeploymentId || undefined;
+		(selectedDeployment || projectData?.project.latestDeploymentId) ??
+		undefined;
 
 	const { data: liveLogsData, isLoading: liveLogsLoading } = api.useQuery(
 		"get",
@@ -148,11 +149,11 @@ export default function LogsPage() {
 	const getCurrentLogs = () => {
 		switch (logType) {
 			case "live":
-				return liveLogsData?.logs || [];
+				return liveLogsData?.logs ?? [];
 			case "request":
-				return requestLogsData?.logs || [];
+				return requestLogsData?.logs ?? [];
 			case "build":
-				return buildLogsData?.logs || [];
+				return buildLogsData?.logs ?? [];
 		}
 	};
 
@@ -170,11 +171,11 @@ export default function LogsPage() {
 	const _getCurrentTotal = () => {
 		switch (logType) {
 			case "live":
-				return liveLogsData?.total || 0;
+				return liveLogsData?.total ?? 0;
 			case "request":
-				return requestLogsData?.total || 0;
+				return requestLogsData?.total ?? 0;
 			case "build":
-				return buildLogsData?.total || 0;
+				return buildLogsData?.total ?? 0;
 		}
 	};
 
@@ -224,7 +225,9 @@ export default function LogsPage() {
 						<input
 							type="checkbox"
 							checked={liveLogsEnabled}
-							onChange={(e) => setLiveLogsEnabled(e.target.checked)}
+							onChange={(e) => {
+								setLiveLogsEnabled(e.target.checked);
+							}}
 							className="rounded"
 						/>
 						Live updates
@@ -235,7 +238,9 @@ export default function LogsPage() {
 			<div className="space-y-4">
 				<Tabs
 					value={logType}
-					onValueChange={(value) => setLogType(value as LogType)}
+					onValueChange={(value) => {
+						setLogType(value as LogType);
+					}}
 				>
 					<TabsList>
 						<TabsTrigger value="live">Runtime Logs</TabsTrigger>
@@ -249,7 +254,9 @@ export default function LogsPage() {
 						<label className="text-xs text-muted-foreground">Deployment</label>
 						<select
 							value={selectedDeployment}
-							onChange={(e) => setSelectedDeployment(e.target.value)}
+							onChange={(e) => {
+								setSelectedDeployment(e.target.value);
+							}}
 							className="text-sm border rounded px-3 py-1.5 bg-background min-w-[300px]"
 						>
 							<option value="">
@@ -273,10 +280,10 @@ export default function LogsPage() {
 								Time Range
 							</label>
 							<select
-								value={timeRange || ""}
-								onChange={(e) =>
-									setTimeRange((e.target.value as TimeRange) || undefined)
-								}
+								value={timeRange ?? ""}
+								onChange={(e) => {
+									setTimeRange((e.target.value as TimeRange) || undefined);
+								}}
 								className="text-sm border rounded px-3 py-1.5 bg-background"
 							>
 								<option value="">Last 100 logs</option>
@@ -299,10 +306,10 @@ export default function LogsPage() {
 						<div className="flex flex-col gap-1">
 							<label className="text-xs text-muted-foreground">Log Level</label>
 							<select
-								value={logLevel || ""}
-								onChange={(e) =>
-									setLogLevel((e.target.value as LogLevel) || undefined)
-								}
+								value={logLevel ?? ""}
+								onChange={(e) => {
+									setLogLevel((e.target.value as LogLevel) || undefined);
+								}}
 								className="text-sm border rounded px-3 py-1.5 bg-background"
 							>
 								<option value="">All levels</option>
@@ -319,10 +326,10 @@ export default function LogsPage() {
 						<div className="flex flex-col gap-1">
 							<label className="text-xs text-muted-foreground">Log Level</label>
 							<select
-								value={logLevel || ""}
-								onChange={(e) =>
-									setLogLevel((e.target.value as BuildLogLevel) || undefined)
-								}
+								value={logLevel ?? ""}
+								onChange={(e) => {
+									setLogLevel((e.target.value as BuildLogLevel) || undefined);
+								}}
 								className="text-sm border rounded px-3 py-1.5 bg-background"
 							>
 								<option value="">All levels</option>

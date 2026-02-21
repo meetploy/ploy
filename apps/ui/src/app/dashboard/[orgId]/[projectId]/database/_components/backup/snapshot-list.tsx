@@ -77,7 +77,7 @@ export function SnapshotList({
 		"/orgs/{orgId}/databases/{databaseId}/restore/{restoreId}",
 		{
 			params: {
-				path: { orgId, databaseId, restoreId: restoreId || "" },
+				path: { orgId, databaseId, restoreId: restoreId ?? "" },
 			},
 		},
 		{
@@ -94,10 +94,10 @@ export function SnapshotList({
 
 		if (restoreStatus.status === "completed") {
 			setRestoreState("completed");
-			refetch();
+			void refetch();
 		} else if (restoreStatus.status === "failed") {
 			setRestoreState("failed");
-			setError(restoreStatus.errorMessage || "Restore failed");
+			setError(restoreStatus.errorMessage ?? "Restore failed");
 		}
 	}, [restoreStatus, restoreState, refetch]);
 
@@ -274,7 +274,13 @@ export function SnapshotList({
 
 					<AlertDialogFooter>
 						{restoreState === "completed" || restoreState === "failed" ? (
-							<Button onClick={() => handleDialogClose(false)}>Close</Button>
+							<Button
+								onClick={() => {
+									handleDialogClose(false);
+								}}
+							>
+								Close
+							</Button>
 						) : (
 							<>
 								<AlertDialogCancel disabled={isProcessing}>
@@ -283,7 +289,7 @@ export function SnapshotList({
 								<AlertDialogAction
 									onClick={(e) => {
 										e.preventDefault();
-										handleRestore();
+										void handleRestore();
 									}}
 									disabled={isProcessing}
 									className="bg-destructive text-destructive-foreground hover:bg-destructive/90"

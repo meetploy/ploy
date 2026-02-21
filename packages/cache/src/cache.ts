@@ -30,13 +30,13 @@ export async function setCache(
 	}
 }
 
-export async function getCache(key: string): Promise<any | null> {
+export async function getCache(key: string): Promise<unknown> {
 	try {
 		const cachedValue = await redisClient.get(key);
 		if (!cachedValue) {
 			return null;
 		}
-		return JSON.parse(cachedValue);
+		return JSON.parse(cachedValue) as unknown;
 	} catch (error) {
 		logger.error("Error getting cache:", error as Error);
 		return null;
@@ -94,7 +94,7 @@ export async function getStreamingCache(
 		if (!cachedValue) {
 			return null;
 		}
-		return JSON.parse(cachedValue);
+		return JSON.parse(cachedValue) as StreamingCacheData;
 	} catch (error) {
 		logger.error("Error getting streaming cache:", error as Error);
 		return null;
@@ -106,7 +106,7 @@ interface SWRCacheEntry<T> {
 	cachedAt: number;
 }
 
-const inflightRequests = new Map<string, Promise<any>>();
+const inflightRequests = new Map<string, Promise<unknown>>();
 
 export async function getSWRCache<T>(
 	key: string,
@@ -123,7 +123,7 @@ export async function getSWRCache<T>(
 	const cachedValue = await redisClient.get(key);
 
 	if (cachedValue) {
-		const entry: SWRCacheEntry<T> = JSON.parse(cachedValue);
+		const entry = JSON.parse(cachedValue) as SWRCacheEntry<T>;
 		const age = (Date.now() - entry.cachedAt) / 1000;
 
 		if (age < options.freshSeconds) {
@@ -144,7 +144,7 @@ export async function getSWRCache<T>(
 	}
 
 	if (inflightRequests.has(key)) {
-		return await inflightRequests.get(key);
+		return (await inflightRequests.get(key)) as T;
 	}
 
 	const promise = factory();
@@ -163,13 +163,13 @@ export async function getSWRCache<T>(
 	}
 }
 
-async function setSWRCache<T>(
+async function setSWRCache(
 	key: string,
-	data: T,
+	data: unknown,
 	expirationSeconds: number,
 ): Promise<void> {
 	try {
-		const entry: SWRCacheEntry<T> = {
+		const entry: SWRCacheEntry<unknown> = {
 			data,
 			cachedAt: Date.now(),
 		};

@@ -80,7 +80,7 @@ export function initializeQueue<T = unknown>(
 				return { success: false, error: `Queue send failed: ${errorText}` };
 			}
 
-			return await response.json();
+			return (await response.json()) as QueueSendResult;
 		},
 
 		async sendBatch(
@@ -105,7 +105,7 @@ export function initializeQueue<T = unknown>(
 				};
 			}
 
-			return await response.json();
+			return (await response.json()) as QueueBatchSendResult;
 		},
 	};
 }
@@ -123,8 +123,8 @@ export async function receiveMessages<T = unknown>(
 		body: JSON.stringify({
 			queueId,
 			deploymentId,
-			maxMessages: options?.maxMessages || 10,
-			visibilityTimeoutSeconds: options?.visibilityTimeoutSeconds || 30,
+			maxMessages: options?.maxMessages ?? 10,
+			visibilityTimeoutSeconds: options?.visibilityTimeoutSeconds ?? 30,
 		}),
 	});
 
@@ -137,7 +137,7 @@ export async function receiveMessages<T = unknown>(
 		};
 	}
 
-	return await response.json();
+	return (await response.json()) as QueueReceiveResult<T>;
 }
 
 // Internal function to acknowledge a message
@@ -162,7 +162,7 @@ export async function ackMessage(
 		return { success: false, error: `Queue ack failed: ${errorText}` };
 	}
 
-	return await response.json();
+	return (await response.json()) as QueueAckResult;
 }
 
 // Internal function to retry a message
@@ -188,7 +188,7 @@ export async function retryMessage(
 		return { success: false, error: `Queue retry failed: ${errorText}` };
 	}
 
-	return await response.json();
+	return (await response.json()) as QueueAckResult;
 }
 
 // Create a message batch object for queue handlers
@@ -212,7 +212,7 @@ export function createMessageBatch<T = unknown>(
 					Date.now() - startTime,
 				);
 				if (!result.success) {
-					throw new Error(result.error || "Failed to acknowledge message");
+					throw new Error(result.error ?? "Failed to acknowledge message");
 				}
 			},
 			async retry(options?: { error?: string }): Promise<void> {
@@ -222,7 +222,7 @@ export function createMessageBatch<T = unknown>(
 					durationMs: Date.now() - startTime,
 				});
 				if (!result.success) {
-					throw new Error(result.error || "Failed to retry message");
+					throw new Error(result.error ?? "Failed to retry message");
 				}
 			},
 		})),

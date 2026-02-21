@@ -1,10 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
-import { Database, GitBranch, Inbox, Info, Loader2, Shield } from "lucide-react";
+import {
+	Archive,
+	Database,
+	FolderOpen,
+	GitBranch,
+	HardDrive,
+	Inbox,
+	Info,
+	Loader2,
+	Shield,
+} from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { Button, cn } from "@meetploy/storybook";
 import { fetchConfig } from "@/lib/api";
 import { AuthDatabasePage } from "@/pages/AuthDatabasePage";
+import { CachePage } from "@/pages/CachePage";
+import { FileStoragePage } from "@/pages/FileStoragePage";
+import { StatePage } from "@/pages/StatePage";
 import { DatabasePage } from "@/pages/DatabasePage";
 import { QueuesPage } from "@/pages/QueuesPage";
 import { WorkflowExecutionPage } from "@/pages/WorkflowExecutionPage";
@@ -21,6 +34,9 @@ function Sidebar() {
 
 	const dbBindings = config?.db ? Object.keys(config.db) : [];
 	const queueBindings = config?.queue ? Object.keys(config.queue) : [];
+	const cacheBindings = config?.cache ? Object.keys(config.cache) : [];
+	const stateBindings = config?.state ? Object.keys(config.state) : [];
+	const fsBindings = config?.fs ? Object.keys(config.fs) : [];
 	const workflowBindings = config?.workflow ? Object.keys(config.workflow) : [];
 
 	return (
@@ -53,7 +69,10 @@ function Sidebar() {
 											<Link key={binding} to={`/db/${binding}`}>
 												<Button
 													variant={isActive ? "secondary" : "ghost"}
-													className={cn("w-full justify-start", isActive && "bg-muted")}
+													className={cn(
+														"w-full justify-start",
+														isActive && "bg-muted",
+													)}
 												>
 													<Database className="mr-2 h-4 w-4" />
 													{binding}
@@ -74,14 +93,18 @@ function Sidebar() {
 								<div className="space-y-1">
 									<Link to="/auth">
 										<Button
-											variant={location.pathname === "/auth" ? "secondary" : "ghost"}
+											variant={
+												location.pathname === "/auth" ? "secondary" : "ghost"
+											}
 											className={cn(
 												"w-full justify-start",
 												location.pathname === "/auth" && "bg-muted",
 											)}
 										>
 											<Shield className="mr-2 h-4 w-4" />
-											<span className="flex-1 text-left">{config.auth.binding}</span>
+											<span className="flex-1 text-left">
+												{config.auth.binding}
+											</span>
 											<Info
 												className="h-3.5 w-3.5 text-muted-foreground"
 												title="Ploy Auth tables (users & sessions)"
@@ -105,9 +128,87 @@ function Sidebar() {
 											<Link key={binding} to={`/queues/${binding}`}>
 												<Button
 													variant={isActive ? "secondary" : "ghost"}
-													className={cn("w-full justify-start", isActive && "bg-muted")}
+													className={cn(
+														"w-full justify-start",
+														isActive && "bg-muted",
+													)}
 												>
 													<Inbox className="mr-2 h-4 w-4" />
+													{binding}
+												</Button>
+											</Link>
+										);
+									})}
+								</div>
+							</div>
+						)}
+
+						{/* Cache Section */}
+						{cacheBindings.length > 0 && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Cache
+								</h3>
+								<div className="space-y-1">
+									{cacheBindings.map((binding) => {
+										const isActive = location.pathname === `/cache/${binding}`;
+										return (
+											<Link key={binding} to={`/cache/${binding}`}>
+												<Button
+													variant={isActive ? "secondary" : "ghost"}
+													className={cn("w-full justify-start", isActive && "bg-muted")}
+												>
+													<HardDrive className="mr-2 h-4 w-4" />
+													{binding}
+												</Button>
+											</Link>
+										);
+									})}
+								</div>
+							</div>
+						)}
+
+						{/* State Section */}
+						{stateBindings.length > 0 && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									State
+								</h3>
+								<div className="space-y-1">
+									{stateBindings.map((binding) => {
+										const isActive = location.pathname === `/state/${binding}`;
+										return (
+											<Link key={binding} to={`/state/${binding}`}>
+												<Button
+													variant={isActive ? "secondary" : "ghost"}
+													className={cn("w-full justify-start", isActive && "bg-muted")}
+												>
+													<Archive className="mr-2 h-4 w-4" />
+													{binding}
+												</Button>
+											</Link>
+										);
+									})}
+								</div>
+							</div>
+						)}
+
+						{/* File Storage Section */}
+						{fsBindings.length > 0 && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									File Storage
+								</h3>
+								<div className="space-y-1">
+									{fsBindings.map((binding) => {
+										const isActive = location.pathname === `/fs/${binding}`;
+										return (
+											<Link key={binding} to={`/fs/${binding}`}>
+												<Button
+													variant={isActive ? "secondary" : "ghost"}
+													className={cn("w-full justify-start", isActive && "bg-muted")}
+												>
+													<FolderOpen className="mr-2 h-4 w-4" />
 													{binding}
 												</Button>
 											</Link>
@@ -125,12 +226,17 @@ function Sidebar() {
 								</h3>
 								<div className="space-y-1">
 									{workflowBindings.map((binding) => {
-										const isActive = location.pathname.startsWith(`/workflows/${binding}`);
+										const isActive = location.pathname.startsWith(
+											`/workflows/${binding}`,
+										);
 										return (
 											<Link key={binding} to={`/workflows/${binding}`}>
 												<Button
 													variant={isActive ? "secondary" : "ghost"}
-													className={cn("w-full justify-start", isActive && "bg-muted")}
+													className={cn(
+														"w-full justify-start",
+														isActive && "bg-muted",
+													)}
 												>
 													<GitBranch className="mr-2 h-4 w-4" />
 													{binding}
@@ -144,6 +250,9 @@ function Sidebar() {
 
 						{dbBindings.length === 0 &&
 							queueBindings.length === 0 &&
+							cacheBindings.length === 0 &&
+							stateBindings.length === 0 &&
+							fsBindings.length === 0 &&
 							workflowBindings.length === 0 &&
 							!config?.auth && (
 								<div className="px-2 py-4 text-center text-sm text-muted-foreground">
@@ -168,7 +277,12 @@ function HomePage() {
 	if (!isLoading && config) {
 		const dbBindings = config.db ? Object.keys(config.db) : [];
 		const queueBindings = config.queue ? Object.keys(config.queue) : [];
-		const workflowBindings = config.workflow ? Object.keys(config.workflow) : [];
+		const cacheBindings = config.cache ? Object.keys(config.cache) : [];
+		const stateBindings = config.state ? Object.keys(config.state) : [];
+		const fsBindings = config.fs ? Object.keys(config.fs) : [];
+		const workflowBindings = config.workflow
+			? Object.keys(config.workflow)
+			: [];
 
 		if (dbBindings.length > 0) {
 			return <Navigate to={`/db/${dbBindings[0]}`} replace />;
@@ -178,6 +292,15 @@ function HomePage() {
 		}
 		if (queueBindings.length > 0) {
 			return <Navigate to={`/queues/${queueBindings[0]}`} replace />;
+		}
+		if (cacheBindings.length > 0) {
+			return <Navigate to={`/cache/${cacheBindings[0]}`} replace />;
+		}
+		if (stateBindings.length > 0) {
+			return <Navigate to={`/state/${stateBindings[0]}`} replace />;
+		}
+		if (fsBindings.length > 0) {
+			return <Navigate to={`/fs/${fsBindings[0]}`} replace />;
 		}
 		if (workflowBindings.length > 0) {
 			return <Navigate to={`/workflows/${workflowBindings[0]}`} replace />;
@@ -191,7 +314,8 @@ function HomePage() {
 				<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
 			) : (
 				<p className="text-muted-foreground">
-					Configure database, queue, or workflow bindings in ploy.yaml to get started.
+					Configure database, queue, or workflow bindings in ploy.yaml to get
+					started.
 				</p>
 			)}
 		</div>
@@ -209,8 +333,14 @@ export function App() {
 						<Route path="/db/:binding" element={<DatabasePage />} />
 						<Route path="/auth" element={<AuthDatabasePage />} />
 						<Route path="/queues/:binding" element={<QueuesPage />} />
+						<Route path="/cache/:binding" element={<CachePage />} />
+						<Route path="/state/:binding" element={<StatePage />} />
+						<Route path="/fs/:binding" element={<FileStoragePage />} />
 						<Route path="/workflows/:binding" element={<WorkflowsPage />} />
-						<Route path="/workflows/:binding/:executionId" element={<WorkflowExecutionPage />} />
+						<Route
+							path="/workflows/:binding/:executionId"
+							element={<WorkflowExecutionPage />}
+						/>
 					</Routes>
 				</div>
 			</main>

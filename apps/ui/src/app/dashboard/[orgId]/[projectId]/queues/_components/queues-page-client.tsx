@@ -32,7 +32,7 @@ export function QueuesPageClient({
 }: QueuesPageClientProps) {
 	const api = useApi();
 	const [selectedQueueId, setSelectedQueueId] = useState<string>(
-		bindings[0]?.queueId || "",
+		bindings[0]?.queueId ?? "",
 	);
 
 	const currentBinding = bindings.find((b) => b.queueId === selectedQueueId);
@@ -98,10 +98,10 @@ export function QueuesPageClient({
 									<SelectTrigger className="flex-1 dark:bg-[#1a1a1a] bg-white dark:border-white/[0.08] border-gray-200">
 										<div className="flex items-center gap-2">
 											<span className="text-sm font-medium dark:text-white text-gray-900">
-												{currentBinding?.queueName || "Select queue"}
+												{currentBinding?.queueName ?? "Select queue"}
 											</span>
 											<span className="text-xs dark:text-gray-600 text-gray-400 uppercase tracking-wider">
-												({currentBinding?.bindingName || ""})
+												({currentBinding?.bindingName ?? ""})
 											</span>
 										</div>
 									</SelectTrigger>

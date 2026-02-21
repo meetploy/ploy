@@ -8,7 +8,7 @@ function generateLockId(
 	prNumber: number,
 	branch: string,
 ): number {
-	const str = `${repositoryId}-${prNumber}-${branch}`;
+	const str = `${repositoryId}-${String(prNumber)}-${branch}`;
 	let hash = 0;
 	for (let i = 0; i < str.length; i++) {
 		const char = str.charCodeAt(i);
@@ -161,11 +161,10 @@ export async function updatePrComment(
 	deploymentPageUrl?: string,
 ): Promise<void> {
 	try {
-		const [prComment] = await db.query.githubPrComment.findMany({
+		const prComment = await db.query.githubPrComment.findFirst({
 			where: {
 				deploymentId: { eq: deploymentId },
 			},
-			limit: 1,
 		});
 
 		if (!prComment) {

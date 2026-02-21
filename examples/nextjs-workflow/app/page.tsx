@@ -52,7 +52,9 @@ export default function HomePage() {
 
 		fetchStatus();
 		const interval = setInterval(fetchStatus, 1000);
-		return () => clearInterval(interval);
+		return () => {
+			clearInterval(interval);
+		};
 	}, []);
 
 	async function triggerDefault() {
@@ -255,7 +257,9 @@ export default function HomePage() {
 					<input
 						type="text"
 						value={customAction}
-						onChange={(e) => setCustomAction(e.target.value)}
+						onChange={(e) => {
+							setCustomAction(e.target.value);
+						}}
 						className="input"
 						style={{ width: "200px" }}
 					/>
@@ -265,7 +269,9 @@ export default function HomePage() {
 					<input
 						type="number"
 						value={customValue}
-						onChange={(e) => setCustomValue(e.target.value)}
+						onChange={(e) => {
+							setCustomValue(e.target.value);
+						}}
 						className="input"
 						style={{ width: "100px" }}
 					/>
@@ -282,7 +288,9 @@ export default function HomePage() {
 					<input
 						type="text"
 						value={statusId}
-						onChange={(e) => setStatusId(e.target.value)}
+						onChange={(e) => {
+							setStatusId(e.target.value);
+						}}
 						placeholder="Will auto-fill after trigger"
 						className="input"
 						style={{ width: "350px" }}

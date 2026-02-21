@@ -62,10 +62,10 @@ export async function initializeAuthSchema(
 			throw new Error(`Failed to initialize auth schema: ${errorText}`);
 		}
 
-		const result = await response.json();
+		const result: unknown = await response.json();
 		logger.info("Auth schema initialized successfully", {
 			databaseId,
-			result,
+			result: result as Record<string, unknown>,
 		});
 	} catch (error) {
 		logger.error(

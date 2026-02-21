@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import {
+	Archive,
 	BarChart3,
 	ChevronUp,
 	ComputerIcon,
@@ -9,6 +10,7 @@ import {
 	Database,
 	ExternalLink,
 	FolderKanban,
+	FolderOpen,
 	GitBranchPlus,
 	GitCommit,
 	Globe,
@@ -110,6 +112,16 @@ const PROJECT_NAVIGATION = [
 		icon: ListChecks,
 	},
 	{
+		href: "state",
+		label: "State",
+		icon: Archive,
+	},
+	{
+		href: "file-storage",
+		label: "File Storage",
+		icon: FolderOpen,
+	},
+	{
 		href: "workflows",
 		label: "Workflows",
 		icon: GitBranchPlus,
@@ -171,6 +183,16 @@ const ORGANIZATION_NAVIGATION = [
 		href: "queues",
 		label: "Queues",
 		icon: ListChecks,
+	},
+	{
+		href: "state",
+		label: "State",
+		icon: Archive,
+	},
+	{
+		href: "file-storage",
+		label: "File Storage",
+		icon: FolderOpen,
 	},
 	{
 		href: "workflows",
@@ -797,7 +819,7 @@ export function DashboardSidebar({
 							user={user}
 							isMobile={isMobile}
 							toggleSidebar={toggleSidebar}
-							onLogout={logout}
+							onLogout={() => void logout()}
 						/>
 					</SidebarMenuItem>
 				</SidebarMenu>

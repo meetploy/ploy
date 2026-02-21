@@ -50,7 +50,7 @@ export function SignInForm({
 
 	return (
 		<div
-			className={`${styles.container} ${className || ""}`.trim()}
+			className={`${styles.container} ${className ?? ""}`.trim()}
 			{...(theme !== "auto" ? { "data-ploy-theme": theme } : {})}
 		>
 			<div className={styles.card}>
@@ -61,7 +61,12 @@ export function SignInForm({
 					</p>
 				</div>
 
-				<form className={styles.form} onSubmit={handleSubmit}>
+				<form
+					className={styles.form}
+					onSubmit={(e) => {
+						void handleSubmit(e);
+					}}
+				>
 					<div className={styles.field}>
 						<label htmlFor="ploy-signin-email" className={styles.label}>
 							Email address
@@ -70,7 +75,9 @@ export function SignInForm({
 							type="email"
 							id="ploy-signin-email"
 							value={email}
-							onChange={(e) => setEmail(e.target.value)}
+							onChange={(e) => {
+								setEmail(e.target.value);
+							}}
 							required
 							autoComplete="email"
 							disabled={isSubmitting}
@@ -86,7 +93,9 @@ export function SignInForm({
 							type="password"
 							id="ploy-signin-password"
 							value={password}
-							onChange={(e) => setPassword(e.target.value)}
+							onChange={(e) => {
+								setPassword(e.target.value);
+							}}
 							required
 							autoComplete="current-password"
 							disabled={isSubmitting}

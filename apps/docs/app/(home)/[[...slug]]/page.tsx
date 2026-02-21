@@ -31,8 +31,10 @@ export async function generateMetadata({
 	const image = ["/docs-og", ...slug, "image.png"].join("/");
 
 	return {
-		metadataBase: new URL(process.env.DOCS_URL || "https://docs.meetploy.com"),
+		metadataBase: new URL(process.env.DOCS_URL ?? "https://docs.meetploy.com"),
+		// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 		title: page.data.title,
+		// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 		description: page.data.description,
 		openGraph: {
 			images: image,
@@ -48,51 +50,63 @@ export default async function Page(props: {
 	params: Promise<{ slug?: string[] }>;
 }) {
 	const params = await props.params;
+
 	const page = source.getPage(params.slug);
 	if (!page) {
 		notFound();
 	}
 
+	// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 	const MDXContent = page.data.body;
 
 	return (
 		<DocsPage
+			// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 			toc={page.data.toc}
+			// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 			full={page.data.full}
 			tableOfContent={{
 				style: "clerk",
 			}}
-			lastUpdate={new Date(page.data.lastModified || 0)}
+			// eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
+			lastUpdate={new Date(page.data.lastModified ?? 0)}
 		>
 			<div className="flex flex-row gap-2 items-center border-b pt-2 pb-6">
 				<ViewOptions
-					markdownUrl={`https://raw.githubusercontent.com/theopenco/ploy/refs/heads/main/apps/docs/content/${page.path}`}
-					githubUrl={`https://github.com/theopenco/llmgateway/blob/main/apps/docs/content/${page.path}`}
+					markdownUrl={`https://raw.githubusercontent.com/theopenco/ploy/refs/heads/main/apps/docs/content/${String(page.path)}`}
+					githubUrl={`https://github.com/theopenco/llmgateway/blob/main/apps/docs/content/${String(page.path)}`}
 				/>
 			</div>
+			{/* eslint-disable-next-line @typescript-eslint/no-unsafe-member-access */}
 			<DocsTitle>{page.data.title}</DocsTitle>
+			{/* eslint-disable-next-line @typescript-eslint/no-unsafe-member-access */}
 			<DocsDescription>{page.data.description}</DocsDescription>
 			<DocsBody>
 				<MDXContent
 					components={getMDXComponents({
 						// this allows you to link to other pages with relative file paths
+						// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
 						a: createRelativeLink(source, page),
 					})}
 				/>
 			</DocsBody>
 			<Feedback
-				onRateAction={async (url, feedback) => {
-					"use server";
-					posthog.capture("on_rate_docs", feedback);
-					return {
-						githubUrl: `https://github.com/theopenco/llmgateway/blob/main/apps/docs/content${url}.mdx`,
-					};
-				}}
+				onRateAction={
+					// eslint-disable-next-line @typescript-eslint/require-await
+					async (url, feedback) => {
+						"use server";
+
+						posthog.capture("on_rate_docs", feedback);
+						return {
+							githubUrl: `https://github.com/theopenco/llmgateway/blob/main/apps/docs/content${url}.mdx`,
+						};
+					}
+				}
 			/>
 		</DocsPage>
 	);
 }
 
-export async function generateStaticParams() {
+export function generateStaticParams() {
 	return source.generateParams();
 }

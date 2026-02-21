@@ -74,7 +74,7 @@ export interface RouteDefinition {
  */
 export type RouteHandlerFn<TEnv, TState, TParams, TQuery, TBody> = (
 	ctx: RouteContext<TEnv, TState, TParams, TQuery, TBody>,
-) => unknown | Promise<unknown>;
+) => unknown;
 
 /**
  * Route handler context with full type information.
@@ -95,7 +95,7 @@ export interface RouteContext<TEnv, TState, TParams, TQuery, TBody> {
 	/** Validated and typed request body */
 	body: TBody;
 	/** Return JSON response */
-	json: <T>(data: T, status?: number) => Response;
+	json: (data: unknown, status?: number) => Response;
 	/** Return text response */
 	text: (data: string, status?: number) => Response;
 	/** Return HTML response */
@@ -126,7 +126,7 @@ export interface MiddlewareContext<TEnv, TState> {
 	state: TState;
 	ctx: ExecutionContext;
 	/** Set additional state for downstream handlers */
-	set: <K extends string, V>(key: K, value: V) => void;
+	set: (key: string, value: unknown) => void;
 }
 
 /**

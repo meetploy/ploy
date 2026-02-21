@@ -2,10 +2,10 @@ import { stringify } from "yaml";
 
 import type { DatabaseInfo, LitestreamConfig } from "./types.js";
 
-const BACKUP_BUCKET = process.env.S3_BACKUP_BUCKET || "ploy-backups";
+const BACKUP_BUCKET = process.env.S3_BACKUP_BUCKET ?? "ploy-backups";
 const S3_ENDPOINT = process.env.S3_ENDPOINT;
-const S3_REGION = process.env.S3_REGION || "us-east-1";
-const DB_STORAGE_DIR = process.env.DB_STORAGE_DIR || "/tmp/ploy-db-storage";
+const S3_REGION = process.env.S3_REGION ?? "us-east-1";
+const DB_STORAGE_DIR = process.env.DB_STORAGE_DIR ?? "/tmp/ploy-db-storage";
 
 export function generateLitestreamConfig(
 	organizationId: string,

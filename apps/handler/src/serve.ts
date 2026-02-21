@@ -12,9 +12,12 @@ import { createToken } from "@/token.js";
 import { DB_RUNTIME_CODE_PRODUCTION } from "@meetploy/shared";
 
 import type {
+	CacheBinding,
 	DatabaseBinding,
+	FsBinding,
 	QueueBinding,
 	ResolvedDeployment,
+	StateBinding,
 	WorkflowBinding,
 } from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
@@ -257,6 +260,147 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 }
 `;
 
+// Cache runtime code - provides get/set/delete via broker
+const CACHE_RUNTIME_CODE = `
+export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) {
+	return {
+		async get(key) {
+			const response = await fetch(serviceUrl + "cache/get", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ cacheId, cacheName, organizationId, key }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("Cache get failed: " + errorText);
+			}
+			const result = await response.json();
+			return result.value ?? null;
+		},
+		async set(key, value, opts) {
+			const response = await fetch(serviceUrl + "cache/set", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ cacheId, cacheName, organizationId, key, value, ttl: opts.ttl }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("Cache set failed: " + errorText);
+			}
+		},
+		async delete(key) {
+			const response = await fetch(serviceUrl + "cache/delete", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ cacheId, cacheName, organizationId, key }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("Cache delete failed: " + errorText);
+			}
+		},
+	};
+}`;
+
+// State runtime code - provides get/set/delete via broker (durable KV, no TTL)
+const STATE_RUNTIME_CODE = `
+export function initializeState(stateId, stateName, organizationId, serviceUrl) {
+	return {
+		async get(key) {
+			const response = await fetch(serviceUrl + "state/get", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ stateId, stateName, organizationId, key }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("State get failed: " + errorText);
+			}
+			const result = await response.json();
+			return result.value ?? null;
+		},
+		async set(key, value) {
+			const response = await fetch(serviceUrl + "state/set", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ stateId, stateName, organizationId, key, value }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("State set failed: " + errorText);
+			}
+		},
+		async delete(key) {
+			const response = await fetch(serviceUrl + "state/delete", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ stateId, stateName, organizationId, key }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("State delete failed: " + errorText);
+			}
+		},
+	};
+}`;
+
+// File storage runtime code - provides put/get/delete/list via broker
+const FS_RUNTIME_CODE = `
+export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) {
+	return {
+		async put(key, value, options) {
+			const response = await fetch(serviceUrl + "fs/put", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ fsId, fsName, organizationId, key, value, contentType: options?.contentType }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("File storage put failed: " + errorText);
+			}
+			return await response.json();
+		},
+		async get(key) {
+			const response = await fetch(serviceUrl + "fs/get", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ fsId, fsName, organizationId, key }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("File storage get failed: " + errorText);
+			}
+			const result = await response.json();
+			if (!result.found) return null;
+			return { body: result.body, contentType: result.metadata?.contentType ?? "application/octet-stream", size: result.metadata?.size ?? 0 };
+		},
+		async delete(key) {
+			const response = await fetch(serviceUrl + "fs/delete", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ fsId, fsName, organizationId, key }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("File storage delete failed: " + errorText);
+			}
+		},
+		async list(options) {
+			const response = await fetch(serviceUrl + "fs/list", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ fsId, fsName, organizationId, prefix: options?.prefix, limit: options?.limit }),
+			});
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("File storage list failed: " + errorText);
+			}
+			const result = await response.json();
+			return { keys: result.keys ?? [] };
+		},
+	};
+}`;
+
 // Ploy context runtime code - provides AsyncLocalStorage-based context for Next.js apps
 // This enables getPloyContext() to work from any Server Component or API route
 const PLOY_CONTEXT_RUNTIME_CODE = `
@@ -355,7 +499,7 @@ async function fetchAssetFromS3(
 		const contentEncoding = response.headers.get("content-encoding");
 		return {
 			content,
-			contentEncoding: contentEncoding || undefined,
+			contentEncoding: contentEncoding ?? undefined,
 		};
 	} catch (error) {
 		const formattedError = formatError(error);
@@ -371,6 +515,9 @@ interface WrapperConfig {
 	organizationId: string;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
+	cacheBindings: CacheBinding[];
+	stateBindings: StateBinding[];
+	fsBindings: FsBinding[];
 	workflowBindings: WorkflowBinding[];
 	authBinding?: {
 		databaseId: string;
@@ -397,7 +544,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.databaseBindings) {
 			initializations.push(
-				`const __PLOY_DB_${b.bindingName} = initializeDB("${b.databaseId}", "${config.organizationId}", "http://d1/");`,
+				`const __PLOY_DB_${String(b.bindingName)} = initializeDB("${String(b.databaseId)}", "${String(config.organizationId)}", "http://d1/");`,
 			);
 			envInjections.push(`env.${b.bindingName} = __PLOY_DB_${b.bindingName};`);
 		}
@@ -415,6 +562,49 @@ function generateWrapperCode(config: WrapperConfig): string {
 			envInjections.push(
 				`env.${b.bindingName} = __PLOY_QUEUE_${b.bindingName};`,
 			);
+		}
+	}
+
+	// Cache bindings
+	if (config.cacheBindings.length > 0) {
+		imports.push(
+			'import { initializeCache } from "./__ploy_runtime/cache-runtime.js";',
+		);
+		for (const b of config.cacheBindings) {
+			initializations.push(
+				`const __PLOY_CACHE_${b.bindingName} = initializeCache("${b.cacheId}", "${b.cacheName}", "${config.organizationId}", "http://broker/");`,
+			);
+			envInjections.push(
+				`env.${b.bindingName} = __PLOY_CACHE_${b.bindingName};`,
+			);
+		}
+	}
+
+	// State bindings
+	if (config.stateBindings.length > 0) {
+		imports.push(
+			'import { initializeState } from "./__ploy_runtime/state-runtime.js";',
+		);
+		for (const b of config.stateBindings) {
+			initializations.push(
+				`const __PLOY_STATE_${b.bindingName} = initializeState("${b.stateId}", "${b.stateName}", "${config.organizationId}", "http://broker/");`,
+			);
+			envInjections.push(
+				`env.${b.bindingName} = __PLOY_STATE_${b.bindingName};`,
+			);
+		}
+	}
+
+	// File storage bindings
+	if (config.fsBindings.length > 0) {
+		imports.push(
+			'import { initializeFileStorage } from "./__ploy_runtime/fs-runtime.js";',
+		);
+		for (const b of config.fsBindings) {
+			initializations.push(
+				`const __PLOY_FS_${b.bindingName} = initializeFileStorage("${b.fsId}", "${b.fsName}", "${config.organizationId}", "http://broker/");`,
+			);
+			envInjections.push(`env.${b.bindingName} = __PLOY_FS_${b.bindingName};`);
 		}
 	}
 
@@ -614,7 +804,7 @@ export default {
 
 		const { projectId, deploymentId, projectKind, environmentVariables, ai } =
 			deployment;
-		let id = `d-${projectId}-${deploymentId}`;
+		const id = `d-${projectId}-${deploymentId}`;
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
 
 		// Handle Ploy Auth routes (/_ploy/auth/*)
@@ -638,9 +828,9 @@ export default {
 					method: event.method,
 					headers: {
 						"Content-Type":
-							event.headers.get("Content-Type") || "application/json",
-						Authorization: event.headers.get("Authorization") || "",
-						Cookie: event.headers.get("Cookie") || "",
+							event.headers.get("Content-Type") ?? "application/json",
+						Authorization: event.headers.get("Authorization") ?? "",
+						Cookie: event.headers.get("Cookie") ?? "",
 						"X-Ploy-Auth-DB": authBinding.databaseId,
 						"X-Ploy-Auth-Secret": authBinding.jwtSecret,
 					},
@@ -656,19 +846,30 @@ export default {
 		}
 
 		// Region-based routing for databases
-		const currentRegion = env.REGION || "us-central1";
-		const dbPrimaryRegion = env.DB_PRIMARY_REGION || "us-central1";
+		const currentRegion = env.REGION ?? "us-central1";
+		const dbPrimaryRegion = env.DB_PRIMARY_REGION ?? "us-central1";
 
 		// Check if this deployment uses bindings
-		const databaseBindings = deployment.databaseBindings || [];
-		const queueBindings = deployment.queueBindings || [];
-		const workflowBindings = deployment.workflowBindings || [];
+		const databaseBindings = deployment.databaseBindings ?? [];
+		const queueBindings = deployment.queueBindings ?? [];
+		const cacheBindings = deployment.cacheBindings ?? [];
+		const stateBindings = deployment.stateBindings ?? [];
+		const fsBindings = deployment.fsBindings ?? [];
+		const workflowBindings = deployment.workflowBindings ?? [];
 		const hasDBBindings = databaseBindings.length > 0;
 		const hasQueueBindings = queueBindings.length > 0;
+		const hasCacheBindings = cacheBindings.length > 0;
+		const hasStateBindings = stateBindings.length > 0;
+		const hasFsBindings = fsBindings.length > 0;
 		const hasWorkflowBindings = workflowBindings.length > 0;
 		const hasAI = ai === true;
 		const _hasAnyBindings =
-			hasDBBindings || hasQueueBindings || hasWorkflowBindings;
+			hasDBBindings ||
+			hasQueueBindings ||
+			hasCacheBindings ||
+			hasStateBindings ||
+			hasFsBindings ||
+			hasWorkflowBindings;
 
 		// Forward to primary region if deployment uses databases and we're not in primary region
 		if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
@@ -704,7 +905,7 @@ export default {
 
 			if (asset) {
 				const ext = filePath.substring(filePath.lastIndexOf("."));
-				const contentType = MIME_TYPES[ext] || "application/octet-stream";
+				const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
 
 				const headers: Record<string, string> = {
 					"Content-Type": contentType,
@@ -776,7 +977,7 @@ export default {
 
 			if (asset) {
 				const ext = pathname.substring(pathname.lastIndexOf("."));
-				const contentType = MIME_TYPES[ext] || "application/octet-stream";
+				const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
 
 				const headers: Record<string, string> = {
 					"Content-Type": contentType,
@@ -793,13 +994,13 @@ export default {
 			}
 		}
 
-		let worker = env.loader.get(id, async () => {
+		const worker = env.loader.get(id, async () => {
 			const { modules, hasHandlers } = await loadModulesFromFiles(fsDir, env);
 
 			// The bundled worker.js is now loaded directly
 			// Find the worker.js module key, fallback to index.js for simple workers
 			const workerKey =
-				Object.keys(modules).find((key) => key.endsWith("worker.js")) ||
+				Object.keys(modules).find((key) => key.endsWith("worker.js")) ??
 				Object.keys(modules).find((key) => key.endsWith("index.js"));
 
 			if (!workerKey) {
@@ -817,12 +1018,15 @@ export default {
 			const shouldInjectBindings =
 				shouldInjectDB ||
 				hasQueueBindings ||
+				hasCacheBindings ||
+				hasStateBindings ||
+				hasFsBindings ||
 				hasWorkflowBindings ||
 				hasAuthBinding;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${shouldInjectBindings}, db=${hasDBBindings}, queue=${hasQueueBindings}, workflow=${hasWorkflowBindings}, auth=${hasAuthBinding}, hasHandlers=${hasHandlers}`,
+				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, auth=${String(hasAuthBinding)}, hasHandlers=${String(hasHandlers)}`,
 			);
 
 			if (shouldInjectBindings) {
@@ -847,6 +1051,21 @@ export default {
 						js: QUEUE_RUNTIME_CODE,
 					};
 				}
+				if (hasCacheBindings) {
+					modules["__ploy_runtime/cache-runtime.js"] = {
+						js: CACHE_RUNTIME_CODE,
+					};
+				}
+				if (hasStateBindings) {
+					modules["__ploy_runtime/state-runtime.js"] = {
+						js: STATE_RUNTIME_CODE,
+					};
+				}
+				if (hasFsBindings) {
+					modules["__ploy_runtime/fs-runtime.js"] = {
+						js: FS_RUNTIME_CODE,
+					};
+				}
 				if (hasWorkflowBindings) {
 					modules["__ploy_runtime/workflow-runtime.js"] = {
 						js: WORKFLOW_RUNTIME_CODE,
@@ -865,6 +1084,9 @@ export default {
 					organizationId: deployment.organizationId,
 					databaseBindings: shouldInjectDB ? databaseBindings : [],
 					queueBindings,
+					cacheBindings,
+					stateBindings,
+					fsBindings,
 					workflowBindings,
 					authBinding: deployment.authBinding,
 					handlersKey,
@@ -893,7 +1115,6 @@ export default {
 				modules,
 
 				env: {
-					...environmentVariables,
 					// Inject AI bindings only if ai: true in ploy.yaml
 					...(hasAI
 						? {
@@ -901,7 +1122,11 @@ export default {
 								AI_TOKEN: await createToken(projectId, deploymentId),
 							}
 						: {}),
-					// No need to inject DB - it's handled by the wrapper
+					// Environment variables are injected under env.vars
+					...(environmentVariables &&
+					Object.keys(environmentVariables).length > 0
+						? { vars: environmentVariables }
+						: {}),
 				},
 
 				// Outbound worker handles AI routing and internet access
@@ -911,7 +1136,7 @@ export default {
 			};
 		});
 
-		let defaultEntrypoint = worker.getEntrypoint();
+		const defaultEntrypoint = worker.getEntrypoint();
 		return await defaultEntrypoint.fetch(event);
 	},
 };

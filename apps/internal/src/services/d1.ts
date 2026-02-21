@@ -4,7 +4,7 @@ import { logger } from "@meetploy/logger";
  * Service for interacting with D1 databases via the DB service.
  */
 
-const DB_SERVICE_URL = process.env.DB_SERVICE_URL || "http://localhost:4004";
+const DB_SERVICE_URL = process.env.DB_SERVICE_URL ?? "http://localhost:4004";
 
 interface DBResult<T = unknown> {
 	results: T[];
@@ -54,7 +54,7 @@ async function query<T>(
 		throw new Error(`D1 query error: ${errorMsg}`);
 	}
 
-	return (result as DBResult<T>).results;
+	return result.results;
 }
 
 /**

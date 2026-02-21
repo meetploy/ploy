@@ -50,7 +50,7 @@ export async function handleImageProxy(
 
 			const content = await response.arrayBuffer();
 			const contentType =
-				response.headers.get("content-type") || "application/octet-stream";
+				response.headers.get("content-type") ?? "application/octet-stream";
 
 			return new Response(content, {
 				status: 200,
@@ -95,7 +95,7 @@ export async function handleImageProxy(
 	}
 
 	const ext = imageUrl.substring(imageUrl.lastIndexOf("."));
-	const contentType = MIME_TYPES[ext] || "application/octet-stream";
+	const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
 
 	const headers: Record<string, string> = {
 		"Content-Type": contentType,

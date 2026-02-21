@@ -1,12 +1,15 @@
-import config from "@steebchen/eslint-config";
+import lint from "../../eslint.config.mjs";
 import { react } from "@abinnovision/eslint-config-react";
 
 export default [
-	...config,
+	...lint,
 	...react,
 	{
 		rules: {
 			"no-console": "warn",
 		},
+	},
+	{
+		ignores: [".storybook/**"],
 	},
 ];

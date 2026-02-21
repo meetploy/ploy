@@ -131,9 +131,7 @@ export function Hero({
 												className="h-12 px-6 text-base text-muted-foreground hover:text-foreground"
 											>
 												<a href={config.docsUrl ?? ""} target="_blank">
-													<span className="text-nowrap">
-														View documentation
-													</span>
+													<span className="text-nowrap">View docs</span>
 												</a>
 											</Button>
 										</AnimatedGroup>

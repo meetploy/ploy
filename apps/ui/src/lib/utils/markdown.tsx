@@ -25,7 +25,7 @@ const SyntaxHighlightedPre = ({
 		if (childProps?.className) {
 			const match = childProps.className.match(/language-(\w+)/);
 			if (match) {
-				language = match[1] as Language;
+				language = match[1];
 			}
 		}
 	}

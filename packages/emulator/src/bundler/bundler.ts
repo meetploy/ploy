@@ -3,8 +3,11 @@ import { join } from "node:path";
 
 import { build, type BuildOptions, type Plugin } from "esbuild";
 
+import { CACHE_RUNTIME_CODE } from "@/runtime/cache-runtime.js";
 import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
+import { FS_RUNTIME_CODE } from "@/runtime/fs-runtime.js";
 import { QUEUE_RUNTIME_CODE } from "@/runtime/queue-runtime.js";
+import { STATE_RUNTIME_CODE } from "@/runtime/state-runtime.js";
 import { WORKFLOW_RUNTIME_CODE } from "@/runtime/workflow-runtime.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
@@ -63,11 +66,13 @@ export interface BundlerOptions {
 	entryPoint: string;
 	config: PloyConfig;
 	mockServiceUrl: string;
+	envVars?: Record<string, string>;
 }
 
 function generateWrapperCode(
 	config: PloyConfig,
 	mockServiceUrl: string,
+	envVars?: Record<string, string>,
 ): string {
 	const imports: string[] = [];
 	const bindings: string[] = [];
@@ -86,6 +91,35 @@ function generateWrapperCode(
 		for (const [bindingName, queueName] of Object.entries(config.queue)) {
 			bindings.push(
 				`  ${bindingName}: initializeQueue("${queueName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.cache) {
+		imports.push('import { initializeCache } from "__ploy_cache_runtime__";');
+		for (const [bindingName, cacheName] of Object.entries(config.cache)) {
+			bindings.push(
+				`  ${bindingName}: initializeCache("${cacheName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.state) {
+		imports.push('import { initializeState } from "__ploy_state_runtime__";');
+		for (const [bindingName, stateName] of Object.entries(config.state)) {
+			bindings.push(
+				`  ${bindingName}: initializeState("${stateName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.fs) {
+		imports.push(
+			'import { initializeFileStorage } from "__ploy_fs_runtime__";',
+		);
+		for (const [bindingName, fsName] of Object.entries(config.fs)) {
+			bindings.push(
+				`  ${bindingName}: initializeFileStorage("${fsName}", "${mockServiceUrl}"),`,
 			);
 		}
 	}
@@ -165,6 +199,20 @@ function generateWrapperCode(
   }`
 		: "";
 
+	// Generate env.vars object from resolved env vars
+	const envVarsEntries =
+		envVars && Object.keys(envVars).length > 0
+			? Object.entries(envVars)
+					.map(
+						([key, value]) =>
+							`    ${JSON.stringify(key)}: ${JSON.stringify(value)}`,
+					)
+					.join(",\n")
+			: "";
+	const envVarsCode = envVarsEntries
+		? `\n    injectedEnv.vars = {\n${envVarsEntries}\n    };`
+		: "";
+
 	return `${imports.join("\n")}
 
 const ployBindings = {
@@ -173,7 +221,7 @@ ${bindings.join("\n")}
 
 export default {
   async fetch(request, env, ctx) {
-    const injectedEnv = { ...env, ...ployBindings };
+    const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
     ${workflowHandlerCode}
     ${queueHandlerCode}
 
@@ -186,7 +234,7 @@ export default {
 
   async scheduled(event, env, ctx) {
     if (userWorker.scheduled) {
-      const injectedEnv = { ...env, ...ployBindings };
+      const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
       return userWorker.scheduled(event, injectedEnv, ctx);
     }
   }
@@ -206,6 +254,21 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 
 			build.onResolve({ filter: /^__ploy_queue_runtime__$/ }, () => ({
 				path: "__ploy_queue_runtime__",
+				namespace: "ploy-runtime",
+			}));
+
+			build.onResolve({ filter: /^__ploy_cache_runtime__$/ }, () => ({
+				path: "__ploy_cache_runtime__",
+				namespace: "ploy-runtime",
+			}));
+
+			build.onResolve({ filter: /^__ploy_state_runtime__$/ }, () => ({
+				path: "__ploy_state_runtime__",
+				namespace: "ploy-runtime",
+			}));
+
+			build.onResolve({ filter: /^__ploy_fs_runtime__$/ }, () => ({
+				path: "__ploy_fs_runtime__",
 				namespace: "ploy-runtime",
 			}));
 
@@ -232,6 +295,30 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 			);
 
 			build.onLoad(
+				{ filter: /^__ploy_cache_runtime__$/, namespace: "ploy-runtime" },
+				() => ({
+					contents: CACHE_RUNTIME_CODE,
+					loader: "ts",
+				}),
+			);
+
+			build.onLoad(
+				{ filter: /^__ploy_state_runtime__$/, namespace: "ploy-runtime" },
+				() => ({
+					contents: STATE_RUNTIME_CODE,
+					loader: "ts",
+				}),
+			);
+
+			build.onLoad(
+				{ filter: /^__ploy_fs_runtime__$/, namespace: "ploy-runtime" },
+				() => ({
+					contents: FS_RUNTIME_CODE,
+					loader: "ts",
+				}),
+			);
+
+			build.onLoad(
 				{ filter: /^__ploy_workflow_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
 					contents: WORKFLOW_RUNTIME_CODE,
@@ -243,9 +330,10 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 }
 
 export async function bundleWorker(options: BundlerOptions): Promise<string> {
-	const { projectDir, tempDir, entryPoint, config, mockServiceUrl } = options;
+	const { projectDir, tempDir, entryPoint, config, mockServiceUrl, envVars } =
+		options;
 
-	const wrapperCode = generateWrapperCode(config, mockServiceUrl);
+	const wrapperCode = generateWrapperCode(config, mockServiceUrl, envVars);
 	const wrapperPath = join(tempDir, "wrapper.ts");
 	writeFileSync(wrapperPath, wrapperCode);
 

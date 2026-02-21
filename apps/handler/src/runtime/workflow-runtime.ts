@@ -95,7 +95,7 @@ export function initializeWorkflow<TInput = unknown>(
 				};
 			}
 
-			return await response.json();
+			return (await response.json()) as WorkflowTriggerResult;
 		},
 
 		async status(executionId: string): Promise<WorkflowStatusResult> {
@@ -113,7 +113,7 @@ export function initializeWorkflow<TInput = unknown>(
 				};
 			}
 
-			return await response.json();
+			return (await response.json()) as WorkflowStatusResult;
 		},
 
 		async cancel(executionId: string): Promise<WorkflowCancelResult> {
@@ -131,7 +131,7 @@ export function initializeWorkflow<TInput = unknown>(
 				};
 			}
 
-			return await response.json();
+			return (await response.json()) as WorkflowCancelResult;
 		},
 	};
 }
@@ -168,7 +168,10 @@ export function createStepContext(
 				throw new Error(`Failed to start step: ${errorText}`);
 			}
 
-			const startResult = await startResponse.json();
+			const startResult = (await startResponse.json()) as {
+				alreadyCompleted?: boolean;
+				output?: T;
+			};
 
 			// If step already completed (idempotency), return cached result
 			if (startResult.alreadyCompleted) {
@@ -216,16 +219,16 @@ export function createStepContext(
 				body: JSON.stringify({
 					executionId,
 					stepName,
-					error: lastError?.message || "Step execution failed",
+					error: lastError?.message ?? "Step execution failed",
 					durationMs,
 				}),
 			});
 
-			throw lastError;
+			throw lastError ?? new Error("Step execution failed");
 		},
 
 		async sleep(durationMs: number): Promise<void> {
-			const stepName = `__sleep_${stepIndex++}`;
+			const stepName = `__sleep_${String(stepIndex++)}`;
 
 			// Note: In a real durable execution engine, sleep would persist
 			// and resume. For now, we just track it and actually wait.

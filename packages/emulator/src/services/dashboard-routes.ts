@@ -64,6 +64,9 @@ export function createDashboardRoutes(
 		return c.json({
 			db: config.db,
 			queue: config.queue,
+			cache: config.cache,
+			state: config.state,
+			fs: config.fs,
 			workflow: config.workflow,
 			auth: config.auth,
 		});
@@ -100,8 +103,8 @@ export function createDashboardRoutes(
 				return c.json({ error: "Table not found" }, 404);
 			}
 
-			const limit = parseInt(c.req.query("limit") || "50", 10);
-			const offset = parseInt(c.req.query("offset") || "0", 10);
+			const limit = parseInt(c.req.query("limit") ?? "50", 10);
+			const offset = parseInt(c.req.query("offset") ?? "0", 10);
 
 			try {
 				const db = dbManager.emulatorDb;
@@ -189,8 +192,8 @@ export function createDashboardRoutes(
 		});
 
 		app.post("/api/auth/query", async (c) => {
-			const body = await c.req.json();
-			const { query } = body as { query: string };
+			const body: { query: string } = await c.req.json();
+			const { query } = body;
 
 			if (!query) {
 				return c.json({ error: "Query is required" }, 400);
@@ -299,12 +302,12 @@ export function createDashboardRoutes(
 
 		app.patch("/api/auth/settings", async (c) => {
 			try {
-				const body = (await c.req.json()) as {
+				const body: {
 					sessionTokenExpiry?: number;
 					allowSignups?: boolean;
 					requireEmailVerification?: boolean;
 					requireName?: boolean;
-				};
+				} = await c.req.json();
 
 				const db = dbManager.emulatorDb;
 
@@ -369,8 +372,8 @@ export function createDashboardRoutes(
 			return c.json({ error: `Database binding '${binding}' not found` }, 404);
 		}
 
-		const body = await c.req.json();
-		const { query } = body as { query: string };
+		const body: { query: string } = await c.req.json();
+		const { query } = body;
 
 		if (!query) {
 			return c.json({ error: "Query is required" }, 400);
@@ -451,8 +454,8 @@ export function createDashboardRoutes(
 		}
 
 		const tableName = c.req.param("tableName");
-		const limit = parseInt(c.req.query("limit") || "50", 10);
-		const offset = parseInt(c.req.query("offset") || "0", 10);
+		const limit = parseInt(c.req.query("limit") ?? "50", 10);
+		const offset = parseInt(c.req.query("offset") ?? "0", 10);
 
 		try {
 			const db = dbManager.getD1Database(resourceName);
@@ -590,7 +593,7 @@ export function createDashboardRoutes(
 	app.get("/api/queue/:binding/messages", (c) => {
 		const binding = c.req.param("binding");
 		const queueName = config.queue?.[binding];
-		const limit = parseInt(c.req.query("limit") || "10", 10);
+		const limit = parseInt(c.req.query("limit") ?? "10", 10);
 
 		if (!queueName) {
 			return c.json({ error: "Queue not found" }, 404);
@@ -619,10 +622,125 @@ export function createDashboardRoutes(
 				messages: messages.map((m) => ({
 					id: m.id,
 					status: m.status.toUpperCase(),
-					payload: JSON.parse(m.payload),
+					payload: JSON.parse(m.payload) as unknown,
 					attempt: m.attempt,
 					createdAt: new Date(m.created_at * 1000).toISOString(),
 				})),
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// Cache API routes
+	app.get("/api/cache/:binding/entries", (c) => {
+		const binding = c.req.param("binding");
+		const cacheName = config.cache?.[binding];
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+		const offset = parseInt(c.req.query("offset") ?? "0", 10);
+		const now = Math.floor(Date.now() / 1000);
+
+		if (!cacheName) {
+			return c.json({ error: "Cache binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const total = (
+				db
+					.prepare(
+						`SELECT COUNT(*) as count FROM cache_entries
+						 WHERE cache_name = ? AND expires_at > ?`,
+					)
+					.get(cacheName, now) as { count: number }
+			).count;
+
+			const entries = db
+				.prepare(
+					`SELECT key, value, expires_at
+					 FROM cache_entries
+					 WHERE cache_name = ? AND expires_at > ?
+					 ORDER BY key ASC
+					 LIMIT ? OFFSET ?`,
+				)
+				.all(cacheName, now, limit, offset) as Array<{
+				key: string;
+				value: string;
+				expires_at: number;
+			}>;
+
+			return c.json({
+				entries: entries.map((e) => ({
+					key: e.key,
+					value: e.value,
+					ttlSeconds: Math.max(0, e.expires_at - now),
+					expiresAt: new Date(e.expires_at * 1000).toISOString(),
+				})),
+				total,
+				limit,
+				offset,
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// State API routes
+	app.get("/api/state/:binding/entries", (c) => {
+		const binding = c.req.param("binding");
+		const stateName = config.state?.[binding];
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+		const offset = parseInt(c.req.query("offset") ?? "0", 10);
+		const search = c.req.query("search") ?? "";
+
+		if (!stateName) {
+			return c.json({ error: "State binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+			const fetchLimit = limit + 1;
+
+			const entries = search
+				? (db
+						.prepare(
+							`SELECT key, value
+						 FROM state_entries
+						 WHERE state_name = ? AND key LIKE ?
+						 ORDER BY key ASC
+						 LIMIT ? OFFSET ?`,
+						)
+						.all(stateName, `%${search}%`, fetchLimit, offset) as Array<{
+						key: string;
+						value: string;
+					}>)
+				: (db
+						.prepare(
+							`SELECT key, value
+					 FROM state_entries
+					 WHERE state_name = ?
+					 ORDER BY key ASC
+					 LIMIT ? OFFSET ?`,
+						)
+						.all(stateName, fetchLimit, offset) as Array<{
+						key: string;
+						value: string;
+					}>);
+
+			const hasMore = entries.length > limit;
+
+			return c.json({
+				entries: entries.slice(0, limit),
+				hasMore,
+				limit,
+				offset,
 			});
 		} catch (err) {
 			return c.json(
@@ -636,7 +754,7 @@ export function createDashboardRoutes(
 	app.get("/api/workflow/:binding/executions", (c) => {
 		const binding = c.req.param("binding");
 		const workflowConfig = config.workflow?.[binding];
-		const limit = parseInt(c.req.query("limit") || "20", 10);
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
 
 		if (!workflowConfig) {
 			return c.json({ error: "Workflow not found" }, 404);
@@ -762,8 +880,12 @@ export function createDashboardRoutes(
 				execution: {
 					id: execution.id,
 					status: execution.status.toUpperCase(),
-					input: execution.input ? JSON.parse(execution.input) : null,
-					output: execution.output ? JSON.parse(execution.output) : null,
+					input: execution.input
+						? (JSON.parse(execution.input) as unknown)
+						: null,
+					output: execution.output
+						? (JSON.parse(execution.output) as unknown)
+						: null,
 					startedAt: execution.started_at
 						? new Date(execution.started_at * 1000).toISOString()
 						: null,
@@ -784,11 +906,65 @@ export function createDashboardRoutes(
 					stepName: s.step_name,
 					stepIndex: s.step_index,
 					status: s.status.toUpperCase(),
-					output: s.output ? JSON.parse(s.output) : null,
+					output: s.output ? (JSON.parse(s.output) as unknown) : null,
 					errorMessage: s.error,
 					durationMs: s.duration_ms,
 					createdAt: new Date(s.created_at * 1000).toISOString(),
 				})),
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// File Storage API routes
+	app.get("/api/fs/:binding/entries", (c) => {
+		const binding = c.req.param("binding");
+		const fsName = config.fs?.[binding];
+		const limit = parseInt(c.req.query("limit") || "20", 10);
+		const offset = parseInt(c.req.query("offset") || "0", 10);
+
+		if (!fsName) {
+			return c.json({ error: "File storage binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const total = (
+				db
+					.prepare(`SELECT COUNT(*) as count FROM fs_entries WHERE fs_name = ?`)
+					.get(fsName) as { count: number }
+			).count;
+
+			const entries = db
+				.prepare(
+					`SELECT key, size, content_type, created_at
+					 FROM fs_entries
+					 WHERE fs_name = ?
+					 ORDER BY key ASC
+					 LIMIT ? OFFSET ?`,
+				)
+				.all(fsName, limit, offset) as Array<{
+				key: string;
+				size: number;
+				content_type: string;
+				created_at: number;
+			}>;
+
+			return c.json({
+				entries: entries.map((e) => ({
+					key: e.key,
+					size: e.size,
+					contentType: e.content_type,
+					createdAt: new Date(e.created_at * 1000).toISOString(),
+				})),
+				total,
+				limit,
+				offset,
 			});
 		} catch (err) {
 			return c.json(

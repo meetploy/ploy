@@ -69,10 +69,24 @@ async function findAndImportHandlers(): Promise<{
 				// File exists, try to import it
 				// Use file:// URL for cross-platform compatibility
 				const fileUrl = `file://${fullPath}`;
-				const module = await import(fileUrl);
-				const handlers = module.default || module;
+				const module = (await import(fileUrl)) as Record<string, unknown>;
+				const handlers = (module.default ?? module) as {
+					message?: (
+						event: unknown,
+						env: unknown,
+						ctx: unknown,
+					) => Promise<void>;
+					workflows?: Record<
+						string,
+						(context: {
+							input: unknown;
+							step: unknown;
+							env: unknown;
+						}) => Promise<unknown>
+					>;
+				};
 
-				if (handlers && (handlers.message || handlers.workflows)) {
+				if (handlers.message ?? handlers.workflows) {
 					// eslint-disable-next-line no-console
 					console.log(`[Ploy] Loaded handlers from ${handlerPath}`);
 					return handlers;
@@ -304,7 +318,7 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 		): Promise<D1Result<T>[]> {
 			const stmts = statements.map((s) => {
 				const data = (s as { __db_data?: unknown }).__db_data;
-				return data || s;
+				return data ?? s;
 			});
 			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
@@ -390,9 +404,9 @@ function createDevQueue(queueName: string, apiUrl: string): QueueBinding {
 				error?: string;
 			};
 			if (!result.success) {
-				throw new Error(result.error || "Queue send failed");
+				throw new Error(result.error ?? "Queue send failed");
 			}
-			return { messageId: result.messageId! };
+			return { messageId: result.messageId ?? "" };
 		},
 
 		async sendBatch(
@@ -415,9 +429,9 @@ function createDevQueue(queueName: string, apiUrl: string): QueueBinding {
 				error?: string;
 			};
 			if (!result.success) {
-				throw new Error(result.error || "Queue batch send failed");
+				throw new Error(result.error ?? "Queue batch send failed");
 			}
-			return { messageIds: result.messageIds! };
+			return { messageIds: result.messageIds ?? [] };
 		},
 	};
 }
@@ -446,7 +460,7 @@ function createDevWorkflow(
 				error?: string;
 			};
 			if (!result.success) {
-				throw new Error(result.error || "Workflow trigger failed");
+				throw new Error(result.error ?? "Workflow trigger failed");
 			}
 
 			// Dispatch the workflow execution to the handler URL (fire and forget)
@@ -457,7 +471,7 @@ function createDevWorkflow(
 						"Content-Type": "application/json",
 						"X-Ploy-Workflow-Execution": "true",
 						"X-Ploy-Workflow-Name": workflowName,
-						"X-Ploy-Execution-Id": result.executionId!,
+						"X-Ploy-Execution-Id": result.executionId ?? "",
 					},
 					body: JSON.stringify(input),
 				}).catch(() => {
@@ -465,7 +479,7 @@ function createDevWorkflow(
 				});
 			}
 
-			return { executionId: result.executionId! };
+			return { executionId: result.executionId ?? "" };
 		},
 
 		async getExecution(id: string): Promise<WorkflowExecution> {
@@ -488,9 +502,14 @@ function createDevWorkflow(
 				error?: string;
 			};
 			if (!result.success) {
-				throw new Error(result.error || "Workflow status failed");
+				throw new Error(result.error ?? "Workflow status failed");
 			}
-			const exec = result.execution!;
+			const exec = result.execution ?? {
+				id: "",
+				status: "unknown",
+				output: undefined,
+				error: undefined,
+			};
 			return {
 				id: exec.id,
 				status: exec.status as WorkflowExecution["status"],
@@ -513,7 +532,7 @@ function createDevWorkflow(
 				error?: string;
 			};
 			if (!result.success) {
-				throw new Error(result.error || "Workflow cancel failed");
+				throw new Error(result.error ?? "Workflow cancel failed");
 			}
 		},
 	};
@@ -576,7 +595,11 @@ async function parseBindingsFromConfig(
 		};
 	} catch (error) {
 		// File not found or parse error - return empty bindings
-		if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+		if (
+			error instanceof Error &&
+			"code" in error &&
+			(error as NodeJS.ErrnoException).code === "ENOENT"
+		) {
 			return { db: {}, queue: {}, workflow: {} };
 		}
 		// eslint-disable-next-line no-console
@@ -630,10 +653,10 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	(globalThis as Record<string, unknown>).__PLOY_DEV_INITIALIZED__ = true;
 
 	const apiUrl =
-		config?.apiUrl ||
-		process.env.PLOY_MOCK_SERVER_URL ||
+		config?.apiUrl ??
+		process.env.PLOY_MOCK_SERVER_URL ??
 		"http://localhost:4003";
-	const configPath = config?.configPath || "./ploy.yaml";
+	const configPath = config?.configPath ?? "./ploy.yaml";
 
 	// Get bindings from config or ploy.yaml
 	let bindings: {
@@ -653,19 +676,19 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	// Build env object with mock bindings
 	const env: PloyEnv = {};
 
-	if (bindings?.db) {
+	if (bindings.db) {
 		for (const [bindingName, databaseId] of Object.entries(bindings.db)) {
 			env[bindingName] = createDevD1(databaseId, apiUrl);
 		}
 	}
 
-	if (bindings?.queue) {
+	if (bindings.queue) {
 		for (const [bindingName, queueName] of Object.entries(bindings.queue)) {
 			env[bindingName] = createDevQueue(queueName, apiUrl);
 		}
 	}
 
-	if (bindings?.workflow) {
+	if (bindings.workflow) {
 		for (const [bindingName, workflowName] of Object.entries(
 			bindings.workflow,
 		)) {
@@ -674,7 +697,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	}
 
 	// Add PLOY_AUTH binding if auth is configured
-	if (bindings?.auth) {
+	if (bindings.auth) {
 		env.PLOY_AUTH = createDevPloyAuth(apiUrl);
 	}
 
@@ -700,7 +723,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	if (bindingNames.length > 0) {
 		features.push(`bindings: ${bindingNames.join(", ")}`);
 	}
-	if (bindings?.auth) {
+	if (bindings.auth) {
 		features.push("auth");
 	}
 	if (features.length > 0) {
@@ -711,15 +734,15 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	}
 
 	// Determine the handler URL
-	const port = process.env.PORT || "3000";
+	const port = process.env.PORT ?? "3000";
 	const handlerUrl =
-		config?.queueHandlerUrl || `http://localhost:${port}/ploy-handler`;
+		config?.queueHandlerUrl ?? `http://localhost:${port}/ploy-handler`;
 
 	// Auto-import ploy.ts and register handlers
 	const hasQueueBindings =
-		bindings?.queue && Object.keys(bindings.queue).length > 0;
+		bindings.queue && Object.keys(bindings.queue).length > 0;
 	const hasWorkflowBindings =
-		bindings?.workflow && Object.keys(bindings.workflow).length > 0;
+		bindings.workflow && Object.keys(bindings.workflow).length > 0;
 
 	if (hasQueueBindings || hasWorkflowBindings) {
 		const handlers = await findAndImportHandlers();
@@ -729,7 +752,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 			// Start queue processor if queue bindings exist
 			if (hasQueueBindings && handlers.message) {
-				startQueueProcessor(bindings!.queue!, apiUrl, handlerUrl);
+				startQueueProcessor(bindings.queue ?? {}, apiUrl, handlerUrl);
 
 				// Set up cleanup on process exit
 				const cleanup = () => {

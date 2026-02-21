@@ -23,7 +23,7 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 			.where(and(eq(account.userId, userId), eq(account.providerId, "github")))
 			.limit(1);
 
-		if (!accountRecord?.accessToken) {
+		if (!accountRecord.accessToken) {
 			logger.error("No GitHub account found for user", { userId });
 			return null;
 		}
@@ -66,7 +66,9 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 
 		// Add timeout to prevent hanging on GitHub API
 		const controller = new AbortController();
-		const timeout = setTimeout(() => controller.abort(), 30000); // 30 second timeout
+		const timeout = setTimeout(() => {
+			controller.abort();
+		}, 30000); // 30 second timeout
 
 		let response: Response;
 		try {
@@ -132,7 +134,7 @@ export async function getGitHubToken(userId: string): Promise<string | null> {
 			.update(account)
 			.set({
 				accessToken: data.access_token,
-				refreshToken: data.refresh_token || accountRecord.refreshToken,
+				refreshToken: data.refresh_token ?? accountRecord.refreshToken,
 				accessTokenExpiresAt: expiresAt,
 				refreshTokenExpiresAt,
 				scope: data.scope,

@@ -102,7 +102,7 @@ export async function verifyToken(token: string): Promise<TokenPayload | null> {
 
 		// Decode payload
 		const payloadStr = base64UrlDecode(payloadB64);
-		const payload: TokenPayload = JSON.parse(payloadStr);
+		const payload = JSON.parse(payloadStr) as TokenPayload;
 
 		// Check expiration
 		if (payload.exp < Date.now()) {

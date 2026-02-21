@@ -42,7 +42,7 @@ export function OnboardingWizard() {
 	const queryClient = useQueryClient();
 	const api = useApi();
 	// Note: /user/me/complete-onboarding endpoint not implemented yet
-	const completeOnboarding = (api.useMutation as any)(
+	const completeOnboarding = api.useMutation(
 		"post",
 		"/user/me/complete-onboarding",
 	);
@@ -90,8 +90,8 @@ export function OnboardingWizard() {
 			return (
 				<GitHubConnectStep
 					showAuthOnly={true}
-					onComplete={handleGitHubAuthComplete}
-					onSkip={handleSkipGitHubAuth}
+					onComplete={() => void handleGitHubAuthComplete()}
+					onSkip={() => void handleSkipGitHubAuth()}
 				/>
 			);
 		}
@@ -100,8 +100,8 @@ export function OnboardingWizard() {
 			return (
 				<GitHubConnectStep
 					showAuthOnly={false}
-					onComplete={handleGitHubAppComplete}
-					onSkip={handleSkipGitHubApp}
+					onComplete={() => void handleGitHubAppComplete()}
+					onSkip={() => void handleSkipGitHubApp()}
 				/>
 			);
 		}
@@ -124,7 +124,7 @@ export function OnboardingWizard() {
 					<Stepper
 						steps={getStepperSteps()}
 						activeStep={activeStep}
-						onStepChange={handleStepChange}
+						onStepChange={(step: number) => void handleStepChange(step)}
 						className="mb-6"
 					>
 						{renderCurrentStep()}

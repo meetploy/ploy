@@ -27,7 +27,7 @@ const DropdownMenuSubTrigger = ({
 }: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubTrigger> & {
 	inset?: boolean;
 } & {
-	ref?: React.RefObject<React.ElementRef<
+	ref?: React.RefObject<React.ComponentRef<
 		typeof DropdownMenuPrimitive.SubTrigger
 	> | null>;
 }) => (
@@ -52,7 +52,7 @@ const DropdownMenuSubContent = ({
 	className,
 	...props
 }: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubContent> & {
-	ref?: React.RefObject<React.ElementRef<
+	ref?: React.RefObject<React.ComponentRef<
 		typeof DropdownMenuPrimitive.SubContent
 	> | null>;
 }) => (
@@ -74,7 +74,7 @@ const DropdownMenuContent = ({
 	sideOffset = 4,
 	...props
 }: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content> & {
-	ref?: React.RefObject<React.ElementRef<
+	ref?: React.RefObject<React.ComponentRef<
 		typeof DropdownMenuPrimitive.Content
 	> | null>;
 }) => (
@@ -101,7 +101,7 @@ const DropdownMenuItem = ({
 }: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Item> & {
 	inset?: boolean;
 } & {
-	ref?: React.RefObject<React.ElementRef<
+	ref?: React.RefObject<React.ComponentRef<
 		typeof DropdownMenuPrimitive.Item
 	> | null>;
 }) => (
@@ -124,7 +124,7 @@ const DropdownMenuCheckboxItem = ({
 	checked,
 	...props
 }: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.CheckboxItem> & {
-	ref?: React.RefObject<React.ElementRef<
+	ref?: React.RefObject<React.ComponentRef<
 		typeof DropdownMenuPrimitive.CheckboxItem
 	> | null>;
 }) => (
@@ -154,7 +154,7 @@ const DropdownMenuRadioItem = ({
 	children,
 	...props
 }: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.RadioItem> & {
-	ref?: React.RefObject<React.ElementRef<
+	ref?: React.RefObject<React.ComponentRef<
 		typeof DropdownMenuPrimitive.RadioItem
 	> | null>;
 }) => (
@@ -184,7 +184,7 @@ const DropdownMenuLabel = ({
 }: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Label> & {
 	inset?: boolean;
 } & {
-	ref?: React.RefObject<React.ElementRef<
+	ref?: React.RefObject<React.ComponentRef<
 		typeof DropdownMenuPrimitive.Label
 	> | null>;
 }) => (
@@ -205,7 +205,7 @@ const DropdownMenuSeparator = ({
 	className,
 	...props
 }: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Separator> & {
-	ref?: React.RefObject<React.ElementRef<
+	ref?: React.RefObject<React.ComponentRef<
 		typeof DropdownMenuPrimitive.Separator
 	> | null>;
 }) => (

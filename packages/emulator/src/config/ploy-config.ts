@@ -15,13 +15,13 @@ export function readPloyConfig(
 
 	if (!config.kind) {
 		throw new Error(
-			`Missing required field 'kind' in ${configPath || "ploy.yaml"}`,
+			`Missing required field 'kind' in ${configPath ?? "ploy.yaml"}`,
 		);
 	}
 
 	if (config.kind !== "dynamic" && config.kind !== "worker") {
 		throw new Error(
-			`Invalid kind '${config.kind}' in ${configPath || "ploy.yaml"}. Must be 'dynamic' or 'worker'`,
+			`Invalid kind '${config.kind}' in ${configPath ?? "ploy.yaml"}. Must be 'dynamic' or 'worker'`,
 		);
 	}
 

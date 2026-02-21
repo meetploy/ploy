@@ -46,7 +46,11 @@ export class RedisCache extends Cache {
 				return undefined;
 			}
 
-			const parsed = JSON.parse(cached);
+			const parsed = JSON.parse(cached) as {
+				timestamp: number;
+				data: unknown[];
+				tables: string[];
+			};
 
 			// If auto-invalidate is enabled, check if any associated tables have been modified
 			if (isAutoInvalidate && tables.length > 0) {
@@ -79,11 +83,12 @@ export class RedisCache extends Cache {
 			const cacheKey = this.keyPrefix + hashedQuery;
 			const ttl = config?.ex ?? this.defaultTtl;
 
-			const cacheData = {
-				data: response,
-				timestamp: Date.now(),
-				tables,
-			};
+			const cacheData: { data: unknown; timestamp: number; tables: string[] } =
+				{
+					data: response as unknown,
+					timestamp: Date.now(),
+					tables,
+				};
 
 			// Use pipeline to set cache data and update indices atomically
 			const pipeline = this.redisClient.pipeline();
@@ -158,7 +163,7 @@ export class RedisCache extends Cache {
 		}
 	}
 
-	private normalizeTables(tables?: any): string[] {
+	private normalizeTables(tables?: unknown): string[] {
 		if (!tables) {
 			return [];
 		}
@@ -167,18 +172,12 @@ export class RedisCache extends Cache {
 			return [tables];
 		}
 		if (Array.isArray(tables)) {
-			return tables.map((table) =>
-				typeof table === "string"
-					? table
-					: (table?.getSQL?.() ?? String(table)),
+			return (tables as unknown[]).map((table: unknown) =>
+				typeof table === "string" ? table : String(table),
 			);
 		}
 
-		return [
-			typeof tables === "string"
-				? tables
-				: (tables?.getSQL?.() ?? String(tables)),
-		];
+		return [typeof tables === "string" ? tables : JSON.stringify(tables)];
 	}
 
 	private normalizeTags(tags?: string | string[]): string[] {
@@ -289,7 +288,7 @@ export class RedisCache extends Cache {
 				}
 				await pipeline.exec();
 
-				logger.debug(`Invalidated ${keysArray.length} cache entries`, {
+				logger.debug(`Invalidated ${String(keysArray.length)} cache entries`, {
 					tables,
 				});
 			}

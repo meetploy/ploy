@@ -489,7 +489,7 @@ export const repository = pgTable(
 			onDelete: "set null",
 		}),
 		status: repositoryStatusEnum().notNull().default(RepositoryStatus.ACTIVE),
-		syncEnabled: boolean().notNull().default(true), // Whether to sync documentation
+		syncEnabled: boolean().notNull().default(true),
 		lastSyncAt: timestamp(), // Last successful sync
 	},
 	(table) => [
@@ -1099,6 +1099,153 @@ export const projectWorkflowBinding = pgTable(
 		index("project_workflow_binding_project_id_idx").on(table.projectId),
 		index("project_workflow_binding_workflow_id_idx").on(table.workflowId),
 		index("project_workflow_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+// Cache resource (organization-scoped)
+export const cache = pgTable(
+	"cache",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		index("cache_organization_id_idx").on(table.organizationId),
+		index("cache_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+// Project cache binding
+export const projectCacheBinding = pgTable(
+	"project_cache_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		cacheId: text()
+			.notNull()
+			.references(() => cache.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_cache_binding_project_id_idx").on(table.projectId),
+		index("project_cache_binding_cache_id_idx").on(table.cacheId),
+		index("project_cache_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+// State resource (organization-scoped) - durable key-value store backed by SQLite
+export const state = pgTable(
+	"state",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		index("state_organization_id_idx").on(table.organizationId),
+		index("state_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+// Project state binding
+export const projectStateBinding = pgTable(
+	"project_state_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		stateId: text()
+			.notNull()
+			.references(() => state.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_state_binding_project_id_idx").on(table.projectId),
+		index("project_state_binding_state_id_idx").on(table.stateId),
+		index("project_state_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+// File storage resource (organization-scoped) - S3/R2-like file storage
+export const fileStorage = pgTable(
+	"file_storage",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		index("file_storage_organization_id_idx").on(table.organizationId),
+		index("file_storage_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+// Project file storage binding
+export const projectFileStorageBinding = pgTable(
+	"project_file_storage_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		fileStorageId: text()
+			.notNull()
+			.references(() => fileStorage.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_file_storage_binding_project_id_idx").on(table.projectId),
+		index("project_file_storage_binding_fs_id_idx").on(table.fileStorageId),
+		index("project_file_storage_binding_project_binding_idx").on(
 			table.projectId,
 			table.bindingName,
 		),

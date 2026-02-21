@@ -43,7 +43,7 @@ export function extractTraceId(
 	const getHeader =
 		typeof headers === "function"
 			? headers
-			: (name: string) => headers[name] || headers[name.toLowerCase()] || null;
+			: (name: string) => headers[name] ?? headers[name.toLowerCase()] ?? null;
 
 	// Check X-Trace-Id first (simple custom header)
 	const traceIdHeader = getHeader(TRACE_ID_HEADER);

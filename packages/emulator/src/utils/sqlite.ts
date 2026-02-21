@@ -96,6 +96,33 @@ CREATE TABLE IF NOT EXISTS auth_settings (
 
 -- Insert default settings if not exists
 INSERT OR IGNORE INTO auth_settings (id) VALUES (1);
+
+-- Cache entries table
+CREATE TABLE IF NOT EXISTS cache_entries (
+  cache_name TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  PRIMARY KEY (cache_name, key)
+);
+
+-- State entries table (durable key-value store, no expiry)
+CREATE TABLE IF NOT EXISTS state_entries (
+  state_name TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (state_name, key)
+);
+
+-- File storage entries table (metadata for stored files)
+CREATE TABLE IF NOT EXISTS fs_entries (
+  fs_name TEXT NOT NULL,
+  key TEXT NOT NULL,
+  content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+  size INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER DEFAULT (strftime('%s', 'now')),
+  PRIMARY KEY (fs_name, key)
+);
 `;
 
 export interface DatabaseManager {

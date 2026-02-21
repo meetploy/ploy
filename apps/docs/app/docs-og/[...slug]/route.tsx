@@ -11,13 +11,16 @@ export async function GET(
 	{ params }: { params: Promise<{ slug: string[] }> },
 ) {
 	const { slug } = await params;
+
 	const page = source.getPage(slug.slice(0, -1));
 	if (!page) {
 		notFound();
 	}
 
 	return generateOGImage({
+		// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 		title: page.data.title,
+		// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 		description: page.data.description,
 		site: "Ploy",
 		icon: <img src={LOGO_BASE64} alt="Ploy" width={56} height={56} />,
@@ -25,7 +28,7 @@ export async function GET(
 }
 
 export function generateStaticParams() {
-	return source.generateParams().map((page) => ({
+	return source.generateParams().map((page: { slug: string[] }) => ({
 		...page,
 		slug: [...page.slug, "image.png"],
 	}));

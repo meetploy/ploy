@@ -42,7 +42,10 @@ function normalizeQuery(query: string): string {
 }
 
 function hashQuery(normalizedQuery: string): string {
-	return createHash("sha256").update(normalizedQuery).digest("hex").slice(0, 16);
+	return createHash("sha256")
+		.update(normalizedQuery)
+		.digest("hex")
+		.slice(0, 16);
 }
 
 function shouldSampleQuery(): boolean {

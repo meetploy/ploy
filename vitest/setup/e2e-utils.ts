@@ -40,6 +40,24 @@ export interface WorkflowBinding {
 	workflowId?: string;
 }
 
+export interface CacheBinding {
+	bindingName: string;
+	cacheName: string;
+	cacheId?: string;
+}
+
+export interface StateBinding {
+	bindingName: string;
+	stateName: string;
+	stateId?: string;
+}
+
+export interface FileStorageBinding {
+	bindingName: string;
+	fsName: string;
+	fsId?: string;
+}
+
 export interface AuthBinding {
 	bindingName: string;
 	databaseId?: string;
@@ -115,6 +133,9 @@ export interface TestDatabaseConfig {
 	dbBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	cacheBindings?: CacheBinding[];
+	stateBindings?: StateBinding[];
+	fileStorageBindings?: FileStorageBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 }
@@ -340,6 +361,99 @@ export async function setupTestDatabase(
 		}
 	}
 
+	// Set up cache bindings if configured
+	if (config.cacheBindings && config.cacheBindings.length > 0) {
+		for (const binding of config.cacheBindings) {
+			// Create the cache resource if it doesn't exist
+			const cacheId = `${config.organizationId}-${binding.cacheName}`;
+			await db
+				.insert(tables.cache)
+				.values({
+					id: cacheId,
+					name: binding.cacheName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store cacheId for cleanup
+			binding.cacheId = cacheId;
+
+			// Create the project cache binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectCacheBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					cacheId: cacheId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
+	// Set up state bindings if configured
+	if (config.stateBindings && config.stateBindings.length > 0) {
+		for (const binding of config.stateBindings) {
+			// Create the state resource if it doesn't exist
+			const stateId = `${config.organizationId}-${binding.stateName}`;
+			await db
+				.insert(tables.state)
+				.values({
+					id: stateId,
+					name: binding.stateName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store stateId for cleanup
+			binding.stateId = stateId;
+
+			// Create the project state binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectStateBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					stateId: stateId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
+	// Set up file storage bindings if configured
+	if (config.fileStorageBindings && config.fileStorageBindings.length > 0) {
+		for (const binding of config.fileStorageBindings) {
+			// Create the fileStorage resource if it doesn't exist
+			const fsId = `${config.organizationId}-${binding.fsName}`;
+			await db
+				.insert(tables.fileStorage)
+				.values({
+					id: fsId,
+					name: binding.fsName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store fsId for cleanup
+			binding.fsId = fsId;
+
+			// Create the project file storage binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectFileStorageBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					fileStorageId: fsId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
 	// Set up auth binding if configured
 	if (config.authBinding) {
 		const authDbName = config.authBinding.bindingName.toLowerCase();
@@ -466,6 +580,54 @@ export async function cleanupTestDatabase(
 					await db
 						.delete(tables.workflow)
 						.where(eq(tables.workflow.id, binding.workflowId));
+				}
+			}
+		}
+
+		// Clean up cache bindings
+		if (config.cacheBindings && config.cacheBindings.length > 0) {
+			for (const binding of config.cacheBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectCacheBinding)
+					.where(eq(tables.projectCacheBinding.id, bindingId));
+
+				if (binding.cacheId) {
+					await db
+						.delete(tables.cache)
+						.where(eq(tables.cache.id, binding.cacheId));
+				}
+			}
+		}
+
+		// Clean up file storage bindings
+		if (config.fileStorageBindings && config.fileStorageBindings.length > 0) {
+			for (const binding of config.fileStorageBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectFileStorageBinding)
+					.where(eq(tables.projectFileStorageBinding.id, bindingId));
+
+				if (binding.fsId) {
+					await db
+						.delete(tables.fileStorage)
+						.where(eq(tables.fileStorage.id, binding.fsId));
+				}
+			}
+		}
+
+		// Clean up state bindings
+		if (config.stateBindings && config.stateBindings.length > 0) {
+			for (const binding of config.stateBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectStateBinding)
+					.where(eq(tables.projectStateBinding.id, bindingId));
+
+				if (binding.stateId) {
+					await db
+						.delete(tables.state)
+						.where(eq(tables.state.id, binding.stateId));
 				}
 			}
 		}
@@ -641,6 +803,39 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
+	if (ployConfig?.cache) {
+		ctx.testConfig.cacheBindings = Object.entries(ployConfig.cache).map(
+			([bindingName, cacheName]) => ({
+				bindingName,
+				cacheName,
+			}),
+		);
+		console.log(
+			`Found cache bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.cacheBindings)}`,
+		);
+	}
+
+	if (ployConfig?.state) {
+		ctx.testConfig.stateBindings = Object.entries(ployConfig.state).map(
+			([bindingName, stateName]) => ({
+				bindingName,
+				stateName,
+			}),
+		);
+		console.log(
+			`Found state bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.stateBindings)}`,
+		);
+	}
+
+	if (ployConfig?.fs) {
+		ctx.testConfig.fileStorageBindings = Object.entries(ployConfig.fs).map(
+			([bindingName, fsName]) => ({ bindingName, fsName: fsName as string }),
+		);
+		console.log(
+			`Found file storage bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.fileStorageBindings)}`,
+		);
+	}
+
 	if (ployConfig?.auth) {
 		ctx.testConfig.authBinding = {
 			bindingName: ployConfig.auth.binding,
@@ -686,18 +881,32 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[handler]",
 	});
 
-	// Start queue service if queue or workflow bindings are configured
+	// Start broker service if queue, workflow, cache, state, or file storage bindings are configured
 	const hasQueueBindings =
 		ctx.testConfig.queueBindings && ctx.testConfig.queueBindings.length > 0;
 	const hasWorkflowBindings =
 		ctx.testConfig.workflowBindings &&
 		ctx.testConfig.workflowBindings.length > 0;
-	if (hasQueueBindings || hasWorkflowBindings) {
+	const hasCacheBindings =
+		ctx.testConfig.cacheBindings && ctx.testConfig.cacheBindings.length > 0;
+	const hasStateBindings =
+		ctx.testConfig.stateBindings && ctx.testConfig.stateBindings.length > 0;
+	const hasFsBindings =
+		ctx.testConfig.fileStorageBindings &&
+		ctx.testConfig.fileStorageBindings.length > 0;
+	if (hasQueueBindings || hasWorkflowBindings || hasCacheBindings || hasStateBindings || hasFsBindings) {
 		console.log("Starting broker service...");
 		ctx.queueProcess = startService({
 			filter: "broker",
 			cwd: ctx.repoRoot,
-			env: { NODE_ENV: "test" },
+			env: {
+				NODE_ENV: "test",
+				S3_BUCKET: "ploy",
+				S3_ENDPOINT: "http://localhost:9000",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "minioadmin",
+				S3_SECRET_ACCESS_KEY: "minioadmin",
+			},
 			logPrefix: "[broker]",
 		});
 	}

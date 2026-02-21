@@ -30,7 +30,7 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
 		}
 
 		// Fetch repository details if project has one
-		let repository: Repository | null = null;
+		const repository: Repository | null = null;
 		// TODO: Fix repository endpoint registration in OpenAPI
 		// if (project.repositoryId) {
 		// 	try {

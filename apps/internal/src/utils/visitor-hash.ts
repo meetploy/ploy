@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 
 const VISITOR_HASH_SALT =
-	process.env.VISITOR_HASH_SALT || "default-salt-change-in-production";
+	process.env.VISITOR_HASH_SALT ?? "default-salt-change-in-production";
 
 /**
  * Hash visitor identity (IP + user agent) for unique visitor tracking.
@@ -128,7 +128,7 @@ export function inferContentType(path: string): string {
 	const pathname = path.split("?")[0];
 
 	// Get the last segment after the last /
-	const lastSegment = pathname.split("/").pop() || "";
+	const lastSegment = pathname.split("/").pop() ?? "";
 
 	// Check if it has a file extension
 	const dotIndex = lastSegment.lastIndexOf(".");
@@ -138,5 +138,5 @@ export function inferContentType(path: string): string {
 	}
 
 	const ext = lastSegment.substring(dotIndex + 1).toLowerCase();
-	return EXTENSION_CONTENT_TYPE_MAP[ext] || "text/html";
+	return EXTENSION_CONTENT_TYPE_MAP[ext] ?? "text/html";
 }

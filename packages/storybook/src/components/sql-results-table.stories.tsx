@@ -90,8 +90,12 @@ export const UsersTable: Story = {
 			rows_read: 5,
 			rows_written: 0,
 		},
-		onExportCsv: () => alert("Export CSV clicked"),
-		onExportJson: () => alert("Export JSON clicked"),
+		onExportCsv: () => {
+			alert("Export CSV clicked");
+		},
+		onExportJson: () => {
+			alert("Export JSON clicked");
+		},
 	},
 };
 
@@ -192,8 +196,8 @@ export const WithObjectValues: Story = {
 const generateLargeDataset = (count: number) => {
 	return Array.from({ length: count }, (_, i) => ({
 		id: i + 1,
-		name: `User ${i + 1}`,
-		email: `user${i + 1}@example.com`,
+		name: `User ${String(i + 1)}`,
+		email: `user${String(i + 1)}@example.com`,
 		active: i % 3 !== 0,
 		score: Math.floor(Math.random() * 100),
 		created_at: new Date(

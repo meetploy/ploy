@@ -15,6 +15,24 @@ export interface WorkflowBinding {
 	workflowName: string;
 }
 
+export interface CacheBinding {
+	bindingName: string;
+	cacheId: string;
+	cacheName: string;
+}
+
+export interface StateBinding {
+	bindingName: string;
+	stateId: string;
+	stateName: string;
+}
+
+export interface FsBinding {
+	bindingName: string;
+	fsId: string;
+	fsName: string;
+}
+
 export interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
@@ -29,7 +47,10 @@ export interface ResolvedDeployment {
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
+	cacheBindings?: CacheBinding[];
+	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
+	fsBindings?: FsBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 }
@@ -51,6 +72,6 @@ export async function resolveDeployment(
 		return null;
 	}
 
-	const resp = await resolveResponse.json();
+	const resp: unknown = await resolveResponse.json();
 	return resp as ResolvedDeployment;
 }

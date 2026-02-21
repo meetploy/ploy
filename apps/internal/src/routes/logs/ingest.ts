@@ -122,7 +122,10 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 	try {
 		// Resolve deployment from URL
 		const host = new URL(url).hostname;
-		const { deploymentId } = await resolveDeployment(host);
+		const typedResolveDeployment = resolveDeployment as (
+			url: string,
+		) => Promise<{ deploymentId: string }>;
+		const { deploymentId } = await typedResolveDeployment(host);
 
 		// Extract user-agent from request headers
 		const userAgent = event.event?.request?.headers?.["user-agent"];
@@ -131,7 +134,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 			: null;
 
 		// Publish logs to Redis stream for async processing
-		if (event.logs && Array.isArray(event.logs) && event.logs.length > 0) {
+		if (event.logs && event.logs.length > 0) {
 			const levelMap: Record<string, LiveLogLevel> = {
 				log: LiveLogLevel.LOG,
 				warn: LiveLogLevel.WARN,
@@ -148,7 +151,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 					createdAt: log.createdAt,
 					deploymentId,
 					requestUrl: url,
-					level: levelMap[log.level] || LiveLogLevel.LOG,
+					level: levelMap[log.level] ?? LiveLogLevel.LOG,
 					message: formatToUnifiedLog(log.message),
 					metadata,
 					timestamp: log.timestamp
@@ -157,14 +160,14 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 					traceId,
 				};
 				// Fire-and-forget: don't await to avoid blocking the response
-				publishLiveLogEntry(entry);
+				void publishLiveLogEntry(entry);
 			}
 		}
 
 		return c.json({ success: true });
 	} catch (error) {
 		if (error instanceof HTTPException) {
-			if (error.message?.includes("not found")) {
+			if (error.message.includes("not found")) {
 				logger.warn("Deployment not found during log ingestion", { url });
 				throw new HTTPException(404, {
 					message: "Deployment not found",

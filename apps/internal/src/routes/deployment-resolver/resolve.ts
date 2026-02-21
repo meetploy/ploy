@@ -42,6 +42,33 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
+						cacheBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									cacheId: z.string(),
+									cacheName: z.string(),
+								}),
+							)
+							.optional(),
+						stateBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									stateId: z.string(),
+									stateName: z.string(),
+								}),
+							)
+							.optional(),
+						fsBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									fsId: z.string(),
+									fsName: z.string(),
+								}),
+							)
+							.optional(),
 						workflowBindings: z
 							.array(
 								z.object({
@@ -80,6 +107,9 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		environmentVariables: result.environmentVariables,
 		databaseBindings: result.databaseBindings,
 		queueBindings: result.queueBindings,
+		cacheBindings: result.cacheBindings,
+		stateBindings: result.stateBindings,
+		fsBindings: result.fsBindings,
 		workflowBindings: result.workflowBindings,
 		authBinding: result.authBinding,
 		ai: result.ai,

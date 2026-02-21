@@ -63,7 +63,7 @@ function createEnhancedStep(baseStep: WorkflowStep): EnhancedWorkflowStep {
 
 		sleep: async (duration: number | DurationString): Promise<void> => {
 			const ms = parseDuration(duration);
-			return await baseStep.sleep(ms);
+			await baseStep.sleep(ms);
 		},
 
 		parallel: async <T extends readonly (() => Promise<unknown>)[]>(
@@ -84,12 +84,10 @@ function createEnhancedStep(baseStep: WorkflowStep): EnhancedWorkflowStep {
 export function buildWorkflowHandlers<TEnv>(
 	workflows: Map<string, WorkflowDefinition>,
 ): WorkflowHandlers<TEnv> {
-	const handlers: Record<string, WorkflowHandler<TEnv, unknown, unknown>> = {};
+	const handlers: Record<string, WorkflowHandler<TEnv>> = {};
 
 	for (const [name, { config, handler }] of workflows) {
-		handlers[name] = async (
-			ctx: WorkflowContext<TEnv, unknown>,
-		): Promise<unknown> => {
+		handlers[name] = async (ctx: WorkflowContext<TEnv>): Promise<unknown> => {
 			// Validate input
 			const inputResult = config.input.safeParse(ctx.input);
 			if (!inputResult.success) {

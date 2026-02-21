@@ -51,7 +51,10 @@ function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 	}
 
 	// Calculate total duration for the progress bar
-	const totalDuration = steps.reduce((acc, step) => acc + (step.durationMs || 0), 0);
+	const totalDuration = steps.reduce(
+		(acc, step) => acc + (step.durationMs || 0),
+		0,
+	);
 
 	return (
 		<div className="space-y-4">
@@ -64,7 +67,9 @@ function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 					</div>
 					<div className="h-3 bg-muted rounded-full overflow-hidden flex">
 						{steps.map((step, index) => {
-							const width = step.durationMs ? (step.durationMs / totalDuration) * 100 : 0;
+							const width = step.durationMs
+								? (step.durationMs / totalDuration) * 100
+								: 0;
 							return (
 								<div
 									key={step.id}
@@ -91,7 +96,9 @@ function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 							<div
 								className={cn(
 									"absolute left-[9px] top-6 w-0.5 h-full -ml-px",
-									step.status === "COMPLETED" ? "bg-green-200 dark:bg-green-900" : "bg-muted",
+									step.status === "COMPLETED"
+										? "bg-green-200 dark:bg-green-900"
+										: "bg-muted",
 								)}
 							/>
 						)}
@@ -148,7 +155,10 @@ function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 }
 
 export function WorkflowExecutionPage() {
-	const { binding, executionId } = useParams<{ binding: string; executionId: string }>();
+	const { binding, executionId } = useParams<{
+		binding: string;
+		executionId: string;
+	}>();
 	const bindingName = binding || "";
 	const execId = executionId || "";
 
@@ -203,10 +213,14 @@ export function WorkflowExecutionPage() {
 								<div className="grid grid-cols-2 md:grid-cols-4 gap-4">
 									<div>
 										<p className="text-sm text-muted-foreground">Duration</p>
-										<p className="font-mono">{formatDuration(execution.durationMs)}</p>
+										<p className="font-mono">
+											{formatDuration(execution.durationMs)}
+										</p>
 									</div>
 									<div>
-										<p className="text-sm text-muted-foreground">Steps Completed</p>
+										<p className="text-sm text-muted-foreground">
+											Steps Completed
+										</p>
 										<p className="font-mono">
 											{execution.stepsCompleted} / {execution.stepsCount}
 										</p>
@@ -237,7 +251,9 @@ export function WorkflowExecutionPage() {
 						<Card>
 							<CardHeader>
 								<CardTitle>Steps</CardTitle>
-								<CardDescription>Workflow step execution timeline</CardDescription>
+								<CardDescription>
+									Workflow step execution timeline
+								</CardDescription>
 							</CardHeader>
 							<CardContent>
 								<StepTimeline steps={steps} />

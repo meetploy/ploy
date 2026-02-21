@@ -72,7 +72,7 @@ export function TopQueriesTable({
 		);
 	}
 
-	const queries = data?.topQueries || [];
+	const queries = data?.topQueries ?? [];
 
 	return (
 		<GlassContainer rounded="2xl" shadow="lg" className="p-6">
@@ -86,7 +86,9 @@ export function TopQueriesTable({
 				<div className="flex items-center gap-3">
 					<Select
 						value={timeRange}
-						onValueChange={(v) => setTimeRange(v as TimeRange)}
+						onValueChange={(v) => {
+							setTimeRange(v as TimeRange);
+						}}
 					>
 						<SelectTrigger className="w-[140px]">
 							<SelectValue />
@@ -97,7 +99,12 @@ export function TopQueriesTable({
 							<SelectItem value="30d">Last 30 days</SelectItem>
 						</SelectContent>
 					</Select>
-					<Select value={sortBy} onValueChange={(v) => setSortBy(v as SortBy)}>
+					<Select
+						value={sortBy}
+						onValueChange={(v) => {
+							setSortBy(v as SortBy);
+						}}
+					>
 						<SelectTrigger className="w-[160px]">
 							<SelectValue />
 						</SelectTrigger>
@@ -166,7 +173,7 @@ export function TopQueriesTable({
 												variant={
 													localQueryTypeVariants[
 														query.queryType as keyof typeof localQueryTypeVariants
-													] || queryTypeVariants.OTHER
+													] ?? queryTypeVariants.OTHER
 												}
 											>
 												{query.queryType}

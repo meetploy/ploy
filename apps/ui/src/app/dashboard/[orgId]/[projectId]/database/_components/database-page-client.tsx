@@ -65,7 +65,7 @@ export function DatabasePageClient({
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Database:</span>
 							<Select
-								value={selectedDatabaseId || ""}
+								value={selectedDatabaseId ?? ""}
 								onValueChange={setSelectedDatabaseId}
 							>
 								<SelectTrigger className="w-[200px]">

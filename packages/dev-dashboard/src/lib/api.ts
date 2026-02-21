@@ -7,7 +7,13 @@ export interface PloyAuthConfig {
 
 export interface PloyConfig {
 	db?: Record<string, { name: string }>;
-	queue?: Record<string, { name: string; maxAttempts?: number; visibilityTimeoutSeconds?: number }>;
+	queue?: Record<
+		string,
+		{ name: string; maxAttempts?: number; visibilityTimeoutSeconds?: number }
+	>;
+	cache?: Record<string, string>;
+	state?: Record<string, string>;
+	fs?: Record<string, string>;
 	workflow?: Record<string, { name: string; className: string }>;
 	auth?: PloyAuthConfig;
 }
@@ -103,14 +109,19 @@ export async function fetchConfig(): Promise<PloyConfig> {
 }
 
 // Database APIs
-export async function executeQuery(bindingName: string, query: string): Promise<QueryResult> {
+export async function executeQuery(
+	bindingName: string,
+	query: string,
+): Promise<QueryResult> {
 	return request<QueryResult>(`/api/db/${bindingName}/query`, {
 		method: "POST",
 		body: JSON.stringify({ query }),
 	});
 }
 
-export async function fetchTables(bindingName: string): Promise<{ tables: TableInfo[] }> {
+export async function fetchTables(
+	bindingName: string,
+): Promise<{ tables: TableInfo[] }> {
 	return request<{ tables: TableInfo[] }>(`/api/db/${bindingName}/tables`);
 }
 
@@ -119,24 +130,91 @@ export async function fetchTableData(
 	tableName: string,
 	limit: number,
 	offset: number,
-): Promise<{ data: Record<string, unknown>[]; columns: string[]; total: number }> {
-	return request(`/api/db/${bindingName}/tables/${tableName}?limit=${limit}&offset=${offset}`);
+): Promise<{
+	data: Record<string, unknown>[];
+	columns: string[];
+	total: number;
+}> {
+	return request(
+		`/api/db/${bindingName}/tables/${tableName}?limit=${limit}&offset=${offset}`,
+	);
 }
 
-export async function fetchSchema(bindingName: string): Promise<{ tables: TableSchema[] }> {
+export async function fetchSchema(
+	bindingName: string,
+): Promise<{ tables: TableSchema[] }> {
 	return request<{ tables: TableSchema[] }>(`/api/db/${bindingName}/schema`);
 }
 
+export interface CacheEntry {
+	key: string;
+	value: string;
+	ttlSeconds: number;
+	expiresAt: string;
+}
+
+export interface CacheEntriesResult {
+	entries: CacheEntry[];
+	total: number;
+	limit: number;
+	offset: number;
+}
+
+// Cache APIs
+export async function fetchCacheEntries(
+	bindingName: string,
+	limit: number = 20,
+	offset: number = 0,
+): Promise<CacheEntriesResult> {
+	return request<CacheEntriesResult>(
+		`/api/cache/${bindingName}/entries?limit=${limit}&offset=${offset}`,
+	);
+}
+
+// State APIs
+export interface StateEntry {
+	key: string;
+	value: string;
+}
+
+export interface StateEntriesResult {
+	entries: StateEntry[];
+	hasMore: boolean;
+	limit: number;
+	offset: number;
+}
+
+export async function fetchStateEntries(
+	bindingName: string,
+	limit: number = 20,
+	offset: number = 0,
+	search: string = "",
+): Promise<StateEntriesResult> {
+	const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+	if (search) {
+		params.set("search", search);
+	}
+	return request<StateEntriesResult>(
+		`/api/state/${bindingName}/entries?${params.toString()}`,
+	);
+}
+
 // Queue APIs
-export async function fetchQueueMetrics(bindingName: string): Promise<{ metrics: QueueMetrics }> {
-	return request<{ metrics: QueueMetrics }>(`/api/queue/${bindingName}/metrics`);
+export async function fetchQueueMetrics(
+	bindingName: string,
+): Promise<{ metrics: QueueMetrics }> {
+	return request<{ metrics: QueueMetrics }>(
+		`/api/queue/${bindingName}/metrics`,
+	);
 }
 
 export async function fetchQueueMessages(
 	bindingName: string,
 	limit: number = 10,
 ): Promise<{ messages: QueueMessage[] }> {
-	return request<{ messages: QueueMessage[] }>(`/api/queue/${bindingName}/messages?limit=${limit}`);
+	return request<{ messages: QueueMessage[] }>(
+		`/api/queue/${bindingName}/messages?limit=${limit}`,
+	);
 }
 
 // Workflow APIs
@@ -167,8 +245,14 @@ export async function fetchAuthTableData(
 	tableName: string,
 	limit: number,
 	offset: number,
-): Promise<{ data: Record<string, unknown>[]; columns: string[]; total: number }> {
-	return request(`/api/auth/tables/${tableName}?limit=${limit}&offset=${offset}`);
+): Promise<{
+	data: Record<string, unknown>[];
+	columns: string[];
+	total: number;
+}> {
+	return request(
+		`/api/auth/tables/${tableName}?limit=${limit}&offset=${offset}`,
+	);
 }
 
 export async function fetchAuthSchema(): Promise<{ tables: TableSchema[] }> {
@@ -194,9 +278,36 @@ export async function fetchAuthSettings(): Promise<AuthSettings> {
 	return request<AuthSettings>("/api/auth/settings");
 }
 
-export async function updateAuthSettings(settings: Partial<AuthSettings>): Promise<AuthSettings> {
+export async function updateAuthSettings(
+	settings: Partial<AuthSettings>,
+): Promise<AuthSettings> {
 	return request<AuthSettings>("/api/auth/settings", {
 		method: "PATCH",
 		body: JSON.stringify(settings),
 	});
+}
+
+// File Storage APIs
+export interface FileStorageEntry {
+	key: string;
+	size: number;
+	contentType: string;
+	createdAt: string;
+}
+
+export interface FileStorageEntriesResult {
+	entries: FileStorageEntry[];
+	total: number;
+	limit: number;
+	offset: number;
+}
+
+export async function fetchFileStorageEntries(
+	bindingName: string,
+	limit: number = 20,
+	offset: number = 0,
+): Promise<FileStorageEntriesResult> {
+	return request<FileStorageEntriesResult>(
+		`/api/fs/${bindingName}/entries?limit=${limit}&offset=${offset}`,
+	);
 }

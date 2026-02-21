@@ -55,6 +55,14 @@ function generateEnvType(config: PloyConfig): string {
 	const imports: string[] = [];
 	const properties: string[] = [];
 
+	// Add env vars as vars: { KEY: string; ... }
+	if (config.env && Object.keys(config.env).length > 0) {
+		const varProps = Object.keys(config.env)
+			.map((key) => `\t\t${key}: string;`)
+			.join("\n");
+		properties.push(`\tvars: {\n${varProps}\n\t};`);
+	}
+
 	// Add AI_URL and AI_TOKEN if ai: true is set
 	if (config.ai) {
 		properties.push("\tAI_URL: string;");
@@ -74,6 +82,22 @@ function generateEnvType(config: PloyConfig): string {
 		imports.push("QueueBinding");
 		for (const bindingName of Object.keys(config.queue)) {
 			properties.push(`\t${bindingName}: QueueBinding;`);
+		}
+	}
+
+	// Add cache bindings
+	if (config.cache) {
+		imports.push("CacheBinding");
+		for (const bindingName of Object.keys(config.cache)) {
+			properties.push(`\t${bindingName}: CacheBinding;`);
+		}
+	}
+
+	// Add state bindings
+	if (config.state) {
+		imports.push("StateBinding");
+		for (const bindingName of Object.keys(config.state)) {
+			properties.push(`\t${bindingName}: StateBinding;`);
 		}
 	}
 
@@ -142,7 +166,14 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 	}
 
 	// Check if there are any bindings to generate
-	const hasBindings = config.ai || config.db || config.queue || config.workflow;
+	const hasBindings =
+		config.env ||
+		config.ai ||
+		config.db ||
+		config.queue ||
+		config.cache ||
+		config.state ||
+		config.workflow;
 
 	if (!hasBindings) {
 		console.log("No bindings found in ploy.yaml. Generating empty Env.");

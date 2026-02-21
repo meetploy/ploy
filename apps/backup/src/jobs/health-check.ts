@@ -47,7 +47,7 @@ export async function healthCheckJob(): Promise<void> {
 			continue;
 		}
 
-		if ((org.databases?.length || 0) === 0) {
+		if (org.databases.length === 0) {
 			continue;
 		}
 
@@ -93,7 +93,7 @@ export async function healthCheckJob(): Promise<void> {
 
 				const currentAttempts = restartAttempts.get(backup.organizationId);
 				restartAttempts.set(backup.organizationId, {
-					count: (currentAttempts?.count || 0) + 1,
+					count: (currentAttempts?.count ?? 0) + 1,
 					lastAttempt: now,
 				});
 			} catch (error) {
@@ -127,12 +127,12 @@ export async function healthCheckJob(): Promise<void> {
 			!org ||
 			org.plan !== OrganizationPlan.PRO ||
 			org.status === OrganizationStatus.DELETED ||
-			(org.databases?.length || 0) === 0
+			org.databases.length === 0
 		) {
 			continue;
 		}
 
-		const lastErrorTime = backup.lastErrorAt?.getTime() || 0;
+		const lastErrorTime = backup.lastErrorAt?.getTime() ?? 0;
 		const timeSinceError = Date.now() - lastErrorTime;
 
 		if (timeSinceError > RESTART_COOLDOWN_MS * 5) {

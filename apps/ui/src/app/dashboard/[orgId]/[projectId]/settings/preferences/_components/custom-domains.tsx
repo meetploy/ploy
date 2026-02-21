@@ -288,7 +288,9 @@ export function CustomDomainsSettings({
 					<Input
 						id="domain"
 						value={newDomain}
-						onChange={(e) => handleDomainChange(e.target.value)}
+						onChange={(e) => {
+							handleDomainChange(e.target.value);
+						}}
 						onPaste={(e) => {
 							e.preventDefault();
 							const pastedText = e.clipboardData.getData("text");
@@ -309,7 +311,9 @@ export function CustomDomainsSettings({
 					<Input
 						id="branch"
 						value={newBranch}
-						onChange={(e) => setNewBranch(e.target.value)}
+						onChange={(e) => {
+							setNewBranch(e.target.value);
+						}}
 						placeholder={defaultBranch}
 						disabled={!isProPlan || createDomainMutation.isPending}
 					/>
@@ -408,7 +412,13 @@ export function CustomDomainsSettings({
 					)}
 
 					<DialogFooter>
-						<Button onClick={() => setIsDialogOpen(false)}>Close</Button>
+						<Button
+							onClick={() => {
+								setIsDialogOpen(false);
+							}}
+						>
+							Close
+						</Button>
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>

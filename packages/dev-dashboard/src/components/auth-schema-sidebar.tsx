@@ -1,5 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Columns3, Key, RefreshCw, Table as TableIcon } from "lucide-react";
+import {
+	ChevronDown,
+	ChevronRight,
+	Columns3,
+	Key,
+	RefreshCw,
+	Table as TableIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import {
@@ -71,12 +78,18 @@ function TableItem({
 				>
 					{table.name}
 				</span>
-				<span className="ml-auto text-xs text-muted-foreground">{table.columns.length} cols</span>
+				<span className="ml-auto text-xs text-muted-foreground">
+					{table.columns.length} cols
+				</span>
 			</CollapsibleTrigger>
 			<CollapsibleContent>
 				<div className="ml-4 border-l pl-2">
 					{table.columns.map((column) => (
-						<ColumnItem key={column.name} column={column} onInsertText={onInsertText} />
+						<ColumnItem
+							key={column.name}
+							column={column}
+							onInsertText={onInsertText}
+						/>
 					))}
 				</div>
 			</CollapsibleContent>
@@ -110,13 +123,21 @@ export function AuthSchemaSidebar({ onInsertText }: AuthSchemaSidebarProps) {
 			<ScrollArea className="flex-1">
 				<div className="p-2">
 					{isLoading ? (
-						<p className="px-2 py-4 text-center text-sm text-muted-foreground">Loading schema...</p>
+						<p className="px-2 py-4 text-center text-sm text-muted-foreground">
+							Loading schema...
+						</p>
 					) : tables.length === 0 ? (
-						<p className="px-2 py-4 text-center text-sm text-muted-foreground">No tables found</p>
+						<p className="px-2 py-4 text-center text-sm text-muted-foreground">
+							No tables found
+						</p>
 					) : (
 						<div className="space-y-0.5">
 							{tables.map((table) => (
-								<TableItem key={table.name} table={table} onInsertText={onInsertText} />
+								<TableItem
+									key={table.name}
+									table={table}
+									onInsertText={onInsertText}
+								/>
 							))}
 						</div>
 					)}

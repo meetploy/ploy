@@ -85,7 +85,7 @@ export default function OrganizationWorkflows() {
 	);
 
 	const projects = useMemo(
-		() => (projectsData?.projects as Project[]) || [],
+		() => (projectsData?.projects as Project[]) ?? [],
 		[projectsData?.projects],
 	);
 
@@ -119,7 +119,7 @@ export default function OrganizationWorkflows() {
 	);
 
 	const workflows = useMemo(
-		() => (data?.workflows as WorkflowInfo[]) || [],
+		() => (data?.workflows as WorkflowInfo[]) ?? [],
 		[data?.workflows],
 	);
 
@@ -130,7 +130,7 @@ export default function OrganizationWorkflows() {
 		) {
 			return selectedWorkflowId;
 		}
-		return workflows[0]?.id || null;
+		return workflows[0]?.id ?? null;
 	}, [workflows, selectedWorkflowId]);
 
 	const currentWorkflow = workflows.find((w) => w.id === currentWorkflowId);
@@ -200,7 +200,7 @@ export default function OrganizationWorkflows() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || "all"}
+								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -239,7 +239,7 @@ export default function OrganizationWorkflows() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || "all"}
+								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -259,7 +259,7 @@ export default function OrganizationWorkflows() {
 							<div className="flex items-center gap-2">
 								<span className="text-sm text-muted-foreground">Workflow:</span>
 								<Select
-									value={currentWorkflowId || ""}
+									value={currentWorkflowId ?? ""}
 									onValueChange={updateWorkflowQueryParam}
 								>
 									<SelectTrigger className="w-[200px]">

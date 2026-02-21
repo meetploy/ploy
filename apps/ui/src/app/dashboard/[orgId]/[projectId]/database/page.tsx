@@ -49,7 +49,7 @@ export default async function DatabasePage({
 		},
 	});
 
-	const organizationPlan = organizationData?.organization?.plan || "free";
+	const organizationPlan = organizationData?.organization?.plan ?? "free";
 
 	return (
 		<DatabasePageClient

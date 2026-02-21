@@ -49,7 +49,7 @@ export function ProjectSwitcher({
 				</DropdownMenuTrigger>
 				<DropdownMenuContent className="w-64 border-border bg-background text-foreground shadow-xl">
 					<DropdownMenuLabel className="px-2 py-1.5 text-xs font-semibold text-muted-foreground">
-						Projects in {currentOrganization?.name || "Organization"}
+						Projects in {currentOrganization?.name ?? "Organization"}
 					</DropdownMenuLabel>
 					<DropdownMenuSeparator className="bg-border" />
 					<DropdownMenuGroup>
@@ -57,7 +57,9 @@ export function ProjectSwitcher({
 							projects.map((project) => (
 								<DropdownMenuItem
 									key={project.id}
-									onSelect={() => onSelectProject(project)}
+									onSelect={() => {
+										onSelectProject(project);
+									}}
 									className="cursor-pointer px-2 py-1.5 text-sm hover:bg-accent focus:bg-accent data-[highlighted]:bg-accent"
 								>
 									<span className="truncate">{project.name}</span>
@@ -77,7 +79,9 @@ export function ProjectSwitcher({
 					</DropdownMenuGroup>
 					<DropdownMenuSeparator className="bg-border" />
 					<DropdownMenuItem
-						onSelect={() => setIsNewProjectDialogOpen(true)}
+						onSelect={() => {
+							setIsNewProjectDialogOpen(true);
+						}}
 						className="cursor-pointer px-2 py-1.5 text-sm hover:bg-accent focus:bg-accent data-[highlighted]:bg-accent"
 					>
 						<PlusCircle className="mr-2 h-4 w-4" />

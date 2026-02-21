@@ -169,11 +169,11 @@ export function createAuthHandlers(db: Database.Database) {
 	// Signup handler
 	const signupHandler = async (c: Context) => {
 		try {
-			const body = (await c.req.json()) as {
+			const body: {
 				email: string;
 				password: string;
 				metadata?: Record<string, unknown>;
-			};
+			} = await c.req.json();
 			const { email, password, metadata } = body;
 
 			// Validate email
@@ -249,10 +249,10 @@ export function createAuthHandlers(db: Database.Database) {
 	// Signin handler
 	const signinHandler = async (c: Context) => {
 		try {
-			const body = (await c.req.json()) as {
+			const body: {
 				email: string;
 				password: string;
-			};
+			} = await c.req.json();
 			const { email, password } = body;
 
 			// Find user
@@ -313,7 +313,7 @@ export function createAuthHandlers(db: Database.Database) {
 	};
 
 	// Me handler
-	const meHandler = async (c: Context) => {
+	const meHandler = (c: Context) => {
 		try {
 			// Try cookie first, then fall back to Authorization header
 			const cookieToken = getCookie(c, "ploy_session");
@@ -373,7 +373,7 @@ export function createAuthHandlers(db: Database.Database) {
 	};
 
 	// Signout handler
-	const signoutHandler = async (c: Context) => {
+	const signoutHandler = (c: Context) => {
 		try {
 			// Get session token from cookie
 			const sessionToken = getCookie(c, "ploy_session");

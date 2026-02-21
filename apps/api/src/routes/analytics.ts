@@ -26,7 +26,15 @@ async function verifyProjectAccess(
 		with: { organization: true },
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 
 	const project = await db.query.project.findFirst({
 		where: {
@@ -143,10 +151,10 @@ analyticsRoutes.openapi(getSummaryRoute, async (c) => {
 			errors: acc.errors + hour.errors,
 			totalBandwidth:
 				acc.totalBandwidth +
-				BigInt(hour.totalRequestSize || 0) +
-				BigInt(hour.totalResponseSize || 0),
+				BigInt(hour.totalRequestSize ?? 0) +
+				BigInt(hour.totalResponseSize ?? 0),
 			totalWallTime:
-				acc.totalWallTime + (hour.avgWallTime || 0) * hour.totalRequests,
+				acc.totalWallTime + (hour.avgWallTime ?? 0) * hour.totalRequests,
 			requestCount: acc.requestCount + hour.totalRequests,
 		}),
 		{
@@ -262,8 +270,8 @@ analyticsRoutes.openapi(getTimeSeriesRoute, async (c) => {
 				break;
 			case "bandwidth":
 				value =
-					Number(hour.totalRequestSize || 0) +
-					Number(hour.totalResponseSize || 0);
+					Number(hour.totalRequestSize ?? 0) +
+					Number(hour.totalResponseSize ?? 0);
 				break;
 		}
 
@@ -341,7 +349,7 @@ analyticsRoutes.openapi(getTopPathsRoute, async (c) => {
 			for (const [path, count] of Object.entries(
 				hour.pathBreakdown as Record<string, number>,
 			)) {
-				pathCounts[path] = (pathCounts[path] || 0) + count;
+				pathCounts[path] = (pathCounts[path] ?? 0) + count;
 			}
 		}
 	}
@@ -415,7 +423,7 @@ analyticsRoutes.openapi(getTopOriginsRoute, async (c) => {
 			for (const [origin, count] of Object.entries(
 				hour.originBreakdown as Record<string, number>,
 			)) {
-				originCounts[origin] = (originCounts[origin] || 0) + count;
+				originCounts[origin] = (originCounts[origin] ?? 0) + count;
 			}
 		}
 	}
@@ -489,7 +497,7 @@ analyticsRoutes.openapi(getStatusCodesRoute, async (c) => {
 				hour.statusCodeBreakdown as Record<string, number>,
 			)) {
 				statusCodeCounts[statusCode] =
-					(statusCodeCounts[statusCode] || 0) + count;
+					(statusCodeCounts[statusCode] ?? 0) + count;
 			}
 		}
 	}

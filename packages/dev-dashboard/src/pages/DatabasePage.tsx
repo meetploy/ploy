@@ -116,7 +116,9 @@ export function DatabasePage() {
 	return (
 		<div className="flex flex-col">
 			<div className="flex-1 space-y-4 pt-6">
-				<h2 className="text-3xl font-bold tracking-tight">Database: {bindingName}</h2>
+				<h2 className="text-3xl font-bold tracking-tight">
+					Database: {bindingName}
+				</h2>
 
 				<Tabs value={activeTab} onValueChange={setActiveTab}>
 					<TabsList>
@@ -130,7 +132,9 @@ export function DatabasePage() {
 								<Card>
 									<CardHeader>
 										<CardTitle>SQL Query</CardTitle>
-										<CardDescription>Execute SQL queries against your database</CardDescription>
+										<CardDescription>
+											Execute SQL queries against your database
+										</CardDescription>
 									</CardHeader>
 									<CardContent className="space-y-4">
 										<textarea
@@ -162,19 +166,28 @@ export function DatabasePage() {
 								{error && (
 									<Card className="border-destructive/50">
 										<CardContent className="pt-6">
-											<p className="font-mono text-sm text-destructive">{error}</p>
+											<p className="font-mono text-sm text-destructive">
+												{error}
+											</p>
 										</CardContent>
 									</Card>
 								)}
 
 								{result && (
-									<SqlResultsTable results={result.results} meta={result.meta} error={result.error} />
+									<SqlResultsTable
+										results={result.results}
+										meta={result.meta}
+										error={result.error}
+									/>
 								)}
 							</div>
 
 							{/* Table Schema Sidebar */}
 							<div className="hidden h-[500px] lg:block">
-								<TableSchemaSidebar bindingName={bindingName} onInsertText={handleInsertText} />
+								<TableSchemaSidebar
+									bindingName={bindingName}
+									onInsertText={handleInsertText}
+								/>
 							</div>
 						</div>
 					</TabsContent>
@@ -198,7 +211,9 @@ export function DatabasePage() {
 									{tablesQuery.isLoading ? (
 										<p className="text-sm text-muted-foreground">Loading...</p>
 									) : tables.length === 0 ? (
-										<p className="text-sm text-muted-foreground">No tables found</p>
+										<p className="text-sm text-muted-foreground">
+											No tables found
+										</p>
 									) : (
 										<div className="space-y-1">
 											{tables.map((table) => (
@@ -206,7 +221,9 @@ export function DatabasePage() {
 													key={table.name}
 													onClick={() => handleTableSelect(table.name)}
 													className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-muted ${
-														selectedTable === table.name ? "bg-muted font-medium" : ""
+														selectedTable === table.name
+															? "bg-muted font-medium"
+															: ""
 													}`}
 												>
 													<TableIcon className="h-4 w-4 shrink-0" />
@@ -221,8 +238,12 @@ export function DatabasePage() {
 							{/* Table Data */}
 							<Card className="md:col-span-3">
 								<CardHeader>
-									<CardTitle>{selectedTable ? selectedTable : "Select a Table"}</CardTitle>
-									{selectedTable && <CardDescription>{total} total rows</CardDescription>}
+									<CardTitle>
+										{selectedTable ? selectedTable : "Select a Table"}
+									</CardTitle>
+									{selectedTable && (
+										<CardDescription>{total} total rows</CardDescription>
+									)}
 								</CardHeader>
 								<CardContent>
 									{!selectedTable ? (
@@ -234,7 +255,9 @@ export function DatabasePage() {
 											<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
 										</div>
 									) : tableData.length === 0 ? (
-										<p className="py-8 text-center text-muted-foreground">No data in this table</p>
+										<p className="py-8 text-center text-muted-foreground">
+											No data in this table
+										</p>
 									) : (
 										<div className="space-y-4">
 											<div className="overflow-x-auto rounded-md border">
@@ -252,7 +275,10 @@ export function DatabasePage() {
 														{tableData.map((row, idx) => (
 															<TableRow key={idx}>
 																{columns.map((col) => (
-																	<TableCell key={col} className="font-mono text-sm">
+																	<TableCell
+																		key={col}
+																		className="font-mono text-sm"
+																	>
 																		{formatCellValue(row[col])}
 																	</TableCell>
 																))}
@@ -265,14 +291,17 @@ export function DatabasePage() {
 											{/* Pagination */}
 											<div className="flex items-center justify-between">
 												<span className="text-sm text-muted-foreground">
-													Showing {offset + 1} - {Math.min(offset + limit, total)} of {total}
+													Showing {offset + 1} -{" "}
+													{Math.min(offset + limit, total)} of {total}
 												</span>
 												<div className="flex gap-2">
 													<Button
 														variant="outline"
 														size="sm"
 														disabled={offset === 0}
-														onClick={() => setOffset(Math.max(0, offset - limit))}
+														onClick={() =>
+															setOffset(Math.max(0, offset - limit))
+														}
 													>
 														<ChevronLeft className="mr-1 h-4 w-4" />
 														Previous

@@ -10,7 +10,7 @@ describe("detectMonorepo", () => {
 	let testDir: string;
 
 	beforeEach(async () => {
-		testDir = join(tmpdir(), `monorepo-test-${Date.now()}`);
+		testDir = join(tmpdir(), `monorepo-test-${String(Date.now())}`);
 		await mkdir(testDir, { recursive: true });
 	});
 

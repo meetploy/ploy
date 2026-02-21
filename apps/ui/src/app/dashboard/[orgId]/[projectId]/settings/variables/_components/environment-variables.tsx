@@ -358,7 +358,9 @@ export function EnvironmentVariablesSettings({
 							<Button
 								variant="outline"
 								size="sm"
-								onClick={() => handleOpenDialog(variable)}
+								onClick={() => {
+									handleOpenDialog(variable);
+								}}
 							>
 								Edit
 							</Button>
@@ -378,9 +380,30 @@ export function EnvironmentVariablesSettings({
 
 	return (
 		<div className="space-y-6">
+			<div className="rounded-md border border-yellow-500/30 bg-yellow-500/5 p-3">
+				<p className="text-sm text-yellow-600 dark:text-yellow-400">
+					Variables must be defined in your{" "}
+					<code className="rounded bg-yellow-500/10 px-1 py-0.5 text-xs font-mono">
+						ploy.yaml
+					</code>{" "}
+					<code className="rounded bg-yellow-500/10 px-1 py-0.5 text-xs font-mono">
+						env
+					</code>{" "}
+					section first. Only variables declared with a{" "}
+					<code className="rounded bg-yellow-500/10 px-1 py-0.5 text-xs font-mono">
+						$VAR
+					</code>{" "}
+					reference in ploy.yaml will use values set here.
+				</p>
+			</div>
 			<div className="space-y-4">
 				<div className="flex items-center justify-between">
-					<Button size="sm" onClick={() => handleOpenDialog()}>
+					<Button
+						size="sm"
+						onClick={() => {
+							handleOpenDialog();
+						}}
+					>
 						<Plus className="mr-2 h-4 w-4" />
 						Add Variable
 					</Button>
@@ -405,7 +428,9 @@ export function EnvironmentVariablesSettings({
 									<Input
 										id="key"
 										value={newKey}
-										onChange={(e) => setNewKey(e.target.value.toUpperCase())}
+										onChange={(e) => {
+											setNewKey(e.target.value.toUpperCase());
+										}}
 										placeholder="DATABASE_URL"
 										required={!editingVariable}
 									/>
@@ -420,7 +445,9 @@ export function EnvironmentVariablesSettings({
 										id="value"
 										type="text"
 										value={newValue}
-										onChange={(e) => setNewValue(e.target.value)}
+										onChange={(e) => {
+											setNewValue(e.target.value);
+										}}
 										placeholder="postgres://..."
 										required={!editingVariable}
 									/>
@@ -435,9 +462,9 @@ export function EnvironmentVariablesSettings({
 										id="secret"
 										checked={newKind === "secret"}
 										disabled={editingVariable?.kind === "secret"}
-										onCheckedChange={(checked) =>
-											setNewKind(checked ? "secret" : "plaintext")
-										}
+										onCheckedChange={(checked) => {
+											setNewKind(checked ? "secret" : "plaintext");
+										}}
 									/>
 									<Label
 										htmlFor="secret"
@@ -477,8 +504,9 @@ export function EnvironmentVariablesSettings({
 							<DialogHeader>
 								<DialogTitle>Add Environment Variables</DialogTitle>
 								<DialogDescription>
-									Add environment variables to your project. You can add them
-									one at a time or paste multiple variables.
+									Add environment variables to your project. Variables must be
+									defined in your ploy.yaml env section with a $VAR reference to
+									use values set here.
 								</DialogDescription>
 							</DialogHeader>
 							<Tabs defaultValue="single" className="w-full">
@@ -493,9 +521,9 @@ export function EnvironmentVariablesSettings({
 											<Input
 												id="key"
 												value={newKey}
-												onChange={(e) =>
-													setNewKey(e.target.value.toUpperCase())
-												}
+												onChange={(e) => {
+													setNewKey(e.target.value.toUpperCase());
+												}}
 												placeholder="DATABASE_URL"
 												required
 											/>
@@ -510,7 +538,9 @@ export function EnvironmentVariablesSettings({
 												id="value"
 												type="text"
 												value={newValue}
-												onChange={(e) => setNewValue(e.target.value)}
+												onChange={(e) => {
+													setNewValue(e.target.value);
+												}}
 												placeholder="postgres://..."
 												required
 											/>
@@ -519,9 +549,9 @@ export function EnvironmentVariablesSettings({
 											<Checkbox
 												id="secret"
 												checked={newKind === "secret"}
-												onCheckedChange={(checked) =>
-													setNewKind(checked ? "secret" : "plaintext")
-												}
+												onCheckedChange={(checked) => {
+													setNewKind(checked ? "secret" : "plaintext");
+												}}
 											/>
 											<Label
 												htmlFor="secret"
@@ -556,7 +586,9 @@ export function EnvironmentVariablesSettings({
 											<Textarea
 												id="bulkPaste"
 												value={bulkPasteValue}
-												onChange={(e) => setBulkPasteValue(e.target.value)}
+												onChange={(e) => {
+													setBulkPasteValue(e.target.value);
+												}}
 												placeholder={`NEXT_PUBLIC_TEST_ENV_VAR=public-var
 TEST_ENV_VAR=private-var
 
@@ -573,9 +605,9 @@ ANOTHER_VAR=123`}
 											<Checkbox
 												id="bulkSecret"
 												checked={newKind === "secret"}
-												onCheckedChange={(checked) =>
-													setNewKind(checked ? "secret" : "plaintext")
-												}
+												onCheckedChange={(checked) => {
+													setNewKind(checked ? "secret" : "plaintext");
+												}}
 											/>
 											<Label
 												htmlFor="bulkSecret"

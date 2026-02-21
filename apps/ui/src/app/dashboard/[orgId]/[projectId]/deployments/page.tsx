@@ -57,7 +57,7 @@ export default function DeploymentsPage() {
 		{
 			params: {
 				query: {
-					projectId: projectId || "",
+					projectId: projectId ?? "",
 					...(selectedBranch && { branch: selectedBranch }),
 					limit: "50",
 				},
@@ -173,8 +173,8 @@ export default function DeploymentsPage() {
 				setIsOpen={setIsCreateDeploymentOpen}
 				projectId={projectId}
 				onDeploymentCreated={() => {
-					refetch();
-					refetchProject();
+					void refetch();
+					void refetchProject();
 				}}
 			/>
 			{rollbackConfirmId && (
@@ -193,7 +193,9 @@ export default function DeploymentsPage() {
 							<Button
 								variant="outline"
 								size="sm"
-								onClick={() => setRollbackConfirmId(null)}
+								onClick={() => {
+									setRollbackConfirmId(null);
+								}}
 								disabled={rollingBackDeployments.has(rollbackConfirmId)}
 							>
 								Cancel
@@ -201,7 +203,7 @@ export default function DeploymentsPage() {
 							<Button
 								variant="destructive"
 								size="sm"
-								onClick={() => handleRollback(rollbackConfirmId)}
+								onClick={() => void handleRollback(rollbackConfirmId)}
 								disabled={rollingBackDeployments.has(rollbackConfirmId)}
 							>
 								<Undo2
@@ -239,7 +241,9 @@ export default function DeploymentsPage() {
 							</button>
 							<select
 								value={selectedBranch}
-								onChange={(e) => setSelectedBranch(e.target.value)}
+								onChange={(e) => {
+									setSelectedBranch(e.target.value);
+								}}
 								className="sr-only"
 							>
 								<option value="">All branches</option>
@@ -251,7 +255,12 @@ export default function DeploymentsPage() {
 							</select>
 						</div>
 					)}
-					<Button size="sm" onClick={() => setIsCreateDeploymentOpen(true)}>
+					<Button
+						size="sm"
+						onClick={() => {
+							setIsCreateDeploymentOpen(true);
+						}}
+					>
 						<Plus className="h-4 w-4 mr-1" />
 						Create Deployment
 					</Button>
@@ -263,7 +272,7 @@ export default function DeploymentsPage() {
 					<GitCommit className="mx-auto h-12 w-12 text-muted-foreground" />
 					<h3 className="mt-4 text-lg font-medium">No deployments yet</h3>
 					<p className="mt-2 text-sm text-muted-foreground">
-						Deploy your documentation by pushing to your connected repository.
+						Deploy your project by pushing to your connected repository.
 					</p>
 				</GlassContainer>
 			) : (
@@ -288,7 +297,9 @@ export default function DeploymentsPage() {
 								canRetry={canRetry}
 								canRollback={canRollback && !isCurrent}
 								onRetry={handleRetry}
-								onRollback={(id) => setRollbackConfirmId(id)}
+								onRollback={(id) => {
+									setRollbackConfirmId(id);
+								}}
 							/>
 						);
 					})}

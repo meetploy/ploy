@@ -95,9 +95,7 @@ export class PloyWorker<
 	/**
 	 * Enable OpenAPI documentation.
 	 */
-	public openapi(
-		config: OpenAPIConfig,
-	): PloyWorker<TEnv, TState, TRoutes, TQueues, TWorkflows> {
+	public openapi(config: OpenAPIConfig): this {
 		this._openapi = config;
 		return this;
 	}
@@ -211,8 +209,16 @@ export class PloyWorker<
 			"GET",
 			path,
 			config as RouteConfig<TParams, TQuery, z.ZodType, TResponse>,
-			// Cast via any for zod v4 type compatibility
-			handler as any,
+			// Cast for zod v4 type compatibility
+			handler as unknown as (
+				ctx: RouteContext<
+					TEnv,
+					TState,
+					z.infer<TParams>,
+					z.infer<TQuery>,
+					z.infer<z.ZodType>
+				>,
+			) => z.infer<TResponse> | Promise<z.infer<TResponse>>,
 		);
 	}
 
@@ -376,8 +382,16 @@ export class PloyWorker<
 			"DELETE",
 			path,
 			config as RouteConfig<TParams, TQuery, z.ZodType, TResponse>,
-			// Cast via any for zod v4 type compatibility
-			handler as any,
+			// Cast for zod v4 type compatibility
+			handler as unknown as (
+				ctx: RouteContext<
+					TEnv,
+					TState,
+					z.infer<TParams>,
+					z.infer<TQuery>,
+					z.infer<z.ZodType>
+				>,
+			) => z.infer<TResponse> | Promise<z.infer<TResponse>>,
 		);
 	}
 

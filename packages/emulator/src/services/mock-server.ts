@@ -1,10 +1,15 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
+import { getDataDir } from "@/utils/paths.js";
+
 import { createAuthHandlers } from "./auth-service.js";
+import { createCacheHandlers } from "./cache-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
+import { createFsHandlers } from "./fs-service.js";
 import { createQueueHandlers } from "./queue-service.js";
+import { createStateHandlers } from "./state-service.js";
 import { createWorkflowHandlers } from "./workflow-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
@@ -59,6 +64,29 @@ export async function startMockServer(
 		app.post("/workflow/fail", workflowHandlers.failHandler);
 	}
 
+	if (config.cache) {
+		const cacheHandlers = createCacheHandlers(dbManager.emulatorDb);
+		app.post("/cache/get", cacheHandlers.getHandler);
+		app.post("/cache/set", cacheHandlers.setHandler);
+		app.post("/cache/delete", cacheHandlers.deleteHandler);
+	}
+
+	if (config.state) {
+		const stateHandlers = createStateHandlers(dbManager.emulatorDb);
+		app.post("/state/get", stateHandlers.getHandler);
+		app.post("/state/set", stateHandlers.setHandler);
+		app.post("/state/delete", stateHandlers.deleteHandler);
+	}
+
+	if (config.fs) {
+		const dataDir = getDataDir(process.cwd());
+		const fsHandlers = createFsHandlers(dbManager.emulatorDb, dataDir);
+		app.post("/fs/put", fsHandlers.putHandler);
+		app.post("/fs/get", fsHandlers.getHandler);
+		app.post("/fs/delete", fsHandlers.deleteHandler);
+		app.post("/fs/list", fsHandlers.listHandler);
+	}
+
 	if (config.auth) {
 		const authHandlers = createAuthHandlers(dbManager.emulatorDb);
 		app.post("/auth/signup", authHandlers.signupHandler);
@@ -87,7 +115,9 @@ export async function startMockServer(
 					port: info.port,
 					close: () =>
 						new Promise<void>((res) => {
-							server.close(() => res());
+							server.close(() => {
+								res();
+							});
 						}),
 				});
 			},

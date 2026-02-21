@@ -58,8 +58,8 @@ export function RepositorySelectStep() {
 	const router = useRouter();
 
 	const { data: organizationsData } = api.useQuery("get", "/orgs", {});
-	const fallbackOrganization = organizationsData?.organizations?.[0] || null;
-	const currentOrganization = selectedOrganization || fallbackOrganization;
+	const fallbackOrganization = organizationsData?.organizations?.[0] ?? null;
+	const currentOrganization = selectedOrganization ?? fallbackOrganization;
 
 	const createOrgMutation = api.useMutation("post", "/orgs");
 	const createProjectMutation = api.useMutation("post", "/projects");
@@ -83,7 +83,7 @@ export function RepositorySelectStep() {
 
 		// Auto-select "dynamic" kind for templates, as they are app templates
 		setTimeout(() => {
-			handleSelectRepository(repo, "dynamic");
+			void handleSelectRepository(repo, "dynamic");
 		}, 500);
 	};
 
@@ -119,12 +119,12 @@ export function RepositorySelectStep() {
 		}
 
 		try {
-			// Create documentation project
+			// Create project
 			const projectData: CreateProjectData = {
 				name: repo.name,
 				organizationId: organizationToUse.id,
 				repositoryId: repo.id.toString(),
-				description: repo.description || repo.full_name,
+				description: repo.description ?? repo.full_name,
 				visibility: repo.private ? "private" : "public",
 				kind: kind,
 			};
@@ -133,7 +133,7 @@ export function RepositorySelectStep() {
 				body: projectData,
 			});
 
-			posthog.capture("documentation_project_created", {
+			posthog.capture("project_created", {
 				context: "onboarding",
 				repository_name: repo.full_name,
 				project_id: result.project.id,

@@ -10,10 +10,12 @@ import type { MDXComponents } from "mdx/types";
 export function getMDXComponents(components?: MDXComponents): MDXComponents {
 	return {
 		...defaultMdxComponents,
+
 		APIPage: (props) => <APIPage {...openapi.getAPIPageProps(props)} />,
 		DynamicCodeBlock,
 		pre: ({ ref: _ref, ...props }) => (
 			<CodeBlock {...props}>
+				{/* eslint-disable-next-line @typescript-eslint/no-unsafe-member-access */}
 				<Pre>{props.children}</Pre>
 			</CodeBlock>
 		),

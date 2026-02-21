@@ -74,7 +74,9 @@ export async function cloneOrUpdateRepository(
 		);
 
 		if (setUrlResult.exitCode !== 0) {
-			throw new Error(`Failed to update remote URL: ${setUrlResult.stderr}`);
+			throw new Error(
+				`Failed to update remote URL: ${String(setUrlResult.stderr)}`,
+			);
 		}
 
 		const fetchResult = await execStream(["git", "fetch", "origin"], {
@@ -84,7 +86,9 @@ export async function cloneOrUpdateRepository(
 		});
 
 		if (fetchResult.exitCode !== 0) {
-			throw new Error(`Failed to fetch repository: ${fetchResult.stderr}`);
+			throw new Error(
+				`Failed to fetch repository: ${String(fetchResult.stderr)}`,
+			);
 		}
 
 		const duration = Date.now() - startTime;
@@ -94,7 +98,7 @@ export async function cloneOrUpdateRepository(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`Repository fetched in ${duration}ms`,
+				`Repository fetched in ${String(duration)}ms`,
 				"git fetch",
 			);
 		}
@@ -117,7 +121,9 @@ export async function cloneOrUpdateRepository(
 		);
 
 		if (cloneResult.exitCode !== 0) {
-			throw new Error(`Failed to clone repository: ${cloneResult.stderr}`);
+			throw new Error(
+				`Failed to clone repository: ${String(cloneResult.stderr)}`,
+			);
 		}
 
 		const duration = Date.now() - startTime;
@@ -127,7 +133,7 @@ export async function cloneOrUpdateRepository(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`Repository cloned in ${duration}ms`,
+				`Repository cloned in ${String(duration)}ms`,
 				"git clone",
 			);
 		}
@@ -144,7 +150,7 @@ export async function cloneOrUpdateRepository(
 
 		if (resetBeforeCheckoutResult.exitCode !== 0) {
 			throw new Error(
-				`Failed to reset local changes: ${resetBeforeCheckoutResult.stderr}`,
+				`Failed to reset local changes: ${String(resetBeforeCheckoutResult.stderr)}`,
 			);
 		}
 
@@ -157,7 +163,7 @@ export async function cloneOrUpdateRepository(
 
 		if (cleanBeforeCheckoutResult.exitCode !== 0) {
 			throw new Error(
-				`Failed to clean untracked files: ${cleanBeforeCheckoutResult.stderr}`,
+				`Failed to clean untracked files: ${String(cleanBeforeCheckoutResult.stderr)}`,
 			);
 		}
 
@@ -180,7 +186,9 @@ export async function cloneOrUpdateRepository(
 	});
 
 	if (checkoutResult.exitCode !== 0) {
-		throw new Error(`Failed to checkout commit: ${checkoutResult.stderr}`);
+		throw new Error(
+			`Failed to checkout commit: ${String(checkoutResult.stderr)}`,
+		);
 	}
 
 	logger.info("Checked out commit successfully", { commitSha });
@@ -201,7 +209,9 @@ export async function cloneOrUpdateRepository(
 	});
 
 	if (resetResult.exitCode !== 0) {
-		throw new Error(`Failed to reset repository: ${resetResult.stderr}`);
+		throw new Error(
+			`Failed to reset repository: ${String(resetResult.stderr)}`,
+		);
 	}
 
 	logger.info("Reset repository to clean state", { commitSha });
@@ -222,7 +232,9 @@ export async function cloneOrUpdateRepository(
 	});
 
 	if (cleanResult.exitCode !== 0) {
-		throw new Error(`Failed to clean repository: ${cleanResult.stderr}`);
+		throw new Error(
+			`Failed to clean repository: ${String(cleanResult.stderr)}`,
+		);
 	}
 
 	logger.info("Cleaned untracked files from repository");

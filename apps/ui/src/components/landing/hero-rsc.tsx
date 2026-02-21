@@ -1,5 +1,5 @@
 import { Hero } from "./hero";
 
-export const HeroRSC = async ({ navbarOnly }: { navbarOnly?: boolean }) => {
+export const HeroRSC = ({ navbarOnly }: { navbarOnly?: boolean }) => {
 	return <Hero navbarOnly={navbarOnly} />;
 };

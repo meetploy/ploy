@@ -43,5 +43,21 @@ export type {
 	WorkflowHandlers,
 } from "./ploy.js";
 
+// Cache types
+export type { CacheBinding } from "./cache.js";
+
+// State types
+export type { StateBinding } from "./state.js";
+
+// File Storage types
+export type {
+	FileStorageBinding,
+	FileStorageObject,
+	FileStorageKey,
+	FileStorageListResult,
+	FileStoragePutOptions,
+	FileStorageListOptions,
+} from "./fs.js";
+
 // Auth types
 export type { PloyAuth, PloyUser } from "./auth.js";

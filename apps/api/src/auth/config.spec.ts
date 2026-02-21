@@ -128,11 +128,15 @@ describe("API auth hooks functionality", () => {
 		expect(user).not.toBeNull();
 		expect(user?.email).toBe(email);
 
+		if (!user) {
+			throw new Error("User not found");
+		}
+
 		// Check if an organization was created for the user
 		const userOrganization = await db.query.userOrganization.findFirst({
 			where: {
 				userId: {
-					eq: user!.id,
+					eq: user.id,
 				},
 			},
 			with: {

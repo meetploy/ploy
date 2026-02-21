@@ -54,7 +54,9 @@ export function OrganizationSwitcher({
 					{organizations.map((org) => (
 						<DropdownMenuItem
 							key={org.id}
-							onSelect={() => onSelectOrganization(org)}
+							onSelect={() => {
+								onSelectOrganization(org);
+							}}
 							className="cursor-pointer px-2 py-1.5 text-sm hover:bg-accent focus:bg-accent data-[highlighted]:bg-accent"
 						>
 							<span className="truncate">{org.name}</span>
@@ -65,7 +67,9 @@ export function OrganizationSwitcher({
 					))}
 					<DropdownMenuSeparator className="bg-border" />
 					<DropdownMenuItem
-						onSelect={() => setIsNewOrgDialogOpen(true)}
+						onSelect={() => {
+							setIsNewOrgDialogOpen(true);
+						}}
 						className="cursor-pointer px-2 py-1.5 text-sm hover:bg-accent focus:bg-accent data-[highlighted]:bg-accent"
 					>
 						<PlusCircle className="mr-2 h-4 w-4" />
