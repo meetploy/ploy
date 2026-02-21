@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { getSWRCache } from "@meetploy/cache";
 import {
 	db,
+	decryptSecret,
 	DeploymentStatus,
 	DnsManagementMode,
 	eq,
@@ -50,6 +51,20 @@ interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
 	jwtSecret: string;
+}
+
+interface ExternalSecretInjectionRule {
+	matchType: "host" | "domain";
+	matchValue: string;
+	injectionType: "header" | "query_param" | "body_param";
+	injectionKey: string;
+	injectionFormat?: string;
+}
+
+interface ExternalSecretBinding {
+	externalSecretId: string;
+	decryptedValue: string;
+	rules: ExternalSecretInjectionRule[];
 }
 
 async function getEnvironmentVariables(
@@ -187,6 +202,49 @@ async function getAuthBinding(projectId: string): Promise<AuthBinding | null> {
 	};
 }
 
+async function getExternalSecretBindings(
+	projectId: string,
+): Promise<ExternalSecretBinding[]> {
+	const bindings = await db.query.projectExternalSecretBinding.findMany({
+		where: { projectId },
+		with: {
+			externalSecret: {
+				with: { rules: true },
+			},
+		},
+	});
+
+	const result: ExternalSecretBinding[] = [];
+	for (const b of bindings) {
+		if (!b.externalSecret || !b.externalSecret.rules?.length) {
+			continue;
+		}
+		try {
+			const decryptedValue = decryptSecret(b.externalSecret.encryptedValue);
+			result.push({
+				externalSecretId: b.externalSecretId,
+				decryptedValue,
+				rules: b.externalSecret.rules.map((r) => ({
+					matchType: r.matchType as "host" | "domain",
+					matchValue: r.matchValue,
+					injectionType: r.injectionType as
+						| "header"
+						| "query_param"
+						| "body_param",
+					injectionKey: r.injectionKey,
+					injectionFormat: r.injectionFormat ?? undefined,
+				})),
+			});
+		} catch (error) {
+			logger.error(
+				"Failed to decrypt external secret",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+		}
+	}
+	return result;
+}
+
 async function resolveViaOrganizationDomain(url: string): Promise<{
 	projectId: string;
 	deploymentId: string;
@@ -200,6 +258,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 	fsBindings?: FsBinding[];
 	workflowBindings?: WorkflowBinding[];
 	authBinding?: AuthBinding;
+	externalSecretBindings?: ExternalSecretBinding[];
 } | null> {
 	// Parse the hostname to find the org domain and subdomain
 	const parts = url.toLowerCase().split(".");
@@ -289,6 +348,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 		const stateBindings = await getStateBindings(project.id);
 		const fsBindings = await getFsBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
+		const externalSecretBindings = await getExternalSecretBindings(project.id);
 
 		logger.debug("Resolved via organization domain", {
 			domain: url,
@@ -313,6 +373,8 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
+			externalSecretBindings:
+				externalSecretBindings.length > 0 ? externalSecretBindings : undefined,
 		};
 	}
 
@@ -373,6 +435,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	fsBindings?: FsBinding[];
 	workflowBindings?: WorkflowBinding[];
 	authBinding?: AuthBinding;
+	externalSecretBindings?: ExternalSecretBinding[];
 	ai?: boolean;
 }> {
 	// First, try to resolve via organization domain DNS records (for Ploy-managed DNS)
@@ -445,6 +508,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const stateBindings = await getStateBindings(project.id);
 		const fsBindings = await getFsBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
+		const externalSecretBindings = await getExternalSecretBindings(project.id);
 
 		return {
 			projectId: project.id,
@@ -462,6 +526,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
+			externalSecretBindings:
+				externalSecretBindings.length > 0 ? externalSecretBindings : undefined,
 			ai: project.ai || undefined,
 		};
 	}
@@ -528,6 +594,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const stateBindings = await getStateBindings(project.id);
 		const fsBindings = await getFsBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
+		const externalSecretBindings = await getExternalSecretBindings(project.id);
 
 		return {
 			projectId: project.id,
@@ -544,6 +611,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
+			externalSecretBindings:
+				externalSecretBindings.length > 0 ? externalSecretBindings : undefined,
 			ai: project.ai || undefined,
 		};
 	} else if (url.includes("--")) {
@@ -592,6 +661,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const stateBindings = await getStateBindings(project.id);
 		const fsBindings = await getFsBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
+		const externalSecretBindings = await getExternalSecretBindings(project.id);
 
 		return {
 			projectId: deployment.projectId,
@@ -608,6 +678,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
+			externalSecretBindings:
+				externalSecretBindings.length > 0 ? externalSecretBindings : undefined,
 			ai: project.ai || undefined,
 		};
 	} else {
@@ -661,6 +733,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const stateBindings = await getStateBindings(project.id);
 		const fsBindings = await getFsBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
+		const externalSecretBindings = await getExternalSecretBindings(project.id);
 
 		return {
 			projectId: project.id,
@@ -677,6 +750,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			authBinding: authBinding ?? undefined,
+			externalSecretBindings:
+				externalSecretBindings.length > 0 ? externalSecretBindings : undefined,
 			ai: project.ai || undefined,
 		};
 	}
@@ -696,6 +771,7 @@ export async function resolveDeployment(url: string): Promise<{
 	fsBindings?: FsBinding[];
 	workflowBindings?: WorkflowBinding[];
 	authBinding?: AuthBinding;
+	externalSecretBindings?: ExternalSecretBinding[];
 	ai?: boolean;
 }> {
 	try {

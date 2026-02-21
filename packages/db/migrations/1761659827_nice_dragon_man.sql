@@ -1,1 +1,0 @@
-ALTER TABLE "github_installation" ADD COLUMN "deleted" boolean DEFAULT false NOT NULL;

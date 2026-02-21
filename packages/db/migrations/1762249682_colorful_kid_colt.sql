@@ -1,1 +1,0 @@
-ALTER TABLE "project" ADD COLUMN "output_directory" text;

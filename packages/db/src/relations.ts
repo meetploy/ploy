@@ -45,6 +45,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.fileStorage.organizationId,
 		}),
+		externalSecrets: r.many.externalSecret({
+			from: r.organization.id,
+			to: r.externalSecret.organizationId,
+		}),
 		alarms: r.many.alarm({
 			from: r.organization.id,
 			to: r.alarm.organizationId,
@@ -124,6 +128,10 @@ export const relations = defineRelations(schema, (r) => ({
 		authBinding: r.one.projectAuthBinding({
 			from: r.project.id,
 			to: r.projectAuthBinding.projectId,
+		}),
+		externalSecretBindings: r.many.projectExternalSecretBinding({
+			from: r.project.id,
+			to: r.projectExternalSecretBinding.projectId,
 		}),
 	},
 	passkey: {
@@ -556,6 +564,36 @@ export const relations = defineRelations(schema, (r) => ({
 		alarm: r.one.alarm({
 			from: r.alarmEntry.alarmId,
 			to: r.alarm.id,
+		}),
+	},
+	externalSecret: {
+		organization: r.one.organization({
+			from: r.externalSecret.organizationId,
+			to: r.organization.id,
+		}),
+		rules: r.many.externalSecretRule({
+			from: r.externalSecret.id,
+			to: r.externalSecretRule.externalSecretId,
+		}),
+		bindings: r.many.projectExternalSecretBinding({
+			from: r.externalSecret.id,
+			to: r.projectExternalSecretBinding.externalSecretId,
+		}),
+	},
+	externalSecretRule: {
+		externalSecret: r.one.externalSecret({
+			from: r.externalSecretRule.externalSecretId,
+			to: r.externalSecret.id,
+		}),
+	},
+	projectExternalSecretBinding: {
+		project: r.one.project({
+			from: r.projectExternalSecretBinding.projectId,
+			to: r.project.id,
+		}),
+		externalSecret: r.one.externalSecret({
+			from: r.projectExternalSecretBinding.externalSecretId,
+			to: r.externalSecret.id,
 		}),
 	},
 }));

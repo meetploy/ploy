@@ -1,1 +1,0 @@
-ALTER TABLE "project" ADD COLUMN "uses_d_1" boolean DEFAULT false NOT NULL;

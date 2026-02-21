@@ -459,6 +459,126 @@ export function initializeAlarm(alarmId, alarmName, organizationId, serviceUrl) 
 	};
 }`;
 
+// External secrets fetch interceptor - wraps globalThis.fetch to inject secrets into outgoing HTTPS requests
+const EXTERNAL_SECRETS_RUNTIME_CODE = `
+export function installExternalSecretsInterceptor(secretRules) {
+	if (!secretRules || secretRules.length === 0) return;
+
+	const originalFetch = globalThis.fetch;
+
+	function matchesRule(hostname, rule) {
+		const h = hostname.toLowerCase();
+		const v = rule.matchValue.toLowerCase();
+		if (rule.matchType === "host") {
+			return h === v;
+		}
+		// "domain" matches the value and all subdomains
+		return h === v || h.endsWith("." + v);
+	}
+
+	function applyFormat(format, value) {
+		if (!format) return value;
+		return format.replace("{{value}}", value);
+	}
+
+	globalThis.fetch = async function(input, init) {
+		let url;
+		let request;
+		if (typeof input === "string") {
+			url = new URL(input);
+		} else if (input instanceof URL) {
+			url = input;
+		} else if (input instanceof Request) {
+			request = input;
+			url = new URL(request.url);
+		} else {
+			return originalFetch(input, init);
+		}
+
+		// Only inject into HTTPS requests
+		if (url.protocol !== "https:") {
+			return originalFetch(input, init);
+		}
+
+		const hostname = url.hostname;
+		let headersModified = false;
+		let urlModified = false;
+		let bodyModified = false;
+		let newHeaders = null;
+		let newBody = null;
+
+		for (const secret of secretRules) {
+			for (const rule of secret.rules) {
+				if (!matchesRule(hostname, rule)) continue;
+
+				const secretValue = applyFormat(rule.injectionFormat, secret.value);
+
+				if (rule.injectionType === "header") {
+					if (!newHeaders) {
+						newHeaders = new Headers(request ? request.headers : (init?.headers || {}));
+					}
+					newHeaders.set(rule.injectionKey, secretValue);
+					headersModified = true;
+				} else if (rule.injectionType === "query_param") {
+					url.searchParams.set(rule.injectionKey, secretValue);
+					urlModified = true;
+				} else if (rule.injectionType === "body_param") {
+					// Only inject into JSON bodies
+					const contentType = request
+						? request.headers.get("content-type")
+						: (init?.headers && (init.headers instanceof Headers
+							? init.headers.get("content-type")
+							: init.headers["content-type"] || init.headers["Content-Type"]));
+					if (contentType && contentType.includes("application/json")) {
+						try {
+							let bodyText;
+							if (request && request.body) {
+								bodyText = await request.clone().text();
+							} else if (init?.body) {
+								bodyText = typeof init.body === "string" ? init.body : JSON.stringify(init.body);
+							}
+							if (bodyText) {
+								const bodyObj = JSON.parse(bodyText);
+								bodyObj[rule.injectionKey] = secretValue;
+								newBody = JSON.stringify(bodyObj);
+								bodyModified = true;
+							}
+						} catch {
+							// Not valid JSON, skip body injection
+						}
+					}
+				}
+			}
+		}
+
+		if (!headersModified && !urlModified && !bodyModified) {
+			return originalFetch(input, init);
+		}
+
+		const finalUrl = urlModified ? url.toString() : (request ? request.url : input);
+		const finalInit = { ...(init || {}) };
+		if (request) {
+			finalInit.method = finalInit.method || request.method;
+			if (!headersModified) {
+				finalInit.headers = request.headers;
+			}
+			if (!bodyModified && request.body) {
+				finalInit.body = request.body;
+				finalInit.duplex = "half";
+			}
+		}
+		if (headersModified) {
+			finalInit.headers = newHeaders;
+		}
+		if (bodyModified) {
+			finalInit.body = newBody;
+		}
+
+		return originalFetch(finalUrl, finalInit);
+	};
+}
+`;
+
 // Ploy context runtime code - provides AsyncLocalStorage-based context for Next.js apps
 // This enables getPloyContext() to work from any Server Component or API route
 const PLOY_CONTEXT_RUNTIME_CODE = `
@@ -582,6 +702,7 @@ interface WrapperConfig {
 		databaseId: string;
 		jwtSecret: string;
 	};
+	externalSecretBindings?: ExternalSecretBinding[];
 	/** Key for the handlers.js module if present (for Next.js queue/workflow handlers) */
 	handlersKey?: string;
 }
@@ -706,6 +827,27 @@ function generateWrapperCode(config: WrapperConfig): string {
 			`const __PLOY_AUTH = initializeAuth("${config.authBinding.databaseId}", "${config.authBinding.jwtSecret}", "http://internal");`,
 		);
 		envInjections.push("env.PLOY_AUTH = __PLOY_AUTH;");
+	}
+
+	// External secrets - install fetch interceptor with decrypted values
+	if (
+		config.externalSecretBindings &&
+		config.externalSecretBindings.length > 0
+	) {
+		imports.push(
+			'import { installExternalSecretsInterceptor } from "./__ploy_runtime/external-secrets-runtime.js";',
+		);
+		// Serialize the rules with decrypted values into the wrapper
+		// The values are embedded at build-time, not accessible via env
+		const serializedRules = JSON.stringify(
+			config.externalSecretBindings.map((b) => ({
+				value: b.decryptedValue,
+				rules: b.rules,
+			})),
+		);
+		initializations.push(
+			`installExternalSecretsInterceptor(${serializedRules});`,
+		);
 	}
 
 	// Determine which module has queue/workflow handlers
@@ -1153,6 +1295,10 @@ export default {
 			// Only inject runtimes if in primary region (for DB) or we have any bindings
 			const shouldInjectDB = currentRegion === dbPrimaryRegion && hasDBBindings;
 			const hasAuthBinding = !!deployment.authBinding;
+			const hasExternalSecrets = !!(
+				deployment.externalSecretBindings &&
+				deployment.externalSecretBindings.length > 0
+			);
 			const shouldInjectBindings =
 				shouldInjectDB ||
 				hasQueueBindings ||
@@ -1161,11 +1307,12 @@ export default {
 				hasFsBindings ||
 				hasWorkflowBindings ||
 				hasAlarmBindings ||
-				hasAuthBinding;
+				hasAuthBinding ||
+				hasExternalSecrets;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, alarm=${String(hasAlarmBindings)}, auth=${String(hasAuthBinding)}, hasHandlers=${String(hasHandlers)}`,
+				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, alarm=${String(hasAlarmBindings)}, auth=${String(hasAuthBinding)}, externalSecrets=${String(hasExternalSecrets)}, hasHandlers=${String(hasHandlers)}`,
 			);
 
 			if (shouldInjectBindings) {
@@ -1220,6 +1367,11 @@ export default {
 						js: AUTH_RUNTIME_CODE,
 					};
 				}
+				if (hasExternalSecrets) {
+					modules["__ploy_runtime/external-secrets-runtime.js"] = {
+						js: EXTERNAL_SECRETS_RUNTIME_CODE,
+					};
+				}
 
 				// Create wrapper module that initializes all bindings
 				const wrapperCode = generateWrapperCode({
@@ -1234,6 +1386,7 @@ export default {
 					workflowBindings,
 					alarmBindings,
 					authBinding: deployment.authBinding,
+					externalSecretBindings: deployment.externalSecretBindings,
 					handlersKey,
 				});
 				modules["__ploy_wrapper.js"] = { js: wrapperCode };

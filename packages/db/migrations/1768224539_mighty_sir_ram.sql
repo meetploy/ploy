@@ -1,1 +1,0 @@
-ALTER TABLE "project" ADD COLUMN "ai" boolean DEFAULT false NOT NULL;

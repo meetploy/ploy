@@ -33,16 +33,24 @@ export interface FsBinding {
 	fsName: string;
 }
 
-export interface AlarmBinding {
-	bindingName: string;
-	alarmId: string;
-	alarmName: string;
-}
-
 export interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
 	jwtSecret: string;
+}
+
+export interface ExternalSecretInjectionRule {
+	matchType: "host" | "domain";
+	matchValue: string;
+	injectionType: "header" | "query_param" | "body_param";
+	injectionKey: string;
+	injectionFormat?: string;
+}
+
+export interface ExternalSecretBinding {
+	externalSecretId: string;
+	decryptedValue: string;
+	rules: ExternalSecretInjectionRule[];
 }
 
 export interface ResolvedDeployment {
@@ -57,8 +65,8 @@ export interface ResolvedDeployment {
 	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
 	fsBindings?: FsBinding[];
-	alarmBindings?: AlarmBinding[];
 	authBinding?: AuthBinding;
+	externalSecretBindings?: ExternalSecretBinding[];
 	ai?: boolean;
 }
 

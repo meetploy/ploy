@@ -9,7 +9,6 @@ import {
 	jsonb,
 	pgEnum,
 	pgTable,
-	primaryKey,
 	real,
 	text,
 	timestamp,
@@ -1599,6 +1598,109 @@ export const whitelist = pgTable(
 	(table) => [index("whitelist_email_idx").on(table.email)],
 );
 
+// External secret resource (organization-scoped) - stores credentials for third-party services
+export const externalSecret = pgTable(
+	"external_secret",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		// Encrypted secret value (AES-256-GCM)
+		encryptedValue: text().notNull(),
+	},
+	(table) => [
+		index("external_secret_organization_id_idx").on(table.organizationId),
+		index("external_secret_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+// External secret injection rule - defines when and how to inject a secret into outgoing requests
+export enum ExternalSecretMatchType {
+	HOST = "host",
+	DOMAIN = "domain",
+}
+
+export enum ExternalSecretInjectionType {
+	HEADER = "header",
+	QUERY_PARAM = "query_param",
+	BODY_PARAM = "body_param",
+}
+
+export const externalSecretMatchTypeEnum = pgEnum(
+	"external_secret_match_type",
+	enumToPgEnum(ExternalSecretMatchType),
+);
+
+export const externalSecretInjectionTypeEnum = pgEnum(
+	"external_secret_injection_type",
+	enumToPgEnum(ExternalSecretInjectionType),
+);
+
+export const externalSecretRule = pgTable(
+	"external_secret_rule",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		externalSecretId: text()
+			.notNull()
+			.references(() => externalSecret.id, { onDelete: "cascade" }),
+		priority: integer().notNull().default(0),
+		matchType: externalSecretMatchTypeEnum().notNull(),
+		matchValue: text().notNull(), // e.g. "api.github.com" or "github.com"
+		injectionType: externalSecretInjectionTypeEnum().notNull(),
+		injectionKey: text().notNull(), // e.g. "Authorization", "api_key"
+		injectionFormat: text(), // e.g. "Bearer {{value}}" - optional template
+	},
+	(table) => [
+		index("external_secret_rule_secret_id_idx").on(table.externalSecretId),
+		index("external_secret_rule_match_idx").on(
+			table.matchType,
+			table.matchValue,
+		),
+	],
+);
+
+// Project external secret binding
+export const projectExternalSecretBinding = pgTable(
+	"project_external_secret_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		externalSecretId: text()
+			.notNull()
+			.references(() => externalSecret.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_ext_secret_binding_project_id_idx").on(table.projectId),
+		index("project_ext_secret_binding_secret_id_idx").on(
+			table.externalSecretId,
+		),
+		index("project_ext_secret_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
 // Project analytics aggregated hourly
 export const projectAnalyticsHourly = pgTable(
 	"project_analytics_hourly",
@@ -1644,91 +1746,5 @@ export const projectAnalyticsHourly = pgTable(
 			table.projectId,
 			table.periodStart,
 		),
-	],
-);
-
-// ============================================
-// Alarms
-// ============================================
-
-export enum AlarmEntryStatus {
-	PENDING = "pending",
-	FIRED = "fired",
-	CANCELLED = "cancelled",
-}
-
-export const alarmEntryStatusEnum = pgEnum(
-	"alarm_entry_status",
-	enumToPgEnum(AlarmEntryStatus),
-);
-
-export const alarm = pgTable(
-	"alarm",
-	{
-		id: text().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		updatedAt: timestamp()
-			.notNull()
-			.defaultNow()
-			.$onUpdate(() => new Date()),
-		name: text().notNull(),
-		organizationId: text()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
-	},
-	(table) => [
-		index("alarm_organization_id_idx").on(table.organizationId),
-		index("alarm_org_name_idx").on(table.organizationId, table.name),
-	],
-);
-
-export const projectAlarmBinding = pgTable(
-	"project_alarm_binding",
-	{
-		id: text().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		updatedAt: timestamp()
-			.notNull()
-			.defaultNow()
-			.$onUpdate(() => new Date()),
-		projectId: text()
-			.notNull()
-			.references(() => project.id, { onDelete: "cascade" }),
-		alarmId: text()
-			.notNull()
-			.references(() => alarm.id, { onDelete: "cascade" }),
-		bindingName: text().notNull(),
-	},
-	(table) => [
-		index("project_alarm_binding_project_id_idx").on(table.projectId),
-		index("project_alarm_binding_alarm_id_idx").on(table.alarmId),
-		index("project_alarm_binding_project_binding_idx").on(
-			table.projectId,
-			table.bindingName,
-		),
-	],
-);
-
-export const alarmEntry = pgTable(
-	"alarm_entry",
-	{
-		id: text().notNull(),
-		alarmId: text()
-			.notNull()
-			.references(() => alarm.id, { onDelete: "cascade" }),
-		organizationId: text()
-			.notNull()
-			.references(() => organization.id, { onDelete: "cascade" }),
-		deploymentHost: text(),
-		scheduledTime: timestamp().notNull(),
-		payload: jsonb(),
-		intervalMs: integer(),
-		status: alarmEntryStatusEnum().notNull().default(AlarmEntryStatus.PENDING),
-		createdAt: timestamp().notNull().defaultNow(),
-	},
-	(table) => [
-		primaryKey({ columns: [table.alarmId, table.id] }),
-		index("alarm_entry_status_time_idx").on(table.status, table.scheduledTime),
-		index("alarm_entry_alarm_id_idx").on(table.alarmId),
 	],
 );

@@ -1,1 +1,0 @@
-DROP TABLE "d1_usage_log" CASCADE;
