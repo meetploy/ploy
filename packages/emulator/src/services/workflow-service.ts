@@ -352,7 +352,7 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 	};
 }
 
-const WORKFLOW_STALL_TIMEOUT_S = 5 * 60; // 5 minutes in seconds
+const WORKFLOW_STALL_TIMEOUT_S = 15 * 60; // 15 minutes in seconds
 
 export function startStalledWorkflowRecovery(
 	db: Database.Database,

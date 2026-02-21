@@ -305,9 +305,9 @@ describe("stalled workflow recovery", () => {
 		const fetchSpy = vi.fn().mockResolvedValue(new Response("ok"));
 		vi.stubGlobal("fetch", fetchSpy);
 
-		// Insert a workflow that started 10 minutes ago (well past the 5-min timeout)
+		// Insert a workflow that started 20 minutes ago (well past the 15-min timeout)
 		const executionId = randomUUID();
-		const tenMinutesAgo = Math.floor(Date.now() / 1000) - 600;
+		const twentyMinutesAgo = Math.floor(Date.now() / 1000) - 1200;
 		db.prepare(
 			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
 			 VALUES (?, ?, 'running', ?, ?, ?)`,
@@ -315,15 +315,15 @@ describe("stalled workflow recovery", () => {
 			executionId,
 			"stalled_workflow",
 			JSON.stringify({ data: 1 }),
-			tenMinutesAgo,
-			tenMinutesAgo,
+			twentyMinutesAgo,
+			twentyMinutesAgo,
 		);
 
 		// Insert a running step that should be reset
 		db.prepare(
 			`INSERT INTO workflow_steps (execution_id, step_name, step_index, status, created_at)
 			 VALUES (?, ?, ?, 'running', ?)`,
-		).run(executionId, "stuck_step", 0, tenMinutesAgo);
+		).run(executionId, "stuck_step", 0, twentyMinutesAgo);
 
 		const interval = startStalledWorkflowRecovery(
 			db,
@@ -347,7 +347,7 @@ describe("stalled workflow recovery", () => {
 		const execution = db
 			.prepare(`SELECT started_at FROM workflow_executions WHERE id = ?`)
 			.get(executionId) as { started_at: number };
-		expect(execution.started_at).toBeGreaterThan(tenMinutesAgo);
+		expect(execution.started_at).toBeGreaterThan(twentyMinutesAgo);
 
 		// fetch should have been called to re-dispatch the workflow
 		expect(fetchSpy).toHaveBeenCalledWith(
@@ -367,7 +367,7 @@ describe("stalled workflow recovery", () => {
 		const fetchSpy = vi.fn().mockResolvedValue(new Response("ok"));
 		vi.stubGlobal("fetch", fetchSpy);
 
-		// Insert a workflow that started 1 minute ago (within the 5-min timeout)
+		// Insert a workflow that started 1 minute ago (within the 15-min timeout)
 		const executionId = randomUUID();
 		const oneMinuteAgo = Math.floor(Date.now() / 1000) - 60;
 		db.prepare(

@@ -13,28 +13,34 @@ const WORKFLOW_POLL_INTERVAL =
 	Number(process.env.WORKFLOW_POLL_INTERVAL) || 1000;
 // How long a workflow can stay RUNNING before we consider it stalled
 const WORKFLOW_STALL_TIMEOUT_MS =
-	Number(process.env.WORKFLOW_STALL_TIMEOUT_MS) || 5 * 60 * 1000; // 5 minutes
+	Number(process.env.WORKFLOW_STALL_TIMEOUT_MS) || 15 * 60 * 1000; // 15 minutes
+
+// Track in-flight executions for graceful shutdown
+const inFlightExecutions = new Set<string>();
+let isShuttingDown = false;
 
 async function processWorkflowExecution(
 	execution: typeof tables.workflowExecution.$inferSelect,
 ): Promise<void> {
-	if (!execution.deploymentHost) {
-		logger.warn("Workflow execution missing deploymentHost, skipping", {
-			executionId: execution.id,
-		});
-		// Mark as failed since we can't execute it
-		await db
-			.update(tables.workflowExecution)
-			.set({
-				status: WorkflowExecutionStatus.FAILED,
-				errorMessage: "Missing deployment host",
-				completedAt: new Date(),
-			})
-			.where(eq(tables.workflowExecution.id, execution.id));
-		return;
-	}
+	inFlightExecutions.add(execution.id);
 
 	try {
+		if (!execution.deploymentHost) {
+			logger.warn("Workflow execution missing deploymentHost, skipping", {
+				executionId: execution.id,
+			});
+			// Mark as failed since we can't execute it
+			await db
+				.update(tables.workflowExecution)
+				.set({
+					status: WorkflowExecutionStatus.FAILED,
+					errorMessage: "Missing deployment host",
+					completedAt: new Date(),
+				})
+				.where(eq(tables.workflowExecution.id, execution.id));
+			return;
+		}
+
 		// Mark as running
 		await db
 			.update(tables.workflowExecution)
@@ -87,6 +93,8 @@ async function processWorkflowExecution(
 				completedAt: new Date(),
 			})
 			.where(eq(tables.workflowExecution.id, execution.id));
+	} finally {
+		inFlightExecutions.delete(execution.id);
 	}
 }
 
@@ -161,6 +169,11 @@ async function recoverStalledWorkflows(): Promise<void> {
 }
 
 async function pollWorkflowExecutions(): Promise<void> {
+	// Stop polling during shutdown
+	if (isShuttingDown) {
+		return;
+	}
+
 	try {
 		// Recover stalled workflows first
 		await recoverStalledWorkflows();
@@ -173,6 +186,11 @@ async function pollWorkflowExecutions(): Promise<void> {
 		});
 
 		for (const execution of pendingExecutions) {
+			// Don't start new executions during shutdown
+			if (isShuttingDown) {
+				break;
+			}
+
 			// Process each execution (don't await to allow parallel processing)
 			processWorkflowExecution(execution).catch((error) => {
 				logger.error("Unexpected error processing workflow", {
@@ -188,9 +206,89 @@ async function pollWorkflowExecutions(): Promise<void> {
 	}
 }
 
-export function startWorkflowPolling(): void {
-	setInterval(pollWorkflowExecutions, WORKFLOW_POLL_INTERVAL);
+async function markInFlightStepsAsPending(): Promise<void> {
+	if (inFlightExecutions.size === 0) {
+		return;
+	}
+
+	logger.info("Marking in-flight workflow steps as pending for graceful shutdown", {
+		executionCount: inFlightExecutions.size,
+	});
+
+	for (const executionId of inFlightExecutions) {
+		try {
+			await db.transaction(async (tx) => {
+				// Reset any RUNNING steps back to PENDING
+				await tx
+					.update(tables.workflowStepExecution)
+					.set({
+						status: WorkflowStepExecutionStatus.PENDING,
+						errorMessage: null,
+					})
+					.where(
+						and(
+							eq(tables.workflowStepExecution.workflowExecutionId, executionId),
+							eq(
+								tables.workflowStepExecution.status,
+								WorkflowStepExecutionStatus.RUNNING,
+							),
+						),
+					);
+
+				// Reset execution to PENDING so another worker can pick it up
+				await tx
+					.update(tables.workflowExecution)
+					.set({
+						status: WorkflowExecutionStatus.PENDING,
+						startedAt: null,
+					})
+					.where(
+						and(
+							eq(tables.workflowExecution.id, executionId),
+							eq(
+								tables.workflowExecution.status,
+								WorkflowExecutionStatus.RUNNING,
+							),
+						),
+					);
+			});
+		} catch (error) {
+			logger.error("Failed to mark in-flight execution as pending", {
+				executionId,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+}
+
+export function startWorkflowPolling(): () => Promise<void> {
+	const intervalId = setInterval(pollWorkflowExecutions, WORKFLOW_POLL_INTERVAL);
 	logger.info("Workflow polling started", {
 		intervalMs: WORKFLOW_POLL_INTERVAL,
 	});
+
+	// Return cleanup function for graceful shutdown
+	return async () => {
+		isShuttingDown = true;
+		clearInterval(intervalId);
+
+		logger.info("Workflow polling stopped, waiting for in-flight executions", {
+			inFlightCount: inFlightExecutions.size,
+		});
+
+		// Wait for in-flight executions to finish (max 30s)
+		const shutdownTimeout = 30000;
+		const startTime = Date.now();
+
+		while (inFlightExecutions.size > 0 && Date.now() - startTime < shutdownTimeout) {
+			await new Promise((resolve) => {
+				setTimeout(resolve, 100);
+			});
+		}
+
+		// Mark any remaining in-flight steps as PENDING so another worker picks them up
+		await markInFlightStepsAsPending();
+
+		logger.info("Workflow polling cleanup complete");
+	};
 }
