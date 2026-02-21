@@ -231,16 +231,31 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 			const body: {
 				executionId: string;
 				stepName: string;
+				stepIndex?: number;
 				output: unknown;
 				durationMs: number;
 			} = await c.req.json();
-			const { executionId, stepName, output, durationMs } = body;
+			const { executionId, stepName, stepIndex, output, durationMs } = body;
 
-			db.prepare(
-				`UPDATE workflow_steps
-				 SET status = 'completed', output = ?, duration_ms = ?
-				 WHERE execution_id = ? AND step_name = ?`,
-			).run(JSON.stringify(output), durationMs, executionId, stepName);
+			if (stepIndex !== undefined) {
+				db.prepare(
+					`UPDATE workflow_steps
+					 SET status = 'completed', output = ?, duration_ms = ?
+					 WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
+				).run(
+					JSON.stringify(output),
+					durationMs,
+					executionId,
+					stepName,
+					stepIndex,
+				);
+			} else {
+				db.prepare(
+					`UPDATE workflow_steps
+					 SET status = 'completed', output = ?, duration_ms = ?
+					 WHERE execution_id = ? AND step_name = ?`,
+				).run(JSON.stringify(output), durationMs, executionId, stepName);
+			}
 
 			return c.json({ success: true });
 		} catch (err) {
@@ -254,16 +269,25 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 			const body: {
 				executionId: string;
 				stepName: string;
+				stepIndex?: number;
 				error: string;
 				durationMs: number;
 			} = await c.req.json();
-			const { executionId, stepName, error, durationMs } = body;
+			const { executionId, stepName, stepIndex, error, durationMs } = body;
 
-			db.prepare(
-				`UPDATE workflow_steps
-				 SET status = 'failed', error = ?, duration_ms = ?
-				 WHERE execution_id = ? AND step_name = ?`,
-			).run(error, durationMs, executionId, stepName);
+			if (stepIndex !== undefined) {
+				db.prepare(
+					`UPDATE workflow_steps
+					 SET status = 'failed', error = ?, duration_ms = ?
+					 WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
+				).run(error, durationMs, executionId, stepName, stepIndex);
+			} else {
+				db.prepare(
+					`UPDATE workflow_steps
+					 SET status = 'failed', error = ?, duration_ms = ?
+					 WHERE execution_id = ? AND step_name = ?`,
+				).run(error, durationMs, executionId, stepName);
+			}
 
 			return c.json({ success: true });
 		} catch (err) {
@@ -354,21 +378,27 @@ export function startStalledWorkflowRecovery(
 					}>;
 
 					for (const execution of stalledExecutions) {
-						// Reset any RUNNING steps back to pending so they can re-execute
-						db.prepare(
-							`UPDATE workflow_steps SET status = 'pending', error = NULL
-					 WHERE execution_id = ? AND status = 'running'`,
-						).run(execution.id);
-
+						// Parse input before resetting steps to avoid leaving
+						// the execution in an unrecoverable state on malformed payload
 						let input: unknown = null;
 						if (execution.input) {
 							try {
 								input = JSON.parse(execution.input);
 							} catch {
-								// Skip this execution if its input payload is malformed
+								// Mark execution as failed to prevent infinite recovery loop
+								const now = Math.floor(Date.now() / 1000);
+								db.prepare(
+									`UPDATE workflow_executions SET status = 'failed', error = 'Malformed workflow input payload', completed_at = ? WHERE id = ?`,
+								).run(now, execution.id);
 								continue;
 							}
 						}
+
+						// Reset any RUNNING steps back to pending so they can re-execute
+						db.prepare(
+							`UPDATE workflow_steps SET status = 'pending', error = NULL
+					 WHERE execution_id = ? AND status = 'running'`,
+						).run(execution.id);
 
 						try {
 							const response = await fetch(workerUrl, {

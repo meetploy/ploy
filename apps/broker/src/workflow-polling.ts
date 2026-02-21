@@ -133,14 +133,24 @@ async function recoverStalledWorkflows(): Promise<void> {
 						),
 					);
 
-				// Reset the execution to PENDING so the poller picks it up
+				// Reset the execution to PENDING so the poller picks it up,
+				// but only if it is still RUNNING to avoid clobbering a
+				// concurrently completed or failed execution.
 				await tx
 					.update(tables.workflowExecution)
 					.set({
 						status: WorkflowExecutionStatus.PENDING,
 						startedAt: null,
 					})
-					.where(eq(tables.workflowExecution.id, execution.id));
+					.where(
+						and(
+							eq(tables.workflowExecution.id, execution.id),
+							eq(
+								tables.workflowExecution.status,
+								WorkflowExecutionStatus.RUNNING,
+							),
+						),
+					);
 			});
 		}
 	} catch (error) {

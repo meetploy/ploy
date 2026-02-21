@@ -1,5 +1,5 @@
 import { Decimal } from "decimal.js";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { Hono } from "hono";
 
 import {
@@ -202,6 +202,7 @@ workflowRoutes.post("/step/start", async (c) => {
 
 			// Step exists but was not completed (e.g. worker crashed mid-step).
 			// Reset it to RUNNING so the handler re-executes it.
+			// Guard against race: only reset if not yet COMPLETED.
 			await db
 				.update(tables.workflowStepExecution)
 				.set({
@@ -209,7 +210,13 @@ workflowRoutes.post("/step/start", async (c) => {
 					errorMessage: null,
 				})
 				.where(
-					eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey),
+					and(
+						eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey),
+						ne(
+							tables.workflowStepExecution.status,
+							WorkflowStepExecutionStatus.COMPLETED,
+						),
+					),
 				);
 
 			return c.json({
@@ -230,10 +237,7 @@ workflowRoutes.post("/step/start", async (c) => {
 			.where(
 				and(
 					eq(tables.workflowExecution.id, req.executionId),
-					eq(
-						tables.workflowExecution.status,
-						WorkflowExecutionStatus.PENDING,
-					),
+					eq(tables.workflowExecution.status, WorkflowExecutionStatus.PENDING),
 				),
 			);
 

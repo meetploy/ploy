@@ -266,6 +266,7 @@ describe("workflow step idempotency and resume", () => {
 				await post(app, "/workflow/step/complete", {
 					executionId,
 					stepName: `step_${i}`,
+					stepIndex: i,
 					output: { value: i * 10 },
 					durationMs: 50,
 				});
