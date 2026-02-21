@@ -1,0 +1,193 @@
+---
+title: Alarms
+description: Schedule durable one-shot timers that fire your worker at a specified time.
+icon: Bell
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Alarms
+
+Ploy Alarms let you schedule durable one-shot timers that call your worker's `alarm` handler at a specified time. Alarms survive restarts and are guaranteed to fire at least once. They're ideal for delayed actions, reminders, subscription renewals, and any task that needs to run at a specific time in the future.
+
+## Configuration
+
+Add an alarm binding in your `ploy.yaml`:
+
+```yaml title="ploy.yaml"
+kind: worker
+build: pnpm build
+out: dist
+alarm:
+  ALARM: default
+```
+
+The key (`ALARM`) is the binding name available in your worker's `env`. The value (`default`) is the alarm store identifier.
+
+Run `ploy types` to generate TypeScript types:
+
+```typescript title="env.d.ts"
+import type { AlarmBinding } from "@meetploy/types";
+
+export interface Env {
+	ALARM: AlarmBinding;
+}
+```
+
+## Basic Example
+
+```typescript title="src/index.ts"
+import type { Env } from "./env.js";
+import type { Ploy, AlarmEvent } from "@meetploy/types";
+
+export default {
+	async fetch(request, env) {
+		const url = new URL(request.url);
+
+		if (url.pathname === "/schedule") {
+			// Schedule an alarm to fire in 60 seconds
+			await env.ALARM.set("reminder-123", Date.now() + 60_000, {
+				userId: "user_abc",
+				message: "Your trial is expiring!",
+			});
+
+			return Response.json({ scheduled: true });
+		}
+
+		return new Response("Alarm Worker");
+	},
+
+	// Called when an alarm fires
+	async alarm(event: AlarmEvent, env) {
+		console.log("Alarm fired:", event.id);
+		console.log("Payload:", event.payload);
+	},
+} satisfies Ploy<Env>;
+```
+
+## Alarm Binding API
+
+### set(id, scheduledTime, payload?) - Schedule an Alarm
+
+Schedules a new alarm. If an alarm with the same ID already exists, it is replaced.
+
+```typescript
+// Schedule using a Date
+await env.ALARM.set("order-followup", new Date("2025-12-01T09:00:00Z"), {
+	orderId: "order_123",
+});
+
+// Schedule using a Unix timestamp (milliseconds)
+await env.ALARM.set("reminder", Date.now() + 3600_000);
+```
+
+- `id` - A unique identifier for the alarm. Use this to update or cancel it later.
+- `scheduledTime` - A `Date` object or Unix timestamp in milliseconds.
+- `payload` - Optional JSON-serializable data delivered with the alarm when it fires.
+
+### get(id) - Get Alarm Details
+
+Returns the alarm details, or `null` if the alarm doesn't exist or has already fired.
+
+```typescript
+const alarm = await env.ALARM.get("order-followup");
+if (alarm) {
+	console.log(alarm.id); // "order-followup"
+	console.log(alarm.scheduledTime); // Unix timestamp (ms)
+	console.log(alarm.payload); // { orderId: "order_123" }
+}
+```
+
+### delete(id) - Cancel an Alarm
+
+Cancels a scheduled alarm so it won't fire.
+
+```typescript
+await env.ALARM.delete("order-followup");
+```
+
+## Alarm Handler
+
+The `alarm` export on your worker is called when an alarm fires. It receives an `AlarmEvent`:
+
+```typescript
+async alarm(event: AlarmEvent, env, ctx) {
+  console.log({
+    id: event.id,               // The alarm identifier
+    scheduledTime: event.scheduledTime,  // When it was scheduled to fire (ms)
+    payload: event.payload,     // The payload you provided
+  });
+}
+```
+
+<Callout type="info">
+	Alarms that throw an error are automatically retried after a short backoff.
+	Make your alarm handler idempotent to handle duplicate deliveries.
+</Callout>
+
+## Common Patterns
+
+### Delayed Notifications
+
+```typescript
+async fetch(request, env) {
+  const { userId, message, delayMinutes } = await request.json();
+
+  await env.ALARM.set(
+    `notify-${userId}-${Date.now()}`,
+    Date.now() + delayMinutes * 60_000,
+    { userId, message },
+  );
+
+  return Response.json({ scheduled: true });
+}
+```
+
+### Subscription Renewal Reminders
+
+```typescript
+// When a user subscribes, schedule a reminder before renewal
+await env.ALARM.set(
+	`renewal-${userId}`,
+	renewalDate.getTime() - 3 * 24 * 3600_000, // 3 days before
+	{ userId, plan: "pro" },
+);
+
+// If the user cancels, remove the reminder
+await env.ALARM.delete(`renewal-${userId}`);
+```
+
+### Rescheduling Alarms
+
+Since `set` replaces existing alarms with the same ID, you can reschedule by calling `set` again:
+
+```typescript
+// Reschedule to a later time
+await env.ALARM.set("task-deadline", newDeadline.getTime(), { taskId: "123" });
+```
+
+## Multiple Alarm Bindings
+
+You can configure multiple alarm stores for different use cases:
+
+```yaml title="ploy.yaml"
+alarm:
+  ALARM: default
+  NOTIFICATIONS: notifications
+```
+
+```typescript
+// General-purpose alarms
+await env.ALARM.set("cleanup", Date.now() + 3600_000);
+
+// Notification-specific alarms
+await env.NOTIFICATIONS.set("reminder", Date.now() + 60_000, {
+	channel: "email",
+});
+```
+
+## Next Steps
+
+- [Queues](/features/queues) - Send messages for async processing
+- [Workflows](/features/workflows) - Orchestrate multi-step processes
+- [State](/features/state) - Add durable key-value storage

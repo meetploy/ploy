@@ -13,6 +13,7 @@
 		"queues",
 		"workflows",
 		"cron",
+		"alarms",
 		"ai"
 	]
 }
