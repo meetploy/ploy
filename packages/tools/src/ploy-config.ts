@@ -34,6 +34,7 @@ export interface PloyConfig {
 	state?: Record<string, string>;
 	fs?: Record<string, string>;
 	workflow?: Record<string, string>;
+	cron?: Record<string, string>;
 	auth?: PloyAuthConfig;
 	compatibility_flags?: string[];
 	compatibility_date?: string;
@@ -124,6 +125,46 @@ function validateBindings(
 			throw new Error(
 				`Invalid ${bindingType} resource name '${resourceName}' for binding '${bindingName}' in ${configFile}. ` +
 					`Resource names must be lowercase with underscores (e.g., default, users_db)`,
+			);
+		}
+	}
+}
+
+// Basic cron expression regex: 5 fields (minute hour day-of-month month day-of-week).
+// Supports numbers, wildcards (*), ranges (1-5), steps (star/5), and lists (1,3,5).
+const CRON_EXPRESSION_REGEX =
+	/^(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)$/;
+
+/**
+ * Validates cron bindings in the config.
+ * Unlike other bindings, the value is a cron expression (not a resource name).
+ */
+function validateCronBindings(
+	bindings: Record<string, string> | undefined,
+	configFile: string,
+): void {
+	if (bindings === undefined) {
+		return;
+	}
+
+	for (const [bindingName, cronExpression] of Object.entries(bindings)) {
+		if (!BINDING_NAME_REGEX.test(bindingName)) {
+			throw new Error(
+				`Invalid cron binding name '${bindingName}' in ${configFile}. ` +
+					`Binding names must be uppercase with underscores (e.g., HOURLY_CLEANUP, DAILY_REPORT)`,
+			);
+		}
+
+		if (typeof cronExpression !== "string") {
+			throw new Error(
+				`Cron binding '${bindingName}' in ${configFile} must have a string value (cron expression)`,
+			);
+		}
+
+		if (!CRON_EXPRESSION_REGEX.test(cronExpression.trim())) {
+			throw new Error(
+				`Invalid cron expression '${cronExpression}' for binding '${bindingName}' in ${configFile}. ` +
+					`Must be a valid cron expression with 5 fields (e.g., "0 * * * *", "*/5 * * * *")`,
 			);
 		}
 	}
@@ -241,6 +282,7 @@ export function validatePloyConfig(
 	validateBindings(config.state, "state", configFile);
 	validateBindings(config.fs, "fs", configFile);
 	validateBindings(config.workflow, "workflow", configFile);
+	validateCronBindings(config.cron, configFile);
 
 	// Validate boolean fields
 	if (config.ai !== undefined && typeof config.ai !== "boolean") {
@@ -405,6 +447,7 @@ export function hasBindings(config: PloyConfig): boolean {
 		config.state ??
 		config.fs ??
 		config.workflow ??
+		config.cron ??
 		config.ai ??
 		config.auth
 	);

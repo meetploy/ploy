@@ -123,6 +123,22 @@ CREATE TABLE IF NOT EXISTS fs_entries (
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
   PRIMARY KEY (fs_name, key)
 );
+
+-- Cron executions table
+CREATE TABLE IF NOT EXISTS cron_executions (
+  id TEXT PRIMARY KEY,
+  cron_name TEXT NOT NULL,
+  cron_expression TEXT NOT NULL,
+  status TEXT DEFAULT 'running',
+  error TEXT,
+  duration_ms INTEGER,
+  triggered_at INTEGER NOT NULL,
+  completed_at INTEGER,
+  created_at INTEGER DEFAULT (strftime('%s', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_cron_executions_name
+  ON cron_executions(cron_name, triggered_at);
 `;
 
 export interface DatabaseManager {

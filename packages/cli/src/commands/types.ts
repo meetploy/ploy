@@ -173,7 +173,8 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 		config.queue ||
 		config.cache ||
 		config.state ||
-		config.workflow;
+		config.workflow ||
+		config.cron;
 
 	if (!hasBindings) {
 		console.log("No bindings found in ploy.yaml. Generating empty Env.");

@@ -730,6 +730,32 @@ export default {
 		${envInjections.join("\n\t\t")}
 		${queueMessageHandler}
 		${workflowExecutionHandler}
+
+		// Handle internal cron trigger delivery requests
+		if (request.headers.get("X-Ploy-Cron-Trigger") === "true" && ${handlerSource}.scheduled) {
+			const cronExpression = request.headers.get("X-Ploy-Cron-Expression");
+			const scheduledTime = parseInt(request.headers.get("X-Ploy-Cron-Scheduled-Time") || String(Date.now()), 10);
+			if (cronExpression) {
+				let noRetryFlag = false;
+				const event = {
+					cron: cronExpression,
+					scheduledTime,
+					noRetry() { noRetryFlag = true; }
+				};
+				try {
+					await ${handlerSource}.scheduled(event, env, ctx);
+					return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
+						headers: { "Content-Type": "application/json" },
+					});
+				} catch (error) {
+					return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+						status: 500,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
+			}
+		}
+
 		// Wrap with Ploy context for getPloyContext() support in Next.js
 		const ployContext = { env, cf: request.cf, ctx };
 		return await runWithPloyContext(ployContext, async () => {

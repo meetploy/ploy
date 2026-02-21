@@ -167,6 +167,40 @@ function generateWrapperCode(
   }`
 		: "";
 
+	const cronHandlerCode = config.cron
+		? `
+  // Handle cron trigger delivery
+  if (request.headers.get("X-Ploy-Cron-Trigger") === "true") {
+    const cronExpression = request.headers.get("X-Ploy-Cron-Expression");
+    const scheduledTime = parseInt(request.headers.get("X-Ploy-Cron-Scheduled-Time") || String(Date.now()), 10);
+
+    if (cronExpression && userWorker.scheduled) {
+      let noRetryFlag = false;
+      const event = {
+        cron: cronExpression,
+        scheduledTime,
+        noRetry() { noRetryFlag = true; }
+      };
+      try {
+        await userWorker.scheduled(event, injectedEnv, ctx);
+        return new Response(JSON.stringify({ success: true, noRetry: noRetryFlag }), {
+          headers: { "Content-Type": "application/json" }
+        });
+      } catch (error) {
+        return new Response(JSON.stringify({ success: false, error: String(error) }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+    }
+
+    return new Response(JSON.stringify({ success: false, error: "No scheduled handler defined" }), {
+      status: 404,
+      headers: { "Content-Type": "application/json" }
+    });
+  }`
+		: "";
+
 	const queueHandlerCode = config.queue
 		? `
   // Handle queue message delivery
@@ -222,6 +256,7 @@ ${bindings.join("\n")}
 export default {
   async fetch(request, env, ctx) {
     const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
+    ${cronHandlerCode}
     ${workflowHandlerCode}
     ${queueHandlerCode}
 

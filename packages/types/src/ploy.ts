@@ -4,6 +4,7 @@
  */
 
 import type { QueueMessageEvent } from "./queue.js";
+import type { ScheduledEvent } from "./scheduled.js";
 import type { WorkflowHandler } from "./workflow.js";
 
 /**
@@ -20,6 +21,15 @@ export type FetchHandler<TEnv = unknown> = (
  */
 export type MessageHandler<TEnv = unknown> = (
 	event: QueueMessageEvent,
+	env: TEnv,
+	ctx: ExecutionContext,
+) => void | Promise<void>;
+
+/**
+ * The scheduled handler function signature for cron triggers.
+ */
+export type ScheduledHandler<TEnv = unknown> = (
+	event: ScheduledEvent,
 	env: TEnv,
 	ctx: ExecutionContext,
 ) => void | Promise<void>;
@@ -91,4 +101,12 @@ export interface Ploy<TEnv = unknown> {
 	 * Keys are workflow names, values are workflow handler functions.
 	 */
 	workflows?: WorkflowHandlers<TEnv>;
+
+	/**
+	 * Handle scheduled cron triggers.
+	 * @param event - The scheduled event containing the cron pattern and timestamp.
+	 * @param env - Environment bindings.
+	 * @param ctx - Execution context.
+	 */
+	scheduled?: ScheduledHandler<TEnv>;
 }

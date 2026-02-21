@@ -59,5 +59,8 @@ export type {
 	FileStorageListOptions,
 } from "./fs.js";
 
+// Scheduled/Cron types
+export type { ScheduledEvent, ScheduledHandler } from "./scheduled.js";
+
 // Auth types
 export type { PloyAuth, PloyUser } from "./auth.js";

@@ -68,6 +68,7 @@ export function createDashboardRoutes(
 			state: config.state,
 			fs: config.fs,
 			workflow: config.workflow,
+			cron: config.cron,
 			auth: config.auth,
 		});
 	});
@@ -965,6 +966,61 @@ export function createDashboardRoutes(
 				total,
 				limit,
 				offset,
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// Cron API routes
+	app.get("/api/cron/:binding/executions", (c) => {
+		const binding = c.req.param("binding");
+		const cronExpression = config.cron?.[binding];
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+
+		if (!cronExpression) {
+			return c.json({ error: "Cron binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const executions = db
+				.prepare(
+					`SELECT id, cron_name, cron_expression, status, error, duration_ms, triggered_at, completed_at, created_at
+					 FROM cron_executions
+					 WHERE cron_name = ?
+					 ORDER BY triggered_at DESC
+					 LIMIT ?`,
+				)
+				.all(binding, limit) as Array<{
+				id: string;
+				cron_name: string;
+				cron_expression: string;
+				status: string;
+				error: string | null;
+				duration_ms: number | null;
+				triggered_at: number;
+				completed_at: number | null;
+				created_at: number;
+			}>;
+
+			return c.json({
+				cronExpression,
+				executions: executions.map((e) => ({
+					id: e.id,
+					status: e.status.toUpperCase(),
+					error: e.error,
+					durationMs: e.duration_ms,
+					triggeredAt: new Date(e.triggered_at * 1000).toISOString(),
+					completedAt: e.completed_at
+						? new Date(e.completed_at * 1000).toISOString()
+						: null,
+					createdAt: new Date(e.created_at * 1000).toISOString(),
+				})),
 			});
 		} catch (err) {
 			return c.json(

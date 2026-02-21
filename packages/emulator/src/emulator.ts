@@ -12,6 +12,10 @@ import {
 	type PloyConfig,
 } from "./config/ploy-config.js";
 import { writeWorkerdConfig } from "./config/workerd-config.js";
+import {
+	createCronScheduler,
+	type CronScheduler,
+} from "./services/cron-service.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
 import {
 	createQueueProcessor,
@@ -40,6 +44,7 @@ export class EmulatorServer {
 	private workerdProcess: ChildProcess | null = null;
 	private fileWatcher: FileWatcher | null = null;
 	private queueProcessor: QueueProcessor | null = null;
+	private cronScheduler: CronScheduler | null = null;
 	private resolvedEnvVars: Record<string, string> = {};
 
 	public constructor(options: EmulatorOptions = {}) {
@@ -140,6 +145,17 @@ export class EmulatorServer {
 				logger.debug("Queue processor started", this.options.verbose);
 			}
 
+			if (this.config.cron) {
+				const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
+				this.cronScheduler = createCronScheduler(
+					this.dbManager.emulatorDb,
+					this.config.cron,
+					workerUrl,
+				);
+				this.cronScheduler.start();
+				logger.debug("Cron scheduler started", this.options.verbose);
+			}
+
 			logger.success(
 				`Emulator running at http://${this.options.host}:${String(this.options.port)}`,
 			);
@@ -174,6 +190,11 @@ export class EmulatorServer {
 				logger.log(
 					`  Workflow bindings: ${Object.keys(this.config.workflow).join(", ")}`,
 				);
+			}
+			if (this.config.cron) {
+				for (const [name, expr] of Object.entries(this.config.cron)) {
+					logger.log(`  Cron: ${name} = ${expr}`);
+				}
 			}
 
 			this.setupSignalHandlers();
@@ -351,6 +372,11 @@ export class EmulatorServer {
 	}
 
 	public async stop(): Promise<void> {
+		if (this.cronScheduler) {
+			this.cronScheduler.stop();
+			this.cronScheduler = null;
+		}
+
 		if (this.queueProcessor) {
 			this.queueProcessor.stop();
 			this.queueProcessor = null;
