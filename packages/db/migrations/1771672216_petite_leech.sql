@@ -15,8 +15,9 @@ CREATE TABLE "alarm_entry" (
 	"scheduled_time" timestamp NOT NULL,
 	"payload" jsonb,
 	"interval_ms" integer,
-	"status" text DEFAULT 'pending' NOT NULL,
-	"created_at" timestamp DEFAULT now() NOT NULL
+	"status" "alarm_entry_status" DEFAULT 'pending' NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "alarm_entry_alarm_id_id_pk" PRIMARY KEY("alarm_id","id")
 );
 --> statement-breakpoint
 CREATE TABLE "project_alarm_binding" (

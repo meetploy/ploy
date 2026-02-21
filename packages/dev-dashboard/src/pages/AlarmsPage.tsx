@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Clock, Repeat, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, Repeat } from "lucide-react";
 import { useParams } from "react-router-dom";
 
 import {
@@ -35,14 +35,27 @@ import {
 
 function formatInterval(ms: number): string {
 	if (ms < 1000) return `${ms}ms`;
-	const seconds = ms / 1000;
-	if (seconds < 60) return `${seconds}s`;
-	const minutes = seconds / 60;
-	if (minutes < 60) return `${minutes}m`;
-	const hours = minutes / 60;
-	if (hours < 24) return `${hours}h`;
-	const days = hours / 24;
-	return `${days}d`;
+	const totalSeconds = Math.floor(ms / 1000);
+	if (totalSeconds < 60) return `${totalSeconds}s`;
+	const totalMinutes = Math.floor(totalSeconds / 60);
+	const remainingSeconds = totalSeconds % 60;
+	if (totalMinutes < 60) {
+		return remainingSeconds === 0
+			? `${totalMinutes}m`
+			: `${totalMinutes}m ${remainingSeconds}s`;
+	}
+	const totalHours = Math.floor(totalMinutes / 60);
+	const remainingMinutes = totalMinutes % 60;
+	if (totalHours < 24) {
+		return remainingMinutes === 0
+			? `${totalHours}h`
+			: `${totalHours}h ${remainingMinutes}m`;
+	}
+	const totalDays = Math.floor(totalHours / 24);
+	const remainingHours = totalHours % 24;
+	return remainingHours === 0
+		? `${totalDays}d`
+		: `${totalDays}d ${remainingHours}h`;
 }
 
 function AlarmMetricsCards({

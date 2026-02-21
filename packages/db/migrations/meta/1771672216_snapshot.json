@@ -1,5 +1,5 @@
 {
-  "id": "7535175f-85d3-44ab-b751-3cbedc451cc5",
+  "id": "777903a0-6468-4043-944d-dfdcc4063259",
   "prevId": "6be2a396-322e-427f-8d8d-567e32018ba6",
   "version": "7",
   "dialect": "postgresql",
@@ -271,7 +271,8 @@
         },
         "status": {
           "name": "status",
-          "type": "text",
+          "type": "alarm_entry_status",
+          "typeSchema": "public",
           "primaryKey": false,
           "notNull": true,
           "default": "'pending'"
@@ -350,7 +351,15 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "alarm_entry_alarm_id_id_pk": {
+          "name": "alarm_entry_alarm_id_id_pk",
+          "columns": [
+            "alarm_id",
+            "id"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

@@ -124,7 +124,6 @@ CREATE TABLE IF NOT EXISTS fs_entries (
   PRIMARY KEY (fs_name, key)
 );
 
-<<<<<<< HEAD
 -- Cron executions table
 CREATE TABLE IF NOT EXISTS cron_executions (
   id TEXT PRIMARY KEY,

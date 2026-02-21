@@ -443,7 +443,7 @@ export function initializeAlarm(alarmId, alarmName, organizationId, serviceUrl) 
 				throw new Error("Alarm get failed: " + errorText);
 			}
 			const result = await response.json();
-			return result.entry ?? null;
+			return result.alarm ?? null;
 		},
 		async delete(id) {
 			const response = await fetch(serviceUrl + "alarm/delete", {
@@ -791,7 +791,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 					payload: body.payload,
 					intervalMs: body.intervalMs,
 				};
-				await ${handlerSource}.alarm(event, env, { waitUntil: () => {} });
+				await ${handlerSource}.alarm(event, env, ctx);
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});

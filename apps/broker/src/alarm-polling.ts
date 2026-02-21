@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 import { db, AlarmEntryStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -19,7 +19,12 @@ async function processAlarmEntry(
 		await db
 			.update(tables.alarmEntry)
 			.set({ status: AlarmEntryStatus.CANCELLED })
-			.where(eq(tables.alarmEntry.id, entry.id));
+			.where(
+				and(
+					eq(tables.alarmEntry.id, entry.id),
+					eq(tables.alarmEntry.alarmId, entry.alarmId),
+				),
+			);
 		return;
 	}
 
@@ -52,13 +57,20 @@ async function processAlarmEntry(
 			throw new Error(result.error || "Alarm processing failed");
 		}
 
+		const entryWhere = and(
+			eq(tables.alarmEntry.id, entry.id),
+			eq(tables.alarmEntry.alarmId, entry.alarmId),
+		);
+
 		if (entry.intervalMs) {
 			// Recurring alarm: reschedule at next interval
-			const nextTime = new Date(entry.scheduledTime.getTime() + entry.intervalMs);
+			const nextTime = new Date(
+				entry.scheduledTime.getTime() + entry.intervalMs,
+			);
 			await db
 				.update(tables.alarmEntry)
 				.set({ scheduledTime: nextTime })
-				.where(eq(tables.alarmEntry.id, entry.id));
+				.where(entryWhere);
 
 			logger.info("Recurring alarm fired and rescheduled", {
 				alarmEntryId: entry.id,
@@ -70,7 +82,7 @@ async function processAlarmEntry(
 			await db
 				.update(tables.alarmEntry)
 				.set({ status: AlarmEntryStatus.FIRED })
-				.where(eq(tables.alarmEntry.id, entry.id));
+				.where(entryWhere);
 
 			logger.info("Alarm fired", {
 				alarmEntryId: entry.id,
@@ -91,7 +103,12 @@ async function processAlarmEntry(
 			.set({
 				scheduledTime: new Date(Date.now() + 5000),
 			})
-			.where(eq(tables.alarmEntry.id, entry.id));
+			.where(
+				and(
+					eq(tables.alarmEntry.id, entry.id),
+					eq(tables.alarmEntry.alarmId, entry.alarmId),
+				),
+			);
 	}
 }
 
