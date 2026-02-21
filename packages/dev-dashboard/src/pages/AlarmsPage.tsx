@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Clock, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, Repeat, XCircle } from "lucide-react";
 import { useParams } from "react-router-dom";
 
 import {
@@ -32,6 +32,18 @@ import {
 	type AlarmExecution,
 	type AlarmMetrics,
 } from "@/lib/api";
+
+function formatInterval(ms: number): string {
+	if (ms < 1000) return `${ms}ms`;
+	const seconds = ms / 1000;
+	if (seconds < 60) return `${seconds}s`;
+	const minutes = seconds / 60;
+	if (minutes < 60) return `${minutes}m`;
+	const hours = minutes / 60;
+	if (hours < 24) return `${hours}h`;
+	const days = hours / 24;
+	return `${days}d`;
+}
 
 function AlarmMetricsCards({
 	metrics,
@@ -86,6 +98,7 @@ function AlarmEntriesTable({
 								<TableHead>ID</TableHead>
 								<TableHead>Status</TableHead>
 								<TableHead>Scheduled Time</TableHead>
+								<TableHead>Interval</TableHead>
 								<TableHead>Payload</TableHead>
 								<TableHead>Created</TableHead>
 							</TableRow>
@@ -101,6 +114,16 @@ function AlarmEntriesTable({
 									</TableCell>
 									<TableCell>
 										<Time timestamp={entry.scheduledTime} />
+									</TableCell>
+									<TableCell className="text-xs">
+										{entry.intervalMs != null ? (
+											<span className="inline-flex items-center gap-1">
+												<Repeat className="h-3 w-3" />
+												{formatInterval(entry.intervalMs)}
+											</span>
+										) : (
+											"-"
+										)}
 									</TableCell>
 									<TableCell className="max-w-[200px] truncate font-mono text-xs">
 										{entry.payload != null

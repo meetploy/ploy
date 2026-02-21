@@ -6,6 +6,7 @@ export interface AlarmEntry {
 	alarm_name: string;
 	scheduled_time: number;
 	payload: string | null;
+	interval_ms: number | null;
 	status: string;
 	created_at: number;
 }
@@ -18,20 +19,22 @@ export function createAlarmHandlers(db: Database.Database) {
 				id: string;
 				scheduledTime: number;
 				payload?: unknown;
+				intervalMs?: number;
 			} = await c.req.json();
-			const { alarmName, id, scheduledTime, payload } = body;
+			const { alarmName, id, scheduledTime, payload, intervalMs } = body;
 
 			const now = Math.floor(Date.now() / 1000);
 			const scheduledTimeSec = Math.floor(scheduledTime / 1000);
 
 			db.prepare(
-				`INSERT OR REPLACE INTO alarm_entries (id, alarm_name, scheduled_time, payload, status, created_at)
-				 VALUES (?, ?, ?, ?, 'pending', ?)`,
+				`INSERT OR REPLACE INTO alarm_entries (id, alarm_name, scheduled_time, payload, interval_ms, status, created_at)
+				 VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
 			).run(
 				id,
 				alarmName,
 				scheduledTimeSec,
 				payload !== undefined ? JSON.stringify(payload) : null,
+				intervalMs ?? null,
 				now,
 			);
 
@@ -49,11 +52,16 @@ export function createAlarmHandlers(db: Database.Database) {
 
 			const row = db
 				.prepare(
-					`SELECT id, scheduled_time, payload FROM alarm_entries
+					`SELECT id, scheduled_time, payload, interval_ms FROM alarm_entries
 					 WHERE alarm_name = ? AND id = ? AND status = 'pending'`,
 				)
 				.get(alarmName, id) as
-				| { id: string; scheduled_time: number; payload: string | null }
+				| {
+						id: string;
+						scheduled_time: number;
+						payload: string | null;
+						interval_ms: number | null;
+				  }
 				| undefined;
 
 			if (!row) {
@@ -65,6 +73,7 @@ export function createAlarmHandlers(db: Database.Database) {
 					id: row.id,
 					scheduledTime: row.scheduled_time * 1000,
 					payload: row.payload ? JSON.parse(row.payload) : undefined,
+					intervalMs: row.interval_ms ?? undefined,
 				},
 			});
 		} catch (err) {
@@ -112,7 +121,7 @@ export function createAlarmProcessor(
 
 		const rows = db
 			.prepare(
-				`SELECT id, alarm_name, scheduled_time, payload
+				`SELECT id, alarm_name, scheduled_time, payload, interval_ms
 				 FROM alarm_entries
 				 WHERE status = 'pending' AND scheduled_time <= ?
 				 ORDER BY scheduled_time ASC
@@ -123,6 +132,7 @@ export function createAlarmProcessor(
 			alarm_name: string;
 			scheduled_time: number;
 			payload: string | null;
+			interval_ms: number | null;
 		}>;
 
 		for (const row of rows) {
@@ -140,15 +150,26 @@ export function createAlarmProcessor(
 					body: JSON.stringify({
 						scheduledTime: row.scheduled_time * 1000,
 						payload: row.payload ? JSON.parse(row.payload) : undefined,
+						intervalMs: row.interval_ms ?? undefined,
 					}),
 				});
 
 				const durationMs = Date.now() - startTime;
 
 				if (response.ok) {
-					db.prepare(
-						`UPDATE alarm_entries SET status = 'fired' WHERE id = ? AND alarm_name = ?`,
-					).run(row.id, row.alarm_name);
+					if (row.interval_ms) {
+						// Recurring alarm: reschedule at next interval
+						const nextTimeSec =
+							row.scheduled_time + Math.floor(row.interval_ms / 1000);
+						db.prepare(
+							`UPDATE alarm_entries SET scheduled_time = ? WHERE id = ? AND alarm_name = ?`,
+						).run(nextTimeSec, row.id, row.alarm_name);
+					} else {
+						// One-shot alarm: mark as fired
+						db.prepare(
+							`UPDATE alarm_entries SET status = 'fired' WHERE id = ? AND alarm_name = ?`,
+						).run(row.id, row.alarm_name);
+					}
 
 					db.prepare(
 						`INSERT INTO alarm_executions (alarm_id, alarm_name, scheduled_time, status, duration_ms, created_at)

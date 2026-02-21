@@ -407,14 +407,25 @@ const ALARM_RUNTIME_CODE = `
 let __alarmDeploymentHost = null;
 export function __setAlarmDeploymentHost(host) { __alarmDeploymentHost = host; }
 
+function __parseAlarmOptions(options) {
+	if (options === undefined || options === null) {
+		return { payload: undefined, intervalMs: undefined };
+	}
+	if (typeof options === "object" && options !== null && ("payload" in options || "intervalMs" in options)) {
+		return { payload: options.payload, intervalMs: options.intervalMs };
+	}
+	return { payload: options, intervalMs: undefined };
+}
+
 export function initializeAlarm(alarmId, alarmName, organizationId, serviceUrl) {
 	return {
-		async set(id, scheduledTime, payload) {
+		async set(id, scheduledTime, options) {
 			const time = scheduledTime instanceof Date ? scheduledTime.getTime() : scheduledTime;
+			const { payload, intervalMs } = __parseAlarmOptions(options);
 			const response = await fetch(serviceUrl + "alarm/set", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ alarmId, alarmName, organizationId, deploymentHost: __alarmDeploymentHost, id, scheduledTime: time, payload }),
+				body: JSON.stringify({ alarmId, alarmName, organizationId, deploymentHost: __alarmDeploymentHost, id, scheduledTime: time, payload, intervalMs }),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -778,6 +789,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 					id: request.headers.get("X-Ploy-Alarm-Id") || "",
 					scheduledTime: body.scheduledTime,
 					payload: body.payload,
+					intervalMs: body.intervalMs,
 				};
 				await ${handlerSource}.alarm(event, env, { waitUntil: () => {} });
 				return new Response(JSON.stringify({ success: true }), {

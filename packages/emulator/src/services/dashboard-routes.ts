@@ -1055,7 +1055,7 @@ export function createDashboardRoutes(
 
 			const entries = db
 				.prepare(
-					`SELECT id, scheduled_time, payload, status, created_at
+					`SELECT id, scheduled_time, payload, interval_ms, status, created_at
 					 FROM alarm_entries
 					 WHERE alarm_name = ?
 					 ORDER BY scheduled_time DESC
@@ -1065,6 +1065,7 @@ export function createDashboardRoutes(
 				id: string;
 				scheduled_time: number;
 				payload: string | null;
+				interval_ms: number | null;
 				status: string;
 				created_at: number;
 			}>;
@@ -1074,6 +1075,7 @@ export function createDashboardRoutes(
 					id: e.id,
 					scheduledTime: new Date(e.scheduled_time * 1000).toISOString(),
 					payload: e.payload ? (JSON.parse(e.payload) as unknown) : null,
+					intervalMs: e.interval_ms,
 					status: e.status.toUpperCase(),
 					createdAt: new Date(e.created_at * 1000).toISOString(),
 				})),

@@ -12,6 +12,7 @@ interface SetAlarmRequest {
 	id: string;
 	scheduledTime: number;
 	payload?: unknown;
+	intervalMs?: number;
 }
 
 interface GetAlarmRequest {
@@ -49,6 +50,7 @@ alarmRoutes.post("/set", async (c) => {
 			deploymentHost: req.deploymentHost,
 			scheduledTime,
 			payload: req.payload,
+			intervalMs: req.intervalMs,
 			status: AlarmEntryStatus.PENDING,
 		});
 
@@ -88,6 +90,7 @@ alarmRoutes.post("/get", async (c) => {
 				id: entry.id,
 				scheduledTime: entry.scheduledTime.getTime(),
 				payload: entry.payload,
+				intervalMs: entry.intervalMs ?? undefined,
 			},
 		});
 	} catch (error) {

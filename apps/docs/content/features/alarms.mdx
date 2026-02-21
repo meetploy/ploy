@@ -1,6 +1,6 @@
 ---
 title: Alarms
-description: Schedule durable one-shot timers that fire your worker at a specified time.
+description: Schedule durable one-shot and recurring timers that fire your worker at a specified time.
 icon: Bell
 ---
 
@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Alarms
 
-Ploy Alarms let you schedule durable one-shot timers that call your worker's `alarm` handler at a specified time. Alarms survive restarts and are guaranteed to fire at least once. They're ideal for delayed actions, reminders, subscription renewals, and any task that needs to run at a specific time in the future.
+Ploy Alarms let you schedule durable timers that call your worker's `alarm` handler at a specified time. Alarms survive restarts and are guaranteed to fire at least once. They can be one-shot or recurring with a fixed interval. They're ideal for delayed actions, reminders, subscription renewals, periodic cleanup, and any task that needs to run at a specific time or on a schedule.
 
 ## Configuration
 
@@ -38,7 +38,7 @@ export interface Env {
 
 ```typescript title="src/index.ts"
 import type { Env } from "./env.js";
-import type { Ploy, AlarmEvent } from "@meetploy/types";
+import type { Ploy } from "@meetploy/types";
 
 export default {
 	async fetch(request, env) {
@@ -58,7 +58,7 @@ export default {
 	},
 
 	// Called when an alarm fires
-	async alarm(event: AlarmEvent, env) {
+	async alarm(event, env) {
 		console.log("Alarm fired:", event.id);
 		console.log("Payload:", event.payload);
 	},
@@ -67,23 +67,33 @@ export default {
 
 ## Alarm Binding API
 
-### set(id, scheduledTime, payload?) - Schedule an Alarm
+### set(id, scheduledTime, options?) - Schedule an Alarm
 
 Schedules a new alarm. If an alarm with the same ID already exists, it is replaced.
 
+The third argument can be either a plain payload value (for simple one-shot alarms) or an options object with `payload` and `intervalMs` fields.
+
 ```typescript
-// Schedule using a Date
+// Simple one-shot alarm with a payload
 await env.ALARM.set("order-followup", new Date("2025-12-01T09:00:00Z"), {
 	orderId: "order_123",
 });
 
-// Schedule using a Unix timestamp (milliseconds)
+// One-shot alarm without payload
 await env.ALARM.set("reminder", Date.now() + 3600_000);
+
+// Recurring alarm using options object
+await env.ALARM.set("cleanup", Date.now() + 60_000, {
+	payload: { type: "cache" },
+	intervalMs: 5 * 60_000, // Every 5 minutes
+});
 ```
 
 - `id` - A unique identifier for the alarm. Use this to update or cancel it later.
 - `scheduledTime` - A `Date` object or Unix timestamp in milliseconds.
-- `payload` - Optional JSON-serializable data delivered with the alarm when it fires.
+- `options` - Either a plain JSON-serializable payload, or an options object:
+  - `payload` - Optional JSON-serializable data delivered with the alarm when it fires.
+  - `intervalMs` - Optional interval in milliseconds. When set, the alarm automatically reschedules after each fire.
 
 ### get(id) - Get Alarm Details
 
@@ -95,12 +105,13 @@ if (alarm) {
 	console.log(alarm.id); // "order-followup"
 	console.log(alarm.scheduledTime); // Unix timestamp (ms)
 	console.log(alarm.payload); // { orderId: "order_123" }
+	console.log(alarm.intervalMs); // undefined for one-shot, number for recurring
 }
 ```
 
 ### delete(id) - Cancel an Alarm
 
-Cancels a scheduled alarm so it won't fire.
+Cancels a scheduled alarm so it won't fire. For recurring alarms, this stops all future executions.
 
 ```typescript
 await env.ALARM.delete("order-followup");
@@ -108,14 +119,15 @@ await env.ALARM.delete("order-followup");
 
 ## Alarm Handler
 
-The `alarm` export on your worker is called when an alarm fires. It receives an `AlarmEvent`:
+The `alarm` export on your worker is called when an alarm fires:
 
 ```typescript
-async alarm(event: AlarmEvent, env, ctx) {
+async alarm(event, env, ctx) {
   console.log({
     id: event.id,               // The alarm identifier
     scheduledTime: event.scheduledTime,  // When it was scheduled to fire (ms)
     payload: event.payload,     // The payload you provided
+    intervalMs: event.intervalMs, // Interval in ms (if recurring)
   });
 }
 ```
@@ -124,6 +136,48 @@ async alarm(event: AlarmEvent, env, ctx) {
 	Alarms that throw an error are automatically retried after a short backoff.
 	Make your alarm handler idempotent to handle duplicate deliveries.
 </Callout>
+
+## Recurring Alarms
+
+Set `intervalMs` to create a recurring alarm that automatically reschedules after each fire. The next fire time is calculated as `previousFireTime + intervalMs`, ensuring consistent intervals regardless of handler execution time.
+
+### Every 5 Minutes
+
+```typescript
+await env.ALARM.set("metrics-report", Date.now(), {
+	intervalMs: 5 * 60_000,
+});
+```
+
+### Every Hour with Payload
+
+```typescript
+await env.ALARM.set("hourly-sync", Date.now(), {
+	payload: { source: "external-api" },
+	intervalMs: 60 * 60_000,
+});
+```
+
+### Daily Cleanup
+
+```typescript
+// Start tomorrow at midnight, repeat daily
+const tomorrow = new Date();
+tomorrow.setHours(24, 0, 0, 0);
+
+await env.ALARM.set("daily-cleanup", tomorrow, {
+	payload: { retentionDays: 30 },
+	intervalMs: 24 * 60 * 60_000,
+});
+```
+
+### Stop a Recurring Alarm
+
+Use `delete` to cancel a recurring alarm and prevent future executions:
+
+```typescript
+await env.ALARM.delete("metrics-report");
+```
 
 ## Common Patterns
 

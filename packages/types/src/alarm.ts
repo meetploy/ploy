@@ -4,9 +4,27 @@
  */
 
 /**
+ * Options for scheduling an alarm.
+ */
+export interface AlarmOptions {
+	/**
+	 * Optional JSON-serializable payload delivered with the alarm.
+	 */
+	payload?: unknown;
+
+	/**
+	 * Optional interval in milliseconds for recurring alarms.
+	 * When set, the alarm automatically reschedules after each fire.
+	 * The next fire time is calculated as the previous fire time + intervalMs.
+	 */
+	intervalMs?: number;
+}
+
+/**
  * Alarm binding interface for scheduling durable alarms.
- * Alarms are one-shot timers that fire an alarm handler at a specified time.
+ * Alarms are timers that fire an alarm handler at a specified time.
  * They survive restarts and are guaranteed to fire at least once.
+ * With intervalMs, alarms become recurring and fire on a fixed interval.
  */
 export interface AlarmBinding {
 	/**
@@ -14,12 +32,12 @@ export interface AlarmBinding {
 	 * If an alarm with this ID already exists, it is replaced.
 	 * @param id - Unique alarm identifier.
 	 * @param scheduledTime - Date or Unix timestamp (ms) when the alarm should fire.
-	 * @param payload - Optional JSON-serializable payload delivered with the alarm.
+	 * @param options - Optional alarm options (payload, intervalMs for recurring).
 	 */
 	set: (
 		id: string,
 		scheduledTime: Date | number,
-		payload?: unknown,
+		options?: AlarmOptions | unknown,
 	) => Promise<void>;
 
 	/**
@@ -31,6 +49,7 @@ export interface AlarmBinding {
 		id: string;
 		scheduledTime: number;
 		payload?: unknown;
+		intervalMs?: number;
 	} | null>;
 
 	/**
@@ -58,4 +77,9 @@ export interface AlarmEvent {
 	 * The payload provided when the alarm was set, or undefined.
 	 */
 	payload?: unknown;
+
+	/**
+	 * If set, this alarm is recurring with this interval in milliseconds.
+	 */
+	intervalMs?: number;
 }

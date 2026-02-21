@@ -36,6 +36,7 @@ async function processAlarmEntry(
 			body: JSON.stringify({
 				scheduledTime: entry.scheduledTime.getTime(),
 				payload: entry.payload,
+				intervalMs: entry.intervalMs ?? undefined,
 			}),
 		});
 
@@ -51,15 +52,31 @@ async function processAlarmEntry(
 			throw new Error(result.error || "Alarm processing failed");
 		}
 
-		await db
-			.update(tables.alarmEntry)
-			.set({ status: AlarmEntryStatus.FIRED })
-			.where(eq(tables.alarmEntry.id, entry.id));
+		if (entry.intervalMs) {
+			// Recurring alarm: reschedule at next interval
+			const nextTime = new Date(entry.scheduledTime.getTime() + entry.intervalMs);
+			await db
+				.update(tables.alarmEntry)
+				.set({ scheduledTime: nextTime })
+				.where(eq(tables.alarmEntry.id, entry.id));
 
-		logger.info("Alarm fired", {
-			alarmEntryId: entry.id,
-			alarmName: entry.alarm?.name,
-		});
+			logger.info("Recurring alarm fired and rescheduled", {
+				alarmEntryId: entry.id,
+				alarmName: entry.alarm?.name,
+				nextScheduledTime: nextTime.toISOString(),
+			});
+		} else {
+			// One-shot alarm: mark as fired
+			await db
+				.update(tables.alarmEntry)
+				.set({ status: AlarmEntryStatus.FIRED })
+				.where(eq(tables.alarmEntry.id, entry.id));
+
+			logger.info("Alarm fired", {
+				alarmEntryId: entry.id,
+				alarmName: entry.alarm?.name,
+			});
+		}
 	} catch (error) {
 		const errorMessage =
 			error instanceof Error ? error.message : String(error);

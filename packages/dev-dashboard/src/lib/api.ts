@@ -242,6 +242,7 @@ export interface AlarmEntry {
 	id: string;
 	scheduledTime: string;
 	payload: unknown;
+	intervalMs: number | null;
 	status: string;
 	createdAt: string;
 }

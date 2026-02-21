@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS fs_entries (
   PRIMARY KEY (fs_name, key)
 );
 
+<<<<<<< HEAD
 -- Cron executions table
 CREATE TABLE IF NOT EXISTS cron_executions (
   id TEXT PRIMARY KEY,
@@ -140,12 +141,13 @@ CREATE TABLE IF NOT EXISTS cron_executions (
 CREATE INDEX IF NOT EXISTS idx_cron_executions_name
   ON cron_executions(cron_name, triggered_at);
 
--- Alarm entries table (durable one-shot timers)
+-- Alarm entries table (durable timers, optionally recurring)
 CREATE TABLE IF NOT EXISTS alarm_entries (
   id TEXT NOT NULL,
   alarm_name TEXT NOT NULL,
   scheduled_time INTEGER NOT NULL,
   payload TEXT,
+  interval_ms INTEGER,
   status TEXT DEFAULT 'pending',
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
   PRIMARY KEY (alarm_name, id)

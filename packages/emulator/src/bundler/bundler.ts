@@ -224,7 +224,8 @@ function generateWrapperCode(
         await userWorker.alarm({
           id: alarmId,
           scheduledTime: parseInt(alarmTime || "0", 10),
-          payload: body.payload
+          payload: body.payload,
+          intervalMs: body.intervalMs
         }, injectedEnv, ctx);
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json" }

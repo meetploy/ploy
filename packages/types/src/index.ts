@@ -45,7 +45,7 @@ export type {
 } from "./ploy.js";
 
 // Alarm types
-export type { AlarmBinding, AlarmEvent } from "./alarm.js";
+export type { AlarmBinding, AlarmEvent, AlarmOptions } from "./alarm.js";
 
 // Cache types
 export type { CacheBinding } from "./cache.js";

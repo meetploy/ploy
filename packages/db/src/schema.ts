@@ -1721,6 +1721,7 @@ export const alarmEntry = pgTable(
 		deploymentHost: text(),
 		scheduledTime: timestamp().notNull(),
 		payload: jsonb(),
+		intervalMs: integer(),
 		status: text().notNull().default(AlarmEntryStatus.PENDING),
 		createdAt: timestamp().notNull().defaultNow(),
 	},

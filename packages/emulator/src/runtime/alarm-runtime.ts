@@ -1,18 +1,23 @@
 export const ALARM_RUNTIME_CODE = `
-interface AlarmBinding {
-  set: (id: string, scheduledTime: Date | number, payload?: unknown) => Promise<void>;
-  get: (id: string) => Promise<{ id: string; scheduledTime: number; payload?: unknown } | null>;
-  delete: (id: string) => Promise<void>;
-}
+export function initializeAlarm(alarmName, serviceUrl) {
+  function parseOptions(options) {
+    if (options === undefined || options === null) {
+      return { payload: undefined, intervalMs: undefined };
+    }
+    if (typeof options === "object" && options !== null && ("payload" in options || "intervalMs" in options)) {
+      return { payload: options.payload, intervalMs: options.intervalMs };
+    }
+    return { payload: options, intervalMs: undefined };
+  }
 
-export function initializeAlarm(alarmName: string, serviceUrl: string): AlarmBinding {
   return {
-    async set(id: string, scheduledTime: Date | number, payload?: unknown): Promise<void> {
+    async set(id, scheduledTime, options) {
       const ts = typeof scheduledTime === "number" ? scheduledTime : scheduledTime.getTime();
+      const { payload, intervalMs } = parseOptions(options);
       const response = await fetch(serviceUrl + "/alarm/set", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ alarmName, id, scheduledTime: ts, payload }),
+        body: JSON.stringify({ alarmName, id, scheduledTime: ts, payload, intervalMs }),
       });
 
       if (!response.ok) {
@@ -21,7 +26,7 @@ export function initializeAlarm(alarmName: string, serviceUrl: string): AlarmBin
       }
     },
 
-    async get(id: string): Promise<{ id: string; scheduledTime: number; payload?: unknown } | null> {
+    async get(id) {
       const response = await fetch(serviceUrl + "/alarm/get", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -37,7 +42,7 @@ export function initializeAlarm(alarmName: string, serviceUrl: string): AlarmBin
       return result.alarm ?? null;
     },
 
-    async delete(id: string): Promise<void> {
+    async delete(id) {
       const response = await fetch(serviceUrl + "/alarm/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
