@@ -305,9 +305,9 @@ describe("stalled workflow recovery", () => {
 		const fetchSpy = vi.fn().mockResolvedValue(new Response("ok"));
 		vi.stubGlobal("fetch", fetchSpy);
 
-		// Insert a workflow that started 20 minutes ago (well past the 15-min timeout)
+		// Insert a workflow that started 45 minutes ago (well past the 30-min default timeout)
 		const executionId = randomUUID();
-		const twentyMinutesAgo = Math.floor(Date.now() / 1000) - 1200;
+		const fortyFiveMinutesAgo = Math.floor(Date.now() / 1000) - 2700;
 		db.prepare(
 			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
 			 VALUES (?, ?, 'running', ?, ?, ?)`,
@@ -315,15 +315,15 @@ describe("stalled workflow recovery", () => {
 			executionId,
 			"stalled_workflow",
 			JSON.stringify({ data: 1 }),
-			twentyMinutesAgo,
-			twentyMinutesAgo,
+			fortyFiveMinutesAgo,
+			fortyFiveMinutesAgo,
 		);
 
 		// Insert a running step that should be reset
 		db.prepare(
 			`INSERT INTO workflow_steps (execution_id, step_name, step_index, status, created_at)
 			 VALUES (?, ?, ?, 'running', ?)`,
-		).run(executionId, "stuck_step", 0, twentyMinutesAgo);
+		).run(executionId, "stuck_step", 0, fortyFiveMinutesAgo);
 
 		const interval = startStalledWorkflowRecovery(
 			db,
@@ -347,7 +347,7 @@ describe("stalled workflow recovery", () => {
 		const execution = db
 			.prepare(`SELECT started_at FROM workflow_executions WHERE id = ?`)
 			.get(executionId) as { started_at: number };
-		expect(execution.started_at).toBeGreaterThan(twentyMinutesAgo);
+		expect(execution.started_at).toBeGreaterThan(fortyFiveMinutesAgo);
 
 		// fetch should have been called to re-dispatch the workflow
 		expect(fetchSpy).toHaveBeenCalledWith(
@@ -367,7 +367,7 @@ describe("stalled workflow recovery", () => {
 		const fetchSpy = vi.fn().mockResolvedValue(new Response("ok"));
 		vi.stubGlobal("fetch", fetchSpy);
 
-		// Insert a workflow that started 1 minute ago (within the 15-min timeout)
+		// Insert a workflow that started 1 minute ago (within the 30-min default timeout)
 		const executionId = randomUUID();
 		const oneMinuteAgo = Math.floor(Date.now() / 1000) - 60;
 		db.prepare(
@@ -399,19 +399,29 @@ describe("stalled workflow recovery", () => {
 		const fetchSpy = vi.fn().mockResolvedValue(new Response("ok"));
 		vi.stubGlobal("fetch", fetchSpy);
 
-		const tenMinutesAgo = Math.floor(Date.now() / 1000) - 600;
+		const fortyFiveMinutesAgo = Math.floor(Date.now() / 1000) - 2700;
 
-		// Insert a completed workflow
+		// Insert a completed workflow (old enough to be past stall threshold)
 		db.prepare(
 			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
 			 VALUES (?, ?, 'completed', null, ?, ?)`,
-		).run(randomUUID(), "done_workflow", tenMinutesAgo, tenMinutesAgo);
+		).run(
+			randomUUID(),
+			"done_workflow",
+			fortyFiveMinutesAgo,
+			fortyFiveMinutesAgo,
+		);
 
-		// Insert a failed workflow
+		// Insert a failed workflow (old enough to be past stall threshold)
 		db.prepare(
 			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
 			 VALUES (?, ?, 'failed', null, ?, ?)`,
-		).run(randomUUID(), "failed_workflow", tenMinutesAgo, tenMinutesAgo);
+		).run(
+			randomUUID(),
+			"failed_workflow",
+			fortyFiveMinutesAgo,
+			fortyFiveMinutesAgo,
+		);
 
 		const interval = startStalledWorkflowRecovery(
 			db,

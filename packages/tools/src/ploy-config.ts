@@ -34,6 +34,11 @@ export interface PloyConfig {
 	state?: Record<string, string>;
 	fs?: Record<string, string>;
 	workflow?: Record<string, string>;
+	/**
+	 * How long (in seconds) a workflow execution can stay RUNNING before
+	 * it is considered stalled and eligible for recovery. Default: 1800 (30 minutes).
+	 */
+	workflow_stall_timeout?: number;
 	cron?: Record<string, string>;
 	timer?: Record<string, string>;
 	auth?: PloyAuthConfig;
@@ -285,6 +290,19 @@ export function validatePloyConfig(
 	validateBindings(config.workflow, "workflow", configFile);
 	validateCronBindings(config.cron, configFile);
 	validateBindings(config.timer, "timer", configFile);
+
+	// Validate workflow_stall_timeout
+	if (config.workflow_stall_timeout !== undefined) {
+		if (
+			typeof config.workflow_stall_timeout !== "number" ||
+			!Number.isFinite(config.workflow_stall_timeout) ||
+			config.workflow_stall_timeout <= 0
+		) {
+			throw new Error(
+				`'workflow_stall_timeout' in ${configFile} must be a positive number (seconds)`,
+			);
+		}
+	}
 
 	// Validate boolean fields
 	if (config.ai !== undefined && typeof config.ai !== "boolean") {

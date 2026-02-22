@@ -13,7 +13,7 @@ const WORKFLOW_POLL_INTERVAL =
 	Number(process.env.WORKFLOW_POLL_INTERVAL) || 1000;
 // How long a workflow can stay RUNNING before we consider it stalled
 const WORKFLOW_STALL_TIMEOUT_MS =
-	Number(process.env.WORKFLOW_STALL_TIMEOUT_MS) || 15 * 60 * 1000; // 15 minutes
+	Number(process.env.WORKFLOW_STALL_TIMEOUT_MS) || 30 * 60 * 1000; // 30 minutes
 
 // Track in-flight executions for graceful shutdown
 const inFlightExecutions = new Set<string>();

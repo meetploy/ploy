@@ -352,19 +352,19 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 	};
 }
 
-const WORKFLOW_STALL_TIMEOUT_S = 15 * 60; // 15 minutes in seconds
+const DEFAULT_WORKFLOW_STALL_TIMEOUT_S = 30 * 60; // 30 minutes in seconds
 
 export function startStalledWorkflowRecovery(
 	db: Database.Database,
 	workerUrl: string,
 	intervalMs = 5000,
+	stallTimeoutS = DEFAULT_WORKFLOW_STALL_TIMEOUT_S,
 ): NodeJS.Timeout {
 	return setInterval(
 		() =>
 			void (async () => {
 				try {
-					const stallThreshold =
-						Math.floor(Date.now() / 1000) - WORKFLOW_STALL_TIMEOUT_S;
+					const stallThreshold = Math.floor(Date.now() / 1000) - stallTimeoutS;
 
 					const stalledExecutions = db
 						.prepare(

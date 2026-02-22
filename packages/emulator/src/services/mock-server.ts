@@ -72,6 +72,8 @@ export async function startMockServer(
 			stalledRecoveryInterval = startStalledWorkflowRecovery(
 				dbManager.emulatorDb,
 				options.workerUrl,
+				5000,
+				config.workflow_stall_timeout,
 			);
 		}
 	}
