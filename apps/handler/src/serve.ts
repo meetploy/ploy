@@ -15,6 +15,7 @@ import type {
 	AlarmBinding,
 	CacheBinding,
 	DatabaseBinding,
+	ExternalSecretBinding,
 	FsBinding,
 	QueueBinding,
 	ResolvedDeployment,

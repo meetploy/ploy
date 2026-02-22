@@ -9,6 +9,7 @@ import {
 	jsonb,
 	pgEnum,
 	pgTable,
+	primaryKey,
 	real,
 	text,
 	timestamp,
@@ -1598,6 +1599,144 @@ export const whitelist = pgTable(
 	(table) => [index("whitelist_email_idx").on(table.email)],
 );
 
+// Project analytics aggregated hourly
+export const projectAnalyticsHourly = pgTable(
+	"project_analytics_hourly",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		periodStart: timestamp().notNull(),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		deploymentId: text()
+			.notNull()
+			.references(() => deployment.id, { onDelete: "cascade" }),
+		// Core metrics
+		totalRequests: integer().notNull().default(0),
+		uniqueVisitors: integer().notNull().default(0),
+		pageviews: integer().notNull().default(0),
+		errors: integer().notNull().default(0),
+		requestErrors: integer().notNull().default(0),
+		liveLogErrors: integer().notNull().default(0),
+		// Bandwidth
+		totalRequestSize: bigint({ mode: "number" }).notNull().default(0),
+		totalResponseSize: bigint({ mode: "number" }).notNull().default(0),
+		// Performance
+		avgWallTime: real(),
+		maxWallTime: real(),
+		// Breakdowns (JSONB)
+		contentTypeBreakdown: jsonb(),
+		originBreakdown: jsonb(),
+		pathBreakdown: jsonb(),
+		statusCodeBreakdown: jsonb(),
+		processedAt: timestamp(),
+	},
+	(table) => [
+		index("project_analytics_hourly_project_idx").on(table.projectId),
+		index("project_analytics_hourly_deployment_idx").on(table.deploymentId),
+		index("project_analytics_hourly_period_idx").on(table.periodStart),
+		index("project_analytics_hourly_project_period_idx").on(
+			table.projectId,
+			table.periodStart,
+		),
+	],
+);
+
+// ============================================
+// Alarms
+// ============================================
+
+export enum AlarmEntryStatus {
+	PENDING = "pending",
+	FIRED = "fired",
+	CANCELLED = "cancelled",
+}
+
+export const alarmEntryStatusEnum = pgEnum(
+	"alarm_entry_status",
+	enumToPgEnum(AlarmEntryStatus),
+);
+
+export const alarm = pgTable(
+	"alarm",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		index("alarm_organization_id_idx").on(table.organizationId),
+		index("alarm_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+export const projectAlarmBinding = pgTable(
+	"project_alarm_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		alarmId: text()
+			.notNull()
+			.references(() => alarm.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_alarm_binding_project_id_idx").on(table.projectId),
+		index("project_alarm_binding_alarm_id_idx").on(table.alarmId),
+		index("project_alarm_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+export const alarmEntry = pgTable(
+	"alarm_entry",
+	{
+		id: text().notNull(),
+		alarmId: text()
+			.notNull()
+			.references(() => alarm.id, { onDelete: "cascade" }),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		deploymentHost: text(),
+		scheduledTime: timestamp().notNull(),
+		payload: jsonb(),
+		intervalMs: integer(),
+		status: alarmEntryStatusEnum().notNull().default(AlarmEntryStatus.PENDING),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		primaryKey({ columns: [table.alarmId, table.id] }),
+		index("alarm_entry_status_time_idx").on(table.status, table.scheduledTime),
+		index("alarm_entry_alarm_id_idx").on(table.alarmId),
+	],
+);
+
+// ============================================
+// External Secrets
+// ============================================
+
 // External secret resource (organization-scoped) - stores credentials for third-party services
 export const externalSecret = pgTable(
 	"external_secret",
@@ -1655,23 +1794,26 @@ export const externalSecretRule = pgTable(
 		externalSecretId: text()
 			.notNull()
 			.references(() => externalSecret.id, { onDelete: "cascade" }),
-		priority: integer().notNull().default(0),
+		// Match configuration
 		matchType: externalSecretMatchTypeEnum().notNull(),
-		matchValue: text().notNull(), // e.g. "api.github.com" or "github.com"
+		matchValue: text().notNull(),
+		// Injection configuration
 		injectionType: externalSecretInjectionTypeEnum().notNull(),
-		injectionKey: text().notNull(), // e.g. "Authorization", "api_key"
-		injectionFormat: text(), // e.g. "Bearer {{value}}" - optional template
+		injectionKey: text().notNull(),
+		// Optional format template, e.g. "Bearer {{value}}"
+		injectionFormat: text(),
 	},
 	(table) => [
 		index("external_secret_rule_secret_id_idx").on(table.externalSecretId),
 		index("external_secret_rule_match_idx").on(
+			table.externalSecretId,
 			table.matchType,
 			table.matchValue,
 		),
 	],
 );
 
-// Project external secret binding
+// Project-level binding of an external secret
 export const projectExternalSecretBinding = pgTable(
 	"project_external_secret_binding",
 	{
@@ -1690,61 +1832,13 @@ export const projectExternalSecretBinding = pgTable(
 		bindingName: text().notNull(),
 	},
 	(table) => [
-		index("project_ext_secret_binding_project_id_idx").on(table.projectId),
-		index("project_ext_secret_binding_secret_id_idx").on(
+		index("project_external_secret_binding_project_id_idx").on(table.projectId),
+		index("project_external_secret_binding_secret_id_idx").on(
 			table.externalSecretId,
 		),
-		index("project_ext_secret_binding_project_binding_idx").on(
+		index("project_external_secret_binding_project_binding_idx").on(
 			table.projectId,
 			table.bindingName,
-		),
-	],
-);
-
-// Project analytics aggregated hourly
-export const projectAnalyticsHourly = pgTable(
-	"project_analytics_hourly",
-	{
-		id: text().primaryKey().$defaultFn(shortid),
-		createdAt: timestamp().notNull().defaultNow(),
-		updatedAt: timestamp()
-			.notNull()
-			.defaultNow()
-			.$onUpdate(() => new Date()),
-		periodStart: timestamp().notNull(),
-		projectId: text()
-			.notNull()
-			.references(() => project.id, { onDelete: "cascade" }),
-		deploymentId: text()
-			.notNull()
-			.references(() => deployment.id, { onDelete: "cascade" }),
-		// Core metrics
-		totalRequests: integer().notNull().default(0),
-		uniqueVisitors: integer().notNull().default(0),
-		pageviews: integer().notNull().default(0),
-		errors: integer().notNull().default(0),
-		requestErrors: integer().notNull().default(0),
-		liveLogErrors: integer().notNull().default(0),
-		// Bandwidth
-		totalRequestSize: bigint({ mode: "number" }).notNull().default(0),
-		totalResponseSize: bigint({ mode: "number" }).notNull().default(0),
-		// Performance
-		avgWallTime: real(),
-		maxWallTime: real(),
-		// Breakdowns (JSONB)
-		contentTypeBreakdown: jsonb(),
-		originBreakdown: jsonb(),
-		pathBreakdown: jsonb(),
-		statusCodeBreakdown: jsonb(),
-		processedAt: timestamp(),
-	},
-	(table) => [
-		index("project_analytics_hourly_project_idx").on(table.projectId),
-		index("project_analytics_hourly_deployment_idx").on(table.deploymentId),
-		index("project_analytics_hourly_period_idx").on(table.periodStart),
-		index("project_analytics_hourly_project_period_idx").on(
-			table.projectId,
-			table.periodStart,
 		),
 	],
 );

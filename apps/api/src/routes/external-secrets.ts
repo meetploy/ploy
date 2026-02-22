@@ -83,7 +83,7 @@ const listOrgExternalSecretsRoute = createRoute({
 								rules: z.array(
 									z.object({
 										id: z.string(),
-										priority: z.number(),
+
 										matchType: z.string(),
 										matchValue: z.string(),
 										injectionType: z.string(),
@@ -146,7 +146,7 @@ externalSecretRoutes.openapi(listOrgExternalSecretsRoute, async (c) => {
 				bindingsCount: s.bindings?.length ?? 0,
 				rules: (s.rules ?? []).map((r) => ({
 					id: r.id,
-					priority: r.priority,
+
 					matchType: r.matchType,
 					matchValue: r.matchValue,
 					injectionType: r.injectionType,
@@ -183,7 +183,6 @@ const createExternalSecretRoute = createRoute({
 									]),
 									injectionKey: z.string().min(1),
 									injectionFormat: z.string().optional(),
-									priority: z.number().int().optional(),
 								}),
 							)
 							.optional(),
@@ -262,7 +261,6 @@ externalSecretRoutes.openapi(createExternalSecretRoute, async (c) => {
 				injectionType: rule.injectionType as ExternalSecretInjectionType,
 				injectionKey: rule.injectionKey,
 				injectionFormat: rule.injectionFormat,
-				priority: rule.priority ?? 0,
 			})),
 		);
 	}
@@ -298,7 +296,6 @@ const getExternalSecretRoute = createRoute({
 						rules: z.array(
 							z.object({
 								id: z.string(),
-								priority: z.number(),
 								matchType: z.string(),
 								matchValue: z.string(),
 								injectionType: z.string(),
@@ -364,7 +361,7 @@ externalSecretRoutes.openapi(getExternalSecretRoute, async (c) => {
 			hasValue: !!secret.encryptedValue,
 			rules: (secret.rules ?? []).map((r) => ({
 				id: r.id,
-				priority: r.priority,
+
 				matchType: r.matchType,
 				matchValue: r.matchValue,
 				injectionType: r.injectionType,
@@ -565,7 +562,6 @@ const addRuleRoute = createRoute({
 						injectionType: z.enum(["header", "query_param", "body_param"]),
 						injectionKey: z.string().min(1),
 						injectionFormat: z.string().optional(),
-						priority: z.number().int().optional(),
 					}),
 				},
 			},
@@ -582,7 +578,6 @@ const addRuleRoute = createRoute({
 						injectionType: z.string(),
 						injectionKey: z.string(),
 						injectionFormat: z.string().nullable(),
-						priority: z.number(),
 					}),
 				},
 			},
@@ -635,7 +630,6 @@ externalSecretRoutes.openapi(addRuleRoute, async (c) => {
 			injectionType: body.injectionType as ExternalSecretInjectionType,
 			injectionKey: body.injectionKey,
 			injectionFormat: body.injectionFormat,
-			priority: body.priority ?? 0,
 		})
 		.returning();
 
@@ -651,7 +645,6 @@ externalSecretRoutes.openapi(addRuleRoute, async (c) => {
 			injectionType: rule.injectionType,
 			injectionKey: rule.injectionKey,
 			injectionFormat: rule.injectionFormat,
-			priority: rule.priority,
 		},
 		201,
 	);
@@ -678,7 +671,6 @@ const updateRuleRoute = createRoute({
 							.optional(),
 						injectionKey: z.string().min(1).optional(),
 						injectionFormat: z.string().nullable().optional(),
-						priority: z.number().int().optional(),
 					}),
 				},
 			},
@@ -695,7 +687,6 @@ const updateRuleRoute = createRoute({
 						injectionType: z.string(),
 						injectionKey: z.string(),
 						injectionFormat: z.string().nullable(),
-						priority: z.number(),
 					}),
 				},
 			},
@@ -763,9 +754,6 @@ externalSecretRoutes.openapi(updateRuleRoute, async (c) => {
 	if (body.injectionFormat !== undefined) {
 		updates.injectionFormat = body.injectionFormat;
 	}
-	if (body.priority !== undefined) {
-		updates.priority = body.priority;
-	}
 
 	const [updated] = await db
 		.update(tables.externalSecretRule)
@@ -785,7 +773,6 @@ externalSecretRoutes.openapi(updateRuleRoute, async (c) => {
 			injectionType: updated.injectionType,
 			injectionKey: updated.injectionKey,
 			injectionFormat: updated.injectionFormat,
-			priority: updated.priority,
 		},
 		200,
 	);

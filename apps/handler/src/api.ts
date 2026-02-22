@@ -33,6 +33,12 @@ export interface FsBinding {
 	fsName: string;
 }
 
+export interface AlarmBinding {
+	bindingName: string;
+	alarmId: string;
+	alarmName: string;
+}
+
 export interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
@@ -65,6 +71,7 @@ export interface ResolvedDeployment {
 	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
 	fsBindings?: FsBinding[];
+	alarmBindings?: AlarmBinding[];
 	authBinding?: AuthBinding;
 	externalSecretBindings?: ExternalSecretBinding[];
 	ai?: boolean;

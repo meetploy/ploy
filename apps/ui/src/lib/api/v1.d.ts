@@ -9427,7 +9427,6 @@ export interface paths {
                                 bindingsCount: number;
                                 rules: {
                                     id: string;
-                                    priority: number;
                                     matchType: string;
                                     matchValue: string;
                                     injectionType: string;
@@ -9485,7 +9484,6 @@ export interface paths {
                             injectionType: "header" | "query_param" | "body_param";
                             injectionKey: string;
                             injectionFormat?: string;
-                            priority?: number;
                         }[];
                     };
                 };
@@ -9568,7 +9566,6 @@ export interface paths {
                             hasValue: boolean;
                             rules: {
                                 id: string;
-                                priority: number;
                                 matchType: string;
                                 matchValue: string;
                                 injectionType: string;
@@ -9745,7 +9742,6 @@ export interface paths {
                         injectionType: "header" | "query_param" | "body_param";
                         injectionKey: string;
                         injectionFormat?: string;
-                        priority?: number;
                     };
                 };
             };
@@ -9763,7 +9759,6 @@ export interface paths {
                             injectionType: string;
                             injectionKey: string;
                             injectionFormat: string | null;
-                            priority: number;
                         };
                     };
                 };
@@ -9878,7 +9873,6 @@ export interface paths {
                         injectionType?: "header" | "query_param" | "body_param";
                         injectionKey?: string;
                         injectionFormat?: string | null;
-                        priority?: number;
                     };
                 };
             };
@@ -9896,7 +9890,6 @@ export interface paths {
                             injectionType: string;
                             injectionKey: string;
                             injectionFormat: string | null;
-                            priority: number;
                         };
                     };
                 };
@@ -10144,7 +10137,6 @@ export interface paths {
                                 bindingsCount: number;
                                 rules: {
                                     id: string;
-                                    priority: number;
                                     matchType: string;
                                     matchValue: string;
                                     injectionType: string;
@@ -10202,7 +10194,6 @@ export interface paths {
                             injectionType: "header" | "query_param" | "body_param";
                             injectionKey: string;
                             injectionFormat?: string;
-                            priority?: number;
                         }[];
                     };
                 };
@@ -10285,7 +10276,6 @@ export interface paths {
                             hasValue: boolean;
                             rules: {
                                 id: string;
-                                priority: number;
                                 matchType: string;
                                 matchValue: string;
                                 injectionType: string;
@@ -10462,7 +10452,6 @@ export interface paths {
                         injectionType: "header" | "query_param" | "body_param";
                         injectionKey: string;
                         injectionFormat?: string;
-                        priority?: number;
                     };
                 };
             };
@@ -10480,7 +10469,6 @@ export interface paths {
                             injectionType: string;
                             injectionKey: string;
                             injectionFormat: string | null;
-                            priority: number;
                         };
                     };
                 };
@@ -10595,7 +10583,6 @@ export interface paths {
                         injectionType?: "header" | "query_param" | "body_param";
                         injectionKey?: string;
                         injectionFormat?: string | null;
-                        priority?: number;
                     };
                 };
             };
@@ -10613,7 +10600,6 @@ export interface paths {
                             injectionType: string;
                             injectionKey: string;
                             injectionFormat: string | null;
-                            priority: number;
                         };
                     };
                 };
