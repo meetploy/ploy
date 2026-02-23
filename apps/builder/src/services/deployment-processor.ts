@@ -515,6 +515,77 @@ async function performDeployment(
 			}
 		}
 
+		// Process alarm bindings from ploy.yaml
+		if (ployConfig.alarm) {
+			logger.info("Processing alarm bindings from ploy.yaml", {
+				bindings: Object.keys(ployConfig.alarm),
+			});
+
+			for (const [bindingName, alarmName] of Object.entries(ployConfig.alarm)) {
+				// Find or create the alarm in the organization
+				let alarmRecord = await db.query.alarm.findFirst({
+					where: {
+						organizationId: project.organizationId,
+						name: alarmName,
+					},
+				});
+
+				if (!alarmRecord) {
+					// Auto-create the alarm
+					const [newAlarm] = await db
+						.insert(tables.alarm)
+						.values({
+							name: alarmName,
+							organizationId: project.organizationId,
+						})
+						.returning();
+
+					alarmRecord = newAlarm;
+					logger.info("Auto-created alarm from ploy.yaml", {
+						alarmId: alarmRecord.id,
+						name: alarmName,
+						organizationId: project.organizationId,
+					});
+				}
+
+				// Find or create the binding
+				const existingBinding = await db.query.projectAlarmBinding.findFirst({
+					where: {
+						projectId,
+						bindingName,
+					},
+				});
+
+				if (!existingBinding) {
+					// Create the binding
+					await db.insert(tables.projectAlarmBinding).values({
+						projectId,
+						alarmId: alarmRecord.id,
+						bindingName,
+					});
+
+					logger.info("Created alarm binding from ploy.yaml", {
+						projectId,
+						alarmId: alarmRecord.id,
+						bindingName,
+					});
+				} else if (existingBinding.alarmId !== alarmRecord.id) {
+					// Update the binding to point to the new alarm
+					await db
+						.update(tables.projectAlarmBinding)
+						.set({ alarmId: alarmRecord.id })
+						.where(eq(tables.projectAlarmBinding.id, existingBinding.id));
+
+					logger.info("Updated alarm binding from ploy.yaml", {
+						projectId,
+						alarmId: alarmRecord.id,
+						bindingName,
+						previousAlarmId: existingBinding.alarmId,
+					});
+				}
+			}
+		}
+
 		// Process auth configuration from ploy.yaml
 		if (ployConfig.auth) {
 			const authBindingName = ployConfig.auth.binding;
