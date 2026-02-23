@@ -78,6 +78,15 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
+						alarmBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									alarmId: z.string(),
+									alarmName: z.string(),
+								}),
+							)
+							.optional(),
 						authBinding: z
 							.object({
 								bindingName: z.string(),
@@ -111,6 +120,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		stateBindings: result.stateBindings,
 		fsBindings: result.fsBindings,
 		workflowBindings: result.workflowBindings,
+		alarmBindings: result.alarmBindings,
 		authBinding: result.authBinding,
 		ai: result.ai,
 	});

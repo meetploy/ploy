@@ -58,6 +58,12 @@ export interface FileStorageBinding {
 	fsId?: string;
 }
 
+export interface AlarmBinding {
+	bindingName: string;
+	alarmName: string;
+	alarmId?: string;
+}
+
 export interface AuthBinding {
 	bindingName: string;
 	databaseId?: string;
@@ -136,6 +142,7 @@ export interface TestDatabaseConfig {
 	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	fileStorageBindings?: FileStorageBinding[];
+	alarmBindings?: AlarmBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 }
@@ -454,6 +461,37 @@ export async function setupTestDatabase(
 		}
 	}
 
+	// Set up alarm bindings if configured
+	if (config.alarmBindings && config.alarmBindings.length > 0) {
+		for (const binding of config.alarmBindings) {
+			// Create the alarm resource if it doesn't exist
+			const alarmId = `${config.organizationId}-${binding.alarmName}`;
+			await db
+				.insert(tables.alarm)
+				.values({
+					id: alarmId,
+					name: binding.alarmName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store alarmId for cleanup
+			binding.alarmId = alarmId;
+
+			// Create the project alarm binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectAlarmBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					alarmId: alarmId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
 	// Set up auth binding if configured
 	if (config.authBinding) {
 		const authDbName = config.authBinding.bindingName.toLowerCase();
@@ -628,6 +666,27 @@ export async function cleanupTestDatabase(
 					await db
 						.delete(tables.state)
 						.where(eq(tables.state.id, binding.stateId));
+				}
+			}
+		}
+
+		// Clean up alarm bindings
+		if (config.alarmBindings && config.alarmBindings.length > 0) {
+			for (const binding of config.alarmBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectAlarmBinding)
+					.where(eq(tables.projectAlarmBinding.id, bindingId));
+
+				if (binding.alarmId) {
+					// Clean up alarm entries first
+					await db
+						.delete(tables.alarmEntry)
+						.where(eq(tables.alarmEntry.alarmId, binding.alarmId));
+
+					await db
+						.delete(tables.alarm)
+						.where(eq(tables.alarm.id, binding.alarmId));
 				}
 			}
 		}
@@ -836,6 +895,18 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
+	if (ployConfig?.alarm) {
+		ctx.testConfig.alarmBindings = Object.entries(ployConfig.alarm).map(
+			([bindingName, alarmName]) => ({
+				bindingName,
+				alarmName: alarmName as string,
+			}),
+		);
+		console.log(
+			`Found alarm bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.alarmBindings)}`,
+		);
+	}
+
 	if (ployConfig?.auth) {
 		ctx.testConfig.authBinding = {
 			bindingName: ployConfig.auth.binding,
@@ -881,7 +952,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[handler]",
 	});
 
-	// Start broker service if queue, workflow, cache, state, or file storage bindings are configured
+	// Start broker service if queue, workflow, cache, state, file storage, or alarm bindings are configured
 	const hasQueueBindings =
 		ctx.testConfig.queueBindings && ctx.testConfig.queueBindings.length > 0;
 	const hasWorkflowBindings =
@@ -894,7 +965,9 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	const hasFsBindings =
 		ctx.testConfig.fileStorageBindings &&
 		ctx.testConfig.fileStorageBindings.length > 0;
-	if (hasQueueBindings || hasWorkflowBindings || hasCacheBindings || hasStateBindings || hasFsBindings) {
+	const hasAlarmBindings =
+		ctx.testConfig.alarmBindings && ctx.testConfig.alarmBindings.length > 0;
+	if (hasQueueBindings || hasWorkflowBindings || hasCacheBindings || hasStateBindings || hasFsBindings || hasAlarmBindings) {
 		console.log("Starting broker service...");
 		ctx.queueProcess = startService({
 			filter: "broker",
