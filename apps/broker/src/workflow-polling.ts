@@ -1,4 +1,4 @@
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 
 import {
 	db,
@@ -7,6 +7,10 @@ import {
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+
+// Default user-configurable timeouts (must match @meetploy/tools constants)
+const DEFAULT_WORKFLOW_TIMEOUT_S = 10 * 60; // 10 minutes
+const DEFAULT_STEP_TIMEOUT_S = 2 * 60; // 2 minutes
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
 const WORKFLOW_POLL_INTERVAL =
@@ -169,6 +173,148 @@ async function recoverStalledWorkflows(): Promise<void> {
 	}
 }
 
+async function enforceWorkflowTimeouts(): Promise<void> {
+	try {
+		// Find RUNNING workflows that have exceeded their configured timeout.
+		// Join with the workflow table to get the per-workflow timeoutS setting.
+		// Use COALESCE to fall back to the platform default if NULL.
+		const timedOutExecutions = await db
+			.select({
+				id: tables.workflowExecution.id,
+				workflowName: tables.workflowExecution.workflowName,
+				timeoutS: sql<number>`COALESCE(${tables.workflow.timeoutS}, ${DEFAULT_WORKFLOW_TIMEOUT_S})`,
+			})
+			.from(tables.workflowExecution)
+			.innerJoin(
+				tables.workflow,
+				eq(tables.workflowExecution.workflowId, tables.workflow.id),
+			)
+			.where(
+				and(
+					eq(
+						tables.workflowExecution.status,
+						WorkflowExecutionStatus.RUNNING,
+					),
+					sql`${tables.workflowExecution.startedAt} < NOW() - MAKE_INTERVAL(secs => COALESCE(${tables.workflow.timeoutS}, ${DEFAULT_WORKFLOW_TIMEOUT_S}))`,
+				),
+			)
+			.limit(10);
+
+		for (const execution of timedOutExecutions) {
+			logger.info("Workflow exceeded timeout, marking as failed", {
+				executionId: execution.id,
+				workflowName: execution.workflowName,
+				timeoutS: execution.timeoutS,
+			});
+
+			await db
+				.update(tables.workflowExecution)
+				.set({
+					status: WorkflowExecutionStatus.FAILED,
+					errorMessage: `Workflow exceeded timeout of ${execution.timeoutS}s`,
+					completedAt: new Date(),
+				})
+				.where(
+					and(
+						eq(tables.workflowExecution.id, execution.id),
+						eq(
+							tables.workflowExecution.status,
+							WorkflowExecutionStatus.RUNNING,
+						),
+					),
+				);
+		}
+	} catch (error) {
+		logger.error("Error enforcing workflow timeouts", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
+async function enforceStepTimeouts(): Promise<void> {
+	try {
+		// Find RUNNING steps that have exceeded their workflow's configured step timeout.
+		// Join through workflowExecution → workflow to get the stepTimeoutS setting.
+		const timedOutSteps = await db
+			.select({
+				stepId: tables.workflowStepExecution.id,
+				stepName: tables.workflowStepExecution.stepName,
+				executionId: tables.workflowStepExecution.workflowExecutionId,
+				stepTimeoutS: sql<number>`COALESCE(${tables.workflow.stepTimeoutS}, ${DEFAULT_STEP_TIMEOUT_S})`,
+			})
+			.from(tables.workflowStepExecution)
+			.innerJoin(
+				tables.workflowExecution,
+				eq(
+					tables.workflowStepExecution.workflowExecutionId,
+					tables.workflowExecution.id,
+				),
+			)
+			.innerJoin(
+				tables.workflow,
+				eq(tables.workflowExecution.workflowId, tables.workflow.id),
+			)
+			.where(
+				and(
+					eq(
+						tables.workflowStepExecution.status,
+						WorkflowStepExecutionStatus.RUNNING,
+					),
+					sql`${tables.workflowStepExecution.createdAt} < NOW() - MAKE_INTERVAL(secs => COALESCE(${tables.workflow.stepTimeoutS}, ${DEFAULT_STEP_TIMEOUT_S}))`,
+				),
+			)
+			.limit(10);
+
+		for (const step of timedOutSteps) {
+			logger.info("Step exceeded timeout, marking step and workflow as failed", {
+				stepId: step.stepId,
+				stepName: step.stepName,
+				executionId: step.executionId,
+				stepTimeoutS: step.stepTimeoutS,
+			});
+
+			// Mark the step as failed
+			await db
+				.update(tables.workflowStepExecution)
+				.set({
+					status: WorkflowStepExecutionStatus.FAILED,
+					errorMessage: `Step exceeded timeout of ${step.stepTimeoutS}s`,
+				})
+				.where(
+					and(
+						eq(tables.workflowStepExecution.id, step.stepId),
+						eq(
+							tables.workflowStepExecution.status,
+							WorkflowStepExecutionStatus.RUNNING,
+						),
+					),
+				);
+
+			// Mark the parent workflow execution as failed
+			await db
+				.update(tables.workflowExecution)
+				.set({
+					status: WorkflowExecutionStatus.FAILED,
+					errorMessage: `Step '${step.stepName}' exceeded timeout of ${step.stepTimeoutS}s`,
+					completedAt: new Date(),
+				})
+				.where(
+					and(
+						eq(tables.workflowExecution.id, step.executionId),
+						eq(
+							tables.workflowExecution.status,
+							WorkflowExecutionStatus.RUNNING,
+						),
+					),
+				);
+		}
+	} catch (error) {
+		logger.error("Error enforcing step timeouts", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
 async function pollWorkflowExecutions(): Promise<void> {
 	// Stop polling during shutdown
 	if (isShuttingDown) {
@@ -176,7 +322,11 @@ async function pollWorkflowExecutions(): Promise<void> {
 	}
 
 	try {
-		// Recover stalled workflows first
+		// Enforce user-configurable timeouts
+		await enforceWorkflowTimeouts();
+		await enforceStepTimeouts();
+
+		// Recover stalled workflows (emergency fallback for killed workers)
 		await recoverStalledWorkflows();
 
 		// Find pending workflow executions
