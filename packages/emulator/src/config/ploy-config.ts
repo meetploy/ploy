@@ -1,11 +1,16 @@
 import {
 	type PloyConfig,
+	type WorkflowBindingConfig,
+	type WorkflowBindingValue,
 	readPloyConfigSync,
 	getWorkerEntryPoint as sharedGetWorkerEntryPoint,
+	getWorkflowName,
+	getWorkflowStallTimeout,
 	hasBindings as sharedHasBindings,
 } from "@meetploy/tools/cli";
 
-export type { PloyConfig };
+export type { PloyConfig, WorkflowBindingConfig, WorkflowBindingValue };
+export { getWorkflowName, getWorkflowStallTimeout };
 
 export function readPloyConfig(
 	projectDir: string,

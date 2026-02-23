@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { build, type BuildOptions, type Plugin } from "esbuild";
 
+import { getWorkflowName, type PloyConfig } from "@/config/ploy-config.js";
 import { CACHE_RUNTIME_CODE } from "@/runtime/cache-runtime.js";
 import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
 import { FS_RUNTIME_CODE } from "@/runtime/fs-runtime.js";
@@ -10,8 +11,6 @@ import { QUEUE_RUNTIME_CODE } from "@/runtime/queue-runtime.js";
 import { STATE_RUNTIME_CODE } from "@/runtime/state-runtime.js";
 import { TIMER_RUNTIME_CODE } from "@/runtime/timer-runtime.js";
 import { WORKFLOW_RUNTIME_CODE } from "@/runtime/workflow-runtime.js";
-
-import type { PloyConfig } from "@/config/ploy-config.js";
 
 /**
  * Node.js built-in modules that should be marked as external.
@@ -129,7 +128,8 @@ function generateWrapperCode(
 		imports.push(
 			'import { initializeWorkflow, createStepContext, executeWorkflow } from "__ploy_workflow_runtime__";',
 		);
-		for (const [bindingName, workflowName] of Object.entries(config.workflow)) {
+		for (const [bindingName, value] of Object.entries(config.workflow)) {
+			const workflowName = getWorkflowName(value);
 			bindings.push(
 				`  ${bindingName}: initializeWorkflow("${workflowName}", "${mockServiceUrl}"),`,
 			);

@@ -1,6 +1,10 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
+import {
+	getWorkflowName,
+	getWorkflowStallTimeout,
+} from "@/config/ploy-config.js";
 import { getDataDir } from "@/utils/paths.js";
 
 import { createAuthHandlers } from "./auth-service.js";
@@ -13,6 +17,7 @@ import { createStateHandlers } from "./state-service.js";
 import { createTimerHandlers } from "./timer-service.js";
 import {
 	createWorkflowHandlers,
+	DEFAULT_WORKFLOW_STALL_TIMEOUT_S,
 	startStalledWorkflowRecovery,
 } from "./workflow-service.js";
 
@@ -69,11 +74,24 @@ export async function startMockServer(
 		app.post("/workflow/fail", workflowHandlers.failHandler);
 
 		if (options.workerUrl) {
+			// Build per-workflow stall timeouts from config
+			const perWorkflow: Record<string, number> = {};
+			for (const [, value] of Object.entries(config.workflow)) {
+				const workflowName = getWorkflowName(value);
+				const timeout = getWorkflowStallTimeout(value);
+				if (timeout !== undefined) {
+					perWorkflow[workflowName] = timeout;
+				}
+			}
+
 			stalledRecoveryInterval = startStalledWorkflowRecovery(
 				dbManager.emulatorDb,
 				options.workerUrl,
 				5000,
-				config.workflow_stall_timeout,
+				{
+					perWorkflow,
+					defaultTimeoutS: DEFAULT_WORKFLOW_STALL_TIMEOUT_S,
+				},
 			);
 		}
 	}

@@ -19,6 +19,38 @@ export interface PloyAuthConfig {
 	binding: string;
 }
 
+/**
+ * Extended workflow binding config that supports per-workflow options.
+ * A workflow binding value can be either a simple resource name string
+ * or an object with name and options.
+ */
+export interface WorkflowBindingConfig {
+	/** The workflow resource name (lowercase with underscores). */
+	name: string;
+	/** How long (in seconds) this workflow can stay RUNNING before stall recovery. */
+	stall_timeout?: number;
+}
+
+/** A workflow binding value: either a simple name or a config object. */
+export type WorkflowBindingValue = string | WorkflowBindingConfig;
+
+/**
+ * Returns the resource name for a workflow binding value.
+ */
+export function getWorkflowName(value: WorkflowBindingValue): string {
+	return typeof value === "string" ? value : value.name;
+}
+
+/**
+ * Returns the stall timeout (in seconds) for a workflow binding value,
+ * or undefined to use the default.
+ */
+export function getWorkflowStallTimeout(
+	value: WorkflowBindingValue,
+): number | undefined {
+	return typeof value === "string" ? undefined : value.stall_timeout;
+}
+
 export interface PloyConfig {
 	kind?: PloyConfigKind;
 	build?: string;
@@ -33,12 +65,7 @@ export interface PloyConfig {
 	cache?: Record<string, string>;
 	state?: Record<string, string>;
 	fs?: Record<string, string>;
-	workflow?: Record<string, string>;
-	/**
-	 * How long (in seconds) a workflow execution can stay RUNNING before
-	 * it is considered stalled and eligible for recovery. Default: 1800 (30 minutes).
-	 */
-	workflow_stall_timeout?: number;
+	workflow?: Record<string, WorkflowBindingValue>;
 	cron?: Record<string, string>;
 	timer?: Record<string, string>;
 	auth?: PloyAuthConfig;
@@ -177,6 +204,63 @@ function validateCronBindings(
 }
 
 /**
+ * Validates workflow bindings in the config.
+ * Supports both simple string values (resource name) and object values with options.
+ */
+function validateWorkflowBindings(
+	bindings: Record<string, WorkflowBindingValue> | undefined,
+	configFile: string,
+): void {
+	if (bindings === undefined) {
+		return;
+	}
+
+	for (const [bindingName, value] of Object.entries(bindings)) {
+		if (!BINDING_NAME_REGEX.test(bindingName)) {
+			throw new Error(
+				`Invalid workflow binding name '${bindingName}' in ${configFile}. ` +
+					`Binding names must be uppercase with underscores (e.g., ORDER_FLOW)`,
+			);
+		}
+
+		if (typeof value === "string") {
+			if (!RESOURCE_NAME_REGEX.test(value)) {
+				throw new Error(
+					`Invalid workflow resource name '${value}' for binding '${bindingName}' in ${configFile}. ` +
+						`Resource names must be lowercase with underscores (e.g., order_processing)`,
+				);
+			}
+		} else if (typeof value === "object" && value !== null) {
+			if (typeof value.name !== "string") {
+				throw new Error(
+					`Workflow binding '${bindingName}' in ${configFile} must have a 'name' field`,
+				);
+			}
+			if (!RESOURCE_NAME_REGEX.test(value.name)) {
+				throw new Error(
+					`Invalid workflow resource name '${value.name}' for binding '${bindingName}' in ${configFile}. ` +
+						`Resource names must be lowercase with underscores (e.g., order_processing)`,
+				);
+			}
+			if (
+				value.stall_timeout !== undefined &&
+				(typeof value.stall_timeout !== "number" ||
+					!Number.isFinite(value.stall_timeout) ||
+					value.stall_timeout <= 0)
+			) {
+				throw new Error(
+					`'stall_timeout' for workflow binding '${bindingName}' in ${configFile} must be a positive number (seconds)`,
+				);
+			}
+		} else {
+			throw new Error(
+				`Workflow binding '${bindingName}' in ${configFile} must be a string or object with 'name'`,
+			);
+		}
+	}
+}
+
+/**
  * Validates a relative path field in the config.
  */
 function validateRelativePath(
@@ -287,22 +371,9 @@ export function validatePloyConfig(
 	validateBindings(config.cache, "cache", configFile);
 	validateBindings(config.state, "state", configFile);
 	validateBindings(config.fs, "fs", configFile);
-	validateBindings(config.workflow, "workflow", configFile);
+	validateWorkflowBindings(config.workflow, configFile);
 	validateCronBindings(config.cron, configFile);
 	validateBindings(config.timer, "timer", configFile);
-
-	// Validate workflow_stall_timeout
-	if (config.workflow_stall_timeout !== undefined) {
-		if (
-			typeof config.workflow_stall_timeout !== "number" ||
-			!Number.isFinite(config.workflow_stall_timeout) ||
-			config.workflow_stall_timeout <= 0
-		) {
-			throw new Error(
-				`'workflow_stall_timeout' in ${configFile} must be a positive number (seconds)`,
-			);
-		}
-	}
 
 	// Validate boolean fields
 	if (config.ai !== undefined && typeof config.ai !== "boolean") {

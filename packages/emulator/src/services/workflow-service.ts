@@ -352,32 +352,70 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 	};
 }
 
-const DEFAULT_WORKFLOW_STALL_TIMEOUT_S = 30 * 60; // 30 minutes in seconds
+export const DEFAULT_WORKFLOW_STALL_TIMEOUT_S = 30 * 60; // 30 minutes in seconds
+
+export interface WorkflowStallTimeouts {
+	/** Per-workflow stall timeouts in seconds, keyed by workflow resource name. */
+	perWorkflow: Record<string, number>;
+	/** Default timeout used when no per-workflow timeout is configured. */
+	defaultTimeoutS: number;
+}
+
+function getStallTimeoutForWorkflow(
+	workflowName: string,
+	timeouts: WorkflowStallTimeouts,
+): number {
+	return timeouts.perWorkflow[workflowName] ?? timeouts.defaultTimeoutS;
+}
 
 export function startStalledWorkflowRecovery(
 	db: Database.Database,
 	workerUrl: string,
 	intervalMs = 5000,
-	stallTimeoutS = DEFAULT_WORKFLOW_STALL_TIMEOUT_S,
+	timeouts: WorkflowStallTimeouts = {
+		perWorkflow: {},
+		defaultTimeoutS: DEFAULT_WORKFLOW_STALL_TIMEOUT_S,
+	},
 ): NodeJS.Timeout {
 	return setInterval(
 		() =>
 			void (async () => {
 				try {
-					const stallThreshold = Math.floor(Date.now() / 1000) - stallTimeoutS;
+					// Use the minimum configured timeout as the query threshold
+					// to catch all potentially stalled executions
+					const allTimeouts = [
+						timeouts.defaultTimeoutS,
+						...Object.values(timeouts.perWorkflow),
+					];
+					const minTimeoutS = Math.min(...allTimeouts);
+					const queryThreshold = Math.floor(Date.now() / 1000) - minTimeoutS;
 
-					const stalledExecutions = db
+					const stalledCandidates = db
 						.prepare(
-							`SELECT id, workflow_name, input FROM workflow_executions
+							`SELECT id, workflow_name, input, started_at FROM workflow_executions
 					 WHERE status = 'running' AND started_at < ?`,
 						)
-						.all(stallThreshold) as Array<{
+						.all(queryThreshold) as Array<{
 						id: string;
 						workflow_name: string;
 						input: string | null;
+						started_at: number;
 					}>;
 
-					for (const execution of stalledExecutions) {
+					const now = Math.floor(Date.now() / 1000);
+
+					for (const execution of stalledCandidates) {
+						// Check per-workflow timeout
+						const timeoutS = getStallTimeoutForWorkflow(
+							execution.workflow_name,
+							timeouts,
+						);
+						const threshold = now - timeoutS;
+						if (execution.started_at >= threshold) {
+							// Not actually stalled for this workflow's timeout
+							continue;
+						}
+
 						// Parse input before resetting steps to avoid leaving
 						// the execution in an unrecoverable state on malformed payload
 						let input: unknown = null;
@@ -386,7 +424,6 @@ export function startStalledWorkflowRecovery(
 								input = JSON.parse(execution.input);
 							} catch {
 								// Mark execution as failed to prevent infinite recovery loop
-								const now = Math.floor(Date.now() / 1000);
 								db.prepare(
 									`UPDATE workflow_executions SET status = 'failed', error = 'Malformed workflow input payload', completed_at = ? WHERE id = ?`,
 								).run(now, execution.id);
@@ -414,10 +451,9 @@ export function startStalledWorkflowRecovery(
 
 							if (response.ok) {
 								// Only update started_at after successful dispatch
-								const now = Math.floor(Date.now() / 1000);
 								db.prepare(
 									`UPDATE workflow_executions SET started_at = ? WHERE id = ?`,
-								).run(now, execution.id);
+								).run(Math.floor(Date.now() / 1000), execution.id);
 							}
 						} catch {
 							// Dispatch failed - leave started_at unchanged so recovery retries sooner
