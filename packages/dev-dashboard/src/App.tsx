@@ -10,6 +10,7 @@ import {
 	Info,
 	Loader2,
 	Shield,
+	Timer,
 } from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
@@ -18,6 +19,7 @@ import { fetchConfig } from "@/lib/api";
 import { AlarmsPage } from "@/pages/AlarmsPage";
 import { AuthDatabasePage } from "@/pages/AuthDatabasePage";
 import { CachePage } from "@/pages/CachePage";
+import { CronPage } from "@/pages/CronPage";
 import { FileStoragePage } from "@/pages/FileStoragePage";
 import { StatePage } from "@/pages/StatePage";
 import { DatabasePage } from "@/pages/DatabasePage";
@@ -40,6 +42,7 @@ function Sidebar() {
 	const stateBindings = config?.state ? Object.keys(config.state) : [];
 	const fsBindings = config?.fs ? Object.keys(config.fs) : [];
 	const workflowBindings = config?.workflow ? Object.keys(config.workflow) : [];
+	const cronBindings = config?.cron ? Object.keys(config.cron) : [];
 	const alarmBindings = config?.alarm ? Object.keys(config.alarm) : [];
 
 	return (
@@ -251,6 +254,34 @@ function Sidebar() {
 							</div>
 						)}
 
+						{/* Cron Section */}
+						{cronBindings.length > 0 && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Cron
+								</h3>
+								<div className="space-y-1">
+									{cronBindings.map((binding) => {
+										const isActive = location.pathname === `/cron/${binding}`;
+										return (
+											<Link key={binding} to={`/cron/${binding}`}>
+												<Button
+													variant={isActive ? "secondary" : "ghost"}
+													className={cn(
+														"w-full justify-start",
+														isActive && "bg-muted",
+													)}
+												>
+													<Timer className="mr-2 h-4 w-4" />
+													{binding}
+												</Button>
+											</Link>
+										);
+									})}
+								</div>
+							</div>
+						)}
+
 						{/* Alarms Section */}
 						{alarmBindings.length > 0 && (
 							<div>
@@ -285,6 +316,7 @@ function Sidebar() {
 							stateBindings.length === 0 &&
 							fsBindings.length === 0 &&
 							workflowBindings.length === 0 &&
+							cronBindings.length === 0 &&
 							alarmBindings.length === 0 &&
 							!config?.auth && (
 								<div className="px-2 py-4 text-center text-sm text-muted-foreground">
@@ -337,6 +369,10 @@ function HomePage() {
 		if (workflowBindings.length > 0) {
 			return <Navigate to={`/workflows/${workflowBindings[0]}`} replace />;
 		}
+		const cronBindings = config.cron ? Object.keys(config.cron) : [];
+		if (cronBindings.length > 0) {
+			return <Navigate to={`/cron/${cronBindings[0]}`} replace />;
+		}
 		const alarmBindings = config.alarm ? Object.keys(config.alarm) : [];
 		if (alarmBindings.length > 0) {
 			return <Navigate to={`/alarms/${alarmBindings[0]}`} replace />;
@@ -372,6 +408,7 @@ export function App() {
 						<Route path="/cache/:binding" element={<CachePage />} />
 						<Route path="/state/:binding" element={<StatePage />} />
 						<Route path="/fs/:binding" element={<FileStoragePage />} />
+						<Route path="/cron/:binding" element={<CronPage />} />
 						<Route path="/alarms/:binding" element={<AlarmsPage />} />
 						<Route path="/workflows/:binding" element={<WorkflowsPage />} />
 						<Route
