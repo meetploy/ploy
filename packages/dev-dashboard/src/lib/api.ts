@@ -15,6 +15,7 @@ export interface PloyConfig {
 	state?: Record<string, string>;
 	fs?: Record<string, string>;
 	workflow?: Record<string, { name: string; className: string }>;
+	cron?: Record<string, string>;
 	alarm?: Record<string, string>;
 	auth?: PloyAuthConfig;
 }
@@ -286,6 +287,31 @@ export async function fetchAlarmExecutions(
 ): Promise<{ executions: AlarmExecution[] }> {
 	return request<{ executions: AlarmExecution[] }>(
 		`/api/alarm/${bindingName}/executions?limit=${limit}`,
+	);
+}
+
+// Cron APIs
+export interface CronExecution {
+	id: string;
+	status: string;
+	error: string | null;
+	durationMs: number | null;
+	triggeredAt: string;
+	completedAt: string | null;
+	createdAt: string;
+}
+
+export interface CronExecutionsResult {
+	cronExpression: string;
+	executions: CronExecution[];
+}
+
+export async function fetchCronExecutions(
+	bindingName: string,
+	limit: number = 20,
+): Promise<CronExecutionsResult> {
+	return request<CronExecutionsResult>(
+		`/api/cron/${bindingName}/executions?limit=${limit}`,
 	);
 }
 
