@@ -111,17 +111,23 @@ function generateEnvType(config: PloyConfig): string {
 
 	// Add file storage bindings
 	if (config.fs) {
-		imports.push("FileStorageBinding");
-		for (const bindingName of Object.keys(config.fs)) {
-			properties.push(`\t${bindingName}: FileStorageBinding;`);
+		const fsKeys = Object.keys(config.fs);
+		if (fsKeys.length > 0) {
+			imports.push("FileStorageBinding");
+			for (const bindingName of fsKeys) {
+				properties.push(`\t${bindingName}: FileStorageBinding;`);
+			}
 		}
 	}
 
 	// Add alarm bindings
 	if (config.alarm) {
-		imports.push("AlarmBinding");
-		for (const bindingName of Object.keys(config.alarm)) {
-			properties.push(`\t${bindingName}: AlarmBinding;`);
+		const alarmKeys = Object.keys(config.alarm);
+		if (alarmKeys.length > 0) {
+			imports.push("AlarmBinding");
+			for (const bindingName of alarmKeys) {
+				properties.push(`\t${bindingName}: AlarmBinding;`);
+			}
 		}
 	}
 
