@@ -11,9 +11,10 @@ import { logger } from "@meetploy/logger";
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
 const WORKFLOW_POLL_INTERVAL =
 	Number(process.env.WORKFLOW_POLL_INTERVAL) || 1000;
-// How long a workflow can stay RUNNING before we consider it stalled
+// Internal stall timeout — emergency fallback for when a worker is killed unexpectedly.
+// This is NOT user-configurable; it should be much higher than any user workflow timeout.
 const WORKFLOW_STALL_TIMEOUT_MS =
-	Number(process.env.WORKFLOW_STALL_TIMEOUT_MS) || 30 * 60 * 1000; // 30 minutes
+	Number(process.env.WORKFLOW_STALL_TIMEOUT_MS) || 100 * 60 * 1000; // 100 minutes
 
 // Track in-flight executions for graceful shutdown
 const inFlightExecutions = new Set<string>();

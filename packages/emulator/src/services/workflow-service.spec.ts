@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
 	createWorkflowHandlers,
 	startStalledWorkflowRecovery,
+	startWorkflowTimeoutEnforcement,
 } from "./workflow-service.js";
 
 const SCHEMA = `
@@ -305,9 +306,9 @@ describe("stalled workflow recovery", () => {
 		const fetchSpy = vi.fn().mockResolvedValue(new Response("ok"));
 		vi.stubGlobal("fetch", fetchSpy);
 
-		// Insert a workflow that started 45 minutes ago (well past the 30-min default timeout)
+		// Insert a workflow that started 110 minutes ago (past the 100-min default stall timeout)
 		const executionId = randomUUID();
-		const fortyFiveMinutesAgo = Math.floor(Date.now() / 1000) - 2700;
+		const oneHundredTenMinutesAgo = Math.floor(Date.now() / 1000) - 110 * 60;
 		db.prepare(
 			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
 			 VALUES (?, ?, 'running', ?, ?, ?)`,
@@ -315,15 +316,15 @@ describe("stalled workflow recovery", () => {
 			executionId,
 			"stalled_workflow",
 			JSON.stringify({ data: 1 }),
-			fortyFiveMinutesAgo,
-			fortyFiveMinutesAgo,
+			oneHundredTenMinutesAgo,
+			oneHundredTenMinutesAgo,
 		);
 
 		// Insert a running step that should be reset
 		db.prepare(
 			`INSERT INTO workflow_steps (execution_id, step_name, step_index, status, created_at)
 			 VALUES (?, ?, ?, 'running', ?)`,
-		).run(executionId, "stuck_step", 0, fortyFiveMinutesAgo);
+		).run(executionId, "stuck_step", 0, oneHundredTenMinutesAgo);
 
 		const interval = startStalledWorkflowRecovery(
 			db,
@@ -347,7 +348,7 @@ describe("stalled workflow recovery", () => {
 		const execution = db
 			.prepare(`SELECT started_at FROM workflow_executions WHERE id = ?`)
 			.get(executionId) as { started_at: number };
-		expect(execution.started_at).toBeGreaterThan(fortyFiveMinutesAgo);
+		expect(execution.started_at).toBeGreaterThan(oneHundredTenMinutesAgo);
 
 		// fetch should have been called to re-dispatch the workflow
 		expect(fetchSpy).toHaveBeenCalledWith(
@@ -367,7 +368,7 @@ describe("stalled workflow recovery", () => {
 		const fetchSpy = vi.fn().mockResolvedValue(new Response("ok"));
 		vi.stubGlobal("fetch", fetchSpy);
 
-		// Insert a workflow that started 1 minute ago (within the 30-min default timeout)
+		// Insert a workflow that started 1 minute ago (within the 100-min default stall timeout)
 		const executionId = randomUUID();
 		const oneMinuteAgo = Math.floor(Date.now() / 1000) - 60;
 		db.prepare(
@@ -399,7 +400,7 @@ describe("stalled workflow recovery", () => {
 		const fetchSpy = vi.fn().mockResolvedValue(new Response("ok"));
 		vi.stubGlobal("fetch", fetchSpy);
 
-		const fortyFiveMinutesAgo = Math.floor(Date.now() / 1000) - 2700;
+		const oneHundredTenMinutesAgo = Math.floor(Date.now() / 1000) - 110 * 60;
 
 		// Insert a completed workflow (old enough to be past stall threshold)
 		db.prepare(
@@ -408,8 +409,8 @@ describe("stalled workflow recovery", () => {
 		).run(
 			randomUUID(),
 			"done_workflow",
-			fortyFiveMinutesAgo,
-			fortyFiveMinutesAgo,
+			oneHundredTenMinutesAgo,
+			oneHundredTenMinutesAgo,
 		);
 
 		// Insert a failed workflow (old enough to be past stall threshold)
@@ -419,8 +420,8 @@ describe("stalled workflow recovery", () => {
 		).run(
 			randomUUID(),
 			"failed_workflow",
-			fortyFiveMinutesAgo,
-			fortyFiveMinutesAgo,
+			oneHundredTenMinutesAgo,
+			oneHundredTenMinutesAgo,
 		);
 
 		const interval = startStalledWorkflowRecovery(
@@ -435,5 +436,224 @@ describe("stalled workflow recovery", () => {
 
 		// fetch should NOT have been called
 		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+
+	test("uses custom stall timeout when provided", async () => {
+		const fetchSpy = vi.fn().mockResolvedValue(new Response("ok"));
+		vi.stubGlobal("fetch", fetchSpy);
+
+		// Insert a workflow that started 10 minutes ago
+		const executionId = randomUUID();
+		const tenMinutesAgo = Math.floor(Date.now() / 1000) - 600;
+		db.prepare(
+			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
+			 VALUES (?, ?, 'running', null, ?, ?)`,
+		).run(executionId, "test_workflow", tenMinutesAgo, tenMinutesAgo);
+
+		// Use a 5-minute stall timeout — should recover
+		const interval = startStalledWorkflowRecovery(
+			db,
+			"http://localhost:9999",
+			100,
+			300, // 5 minutes
+		);
+
+		await vi.advanceTimersByTimeAsync(200);
+		clearInterval(interval);
+
+		expect(fetchSpy).toHaveBeenCalled();
+	});
+});
+
+describe("workflow timeout enforcement", () => {
+	let db: Database.Database;
+
+	beforeEach(() => {
+		db = new Database(":memory:");
+		db.exec(SCHEMA);
+		vi.useFakeTimers();
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		db.close();
+	});
+
+	test("marks workflow as failed when it exceeds the configured timeout", async () => {
+		// Insert a workflow that started 15 minutes ago
+		const executionId = randomUUID();
+		const fifteenMinutesAgo = Math.floor(Date.now() / 1000) - 15 * 60;
+		db.prepare(
+			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
+			 VALUES (?, ?, 'running', null, ?, ?)`,
+		).run(executionId, "slow_workflow", fifteenMinutesAgo, fifteenMinutesAgo);
+
+		// Default workflow timeout is 10 minutes — this should be timed out
+		const interval = startWorkflowTimeoutEnforcement(db, 100, {
+			perWorkflow: {},
+			perWorkflowStep: {},
+			defaultTimeoutS: 600, // 10 minutes
+			defaultStepTimeoutS: 120, // 2 minutes
+		});
+
+		await vi.advanceTimersByTimeAsync(200);
+		clearInterval(interval);
+
+		const execution = db
+			.prepare(`SELECT status, error FROM workflow_executions WHERE id = ?`)
+			.get(executionId) as { status: string; error: string | null };
+		expect(execution.status).toBe("failed");
+		expect(execution.error).toContain("exceeded timeout");
+	});
+
+	test("does not time out workflow that is within its timeout", async () => {
+		// Insert a workflow that started 5 minutes ago
+		const executionId = randomUUID();
+		const fiveMinutesAgo = Math.floor(Date.now() / 1000) - 5 * 60;
+		db.prepare(
+			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
+			 VALUES (?, ?, 'running', null, ?, ?)`,
+		).run(executionId, "fast_workflow", fiveMinutesAgo, fiveMinutesAgo);
+
+		// Default workflow timeout is 10 minutes — 5 minutes should be fine
+		const interval = startWorkflowTimeoutEnforcement(db, 100, {
+			perWorkflow: {},
+			perWorkflowStep: {},
+			defaultTimeoutS: 600,
+			defaultStepTimeoutS: 120,
+		});
+
+		await vi.advanceTimersByTimeAsync(200);
+		clearInterval(interval);
+
+		const execution = db
+			.prepare(`SELECT status FROM workflow_executions WHERE id = ?`)
+			.get(executionId) as { status: string };
+		expect(execution.status).toBe("running");
+	});
+
+	test("respects per-workflow timeout configuration", async () => {
+		// Insert two workflows — one with a custom short timeout, one with default
+		const shortTimeoutId = randomUUID();
+		const defaultTimeoutId = randomUUID();
+		const sevenMinutesAgo = Math.floor(Date.now() / 1000) - 7 * 60;
+
+		db.prepare(
+			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
+			 VALUES (?, ?, 'running', null, ?, ?)`,
+		).run(shortTimeoutId, "quick_workflow", sevenMinutesAgo, sevenMinutesAgo);
+
+		db.prepare(
+			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
+			 VALUES (?, ?, 'running', null, ?, ?)`,
+		).run(
+			defaultTimeoutId,
+			"normal_workflow",
+			sevenMinutesAgo,
+			sevenMinutesAgo,
+		);
+
+		const interval = startWorkflowTimeoutEnforcement(db, 100, {
+			perWorkflow: { quick_workflow: 300 }, // 5 min timeout for quick_workflow
+			perWorkflowStep: {},
+			defaultTimeoutS: 600, // 10 min default
+			defaultStepTimeoutS: 120,
+		});
+
+		await vi.advanceTimersByTimeAsync(200);
+		clearInterval(interval);
+
+		// quick_workflow should be timed out (7 min > 5 min)
+		const shortExec = db
+			.prepare(`SELECT status FROM workflow_executions WHERE id = ?`)
+			.get(shortTimeoutId) as { status: string };
+		expect(shortExec.status).toBe("failed");
+
+		// normal_workflow should still be running (7 min < 10 min)
+		const defaultExec = db
+			.prepare(`SELECT status FROM workflow_executions WHERE id = ?`)
+			.get(defaultTimeoutId) as { status: string };
+		expect(defaultExec.status).toBe("running");
+	});
+
+	test("marks step and workflow as failed when step exceeds timeout", async () => {
+		const executionId = randomUUID();
+		const now = Math.floor(Date.now() / 1000);
+		const fiveMinutesAgo = now - 5 * 60;
+
+		db.prepare(
+			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
+			 VALUES (?, ?, 'running', null, ?, ?)`,
+		).run(executionId, "step_timeout_wf", fiveMinutesAgo, fiveMinutesAgo);
+
+		// Insert a step that has been running for 5 minutes (past 2 min default step timeout)
+		db.prepare(
+			`INSERT INTO workflow_steps (execution_id, step_name, step_index, status, created_at)
+			 VALUES (?, ?, ?, 'running', ?)`,
+		).run(executionId, "slow_step", 0, fiveMinutesAgo);
+
+		const interval = startWorkflowTimeoutEnforcement(db, 100, {
+			perWorkflow: {},
+			perWorkflowStep: {},
+			defaultTimeoutS: 600,
+			defaultStepTimeoutS: 120, // 2 minutes
+		});
+
+		await vi.advanceTimersByTimeAsync(200);
+		clearInterval(interval);
+
+		// The step should be failed
+		const step = db
+			.prepare(
+				`SELECT status, error FROM workflow_steps WHERE execution_id = ? AND step_name = ?`,
+			)
+			.get(executionId, "slow_step") as {
+			status: string;
+			error: string | null;
+		};
+		expect(step.status).toBe("failed");
+		expect(step.error).toContain("exceeded timeout");
+
+		// The workflow should also be failed
+		const execution = db
+			.prepare(`SELECT status, error FROM workflow_executions WHERE id = ?`)
+			.get(executionId) as { status: string; error: string | null };
+		expect(execution.status).toBe("failed");
+		expect(execution.error).toContain("slow_step");
+	});
+
+	test("does not time out step that is within its timeout", async () => {
+		const executionId = randomUUID();
+		const now = Math.floor(Date.now() / 1000);
+		const oneMinuteAgo = now - 60;
+
+		db.prepare(
+			`INSERT INTO workflow_executions (id, workflow_name, status, input, started_at, created_at)
+			 VALUES (?, ?, 'running', null, ?, ?)`,
+		).run(executionId, "step_ok_wf", oneMinuteAgo, oneMinuteAgo);
+
+		// Insert a step that has been running for 1 minute (within 2 min default step timeout)
+		db.prepare(
+			`INSERT INTO workflow_steps (execution_id, step_name, step_index, status, created_at)
+			 VALUES (?, ?, ?, 'running', ?)`,
+		).run(executionId, "quick_step", 0, oneMinuteAgo);
+
+		const interval = startWorkflowTimeoutEnforcement(db, 100, {
+			perWorkflow: {},
+			perWorkflowStep: {},
+			defaultTimeoutS: 600,
+			defaultStepTimeoutS: 120,
+		});
+
+		await vi.advanceTimersByTimeAsync(200);
+		clearInterval(interval);
+
+		// Step should still be running
+		const step = db
+			.prepare(
+				`SELECT status FROM workflow_steps WHERE execution_id = ? AND step_name = ?`,
+			)
+			.get(executionId, "quick_step") as { status: string };
+		expect(step.status).toBe("running");
 	});
 });

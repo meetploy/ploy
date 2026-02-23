@@ -6,6 +6,7 @@ import {
 	readAndValidatePloyConfig,
 	getCompatibilityFlags,
 	getCompatibilityDate,
+	getWorkflowName,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,
 } from "@meetploy/tools";
@@ -14,6 +15,7 @@ export type { PloyConfig, PloyConfigKind };
 export {
 	getCompatibilityFlags,
 	getCompatibilityDate,
+	getWorkflowName,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,
 };

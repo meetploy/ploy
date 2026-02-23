@@ -352,48 +352,152 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 	};
 }
 
-export const DEFAULT_WORKFLOW_STALL_TIMEOUT_S = 30 * 60; // 30 minutes in seconds
+/**
+ * Internal stall timeout — emergency fallback for when a worker is killed unexpectedly.
+ * This is NOT user-configurable; it is set via the WORKFLOW_STALL_TIMEOUT_S environment
+ * variable. It should be much higher than any user-configurable workflow timeout.
+ */
+export const DEFAULT_STALL_TIMEOUT_S = 100 * 60; // 100 minutes
 
-export interface WorkflowStallTimeouts {
-	/** Per-workflow stall timeouts in seconds, keyed by workflow resource name. */
+/** Per-workflow user-configurable timeouts. */
+export interface WorkflowTimeouts {
+	/** Per-workflow execution timeout in seconds, keyed by workflow resource name. */
 	perWorkflow: Record<string, number>;
-	/** Default timeout used when no per-workflow timeout is configured. */
+	/** Per-workflow step timeout in seconds, keyed by workflow resource name. */
+	perWorkflowStep: Record<string, number>;
+	/** Default workflow execution timeout. */
 	defaultTimeoutS: number;
+	/** Default step timeout. */
+	defaultStepTimeoutS: number;
 }
 
-function getStallTimeoutForWorkflow(
-	workflowName: string,
-	timeouts: WorkflowStallTimeouts,
-): number {
-	return timeouts.perWorkflow[workflowName] ?? timeouts.defaultTimeoutS;
+export function startWorkflowTimeoutEnforcement(
+	db: Database.Database,
+	intervalMs = 5000,
+	timeouts: WorkflowTimeouts,
+): NodeJS.Timeout {
+	return setInterval(
+		() =>
+			void (async () => {
+				try {
+					const now = Math.floor(Date.now() / 1000);
+
+					// --- Enforce per-workflow execution timeouts ---
+					// Use the minimum configured timeout as the query threshold
+					const allTimeouts = [
+						timeouts.defaultTimeoutS,
+						...Object.values(timeouts.perWorkflow),
+					];
+					const minTimeoutS = Math.min(...allTimeouts);
+					const queryThreshold = now - minTimeoutS;
+
+					const timedOutCandidates = db
+						.prepare(
+							`SELECT id, workflow_name, started_at FROM workflow_executions
+							 WHERE status = 'running' AND started_at < ?`,
+						)
+						.all(queryThreshold) as Array<{
+						id: string;
+						workflow_name: string;
+						started_at: number;
+					}>;
+
+					for (const execution of timedOutCandidates) {
+						const timeoutS =
+							timeouts.perWorkflow[execution.workflow_name] ??
+							timeouts.defaultTimeoutS;
+						const threshold = now - timeoutS;
+						if (execution.started_at >= threshold) {
+							continue;
+						}
+
+						// Workflow exceeded its configured timeout — mark as failed
+						db.prepare(
+							`UPDATE workflow_executions
+							 SET status = 'failed', error = ?, completed_at = ?
+							 WHERE id = ? AND status = 'running'`,
+						).run(
+							`Workflow exceeded timeout of ${timeoutS}s`,
+							now,
+							execution.id,
+						);
+					}
+
+					// --- Enforce per-step timeouts ---
+					const allStepTimeouts = [
+						timeouts.defaultStepTimeoutS,
+						...Object.values(timeouts.perWorkflowStep),
+					];
+					const minStepTimeoutS = Math.min(...allStepTimeouts);
+					const stepQueryThreshold = now - minStepTimeoutS;
+
+					const timedOutSteps = db
+						.prepare(
+							`SELECT ws.id, ws.execution_id, ws.step_name, ws.step_index, ws.created_at, we.workflow_name
+							 FROM workflow_steps ws
+							 JOIN workflow_executions we ON we.id = ws.execution_id
+							 WHERE ws.status = 'running' AND ws.created_at < ?`,
+						)
+						.all(stepQueryThreshold) as Array<{
+						id: number;
+						execution_id: string;
+						step_name: string;
+						step_index: number;
+						created_at: number;
+						workflow_name: string;
+					}>;
+
+					for (const step of timedOutSteps) {
+						const stepTimeoutS =
+							timeouts.perWorkflowStep[step.workflow_name] ??
+							timeouts.defaultStepTimeoutS;
+						const stepThreshold = now - stepTimeoutS;
+						if (step.created_at >= stepThreshold) {
+							continue;
+						}
+
+						// Step exceeded its configured timeout — mark step and workflow as failed
+						db.prepare(
+							`UPDATE workflow_steps
+							 SET status = 'failed', error = ?
+							 WHERE id = ? AND status = 'running'`,
+						).run(`Step exceeded timeout of ${stepTimeoutS}s`, step.id);
+
+						db.prepare(
+							`UPDATE workflow_executions
+							 SET status = 'failed', error = ?, completed_at = ?
+							 WHERE id = ? AND status = 'running'`,
+						).run(
+							`Step '${step.step_name}' exceeded timeout of ${stepTimeoutS}s`,
+							now,
+							step.execution_id,
+						);
+					}
+				} catch {
+					// Ignore errors in timeout enforcement polling
+				}
+			})(),
+		intervalMs,
+	);
 }
 
 export function startStalledWorkflowRecovery(
 	db: Database.Database,
 	workerUrl: string,
 	intervalMs = 5000,
-	timeouts: WorkflowStallTimeouts = {
-		perWorkflow: {},
-		defaultTimeoutS: DEFAULT_WORKFLOW_STALL_TIMEOUT_S,
-	},
+	stallTimeoutS: number = DEFAULT_STALL_TIMEOUT_S,
 ): NodeJS.Timeout {
 	return setInterval(
 		() =>
 			void (async () => {
 				try {
-					// Use the minimum configured timeout as the query threshold
-					// to catch all potentially stalled executions
-					const allTimeouts = [
-						timeouts.defaultTimeoutS,
-						...Object.values(timeouts.perWorkflow),
-					];
-					const minTimeoutS = Math.min(...allTimeouts);
-					const queryThreshold = Math.floor(Date.now() / 1000) - minTimeoutS;
+					const now = Math.floor(Date.now() / 1000);
+					const queryThreshold = now - stallTimeoutS;
 
-					const stalledCandidates = db
+					const stalledExecutions = db
 						.prepare(
 							`SELECT id, workflow_name, input, started_at FROM workflow_executions
-					 WHERE status = 'running' AND started_at < ?`,
+							 WHERE status = 'running' AND started_at < ?`,
 						)
 						.all(queryThreshold) as Array<{
 						id: string;
@@ -402,20 +506,7 @@ export function startStalledWorkflowRecovery(
 						started_at: number;
 					}>;
 
-					const now = Math.floor(Date.now() / 1000);
-
-					for (const execution of stalledCandidates) {
-						// Check per-workflow timeout
-						const timeoutS = getStallTimeoutForWorkflow(
-							execution.workflow_name,
-							timeouts,
-						);
-						const threshold = now - timeoutS;
-						if (execution.started_at >= threshold) {
-							// Not actually stalled for this workflow's timeout
-							continue;
-						}
-
+					for (const execution of stalledExecutions) {
 						// Parse input before resetting steps to avoid leaving
 						// the execution in an unrecoverable state on malformed payload
 						let input: unknown = null;
@@ -434,7 +525,7 @@ export function startStalledWorkflowRecovery(
 						// Reset any RUNNING steps back to pending so they can re-execute
 						db.prepare(
 							`UPDATE workflow_steps SET status = 'pending', error = NULL
-					 WHERE execution_id = ? AND status = 'running'`,
+							 WHERE execution_id = ? AND status = 'running'`,
 						).run(execution.id);
 
 						try {

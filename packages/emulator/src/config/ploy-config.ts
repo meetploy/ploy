@@ -5,12 +5,21 @@ import {
 	readPloyConfigSync,
 	getWorkerEntryPoint as sharedGetWorkerEntryPoint,
 	getWorkflowName,
-	getWorkflowStallTimeout,
+	getWorkflowTimeout,
+	getWorkflowStepTimeout,
+	DEFAULT_WORKFLOW_TIMEOUT_S,
+	DEFAULT_STEP_TIMEOUT_S,
 	hasBindings as sharedHasBindings,
 } from "@meetploy/tools/cli";
 
 export type { PloyConfig, WorkflowBindingConfig, WorkflowBindingValue };
-export { getWorkflowName, getWorkflowStallTimeout };
+export {
+	getWorkflowName,
+	getWorkflowTimeout,
+	getWorkflowStepTimeout,
+	DEFAULT_WORKFLOW_TIMEOUT_S,
+	DEFAULT_STEP_TIMEOUT_S,
+};
 
 export function readPloyConfig(
 	projectDir: string,

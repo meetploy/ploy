@@ -32,7 +32,7 @@ import {
 	releaseLock,
 	runningDeployments,
 } from "./lock-manager.js";
-import { mapKindToProjectKind } from "./ploy-config.js";
+import { getWorkflowName, mapKindToProjectKind } from "./ploy-config.js";
 import { uploadToS3 } from "./upload.js";
 
 import type { Semaphore } from "./lock-manager.js";
@@ -461,9 +461,11 @@ async function performDeployment(
 				bindings: Object.keys(ployConfig.workflow),
 			});
 
-			for (const [bindingName, workflowName] of Object.entries(
+			for (const [bindingName, workflowValue] of Object.entries(
 				ployConfig.workflow,
 			)) {
+				const workflowName = getWorkflowName(workflowValue);
+
 				// Find or create the workflow in the organization
 				let workflow = await db.query.workflow.findFirst({
 					where: {

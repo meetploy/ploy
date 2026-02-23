@@ -19,6 +19,15 @@ export interface PloyAuthConfig {
 	binding: string;
 }
 
+/** Maximum user-configurable workflow timeout: 60 minutes. */
+export const MAX_WORKFLOW_TIMEOUT_S = 60 * 60;
+
+/** Default user-configurable workflow timeout: 10 minutes. */
+export const DEFAULT_WORKFLOW_TIMEOUT_S = 10 * 60;
+
+/** Default user-configurable step timeout: 2 minutes. */
+export const DEFAULT_STEP_TIMEOUT_S = 2 * 60;
+
 /**
  * Extended workflow binding config that supports per-workflow options.
  * A workflow binding value can be either a simple resource name string
@@ -27,8 +36,10 @@ export interface PloyAuthConfig {
 export interface WorkflowBindingConfig {
 	/** The workflow resource name (lowercase with underscores). */
 	name: string;
-	/** How long (in seconds) this workflow can stay RUNNING before stall recovery. */
-	stall_timeout?: number;
+	/** Maximum execution time for this workflow in seconds (default: 600, max: 3600). */
+	timeout?: number;
+	/** Maximum execution time for each step in seconds (default: 120). */
+	step_timeout?: number;
 }
 
 /** A workflow binding value: either a simple name or a config object. */
@@ -42,13 +53,23 @@ export function getWorkflowName(value: WorkflowBindingValue): string {
 }
 
 /**
- * Returns the stall timeout (in seconds) for a workflow binding value,
+ * Returns the workflow timeout (in seconds) for a workflow binding value,
  * or undefined to use the default.
  */
-export function getWorkflowStallTimeout(
+export function getWorkflowTimeout(
 	value: WorkflowBindingValue,
 ): number | undefined {
-	return typeof value === "string" ? undefined : value.stall_timeout;
+	return typeof value === "string" ? undefined : value.timeout;
+}
+
+/**
+ * Returns the step timeout (in seconds) for a workflow binding value,
+ * or undefined to use the default.
+ */
+export function getWorkflowStepTimeout(
+	value: WorkflowBindingValue,
+): number | undefined {
+	return typeof value === "string" ? undefined : value.step_timeout;
 }
 
 export interface PloyConfig {
@@ -243,13 +264,31 @@ function validateWorkflowBindings(
 				);
 			}
 			if (
-				value.stall_timeout !== undefined &&
-				(typeof value.stall_timeout !== "number" ||
-					!Number.isFinite(value.stall_timeout) ||
-					value.stall_timeout <= 0)
+				value.timeout !== undefined &&
+				(typeof value.timeout !== "number" ||
+					!Number.isFinite(value.timeout) ||
+					value.timeout <= 0)
 			) {
 				throw new Error(
-					`'stall_timeout' for workflow binding '${bindingName}' in ${configFile} must be a positive number (seconds)`,
+					`'timeout' for workflow binding '${bindingName}' in ${configFile} must be a positive number (seconds)`,
+				);
+			}
+			if (
+				value.timeout !== undefined &&
+				value.timeout > MAX_WORKFLOW_TIMEOUT_S
+			) {
+				throw new Error(
+					`'timeout' for workflow binding '${bindingName}' in ${configFile} exceeds maximum of ${MAX_WORKFLOW_TIMEOUT_S} seconds (60 minutes)`,
+				);
+			}
+			if (
+				value.step_timeout !== undefined &&
+				(typeof value.step_timeout !== "number" ||
+					!Number.isFinite(value.step_timeout) ||
+					value.step_timeout <= 0)
+			) {
+				throw new Error(
+					`'step_timeout' for workflow binding '${bindingName}' in ${configFile} must be a positive number (seconds)`,
 				);
 			}
 		} else {

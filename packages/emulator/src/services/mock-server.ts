@@ -2,8 +2,11 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
 import {
+	DEFAULT_STEP_TIMEOUT_S,
+	DEFAULT_WORKFLOW_TIMEOUT_S,
 	getWorkflowName,
-	getWorkflowStallTimeout,
+	getWorkflowStepTimeout,
+	getWorkflowTimeout,
 } from "@/config/ploy-config.js";
 import { getDataDir } from "@/utils/paths.js";
 
@@ -17,8 +20,9 @@ import { createStateHandlers } from "./state-service.js";
 import { createTimerHandlers } from "./timer-service.js";
 import {
 	createWorkflowHandlers,
-	DEFAULT_WORKFLOW_STALL_TIMEOUT_S,
+	DEFAULT_STALL_TIMEOUT_S,
 	startStalledWorkflowRecovery,
+	startWorkflowTimeoutEnforcement,
 } from "./workflow-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
@@ -59,6 +63,7 @@ export async function startMockServer(
 	}
 
 	let stalledRecoveryInterval: NodeJS.Timeout | undefined;
+	let timeoutEnforcementInterval: NodeJS.Timeout | undefined;
 	if (config.workflow) {
 		const workflowHandlers = createWorkflowHandlers(
 			dbManager.emulatorDb,
@@ -73,25 +78,40 @@ export async function startMockServer(
 		app.post("/workflow/complete", workflowHandlers.completeHandler);
 		app.post("/workflow/fail", workflowHandlers.failHandler);
 
-		if (options.workerUrl) {
-			// Build per-workflow stall timeouts from config
-			const perWorkflow: Record<string, number> = {};
-			for (const [, value] of Object.entries(config.workflow)) {
-				const workflowName = getWorkflowName(value);
-				const timeout = getWorkflowStallTimeout(value);
-				if (timeout !== undefined) {
-					perWorkflow[workflowName] = timeout;
-				}
+		// Build per-workflow user-configurable timeouts from config
+		const perWorkflow: Record<string, number> = {};
+		const perWorkflowStep: Record<string, number> = {};
+		for (const [, value] of Object.entries(config.workflow)) {
+			const workflowName = getWorkflowName(value);
+			const timeout = getWorkflowTimeout(value);
+			const stepTimeout = getWorkflowStepTimeout(value);
+			if (timeout !== undefined) {
+				perWorkflow[workflowName] = timeout;
 			}
+			if (stepTimeout !== undefined) {
+				perWorkflowStep[workflowName] = stepTimeout;
+			}
+		}
 
+		// Enforce user-configurable workflow and step timeouts
+		timeoutEnforcementInterval = startWorkflowTimeoutEnforcement(
+			dbManager.emulatorDb,
+			5000,
+			{
+				perWorkflow,
+				perWorkflowStep,
+				defaultTimeoutS: DEFAULT_WORKFLOW_TIMEOUT_S,
+				defaultStepTimeoutS: DEFAULT_STEP_TIMEOUT_S,
+			},
+		);
+
+		if (options.workerUrl) {
+			// Internal stall recovery — emergency fallback for killed workers
 			stalledRecoveryInterval = startStalledWorkflowRecovery(
 				dbManager.emulatorDb,
 				options.workerUrl,
 				5000,
-				{
-					perWorkflow,
-					defaultTimeoutS: DEFAULT_WORKFLOW_STALL_TIMEOUT_S,
-				},
+				DEFAULT_STALL_TIMEOUT_S,
 			);
 		}
 	}
@@ -156,6 +176,9 @@ export async function startMockServer(
 						new Promise<void>((res) => {
 							if (stalledRecoveryInterval) {
 								clearInterval(stalledRecoveryInterval);
+							}
+							if (timeoutEnforcementInterval) {
+								clearInterval(timeoutEnforcementInterval);
 							}
 							server.close(() => {
 								res();
