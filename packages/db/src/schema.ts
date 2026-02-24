@@ -1648,22 +1648,22 @@ export const projectAnalyticsHourly = pgTable(
 );
 
 // ============================================
-// Alarms
+// Timers
 // ============================================
 
-export enum AlarmEntryStatus {
+export enum TimerEntryStatus {
 	PENDING = "pending",
 	FIRED = "fired",
 	CANCELLED = "cancelled",
 }
 
-export const alarmEntryStatusEnum = pgEnum(
-	"alarm_entry_status",
-	enumToPgEnum(AlarmEntryStatus),
+export const timerEntryStatusEnum = pgEnum(
+	"timer_entry_status",
+	enumToPgEnum(TimerEntryStatus),
 );
 
-export const alarm = pgTable(
-	"alarm",
+export const timer = pgTable(
+	"timer",
 	{
 		id: text().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
@@ -1677,13 +1677,13 @@ export const alarm = pgTable(
 			.references(() => organization.id, { onDelete: "cascade" }),
 	},
 	(table) => [
-		index("alarm_organization_id_idx").on(table.organizationId),
-		index("alarm_org_name_idx").on(table.organizationId, table.name),
+		index("timer_organization_id_idx").on(table.organizationId),
+		index("timer_org_name_idx").on(table.organizationId, table.name),
 	],
 );
 
-export const projectAlarmBinding = pgTable(
-	"project_alarm_binding",
+export const projectTimerBinding = pgTable(
+	"project_timer_binding",
 	{
 		id: text().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
@@ -1694,28 +1694,28 @@ export const projectAlarmBinding = pgTable(
 		projectId: text()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		alarmId: text()
+		timerId: text()
 			.notNull()
-			.references(() => alarm.id, { onDelete: "cascade" }),
+			.references(() => timer.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
 	},
 	(table) => [
-		index("project_alarm_binding_project_id_idx").on(table.projectId),
-		index("project_alarm_binding_alarm_id_idx").on(table.alarmId),
-		index("project_alarm_binding_project_binding_idx").on(
+		index("project_timer_binding_project_id_idx").on(table.projectId),
+		index("project_timer_binding_timer_id_idx").on(table.timerId),
+		index("project_timer_binding_project_binding_idx").on(
 			table.projectId,
 			table.bindingName,
 		),
 	],
 );
 
-export const alarmEntry = pgTable(
-	"alarm_entry",
+export const timerEntry = pgTable(
+	"timer_entry",
 	{
 		id: text().notNull(),
-		alarmId: text()
+		timerId: text()
 			.notNull()
-			.references(() => alarm.id, { onDelete: "cascade" }),
+			.references(() => timer.id, { onDelete: "cascade" }),
 		organizationId: text()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
@@ -1723,12 +1723,12 @@ export const alarmEntry = pgTable(
 		scheduledTime: timestamp().notNull(),
 		payload: jsonb(),
 		intervalMs: integer(),
-		status: alarmEntryStatusEnum().notNull().default(AlarmEntryStatus.PENDING),
+		status: timerEntryStatusEnum().notNull().default(TimerEntryStatus.PENDING),
 		createdAt: timestamp().notNull().defaultNow(),
 	},
 	(table) => [
-		primaryKey({ columns: [table.alarmId, table.id] }),
-		index("alarm_entry_status_time_idx").on(table.status, table.scheduledTime),
-		index("alarm_entry_alarm_id_idx").on(table.alarmId),
+		primaryKey({ columns: [table.timerId, table.id] }),
+		index("timer_entry_status_time_idx").on(table.status, table.scheduledTime),
+		index("timer_entry_timer_id_idx").on(table.timerId),
 	],
 );

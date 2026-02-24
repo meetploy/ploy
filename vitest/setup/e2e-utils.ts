@@ -58,6 +58,12 @@ export interface FileStorageBinding {
 	fsId?: string;
 }
 
+export interface TimerBinding {
+	bindingName: string;
+	timerName: string;
+	timerId?: string;
+}
+
 export interface AuthBinding {
 	bindingName: string;
 	databaseId?: string;
@@ -136,6 +142,7 @@ export interface TestDatabaseConfig {
 	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	fileStorageBindings?: FileStorageBinding[];
+	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 }
@@ -454,6 +461,37 @@ export async function setupTestDatabase(
 		}
 	}
 
+	// Set up timer bindings if configured
+	if (config.timerBindings && config.timerBindings.length > 0) {
+		for (const binding of config.timerBindings) {
+			// Create the timer resource if it doesn't exist
+			const timerId = `${config.organizationId}-${binding.timerName}`;
+			await db
+				.insert(tables.timer)
+				.values({
+					id: timerId,
+					name: binding.timerName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store timerId for cleanup
+			binding.timerId = timerId;
+
+			// Create the project timer binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectTimerBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					timerId: timerId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
 	// Set up auth binding if configured
 	if (config.authBinding) {
 		const authDbName = config.authBinding.bindingName.toLowerCase();
@@ -628,6 +666,27 @@ export async function cleanupTestDatabase(
 					await db
 						.delete(tables.state)
 						.where(eq(tables.state.id, binding.stateId));
+				}
+			}
+		}
+
+		// Clean up timer bindings
+		if (config.timerBindings && config.timerBindings.length > 0) {
+			for (const binding of config.timerBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectTimerBinding)
+					.where(eq(tables.projectTimerBinding.id, bindingId));
+
+				if (binding.timerId) {
+					// Clean up timer entries first
+					await db
+						.delete(tables.timerEntry)
+						.where(eq(tables.timerEntry.timerId, binding.timerId));
+
+					await db
+						.delete(tables.timer)
+						.where(eq(tables.timer.id, binding.timerId));
 				}
 			}
 		}
@@ -836,6 +895,18 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
+	if (ployConfig?.timer) {
+		ctx.testConfig.timerBindings = Object.entries(ployConfig.timer).map(
+			([bindingName, timerName]) => ({
+				bindingName,
+				timerName: timerName as string,
+			}),
+		);
+		console.log(
+			`Found timer bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.timerBindings)}`,
+		);
+	}
+
 	if (ployConfig?.auth) {
 		ctx.testConfig.authBinding = {
 			bindingName: ployConfig.auth.binding,
@@ -881,7 +952,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[handler]",
 	});
 
-	// Start broker service if queue, workflow, cache, state, or file storage bindings are configured
+	// Start broker service if queue, workflow, cache, state, file storage, or timer bindings are configured
 	const hasQueueBindings =
 		ctx.testConfig.queueBindings && ctx.testConfig.queueBindings.length > 0;
 	const hasWorkflowBindings =
@@ -894,7 +965,9 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	const hasFsBindings =
 		ctx.testConfig.fileStorageBindings &&
 		ctx.testConfig.fileStorageBindings.length > 0;
-	if (hasQueueBindings || hasWorkflowBindings || hasCacheBindings || hasStateBindings || hasFsBindings) {
+	const hasTimerBindings =
+		ctx.testConfig.timerBindings && ctx.testConfig.timerBindings.length > 0;
+	if (hasQueueBindings || hasWorkflowBindings || hasCacheBindings || hasStateBindings || hasFsBindings || hasTimerBindings) {
 		console.log("Starting broker service...");
 		ctx.queueProcess = startService({
 			filter: "broker",

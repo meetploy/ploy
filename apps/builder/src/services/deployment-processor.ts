@@ -515,6 +515,77 @@ async function performDeployment(
 			}
 		}
 
+		// Process timer bindings from ploy.yaml
+		if (ployConfig.timer) {
+			logger.info("Processing timer bindings from ploy.yaml", {
+				bindings: Object.keys(ployConfig.timer),
+			});
+
+			for (const [bindingName, timerName] of Object.entries(ployConfig.timer)) {
+				// Find or create the timer in the organization
+				let timerRecord = await db.query.timer.findFirst({
+					where: {
+						organizationId: project.organizationId,
+						name: timerName,
+					},
+				});
+
+				if (!timerRecord) {
+					// Auto-create the timer
+					const [newTimer] = await db
+						.insert(tables.timer)
+						.values({
+							name: timerName,
+							organizationId: project.organizationId,
+						})
+						.returning();
+
+					timerRecord = newTimer;
+					logger.info("Auto-created timer from ploy.yaml", {
+						timerId: timerRecord.id,
+						name: timerName,
+						organizationId: project.organizationId,
+					});
+				}
+
+				// Find or create the binding
+				const existingBinding = await db.query.projectTimerBinding.findFirst({
+					where: {
+						projectId,
+						bindingName,
+					},
+				});
+
+				if (!existingBinding) {
+					// Create the binding
+					await db.insert(tables.projectTimerBinding).values({
+						projectId,
+						timerId: timerRecord.id,
+						bindingName,
+					});
+
+					logger.info("Created timer binding from ploy.yaml", {
+						projectId,
+						timerId: timerRecord.id,
+						bindingName,
+					});
+				} else if (existingBinding.timerId !== timerRecord.id) {
+					// Update the binding to point to the new timer
+					await db
+						.update(tables.projectTimerBinding)
+						.set({ timerId: timerRecord.id })
+						.where(eq(tables.projectTimerBinding.id, existingBinding.id));
+
+					logger.info("Updated timer binding from ploy.yaml", {
+						projectId,
+						timerId: timerRecord.id,
+						bindingName,
+						previousTimerId: existingBinding.timerId,
+					});
+				}
+			}
+		}
+
 		// Process auth configuration from ploy.yaml
 		if (ployConfig.auth) {
 			const authBindingName = ployConfig.auth.binding;

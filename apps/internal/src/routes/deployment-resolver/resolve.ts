@@ -78,6 +78,15 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
+						timerBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									timerId: z.string(),
+									timerName: z.string(),
+								}),
+							)
+							.optional(),
 						authBinding: z
 							.object({
 								bindingName: z.string(),
@@ -111,6 +120,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		stateBindings: result.stateBindings,
 		fsBindings: result.fsBindings,
 		workflowBindings: result.workflowBindings,
+		timerBindings: result.timerBindings,
 		authBinding: result.authBinding,
 		ai: result.ai,
 	});

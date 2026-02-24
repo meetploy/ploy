@@ -3,9 +3,9 @@ import { Hono } from "hono";
 
 import { logger } from "@meetploy/logger";
 
-import { startAlarmPolling } from "./alarm-polling.js";
+import { startTimerPolling } from "./timer-polling.js";
 import { startQueuePolling } from "./queue-polling.js";
-import { alarmRoutes } from "./routes/alarm.js";
+import { timerRoutes } from "./routes/timer.js";
 import { cacheRoutes } from "./routes/cache.js";
 import { stateRoutes } from "./routes/state.js";
 import { fsRoutes } from "./routes/fs.js";
@@ -24,12 +24,12 @@ app.route("/state", stateRoutes);
 app.route("/fs", fsRoutes);
 app.route("/queue", queueRoutes);
 app.route("/workflow", workflowRoutes);
-app.route("/alarm", alarmRoutes);
+app.route("/timer", timerRoutes);
 
 // Start background polling
 startWorkflowPolling();
 startQueuePolling();
-startAlarmPolling();
+startTimerPolling();
 
 const port = Number(process.env.PORT) || 4005;
 logger.info("Broker service starting", { port });

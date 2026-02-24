@@ -1,9 +1,9 @@
-import type Database from "better-sqlite3";
+import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
-export interface AlarmEntry {
+export interface TimerEntry {
 	id: string;
-	alarm_name: string;
+	timer_name: string;
 	scheduled_time: number;
 	payload: string | null;
 	interval_ms: number | null;
@@ -11,27 +11,27 @@ export interface AlarmEntry {
 	created_at: number;
 }
 
-export function createAlarmHandlers(db: Database.Database) {
+export function createTimerHandlers(db: SqliteDatabase) {
 	const setHandler = async (c: Context) => {
 		try {
 			const body: {
-				alarmName: string;
+				timerName: string;
 				id: string;
 				scheduledTime: number;
 				payload?: unknown;
 				intervalMs?: number;
 			} = await c.req.json();
-			const { alarmName, id, scheduledTime, payload, intervalMs } = body;
+			const { timerName, id, scheduledTime, payload, intervalMs } = body;
 
 			const now = Math.floor(Date.now() / 1000);
 			const scheduledTimeSec = Math.floor(scheduledTime / 1000);
 
 			db.prepare(
-				`INSERT OR REPLACE INTO alarm_entries (id, alarm_name, scheduled_time, payload, interval_ms, status, created_at)
+				`INSERT OR REPLACE INTO timer_entries (id, timer_name, scheduled_time, payload, interval_ms, status, created_at)
 				 VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
 			).run(
 				id,
-				alarmName,
+				timerName,
 				scheduledTimeSec,
 				payload !== undefined ? JSON.stringify(payload) : null,
 				intervalMs ?? null,
@@ -47,15 +47,15 @@ export function createAlarmHandlers(db: Database.Database) {
 
 	const getHandler = async (c: Context) => {
 		try {
-			const body: { alarmName: string; id: string } = await c.req.json();
-			const { alarmName, id } = body;
+			const body: { timerName: string; id: string } = await c.req.json();
+			const { timerName, id } = body;
 
 			const row = db
 				.prepare(
-					`SELECT id, scheduled_time, payload, interval_ms FROM alarm_entries
-					 WHERE alarm_name = ? AND id = ? AND status = 'pending'`,
+					`SELECT id, scheduled_time, payload, interval_ms FROM timer_entries
+					 WHERE timer_name = ? AND id = ? AND status = 'pending'`,
 				)
-				.get(alarmName, id) as
+				.get(timerName, id) as
 				| {
 						id: string;
 						scheduled_time: number;
@@ -65,11 +65,11 @@ export function createAlarmHandlers(db: Database.Database) {
 				| undefined;
 
 			if (!row) {
-				return c.json({ alarm: null });
+				return c.json({ timer: null });
 			}
 
 			return c.json({
-				alarm: {
+				timer: {
 					id: row.id,
 					scheduledTime: row.scheduled_time * 1000,
 					payload: row.payload ? JSON.parse(row.payload) : undefined,
@@ -84,12 +84,12 @@ export function createAlarmHandlers(db: Database.Database) {
 
 	const deleteHandler = async (c: Context) => {
 		try {
-			const body: { alarmName: string; id: string } = await c.req.json();
-			const { alarmName, id } = body;
+			const body: { timerName: string; id: string } = await c.req.json();
+			const { timerName, id } = body;
 
 			db.prepare(
-				`DELETE FROM alarm_entries WHERE alarm_name = ? AND id = ?`,
-			).run(alarmName, id);
+				`DELETE FROM timer_entries WHERE timer_name = ? AND id = ?`,
+			).run(timerName, id);
 
 			return c.json({ success: true });
 		} catch (err) {
@@ -105,31 +105,31 @@ export function createAlarmHandlers(db: Database.Database) {
 	};
 }
 
-export interface AlarmProcessor {
+export interface TimerProcessor {
 	start: () => void;
 	stop: () => void;
 }
 
-export function createAlarmProcessor(
-	db: Database.Database,
+export function createTimerProcessor(
+	db: SqliteDatabase,
 	workerUrl: string,
-): AlarmProcessor {
+): TimerProcessor {
 	let interval: ReturnType<typeof setInterval> | null = null;
 
-	async function processAlarms(): Promise<void> {
+	async function processTimers(): Promise<void> {
 		const now = Math.floor(Date.now() / 1000);
 
 		const rows = db
 			.prepare(
-				`SELECT id, alarm_name, scheduled_time, payload, interval_ms
-				 FROM alarm_entries
+				`SELECT id, timer_name, scheduled_time, payload, interval_ms
+				 FROM timer_entries
 				 WHERE status = 'pending' AND scheduled_time <= ?
 				 ORDER BY scheduled_time ASC
 				 LIMIT 50`,
 			)
 			.all(now) as Array<{
 			id: string;
-			alarm_name: string;
+			timer_name: string;
 			scheduled_time: number;
 			payload: string | null;
 			interval_ms: number | null;
@@ -142,10 +142,10 @@ export function createAlarmProcessor(
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
-						"X-Ploy-Alarm-Fire": "true",
-						"X-Ploy-Alarm-Id": row.id,
-						"X-Ploy-Alarm-Name": row.alarm_name,
-						"X-Ploy-Alarm-Time": String(row.scheduled_time * 1000),
+						"X-Ploy-Timer-Fire": "true",
+						"X-Ploy-Timer-Id": row.id,
+						"X-Ploy-Timer-Name": row.timer_name,
+						"X-Ploy-Timer-Time": String(row.scheduled_time * 1000),
 					},
 					body: JSON.stringify({
 						scheduledTime: row.scheduled_time * 1000,
@@ -158,30 +158,30 @@ export function createAlarmProcessor(
 
 				if (response.ok) {
 					if (row.interval_ms) {
-						// Recurring alarm: reschedule at next interval
+						// Recurring timer: reschedule at next interval
 						const nextTimeSec =
 							row.scheduled_time + Math.floor(row.interval_ms / 1000);
 						db.prepare(
-							`UPDATE alarm_entries SET scheduled_time = ? WHERE id = ? AND alarm_name = ?`,
-						).run(nextTimeSec, row.id, row.alarm_name);
+							`UPDATE timer_entries SET scheduled_time = ? WHERE id = ? AND timer_name = ?`,
+						).run(nextTimeSec, row.id, row.timer_name);
 					} else {
-						// One-shot alarm: mark as fired
+						// One-shot timer: mark as fired
 						db.prepare(
-							`UPDATE alarm_entries SET status = 'fired' WHERE id = ? AND alarm_name = ?`,
-						).run(row.id, row.alarm_name);
+							`UPDATE timer_entries SET status = 'fired' WHERE id = ? AND timer_name = ?`,
+						).run(row.id, row.timer_name);
 					}
 
 					db.prepare(
-						`INSERT INTO alarm_executions (alarm_id, alarm_name, scheduled_time, status, duration_ms, created_at)
+						`INSERT INTO timer_executions (timer_id, timer_name, scheduled_time, status, duration_ms, created_at)
 						 VALUES (?, ?, ?, 'completed', ?, ?)`,
-					).run(row.id, row.alarm_name, row.scheduled_time, durationMs, now);
+					).run(row.id, row.timer_name, row.scheduled_time, durationMs, now);
 				} else {
 					db.prepare(
-						`INSERT INTO alarm_executions (alarm_id, alarm_name, scheduled_time, status, error, duration_ms, created_at)
+						`INSERT INTO timer_executions (timer_id, timer_name, scheduled_time, status, error, duration_ms, created_at)
 						 VALUES (?, ?, ?, 'failed', ?, ?, ?)`,
 					).run(
 						row.id,
-						row.alarm_name,
+						row.timer_name,
 						row.scheduled_time,
 						`HTTP ${String(response.status)}`,
 						durationMs,
@@ -190,19 +190,19 @@ export function createAlarmProcessor(
 
 					// Retry with backoff: push scheduled_time forward by 5 seconds
 					db.prepare(
-						`UPDATE alarm_entries SET scheduled_time = ? WHERE id = ? AND alarm_name = ?`,
-					).run(now + 5, row.id, row.alarm_name);
+						`UPDATE timer_entries SET scheduled_time = ? WHERE id = ? AND timer_name = ?`,
+					).run(now + 5, row.id, row.timer_name);
 				}
 			} catch (err) {
 				const durationMs = Date.now() - startTime;
 				const errorMessage = err instanceof Error ? err.message : String(err);
 
 				db.prepare(
-					`INSERT INTO alarm_executions (alarm_id, alarm_name, scheduled_time, status, error, duration_ms, created_at)
+					`INSERT INTO timer_executions (timer_id, timer_name, scheduled_time, status, error, duration_ms, created_at)
 					 VALUES (?, ?, ?, 'failed', ?, ?, ?)`,
 				).run(
 					row.id,
-					row.alarm_name,
+					row.timer_name,
 					row.scheduled_time,
 					errorMessage,
 					durationMs,
@@ -210,8 +210,8 @@ export function createAlarmProcessor(
 				);
 
 				db.prepare(
-					`UPDATE alarm_entries SET scheduled_time = ? WHERE id = ? AND alarm_name = ?`,
-				).run(now + 5, row.id, row.alarm_name);
+					`UPDATE timer_entries SET scheduled_time = ? WHERE id = ? AND timer_name = ?`,
+				).run(now + 5, row.id, row.timer_name);
 			}
 		}
 	}
@@ -222,7 +222,7 @@ export function createAlarmProcessor(
 				return;
 			}
 			interval = setInterval(() => {
-				processAlarms().catch(() => {});
+				processTimers().catch(() => {});
 			}, 1000);
 		},
 		stop() {

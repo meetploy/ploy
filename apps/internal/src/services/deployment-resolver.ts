@@ -46,6 +46,12 @@ interface FsBinding {
 	fsName: string;
 }
 
+interface TimerBinding {
+	bindingName: string;
+	timerId: string;
+	timerName: string;
+}
+
 interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
@@ -169,6 +175,23 @@ async function getFsBindings(projectId: string): Promise<FsBinding[]> {
 	}));
 }
 
+async function getTimerBindings(projectId: string): Promise<TimerBinding[]> {
+	const bindings = await db.query.projectTimerBinding.findMany({
+		where: {
+			projectId,
+		},
+		with: {
+			timer: true,
+		},
+	});
+
+	return bindings.map((b) => ({
+		bindingName: b.bindingName,
+		timerId: b.timerId,
+		timerName: b.timer?.name ?? "",
+	}));
+}
+
 async function getAuthBinding(projectId: string): Promise<AuthBinding | null> {
 	const binding = await db.query.projectAuthBinding.findFirst({
 		where: {
@@ -199,6 +222,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 	stateBindings?: StateBinding[];
 	fsBindings?: FsBinding[];
 	workflowBindings?: WorkflowBinding[];
+	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 } | null> {
 	// Parse the hostname to find the org domain and subdomain
@@ -288,6 +312,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 		const cacheBindings = await getCacheBindings(project.id);
 		const stateBindings = await getStateBindings(project.id);
 		const fsBindings = await getFsBindings(project.id);
+		const timerBindings = await getTimerBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		logger.debug("Resolved via organization domain", {
@@ -312,6 +337,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 			fsBindings: fsBindings.length > 0 ? fsBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
 			authBinding: authBinding ?? undefined,
 		};
 	}
@@ -372,6 +398,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	stateBindings?: StateBinding[];
 	fsBindings?: FsBinding[];
 	workflowBindings?: WorkflowBinding[];
+	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 }> {
@@ -444,6 +471,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const cacheBindings = await getCacheBindings(project.id);
 		const stateBindings = await getStateBindings(project.id);
 		const fsBindings = await getFsBindings(project.id);
+		const timerBindings = await getTimerBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		return {
@@ -461,6 +489,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			fsBindings: fsBindings.length > 0 ? fsBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
 			authBinding: authBinding ?? undefined,
 			ai: project.ai || undefined,
 		};
@@ -527,6 +556,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const cacheBindings = await getCacheBindings(project.id);
 		const stateBindings = await getStateBindings(project.id);
 		const fsBindings = await getFsBindings(project.id);
+		const timerBindings = await getTimerBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		return {
@@ -543,6 +573,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			fsBindings: fsBindings.length > 0 ? fsBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
 			authBinding: authBinding ?? undefined,
 			ai: project.ai || undefined,
 		};
@@ -591,6 +622,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const cacheBindings = await getCacheBindings(project.id);
 		const stateBindings = await getStateBindings(project.id);
 		const fsBindings = await getFsBindings(project.id);
+		const timerBindings = await getTimerBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		return {
@@ -607,6 +639,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			fsBindings: fsBindings.length > 0 ? fsBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
 			authBinding: authBinding ?? undefined,
 			ai: project.ai || undefined,
 		};
@@ -660,6 +693,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const cacheBindings = await getCacheBindings(project.id);
 		const stateBindings = await getStateBindings(project.id);
 		const fsBindings = await getFsBindings(project.id);
+		const timerBindings = await getTimerBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
 		return {
@@ -676,6 +710,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			fsBindings: fsBindings.length > 0 ? fsBindings : undefined,
 			workflowBindings:
 				workflowBindings.length > 0 ? workflowBindings : undefined,
+			timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
 			authBinding: authBinding ?? undefined,
 			ai: project.ai || undefined,
 		};
@@ -695,6 +730,7 @@ export async function resolveDeployment(url: string): Promise<{
 	stateBindings?: StateBinding[];
 	fsBindings?: FsBinding[];
 	workflowBindings?: WorkflowBinding[];
+	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 }> {

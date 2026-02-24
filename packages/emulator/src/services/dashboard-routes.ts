@@ -69,7 +69,7 @@ export function createDashboardRoutes(
 			fs: config.fs,
 			workflow: config.workflow,
 			cron: config.cron,
-			alarm: config.alarm,
+			timer: config.timer,
 			auth: config.auth,
 		});
 	});
@@ -1031,15 +1031,15 @@ export function createDashboardRoutes(
 		}
 	});
 
-	// Alarm API routes
-	app.get("/api/alarm/:binding/entries", (c) => {
+	// Timer API routes
+	app.get("/api/timer/:binding/entries", (c) => {
 		const binding = c.req.param("binding");
-		const alarmName = config.alarm?.[binding];
+		const timerName = config.timer?.[binding];
 		const limit = parseInt(c.req.query("limit") ?? "20", 10);
 		const offset = parseInt(c.req.query("offset") ?? "0", 10);
 
-		if (!alarmName) {
-			return c.json({ error: "Alarm binding not found" }, 404);
+		if (!timerName) {
+			return c.json({ error: "Timer binding not found" }, 404);
 		}
 
 		try {
@@ -1048,20 +1048,20 @@ export function createDashboardRoutes(
 			const total = (
 				db
 					.prepare(
-						`SELECT COUNT(*) as count FROM alarm_entries WHERE alarm_name = ?`,
+						`SELECT COUNT(*) as count FROM timer_entries WHERE timer_name = ?`,
 					)
-					.get(alarmName) as { count: number }
+					.get(timerName) as { count: number }
 			).count;
 
 			const entries = db
 				.prepare(
 					`SELECT id, scheduled_time, payload, interval_ms, status, created_at
-					 FROM alarm_entries
-					 WHERE alarm_name = ?
+					 FROM timer_entries
+					 WHERE timer_name = ?
 					 ORDER BY scheduled_time DESC
 					 LIMIT ? OFFSET ?`,
 				)
-				.all(alarmName, limit, offset) as Array<{
+				.all(timerName, limit, offset) as Array<{
 				id: string;
 				scheduled_time: number;
 				payload: string | null;
@@ -1091,12 +1091,12 @@ export function createDashboardRoutes(
 		}
 	});
 
-	app.get("/api/alarm/:binding/metrics", (c) => {
+	app.get("/api/timer/:binding/metrics", (c) => {
 		const binding = c.req.param("binding");
-		const alarmName = config.alarm?.[binding];
+		const timerName = config.timer?.[binding];
 
-		if (!alarmName) {
-			return c.json({ error: "Alarm binding not found" }, 404);
+		if (!timerName) {
+			return c.json({ error: "Timer binding not found" }, 404);
 		}
 
 		try {
@@ -1107,11 +1107,11 @@ export function createDashboardRoutes(
 			const statusCounts = db
 				.prepare(
 					`SELECT status, COUNT(*) as count
-					 FROM alarm_entries
-					 WHERE alarm_name = ?
+					 FROM timer_entries
+					 WHERE timer_name = ?
 					 GROUP BY status`,
 				)
-				.all(alarmName) as Array<{ status: string; count: number }>;
+				.all(timerName) as Array<{ status: string; count: number }>;
 
 			for (const row of statusCounts) {
 				if (row.status === "pending") {
@@ -1130,13 +1130,13 @@ export function createDashboardRoutes(
 		}
 	});
 
-	app.get("/api/alarm/:binding/executions", (c) => {
+	app.get("/api/timer/:binding/executions", (c) => {
 		const binding = c.req.param("binding");
-		const alarmName = config.alarm?.[binding];
+		const timerName = config.timer?.[binding];
 		const limit = parseInt(c.req.query("limit") ?? "20", 10);
 
-		if (!alarmName) {
-			return c.json({ error: "Alarm binding not found" }, 404);
+		if (!timerName) {
+			return c.json({ error: "Timer binding not found" }, 404);
 		}
 
 		try {
@@ -1144,15 +1144,15 @@ export function createDashboardRoutes(
 
 			const executions = db
 				.prepare(
-					`SELECT id, alarm_id, scheduled_time, status, error, duration_ms, created_at
-					 FROM alarm_executions
-					 WHERE alarm_name = ?
+					`SELECT id, timer_id, scheduled_time, status, error, duration_ms, created_at
+					 FROM timer_executions
+					 WHERE timer_name = ?
 					 ORDER BY created_at DESC
 					 LIMIT ?`,
 				)
-				.all(alarmName, limit) as Array<{
+				.all(timerName, limit) as Array<{
 				id: number;
-				alarm_id: string;
+				timer_id: string;
 				scheduled_time: number;
 				status: string;
 				error: string | null;
@@ -1163,7 +1163,7 @@ export function createDashboardRoutes(
 			return c.json({
 				executions: executions.map((e) => ({
 					id: e.id,
-					alarmId: e.alarm_id,
+					timerId: e.timer_id,
 					scheduledTime: new Date(e.scheduled_time * 1000).toISOString(),
 					status: e.status.toUpperCase(),
 					error: e.error,

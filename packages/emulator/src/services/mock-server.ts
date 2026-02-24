@@ -3,7 +3,6 @@ import { Hono } from "hono";
 
 import { getDataDir } from "@/utils/paths.js";
 
-import { createAlarmHandlers } from "./alarm-service.js";
 import { createAuthHandlers } from "./auth-service.js";
 import { createCacheHandlers } from "./cache-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
@@ -11,6 +10,7 @@ import { createDbHandler } from "./db-service.js";
 import { createFsHandlers } from "./fs-service.js";
 import { createQueueHandlers } from "./queue-service.js";
 import { createStateHandlers } from "./state-service.js";
+import { createTimerHandlers } from "./timer-service.js";
 import { createWorkflowHandlers } from "./workflow-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
@@ -88,11 +88,11 @@ export async function startMockServer(
 		app.post("/fs/list", fsHandlers.listHandler);
 	}
 
-	if (config.alarm) {
-		const alarmHandlers = createAlarmHandlers(dbManager.emulatorDb);
-		app.post("/alarm/set", alarmHandlers.setHandler);
-		app.post("/alarm/get", alarmHandlers.getHandler);
-		app.post("/alarm/delete", alarmHandlers.deleteHandler);
+	if (config.timer) {
+		const timerHandlers = createTimerHandlers(dbManager.emulatorDb);
+		app.post("/timer/set", timerHandlers.setHandler);
+		app.post("/timer/get", timerHandlers.getHandler);
+		app.post("/timer/delete", timerHandlers.deleteHandler);
 	}
 
 	if (config.auth) {
