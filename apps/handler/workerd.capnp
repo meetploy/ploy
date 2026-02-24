@@ -36,6 +36,11 @@ const config :Workerd.Config = (
       external = (
         http = ()
       )
+    ),
+    (name = "cacheKv",
+      external = (
+        http = ()
+      )
     )
   ],
   sockets = [ ( name = "http", address = "*:8080", http = (), service = "main" ) ],
@@ -70,6 +75,7 @@ const worker :Workerd.Worker = (
     (name = "d1", service = "d1"),
     (name = "primary", service = "primary"),
     (name = "broker", service = "broker"),
+    (name = "cacheKv", service = "cacheKv"),
     (name = "tail", service = "log"),
     (name = "memoryCache", memoryCache = (
       id = "deployment-cache",

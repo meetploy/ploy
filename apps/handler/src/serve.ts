@@ -13,7 +13,6 @@ import { DB_RUNTIME_CODE_PRODUCTION } from "@meetploy/shared";
 
 import type {
 	TimerBinding,
-	CacheBinding,
 	DatabaseBinding,
 	FsBinding,
 	QueueBinding,
@@ -261,48 +260,6 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 }
 `;
 
-// Cache runtime code - provides get/set/delete via broker
-const CACHE_RUNTIME_CODE = `
-export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) {
-	return {
-		async get(key) {
-			const response = await fetch(serviceUrl + "cache/get", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ cacheId, cacheName, organizationId, key }),
-			});
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache get failed: " + errorText);
-			}
-			const result = await response.json();
-			return result.value ?? null;
-		},
-		async set(key, value, opts) {
-			const response = await fetch(serviceUrl + "cache/set", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ cacheId, cacheName, organizationId, key, value, ttl: opts.ttl }),
-			});
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache set failed: " + errorText);
-			}
-		},
-		async delete(key) {
-			const response = await fetch(serviceUrl + "cache/delete", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ cacheId, cacheName, organizationId, key }),
-			});
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache delete failed: " + errorText);
-			}
-		},
-	};
-}`;
-
 // State runtime code - provides get/set/delete via broker (durable KV, no TTL)
 const STATE_RUNTIME_CODE = `
 export function initializeState(stateId, stateName, organizationId, serviceUrl) {
@@ -500,6 +457,7 @@ interface Env {
 	internet: Fetcher;
 	db: Fetcher;
 	broker: Fetcher;
+	cacheKv: Fetcher;
 	primary: Fetcher;
 	tail: any;
 	memoryCache: {
@@ -531,6 +489,11 @@ interface WorkerConfig {
 	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
 	env: Record<string, unknown>;
 	globalOutbound: Fetcher;
+	kvBindings?: Array<{
+		name: string;
+		service: Fetcher;
+		additionalHeaders?: Array<{ name: string; value: string }>;
+	}>;
 }
 
 interface Worker {
@@ -573,7 +536,6 @@ interface WrapperConfig {
 	organizationId: string;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
-	cacheBindings: CacheBinding[];
 	stateBindings: StateBinding[];
 	fsBindings: FsBinding[];
 	workflowBindings: WorkflowBinding[];
@@ -624,20 +586,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 		}
 	}
 
-	// Cache bindings
-	if (config.cacheBindings.length > 0) {
-		imports.push(
-			'import { initializeCache } from "./__ploy_runtime/cache-runtime.js";',
-		);
-		for (const b of config.cacheBindings) {
-			initializations.push(
-				`const __PLOY_CACHE_${b.bindingName} = initializeCache("${b.cacheId}", "${b.cacheName}", "${config.organizationId}", "http://broker/");`,
-			);
-			envInjections.push(
-				`env.${b.bindingName} = __PLOY_CACHE_${b.bindingName};`,
-			);
-		}
-	}
+	// Cache bindings are now handled natively via kvBindings (not JS injection)
 
 	// State bindings
 	if (config.stateBindings.length > 0) {
@@ -1156,7 +1105,6 @@ export default {
 			const shouldInjectBindings =
 				shouldInjectDB ||
 				hasQueueBindings ||
-				hasCacheBindings ||
 				hasStateBindings ||
 				hasFsBindings ||
 				hasWorkflowBindings ||
@@ -1188,11 +1136,6 @@ export default {
 				if (hasQueueBindings) {
 					modules["__ploy_runtime/queue-runtime.js"] = {
 						js: QUEUE_RUNTIME_CODE,
-					};
-				}
-				if (hasCacheBindings) {
-					modules["__ploy_runtime/cache-runtime.js"] = {
-						js: CACHE_RUNTIME_CODE,
 					};
 				}
 				if (hasStateBindings) {
@@ -1228,7 +1171,6 @@ export default {
 					organizationId: deployment.organizationId,
 					databaseBindings: shouldInjectDB ? databaseBindings : [],
 					queueBindings,
-					cacheBindings,
 					stateBindings,
 					fsBindings,
 					workflowBindings,
@@ -1278,6 +1220,23 @@ export default {
 				globalOutbound: env.outbound,
 
 				tails: [env.tail],
+
+				// Native KV namespace bindings for cache
+				...(hasCacheBindings
+					? {
+							kvBindings: cacheBindings.map((b) => ({
+								name: b.bindingName,
+								service: env.cacheKv,
+								additionalHeaders: [
+									{
+										name: "X-Ploy-Org-Id",
+										value: deployment.organizationId,
+									},
+									{ name: "X-Ploy-Cache-Name", value: b.cacheName },
+								],
+							})),
+						}
+					: {}),
 			};
 		});
 

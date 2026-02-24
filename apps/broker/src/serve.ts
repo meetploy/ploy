@@ -7,6 +7,7 @@ import { startTimerPolling } from "./timer-polling.js";
 import { startQueuePolling } from "./queue-polling.js";
 import { timerRoutes } from "./routes/timer.js";
 import { cacheRoutes } from "./routes/cache.js";
+import { cacheKvRoutes } from "./routes/cache-kv.js";
 import { stateRoutes } from "./routes/state.js";
 import { fsRoutes } from "./routes/fs.js";
 import { queueRoutes } from "./routes/queue.js";
@@ -37,4 +38,17 @@ logger.info("Broker service starting", { port });
 serve({
 	port,
 	fetch: app.fetch,
+});
+
+// KV wire protocol server for native workerd KvNamespace bindings.
+// Runs on a separate port since KV requests arrive at the root path.
+const kvApp = new Hono();
+kvApp.route("/", cacheKvRoutes);
+
+const kvPort = Number(process.env.CACHE_KV_PORT) || 4006;
+logger.info("Broker cache-kv service starting", { port: kvPort });
+
+serve({
+	port: kvPort,
+	fetch: kvApp.fetch,
 });
