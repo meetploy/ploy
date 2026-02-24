@@ -1370,9 +1370,6 @@ importers:
       '@hono/node-server':
         specifier: ^1.13.0
         version: 1.19.9(hono@4.9.7)
-      better-sqlite3:
-        specifier: ^11.8.1
-        version: 11.10.0
       chokidar:
         specifier: ^4.0.0
         version: 4.0.3
@@ -1401,9 +1398,6 @@ importers:
       '@meetploy/tools':
         specifier: workspace:*
         version: link:../tools
-      '@types/better-sqlite3':
-        specifier: ^7.6.12
-        version: 7.6.13
       api:
         specifier: workspace:*
         version: link:../../apps/api
@@ -1529,9 +1523,6 @@ importers:
       '@meetploy/types':
         specifier: workspace:*
         version: link:../types
-      better-sqlite3:
-        specifier: ^11.8.1
-        version: 11.10.0
       chokidar:
         specifier: ^4.0.0
         version: 4.0.3
@@ -1548,9 +1539,6 @@ importers:
       '@meetploy/dev-dashboard':
         specifier: workspace:*
         version: link:../dev-dashboard
-      '@types/better-sqlite3':
-        specifier: ^7.6.12
-        version: 7.6.13
 
   packages/instrumentation:
     dependencies:

@@ -1,4 +1,4 @@
-import type Database from "better-sqlite3";
+import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
 export interface DBRequest {
@@ -21,7 +21,7 @@ export interface DBResult<T = unknown> {
 }
 
 export function createDbHandler(
-	getDatabase: (bindingName: string) => Database.Database,
+	getDatabase: (bindingName: string) => SqliteDatabase,
 ) {
 	return async (c: Context) => {
 		const startTime = Date.now();
@@ -126,7 +126,7 @@ export function createDbHandler(
 			}
 
 			if (method === "dump") {
-				const buffer = db.serialize();
+				const buffer = await db.dumpToBuffer();
 				return new Response(new Uint8Array(buffer), {
 					headers: {
 						"Content-Type": "application/octet-stream",

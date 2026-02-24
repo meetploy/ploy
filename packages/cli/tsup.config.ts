@@ -15,7 +15,7 @@ export default defineConfig({
 		dev: "src/dev.ts",
 	},
 	format: ["esm"],
-	target: "node20",
+	target: "node22",
 	platform: "node",
 	dts: true,
 	clean: true,
@@ -32,7 +32,6 @@ export default defineConfig({
 	// Keep external: native modules and large dependencies
 	external: [
 		// Native modules
-		"better-sqlite3",
 		"workerd",
 		// Large dependencies that should remain as npm dependencies
 		"hono",
@@ -46,13 +45,31 @@ export default defineConfig({
 	banner: {
 		js: 'import { createRequire } from "module"; const require = createRequire(import.meta.url);',
 	},
-	// Add shebang to index.js and copy dashboard-dist after build
+	// Post-build fixups and copy dashboard-dist
 	async onSuccess() {
 		// Add shebang to index.js
 		const indexPath = join("dist", "index.js");
 		const content = readFileSync(indexPath, "utf-8");
 		if (!content.startsWith("#!/usr/bin/env node")) {
 			writeFileSync(indexPath, "#!/usr/bin/env node\n" + content);
+		}
+
+		// Fix node:sqlite imports — esbuild strips the node: prefix from
+		// built-in modules, but node:sqlite only works with the prefix
+		for (const file of ["dev.js", "index.js"]) {
+			const filePath = join("dist", file);
+			if (existsSync(filePath)) {
+				const fileContent = readFileSync(filePath, "utf-8");
+				if (
+					fileContent.includes("from 'sqlite'") ||
+					fileContent.includes('from "sqlite"')
+				) {
+					writeFileSync(
+						filePath,
+						fileContent.replace(/from ['"]sqlite['"]/g, "from 'node:sqlite'"),
+					);
+				}
+			}
 		}
 
 		// Copy dashboard-dist from emulator package

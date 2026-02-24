@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import * as logger from "@/utils/logger.js";
 
-import type Database from "better-sqlite3";
+import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 
 export interface CronScheduler {
 	start: () => void;
@@ -138,7 +138,7 @@ function cronMatchesDate(fields: CronField[], date: Date): boolean {
  * and invokes the worker's scheduled handler.
  */
 export function createCronScheduler(
-	db: Database.Database,
+	db: SqliteDatabase,
 	cronBindings: Record<string, string>,
 	workerUrl: string,
 ): CronScheduler {
@@ -217,7 +217,7 @@ export function createCronScheduler(
 }
 
 async function triggerScheduledHandler(
-	db: Database.Database,
+	db: SqliteDatabase,
 	cronName: string,
 	cronExpression: string,
 	triggerTime: Date,

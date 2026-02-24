@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type Database from "better-sqlite3";
+import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
 export interface WorkflowExecution {
@@ -27,10 +27,7 @@ export interface WorkflowStep {
 	createdAt: number;
 }
 
-export function createWorkflowHandlers(
-	db: Database.Database,
-	workerUrl?: string,
-) {
+export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 	const triggerHandler = async (c: Context) => {
 		try {
 			const body: {
@@ -336,9 +333,7 @@ export interface WorkflowExecutor {
 	) => Promise<string>;
 }
 
-export function createWorkflowExecutor(
-	db: Database.Database,
-): WorkflowExecutor {
+export function createWorkflowExecutor(db: SqliteDatabase): WorkflowExecutor {
 	return {
 		triggerWorkflow(
 			workflowName: string,
