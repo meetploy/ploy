@@ -12,7 +12,7 @@ import { createToken } from "@/token.js";
 import { DB_RUNTIME_CODE_PRODUCTION } from "@meetploy/shared";
 
 import type {
-	AlarmBinding,
+	TimerBinding,
 	CacheBinding,
 	DatabaseBinding,
 	FsBinding,
@@ -402,12 +402,12 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 	};
 }`;
 
-// Alarm runtime code - provides set/get/delete via broker
-const ALARM_RUNTIME_CODE = `
-let __alarmDeploymentHost = null;
-export function __setAlarmDeploymentHost(host) { __alarmDeploymentHost = host; }
+// Timer runtime code - provides set/get/delete via broker
+const TIMER_RUNTIME_CODE = `
+let __timerDeploymentHost = null;
+export function __setTimerDeploymentHost(host) { __timerDeploymentHost = host; }
 
-function __parseAlarmOptions(options) {
+function __parseTimerOptions(options) {
 	if (options === undefined || options === null) {
 		return { payload: undefined, intervalMs: undefined };
 	}
@@ -417,43 +417,43 @@ function __parseAlarmOptions(options) {
 	return { payload: options, intervalMs: undefined };
 }
 
-export function initializeAlarm(alarmId, alarmName, organizationId, serviceUrl) {
+export function initializeTimer(timerId, timerName, organizationId, serviceUrl) {
 	return {
 		async set(id, scheduledTime, options) {
 			const time = scheduledTime instanceof Date ? scheduledTime.getTime() : scheduledTime;
-			const { payload, intervalMs } = __parseAlarmOptions(options);
-			const response = await fetch(serviceUrl + "alarm/set", {
+			const { payload, intervalMs } = __parseTimerOptions(options);
+			const response = await fetch(serviceUrl + "timer/set", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ alarmId, alarmName, organizationId, deploymentHost: __alarmDeploymentHost, id, scheduledTime: time, payload, intervalMs }),
+				body: JSON.stringify({ timerId, timerName, organizationId, deploymentHost: __timerDeploymentHost, id, scheduledTime: time, payload, intervalMs }),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("Alarm set failed: " + errorText);
+				throw new Error("Timer set failed: " + errorText);
 			}
 		},
 		async get(id) {
-			const response = await fetch(serviceUrl + "alarm/get", {
+			const response = await fetch(serviceUrl + "timer/get", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ alarmId, id }),
+				body: JSON.stringify({ timerId, id }),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("Alarm get failed: " + errorText);
+				throw new Error("Timer get failed: " + errorText);
 			}
 			const result = await response.json();
-			return result.alarm ?? null;
+			return result.timer ?? null;
 		},
 		async delete(id) {
-			const response = await fetch(serviceUrl + "alarm/delete", {
+			const response = await fetch(serviceUrl + "timer/delete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ alarmId, id }),
+				body: JSON.stringify({ timerId, id }),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("Alarm delete failed: " + errorText);
+				throw new Error("Timer delete failed: " + errorText);
 			}
 		},
 	};
@@ -577,7 +577,7 @@ interface WrapperConfig {
 	stateBindings: StateBinding[];
 	fsBindings: FsBinding[];
 	workflowBindings: WorkflowBinding[];
-	alarmBindings: AlarmBinding[];
+	timerBindings: TimerBinding[];
 	authBinding?: {
 		databaseId: string;
 		jwtSecret: string;
@@ -682,17 +682,17 @@ function generateWrapperCode(config: WrapperConfig): string {
 		}
 	}
 
-	// Alarm bindings
-	if (config.alarmBindings.length > 0) {
+	// Timer bindings
+	if (config.timerBindings.length > 0) {
 		imports.push(
-			'import { initializeAlarm, __setAlarmDeploymentHost } from "./__ploy_runtime/alarm-runtime.js";',
+			'import { initializeTimer, __setTimerDeploymentHost } from "./__ploy_runtime/timer-runtime.js";',
 		);
-		for (const b of config.alarmBindings) {
+		for (const b of config.timerBindings) {
 			initializations.push(
-				`const __PLOY_ALARM_${b.bindingName} = initializeAlarm("${b.alarmId}", "${b.alarmName}", "${config.organizationId}", "http://broker/");`,
+				`const __PLOY_TIMER_${b.bindingName} = initializeTimer("${b.timerId}", "${b.timerName}", "${config.organizationId}", "http://broker/");`,
 			);
 			envInjections.push(
-				`env.${b.bindingName} = __PLOY_ALARM_${b.bindingName};`,
+				`env.${b.bindingName} = __PLOY_TIMER_${b.bindingName};`,
 			);
 		}
 	}
@@ -775,23 +775,23 @@ function generateWrapperCode(config: WrapperConfig): string {
 		}`
 			: "";
 
-	// Build alarm fire handler if there are alarm bindings
-	const alarmFireHandler =
-		config.alarmBindings.length > 0
+	// Build timer fire handler if there are timer bindings
+	const timerFireHandler =
+		config.timerBindings.length > 0
 			? `
-		// Handle internal alarm fire requests
-		const alarmFireHeader = request.headers.get("X-Ploy-Alarm-Fire");
-		const alarmName = request.headers.get("X-Ploy-Alarm-Name");
-		if (alarmFireHeader && ${handlerSource}.alarm) {
+		// Handle internal timer fire requests
+		const timerFireHeader = request.headers.get("X-Ploy-Timer-Fire");
+		const timerName = request.headers.get("X-Ploy-Timer-Name");
+		if (timerFireHeader && ${handlerSource}.timer) {
 			try {
 				const body = await request.json();
 				const event = {
-					id: request.headers.get("X-Ploy-Alarm-Id") || "",
+					id: request.headers.get("X-Ploy-Timer-Id") || "",
 					scheduledTime: body.scheduledTime,
 					payload: body.payload,
 					intervalMs: body.intervalMs,
 				};
-				await ${handlerSource}.alarm(event, env, ctx);
+				await ${handlerSource}.timer(event, env, ctx);
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },
 				});
@@ -813,9 +813,9 @@ function generateWrapperCode(config: WrapperConfig): string {
 		config.workflowBindings.length > 0
 			? `__setDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
 			: "";
-	const setAlarmHostCall =
-		config.alarmBindings.length > 0
-			? `__setAlarmDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
+	const setTimerHostCall =
+		config.timerBindings.length > 0
+			? `__setTimerDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
 			: "";
 
 	// Import handlers module if present (for Next.js apps with separate queue/workflow handlers)
@@ -834,11 +834,11 @@ export default {
 	async fetch(request, env, ctx) {
 		${setQueueHostCall}
 		${setWorkflowHostCall}
-		${setAlarmHostCall}
+		${setTimerHostCall}
 		${envInjections.join("\n\t\t")}
 		${queueMessageHandler}
 		${workflowExecutionHandler}
-		${alarmFireHandler}
+		${timerFireHandler}
 
 		// Handle internal cron trigger delivery requests
 		if (request.headers.get("X-Ploy-Cron-Trigger") === "true" && ${handlerSource}.scheduled) {
@@ -991,14 +991,14 @@ export default {
 		const stateBindings = deployment.stateBindings ?? [];
 		const fsBindings = deployment.fsBindings ?? [];
 		const workflowBindings = deployment.workflowBindings ?? [];
-		const alarmBindings = deployment.alarmBindings ?? [];
+		const timerBindings = deployment.timerBindings ?? [];
 		const hasDBBindings = databaseBindings.length > 0;
 		const hasQueueBindings = queueBindings.length > 0;
 		const hasCacheBindings = cacheBindings.length > 0;
 		const hasStateBindings = stateBindings.length > 0;
 		const hasFsBindings = fsBindings.length > 0;
 		const hasWorkflowBindings = workflowBindings.length > 0;
-		const hasAlarmBindings = alarmBindings.length > 0;
+		const hasTimerBindings = timerBindings.length > 0;
 		const hasAI = ai === true;
 		const _hasAnyBindings =
 			hasDBBindings ||
@@ -1007,7 +1007,7 @@ export default {
 			hasStateBindings ||
 			hasFsBindings ||
 			hasWorkflowBindings ||
-			hasAlarmBindings;
+			hasTimerBindings;
 
 		// Forward to primary region if deployment uses databases and we're not in primary region
 		if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
@@ -1160,12 +1160,12 @@ export default {
 				hasStateBindings ||
 				hasFsBindings ||
 				hasWorkflowBindings ||
-				hasAlarmBindings ||
+				hasTimerBindings ||
 				hasAuthBinding;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, alarm=${String(hasAlarmBindings)}, auth=${String(hasAuthBinding)}, hasHandlers=${String(hasHandlers)}`,
+				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, auth=${String(hasAuthBinding)}, hasHandlers=${String(hasHandlers)}`,
 			);
 
 			if (shouldInjectBindings) {
@@ -1210,9 +1210,9 @@ export default {
 						js: WORKFLOW_RUNTIME_CODE,
 					};
 				}
-				if (hasAlarmBindings) {
-					modules["__ploy_runtime/alarm-runtime.js"] = {
-						js: ALARM_RUNTIME_CODE,
+				if (hasTimerBindings) {
+					modules["__ploy_runtime/timer-runtime.js"] = {
+						js: TIMER_RUNTIME_CODE,
 					};
 				}
 				if (hasAuthBinding) {
@@ -1232,7 +1232,7 @@ export default {
 					stateBindings,
 					fsBindings,
 					workflowBindings,
-					alarmBindings,
+					timerBindings,
 					authBinding: deployment.authBinding,
 					handlersKey,
 				});

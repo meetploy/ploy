@@ -1,12 +1,12 @@
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 
-import { db, AlarmEntryStatus, tables } from "@meetploy/db";
+import { db, TimerEntryStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-interface SetAlarmRequest {
-	alarmId: string;
-	alarmName: string;
+interface SetTimerRequest {
+	timerId: string;
+	timerName: string;
 	organizationId: string;
 	deploymentHost?: string;
 	id: string;
@@ -15,48 +15,48 @@ interface SetAlarmRequest {
 	intervalMs?: number;
 }
 
-interface GetAlarmRequest {
-	alarmId: string;
+interface GetTimerRequest {
+	timerId: string;
 	id: string;
 }
 
-interface DeleteAlarmRequest {
-	alarmId: string;
+interface DeleteTimerRequest {
+	timerId: string;
 	id: string;
 }
 
-export const alarmRoutes = new Hono();
+export const timerRoutes = new Hono();
 
-alarmRoutes.post("/set", async (c) => {
+timerRoutes.post("/set", async (c) => {
 	try {
-		const req: SetAlarmRequest = await c.req.json();
+		const req: SetTimerRequest = await c.req.json();
 
 		const scheduledTime = new Date(req.scheduledTime);
 
 		// Upsert: delete existing then insert
 		await db
-			.delete(tables.alarmEntry)
+			.delete(tables.timerEntry)
 			.where(
 				and(
-					eq(tables.alarmEntry.id, req.id),
-					eq(tables.alarmEntry.alarmId, req.alarmId),
+					eq(tables.timerEntry.id, req.id),
+					eq(tables.timerEntry.timerId, req.timerId),
 				),
 			);
 
-		await db.insert(tables.alarmEntry).values({
+		await db.insert(tables.timerEntry).values({
 			id: req.id,
-			alarmId: req.alarmId,
+			timerId: req.timerId,
 			organizationId: req.organizationId,
 			deploymentHost: req.deploymentHost,
 			scheduledTime,
 			payload: req.payload,
 			intervalMs: req.intervalMs,
-			status: AlarmEntryStatus.PENDING,
+			status: TimerEntryStatus.PENDING,
 		});
 
 		return c.json({ success: true });
 	} catch (error) {
-		logger.error("Failed to set alarm", {
+		logger.error("Failed to set timer", {
 			error: error instanceof Error ? error.message : String(error),
 		});
 		return c.json(
@@ -69,24 +69,24 @@ alarmRoutes.post("/set", async (c) => {
 	}
 });
 
-alarmRoutes.post("/get", async (c) => {
+timerRoutes.post("/get", async (c) => {
 	try {
-		const req: GetAlarmRequest = await c.req.json();
+		const req: GetTimerRequest = await c.req.json();
 
-		const entry = await db.query.alarmEntry.findFirst({
+		const entry = await db.query.timerEntry.findFirst({
 			where: {
 				id: req.id,
-				alarmId: req.alarmId,
-				status: AlarmEntryStatus.PENDING,
+				timerId: req.timerId,
+				status: TimerEntryStatus.PENDING,
 			},
 		});
 
 		if (!entry) {
-			return c.json({ alarm: null });
+			return c.json({ timer: null });
 		}
 
 		return c.json({
-			alarm: {
+			timer: {
 				id: entry.id,
 				scheduledTime: entry.scheduledTime.getTime(),
 				payload: entry.payload,
@@ -94,7 +94,7 @@ alarmRoutes.post("/get", async (c) => {
 			},
 		});
 	} catch (error) {
-		logger.error("Failed to get alarm", {
+		logger.error("Failed to get timer", {
 			error: error instanceof Error ? error.message : String(error),
 		});
 		return c.json(
@@ -107,22 +107,22 @@ alarmRoutes.post("/get", async (c) => {
 	}
 });
 
-alarmRoutes.post("/delete", async (c) => {
+timerRoutes.post("/delete", async (c) => {
 	try {
-		const req: DeleteAlarmRequest = await c.req.json();
+		const req: DeleteTimerRequest = await c.req.json();
 
 		await db
-			.delete(tables.alarmEntry)
+			.delete(tables.timerEntry)
 			.where(
 				and(
-					eq(tables.alarmEntry.id, req.id),
-					eq(tables.alarmEntry.alarmId, req.alarmId),
+					eq(tables.timerEntry.id, req.id),
+					eq(tables.timerEntry.timerId, req.timerId),
 				),
 			);
 
 		return c.json({ success: true });
 	} catch (error) {
-		logger.error("Failed to delete alarm", {
+		logger.error("Failed to delete timer", {
 			error: error instanceof Error ? error.message : String(error),
 		});
 		return c.json(

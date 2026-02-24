@@ -23,14 +23,14 @@ import {
 	PageHeader,
 	TruncatedId,
 } from "@/components/shared";
-import { AlarmStatusBadge } from "@/components/status-badges";
+import { TimerStatusBadge } from "@/components/status-badges";
 import {
-	fetchAlarmEntries,
-	fetchAlarmExecutions,
-	fetchAlarmMetrics,
-	type AlarmEntry,
-	type AlarmExecution,
-	type AlarmMetrics,
+	fetchTimerEntries,
+	fetchTimerExecutions,
+	fetchTimerMetrics,
+	type TimerEntry,
+	type TimerExecution,
+	type TimerMetrics,
 } from "@/lib/api";
 
 function formatInterval(ms: number): string {
@@ -58,11 +58,11 @@ function formatInterval(ms: number): string {
 		: `${totalDays}d ${remainingHours}h`;
 }
 
-function AlarmMetricsCards({
+function TimerMetricsCards({
 	metrics,
 	isLoading,
 }: {
-	metrics: AlarmMetrics | undefined;
+	metrics: TimerMetrics | undefined;
 	isLoading: boolean;
 }) {
 	return (
@@ -83,19 +83,19 @@ function AlarmMetricsCards({
 	);
 }
 
-function AlarmEntriesTable({
+function TimerEntriesTable({
 	entries,
 	isLoading,
 }: {
-	entries: AlarmEntry[] | undefined;
+	entries: TimerEntry[] | undefined;
 	isLoading: boolean;
 }) {
 	return (
 		<Card>
 			<CardHeader>
-				<CardTitle>Scheduled Alarms</CardTitle>
+				<CardTitle>Scheduled Timers</CardTitle>
 				<CardDescription>
-					Alarm entries scheduled by your worker (auto-refreshes every 5
+					Timer entries scheduled by your worker (auto-refreshes every 5
 					seconds)
 				</CardDescription>
 			</CardHeader>
@@ -103,7 +103,7 @@ function AlarmEntriesTable({
 				{isLoading ? (
 					<LoadingState />
 				) : !entries?.length ? (
-					<EmptyState>No alarms scheduled</EmptyState>
+					<EmptyState>No timers scheduled</EmptyState>
 				) : (
 					<Table>
 						<TableHeader>
@@ -123,7 +123,7 @@ function AlarmEntriesTable({
 										<TruncatedId id={entry.id} />
 									</TableCell>
 									<TableCell>
-										<AlarmStatusBadge status={entry.status} />
+										<TimerStatusBadge status={entry.status} />
 									</TableCell>
 									<TableCell>
 										<Time timestamp={entry.scheduledTime} />
@@ -156,11 +156,11 @@ function AlarmEntriesTable({
 	);
 }
 
-function AlarmExecutionsTable({
+function TimerExecutionsTable({
 	executions,
 	isLoading,
 }: {
-	executions: AlarmExecution[] | undefined;
+	executions: TimerExecution[] | undefined;
 	isLoading: boolean;
 }) {
 	return (
@@ -168,19 +168,19 @@ function AlarmExecutionsTable({
 			<CardHeader>
 				<CardTitle>Execution History</CardTitle>
 				<CardDescription>
-					Recent alarm handler executions
+					Recent timer handler executions
 				</CardDescription>
 			</CardHeader>
 			<CardContent>
 				{isLoading ? (
 					<LoadingState />
 				) : !executions?.length ? (
-					<EmptyState>No alarm executions yet</EmptyState>
+					<EmptyState>No timer executions yet</EmptyState>
 				) : (
 					<Table>
 						<TableHeader>
 							<TableRow>
-								<TableHead>Alarm ID</TableHead>
+								<TableHead>Timer ID</TableHead>
 								<TableHead>Status</TableHead>
 								<TableHead>Scheduled Time</TableHead>
 								<TableHead>Duration</TableHead>
@@ -192,10 +192,10 @@ function AlarmExecutionsTable({
 							{executions.map((exec) => (
 								<TableRow key={exec.id}>
 									<TableCell>
-										<TruncatedId id={exec.alarmId} />
+										<TruncatedId id={exec.timerId} />
 									</TableCell>
 									<TableCell>
-										<AlarmStatusBadge status={exec.status} />
+										<TimerStatusBadge status={exec.status} />
 									</TableCell>
 									<TableCell>
 										<Time timestamp={exec.scheduledTime} />
@@ -219,27 +219,27 @@ function AlarmExecutionsTable({
 	);
 }
 
-export function AlarmsPage() {
+export function TimersPage() {
 	const { binding } = useParams<{ binding: string }>();
 	const bindingName = binding || "";
 
 	const { data: metricsData, isLoading: metricsLoading } = useQuery({
-		queryKey: ["alarmMetrics", bindingName],
-		queryFn: () => fetchAlarmMetrics(bindingName),
+		queryKey: ["timerMetrics", bindingName],
+		queryFn: () => fetchTimerMetrics(bindingName),
 		enabled: !!bindingName,
 		refetchInterval: 5000,
 	});
 
 	const { data: entriesData, isLoading: entriesLoading } = useQuery({
-		queryKey: ["alarmEntries", bindingName],
-		queryFn: () => fetchAlarmEntries(bindingName, 20),
+		queryKey: ["timerEntries", bindingName],
+		queryFn: () => fetchTimerEntries(bindingName, 20),
 		enabled: !!bindingName,
 		refetchInterval: 5000,
 	});
 
 	const { data: executionsData, isLoading: executionsLoading } = useQuery({
-		queryKey: ["alarmExecutions", bindingName],
-		queryFn: () => fetchAlarmExecutions(bindingName, 20),
+		queryKey: ["timerExecutions", bindingName],
+		queryFn: () => fetchTimerExecutions(bindingName, 20),
 		enabled: !!bindingName,
 		refetchInterval: 5000,
 	});
@@ -247,19 +247,19 @@ export function AlarmsPage() {
 	return (
 		<div className="flex flex-col">
 			<div className="flex-1 space-y-4 pt-6">
-				<PageHeader title={`Alarms: ${bindingName}`} />
+				<PageHeader title={`Timers: ${bindingName}`} />
 
-				<AlarmMetricsCards
+				<TimerMetricsCards
 					metrics={metricsData?.metrics}
 					isLoading={metricsLoading}
 				/>
 
-				<AlarmEntriesTable
+				<TimerEntriesTable
 					entries={entriesData?.entries}
 					isLoading={entriesLoading}
 				/>
 
-				<AlarmExecutionsTable
+				<TimerExecutionsTable
 					executions={executionsData?.executions}
 					isLoading={executionsLoading}
 				/>

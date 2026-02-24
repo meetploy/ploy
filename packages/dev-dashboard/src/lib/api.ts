@@ -16,7 +16,7 @@ export interface PloyConfig {
 	fs?: Record<string, string>;
 	workflow?: Record<string, { name: string; className: string }>;
 	cron?: Record<string, string>;
-	alarm?: Record<string, string>;
+	timer?: Record<string, string>;
 	auth?: PloyAuthConfig;
 }
 
@@ -238,8 +238,8 @@ export async function fetchWorkflowExecution(
 	);
 }
 
-// Alarm APIs
-export interface AlarmEntry {
+// Timer APIs
+export interface TimerEntry {
 	id: string;
 	scheduledTime: string;
 	payload: unknown;
@@ -248,14 +248,14 @@ export interface AlarmEntry {
 	createdAt: string;
 }
 
-export interface AlarmMetrics {
+export interface TimerMetrics {
 	pending: number;
 	fired: number;
 }
 
-export interface AlarmExecution {
+export interface TimerExecution {
 	id: number;
-	alarmId: string;
+	timerId: string;
 	scheduledTime: string;
 	status: string;
 	error: string | null;
@@ -263,30 +263,30 @@ export interface AlarmExecution {
 	createdAt: string;
 }
 
-export async function fetchAlarmEntries(
+export async function fetchTimerEntries(
 	bindingName: string,
 	limit: number = 20,
 	offset: number = 0,
-): Promise<{ entries: AlarmEntry[]; total: number; limit: number; offset: number }> {
+): Promise<{ entries: TimerEntry[]; total: number; limit: number; offset: number }> {
 	return request(
-		`/api/alarm/${bindingName}/entries?limit=${limit}&offset=${offset}`,
+		`/api/timer/${bindingName}/entries?limit=${limit}&offset=${offset}`,
 	);
 }
 
-export async function fetchAlarmMetrics(
+export async function fetchTimerMetrics(
 	bindingName: string,
-): Promise<{ metrics: AlarmMetrics }> {
-	return request<{ metrics: AlarmMetrics }>(
-		`/api/alarm/${bindingName}/metrics`,
+): Promise<{ metrics: TimerMetrics }> {
+	return request<{ metrics: TimerMetrics }>(
+		`/api/timer/${bindingName}/metrics`,
 	);
 }
 
-export async function fetchAlarmExecutions(
+export async function fetchTimerExecutions(
 	bindingName: string,
 	limit: number = 20,
-): Promise<{ executions: AlarmExecution[] }> {
-	return request<{ executions: AlarmExecution[] }>(
-		`/api/alarm/${bindingName}/executions?limit=${limit}`,
+): Promise<{ executions: TimerExecution[] }> {
+	return request<{ executions: TimerExecution[] }>(
+		`/api/timer/${bindingName}/executions?limit=${limit}`,
 	);
 }
 

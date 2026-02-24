@@ -1,5 +1,5 @@
 kind: worker
 build: pnpm build
 out: dist
-alarm:
+timer:
   REMINDERS: reminders

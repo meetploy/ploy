@@ -58,10 +58,10 @@ export interface FileStorageBinding {
 	fsId?: string;
 }
 
-export interface AlarmBinding {
+export interface TimerBinding {
 	bindingName: string;
-	alarmName: string;
-	alarmId?: string;
+	timerName: string;
+	timerId?: string;
 }
 
 export interface AuthBinding {
@@ -142,7 +142,7 @@ export interface TestDatabaseConfig {
 	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	fileStorageBindings?: FileStorageBinding[];
-	alarmBindings?: AlarmBinding[];
+	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 }
@@ -461,31 +461,31 @@ export async function setupTestDatabase(
 		}
 	}
 
-	// Set up alarm bindings if configured
-	if (config.alarmBindings && config.alarmBindings.length > 0) {
-		for (const binding of config.alarmBindings) {
-			// Create the alarm resource if it doesn't exist
-			const alarmId = `${config.organizationId}-${binding.alarmName}`;
+	// Set up timer bindings if configured
+	if (config.timerBindings && config.timerBindings.length > 0) {
+		for (const binding of config.timerBindings) {
+			// Create the timer resource if it doesn't exist
+			const timerId = `${config.organizationId}-${binding.timerName}`;
 			await db
-				.insert(tables.alarm)
+				.insert(tables.timer)
 				.values({
-					id: alarmId,
-					name: binding.alarmName,
+					id: timerId,
+					name: binding.timerName,
 					organizationId: config.organizationId,
 				})
 				.onConflictDoNothing();
 
-			// Store alarmId for cleanup
-			binding.alarmId = alarmId;
+			// Store timerId for cleanup
+			binding.timerId = timerId;
 
-			// Create the project alarm binding
+			// Create the project timer binding
 			const bindingId = `${config.projectId}-${binding.bindingName}`;
 			await db
-				.insert(tables.projectAlarmBinding)
+				.insert(tables.projectTimerBinding)
 				.values({
 					id: bindingId,
 					projectId: config.projectId,
-					alarmId: alarmId,
+					timerId: timerId,
 					bindingName: binding.bindingName,
 				})
 				.onConflictDoNothing();
@@ -670,23 +670,23 @@ export async function cleanupTestDatabase(
 			}
 		}
 
-		// Clean up alarm bindings
-		if (config.alarmBindings && config.alarmBindings.length > 0) {
-			for (const binding of config.alarmBindings) {
+		// Clean up timer bindings
+		if (config.timerBindings && config.timerBindings.length > 0) {
+			for (const binding of config.timerBindings) {
 				const bindingId = `${config.projectId}-${binding.bindingName}`;
 				await db
-					.delete(tables.projectAlarmBinding)
-					.where(eq(tables.projectAlarmBinding.id, bindingId));
+					.delete(tables.projectTimerBinding)
+					.where(eq(tables.projectTimerBinding.id, bindingId));
 
-				if (binding.alarmId) {
-					// Clean up alarm entries first
+				if (binding.timerId) {
+					// Clean up timer entries first
 					await db
-						.delete(tables.alarmEntry)
-						.where(eq(tables.alarmEntry.alarmId, binding.alarmId));
+						.delete(tables.timerEntry)
+						.where(eq(tables.timerEntry.timerId, binding.timerId));
 
 					await db
-						.delete(tables.alarm)
-						.where(eq(tables.alarm.id, binding.alarmId));
+						.delete(tables.timer)
+						.where(eq(tables.timer.id, binding.timerId));
 				}
 			}
 		}
@@ -895,15 +895,15 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
-	if (ployConfig?.alarm) {
-		ctx.testConfig.alarmBindings = Object.entries(ployConfig.alarm).map(
-			([bindingName, alarmName]) => ({
+	if (ployConfig?.timer) {
+		ctx.testConfig.timerBindings = Object.entries(ployConfig.timer).map(
+			([bindingName, timerName]) => ({
 				bindingName,
-				alarmName: alarmName as string,
+				timerName: timerName as string,
 			}),
 		);
 		console.log(
-			`Found alarm bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.alarmBindings)}`,
+			`Found timer bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.timerBindings)}`,
 		);
 	}
 
@@ -952,7 +952,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[handler]",
 	});
 
-	// Start broker service if queue, workflow, cache, state, file storage, or alarm bindings are configured
+	// Start broker service if queue, workflow, cache, state, file storage, or timer bindings are configured
 	const hasQueueBindings =
 		ctx.testConfig.queueBindings && ctx.testConfig.queueBindings.length > 0;
 	const hasWorkflowBindings =
@@ -965,9 +965,9 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	const hasFsBindings =
 		ctx.testConfig.fileStorageBindings &&
 		ctx.testConfig.fileStorageBindings.length > 0;
-	const hasAlarmBindings =
-		ctx.testConfig.alarmBindings && ctx.testConfig.alarmBindings.length > 0;
-	if (hasQueueBindings || hasWorkflowBindings || hasCacheBindings || hasStateBindings || hasFsBindings || hasAlarmBindings) {
+	const hasTimerBindings =
+		ctx.testConfig.timerBindings && ctx.testConfig.timerBindings.length > 0;
+	if (hasQueueBindings || hasWorkflowBindings || hasCacheBindings || hasStateBindings || hasFsBindings || hasTimerBindings) {
 		console.log("Starting broker service...");
 		ctx.queueProcess = startService({
 			filter: "broker",

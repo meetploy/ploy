@@ -1,10 +1,10 @@
-import type { AlarmBinding, Ploy } from "@meetploy/types";
+import type { TimerBinding, Ploy } from "@meetploy/types";
 
 interface Env {
-	REMINDERS: AlarmBinding;
+	REMINDERS: TimerBinding;
 }
 
-const alarmLog: Array<{
+const timerLog: Array<{
 	id: string;
 	scheduledTime: number;
 	payload: unknown;
@@ -33,8 +33,8 @@ export default {
 
 		if (url.pathname === "/get" && request.method === "POST") {
 			const body = (await request.json()) as { id: string };
-			const alarm = await env.REMINDERS.get(body.id);
-			return Response.json({ alarm });
+			const timer = await env.REMINDERS.get(body.id);
+			return Response.json({ timer });
 		}
 
 		if (url.pathname === "/delete" && request.method === "POST") {
@@ -44,37 +44,37 @@ export default {
 		}
 
 		if (url.pathname === "/log") {
-			return Response.json({ entries: alarmLog });
+			return Response.json({ entries: timerLog });
 		}
 
 		const baseUrl = url.origin;
-		const doc = `# Alarm Simple Example
+		const doc = `# Timer Simple Example
 
 ## Available Routes
 
 ### POST /set
-Schedule an alarm.
+Schedule a timer.
 \`\`\`bash
 curl -X POST ${baseUrl}/set -H "Content-Type: application/json" \\
   -d '{"id": "reminder-1", "delayMs": 5000, "payload": {"msg": "hello"}}'
 \`\`\`
 
 ### POST /get
-Get alarm details.
+Get timer details.
 \`\`\`bash
 curl -X POST ${baseUrl}/get -H "Content-Type: application/json" \\
   -d '{"id": "reminder-1"}'
 \`\`\`
 
 ### POST /delete
-Delete a scheduled alarm.
+Delete a scheduled timer.
 \`\`\`bash
 curl -X POST ${baseUrl}/delete -H "Content-Type: application/json" \\
   -d '{"id": "reminder-1"}'
 \`\`\`
 
 ### GET /log
-View all fired alarm events.
+View all fired timer events.
 \`\`\`bash
 curl ${baseUrl}/log
 \`\`\`
@@ -84,8 +84,8 @@ curl ${baseUrl}/log
 		});
 	},
 
-	async alarm(event, env) {
-		alarmLog.push({
+	async timer(event, env) {
+		timerLog.push({
 			id: event.id,
 			scheduledTime: event.scheduledTime,
 			payload: event.payload,
@@ -94,7 +94,7 @@ curl ${baseUrl}/log
 		});
 		// eslint-disable-next-line no-console
 		console.log(
-			`PLOY_ALARM_TEST: alarm fired, id=${event.id}, scheduledTime=${event.scheduledTime}, payload=${JSON.stringify(event.payload)}`,
+			`PLOY_TIMER_TEST: timer fired, id=${event.id}, scheduledTime=${event.scheduledTime}, payload=${JSON.stringify(event.payload)}`,
 		);
 	},
 } satisfies Ploy<Env>;

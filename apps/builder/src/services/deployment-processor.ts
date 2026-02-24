@@ -515,41 +515,41 @@ async function performDeployment(
 			}
 		}
 
-		// Process alarm bindings from ploy.yaml
-		if (ployConfig.alarm) {
-			logger.info("Processing alarm bindings from ploy.yaml", {
-				bindings: Object.keys(ployConfig.alarm),
+		// Process timer bindings from ploy.yaml
+		if (ployConfig.timer) {
+			logger.info("Processing timer bindings from ploy.yaml", {
+				bindings: Object.keys(ployConfig.timer),
 			});
 
-			for (const [bindingName, alarmName] of Object.entries(ployConfig.alarm)) {
-				// Find or create the alarm in the organization
-				let alarmRecord = await db.query.alarm.findFirst({
+			for (const [bindingName, timerName] of Object.entries(ployConfig.timer)) {
+				// Find or create the timer in the organization
+				let timerRecord = await db.query.timer.findFirst({
 					where: {
 						organizationId: project.organizationId,
-						name: alarmName,
+						name: timerName,
 					},
 				});
 
-				if (!alarmRecord) {
-					// Auto-create the alarm
-					const [newAlarm] = await db
-						.insert(tables.alarm)
+				if (!timerRecord) {
+					// Auto-create the timer
+					const [newTimer] = await db
+						.insert(tables.timer)
 						.values({
-							name: alarmName,
+							name: timerName,
 							organizationId: project.organizationId,
 						})
 						.returning();
 
-					alarmRecord = newAlarm;
-					logger.info("Auto-created alarm from ploy.yaml", {
-						alarmId: alarmRecord.id,
-						name: alarmName,
+					timerRecord = newTimer;
+					logger.info("Auto-created timer from ploy.yaml", {
+						timerId: timerRecord.id,
+						name: timerName,
 						organizationId: project.organizationId,
 					});
 				}
 
 				// Find or create the binding
-				const existingBinding = await db.query.projectAlarmBinding.findFirst({
+				const existingBinding = await db.query.projectTimerBinding.findFirst({
 					where: {
 						projectId,
 						bindingName,
@@ -558,29 +558,29 @@ async function performDeployment(
 
 				if (!existingBinding) {
 					// Create the binding
-					await db.insert(tables.projectAlarmBinding).values({
+					await db.insert(tables.projectTimerBinding).values({
 						projectId,
-						alarmId: alarmRecord.id,
+						timerId: timerRecord.id,
 						bindingName,
 					});
 
-					logger.info("Created alarm binding from ploy.yaml", {
+					logger.info("Created timer binding from ploy.yaml", {
 						projectId,
-						alarmId: alarmRecord.id,
+						timerId: timerRecord.id,
 						bindingName,
 					});
-				} else if (existingBinding.alarmId !== alarmRecord.id) {
-					// Update the binding to point to the new alarm
+				} else if (existingBinding.timerId !== timerRecord.id) {
+					// Update the binding to point to the new timer
 					await db
-						.update(tables.projectAlarmBinding)
-						.set({ alarmId: alarmRecord.id })
-						.where(eq(tables.projectAlarmBinding.id, existingBinding.id));
+						.update(tables.projectTimerBinding)
+						.set({ timerId: timerRecord.id })
+						.where(eq(tables.projectTimerBinding.id, existingBinding.id));
 
-					logger.info("Updated alarm binding from ploy.yaml", {
+					logger.info("Updated timer binding from ploy.yaml", {
 						projectId,
-						alarmId: alarmRecord.id,
+						timerId: timerRecord.id,
 						bindingName,
-						previousAlarmId: existingBinding.alarmId,
+						previousTimerId: existingBinding.timerId,
 					});
 				}
 			}
