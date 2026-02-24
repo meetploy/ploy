@@ -302,6 +302,13 @@
       "when": 1771930315000,
       "tag": "1771930315_rename_alarm_to_timer",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1771934237006,
+      "tag": "1771934237_outgoing_living_lightning",
+      "breakpoints": true
     }
   ]
 }
