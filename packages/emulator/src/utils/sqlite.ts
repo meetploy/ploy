@@ -1,8 +1,7 @@
 import { join } from "node:path";
 
-import Database from "better-sqlite3";
-
 import { ensureDataDir } from "./paths.js";
+import { openDatabase, type SqliteDatabase } from "./sqlite-db.js";
 
 const EMULATOR_SCHEMA = `
 -- Queue messages table
@@ -172,23 +171,23 @@ CREATE INDEX IF NOT EXISTS idx_timer_executions_name
 `;
 
 export interface DatabaseManager {
-	emulatorDb: Database.Database;
-	getD1Database: (bindingName: string) => Database.Database;
+	emulatorDb: SqliteDatabase;
+	getD1Database: (bindingName: string) => SqliteDatabase;
 	close: () => void;
 }
 
 export function initializeDatabases(projectDir: string): DatabaseManager {
 	const dataDir = ensureDataDir(projectDir);
-	const d1Databases = new Map<string, Database.Database>();
+	const d1Databases = new Map<string, SqliteDatabase>();
 
-	const emulatorDb = new Database(join(dataDir, "emulator.db"));
+	const emulatorDb = openDatabase(join(dataDir, "emulator.db"));
 	emulatorDb.pragma("journal_mode = WAL");
 	emulatorDb.exec(EMULATOR_SCHEMA);
 
-	function getD1Database(bindingName: string): Database.Database {
+	function getD1Database(bindingName: string): SqliteDatabase {
 		let db = d1Databases.get(bindingName);
 		if (!db) {
-			db = new Database(join(dataDir, "db", `${bindingName}.db`));
+			db = openDatabase(join(dataDir, "db", `${bindingName}.db`));
 			db.pragma("journal_mode = WAL");
 			d1Databases.set(bindingName, db);
 		}
