@@ -36,7 +36,7 @@ export type {
 
 // Ploy core types
 export type {
-	AlarmHandler,
+	TimerHandler,
 	ExecutionContext,
 	FetchHandler,
 	MessageHandler,
@@ -44,8 +44,8 @@ export type {
 	WorkflowHandlers,
 } from "./ploy.js";
 
-// Alarm types
-export type { AlarmBinding, AlarmEvent, AlarmOptions } from "./alarm.js";
+// Timer types
+export type { TimerBinding, TimerEvent, TimerOptions } from "./timer.js";
 
 // Cache types
 export type { CacheBinding } from "./cache.js";

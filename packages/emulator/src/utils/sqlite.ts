@@ -140,26 +140,26 @@ CREATE TABLE IF NOT EXISTS cron_executions (
 CREATE INDEX IF NOT EXISTS idx_cron_executions_name
   ON cron_executions(cron_name, triggered_at);
 
--- Alarm entries table (durable timers, optionally recurring)
-CREATE TABLE IF NOT EXISTS alarm_entries (
+-- Timer entries table (durable timers, optionally recurring)
+CREATE TABLE IF NOT EXISTS timer_entries (
   id TEXT NOT NULL,
-  alarm_name TEXT NOT NULL,
+  timer_name TEXT NOT NULL,
   scheduled_time INTEGER NOT NULL,
   payload TEXT,
   interval_ms INTEGER,
   status TEXT DEFAULT 'pending',
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
-  PRIMARY KEY (alarm_name, id)
+  PRIMARY KEY (timer_name, id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_alarm_entries_status_time
-  ON alarm_entries(status, scheduled_time);
+CREATE INDEX IF NOT EXISTS idx_timer_entries_status_time
+  ON timer_entries(status, scheduled_time);
 
--- Alarm execution log
-CREATE TABLE IF NOT EXISTS alarm_executions (
+-- Timer execution log
+CREATE TABLE IF NOT EXISTS timer_executions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  alarm_id TEXT NOT NULL,
-  alarm_name TEXT NOT NULL,
+  timer_id TEXT NOT NULL,
+  timer_name TEXT NOT NULL,
   scheduled_time INTEGER NOT NULL,
   status TEXT DEFAULT 'pending',
   error TEXT,
@@ -167,8 +167,8 @@ CREATE TABLE IF NOT EXISTS alarm_executions (
   created_at INTEGER DEFAULT (strftime('%s', 'now'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_alarm_executions_name
-  ON alarm_executions(alarm_name, created_at);
+CREATE INDEX IF NOT EXISTS idx_timer_executions_name
+  ON timer_executions(timer_name, created_at);
 `;
 
 export interface DatabaseManager {

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 const EMULATOR_PORT = 18811;
 const EMULATOR_URL = `http://localhost:${EMULATOR_PORT}`;
 
-describe("alarm-simple emulator", () => {
+describe("timer-simple emulator", () => {
 	let emulatorProcess: ChildProcess | null = null;
 	let stdoutData = "";
 	let stderrData = "";
@@ -107,17 +107,17 @@ describe("alarm-simple emulator", () => {
 		expect(response.status).toBe(200);
 
 		const text = await response.text();
-		expect(text).toContain("Alarm Simple Example");
+		expect(text).toContain("Timer Simple Example");
 		expect(text).toContain("/set");
 		expect(text).toContain("/log");
 	});
 
-	test("set and get an alarm", async () => {
+	test("set and get a timer", async () => {
 		const setResponse = await fetch(`${EMULATOR_URL}/set`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
-				id: "test-alarm-1",
+				id: "test-timer-1",
 				delayMs: 30000,
 				payload: { msg: "hello" },
 			}),
@@ -129,39 +129,39 @@ describe("alarm-simple emulator", () => {
 			scheduledTime: number;
 		};
 		expect(setData.success).toBe(true);
-		expect(setData.id).toBe("test-alarm-1");
+		expect(setData.id).toBe("test-timer-1");
 
 		const getResponse = await fetch(`${EMULATOR_URL}/get`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ id: "test-alarm-1" }),
+			body: JSON.stringify({ id: "test-timer-1" }),
 		});
 		expect(getResponse.status).toBe(200);
 		const getData = (await getResponse.json()) as {
-			alarm: {
+			timer: {
 				id: string;
 				scheduledTime: number;
 				payload: unknown;
 			} | null;
 		};
-		expect(getData.alarm).not.toBeNull();
-		expect(getData.alarm!.id).toBe("test-alarm-1");
-		expect(getData.alarm!.payload).toEqual({ msg: "hello" });
+		expect(getData.timer).not.toBeNull();
+		expect(getData.timer!.id).toBe("test-timer-1");
+		expect(getData.timer!.payload).toEqual({ msg: "hello" });
 	});
 
-	test("get returns null for non-existent alarm", async () => {
+	test("get returns null for non-existent timer", async () => {
 		const response = await fetch(`${EMULATOR_URL}/get`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ id: "does-not-exist" }),
 		});
 		expect(response.status).toBe(200);
-		const data = (await response.json()) as { alarm: unknown };
-		expect(data.alarm).toBeNull();
+		const data = (await response.json()) as { timer: unknown };
+		expect(data.timer).toBeNull();
 	});
 
-	test("delete removes a scheduled alarm", async () => {
-		// Set an alarm
+	test("delete removes a scheduled timer", async () => {
+		// Set a timer
 		await fetch(`${EMULATOR_URL}/set`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -178,8 +178,8 @@ describe("alarm-simple emulator", () => {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ id: "to-delete" }),
 		});
-		const beforeData = (await beforeGet.json()) as { alarm: unknown };
-		expect(beforeData.alarm).not.toBeNull();
+		const beforeData = (await beforeGet.json()) as { timer: unknown };
+		expect(beforeData.timer).not.toBeNull();
 
 		// Delete it
 		const deleteResponse = await fetch(`${EMULATOR_URL}/delete`, {
@@ -195,12 +195,12 @@ describe("alarm-simple emulator", () => {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ id: "to-delete" }),
 		});
-		const afterData = (await afterGet.json()) as { alarm: unknown };
-		expect(afterData.alarm).toBeNull();
+		const afterData = (await afterGet.json()) as { timer: unknown };
+		expect(afterData.timer).toBeNull();
 	});
 
-	test("alarm fires and calls alarm handler", async () => {
-		// Schedule alarm 1 second in the future
+	test("timer fires and calls timer handler", async () => {
+		// Schedule timer 1 second in the future
 		await fetch(`${EMULATOR_URL}/set`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -211,10 +211,10 @@ describe("alarm-simple emulator", () => {
 			}),
 		});
 
-		// Wait for the alarm processor to fire it (polls every 1s, stored in seconds)
+		// Wait for the timer processor to fire it (polls every 1s, stored in seconds)
 		await new Promise((resolve) => setTimeout(resolve, 4000));
 
-		// Check the alarm log
+		// Check the timer log
 		const logResponse = await fetch(`${EMULATOR_URL}/log`);
 		expect(logResponse.status).toBe(200);
 		const logData = (await logResponse.json()) as {
@@ -231,12 +231,12 @@ describe("alarm-simple emulator", () => {
 		expect(entry!.payload).toEqual({ action: "notify" });
 	}, 15000);
 
-	test("alarm handler logs output", async () => {
+	test("timer handler logs output", async () => {
 		// Reset captured output
 		stdoutData = "";
 		stderrData = "";
 
-		// Schedule alarm that fires very soon
+		// Schedule timer that fires very soon
 		await fetch(`${EMULATOR_URL}/set`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -247,16 +247,16 @@ describe("alarm-simple emulator", () => {
 			}),
 		});
 
-		// Wait for alarm to fire and log
+		// Wait for timer to fire and log
 		await new Promise((resolve) => setTimeout(resolve, 4000));
 
 		const allOutput = stdoutData + stderrData;
-		expect(allOutput).toContain("PLOY_ALARM_TEST");
+		expect(allOutput).toContain("PLOY_TIMER_TEST");
 		expect(allOutput).toContain("log-test");
 	}, 15000);
 
-	test("replacing an alarm with the same ID overwrites it", async () => {
-		// Set an alarm
+	test("replacing a timer with the same ID overwrites it", async () => {
+		// Set a timer
 		await fetch(`${EMULATOR_URL}/set`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -278,21 +278,21 @@ describe("alarm-simple emulator", () => {
 			}),
 		});
 
-		// Verify the alarm has the new payload
+		// Verify the timer has the new payload
 		const getResponse = await fetch(`${EMULATOR_URL}/get`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ id: "overwrite-test" }),
 		});
 		const getData = (await getResponse.json()) as {
-			alarm: { payload: unknown } | null;
+			timer: { payload: unknown } | null;
 		};
-		expect(getData.alarm).not.toBeNull();
-		expect(getData.alarm!.payload).toBe("replaced");
+		expect(getData.timer).not.toBeNull();
+		expect(getData.timer!.payload).toBe("replaced");
 	});
 
-	test("recurring alarm fires multiple times", async () => {
-		// Set a recurring alarm with 2s interval that fires immediately
+	test("recurring timer fires multiple times", async () => {
+		// Set a recurring timer with 2s interval that fires immediately
 		await fetch(`${EMULATOR_URL}/set`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -304,7 +304,7 @@ describe("alarm-simple emulator", () => {
 			}),
 		});
 
-		// Wait long enough for at least 2 fires (alarm processor polls every 1s)
+		// Wait long enough for at least 2 fires (timer processor polls every 1s)
 		await new Promise((resolve) => setTimeout(resolve, 7000));
 
 		const logResponse = await fetch(`${EMULATOR_URL}/log`);
@@ -318,7 +318,7 @@ describe("alarm-simple emulator", () => {
 		expect(recurringEntries.length).toBeGreaterThanOrEqual(2);
 		expect(recurringEntries[0]!.intervalMs).toBe(2000);
 
-		// Clean up - delete the recurring alarm so it doesn't keep firing
+		// Clean up - delete the recurring timer so it doesn't keep firing
 		await fetch(`${EMULATOR_URL}/delete`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -326,8 +326,8 @@ describe("alarm-simple emulator", () => {
 		});
 	}, 20000);
 
-	test("fired one-shot alarm is no longer retrievable", async () => {
-		// Schedule alarm that fires soon
+	test("fired one-shot timer is no longer retrievable", async () => {
+		// Schedule timer that fires soon
 		await fetch(`${EMULATOR_URL}/set`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -348,13 +348,13 @@ describe("alarm-simple emulator", () => {
 		};
 		expect(logData.entries.find((e) => e.id === "oneshot-gone")).toBeDefined();
 
-		// Verify it's no longer pending (get returns null for fired alarms)
+		// Verify it's no longer pending (get returns null for fired timers)
 		const getResponse = await fetch(`${EMULATOR_URL}/get`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ id: "oneshot-gone" }),
 		});
-		const getData = (await getResponse.json()) as { alarm: unknown };
-		expect(getData.alarm).toBeNull();
+		const getData = (await getResponse.json()) as { timer: unknown };
+		expect(getData.timer).toBeNull();
 	}, 15000);
 });

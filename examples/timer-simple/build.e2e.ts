@@ -12,9 +12,9 @@ import {
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
 
-describe("alarm-simple build", () => {
+describe("timer-simple build", () => {
 	const ctx = createE2EContext({
-		testSuiteName: "alarm-simple",
+		testSuiteName: "timer-simple",
 		projectDirname: import.meta.dirname,
 	});
 
@@ -26,7 +26,7 @@ describe("alarm-simple build", () => {
 		await teardownE2EServices(ctx);
 	});
 
-	test("builds alarm worker project", async () => {
+	test("builds timer worker project", async () => {
 		try {
 			await rm(ctx.distDir, { recursive: true, force: true });
 		} catch {
@@ -49,7 +49,7 @@ describe("alarm-simple build", () => {
 
 		const content = await readFile(indexPath, "utf-8");
 		expect(content).toContain("fetch");
-		expect(content).toContain("alarm");
+		expect(content).toContain("timer");
 	}, 120000);
 
 	test("runs worker via handler", async () => {
@@ -74,16 +74,16 @@ describe("alarm-simple build", () => {
 
 		expect(response.status).toBe(200);
 		const text = await response.text();
-		expect(text).toContain("Alarm Simple Example");
+		expect(text).toContain("Timer Simple Example");
 	}, 120000);
 
-	test("sets an alarm via /set endpoint", async () => {
+	test("sets a timer via /set endpoint", async () => {
 		const scheduledTime = Date.now() + 60000;
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/set`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
-				id: "build-test-alarm-1",
+				id: "build-test-timer-1",
 				delayMs: 60000,
 				payload: { msg: "hello from build test" },
 			}),
@@ -96,58 +96,58 @@ describe("alarm-simple build", () => {
 			scheduledTime: number;
 		};
 		expect(data.success).toBe(true);
-		expect(data.id).toBe("build-test-alarm-1");
+		expect(data.id).toBe("build-test-timer-1");
 		expect(data.scheduledTime).toBeGreaterThanOrEqual(scheduledTime - 1000);
 
-		// Verify alarm entry was created in database
-		const alarmBinding = ctx.testConfig.alarmBindings?.[0];
-		expect(alarmBinding).toBeDefined();
-		expect(alarmBinding!.alarmId).toBeDefined();
+		// Verify timer entry was created in database
+		const timerBinding = ctx.testConfig.timerBindings?.[0];
+		expect(timerBinding).toBeDefined();
+		expect(timerBinding!.timerId).toBeDefined();
 
-		const entry = await db.query.alarmEntry.findFirst({
+		const entry = await db.query.timerEntry.findFirst({
 			where: {
-				alarmId: alarmBinding!.alarmId!,
-				id: "build-test-alarm-1",
+				timerId: timerBinding!.timerId!,
+				id: "build-test-timer-1",
 			},
 		});
 		expect(entry).toBeDefined();
 		expect(entry?.payload).toEqual({ msg: "hello from build test" });
 	}, 30000);
 
-	test("gets an alarm via /get endpoint", async () => {
+	test("gets a timer via /get endpoint", async () => {
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/get`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ id: "build-test-alarm-1" }),
+			body: JSON.stringify({ id: "build-test-timer-1" }),
 		});
 
 		expect(response.status).toBe(200);
 		const data = (await response.json()) as {
-			alarm: { id: string; scheduledTime: number; payload: unknown } | null;
+			timer: { id: string; scheduledTime: number; payload: unknown } | null;
 		};
-		expect(data.alarm).not.toBeNull();
-		expect(data.alarm!.id).toBe("build-test-alarm-1");
-		expect(data.alarm!.payload).toEqual({ msg: "hello from build test" });
+		expect(data.timer).not.toBeNull();
+		expect(data.timer!.id).toBe("build-test-timer-1");
+		expect(data.timer!.payload).toEqual({ msg: "hello from build test" });
 	}, 30000);
 
-	test("deletes an alarm via /delete endpoint", async () => {
+	test("deletes a timer via /delete endpoint", async () => {
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/delete`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ id: "build-test-alarm-1" }),
+			body: JSON.stringify({ id: "build-test-timer-1" }),
 		});
 
 		expect(response.status).toBe(200);
 
-		// Verify alarm is no longer retrievable
+		// Verify timer is no longer retrievable
 		const getResponse = await fetch(`${ctx.testConfig.deploymentBaseUrl}/get`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ id: "build-test-alarm-1" }),
+			body: JSON.stringify({ id: "build-test-timer-1" }),
 		});
 
 		expect(getResponse.status).toBe(200);
-		const data = (await getResponse.json()) as { alarm: unknown };
-		expect(data.alarm).toBeNull();
+		const data = (await getResponse.json()) as { timer: unknown };
+		expect(data.timer).toBeNull();
 	}, 30000);
 });

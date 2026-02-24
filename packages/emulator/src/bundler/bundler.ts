@@ -3,12 +3,12 @@ import { join } from "node:path";
 
 import { build, type BuildOptions, type Plugin } from "esbuild";
 
-import { ALARM_RUNTIME_CODE } from "@/runtime/alarm-runtime.js";
 import { CACHE_RUNTIME_CODE } from "@/runtime/cache-runtime.js";
 import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
 import { FS_RUNTIME_CODE } from "@/runtime/fs-runtime.js";
 import { QUEUE_RUNTIME_CODE } from "@/runtime/queue-runtime.js";
 import { STATE_RUNTIME_CODE } from "@/runtime/state-runtime.js";
+import { TIMER_RUNTIME_CODE } from "@/runtime/timer-runtime.js";
 import { WORKFLOW_RUNTIME_CODE } from "@/runtime/workflow-runtime.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
@@ -136,11 +136,11 @@ function generateWrapperCode(
 		}
 	}
 
-	if (config.alarm) {
-		imports.push('import { initializeAlarm } from "__ploy_alarm_runtime__";');
-		for (const [bindingName, alarmName] of Object.entries(config.alarm)) {
+	if (config.timer) {
+		imports.push('import { initializeTimer } from "__ploy_timer_runtime__";');
+		for (const [bindingName, timerName] of Object.entries(config.timer)) {
 			bindings.push(
-				`  ${bindingName}: initializeAlarm("${alarmName}", "${mockServiceUrl}"),`,
+				`  ${bindingName}: initializeTimer("${timerName}", "${mockServiceUrl}"),`,
 			);
 		}
 	}
@@ -211,19 +211,19 @@ function generateWrapperCode(
   }`
 		: "";
 
-	const alarmHandlerCode = config.alarm
+	const timerHandlerCode = config.timer
 		? `
-  // Handle alarm fire delivery
-  if (request.headers.get("X-Ploy-Alarm-Fire") === "true") {
-    const alarmId = request.headers.get("X-Ploy-Alarm-Id");
-    const alarmName = request.headers.get("X-Ploy-Alarm-Name");
-    const alarmTime = request.headers.get("X-Ploy-Alarm-Time");
-    if (alarmId && userWorker.alarm) {
+  // Handle timer fire delivery
+  if (request.headers.get("X-Ploy-Timer-Fire") === "true") {
+    const timerId = request.headers.get("X-Ploy-Timer-Id");
+    const timerName = request.headers.get("X-Ploy-Timer-Name");
+    const timerTime = request.headers.get("X-Ploy-Timer-Time");
+    if (timerId && userWorker.timer) {
       const body = await request.json().catch(() => ({}));
       try {
-        await userWorker.alarm({
-          id: alarmId,
-          scheduledTime: parseInt(alarmTime || "0", 10),
+        await userWorker.timer({
+          id: timerId,
+          scheduledTime: parseInt(timerTime || "0", 10),
           payload: body.payload,
           intervalMs: body.intervalMs
         }, injectedEnv, ctx);
@@ -296,7 +296,7 @@ export default {
   async fetch(request, env, ctx) {
     const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
     ${cronHandlerCode}
-    ${alarmHandlerCode}
+    ${timerHandlerCode}
     ${workflowHandlerCode}
     ${queueHandlerCode}
 
@@ -352,8 +352,8 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 				namespace: "ploy-runtime",
 			}));
 
-			build.onResolve({ filter: /^__ploy_alarm_runtime__$/ }, () => ({
-				path: "__ploy_alarm_runtime__",
+			build.onResolve({ filter: /^__ploy_timer_runtime__$/ }, () => ({
+				path: "__ploy_timer_runtime__",
 				namespace: "ploy-runtime",
 			}));
 
@@ -407,9 +407,9 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 			);
 
 			build.onLoad(
-				{ filter: /^__ploy_alarm_runtime__$/, namespace: "ploy-runtime" },
+				{ filter: /^__ploy_timer_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
-					contents: ALARM_RUNTIME_CODE,
+					contents: TIMER_RUNTIME_CODE,
 					loader: "ts",
 				}),
 			);

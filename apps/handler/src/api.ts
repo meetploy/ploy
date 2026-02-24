@@ -33,10 +33,10 @@ export interface FsBinding {
 	fsName: string;
 }
 
-export interface AlarmBinding {
+export interface TimerBinding {
 	bindingName: string;
-	alarmId: string;
-	alarmName: string;
+	timerId: string;
+	timerName: string;
 }
 
 export interface AuthBinding {
@@ -57,7 +57,7 @@ export interface ResolvedDeployment {
 	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
 	fsBindings?: FsBinding[];
-	alarmBindings?: AlarmBinding[];
+	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
 }

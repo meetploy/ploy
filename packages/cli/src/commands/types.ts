@@ -120,13 +120,13 @@ function generateEnvType(config: PloyConfig): string {
 		}
 	}
 
-	// Add alarm bindings
-	if (config.alarm) {
-		const alarmKeys = Object.keys(config.alarm);
-		if (alarmKeys.length > 0) {
-			imports.push("AlarmBinding");
-			for (const bindingName of alarmKeys) {
-				properties.push(`\t${bindingName}: AlarmBinding;`);
+	// Add timer bindings
+	if (config.timer) {
+		const timerKeys = Object.keys(config.timer);
+		if (timerKeys.length > 0) {
+			imports.push("TimerBinding");
+			for (const bindingName of timerKeys) {
+				properties.push(`\t${bindingName}: TimerBinding;`);
 			}
 		}
 	}
@@ -197,7 +197,7 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 		config.state ||
 		config.workflow ||
 		config.fs ||
-		config.alarm ||
+		config.timer ||
 		config.cron;
 
 	if (!hasBindings) {
