@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 
-import Database from "better-sqlite3";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import { openDatabase, type SqliteDatabase } from "@/utils/sqlite-db.js";
 
 import {
 	createWorkflowHandlers,
@@ -37,7 +38,7 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
 );
 `;
 
-function createTestApp(db: Database.Database) {
+function createTestApp(db: SqliteDatabase) {
 	const handlers = createWorkflowHandlers(db);
 	const app = new Hono();
 	app.post("/workflow/trigger", handlers.triggerHandler);
@@ -59,11 +60,11 @@ function post(app: Hono, path: string, body: unknown) {
 }
 
 describe("workflow step idempotency and resume", () => {
-	let db: Database.Database;
+	let db: SqliteDatabase;
 	let app: Hono;
 
 	beforeEach(() => {
-		db = new Database(":memory:");
+		db = openDatabase(":memory:");
 		db.exec(SCHEMA);
 		app = createTestApp(db);
 	});
@@ -288,10 +289,10 @@ describe("workflow step idempotency and resume", () => {
 });
 
 describe("stalled workflow recovery", () => {
-	let db: Database.Database;
+	let db: SqliteDatabase;
 
 	beforeEach(() => {
-		db = new Database(":memory:");
+		db = openDatabase(":memory:");
 		db.exec(SCHEMA);
 		vi.useFakeTimers();
 	});
@@ -466,10 +467,10 @@ describe("stalled workflow recovery", () => {
 });
 
 describe("workflow timeout enforcement", () => {
-	let db: Database.Database;
+	let db: SqliteDatabase;
 
 	beforeEach(() => {
-		db = new Database(":memory:");
+		db = openDatabase(":memory:");
 		db.exec(SCHEMA);
 		vi.useFakeTimers();
 	});

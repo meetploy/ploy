@@ -372,7 +372,7 @@ export interface WorkflowTimeouts {
 }
 
 export function startWorkflowTimeoutEnforcement(
-	db: Database.Database,
+	db: SqliteDatabase,
 	intervalMs = 5000,
 	timeouts: WorkflowTimeouts,
 ): NodeJS.Timeout {
@@ -482,7 +482,7 @@ export function startWorkflowTimeoutEnforcement(
 }
 
 export function startStalledWorkflowRecovery(
-	db: Database.Database,
+	db: SqliteDatabase,
 	workerUrl: string,
 	intervalMs = 5000,
 	stallTimeoutS: number = DEFAULT_STALL_TIMEOUT_S,
