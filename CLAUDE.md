@@ -181,11 +181,12 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - For schema changes: Use `pnpm run setup` which will push schema and regenerate migrations
 - Always sync schema with `pnpm run setup` after table/column changes
 - Schema is defined in `packages/db/src/schema.ts`
-- **Migration conflicts**: Never resolve migration conflicts manually. Instead, reset migrations from main and regenerate:
+- **Migration conflicts**: **NEVER resolve merge conflicts in migration files manually. NEVER manually edit journal files or snapshots.** When merging with main, always reset migrations from main first, then regenerate:
   ```bash
   git restore --source=origin/main packages/db/migrations/
   pnpm migrations
   ```
+  This applies to ALL files under `packages/db/migrations/` — SQL files, journal files, and snapshots. No exceptions.
 - Never write migrations manually. Only edit generated migration files if specifically asked.
 
 ### Code Standards
