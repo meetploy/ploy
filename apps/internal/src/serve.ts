@@ -134,6 +134,13 @@ startServer()
 			logger.error("Unhandled rejection", { promise, reason });
 			process.exit(1);
 		});
+
+		process.on("warning", (warning) => {
+			logger.warn(warning.message, {
+				name: warning.name,
+				stack: warning.stack,
+			});
+		});
 	})
 	.catch((error: unknown) => {
 		logger.error(
