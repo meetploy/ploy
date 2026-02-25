@@ -8,9 +8,11 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-// Default user-configurable timeouts (must match @meetploy/tools constants)
-const DEFAULT_WORKFLOW_TIMEOUT_S = 10 * 60; // 10 minutes
-const DEFAULT_STEP_TIMEOUT_S = 2 * 60; // 2 minutes
+// Default user-configurable timeouts (should align with @meetploy/tools constants)
+const DEFAULT_WORKFLOW_TIMEOUT_S =
+	Number(process.env.DEFAULT_WORKFLOW_TIMEOUT_S) || 10 * 60; // 10 minutes
+const DEFAULT_STEP_TIMEOUT_S =
+	Number(process.env.DEFAULT_STEP_TIMEOUT_S) || 2 * 60; // 2 minutes
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
 const WORKFLOW_POLL_INTERVAL =

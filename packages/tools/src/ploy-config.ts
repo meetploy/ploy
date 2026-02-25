@@ -281,15 +281,26 @@ function validateWorkflowBindings(
 					`'timeout' for workflow binding '${bindingName}' in ${configFile} exceeds maximum of ${MAX_WORKFLOW_TIMEOUT_S} seconds (60 minutes)`,
 				);
 			}
-			if (
-				value.step_timeout !== undefined &&
-				(typeof value.step_timeout !== "number" ||
+			if (value.step_timeout !== undefined) {
+				if (
+					typeof value.step_timeout !== "number" ||
 					!Number.isFinite(value.step_timeout) ||
-					value.step_timeout <= 0)
-			) {
-				throw new Error(
-					`'step_timeout' for workflow binding '${bindingName}' in ${configFile} must be a positive number (seconds)`,
-				);
+					value.step_timeout <= 0
+				) {
+					throw new Error(
+						`'step_timeout' for workflow binding '${bindingName}' in ${configFile} must be a positive number (seconds)`,
+					);
+				}
+				if (value.step_timeout > MAX_WORKFLOW_TIMEOUT_S) {
+					throw new Error(
+						`'step_timeout' for workflow binding '${bindingName}' in ${configFile} exceeds maximum of ${MAX_WORKFLOW_TIMEOUT_S} seconds (60 minutes)`,
+					);
+				}
+				if (value.timeout !== undefined && value.step_timeout > value.timeout) {
+					throw new Error(
+						`'step_timeout' for workflow binding '${bindingName}' in ${configFile} cannot exceed its 'timeout' of ${value.timeout} seconds`,
+					);
+				}
 			}
 		} else {
 			throw new Error(

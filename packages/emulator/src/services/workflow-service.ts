@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import * as logger from "@/utils/logger.js";
+
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
@@ -209,9 +211,10 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 			if (existing) {
 				// Step exists but was not completed (e.g. worker crashed mid-step).
 				// Reset it to running so the handler re-executes it.
+				// Bump created_at so timeout enforcement treats resumed steps as freshly started.
 				db.prepare(
-					`UPDATE workflow_steps SET status = 'running', error = NULL WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
-				).run(executionId, stepName, stepIndex);
+					`UPDATE workflow_steps SET status = 'running', error = NULL, created_at = ? WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
+				).run(now, executionId, stepName, stepIndex);
 			} else {
 				db.prepare(
 					`INSERT INTO workflow_steps (execution_id, step_name, step_index, status, created_at)
@@ -376,9 +379,14 @@ export function startWorkflowTimeoutEnforcement(
 	intervalMs = 5000,
 	timeouts: WorkflowTimeouts,
 ): NodeJS.Timeout {
+	let isRunning = false;
 	return setInterval(
 		() =>
 			void (async () => {
+				if (isRunning) {
+					return;
+				}
+				isRunning = true;
 				try {
 					const now = Math.floor(Date.now() / 1000);
 
@@ -456,25 +464,31 @@ export function startWorkflowTimeoutEnforcement(
 							continue;
 						}
 
-						// Step exceeded its configured timeout — mark step and workflow as failed
-						db.prepare(
-							`UPDATE workflow_steps
-							 SET status = 'failed', error = ?
-							 WHERE id = ? AND status = 'running'`,
-						).run(`Step exceeded timeout of ${stepTimeoutS}s`, step.id);
+						// Step exceeded its configured timeout — mark step and workflow as failed atomically
+						db.transaction(() => {
+							db.prepare(
+								`UPDATE workflow_steps
+								 SET status = 'failed', error = ?
+								 WHERE id = ? AND status = 'running'`,
+							).run(`Step exceeded timeout of ${stepTimeoutS}s`, step.id);
 
-						db.prepare(
-							`UPDATE workflow_executions
-							 SET status = 'failed', error = ?, completed_at = ?
-							 WHERE id = ? AND status = 'running'`,
-						).run(
-							`Step '${step.step_name}' exceeded timeout of ${stepTimeoutS}s`,
-							now,
-							step.execution_id,
-						);
+							db.prepare(
+								`UPDATE workflow_executions
+								 SET status = 'failed', error = ?, completed_at = ?
+								 WHERE id = ? AND status = 'running'`,
+							).run(
+								`Step '${step.step_name}' exceeded timeout of ${stepTimeoutS}s`,
+								now,
+								step.execution_id,
+							);
+						})();
 					}
-				} catch {
-					// Ignore errors in timeout enforcement polling
+				} catch (err) {
+					logger.warn(
+						`Failed to enforce workflow timeouts: ${err instanceof Error ? err.message : String(err)}`,
+					);
+				} finally {
+					isRunning = false;
 				}
 			})(),
 		intervalMs,
@@ -487,9 +501,14 @@ export function startStalledWorkflowRecovery(
 	intervalMs = 5000,
 	stallTimeoutS: number = DEFAULT_STALL_TIMEOUT_S,
 ): NodeJS.Timeout {
+	let isRunning = false;
 	return setInterval(
 		() =>
 			void (async () => {
+				if (isRunning) {
+					return;
+				}
+				isRunning = true;
 				try {
 					const now = Math.floor(Date.now() / 1000);
 					const queryThreshold = now - stallTimeoutS;
@@ -550,8 +569,12 @@ export function startStalledWorkflowRecovery(
 							// Dispatch failed - leave started_at unchanged so recovery retries sooner
 						}
 					}
-				} catch {
-					// Ignore errors in recovery polling
+				} catch (err) {
+					logger.warn(
+						`Failed to recover stalled workflows: ${err instanceof Error ? err.message : String(err)}`,
+					);
+				} finally {
+					isRunning = false;
 				}
 			})(),
 		intervalMs,

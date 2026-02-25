@@ -208,6 +208,8 @@ workflowRoutes.post("/step/start", async (c) => {
 				.set({
 					status: WorkflowStepExecutionStatus.RUNNING,
 					errorMessage: null,
+					// Bump timestamp so timeout enforcement treats resumed steps as freshly started
+					createdAt: new Date(),
 				})
 				.where(
 					and(

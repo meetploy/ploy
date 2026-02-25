@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
   error TEXT,
   duration_ms INTEGER,
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
-  FOREIGN KEY (execution_id) REFERENCES workflow_executions(id)
+  FOREIGN KEY (execution_id) REFERENCES workflow_executions(id),
+  UNIQUE (execution_id, step_name, step_index)
 );
 `;
 
