@@ -9,7 +9,7 @@ import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
 import { db, BuildLogLevel, eq, getGitHubToken, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { detectMonorepo } from "@meetploy/tools";
+import { detectMonorepo, resolveEnvVars } from "@meetploy/tools";
 
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
 import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
@@ -628,6 +628,25 @@ export async function buildProject(
 			}
 		}
 
+		// Merge ploy.yaml env vars into the build environment.
+		// Resolve $VAR references in ploy.yaml against project settings env vars,
+		// then merge with project settings (project settings take precedence).
+		let mergedEnvironmentVariables = environmentVariables;
+		if (ployConfig?.env) {
+			const resolvedPloyEnv = resolveEnvVars(
+				ployConfig.env,
+				environmentVariables ?? {},
+				environmentVariables ?? {},
+			);
+			mergedEnvironmentVariables = {
+				...resolvedPloyEnv,
+				...(environmentVariables ?? {}),
+			};
+			logger.info("Merged ploy.yaml env vars into build environment", {
+				resolvedKeys: Object.keys(resolvedPloyEnv),
+			});
+		}
+
 		// Detect if this is a monorepo before trying to detect project type
 		const monorepoInfo = await detectMonorepo(projectDir);
 
@@ -721,7 +740,7 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 			projectKind: effectiveProjectKind,
 			customBuildCommand: effectiveBuildCommand,
 			customOutDir: effectiveOutDir,
-			environmentVariables,
+			environmentVariables: mergedEnvironmentVariables,
 			deploymentId,
 			installDir: effectiveInstallDir,
 			buildCommandDir: effectiveBuildCommandDir,
