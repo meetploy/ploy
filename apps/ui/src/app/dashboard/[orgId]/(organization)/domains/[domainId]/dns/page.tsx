@@ -137,10 +137,6 @@ export default function DnsRecordsPage() {
 				resetForm();
 				toast.success("DNS record created successfully");
 			},
-			onError: (error: unknown) => {
-				const err = error as { message?: string };
-				toast.error(err.message ?? "Failed to create DNS record");
-			},
 		},
 	);
 
@@ -161,10 +157,6 @@ export default function DnsRecordsPage() {
 				resetForm();
 				toast.success("DNS record updated successfully");
 			},
-			onError: (error: unknown) => {
-				const err = error as { message?: string };
-				toast.error(err.message ?? "Failed to update DNS record");
-			},
 		},
 	);
 
@@ -182,9 +174,6 @@ export default function DnsRecordsPage() {
 				).queryKey;
 				void queryClient.invalidateQueries({ queryKey });
 				toast.success("DNS record deleted successfully");
-			},
-			onError: () => {
-				toast.error("Failed to delete DNS record");
 			},
 		},
 	);
