@@ -959,9 +959,11 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		ctx.testConfig.environmentVariables = Object.entries(ployConfig.env).map(
 			([key, value]) => ({
 				key,
-				// For e2e tests, resolve $VAR references to literal test values
-				// (since there's no .env file in e2e tests, just use the raw value)
-				value: String(value).startsWith("$") ? `test-${key.toLowerCase()}` : String(value),
+				// For e2e tests, resolve $VAR references based on the referenced
+				// variable name (e.g. FOO: $BAR resolves to test-bar, not test-foo)
+				value: String(value).startsWith("$")
+					? `test-${String(value).slice(1).toLowerCase()}`
+					: String(value),
 			}),
 		);
 		console.log(
