@@ -526,7 +526,13 @@ export async function setupTestDatabase(
 					value: envVar.value,
 					kind: EnvironmentVariableKind.PLAINTEXT,
 				})
-				.onConflictDoNothing();
+				.onConflictDoUpdate({
+					target: tables.environmentVariable.id,
+					set: {
+						value: envVar.value,
+						kind: EnvironmentVariableKind.PLAINTEXT,
+					},
+				});
 		}
 	}
 
