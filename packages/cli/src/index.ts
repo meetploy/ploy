@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 // Release 2025-02
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -158,6 +158,21 @@ async function startNextJsDev(options: {
 
 	console.log(`  Starting Next.js dev server...`);
 
+	// Suppress ExperimentalWarning in the child Next.js process (node:sqlite)
+	const suppressWarning = "--disable-warning=ExperimentalWarning";
+	const nodeOptions = process.env.NODE_OPTIONS
+		? `${process.env.NODE_OPTIONS} ${suppressWarning}`
+		: suppressWarning;
+
+	const childEnv = {
+		...process.env,
+		NODE_OPTIONS: nodeOptions,
+		// Set environment variable so initPloyForDev knows the mock server URL
+		PLOY_MOCK_SERVER_URL: `http://localhost:${dashboard.port}`,
+		// Set PORT so initPloyForDev can construct the correct handler URL
+		PORT: String(nextPort),
+	};
+
 	let nextProcess: ChildProcess;
 
 	if (nextBin.includes("npx")) {
@@ -165,24 +180,14 @@ async function startNextJsDev(options: {
 			cwd: projectDir,
 			stdio: "inherit",
 			shell: true,
-			env: {
-				...process.env,
-				// Set environment variable so initPloyForDev knows the mock server URL
-				PLOY_MOCK_SERVER_URL: `http://localhost:${dashboard.port}`,
-				// Set PORT so initPloyForDev can construct the correct handler URL
-				PORT: String(nextPort),
-			},
+			env: childEnv,
 		});
 	} else {
 		nextProcess = spawn(nextBin, nextArgs, {
 			cwd: projectDir,
 			stdio: "inherit",
 			shell: true,
-			env: {
-				...process.env,
-				PLOY_MOCK_SERVER_URL: `http://localhost:${dashboard.port}`,
-				PORT: String(nextPort),
-			},
+			env: childEnv,
 		});
 	}
 
