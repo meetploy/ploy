@@ -176,7 +176,7 @@ EXPOSE 80
 ENV PORT=80
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
-CMD ["node", "--enable-source-maps", "dist/serve.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 
 # UI runtime stage
 FROM runtime AS ui
@@ -229,7 +229,7 @@ RUN grep -v '^#' /tmp/builder-tool-versions | grep -v '^$' | while read tool ver
     rm /tmp/builder-tool-versions
 
 ENV NODE_ENV=production
-CMD ["node", "--enable-source-maps", "dist/index.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/index.js"]
 
 # Docs runtime stage
 FROM runtime AS docs
@@ -279,7 +279,7 @@ EXPOSE 80
 ENV PORT=80
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
-CMD ["node", "--enable-source-maps", "dist/serve.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 
 # Worker preparation stage
 FROM worker-builder AS worker-prep
@@ -292,7 +292,7 @@ WORKDIR /app
 COPY --from=worker-prep /app/worker-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
-CMD ["node", "--enable-source-maps", "dist/index.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/index.js"]
 
 # DB Service preparation stage
 FROM db-builder AS db-prep
@@ -308,7 +308,7 @@ EXPOSE 80
 ENV PORT=80
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
-CMD ["node", "--enable-source-maps", "dist/serve.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 
 # Broker Service preparation stage
 FROM broker-builder AS broker-prep
@@ -324,7 +324,7 @@ EXPOSE 80
 ENV PORT=80
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
-CMD ["node", "--enable-source-maps", "dist/serve.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 
 # Builder for Backup Service
 FROM base-builder AS backup-builder
@@ -358,4 +358,4 @@ COPY --from=backup-prep /app/backup-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 ENV LITESTREAM_BINARY=litestream
-CMD ["node", "--enable-source-maps", "dist/index.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/index.js"]
