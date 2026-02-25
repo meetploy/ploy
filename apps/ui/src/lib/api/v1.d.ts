@@ -904,6 +904,9 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 ai: boolean;
+                                ployYamlEnv: {
+                                    [key: string]: string;
+                                } | null;
                             };
                         };
                     };
@@ -1015,6 +1018,9 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 ai: boolean;
+                                ployYamlEnv: {
+                                    [key: string]: string;
+                                } | null;
                             };
                         };
                     };
@@ -1111,6 +1117,9 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 ai: boolean;
+                                ployYamlEnv: {
+                                    [key: string]: string;
+                                } | null;
                             };
                         };
                     };
@@ -1206,6 +1215,9 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 ai: boolean;
+                                ployYamlEnv: {
+                                    [key: string]: string;
+                                } | null;
                             };
                         };
                     };
@@ -1301,6 +1313,9 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 ai: boolean;
+                                ployYamlEnv: {
+                                    [key: string]: string;
+                                } | null;
                             };
                         };
                     };
@@ -1395,6 +1410,9 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 ai: boolean;
+                                ployYamlEnv: {
+                                    [key: string]: string;
+                                } | null;
                             };
                         };
                     };
@@ -2891,6 +2909,9 @@ export interface paths {
                                 buildCommand: string | null;
                                 buildCommandInInstallBase: boolean;
                                 ai: boolean;
+                                ployYamlEnv: {
+                                    [key: string]: string;
+                                } | null;
                                 latestDeployment?: {
                                     id: string;
                                     /** @enum {string} */
@@ -4219,6 +4240,9 @@ export interface paths {
                                 /** @enum {string} */
                                 kind: "secret" | "plaintext";
                             }[];
+                            ployYamlEnv?: {
+                                [key: string]: string;
+                            } | null;
                         };
                     };
                 };

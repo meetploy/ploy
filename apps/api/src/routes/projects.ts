@@ -61,6 +61,7 @@ const projectSchema = z.object({
 	buildCommand: z.string().nullable(),
 	buildCommandInInstallBase: z.boolean(),
 	ai: z.boolean(),
+	ployYamlEnv: z.record(z.string(), z.string()).nullable(),
 });
 
 const createProjectSchema = z.object({

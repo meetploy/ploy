@@ -428,6 +428,7 @@ export const project = pgTable(
 		buildCommand: text(),
 		buildCommandInInstallBase: boolean().notNull().default(false),
 		ai: boolean().notNull().default(false),
+		ployYamlEnv: jsonb().$type<Record<string, string>>(),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),

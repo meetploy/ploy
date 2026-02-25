@@ -1,5 +1,5 @@
 import { mkdir, readdir, rm } from "fs/promises";
-import { join } from "path";
+import { join, relative } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
@@ -545,6 +545,7 @@ export async function buildProject(
 
 		// Read ploy.yaml from the cloned repository root
 		let ployConfig = await readPloyConfigFromDirectory(projectDir);
+		let ployConfigDir = projectDir;
 
 		// If there's a working directory different from the project root,
 		// try reading ploy.yaml from there — it takes precedence over root
@@ -556,6 +557,74 @@ export async function buildProject(
 					{ workingDir },
 				);
 				ployConfig = workingDirConfig;
+				ployConfigDir = workingDir;
+			}
+		}
+
+		// Log ploy.yaml details to build logs
+		if (deploymentId) {
+			const relConfigDir = relative(projectDir, ployConfigDir) || ".";
+			const relConfigPath = join(relConfigDir, "ploy.yaml");
+
+			if (ployConfig) {
+				// Redact env values from the config before logging
+				const safeConfig = { ...ployConfig };
+				if (safeConfig.env) {
+					safeConfig.env = Object.fromEntries(
+						Object.keys(safeConfig.env).map((k) => [k, "***"]),
+					);
+				}
+
+				await addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Read ploy.yaml from ${relConfigPath} (directory: ${relConfigDir})\n${JSON.stringify(safeConfig)}`,
+				);
+			} else {
+				const relWorkingDir = relative(projectDir, workingDir) || ".";
+				const searchedPaths =
+					workingDir !== projectDir
+						? `./ploy.yaml and ${join(relWorkingDir, "ploy.yaml")}`
+						: "./ploy.yaml";
+				await addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`No ploy.yaml found (searched: ${searchedPaths})`,
+				);
+			}
+
+			// Log environment variable names (never values)
+			const ployEnvNames = ployConfig?.env ? Object.keys(ployConfig.env) : [];
+			const settingsEnvNames = environmentVariables
+				? Object.keys(environmentVariables)
+				: [];
+			const overriddenBySettings = ployEnvNames.filter((name) =>
+				settingsEnvNames.includes(name),
+			);
+
+			const envLines: string[] = [];
+			if (settingsEnvNames.length > 0) {
+				envLines.push(
+					`Environment variables from project settings: ${settingsEnvNames.join(", ")}`,
+				);
+			}
+			if (ployEnvNames.length > 0) {
+				envLines.push(
+					`Environment variables from ploy.yaml: ${ployEnvNames.join(", ")}`,
+				);
+			}
+			if (overriddenBySettings.length > 0) {
+				envLines.push(
+					`Overridden by project settings: ${overriddenBySettings.join(", ")}`,
+				);
+			}
+
+			if (envLines.length > 0) {
+				await addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					envLines.join("\n"),
+				);
 			}
 		}
 
