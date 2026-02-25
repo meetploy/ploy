@@ -1,4 +1,7 @@
 kind: nextjs
+base: apps/ui
+monorepo: true
+build: pnpm build --filter ui
 env:
   GOOGLE_CLOUD_PROJECT: $GOOGLE_CLOUD_PROJECT
   HOSTED: $HOSTED

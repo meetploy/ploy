@@ -543,8 +543,21 @@ export async function buildProject(
 			deploymentId,
 		);
 
-		// Read ploy.yaml from the cloned repository
-		const ployConfig = await readPloyConfigFromDirectory(projectDir);
+		// Read ploy.yaml from the cloned repository root
+		let ployConfig = await readPloyConfigFromDirectory(projectDir);
+
+		// If there's a working directory different from the project root,
+		// try reading ploy.yaml from there — it takes precedence over root
+		if (workingDir !== projectDir) {
+			const workingDirConfig = await readPloyConfigFromDirectory(workingDir);
+			if (workingDirConfig) {
+				logger.info(
+					"Using ploy.yaml from working directory (takes precedence over root)",
+					{ workingDir },
+				);
+				ployConfig = workingDirConfig;
+			}
+		}
 
 		// Detect if this is a monorepo before trying to detect project type
 		const monorepoInfo = await detectMonorepo(projectDir);

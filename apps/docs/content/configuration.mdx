@@ -230,6 +230,53 @@ out: dist
 
 ---
 
+### Per-App Configuration in Monorepos
+
+In a monorepo, you can place `ploy.yaml` directly in each app's subdirectory (the base directory) instead of — or in addition to — the repository root. During builds, Ploy automatically discovers and uses the `ploy.yaml` closest to your app:
+
+1. If a `ploy.yaml` exists in the **base directory** (e.g., `apps/web/ploy.yaml`), it is used
+2. Otherwise, Ploy falls back to the **root** `ploy.yaml`
+
+This lets each app in a monorepo define its own build configuration independently:
+
+```
+my-monorepo/
+├── apps/
+│   ├── web/
+│   │   └── ploy.yaml    ← Config for web app
+│   └── docs/
+│       └── ploy.yaml    ← Config for docs app
+├── packages/
+│   └── ui/
+└── package.json
+```
+
+**`apps/web/ploy.yaml`:**
+
+```yaml
+kind: nextjs
+base: apps/web
+monorepo: true
+build: pnpm build --filter web
+```
+
+**`apps/docs/ploy.yaml`:**
+
+```yaml
+kind: nextjs
+base: apps/docs
+monorepo: true
+build: pnpm build --filter docs
+```
+
+<Callout type="info">
+	The per-app `ploy.yaml` is a complete, self-contained configuration — it is
+	not merged with the root `ploy.yaml`. Make sure to include all required fields
+	in each app's config file.
+</Callout>
+
+---
+
 ## Complete Examples
 
 ### Static Vite + React App
