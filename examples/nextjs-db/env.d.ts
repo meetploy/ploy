@@ -5,12 +5,20 @@ import type { D1Database } from "@meetploy/types";
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
 		DB: D1Database;
+		vars: {
+			APP_NAME: string;
+			CUSTOM_GREETING: string;
+		};
 	}
 }
 
 declare global {
 	interface PloyEnv {
 		DB: D1Database;
+		vars: {
+			APP_NAME: string;
+			CUSTOM_GREETING: string;
+		};
 	}
 }
 

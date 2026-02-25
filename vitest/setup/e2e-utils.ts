@@ -9,6 +9,7 @@ import { expect } from "vitest";
 import { readAndValidatePloyConfig } from "../../packages/tools/src/ploy-config.js";
 import {
 	db,
+	EnvironmentVariableKind,
 	eq,
 	OrganizationPlan,
 	tables,
@@ -125,6 +126,11 @@ async function initializeAuthSchema(
 	console.log("Auth schema initialized successfully");
 }
 
+export interface EnvironmentVariable {
+	key: string;
+	value: string;
+}
+
 export interface TestDatabaseConfig {
 	organizationId: string;
 	projectId: string;
@@ -145,6 +151,7 @@ export interface TestDatabaseConfig {
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
+	environmentVariables?: EnvironmentVariable[];
 }
 
 export interface E2ETestContext {
@@ -238,6 +245,18 @@ export async function setupTestDatabase(
 		})
 		.onConflictDoNothing();
 
+	// Build ployYamlEnv from environment variables for the deployment resolver
+	const ployYamlEnv =
+		config.environmentVariables && config.environmentVariables.length > 0
+			? config.environmentVariables.reduce<Record<string, string>>(
+					(acc, envVar) => {
+						acc[envVar.key] = envVar.value;
+						return acc;
+					},
+					{},
+				)
+			: undefined;
+
 	await db
 		.insert(tables.project)
 		.values({
@@ -248,12 +267,14 @@ export async function setupTestDatabase(
 			deploymentUrl: config.deploymentUrl,
 			latestDeploymentId: config.deploymentId,
 			ai: config.ai || false,
+			ployYamlEnv: ployYamlEnv ?? null,
 		})
 		.onConflictDoUpdate({
 			target: tables.project.id,
 			set: {
 				latestDeploymentId: config.deploymentId,
 				ai: config.ai || false,
+				ployYamlEnv: ployYamlEnv ?? null,
 			},
 		});
 
@@ -492,6 +513,29 @@ export async function setupTestDatabase(
 		}
 	}
 
+	// Set up environment variables if configured
+	if (config.environmentVariables && config.environmentVariables.length > 0) {
+		for (const envVar of config.environmentVariables) {
+			const envVarId = `${config.projectId}-${envVar.key}`;
+			await db
+				.insert(tables.environmentVariable)
+				.values({
+					id: envVarId,
+					projectId: config.projectId,
+					key: envVar.key,
+					value: envVar.value,
+					kind: EnvironmentVariableKind.PLAINTEXT,
+				})
+				.onConflictDoUpdate({
+					target: tables.environmentVariable.id,
+					set: {
+						value: envVar.value,
+						kind: EnvironmentVariableKind.PLAINTEXT,
+					},
+				});
+		}
+	}
+
 	// Set up auth binding if configured
 	if (config.authBinding) {
 		const authDbName = config.authBinding.bindingName.toLowerCase();
@@ -688,6 +732,16 @@ export async function cleanupTestDatabase(
 						.delete(tables.timer)
 						.where(eq(tables.timer.id, binding.timerId));
 				}
+			}
+		}
+
+		// Clean up environment variables
+		if (config.environmentVariables && config.environmentVariables.length > 0) {
+			for (const envVar of config.environmentVariables) {
+				const envVarId = `${config.projectId}-${envVar.key}`;
+				await db
+					.delete(tables.environmentVariable)
+					.where(eq(tables.environmentVariable.id, envVarId));
 			}
 		}
 
@@ -904,6 +958,22 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 		console.log(
 			`Found timer bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.timerBindings)}`,
+		);
+	}
+
+	if (ployConfig?.env) {
+		ctx.testConfig.environmentVariables = Object.entries(ployConfig.env).map(
+			([key, value]) => ({
+				key,
+				// For e2e tests, resolve $VAR references based on the referenced
+				// variable name (e.g. FOO: $BAR resolves to test-bar, not test-foo)
+				value: String(value).startsWith("$")
+					? `test-${String(value).slice(1).toLowerCase()}`
+					: String(value),
+			}),
+		);
+		console.log(
+			`Found env vars in ploy.yaml: ${JSON.stringify(ctx.testConfig.environmentVariables.map((v) => v.key))}`,
 		);
 	}
 

@@ -286,7 +286,21 @@ function generateWrapperCode(
 		? `\n    injectedEnv.vars = {\n${envVarsEntries}\n    };`
 		: "";
 
-	return `${imports.join("\n")}
+	// Import env-inject module before user code so that module-scope
+	// process.env.* reads see the injected values. ESM evaluates imports
+	// depth-first, so importing env-inject before the user module
+	// guarantees it runs first.
+	const envInjectImport = envVarsEntries ? 'import "__ploy_env_inject__";' : "";
+
+	// Split imports: runtime imports first, then env inject, then user worker import last
+	const runtimeImports = imports.filter(
+		(i) => !i.includes("__ploy_user_worker__"),
+	);
+	const userImport = 'import userWorker from "__ploy_user_worker__";';
+
+	return `${runtimeImports.join("\n")}
+${envInjectImport}
+${userImport}
 
 const ployBindings = {
 ${bindings.join("\n")}
@@ -317,11 +331,20 @@ export default {
 `;
 }
 
-function createRuntimePlugin(_config: PloyConfig): Plugin {
+function createRuntimePlugin(
+	_config: PloyConfig,
+	envVars?: Record<string, string>,
+): Plugin {
 	return {
 		name: "ploy-runtime",
 		setup(build) {
 			// Resolve runtime modules to virtual namespace
+			build.onResolve({ filter: /^__ploy_env_inject__$/ }, () => ({
+				path: "__ploy_env_inject__",
+				namespace: "ploy-runtime",
+				sideEffects: true,
+			}));
+
 			build.onResolve({ filter: /^__ploy_db_runtime__$/ }, () => ({
 				path: "__ploy_db_runtime__",
 				namespace: "ploy-runtime",
@@ -413,6 +436,24 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 					loader: "ts",
 				}),
 			);
+
+			// Load env-inject module that sets process.env before user code
+			build.onLoad(
+				{ filter: /^__ploy_env_inject__$/, namespace: "ploy-runtime" },
+				() => {
+					const entries = Object.entries(envVars ?? {});
+					if (entries.length === 0) {
+						return { contents: "", loader: "js" };
+					}
+					const code = `if (typeof process !== "undefined" && process.env) {\n${entries
+						.map(
+							([key, value]) =>
+								`  process.env[${JSON.stringify(key)}] = ${JSON.stringify(value)};`,
+						)
+						.join("\n")}\n}`;
+					return { contents: code, loader: "js" };
+				},
+			);
 		},
 	};
 }
@@ -447,7 +488,7 @@ export async function bundleWorker(options: BundlerOptions): Promise<string> {
 		alias: {
 			__ploy_user_worker__: entryPoint,
 		},
-		plugins: [createRuntimePlugin(config)],
+		plugins: [createRuntimePlugin(config, envVars)],
 		absWorkingDir: projectDir,
 		logLevel: "warning",
 	};
