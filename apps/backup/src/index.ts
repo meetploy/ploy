@@ -41,6 +41,10 @@ process.on("unhandledRejection", (reason) => {
 	void gracefulShutdown();
 });
 
+process.on("warning", (warning) => {
+	logger.warn(warning.message, { name: warning.name, stack: warning.stack });
+});
+
 logger.info("Starting litestream service...");
 startWorker().catch((error: unknown) => {
 	logger.error(
