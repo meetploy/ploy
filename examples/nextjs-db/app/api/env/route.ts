@@ -14,6 +14,11 @@ export async function GET() {
 			APP_NAME: process.env.APP_NAME ?? null,
 			CUSTOM_GREETING: process.env.CUSTOM_GREETING ?? null,
 		},
-		envVars: env.vars ?? null,
+		envVars: env.vars
+			? {
+					APP_NAME: env.vars.APP_NAME ?? null,
+					CUSTOM_GREETING: env.vars.CUSTOM_GREETING ?? null,
+				}
+			: null,
 	});
 }
