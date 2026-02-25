@@ -584,6 +584,8 @@ interface WrapperConfig {
 	};
 	/** Key for the handlers.js module if present (for Next.js queue/workflow handlers) */
 	handlersKey?: string;
+	/** Environment variables to inject into process.env at module scope */
+	environmentVariables?: Record<string, string>;
 }
 
 function generateWrapperCode(config: WrapperConfig): string {
@@ -823,26 +825,27 @@ function generateWrapperCode(config: WrapperConfig): string {
 		? `import ployHandlers from "./${config.handlersKey}";`
 		: "";
 
+	// Import env-inject module before user code so process.env.* reads
+	// in module scope see the injected values. ESM evaluates imports
+	// depth-first, so importing env-inject before the user module
+	// guarantees it runs first.
+	const hasEnvVarsToInject =
+		config.environmentVariables &&
+		Object.keys(config.environmentVariables).length > 0;
+	const envInjectImport = hasEnvVarsToInject
+		? 'import "./__ploy_runtime/env-inject.js";'
+		: "";
+
 	return `
 ${imports.join("\n")}
+${envInjectImport}
 import userWorkerModule from "./${config.workerKey}";
 ${handlersImport}
 
 ${initializations.join("\n")}
 
-// Inject environment variables into process.env so frameworks like Next.js
-// that use process.env.* (rather than Cloudflare bindings) can access them.
-function __injectProcessEnv(env) {
-	if (env.vars && typeof process !== "undefined" && process.env) {
-		for (const [key, value] of Object.entries(env.vars)) {
-			process.env[key] = value;
-		}
-	}
-}
-
 export default {
 	async fetch(request, env, ctx) {
-		__injectProcessEnv(env);
 		${setQueueHostCall}
 		${setWorkflowHostCall}
 		${setTimerHostCall}
@@ -1234,6 +1237,22 @@ export default {
 						js: AUTH_RUNTIME_CODE,
 					};
 				}
+				if (hasEnvVars && environmentVariables) {
+					// Generate env-inject module that sets process.env before user code.
+					// This is a separate module so ESM import ordering guarantees
+					// it runs before the user worker module is evaluated.
+					const envInjectCode = `if (typeof process !== "undefined" && process.env) {\n${Object.entries(
+						environmentVariables,
+					)
+						.map(
+							([key, value]) =>
+								`\tprocess.env[${JSON.stringify(key)}] = ${JSON.stringify(value)};`,
+						)
+						.join("\n")}\n}`;
+					modules["__ploy_runtime/env-inject.js"] = {
+						js: envInjectCode,
+					};
+				}
 
 				// Create wrapper module that initializes all bindings
 				const wrapperCode = generateWrapperCode({
@@ -1249,6 +1268,7 @@ export default {
 					timerBindings,
 					authBinding: deployment.authBinding,
 					handlersKey,
+					environmentVariables,
 				});
 				modules["__ploy_wrapper.js"] = { js: wrapperCode };
 			}
