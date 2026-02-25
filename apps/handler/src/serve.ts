@@ -830,8 +830,19 @@ ${handlersImport}
 
 ${initializations.join("\n")}
 
+// Inject environment variables into process.env so frameworks like Next.js
+// that use process.env.* (rather than Cloudflare bindings) can access them.
+function __injectProcessEnv(env) {
+	if (env.vars && typeof process !== "undefined" && process.env) {
+		for (const [key, value] of Object.entries(env.vars)) {
+			process.env[key] = value;
+		}
+	}
+}
+
 export default {
 	async fetch(request, env, ctx) {
+		__injectProcessEnv(env);
 		${setQueueHostCall}
 		${setWorkflowHostCall}
 		${setTimerHostCall}
@@ -1153,6 +1164,8 @@ export default {
 			// Only inject runtimes if in primary region (for DB) or we have any bindings
 			const shouldInjectDB = currentRegion === dbPrimaryRegion && hasDBBindings;
 			const hasAuthBinding = !!deployment.authBinding;
+			const hasEnvVars =
+				!!environmentVariables && Object.keys(environmentVariables).length > 0;
 			const shouldInjectBindings =
 				shouldInjectDB ||
 				hasQueueBindings ||
@@ -1161,11 +1174,12 @@ export default {
 				hasFsBindings ||
 				hasWorkflowBindings ||
 				hasTimerBindings ||
-				hasAuthBinding;
+				hasAuthBinding ||
+				hasEnvVars;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, auth=${String(hasAuthBinding)}, hasHandlers=${String(hasHandlers)}`,
+				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
 			);
 
 			if (shouldInjectBindings) {

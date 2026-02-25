@@ -286,6 +286,18 @@ function generateWrapperCode(
 		? `\n    injectedEnv.vars = {\n${envVarsEntries}\n    };`
 		: "";
 
+	// Generate code to inject env vars into process.env for frameworks like Next.js
+	const processEnvCode = envVarsEntries
+		? `\n    // Inject env vars into process.env for frameworks that use process.env.*\n    if (typeof process !== "undefined" && process.env) {\n${Object.entries(
+				envVars ?? {},
+			)
+				.map(
+					([key, value]) =>
+						`      process.env[${JSON.stringify(key)}] = ${JSON.stringify(value)};`,
+				)
+				.join("\n")}\n    }`
+		: "";
+
 	return `${imports.join("\n")}
 
 const ployBindings = {
@@ -294,7 +306,7 @@ ${bindings.join("\n")}
 
 export default {
   async fetch(request, env, ctx) {
-    const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
+    const injectedEnv = { ...env, ...ployBindings };${envVarsCode}${processEnvCode}
     ${cronHandlerCode}
     ${timerHandlerCode}
     ${workflowHandlerCode}
@@ -309,7 +321,7 @@ export default {
 
   async scheduled(event, env, ctx) {
     if (userWorker.scheduled) {
-      const injectedEnv = { ...env, ...ployBindings };${envVarsCode}
+      const injectedEnv = { ...env, ...ployBindings };${envVarsCode}${processEnvCode}
       return userWorker.scheduled(event, injectedEnv, ctx);
     }
   }
