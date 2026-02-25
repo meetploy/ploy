@@ -363,6 +363,30 @@ async function enrichWithPloyUrls(
 		return environmentVariables;
 	}
 
+	// Merge ploy.yaml env vars into the environment.
+	// Resolve $VAR references against project settings env vars,
+	// then merge with project settings (project settings take precedence).
+	let mergedEnvVars = environmentVariables;
+	const ployYamlEnv = project.ployYamlEnv;
+	if (ployYamlEnv) {
+		const resolvedPloyEnv: Record<string, string> = {};
+		for (const [key, value] of Object.entries(ployYamlEnv)) {
+			if (value.startsWith("$")) {
+				const refName = value.slice(1);
+				const resolved = environmentVariables[refName] ?? process.env[refName];
+				if (resolved !== undefined) {
+					resolvedPloyEnv[key] = resolved;
+				}
+			} else {
+				resolvedPloyEnv[key] = value;
+			}
+		}
+		mergedEnvVars = {
+			...resolvedPloyEnv,
+			...environmentVariables,
+		};
+	}
+
 	const customDomainSuffix = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 	const ployUrls = constructPloyUrls(
 		project.deploymentUrl,
@@ -373,7 +397,7 @@ async function enrichWithPloyUrls(
 	);
 
 	// Substitute $PLOY_* variables in user environment variables and add PLOY URLs
-	const substitutedEnvVars = substituteEnvVars(environmentVariables, ployUrls);
+	const substitutedEnvVars = substituteEnvVars(mergedEnvVars, ployUrls);
 	return {
 		...substitutedEnvVars,
 		PLOY_URL: ployUrls.url,
