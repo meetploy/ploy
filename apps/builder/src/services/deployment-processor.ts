@@ -295,6 +295,21 @@ async function performDeployment(
 			});
 		}
 
+		// Persist ploy.yaml env declarations (key-value pairs) to the project
+		await db
+			.update(tables.project)
+			.set({
+				ployYamlEnv: ployConfig.env ?? null,
+			})
+			.where(eq(tables.project.id, projectId));
+
+		if (ployConfig.env) {
+			logger.info("Updated ploy.yaml env declarations", {
+				projectId,
+				keys: Object.keys(ployConfig.env),
+			});
+		}
+
 		// Process database bindings from ploy.yaml
 		if (ployConfig.db) {
 			logger.info("Processing database bindings from ploy.yaml", {

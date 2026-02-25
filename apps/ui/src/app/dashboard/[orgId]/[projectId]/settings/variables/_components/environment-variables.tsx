@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2, Plus } from "lucide-react";
+import { Trash2, Plus, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -38,11 +38,13 @@ interface EnvironmentVariable {
 interface EnvironmentVariablesSettingsProps {
 	projectId: string;
 	initialVariables: EnvironmentVariable[];
+	ployYamlEnv: Record<string, string> | null;
 }
 
 export function EnvironmentVariablesSettings({
 	projectId,
 	initialVariables,
+	ployYamlEnv,
 }: EnvironmentVariablesSettingsProps) {
 	const [variables, setVariables] =
 		useState<EnvironmentVariable[]>(initialVariables);
@@ -311,8 +313,85 @@ export function EnvironmentVariablesSettings({
 		}
 	};
 
+	const ployYamlEnvKeys = ployYamlEnv ? Object.keys(ployYamlEnv) : [];
+	const uiVarKeys = variables.map((v) => v.key);
+	const missingInUi = ployYamlEnvKeys.filter((k) => !uiVarKeys.includes(k));
+	const notInPloyYaml = variables.filter(
+		(v) => ployYamlEnvKeys.length > 0 && !ployYamlEnvKeys.includes(v.key),
+	);
+
+	const renderMismatchSummary = () => {
+		if (!ployYamlEnv) {
+			return null;
+		}
+
+		if (missingInUi.length === 0 && notInPloyYaml.length === 0) {
+			return (
+				<div className="rounded-md border border-green-500/30 bg-green-500/5 p-3">
+					<div className="flex items-center gap-2">
+						<CheckCircle2 className="h-4 w-4 text-green-600 dark:text-green-400" />
+						<p className="text-sm text-green-600 dark:text-green-400">
+							All environment variables are in sync between ploy.yaml and
+							project settings.
+						</p>
+					</div>
+				</div>
+			);
+		}
+
+		return (
+			<div className="space-y-2">
+				{missingInUi.length > 0 && (
+					<div className="rounded-md border border-orange-500/30 bg-orange-500/5 p-3">
+						<div className="flex items-start gap-2">
+							<AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-orange-600 dark:text-orange-400" />
+							<div>
+								<p className="text-sm font-medium text-orange-600 dark:text-orange-400">
+									Declared in ploy.yaml but no value set in project settings:
+								</p>
+								<div className="mt-1 flex flex-wrap gap-1">
+									{missingInUi.map((key) => (
+										<code
+											key={key}
+											className="rounded bg-orange-500/10 px-1.5 py-0.5 text-xs font-mono text-orange-700 dark:text-orange-300"
+										>
+											{key}
+										</code>
+									))}
+								</div>
+							</div>
+						</div>
+					</div>
+				)}
+				{notInPloyYaml.length > 0 && (
+					<div className="rounded-md border border-yellow-500/30 bg-yellow-500/5 p-3">
+						<div className="flex items-start gap-2">
+							<AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-yellow-600 dark:text-yellow-400" />
+							<div>
+								<p className="text-sm font-medium text-yellow-600 dark:text-yellow-400">
+									Set in project settings but not declared in ploy.yaml (will
+									not be injected):
+								</p>
+								<div className="mt-1 flex flex-wrap gap-1">
+									{notInPloyYaml.map((v) => (
+										<code
+											key={v.id}
+											className="rounded bg-yellow-500/10 px-1.5 py-0.5 text-xs font-mono text-yellow-700 dark:text-yellow-300"
+										>
+											{v.key}
+										</code>
+									))}
+								</div>
+							</div>
+						</div>
+					</div>
+				)}
+			</div>
+		);
+	};
+
 	const renderVariablesList = () => {
-		if (variables.length === 0) {
+		if (variables.length === 0 && ployYamlEnvKeys.length === 0) {
 			return (
 				<p className="text-muted-foreground text-sm">
 					No environment variables configured
@@ -322,80 +401,89 @@ export function EnvironmentVariablesSettings({
 
 		return (
 			<div className="space-y-2">
-				{variables.map((variable) => (
-					<div
-						key={variable.id}
-						className="flex items-center justify-between rounded-md border p-3"
-					>
-						<div className="flex-1 space-y-1">
-							<div className="flex items-center gap-2">
-								<code className="text-sm font-mono">{variable.key}</code>
-								<Tag
-									variant={variable.kind === "secret" ? "purple" : "default"}
-								>
-									{variable.kind}
-								</Tag>
-							</div>
-							<div className="flex items-center gap-2">
-								{variable.kind === "secret" ? (
-									variable.value ? (
+				{variables.map((variable) => {
+					const inPloyYaml = ployYamlEnvKeys.includes(variable.key);
+					return (
+						<div
+							key={variable.id}
+							className="flex items-center justify-between rounded-md border p-3"
+						>
+							<div className="flex-1 space-y-1">
+								<div className="flex items-center gap-2">
+									<code className="text-sm font-mono">{variable.key}</code>
+									<Tag
+										variant={variable.kind === "secret" ? "purple" : "default"}
+									>
+										{variable.kind}
+									</Tag>
+									{ployYamlEnv && (
+										<Tag variant={inPloyYaml ? "success" : "warning"}>
+											{inPloyYaml ? "in ploy.yaml" : "not in ploy.yaml"}
+										</Tag>
+									)}
+								</div>
+								<div className="flex items-center gap-2">
+									{variable.kind === "secret" ? (
+										variable.value ? (
+											<code className="text-sm font-mono text-muted-foreground">
+												{variable.value}
+											</code>
+										) : (
+											<span className="text-xs text-muted-foreground">
+												Secret hidden (set)
+											</span>
+										)
+									) : (
 										<code className="text-sm font-mono text-muted-foreground">
 											{variable.value}
 										</code>
-									) : (
-										<span className="text-xs text-muted-foreground">
-											Secret hidden (set)
-										</span>
-									)
-								) : (
-									<code className="text-sm font-mono text-muted-foreground">
-										{variable.value}
-									</code>
-								)}
+									)}
+								</div>
+							</div>
+							<div className="flex items-center gap-2">
+								<Button
+									variant="outline"
+									size="sm"
+									onClick={() => {
+										handleOpenDialog(variable);
+									}}
+								>
+									Edit
+								</Button>
+								<Button
+									variant="ghost"
+									size="sm"
+									onClick={() => handleDeleteVariable(variable.id)}
+								>
+									<Trash2 className="h-4 w-4" />
+								</Button>
 							</div>
 						</div>
-						<div className="flex items-center gap-2">
-							<Button
-								variant="outline"
-								size="sm"
-								onClick={() => {
-									handleOpenDialog(variable);
-								}}
-							>
-								Edit
-							</Button>
-							<Button
-								variant="ghost"
-								size="sm"
-								onClick={() => handleDeleteVariable(variable.id)}
-							>
-								<Trash2 className="h-4 w-4" />
-							</Button>
-						</div>
-					</div>
-				))}
+					);
+				})}
 			</div>
 		);
 	};
 
 	return (
 		<div className="space-y-6">
-			<div className="rounded-md border border-yellow-500/30 bg-yellow-500/5 p-3">
-				<p className="text-sm text-yellow-600 dark:text-yellow-400">
+			<div className="rounded-md border border-blue-500/30 bg-blue-500/5 p-3">
+				<p className="text-sm text-blue-600 dark:text-blue-400">
 					Variables must be defined in your{" "}
-					<code className="rounded bg-yellow-500/10 px-1 py-0.5 text-xs font-mono">
+					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
 						ploy.yaml
 					</code>{" "}
-					<code className="rounded bg-yellow-500/10 px-1 py-0.5 text-xs font-mono">
+					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
 						env
 					</code>{" "}
 					section first. Only variables declared with a{" "}
-					<code className="rounded bg-yellow-500/10 px-1 py-0.5 text-xs font-mono">
+					<code className="rounded bg-blue-500/10 px-1 py-0.5 text-xs font-mono">
 						$VAR
 					</code>{" "}
 					reference in ploy.yaml will use values set here.
 				</p>
 			</div>
+			{renderMismatchSummary()}
 			<div className="space-y-4">
 				<div className="flex items-center justify-between">
 					<Button
