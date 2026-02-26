@@ -397,8 +397,8 @@ export async function executeTool(
 				const toolCtx: ToolContext = {
 					userId: workspace.userId,
 					chatId: workspace.chatId,
+					env: ctx.env,
 					state: ctx.state,
-					files: ctx.env.FILES,
 					messenger: ctx.messenger,
 				};
 				const output = await customTool.execute(args, toolCtx);

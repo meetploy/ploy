@@ -133,8 +133,8 @@ The `ctx` parameter in `execute` provides access to user context and platform bi
 interface ToolContext {
 	userId: string; // Current user ID
 	chatId: string; // Current chat ID
+	env: PloyEnv; // Full Ploy environment bindings
 	state: StateManager; // Key-value state (get/set/delete/getJSON/setJSON)
-	files: FileStorageBinding; // File storage binding
 	messenger: Messenger; // Platform messenger
 }
 ```

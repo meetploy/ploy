@@ -46,8 +46,8 @@ export interface Messenger {
 export interface ToolContext {
 	userId: string;
 	chatId: string;
+	env: PloyEnv;
 	state: StateManager;
-	files: FileStorageBinding;
 	messenger: Messenger;
 }
 
