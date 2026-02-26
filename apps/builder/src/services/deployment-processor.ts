@@ -66,7 +66,6 @@ async function performDeployment(
 		.where(eq(tables.repository.id, repositoryId))
 		.limit(1);
 
-	// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 	if (!repository) {
 		throw new Error(`Repository not found: ${repositoryId}`);
 	}
@@ -1168,7 +1167,6 @@ async function countRepositoryFiles(
 			.where(eq(tables.repository.id, repositoryId))
 			.limit(1);
 
-		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		if (!repository) {
 			logger.error("Repository not found", { repositoryId });
 			addLogEntry(
@@ -1322,7 +1320,6 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			limit: 1,
 		});
 
-		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		if (!deployment || !deployment.project) {
 			logger.error("Deployment or project not found", { deploymentId });
 			addLogEntry(

@@ -114,10 +114,9 @@ Here's a full example with all features:
 
 ```typescript title="src/index.ts"
 import { ploy, withDrizzle, cors, logger, z } from "@meetploy/start";
-import type { Env } from "./env.js";
 import * as schema from "./schema.js";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	// Middleware
 	.use(cors())
 	.use(logger())
@@ -170,7 +169,7 @@ export default worker;
 Ploy Start uses method chaining with TypeScript generics to accumulate types. Each method returns a new typed builder:
 
 ```typescript
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
   .state(withDrizzle("DB", schema))  // Adds db to state
   .use(cors())                        // Adds middleware
   .get("/users", {...}, handler)      // Adds GET /users route
@@ -180,7 +179,7 @@ const worker = ploy<Env>()
   .build();                           // Returns { fetch, message?, workflows? }
 ```
 
-The final `.build()` call returns a `Ploy<Env>` compatible object with:
+The final `.build()` call returns a `PloyHandler<PloyEnv>` compatible object with:
 
 - `fetch` - HTTP request handler
 - `message` - Queue message handler (if queues defined)

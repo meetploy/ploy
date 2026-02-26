@@ -37,9 +37,6 @@ export interface Env {
 ## Basic Example
 
 ```typescript title="src/index.ts"
-import type { Env } from "./env.js";
-import type { Ploy } from "@meetploy/types";
-
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
@@ -62,7 +59,7 @@ export default {
 		console.log("Timer fired:", event.id);
 		console.log("Payload:", event.payload);
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy;
 ```
 
 ## Timer Binding API

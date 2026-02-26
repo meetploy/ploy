@@ -37,9 +37,6 @@ export interface Env {
 ## Basic Example
 
 ```typescript title="src/index.ts"
-import type { Env } from "./env.js";
-import type { Ploy, WorkflowContext } from "@meetploy/types";
-
 export default {
 	async fetch(request, env) {
 		// Trigger a workflow execution
@@ -55,7 +52,7 @@ export default {
 		async order_processing({
 			input,
 			step,
-		}: WorkflowContext<Env, { orderId: string; amount: number }>) {
+		}: WorkflowContext<PloyEnv, { orderId: string; amount: number }>) {
 			// Step 1: Validate
 			const order = await step.run("validate", async () => {
 				return { valid: true, orderId: input.orderId };
@@ -74,7 +71,7 @@ export default {
 			return { orderId: order.orderId, paymentId: payment.paymentId };
 		},
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy;
 ```
 
 ## Workflow Binding API
