@@ -27,7 +27,11 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { getMaxBranchLength, sanitizeBranchForUrl } from "@meetploy/shared";
+import {
+	getMaxBranchLength,
+	normalizeLogMessage,
+	sanitizeBranchForUrl,
+} from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 import type {
@@ -1790,7 +1794,7 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 			createdAt: log.createdAt.toISOString(),
 			requestUrl: log.requestUrl,
 			level: log.level,
-			message: log.message,
+			message: normalizeLogMessage(log.message),
 			timestamp: log.timestamp.toISOString(),
 			deploymentId: log.deploymentId,
 		})),
@@ -1977,7 +1981,7 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
 			level: log.level,
-			message: log.message,
+			message: normalizeLogMessage(log.message),
 			command: log.command,
 			deploymentId: log.deploymentId,
 		})),

@@ -15,7 +15,11 @@ import {
 	type BuildLogLevel,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { getMaxBranchLength, sanitizeBranchForUrl } from "@meetploy/shared";
+import {
+	getMaxBranchLength,
+	normalizeLogMessage,
+	sanitizeBranchForUrl,
+} from "@meetploy/shared";
 
 import type {
 	ListProjectsInput,
@@ -349,7 +353,7 @@ export function createMcpTools(context: McpToolContext) {
 			logs: logs.map((l) => ({
 				id: l.id,
 				level: l.level,
-				message: l.message,
+				message: normalizeLogMessage(l.message),
 				command: l.command,
 				createdAt: l.createdAt.toISOString(),
 			})),
@@ -526,7 +530,7 @@ export function createMcpTools(context: McpToolContext) {
 				id: l.id,
 				deploymentId: l.deploymentId,
 				level: l.level,
-				message: l.message,
+				message: normalizeLogMessage(l.message),
 				requestUrl: l.requestUrl,
 				timestamp: l.timestamp.toISOString(),
 			})),
