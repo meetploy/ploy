@@ -37,9 +37,6 @@ export interface Env {
 ## Basic Example
 
 ```typescript title="src/index.ts"
-import type { Env } from "./env.js";
-import type { Ploy } from "@meetploy/types";
-
 export default {
 	async fetch(request, env) {
 		// Create table
@@ -57,7 +54,7 @@ export default {
 
 		return Response.json({ users: results });
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy;
 ```
 
 ## Query Methods

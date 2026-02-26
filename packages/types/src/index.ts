@@ -41,6 +41,7 @@ export type {
 	FetchHandler,
 	MessageHandler,
 	Ploy,
+	PloyHandler,
 	WorkflowHandlers,
 } from "./ploy.js";
 

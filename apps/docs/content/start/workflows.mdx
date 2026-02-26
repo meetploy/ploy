@@ -40,9 +40,8 @@ Use `.workflow()` to define a type-safe workflow:
 
 ```typescript title="src/index.ts"
 import { ploy, z } from "@meetploy/start";
-import type { Env } from "./env.js";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.workflow(
 		"order_processing",
 		{
@@ -252,9 +251,8 @@ Handle errors in individual steps:
 ```typescript
 import { ploy } from "@meetploy/start";
 import { z } from "zod";
-import type { Env } from "./env.js";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	// Trigger endpoint
 	.post(
 		"/orders",

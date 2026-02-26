@@ -194,9 +194,8 @@ Access Cloudflare bindings via `ctx.env`:
 
 ```typescript
 import { ploy, z } from "@meetploy/start";
-import type { Env } from "./env.js";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.get(
 		"/send",
 		{
@@ -295,7 +294,7 @@ Add shared state with `.state()`:
 ```typescript
 import { withDrizzle } from "@meetploy/start";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
   .state(withDrizzle("DB", schema))
   .state((ctx) => ({
     requestId: crypto.randomUUID()

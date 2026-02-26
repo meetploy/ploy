@@ -26,7 +26,7 @@ import type {
 	EnhancedWorkflowContext,
 } from "./types.js";
 import type {
-	Ploy,
+	PloyHandler,
 	FetchHandler,
 	ExecutionContext,
 	ScheduledEvent,
@@ -484,10 +484,10 @@ export class PloyWorker<
 
 	/**
 	 * Build the final worker export.
-	 * Returns `{ fetch, message?, workflows?, scheduled? }` compatible with Ploy<TEnv>.
+	 * Returns `{ fetch, message?, workflows?, scheduled? }` compatible with PloyHandler<TEnv>.
 	 */
-	public build(): Ploy<TEnv> {
-		const result: Ploy<TEnv> = {
+	public build(): PloyHandler<TEnv> {
+		const result: PloyHandler<TEnv> = {
 			fetch: this._buildFetchHandler(),
 		};
 

@@ -103,10 +103,8 @@ Once skills are installed, ask your AI assistant:
 The AI will use the `worker-basic` skill to scaffold:
 
 ```typescript
-import type { Ploy } from "@meetploy/types";
-
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request: Request, env: PloyEnv): Promise<Response> {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/health") {
@@ -119,7 +117,7 @@ export default {
 
 		return new Response("Not Found", { status: 404 });
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy;
 ```
 
 ### Add Database
@@ -152,7 +150,7 @@ The AI will use the `start-framework` skill:
 ```typescript
 import { ploy, withDrizzle, z } from "@meetploy/start";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.state(withDrizzle("DB", schema))
 	.openapi({ path: "/docs", info: { title: "Products API", version: "1.0.0" } })
 
@@ -210,7 +208,7 @@ export default {
 	async message(event) {
 		await processImage(event.payload);
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy;
 ```
 
 ### Create a Workflow

@@ -1,5 +1,3 @@
-import type { Ploy, WorkflowContext } from "@meetploy/types";
-
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
@@ -106,4 +104,4 @@ curl ${baseUrl}/cancel/<execution-id>
 			};
 		},
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;
