@@ -169,10 +169,10 @@ export default createAgent({
 	tools: [echoTool],
 	handle: httpHandler,
 	hooks: {
-		onRunComplete(_userId: string, _response: string) {
+		onRunComplete(_ctx, _response) {
 			return Promise.resolve();
 		},
-		onRunError(_userId: string, _error: Error) {
+		onRunError(_ctx, _error) {
 			return Promise.resolve();
 		},
 	},

@@ -4,17 +4,18 @@ import type {
 	AgentConfig,
 	AgentHooks,
 	FeatureFlags,
+	HookContext,
 	McpServer,
 	MemoryEntry,
 	Messenger,
 	OpenAITool,
+	PloyEnv,
 	ScheduledTask,
 	StateManager,
 	ToolContext,
 	ToolDefinition,
 	Workspace,
 } from "@/types.js";
-import type { FileStorageBinding } from "@meetploy/types";
 
 /**
  * Internal tool executor context.
@@ -24,18 +25,8 @@ export interface InternalToolContext {
 	state: StateManager;
 	messenger: Messenger;
 	hooks?: AgentHooks;
-	env: {
-		SCHEDULER: {
-			set: (id: string, time: number, opts?: unknown) => Promise<void>;
-		};
-	};
-	files: {
-		put: (
-			key: string,
-			value: string,
-			opts?: { contentType?: string },
-		) => Promise<void>;
-	};
+	env: PloyEnv;
+	customTools: ToolDefinition<any>[];
 }
 
 /**
@@ -241,9 +232,21 @@ export async function executeTool(
 	toolName: string,
 	args: Record<string, unknown>,
 	ctx: InternalToolContext,
-	customTools: ToolDefinition<any>[],
 ): Promise<ToolExecutionResult> {
 	const { workspace } = ctx;
+
+	function buildHookContext(): HookContext {
+		return {
+			userId: workspace.userId,
+			chatId: workspace.chatId,
+			env: ctx.env,
+			state: ctx.state,
+			execute: async (name: string, toolArgs: Record<string, unknown>) => {
+				const result = await executeTool(name, toolArgs, ctx);
+				return result.output;
+			},
+		};
+	}
 
 	switch (toolName) {
 		case "memory_set": {
@@ -254,13 +257,7 @@ export async function executeTool(
 			workspace.memory[key] = entry;
 			await saveWorkspace(ctx.state, workspace);
 			if (ctx.hooks?.onMemorySet) {
-				await ctx.hooks.onMemorySet(
-					workspace.userId,
-					key,
-					secret,
-					ctx.messenger,
-					workspace.chatId,
-				);
+				await ctx.hooks.onMemorySet(buildHookContext(), key, secret);
 			}
 			return { output: `Stored memory: ${key}`, workspace };
 		}
@@ -280,12 +277,7 @@ export async function executeTool(
 			delete workspace.memory[key];
 			await saveWorkspace(ctx.state, workspace);
 			if (existed && ctx.hooks?.onMemoryDelete) {
-				await ctx.hooks.onMemoryDelete(
-					workspace.userId,
-					key,
-					ctx.messenger,
-					workspace.chatId,
-				);
+				await ctx.hooks.onMemoryDelete(buildHookContext(), key);
 			}
 			return {
 				output: existed
@@ -308,7 +300,7 @@ export async function executeTool(
 			const content = args.content as string;
 			const caption = args.caption as string | undefined;
 			const fileKey = `${workspace.userId}/${filename}`;
-			await ctx.files.put(fileKey, content, {
+			await ctx.env.FILES.put(fileKey, content, {
 				contentType: "application/octet-stream",
 			});
 			await ctx.messenger.sendDocument(
@@ -319,11 +311,9 @@ export async function executeTool(
 			);
 			if (ctx.hooks?.onArtifactCreated) {
 				await ctx.hooks.onArtifactCreated(
-					workspace.userId,
+					buildHookContext(),
 					filename,
 					content,
-					ctx.messenger,
-					workspace.chatId,
 				);
 			}
 			return { output: `Created and sent artifact: ${filename}`, workspace };
@@ -356,12 +346,7 @@ export async function executeTool(
 			});
 
 			if (ctx.hooks?.onTaskScheduled) {
-				await ctx.hooks.onTaskScheduled(
-					workspace.userId,
-					task,
-					ctx.messenger,
-					workspace.chatId,
-				);
+				await ctx.hooks.onTaskScheduled(buildHookContext(), task);
 			}
 			return {
 				output: `Scheduled task "${description}" for ${new Date(scheduledTime).toISOString()}`,
@@ -407,13 +392,13 @@ export async function executeTool(
 
 		default: {
 			// Try custom tools
-			const customTool = customTools.find((t) => t.name === toolName);
+			const customTool = ctx.customTools.find((t) => t.name === toolName);
 			if (customTool) {
 				const toolCtx: ToolContext = {
 					userId: workspace.userId,
 					chatId: workspace.chatId,
 					state: ctx.state,
-					files: ctx.files as unknown as FileStorageBinding,
+					files: ctx.env.FILES,
 					messenger: ctx.messenger,
 				};
 				const output = await customTool.execute(args, toolCtx);

@@ -15,6 +15,7 @@ import type {
 	AgentConfig,
 	FeatureFlags,
 	Messenger,
+	PloyEnv,
 	ToolDefinition,
 	Workspace,
 } from "@/types.js";
@@ -231,23 +232,38 @@ describe("buildOpenAITools", () => {
 });
 
 describe("executeTool", () => {
-	function createToolContext(workspace?: Workspace): InternalToolContext {
+	function createMockEnv(): PloyEnv {
 		const { binding } = createMockStateBinding();
-		const state = createStateManager(binding);
+		return {
+			AI_URL: "http://localhost",
+			AI_TOKEN: "test-token",
+			STATE: binding,
+			FILES: {
+				put: () => Promise.resolve(),
+				get: () => Promise.resolve(null),
+				delete: () => Promise.resolve(),
+			} as unknown as PloyEnv["FILES"],
+			AGENT_WORKFLOW: {
+				trigger: () => Promise.resolve(),
+			} as unknown as PloyEnv["AGENT_WORKFLOW"],
+			SCHEDULER: {
+				set: () => Promise.resolve(),
+			} as unknown as PloyEnv["SCHEDULER"],
+			vars: {},
+		};
+	}
+
+	function createToolContext(workspace?: Workspace): InternalToolContext {
+		const mockEnv = createMockEnv();
+		const state = createStateManager(mockEnv.STATE);
 		const ws = workspace ?? createDefaultWorkspace("u1", "c1", "http");
 
 		return {
 			workspace: ws,
 			state,
 			messenger: createMockMessenger(),
-			env: {
-				SCHEDULER: {
-					set: () => Promise.resolve(),
-				},
-			},
-			files: {
-				put: () => Promise.resolve(),
-			},
+			env: mockEnv,
+			customTools: [],
 		};
 	}
 
@@ -257,7 +273,6 @@ describe("executeTool", () => {
 			"memory_set",
 			{ key: "name", value: "Alice" },
 			ctx,
-			[],
 		);
 		expect(result.output).toContain("Stored memory: name");
 		expect(result.workspace.memory["name"].value).toBe("Alice");
@@ -270,7 +285,6 @@ describe("executeTool", () => {
 			"memory_set",
 			{ key: "apiKey", value: "sk-123", secret: true },
 			ctx,
-			[],
 		);
 		expect(result.workspace.memory["apiKey"].secret).toBe(true);
 	});
@@ -280,13 +294,13 @@ describe("executeTool", () => {
 		ws.memory["name"] = { value: "Alice", secret: false, createdAt: 1000 };
 		const ctx = createToolContext(ws);
 
-		const result = await executeTool("memory_get", { key: "name" }, ctx, []);
+		const result = await executeTool("memory_get", { key: "name" }, ctx);
 		expect(result.output).toBe("Alice");
 	});
 
 	test("memory_get returns not found for missing key", async () => {
 		const ctx = createToolContext();
-		const result = await executeTool("memory_get", { key: "missing" }, ctx, []);
+		const result = await executeTool("memory_get", { key: "missing" }, ctx);
 		expect(result.output).toContain("No memory found");
 	});
 
@@ -295,7 +309,7 @@ describe("executeTool", () => {
 		ws.memory["name"] = { value: "Alice", secret: false, createdAt: 1000 };
 		const ctx = createToolContext(ws);
 
-		const result = await executeTool("memory_delete", { key: "name" }, ctx, []);
+		const result = await executeTool("memory_delete", { key: "name" }, ctx);
 		expect(result.output).toContain("Deleted memory: name");
 		expect(result.workspace.memory["name"]).toBeUndefined();
 	});
@@ -306,14 +320,14 @@ describe("executeTool", () => {
 		ws.memory["lang"] = { value: "en", secret: false, createdAt: 2000 };
 		const ctx = createToolContext(ws);
 
-		const result = await executeTool("memory_list", {}, ctx, []);
+		const result = await executeTool("memory_list", {}, ctx);
 		expect(result.output).toContain("name");
 		expect(result.output).toContain("lang");
 	});
 
 	test("memory_list shows empty message when no memories", async () => {
 		const ctx = createToolContext();
-		const result = await executeTool("memory_list", {}, ctx, []);
+		const result = await executeTool("memory_list", {}, ctx);
 		expect(result.output).toContain("No memories stored");
 	});
 
@@ -323,30 +337,28 @@ describe("executeTool", () => {
 			"schedule_task",
 			{ description: "Send reminder", delayMs: 60000 },
 			ctx,
-			[],
 		);
 		expect(result.output).toContain("Scheduled task");
 		expect(result.output).toContain("Send reminder");
 	});
 
 	test("custom tool execution", async () => {
-		const ctx = createToolContext();
 		const customTool: ToolDefinition<{ text: string }> = {
 			name: "echo",
 			description: "Echo",
 			parameters: { type: "object", properties: {} },
 			execute: (args) => Promise.resolve(`Echo: ${args.text}`),
 		};
+		const ctx = createToolContext();
+		ctx.customTools = [customTool];
 
-		const result = await executeTool("echo", { text: "hello" }, ctx, [
-			customTool,
-		]);
+		const result = await executeTool("echo", { text: "hello" }, ctx);
 		expect(result.output).toBe("Echo: hello");
 	});
 
 	test("unknown tool returns error", async () => {
 		const ctx = createToolContext();
-		const result = await executeTool("nonexistent", {}, ctx, []);
+		const result = await executeTool("nonexistent", {}, ctx);
 		expect(result.output).toContain("Unknown tool: nonexistent");
 	});
 });

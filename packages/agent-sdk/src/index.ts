@@ -17,6 +17,7 @@ export type {
 	ChatMessage,
 	FeatureFlags,
 	HandleMessageParams,
+	HookContext,
 	InferSchemaArgs,
 	McpServer,
 	McpServerTool,

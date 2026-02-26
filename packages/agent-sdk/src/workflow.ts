@@ -12,6 +12,7 @@ import type {
 	AgentConfig,
 	AgentRunInput,
 	ChatMessage,
+	HookContext,
 	Messenger,
 	PloyEnv,
 	ToolCall,
@@ -73,8 +74,35 @@ export function createAgentWorkflow(config: AgentConfig) {
 			return base + memoryBlock;
 		});
 
-		// Step 3: Tick loop — call AI, execute tools, repeat
+		// Build a shared InternalToolContext (workspace is mutated in place)
 		let currentWorkspace = workspace;
+
+		function buildInternalCtx(): InternalToolContext {
+			return {
+				workspace: currentWorkspace,
+				state,
+				messenger: createNoopMessenger(),
+				hooks: config.hooks,
+				env,
+				customTools: config.tools ?? [],
+			};
+		}
+
+		function buildHookContext(): HookContext {
+			const internalCtx = buildInternalCtx();
+			return {
+				userId,
+				chatId: currentWorkspace.chatId,
+				env,
+				state,
+				execute: async (name: string, args: Record<string, unknown>) => {
+					const result = await executeTool(name, args, internalCtx);
+					return result.output;
+				},
+			};
+		}
+
+		// Step 3: Tick loop — call AI, execute tools, repeat
 		let stepCount = 0;
 
 		while (stepCount < maxSteps) {
@@ -172,7 +200,10 @@ export function createAgentWorkflow(config: AgentConfig) {
 				}
 
 				if (config.hooks?.onRunComplete && choice.message.content) {
-					await config.hooks.onRunComplete(userId, choice.message.content);
+					await config.hooks.onRunComplete(
+						buildHookContext(),
+						choice.message.content,
+					);
 				}
 
 				break;
@@ -196,20 +227,10 @@ export function createAgentWorkflow(config: AgentConfig) {
 							parsedArgs = {};
 						}
 
-						const internalCtx: InternalToolContext = {
-							workspace: currentWorkspace,
-							state,
-							messenger: createNoopMessenger(),
-							hooks: config.hooks,
-							env: { SCHEDULER: env.SCHEDULER },
-							files: env.FILES,
-						};
-
 						const { output, workspace: updatedWorkspace } = await executeTool(
 							toolCall.function.name,
 							parsedArgs,
-							internalCtx,
-							config.tools ?? [],
+							buildInternalCtx(),
 						);
 
 						currentWorkspace = updatedWorkspace;

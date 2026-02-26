@@ -153,37 +153,34 @@ export interface ScheduledTask {
 }
 
 /**
+ * Context passed to all lifecycle hooks.
+ */
+export interface HookContext {
+	userId: string;
+	chatId: string;
+	env: PloyEnv;
+	state: StateManager;
+	execute: (toolName: string, args: Record<string, unknown>) => Promise<string>;
+}
+
+/**
  * Lifecycle hooks for the agent.
  */
 export interface AgentHooks {
 	onMemorySet?: (
-		userId: string,
+		ctx: HookContext,
 		key: string,
 		secret: boolean,
-		messenger: Messenger,
-		chatId: string,
 	) => Promise<void>;
-	onMemoryDelete?: (
-		userId: string,
-		key: string,
-		messenger: Messenger,
-		chatId: string,
-	) => Promise<void>;
+	onMemoryDelete?: (ctx: HookContext, key: string) => Promise<void>;
 	onArtifactCreated?: (
-		userId: string,
+		ctx: HookContext,
 		filename: string,
 		content: string,
-		messenger: Messenger,
-		chatId: string,
 	) => Promise<void>;
-	onTaskScheduled?: (
-		userId: string,
-		task: ScheduledTask,
-		messenger: Messenger,
-		chatId: string,
-	) => Promise<void>;
-	onRunComplete?: (userId: string, response: string) => Promise<void>;
-	onRunError?: (userId: string, error: Error) => Promise<void>;
+	onTaskScheduled?: (ctx: HookContext, task: ScheduledTask) => Promise<void>;
+	onRunComplete?: (ctx: HookContext, response: string) => Promise<void>;
+	onRunError?: (ctx: HookContext, error: Error) => Promise<void>;
 }
 
 /**
