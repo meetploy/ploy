@@ -47,11 +47,13 @@ export default defineConfig({
 	},
 	// Post-build fixups and copy dashboard-dist
 	async onSuccess() {
-		// Add shebang to index.js
+		// Add shebang to index.js (suppress ExperimentalWarning for node:sqlite)
 		const indexPath = join("dist", "index.js");
 		const content = readFileSync(indexPath, "utf-8");
-		if (!content.startsWith("#!/usr/bin/env node")) {
-			writeFileSync(indexPath, "#!/usr/bin/env node\n" + content);
+		const shebang =
+			"#!/usr/bin/env -S node --disable-warning=ExperimentalWarning";
+		if (!content.startsWith("#!")) {
+			writeFileSync(indexPath, shebang + "\n" + content);
 		}
 
 		// Fix node:sqlite imports — esbuild strips the node: prefix from
