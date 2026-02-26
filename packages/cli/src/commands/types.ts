@@ -140,8 +140,44 @@ function generateEnvType(config: PloyConfig): string {
 		`\ttype PloyHandler<TEnv = unknown> = import("${p}").PloyHandler<TEnv>;`,
 	);
 	lines.push(`\ttype Ploy = PloyHandler<PloyEnv>;`);
-	lines.push(`\ttype PloyRequest = Request;`);
-	lines.push(`\ttype PloyResponse = Response;`);
+	// PloyRequest — self-contained, modeled after Cloudflare Workers Request
+	lines.push(`\tinterface PloyRequest {`);
+	lines.push(`\t\treadonly method: string;`);
+	lines.push(`\t\treadonly url: string;`);
+	lines.push(`\t\treadonly headers: Headers;`);
+	lines.push(`\t\treadonly redirect: string;`);
+	lines.push(`\t\treadonly signal: AbortSignal;`);
+	lines.push(`\t\treadonly integrity: string;`);
+	lines.push(`\t\treadonly keepalive: boolean;`);
+	lines.push(`\t\treadonly body: ReadableStream | null;`);
+	lines.push(`\t\treadonly bodyUsed: boolean;`);
+	lines.push(`\t\tclone(): PloyRequest;`);
+	lines.push(`\t\tarrayBuffer(): Promise<ArrayBuffer>;`);
+	lines.push(`\t\tbytes(): Promise<Uint8Array>;`);
+	lines.push(`\t\ttext(): Promise<string>;`);
+	lines.push(`\t\tjson<T>(): Promise<T>;`);
+	lines.push(`\t\tformData(): Promise<FormData>;`);
+	lines.push(`\t\tblob(): Promise<Blob>;`);
+	lines.push(`\t}`);
+	lines.push("");
+	// PloyResponse — self-contained, modeled after Cloudflare Workers Response
+	lines.push(`\tinterface PloyResponse {`);
+	lines.push(`\t\treadonly status: number;`);
+	lines.push(`\t\treadonly statusText: string;`);
+	lines.push(`\t\treadonly headers: Headers;`);
+	lines.push(`\t\treadonly ok: boolean;`);
+	lines.push(`\t\treadonly redirected: boolean;`);
+	lines.push(`\t\treadonly url: string;`);
+	lines.push(`\t\treadonly body: ReadableStream | null;`);
+	lines.push(`\t\treadonly bodyUsed: boolean;`);
+	lines.push(`\t\tclone(): PloyResponse;`);
+	lines.push(`\t\tarrayBuffer(): Promise<ArrayBuffer>;`);
+	lines.push(`\t\tbytes(): Promise<Uint8Array>;`);
+	lines.push(`\t\ttext(): Promise<string>;`);
+	lines.push(`\t\tjson<T>(): Promise<T>;`);
+	lines.push(`\t\tformData(): Promise<FormData>;`);
+	lines.push(`\t\tblob(): Promise<Blob>;`);
+	lines.push(`\t}`);
 	lines.push("");
 	lines.push(`\t// Binding types`);
 	lines.push(`\ttype D1Database = import("${p}").D1Database;`);

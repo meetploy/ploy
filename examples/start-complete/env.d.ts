@@ -12,8 +12,42 @@ declare global {
 	type PloyHandler<TEnv = unknown> =
 		import("@meetploy/types").PloyHandler<TEnv>;
 	type Ploy = PloyHandler<PloyEnv>;
-	type PloyRequest = Request;
-	type PloyResponse = Response;
+	interface PloyRequest {
+		readonly method: string;
+		readonly url: string;
+		readonly headers: Headers;
+		readonly redirect: string;
+		readonly signal: AbortSignal;
+		readonly integrity: string;
+		readonly keepalive: boolean;
+		readonly body: ReadableStream | null;
+		readonly bodyUsed: boolean;
+		clone(): PloyRequest;
+		arrayBuffer(): Promise<ArrayBuffer>;
+		bytes(): Promise<Uint8Array>;
+		text(): Promise<string>;
+		json<T>(): Promise<T>;
+		formData(): Promise<FormData>;
+		blob(): Promise<Blob>;
+	}
+
+	interface PloyResponse {
+		readonly status: number;
+		readonly statusText: string;
+		readonly headers: Headers;
+		readonly ok: boolean;
+		readonly redirected: boolean;
+		readonly url: string;
+		readonly body: ReadableStream | null;
+		readonly bodyUsed: boolean;
+		clone(): PloyResponse;
+		arrayBuffer(): Promise<ArrayBuffer>;
+		bytes(): Promise<Uint8Array>;
+		text(): Promise<string>;
+		json<T>(): Promise<T>;
+		formData(): Promise<FormData>;
+		blob(): Promise<Blob>;
+	}
 
 	// Binding types
 	type D1Database = import("@meetploy/types").D1Database;
