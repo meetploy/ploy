@@ -8,14 +8,35 @@ import {
 } from "@meetploy/cache";
 import { db, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { formatToUnifiedLog } from "@meetploy/shared";
 
 import type { StreamLiveLogEntry } from "@meetploy/cache";
 import type { LiveLogLevel, LiveLogKind } from "@meetploy/db";
+import type { UnifiedLogMessage } from "@meetploy/shared";
 
 const LOG_BATCH_SIZE = 100;
 const LOG_PROCESS_INTERVAL_MS = 1000;
 const PENDING_CLAIM_INTERVAL_MS = 30000;
 const PENDING_IDLE_THRESHOLD_MS = 60000;
+
+/**
+ * Normalize a log message to ensure it is a UnifiedLogMessage object.
+ * Handles cases where the message is stored as a raw array (e.g. ["some log text"])
+ * from console.log capture, converting it to the proper object format using
+ * the same formatToUnifiedLog processing used for user-code console.logs.
+ */
+function normalizeMessage(message: unknown): UnifiedLogMessage {
+	if (Array.isArray(message)) {
+		return formatToUnifiedLog(message);
+	}
+	if (typeof message === "string") {
+		return { message };
+	}
+	if (message && typeof message === "object") {
+		return message as UnifiedLogMessage;
+	}
+	return {};
+}
 
 let processorIntervalId: ReturnType<typeof setInterval> | null = null;
 let pendingClaimIntervalId: ReturnType<typeof setInterval> | null = null;
@@ -39,7 +60,7 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 		requestUrl: entry.requestUrl,
 		level: entry.level as LiveLogLevel,
 		kind: (entry.kind ?? "standard") as LiveLogKind,
-		message: entry.message,
+		message: normalizeMessage(entry.message),
 		metadata: entry.metadata,
 		timestamp: new Date(entry.timestamp),
 		processedAt,

@@ -601,6 +601,220 @@ async function performDeployment(
 			}
 		}
 
+		// Process cache bindings from ploy.yaml
+		if (ployConfig.cache) {
+			logger.info("Processing cache bindings from ploy.yaml", {
+				bindings: Object.keys(ployConfig.cache),
+			});
+
+			for (const [bindingName, cacheName] of Object.entries(ployConfig.cache)) {
+				// Find or create the cache in the organization
+				let cacheRecord = await db.query.cache.findFirst({
+					where: {
+						organizationId: project.organizationId,
+						name: cacheName,
+					},
+				});
+
+				if (!cacheRecord) {
+					// Auto-create the cache
+					const [newCache] = await db
+						.insert(tables.cache)
+						.values({
+							name: cacheName,
+							organizationId: project.organizationId,
+						})
+						.returning();
+
+					cacheRecord = newCache;
+					logger.info("Auto-created cache from ploy.yaml", {
+						cacheId: cacheRecord.id,
+						name: cacheName,
+						organizationId: project.organizationId,
+					});
+				}
+
+				// Find or create the binding
+				const existingBinding = await db.query.projectCacheBinding.findFirst({
+					where: {
+						projectId,
+						bindingName,
+					},
+				});
+
+				if (!existingBinding) {
+					// Create the binding
+					await db.insert(tables.projectCacheBinding).values({
+						projectId,
+						cacheId: cacheRecord.id,
+						bindingName,
+					});
+
+					logger.info("Created cache binding from ploy.yaml", {
+						projectId,
+						cacheId: cacheRecord.id,
+						bindingName,
+					});
+				} else if (existingBinding.cacheId !== cacheRecord.id) {
+					// Update the binding to point to the new cache
+					await db
+						.update(tables.projectCacheBinding)
+						.set({ cacheId: cacheRecord.id })
+						.where(eq(tables.projectCacheBinding.id, existingBinding.id));
+
+					logger.info("Updated cache binding from ploy.yaml", {
+						projectId,
+						cacheId: cacheRecord.id,
+						bindingName,
+						previousCacheId: existingBinding.cacheId,
+					});
+				}
+			}
+		}
+
+		// Process state bindings from ploy.yaml
+		if (ployConfig.state) {
+			logger.info("Processing state bindings from ploy.yaml", {
+				bindings: Object.keys(ployConfig.state),
+			});
+
+			for (const [bindingName, stateName] of Object.entries(ployConfig.state)) {
+				// Find or create the state in the organization
+				let stateRecord = await db.query.state.findFirst({
+					where: {
+						organizationId: project.organizationId,
+						name: stateName,
+					},
+				});
+
+				if (!stateRecord) {
+					// Auto-create the state
+					const [newState] = await db
+						.insert(tables.state)
+						.values({
+							name: stateName,
+							organizationId: project.organizationId,
+						})
+						.returning();
+
+					stateRecord = newState;
+					logger.info("Auto-created state from ploy.yaml", {
+						stateId: stateRecord.id,
+						name: stateName,
+						organizationId: project.organizationId,
+					});
+				}
+
+				// Find or create the binding
+				const existingBinding = await db.query.projectStateBinding.findFirst({
+					where: {
+						projectId,
+						bindingName,
+					},
+				});
+
+				if (!existingBinding) {
+					// Create the binding
+					await db.insert(tables.projectStateBinding).values({
+						projectId,
+						stateId: stateRecord.id,
+						bindingName,
+					});
+
+					logger.info("Created state binding from ploy.yaml", {
+						projectId,
+						stateId: stateRecord.id,
+						bindingName,
+					});
+				} else if (existingBinding.stateId !== stateRecord.id) {
+					// Update the binding to point to the new state
+					await db
+						.update(tables.projectStateBinding)
+						.set({ stateId: stateRecord.id })
+						.where(eq(tables.projectStateBinding.id, existingBinding.id));
+
+					logger.info("Updated state binding from ploy.yaml", {
+						projectId,
+						stateId: stateRecord.id,
+						bindingName,
+						previousStateId: existingBinding.stateId,
+					});
+				}
+			}
+		}
+
+		// Process file storage bindings from ploy.yaml
+		if (ployConfig.fs) {
+			logger.info("Processing file storage bindings from ploy.yaml", {
+				bindings: Object.keys(ployConfig.fs),
+			});
+
+			for (const [bindingName, fsName] of Object.entries(ployConfig.fs)) {
+				// Find or create the file storage in the organization
+				let fsRecord = await db.query.fileStorage.findFirst({
+					where: {
+						organizationId: project.organizationId,
+						name: fsName,
+					},
+				});
+
+				if (!fsRecord) {
+					// Auto-create the file storage
+					const [newFs] = await db
+						.insert(tables.fileStorage)
+						.values({
+							name: fsName,
+							organizationId: project.organizationId,
+						})
+						.returning();
+
+					fsRecord = newFs;
+					logger.info("Auto-created file storage from ploy.yaml", {
+						fsId: fsRecord.id,
+						name: fsName,
+						organizationId: project.organizationId,
+					});
+				}
+
+				// Find or create the binding
+				const existingBinding =
+					await db.query.projectFileStorageBinding.findFirst({
+						where: {
+							projectId,
+							bindingName,
+						},
+					});
+
+				if (!existingBinding) {
+					// Create the binding
+					await db.insert(tables.projectFileStorageBinding).values({
+						projectId,
+						fileStorageId: fsRecord.id,
+						bindingName,
+					});
+
+					logger.info("Created file storage binding from ploy.yaml", {
+						projectId,
+						fsId: fsRecord.id,
+						bindingName,
+					});
+				} else if (existingBinding.fileStorageId !== fsRecord.id) {
+					// Update the binding to point to the new file storage
+					await db
+						.update(tables.projectFileStorageBinding)
+						.set({ fileStorageId: fsRecord.id })
+						.where(eq(tables.projectFileStorageBinding.id, existingBinding.id));
+
+					logger.info("Updated file storage binding from ploy.yaml", {
+						projectId,
+						fsId: fsRecord.id,
+						bindingName,
+						previousFsId: existingBinding.fileStorageId,
+					});
+				}
+			}
+		}
+
 		// Process auth configuration from ploy.yaml
 		if (ployConfig.auth) {
 			const authBindingName = ployConfig.auth.binding;
