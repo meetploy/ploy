@@ -80,8 +80,6 @@ await env.DATA_FLOW.cancel(executionId);
 Define workflows in your `ploy.ts` file:
 
 ```typescript title="app/ploy.ts"
-import type { Ploy, WorkflowContext } from "@meetploy/types";
-
 interface WorkflowInput {
 	action: string;
 	value: number;
@@ -140,7 +138,7 @@ export default {
 			};
 		},
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;
 ```
 
 ## Step API

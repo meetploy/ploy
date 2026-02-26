@@ -74,11 +74,10 @@ The `withDrizzle` state factory adds a typed `db` instance to your handler conte
 ```typescript title="src/index.ts"
 import { ploy, withDrizzle, z } from "@meetploy/start";
 import { eq } from "drizzle-orm";
-import type { Env } from "./env.js";
 import * as schema from "./schema.js";
 import { users } from "./schema.js";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.state(withDrizzle("DB", schema))
 	.get(
 		"/users",
@@ -210,7 +209,7 @@ For raw D1 access as state, use `withRawD1`:
 ```typescript
 import { ploy, withRawD1 } from "@meetploy/start";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
   .state(withRawD1("DB"))
   .get("/users", {...}, async (ctx) => {
     // ctx.state.d1.query, ctx.state.d1.first, ctx.state.d1.execute
@@ -238,7 +237,7 @@ interface RawD1 {
 ```typescript
 import { ploy, withDrizzle, z } from "@meetploy/start";
 import { eq } from "drizzle-orm";
-import type { Env } from "./env.js";
+
 import * as schema from "./schema.js";
 import { users } from "./schema.js";
 
@@ -248,7 +247,7 @@ const userSchema = z.object({
 	email: z.string(),
 });
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.state(withDrizzle("DB", schema))
 
 	// Initialize database

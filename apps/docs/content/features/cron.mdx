@@ -39,8 +39,6 @@ Each key is a trigger name (uppercase with underscores) and the value is a stand
 ## Basic Example
 
 ```typescript title="src/index.ts"
-import type { Ploy } from "@meetploy/types";
-
 export default {
 	async fetch(request, env) {
 		return new Response("Hello from cron worker!");
