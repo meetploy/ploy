@@ -28,6 +28,7 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
+	formatUnifiedLogMessage,
 	getMaxBranchLength,
 	normalizeLogMessage,
 	sanitizeBranchForUrl,
@@ -1984,7 +1985,7 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
 			level: log.level,
-			message: normalizeLogMessage(log.message),
+			message: formatUnifiedLogMessage(log.message),
 			command: log.command,
 			deploymentId: log.deploymentId,
 		})),
