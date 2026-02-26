@@ -1968,7 +1968,7 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 		.select()
 		.from(tables.buildLog)
 		.where(and(...conditions))
-		.orderBy(desc(tables.buildLog.createdAt), desc(tables.buildLog.id))
+		.orderBy(desc(tables.buildLog.id))
 		.limit(limit);
 
 	const [countResult] = await db
