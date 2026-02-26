@@ -93,10 +93,7 @@ test.describe("Workflow Dashboard", () => {
 	}) => {
 		// Trigger a workflow via the API
 		const workflowResponse = await fetch(`${NEXT_URL}/api/workflow`);
-		const workflowData = (await workflowResponse.json()) as {
-			success: boolean;
-			executionId?: string;
-		};
+		const workflowData = await workflowResponse.json();
 		expect(workflowData.success).toBe(true);
 		expect(workflowData.executionId).toBeDefined();
 		const executionId = workflowData.executionId!;

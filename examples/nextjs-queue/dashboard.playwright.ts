@@ -91,10 +91,7 @@ test.describe("Queue Dashboard", () => {
 	test("shows queue message in dashboard after sending", async ({ page }) => {
 		// Send a queue message via the API
 		const queueResponse = await fetch(`${NEXT_URL}/api/queue`);
-		const queueData = (await queueResponse.json()) as {
-			success: boolean;
-			messageId?: string;
-		};
+		const queueData = await queueResponse.json();
 		expect(queueData.success).toBe(true);
 		expect(queueData.messageId).toBeDefined();
 		const messageId = queueData.messageId!;
