@@ -15,6 +15,7 @@ import type {
 	AgentConfig,
 	FeatureFlags,
 	Messenger,
+	ToolDefinition,
 	Workspace,
 } from "@/types.js";
 import type { StateBinding } from "@meetploy/types";
@@ -207,8 +208,7 @@ describe("buildOpenAITools", () => {
 					name: "my_tool",
 					description: "A custom tool",
 					parameters: { type: "object", properties: {} },
-					execute: (_args: Record<string, unknown>) =>
-						Promise.resolve("result"),
+					execute: () => Promise.resolve("result"),
 				},
 			],
 		};
@@ -331,12 +331,11 @@ describe("executeTool", () => {
 
 	test("custom tool execution", async () => {
 		const ctx = createToolContext();
-		const customTool = {
+		const customTool: ToolDefinition<{ text: string }> = {
 			name: "echo",
 			description: "Echo",
 			parameters: { type: "object", properties: {} },
-			execute: (args: Record<string, unknown>) =>
-				Promise.resolve(`Echo: ${args.text as string}`),
+			execute: (args) => Promise.resolve(`Echo: ${args.text}`),
 		};
 
 		const result = await executeTool("echo", { text: "hello" }, ctx, [

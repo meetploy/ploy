@@ -53,12 +53,24 @@ export interface ToolContext {
 
 /**
  * Definition of a custom tool available to the agent.
+ *
+ * Generic over TArgs so the execute function receives fully typed arguments:
+ * ```ts
+ * const myTool: ToolDefinition<{ text: string }> = {
+ *   name: "echo",
+ *   description: "Echoes input",
+ *   parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+ *   async execute(args, ctx) {
+ *     return args.text; // ← fully typed as string
+ *   },
+ * };
+ * ```
  */
-export interface ToolDefinition {
+export interface ToolDefinition<TArgs = Record<string, unknown>> {
 	name: string;
 	description: string;
 	parameters: Record<string, unknown>;
-	execute: (args: Record<string, unknown>, ctx: ToolContext) => Promise<string>;
+	execute: (args: TArgs, ctx: ToolContext) => Promise<string>;
 }
 
 /**
@@ -174,7 +186,7 @@ export interface AgentConfig {
 	/** Feature flags for built-in capabilities. All default to true. */
 	features?: FeatureFlags;
 	/** Custom tools available to the agent. */
-	tools?: ToolDefinition[];
+	tools?: ToolDefinition<any>[];
 	/** Custom request handler. */
 	handle: (
 		req: Request,

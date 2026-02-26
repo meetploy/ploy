@@ -1,9 +1,10 @@
 import { createAgent } from "@meetploy/agent-sdk";
+
 import type { AgentContext, Messenger, PloyEnv, ToolDefinition } from "@meetploy/agent-sdk";
 
 // ── Custom tool example ──
 
-const echoTool: ToolDefinition = {
+const echoTool: ToolDefinition<{ text: string }> = {
 	name: "echo",
 	description: "Echoes back the input text. Useful for testing.",
 	parameters: {
@@ -13,8 +14,8 @@ const echoTool: ToolDefinition = {
 		},
 		required: ["text"],
 	},
-	async execute(args: Record<string, unknown>) {
-		return `Echo: ${args.text as string}`;
+	execute(args) {
+		return Promise.resolve(`Echo: ${args.text}`);
 	},
 };
 
@@ -23,27 +24,30 @@ const echoTool: ToolDefinition = {
 class HttpMessenger implements Messenger {
 	private responses: Array<{ type: string; data: unknown }> = [];
 
-	async sendMessage(chatId: string, text: string): Promise<void> {
+	public sendMessage(chatId: string, text: string): Promise<void> {
 		this.responses.push({ type: "message", data: { chatId, text } });
+		return Promise.resolve();
 	}
 
-	async sendDocument(
+	public sendDocument(
 		chatId: string,
 		filename: string,
-		content: string | Uint8Array,
+		_content: string | Uint8Array,
 		caption?: string,
 	): Promise<void> {
 		this.responses.push({
 			type: "document",
 			data: { chatId, filename, caption },
 		});
+		return Promise.resolve();
 	}
 
-	async sendTypingIndicator(chatId: string): Promise<void> {
+	public sendTypingIndicator(chatId: string): Promise<void> {
 		this.responses.push({ type: "typing", data: { chatId } });
+		return Promise.resolve();
 	}
 
-	getResponses(): Array<{ type: string; data: unknown }> {
+	public getResponses(): Array<{ type: string; data: unknown }> {
 		return this.responses;
 	}
 }
@@ -52,7 +56,7 @@ class HttpMessenger implements Messenger {
 
 async function httpHandler(
 	req: Request,
-	env: PloyEnv,
+	_env: PloyEnv,
 	agent: AgentContext,
 ): Promise<Response> {
 	const url = new URL(req.url);
@@ -145,7 +149,7 @@ async function httpHandler(
 		if (!raw) {
 			return Response.json({ workspace: null });
 		}
-		return Response.json({ workspace: JSON.parse(raw) });
+		return Response.json({ workspace: JSON.parse(raw) as unknown });
 	}
 
 	return new Response("Agent SDK E2E Example", { status: 200 });
@@ -165,11 +169,11 @@ export default createAgent({
 	tools: [echoTool],
 	handle: httpHandler,
 	hooks: {
-		async onRunComplete(userId: string, response: string) {
-			console.log(`[agent] Run complete for ${userId}: ${response.slice(0, 100)}`);
+		onRunComplete(_userId: string, _response: string) {
+			return Promise.resolve();
 		},
-		async onRunError(userId: string, error: Error) {
-			console.error(`[agent] Run error for ${userId}: ${error.message}`);
+		onRunError(_userId: string, _error: Error) {
+			return Promise.resolve();
 		},
 	},
 });

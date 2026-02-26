@@ -241,7 +241,7 @@ export async function executeTool(
 	toolName: string,
 	args: Record<string, unknown>,
 	ctx: InternalToolContext,
-	customTools: ToolDefinition[],
+	customTools: ToolDefinition<any>[],
 ): Promise<ToolExecutionResult> {
 	const { workspace } = ctx;
 
