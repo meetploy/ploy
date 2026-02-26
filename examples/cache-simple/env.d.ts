@@ -7,7 +7,8 @@ declare module "@meetploy/nextjs" {
 }
 
 declare global {
-	type PloyHandler<TEnv = unknown> = import("@meetploy/types").PloyHandler<TEnv>;
+	type PloyHandler<TEnv = unknown> =
+		import("@meetploy/types").PloyHandler<TEnv>;
 	type Ploy = PloyHandler<PloyEnv>;
 	interface PloyRequest {
 		readonly method: string;
@@ -56,7 +57,10 @@ declare global {
 	type TimerBinding = import("@meetploy/types").TimerBinding;
 
 	// Handler and context types
-	type WorkflowContext<TEnv = unknown, TInput = unknown> = import("@meetploy/types").WorkflowContext<TEnv, TInput>;
+	type WorkflowContext<
+		TEnv = unknown,
+		TInput = unknown,
+	> = import("@meetploy/types").WorkflowContext<TEnv, TInput>;
 	type QueueMessageEvent = import("@meetploy/types").QueueMessageEvent;
 	type ScheduledEvent = import("@meetploy/types").ScheduledEvent;
 	type TimerEvent = import("@meetploy/types").TimerEvent;
