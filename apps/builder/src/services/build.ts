@@ -498,7 +498,6 @@ export async function buildProject(
 			.limit(1);
 		logger.info("Repository fetched", { repositoryId, found: !!repository });
 
-		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		if (!repository) {
 			throw new Error(`Repository not found: ${repositoryId}`);
 		}
