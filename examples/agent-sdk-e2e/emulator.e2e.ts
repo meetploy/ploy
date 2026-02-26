@@ -134,9 +134,7 @@ describe("agent-sdk-e2e emulator", () => {
 		// Give the workflow a moment to process
 		await new Promise((resolve) => setTimeout(resolve, 1000));
 
-		const response = await fetch(
-			`${EMULATOR_URL}/workspace?userId=user-1`,
-		);
+		const response = await fetch(`${EMULATOR_URL}/workspace?userId=user-1`);
 		expect(response.status).toBe(200);
 
 		const data = (await response.json()) as {
@@ -290,12 +288,8 @@ describe("agent-sdk-e2e emulator", () => {
 
 		await new Promise((resolve) => setTimeout(resolve, 1000));
 
-		const aliceWs = await fetch(
-			`${EMULATOR_URL}/workspace?userId=alice`,
-		);
-		const bobWs = await fetch(
-			`${EMULATOR_URL}/workspace?userId=bob`,
-		);
+		const aliceWs = await fetch(`${EMULATOR_URL}/workspace?userId=alice`);
+		const bobWs = await fetch(`${EMULATOR_URL}/workspace?userId=bob`);
 
 		const aliceData = (await aliceWs.json()) as {
 			workspace: { userId: string; chatId: string } | null;
@@ -416,9 +410,7 @@ describe("agent-sdk-e2e emulator", () => {
 
 		// The agent should have produced a response (even if AI is mocked/unavailable,
 		// the workspace should show the processing happened)
-		const wsRes = await fetch(
-			`${EMULATOR_URL}/workspace?userId=user-workflow`,
-		);
+		const wsRes = await fetch(`${EMULATOR_URL}/workspace?userId=user-workflow`);
 		const wsData = (await wsRes.json()) as {
 			workspace: {
 				messages: Array<{ role: string; content: string | null }>;
@@ -474,9 +466,7 @@ describe("agent-sdk-e2e emulator", () => {
 		await new Promise((resolve) => setTimeout(resolve, 500));
 
 		// Check workspace — should only have the new message
-		const wsRes = await fetch(
-			`${EMULATOR_URL}/workspace?userId=user-fresh`,
-		);
+		const wsRes = await fetch(`${EMULATOR_URL}/workspace?userId=user-fresh`);
 		const wsData = (await wsRes.json()) as {
 			workspace: {
 				messages: Array<{ role: string; content: string | null }>;

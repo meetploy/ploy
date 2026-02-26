@@ -90,7 +90,10 @@ async function httpHandler(
 		const userId = url.searchParams.get("userId");
 		const key = url.searchParams.get("key");
 		if (!userId || !key) {
-			return Response.json({ error: "userId and key required" }, { status: 400 });
+			return Response.json(
+				{ error: "userId and key required" },
+				{ status: 400 },
+			);
 		}
 		const value = await agent.state.get(`agent:workspace:${userId}`);
 		return Response.json({ value });
@@ -128,7 +131,10 @@ async function httpHandler(
 		const userId = url.searchParams.get("userId");
 		const chatId = url.searchParams.get("chatId");
 		if (!userId || !chatId) {
-			return Response.json({ error: "userId and chatId required" }, { status: 400 });
+			return Response.json(
+				{ error: "userId and chatId required" },
+				{ status: 400 },
+			);
 		}
 		const responseKey = `agent:response:${userId}:${chatId}`;
 		const response = await agent.state.get(responseKey);
@@ -159,7 +165,8 @@ async function httpHandler(
 
 export default createAgent({
 	model: "auto",
-	systemPrompt: "You are a helpful test assistant. Keep responses short and concise.",
+	systemPrompt:
+		"You are a helpful test assistant. Keep responses short and concise.",
 	features: {
 		memory: true,
 		artifacts: true,
