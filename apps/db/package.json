@@ -7,7 +7,7 @@
 	"scripts": {
 		"build": "tsc && resolve-tspaths",
 		"dev": "tsc-watch --onSuccess 'npm run start'",
-		"start": "node --enable-source-maps dist/serve.js"
+		"start": "node --no-warnings --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {
 		"@hono/node-server": "^1.14.4",
