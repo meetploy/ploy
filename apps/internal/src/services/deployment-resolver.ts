@@ -63,7 +63,7 @@ async function getEnvironmentVariables(
 ): Promise<Record<string, string>> {
 	const variables = await db.query.environmentVariable.findMany({
 		where: {
-			projectId,
+			projectId: { eq: projectId },
 		},
 	});
 
@@ -78,7 +78,7 @@ async function getDatabaseBindings(
 ): Promise<DatabaseBinding[]> {
 	const bindings = await db.query.projectDatabaseBinding.findMany({
 		where: {
-			projectId,
+			projectId: { eq: projectId },
 		},
 	});
 
@@ -91,7 +91,7 @@ async function getDatabaseBindings(
 async function getQueueBindings(projectId: string): Promise<QueueBinding[]> {
 	const bindings = await db.query.projectQueueBinding.findMany({
 		where: {
-			projectId,
+			projectId: { eq: projectId },
 		},
 		with: {
 			queue: true,
@@ -110,7 +110,7 @@ async function getWorkflowBindings(
 ): Promise<WorkflowBinding[]> {
 	const bindings = await db.query.projectWorkflowBinding.findMany({
 		where: {
-			projectId,
+			projectId: { eq: projectId },
 		},
 		with: {
 			workflow: true,
@@ -127,7 +127,7 @@ async function getWorkflowBindings(
 async function getCacheBindings(projectId: string): Promise<CacheBinding[]> {
 	const bindings = await db.query.projectCacheBinding.findMany({
 		where: {
-			projectId,
+			projectId: { eq: projectId },
 		},
 		with: {
 			cache: true,
@@ -144,7 +144,7 @@ async function getCacheBindings(projectId: string): Promise<CacheBinding[]> {
 async function getStateBindings(projectId: string): Promise<StateBinding[]> {
 	const bindings = await db.query.projectStateBinding.findMany({
 		where: {
-			projectId,
+			projectId: { eq: projectId },
 		},
 		with: {
 			state: true,
@@ -161,7 +161,7 @@ async function getStateBindings(projectId: string): Promise<StateBinding[]> {
 async function getFsBindings(projectId: string): Promise<FsBinding[]> {
 	const bindings = await db.query.projectFileStorageBinding.findMany({
 		where: {
-			projectId,
+			projectId: { eq: projectId },
 		},
 		with: {
 			fileStorage: true,
@@ -171,14 +171,14 @@ async function getFsBindings(projectId: string): Promise<FsBinding[]> {
 	return bindings.map((b) => ({
 		bindingName: b.bindingName,
 		fsId: b.fileStorageId,
-		fsName: b.fileStorage?.name || "",
+		fsName: b.fileStorage?.name ?? "",
 	}));
 }
 
 async function getTimerBindings(projectId: string): Promise<TimerBinding[]> {
 	const bindings = await db.query.projectTimerBinding.findMany({
 		where: {
-			projectId,
+			projectId: { eq: projectId },
 		},
 		with: {
 			timer: true,
@@ -195,7 +195,7 @@ async function getTimerBindings(projectId: string): Promise<TimerBinding[]> {
 async function getAuthBinding(projectId: string): Promise<AuthBinding | null> {
 	const binding = await db.query.projectAuthBinding.findFirst({
 		where: {
-			projectId,
+			projectId: { eq: projectId },
 		},
 	});
 
@@ -224,6 +224,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 	workflowBindings?: WorkflowBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
+	ai?: boolean;
 } | null> {
 	// Parse the hostname to find the org domain and subdomain
 	const parts = url.toLowerCase().split(".");
@@ -315,12 +316,22 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 		const timerBindings = await getTimerBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
-		logger.debug("Resolved via organization domain", {
+		logger.info("Resolved via organization domain", {
 			domain: url,
 			orgDomain: testApex,
 			subdomain,
 			projectId: project.id,
 			deploymentId,
+			bindingCounts: {
+				db: databaseBindings.length,
+				queue: queueBindings.length,
+				workflow: workflowBindings.length,
+				cache: cacheBindings.length,
+				state: stateBindings.length,
+				fs: fsBindings.length,
+				timer: timerBindings.length,
+				auth: authBinding !== null,
+			},
 		});
 
 		return {
@@ -339,6 +350,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
 			authBinding: authBinding ?? undefined,
+			ai: project.ai || undefined,
 		};
 	}
 
@@ -352,11 +364,11 @@ async function enrichWithPloyUrls(
 	customDomain?: string,
 ): Promise<Record<string, string>> {
 	const project = await db.query.project.findFirst({
-		where: { id: projectId },
+		where: { id: { eq: projectId } },
 	});
 
 	const deployment = await db.query.deployment.findFirst({
-		where: { id: deploymentId },
+		where: { id: { eq: deploymentId } },
 	});
 
 	if (!project || !deployment) {
@@ -434,7 +446,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 
 	// Check if this is a custom domain first (before stripping the platform domain)
 	const customDomainRecord = await db.query.customDomain.findFirst({
-		where: { domain: url.toLowerCase() },
+		where: { domain: { eq: url.toLowerCase() } },
 	});
 
 	if (customDomainRecord) {
@@ -464,7 +476,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 
 		// Get the project for this custom domain
 		const project = await db.query.project.findFirst({
-			where: { id: customDomainRecord.projectId },
+			where: { id: { eq: customDomainRecord.projectId } },
 		});
 
 		if (!project) {
@@ -497,6 +509,22 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const fsBindings = await getFsBindings(project.id);
 		const timerBindings = await getTimerBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
+
+		logger.info("Resolved via custom domain", {
+			domain: url,
+			projectId: project.id,
+			deploymentId: project.latestDeploymentId,
+			bindingCounts: {
+				db: databaseBindings.length,
+				queue: queueBindings.length,
+				workflow: workflowBindings.length,
+				cache: cacheBindings.length,
+				state: stateBindings.length,
+				fs: fsBindings.length,
+				timer: timerBindings.length,
+				auth: authBinding !== null,
+			},
+		});
 
 		return {
 			projectId: project.id,
@@ -533,7 +561,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const sanitizedBranchFromUrl = parts[1];
 
 		const project = await db.query.project.findFirst({
-			where: { deploymentUrl: baseUrl },
+			where: { deploymentUrl: { eq: baseUrl } },
 		});
 
 		if (!project) {
@@ -546,9 +574,9 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		// Get the latest successful deployment on this sanitized branch
 		const deployment = await db.query.deployment.findFirst({
 			where: {
-				projectId: project.id,
-				sanitizedBranch: sanitizedBranchFromUrl,
-				status: DeploymentStatus.SUCCESS,
+				projectId: { eq: project.id },
+				sanitizedBranch: { eq: sanitizedBranchFromUrl },
+				status: { eq: DeploymentStatus.SUCCESS },
 			},
 			orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
 		});
@@ -561,8 +589,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 
 		const customDomainRecord = await db.query.customDomain.findFirst({
 			where: {
-				projectId: project.id,
-				branch: deployment.branch,
+				projectId: { eq: project.id },
+				branch: { eq: deployment.branch },
 				verified: true,
 			},
 		});
@@ -582,6 +610,21 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const fsBindings = await getFsBindings(project.id);
 		const timerBindings = await getTimerBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
+
+		logger.info("Resolved via branch URL", {
+			projectId: project.id,
+			deploymentId: deployment.id,
+			bindingCounts: {
+				db: databaseBindings.length,
+				queue: queueBindings.length,
+				workflow: workflowBindings.length,
+				cache: cacheBindings.length,
+				state: stateBindings.length,
+				fs: fsBindings.length,
+				timer: timerBindings.length,
+				auth: authBinding !== null,
+			},
+		});
 
 		return {
 			projectId: project.id,
@@ -604,7 +647,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	} else if (url.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
 		const deployment = await db.query.deployment.findFirst({
-			where: { url: url, status: DeploymentStatus.SUCCESS },
+			where: { url: { eq: url }, status: { eq: DeploymentStatus.SUCCESS } },
 		});
 
 		if (!deployment) {
@@ -614,7 +657,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		}
 
 		const project = await db.query.project.findFirst({
-			where: { id: deployment.projectId },
+			where: { id: { eq: deployment.projectId } },
 		});
 
 		if (!project) {
@@ -625,8 +668,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 
 		const customDomainRecord = await db.query.customDomain.findFirst({
 			where: {
-				projectId: project.id,
-				branch: deployment.branch,
+				projectId: { eq: project.id },
+				branch: { eq: deployment.branch },
 				verified: true,
 			},
 		});
@@ -649,6 +692,21 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const timerBindings = await getTimerBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
 
+		logger.info("Resolved via SHA URL", {
+			projectId: project.id,
+			deploymentId: deployment.id,
+			bindingCounts: {
+				db: databaseBindings.length,
+				queue: queueBindings.length,
+				workflow: workflowBindings.length,
+				cache: cacheBindings.length,
+				state: stateBindings.length,
+				fs: fsBindings.length,
+				timer: timerBindings.length,
+				auth: authBinding !== null,
+			},
+		});
+
 		return {
 			projectId: deployment.projectId,
 			deploymentId: deployment.id,
@@ -670,7 +728,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	} else {
 		// exact format; production deployment - use latestDeploymentId
 		const project = await db.query.project.findFirst({
-			where: { deploymentUrl: url },
+			where: { deploymentUrl: { eq: url } },
 		});
 
 		if (!project) {
@@ -687,7 +745,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		}
 
 		const deployment = await db.query.deployment.findFirst({
-			where: { id: project.latestDeploymentId },
+			where: { id: { eq: project.latestDeploymentId } },
 		});
 
 		if (!deployment) {
@@ -698,8 +756,8 @@ async function resolveDeploymentUncached(url: string): Promise<{
 
 		const customDomainRecord = await db.query.customDomain.findFirst({
 			where: {
-				projectId: project.id,
-				branch: deployment.branch,
+				projectId: { eq: project.id },
+				branch: { eq: deployment.branch },
 				verified: true,
 			},
 		});
@@ -719,6 +777,22 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		const fsBindings = await getFsBindings(project.id);
 		const timerBindings = await getTimerBindings(project.id);
 		const authBinding = await getAuthBinding(project.id);
+
+		logger.info("Resolved via production URL", {
+			hostname: url,
+			projectId: project.id,
+			deploymentId: project.latestDeploymentId,
+			bindingCounts: {
+				db: databaseBindings.length,
+				queue: queueBindings.length,
+				workflow: workflowBindings.length,
+				cache: cacheBindings.length,
+				state: stateBindings.length,
+				fs: fsBindings.length,
+				timer: timerBindings.length,
+				auth: authBinding !== null,
+			},
+		});
 
 		return {
 			projectId: project.id,
