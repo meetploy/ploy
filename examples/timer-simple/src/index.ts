@@ -1,5 +1,3 @@
-import type { TimerBinding, Ploy } from "@meetploy/types";
-
 interface Env {
 	REMINDERS: TimerBinding;
 }

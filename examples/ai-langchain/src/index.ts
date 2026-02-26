@@ -2,8 +2,6 @@ import { ChatOpenAI } from "@langchain/openai";
 import { createAgent, tool } from "langchain";
 import * as z from "zod";
 
-import type { Ploy } from "@meetploy/types";
-
 const getWeather = (tool as any)(
 	(input: { city: string }) => `It's always sunny in ${input.city}!`,
 	{

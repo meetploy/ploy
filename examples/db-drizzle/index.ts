@@ -3,8 +3,6 @@ import { drizzle } from "drizzle-orm/d1";
 
 import { users } from "./schema.js";
 
-import type { Ploy } from "@meetploy/types";
-
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
