@@ -19,8 +19,8 @@ const WORKFLOW_POLL_INTERVAL =
 	Number(process.env.WORKFLOW_POLL_INTERVAL) || 1000;
 // Internal stall timeout — emergency fallback for when a worker is killed unexpectedly.
 // This is NOT user-configurable; it should be much higher than any user workflow timeout.
-const WORKFLOW_STALL_TIMEOUT_MS =
-	Number(process.env.WORKFLOW_STALL_TIMEOUT_MS) || 100 * 60 * 1000; // 100 minutes
+const WORKFLOW_STALL_TIMEOUT_S =
+	Number(process.env.WORKFLOW_STALL_TIMEOUT_S) || 100 * 60; // 100 minutes
 
 // Track in-flight executions for graceful shutdown
 const inFlightExecutions = new Set<string>();
@@ -106,7 +106,7 @@ async function processWorkflowExecution(
 }
 
 async function recoverStalledWorkflows(): Promise<void> {
-	const stallThreshold = new Date(Date.now() - WORKFLOW_STALL_TIMEOUT_MS);
+	const stallThreshold = new Date(Date.now() - WORKFLOW_STALL_TIMEOUT_S * 1000);
 
 	try {
 		// Find RUNNING workflows whose startedAt is older than the stall threshold
