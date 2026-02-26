@@ -168,7 +168,7 @@ async function loadModulesFromS3(
 		// handlers.js not found, that's OK - not all projects have queue/workflow handlers
 	}
 
-	// Load all WASM files in the deployment directory
+	// Load all binary module files (WASM and .bin) in the deployment directory
 	try {
 		const objects = await s3Client.listObjects("/", prefix);
 
@@ -200,12 +200,35 @@ async function loadModulesFromS3(
 						);
 					}
 				}
+
+				// Match .bin files (e.g. .ttf.bin font files used by @vercel/og's getFallbackFont)
+				// These are binary data modules imported by the worker at runtime
+				if (obj.Key && obj.Key.endsWith(".bin")) {
+					try {
+						const response = await s3Client.getObjectResponse(obj.Key);
+						if (response) {
+							const binContent = await response.arrayBuffer();
+							modules[obj.Key] = { data: binContent };
+							// eslint-disable-next-line no-console
+							console.log(
+								`Loaded binary module: ${obj.Key}, size: ${String(binContent.byteLength)}`,
+							);
+						}
+					} catch (error) {
+						const formattedError = formatError(error);
+						// eslint-disable-next-line no-console
+						console.error(
+							`Failed to load binary file ${obj.Key}:`,
+							formattedError,
+						);
+					}
+				}
 			}
 		}
 	} catch (error) {
 		const formattedError = formatError(error);
 		// eslint-disable-next-line no-console
-		console.error("Failed to list WASM files:", formattedError);
+		console.error("Failed to list binary module files:", formattedError);
 	}
 
 	return { modules, hasHandlers };
