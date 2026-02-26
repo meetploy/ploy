@@ -234,6 +234,13 @@ function formatMessage(logMessage?: UnifiedLogMessage | string): string {
 
 	// Primary: use .message if available
 	if (logMessage.message !== undefined) {
+		if (logMessage.payload !== undefined && logMessage.payload !== null) {
+			const payloadStr =
+				typeof logMessage.payload === "string"
+					? logMessage.payload
+					: JSON.stringify(logMessage.payload);
+			return `${logMessage.message} ${payloadStr}`;
+		}
 		return logMessage.message;
 	}
 
