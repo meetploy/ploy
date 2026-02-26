@@ -1755,27 +1755,7 @@ export interface paths {
 								createdAt: string;
 								/** @enum {string} */
 								level: "info" | "error" | "warning";
-								message: {
-									message?: string;
-									payload?: unknown;
-									http?: {
-										method: string;
-										path: string;
-										statusCode: number | null;
-										wallTime: number | null;
-										cpuTime?: number | null;
-										headers?: {
-											[key: string]: string;
-										};
-										clientIp?: string | null;
-										url?: string;
-										outcome?: string | null;
-										responseContentType?: string | null;
-										origin?: string | null;
-										requestSize?: number | null;
-										responseSize?: number | null;
-									};
-								};
+								message: string;
 								command: string | null;
 								deploymentId: string;
 							}[];
