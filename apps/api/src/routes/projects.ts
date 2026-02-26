@@ -1964,11 +1964,14 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 		conditions.push(eq(tables.buildLog.level, filterLevel as BuildLogLevel));
 	}
 
+	// COLLATE "C" ensures bytewise comparison which matches the base62 value
+	// ordering.  Locale-aware collations (e.g. en_US.UTF-8 on glibc) interleave
+	// upper/lowercase letters and break chronological sort.
 	const logs = await db
 		.select()
 		.from(tables.buildLog)
 		.where(and(...conditions))
-		.orderBy(desc(tables.buildLog.id))
+		.orderBy(sql`${tables.buildLog.id} COLLATE "C" DESC`)
 		.limit(limit);
 
 	const [countResult] = await db

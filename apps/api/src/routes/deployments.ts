@@ -805,10 +805,13 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
-	// Fetch logs - id is time-sortable (nanosecond-precision base62)
+	// Fetch logs - id is time-sortable (nanosecond-precision base62).
+	// COLLATE "C" ensures bytewise comparison which matches the base62 value
+	// ordering.  Locale-aware collations (e.g. en_US.UTF-8 on glibc) interleave
+	// upper/lowercase letters and break chronological sort.
 	const logs = await db.query.buildLog.findMany({
 		where: { deploymentId: { eq: deploymentId } },
-		orderBy: (buildLog, { asc }) => [asc(buildLog.id)],
+		orderBy: (buildLog) => [sql`${buildLog.id} COLLATE "C" ASC`],
 		limit,
 		offset,
 	});

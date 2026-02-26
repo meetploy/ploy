@@ -151,6 +151,12 @@ export async function execStream(
 		let stdout = "";
 		let stderr = "";
 
+		// Track all pending log publishes so we can flush them before resolving.
+		// This ensures all log entries from this command reach Redis before the
+		// caller emits the next phase-boundary log entry, preventing entries
+		// from appearing out of order in the UI due to queue processor batching.
+		const pendingLogPublishes: Promise<void>[] = [];
+
 		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		child.stdout?.on("data", (data: Buffer) => {
 			const text = data.toString();
@@ -163,8 +169,9 @@ export async function execStream(
 			if (deploymentId) {
 				const lines = text.split("\n").filter((line) => line.trim());
 				for (const line of lines) {
-					// Fire-and-forget: don't block the subprocess on Redis publishes
-					void addLogEntry(deploymentId, BuildLogLevel.INFO, line, commandName);
+					pendingLogPublishes.push(
+						addLogEntry(deploymentId, BuildLogLevel.INFO, line, commandName),
+					);
 				}
 			}
 		});
@@ -182,8 +189,9 @@ export async function execStream(
 				const lines = text.split("\n").filter((line) => line.trim());
 				for (const line of lines) {
 					const level = getStderrLogLevel(line, commandName);
-					// Fire-and-forget: don't block the subprocess on Redis publishes
-					void addLogEntry(deploymentId, level, line, commandName);
+					pendingLogPublishes.push(
+						addLogEntry(deploymentId, level, line, commandName),
+					);
 				}
 			}
 		});
@@ -202,12 +210,23 @@ export async function execStream(
 
 			const isShutdown = getIsShuttingDown() && isRsyncShutdownError;
 
-			resolve({
+			const result: ExecStreamResult = {
 				stdout,
 				stderr,
 				exitCode: code ?? 0,
 				isShutdown,
-			});
+			};
+
+			// Flush all pending log publishes before resolving so that subsequent
+			// phase-boundary addLogEntry calls generate IDs after all command
+			// output is already in the Redis stream.
+			if (pendingLogPublishes.length > 0) {
+				Promise.allSettled(pendingLogPublishes).then(() => {
+					resolve(result);
+				});
+			} else {
+				resolve(result);
+			}
 		});
 
 		child.on("error", (error) => {
