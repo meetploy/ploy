@@ -54,16 +54,17 @@ export interface ToolContext {
 /**
  * Definition of a custom tool available to the agent.
  *
- * Generic over TArgs so the execute function receives fully typed arguments:
+ * Generic over TArgs so the execute function receives fully typed arguments.
+ * Use `defineTool()` to get automatic type inference from the parameters schema:
  * ```ts
- * const myTool: ToolDefinition<{ text: string }> = {
+ * const myTool = defineTool({
  *   name: "echo",
  *   description: "Echoes input",
  *   parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
  *   async execute(args, ctx) {
  *     return args.text; // ← fully typed as string
  *   },
- * };
+ * });
  * ```
  */
 export interface ToolDefinition<TArgs = Record<string, unknown>> {
@@ -71,6 +72,59 @@ export interface ToolDefinition<TArgs = Record<string, unknown>> {
 	description: string;
 	parameters: Record<string, unknown>;
 	execute: (args: TArgs, ctx: ToolContext) => Promise<string>;
+}
+
+// ── JSON Schema → TypeScript type inference ──
+
+/** Mapping from JSON Schema type strings to TypeScript types. */
+interface JsonTypeMap {
+	string: string;
+	number: number;
+	integer: number;
+	boolean: boolean;
+	object: Record<string, unknown>;
+	array: unknown[];
+}
+
+/** Infer the TypeScript type from a single JSON Schema property. */
+type InferPropertyType<T> = T extends {
+	type: infer U extends keyof JsonTypeMap;
+}
+	? JsonTypeMap[U]
+	: unknown;
+
+/** Extract required property names from a JSON Schema object. */
+type RequiredKeys<T> = T extends { required: readonly (infer R)[] }
+	? R extends string
+		? R
+		: never
+	: never;
+
+/** Simplify an intersection type for cleaner IDE tooltips. */
+type Simplify<T> = { [K in keyof T]: T[K] } & {};
+
+/** Infer TypeScript args type from a JSON Schema parameters object. */
+export type InferSchemaArgs<T> = T extends {
+	properties: infer P extends Record<string, unknown>;
+}
+	? Simplify<
+			{
+				[K in keyof P as K extends RequiredKeys<T>
+					? K
+					: never]: InferPropertyType<P[K]>;
+			} & {
+				[K in keyof P as K extends RequiredKeys<T>
+					? never
+					: K]?: InferPropertyType<P[K]>;
+			}
+		>
+	: Record<string, unknown>;
+
+/** Shape of a JSON Schema parameters object accepted by defineTool. */
+export interface ToolParams {
+	type: "object";
+	properties: Record<string, { type: string }>;
+	required?: readonly string[];
 }
 
 /**

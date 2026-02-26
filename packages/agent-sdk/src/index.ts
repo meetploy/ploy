@@ -4,6 +4,7 @@
  */
 
 export { createAgent } from "@/create-agent.js";
+export { defineTool } from "@/define-tool.js";
 export { createStateManager } from "@/state-manager.js";
 
 export type {
@@ -16,6 +17,7 @@ export type {
 	ChatMessage,
 	FeatureFlags,
 	HandleMessageParams,
+	InferSchemaArgs,
 	McpServer,
 	McpServerTool,
 	MemoryEntry,
@@ -28,5 +30,6 @@ export type {
 	ToolCall,
 	ToolContext,
 	ToolDefinition,
+	ToolParams,
 	Workspace,
 } from "@/types.js";

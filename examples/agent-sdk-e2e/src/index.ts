@@ -1,10 +1,10 @@
-import { createAgent } from "@meetploy/agent-sdk";
+import { createAgent, defineTool } from "@meetploy/agent-sdk";
 
-import type { AgentContext, Messenger, PloyEnv, ToolDefinition } from "@meetploy/agent-sdk";
+import type { AgentContext, Messenger, PloyEnv } from "@meetploy/agent-sdk";
 
 // ── Custom tool example ──
 
-const echoTool: ToolDefinition<{ text: string }> = {
+const echoTool = defineTool({
 	name: "echo",
 	description: "Echoes back the input text. Useful for testing.",
 	parameters: {
@@ -17,7 +17,7 @@ const echoTool: ToolDefinition<{ text: string }> = {
 	execute(args) {
 		return Promise.resolve(`Echo: ${args.text}`);
 	},
-};
+});
 
 // ── HTTP Messenger (for testing) ──
 
