@@ -1,0 +1,14 @@
+{
+	"title": "Agent SDK",
+	"description": "Build AI agents on the Ploy platform.",
+	"icon": "Bot",
+	"pages": [
+		"index",
+		"create-agent",
+		"tools",
+		"hooks",
+		"state",
+		"commands",
+		"workflows"
+	]
+}
