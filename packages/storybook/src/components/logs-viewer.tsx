@@ -207,13 +207,11 @@ function AnsiText({ children }: { children: string }) {
 // Message Formatting
 // ============================================================================
 
-const MAX_PAYLOAD_PREVIEW_LENGTH = 80;
-
 /**
  * Formats a unified log message for display.
- * Priority: .message -> .payload?.message -> first chars of stringified .payload
- * For HTTP logs: generates "METHOD STATUS PATH" message
- * Also handles pre-formatted string messages from the API.
+ * Shows both message and payload when both are present so all console.log
+ * arguments are visible. Handles HTTP logs, pre-formatted strings, and
+ * legacy data shapes.
  */
 function formatMessage(logMessage?: UnifiedLogMessage | string): string {
 	if (!logMessage) {
@@ -232,30 +230,22 @@ function formatMessage(logMessage?: UnifiedLogMessage | string): string {
 		return `${method} ${String(status)} ${path}`;
 	}
 
-	// Primary: use .message if available
+	const parts: string[] = [];
+
 	if (logMessage.message !== undefined) {
-		return logMessage.message;
+		parts.push(logMessage.message);
 	}
 
-	// Fallback: check for .payload?.message
-	if (
-		logMessage.payload !== undefined &&
-		logMessage.payload !== null &&
-		typeof logMessage.payload === "object"
-	) {
-		const payload = logMessage.payload as Record<string, unknown>;
-		if (typeof payload.message === "string") {
-			return payload.message;
-		}
-	}
-
-	// Final fallback: stringify payload with truncation
 	if (logMessage.payload !== undefined && logMessage.payload !== null) {
-		const stringified = JSON.stringify(logMessage.payload);
-		if (stringified.length > MAX_PAYLOAD_PREVIEW_LENGTH) {
-			return stringified.substring(0, MAX_PAYLOAD_PREVIEW_LENGTH) + "...";
-		}
-		return stringified;
+		const payloadStr =
+			typeof logMessage.payload === "string"
+				? logMessage.payload
+				: JSON.stringify(logMessage.payload);
+		parts.push(payloadStr);
+	}
+
+	if (parts.length > 0) {
+		return parts.join(" ");
 	}
 
 	return "";
