@@ -230,6 +230,18 @@ async function performDeployment(
 	let effectiveProjectKind = projectKind;
 
 	if (ployConfig) {
+		logger.info("Processing ploy.yaml bindings", {
+			projectId,
+			hasDb: !!ployConfig.db,
+			hasQueue: !!ployConfig.queue,
+			hasWorkflow: !!ployConfig.workflow,
+			hasTimer: !!ployConfig.timer,
+			hasCache: !!ployConfig.cache,
+			hasState: !!ployConfig.state,
+			hasFs: !!ployConfig.fs,
+			hasAuth: !!ployConfig.auth,
+			hasEnv: !!ployConfig.env,
+		});
 		// Update project kind based on ploy.yaml if specified
 		if (ployConfig.kind) {
 			const newProjectKind = mapKindToProjectKind(ployConfig.kind);
@@ -945,6 +957,20 @@ async function performDeployment(
 				});
 			}
 		}
+	} else {
+		logger.warn(
+			"No ploy.yaml config found in build result, skipping binding processing",
+			{
+				projectId,
+				deploymentId,
+			},
+		);
+
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.WARNING,
+			"No ploy.yaml found - skipping binding processing (state, fs, workflow, timer, etc.)",
+		);
 	}
 
 	logger.info("Build successful, starting upload", {
