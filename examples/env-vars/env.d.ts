@@ -59,6 +59,8 @@ declare global {
 	type WorkflowBinding = import("@meetploy/types").WorkflowBinding;
 	type FileStorageBinding = import("@meetploy/types").FileStorageBinding;
 	type TimerBinding = import("@meetploy/types").TimerBinding;
+	type PloyAuth = import("@meetploy/types").PloyAuth;
+	type PloyUser = import("@meetploy/types").PloyUser;
 
 	// Handler and context types
 	type WorkflowContext<

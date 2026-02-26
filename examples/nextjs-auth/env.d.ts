@@ -2,6 +2,7 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
+		PLOY_AUTH: PloyAuth;
 	}
 }
 
@@ -53,6 +54,8 @@ declare global {
 	type WorkflowBinding = import("@meetploy/types").WorkflowBinding;
 	type FileStorageBinding = import("@meetploy/types").FileStorageBinding;
 	type TimerBinding = import("@meetploy/types").TimerBinding;
+	type PloyAuth = import("@meetploy/types").PloyAuth;
+	type PloyUser = import("@meetploy/types").PloyUser;
 
 	// Handler and context types
 	type WorkflowContext<TEnv = unknown, TInput = unknown> = import("@meetploy/types").WorkflowContext<TEnv, TInput>;
@@ -62,6 +65,7 @@ declare global {
 	type ExecutionContext = import("@meetploy/types").ExecutionContext;
 
 	interface PloyEnv {
+		PLOY_AUTH: PloyAuth;
 	}
 }
 
