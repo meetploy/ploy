@@ -85,11 +85,6 @@ export function createAgent(config: AgentConfig): AgentExport {
 
 	return {
 		async fetch(req, env, _ctx) {
-			// Health check
-			if (req.method === "GET" && new URL(req.url).pathname === "/") {
-				return new Response("OK");
-			}
-
 			// Build agent context from env + config
 			const agent = buildAgentContext(config, env);
 
