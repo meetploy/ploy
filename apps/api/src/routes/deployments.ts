@@ -22,7 +22,6 @@ import {
 } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
-import type { UnifiedLogMessage } from "@meetploy/shared";
 
 export const deployments = new OpenAPIHono<ServerTypes>();
 
@@ -825,7 +824,7 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
 			level: log.level,
-			message: formatUnifiedLogMessage(log.message as UnifiedLogMessage),
+			message: formatUnifiedLogMessage(log.message),
 			command: log.command,
 		})),
 		total: Number(countResult?.count ?? 0),
@@ -894,7 +893,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 			createdAt: log.createdAt.toISOString(),
 			requestUrl: log.requestUrl,
 			level: log.level,
-			message: formatUnifiedLogMessage(log.message as UnifiedLogMessage),
+			message: formatUnifiedLogMessage(log.message),
 			timestamp: log.timestamp.toISOString(),
 		})),
 		total: Number(countResult?.count ?? 0),
