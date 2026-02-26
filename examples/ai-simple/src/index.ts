@@ -43,4 +43,4 @@ export default {
 
 		return new Response("hi!");
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;

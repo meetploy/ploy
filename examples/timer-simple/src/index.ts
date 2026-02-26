@@ -95,4 +95,4 @@ curl ${baseUrl}/log
 			`PLOY_TIMER_TEST: timer fired, id=${event.id}, scheduledTime=${event.scheduledTime}, payload=${JSON.stringify(event.payload)}`,
 		);
 	},
-} satisfies Ploy<Env>;
+} satisfies PloyHandler<Env>;

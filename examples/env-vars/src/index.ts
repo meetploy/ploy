@@ -14,4 +14,4 @@ export default {
 			headers: { "Content-Type": "text/plain" },
 		});
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;

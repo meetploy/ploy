@@ -124,4 +124,4 @@ export default {
 			},
 		);
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;

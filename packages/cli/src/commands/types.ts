@@ -136,7 +136,10 @@ function generateEnvType(config: PloyConfig): string {
 	// Global types from @meetploy/types
 	const p = "@meetploy/types";
 	lines.push("declare global {");
-	lines.push(`\ttype Ploy<TEnv = unknown> = import("${p}").Ploy<TEnv>;`);
+	lines.push(
+		`\ttype PloyHandler<TEnv = unknown> = import("${p}").PloyHandler<TEnv>;`,
+	);
+	lines.push(`\ttype Ploy = PloyHandler<PloyEnv>;`);
 	lines.push(`\ttype PloyRequest = Request;`);
 	lines.push(`\ttype PloyResponse = Response;`);
 	lines.push("");

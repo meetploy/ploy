@@ -108,4 +108,4 @@ export default {
 			headers: { "Content-Type": "text/plain; charset=utf-8" },
 		});
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;

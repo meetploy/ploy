@@ -104,4 +104,4 @@ curl ${baseUrl}/cancel/<execution-id>
 			};
 		},
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;

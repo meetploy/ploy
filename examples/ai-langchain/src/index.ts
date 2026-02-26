@@ -76,4 +76,4 @@ export default {
 
 		return new Response("LangChain agent example!");
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;

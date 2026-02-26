@@ -67,4 +67,4 @@ curl ${baseUrl}/batch
 			attempt: event.attempt,
 		});
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;

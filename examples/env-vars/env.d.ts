@@ -11,7 +11,9 @@ declare module "@meetploy/nextjs" {
 }
 
 declare global {
-	type Ploy<TEnv = unknown> = import("@meetploy/types").Ploy<TEnv>;
+	type PloyHandler<TEnv = unknown> =
+		import("@meetploy/types").PloyHandler<TEnv>;
+	type Ploy = PloyHandler<PloyEnv>;
 	type PloyRequest = Request;
 	type PloyResponse = Response;
 

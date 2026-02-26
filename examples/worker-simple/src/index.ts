@@ -9,4 +9,4 @@ export default {
 			id: id(),
 		});
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;
