@@ -79,6 +79,12 @@ export async function resolveDeployment(
 		return null;
 	}
 
-	const resp: unknown = await resolveResponse.json();
+	const text = await resolveResponse.text();
+
+	// Debug: log raw resolver response to trace binding injection issue
+	// eslint-disable-next-line no-console
+	console.log(`[Resolver] host=${hostname} raw=${text.substring(0, 1000)}`);
+
+	const resp: unknown = JSON.parse(text);
 	return resp as ResolvedDeployment;
 }
