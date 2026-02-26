@@ -376,8 +376,8 @@ async function performDeployment(
 				// Find or create the database in the organization
 				let database = await db.query.database.findFirst({
 					where: {
-						organizationId: project.organizationId,
-						name: dbName,
+						organizationId: { eq: project.organizationId },
+						name: { eq: dbName },
 					},
 				});
 
@@ -404,8 +404,8 @@ async function performDeployment(
 				const existingBinding = await db.query.projectDatabaseBinding.findFirst(
 					{
 						where: {
-							projectId,
-							bindingName,
+							projectId: { eq: projectId },
+							bindingName: { eq: bindingName },
 						},
 					},
 				);
@@ -457,8 +457,8 @@ async function performDeployment(
 				// Find or create the queue in the organization
 				let queue = await db.query.queue.findFirst({
 					where: {
-						organizationId: project.organizationId,
-						name: queueName,
+						organizationId: { eq: project.organizationId },
+						name: { eq: queueName },
 					},
 				});
 
@@ -483,8 +483,8 @@ async function performDeployment(
 				// Find or create the binding
 				const existingBinding = await db.query.projectQueueBinding.findFirst({
 					where: {
-						projectId,
-						bindingName,
+						projectId: { eq: projectId },
+						bindingName: { eq: bindingName },
 					},
 				});
 
@@ -537,8 +537,8 @@ async function performDeployment(
 				// Find or create the workflow in the organization
 				let workflow = await db.query.workflow.findFirst({
 					where: {
-						organizationId: project.organizationId,
-						name: workflowName,
+						organizationId: { eq: project.organizationId },
+						name: { eq: workflowName },
 					},
 				});
 
@@ -564,8 +564,8 @@ async function performDeployment(
 				const existingBinding = await db.query.projectWorkflowBinding.findFirst(
 					{
 						where: {
-							projectId,
-							bindingName,
+							projectId: { eq: projectId },
+							bindingName: { eq: bindingName },
 						},
 					},
 				);
@@ -617,8 +617,8 @@ async function performDeployment(
 				// Find or create the timer in the organization
 				let timerRecord = await db.query.timer.findFirst({
 					where: {
-						organizationId: project.organizationId,
-						name: timerName,
+						organizationId: { eq: project.organizationId },
+						name: { eq: timerName },
 					},
 				});
 
@@ -643,8 +643,8 @@ async function performDeployment(
 				// Find or create the binding
 				const existingBinding = await db.query.projectTimerBinding.findFirst({
 					where: {
-						projectId,
-						bindingName,
+						projectId: { eq: projectId },
+						bindingName: { eq: bindingName },
 					},
 				});
 
@@ -695,8 +695,8 @@ async function performDeployment(
 				// Find or create the cache in the organization
 				let cacheRecord = await db.query.cache.findFirst({
 					where: {
-						organizationId: project.organizationId,
-						name: cacheName,
+						organizationId: { eq: project.organizationId },
+						name: { eq: cacheName },
 					},
 				});
 
@@ -721,8 +721,8 @@ async function performDeployment(
 				// Find or create the binding
 				const existingBinding = await db.query.projectCacheBinding.findFirst({
 					where: {
-						projectId,
-						bindingName,
+						projectId: { eq: projectId },
+						bindingName: { eq: bindingName },
 					},
 				});
 
@@ -773,8 +773,8 @@ async function performDeployment(
 				// Find or create the state in the organization
 				let stateRecord = await db.query.state.findFirst({
 					where: {
-						organizationId: project.organizationId,
-						name: stateName,
+						organizationId: { eq: project.organizationId },
+						name: { eq: stateName },
 					},
 				});
 
@@ -799,8 +799,8 @@ async function performDeployment(
 				// Find or create the binding
 				const existingBinding = await db.query.projectStateBinding.findFirst({
 					where: {
-						projectId,
-						bindingName,
+						projectId: { eq: projectId },
+						bindingName: { eq: bindingName },
 					},
 				});
 
@@ -851,8 +851,8 @@ async function performDeployment(
 				// Find or create the file storage in the organization
 				let fsRecord = await db.query.fileStorage.findFirst({
 					where: {
-						organizationId: project.organizationId,
-						name: fsName,
+						organizationId: { eq: project.organizationId },
+						name: { eq: fsName },
 					},
 				});
 
@@ -878,8 +878,8 @@ async function performDeployment(
 				const existingBinding =
 					await db.query.projectFileStorageBinding.findFirst({
 						where: {
-							projectId,
-							bindingName,
+							projectId: { eq: projectId },
+							bindingName: { eq: bindingName },
 						},
 					});
 
@@ -932,8 +932,8 @@ async function performDeployment(
 			// Find or create the database for auth
 			let database = await db.query.database.findFirst({
 				where: {
-					organizationId: project.organizationId,
-					name: authDbName,
+					organizationId: { eq: project.organizationId },
+					name: { eq: authDbName },
 				},
 			});
 
@@ -960,8 +960,8 @@ async function performDeployment(
 			const existingDbBinding = await db.query.projectDatabaseBinding.findFirst(
 				{
 					where: {
-						projectId,
-						bindingName: authBindingName,
+						projectId: { eq: projectId },
+						bindingName: { eq: authBindingName },
 					},
 				},
 			);
@@ -994,7 +994,7 @@ async function performDeployment(
 			// Find or create auth binding
 			const existingAuthBinding = await db.query.projectAuthBinding.findFirst({
 				where: {
-					projectId,
+					projectId: { eq: projectId },
 				},
 			});
 
