@@ -1061,7 +1061,7 @@ async function performDeployment(
 		addLogEntry(
 			deploymentId,
 			BuildLogLevel.WARNING,
-			"No ploy.yaml found in build result - skipping binding processing. If you have a ploy.yaml, check the build logs above for errors.",
+			"No ploy.yaml found - skipping binding processing (state, fs, workflow, timer, etc.)",
 		);
 	}
 
