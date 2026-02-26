@@ -229,7 +229,37 @@ async function performDeployment(
 	const ployConfig = buildResult.ployConfig;
 	let effectiveProjectKind = projectKind;
 
+	logger.info("Extracted ployConfig from build result", {
+		projectId,
+		deploymentId,
+		hasPloyConfig: ployConfig !== null && ployConfig !== undefined,
+		ployConfigKeys: ployConfig ? Object.keys(ployConfig) : [],
+	});
+
 	if (ployConfig) {
+		const bindingSummary = [
+			ployConfig.db ? `db(${Object.keys(ployConfig.db).join(",")})` : null,
+			ployConfig.queue
+				? `queue(${Object.keys(ployConfig.queue).join(",")})`
+				: null,
+			ployConfig.workflow
+				? `workflow(${Object.keys(ployConfig.workflow).join(",")})`
+				: null,
+			ployConfig.timer
+				? `timer(${Object.keys(ployConfig.timer).join(",")})`
+				: null,
+			ployConfig.cache
+				? `cache(${Object.keys(ployConfig.cache).join(",")})`
+				: null,
+			ployConfig.state
+				? `state(${Object.keys(ployConfig.state).join(",")})`
+				: null,
+			ployConfig.fs ? `fs(${Object.keys(ployConfig.fs).join(",")})` : null,
+			ployConfig.auth ? `auth(${ployConfig.auth.binding})` : null,
+		]
+			.filter(Boolean)
+			.join(", ");
+
 		logger.info("Processing ploy.yaml bindings", {
 			projectId,
 			hasDb: !!ployConfig.db,
@@ -242,6 +272,14 @@ async function performDeployment(
 			hasAuth: !!ployConfig.auth,
 			hasEnv: !!ployConfig.env,
 		});
+
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.INFO,
+			bindingSummary
+				? `Processing bindings from ploy.yaml: ${bindingSummary}`
+				: "ploy.yaml found but no bindings declared",
+		);
 		// Update project kind based on ploy.yaml if specified
 		if (ployConfig.kind) {
 			const newProjectKind = mapKindToProjectKind(ployConfig.kind);
@@ -324,6 +362,13 @@ async function performDeployment(
 
 		// Process database bindings from ploy.yaml
 		if (ployConfig.db) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating database bindings: ${Object.entries(ployConfig.db)
+					.map(([k, v]) => `${k} -> ${v}`)
+					.join(", ")}`,
+			);
 			logger.info("Processing database bindings from ploy.yaml", {
 				bindings: Object.keys(ployConfig.db),
 			});
@@ -398,6 +443,13 @@ async function performDeployment(
 
 		// Process queue bindings from ploy.yaml
 		if (ployConfig.queue) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating queue bindings: ${Object.entries(ployConfig.queue)
+					.map(([k, v]) => `${k} -> ${v}`)
+					.join(", ")}`,
+			);
 			logger.info("Processing queue bindings from ploy.yaml", {
 				bindings: Object.keys(ployConfig.queue),
 			});
@@ -469,6 +521,13 @@ async function performDeployment(
 
 		// Process workflow bindings from ploy.yaml
 		if (ployConfig.workflow) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating workflow bindings: ${Object.entries(ployConfig.workflow)
+					.map(([k, v]) => `${k} -> ${v}`)
+					.join(", ")}`,
+			);
 			logger.info("Processing workflow bindings from ploy.yaml", {
 				bindings: Object.keys(ployConfig.workflow),
 			});
@@ -544,6 +603,13 @@ async function performDeployment(
 
 		// Process timer bindings from ploy.yaml
 		if (ployConfig.timer) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating timer bindings: ${Object.entries(ployConfig.timer)
+					.map(([k, v]) => `${k} -> ${v}`)
+					.join(", ")}`,
+			);
 			logger.info("Processing timer bindings from ploy.yaml", {
 				bindings: Object.keys(ployConfig.timer),
 			});
@@ -615,6 +681,13 @@ async function performDeployment(
 
 		// Process cache bindings from ploy.yaml
 		if (ployConfig.cache) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating cache bindings: ${Object.entries(ployConfig.cache)
+					.map(([k, v]) => `${k} -> ${v}`)
+					.join(", ")}`,
+			);
 			logger.info("Processing cache bindings from ploy.yaml", {
 				bindings: Object.keys(ployConfig.cache),
 			});
@@ -686,6 +759,13 @@ async function performDeployment(
 
 		// Process state bindings from ploy.yaml
 		if (ployConfig.state) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating state bindings: ${Object.entries(ployConfig.state)
+					.map(([k, v]) => `${k} -> ${v}`)
+					.join(", ")}`,
+			);
 			logger.info("Processing state bindings from ploy.yaml", {
 				bindings: Object.keys(ployConfig.state),
 			});
@@ -757,6 +837,13 @@ async function performDeployment(
 
 		// Process file storage bindings from ploy.yaml
 		if (ployConfig.fs) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating file storage bindings: ${Object.entries(ployConfig.fs)
+					.map(([k, v]) => `${k} -> ${v}`)
+					.join(", ")}`,
+			);
 			logger.info("Processing file storage bindings from ploy.yaml", {
 				bindings: Object.keys(ployConfig.fs),
 			});
@@ -829,6 +916,11 @@ async function performDeployment(
 
 		// Process auth configuration from ploy.yaml
 		if (ployConfig.auth) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating auth binding: ${ployConfig.auth.binding}`,
+			);
 			const authBindingName = ployConfig.auth.binding;
 			// Derive database name from binding name (e.g., AUTH_DB -> auth_db)
 			const authDbName = authBindingName.toLowerCase();
@@ -969,7 +1061,7 @@ async function performDeployment(
 		addLogEntry(
 			deploymentId,
 			BuildLogLevel.WARNING,
-			"No ploy.yaml found - skipping binding processing (state, fs, workflow, timer, etc.)",
+			"No ploy.yaml found in build result - skipping binding processing. If you have a ploy.yaml, check the build logs above for errors.",
 		);
 	}
 

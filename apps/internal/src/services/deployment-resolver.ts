@@ -224,6 +224,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 	workflowBindings?: WorkflowBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
+	ai?: boolean;
 } | null> {
 	// Parse the hostname to find the org domain and subdomain
 	const parts = url.toLowerCase().split(".");
@@ -339,6 +340,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 				workflowBindings.length > 0 ? workflowBindings : undefined,
 			timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
 			authBinding: authBinding ?? undefined,
+			ai: project.ai || undefined,
 		};
 	}
 
