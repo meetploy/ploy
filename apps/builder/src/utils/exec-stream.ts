@@ -163,7 +163,8 @@ export async function execStream(
 			if (deploymentId) {
 				const lines = text.split("\n").filter((line) => line.trim());
 				for (const line of lines) {
-					addLogEntry(deploymentId, BuildLogLevel.INFO, line, commandName);
+					// Fire-and-forget: don't block the subprocess on Redis publishes
+					void addLogEntry(deploymentId, BuildLogLevel.INFO, line, commandName);
 				}
 			}
 		});
@@ -181,7 +182,8 @@ export async function execStream(
 				const lines = text.split("\n").filter((line) => line.trim());
 				for (const line of lines) {
 					const level = getStderrLogLevel(line, commandName);
-					addLogEntry(deploymentId, level, line, commandName);
+					// Fire-and-forget: don't block the subprocess on Redis publishes
+					void addLogEntry(deploymentId, level, line, commandName);
 				}
 			}
 		});
@@ -211,7 +213,8 @@ export async function execStream(
 		child.on("error", (error) => {
 			if (deploymentId) {
 				activeProcesses.delete(deploymentId);
-				addLogEntry(
+				// Fire-and-forget: error handler cannot be async
+				void addLogEntry(
 					deploymentId,
 					BuildLogLevel.ERROR,
 					`Command failed: ${error.message}`,

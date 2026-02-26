@@ -1587,7 +1587,7 @@ const buildLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
 	level: z.enum(["info", "error", "warning"]),
-	message: unifiedLogMessageSchema,
+	message: z.string(),
 	command: z.string().nullable(),
 	deploymentId: z.string(),
 });
@@ -1968,7 +1968,7 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 		.select()
 		.from(tables.buildLog)
 		.where(and(...conditions))
-		.orderBy(desc(tables.buildLog.id))
+		.orderBy(desc(tables.buildLog.createdAt), desc(tables.buildLog.id))
 		.limit(limit);
 
 	const [countResult] = await db

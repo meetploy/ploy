@@ -805,10 +805,10 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
-	// Fetch logs
+	// Fetch logs - order by createdAt then id for stable chronological ordering
 	const logs = await db.query.buildLog.findMany({
 		where: { deploymentId: { eq: deploymentId } },
-		orderBy: (buildLog, { asc }) => [asc(buildLog.id)],
+		orderBy: (buildLog, { asc }) => [asc(buildLog.createdAt), asc(buildLog.id)],
 		limit,
 		offset,
 	});

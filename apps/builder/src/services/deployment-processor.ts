@@ -1053,7 +1053,7 @@ async function countRepositoryFiles(
 		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		if (!repository) {
 			logger.error("Repository not found", { repositoryId });
-			addLogEntry(
+			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.ERROR,
 				`Repository not found: ${repositoryId}`,
@@ -1068,7 +1068,7 @@ async function countRepositoryFiles(
 				userId: repository.userId,
 				repositoryId,
 			});
-			addLogEntry(
+			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.ERROR,
 				"No GitHub token found. Please reconnect your GitHub account.",
@@ -1129,7 +1129,7 @@ async function countRepositoryFiles(
 		);
 
 		// Add build log entry with full error details
-		addLogEntry(
+		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.ERROR,
 			`Failed to sync repository: ${errorMessage}${errorStack ? `\n\nStack trace:\n${errorStack}` : ""}`,
@@ -1207,7 +1207,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		if (!deployment || !deployment.project) {
 			logger.error("Deployment or project not found", { deploymentId });
-			addLogEntry(
+			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.ERROR,
 				"Deployment or project not found. The deployment record may have been deleted.",
@@ -1233,7 +1233,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 
 		if (!repository) {
 			logger.error("Repository not found for deployment", { deploymentId });
-			addLogEntry(
+			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.ERROR,
 				"Repository not found. The repository may have been disconnected from the project.",
@@ -1276,7 +1276,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 					waitTime: Date.now() - startWaitTime,
 				});
 
-				addLogEntry(
+				await addLogEntry(
 					deploymentId,
 					BuildLogLevel.ERROR,
 					"Deployment timed out waiting for previous deployment on the same branch to complete. Please try again.",
@@ -1331,7 +1331,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				repositoryId,
 			});
 
-			addLogEntry(
+			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.ERROR,
 				"No GitHub token found. Please reconnect your GitHub account to continue deployments.",
@@ -1422,7 +1422,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		}
 
 		// Log deployment start
-		addLogEntry(
+		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
 			`Starting deployment for ${repository.fullName}@${commitSha.substring(0, 7)} on branch ${deployment.branch}`,
@@ -1508,7 +1508,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		);
 
 		// Add build log entry with full error details
-		addLogEntry(
+		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.ERROR,
 			`Deployment failed: ${errorMessage}${errorStack ? `\n\nStack trace:\n${errorStack}` : ""}`,
