@@ -1,0 +1,288 @@
+import type {
+	FileStorageBinding,
+	Ploy,
+	StateBinding,
+	TimerBinding,
+	WorkflowBinding,
+} from "@meetploy/types";
+
+/**
+ * The environment bindings injected by Ploy when ai: true is set.
+ */
+export interface PloyEnv {
+	/** AI gateway URL for OpenAI-compatible completions */
+	AI_URL: string;
+	/** AI gateway auth token */
+	AI_TOKEN: string;
+	/** State binding for durable key-value storage */
+	STATE: StateBinding;
+	/** File storage binding for artifacts */
+	FILES: FileStorageBinding;
+	/** Workflow binding for durable agent runs */
+	AGENT_WORKFLOW: WorkflowBinding;
+	/** Timer binding for scheduled tasks */
+	SCHEDULER: TimerBinding;
+	/** User-defined environment variables */
+	vars: Record<string, string>;
+}
+
+/**
+ * Messenger interface for sending messages back to the user's platform.
+ */
+export interface Messenger {
+	sendMessage: (chatId: string, text: string) => Promise<void>;
+	sendDocument: (
+		chatId: string,
+		filename: string,
+		content: string | Uint8Array,
+		caption?: string,
+	) => Promise<void>;
+	sendTypingIndicator: (chatId: string) => Promise<void>;
+}
+
+/**
+ * Context passed to custom tool execute functions.
+ */
+export interface ToolContext {
+	userId: string;
+	chatId: string;
+	state: StateManager;
+	files: FileStorageBinding;
+	messenger: Messenger;
+}
+
+/**
+ * Definition of a custom tool available to the agent.
+ */
+export interface ToolDefinition {
+	name: string;
+	description: string;
+	parameters: Record<string, unknown>;
+	execute: (args: Record<string, unknown>, ctx: ToolContext) => Promise<string>;
+}
+
+/**
+ * Feature flags for built-in agent capabilities.
+ */
+export interface FeatureFlags {
+	/** Enable memory tool — lets the agent store/recall user preferences. Default: true */
+	memory?: boolean;
+	/** Enable artifacts tool — lets the agent create/manage files. Default: true */
+	artifacts?: boolean;
+	/** Enable scheduling tool — lets the agent schedule future tasks. Default: true */
+	scheduling?: boolean;
+	/** Enable MCP tool management — lets the agent install/use MCP servers. Default: true */
+	mcp?: boolean;
+}
+
+/**
+ * A scheduled task created by the scheduling tool.
+ */
+export interface ScheduledTask {
+	id: string;
+	description: string;
+	scheduledTime: number;
+	recurring: boolean;
+	intervalMs?: number;
+}
+
+/**
+ * Lifecycle hooks for the agent.
+ */
+export interface AgentHooks {
+	onMemorySet?: (
+		userId: string,
+		key: string,
+		secret: boolean,
+		messenger: Messenger,
+		chatId: string,
+	) => Promise<void>;
+	onMemoryDelete?: (
+		userId: string,
+		key: string,
+		messenger: Messenger,
+		chatId: string,
+	) => Promise<void>;
+	onArtifactCreated?: (
+		userId: string,
+		filename: string,
+		content: string,
+		messenger: Messenger,
+		chatId: string,
+	) => Promise<void>;
+	onTaskScheduled?: (
+		userId: string,
+		task: ScheduledTask,
+		messenger: Messenger,
+		chatId: string,
+	) => Promise<void>;
+	onRunComplete?: (userId: string, response: string) => Promise<void>;
+	onRunError?: (userId: string, error: Error) => Promise<void>;
+}
+
+/**
+ * Parameters for handleMessage.
+ */
+export interface HandleMessageParams {
+	userId: string;
+	chatId: string;
+	platform: string;
+	text: string;
+	messenger: Messenger;
+}
+
+/**
+ * Built-in commands exposed on AgentContext.
+ */
+export interface AgentCommands {
+	reset: (userId: string, chatId: string) => Promise<string>;
+	debug: (userId: string, chatId: string) => Promise<string>;
+	installMcp: (userId: string, chatId: string, url: string) => Promise<string>;
+	uninstallMcp: (userId: string, name: string) => Promise<string>;
+	listTools: (userId: string) => Promise<string>;
+}
+
+/**
+ * State manager wrapping the raw StateBinding with JSON-aware helpers.
+ */
+export interface StateManager {
+	get: (key: string) => Promise<string | null>;
+	set: (key: string, value: string) => Promise<void>;
+	delete: (key: string) => Promise<void>;
+	getJSON: <T>(key: string) => Promise<T | null>;
+	setJSON: (key: string, value: unknown) => Promise<void>;
+}
+
+/**
+ * The context object passed to the user's handle() function.
+ */
+export interface AgentContext {
+	handleMessage: (params: HandleMessageParams) => Promise<void>;
+	commands: AgentCommands;
+	state: StateManager;
+	env: PloyEnv;
+}
+
+/**
+ * Configuration for createAgent().
+ */
+export interface AgentConfig {
+	/** Model name for AI calls. SDK picks a default if omitted. */
+	model?: string;
+	/** System prompt for the agent. Can be a string or a function returning a string. */
+	systemPrompt: string | ((userId: string) => string | Promise<string>);
+	/** Feature flags for built-in capabilities. All default to true. */
+	features?: FeatureFlags;
+	/** Custom tools available to the agent. */
+	tools?: ToolDefinition[];
+	/** Custom request handler. */
+	handle: (
+		req: Request,
+		env: PloyEnv,
+		agent: AgentContext,
+	) => Response | Promise<Response>;
+	/** Lifecycle hooks. */
+	hooks?: AgentHooks;
+	/** Max agent loop iterations. Default: 30. */
+	maxSteps?: number;
+}
+
+/**
+ * Internal representation of a tool for OpenAI function calling.
+ */
+export interface OpenAITool {
+	type: "function";
+	function: {
+		name: string;
+		description: string;
+		parameters: Record<string, unknown>;
+	};
+}
+
+/**
+ * A chat message in the conversation.
+ */
+export interface ChatMessage {
+	role: "system" | "user" | "assistant" | "tool";
+	content: string | null;
+	tool_calls?: ToolCall[];
+	tool_call_id?: string;
+	name?: string;
+}
+
+/**
+ * A tool call from the AI response.
+ */
+export interface ToolCall {
+	id: string;
+	type: "function";
+	function: {
+		name: string;
+		arguments: string;
+	};
+}
+
+/**
+ * Workspace state persisted per-user in the state binding.
+ */
+export interface Workspace {
+	userId: string;
+	chatId: string;
+	platform: string;
+	messages: ChatMessage[];
+	memory: Record<string, MemoryEntry>;
+	mcpServers: McpServer[];
+	debugMode: boolean;
+	activeRunId: string | null;
+	queue: QueuedMessage[];
+}
+
+/**
+ * A memory entry stored by the agent.
+ */
+export interface MemoryEntry {
+	value: string;
+	secret: boolean;
+	createdAt: number;
+}
+
+/**
+ * An MCP server installed by the user.
+ */
+export interface McpServer {
+	name: string;
+	url: string;
+	tools: McpServerTool[];
+}
+
+/**
+ * A tool provided by an MCP server.
+ */
+export interface McpServerTool {
+	name: string;
+	description: string;
+	parameters: Record<string, unknown>;
+}
+
+/**
+ * A queued message waiting for the current run to finish.
+ */
+export interface QueuedMessage {
+	text: string;
+	timestamp: number;
+}
+
+/**
+ * Input to the agent_run workflow.
+ */
+export interface AgentRunInput {
+	userId: string;
+	chatId: string;
+	platform: string;
+	text: string;
+}
+
+/**
+ * The return type of createAgent — a Ploy export.
+ */
+export type AgentExport = Ploy<PloyEnv>;
