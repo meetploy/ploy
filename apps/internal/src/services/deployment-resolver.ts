@@ -76,138 +76,161 @@ async function getEnvironmentVariables(
 async function getDatabaseBindings(
 	projectId: string,
 ): Promise<DatabaseBinding[]> {
-	const bindings = await db.query.projectDatabaseBinding.findMany({
-		where: {
-			projectId: { eq: projectId },
-		},
-	});
+	const bindings = await db
+		.select({
+			bindingName: tables.projectDatabaseBinding.bindingName,
+			databaseId: tables.projectDatabaseBinding.databaseId,
+		})
+		.from(tables.projectDatabaseBinding)
+		.where(eq(tables.projectDatabaseBinding.projectId, projectId));
 
-	return bindings.map((b) => ({
-		bindingName: b.bindingName,
-		databaseId: b.databaseId,
-	}));
+	return bindings;
 }
 
 async function getQueueBindings(projectId: string): Promise<QueueBinding[]> {
-	const bindings = await db.query.projectQueueBinding.findMany({
-		where: {
-			projectId: { eq: projectId },
-		},
-		with: {
-			queue: true,
-		},
-	});
+	const bindings = await db
+		.select({
+			bindingName: tables.projectQueueBinding.bindingName,
+			queueId: tables.projectQueueBinding.queueId,
+			queueName: tables.queue.name,
+		})
+		.from(tables.projectQueueBinding)
+		.leftJoin(
+			tables.queue,
+			eq(tables.projectQueueBinding.queueId, tables.queue.id),
+		)
+		.where(eq(tables.projectQueueBinding.projectId, projectId));
 
 	return bindings.map((b) => ({
 		bindingName: b.bindingName,
 		queueId: b.queueId,
-		queueName: b.queue?.name ?? "",
+		queueName: b.queueName ?? "",
 	}));
 }
 
 async function getWorkflowBindings(
 	projectId: string,
 ): Promise<WorkflowBinding[]> {
-	const bindings = await db.query.projectWorkflowBinding.findMany({
-		where: {
-			projectId: { eq: projectId },
-		},
-		with: {
-			workflow: true,
-		},
-	});
+	const bindings = await db
+		.select({
+			bindingName: tables.projectWorkflowBinding.bindingName,
+			workflowId: tables.projectWorkflowBinding.workflowId,
+			workflowName: tables.workflow.name,
+		})
+		.from(tables.projectWorkflowBinding)
+		.leftJoin(
+			tables.workflow,
+			eq(tables.projectWorkflowBinding.workflowId, tables.workflow.id),
+		)
+		.where(eq(tables.projectWorkflowBinding.projectId, projectId));
 
 	return bindings.map((b) => ({
 		bindingName: b.bindingName,
 		workflowId: b.workflowId,
-		workflowName: b.workflow?.name ?? "",
+		workflowName: b.workflowName ?? "",
 	}));
 }
 
 async function getCacheBindings(projectId: string): Promise<CacheBinding[]> {
-	const bindings = await db.query.projectCacheBinding.findMany({
-		where: {
-			projectId: { eq: projectId },
-		},
-		with: {
-			cache: true,
-		},
-	});
+	const bindings = await db
+		.select({
+			bindingName: tables.projectCacheBinding.bindingName,
+			cacheId: tables.projectCacheBinding.cacheId,
+			cacheName: tables.cache.name,
+		})
+		.from(tables.projectCacheBinding)
+		.leftJoin(
+			tables.cache,
+			eq(tables.projectCacheBinding.cacheId, tables.cache.id),
+		)
+		.where(eq(tables.projectCacheBinding.projectId, projectId));
 
 	return bindings.map((b) => ({
 		bindingName: b.bindingName,
 		cacheId: b.cacheId,
-		cacheName: b.cache?.name ?? "",
+		cacheName: b.cacheName ?? "",
 	}));
 }
 
 async function getStateBindings(projectId: string): Promise<StateBinding[]> {
-	const bindings = await db.query.projectStateBinding.findMany({
-		where: {
-			projectId: { eq: projectId },
-		},
-		with: {
-			state: true,
-		},
-	});
+	const bindings = await db
+		.select({
+			bindingName: tables.projectStateBinding.bindingName,
+			stateId: tables.projectStateBinding.stateId,
+			stateName: tables.state.name,
+		})
+		.from(tables.projectStateBinding)
+		.leftJoin(
+			tables.state,
+			eq(tables.projectStateBinding.stateId, tables.state.id),
+		)
+		.where(eq(tables.projectStateBinding.projectId, projectId));
 
 	return bindings.map((b) => ({
 		bindingName: b.bindingName,
 		stateId: b.stateId,
-		stateName: b.state?.name ?? "",
+		stateName: b.stateName ?? "",
 	}));
 }
 
 async function getFsBindings(projectId: string): Promise<FsBinding[]> {
-	const bindings = await db.query.projectFileStorageBinding.findMany({
-		where: {
-			projectId: { eq: projectId },
-		},
-		with: {
-			fileStorage: true,
-		},
-	});
+	const bindings = await db
+		.select({
+			bindingName: tables.projectFileStorageBinding.bindingName,
+			fileStorageId: tables.projectFileStorageBinding.fileStorageId,
+			fsName: tables.fileStorage.name,
+		})
+		.from(tables.projectFileStorageBinding)
+		.leftJoin(
+			tables.fileStorage,
+			eq(tables.projectFileStorageBinding.fileStorageId, tables.fileStorage.id),
+		)
+		.where(eq(tables.projectFileStorageBinding.projectId, projectId));
 
 	return bindings.map((b) => ({
 		bindingName: b.bindingName,
 		fsId: b.fileStorageId,
-		fsName: b.fileStorage?.name ?? "",
+		fsName: b.fsName ?? "",
 	}));
 }
 
 async function getTimerBindings(projectId: string): Promise<TimerBinding[]> {
-	const bindings = await db.query.projectTimerBinding.findMany({
-		where: {
-			projectId: { eq: projectId },
-		},
-		with: {
-			timer: true,
-		},
-	});
+	const bindings = await db
+		.select({
+			bindingName: tables.projectTimerBinding.bindingName,
+			timerId: tables.projectTimerBinding.timerId,
+			timerName: tables.timer.name,
+		})
+		.from(tables.projectTimerBinding)
+		.leftJoin(
+			tables.timer,
+			eq(tables.projectTimerBinding.timerId, tables.timer.id),
+		)
+		.where(eq(tables.projectTimerBinding.projectId, projectId));
 
 	return bindings.map((b) => ({
 		bindingName: b.bindingName,
 		timerId: b.timerId,
-		timerName: b.timer?.name ?? "",
+		timerName: b.timerName ?? "",
 	}));
 }
 
 async function getAuthBinding(projectId: string): Promise<AuthBinding | null> {
-	const binding = await db.query.projectAuthBinding.findFirst({
-		where: {
-			projectId: { eq: projectId },
-		},
-	});
+	const bindings = await db
+		.select({
+			bindingName: tables.projectAuthBinding.bindingName,
+			databaseId: tables.projectAuthBinding.databaseId,
+			jwtSecret: tables.projectAuthBinding.jwtSecret,
+		})
+		.from(tables.projectAuthBinding)
+		.where(eq(tables.projectAuthBinding.projectId, projectId))
+		.limit(1);
 
-	if (!binding) {
+	if (bindings.length === 0) {
 		return null;
 	}
 
-	return {
-		bindingName: binding.bindingName,
-		databaseId: binding.databaseId,
-		jwtSecret: binding.jwtSecret,
-	};
+	return bindings[0];
 }
 
 async function resolveViaOrganizationDomain(url: string): Promise<{
