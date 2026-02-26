@@ -23,7 +23,7 @@ export async function GET(request: Request) {
 						executions: [],
 					});
 				}
-				const data = (await response.json()) as { executions?: unknown[] };
+				const data = await response.json();
 				return NextResponse.json({
 					success: true,
 					executions: data.executions || [],
