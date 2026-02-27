@@ -197,6 +197,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      db:
+        condition: service_healthy
     healthcheck:
       test:
         [
@@ -220,6 +222,7 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
+      - DB_URL=${DB_URL:-http://db:80}
       - HANDLER_URL=${HANDLER_URL:-http://handler:8080}
 
   # DB Service

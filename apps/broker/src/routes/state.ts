@@ -26,7 +26,8 @@ interface StateDeleteRequest {
 
 const KV_TABLE_INIT = `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`;
 
-const D1_SERVICE_URL = process.env.D1_SERVICE_URL || "http://localhost:4004";
+const D1_SERVICE_URL =
+	process.env.DB_URL ?? process.env.D1_SERVICE_URL ?? "http://localhost:4004";
 
 async function ensureKVTable(stateId: string): Promise<void> {
 	const response = await fetch(`${D1_SERVICE_URL}/`, {
@@ -55,7 +56,11 @@ async function d1Query(
 	organizationId: string,
 	query: string,
 	params: unknown[],
-): Promise<{ results: unknown[]; success: boolean; meta: { rows_read: number; rows_written: number } }> {
+): Promise<{
+	results: unknown[];
+	success: boolean;
+	meta: { rows_read: number; rows_written: number };
+}> {
 	const response = await fetch(`${D1_SERVICE_URL}/`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
@@ -73,7 +78,11 @@ async function d1Query(
 		throw new Error(`D1 query failed: ${errorText}`);
 	}
 
-	return await response.json() as { results: unknown[]; success: boolean; meta: { rows_read: number; rows_written: number } };
+	return (await response.json()) as {
+		results: unknown[];
+		success: boolean;
+		meta: { rows_read: number; rows_written: number };
+	};
 }
 
 export const stateRoutes = new Hono();
