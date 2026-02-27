@@ -5,7 +5,8 @@
 		"outDir": "./dist/",
 		"paths": {
 			"@/*": ["./src/*"]
-		}
+		},
+		"types": ["@meetploy/types"]
 	},
 	"include": ["./src/**/*.ts", "./env.d.ts"]
 }
