@@ -178,7 +178,7 @@ services:
       - INTERNAL_URL=${INTERNAL_URL:-http://internal:80}
       - DB_URL=${DB_URL:-http://db:80}
       - BROKER_URL=${BROKER_URL:-http://broker:80}
-      - D1_STORAGE_DIR=${D1_STORAGE_DIR:-/data/d1-storage}
+      - DB_STORAGE_DIR=${DB_STORAGE_DIR:-/data/d1-storage}
       - REGION=${REGION:-us-central1}
       - D1_PRIMARY_REGION=${D1_PRIMARY_REGION:-us-central1}
 
@@ -261,7 +261,7 @@ services:
       - CI=${CI}
       - NODE_ENV=production
       - PORT=80
-      - D1_STORAGE_DIR=/data/d1-storage
+      - DB_STORAGE_DIR=/data/d1-storage
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
