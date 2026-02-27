@@ -902,9 +902,9 @@ function generateWrapperCode(config: WrapperConfig): string {
 		: "";
 
 	return `
+import "./__ploy_runtime/worker-console.js";
 ${imports.join("\n")}
 ${envInjectImport}
-import "./__ploy_runtime/worker-console.js";
 import userWorkerModule from "./${config.workerKey}";
 ${handlersImport}
 
@@ -1251,23 +1251,22 @@ export default {
 				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
 			);
 
+			// Always inject worker-console and context-runtime for every worker,
+			// regardless of whether bindings are present (fixes coverage gap for binding-free workers)
+			modules["__ploy_runtime/worker-console.js"] = {
+				js: WORKER_CONSOLE_CODE,
+			};
+			modules["__ploy_runtime/context-runtime.js"] = {
+				js: PLOY_CONTEXT_RUNTIME_CODE,
+			};
+
 			if (shouldInjectBindings) {
 				// eslint-disable-next-line no-console
 				console.log(
 					`[Bindings] Injecting runtimes for project ${projectId}${handlersKey ? `, using handlers from ${handlersKey}` : ""}`,
 				);
 
-				// Always add context runtime for getPloyContext() support
-				modules["__ploy_runtime/context-runtime.js"] = {
-					js: PLOY_CONTEXT_RUNTIME_CODE,
-				};
-
-				// Always add worker console override so all user console.* output is tagged [worker]
-				modules["__ploy_runtime/worker-console.js"] = {
-					js: WORKER_CONSOLE_CODE,
-				};
-
-				// Add runtime modules as needed
+				// Add runtime modules as needed (worker-console and context-runtime always injected above)
 				if (shouldInjectDB) {
 					modules["__ploy_runtime/db-runtime.js"] = {
 						js: DB_RUNTIME_CODE_PRODUCTION,
@@ -1324,25 +1323,25 @@ export default {
 						js: envInjectCode,
 					};
 				}
-
-				// Create wrapper module that initializes all bindings
-				const wrapperCode = generateWrapperCode({
-					workerKey,
-					projectId,
-					organizationId: deployment.organizationId,
-					databaseBindings: shouldInjectDB ? databaseBindings : [],
-					queueBindings,
-					cacheBindings,
-					stateBindings,
-					fsBindings,
-					workflowBindings,
-					timerBindings,
-					authBinding: deployment.authBinding,
-					handlersKey,
-					environmentVariables,
-				});
-				modules["__ploy_wrapper.js"] = { js: wrapperCode };
 			}
+
+			// Always create wrapper (even without bindings) so worker-console is applied to all workers
+			const wrapperCode = generateWrapperCode({
+				workerKey,
+				projectId,
+				organizationId: deployment.organizationId,
+				databaseBindings: shouldInjectDB ? databaseBindings : [],
+				queueBindings,
+				cacheBindings,
+				stateBindings,
+				fsBindings,
+				workflowBindings,
+				timerBindings,
+				authBinding: deployment.authBinding,
+				handlersKey,
+				environmentVariables,
+			});
+			modules["__ploy_wrapper.js"] = { js: wrapperCode };
 
 			return {
 				compatibilityDate: "2025-09-15",
@@ -1359,8 +1358,7 @@ export default {
 				],
 
 				allowExperimental: true,
-				// Use wrapper as main module if bindings are injected, otherwise use user's worker directly
-				mainModule: shouldInjectBindings ? "__ploy_wrapper.js" : workerKey,
+				mainModule: "__ploy_wrapper.js",
 
 				modules,
 
