@@ -290,7 +290,7 @@ export async function claimPendingLogEntries(
 			batchSize,
 		);
 
-		if (pendingInfo.length === 0) {
+		if (!pendingInfo || pendingInfo.length === 0) {
 			return entries;
 		}
 
@@ -338,7 +338,7 @@ export async function claimPendingLogEntries(
 						msgInfo.messageId,
 					);
 
-					if (claimedMessages.length > 0) {
+					if (claimedMessages && claimedMessages.length > 0) {
 						const [messageId, fields] = claimedMessages[0] as [
 							string,
 							string[],
@@ -389,7 +389,7 @@ export async function claimPendingLogEntries(
 			...messagesToClaim,
 		);
 
-		if (claimedMessages.length === 0) {
+		if (!claimedMessages || claimedMessages.length === 0) {
 			return entries;
 		}
 
@@ -714,7 +714,7 @@ export async function claimPendingLiveLogEntries(
 			batchSize,
 		);
 
-		if (pendingInfo.length === 0) {
+		if (!pendingInfo || pendingInfo.length === 0) {
 			return entries;
 		}
 
@@ -758,7 +758,7 @@ export async function claimPendingLiveLogEntries(
 						msgInfo.messageId,
 					);
 
-					if (claimedMessages.length > 0) {
+					if (claimedMessages && claimedMessages.length > 0) {
 						const [messageId, fields] = claimedMessages[0] as [
 							string,
 							string[],
@@ -807,7 +807,7 @@ export async function claimPendingLiveLogEntries(
 			...messagesToClaim,
 		);
 
-		if (claimedMessages.length === 0) {
+		if (!claimedMessages || claimedMessages.length === 0) {
 			return entries;
 		}
 
@@ -1108,7 +1108,7 @@ export async function claimPendingRequestLogEntries(
 			batchSize,
 		);
 
-		if (pendingInfo.length === 0) {
+		if (!pendingInfo || pendingInfo.length === 0) {
 			return entries;
 		}
 
@@ -1152,7 +1152,7 @@ export async function claimPendingRequestLogEntries(
 						msgInfo.messageId,
 					);
 
-					if (claimedMessages.length > 0) {
+					if (claimedMessages && claimedMessages.length > 0) {
 						const [messageId, fields] = claimedMessages[0] as [
 							string,
 							string[],
@@ -1201,7 +1201,7 @@ export async function claimPendingRequestLogEntries(
 			...messagesToClaim,
 		);
 
-		if (claimedMessages.length === 0) {
+		if (!claimedMessages || claimedMessages.length === 0) {
 			return entries;
 		}
 
