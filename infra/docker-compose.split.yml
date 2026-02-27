@@ -154,7 +154,7 @@ services:
       - NODE_ENV=production
       - INTERNAL_URL=${INTERNAL_URL:-http://internal:80}
       - S3_URL=${S3_URL:-localhost:9000}
-      - D1_URL=${D1_URL:-http://db:80}
+      - DB_SERVICE_URL=${DB_SERVICE_URL:-http://db:80}
       - PRIMARY_HANDLER_URL=${PRIMARY_HANDLER_URL:-localhost:8080}
       - BROKER_URL=${BROKER_URL:-http://broker:80}
       - D1_STORAGE_DIR=${D1_STORAGE_DIR:-/data/d1-storage}

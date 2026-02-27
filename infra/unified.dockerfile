@@ -149,7 +149,7 @@ ENV TELEMETRY_ACTIVE=true
 ENV RUN_MIGRATIONS=true
 ENV INTERNAL_URL=http://localhost:4003
 ENV S3_URL=localhost:9000
-ENV D1_URL=http://localhost:4004
+ENV DB_SERVICE_URL=http://localhost:4004
 ENV PRIMARY_HANDLER_URL=localhost:8080
 ENV BROKER_URL=http://localhost:4005
 
