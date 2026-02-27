@@ -26,8 +26,7 @@ interface StateDeleteRequest {
 
 const KV_TABLE_INIT = `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`;
 
-const D1_SERVICE_URL =
-	process.env.DB_URL ?? process.env.D1_SERVICE_URL ?? "http://localhost:4004";
+const D1_SERVICE_URL = process.env.DB_URL ?? "http://localhost:4004";
 
 async function ensureKVTable(stateId: string): Promise<void> {
 	const response = await fetch(`${D1_SERVICE_URL}/`, {
