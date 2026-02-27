@@ -480,20 +480,69 @@ export function runWithPloyContext(context, handler) {
 }
 `;
 
-// Worker console override - prefixes all worker console output with [worker]
-// so it's visually distinct from handler/loader infrastructure logs in the same stream.
-// Imported before the user worker module so the override is in place before any user code runs.
+// Worker console override - prefixes all worker output with [__worker__] so it is visually
+// distinct from handler/loader infrastructure logs in the same raw log stream.
+//
+// Two interception points are needed:
+//   1. console.* methods  — the common case
+//   2. process.stdout/stderr.write — covers direct stream writes and any library that bypasses
+//      console (e.g. process.stderr.write, piped output). In workerd with nodejs_compat,
+//      console and process streams can be separate paths so both must be patched.
+//
+// __ployInConsole guards against double-prefixing: when a console.* call internally
+// flushes through process.stdout.write the stream interceptor skips adding the prefix
+// a second time.
+//
+// Unhandled promise rejections are caught and printed via console.error so they also
+// get the [__worker__] tag in raw logs (they are additionally captured by workerd's tail
+// mechanism as exceptions, arriving in tail.ts with source: "worker").
+//
+// This module is imported before the user worker module so the overrides are in place
+// before any user code — including module-level side effects — executes.
 const WORKER_CONSOLE_CODE = `
-const __ployLog = console.log.bind(console);
-const __ployInfo = console.info.bind(console);
-const __ployWarn = console.warn.bind(console);
+const __ployTag = "[__worker__]";
+
+// Prefix every non-empty line in a string chunk.
+const __ployPrefixLines = (s) =>
+  typeof s === "string" ? s.replace(/^(.+)$/mg, __ployTag + " $1") : s;
+
+// Guard: true while a console.* call is in flight so the stream interceptor
+// below does not add a second prefix for the same write.
+let __ployInConsole = false;
+
+const __ployLog   = console.log.bind(console);
+const __ployInfo  = console.info.bind(console);
+const __ployWarn  = console.warn.bind(console);
 const __ployError = console.error.bind(console);
 const __ployDebug = console.debug.bind(console);
-console.log = (...args) => __ployLog("[worker]", ...args);
-console.info = (...args) => __ployInfo("[worker]", ...args);
-console.warn = (...args) => __ployWarn("[worker]", ...args);
-console.error = (...args) => __ployError("[worker]", ...args);
-console.debug = (...args) => __ployDebug("[worker]", ...args);
+
+console.log   = (...args) => { __ployInConsole = true; __ployLog(__ployTag,   ...args); __ployInConsole = false; };
+console.info  = (...args) => { __ployInConsole = true; __ployInfo(__ployTag,  ...args); __ployInConsole = false; };
+console.warn  = (...args) => { __ployInConsole = true; __ployWarn(__ployTag,  ...args); __ployInConsole = false; };
+console.error = (...args) => { __ployInConsole = true; __ployError(__ployTag, ...args); __ployInConsole = false; };
+console.debug = (...args) => { __ployInConsole = true; __ployDebug(__ployTag, ...args); __ployInConsole = false; };
+
+// Intercept direct process.stdout / process.stderr writes.
+if (typeof process !== "undefined") {
+  if (process.stdout?.write) {
+    const __ployStdoutOrig = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (chunk, enc, cb) =>
+      __ployStdoutOrig(__ployInConsole ? chunk : __ployPrefixLines(chunk), enc, cb);
+  }
+  if (process.stderr?.write) {
+    const __ployStderrOrig = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (chunk, enc, cb) =>
+      __ployStderrOrig(__ployInConsole ? chunk : __ployPrefixLines(chunk), enc, cb);
+  }
+}
+
+// Tag unhandled promise rejections in raw logs.
+// (workerd also captures these as tail exceptions tagged source:"worker" via tail.ts)
+if (typeof addEventListener !== "undefined") {
+  addEventListener("unhandledrejection", (event) => {
+    console.error("Unhandled rejection:", event.reason);
+  });
+}
 `;
 
 interface CachedValue<T> {
