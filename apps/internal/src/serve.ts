@@ -14,6 +14,10 @@ import {
 	stopAnalyticsAggregator,
 } from "./utils/analytics-aggregator.js";
 import {
+	startDbUsageLogQueueProcessor,
+	stopDbUsageLogQueueProcessor,
+} from "./utils/db-usage-log-queue-processor.js";
+import {
 	startLiveLogQueueProcessor,
 	stopLiveLogQueueProcessor,
 } from "./utils/live-log-queue-processor.js";
@@ -42,6 +46,7 @@ async function startServer() {
 	// Start log queue processors
 	await startLiveLogQueueProcessor();
 	await startRequestLogQueueProcessor();
+	await startDbUsageLogQueueProcessor();
 
 	// Start analytics aggregator
 	await startAnalyticsAggregator();
@@ -86,6 +91,7 @@ const gracefulShutdown = async (signal: string, server: ServerType) => {
 		logger.info("Stopping log queue processors");
 		await stopLiveLogQueueProcessor();
 		await stopRequestLogQueueProcessor();
+		await stopDbUsageLogQueueProcessor();
 		logger.info("Log queue processors stopped");
 
 		// Stop analytics aggregator
