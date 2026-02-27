@@ -1,0 +1,23 @@
+{
+	"name": "agent-sdk-e2e",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"main": "src/index.ts",
+	"scripts": {
+		"build": "tsc --noEmit && ploy build",
+		"dev:test": "pnpm exec ploy dev",
+		"format": "eslint --fix . && prettier --write .",
+		"lint-all": "eslint . && prettier --check .",
+		"types": "ploy types"
+	},
+	"dependencies": {
+		"@meetploy/agent-sdk": "workspace:*",
+		"@meetploy/cli": "workspace:*",
+		"@meetploy/types": "workspace:*"
+	},
+	"devDependencies": {
+		"typescript": "5.9.2",
+		"wrangler": "4.53.0"
+	}
+}
