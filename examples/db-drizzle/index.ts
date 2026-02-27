@@ -27,7 +27,7 @@ export default {
 			const body = await request.json();
 			const { name, email } = body as { name: string; email: string };
 
-			// Use raw D1 for INSERT OR REPLACE since Drizzle's onConflictDoUpdate isn't fully supported
+			// Use raw DB for INSERT OR REPLACE since Drizzle's onConflictDoUpdate isn't fully supported
 			await env.DB.prepare(
 				"INSERT OR REPLACE INTO users (name, email) VALUES (?, ?)",
 			)
@@ -101,7 +101,7 @@ export default {
 			);
 		}
 
-		// Get raw results (using raw D1 API)
+		// Get raw results (using raw DB API)
 		if (url.pathname === "/raw") {
 			const rawResults = await env.DB.prepare(
 				"SELECT id, name FROM users",

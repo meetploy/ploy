@@ -382,7 +382,7 @@ export function createDashboardRoutes(
 		}
 
 		try {
-			const db = dbManager.getD1Database(resourceName);
+			const db = dbManager.getDatabase(resourceName);
 			const startTime = Date.now();
 			const stmt = db.prepare(query);
 			const isSelect = query.trim().toUpperCase().startsWith("SELECT");
@@ -429,7 +429,7 @@ export function createDashboardRoutes(
 		}
 
 		try {
-			const db = dbManager.getD1Database(resourceName);
+			const db = dbManager.getDatabase(resourceName);
 			const tables = db
 				.prepare(
 					`SELECT name FROM sqlite_master
@@ -460,7 +460,7 @@ export function createDashboardRoutes(
 		const offset = parseInt(c.req.query("offset") ?? "0", 10);
 
 		try {
-			const db = dbManager.getD1Database(resourceName);
+			const db = dbManager.getDatabase(resourceName);
 
 			// Get columns
 			const columnsResult = db
@@ -499,7 +499,7 @@ export function createDashboardRoutes(
 		}
 
 		try {
-			const db = dbManager.getD1Database(resourceName);
+			const db = dbManager.getDatabase(resourceName);
 
 			// Get all tables
 			const tablesResult = db

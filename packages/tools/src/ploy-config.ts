@@ -13,7 +13,7 @@ export type PloyConfigKind = "nextjs" | "static" | "dynamic" | "worker";
  */
 export interface PloyAuthConfig {
 	/**
-	 * The D1 database binding name for storing auth data (e.g., "AUTH_DB").
+	 * The database binding name for storing auth data (e.g., "AUTH_DB").
 	 * Must be uppercase with underscores.
 	 */
 	binding: string;

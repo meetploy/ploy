@@ -49,7 +49,7 @@ export async function startMockServer(
 	const app = new Hono();
 
 	if (config.db) {
-		const dbHandler = createDbHandler(dbManager.getD1Database);
+		const dbHandler = createDbHandler(dbManager.getDatabase);
 		app.post("/db", dbHandler);
 	}
 

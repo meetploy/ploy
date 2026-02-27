@@ -1034,7 +1034,7 @@ async function performDeployment(
 					bindingName: authBindingName,
 				});
 
-				// Initialize auth schema in the D1 database
+				// Initialize auth schema in the database
 				const dbServiceUrl = process.env.DB_URL;
 				if (dbServiceUrl) {
 					try {

@@ -18,10 +18,10 @@ declare global {
 	type Ploy = PloyHandler<PloyEnv>;
 
 	// --- Binding types ---
-	type D1Database = import("@meetploy/types").D1Database;
-	type D1PreparedStatement = import("@meetploy/types").D1PreparedStatement;
-	type D1Result<T = unknown> = import("@meetploy/types").D1Result<T>;
-	type D1ResultMeta = import("@meetploy/types").D1ResultMeta;
+	type Database = import("@meetploy/types").Database;
+	type DBPreparedStatement = import("@meetploy/types").DBPreparedStatement;
+	type DBResult<T = unknown> = import("@meetploy/types").DBResult<T>;
+	type DBResultMeta = import("@meetploy/types").DBResultMeta;
 	type CacheBinding = import("@meetploy/types").CacheBinding;
 	type QueueBinding = import("@meetploy/types").QueueBinding;
 	type StateBinding = import("@meetploy/types").StateBinding;

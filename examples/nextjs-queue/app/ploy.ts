@@ -18,4 +18,4 @@ export default {
 			attempt: event.attempt,
 		});
 	},
-} satisfies Ploy;
+} satisfies Ploy<PloyEnv>;

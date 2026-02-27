@@ -20,7 +20,8 @@ export async function GET(request: Request) {
 					messages: [],
 				});
 			}
-			const data = await response.json();
+			const rawData: unknown = await response.json();
+			const data = rawData as { messages?: unknown[] };
 			return NextResponse.json({
 				success: true,
 				messages: data.messages || [],
