@@ -208,8 +208,7 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 			}
 
 			// Invalidate DB service cache so it reopens the restored database
-			const dbServiceUrl =
-				process.env.DB_SERVICE_URL ?? "http://localhost:4004";
+			const dbServiceUrl = process.env.DB_URL ?? "http://localhost:4004";
 			try {
 				const invalidateResponse = await fetch(
 					`${dbServiceUrl}/invalidate/${databaseId}`,
