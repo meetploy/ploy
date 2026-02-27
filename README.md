@@ -4,17 +4,6 @@ Ploy is an open-source serverless platform for building and deploying workers, N
 
 **[Documentation](https://docs.meetploy.com)** · [meetploy.com](https://meetploy.com) · [GitHub](https://github.com/polarlightsllc/ploy)
 
-## Getting Started
-
-Install the CLI and scaffold a new worker:
-
-```bash
-npm install -g @meetploy/cli
-ploy dev
-```
-
-See the [docs](https://docs.meetploy.com) for full guides on building workers, Next.js integration, databases, queues, workflows, and more.
-
 ## Features
 
 ### Workers
@@ -101,6 +90,17 @@ Full-featured local emulator for databases, queues, workflows, and all other Plo
 ### GitHub Integration
 
 Connect repositories and deploy automatically on every push. Branch deployments, preview URLs, real-time build logs.
+
+## Getting Started
+
+Install the CLI and scaffold a new worker:
+
+```bash
+npm install -g @meetploy/cli
+ploy dev
+```
+
+See the [docs](https://docs.meetploy.com) for full guides on building workers, Next.js integration, databases, queues, workflows, and more.
 
 ## Packages
 
