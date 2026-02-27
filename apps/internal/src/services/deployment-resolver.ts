@@ -6,7 +6,6 @@ import {
 	DeploymentStatus,
 	DnsManagementMode,
 	eq,
-	sql,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -77,114 +76,25 @@ interface ResolvedResult {
 	ai?: boolean;
 }
 
-interface ProjectBindingsRow {
-	[key: string]: unknown;
-	commitSha: string | null;
-	branch: string | null;
-	envVars: { key: string; value: string }[] | null;
-	databaseBindings: DatabaseBinding[] | null;
-	queueBindings: QueueBinding[] | null;
-	workflowBindings: WorkflowBinding[] | null;
-	cacheBindings: CacheBinding[] | null;
-	stateBindings: StateBinding[] | null;
-	fsBindings: FsBinding[] | null;
-	timerBindings: TimerBinding[] | null;
-	authBinding: AuthBinding | null;
-}
-
 /**
- * Single SQL query that fetches deployment info + all bindings + env vars
- * for a given project and deployment. This replaces 10+ sequential queries
- * with one round-trip to the database using PostgreSQL JSON subqueries.
+ * Fetch all project bindings and env vars using a single drizzle findFirst
+ * with relational includes. Returns null if the project is not found.
  */
-async function getProjectBindings(
-	projectId: string,
-	deploymentId: string,
-): Promise<ProjectBindingsRow> {
-	const result = await db.execute<ProjectBindingsRow>(sql`
-		SELECT
-			(SELECT d.commit_sha FROM deployment d WHERE d.id = ${deploymentId}) AS "commitSha",
-			(SELECT d.branch FROM deployment d WHERE d.id = ${deploymentId}) AS "branch",
-			(SELECT COALESCE(json_agg(json_build_object(
-				'key', ev.key,
-				'value', ev.value
-			)), '[]'::json)
-			FROM environment_variable ev
-			WHERE ev.project_id = ${projectId}) AS "envVars",
-
-			(SELECT COALESCE(json_agg(json_build_object(
-				'bindingName', pdb.binding_name,
-				'databaseId', pdb.database_id
-			)), '[]'::json)
-			FROM project_database_binding pdb
-			WHERE pdb.project_id = ${projectId}) AS "databaseBindings",
-
-			(SELECT COALESCE(json_agg(json_build_object(
-				'bindingName', pqb.binding_name,
-				'queueId', pqb.queue_id,
-				'queueName', COALESCE(q.name, '')
-			)), '[]'::json)
-			FROM project_queue_binding pqb
-			LEFT JOIN queue q ON q.id = pqb.queue_id
-			WHERE pqb.project_id = ${projectId}) AS "queueBindings",
-
-			(SELECT COALESCE(json_agg(json_build_object(
-				'bindingName', pwb.binding_name,
-				'workflowId', pwb.workflow_id,
-				'workflowName', COALESCE(w.name, '')
-			)), '[]'::json)
-			FROM project_workflow_binding pwb
-			LEFT JOIN workflow w ON w.id = pwb.workflow_id
-			WHERE pwb.project_id = ${projectId}) AS "workflowBindings",
-
-			(SELECT COALESCE(json_agg(json_build_object(
-				'bindingName', pcb.binding_name,
-				'cacheId', pcb.cache_id,
-				'cacheName', COALESCE(c.name, '')
-			)), '[]'::json)
-			FROM project_cache_binding pcb
-			LEFT JOIN cache c ON c.id = pcb.cache_id
-			WHERE pcb.project_id = ${projectId}) AS "cacheBindings",
-
-			(SELECT COALESCE(json_agg(json_build_object(
-				'bindingName', psb.binding_name,
-				'stateId', psb.state_id,
-				'stateName', COALESCE(s.name, '')
-			)), '[]'::json)
-			FROM project_state_binding psb
-			LEFT JOIN state s ON s.id = psb.state_id
-			WHERE psb.project_id = ${projectId}) AS "stateBindings",
-
-			(SELECT COALESCE(json_agg(json_build_object(
-				'bindingName', pfsb.binding_name,
-				'fsId', pfsb.file_storage_id,
-				'fsName', COALESCE(fs.name, '')
-			)), '[]'::json)
-			FROM project_file_storage_binding pfsb
-			LEFT JOIN file_storage fs ON fs.id = pfsb.file_storage_id
-			WHERE pfsb.project_id = ${projectId}) AS "fsBindings",
-
-			(SELECT COALESCE(json_agg(json_build_object(
-				'bindingName', ptb.binding_name,
-				'timerId', ptb.timer_id,
-				'timerName', COALESCE(t.name, '')
-			)), '[]'::json)
-			FROM project_timer_binding ptb
-			LEFT JOIN timer t ON t.id = ptb.timer_id
-			WHERE ptb.project_id = ${projectId}) AS "timerBindings",
-
-			(SELECT json_build_object(
-				'bindingName', pab.binding_name,
-				'databaseId', pab.database_id,
-				'jwtSecret', pab.jwt_secret
-			)
-			FROM project_auth_binding pab
-			WHERE pab.project_id = ${projectId}
-			LIMIT 1) AS "authBinding"
-	`);
-
-	// A bare SELECT with subqueries always returns exactly one row
-	return result.rows[0];
+async function getProjectWithBindings(projectId: string) {
+	return await db.query.project.findFirst({
+		where: { id: { eq: projectId } },
+		with: {
+			environmentVariables: true,
+			databaseBindings: true,
+			queueBindings: { with: { queue: true } },
+			workflowBindings: { with: { workflow: true } },
+			cacheBindings: { with: { cache: true } },
+			stateBindings: { with: { state: true } },
+			fileStorageBindings: { with: { fileStorage: true } },
+			timerBindings: { with: { timer: true } },
+			authBinding: true,
+		},
+	});
 }
 
 /**
@@ -247,8 +157,8 @@ function buildEnvVars(
 }
 
 /**
- * Fetch all bindings in a single query, build enriched env vars,
- * and assemble the resolved result. Used by all resolution paths.
+ * Fetch project with all bindings via a single findFirst, build enriched env
+ * vars, and assemble the resolved result. Used by all resolution paths.
  */
 async function resolveProjectBindings(
 	project: {
@@ -266,31 +176,83 @@ async function resolveProjectBindings(
 		logContext: Record<string, unknown>;
 	},
 ): Promise<ResolvedResult> {
-	const bindings = await getProjectBindings(project.id, deploymentId);
+	const [projectWithBindings, deployment] = await Promise.all([
+		getProjectWithBindings(project.id),
+		db.query.deployment.findFirst({
+			where: { id: { eq: deploymentId } },
+		}),
+	]);
 
-	const rawEnvVars = (bindings.envVars ?? []).reduce<Record<string, string>>(
-		(acc, v) => {
-			acc[v.key] = v.value;
-			return acc;
-		},
-		{},
-	);
+	const rawEnvVars = (projectWithBindings?.environmentVariables ?? []).reduce<
+		Record<string, string>
+	>((acc, v) => {
+		acc[v.key] = v.value;
+		return acc;
+	}, {});
 
-	const databaseBindings = bindings.databaseBindings ?? [];
-	const queueBindings = bindings.queueBindings ?? [];
-	const workflowBindings = bindings.workflowBindings ?? [];
-	const cacheBindings = bindings.cacheBindings ?? [];
-	const stateBindings = bindings.stateBindings ?? [];
-	const fsBindings = bindings.fsBindings ?? [];
-	const timerBindings = bindings.timerBindings ?? [];
-	const authBinding = bindings.authBinding ?? null;
+	const databaseBindings: DatabaseBinding[] = (
+		projectWithBindings?.databaseBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		databaseId: b.databaseId,
+	}));
+	const queueBindings: QueueBinding[] = (
+		projectWithBindings?.queueBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		queueId: b.queueId,
+		queueName: b.queue?.name ?? "",
+	}));
+	const workflowBindings: WorkflowBinding[] = (
+		projectWithBindings?.workflowBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		workflowId: b.workflowId,
+		workflowName: b.workflow?.name ?? "",
+	}));
+	const cacheBindings: CacheBinding[] = (
+		projectWithBindings?.cacheBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		cacheId: b.cacheId,
+		cacheName: b.cache?.name ?? "",
+	}));
+	const stateBindings: StateBinding[] = (
+		projectWithBindings?.stateBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		stateId: b.stateId,
+		stateName: b.state?.name ?? "",
+	}));
+	const fsBindings: FsBinding[] = (
+		projectWithBindings?.fileStorageBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		fsId: b.fileStorageId,
+		fsName: b.fileStorage?.name ?? "",
+	}));
+	const timerBindings: TimerBinding[] = (
+		projectWithBindings?.timerBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		timerId: b.timerId,
+		timerName: b.timer?.name ?? "",
+	}));
+	const authBindingRow = projectWithBindings?.authBinding;
+	const authBinding: AuthBinding | null = authBindingRow
+		? {
+				bindingName: authBindingRow.bindingName,
+				databaseId: authBindingRow.databaseId,
+				jwtSecret: authBindingRow.jwtSecret,
+			}
+		: null;
 
 	const enrichedEnvVars =
-		bindings.commitSha && bindings.branch
+		deployment?.commitSha && deployment?.branch
 			? buildEnvVars(
 					rawEnvVars,
 					project,
-					{ commitSha: bindings.commitSha, branch: bindings.branch },
+					{ commitSha: deployment.commitSha, branch: deployment.branch },
 					opts.customDomain,
 				)
 			: rawEnvVars;
