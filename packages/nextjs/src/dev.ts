@@ -545,21 +545,35 @@ function parseYamlSection(
 	content: string,
 	sectionName: string,
 ): Record<string, string> {
-	const regex = new RegExp(
-		`^${sectionName}:\\s*\\n((?:\\s+\\w+:\\s*.+\\n?)+)`,
-		"m",
-	);
+	const regex = new RegExp(`^${sectionName}:\\s*\\n((?:\\s+\\S.*\\n?)+)`, "m");
 	const match = content.match(regex);
 	if (!match) {
 		return {};
 	}
 
 	const bindings: Record<string, string> = {};
-	const bindingLines = match[1].matchAll(/^\s+(\w+):\s*(.+)$/gm);
-	for (const line of bindingLines) {
-		const bindingName = line[1].trim();
-		const value = line[2].trim();
-		bindings[bindingName] = value;
+	const lines = match[1].split("\n");
+
+	let currentBinding: string | null = null;
+	for (const line of lines) {
+		// Top-level binding line (2-space or 1-tab indent): "  MY_BINDING: value" or "  MY_BINDING:"
+		const topLevel = line.match(/^(?:\t| {2})(\w+):\s*(.*)$/);
+		if (topLevel) {
+			currentBinding = topLevel[1].trim();
+			const value = topLevel[2].trim();
+			if (value) {
+				// Simple string value: "MY_BINDING: my-name"
+				bindings[currentBinding] = value;
+			}
+			continue;
+		}
+		// Nested line (4+ spaces or 2+ tabs): "    name: my-name"
+		if (currentBinding && !bindings[currentBinding]) {
+			const nested = line.match(/^\s{4,}name:\s*(.+)$/);
+			if (nested) {
+				bindings[currentBinding] = nested[1].trim();
+			}
+		}
 	}
 
 	return bindings;

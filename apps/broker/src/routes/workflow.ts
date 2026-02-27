@@ -1,5 +1,5 @@
 import { Decimal } from "decimal.js";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { Hono } from "hono";
 
 import {
@@ -189,25 +189,59 @@ workflowRoutes.post("/step/start", async (c) => {
 		});
 
 		if (existingStep) {
-			// Return existing step state for idempotency
+			if (existingStep.status === WorkflowStepExecutionStatus.COMPLETED) {
+				// Step already completed — return cached result (idempotency)
+				return c.json({
+					success: true,
+					stepId: existingStep.id,
+					status: existingStep.status,
+					output: existingStep.output,
+					alreadyCompleted: true,
+				});
+			}
+
+			// Step exists but was not completed (e.g. worker crashed mid-step).
+			// Reset it to RUNNING so the handler re-executes it.
+			// Guard against race: only reset if not yet COMPLETED.
+			await db
+				.update(tables.workflowStepExecution)
+				.set({
+					status: WorkflowStepExecutionStatus.RUNNING,
+					errorMessage: null,
+					// Bump timestamp so timeout enforcement treats resumed steps as freshly started
+					createdAt: new Date(),
+				})
+				.where(
+					and(
+						eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey),
+						ne(
+							tables.workflowStepExecution.status,
+							WorkflowStepExecutionStatus.COMPLETED,
+						),
+					),
+				);
+
 			return c.json({
 				success: true,
 				stepId: existingStep.id,
-				status: existingStep.status,
-				output: existingStep.output,
-				alreadyCompleted:
-					existingStep.status === WorkflowStepExecutionStatus.COMPLETED,
+				status: WorkflowStepExecutionStatus.RUNNING,
+				alreadyCompleted: false,
 			});
 		}
 
-		// Update execution to running if not already
+		// Update execution to running only if still pending
 		await db
 			.update(tables.workflowExecution)
 			.set({
 				status: WorkflowExecutionStatus.RUNNING,
 				startedAt: new Date(),
 			})
-			.where(eq(tables.workflowExecution.id, req.executionId));
+			.where(
+				and(
+					eq(tables.workflowExecution.id, req.executionId),
+					eq(tables.workflowExecution.status, WorkflowExecutionStatus.PENDING),
+				),
+			);
 
 		// Create step record
 		const [step] = await db

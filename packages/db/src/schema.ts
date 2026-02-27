@@ -1044,6 +1044,12 @@ export const workflow = pgTable(
 		organizationId: text()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
+		// User-configurable timeout for workflow execution (in seconds).
+		// NULL means use the platform default (600s / 10 minutes).
+		timeoutS: integer(),
+		// User-configurable timeout for each step (in seconds).
+		// NULL means use the platform default (120s / 2 minutes).
+		stepTimeoutS: integer(),
 	},
 	(table) => [
 		index("workflow_organization_id_idx").on(table.organizationId),

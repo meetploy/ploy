@@ -1,32 +1,53 @@
-import { eq } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 
-import { db, tables, WorkflowExecutionStatus } from "@meetploy/db";
+import {
+	db,
+	tables,
+	WorkflowExecutionStatus,
+	WorkflowStepExecutionStatus,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+
+// Default user-configurable timeouts (should align with @meetploy/tools constants)
+const DEFAULT_WORKFLOW_TIMEOUT_S =
+	Number(process.env.DEFAULT_WORKFLOW_TIMEOUT_S) || 10 * 60; // 10 minutes
+const DEFAULT_STEP_TIMEOUT_S =
+	Number(process.env.DEFAULT_STEP_TIMEOUT_S) || 2 * 60; // 2 minutes
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
 const WORKFLOW_POLL_INTERVAL =
 	Number(process.env.WORKFLOW_POLL_INTERVAL) || 1000;
+// Internal stall timeout — emergency fallback for when a worker is killed unexpectedly.
+// This is NOT user-configurable; it should be much higher than any user workflow timeout.
+const WORKFLOW_STALL_TIMEOUT_S =
+	Number(process.env.WORKFLOW_STALL_TIMEOUT_S) || 100 * 60; // 100 minutes
+
+// Track in-flight executions for graceful shutdown
+const inFlightExecutions = new Set<string>();
+let isShuttingDown = false;
 
 async function processWorkflowExecution(
 	execution: typeof tables.workflowExecution.$inferSelect,
 ): Promise<void> {
-	if (!execution.deploymentHost) {
-		logger.warn("Workflow execution missing deploymentHost, skipping", {
-			executionId: execution.id,
-		});
-		// Mark as failed since we can't execute it
-		await db
-			.update(tables.workflowExecution)
-			.set({
-				status: WorkflowExecutionStatus.FAILED,
-				errorMessage: "Missing deployment host",
-				completedAt: new Date(),
-			})
-			.where(eq(tables.workflowExecution.id, execution.id));
-		return;
-	}
+	inFlightExecutions.add(execution.id);
 
 	try {
+		if (!execution.deploymentHost) {
+			logger.warn("Workflow execution missing deploymentHost, skipping", {
+				executionId: execution.id,
+			});
+			// Mark as failed since we can't execute it
+			await db
+				.update(tables.workflowExecution)
+				.set({
+					status: WorkflowExecutionStatus.FAILED,
+					errorMessage: "Missing deployment host",
+					completedAt: new Date(),
+				})
+				.where(eq(tables.workflowExecution.id, execution.id));
+			return;
+		}
+
 		// Mark as running
 		await db
 			.update(tables.workflowExecution)
@@ -79,11 +100,237 @@ async function processWorkflowExecution(
 				completedAt: new Date(),
 			})
 			.where(eq(tables.workflowExecution.id, execution.id));
+	} finally {
+		inFlightExecutions.delete(execution.id);
+	}
+}
+
+async function recoverStalledWorkflows(): Promise<void> {
+	const stallThreshold = new Date(Date.now() - WORKFLOW_STALL_TIMEOUT_S * 1000);
+
+	try {
+		// Find RUNNING workflows whose startedAt is older than the stall threshold
+		const stalledExecutions = await db.query.workflowExecution.findMany({
+			where: {
+				status: WorkflowExecutionStatus.RUNNING,
+				startedAt: { lt: stallThreshold },
+			},
+			limit: 10,
+			orderBy: (t, { asc }) => asc(t.startedAt),
+		});
+
+		for (const execution of stalledExecutions) {
+			logger.info("Recovering stalled workflow execution", {
+				executionId: execution.id,
+				workflowName: execution.workflowName,
+				startedAt: execution.startedAt,
+			});
+
+			// Perform step and execution resets atomically
+			await db.transaction(async (tx) => {
+				// Reset any RUNNING steps back to PENDING so they can re-execute
+				await tx
+					.update(tables.workflowStepExecution)
+					.set({
+						status: WorkflowStepExecutionStatus.PENDING,
+						errorMessage: null,
+					})
+					.where(
+						and(
+							eq(
+								tables.workflowStepExecution.workflowExecutionId,
+								execution.id,
+							),
+							eq(
+								tables.workflowStepExecution.status,
+								WorkflowStepExecutionStatus.RUNNING,
+							),
+						),
+					);
+
+				// Reset the execution to PENDING so the poller picks it up,
+				// but only if it is still RUNNING to avoid clobbering a
+				// concurrently completed or failed execution.
+				await tx
+					.update(tables.workflowExecution)
+					.set({
+						status: WorkflowExecutionStatus.PENDING,
+						startedAt: null,
+					})
+					.where(
+						and(
+							eq(tables.workflowExecution.id, execution.id),
+							eq(
+								tables.workflowExecution.status,
+								WorkflowExecutionStatus.RUNNING,
+							),
+						),
+					);
+			});
+		}
+	} catch (error) {
+		logger.error("Error recovering stalled workflows", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
+async function enforceWorkflowTimeouts(): Promise<void> {
+	try {
+		// Find RUNNING workflows that have exceeded their configured timeout.
+		// Join with the workflow table to get the per-workflow timeoutS setting.
+		// Use COALESCE to fall back to the platform default if NULL.
+		const timedOutExecutions = await db
+			.select({
+				id: tables.workflowExecution.id,
+				workflowName: tables.workflowExecution.workflowName,
+				timeoutS: sql<number>`COALESCE(${tables.workflow.timeoutS}, ${DEFAULT_WORKFLOW_TIMEOUT_S})`,
+			})
+			.from(tables.workflowExecution)
+			.innerJoin(
+				tables.workflow,
+				eq(tables.workflowExecution.workflowId, tables.workflow.id),
+			)
+			.where(
+				and(
+					eq(
+						tables.workflowExecution.status,
+						WorkflowExecutionStatus.RUNNING,
+					),
+					sql`${tables.workflowExecution.startedAt} < NOW() - MAKE_INTERVAL(secs => COALESCE(${tables.workflow.timeoutS}, ${DEFAULT_WORKFLOW_TIMEOUT_S}))`,
+				),
+			)
+			.limit(10);
+
+		for (const execution of timedOutExecutions) {
+			logger.info("Workflow exceeded timeout, marking as failed", {
+				executionId: execution.id,
+				workflowName: execution.workflowName,
+				timeoutS: execution.timeoutS,
+			});
+
+			await db
+				.update(tables.workflowExecution)
+				.set({
+					status: WorkflowExecutionStatus.FAILED,
+					errorMessage: `Workflow exceeded timeout of ${execution.timeoutS}s`,
+					completedAt: new Date(),
+				})
+				.where(
+					and(
+						eq(tables.workflowExecution.id, execution.id),
+						eq(
+							tables.workflowExecution.status,
+							WorkflowExecutionStatus.RUNNING,
+						),
+					),
+				);
+		}
+	} catch (error) {
+		logger.error("Error enforcing workflow timeouts", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
+async function enforceStepTimeouts(): Promise<void> {
+	try {
+		// Find RUNNING steps that have exceeded their workflow's configured step timeout.
+		// Join through workflowExecution → workflow to get the stepTimeoutS setting.
+		const timedOutSteps = await db
+			.select({
+				stepId: tables.workflowStepExecution.id,
+				stepName: tables.workflowStepExecution.stepName,
+				executionId: tables.workflowStepExecution.workflowExecutionId,
+				stepTimeoutS: sql<number>`COALESCE(${tables.workflow.stepTimeoutS}, ${DEFAULT_STEP_TIMEOUT_S})`,
+			})
+			.from(tables.workflowStepExecution)
+			.innerJoin(
+				tables.workflowExecution,
+				eq(
+					tables.workflowStepExecution.workflowExecutionId,
+					tables.workflowExecution.id,
+				),
+			)
+			.innerJoin(
+				tables.workflow,
+				eq(tables.workflowExecution.workflowId, tables.workflow.id),
+			)
+			.where(
+				and(
+					eq(
+						tables.workflowStepExecution.status,
+						WorkflowStepExecutionStatus.RUNNING,
+					),
+					sql`${tables.workflowStepExecution.createdAt} < NOW() - MAKE_INTERVAL(secs => COALESCE(${tables.workflow.stepTimeoutS}, ${DEFAULT_STEP_TIMEOUT_S}))`,
+				),
+			)
+			.limit(10);
+
+		for (const step of timedOutSteps) {
+			logger.info("Step exceeded timeout, marking step and workflow as failed", {
+				stepId: step.stepId,
+				stepName: step.stepName,
+				executionId: step.executionId,
+				stepTimeoutS: step.stepTimeoutS,
+			});
+
+			// Mark the step as failed
+			await db
+				.update(tables.workflowStepExecution)
+				.set({
+					status: WorkflowStepExecutionStatus.FAILED,
+					errorMessage: `Step exceeded timeout of ${step.stepTimeoutS}s`,
+				})
+				.where(
+					and(
+						eq(tables.workflowStepExecution.id, step.stepId),
+						eq(
+							tables.workflowStepExecution.status,
+							WorkflowStepExecutionStatus.RUNNING,
+						),
+					),
+				);
+
+			// Mark the parent workflow execution as failed
+			await db
+				.update(tables.workflowExecution)
+				.set({
+					status: WorkflowExecutionStatus.FAILED,
+					errorMessage: `Step '${step.stepName}' exceeded timeout of ${step.stepTimeoutS}s`,
+					completedAt: new Date(),
+				})
+				.where(
+					and(
+						eq(tables.workflowExecution.id, step.executionId),
+						eq(
+							tables.workflowExecution.status,
+							WorkflowExecutionStatus.RUNNING,
+						),
+					),
+				);
+		}
+	} catch (error) {
+		logger.error("Error enforcing step timeouts", {
+			error: error instanceof Error ? error.message : String(error),
+		});
 	}
 }
 
 async function pollWorkflowExecutions(): Promise<void> {
+	// Stop polling during shutdown
+	if (isShuttingDown) {
+		return;
+	}
+
 	try {
+		// Enforce user-configurable timeouts
+		await enforceWorkflowTimeouts();
+		await enforceStepTimeouts();
+
+		// Recover stalled workflows (emergency fallback for killed workers)
+		await recoverStalledWorkflows();
+
 		// Find pending workflow executions
 		const pendingExecutions = await db.query.workflowExecution.findMany({
 			where: { status: WorkflowExecutionStatus.PENDING },
@@ -92,6 +339,11 @@ async function pollWorkflowExecutions(): Promise<void> {
 		});
 
 		for (const execution of pendingExecutions) {
+			// Don't start new executions during shutdown
+			if (isShuttingDown) {
+				break;
+			}
+
 			// Process each execution (don't await to allow parallel processing)
 			processWorkflowExecution(execution).catch((error) => {
 				logger.error("Unexpected error processing workflow", {
@@ -107,9 +359,89 @@ async function pollWorkflowExecutions(): Promise<void> {
 	}
 }
 
-export function startWorkflowPolling(): void {
-	setInterval(pollWorkflowExecutions, WORKFLOW_POLL_INTERVAL);
+async function markInFlightStepsAsPending(): Promise<void> {
+	if (inFlightExecutions.size === 0) {
+		return;
+	}
+
+	logger.info("Marking in-flight workflow steps as pending for graceful shutdown", {
+		executionCount: inFlightExecutions.size,
+	});
+
+	for (const executionId of inFlightExecutions) {
+		try {
+			await db.transaction(async (tx) => {
+				// Reset any RUNNING steps back to PENDING
+				await tx
+					.update(tables.workflowStepExecution)
+					.set({
+						status: WorkflowStepExecutionStatus.PENDING,
+						errorMessage: null,
+					})
+					.where(
+						and(
+							eq(tables.workflowStepExecution.workflowExecutionId, executionId),
+							eq(
+								tables.workflowStepExecution.status,
+								WorkflowStepExecutionStatus.RUNNING,
+							),
+						),
+					);
+
+				// Reset execution to PENDING so another worker can pick it up
+				await tx
+					.update(tables.workflowExecution)
+					.set({
+						status: WorkflowExecutionStatus.PENDING,
+						startedAt: null,
+					})
+					.where(
+						and(
+							eq(tables.workflowExecution.id, executionId),
+							eq(
+								tables.workflowExecution.status,
+								WorkflowExecutionStatus.RUNNING,
+							),
+						),
+					);
+			});
+		} catch (error) {
+			logger.error("Failed to mark in-flight execution as pending", {
+				executionId,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	}
+}
+
+export function startWorkflowPolling(): () => Promise<void> {
+	const intervalId = setInterval(pollWorkflowExecutions, WORKFLOW_POLL_INTERVAL);
 	logger.info("Workflow polling started", {
 		intervalMs: WORKFLOW_POLL_INTERVAL,
 	});
+
+	// Return cleanup function for graceful shutdown
+	return async () => {
+		isShuttingDown = true;
+		clearInterval(intervalId);
+
+		logger.info("Workflow polling stopped, waiting for in-flight executions", {
+			inFlightCount: inFlightExecutions.size,
+		});
+
+		// Wait for in-flight executions to finish (max 30s)
+		const shutdownTimeout = 30000;
+		const startTime = Date.now();
+
+		while (inFlightExecutions.size > 0 && Date.now() - startTime < shutdownTimeout) {
+			await new Promise((resolve) => {
+				setTimeout(resolve, 100);
+			});
+		}
+
+		// Mark any remaining in-flight steps as PENDING so another worker picks them up
+		await markInFlightStepsAsPending();
+
+		logger.info("Workflow polling cleanup complete");
+	};
 }
