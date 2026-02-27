@@ -183,8 +183,14 @@ export async function consumeLogEntries(
 		// Results format: [[streamName, [[messageId, [field, value, ...]]]]]
 		for (const streamResult of results) {
 			const [, messages] = streamResult as [string, [string, string[]][]];
+			if (!messages) {
+				continue;
+			}
 			for (const message of messages) {
 				const [messageId, fields] = message;
+				if (!fields) {
+					continue;
+				}
 				try {
 					// Fields is an array like ['data', '{json}']
 					const dataIndex = fields.indexOf("data");
@@ -337,18 +343,22 @@ export async function claimPendingLogEntries(
 							string,
 							string[],
 						];
-						const dataIndex = fields.indexOf("data");
-						if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
-							const data = JSON.parse(fields[dataIndex + 1]) as QueuedLogEntry;
-							const entry: StreamLogEntry = {
-								...data,
-								streamId: messageId,
-								deliveryCount: msgInfo.deliveryCount,
-							};
-							await moveToDeadLetterQueue(
-								entry,
-								`Exceeded max retry count of ${String(MAX_LOG_RETRY_COUNT)}`,
-							);
+						if (fields) {
+							const dataIndex = fields.indexOf("data");
+							if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
+								const data = JSON.parse(
+									fields[dataIndex + 1],
+								) as QueuedLogEntry;
+								const entry: StreamLogEntry = {
+									...data,
+									streamId: messageId,
+									deliveryCount: msgInfo.deliveryCount,
+								};
+								await moveToDeadLetterQueue(
+									entry,
+									`Exceeded max retry count of ${String(MAX_LOG_RETRY_COUNT)}`,
+								);
+							}
 						}
 					}
 				} catch (dlqError) {
@@ -386,6 +396,9 @@ export async function claimPendingLogEntries(
 		// Parse claimed messages
 		for (const message of claimedMessages) {
 			const [messageId, fields] = message as [string, string[]];
+			if (!fields) {
+				continue;
+			}
 
 			try {
 				const dataIndex = fields.indexOf("data");
@@ -597,8 +610,14 @@ export async function consumeLiveLogEntries(
 
 		for (const streamResult of results) {
 			const [, messages] = streamResult as [string, [string, string[]][]];
+			if (!messages) {
+				continue;
+			}
 			for (const message of messages) {
 				const [messageId, fields] = message;
+				if (!fields) {
+					continue;
+				}
 				try {
 					const dataIndex = fields.indexOf("data");
 					if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
@@ -744,20 +763,22 @@ export async function claimPendingLiveLogEntries(
 							string,
 							string[],
 						];
-						const dataIndex = fields.indexOf("data");
-						if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
-							const data = JSON.parse(
-								fields[dataIndex + 1],
-							) as QueuedLiveLogEntry;
-							const entry: StreamLiveLogEntry = {
-								...data,
-								streamId: messageId,
-								deliveryCount: msgInfo.deliveryCount,
-							};
-							await moveLiveLogToDeadLetterQueue(
-								entry,
-								`Exceeded max retry count of ${String(MAX_LOG_RETRY_COUNT)}`,
-							);
+						if (fields) {
+							const dataIndex = fields.indexOf("data");
+							if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
+								const data = JSON.parse(
+									fields[dataIndex + 1],
+								) as QueuedLiveLogEntry;
+								const entry: StreamLiveLogEntry = {
+									...data,
+									streamId: messageId,
+									deliveryCount: msgInfo.deliveryCount,
+								};
+								await moveLiveLogToDeadLetterQueue(
+									entry,
+									`Exceeded max retry count of ${String(MAX_LOG_RETRY_COUNT)}`,
+								);
+							}
 						}
 					}
 				} catch (dlqError) {
@@ -792,6 +813,9 @@ export async function claimPendingLiveLogEntries(
 
 		for (const message of claimedMessages) {
 			const [messageId, fields] = message as [string, string[]];
+			if (!fields) {
+				continue;
+			}
 
 			try {
 				const dataIndex = fields.indexOf("data");
@@ -978,8 +1002,14 @@ export async function consumeRequestLogEntries(
 
 		for (const streamResult of results) {
 			const [, messages] = streamResult as [string, [string, string[]][]];
+			if (!messages) {
+				continue;
+			}
 			for (const message of messages) {
 				const [messageId, fields] = message;
+				if (!fields) {
+					continue;
+				}
 				try {
 					const dataIndex = fields.indexOf("data");
 					if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
@@ -1127,20 +1157,22 @@ export async function claimPendingRequestLogEntries(
 							string,
 							string[],
 						];
-						const dataIndex = fields.indexOf("data");
-						if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
-							const data = JSON.parse(
-								fields[dataIndex + 1],
-							) as QueuedRequestLogEntry;
-							const entry: StreamRequestLogEntry = {
-								...data,
-								streamId: messageId,
-								deliveryCount: msgInfo.deliveryCount,
-							};
-							await moveRequestLogToDeadLetterQueue(
-								entry,
-								`Exceeded max retry count of ${String(MAX_LOG_RETRY_COUNT)}`,
-							);
+						if (fields) {
+							const dataIndex = fields.indexOf("data");
+							if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
+								const data = JSON.parse(
+									fields[dataIndex + 1],
+								) as QueuedRequestLogEntry;
+								const entry: StreamRequestLogEntry = {
+									...data,
+									streamId: messageId,
+									deliveryCount: msgInfo.deliveryCount,
+								};
+								await moveRequestLogToDeadLetterQueue(
+									entry,
+									`Exceeded max retry count of ${String(MAX_LOG_RETRY_COUNT)}`,
+								);
+							}
 						}
 					}
 				} catch (dlqError) {
@@ -1175,6 +1207,9 @@ export async function claimPendingRequestLogEntries(
 
 		for (const message of claimedMessages) {
 			const [messageId, fields] = message as [string, string[]];
+			if (!fields) {
+				continue;
+			}
 
 			try {
 				const dataIndex = fields.indexOf("data");
