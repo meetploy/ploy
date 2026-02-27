@@ -6,8 +6,7 @@
 		"moduleResolution": "bundler",
 		"strict": true,
 		"skipLibCheck": true,
-		"esModuleInterop": true,
-		"types": ["@meetploy/types"]
+		"esModuleInterop": true
 	},
 	"include": ["*.ts", "env.d.ts", "src"],
 	"exclude": ["*.e2e.ts"]
