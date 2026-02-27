@@ -26,10 +26,10 @@ interface StateDeleteRequest {
 
 const KV_TABLE_INIT = `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`;
 
-const D1_SERVICE_URL = process.env.DB_URL ?? "http://localhost:4004";
+const DB_URL = process.env.DB_URL ?? "http://localhost:4004";
 
 async function ensureKVTable(stateId: string): Promise<void> {
-	const response = await fetch(`${D1_SERVICE_URL}/`, {
+	const response = await fetch(`${DB_URL}/`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
@@ -50,7 +50,7 @@ function isTableMissingError(error: unknown): boolean {
 	return msg.includes("no such table: kv");
 }
 
-async function d1Query(
+async function dbQuery(
 	stateId: string,
 	organizationId: string,
 	query: string,
@@ -60,7 +60,7 @@ async function d1Query(
 	success: boolean;
 	meta: { rows_read: number; rows_written: number };
 }> {
-	const response = await fetch(`${D1_SERVICE_URL}/`, {
+	const response = await fetch(`${DB_URL}/`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
@@ -74,7 +74,7 @@ async function d1Query(
 
 	if (!response.ok) {
 		const errorText = await response.text();
-		throw new Error(`D1 query failed: ${errorText}`);
+		throw new Error(`DB query failed: ${errorText}`);
 	}
 
 	return (await response.json()) as {
@@ -91,7 +91,7 @@ stateRoutes.post("/get", async (c) => {
 		const req: StateGetRequest = await c.req.json();
 
 		try {
-			const result = await d1Query(
+			const result = await dbQuery(
 				req.stateId,
 				req.organizationId,
 				"SELECT value FROM kv WHERE key = ?",
@@ -123,7 +123,7 @@ stateRoutes.post("/set", async (c) => {
 		const req: StateSetRequest = await c.req.json();
 
 		try {
-			await d1Query(
+			await dbQuery(
 				req.stateId,
 				req.organizationId,
 				"INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
@@ -132,7 +132,7 @@ stateRoutes.post("/set", async (c) => {
 		} catch (error) {
 			if (!isTableMissingError(error)) throw error;
 			await ensureKVTable(req.stateId);
-			await d1Query(
+			await dbQuery(
 				req.stateId,
 				req.organizationId,
 				"INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
@@ -160,7 +160,7 @@ stateRoutes.post("/delete", async (c) => {
 		const req: StateDeleteRequest = await c.req.json();
 
 		try {
-			await d1Query(
+			await dbQuery(
 				req.stateId,
 				req.organizationId,
 				"DELETE FROM kv WHERE key = ?",
