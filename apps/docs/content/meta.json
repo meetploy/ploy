@@ -6,8 +6,9 @@
 	"pages": [
 		"---Developer Docs---",
 		"index",
-		"quick-start",
 		"configuration",
+		"---CLI---",
+		"cli",
 		"---Ploy Start---",
 		"start",
 		"---Next.js---",
@@ -18,7 +19,8 @@
 		"agent-sdk",
 		"---Tools---",
 		"ai-skills",
-		"---Advanced---",
-		"self-host"
+		"---Self-Hosting---",
+		"self-host",
+		"self-host-quickstart"
 	]
 }

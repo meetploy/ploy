@@ -1,0 +1,6 @@
+{
+	"title": "CLI",
+	"description": "Ploy CLI reference for local development and type generation",
+	"icon": "Terminal",
+	"pages": ["index", "dev", "types"]
+}
