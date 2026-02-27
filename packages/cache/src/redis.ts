@@ -176,7 +176,7 @@ export async function consumeLogEntries(
 			">", // Only read new messages not delivered to other consumers
 		);
 
-		if (results.length === 0) {
+		if (!results || results.length === 0) {
 			return entries;
 		}
 
@@ -591,7 +591,7 @@ export async function consumeLiveLogEntries(
 			">",
 		);
 
-		if (results.length === 0) {
+		if (!results || results.length === 0) {
 			return entries;
 		}
 
@@ -972,7 +972,7 @@ export async function consumeRequestLogEntries(
 			">",
 		);
 
-		if (results.length === 0) {
+		if (!results || results.length === 0) {
 			return entries;
 		}
 
