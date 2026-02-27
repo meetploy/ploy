@@ -235,6 +235,11 @@ services:
     restart: unless-stopped
     ports:
       - "${DB_SERVICE_PORT:-8083}:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
       - d1_storage:/data/d1-storage
     healthcheck:
@@ -257,6 +262,10 @@ services:
       - NODE_ENV=production
       - PORT=80
       - D1_STORAGE_DIR=/data/d1-storage
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
 
   # Worker Service
   worker:
