@@ -1,14 +1,7 @@
 import { HTTPException } from "hono/http-exception";
 
 import { getSWRCache } from "@meetploy/cache";
-import {
-	db,
-	DeploymentStatus,
-	DnsManagementMode,
-	eq,
-	sql,
-	tables,
-} from "@meetploy/db";
+import { db, DeploymentStatus, DnsManagementMode, sql } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { constructPloyUrls, substituteEnvVars } from "@meetploy/shared";
 
@@ -333,6 +326,29 @@ async function resolveProjectBindings(
 	};
 }
 
+interface ProjectRow {
+	[key: string]: unknown;
+	id: string;
+	kind: "static" | "dynamic";
+	organization_id: string;
+	deployment_url: string;
+	ploy_yaml_env: Record<string, string> | null;
+	ai: boolean | null;
+	latest_deployment_id: string | null;
+}
+
+function toProject(row: ProjectRow) {
+	return {
+		id: row.id,
+		kind: row.kind,
+		organizationId: row.organization_id,
+		deploymentUrl: row.deployment_url,
+		ployYamlEnv: row.ploy_yaml_env,
+		ai: row.ai,
+		latestDeploymentId: row.latest_deployment_id,
+	};
+}
+
 async function resolveViaOrganizationDomain(
 	url: string,
 ): Promise<ResolvedResult | null> {
@@ -344,60 +360,70 @@ async function resolveViaOrganizationDomain(
 		const testApex = parts.slice(i).join(".");
 		const subdomain = i === 0 ? "@" : parts.slice(0, i).join(".");
 
-		const orgDomain = await db.query.organizationDomain.findFirst({
-			where: {
-				domain: { eq: testApex },
-				dnsManagementMode: { eq: DnsManagementMode.PLOY_MANAGED },
-				nsVerified: true,
-			},
-		});
+		const orgDomainResult = await db.execute<{ id: string }>(sql`
+			SELECT id FROM organization_domain
+			WHERE domain = ${testApex}
+			AND dns_management_mode = ${DnsManagementMode.PLOY_MANAGED}
+			AND ns_verified = true
+			LIMIT 1
+		`);
 
-		if (!orgDomain) {
+		if (orgDomainResult.rows.length === 0) {
 			continue;
 		}
+		const orgDomainId = orgDomainResult.rows[0].id;
 
 		// Found an org domain, now look for a ployRouting DNS record
-		const dnsRecord = await db.query.dnsRecord.findFirst({
-			where: {
-				organizationDomainId: { eq: orgDomain.id },
-				name: { eq: subdomain },
-				ployRouting: true,
-			},
-		});
+		const dnsRecordResult = await db.execute<{
+			project_id: string | null;
+			branch: string | null;
+		}>(sql`
+			SELECT project_id, branch FROM dns_record
+			WHERE organization_domain_id = ${orgDomainId}
+			AND name = ${subdomain}
+			AND ploy_routing = true
+			LIMIT 1
+		`);
 
-		if (!dnsRecord || !dnsRecord.projectId) {
+		if (
+			dnsRecordResult.rows.length === 0 ||
+			!dnsRecordResult.rows[0].project_id
+		) {
 			continue;
 		}
+		const dnsRecord = dnsRecordResult.rows[0];
 
 		// Found a ploy routing record, resolve to the project
-		const project = await db.query.project.findFirst({
-			where: { id: { eq: dnsRecord.projectId } },
-		});
+		const projectResult = await db.execute<ProjectRow>(sql`
+			SELECT id, kind, organization_id, deployment_url, ploy_yaml_env, ai, latest_deployment_id
+			FROM project WHERE id = ${dnsRecord.project_id} LIMIT 1
+		`);
 
-		if (!project) {
+		if (projectResult.rows.length === 0) {
 			logger.warn("Project not found for org domain DNS record", {
 				domain: url,
-				projectId: dnsRecord.projectId,
+				projectId: dnsRecord.project_id,
 			});
 			continue;
 		}
+		const project = toProject(projectResult.rows[0]);
 
 		// Determine which deployment to use
 		let deploymentId: string | null = null;
 
 		if (dnsRecord.branch) {
 			// Find the latest successful deployment for this branch
-			const deployment = await db.query.deployment.findFirst({
-				where: {
-					projectId: { eq: project.id },
-					branch: { eq: dnsRecord.branch },
-					status: { eq: DeploymentStatus.SUCCESS },
-				},
-				orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-			});
+			const deploymentResult = await db.execute<{ id: string }>(sql`
+				SELECT id FROM deployment
+				WHERE project_id = ${project.id}
+				AND branch = ${dnsRecord.branch}
+				AND status = ${DeploymentStatus.SUCCESS}
+				ORDER BY created_at DESC
+				LIMIT 1
+			`);
 
-			if (deployment) {
-				deploymentId = deployment.id;
+			if (deploymentResult.rows.length > 0) {
+				deploymentId = deploymentResult.rows[0].id;
 			}
 		}
 
@@ -432,22 +458,27 @@ async function resolveDeploymentUncached(url: string): Promise<ResolvedResult> {
 	}
 
 	// Check if this is a custom domain first (before stripping the platform domain)
-	const customDomainRecord = await db.query.customDomain.findFirst({
-		where: { domain: { eq: url.toLowerCase() } },
-	});
+	const customDomainResult = await db.execute<{
+		id: string;
+		project_id: string;
+		domain: string;
+		verified: boolean;
+	}>(sql`
+		SELECT id, project_id, domain, verified FROM custom_domain
+		WHERE domain = ${url.toLowerCase()} LIMIT 1
+	`);
 
-	if (customDomainRecord) {
-		// This is a custom domain request
+	if (customDomainResult.rows.length > 0) {
+		const customDomainRecord = customDomainResult.rows[0];
+
 		// Verify the custom domain if not already verified
 		if (!customDomainRecord.verified) {
 			try {
-				await db
-					.update(tables.customDomain)
-					.set({
-						verified: true,
-						verifiedAt: new Date(),
-					})
-					.where(eq(tables.customDomain.id, customDomainRecord.id));
+				await db.execute(sql`
+					UPDATE custom_domain
+					SET verified = true, verified_at = NOW()
+					WHERE id = ${customDomainRecord.id}
+				`);
 
 				logger.info("Custom domain verified", {
 					customDomainId: customDomainRecord.id,
@@ -462,11 +493,12 @@ async function resolveDeploymentUncached(url: string): Promise<ResolvedResult> {
 		}
 
 		// Get the project for this custom domain
-		const project = await db.query.project.findFirst({
-			where: { id: { eq: customDomainRecord.projectId } },
-		});
+		const projectResult = await db.execute<ProjectRow>(sql`
+			SELECT id, kind, organization_id, deployment_url, ploy_yaml_env, ai, latest_deployment_id
+			FROM project WHERE id = ${customDomainRecord.project_id} LIMIT 1
+		`);
 
-		if (!project) {
+		if (projectResult.rows.length === 0) {
 			logger.warn("Project not found for custom domain", {
 				domain: url,
 			});
@@ -474,6 +506,7 @@ async function resolveDeploymentUncached(url: string): Promise<ResolvedResult> {
 				message: "Project not found",
 			});
 		}
+		const project = toProject(projectResult.rows[0]);
 
 		if (!project.latestDeploymentId) {
 			throw new HTTPException(404, {
@@ -501,91 +534,112 @@ async function resolveDeploymentUncached(url: string): Promise<ResolvedResult> {
 		const baseUrl = parts[0];
 		const sanitizedBranchFromUrl = parts[1];
 
-		const project = await db.query.project.findFirst({
-			where: { deploymentUrl: { eq: baseUrl } },
-		});
+		const projectResult = await db.execute<ProjectRow>(sql`
+			SELECT id, kind, organization_id, deployment_url, ploy_yaml_env, ai, latest_deployment_id
+			FROM project WHERE deployment_url = ${baseUrl} LIMIT 1
+		`);
 
-		if (!project) {
+		if (projectResult.rows.length === 0) {
 			logger.warn("Project not found for baseUrl", { baseUrl });
 			throw new HTTPException(404, {
 				message: "Project not found",
 			});
 		}
+		const project = toProject(projectResult.rows[0]);
 
 		// Get the latest successful deployment on this sanitized branch
-		const deployment = await db.query.deployment.findFirst({
-			where: {
-				projectId: { eq: project.id },
-				sanitizedBranch: { eq: sanitizedBranchFromUrl },
-				status: { eq: DeploymentStatus.SUCCESS },
-			},
-			orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-		});
+		const deploymentResult = await db.execute<{
+			id: string;
+			branch: string;
+		}>(sql`
+			SELECT id, branch FROM deployment
+			WHERE project_id = ${project.id}
+			AND sanitized_branch = ${sanitizedBranchFromUrl}
+			AND status = ${DeploymentStatus.SUCCESS}
+			ORDER BY created_at DESC
+			LIMIT 1
+		`);
 
-		if (!deployment) {
+		if (deploymentResult.rows.length === 0) {
 			throw new HTTPException(404, {
 				message: "Deployment not found",
 			});
 		}
+		const deployment = deploymentResult.rows[0];
 
-		const branchCustomDomain = await db.query.customDomain.findFirst({
-			where: {
-				projectId: { eq: project.id },
-				branch: { eq: deployment.branch },
-				verified: true,
-			},
-		});
+		const branchCustomDomainResult = await db.execute<{
+			domain: string;
+		}>(sql`
+			SELECT domain FROM custom_domain
+			WHERE project_id = ${project.id}
+			AND branch = ${deployment.branch}
+			AND verified = true
+			LIMIT 1
+		`);
 
 		return await resolveProjectBindings(project, deployment.id, {
-			customDomain: branchCustomDomain?.domain,
+			customDomain: branchCustomDomainResult.rows[0]?.domain,
 			logContext: { via: "branch URL" },
 		});
 	} else if (url.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
-		const deployment = await db.query.deployment.findFirst({
-			where: { url: { eq: url }, status: { eq: DeploymentStatus.SUCCESS } },
-		});
+		const deploymentResult = await db.execute<{
+			id: string;
+			project_id: string;
+			branch: string;
+		}>(sql`
+			SELECT id, project_id, branch FROM deployment
+			WHERE url = ${url} AND status = ${DeploymentStatus.SUCCESS}
+			LIMIT 1
+		`);
 
-		if (!deployment) {
+		if (deploymentResult.rows.length === 0) {
 			throw new HTTPException(404, {
 				message: "Deployment not found or not ready yet",
 			});
 		}
+		const deployment = deploymentResult.rows[0];
 
-		const project = await db.query.project.findFirst({
-			where: { id: { eq: deployment.projectId } },
-		});
+		const projectResult = await db.execute<ProjectRow>(sql`
+			SELECT id, kind, organization_id, deployment_url, ploy_yaml_env, ai, latest_deployment_id
+			FROM project WHERE id = ${deployment.project_id} LIMIT 1
+		`);
 
-		if (!project) {
+		if (projectResult.rows.length === 0) {
 			throw new HTTPException(404, {
 				message: "Project not found",
 			});
 		}
+		const project = toProject(projectResult.rows[0]);
 
-		const shaCustomDomain = await db.query.customDomain.findFirst({
-			where: {
-				projectId: { eq: project.id },
-				branch: { eq: deployment.branch },
-				verified: true,
-			},
-		});
+		const shaCustomDomainResult = await db.execute<{
+			domain: string;
+		}>(sql`
+			SELECT domain FROM custom_domain
+			WHERE project_id = ${project.id}
+			AND branch = ${deployment.branch}
+			AND verified = true
+			LIMIT 1
+		`);
 
 		return await resolveProjectBindings(project, deployment.id, {
-			customDomain: shaCustomDomain?.domain,
+			customDomain: shaCustomDomainResult.rows[0]?.domain,
 			logContext: { via: "SHA URL" },
 		});
 	} else {
 		// exact format; production deployment - use latestDeploymentId
-		const project = await db.query.project.findFirst({
-			where: { deploymentUrl: { eq: url } },
-		});
+		const projectResult = await db.execute<ProjectRow>(sql`
+			SELECT id, kind, organization_id, deployment_url, ploy_yaml_env, ai, latest_deployment_id
+			FROM project WHERE deployment_url = ${url} LIMIT 1
+		`);
 
-		if (!project) {
+		if (projectResult.rows.length === 0) {
 			logger.warn("Project not found for hostname", { hostname: url });
 			throw new HTTPException(404, {
 				message: "Project not found",
 			});
 		}
+		const project = toProject(projectResult.rows[0]);
 
 		if (!project.latestDeploymentId) {
 			throw new HTTPException(404, {
@@ -593,26 +647,33 @@ async function resolveDeploymentUncached(url: string): Promise<ResolvedResult> {
 			});
 		}
 
-		const deployment = await db.query.deployment.findFirst({
-			where: { id: { eq: project.latestDeploymentId } },
-		});
+		const deploymentResult = await db.execute<{
+			id: string;
+			branch: string;
+		}>(sql`
+			SELECT id, branch FROM deployment
+			WHERE id = ${project.latestDeploymentId} LIMIT 1
+		`);
 
-		if (!deployment) {
+		if (deploymentResult.rows.length === 0) {
 			throw new HTTPException(404, {
 				message: "Deployment not found",
 			});
 		}
+		const deployment = deploymentResult.rows[0];
 
-		const prodCustomDomain = await db.query.customDomain.findFirst({
-			where: {
-				projectId: { eq: project.id },
-				branch: { eq: deployment.branch },
-				verified: true,
-			},
-		});
+		const prodCustomDomainResult = await db.execute<{
+			domain: string;
+		}>(sql`
+			SELECT domain FROM custom_domain
+			WHERE project_id = ${project.id}
+			AND branch = ${deployment.branch}
+			AND verified = true
+			LIMIT 1
+		`);
 
 		return await resolveProjectBindings(project, project.latestDeploymentId, {
-			customDomain: prodCustomDomain?.domain,
+			customDomain: prodCustomDomainResult.rows[0]?.domain,
 			logContext: { via: "production URL", hostname: url },
 		});
 	}
