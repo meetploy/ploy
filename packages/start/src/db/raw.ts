@@ -1,13 +1,13 @@
 /**
- * Raw D1 query helpers for when you need direct SQL access.
+ * Raw DB query helpers for when you need direct SQL access.
  */
 
-import type { D1Database, D1Result } from "@meetploy/types";
+import type { DBDatabase, DBResult } from "@meetploy/types";
 
 /**
- * Type-safe raw D1 query helpers.
+ * Type-safe raw DB query helpers.
  */
-export interface RawD1Helpers {
+export interface RawDBHelpers {
 	/**
 	 * Execute a raw SQL query with typed results.
 	 *
@@ -22,7 +22,7 @@ export interface RawD1Helpers {
 	query: <T = unknown>(
 		sql: string,
 		...bindings: unknown[]
-	) => Promise<D1Result<T>>;
+	) => Promise<DBResult<T>>;
 
 	/**
 	 * Execute a raw SQL query and return the first row.
@@ -52,7 +52,7 @@ export interface RawD1Helpers {
 	 * );
 	 * ```
 	 */
-	execute: (sql: string, ...bindings: unknown[]) => Promise<D1Result>;
+	execute: (sql: string, ...bindings: unknown[]) => Promise<DBResult>;
 
 	/**
 	 * Run multiple statements in a batch.
@@ -67,46 +67,46 @@ export interface RawD1Helpers {
 	 */
 	batch: <T = unknown>(
 		statements: Array<{ sql: string; bindings?: unknown[] }>,
-	) => Promise<D1Result<T>[]>;
+	) => Promise<DBResult<T>[]>;
 
 	/**
-	 * Get the underlying D1Database binding for advanced operations.
+	 * Get the underlying DBDatabase binding for advanced operations.
 	 */
-	raw: D1Database;
+	raw: DBDatabase;
 }
 
 /**
- * Create raw D1 helpers from a D1Database binding.
+ * Create raw DB helpers from a DBDatabase binding.
  *
- * @param d1 - The D1 database binding from env
- * @returns Raw D1 helper functions
+ * @param db - The database binding from env
+ * @returns Raw DB helper functions
  *
  * @example
  * ```typescript
- * import { createRawD1 } from "@meetploy/start/db";
+ * import { createRawDB } from "@meetploy/start/db";
  *
- * const rawDb = createRawD1(env.DB);
+ * const rawDb = createRawDB(env.DB);
  * const count = await rawDb.first<{ count: number }>("SELECT COUNT(*) as count FROM users");
  * ```
  */
-export function createRawD1(d1: D1Database): RawD1Helpers {
+export function createRawDB(db: DBDatabase): RawDBHelpers {
 	return {
-		async query<T>(sql: string, ...bindings: unknown[]): Promise<D1Result<T>> {
-			return await d1
+		async query<T>(sql: string, ...bindings: unknown[]): Promise<DBResult<T>> {
+			return await db
 				.prepare(sql)
 				.bind(...bindings)
 				.all<T>();
 		},
 
 		async first<T>(sql: string, ...bindings: unknown[]): Promise<T | null> {
-			return await d1
+			return await db
 				.prepare(sql)
 				.bind(...bindings)
 				.first<T>();
 		},
 
-		async execute(sql: string, ...bindings: unknown[]): Promise<D1Result> {
-			return await d1
+		async execute(sql: string, ...bindings: unknown[]): Promise<DBResult> {
+			return await db
 				.prepare(sql)
 				.bind(...bindings)
 				.run();
@@ -114,30 +114,30 @@ export function createRawD1(d1: D1Database): RawD1Helpers {
 
 		async batch<T>(
 			statements: Array<{ sql: string; bindings?: unknown[] }>,
-		): Promise<D1Result<T>[]> {
+		): Promise<DBResult<T>[]> {
 			const prepared = statements.map((s) =>
-				s.bindings ? d1.prepare(s.sql).bind(...s.bindings) : d1.prepare(s.sql),
+				s.bindings ? db.prepare(s.sql).bind(...s.bindings) : db.prepare(s.sql),
 			);
-			return await d1.batch<T>(prepared);
+			return await db.batch<T>(prepared);
 		},
 
-		raw: d1,
+		raw: db,
 	};
 }
 
 /**
- * State factory for raw D1 integration.
- * Use with `.state()` to make raw D1 helpers available in all handlers.
+ * State factory for raw DB integration.
+ * Use with `.state()` to make raw DB helpers available in all handlers.
  *
- * @param binding - The name of the D1 binding in your env (e.g., "DB")
+ * @param binding - The name of the database binding in your env (e.g., "DB")
  * @returns A state factory that provides `rawDb` in handler context
  *
  * @example
  * ```typescript
- * import { ploy, withRawD1 } from "@meetploy/start";
+ * import { ploy, withRawDB } from "@meetploy/start";
  *
  * const app = ploy<Env>()
- *   .state(withRawD1("DB"))
+ *   .state(withRawDB("DB"))
  *   .get("/count", { response: countSchema }, async (ctx) => {
  *     const result = await ctx.state.rawDb.first<{ count: number }>(
  *       "SELECT COUNT(*) as count FROM users"
@@ -146,13 +146,13 @@ export function createRawD1(d1: D1Database): RawD1Helpers {
  *   });
  * ```
  */
-export function withRawD1(binding: string): (ctx: {
+export function withRawDB(binding: string): (ctx: {
 	env: Record<string, unknown>;
 	request: Request;
 }) => {
-	rawDb: RawD1Helpers;
+	rawDb: RawDBHelpers;
 } {
 	return (ctx: { env: Record<string, unknown> }) => ({
-		rawDb: createRawD1(ctx.env[binding] as D1Database),
+		rawDb: createRawDB(ctx.env[binding] as DBDatabase),
 	});
 }

@@ -1,8 +1,8 @@
 /**
- * D1 Database Runtime Code
+ * Database Runtime Code
  *
  * This module provides the runtime code strings that get injected into workers
- * to enable D1 database bindings. The code communicates with a DB service via HTTP.
+ * to enable database bindings. The code communicates with a DB service via HTTP.
  *
  * There are two variants:
  * - Emulator: Uses bindingName to identify the database (for local dev)

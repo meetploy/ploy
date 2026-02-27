@@ -1,8 +1,8 @@
 /**
  * Development mode support for Next.js integration.
  *
- * Provides initPloyForDev() which starts the emulator's mock server
- * and sets up D1 clients that proxy to it for development with `next dev`.
+ * Provides initPloyForDev() which starts the emulator
+ * and sets up DB clients that proxy to it for development with `next dev`.
  */
 
 import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
@@ -11,9 +11,9 @@ import { ensureDataDir } from "./utils/paths.js";
 import { initializeDatabases, type DatabaseManager } from "./utils/sqlite.js";
 
 import type {
-	D1Database,
-	D1PreparedStatement,
-	D1Result,
+	DBDatabase,
+	DBPreparedStatement,
+	DBResult,
 	PloyAuth,
 	PloyUser,
 } from "@meetploy/types";
@@ -50,10 +50,10 @@ interface PloyContext {
 }
 
 /**
- * Create a mock D1Database for local development.
+ * Create a mock DBDatabase for local development.
  * Proxies requests to the emulator's mock server.
  */
-function createDevD1(databaseId: string, apiUrl: string): D1Database {
+function createDevDB(databaseId: string, apiUrl: string): DBDatabase {
 	return {
 		async dump(): Promise<ArrayBuffer> {
 			const response = await fetch(`${apiUrl}/db`, {
@@ -69,14 +69,14 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 			}
 			return await response.arrayBuffer();
 		},
-		prepare(query: string): D1PreparedStatement {
+		prepare(query: string): DBPreparedStatement {
 			let boundParams: unknown[] = [];
-			const stmt: D1PreparedStatement = {
+			const stmt: DBPreparedStatement = {
 				bind(...values: unknown[]) {
 					boundParams = values;
 					return stmt;
 				},
-				async run<T = unknown>(): Promise<D1Result<T>> {
+				async run<T = unknown>(): Promise<DBResult<T>> {
 					const response = await fetch(`${apiUrl}/db`, {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
@@ -90,9 +90,9 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 					if (!response.ok) {
 						throw new Error(`DB query failed: ${await response.text()}`);
 					}
-					return (await response.json()) as D1Result<T>;
+					return (await response.json()) as DBResult<T>;
 				},
-				async all<T = unknown>(): Promise<D1Result<T>> {
+				async all<T = unknown>(): Promise<DBResult<T>> {
 					return await stmt.run<T>();
 				},
 				async first<T = unknown>(colName?: string): Promise<T | null> {
@@ -119,7 +119,7 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 			};
 			return stmt;
 		},
-		async exec(query: string): Promise<D1Result> {
+		async exec(query: string): Promise<DBResult> {
 			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -132,11 +132,11 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 			if (!response.ok) {
 				throw new Error(`DB exec failed: ${await response.text()}`);
 			}
-			return (await response.json()) as D1Result;
+			return (await response.json()) as DBResult;
 		},
 		async batch<T = unknown>(
-			statements: D1PreparedStatement[],
-		): Promise<D1Result<T>[]> {
+			statements: DBPreparedStatement[],
+		): Promise<DBResult<T>[]> {
 			const stmts = statements.map((s) => {
 				const data = (s as { __db_data?: unknown }).__db_data;
 				return data ?? s;
@@ -153,7 +153,7 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 			if (!response.ok) {
 				throw new Error(`DB batch failed: ${await response.text()}`);
 			}
-			return (await response.json()) as D1Result<T>[];
+			return (await response.json()) as DBResult<T>[];
 		},
 	};
 }
@@ -205,7 +205,7 @@ let dbManager: DatabaseManager | null = null;
  * Initialize Ploy context for local development with next dev.
  *
  * Call this in your next.config.ts to enable DB bindings during development.
- * This starts the emulator's mock server and creates D1 clients that proxy to it.
+ * This starts the emulator's mock server and creates DB clients that proxy to it.
  *
  * @example
  * ```typescript
@@ -240,7 +240,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	const cliMockServerUrl = process.env.PLOY_MOCK_SERVER_URL;
 	if (cliMockServerUrl) {
 		// When running under `ploy dev`, the CLI already started the mock server.
-		// We just need to set up the D1 clients to point to it.
+		// We just need to set up the DB clients to point to it.
 		const configPath = config?.configPath ?? "./ploy.yaml";
 		const projectDir = process.cwd();
 
@@ -271,7 +271,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		const env: PloyEnv = {};
 		if (hasDbBindings && ployConfig.db) {
 			for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
-				env[bindingName] = createDevD1(databaseId, cliMockServerUrl);
+				env[bindingName] = createDevDB(databaseId, cliMockServerUrl);
 			}
 		}
 
@@ -351,7 +351,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 	if (hasDbBindings && ployConfig.db) {
 		for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
-			env[bindingName] = createDevD1(databaseId, apiUrl);
+			env[bindingName] = createDevDB(databaseId, apiUrl);
 		}
 	}
 

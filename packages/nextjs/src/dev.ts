@@ -1,7 +1,7 @@
 /**
  * Development mode support for Ploy Next.js integration.
  *
- * Provides initPloyForDev() which sets up mock D1, Queue, and Workflow
+ * Provides initPloyForDev() which sets up mock DB, Queue, and Workflow
  * clients that proxy to the local Ploy API for development with `next dev`.
  */
 
@@ -9,9 +9,9 @@ import { registerHandlers } from "./handler.js";
 
 import type { PloyContext, PloyDevConfig, PloyEnv } from "./types.js";
 import type {
-	D1Database,
-	D1PreparedStatement,
-	D1Result,
+	DBDatabase,
+	DBPreparedStatement,
+	DBResult,
 	PloyAuth,
 	PloyUser,
 	QueueBinding,
@@ -231,10 +231,10 @@ function stopQueueProcessor(): void {
 }
 
 /**
- * Create a mock D1Database for local development.
+ * Create a mock DBDatabase for local development.
  * Proxies requests to the emulator's mock server.
  */
-function createDevD1(databaseId: string, apiUrl: string): D1Database {
+function createDevDB(databaseId: string, apiUrl: string): DBDatabase {
 	return {
 		async dump(): Promise<ArrayBuffer> {
 			const response = await fetch(`${apiUrl}/db`, {
@@ -250,14 +250,14 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 			}
 			return await response.arrayBuffer();
 		},
-		prepare(query: string): D1PreparedStatement {
+		prepare(query: string): DBPreparedStatement {
 			let boundParams: unknown[] = [];
-			const stmt: D1PreparedStatement = {
+			const stmt: DBPreparedStatement = {
 				bind(...values: unknown[]) {
 					boundParams = values;
 					return stmt;
 				},
-				async run<T = unknown>(): Promise<D1Result<T>> {
+				async run<T = unknown>(): Promise<DBResult<T>> {
 					const response = await fetch(`${apiUrl}/db`, {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
@@ -271,9 +271,9 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 					if (!response.ok) {
 						throw new Error(`DB query failed: ${await response.text()}`);
 					}
-					return (await response.json()) as D1Result<T>;
+					return (await response.json()) as DBResult<T>;
 				},
-				async all<T = unknown>(): Promise<D1Result<T>> {
+				async all<T = unknown>(): Promise<DBResult<T>> {
 					return await stmt.run<T>();
 				},
 				async first<T = unknown>(colName?: string): Promise<T | null> {
@@ -298,7 +298,7 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 			};
 			return stmt;
 		},
-		async exec(query: string): Promise<D1Result> {
+		async exec(query: string): Promise<DBResult> {
 			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -311,11 +311,11 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 			if (!response.ok) {
 				throw new Error(`DB exec failed: ${await response.text()}`);
 			}
-			return (await response.json()) as D1Result;
+			return (await response.json()) as DBResult;
 		},
 		async batch<T = unknown>(
-			statements: D1PreparedStatement[],
-		): Promise<D1Result<T>[]> {
+			statements: DBPreparedStatement[],
+		): Promise<DBResult<T>[]> {
 			const stmts = statements.map((s) => {
 				const data = (s as { __db_data?: unknown }).__db_data;
 				return data ?? s;
@@ -332,7 +332,7 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 			if (!response.ok) {
 				throw new Error(`DB batch failed: ${await response.text()}`);
 			}
-			return (await response.json()) as D1Result<T>[];
+			return (await response.json()) as DBResult<T>[];
 		},
 	};
 }
@@ -613,7 +613,7 @@ async function parseBindingsFromConfig(
  *
  * Call this in your next.config.ts to enable DB bindings during development.
  * The function parses your ploy.yaml file to discover database bindings
- * and creates mock D1 clients that proxy to the local Ploy API.
+ * and creates mock DB clients that proxy to the local Ploy API.
  *
  * For queue and workflow handlers, it automatically imports your ploy.ts file
  * and registers the handlers. You just need to create a route file at
@@ -678,7 +678,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 	if (bindings.db) {
 		for (const [bindingName, databaseId] of Object.entries(bindings.db)) {
-			env[bindingName] = createDevD1(databaseId, apiUrl);
+			env[bindingName] = createDevDB(databaseId, apiUrl);
 		}
 	}
 

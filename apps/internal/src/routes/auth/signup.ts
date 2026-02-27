@@ -12,7 +12,7 @@ import {
 	validateEmail,
 	validatePasswordStrength,
 } from "@/services/auth/index.js";
-import { d1Service } from "@/services/d1.js";
+import { dbService } from "@/services/db.js";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -97,7 +97,7 @@ signupRoutes.openapi(signupRoute, async (c) => {
 	}
 
 	// Check if user already exists
-	const existingUser = await d1Service.query<{ id: string }>(
+	const existingUser = await dbService.query<{ id: string }>(
 		databaseId,
 		"SELECT id FROM ploy_users WHERE email = ?",
 		[email.toLowerCase()],
@@ -114,7 +114,7 @@ signupRoutes.openapi(signupRoute, async (c) => {
 	const userId = id();
 	const now = new Date().toISOString();
 
-	await d1Service.execute(
+	await dbService.execute(
 		databaseId,
 		`INSERT INTO ploy_users (id, email, password_hash, created_at, updated_at, metadata)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
@@ -137,7 +137,7 @@ signupRoutes.openapi(signupRoute, async (c) => {
 
 	// Store session
 	const sessionTokenHash = hashToken(sessionToken);
-	await d1Service.execute(
+	await dbService.execute(
 		databaseId,
 		`INSERT INTO ploy_sessions (id, user_id, token_hash, expires_at, created_at)
 		 VALUES (?, ?, ?, ?, ?)`,

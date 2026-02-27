@@ -3,10 +3,10 @@
  */
 
 import type {
-	D1Database as D1DatabaseType,
-	D1PreparedStatement as D1PreparedStatementType,
-	D1Result as D1ResultType,
-	D1ResultMeta as D1ResultMetaType,
+	DBDatabase as DBDatabaseType,
+	DBPreparedStatement as DBPreparedStatementType,
+	DBResult as DBResultType,
+	DBResultMeta as DBResultMetaType,
 	QueueBinding as QueueBindingType,
 	QueueSendOptions as QueueSendOptionsType,
 	QueueSendResult as QueueSendResultType,
@@ -17,11 +17,11 @@ import type {
 	WorkflowTriggerResult as WorkflowTriggerResultType,
 } from "@meetploy/types";
 
-// Re-export D1 types for convenience
-export type D1Database = D1DatabaseType;
-export type D1PreparedStatement = D1PreparedStatementType;
-export type D1Result<T = unknown> = D1ResultType<T>;
-export type D1ResultMeta = D1ResultMetaType;
+// Re-export DB types for convenience
+export type DBDatabase = DBDatabaseType;
+export type DBPreparedStatement = DBPreparedStatementType;
+export type DBResult<T = unknown> = DBResultType<T>;
+export type DBResultMeta = DBResultMetaType;
 
 // Re-export Queue types for convenience
 export type QueueBinding = QueueBindingType;
@@ -80,11 +80,11 @@ export interface PloyContext<TEnv = PloyEnv> {
  * @example
  * ```typescript
  * // env.d.ts in your project root
- * import type { D1Database } from "@meetploy/types";
+ * import type { DBDatabase } from "@meetploy/types";
  *
  * declare module "@meetploy/nextjs" {
  *   interface PloyEnv {
- *     DB: D1Database;
+ *     DB: DBDatabase;
  *     // Add other bindings as needed
  *   }
  * }

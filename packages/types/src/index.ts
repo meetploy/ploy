@@ -6,10 +6,10 @@
 
 // Database types
 export type {
-	D1Database,
-	D1PreparedStatement,
-	D1Result,
-	D1ResultMeta,
+	DBDatabase,
+	DBPreparedStatement,
+	DBResult,
+	DBResultMeta,
 } from "./db.js";
 
 // Queue types

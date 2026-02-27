@@ -48,9 +48,9 @@ describe("db-simple build", () => {
 
 		const content = await readFile(indexPath, "utf-8");
 		expect(content).toContain("fetch");
-		// Check for database-related code (D1Database interface or DB usage)
+		// Check for database-related code (DBDatabase interface or DB usage)
 		expect(
-			content.includes("D1Database") ||
+			content.includes("DBDatabase") ||
 				content.includes("DB.prepare") ||
 				content.includes("DB.exec"),
 		).toBe(true);

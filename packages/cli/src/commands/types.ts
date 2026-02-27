@@ -71,7 +71,7 @@ function generateEnvType(config: PloyConfig): string {
 	// Add database bindings
 	if (config.db) {
 		for (const bindingName of Object.keys(config.db)) {
-			properties.push(`\t${bindingName}: D1Database;`);
+			properties.push(`\t${bindingName}: DBDatabase;`);
 		}
 	}
 

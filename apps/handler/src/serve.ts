@@ -670,7 +670,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.databaseBindings) {
 			initializations.push(
-				`const __PLOY_DB_${String(b.bindingName)} = initializeDB("${String(b.databaseId)}", "${String(config.organizationId)}", "http://d1/");`,
+				`const __PLOY_DB_${String(b.bindingName)} = initializeDB("${String(b.databaseId)}", "${String(config.organizationId)}", "http://db/");`,
 			);
 			envInjections.push(`env.${b.bindingName} = __PLOY_DB_${b.bindingName};`);
 		}

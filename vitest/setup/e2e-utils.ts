@@ -71,7 +71,7 @@ export interface AuthBinding {
 }
 
 /**
- * SQL schema for Ploy Auth tables in D1 database.
+ * SQL schema for Ploy Auth tables in DB database.
  */
 const AUTH_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS ploy_users (
@@ -100,13 +100,13 @@ CREATE INDEX IF NOT EXISTS idx_ploy_sessions_expires ON ploy_sessions(expires_at
 `;
 
 /**
- * Initializes the auth schema in a D1 database via the D1 service.
+ * Initializes the auth schema in a DB database via the DB service.
  */
 async function initializeAuthSchema(
 	databaseId: string,
 	dbServiceUrl: string,
 ): Promise<void> {
-	console.log(`Initializing auth schema in D1 database: ${databaseId}`);
+	console.log(`Initializing auth schema in DB database: ${databaseId}`);
 
 	const response = await fetch(`${dbServiceUrl}/`, {
 		method: "POST",
@@ -159,7 +159,7 @@ export interface E2ETestContext {
 	distDir: string;
 	repoRoot: string;
 	internalProcess: ReturnType<typeof spawn> | null;
-	d1Process: ReturnType<typeof spawn> | null;
+	dbProcess: ReturnType<typeof spawn> | null;
 	handlerProcess: ReturnType<typeof spawn> | null;
 	queueProcess: ReturnType<typeof spawn> | null;
 	testConfig: TestDatabaseConfig;
@@ -854,7 +854,7 @@ export function createE2EContext(options: {
 		distDir,
 		repoRoot,
 		internalProcess: null,
-		d1Process: null,
+		dbProcess: null,
 		handlerProcess: null,
 		queueProcess: null,
 		testConfig,
@@ -999,12 +999,12 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[internal]",
 	});
 
-	console.log("Starting D1 service...");
-	ctx.d1Process = startService({
+	console.log("Starting DB service...");
+	ctx.dbProcess = startService({
 		filter: "db",
 		cwd: ctx.repoRoot,
 		env: { NODE_ENV: "test" },
-		logPrefix: "[d1]",
+		logPrefix: "[db]",
 	});
 
 	console.log("Starting handler service...");
@@ -1058,9 +1058,9 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	const internalReady = await waitForService("http://localhost:4003/");
 	expect(internalReady).toBe(true);
 
-	console.log("Waiting for D1 service...");
-	const d1Ready = await waitForService("http://localhost:4004/");
-	expect(d1Ready).toBe(true);
+	console.log("Waiting for DB service...");
+	const dbReady = await waitForService("http://localhost:4004/");
+	expect(dbReady).toBe(true);
 
 	console.log("Waiting for handler service...");
 	const handlerReady = await waitForService("http://localhost:8080/");
@@ -1078,7 +1078,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	setupS3Environment();
 	await setupTestDatabase(ctx.testConfig);
 
-	// Initialize auth schema in D1 if auth binding is configured
+	// Initialize auth schema in DB if auth binding is configured
 	if (ctx.testConfig.authBinding?.databaseId) {
 		await initializeAuthSchema(
 			ctx.testConfig.authBinding.databaseId,
@@ -1098,9 +1098,9 @@ export async function teardownE2EServices(ctx: E2ETestContext): Promise<void> {
 		await stopService(ctx.queueProcess);
 	}
 
-	if (ctx.d1Process) {
-		console.log("Stopping D1 service...");
-		await stopService(ctx.d1Process);
+	if (ctx.dbProcess) {
+		console.log("Stopping DB service...");
+		await stopService(ctx.dbProcess);
 	}
 
 	if (ctx.internalProcess) {
