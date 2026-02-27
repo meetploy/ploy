@@ -159,7 +159,7 @@ services:
       - BROKER_URL=${BROKER_URL:-http://broker:80}
       - DB_STORAGE_DIR=${DB_STORAGE_DIR:-/data/d1-storage}
       - REGION=${REGION:-us-central1}
-      - D1_PRIMARY_REGION=${D1_PRIMARY_REGION:-us-central1}
+      - DB_PRIMARY_REGION=${DB_PRIMARY_REGION:-us-central1}
 
   # Broker Service
   broker:
