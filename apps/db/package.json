@@ -13,12 +13,12 @@
 		"@hono/node-server": "^1.14.4",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
-		"better-sqlite3": "^11.10.0",
+		"better-sqlite3": "^12.6.2",
 		"decimal.js": "^10.5.0",
 		"hono": "^4.7.12"
 	},
 	"devDependencies": {
-		"@types/better-sqlite3": "^7.6.11",
+		"@types/better-sqlite3": "^7.6.13",
 		"typescript": "^5.7.3"
 	}
 }
