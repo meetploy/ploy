@@ -152,14 +152,11 @@ services:
     environment:
       - CI=${CI}
       - NODE_ENV=production
-      - INTERNAL_HOST=${INTERNAL_HOST:-internal}
-      - INTERNAL_PORT=${INTERNAL_PORT:-80}
+      - INTERNAL_URL=${INTERNAL_URL:-http://internal:80}
       - S3_URL=${S3_URL:-localhost:9000}
-      - D1_HOST=${D1_HOST:-db}
-      - D1_PORT=${D1_PORT:-80}
+      - D1_URL=${D1_URL:-http://db:80}
       - PRIMARY_HANDLER_URL=${PRIMARY_HANDLER_URL:-localhost:8080}
-      - BROKER_HOST=${BROKER_HOST:-broker}
-      - BROKER_PORT=${BROKER_PORT:-80}
+      - BROKER_URL=${BROKER_URL:-http://broker:80}
       - D1_STORAGE_DIR=${D1_STORAGE_DIR:-/data/d1-storage}
       - REGION=${REGION:-us-central1}
       - D1_PRIMARY_REGION=${D1_PRIMARY_REGION:-us-central1}

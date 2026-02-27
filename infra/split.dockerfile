@@ -260,14 +260,11 @@ WORKDIR /app
 COPY --from=handler-prep /app/handler-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
-ENV INTERNAL_HOST=ploy-internal.default.svc.cluster.local
-ENV INTERNAL_PORT=80
+ENV INTERNAL_URL=http://ploy-internal.default.svc.cluster.local:80
+ENV D1_URL=http://ploy-db.default.svc.cluster.local:80
+ENV BROKER_URL=http://ploy-broker.default.svc.cluster.local:80
 EXPOSE 8080
-ENV D1_HOST=ploy-db.default.svc.cluster.local
-ENV D1_PORT=80
-ENV BROKER_HOST=ploy-broker.default.svc.cluster.local
-ENV BROKER_PORT=80
-CMD sh -c 'INTERNAL_IP=$(getent ahostsv4 "$INTERNAL_HOST" | head -n1 | awk "{print \$1}") && echo "Resolved $INTERNAL_HOST to $INTERNAL_IP" && D1_IP=$(getent ahostsv4 "$D1_HOST" | head -n1 | awk "{print \$1}") && echo "Resolved $D1_HOST to $D1_IP" && BROKER_IP=$(getent ahostsv4 "$BROKER_HOST" | head -n1 | awk "{print \$1}") && echo "Resolved $BROKER_HOST to $BROKER_IP" && node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=${INTERNAL_IP}:${INTERNAL_PORT} --external-addr s3=${S3_URL:-localhost:9000} --external-addr d1=${D1_IP}:${D1_PORT} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080} --external-addr broker=${BROKER_IP}:${BROKER_PORT}'
+CMD sh -c 'resolve() { u="${1#http://}"; u="${u#https://}"; h="${u%%:*}"; p="${u##*:}"; ip=$(getent ahostsv4 "$h" | head -n1 | awk "{print \$1}"); echo "$ip:$p"; }; INTERNAL_ADDR=$(resolve "$INTERNAL_URL") && D1_ADDR=$(resolve "$D1_URL") && BROKER_ADDR=$(resolve "$BROKER_URL") && echo "Resolved internal=$INTERNAL_ADDR d1=$D1_ADDR broker=$BROKER_ADDR" && node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=${INTERNAL_ADDR} --external-addr s3=${S3_URL:-localhost:9000} --external-addr d1=${D1_ADDR} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080} --external-addr broker=${BROKER_ADDR}'
 
 # Internal preparation stage
 FROM internal-builder AS internal-prep
