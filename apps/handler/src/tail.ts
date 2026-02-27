@@ -78,7 +78,6 @@ export default {
 					body: JSON.stringify({
 						url: requestUrl,
 						traceId,
-						source: "worker",
 						event: eventWithExceptions,
 					}),
 				});
@@ -116,7 +115,6 @@ export default {
 							createdAt: requestLogCreatedAt,
 							url: requestUrl,
 							traceId,
-							source: "worker",
 							method: event.event.request.method,
 							headers: event.event.request.headers,
 							statusCode: event.event.response?.status,
