@@ -43,7 +43,8 @@ export default function HomePage() {
 		async function fetchStatus() {
 			try {
 				const res = await fetch("/api/workflow?list=true");
-				const data = await res.json();
+				const rawData: unknown = await res.json();
+				const data = rawData as WorkflowStatus;
 				setWorkflowStatus(data);
 			} catch {
 				// Ignore errors during polling
@@ -61,7 +62,8 @@ export default function HomePage() {
 		setLoading(true);
 		try {
 			const res = await fetch("/api/workflow");
-			const data = await res.json();
+			const rawData: unknown = await res.json();
+			const data = rawData as WorkflowResult;
 			setResults((prev) => [data, ...prev].slice(0, 10));
 			if (data.executionId) {
 				setStatusId(data.executionId);
@@ -85,7 +87,8 @@ export default function HomePage() {
 					value: Number(customValue) || 0,
 				}),
 			});
-			const data = await res.json();
+			const rawData: unknown = await res.json();
+			const data = rawData as WorkflowResult;
 			setResults((prev) => [data, ...prev].slice(0, 10));
 			if (data.executionId) {
 				setStatusId(data.executionId);
@@ -105,7 +108,8 @@ export default function HomePage() {
 		setLoading(true);
 		try {
 			const res = await fetch(`/api/workflow?executionId=${statusId}`);
-			const data = await res.json();
+			const rawData: unknown = await res.json();
+			const data = rawData as WorkflowResult;
 			setResults((prev) => [data, ...prev].slice(0, 10));
 		} catch (err) {
 			setResults((prev) =>
