@@ -1003,7 +1003,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	ctx.dbProcess = startService({
 		filter: "db",
 		cwd: ctx.repoRoot,
-		env: { NODE_ENV: "test" },
+		env: { NODE_ENV: "test", DB_STORAGE_DIR: "/tmp/ploy-db-storage" },
 		logPrefix: "[db]",
 	});
 
