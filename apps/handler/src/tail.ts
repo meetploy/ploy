@@ -78,13 +78,17 @@ export default {
 					body: JSON.stringify({
 						url: requestUrl,
 						traceId,
+						source: "worker",
 						event: eventWithExceptions,
 					}),
 				});
 			} catch (error) {
 				const formattedError = formatError(error);
 				// eslint-disable-next-line no-console
-				console.error("Failed to send logs to internal API", formattedError);
+				console.error(
+					"[tail] Failed to send logs to internal API",
+					formattedError,
+				);
 			}
 
 			// Send request log to internal API
@@ -112,6 +116,7 @@ export default {
 							createdAt: requestLogCreatedAt,
 							url: requestUrl,
 							traceId,
+							source: "worker",
 							method: event.event.request.method,
 							headers: event.event.request.headers,
 							statusCode: event.event.response?.status,
@@ -128,7 +133,7 @@ export default {
 					const formattedError = formatError(error);
 					// eslint-disable-next-line no-console
 					console.error(
-						"Failed to send request log to internal API",
+						"[tail] Failed to send request log to internal API",
 						formattedError,
 					);
 				}

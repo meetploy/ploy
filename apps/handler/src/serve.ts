@@ -562,7 +562,7 @@ async function fetchAssetFromS3(
 	} catch (error) {
 		const formattedError = formatError(error);
 		// eslint-disable-next-line no-console
-		console.error("fetchAssetFromS3 error:", formattedError);
+		console.error("[handler] fetchAssetFromS3 error:", formattedError);
 		return null;
 	}
 }
@@ -940,7 +940,7 @@ export default {
 		} catch (error) {
 			const formattedError = formatError(error);
 			// eslint-disable-next-line no-console
-			console.error("Failed to resolve deployment", {
+			console.error("[handler] Failed to resolve deployment", {
 				hostname: host,
 				error: formattedError,
 			});

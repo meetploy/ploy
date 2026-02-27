@@ -138,7 +138,10 @@ async function loadModulesFromS3(
 		} catch (error) {
 			const formattedError = formatError(error);
 			// eslint-disable-next-line no-console
-			console.error("Failed to load worker.js and index.js:", formattedError);
+			console.error(
+				"[loader] Failed to load worker.js and index.js:",
+				formattedError,
+			);
 			throw new Error(
 				`Failed to load bundled worker (tried worker.js and index.js): ${String(formattedError.message)}`,
 			);
@@ -162,7 +165,7 @@ async function loadModulesFromS3(
 			modules[handlersKey] = { js: handlersContent };
 			hasHandlers = true;
 			// eslint-disable-next-line no-console
-			console.log(`Loaded handlers module: ${handlersKey}`);
+			console.log(`[loader] Loaded handlers module: ${handlersKey}`);
 		}
 	} catch {
 		// handlers.js not found, that's OK - not all projects have queue/workflow handlers
@@ -188,14 +191,14 @@ async function loadModulesFromS3(
 							modules[`${obj.Key}?module`] = { data: wasmContent };
 							// eslint-disable-next-line no-console
 							console.log(
-								`Loaded WASM module: ${obj.Key}, size: ${String(wasmContent.byteLength)}`,
+								`[loader] Loaded WASM module: ${obj.Key}, size: ${String(wasmContent.byteLength)}`,
 							);
 						}
 					} catch (error) {
 						const formattedError = formatError(error);
 						// eslint-disable-next-line no-console
 						console.error(
-							`Failed to load WASM file ${obj.Key}:`,
+							`[loader] Failed to load WASM file ${obj.Key}:`,
 							formattedError,
 						);
 					}
@@ -211,14 +214,14 @@ async function loadModulesFromS3(
 							modules[obj.Key] = { data: binContent };
 							// eslint-disable-next-line no-console
 							console.log(
-								`Loaded binary module: ${obj.Key}, size: ${String(binContent.byteLength)}`,
+								`[loader] Loaded binary module: ${obj.Key}, size: ${String(binContent.byteLength)}`,
 							);
 						}
 					} catch (error) {
 						const formattedError = formatError(error);
 						// eslint-disable-next-line no-console
 						console.error(
-							`Failed to load binary file ${obj.Key}:`,
+							`[loader] Failed to load binary file ${obj.Key}:`,
 							formattedError,
 						);
 					}
@@ -228,7 +231,10 @@ async function loadModulesFromS3(
 	} catch (error) {
 		const formattedError = formatError(error);
 		// eslint-disable-next-line no-console
-		console.error("Failed to list binary module files:", formattedError);
+		console.error(
+			"[loader] Failed to list binary module files:",
+			formattedError,
+		);
 	}
 
 	return { modules, hasHandlers };
