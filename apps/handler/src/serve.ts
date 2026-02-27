@@ -480,6 +480,22 @@ export function runWithPloyContext(context, handler) {
 }
 `;
 
+// Worker console override - prefixes all worker console output with [worker]
+// so it's visually distinct from handler/loader infrastructure logs in the same stream.
+// Imported before the user worker module so the override is in place before any user code runs.
+const WORKER_CONSOLE_CODE = `
+const __ployLog = console.log.bind(console);
+const __ployInfo = console.info.bind(console);
+const __ployWarn = console.warn.bind(console);
+const __ployError = console.error.bind(console);
+const __ployDebug = console.debug.bind(console);
+console.log = (...args) => __ployLog("[worker]", ...args);
+console.info = (...args) => __ployInfo("[worker]", ...args);
+console.warn = (...args) => __ployWarn("[worker]", ...args);
+console.error = (...args) => __ployError("[worker]", ...args);
+console.debug = (...args) => __ployDebug("[worker]", ...args);
+`;
+
 interface CachedValue<T> {
 	value: T;
 	expiration: number;
@@ -839,6 +855,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 	return `
 ${imports.join("\n")}
 ${envInjectImport}
+import "./__ploy_runtime/worker-console.js";
 import userWorkerModule from "./${config.workerKey}";
 ${handlersImport}
 
@@ -1194,6 +1211,11 @@ export default {
 				// Always add context runtime for getPloyContext() support
 				modules["__ploy_runtime/context-runtime.js"] = {
 					js: PLOY_CONTEXT_RUNTIME_CODE,
+				};
+
+				// Always add worker console override so all user console.* output is tagged [worker]
+				modules["__ploy_runtime/worker-console.js"] = {
+					js: WORKER_CONSOLE_CODE,
 				};
 
 				// Add runtime modules as needed
