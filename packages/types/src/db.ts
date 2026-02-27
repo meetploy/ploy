@@ -64,7 +64,7 @@ export interface DBPreparedStatement {
  * Database interface for SQL database operations.
  * Compatible with Ploy's database binding.
  */
-export interface DBDatabase {
+export interface Database {
 	/**
 	 * Prepare a SQL statement for execution.
 	 * @param query - The SQL query string.

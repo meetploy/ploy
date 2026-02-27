@@ -6,7 +6,7 @@
 
 // Database types
 export type {
-	DBDatabase,
+	Database,
 	DBPreparedStatement,
 	DBResult,
 	DBResultMeta,

@@ -2,7 +2,7 @@
  * Raw DB query helpers for when you need direct SQL access.
  */
 
-import type { DBDatabase, DBResult } from "@meetploy/types";
+import type { Database, DBResult } from "@meetploy/types";
 
 /**
  * Type-safe raw DB query helpers.
@@ -70,13 +70,13 @@ export interface RawDBHelpers {
 	) => Promise<DBResult<T>[]>;
 
 	/**
-	 * Get the underlying DBDatabase binding for advanced operations.
+	 * Get the underlying Database binding for advanced operations.
 	 */
-	raw: DBDatabase;
+	raw: Database;
 }
 
 /**
- * Create raw DB helpers from a DBDatabase binding.
+ * Create raw DB helpers from a Database binding.
  *
  * @param db - The database binding from env
  * @returns Raw DB helper functions
@@ -89,7 +89,7 @@ export interface RawDBHelpers {
  * const count = await rawDb.first<{ count: number }>("SELECT COUNT(*) as count FROM users");
  * ```
  */
-export function createRawDB(db: DBDatabase): RawDBHelpers {
+export function createRawDB(db: Database): RawDBHelpers {
 	return {
 		async query<T>(sql: string, ...bindings: unknown[]): Promise<DBResult<T>> {
 			return await db
@@ -153,6 +153,6 @@ export function withRawDB(binding: string): (ctx: {
 	rawDb: RawDBHelpers;
 } {
 	return (ctx: { env: Record<string, unknown> }) => ({
-		rawDb: createRawDB(ctx.env[binding] as DBDatabase),
+		rawDb: createRawDB(ctx.env[binding] as Database),
 	});
 }

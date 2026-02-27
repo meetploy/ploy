@@ -11,7 +11,7 @@
  * import * as schema from "./schema.js";
  *
  * interface Env {
- *   DB: DBDatabase;
+ *   DB: Database;
  *   TASKS: QueueBinding;
  * }
  *

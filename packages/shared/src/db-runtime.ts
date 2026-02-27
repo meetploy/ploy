@@ -34,14 +34,14 @@ interface DBPreparedStatement {
   raw: (options?: { columnNames?: boolean }) => Promise<unknown[][]>;
 }
 
-interface DBDatabase {
+interface Database {
   prepare: (query: string) => DBPreparedStatement;
   dump: () => Promise<ArrayBuffer>;
   batch: (statements: DBPreparedStatement[]) => Promise<DBResult[]>;
   exec: (query: string) => Promise<DBResult>;
 }
 
-export function initializeDB(bindingName: string, serviceUrl: string): DBDatabase {
+export function initializeDB(bindingName: string, serviceUrl: string): Database {
   return {
     prepare(query: string): DBPreparedStatement {
       let boundParams: unknown[] = [];

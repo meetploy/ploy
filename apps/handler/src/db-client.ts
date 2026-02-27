@@ -1,15 +1,11 @@
-import type {
-	DBDatabase,
-	DBPreparedStatement,
-	DBResult,
-} from "@meetploy/types";
+import type { Database, DBPreparedStatement, DBResult } from "@meetploy/types";
 
 export function createDBBinding(
 	databaseId: string,
 	dbServiceUrl = "http://db/",
-): DBDatabase {
+): Database {
 	// Create plain JavaScript object (not class instance) that can be serialized
-	const db: DBDatabase = {
+	const db: Database = {
 		prepare(query: string): DBPreparedStatement {
 			let boundParams: unknown[] = [];
 

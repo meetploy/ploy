@@ -4,7 +4,7 @@
 
 import { drizzle } from "drizzle-orm/d1";
 
-import type { DBDatabase } from "@meetploy/types";
+import type { Database } from "@meetploy/types";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 
 /**
@@ -25,8 +25,8 @@ import type { DrizzleD1Database } from "drizzle-orm/d1";
  */
 export function createDrizzle<
 	TSchema extends Record<string, unknown> = Record<string, never>,
->(db: DBDatabase, schema?: TSchema): DrizzleD1Database<TSchema> {
-	// Cast to any to bridge between Ploy's DBDatabase and Drizzle's expected type
+>(db: Database, schema?: TSchema): DrizzleD1Database<TSchema> {
+	// Cast to any to bridge between Ploy's Database and Drizzle's expected type
 
 	return drizzle(db as any, { schema }) as DrizzleD1Database<TSchema>;
 }
@@ -62,7 +62,7 @@ export function withDrizzle<
 	db: DrizzleD1Database<TSchema>;
 } {
 	return (ctx: { env: unknown }) => ({
-		db: createDrizzle((ctx.env as Record<string, DBDatabase>)[binding], schema),
+		db: createDrizzle((ctx.env as Record<string, Database>)[binding], schema),
 	});
 }
 

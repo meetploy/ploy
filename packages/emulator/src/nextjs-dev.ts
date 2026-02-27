@@ -11,7 +11,7 @@ import { ensureDataDir } from "./utils/paths.js";
 import { initializeDatabases, type DatabaseManager } from "./utils/sqlite.js";
 
 import type {
-	DBDatabase,
+	Database,
 	DBPreparedStatement,
 	DBResult,
 	PloyAuth,
@@ -50,10 +50,10 @@ interface PloyContext {
 }
 
 /**
- * Create a mock DBDatabase for local development.
+ * Create a mock Database for local development.
  * Proxies requests to the emulator's mock server.
  */
-function createDevDB(databaseId: string, apiUrl: string): DBDatabase {
+function createDevDB(databaseId: string, apiUrl: string): Database {
 	return {
 		async dump(): Promise<ArrayBuffer> {
 			const response = await fetch(`${apiUrl}/db`, {

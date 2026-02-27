@@ -108,11 +108,11 @@ pnpm ploy types
 This creates an `env.d.ts` file with type-safe bindings:
 
 ```typescript title="env.d.ts"
-import type { DBDatabase } from "@meetploy/types";
+import type { Database } from "@meetploy/types";
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
-		DB: DBDatabase;
+		DB: Database;
 	}
 }
 ```
@@ -121,7 +121,7 @@ Now `getPloyContext()` returns properly typed bindings:
 
 ```typescript
 const { env } = getPloyContext();
-// env.DB is typed as DBDatabase
+// env.DB is typed as Database
 ```
 
 ## Next Steps

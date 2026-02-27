@@ -26,11 +26,11 @@ const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
  * @example
  * ```typescript
  * // env.d.ts
- * import type { DBDatabase } from "@meetploy/types";
+ * import type { Database } from "@meetploy/types";
  *
  * declare module "@meetploy/nextjs" {
  *   interface PloyEnv {
- *     DB: DBDatabase;
+ *     DB: Database;
  *   }
  * }
  * ```

@@ -9,7 +9,7 @@ import { registerHandlers } from "./handler.js";
 
 import type { PloyContext, PloyDevConfig, PloyEnv } from "./types.js";
 import type {
-	DBDatabase,
+	Database,
 	DBPreparedStatement,
 	DBResult,
 	PloyAuth,
@@ -231,10 +231,10 @@ function stopQueueProcessor(): void {
 }
 
 /**
- * Create a mock DBDatabase for local development.
+ * Create a mock Database for local development.
  * Proxies requests to the emulator's mock server.
  */
-function createDevDB(databaseId: string, apiUrl: string): DBDatabase {
+function createDevDB(databaseId: string, apiUrl: string): Database {
 	return {
 		async dump(): Promise<ArrayBuffer> {
 			const response = await fetch(`${apiUrl}/db`, {

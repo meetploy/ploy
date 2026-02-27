@@ -3,13 +3,13 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
-		DB: DBDatabase;
+		DB: Database;
 	}
 }
 
 declare global {
 	interface PloyEnv {
-		DB: DBDatabase;
+		DB: Database;
 	}
 }
 

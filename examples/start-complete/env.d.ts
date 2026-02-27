@@ -3,7 +3,7 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
-		DB: DBDatabase;
+		DB: Database;
 		TASKS: QueueBinding;
 		ORDER_FLOW: WorkflowBinding;
 	}
@@ -11,7 +11,7 @@ declare module "@meetploy/nextjs" {
 
 declare global {
 	interface PloyEnv {
-		DB: DBDatabase;
+		DB: Database;
 		TASKS: QueueBinding;
 		ORDER_FLOW: WorkflowBinding;
 	}

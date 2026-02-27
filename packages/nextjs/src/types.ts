@@ -3,7 +3,7 @@
  */
 
 import type {
-	DBDatabase as DBDatabaseType,
+	Database as DatabaseType,
 	DBPreparedStatement as DBPreparedStatementType,
 	DBResult as DBResultType,
 	DBResultMeta as DBResultMetaType,
@@ -18,7 +18,7 @@ import type {
 } from "@meetploy/types";
 
 // Re-export DB types for convenience
-export type DBDatabase = DBDatabaseType;
+export type Database = DatabaseType;
 export type DBPreparedStatement = DBPreparedStatementType;
 export type DBResult<T = unknown> = DBResultType<T>;
 export type DBResultMeta = DBResultMetaType;
@@ -80,11 +80,11 @@ export interface PloyContext<TEnv = PloyEnv> {
  * @example
  * ```typescript
  * // env.d.ts in your project root
- * import type { DBDatabase } from "@meetploy/types";
+ * import type { Database } from "@meetploy/types";
  *
  * declare module "@meetploy/nextjs" {
  *   interface PloyEnv {
- *     DB: DBDatabase;
+ *     DB: Database;
  *     // Add other bindings as needed
  *   }
  * }

@@ -18,7 +18,7 @@ declare global {
 	type Ploy = PloyHandler<PloyEnv>;
 
 	// --- Binding types ---
-	type DBDatabase = import("@meetploy/types").DBDatabase;
+	type Database = import("@meetploy/types").Database;
 	type DBPreparedStatement = import("@meetploy/types").DBPreparedStatement;
 	type DBResult<T = unknown> = import("@meetploy/types").DBResult<T>;
 	type DBResultMeta = import("@meetploy/types").DBResultMeta;

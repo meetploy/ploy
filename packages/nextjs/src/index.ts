@@ -42,7 +42,7 @@ export type {
 	CfProperties,
 	PloyExecutionContext,
 	// DB types for convenience
-	DBDatabase,
+	Database,
 	DBPreparedStatement,
 	DBResult,
 	DBResultMeta,

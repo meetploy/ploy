@@ -7,7 +7,7 @@ declare module "@meetploy/nextjs" {
 			APP_NAME: string;
 			CUSTOM_GREETING: string;
 		};
-		DB: DBDatabase;
+		DB: Database;
 	}
 }
 
@@ -17,7 +17,7 @@ declare global {
 			APP_NAME: string;
 			CUSTOM_GREETING: string;
 		};
-		DB: DBDatabase;
+		DB: Database;
 	}
 }
 
