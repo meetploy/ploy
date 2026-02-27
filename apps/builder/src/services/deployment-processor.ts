@@ -1016,7 +1016,7 @@ async function performDeployment(
 				});
 
 				// Initialize auth schema in the D1 database
-				const dbServiceUrl = process.env.DB_SERVICE_URL;
+				const dbServiceUrl = process.env.DB_URL;
 				if (dbServiceUrl) {
 					try {
 						await initializeAuthSchema(database.id, dbServiceUrl);
@@ -1028,7 +1028,7 @@ async function performDeployment(
 					}
 				} else {
 					logger.warn(
-						"DB_SERVICE_URL not configured, skipping auth schema initialization",
+						"DB_URL not configured, skipping auth schema initialization",
 					);
 				}
 			} else if (existingAuthBinding.databaseId !== database.id) {

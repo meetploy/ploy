@@ -32,7 +32,7 @@ services:
       - API_URL=${API_URL:-http://localhost:4002}
       - API_BACKEND_URL=${API_BACKEND_URL:-http://localhost:4002}
       - INTERNAL_URL=${INTERNAL_URL:-http://localhost:4003}
-      - DB_SERVICE_URL=${DB_SERVICE_URL:-http://localhost:4004}
+      - DB_URL=${DB_URL:-http://localhost:4004}
       - ORIGIN_URLS=${ORIGIN_URLS:-http://localhost:3002,http://localhost:3003,http://localhost:4002}
       - COOKIE_DOMAIN=${COOKIE_DOMAIN:-localhost}
 

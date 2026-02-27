@@ -4,7 +4,7 @@ import { logger } from "@meetploy/logger";
  * Service for interacting with D1 databases via the DB service.
  */
 
-const DB_SERVICE_URL = process.env.DB_SERVICE_URL ?? "http://localhost:4004";
+const DB_URL = process.env.DB_URL ?? "http://localhost:4004";
 
 interface DBResult<T = unknown> {
 	results: T[];
@@ -29,7 +29,7 @@ async function query<T>(
 	sql: string,
 	params?: unknown[],
 ): Promise<T[]> {
-	const response = await fetch(`${DB_SERVICE_URL}/`, {
+	const response = await fetch(`${DB_URL}/`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
@@ -65,7 +65,7 @@ async function execute(
 	sql: string,
 	params?: unknown[],
 ): Promise<void> {
-	const response = await fetch(`${DB_SERVICE_URL}/`, {
+	const response = await fetch(`${DB_URL}/`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
@@ -95,7 +95,7 @@ async function execute(
  * Execute raw SQL (multiple statements, DDL operations).
  */
 async function exec(databaseId: string, sql: string): Promise<void> {
-	const response = await fetch(`${DB_SERVICE_URL}/`, {
+	const response = await fetch(`${DB_URL}/`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
