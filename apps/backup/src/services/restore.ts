@@ -18,7 +18,10 @@ import { logger } from "@meetploy/logger";
 import { restartBackupProcess, stopBackupProcess } from "./process-manager.js";
 
 const LITESTREAM_BINARY = process.env.LITESTREAM_BINARY ?? "litestream";
-const DB_STORAGE_DIR = process.env.DB_STORAGE_DIR ?? "/tmp/ploy-db-storage";
+const DB_STORAGE_DIR = process.env.DB_STORAGE_DIR;
+if (!DB_STORAGE_DIR) {
+	throw new Error("DB_STORAGE_DIR environment variable is required");
+}
 const BACKUP_BUCKET = process.env.S3_BACKUP_BUCKET ?? "ploy-backups";
 const S3_ENDPOINT = process.env.S3_ENDPOINT;
 const S3_REGION = process.env.S3_REGION ?? "us-east-1";
@@ -32,7 +35,7 @@ export interface RestoreOptions {
 }
 
 function getDatabasePath(databaseId: string): string {
-	return join(DB_STORAGE_DIR, "databases", databaseId, "default.db");
+	return join(DB_STORAGE_DIR!, "databases", databaseId, "default.db");
 }
 
 /**

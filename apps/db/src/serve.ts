@@ -180,7 +180,11 @@ function getQueryPlan(
 const dbCache = new Map<string, Database.Database>();
 
 function getStorageDir(): string {
-	return process.env.DB_STORAGE_DIR || "/tmp/ploy-db-storage";
+	const dir = process.env.DB_STORAGE_DIR;
+	if (!dir) {
+		throw new Error("DB_STORAGE_DIR environment variable is required");
+	}
+	return dir;
 }
 
 function getDatabasePath(databaseId: string): string {
