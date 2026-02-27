@@ -260,9 +260,6 @@ WORKDIR /app
 COPY --from=handler-prep /app/handler-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
-ENV INTERNAL_URL=http://ploy-internal.default.svc.cluster.local:80
-ENV D1_URL=http://ploy-db.default.svc.cluster.local:80
-ENV BROKER_URL=http://ploy-broker.default.svc.cluster.local:80
 EXPOSE 8080
 CMD sh -c 'resolve() { u="${1#http://}"; u="${u#https://}"; h="${u%%:*}"; p="${u##*:}"; ip=$(getent ahostsv4 "$h" | head -n1 | awk "{print \$1}"); echo "$ip:$p"; }; INTERNAL_ADDR=$(resolve "$INTERNAL_URL") && D1_ADDR=$(resolve "$D1_URL") && BROKER_ADDR=$(resolve "$BROKER_URL") && echo "Resolved internal=$INTERNAL_ADDR d1=$D1_ADDR broker=$BROKER_ADDR" && node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=${INTERNAL_ADDR} --external-addr s3=${S3_URL:-localhost:9000} --external-addr d1=${D1_ADDR} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080} --external-addr broker=${BROKER_ADDR}'
 
