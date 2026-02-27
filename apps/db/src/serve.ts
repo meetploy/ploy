@@ -373,8 +373,14 @@ app.post("/", async (c) => {
 				return c.text("Unknown method", 400);
 		}
 	} catch (error) {
-		// eslint-disable-next-line no-console
-		console.error("DB error:", error);
+		if (error instanceof Database.SqliteError) {
+			// User-caused SQLite errors (bad queries, missing tables, etc.) — not a system issue
+			// eslint-disable-next-line no-console
+			console.log("[__worker__] DB error", error.message);
+		} else {
+			// eslint-disable-next-line no-console
+			console.error("DB error:", error);
+		}
 		return c.json(
 			{
 				success: false,
