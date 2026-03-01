@@ -2325,7 +2325,14 @@ export interface paths {
 				};
 				cookie?: never;
 			};
-			requestBody?: never;
+			requestBody?: {
+				content: {
+					"application/json": {
+						/** @default false */
+						clearCache?: boolean;
+					};
+				};
+			};
 			responses: {
 				/** @description Deployment retry initiated */
 				200: {
