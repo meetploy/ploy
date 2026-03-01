@@ -430,7 +430,6 @@ export async function buildProject(
 	installBase?: string,
 	buildCommandInInstallBase?: boolean,
 	projectId?: string,
-	clearCache?: boolean,
 ): Promise<BuildResult> {
 	const buildDir = process.env.BUILD_DIR ?? "/tmp/build";
 	const isDynamic = projectKind === "dynamic";
@@ -485,31 +484,7 @@ export async function buildProject(
 			workingDir,
 			installDir,
 			isMonorepo,
-			clearCache,
 		});
-
-		// If clearCache is requested, delete the existing build directory so the
-		// build starts fresh (no cached node_modules, .next, etc.)
-		if (clearCache && effectiveProjectId) {
-			try {
-				await rm(tempDir, { recursive: true, force: true });
-				logger.info("Cleared build cache directory", { tempDir });
-				if (deploymentId) {
-					await addLogEntry(
-						deploymentId,
-						BuildLogLevel.INFO,
-						"Build cache cleared. Starting fresh build...",
-					);
-				}
-			} catch (clearError) {
-				logger.warn(
-					"Failed to clear build cache directory",
-					clearError instanceof Error
-						? clearError
-						: new Error(String(clearError)),
-				);
-			}
-		}
 
 		logger.info("Creating temp directory", { tempDir });
 		await mkdir(tempDir, { recursive: true });

@@ -9,7 +9,18 @@ import { DeploymentCard } from "@/components/deployment";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
-import { Button, GlassContainer } from "@meetploy/storybook";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+	Button,
+	GlassContainer,
+} from "@meetploy/storybook";
 
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
@@ -234,51 +245,46 @@ export default function DeploymentsPage() {
 				</div>
 			)}
 
-			{retryConfirmId && (
-				<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-					<GlassContainer
-						rounded="xl"
-						shadow="lg"
-						className="p-6 max-w-md mx-4"
-					>
-						<h2 className="text-lg font-bold mb-2">Confirm Retry</h2>
-						<p className="text-sm text-muted-foreground mb-4">
+			<AlertDialog
+				open={!!retryConfirmId}
+				onOpenChange={(open) => {
+					if (!open) {
+						setRetryConfirmId(null);
+					}
+				}}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Confirm Retry</AlertDialogTitle>
+						<AlertDialogDescription>
 							Are you sure you want to retry this deployment?
-						</p>
-						<label className="flex items-center gap-2 mb-5 cursor-pointer select-none text-sm">
-							<input
-								type="checkbox"
-								checked={retryClearCache}
-								onChange={(e) => {
-									setRetryClearCache(e.target.checked);
-								}}
-								className="h-4 w-4 rounded border-border accent-foreground cursor-pointer"
-							/>
-							<span>
-								Clear build cache{" "}
-								<span className="text-muted-foreground">
-									(delete cached node_modules &amp; build artifacts)
-								</span>
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<label className="flex items-center gap-2 cursor-pointer select-none text-sm">
+						<input
+							type="checkbox"
+							checked={retryClearCache}
+							onChange={(e) => {
+								setRetryClearCache(e.target.checked);
+							}}
+							className="h-4 w-4 rounded border-border accent-foreground cursor-pointer"
+						/>
+						<span>
+							Clear build cache{" "}
+							<span className="text-muted-foreground">
+								(delete cached node_modules &amp; build artifacts)
 							</span>
-						</label>
-						<div className="flex gap-3 justify-end">
-							<Button
-								variant="outline"
-								size="sm"
-								onClick={() => {
-									setRetryConfirmId(null);
-								}}
-							>
-								Cancel
-							</Button>
-							<Button size="sm" onClick={() => void handleRetryConfirm()}>
-								<RotateCw className="mr-2 h-4 w-4" />
-								Retry
-							</Button>
-						</div>
-					</GlassContainer>
-				</div>
-			)}
+						</span>
+					</label>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction onClick={() => void handleRetryConfirm()}>
+							<RotateCw className="mr-2 h-4 w-4" />
+							Retry
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 
 			{/* Page Header */}
 			<div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
