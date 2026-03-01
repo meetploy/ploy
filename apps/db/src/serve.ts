@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -7,7 +7,7 @@ import Database from "better-sqlite3";
 import { Decimal } from "decimal.js";
 import { Hono } from "hono";
 
-import { db, tables } from "@meetploy/db";
+import { publishDbUsageLogEntry } from "@meetploy/cache";
 import { logger } from "@meetploy/logger";
 
 // DB pricing constants (inline to avoid circular deps with worker)
@@ -58,44 +58,43 @@ interface QueryInsightsData {
 	queryPlan?: string;
 }
 
-async function logDBUsage(
+function enqueueDBUsage(
 	organizationId: string,
 	databaseId: string,
 	rowsRead: number,
 	rowsWritten: number,
 	metadata?: Record<string, unknown>,
 	queryInsights?: QueryInsightsData,
-): Promise<void> {
-	try {
-		const price = calculateDBPrice(rowsRead, rowsWritten);
+): void {
+	const price = calculateDBPrice(rowsRead, rowsWritten);
+	const enhancedMetadata: Record<string, unknown> = { ...metadata };
 
-		const enhancedMetadata: Record<string, unknown> = { ...metadata };
-
-		if (queryInsights && shouldSampleQuery()) {
-			const normalizedQuery = normalizeQuery(queryInsights.query);
-			enhancedMetadata.queryHash = hashQuery(normalizedQuery);
-			enhancedMetadata.queryText = normalizedQuery;
-			enhancedMetadata.durationMs = queryInsights.durationMs;
-			if (queryInsights.queryPlan) {
-				enhancedMetadata.queryPlan = queryInsights.queryPlan;
-			}
+	if (queryInsights && shouldSampleQuery()) {
+		const normalizedQuery = normalizeQuery(queryInsights.query);
+		enhancedMetadata.queryHash = hashQuery(normalizedQuery);
+		enhancedMetadata.queryText = normalizedQuery;
+		enhancedMetadata.durationMs = queryInsights.durationMs;
+		if (queryInsights.queryPlan) {
+			enhancedMetadata.queryPlan = queryInsights.queryPlan;
 		}
+	}
 
-		await db.insert(tables.dbUsageLog).values({
-			organizationId,
-			databaseId,
-			rowsRead,
-			rowsWritten,
-			price,
-			metadata: enhancedMetadata,
-		});
-	} catch (error) {
-		logger.warn("Failed to log DB usage", {
+	void publishDbUsageLogEntry({
+		id: randomUUID(),
+		createdAt: new Date().toISOString(),
+		organizationId,
+		databaseId,
+		rowsRead,
+		rowsWritten,
+		price,
+		metadata: enhancedMetadata,
+	}).catch((error: unknown) => {
+		logger.warn("Failed to enqueue DB usage log entry", {
 			organizationId,
 			databaseId,
 			error: error instanceof Error ? error.message : String(error),
 		});
-	}
+	});
 }
 
 function getQueryType(query: string): string {
@@ -290,7 +289,7 @@ app.post("/", async (c) => {
 
 				// Log usage if organizationId is provided (production queries)
 				if (req.organizationId && result.success) {
-					await logDBUsage(
+					enqueueDBUsage(
 						req.organizationId,
 						req.databaseId,
 						result.meta.rows_read,
@@ -353,7 +352,7 @@ app.post("/", async (c) => {
 						}
 					}
 
-					await logDBUsage(
+					enqueueDBUsage(
 						req.organizationId,
 						req.databaseId,
 						totalRowsRead,

@@ -1314,6 +1314,373 @@ export async function moveRequestLogToDeadLetterQueue(
 	}
 }
 
+// ============================================================================
+// DB USAGE LOG STREAM FUNCTIONS
+// ============================================================================
+
+export const DB_USAGE_LOG_STREAM = "db_usage_log_stream";
+export const DB_USAGE_LOG_CONSUMER_GROUP = "db_usage_log_processors";
+export const DB_USAGE_LOG_CONSUMER_NAME =
+	process.env.HOSTNAME ?? `db_usage_consumer_${String(process.pid)}`;
+export const DB_USAGE_LOG_DEAD_LETTER_STREAM = "db_usage_log_dead_letter";
+
+export interface QueuedDbUsageLogEntry {
+	id: string;
+	createdAt: string;
+	organizationId: string;
+	databaseId: string;
+	rowsRead: number;
+	rowsWritten: number;
+	price: string;
+	metadata?: Record<string, unknown> | null;
+}
+
+export interface StreamDbUsageLogEntry extends QueuedDbUsageLogEntry {
+	streamId: string;
+	deliveryCount?: number;
+}
+
+export async function initDbUsageLogStreamConsumerGroup(): Promise<void> {
+	try {
+		await redisClient.xgroup(
+			"CREATE",
+			DB_USAGE_LOG_STREAM,
+			DB_USAGE_LOG_CONSUMER_GROUP,
+			"0",
+			"MKSTREAM",
+		);
+		logger.info("Created DB usage log stream consumer group", {
+			stream: DB_USAGE_LOG_STREAM,
+			group: DB_USAGE_LOG_CONSUMER_GROUP,
+		});
+	} catch (error) {
+		if (error instanceof Error && error.message.includes("BUSYGROUP")) {
+			logger.debug("DB usage log stream consumer group already exists");
+		} else {
+			logger.error(
+				"Error creating DB usage log stream consumer group",
+				error instanceof Error ? error : new Error(String(error)),
+			);
+			throw error;
+		}
+	}
+}
+
+export async function publishDbUsageLogEntry(
+	entry: QueuedDbUsageLogEntry,
+): Promise<void> {
+	try {
+		await redisClient.xadd(
+			DB_USAGE_LOG_STREAM,
+			"*",
+			"data",
+			JSON.stringify(entry),
+		);
+	} catch (error) {
+		logger.error(
+			"Error publishing DB usage log entry to stream",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
+
+export async function consumeDbUsageLogEntries(
+	batchSize = 100,
+): Promise<StreamDbUsageLogEntry[]> {
+	try {
+		const entries: StreamDbUsageLogEntry[] = [];
+
+		const results = await redisClient.xreadgroup(
+			"GROUP",
+			DB_USAGE_LOG_CONSUMER_GROUP,
+			DB_USAGE_LOG_CONSUMER_NAME,
+			"COUNT",
+			batchSize,
+			"BLOCK",
+			100,
+			"STREAMS",
+			DB_USAGE_LOG_STREAM,
+			">",
+		);
+
+		if (!results || results.length === 0) {
+			return entries;
+		}
+
+		for (const streamResult of results) {
+			const [, messages] = streamResult as [string, [string, string[]][]];
+			if (!messages) {
+				continue;
+			}
+			for (const message of messages) {
+				const [messageId, fields] = message;
+				if (!fields) {
+					continue;
+				}
+				try {
+					const dataIndex = fields.indexOf("data");
+					if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
+						const data = JSON.parse(
+							fields[dataIndex + 1],
+						) as QueuedDbUsageLogEntry;
+						entries.push({ ...data, streamId: messageId });
+					}
+				} catch {
+					logger.error("Failed to parse DB usage log entry from stream", {
+						messageId,
+					});
+				}
+			}
+		}
+
+		return entries;
+	} catch (error) {
+		if (error instanceof Error && error.message.includes("NOGROUP")) {
+			logger.info("Consumer group does not exist, creating it automatically", {
+				stream: DB_USAGE_LOG_STREAM,
+				group: DB_USAGE_LOG_CONSUMER_GROUP,
+			});
+			try {
+				await initDbUsageLogStreamConsumerGroup();
+			} catch (initError) {
+				logger.error(
+					"Failed to auto-create consumer group",
+					initError instanceof Error ? initError : new Error(String(initError)),
+				);
+			}
+			return [];
+		}
+		logger.error(
+			"Error consuming DB usage log entries from stream",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return [];
+	}
+}
+
+export async function acknowledgeDbUsageLogEntries(
+	streamIds: string[],
+): Promise<void> {
+	if (streamIds.length === 0) {
+		return;
+	}
+	try {
+		await redisClient.xack(
+			DB_USAGE_LOG_STREAM,
+			DB_USAGE_LOG_CONSUMER_GROUP,
+			...streamIds,
+		);
+		logger.debug("Acknowledged DB usage log entries", {
+			count: streamIds.length,
+		});
+	} catch (error) {
+		logger.error(
+			"Error acknowledging DB usage log entries",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw error;
+	}
+}
+
+export async function claimPendingDbUsageLogEntries(
+	_baseMinIdleTimeMs = 60000,
+	batchSize = 100,
+): Promise<StreamDbUsageLogEntry[]> {
+	try {
+		const entries: StreamDbUsageLogEntry[] = [];
+
+		const pendingInfo = await redisClient.xpending(
+			DB_USAGE_LOG_STREAM,
+			DB_USAGE_LOG_CONSUMER_GROUP,
+			"-",
+			"+",
+			batchSize,
+		);
+
+		if (!pendingInfo || pendingInfo.length === 0) {
+			return entries;
+		}
+
+		const pendingMessages: {
+			messageId: string;
+			consumerName: string;
+			idleTime: number;
+			deliveryCount: number;
+		}[] = [];
+		const exceededRetryMessages: typeof pendingMessages = [];
+
+		for (const info of pendingInfo) {
+			const [messageId, consumerName, idleTime, deliveryCount] = info as [
+				string,
+				string,
+				number,
+				number,
+			];
+			const msgInfo = { messageId, consumerName, idleTime, deliveryCount };
+			if (deliveryCount > MAX_LOG_RETRY_COUNT) {
+				exceededRetryMessages.push(msgInfo);
+			} else if (idleTime >= calculateBackoffDelay(deliveryCount)) {
+				pendingMessages.push(msgInfo);
+			}
+		}
+
+		for (const msgInfo of exceededRetryMessages) {
+			try {
+				const claimed = await redisClient.xclaim(
+					DB_USAGE_LOG_STREAM,
+					DB_USAGE_LOG_CONSUMER_GROUP,
+					DB_USAGE_LOG_CONSUMER_NAME,
+					0,
+					msgInfo.messageId,
+				);
+				if (claimed && claimed.length > 0) {
+					const [messageId, fields] = claimed[0] as [string, string[]];
+					if (fields) {
+						const dataIndex = fields.indexOf("data");
+						if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
+							const data = JSON.parse(
+								fields[dataIndex + 1],
+							) as QueuedDbUsageLogEntry;
+							await moveDbUsageLogToDeadLetterQueue(
+								{
+									...data,
+									streamId: messageId,
+									deliveryCount: msgInfo.deliveryCount,
+								},
+								`Exceeded max retry count of ${String(MAX_LOG_RETRY_COUNT)}`,
+							);
+						}
+					}
+				}
+			} catch (dlqError) {
+				logger.error(
+					"Failed to move DB usage log message to dead letter queue",
+					dlqError instanceof Error ? dlqError : new Error(String(dlqError)),
+				);
+			}
+		}
+
+		if (pendingMessages.length === 0) {
+			return entries;
+		}
+
+		const messagesToClaim = pendingMessages.map((m) => m.messageId);
+		const deliveryCountMap = new Map(
+			pendingMessages.map((m) => [m.messageId, m.deliveryCount]),
+		);
+
+		const claimedMessages = await redisClient.xclaim(
+			DB_USAGE_LOG_STREAM,
+			DB_USAGE_LOG_CONSUMER_GROUP,
+			DB_USAGE_LOG_CONSUMER_NAME,
+			0,
+			...messagesToClaim,
+		);
+
+		if (!claimedMessages || claimedMessages.length === 0) {
+			return entries;
+		}
+
+		for (const message of claimedMessages) {
+			const [messageId, fields] = message as [string, string[]];
+			if (!fields) {
+				continue;
+			}
+			try {
+				const dataIndex = fields.indexOf("data");
+				if (dataIndex !== -1 && dataIndex + 1 < fields.length) {
+					const data = JSON.parse(
+						fields[dataIndex + 1],
+					) as QueuedDbUsageLogEntry;
+					entries.push({
+						...data,
+						streamId: messageId,
+						deliveryCount: deliveryCountMap.get(messageId),
+					});
+				}
+			} catch {
+				logger.error("Failed to parse claimed DB usage log entry from stream", {
+					messageId,
+				});
+			}
+		}
+
+		if (entries.length > 0) {
+			logger.info(
+				"Claimed pending DB usage log entries from failed consumers",
+				{ count: entries.length },
+			);
+		}
+
+		return entries;
+	} catch (error) {
+		logger.error(
+			"Error claiming pending DB usage log entries",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return [];
+	}
+}
+
+export async function getPendingDbUsageLogCount(): Promise<number> {
+	try {
+		const info = await redisClient.xpending(
+			DB_USAGE_LOG_STREAM,
+			DB_USAGE_LOG_CONSUMER_GROUP,
+		);
+		if (Array.isArray(info) && info.length > 0) {
+			return info[0] as number;
+		}
+		return 0;
+	} catch (error) {
+		if (error instanceof Error && error.message.includes("NOGROUP")) {
+			return 0;
+		}
+		logger.error(
+			"Error getting pending DB usage log count",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		return 0;
+	}
+}
+
+export async function moveDbUsageLogToDeadLetterQueue(
+	entry: StreamDbUsageLogEntry,
+	reason: string,
+): Promise<void> {
+	try {
+		await redisClient.xadd(
+			DB_USAGE_LOG_DEAD_LETTER_STREAM,
+			"*",
+			"data",
+			JSON.stringify(entry),
+			"reason",
+			reason,
+			"originalStreamId",
+			entry.streamId,
+			"failedAt",
+			new Date().toISOString(),
+		);
+		await redisClient.xack(
+			DB_USAGE_LOG_STREAM,
+			DB_USAGE_LOG_CONSUMER_GROUP,
+			entry.streamId,
+		);
+		logger.warn("Moved DB usage log entry to dead letter queue", {
+			streamId: entry.streamId,
+			organizationId: entry.organizationId,
+			reason,
+			deliveryCount: entry.deliveryCount,
+		});
+	} catch (error) {
+		logger.error(
+			"Error moving DB usage log entry to dead letter queue",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+		throw error;
+	}
+}
+
 export async function publishToQueue(
 	queue: string,
 	message: unknown,

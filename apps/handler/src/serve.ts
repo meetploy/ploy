@@ -261,16 +261,36 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 }
 `;
 
+// Shared retry helper for all broker-backed runtimes (state, cache, fs)
+const BROKER_RETRY_CODE = `
+export async function fetchWithRetry(url, options, maxRetries) {
+	let lastError;
+	for (let attempt = 0; attempt < maxRetries; attempt++) {
+		if (attempt > 0) {
+			await new Promise(r => setTimeout(r, Math.min(100 * Math.pow(2, attempt - 1), 1000)));
+		}
+		try {
+			return await fetch(url, options);
+		} catch (error) {
+			lastError = error;
+			if (!error?.overloaded) throw error;
+		}
+	}
+	throw lastError;
+}`;
+
 // Cache runtime code - provides get/set/delete via broker
 const CACHE_RUNTIME_CODE = `
+import { fetchWithRetry } from "./broker-retry.js";
+
 export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) {
 	return {
 		async get(key) {
-			const response = await fetch(serviceUrl + "cache/get", {
+			const response = await fetchWithRetry(serviceUrl + "cache/get", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ cacheId, cacheName, organizationId, key }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Cache get failed: " + errorText);
@@ -279,22 +299,22 @@ export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) 
 			return result.value ?? null;
 		},
 		async set(key, value, opts) {
-			const response = await fetch(serviceUrl + "cache/set", {
+			const response = await fetchWithRetry(serviceUrl + "cache/set", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ cacheId, cacheName, organizationId, key, value, ttl: opts.ttl }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Cache set failed: " + errorText);
 			}
 		},
 		async delete(key) {
-			const response = await fetch(serviceUrl + "cache/delete", {
+			const response = await fetchWithRetry(serviceUrl + "cache/delete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ cacheId, cacheName, organizationId, key }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Cache delete failed: " + errorText);
@@ -305,14 +325,16 @@ export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) 
 
 // State runtime code - provides get/set/delete via broker (durable KV, no TTL)
 const STATE_RUNTIME_CODE = `
+import { fetchWithRetry } from "./broker-retry.js";
+
 export function initializeState(stateId, stateName, organizationId, serviceUrl) {
 	return {
 		async get(key) {
-			const response = await fetch(serviceUrl + "state/get", {
+			const response = await fetchWithRetry(serviceUrl + "state/get", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ stateId, stateName, organizationId, key }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("State get failed: " + errorText);
@@ -321,22 +343,22 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 			return result.value ?? null;
 		},
 		async set(key, value) {
-			const response = await fetch(serviceUrl + "state/set", {
+			const response = await fetchWithRetry(serviceUrl + "state/set", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ stateId, stateName, organizationId, key, value }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("State set failed: " + errorText);
 			}
 		},
 		async delete(key) {
-			const response = await fetch(serviceUrl + "state/delete", {
+			const response = await fetchWithRetry(serviceUrl + "state/delete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ stateId, stateName, organizationId, key }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("State delete failed: " + errorText);
@@ -347,14 +369,16 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 
 // File storage runtime code - provides put/get/delete/list via broker
 const FS_RUNTIME_CODE = `
+import { fetchWithRetry } from "./broker-retry.js";
+
 export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) {
 	return {
 		async put(key, value, options) {
-			const response = await fetch(serviceUrl + "fs/put", {
+			const response = await fetchWithRetry(serviceUrl + "fs/put", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ fsId, fsName, organizationId, key, value, contentType: options?.contentType }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("File storage put failed: " + errorText);
@@ -362,11 +386,11 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 			return await response.json();
 		},
 		async get(key) {
-			const response = await fetch(serviceUrl + "fs/get", {
+			const response = await fetchWithRetry(serviceUrl + "fs/get", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ fsId, fsName, organizationId, key }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("File storage get failed: " + errorText);
@@ -376,22 +400,22 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 			return { body: result.body, contentType: result.metadata?.contentType ?? "application/octet-stream", size: result.metadata?.size ?? 0 };
 		},
 		async delete(key) {
-			const response = await fetch(serviceUrl + "fs/delete", {
+			const response = await fetchWithRetry(serviceUrl + "fs/delete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ fsId, fsName, organizationId, key }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("File storage delete failed: " + errorText);
 			}
 		},
 		async list(options) {
-			const response = await fetch(serviceUrl + "fs/list", {
+			const response = await fetchWithRetry(serviceUrl + "fs/list", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ fsId, fsName, organizationId, prefix: options?.prefix, limit: options?.limit }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("File storage list failed: " + errorText);
@@ -1275,6 +1299,11 @@ export default {
 				if (hasQueueBindings) {
 					modules["__ploy_runtime/queue-runtime.js"] = {
 						js: QUEUE_RUNTIME_CODE,
+					};
+				}
+				if (hasCacheBindings || hasStateBindings || hasFsBindings) {
+					modules["__ploy_runtime/broker-retry.js"] = {
+						js: BROKER_RETRY_CODE,
 					};
 				}
 				if (hasCacheBindings) {

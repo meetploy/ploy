@@ -11,7 +11,7 @@
 	},
 	"dependencies": {
 		"@hono/node-server": "^1.14.4",
-		"@meetploy/db": "workspace:*",
+		"@meetploy/cache": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"better-sqlite3": "^12.6.2",
 		"decimal.js": "^10.5.0",
