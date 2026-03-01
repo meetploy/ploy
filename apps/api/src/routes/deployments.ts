@@ -167,6 +167,16 @@ const retryDeploymentRoute = createRoute({
 		params: z.object({
 			deploymentId: z.string(),
 		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						clearCache: z.boolean().optional().default(false),
+					}),
+				},
+			},
+			required: false,
+		},
 	},
 	responses: {
 		200: {
@@ -666,6 +676,8 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 deployments.openapi(retryDeploymentRoute, async (c) => {
 	const user = c.get("user");
 	const { deploymentId } = c.req.valid("param");
+	const body = c.req.valid("json");
+	const clearCache = body?.clearCache ?? false;
 
 	// Get the original deployment
 	const [deployment] = await db.query.deployment.findMany({
@@ -712,6 +724,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 			prNumber: deployment.prNumber,
 			status: DeploymentStatus.PENDING,
 			url: deploymentUrl,
+			clearCache,
 		})
 		.returning();
 

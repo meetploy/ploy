@@ -188,6 +188,7 @@ async function performDeployment(
 		customOutDir,
 		basePath,
 		isMonorepo,
+		clearCache: deployment.clearCache,
 	});
 
 	const buildResult = await buildProject(
@@ -204,6 +205,7 @@ async function performDeployment(
 		installBase,
 		buildCommandInInstallBase,
 		projectId,
+		deployment.clearCache,
 	);
 
 	if (!buildResult.success) {

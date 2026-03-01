@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, GitCommit, Plus, Undo2 } from "lucide-react";
+import { ChevronDown, GitCommit, Plus, RotateCw, Undo2 } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
@@ -26,6 +26,8 @@ export default function DeploymentsPage() {
 	const [rollbackConfirmId, setRollbackConfirmId] = useState<string | null>(
 		null,
 	);
+	const [retryConfirmId, setRetryConfirmId] = useState<string | null>(null);
+	const [retryClearCache, setRetryClearCache] = useState(false);
 	const [selectedBranch, setSelectedBranch] = useState<string>("");
 	const [isCreateDeploymentOpen, setIsCreateDeploymentOpen] = useState(false);
 
@@ -89,9 +91,20 @@ export default function DeploymentsPage() {
 		"/deployments/{deploymentId}/rollback",
 	);
 
-	const handleRetry = async (deploymentId: string, e: React.MouseEvent) => {
+	const handleRetryClick = (deploymentId: string, e: React.MouseEvent) => {
 		e.preventDefault();
 		e.stopPropagation();
+		setRetryClearCache(false);
+		setRetryConfirmId(deploymentId);
+	};
+
+	const handleRetryConfirm = async () => {
+		if (!retryConfirmId) {
+			return;
+		}
+		const deploymentId = retryConfirmId;
+		const clearCache = retryClearCache;
+		setRetryConfirmId(null);
 
 		setRetryingDeployments((prev) => new Set(prev).add(deploymentId));
 
@@ -101,6 +114,9 @@ export default function DeploymentsPage() {
 					path: {
 						deploymentId,
 					},
+				},
+				body: {
+					clearCache,
 				},
 			});
 
@@ -218,6 +234,52 @@ export default function DeploymentsPage() {
 				</div>
 			)}
 
+			{retryConfirmId && (
+				<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+					<GlassContainer
+						rounded="xl"
+						shadow="lg"
+						className="p-6 max-w-md mx-4"
+					>
+						<h2 className="text-lg font-bold mb-2">Confirm Retry</h2>
+						<p className="text-sm text-muted-foreground mb-4">
+							Are you sure you want to retry this deployment?
+						</p>
+						<label className="flex items-center gap-2 mb-5 cursor-pointer select-none text-sm">
+							<input
+								type="checkbox"
+								checked={retryClearCache}
+								onChange={(e) => {
+									setRetryClearCache(e.target.checked);
+								}}
+								className="h-4 w-4 rounded border-border accent-foreground cursor-pointer"
+							/>
+							<span>
+								Clear build cache{" "}
+								<span className="text-muted-foreground">
+									(delete cached node_modules &amp; build artifacts)
+								</span>
+							</span>
+						</label>
+						<div className="flex gap-3 justify-end">
+							<Button
+								variant="outline"
+								size="sm"
+								onClick={() => {
+									setRetryConfirmId(null);
+								}}
+							>
+								Cancel
+							</Button>
+							<Button size="sm" onClick={() => void handleRetryConfirm()}>
+								<RotateCw className="mr-2 h-4 w-4" />
+								Retry
+							</Button>
+						</div>
+					</GlassContainer>
+				</div>
+			)}
+
 			{/* Page Header */}
 			<div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
 				<h1 className="text-2xl font-bold tracking-tight">Deployments</h1>
@@ -296,7 +358,7 @@ export default function DeploymentsPage() {
 								isCurrent={isCurrent}
 								canRetry={canRetry}
 								canRollback={canRollback && !isCurrent}
-								onRetry={handleRetry}
+								onRetry={handleRetryClick}
 								onRollback={(id) => {
 									setRollbackConfirmId(id);
 								}}
