@@ -143,7 +143,10 @@ const listWorkflowExecutionsRoute = createRoute({
 			limit: z.string().optional(),
 			offset: z.string().optional(),
 			/** Duration string: "1h", "24h", "7d", "30d", "30m", or raw seconds */
-			since: z.string().optional(),
+			since: z
+				.string()
+				.regex(/^\d+(s|m|h|d)?$/)
+				.optional(),
 		}),
 	},
 	responses: {

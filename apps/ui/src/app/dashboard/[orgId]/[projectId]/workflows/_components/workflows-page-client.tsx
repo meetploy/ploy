@@ -30,8 +30,9 @@ interface WorkflowsPageClientProps {
 
 const PAGE_SIZE = 20;
 
+// Radix Select does not support empty-string item values — use "all" as the sentinel.
 const STATUS_OPTIONS = [
-	{ value: "", label: "All statuses" },
+	{ value: "all", label: "All statuses" },
 	{ value: "pending", label: "Pending" },
 	{ value: "running", label: "Running" },
 	{ value: "completed", label: "Completed" },
@@ -40,7 +41,7 @@ const STATUS_OPTIONS = [
 ];
 
 const SINCE_OPTIONS = [
-	{ value: "", label: "All time" },
+	{ value: "all", label: "All time" },
 	{ value: "1h", label: "Last hour" },
 	{ value: "24h", label: "Last 24 hours" },
 	{ value: "7d", label: "Last 7 days" },
@@ -58,9 +59,9 @@ export function WorkflowsPageClient({
 		bindings[0]?.workflowId || "",
 	);
 	const [statusFilter, setStatusFilter] = useState<
-		"" | "pending" | "running" | "completed" | "failed" | "cancelled"
-	>("");
-	const [sinceFilter, setSinceFilter] = useState("");
+		"all" | "pending" | "running" | "completed" | "failed" | "cancelled"
+	>("all");
+	const [sinceFilter, setSinceFilter] = useState("all");
 	const [page, setPage] = useState(0);
 
 	const offset = page * PAGE_SIZE;
@@ -78,8 +79,8 @@ export function WorkflowsPageClient({
 				query: {
 					limit: String(PAGE_SIZE),
 					offset: String(offset),
-					...(statusFilter ? { status: statusFilter } : {}),
-					...(sinceFilter ? { since: sinceFilter } : {}),
+					...(statusFilter !== "all" ? { status: statusFilter } : {}),
+					...(sinceFilter !== "all" ? { since: sinceFilter } : {}),
 				},
 			},
 		},
@@ -156,7 +157,7 @@ export function WorkflowsPageClient({
 						onValueChange={(v) => {
 							setStatusFilter(
 								v as
-									| ""
+									| "all"
 									| "pending"
 									| "running"
 									| "completed"

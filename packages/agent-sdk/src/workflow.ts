@@ -54,7 +54,11 @@ export function createAgentWorkflow(config: AgentConfig) {
 					chatId,
 					env,
 					state,
-					execute: async () => "",
+					execute: async () => {
+						throw new Error(
+							"[agent-sdk] ctx.execute is not available in onRunError — tool execution from error hooks is not supported.",
+						);
+					},
 				};
 				try {
 					await config.hooks.onRunError(hookCtx, error);
