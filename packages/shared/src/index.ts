@@ -1,4 +1,4 @@
-export * from "./d1-runtime.js";
+export * from "./db-runtime.js";
 export * from "./error.js";
 export * from "./health-check.js";
 export * from "./trace-event.js";

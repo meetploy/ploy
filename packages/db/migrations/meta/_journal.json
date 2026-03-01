@@ -309,6 +309,13 @@
       "when": 1772019076982,
       "tag": "1772019076_brief_photon",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1772088448220,
+      "tag": "1772088448_yielding_norrin_radd",
+      "breakpoints": true
     }
   ]
 }

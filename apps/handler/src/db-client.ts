@@ -1,19 +1,15 @@
-import type {
-	D1Database,
-	D1PreparedStatement,
-	D1Result,
-} from "@meetploy/types";
+import type { Database, DBPreparedStatement, DBResult } from "@meetploy/types";
 
 export function createDBBinding(
 	databaseId: string,
 	dbServiceUrl = "http://db/",
-): D1Database {
+): Database {
 	// Create plain JavaScript object (not class instance) that can be serialized
-	const db: D1Database = {
-		prepare(query: string): D1PreparedStatement {
+	const db: Database = {
+		prepare(query: string): DBPreparedStatement {
 			let boundParams: unknown[] = [];
 
-			const stmt: D1PreparedStatement = {
+			const stmt: DBPreparedStatement = {
 				bind(...values: unknown[]) {
 					boundParams = values;
 					// Store data for batch operations
@@ -24,7 +20,7 @@ export function createDBBinding(
 					return stmt;
 				},
 
-				async run<T = unknown>(): Promise<D1Result<T>> {
+				async run<T = unknown>(): Promise<DBResult<T>> {
 					const response = await fetch(dbServiceUrl, {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
@@ -41,10 +37,10 @@ export function createDBBinding(
 						throw new Error(`DB query failed: ${errorText}`);
 					}
 
-					return (await response.json()) as D1Result<T>;
+					return (await response.json()) as DBResult<T>;
 				},
 
-				async all<T = unknown>(): Promise<D1Result<T>> {
+				async all<T = unknown>(): Promise<DBResult<T>> {
 					return await stmt.run<T>();
 				},
 
@@ -105,8 +101,8 @@ export function createDBBinding(
 		},
 
 		async batch<T = unknown>(
-			statements: D1PreparedStatement[],
-		): Promise<D1Result<T>[]> {
+			statements: DBPreparedStatement[],
+		): Promise<DBResult<T>[]> {
 			// Extract query and params from each statement
 			const stmts: Array<{ query: string; params?: unknown[] }> = [];
 
@@ -134,10 +130,10 @@ export function createDBBinding(
 				throw new Error(`DB batch failed: ${response.statusText}`);
 			}
 
-			return (await response.json()) as D1Result<T>[];
+			return (await response.json()) as DBResult<T>[];
 		},
 
-		async exec(query: string): Promise<D1Result> {
+		async exec(query: string): Promise<DBResult> {
 			const response = await fetch(dbServiceUrl, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -152,7 +148,7 @@ export function createDBBinding(
 				throw new Error(`DB exec failed: ${response.statusText}`);
 			}
 
-			return (await response.json()) as D1Result;
+			return (await response.json()) as DBResult;
 		},
 	};
 

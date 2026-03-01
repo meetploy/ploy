@@ -172,39 +172,39 @@ CREATE INDEX IF NOT EXISTS idx_timer_executions_name
 
 export interface DatabaseManager {
 	emulatorDb: SqliteDatabase;
-	getD1Database: (bindingName: string) => SqliteDatabase;
+	getDatabase: (bindingName: string) => SqliteDatabase;
 	close: () => void;
 }
 
 export function initializeDatabases(projectDir: string): DatabaseManager {
 	const dataDir = ensureDataDir(projectDir);
-	const d1Databases = new Map<string, SqliteDatabase>();
+	const databases = new Map<string, SqliteDatabase>();
 
 	const emulatorDb = openDatabase(join(dataDir, "emulator.db"));
 	emulatorDb.pragma("journal_mode = WAL");
 	emulatorDb.exec(EMULATOR_SCHEMA);
 
-	function getD1Database(bindingName: string): SqliteDatabase {
-		let db = d1Databases.get(bindingName);
+	function getDatabase(bindingName: string): SqliteDatabase {
+		let db = databases.get(bindingName);
 		if (!db) {
 			db = openDatabase(join(dataDir, "db", `${bindingName}.db`));
 			db.pragma("journal_mode = WAL");
-			d1Databases.set(bindingName, db);
+			databases.set(bindingName, db);
 		}
 		return db;
 	}
 
 	function close(): void {
 		emulatorDb.close();
-		for (const db of d1Databases.values()) {
+		for (const db of databases.values()) {
 			db.close();
 		}
-		d1Databases.clear();
+		databases.clear();
 	}
 
 	return {
 		emulatorDb,
-		getD1Database,
+		getDatabase,
 		close,
 	};
 }

@@ -6,7 +6,7 @@
 	"type": "module",
 	"scripts": {
 		"build": "tsc && resolve-tspaths",
-		"dev": "tsc-watch --onSuccess 'npm run start'",
+		"dev": "DB_STORAGE_DIR=/tmp/ploy-db-storage tsc-watch --onSuccess 'npm run start'",
 		"start": "node --no-warnings --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {

@@ -1,48 +1,48 @@
 /**
- * D1 Database Types
- * These types provide a Ploy-compatible interface for D1-like database operations.
+ * Database Types
+ * These types provide a Ploy-compatible interface for database operations.
  */
 
 /**
- * Result metadata returned from D1 database operations.
+ * Result metadata returned from database operations.
  */
-export interface D1ResultMeta {
+export interface DBResultMeta {
 	duration: number;
 	rows_read: number;
 	rows_written: number;
 }
 
 /**
- * Result object returned from D1 database operations.
+ * Result object returned from database operations.
  */
-export interface D1Result<T = unknown> {
+export interface DBResult<T = unknown> {
 	results: T[];
 	success: boolean;
-	meta: D1ResultMeta;
+	meta: DBResultMeta;
 }
 
 /**
  * A prepared statement that can be bound with values and executed.
  */
-export interface D1PreparedStatement {
+export interface DBPreparedStatement {
 	/**
 	 * Bind values to the prepared statement.
 	 * @param values - Values to bind to the statement placeholders.
 	 * @returns The prepared statement for chaining.
 	 */
-	bind: (...values: unknown[]) => D1PreparedStatement;
+	bind: (...values: unknown[]) => DBPreparedStatement;
 
 	/**
 	 * Execute the statement and return the result with metadata.
 	 * @returns A promise resolving to the result object.
 	 */
-	run: <T = unknown>() => Promise<D1Result<T>>;
+	run: <T = unknown>() => Promise<DBResult<T>>;
 
 	/**
 	 * Execute the statement and return all matching rows.
 	 * @returns A promise resolving to the result object with all rows.
 	 */
-	all: <T = unknown>() => Promise<D1Result<T>>;
+	all: <T = unknown>() => Promise<DBResult<T>>;
 
 	/**
 	 * Execute the statement and return the first matching row.
@@ -61,16 +61,16 @@ export interface D1PreparedStatement {
 }
 
 /**
- * D1 Database interface for SQL database operations.
- * Compatible with Cloudflare D1 and Ploy's database binding.
+ * Database interface for SQL database operations.
+ * Compatible with Ploy's database binding.
  */
-export interface D1Database {
+export interface Database {
 	/**
 	 * Prepare a SQL statement for execution.
 	 * @param query - The SQL query string.
 	 * @returns A prepared statement.
 	 */
-	prepare: (query: string) => D1PreparedStatement;
+	prepare: (query: string) => DBPreparedStatement;
 
 	/**
 	 * Dump the entire database as a binary blob.
@@ -83,7 +83,7 @@ export interface D1Database {
 	 * @param query - The SQL query string to execute.
 	 * @returns A promise resolving to the result.
 	 */
-	exec: (query: string) => Promise<D1Result>;
+	exec: (query: string) => Promise<DBResult>;
 
 	/**
 	 * Execute multiple statements in a batch.
@@ -91,6 +91,6 @@ export interface D1Database {
 	 * @returns A promise resolving to an array of results.
 	 */
 	batch: <T = unknown>(
-		statements: D1PreparedStatement[],
-	) => Promise<D1Result<T>[]>;
+		statements: DBPreparedStatement[],
+	) => Promise<DBResult<T>[]>;
 }

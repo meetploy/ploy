@@ -32,7 +32,12 @@ import {
 	releaseLock,
 	runningDeployments,
 } from "./lock-manager.js";
-import { mapKindToProjectKind } from "./ploy-config.js";
+import {
+	getWorkflowName,
+	getWorkflowStepTimeout,
+	getWorkflowTimeout,
+	mapKindToProjectKind,
+} from "./ploy-config.js";
 import { uploadToS3 } from "./upload.js";
 
 import type { Semaphore } from "./lock-manager.js";
@@ -531,9 +536,13 @@ async function performDeployment(
 				bindings: Object.keys(ployConfig.workflow),
 			});
 
-			for (const [bindingName, workflowName] of Object.entries(
+			for (const [bindingName, workflowValue] of Object.entries(
 				ployConfig.workflow,
 			)) {
+				const workflowName = getWorkflowName(workflowValue);
+				const timeoutS = getWorkflowTimeout(workflowValue) ?? null;
+				const stepTimeoutS = getWorkflowStepTimeout(workflowValue) ?? null;
+
 				// Find or create the workflow in the organization
 				let workflow = await db.query.workflow.findFirst({
 					where: {
@@ -549,6 +558,8 @@ async function performDeployment(
 						.values({
 							name: workflowName,
 							organizationId: project.organizationId,
+							timeoutS,
+							stepTimeoutS,
 						})
 						.returning();
 
@@ -557,7 +568,15 @@ async function performDeployment(
 						workflowId: workflow.id,
 						name: workflowName,
 						organizationId: project.organizationId,
+						timeoutS,
+						stepTimeoutS,
 					});
+				} else {
+					// Sync timeout settings from ploy.yaml on every deploy
+					await db
+						.update(tables.workflow)
+						.set({ timeoutS, stepTimeoutS })
+						.where(eq(tables.workflow.id, workflow.id));
 				}
 
 				// Find or create the binding
@@ -1015,7 +1034,7 @@ async function performDeployment(
 					bindingName: authBindingName,
 				});
 
-				// Initialize auth schema in the D1 database
+				// Initialize auth schema in the database
 				const dbServiceUrl = process.env.DB_URL;
 				if (dbServiceUrl) {
 					try {

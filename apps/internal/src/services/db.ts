@@ -1,7 +1,7 @@
 import { logger } from "@meetploy/logger";
 
 /**
- * Service for interacting with D1 databases via the DB service.
+ * Service for interacting with databases via the DB service.
  */
 
 const DB_URL = process.env.DB_URL ?? "http://localhost:4004";
@@ -42,16 +42,16 @@ async function query<T>(
 
 	if (!response.ok) {
 		const errorText = await response.text();
-		logger.error("D1 query failed", { databaseId, sql, error: errorText });
-		throw new Error(`D1 query failed: ${errorText}`);
+		logger.error("DB query failed", { databaseId, sql, error: errorText });
+		throw new Error(`DB query failed: ${errorText}`);
 	}
 
 	const result = (await response.json()) as DBResult<T> | DBErrorResponse;
 
 	if (!result.success) {
 		const errorMsg = (result as DBErrorResponse).error;
-		logger.error("D1 query error", { databaseId, sql, error: errorMsg });
-		throw new Error(`D1 query error: ${errorMsg}`);
+		logger.error("DB query error", { databaseId, sql, error: errorMsg });
+		throw new Error(`DB query error: ${errorMsg}`);
 	}
 
 	return result.results;
@@ -78,16 +78,16 @@ async function execute(
 
 	if (!response.ok) {
 		const errorText = await response.text();
-		logger.error("D1 execute failed", { databaseId, sql, error: errorText });
-		throw new Error(`D1 execute failed: ${errorText}`);
+		logger.error("DB execute failed", { databaseId, sql, error: errorText });
+		throw new Error(`DB execute failed: ${errorText}`);
 	}
 
 	const result = (await response.json()) as DBResult | DBErrorResponse;
 
 	if (!result.success) {
 		const errorMsg = (result as DBErrorResponse).error;
-		logger.error("D1 execute error", { databaseId, sql, error: errorMsg });
-		throw new Error(`D1 execute error: ${errorMsg}`);
+		logger.error("DB execute error", { databaseId, sql, error: errorMsg });
+		throw new Error(`DB execute error: ${errorMsg}`);
 	}
 }
 
@@ -107,20 +107,20 @@ async function exec(databaseId: string, sql: string): Promise<void> {
 
 	if (!response.ok) {
 		const errorText = await response.text();
-		logger.error("D1 exec failed", { databaseId, error: errorText });
-		throw new Error(`D1 exec failed: ${errorText}`);
+		logger.error("DB exec failed", { databaseId, error: errorText });
+		throw new Error(`DB exec failed: ${errorText}`);
 	}
 
 	const result = (await response.json()) as DBResult | DBErrorResponse;
 
 	if (!result.success) {
 		const errorMsg = (result as DBErrorResponse).error;
-		logger.error("D1 exec error", { databaseId, error: errorMsg });
-		throw new Error(`D1 exec error: ${errorMsg}`);
+		logger.error("DB exec error", { databaseId, error: errorMsg });
+		throw new Error(`DB exec error: ${errorMsg}`);
 	}
 }
 
-export const d1Service = {
+export const dbService = {
 	query,
 	execute,
 	exec,
