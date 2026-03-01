@@ -281,7 +281,7 @@ export async function fetchWithRetry(url, options, maxRetries) {
 
 // Cache runtime code - provides get/set/delete via broker
 const CACHE_RUNTIME_CODE = `
-import { fetchWithRetry } from "./__ploy_runtime/broker-retry.js";
+import { fetchWithRetry } from "./broker-retry.js";
 
 export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) {
 	return {
@@ -325,7 +325,7 @@ export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) 
 
 // State runtime code - provides get/set/delete via broker (durable KV, no TTL)
 const STATE_RUNTIME_CODE = `
-import { fetchWithRetry } from "./__ploy_runtime/broker-retry.js";
+import { fetchWithRetry } from "./broker-retry.js";
 
 export function initializeState(stateId, stateName, organizationId, serviceUrl) {
 	return {
@@ -369,7 +369,7 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 
 // File storage runtime code - provides put/get/delete/list via broker
 const FS_RUNTIME_CODE = `
-import { fetchWithRetry } from "./__ploy_runtime/broker-retry.js";
+import { fetchWithRetry } from "./broker-retry.js";
 
 export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) {
 	return {
