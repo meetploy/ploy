@@ -261,7 +261,7 @@ COPY --from=handler-prep /app/handler-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 EXPOSE 8080
-CMD sh -c 'resolve() { u="${1#http://}"; u="${u#https://}"; h="${u%%:*}"; p="${u##*:}"; ip=$(getent ahostsv4 "$h" | head -n1 | awk "{print \$1}"); echo "$ip:$p"; }; INTERNAL_ADDR=$(resolve "$INTERNAL_URL") && DB_ADDR=$(resolve "$DB_URL") && BROKER_ADDR=$(resolve "$BROKER_URL") && echo "Resolved internal=$INTERNAL_ADDR db=$DB_ADDR broker=$BROKER_ADDR" && node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=${INTERNAL_ADDR} --external-addr s3=${S3_URL:-localhost:9000} --external-addr db=${DB_ADDR} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080} --external-addr broker=${BROKER_ADDR}'
+CMD sh -c 'strip() { u="${1#http://}"; u="${u#https://}"; echo "$u"; }; INTERNAL_ADDR=$(strip "$INTERNAL_URL") && DB_ADDR=$(strip "$DB_URL") && BROKER_ADDR=$(strip "$BROKER_URL") && echo "Using internal=$INTERNAL_ADDR db=$DB_ADDR broker=$BROKER_ADDR" && node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=${INTERNAL_ADDR} --external-addr s3=${S3_URL:-localhost:9000} --external-addr db=${DB_ADDR} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080} --external-addr broker=${BROKER_ADDR}'
 
 # Internal preparation stage
 FROM internal-builder AS internal-prep
