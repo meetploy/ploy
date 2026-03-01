@@ -223,9 +223,15 @@ export async function fetchQueueMessages(
 export async function fetchWorkflowExecutions(
 	bindingName: string,
 	limit: number = 20,
-): Promise<{ executions: WorkflowExecution[] }> {
-	return request<{ executions: WorkflowExecution[] }>(
-		`/api/workflow/${bindingName}/executions?limit=${limit}`,
+	offset: number = 0,
+	status?: string,
+	since?: string,
+): Promise<{ executions: WorkflowExecution[]; total: number; limit: number; offset: number }> {
+	const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+	if (status) params.set("status", status);
+	if (since) params.set("since", since);
+	return request<{ executions: WorkflowExecution[]; total: number; limit: number; offset: number }>(
+		`/api/workflow/${bindingName}/executions?${params.toString()}`,
 	);
 }
 

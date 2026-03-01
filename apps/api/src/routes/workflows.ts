@@ -142,6 +142,8 @@ const listWorkflowExecutionsRoute = createRoute({
 				.optional(),
 			limit: z.string().optional(),
 			offset: z.string().optional(),
+			/** Duration string: "1h", "24h", "7d", "30d", "30m", or raw seconds */
+			since: z.string().optional(),
 		}),
 	},
 	responses: {
@@ -201,10 +203,32 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 	}
 
 	const { id, workflowId } = c.req.param();
-	const { status, limit: limitStr, offset: offsetStr } = c.req.valid("query");
+	const {
+		status,
+		limit: limitStr,
+		offset: offsetStr,
+		since,
+	} = c.req.valid("query");
 
 	const limit = Math.min(Math.max(1, parseInt(limitStr ?? "50", 10)), 100);
 	const offset = Math.max(0, parseInt(offsetStr ?? "0", 10));
+
+	// Resolve `since` to a Date threshold
+	let sinceDate: Date | null = null;
+	if (since) {
+		const match = since.match(/^(\d+)(s|m|h|d)?$/);
+		if (match) {
+			const val = parseInt(match[1], 10);
+			const unit = match[2] ?? "s";
+			const multipliers: Record<string, number> = {
+				s: 1000,
+				m: 60_000,
+				h: 3_600_000,
+				d: 86_400_000,
+			};
+			sinceDate = new Date(Date.now() - val * (multipliers[unit] ?? 1000));
+		}
+	}
 
 	await verifyProjectAccess(user.id, id);
 
@@ -234,12 +258,17 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 	const whereClause: {
 		workflowId: string;
 		status?: { eq: WorkflowExecutionStatus };
+		createdAt?: { gte: Date };
 	} = {
 		workflowId,
 	};
 
 	if (status && statusMap[status]) {
 		whereClause.status = { eq: statusMap[status] };
+	}
+
+	if (sinceDate) {
+		whereClause.createdAt = { gte: sinceDate };
 	}
 
 	// Get executions with step counts

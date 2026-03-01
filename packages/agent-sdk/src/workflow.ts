@@ -40,248 +40,279 @@ export function createAgentWorkflow(config: AgentConfig) {
 	return async function agentRun(
 		ctx: WorkflowContext<PloyEnv, AgentRunInput>,
 	): Promise<void> {
-		const { input, env, step } = ctx;
-		const { userId, chatId, platform, text } = input;
-
-		const state = createStateManager(env.STATE);
-		const maxSteps = config.maxSteps ?? 30;
-		const model = config.model ?? "auto";
-
-		// Step 1: Load or create workspace, append user message
-		const workspace = await step.run("load_workspace", async () => {
-			const ws =
-				(await loadWorkspace(state, userId)) ??
-				createDefaultWorkspace(userId, chatId, platform);
-			ws.chatId = chatId;
-			ws.platform = platform;
-
-			// Append user message
-			ws.messages.push({ role: "user", content: text });
-
-			// Trim conversation to last 50 messages to prevent unbounded growth
-			if (ws.messages.length > 50) {
-				ws.messages = ws.messages.slice(-50);
+		// Wrap the entire workflow so onRunError fires on any unhandled failure
+		try {
+			await runAgentWorkflow(config, ctx);
+		} catch (err) {
+			const error = err instanceof Error ? err : new Error(String(err));
+			if (config.hooks?.onRunError) {
+				const { env } = ctx;
+				const { userId, chatId } = ctx.input;
+				const state = createStateManager(env.STATE);
+				const hookCtx: HookContext = {
+					userId,
+					chatId,
+					env,
+					state,
+					execute: async () => "",
+				};
+				try {
+					await config.hooks.onRunError(hookCtx, error);
+				} catch (hookErr) {
+					// eslint-disable-next-line no-console
+					console.error("[agent-sdk] onRunError hook threw:", hookErr);
+				}
 			}
+			throw error;
+		}
+	};
+}
 
-			await saveWorkspace(state, ws);
-			return ws;
-		});
+/**
+ * Core agent workflow logic — extracted so the outer wrapper can catch errors cleanly.
+ */
+async function runAgentWorkflow(
+	config: AgentConfig,
+	ctx: WorkflowContext<PloyEnv, AgentRunInput>,
+): Promise<void> {
+	const { input, env, step } = ctx;
+	const { userId, chatId, platform, text } = input;
 
-		// Step 2: Build system prompt with memory
-		const systemPrompt = await step.run("build_prompt", async () => {
-			const base = await resolveSystemPrompt(config, userId);
-			const memoryBlock = buildMemoryBlock(workspace);
-			return base + memoryBlock;
-		});
+	const state = createStateManager(env.STATE);
+	const maxSteps = config.maxSteps ?? 30;
+	const model = config.model ?? "auto";
 
-		// Build a shared InternalToolContext (workspace is mutated in place)
-		let currentWorkspace = workspace;
+	// Step 1: Load or create workspace, append user message
+	const workspace = await step.run("load_workspace", async () => {
+		const ws =
+			(await loadWorkspace(state, userId)) ??
+			createDefaultWorkspace(userId, chatId, platform);
+		ws.chatId = chatId;
+		ws.platform = platform;
 
-		function buildInternalCtx(): InternalToolContext {
-			return {
-				workspace: currentWorkspace,
-				state,
-				messenger: createNoopMessenger(),
-				hooks: config.hooks,
-				env,
-				customTools: config.tools ?? [],
-			};
+		// Append user message
+		ws.messages.push({ role: "user", content: text });
+
+		// Trim conversation to last 50 messages to prevent unbounded growth
+		if (ws.messages.length > 50) {
+			ws.messages = ws.messages.slice(-50);
 		}
 
-		function buildHookContext(): HookContext {
-			const internalCtx = buildInternalCtx();
-			return {
-				userId,
-				chatId: currentWorkspace.chatId,
-				env,
-				state,
-				execute: async (name: string, args: Record<string, unknown>) => {
-					const result = await executeTool(name, args, internalCtx);
-					return result.output;
-				},
-			};
-		}
+		await saveWorkspace(state, ws);
+		return ws;
+	});
 
-		// Step 3: Tick loop — call AI, execute tools, repeat
-		let stepCount = 0;
+	// Step 2: Build system prompt with memory
+	const systemPrompt = await step.run("build_prompt", async () => {
+		const base = await resolveSystemPrompt(config, userId);
+		const memoryBlock = buildMemoryBlock(workspace);
+		return base + memoryBlock;
+	});
 
-		while (stepCount < maxSteps) {
-			stepCount++;
+	// Build a shared InternalToolContext (workspace is mutated in place)
+	let currentWorkspace = workspace;
 
-			const features = config.features ?? {};
-			const tools = buildOpenAITools(
-				config,
-				features,
-				currentWorkspace.mcpServers,
-			);
+	function buildInternalCtx(): InternalToolContext {
+		return {
+			workspace: currentWorkspace,
+			state,
+			messenger: createNoopMessenger(),
+			hooks: config.hooks,
+			env,
+			customTools: config.tools ?? [],
+		};
+	}
 
-			// Call the AI
-			const aiResponse = await step.run(
-				`ai_call_${String(stepCount)}`,
-				async () => {
-					const messages: ChatMessage[] = [
-						{ role: "system", content: systemPrompt },
-						...currentWorkspace.messages,
-					];
+	function buildHookContext(): HookContext {
+		const internalCtx = buildInternalCtx();
+		return {
+			userId,
+			chatId: currentWorkspace.chatId,
+			env,
+			state,
+			execute: async (name: string, args: Record<string, unknown>) => {
+				const result = await executeTool(name, args, internalCtx);
+				return result.output;
+			},
+		};
+	}
 
-					const response = await fetch(`${env.AI_URL}/chat/completions`, {
-						method: "POST",
-						headers: {
-							"Content-Type": "application/json",
-							Authorization: `Bearer ${env.AI_TOKEN}`,
-						},
-						body: JSON.stringify({
-							model,
-							messages,
-							tools: tools.length > 0 ? tools : undefined,
-						}),
-					});
+	// Step 3: Tick loop — call AI, execute tools, repeat
+	let stepCount = 0;
 
-					if (!response.ok) {
-						const errorText = await response.text();
-						throw new Error(
-							`AI call failed: ${String(response.status)} ${errorText}`,
-						);
-					}
+	while (stepCount < maxSteps) {
+		stepCount++;
 
-					return (await response.json()) as {
-						choices: Array<{
-							message: {
-								role: string;
-								content: string | null;
-								tool_calls?: ToolCall[];
-							};
-							finish_reason: string;
-						}>;
-					};
-				},
-			);
+		const features = config.features ?? {};
+		const tools = buildOpenAITools(
+			config,
+			features,
+			currentWorkspace.mcpServers,
+		);
 
-			const choice = aiResponse.choices[0] as
-				| {
+		// Call the AI
+		const aiResponse = await step.run(
+			`ai_call_${String(stepCount)}`,
+			async () => {
+				const messages: ChatMessage[] = [
+					{ role: "system", content: systemPrompt },
+					...currentWorkspace.messages,
+				];
+
+				const response = await fetch(`${env.AI_URL}/chat/completions`, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Authorization: `Bearer ${env.AI_TOKEN}`,
+					},
+					body: JSON.stringify({
+						model,
+						messages,
+						tools: tools.length > 0 ? tools : undefined,
+					}),
+				});
+
+				if (!response.ok) {
+					const errorText = await response.text();
+					throw new Error(
+						`AI call failed: ${String(response.status)} ${errorText}`,
+					);
+				}
+
+				return (await response.json()) as {
+					choices: Array<{
 						message: {
 							role: string;
 							content: string | null;
 							tool_calls?: ToolCall[];
 						};
 						finish_reason: string;
-				  }
-				| undefined;
-			if (!choice) {
-				throw new Error("No response from AI");
+					}>;
+				};
+			},
+		);
+
+		const choice = aiResponse.choices[0] as
+			| {
+					message: {
+						role: string;
+						content: string | null;
+						tool_calls?: ToolCall[];
+					};
+					finish_reason: string;
+			  }
+			| undefined;
+		if (!choice) {
+			throw new Error("No response from AI");
+		}
+
+		const assistantMessage: ChatMessage = {
+			role: "assistant",
+			content: choice.message.content,
+			tool_calls: choice.message.tool_calls,
+		};
+
+		currentWorkspace.messages.push(assistantMessage);
+
+		// If no tool calls, we're done — this is the final response
+		if (!choice.message.tool_calls || choice.message.tool_calls.length === 0) {
+			await step.run(`save_final_${String(stepCount)}`, async () => {
+				currentWorkspace.activeRunId = null;
+				await saveWorkspace(state, currentWorkspace);
+			});
+
+			// Send the response to the user
+			if (choice.message.content) {
+				await step.run(`send_response_${String(stepCount)}`, async () => {
+					await state.set(
+						`agent:response:${userId}:${currentWorkspace.chatId}`,
+						choice.message.content ?? "",
+					);
+				});
 			}
 
-			const assistantMessage: ChatMessage = {
-				role: "assistant",
-				content: choice.message.content,
-				tool_calls: choice.message.tool_calls,
-			};
+			if (config.hooks?.onRunComplete && choice.message.content) {
+				await config.hooks.onRunComplete(
+					buildHookContext(),
+					choice.message.content,
+				);
+			}
 
-			currentWorkspace.messages.push(assistantMessage);
+			break;
+		}
 
-			// If no tool calls, we're done — this is the final response
-			if (
-				!choice.message.tool_calls ||
-				choice.message.tool_calls.length === 0
-			) {
-				await step.run(`save_final_${String(stepCount)}`, async () => {
-					currentWorkspace.activeRunId = null;
-					await saveWorkspace(state, currentWorkspace);
-				});
+		// Execute tool calls
+		const toolCalls = choice.message.tool_calls;
+		const toolResults = await step.run(
+			`tools_${String(stepCount)}`,
+			async () => {
+				const results: ChatMessage[] = [];
 
-				// Send the response to the user
-				if (choice.message.content) {
-					await step.run(`send_response_${String(stepCount)}`, async () => {
-						await state.set(
-							`agent:response:${userId}:${currentWorkspace.chatId}`,
-							choice.message.content ?? "",
-						);
+				for (const toolCall of toolCalls) {
+					let parsedArgs: Record<string, unknown>;
+					try {
+						parsedArgs = JSON.parse(toolCall.function.arguments) as Record<
+							string,
+							unknown
+						>;
+					} catch {
+						parsedArgs = {};
+					}
+
+					const { output, workspace: updatedWorkspace } = await executeTool(
+						toolCall.function.name,
+						parsedArgs,
+						buildInternalCtx(),
+					);
+
+					currentWorkspace = updatedWorkspace;
+
+					results.push({
+						role: "tool",
+						content: output,
+						tool_call_id: toolCall.id,
 					});
 				}
 
-				if (config.hooks?.onRunComplete && choice.message.content) {
-					await config.hooks.onRunComplete(
-						buildHookContext(),
-						choice.message.content,
-					);
-				}
+				return results;
+			},
+		);
 
-				break;
-			}
-
-			// Execute tool calls
-			const toolCalls = choice.message.tool_calls;
-			const toolResults = await step.run(
-				`tools_${String(stepCount)}`,
-				async () => {
-					const results: ChatMessage[] = [];
-
-					for (const toolCall of toolCalls) {
-						let parsedArgs: Record<string, unknown>;
-						try {
-							parsedArgs = JSON.parse(toolCall.function.arguments) as Record<
-								string,
-								unknown
-							>;
-						} catch {
-							parsedArgs = {};
-						}
-
-						const { output, workspace: updatedWorkspace } = await executeTool(
-							toolCall.function.name,
-							parsedArgs,
-							buildInternalCtx(),
-						);
-
-						currentWorkspace = updatedWorkspace;
-
-						results.push({
-							role: "tool",
-							content: output,
-							tool_call_id: toolCall.id,
-						});
-					}
-
-					return results;
-				},
-			);
-
-			// Append tool results to conversation
-			for (const result of toolResults) {
-				currentWorkspace.messages.push(result);
-			}
-
-			await step.run(`save_step_${String(stepCount)}`, async () => {
-				await saveWorkspace(state, currentWorkspace);
-			});
+		// Append tool results to conversation
+		for (const result of toolResults) {
+			currentWorkspace.messages.push(result);
 		}
 
-		// Step 4: Check queue for pending messages
-		await step.run("check_queue", async () => {
-			const ws = await loadWorkspace(state, userId);
-			if (!ws) {
-				return;
-			}
-
-			if (ws.queue.length > 0) {
-				const queued = ws.queue[0];
-				ws.queue.splice(0, 1);
-				ws.activeRunId = `run_${String(Date.now())}`;
-				await saveWorkspace(state, ws);
-
-				// Trigger a new workflow for the queued message
-				await env.AGENT_WORKFLOW.trigger({
-					userId,
-					chatId: ws.chatId,
-					platform: ws.platform,
-					text: queued.text,
-				});
-			} else {
-				ws.activeRunId = null;
-				await saveWorkspace(state, ws);
-			}
+		await step.run(`save_step_${String(stepCount)}`, async () => {
+			await saveWorkspace(state, currentWorkspace);
 		});
-	};
+	}
+
+	// Step 4: Check queue for pending messages
+	await step.run("check_queue", async () => {
+		const ws = await loadWorkspace(state, userId);
+		if (!ws) {
+			return;
+		}
+
+		if (ws.queue.length > 0) {
+			const queued = ws.queue[0];
+			ws.queue.splice(0, 1);
+			ws.activeRunId = `run_${String(Date.now())}`;
+			await saveWorkspace(state, ws);
+
+			// Trigger a new workflow for the queued message
+			await env.AGENT_WORKFLOW.trigger({
+				userId,
+				chatId: ws.chatId,
+				platform: ws.platform,
+				text: queued.text,
+			});
+		} else {
+			ws.activeRunId = null;
+			await saveWorkspace(state, ws);
+		}
+	});
 }
 
 /**

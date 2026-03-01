@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { getWorkflowName } from "@/config/ploy-config.js";
+
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
 import type { Hono } from "hono";
@@ -756,16 +758,70 @@ export function createDashboardRoutes(
 	app.get("/api/workflow/:binding/executions", (c) => {
 		const binding = c.req.param("binding");
 		const workflowConfig = config.workflow?.[binding];
-		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+		const limit = Math.min(
+			Math.max(1, parseInt(c.req.query("limit") ?? "20", 10)),
+			100,
+		);
+		const offset = Math.max(0, parseInt(c.req.query("offset") ?? "0", 10));
+		const statusFilter = c.req.query("status")?.toLowerCase() ?? null;
+		// since: duration string "1h", "24h", "7d", "30m" etc. or raw seconds
+		const sinceRaw = c.req.query("since") ?? null;
 
 		if (!workflowConfig) {
 			return c.json({ error: "Workflow not found" }, 404);
 		}
 
+		const validStatuses = new Set([
+			"pending",
+			"running",
+			"completed",
+			"failed",
+			"cancelled",
+		]);
+
 		try {
 			const db = dbManager.emulatorDb;
-			// workflowConfig is the workflow name string directly (Record<string, string>)
-			const workflowName = workflowConfig;
+			const workflowName = getWorkflowName(workflowConfig);
+
+			// Resolve the `since` param to a unix timestamp (seconds)
+			let sinceTs: number | null = null;
+			if (sinceRaw) {
+				const match = sinceRaw.match(/^(\d+)(s|m|h|d)?$/);
+				if (match) {
+					const val = parseInt(match[1], 10);
+					const unit = match[2] ?? "s";
+					const multipliers: Record<string, number> = {
+						s: 1,
+						m: 60,
+						h: 3600,
+						d: 86400,
+					};
+					sinceTs =
+						Math.floor(Date.now() / 1000) - val * (multipliers[unit] ?? 1);
+				}
+			}
+
+			// Build WHERE clause dynamically
+			const conditions: string[] = ["e.workflow_name = ?"];
+			const queryArgs: (string | number)[] = [workflowName];
+
+			if (statusFilter && validStatuses.has(statusFilter)) {
+				conditions.push("e.status = ?");
+				queryArgs.push(statusFilter);
+			}
+
+			if (sinceTs !== null) {
+				conditions.push("e.created_at >= ?");
+				queryArgs.push(sinceTs);
+			}
+
+			const where = conditions.join(" AND ");
+
+			const countRow = db
+				.prepare(
+					`SELECT COUNT(*) as count FROM workflow_executions e WHERE ${where}`,
+				)
+				.get(...queryArgs) as { count: number };
 
 			const executions = db
 				.prepare(
@@ -780,11 +836,11 @@ export function createDashboardRoutes(
 						(SELECT COUNT(*) FROM workflow_steps WHERE execution_id = e.id) as steps_count,
 						(SELECT COUNT(*) FROM workflow_steps WHERE execution_id = e.id AND status = 'completed') as steps_completed
 					 FROM workflow_executions e
-					 WHERE e.workflow_name = ?
+					 WHERE ${where}
 					 ORDER BY e.created_at DESC
-					 LIMIT ?`,
+					 LIMIT ? OFFSET ?`,
 				)
-				.all(workflowName, limit) as Array<{
+				.all(...queryArgs, limit, offset) as Array<{
 				id: string;
 				workflow_name: string;
 				status: string;
@@ -815,6 +871,9 @@ export function createDashboardRoutes(
 					errorMessage: e.error,
 					createdAt: new Date(e.created_at * 1000).toISOString(),
 				})),
+				total: countRow.count,
+				limit,
+				offset,
 			});
 		} catch (err) {
 			return c.json(

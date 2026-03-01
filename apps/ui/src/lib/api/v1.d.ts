@@ -3391,6 +3391,8 @@ export interface paths {
                     status?: "pending" | "running" | "completed" | "failed" | "cancelled";
                     limit?: string;
                     offset?: string;
+                    /** Duration string: "1h", "24h", "7d", "30d", "30m", or raw seconds */
+                    since?: string;
                 };
                 header?: never;
                 path: {
@@ -5746,6 +5748,8 @@ export interface paths {
                     status?: "pending" | "running" | "completed" | "failed" | "cancelled";
                     limit?: string;
                     offset?: string;
+                    /** Duration string: "1h", "24h", "7d", "30d", "30m", or raw seconds */
+                    since?: string;
                 };
                 header?: never;
                 path: {
