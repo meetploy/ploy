@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
@@ -1375,12 +1377,19 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			return;
 		}
 
-		// Acquire branch-based lock to ensure sequential processing per branch
-		branchLockKey = `deployment:branch:${deployment.project.id}:${deployment.branch}`;
+		// Acquire branch-based lock to ensure sequential processing per branch.
+		// When clearCache is requested we use a project-scoped key instead of a
+		// branch-scoped key so that builds on ALL branches of the project are
+		// serialised, preventing a concurrent branch build from reading the shared
+		// build directory while we are deleting it.
+		branchLockKey = deployment.clearCache
+			? `deployment:project:${deployment.project.id}`
+			: `deployment:branch:${deployment.project.id}:${deployment.branch}`;
 		logger.info("Attempting to acquire branch lock", {
 			branchLockKey,
 			branch: deployment.branch,
 			projectId: deployment.project.id,
+			clearCache: deployment.clearCache,
 		});
 
 		// Wait for branch lock to become available with exponential backoff
@@ -1398,6 +1407,35 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				if (runningDeployment) {
 					runningDeployment.branchLockKey = branchLockKey;
 				}
+
+				// Clear the shared project build directory now that the lock is held.
+				// Doing this here (rather than inside buildProject) ensures no other
+				// branch build can be using the directory at the same time.
+				if (deployment.clearCache) {
+					const buildDir = process.env.BUILD_DIR ?? "/tmp/build";
+					const isDynamic =
+						deployment.project.kind === ProjectKind.DYNAMIC ||
+						(deployment.project.kind as string) === "dynamic";
+					const dirName = `ploy-${isDynamic ? "dynamic" : "static"}-${deployment.project.id}`;
+					const tempDir = join(buildDir, dirName);
+					try {
+						await rm(tempDir, { recursive: true, force: true });
+						logger.info("Cleared build cache directory", { tempDir });
+						addLogEntry(
+							deploymentId,
+							BuildLogLevel.INFO,
+							"Build cache cleared. Starting fresh build...",
+						);
+					} catch (clearError) {
+						logger.warn(
+							"Failed to clear build cache directory",
+							clearError instanceof Error
+								? clearError
+								: new Error(String(clearError)),
+						);
+					}
+				}
+
 				break;
 			}
 
