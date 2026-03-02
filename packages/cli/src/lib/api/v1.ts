@@ -5813,6 +5813,7 @@ export interface paths {
 					status?: "pending" | "running" | "completed" | "failed" | "cancelled";
 					limit?: string;
 					offset?: string;
+					since?: string;
 				};
 				header?: never;
 				path: {

@@ -117,8 +117,28 @@ export function buildWorkflowHandlers<TEnv>(
 				},
 			};
 
-			// Execute handler
-			const result = await handler(enhancedCtx);
+			// Execute handler, calling onError on failure before re-throwing
+			let result: unknown;
+			try {
+				result = await handler(enhancedCtx);
+			} catch (err) {
+				const error = err instanceof Error ? err : new Error(String(err));
+				if (config.onError) {
+					try {
+						await config.onError(
+							error,
+							enhancedCtx as EnhancedWorkflowContext<unknown, unknown>,
+						);
+					} catch (hookErr) {
+						// eslint-disable-next-line no-console
+						console.error(
+							`[Workflow:${name}:${executionId.slice(0, 8)}] onError hook threw:`,
+							hookErr,
+						);
+					}
+				}
+				throw error;
+			}
 
 			// Validate output
 			const outputResult = config.output.safeParse(result);
