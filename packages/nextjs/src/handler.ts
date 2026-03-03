@@ -34,11 +34,21 @@ interface PloyHandlers {
 	) => Promise<void>;
 	workflows?: Record<
 		string,
-		(context: {
-			input: unknown;
-			step: WorkflowStep;
-			env: PloyEnv;
-		}) => Promise<unknown>
+		{
+			handler: (context: {
+				input: unknown;
+				step: WorkflowStep;
+				env: PloyEnv;
+			}) => Promise<unknown>;
+			onError?: (
+				error: Error,
+				context: {
+					input: unknown;
+					step: WorkflowStep;
+					env: PloyEnv;
+				},
+			) => Promise<void>;
+		}
 	>;
 }
 
@@ -183,6 +193,9 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 async function handleWorkflowExecution(request: Request): Promise<Response> {
 	const apiUrl = process.env.PLOY_MOCK_SERVER_URL ?? "http://localhost:4003";
 	let executionId: string | null = null;
+	let workflowName: string | null = null;
+	let input: unknown = {};
+	let step: WorkflowStep | null = null;
 
 	const handlers = await getHandlers();
 	if (!handlers?.workflows) {
@@ -193,7 +206,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 	}
 
 	try {
-		const workflowName = request.headers.get("X-Ploy-Workflow-Name");
+		workflowName = request.headers.get("X-Ploy-Workflow-Name");
 		executionId = request.headers.get("X-Ploy-Execution-Id");
 
 		if (!workflowName || !executionId) {
@@ -203,7 +216,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			);
 		}
 
-		const input: unknown = await request.json();
+		input = await request.json();
 
 		// eslint-disable-next-line no-console
 		console.log("[Ploy Handler] Starting workflow:", {
@@ -230,7 +243,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 		const execId = executionId;
 		let stepIndex = 0;
 
-		const step: WorkflowStep = {
+		step = {
 			async run<T>(
 				stepName: string,
 				fn: () => T | Promise<T>,
@@ -344,12 +357,13 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			},
 		};
 
-		const workflowFn = handlers.workflows[workflowName];
-		const output = await workflowFn({
-			input,
-			step,
-			env: env,
-		});
+		const workflowEntry = handlers.workflows[workflowName];
+		const workflowFn = workflowEntry?.handler;
+		if (typeof workflowFn !== "function") {
+			throw new Error(`Invalid workflow definition for: ${workflowName}`);
+		}
+		const context = { input, step, env };
+		const output = await workflowFn(context);
 
 		// Mark workflow as complete
 		await fetch(`${apiUrl}/workflow/complete`, {
@@ -365,6 +379,34 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 	} catch (error) {
 		// eslint-disable-next-line no-console
 		console.error("[Ploy Handler] Workflow error:", error);
+
+		// Call onError hook if defined
+		if (workflowName && workflowName in handlers.workflows) {
+			const catchEntry = handlers.workflows[workflowName];
+			const catchOnError = catchEntry?.onError;
+			if (catchOnError) {
+				try {
+					const err = error instanceof Error ? error : new Error(String(error));
+					const { env: catchEnv } = getPloyContext();
+					const errorStep: WorkflowStep = step ?? {
+						run: () => {
+							throw new Error("Cannot run steps in onError handler");
+						},
+						sleep: () => {
+							throw new Error("Cannot sleep in onError handler");
+						},
+					};
+					await catchOnError(err, {
+						input,
+						step: errorStep,
+						env: catchEnv,
+					});
+				} catch (onErrorError) {
+					// eslint-disable-next-line no-console
+					console.error("[Ploy Handler] onError handler failed:", onErrorError);
+				}
+			}
+		}
 
 		if (executionId) {
 			await fetch(`${apiUrl}/workflow/fail`, {

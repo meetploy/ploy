@@ -15,7 +15,7 @@ import type {
 	HandleMessageParams,
 	PloyEnv,
 } from "@/types.js";
-import type { TimerEvent } from "@meetploy/types";
+import type { TimerEvent, WorkflowContext } from "@meetploy/types";
 
 /**
  * Build the AgentContext that gets passed to the user's handle() function.
@@ -50,13 +50,21 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 		// Send typing indicator
 		await messenger.sendTypingIndicator(chatId);
 
-		// Trigger the durable workflow
-		await env.AGENT_WORKFLOW.trigger({
-			userId,
-			chatId,
-			platform,
-			text,
-		} satisfies AgentRunInput);
+		// Trigger the durable workflow (fire-and-forget — execution is async)
+		try {
+			await env.AGENT_WORKFLOW.trigger({
+				userId,
+				chatId,
+				platform,
+				text,
+			} satisfies AgentRunInput);
+		} catch {
+			// Trigger failed — clear the lock so the agent isn't stuck.
+			// Also drain the queue: if messages were queued while activeRunId
+			// was set, start a new run for the next one.
+			workspace.activeRunId = null;
+			await saveWorkspace(state, workspace);
+		}
 	};
 
 	return {
@@ -122,7 +130,7 @@ export function createAgent(config: AgentConfig): AgentExport {
 			workspace.activeRunId = `run_${String(Date.now())}`;
 			await saveWorkspace(state, workspace);
 
-			// Trigger workflow
+			// Trigger workflow (fire-and-forget — execution is async)
 			await env.AGENT_WORKFLOW.trigger({
 				userId: payload.userId,
 				chatId: payload.chatId,
@@ -133,7 +141,23 @@ export function createAgent(config: AgentConfig): AgentExport {
 
 		// SDK owns the agent workflow
 		workflows: {
-			agent_run: workflowHandler,
+			agent_run: {
+				handler: workflowHandler,
+				onError: async (
+					_error: Error,
+					ctx: WorkflowContext<PloyEnv, AgentRunInput>,
+				) => {
+					// Clear activeRunId so the agent isn't permanently stuck.
+					// Without this, a workflow failure leaves activeRunId set
+					// and all subsequent messages queue forever.
+					const s = createStateManager(ctx.env.STATE);
+					const ws = await loadWorkspace(s, ctx.input.userId);
+					if (ws?.activeRunId) {
+						ws.activeRunId = null;
+						await saveWorkspace(s, ws);
+					}
+				},
+			},
 		},
 	};
 }

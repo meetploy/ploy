@@ -128,104 +128,112 @@ export default {
   },
 
   workflows: {
-    async order_processing({
-      input,
-      step,
-      log,
-    }: WorkflowContext<PloyEnv, OrderInput>): Promise<OrderResult> {
-      log("Starting order processing", { orderId: input.orderId });
+    order_processing: {
+      handler: async ({
+        input,
+        step,
+        log,
+      }: WorkflowContext<PloyEnv, OrderInput>): Promise<OrderResult> => {
+        log("Starting order processing", { orderId: input.orderId });
 
-      // Step 1: Validate order
-      const validation = await step.run("validate", async () => {
-        if (!input.orderId) throw new Error("Missing orderId");
-        if (!input.items?.length) throw new Error("Empty order");
-        if (input.amount <= 0) throw new Error("Invalid amount");
-
-        return {
-          valid: true,
-          orderId: input.orderId,
-          itemCount: input.items.length,
-        };
-      });
-
-      log("Order validated", validation);
-
-      // Step 2: Check inventory
-      const inventory = await step.run("check-inventory", async () => {
-        // Simulate inventory check
-        const available = input.items.every(() => Math.random() > 0.1);
-        if (!available) throw new Error("Some items out of stock");
-
-        return { available: true, reservedAt: Date.now() };
-      });
-
-      // Step 3: Process payment with retries
-      let payment: { status: string; paymentId: string } | undefined;
-
-      for (let attempt = 0; attempt < 3; attempt++) {
-        payment = await step.run(`payment-attempt-${attempt}`, async () => {
-          // Simulate payment processing
-          const success = attempt >= 1 || Math.random() > 0.3;
+        // Step 1: Validate order
+        const validation = await step.run("validate", async () => {
+          if (!input.orderId) throw new Error("Missing orderId");
+          if (!input.items?.length) throw new Error("Empty order");
+          if (input.amount <= 0) throw new Error("Invalid amount");
 
           return {
-            status: success ? "paid" : "retry",
-            paymentId: success ? `pay_${Date.now()}` : "",
+            valid: true,
+            orderId: input.orderId,
+            itemCount: input.items.length,
           };
         });
 
-        if (payment.status === "paid") {
-          log("Payment successful", { paymentId: payment.paymentId });
-          break;
+        log("Order validated", validation);
+
+        // Step 2: Check inventory
+        const inventory = await step.run("check-inventory", async () => {
+          // Simulate inventory check
+          const available = input.items.every(() => Math.random() > 0.1);
+          if (!available) throw new Error("Some items out of stock");
+
+          return { available: true, reservedAt: Date.now() };
+        });
+
+        // Step 3: Process payment with retries
+        let payment: { status: string; paymentId: string } | undefined;
+
+        for (let attempt = 0; attempt < 3; attempt++) {
+          payment = await step.run(`payment-attempt-${attempt}`, async () => {
+            // Simulate payment processing
+            const success = attempt >= 1 || Math.random() > 0.3;
+
+            return {
+              status: success ? "paid" : "retry",
+              paymentId: success ? `pay_${Date.now()}` : "",
+            };
+          });
+
+          if (payment.status === "paid") {
+            log("Payment successful", { paymentId: payment.paymentId });
+            break;
+          }
+
+          log(`Payment attempt ${attempt + 1} failed, retrying...`);
+          await step.sleep(1000 * (attempt + 1)); // Exponential backoff
         }
 
-        log(`Payment attempt ${attempt + 1} failed, retrying...`);
-        await step.sleep(1000 * (attempt + 1)); // Exponential backoff
-      }
+        if (!payment || payment.status !== "paid") {
+          throw new Error("Payment failed after 3 attempts");
+        }
 
-      if (!payment || payment.status !== "paid") {
-        throw new Error("Payment failed after 3 attempts");
-      }
+        // Step 4: Create shipment
+        const shipment = await step.run("create-shipment", async () => {
+          return {
+            trackingNumber: `TRACK_${Date.now()}`,
+            carrier: "FastShip",
+            estimatedDelivery: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
+          };
+        });
 
-      // Step 4: Create shipment
-      const shipment = await step.run("create-shipment", async () => {
-        return {
-          trackingNumber: `TRACK_${Date.now()}`,
-          carrier: "FastShip",
-          estimatedDelivery: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
+        log("Shipment created", shipment);
+
+        // Step 5: Send notifications (parallel)
+        await Promise.all([
+          step.run("send-confirmation-email", async () => {
+            // Send email
+            return { sent: true, email: "confirmation" };
+          }),
+          step.run("send-sms-notification", async () => {
+            // Send SMS
+            return { sent: true, sms: "order-confirmed" };
+          }),
+        ]);
+
+        // Step 6: Schedule follow-up
+        await step.sleep(24 * 60 * 60 * 1000); // Wait 24 hours
+
+        await step.run("send-followup", async () => {
+          // Send follow-up email
+          return { sent: true, type: "followup" };
+        });
+
+        const result: OrderResult = {
+          orderId: input.orderId,
+          paymentId: payment.paymentId,
+          trackingNumber: shipment.trackingNumber,
+          completedAt: new Date().toISOString(),
         };
-      });
 
-      log("Shipment created", shipment);
+        log("Order processing completed", result);
+        return result;
+      },
 
-      // Step 5: Send notifications (parallel)
-      await Promise.all([
-        step.run("send-confirmation-email", async () => {
-          // Send email
-          return { sent: true, email: "confirmation" };
-        }),
-        step.run("send-sms-notification", async () => {
-          // Send SMS
-          return { sent: true, sms: "order-confirmed" };
-        }),
-      ]);
-
-      // Step 6: Schedule follow-up
-      await step.sleep(24 * 60 * 60 * 1000); // Wait 24 hours
-
-      await step.run("send-followup", async () => {
-        // Send follow-up email
-        return { sent: true, type: "followup" };
-      });
-
-      const result: OrderResult = {
-        orderId: input.orderId,
-        paymentId: payment.paymentId,
-        trackingNumber: shipment.trackingNumber,
-        completedAt: new Date().toISOString(),
-      };
-
-      log("Order processing completed", result);
-      return result;
+      // Optional: Handle workflow-level errors
+      onError: async (error, { env }) => {
+        console.error("Order workflow failed:", error.message);
+        // Clean up resources, send alerts, etc.
+      },
     },
   },
 } satisfies Ploy<PloyEnv>;
@@ -326,100 +334,106 @@ const event = await step.waitForEvent("payment-confirmed", {
 ### Saga Pattern (Compensating Transactions)
 
 ```typescript
-async order_processing({ input, step }) {
-  const steps: Array<() => Promise<void>> = [];
+order_processing: {
+  handler: async ({ input, step }) => {
+    const compensations: Array<() => Promise<void>> = [];
 
-  try {
-    // Reserve inventory
-    const reservation = await step.run("reserve-inventory", async () => {
-      // Reserve items
-      return { reservationId: "res_123" };
-    });
-    steps.push(async () => {
-      await step.run("cancel-reservation", async () => {
-        // Cancel reservation
+    try {
+      // Reserve inventory
+      const reservation = await step.run("reserve-inventory", async () => {
+        // Reserve items
+        return { reservationId: "res_123" };
       });
-    });
-
-    // Charge payment
-    const payment = await step.run("charge-payment", async () => {
-      // Process payment
-      return { paymentId: "pay_123" };
-    });
-    steps.push(async () => {
-      await step.run("refund-payment", async () => {
-        // Refund payment
+      compensations.push(async () => {
+        await step.run("cancel-reservation", async () => {
+          // Cancel reservation
+        });
       });
-    });
 
-    // Create shipment
-    await step.run("create-shipment", async () => {
+      // Charge payment
+      const payment = await step.run("charge-payment", async () => {
+        // Process payment
+        return { paymentId: "pay_123" };
+      });
+      compensations.push(async () => {
+        await step.run("refund-payment", async () => {
+          // Refund payment
+        });
+      });
+
       // Create shipment
-    });
+      await step.run("create-shipment", async () => {
+        // Create shipment
+      });
 
-    return { success: true };
+      return { success: true };
 
-  } catch (error) {
-    // Compensate in reverse order
-    for (const compensate of steps.reverse()) {
-      await compensate();
+    } catch (error) {
+      // Compensate in reverse order
+      for (const compensate of compensations.reverse()) {
+        await compensate();
+      }
+      throw error;
     }
-    throw error;
-  }
+  },
 }
 ```
 
 ### Fan-out/Fan-in Pattern
 
 ```typescript
-async data_pipeline({ input, step }) {
-  // Fan-out: Process items in parallel
-  const results = await Promise.all(
-    input.items.map((item, index) =>
-      step.run(`process-item-${index}`, async () => {
-        return await processItem(item);
-      })
-    )
-  );
+data_pipeline: {
+  handler: async ({ input, step }) => {
+    // Fan-out: Process items in parallel
+    const results = await Promise.all(
+      input.items.map((item, index) =>
+        step.run(`process-item-${index}`, async () => {
+          return await processItem(item);
+        })
+      )
+    );
 
-  // Fan-in: Aggregate results
-  const summary = await step.run("aggregate", async () => {
-    return {
-      total: results.length,
-      successful: results.filter((r) => r.success).length,
-    };
-  });
+    // Fan-in: Aggregate results
+    const summary = await step.run("aggregate", async () => {
+      return {
+        total: results.length,
+        successful: results.filter((r) => r.success).length,
+      };
+    });
 
-  return summary;
+    return summary;
+  },
 }
 ```
 
 ### Polling Pattern
 
 ```typescript
-async wait_for_external({ input, step }) {
-  let status: string;
-  let attempts = 0;
-  const maxAttempts = 10;
+wait_for_external: {
+  handler: async ({ input, step }) => {
+    let status: string;
+    let attempts = 0;
+    const maxAttempts = 10;
 
-  do {
-    status = await step.run(`check-status-${attempts}`, async () => {
-      const response = await fetch(`https://api.example.com/status/${input.id}`);
-      const data = await response.json();
-      return data.status;
-    });
+    do {
+      status = await step.run(`check-status-${attempts}`, async () => {
+        const response = await fetch(`https://api.example.com/status/${input.id}`);
+        const data = await response.json();
+        return data.status;
+      });
+
+      if (status !== "completed") {
+        await step.sleep(5000); // Wait 5 seconds
+        attempts++;
+      }
+    } while (status !== "completed" && attempts < maxAttempts);
 
     if (status !== "completed") {
-      await step.sleep(5000); // Wait 5 seconds
-      attempts++;
+      throw new Error("Timeout waiting for completion");
     }
-  } while (status !== "completed" && attempts < maxAttempts);
 
-  if (status !== "completed") {
-    throw new Error("Timeout waiting for completion");
-  }
-
-  return { status };
+    return { status };
+  },
 }
 ```
 
@@ -493,6 +507,28 @@ const worker = ploy<PloyEnv>()
 
 export default worker;
 ```
+
+## Error Handling
+
+### onError Hook
+
+Each workflow definition supports an optional `onError` callback that runs when the workflow handler throws. This is useful for cleanup, alerting, or releasing locks.
+
+```typescript
+workflows: {
+  order_processing: {
+    handler: async ({ input, step, env }) => {
+      // ... workflow logic
+    },
+    onError: async (error, { input, env }) => {
+      console.error("Workflow failed:", error.message);
+      // Release locks, send alerts, clean up resources, etc.
+    },
+  },
+}
+```
+
+The `onError` hook receives the thrown error and the workflow context (`input`, `env`, `step`). It runs **before** the workflow is marked as failed in the system. If `onError` itself throws, the error is logged but does not affect the workflow failure.
 
 ## Best Practices
 

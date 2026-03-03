@@ -54,54 +54,56 @@ curl ${baseUrl}/cancel/<execution-id>
 	},
 
 	workflows: {
-		async order_processing({
-			input,
-			step,
-		}: WorkflowContext<PloyEnv, { orderId: string; amount: number }>) {
-			const orderInput = input;
+		order_processing: {
+			handler: async ({
+				input,
+				step,
+			}: WorkflowContext<PloyEnv, { orderId: string; amount: number }>) => {
+				const orderInput = input;
 
-			// Step 1: Validate order
-			const validation = await step.run("validate", async () => {
-				if (!orderInput.orderId) {
-					throw new Error("Missing orderId");
+				// Step 1: Validate order
+				const validation = await step.run("validate", async () => {
+					if (!orderInput.orderId) {
+						throw new Error("Missing orderId");
+					}
+					return { valid: true, orderId: orderInput.orderId };
+				});
+
+				// Step 2: Process payment with retry logic
+				let payment: { status: string; paymentId: string } | undefined;
+				for (let attempt = 0; attempt < 3; attempt++) {
+					payment = await step.run(`charge_attempt_${attempt}`, async () => {
+						// Simulate payment processing
+						return {
+							status: attempt >= 1 ? "paid" : "retry",
+							paymentId: `pay_${Date.now()}`,
+						};
+					});
+
+					if (payment.status === "paid") {
+						break;
+					}
+					await step.sleep(100); // Short sleep for testing
 				}
-				return { valid: true, orderId: orderInput.orderId };
-			});
 
-			// Step 2: Process payment with retry logic
-			let payment: { status: string; paymentId: string } | undefined;
-			for (let attempt = 0; attempt < 3; attempt++) {
-				payment = await step.run(`charge_attempt_${attempt}`, async () => {
-					// Simulate payment processing
+				if (!payment || payment.status !== "paid") {
+					throw new Error("Payment failed after retries");
+				}
+
+				// Step 3: Fulfill order
+				const fulfillment = await step.run("fulfill", async () => {
 					return {
-						status: attempt >= 1 ? "paid" : "retry",
-						paymentId: `pay_${Date.now()}`,
+						trackingNumber: `TRACK_${Date.now()}`,
+						shippedAt: new Date().toISOString(),
 					};
 				});
 
-				if (payment.status === "paid") {
-					break;
-				}
-				await step.sleep(100); // Short sleep for testing
-			}
-
-			if (!payment || payment.status !== "paid") {
-				throw new Error("Payment failed after retries");
-			}
-
-			// Step 3: Fulfill order
-			const fulfillment = await step.run("fulfill", async () => {
 				return {
-					trackingNumber: `TRACK_${Date.now()}`,
-					shippedAt: new Date().toISOString(),
+					orderId: validation.orderId,
+					paymentId: payment.paymentId,
+					trackingNumber: fulfillment.trackingNumber,
 				};
-			});
-
-			return {
-				orderId: validation.orderId,
-				paymentId: payment.paymentId,
-				trackingNumber: fulfillment.trackingNumber,
-			};
+			},
 		},
 	},
 } satisfies Ploy;

@@ -177,14 +177,24 @@ function generateWrapperCode(
       const input = await request.json();
       const __workflowRetries = ${workflowRetriesMap};
       const defaultRetries = __workflowRetries[workflowName] ?? ${DEFAULT_RETRIES};
+      const workflowEntry = userWorker.workflows[workflowName];
+      const workflowFn = workflowEntry?.handler;
+      const onErrorFn = typeof workflowEntry?.onError === "function" ? workflowEntry.onError : undefined;
+      if (typeof workflowFn !== "function") {
+        return new Response(JSON.stringify({ success: false, error: "Invalid workflow definition for: " + workflowName + ". Expected { handler: Function, onError?: Function }." }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
       try {
         await executeWorkflow(
           executionId,
-          userWorker.workflows[workflowName],
+          workflowFn,
           input,
           injectedEnv,
           "${mockServiceUrl}",
-          defaultRetries
+          defaultRetries,
+          onErrorFn
         );
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json" }
