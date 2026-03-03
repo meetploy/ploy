@@ -75,6 +75,22 @@ const WORKFLOW_RUNTIME_CODE = `
 let __currentDeploymentHost = null;
 export function __setDeploymentHost(host) { __currentDeploymentHost = host; }
 
+function formatErrorForStorage(error) {
+	if (!(error instanceof Error)) return String(error);
+	let result = error.stack || (error.name + ": " + error.message);
+	let cause = error.cause;
+	while (cause) {
+		if (cause instanceof Error) {
+			result += "\\n\\nCaused by: " + (cause.stack || (cause.name + ": " + cause.message));
+			cause = cause.cause;
+		} else {
+			result += "\\n\\nCaused by: " + String(cause);
+			break;
+		}
+	}
+	return result;
+}
+
 export function initializeWorkflow(workflowId, workflowName, organizationId, sourceProjectId, serviceUrl) {
 	return {
 		async trigger(input) {
@@ -165,7 +181,7 @@ function createStepContext(executionId, serviceUrl) {
 			await fetch(serviceUrl + "workflow/step/fail", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, error: lastError?.message || "Step execution failed", durationMs }),
+				body: JSON.stringify({ executionId, stepName, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs }),
 			});
 			throw lastError;
 		},
@@ -201,7 +217,7 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 		await fetch(serviceUrl + "workflow/fail", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ executionId, error: error instanceof Error ? error.message : String(error) }),
+			body: JSON.stringify({ executionId, error: formatErrorForStorage(error) }),
 		});
 		throw error;
 	}
@@ -827,7 +843,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
-				return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
@@ -858,7 +874,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
-				return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
@@ -887,7 +903,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
-				return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
@@ -934,6 +950,22 @@ ${handlersImport}
 
 ${initializations.join("\n")}
 
+function formatErrorForStorage(error) {
+	if (!(error instanceof Error)) return String(error);
+	let result = error.stack || (error.name + ": " + error.message);
+	let cause = error.cause;
+	while (cause) {
+		if (cause instanceof Error) {
+			result += "\\n\\nCaused by: " + (cause.stack || (cause.name + ": " + cause.message));
+			cause = cause.cause;
+		} else {
+			result += "\\n\\nCaused by: " + String(cause);
+			break;
+		}
+	}
+	return result;
+}
+
 export default {
 	async fetch(request, env, ctx) {
 		${setQueueHostCall}
@@ -961,7 +993,7 @@ export default {
 						headers: { "Content-Type": "application/json" },
 					});
 				} catch (error) {
-					return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+					return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 						status: 500,
 						headers: { "Content-Type": "application/json" },
 					});

@@ -219,7 +219,9 @@ export function createStepContext(
 				body: JSON.stringify({
 					executionId,
 					stepName,
-					error: lastError?.message ?? "Step execution failed",
+					error: formatErrorForStorage(
+						lastError ?? new Error("Step execution failed"),
+					),
 					durationMs,
 				}),
 			});
@@ -263,6 +265,28 @@ export function createStepContext(
 	};
 }
 
+// Formats an error with full stack trace and cause chain for storage
+function formatErrorForStorage(error: unknown): string {
+	if (!(error instanceof Error)) {
+		return String(error);
+	}
+
+	let result = error.stack || `${error.name}: ${error.message}`;
+
+	let cause = error.cause;
+	while (cause) {
+		if (cause instanceof Error) {
+			result += `\n\nCaused by: ${cause.stack || `${cause.name}: ${cause.message}`}`;
+			cause = cause.cause;
+		} else {
+			result += `\n\nCaused by: ${String(cause)}`;
+			break;
+		}
+	}
+
+	return result;
+}
+
 // Execute a workflow with the given execution ID
 export async function executeWorkflow<TInput, TOutput, TEnv>(
 	executionId: string,
@@ -292,7 +316,7 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
 				executionId,
-				error: error instanceof Error ? error.message : String(error),
+				error: formatErrorForStorage(error),
 			}),
 		});
 
