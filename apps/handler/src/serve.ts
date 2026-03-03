@@ -1430,8 +1430,8 @@ export default {
 					// Inject AI bindings only if ai: true in ploy.yaml
 					...(hasAI
 						? {
-								AI_URL: "http://ai/v1",
-								AI_TOKEN: await createToken(projectId, deploymentId),
+								PLOY_AI_URL: "http://ai/v1",
+								PLOY_AI_TOKEN: await createToken(projectId, deploymentId),
 							}
 						: {}),
 					// Environment variables are injected under env.vars

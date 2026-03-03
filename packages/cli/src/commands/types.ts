@@ -62,10 +62,10 @@ function generateEnvType(config: PloyConfig): string {
 		properties.push(`\tvars: {\n${varProps}\n\t};`);
 	}
 
-	// Add AI_URL and AI_TOKEN if ai: true is set
+	// Add PLOY_AI_URL and PLOY_AI_TOKEN if ai: true is set
 	if (config.ai) {
-		properties.push("\tAI_URL: string;");
-		properties.push("\tAI_TOKEN: string;");
+		properties.push("\tPLOY_AI_URL: string;");
+		properties.push("\tPLOY_AI_TOKEN: string;");
 	}
 
 	// Add database bindings

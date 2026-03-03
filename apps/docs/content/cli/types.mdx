@@ -81,8 +81,8 @@ declare module "@meetploy/nextjs" {
 		CACHE: CacheBinding;
 		STATE: StateBinding;
 		PLOY_AUTH: PloyAuth;
-		AI_URL: string;
-		AI_TOKEN: string;
+		PLOY_AI_URL: string;
+		PLOY_AI_TOKEN: string;
 	}
 }
 
@@ -97,8 +97,8 @@ declare global {
 		CACHE: CacheBinding;
 		STATE: StateBinding;
 		PLOY_AUTH: PloyAuth;
-		AI_URL: string;
-		AI_TOKEN: string;
+		PLOY_AI_URL: string;
+		PLOY_AI_TOKEN: string;
 	}
 }
 
@@ -107,18 +107,18 @@ export {};
 
 ## Supported Binding Types
 
-| ploy.yaml key | Type in PloyEnv                                    |
-| ------------- | -------------------------------------------------- |
-| `env`         | `vars: { KEY: string }` per variable               |
-| `db`          | `D1Database` per binding name                      |
-| `queue`       | `QueueBinding` per binding name                    |
-| `workflow`    | `WorkflowBinding` per binding name                 |
-| `cache`       | `CacheBinding` per binding name                    |
-| `state`       | `StateBinding` per binding name                    |
-| `fs`          | `FileStorageBinding` per binding name              |
-| `timer`       | `TimerBinding` per binding name                    |
-| `auth`        | `PloyAuth` as `PLOY_AUTH`                          |
-| `ai: true`    | `AI_URL: string` and `AI_TOKEN: string` properties |
+| ploy.yaml key | Type in PloyEnv                                              |
+| ------------- | ------------------------------------------------------------ |
+| `env`         | `vars: { KEY: string }` per variable                         |
+| `db`          | `D1Database` per binding name                                |
+| `queue`       | `QueueBinding` per binding name                              |
+| `workflow`    | `WorkflowBinding` per binding name                           |
+| `cache`       | `CacheBinding` per binding name                              |
+| `state`       | `StateBinding` per binding name                              |
+| `fs`          | `FileStorageBinding` per binding name                        |
+| `timer`       | `TimerBinding` per binding name                              |
+| `auth`        | `PloyAuth` as `PLOY_AUTH`                                    |
+| `ai: true`    | `PLOY_AI_URL: string` and `PLOY_AI_TOKEN: string` properties |
 
 ## Using the Types
 

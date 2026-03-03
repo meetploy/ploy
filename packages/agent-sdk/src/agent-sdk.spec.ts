@@ -235,8 +235,8 @@ describe("executeTool", () => {
 	function createMockEnv(): PloyEnv {
 		const { binding } = createMockStateBinding();
 		return {
-			AI_URL: "http://localhost",
-			AI_TOKEN: "test-token",
+			PLOY_AI_URL: "http://localhost",
+			PLOY_AI_TOKEN: "test-token",
 			STATE: binding,
 			FILES: {
 				put: () => Promise.resolve(),
