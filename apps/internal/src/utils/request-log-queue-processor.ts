@@ -57,6 +57,7 @@ async function processEntries(
 		requestSize: entry.requestSize,
 		responseSize: entry.responseSize,
 		visitorHash: entry.visitorHash,
+		traceId: entry.traceId,
 	}));
 
 	try {

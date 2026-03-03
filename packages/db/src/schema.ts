@@ -717,6 +717,7 @@ export const liveLog = pgTable(
 		timestamp: timestamp().notNull().defaultNow(),
 		processedAt: timestamp(),
 		price: text(),
+		traceId: text(),
 	},
 	(table) => [
 		index("live_log_deployment_id_idx").on(table.deploymentId),
@@ -724,6 +725,7 @@ export const liveLog = pgTable(
 		index("live_log_timestamp_idx").on(table.timestamp),
 		index("live_log_processed_at_idx").on(table.processedAt),
 		index("live_log_kind_idx").on(table.kind),
+		index("live_log_trace_id_idx").on(table.traceId),
 	],
 );
 
@@ -752,6 +754,7 @@ export const requestLog = pgTable(
 		requestSize: integer(),
 		responseSize: integer(),
 		visitorHash: text(),
+		traceId: text(),
 	},
 	(table) => [
 		index("request_log_deployment_id_idx").on(table.deploymentId),
@@ -764,6 +767,7 @@ export const requestLog = pgTable(
 			table.timestamp,
 			table.deploymentId,
 		),
+		index("request_log_trace_id_idx").on(table.traceId),
 	],
 );
 

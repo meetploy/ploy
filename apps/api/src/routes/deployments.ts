@@ -261,6 +261,7 @@ const liveLogSchema = z.object({
 	level: z.enum(["log", "warn", "error", "info", "debug"]),
 	message: z.string(),
 	timestamp: z.string(),
+	traceId: z.string().nullable().optional(),
 });
 
 const getLiveLogsRoute = createRoute({
@@ -305,6 +306,7 @@ const requestLogSchema = z.object({
 	cpuTime: z.number().nullable(),
 	outcome: z.string().nullable(),
 	timestamp: z.string(),
+	traceId: z.string().nullable().optional(),
 });
 
 const getRequestLogsRoute = createRoute({
@@ -908,6 +910,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 			level: log.level,
 			message: formatUnifiedLogMessage(log.message),
 			timestamp: log.timestamp.toISOString(),
+			traceId: log.traceId,
 		})),
 		total: Number(countResult?.count ?? 0),
 		limit,
@@ -981,6 +984,7 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 			cpuTime: log.cpuTime,
 			outcome: log.outcome,
 			timestamp: log.timestamp.toISOString(),
+			traceId: log.traceId,
 		})),
 		total: Number(countResult?.count ?? 0),
 		limit,

@@ -47,6 +47,7 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 		metadata: entry.metadata,
 		timestamp: new Date(entry.timestamp),
 		processedAt,
+		traceId: entry.traceId,
 	}));
 
 	// Insert into database with ON CONFLICT DO NOTHING

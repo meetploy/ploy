@@ -1572,6 +1572,7 @@ const liveLogSchema = z.object({
 	message: unifiedLogMessageSchema,
 	timestamp: z.string(),
 	deploymentId: z.string(),
+	traceId: z.string().nullable().optional(),
 });
 
 const requestLogSchema = z.object({
@@ -1581,6 +1582,7 @@ const requestLogSchema = z.object({
 	deploymentId: z.string(),
 	level: z.enum(["log", "warn", "error", "info", "debug"]),
 	message: unifiedLogMessageSchema,
+	traceId: z.string().nullable().optional(),
 });
 
 const buildLogSchema = z.object({
@@ -1618,6 +1620,7 @@ const getProjectLiveLogsRoute = createRoute({
 				.optional(),
 			deploymentId: z.string().optional(),
 			level: z.enum(["log", "warn", "error", "info", "debug"]).optional(),
+			traceId: z.string().optional(),
 		}),
 	},
 	responses: {
@@ -1661,6 +1664,7 @@ const getProjectRequestLogsRoute = createRoute({
 				])
 				.optional(),
 			deploymentId: z.string().optional(),
+			traceId: z.string().optional(),
 		}),
 	},
 	responses: {
@@ -1720,6 +1724,7 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 		timeRange,
 		deploymentId: filterDeploymentId,
 		level: filterLevel,
+		traceId: filterTraceId,
 	} = c.req.valid("query");
 
 	const limit = Math.min(parseInt(limitStr || "100", 10), 1000);
@@ -1769,6 +1774,9 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 	if (filterLevel) {
 		conditions.push(eq(tables.liveLog.level, filterLevel as LiveLogLevel));
 	}
+	if (filterTraceId) {
+		conditions.push(eq(tables.liveLog.traceId, filterTraceId));
+	}
 
 	const logs = await db
 		.select()
@@ -1797,6 +1805,7 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 			message: normalizeLogMessage(log.message),
 			timestamp: log.timestamp.toISOString(),
 			deploymentId: log.deploymentId,
+			traceId: log.traceId,
 		})),
 		total: Number(countResult?.count || 0),
 		limit,
@@ -1814,6 +1823,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 		limit: limitStr,
 		timeRange,
 		deploymentId: filterDeploymentId,
+		traceId: filterTraceId,
 	} = c.req.valid("query");
 
 	const limit = Math.min(parseInt(limitStr || "100", 10), 1000);
@@ -1860,6 +1870,9 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 	if (timeThreshold) {
 		conditions.push(gte(tables.requestLog.timestamp, timeThreshold));
 	}
+	if (filterTraceId) {
+		conditions.push(eq(tables.requestLog.traceId, filterTraceId));
+	}
 
 	const logs = await db
 		.select()
@@ -1902,6 +1915,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 					responseSize: log.responseSize,
 				},
 			},
+			traceId: log.traceId,
 		})),
 		total: Number(countResult?.count || 0),
 		limit,

@@ -44,6 +44,8 @@ export interface LogEntry {
 	command?: string | null;
 	/** Request URL (for live logs) */
 	requestUrl?: string;
+	/** Trace ID for correlating live logs with request logs */
+	traceId?: string | null;
 }
 
 /**
@@ -63,6 +65,8 @@ export interface SummaryField {
 	getColor?: (value: string | number | null | undefined) => string;
 	/** Optional format function */
 	format?: (value: string | number | null | undefined) => string;
+	/** Optional click handler - receives the full log entry */
+	onClick?: (log: LogEntry) => void;
 }
 
 export interface LogsViewerProps {
@@ -357,6 +361,26 @@ export const requestUrlField: SummaryField = {
 	getValue: (log) => log.requestUrl,
 };
 
+/**
+ * Creates a summary field for trace ID that shows a truncated version
+ * and fires an onClick callback when clicked.
+ */
+export function makeTraceIdField(
+	onTraceIdClick: (traceId: string) => void,
+): SummaryField {
+	return {
+		key: "trace-id",
+		width: "w-20",
+		color: "text-purple-600 dark:text-purple-400",
+		getValue: (log) => (log.traceId ? log.traceId.substring(0, 8) : undefined),
+		onClick: (log) => {
+			if (log.traceId) {
+				onTraceIdClick(log.traceId);
+			}
+		},
+	};
+}
+
 // ============================================================================
 // Glass Container Styles
 // ============================================================================
@@ -410,6 +434,26 @@ export function LogsViewer({
 			const colorClass = field.getColor
 				? field.getColor(value)
 				: (field.color ?? "text-gray-600 dark:text-gray-300");
+
+			if (field.onClick) {
+				return (
+					<button
+						key={field.key}
+						type="button"
+						className={cn(
+							"shrink-0 truncate text-left",
+							field.width,
+							colorClass,
+							"hover:underline cursor-pointer",
+						)}
+						onClick={() => {
+							field.onClick!(log);
+						}}
+					>
+						{displayValue}
+					</button>
+				);
+			}
 
 			return (
 				<span
