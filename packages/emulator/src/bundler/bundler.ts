@@ -3,7 +3,12 @@ import { join } from "node:path";
 
 import { build, type BuildOptions, type Plugin } from "esbuild";
 
-import { getWorkflowName, type PloyConfig } from "@/config/ploy-config.js";
+import {
+	getWorkflowName,
+	getWorkflowRetries,
+	DEFAULT_RETRIES,
+	type PloyConfig,
+} from "@/config/ploy-config.js";
 import { CACHE_RUNTIME_CODE } from "@/runtime/cache-runtime.js";
 import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
 import { FS_RUNTIME_CODE } from "@/runtime/fs-runtime.js";
@@ -147,6 +152,20 @@ function generateWrapperCode(
 
 	imports.push('import userWorker from "__ploy_user_worker__";');
 
+	// Build workflow retries lookup map
+	let workflowRetriesMap = "{}";
+	if (config.workflow) {
+		const retriesEntries: string[] = [];
+		for (const [, value] of Object.entries(config.workflow)) {
+			const workflowName = getWorkflowName(value);
+			const retries = getWorkflowRetries(value);
+			if (retries !== undefined) {
+				retriesEntries.push(`"${workflowName}": ${retries}`);
+			}
+		}
+		workflowRetriesMap = `{${retriesEntries.join(", ")}}`;
+	}
+
 	const workflowHandlerCode = config.workflow
 		? `
   // Handle workflow execution requests
@@ -156,13 +175,16 @@ function generateWrapperCode(
 
     if (workflowName && executionId && userWorker.workflows && userWorker.workflows[workflowName]) {
       const input = await request.json();
+      const __workflowRetries = ${workflowRetriesMap};
+      const defaultRetries = __workflowRetries[workflowName] ?? ${DEFAULT_RETRIES};
       try {
         await executeWorkflow(
           executionId,
           userWorker.workflows[workflowName],
           input,
           injectedEnv,
-          "${mockServiceUrl}"
+          "${mockServiceUrl}",
+          defaultRetries
         );
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json" }

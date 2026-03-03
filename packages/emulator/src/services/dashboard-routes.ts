@@ -921,7 +921,7 @@ export function createDashboardRoutes(
 
 			const steps = db
 				.prepare(
-					`SELECT id, step_name, step_index, status, output, error, duration_ms, created_at
+					`SELECT id, step_name, step_index, status, output, error, duration_ms, attempt, max_retries, created_at
 					 FROM workflow_steps
 					 WHERE execution_id = ?
 					 ORDER BY step_index`,
@@ -934,6 +934,8 @@ export function createDashboardRoutes(
 				output: string | null;
 				error: string | null;
 				duration_ms: number | null;
+				attempt: number | null;
+				max_retries: number | null;
 				created_at: number;
 			}>;
 
@@ -970,6 +972,8 @@ export function createDashboardRoutes(
 					output: s.output ? (JSON.parse(s.output) as unknown) : null,
 					errorMessage: s.error,
 					durationMs: s.duration_ms,
+					attempt: s.attempt,
+					maxRetries: s.max_retries,
 					createdAt: new Date(s.created_at * 1000).toISOString(),
 				})),
 			});

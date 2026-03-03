@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Clock, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import {
@@ -117,6 +117,21 @@ function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 										<span className="text-xs text-muted-foreground">
 											(Step {step.stepIndex + 1})
 										</span>
+										{step.maxRetries != null && step.maxRetries > 0 && step.attempt != null && (
+											<span
+												className={cn(
+													"inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded-full font-mono",
+													step.attempt > 1
+														? step.status === "FAILED"
+															? "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
+															: "bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-300"
+														: "bg-muted text-muted-foreground",
+												)}
+											>
+												<RefreshCw className="h-3 w-3" />
+												{step.attempt}/{step.maxRetries + 1}
+											</span>
+										)}
 									</div>
 									<span className="text-sm font-mono text-muted-foreground">
 										{formatDuration(step.durationMs)}

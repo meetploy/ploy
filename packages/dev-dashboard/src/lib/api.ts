@@ -83,6 +83,8 @@ export interface WorkflowStep {
 	durationMs: number | null;
 	output?: unknown;
 	errorMessage?: string | null;
+	attempt?: number | null;
+	maxRetries?: number | null;
 	createdAt: string;
 }
 
