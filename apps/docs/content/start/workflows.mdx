@@ -26,6 +26,15 @@ workflow:
 
 The key is the binding name (accessed via `ctx.env`), the value is the workflow function name.
 
+You can use the expanded form to configure per-workflow retry defaults:
+
+```yaml title="ploy.yaml"
+workflow:
+  ORDER_FLOW:
+    name: order_processing
+    retries: 5 # Retry failed steps up to 5 times (default: 3)
+```
+
 ### 2. Generate Types
 
 ```bash
@@ -127,7 +136,7 @@ Execute a named step with automatic persistence:
 
 ### Step Options
 
-Configure retries and timeouts:
+Configure per-step retries and timeouts (overrides the workflow-level default):
 
 ```typescript
 await ctx.step.run(
@@ -136,11 +145,17 @@ await ctx.step.run(
 		return await callExternalAPI();
 	},
 	{
-		retries: 3, // Retry up to 3 times
+		retries: 5, // Retry up to 5 times (overrides ploy.yaml default)
 		timeout: 30000, // Timeout after 30 seconds
 	},
 );
 ```
+
+<Callout type="info">
+	By default, each step retries up to **3 times** on failure with exponential
+	backoff. Configure the default in `ploy.yaml` or override per-step with the
+	`retries` option.
+</Callout>
 
 ### ctx.step.sleep
 

@@ -24,6 +24,15 @@ workflow:
 
 The key (`DATA_FLOW`) is the binding name. The value (`data_processing`) must match the workflow function name in your code.
 
+You can use the expanded form to configure retries per workflow:
+
+```yaml title="ploy.yaml"
+workflow:
+  DATA_FLOW:
+    name: data_processing
+    retries: 5 # Retry failed steps up to 5 times (default: 3)
+```
+
 Generate types:
 
 ```bash
@@ -162,8 +171,9 @@ await step.sleep(5000); // Wait 5 seconds
 ```
 
 <Callout type="info">
-	Steps that throw are automatically retried. Use unique step names to ensure
-	idempotency.
+	Steps that throw are automatically retried up to 3 times by default
+	(configurable in `ploy.yaml` or per-step via options). Use unique step names
+	to ensure idempotency.
 </Callout>
 
 ## Local Development
