@@ -330,6 +330,13 @@
       "when": 1772532229076,
       "tag": "1772532229_complete_gauntlet",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1772546550642,
+      "tag": "1772546550_nebulous_santa_claus",
+      "breakpoints": true
     }
   ]
 }

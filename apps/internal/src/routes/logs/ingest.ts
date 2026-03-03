@@ -141,6 +141,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 				error: LiveLogLevel.ERROR,
 				info: LiveLogLevel.INFO,
 				debug: LiveLogLevel.DEBUG,
+				trace: LiveLogLevel.TRACE,
 			};
 
 			// Publish each log entry to Redis stream (fire-and-forget)
