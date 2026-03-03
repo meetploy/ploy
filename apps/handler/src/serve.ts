@@ -886,8 +886,10 @@ function generateWrapperCode(config: WrapperConfig): string {
 		const workflowExecutionId = request.headers.get("X-Ploy-Workflow-Execute");
 		const workflowName = request.headers.get("X-Ploy-Workflow-Name");
 		if (workflowExecutionId && workflowName && ${handlerSource}.workflows) {
-			const workflowDef = ${handlerSource}.workflows[workflowName];
-			if (!workflowDef || typeof workflowDef.handler !== "function") {
+			const workflowEntry = ${handlerSource}.workflows[workflowName];
+			const workflowFn = workflowEntry?.handler;
+			const onErrorFn = typeof workflowEntry?.onError === "function" ? workflowEntry.onError : undefined;
+			if (typeof workflowFn !== "function") {
 				return new Response(JSON.stringify({ success: false, error: "Workflow not found: " + workflowName }), {
 					status: 404,
 					headers: { "Content-Type": "application/json" },
@@ -896,8 +898,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 			try {
 				const body = await request.json();
 				const input = body.input;
-				const onErrorFn = typeof workflowDef.onError === "function" ? workflowDef.onError : undefined;
-				const output = await executeWorkflow(workflowExecutionId, workflowDef.handler, input, env, "http://broker/", onErrorFn);
+				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, env, "http://broker/", onErrorFn);
 				return new Response(JSON.stringify({ success: true, output }), {
 					headers: { "Content-Type": "application/json" },
 				});

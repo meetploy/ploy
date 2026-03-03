@@ -357,9 +357,13 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			},
 		};
 
-		const workflowDef = handlers.workflows[workflowName];
+		const workflowEntry = handlers.workflows[workflowName];
+		const workflowFn = workflowEntry?.handler;
+		if (typeof workflowFn !== "function") {
+			throw new Error(`Invalid workflow definition for: ${workflowName}`);
+		}
 		const context = { input, step, env };
-		const output = await workflowDef.handler(context);
+		const output = await workflowFn(context);
 
 		// Mark workflow as complete
 		await fetch(`${apiUrl}/workflow/complete`, {
@@ -378,8 +382,9 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 
 		// Call onError hook if defined
 		if (workflowName && workflowName in handlers.workflows) {
-			const workflowDef = handlers.workflows[workflowName];
-			if (typeof workflowDef.onError === "function") {
+			const catchEntry = handlers.workflows[workflowName];
+			const catchOnError = catchEntry?.onError;
+			if (catchOnError) {
 				try {
 					const err = error instanceof Error ? error : new Error(String(error));
 					const { env: catchEnv } = getPloyContext();
@@ -391,7 +396,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 							throw new Error("Cannot sleep in onError handler");
 						},
 					};
-					await workflowDef.onError(err, {
+					await catchOnError(err, {
 						input,
 						step: errorStep,
 						env: catchEnv,

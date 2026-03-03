@@ -45,26 +45,21 @@ const PLOY_HANDLERS_PATHS = [
 /**
  * Find and import the user's ploy.ts handlers file.
  */
+interface WorkflowEntryDev {
+	handler: (context: {
+		input: unknown;
+		step: unknown;
+		env: unknown;
+	}) => Promise<unknown>;
+	onError?: (
+		error: Error,
+		context: { input: unknown; step: unknown; env: unknown },
+	) => Promise<void>;
+}
+
 async function findAndImportHandlers(): Promise<{
 	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
-	workflows?: Record<
-		string,
-		{
-			handler: (context: {
-				input: unknown;
-				step: unknown;
-				env: unknown;
-			}) => Promise<unknown>;
-			onError?: (
-				error: Error,
-				context: {
-					input: unknown;
-					step: unknown;
-					env: unknown;
-				},
-			) => Promise<void>;
-		}
-	>;
+	workflows?: Record<string, WorkflowEntryDev>;
 } | null> {
 	try {
 		const fs = await import("node:fs/promises");
@@ -86,24 +81,7 @@ async function findAndImportHandlers(): Promise<{
 						env: unknown,
 						ctx: unknown,
 					) => Promise<void>;
-					workflows?: Record<
-						string,
-						{
-							handler: (context: {
-								input: unknown;
-								step: unknown;
-								env: unknown;
-							}) => Promise<unknown>;
-							onError?: (
-								error: Error,
-								context: {
-									input: unknown;
-									step: unknown;
-									env: unknown;
-								},
-							) => Promise<void>;
-						}
-					>;
+					workflows?: Record<string, WorkflowEntryDev>;
 				};
 
 				if (handlers.message ?? handlers.workflows) {
