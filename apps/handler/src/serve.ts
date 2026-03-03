@@ -887,9 +887,8 @@ function generateWrapperCode(config: WrapperConfig): string {
 		const workflowName = request.headers.get("X-Ploy-Workflow-Name");
 		if (workflowExecutionId && workflowName && ${handlerSource}.workflows) {
 			const workflowEntry = ${handlerSource}.workflows[workflowName];
-			// Support both object form { handler, onError } and legacy direct function form
-			const workflowFn = typeof workflowEntry === "function" ? workflowEntry : workflowEntry?.handler;
-			const onErrorFn = typeof workflowEntry === "object" && typeof workflowEntry?.onError === "function" ? workflowEntry.onError : undefined;
+			const workflowFn = workflowEntry?.handler;
+			const onErrorFn = typeof workflowEntry?.onError === "function" ? workflowEntry.onError : undefined;
 			if (typeof workflowFn !== "function") {
 				return new Response(JSON.stringify({ success: false, error: "Workflow not found: " + workflowName }), {
 					status: 404,
