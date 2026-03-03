@@ -40,15 +40,34 @@ export function createAgentWorkflow(config: AgentConfig) {
 	return async function agentRun(
 		ctx: WorkflowContext<PloyEnv, AgentRunInput>,
 	): Promise<void> {
+		const { env } = ctx;
+		const { userId, chatId } = ctx.input;
+		const state = createStateManager(env.STATE);
+
 		// Wrap the entire workflow so onRunError fires on any unhandled failure
 		try {
 			await runAgentWorkflow(config, ctx);
 		} catch (err) {
 			const error = err instanceof Error ? err : new Error(String(err));
+
+			// Clear activeRunId so the agent isn't permanently stuck.
+			// Without this, a workflow failure leaves activeRunId set and
+			// all subsequent messages queue forever behind the dead run.
+			try {
+				const ws = await loadWorkspace(state, userId);
+				if (ws && ws.activeRunId) {
+					ws.activeRunId = null;
+					await saveWorkspace(state, ws);
+				}
+			} catch (cleanupErr) {
+				// eslint-disable-next-line no-console
+				console.error(
+					"[agent-sdk] failed to clear activeRunId after workflow error:",
+					cleanupErr,
+				);
+			}
+
 			if (config.hooks?.onRunError) {
-				const { env } = ctx;
-				const { userId, chatId } = ctx.input;
-				const state = createStateManager(env.STATE);
 				const hookCtx: HookContext = {
 					userId,
 					chatId,
@@ -301,17 +320,27 @@ async function runAgentWorkflow(
 
 		if (ws.queue.length > 0) {
 			const queued = ws.queue[0];
-			ws.queue.splice(0, 1);
 			ws.activeRunId = `run_${String(Date.now())}`;
-			await saveWorkspace(state, ws);
 
-			// Trigger a new workflow for the queued message
-			await env.AGENT_WORKFLOW.trigger({
-				userId,
-				chatId: ws.chatId,
-				platform: ws.platform,
-				text: queued.text,
-			});
+			// Trigger the next workflow BEFORE removing from queue.
+			// If trigger fails, the message stays in the queue and
+			// activeRunId is cleared so the agent isn't stuck.
+			try {
+				await env.AGENT_WORKFLOW.trigger({
+					userId,
+					chatId: ws.chatId,
+					platform: ws.platform,
+					text: queued.text,
+				});
+			} catch (err) {
+				ws.activeRunId = null;
+				await saveWorkspace(state, ws);
+				throw err;
+			}
+
+			// Trigger succeeded — now safe to dequeue the message
+			ws.queue.splice(0, 1);
+			await saveWorkspace(state, ws);
 		} else {
 			ws.activeRunId = null;
 			await saveWorkspace(state, ws);
