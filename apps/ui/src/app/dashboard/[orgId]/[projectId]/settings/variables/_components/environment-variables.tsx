@@ -315,7 +315,9 @@ export function EnvironmentVariablesSettings({
 
 	const ployYamlEnvKeys = ployYamlEnv ? Object.keys(ployYamlEnv) : [];
 	const uiVarKeys = variables.map((v) => v.key);
-	const missingInUi = ployYamlEnvKeys.filter((k) => !uiVarKeys.includes(k));
+	const missingInUi = ployYamlEnvKeys.filter(
+		(k) => !uiVarKeys.includes(k) && !k.startsWith("PLOY_"),
+	);
 	const notInPloyYaml = variables.filter(
 		(v) => ployYamlEnvKeys.length > 0 && !ployYamlEnvKeys.includes(v.key),
 	);

@@ -21,8 +21,8 @@ ai: true
 
 This injects two environment variables into your worker:
 
-- `AI_URL` - Base URL for AI API requests
-- `AI_TOKEN` - Authentication token (automatically managed per deployment)
+- `PLOY_AI_URL` - Base URL for AI API requests
+- `PLOY_AI_TOKEN` - Authentication token (automatically managed per deployment)
 
 ## Basic AI Example
 
@@ -30,8 +30,8 @@ Here's a simple worker that calls an AI model:
 
 ```typescript title="src/index.ts"
 interface Env {
-	AI_URL: string;
-	AI_TOKEN: string;
+	PLOY_AI_URL: string;
+	PLOY_AI_TOKEN: string;
 }
 
 export default {
@@ -51,11 +51,11 @@ export default {
 				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
 
 				// Call AI API
-				const response = await fetch(`${env.AI_URL}/chat/completions`, {
+				const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
-						Authorization: `Bearer ${env.AI_TOKEN}`,
+						Authorization: `Bearer ${env.PLOY_AI_TOKEN}`,
 					},
 					body: JSON.stringify({
 						model: model,
@@ -171,11 +171,11 @@ export default {
 				...messages,
 			];
 
-			const response = await fetch(`${env.AI_URL}/chat/completions`, {
+			const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
-					Authorization: `Bearer ${env.AI_TOKEN}`,
+					Authorization: `Bearer ${env.PLOY_AI_TOKEN}`,
 				},
 				body: JSON.stringify({
 					model,
@@ -243,8 +243,8 @@ import { createAgent, tool } from "langchain";
 import * as z from "zod";
 
 interface Env {
-	AI_URL: string;
-	AI_TOKEN: string;
+	PLOY_AI_URL: string;
+	PLOY_AI_TOKEN: string;
 }
 
 // Define a tool for getting weather information
@@ -271,9 +271,9 @@ export default {
 				// Initialize OpenAI-compatible model
 				const model = new ChatOpenAI({
 					model: "glm-4.6v-flash",
-					apiKey: env.AI_TOKEN,
+					apiKey: env.PLOY_AI_TOKEN,
 					configuration: {
-						baseURL: env.AI_URL,
+						baseURL: env.PLOY_AI_URL,
 					},
 				});
 
@@ -369,11 +369,11 @@ export default {
 
 		const { text } = await request.json();
 
-		const response = await fetch(`${env.AI_URL}/chat/completions`, {
+		const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
-				Authorization: `Bearer ${env.AI_TOKEN}`,
+				Authorization: `Bearer ${env.PLOY_AI_TOKEN}`,
 			},
 			body: JSON.stringify({
 				model: "glm-4.6v-flash",

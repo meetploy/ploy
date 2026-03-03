@@ -163,11 +163,11 @@ async function runAgentWorkflow(
 					...currentWorkspace.messages,
 				];
 
-				const response = await fetch(`${env.AI_URL}/chat/completions`, {
+				const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
-						Authorization: `Bearer ${env.AI_TOKEN}`,
+						Authorization: `Bearer ${env.PLOY_AI_TOKEN}`,
 					},
 					body: JSON.stringify({
 						model,

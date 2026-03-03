@@ -7,18 +7,18 @@ export default {
 			return new Response("ok");
 		}
 
-		// AI test endpoint - uses env.AI_URL and env.AI_TOKEN
+		// AI test endpoint - uses env.PLOY_AI_URL and env.PLOY_AI_TOKEN
 		if (url.pathname === "/ai") {
 			try {
 				// Get model and prompt from query parameters
 				const model = url.searchParams.get("model") || "auto";
 				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
 
-				const response = await fetch(`${env.AI_URL}/chat/completions`, {
+				const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
-						Authorization: `Bearer ${env.AI_TOKEN}`,
+						Authorization: `Bearer ${env.PLOY_AI_TOKEN}`,
 					},
 					body: JSON.stringify({
 						model: model,
