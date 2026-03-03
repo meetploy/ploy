@@ -50,20 +50,13 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 		// Send typing indicator
 		await messenger.sendTypingIndicator(chatId);
 
-		// Trigger the durable workflow — clear activeRunId on failure
-		// so subsequent messages aren't queued forever behind a dead run
-		try {
-			await env.AGENT_WORKFLOW.trigger({
-				userId,
-				chatId,
-				platform,
-				text,
-			} satisfies AgentRunInput);
-		} catch (err) {
-			workspace.activeRunId = null;
-			await saveWorkspace(state, workspace);
-			throw err;
-		}
+		// Trigger the durable workflow (fire-and-forget — execution is async)
+		await env.AGENT_WORKFLOW.trigger({
+			userId,
+			chatId,
+			platform,
+			text,
+		} satisfies AgentRunInput);
 	};
 
 	return {
@@ -129,19 +122,13 @@ export function createAgent(config: AgentConfig): AgentExport {
 			workspace.activeRunId = `run_${String(Date.now())}`;
 			await saveWorkspace(state, workspace);
 
-			// Trigger workflow — clear activeRunId on failure
-			try {
-				await env.AGENT_WORKFLOW.trigger({
-					userId: payload.userId,
-					chatId: payload.chatId,
-					platform: payload.platform,
-					text,
-				} satisfies AgentRunInput);
-			} catch (err) {
-				workspace.activeRunId = null;
-				await saveWorkspace(state, workspace);
-				throw err;
-			}
+			// Trigger workflow (fire-and-forget — execution is async)
+			await env.AGENT_WORKFLOW.trigger({
+				userId: payload.userId,
+				chatId: payload.chatId,
+				platform: payload.platform,
+				text,
+			} satisfies AgentRunInput);
 		},
 
 		// SDK owns the agent workflow
