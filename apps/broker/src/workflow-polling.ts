@@ -23,6 +23,8 @@ const WORKFLOW_STALL_TIMEOUT_S =
 	Number(process.env.WORKFLOW_STALL_TIMEOUT_S) || 100 * 60; // 100 minutes
 
 const MAX_ERROR_CAUSE_DEPTH = 10;
+const FETCH_MAX_RETRIES = 5;
+const FETCH_INITIAL_BACKOFF_MS = 1000;
 
 // Formats an error with full stack trace and cause chain for storage
 function formatErrorForStorage(error: unknown): string {
@@ -110,28 +112,100 @@ async function processWorkflowExecution(
 			return;
 		}
 
-		// Call the handler to execute the workflow
+		// Call the handler to execute the workflow with exponential backoff retry
+		// on network errors and 5xx responses (1s, 2s, 4s, 8s, 16s).
 		// Note: We use X-Ploy-Host instead of Host header because Node.js fetch
 		// may not allow setting the Host header directly
-		const response = await fetch(`${HANDLER_URL}/_ploy/workflow/execute`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				"X-Ploy-Workflow-Execute": execution.id,
-				"X-Ploy-Workflow-Name": execution.workflowName,
-				"X-Ploy-Host": execution.deploymentHost,
-			},
-			body: JSON.stringify({ input: execution.input }),
-		});
+		let lastError: unknown;
+		let result: { success: boolean; error?: string } | undefined;
 
-		if (!response.ok) {
-			const errorText = await response.text();
-			throw new Error(`Handler returned ${response.status}: ${errorText}`);
+		for (let attempt = 0; attempt <= FETCH_MAX_RETRIES; attempt++) {
+			try {
+				const response = await fetch(
+					`${HANDLER_URL}/_ploy/workflow/execute`,
+					{
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							"X-Ploy-Workflow-Execute": execution.id,
+							"X-Ploy-Workflow-Name": execution.workflowName,
+							"X-Ploy-Host": execution.deploymentHost,
+						},
+						body: JSON.stringify({ input: execution.input }),
+					},
+				);
+
+				if (response.status >= 500) {
+					const errorText = await response.text();
+					lastError = new Error(
+						`Handler returned ${response.status}: ${errorText}`,
+					);
+					if (attempt < FETCH_MAX_RETRIES) {
+						const backoffMs =
+							FETCH_INITIAL_BACKOFF_MS * 2 ** attempt;
+						logger.warn(
+							"Workflow handler returned 5xx, retrying",
+							{
+								executionId: execution.id,
+								attempt: attempt + 1,
+								status: response.status,
+								backoffMs,
+							},
+						);
+						await new Promise((resolve) =>
+							setTimeout(resolve, backoffMs),
+						);
+						continue;
+					}
+					throw lastError;
+				}
+
+				if (!response.ok) {
+					const errorText = await response.text();
+					throw new Error(
+						`Handler returned ${response.status}: ${errorText}`,
+					);
+				}
+
+				result = await response.json();
+				break;
+			} catch (error) {
+				lastError = error;
+				// Retry on network errors (TypeError from fetch) and our 5xx errors
+				const isNetworkError =
+					error instanceof TypeError ||
+					(error instanceof Error &&
+						error.message.includes("fetch failed"));
+				const is5xxRetry =
+					error instanceof Error &&
+					/^Handler returned 5\d{2}:/.test(error.message);
+
+				if (
+					(isNetworkError || is5xxRetry) &&
+					attempt < FETCH_MAX_RETRIES
+				) {
+					const backoffMs =
+						FETCH_INITIAL_BACKOFF_MS * 2 ** attempt;
+					logger.warn("Workflow handler fetch failed, retrying", {
+						executionId: execution.id,
+						attempt: attempt + 1,
+						error:
+							error instanceof Error
+								? error.message
+								: String(error),
+						backoffMs,
+					});
+					await new Promise((resolve) =>
+						setTimeout(resolve, backoffMs),
+					);
+					continue;
+				}
+				throw error;
+			}
 		}
 
-		const result = await response.json();
-		if (!result.success) {
-			throw new Error(result.error || "Workflow execution failed");
+		if (!result?.success) {
+			throw new Error(result?.error || "Workflow execution failed");
 		}
 
 		logger.info("Workflow execution completed", {
