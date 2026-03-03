@@ -9,8 +9,8 @@ import type {
 
 declare module "@meetploy/start/nextjs" {
 	interface PloyEnv {
-		AI_URL: string;
-		AI_TOKEN: string;
+		PLOY_AI_URL: string;
+		PLOY_AI_TOKEN: string;
 		STATE: StateBinding;
 		FILES: FileStorageBinding;
 		AGENT_WORKFLOW: WorkflowBinding;
@@ -20,8 +20,8 @@ declare module "@meetploy/start/nextjs" {
 
 declare global {
 	interface PloyEnv {
-		AI_URL: string;
-		AI_TOKEN: string;
+		PLOY_AI_URL: string;
+		PLOY_AI_TOKEN: string;
 		STATE: StateBinding;
 		FILES: FileStorageBinding;
 		AGENT_WORKFLOW: WorkflowBinding;

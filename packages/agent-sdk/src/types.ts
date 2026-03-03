@@ -11,9 +11,9 @@ import type {
  */
 export interface PloyEnv {
 	/** AI gateway URL for OpenAI-compatible completions */
-	AI_URL: string;
+	PLOY_AI_URL: string;
 	/** AI gateway auth token */
-	AI_TOKEN: string;
+	PLOY_AI_TOKEN: string;
 	/** State binding for durable key-value storage */
 	STATE: StateBinding;
 	/** File storage binding for artifacts */

@@ -573,12 +573,14 @@ const __ployInfo  = console.info.bind(console);
 const __ployWarn  = console.warn.bind(console);
 const __ployError = console.error.bind(console);
 const __ployDebug = console.debug.bind(console);
+const __ployTrace = console.trace.bind(console);
 
 console.log   = (...args) => { __ployInConsole = true; __ployLog(__ployTag,   ...args); __ployInConsole = false; };
 console.info  = (...args) => { __ployInConsole = true; __ployInfo(__ployTag,  ...args); __ployInConsole = false; };
 console.warn  = (...args) => { __ployInConsole = true; __ployWarn(__ployTag,  ...args); __ployInConsole = false; };
 console.error = (...args) => { __ployInConsole = true; __ployError(__ployTag, ...args); __ployInConsole = false; };
 console.debug = (...args) => { __ployInConsole = true; __ployDebug(__ployTag, ...args); __ployInConsole = false; };
+console.trace = (...args) => { __ployInConsole = true; __ployTrace(__ployTag, ...args); __ployInConsole = false; };
 
 // Intercept direct process.stdout / process.stderr writes.
 if (typeof process !== "undefined") {
@@ -1431,8 +1433,8 @@ export default {
 					// Inject AI bindings only if ai: true in ploy.yaml
 					...(hasAI
 						? {
-								AI_URL: "http://ai/v1",
-								AI_TOKEN: await createToken(projectId, deploymentId),
+								PLOY_AI_URL: "http://ai/v1",
+								PLOY_AI_TOKEN: await createToken(projectId, deploymentId),
 							}
 						: {}),
 					// Environment variables are injected under env.vars

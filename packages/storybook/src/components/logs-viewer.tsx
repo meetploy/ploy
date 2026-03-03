@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, AlertTriangle, Info } from "lucide-react";
+import { AlertCircle, AlertTriangle, Bug, Info, ListTree } from "lucide-react";
 import { useMemo, useEffect, useRef, useCallback } from "react";
 
 import { cn, formatLogTime } from "@/lib/utils";
@@ -9,7 +9,14 @@ import { cn, formatLogTime } from "@/lib/utils";
 // Types
 // ============================================================================
 
-export type LogLevel = "info" | "error" | "warning" | "log" | "warn" | "debug";
+export type LogLevel =
+	| "info"
+	| "error"
+	| "warning"
+	| "log"
+	| "warn"
+	| "debug"
+	| "trace";
 
 export interface HttpLogData {
 	method: string;
@@ -266,9 +273,12 @@ function getLevelColor(level: LogLevel): string {
 		case "warning":
 		case "warn":
 			return "text-yellow-600 dark:text-yellow-400";
+		case "debug":
+			return "text-cyan-600 dark:text-cyan-400";
+		case "trace":
+			return "text-purple-500 dark:text-purple-400";
 		case "info":
 		case "log":
-		case "debug":
 		default:
 			return "text-gray-600 dark:text-gray-300";
 	}
@@ -285,9 +295,14 @@ function getLevelIcon(level: LogLevel) {
 			return (
 				<AlertTriangle className="size-3.5 text-orange-500 dark:text-orange-400" />
 			);
+		case "debug":
+			return <Bug className="size-3.5 text-cyan-600 dark:text-cyan-400" />;
+		case "trace":
+			return (
+				<ListTree className="size-3.5 text-purple-500 dark:text-purple-400" />
+			);
 		case "info":
 		case "log":
-		case "debug":
 		default:
 			return <Info className="size-3.5 text-gray-400 dark:text-gray-500" />;
 	}

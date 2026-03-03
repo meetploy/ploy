@@ -27,9 +27,9 @@ export default {
 
 				const model = new ChatOpenAI({
 					model: "auto",
-					apiKey: env.AI_TOKEN,
+					apiKey: env.PLOY_AI_TOKEN,
 					configuration: {
-						baseURL: env.AI_URL,
+						baseURL: env.PLOY_AI_URL,
 					},
 				});
 

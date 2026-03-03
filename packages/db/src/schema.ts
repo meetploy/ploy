@@ -80,6 +80,7 @@ export enum LiveLogLevel {
 	ERROR = "error",
 	INFO = "info",
 	DEBUG = "debug",
+	TRACE = "trace",
 }
 
 export enum LiveLogKind {
