@@ -18,6 +18,24 @@ import type {
 } from "@/types.js";
 import type { TimerEvent, WorkflowContext } from "@meetploy/types";
 
+// Maximum age of an activeRunId before we consider it stale (15 minutes).
+// This provides a safety net: if onError fails or the process crashes,
+// the lock auto-expires so the agent isn't permanently stuck.
+const STALE_RUN_TIMEOUT_MS = 15 * 60 * 1000;
+
+/**
+ * Extract the timestamp from an activeRunId (format: "run_<timestamp>").
+ * Returns null if the format is unexpected.
+ */
+function getRunTimestamp(activeRunId: string): number | null {
+	const match = activeRunId.match(/^run_(\d+)$/);
+	if (!match) {
+		return null;
+	}
+	const ts = Number(match[1]);
+	return Number.isFinite(ts) ? ts : null;
+}
+
 /**
  * Build the AgentContext that gets passed to the user's handle() function.
  */
@@ -35,12 +53,26 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 			await saveWorkspace(state, workspace);
 		}
 
-		// If there's an active run, queue the message
+		// If there's an active run, check if it's stale before queueing
 		if (workspace.activeRunId) {
-			await updateWorkspace(state, userId, {
-				$push: { queue: { text, timestamp: Date.now() } },
-			});
-			return;
+			const runTs = getRunTimestamp(workspace.activeRunId);
+			const isStale =
+				runTs !== null && Date.now() - runTs > STALE_RUN_TIMEOUT_MS;
+
+			if (isStale) {
+				// The run has been active for too long — assume the workflow
+				// crashed or the onError handler failed. Clear the lock.
+				// eslint-disable-next-line no-console
+				console.warn(
+					`[agent-sdk] Stale activeRunId detected (${workspace.activeRunId}), clearing lock for user ${userId}`,
+				);
+				// Fall through to process the message normally below
+			} else {
+				await updateWorkspace(state, userId, {
+					$push: { queue: { text, timestamp: Date.now() } },
+				});
+				return;
+			}
 		}
 
 		// Mark as active and trigger workflow
@@ -170,12 +202,50 @@ export function createAgent(config: AgentConfig): AgentExport {
 					// Clear activeRunId so the agent isn't permanently stuck.
 					// Without this, a workflow failure leaves activeRunId set
 					// and all subsequent messages queue forever.
-					const s = createStateManager(ctx.env.STATE);
-					const ws = await loadWorkspace(s, ctx.input.userId);
-					if (ws?.activeRunId) {
-						await updateWorkspace(s, ctx.input.userId, {
-							$set: { activeRunId: null },
-						});
+					try {
+						const s = createStateManager(ctx.env.STATE);
+						const ws = await loadWorkspace(s, ctx.input.userId);
+						if (!ws) {
+							return;
+						}
+
+						// Also drain the queue: if a message was queued while
+						// this run was active, trigger a new workflow for it
+						// so it doesn't sit unprocessed until the next message.
+						if (ws.queue.length > 0) {
+							const queued = ws.queue[0];
+							await updateWorkspace(s, ctx.input.userId, {
+								$set: { activeRunId: `run_${String(Date.now())}` },
+								$pop: { queue: -1 },
+							});
+
+							try {
+								await ctx.env.AGENT_WORKFLOW.trigger({
+									userId: ctx.input.userId,
+									chatId: ws.chatId,
+									platform: ws.platform,
+									text: queued.text,
+								});
+							} catch {
+								// Trigger failed — clear the new lock
+								await updateWorkspace(s, ctx.input.userId, {
+									$set: { activeRunId: null },
+								});
+							}
+						} else {
+							await updateWorkspace(s, ctx.input.userId, {
+								$set: { activeRunId: null },
+							});
+						}
+					} catch (cleanupErr) {
+						// Last-resort logging — if even state operations fail,
+						// the staleness timeout in handleMessage will eventually
+						// recover the agent.
+						// eslint-disable-next-line no-console
+						console.error(
+							"[agent-sdk] Failed to clear activeRunId in onError:",
+							cleanupErr,
+						);
 					}
 				},
 			},
