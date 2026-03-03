@@ -258,7 +258,7 @@ const liveLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
 	requestUrl: z.string(),
-	level: z.enum(["log", "warn", "error", "info", "debug"]),
+	level: z.enum(["log", "warn", "error", "info", "debug", "trace"]),
 	message: z.string(),
 	timestamp: z.string(),
 	traceId: z.string().nullable().optional(),

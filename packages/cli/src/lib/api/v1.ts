@@ -1575,7 +1575,7 @@ export interface paths {
 						| "7d"
 						| "30d";
 					deploymentId?: string;
-					level?: "log" | "warn" | "error" | "info" | "debug";
+					level?: "log" | "warn" | "error" | "info" | "debug" | "trace";
 					traceId?: string;
 				};
 				header?: never;
@@ -1598,7 +1598,7 @@ export interface paths {
 								createdAt: string;
 								requestUrl: string;
 								/** @enum {string} */
-								level: "log" | "warn" | "error" | "info" | "debug";
+								level: "log" | "warn" | "error" | "info" | "debug" | "trace";
 								message: {
 									message?: string;
 									payload?: unknown;
@@ -1686,7 +1686,7 @@ export interface paths {
 								timestamp: string;
 								deploymentId: string;
 								/** @enum {string} */
-								level: "log" | "warn" | "error" | "info" | "debug";
+								level: "log" | "warn" | "error" | "info" | "debug" | "trace";
 								message: {
 									message?: string;
 									payload?: unknown;
@@ -2484,7 +2484,7 @@ export interface paths {
 								createdAt: string;
 								requestUrl: string;
 								/** @enum {string} */
-								level: "log" | "warn" | "error" | "info" | "debug";
+								level: "log" | "warn" | "error" | "info" | "debug" | "trace";
 								message: string;
 								timestamp: string;
 								traceId?: string | null;

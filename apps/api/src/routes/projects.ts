@@ -1568,7 +1568,7 @@ const liveLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
 	requestUrl: z.string(),
-	level: z.enum(["log", "warn", "error", "info", "debug"]),
+	level: z.enum(["log", "warn", "error", "info", "debug", "trace"]),
 	message: unifiedLogMessageSchema,
 	timestamp: z.string(),
 	deploymentId: z.string(),
@@ -1580,7 +1580,7 @@ const requestLogSchema = z.object({
 	createdAt: z.string(),
 	timestamp: z.string(),
 	deploymentId: z.string(),
-	level: z.enum(["log", "warn", "error", "info", "debug"]),
+	level: z.enum(["log", "warn", "error", "info", "debug", "trace"]),
 	message: unifiedLogMessageSchema,
 	traceId: z.string().nullable().optional(),
 });
@@ -1619,7 +1619,9 @@ const getProjectLiveLogsRoute = createRoute({
 				])
 				.optional(),
 			deploymentId: z.string().optional(),
-			level: z.enum(["log", "warn", "error", "info", "debug"]).optional(),
+			level: z
+				.enum(["log", "warn", "error", "info", "debug", "trace"])
+				.optional(),
 			traceId: z.string().optional(),
 		}),
 	},
