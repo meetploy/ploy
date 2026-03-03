@@ -49,11 +49,21 @@ async function findAndImportHandlers(): Promise<{
 	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
 	workflows?: Record<
 		string,
-		(context: {
-			input: unknown;
-			step: unknown;
-			env: unknown;
-		}) => Promise<unknown>
+		{
+			handler: (context: {
+				input: unknown;
+				step: unknown;
+				env: unknown;
+			}) => Promise<unknown>;
+			onError?: (
+				error: Error,
+				context: {
+					input: unknown;
+					step: unknown;
+					env: unknown;
+				},
+			) => Promise<void>;
+		}
 	>;
 } | null> {
 	try {
@@ -78,11 +88,21 @@ async function findAndImportHandlers(): Promise<{
 					) => Promise<void>;
 					workflows?: Record<
 						string,
-						(context: {
-							input: unknown;
-							step: unknown;
-							env: unknown;
-						}) => Promise<unknown>
+						{
+							handler: (context: {
+								input: unknown;
+								step: unknown;
+								env: unknown;
+							}) => Promise<unknown>;
+							onError?: (
+								error: Error,
+								context: {
+									input: unknown;
+									step: unknown;
+									env: unknown;
+								},
+							) => Promise<void>;
+						}
 					>;
 				};
 

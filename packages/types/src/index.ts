@@ -29,6 +29,7 @@ export type {
 	WorkflowExecution,
 	WorkflowExecutionStatus,
 	WorkflowHandler,
+	WorkflowHandlerConfig,
 	WorkflowStep,
 	WorkflowStepOptions,
 	WorkflowTriggerResult,

@@ -314,6 +314,7 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
 	input: TInput,
 	env: TEnv,
 	serviceUrl: string,
+	onError?: (error: Error, ctx: WorkflowContext<TInput, TEnv>) => Promise<void>,
 ): Promise<TOutput> {
 	const step = createStepContext(executionId, serviceUrl);
 	const context: WorkflowContext<TInput, TEnv> = { input, env, step };
@@ -330,6 +331,17 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
 
 		return output;
 	} catch (error) {
+		// Call onError hook before marking as failed
+		if (onError) {
+			try {
+				const err = error instanceof Error ? error : new Error(String(error));
+				await onError(err, context);
+			} catch (hookErr) {
+				// eslint-disable-next-line no-console
+				console.error("[workflow] onError hook threw:", hookErr);
+			}
+		}
+
 		// Fail the workflow
 		await fetch(`${serviceUrl}/workflow/fail`, {
 			method: "POST",

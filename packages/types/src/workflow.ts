@@ -152,3 +152,23 @@ export type WorkflowHandler<
 	TInput = unknown,
 	TOutput = unknown,
 > = (ctx: WorkflowContext<TEnv, TInput>) => Promise<TOutput>;
+
+/**
+ * A workflow handler with an optional onError callback.
+ * Use this form to attach error handling logic that runs when the
+ * workflow execution fails (after the handler throws, before the
+ * execution is marked as failed).
+ */
+export interface WorkflowHandlerConfig<
+	TEnv = unknown,
+	TInput = unknown,
+	TOutput = unknown,
+> {
+	handler: WorkflowHandler<TEnv, TInput, TOutput>;
+	/**
+	 * Called when the workflow handler throws an unhandled error.
+	 * Runs before the execution is marked as failed in the broker.
+	 * The error is always re-thrown after this callback.
+	 */
+	onError?: (error: Error, ctx: WorkflowContext<TEnv, TInput>) => Promise<void>;
+}

@@ -13,7 +13,7 @@ import type {
 import type {
 	WorkflowContext,
 	WorkflowStep,
-	WorkflowHandler,
+	WorkflowHandlerConfig,
 	WorkflowHandlers,
 } from "@meetploy/types";
 import type { z } from "zod";
@@ -84,71 +84,78 @@ function createEnhancedStep(baseStep: WorkflowStep): EnhancedWorkflowStep {
 export function buildWorkflowHandlers<TEnv>(
 	workflows: Map<string, WorkflowDefinition>,
 ): WorkflowHandlers<TEnv> {
-	const handlers: Record<string, WorkflowHandler<TEnv>> = {};
+	const handlers: Record<string, WorkflowHandlerConfig<TEnv>> = {};
 
 	for (const [name, { config, handler }] of workflows) {
-		handlers[name] = async (ctx: WorkflowContext<TEnv>): Promise<unknown> => {
-			// Validate input
-			const inputResult = config.input.safeParse(ctx.input);
-			if (!inputResult.success) {
-				throw new Error(
-					`Workflow input validation failed: ${inputResult.error.message}`,
-				);
-			}
-
-			// Create enhanced step
-			const enhancedStep = createEnhancedStep(ctx.step);
-
-			// Generate execution ID (in real impl, this comes from CF)
-			const executionId = crypto.randomUUID();
-
-			// Create enhanced context
-			const enhancedCtx: EnhancedWorkflowContext<TEnv, unknown> = {
-				input: inputResult.data,
-				env: ctx.env,
-				executionId,
-				step: enhancedStep,
-				log: (message: string, data?: unknown) => {
-					// eslint-disable-next-line no-console
-					console.log(
-						`[Workflow:${name}:${executionId.slice(0, 8)}] ${message}`,
-						data ?? "",
+		handlers[name] = {
+			handler: async (ctx: WorkflowContext<TEnv>): Promise<unknown> => {
+				// Validate input
+				const inputResult = config.input.safeParse(ctx.input);
+				if (!inputResult.success) {
+					throw new Error(
+						`Workflow input validation failed: ${inputResult.error.message}`,
 					);
-				},
-			};
+				}
 
-			// Execute handler, calling onError on failure before re-throwing
-			let result: unknown;
-			try {
-				result = await handler(enhancedCtx);
-			} catch (err) {
-				const error = err instanceof Error ? err : new Error(String(err));
-				if (config.onError) {
-					try {
-						await config.onError(
+				// Create enhanced step
+				const enhancedStep = createEnhancedStep(ctx.step);
+
+				// Generate execution ID (in real impl, this comes from CF)
+				const executionId = crypto.randomUUID();
+
+				// Create enhanced context
+				const enhancedCtx: EnhancedWorkflowContext<TEnv, unknown> = {
+					input: inputResult.data,
+					env: ctx.env,
+					executionId,
+					step: enhancedStep,
+					log: (message: string, data?: unknown) => {
+						// eslint-disable-next-line no-console
+						console.log(
+							`[Workflow:${name}:${executionId.slice(0, 8)}] ${message}`,
+							data ?? "",
+						);
+					},
+				};
+
+				// Execute handler
+				const result = await handler(enhancedCtx);
+
+				// Validate output
+				const outputResult = config.output.safeParse(result);
+				if (!outputResult.success) {
+					throw new Error(
+						`Workflow output validation failed: ${outputResult.error.message}`,
+					);
+				}
+
+				return outputResult.data;
+			},
+
+			// Forward user's onError hook — wraps with enhanced context
+			onError: config.onError
+				? async (error: Error, ctx: WorkflowContext<TEnv>) => {
+						const enhancedStep = createEnhancedStep(ctx.step);
+						const executionId = crypto.randomUUID();
+						const enhancedCtx: EnhancedWorkflowContext<TEnv, unknown> = {
+							input: ctx.input,
+							env: ctx.env,
+							executionId,
+							step: enhancedStep,
+							log: (message: string, data?: unknown) => {
+								// eslint-disable-next-line no-console
+								console.log(
+									`[Workflow:${name}:${executionId.slice(0, 8)}] ${message}`,
+									data ?? "",
+								);
+							},
+						};
+						await config.onError!(
 							error,
 							enhancedCtx as EnhancedWorkflowContext<unknown, unknown>,
 						);
-					} catch (hookErr) {
-						// eslint-disable-next-line no-console
-						console.error(
-							`[Workflow:${name}:${executionId.slice(0, 8)}] onError hook threw:`,
-							hookErr,
-						);
 					}
-				}
-				throw error;
-			}
-
-			// Validate output
-			const outputResult = config.output.safeParse(result);
-			if (!outputResult.success) {
-				throw new Error(
-					`Workflow output validation failed: ${outputResult.error.message}`,
-				);
-			}
-
-			return outputResult.data;
+				: undefined,
 		};
 	}
 
