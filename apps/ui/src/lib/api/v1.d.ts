@@ -1565,6 +1565,7 @@ export interface paths {
                     timeRange?: "30s" | "1m" | "2m" | "5m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
                     deploymentId?: string;
                     level?: "log" | "warn" | "error" | "info" | "debug";
+                    traceId?: string;
                 };
                 header?: never;
                 path: {
@@ -1610,6 +1611,7 @@ export interface paths {
                                 };
                                 timestamp: string;
                                 deploymentId: string;
+                                traceId?: string | null;
                             }[];
                             total: number;
                             limit: number;
@@ -1639,6 +1641,7 @@ export interface paths {
                     limit?: string;
                     timeRange?: "30s" | "1m" | "2m" | "5m" | "30m" | "1h" | "4h" | "12h" | "24h" | "7d" | "30d";
                     deploymentId?: string;
+                    traceId?: string;
                 };
                 header?: never;
                 path: {
@@ -1683,6 +1686,7 @@ export interface paths {
                                         responseSize?: number | null;
                                     };
                                 };
+                                traceId?: string | null;
                             }[];
                             total: number;
                             limit: number;
@@ -2440,6 +2444,7 @@ export interface paths {
                                 level: "log" | "warn" | "error" | "info" | "debug";
                                 message: string;
                                 timestamp: string;
+                                traceId?: string | null;
                             }[];
                             total: number;
                             limit: number;
@@ -2496,6 +2501,7 @@ export interface paths {
                                 cpuTime: number | null;
                                 outcome: string | null;
                                 timestamp: string;
+                                traceId?: string | null;
                             }[];
                             total: number;
                             limit: number;

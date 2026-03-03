@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useCallback } from "react";
 
 import {
 	LogsViewer,
@@ -9,6 +9,7 @@ import {
 	httpMethodField,
 	buildCommandField,
 	requestUrlField,
+	makeTraceIdField,
 	type SummaryField,
 } from "@/components/logs-viewer";
 import { useApi } from "@/lib/fetch-client";
@@ -43,6 +44,9 @@ export default function LogsPage() {
 		LogLevel | BuildLogLevel | undefined
 	>(undefined);
 	const [liveLogsEnabled, setLiveLogsEnabled] = useState(true);
+	const [traceIdFilter, setTraceIdFilter] = useState<string | undefined>(
+		undefined,
+	);
 
 	const { data: projectData } = api.useQuery(
 		"get",
@@ -95,6 +99,7 @@ export default function LogsPage() {
 					deploymentId: effectiveDeploymentId,
 					level: logType === "live" ? (logLevel as LogLevel) : undefined,
 					limit: "100",
+					traceId: traceIdFilter,
 				},
 			},
 		},
@@ -116,6 +121,7 @@ export default function LogsPage() {
 					timeRange,
 					deploymentId: effectiveDeploymentId,
 					limit: "100",
+					traceId: traceIdFilter,
 				},
 			},
 		},
@@ -144,6 +150,19 @@ export default function LogsPage() {
 			refetchInterval: liveLogsEnabled && logType === "build" ? 5000 : false,
 			enabled: logType === "build",
 		},
+	);
+
+	const handleTraceIdClick = useCallback((traceId: string) => {
+		setTraceIdFilter((prev) => (prev === traceId ? undefined : traceId));
+	}, []);
+
+	const clearTraceIdFilter = useCallback(() => {
+		setTraceIdFilter(undefined);
+	}, []);
+
+	const traceIdField = useMemo(
+		() => makeTraceIdField(handleTraceIdClick),
+		[handleTraceIdClick],
 	);
 
 	const getCurrentLogs = () => {
@@ -193,13 +212,13 @@ export default function LogsPage() {
 	const summaryFields = useMemo((): SummaryField[] => {
 		switch (logType) {
 			case "live":
-				return [requestUrlField];
+				return [requestUrlField, traceIdField];
 			case "request":
-				return [httpStatusField, httpMethodField];
+				return [httpStatusField, httpMethodField, traceIdField];
 			case "build":
 				return [buildCommandField];
 		}
-	}, [logType]);
+	}, [logType, traceIdField]);
 
 	const getDeploymentDisplay = (deploymentId: string) => {
 		const deployment = projectDeployments?.find((d) => d.id === deploymentId);
@@ -340,6 +359,25 @@ export default function LogsPage() {
 						</div>
 					)}
 				</div>
+
+				{traceIdFilter && (
+					<div className="flex items-center gap-2 px-4 py-2 bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-800 rounded-lg text-sm">
+						<span className="text-purple-700 dark:text-purple-300 font-mono text-xs">
+							Trace: {traceIdFilter}
+						</span>
+						<span className="text-purple-500 dark:text-purple-400 text-xs">
+							— switch tabs to cross-reference live and request logs for this
+							trace
+						</span>
+						<button
+							type="button"
+							onClick={clearTraceIdFilter}
+							className="ml-auto text-purple-600 dark:text-purple-400 hover:text-purple-800 dark:hover:text-purple-200 font-medium text-xs"
+						>
+							Clear
+						</button>
+					</div>
+				)}
 
 				<LogsViewer
 					logs={getCurrentLogs()}
