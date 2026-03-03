@@ -88,9 +88,31 @@ Removes a key from the state store.
 await env.STATE.delete("username");
 ```
 
+### update(key, operations) - Atomic JSON Updates
+
+Applies one or more update operations to a JSON value in a single atomic write. No need to read the full value, modify it in memory, and write it back -- operations are applied directly in SQLite using JSON functions.
+
+```typescript
+await env.STATE.update("user:123", [
+	{ op: "set", path: "$.role", value: "admin" },
+	{ op: "set", path: "$.updatedAt", value: Date.now() },
+]);
+```
+
+Three operation types are supported:
+
+| Operation | Description                       | Example                                              |
+| --------- | --------------------------------- | ---------------------------------------------------- |
+| `set`     | Set a value at a JSON path        | `{ op: "set", path: "$.name", value: "Alice" }`      |
+| `remove`  | Remove a value at a JSON path     | `{ op: "remove", path: "$.oldField" }`               |
+| `append`  | Append to an array at a JSON path | `{ op: "append", path: "$.tags", value: "new-tag" }` |
+
+Paths use SQLite JSON path syntax: `$.field`, `$.nested.obj`, `$.array[0]`.
+
 <Callout type="info">
 	All state values are strings. Use `JSON.stringify()` and `JSON.parse()` to
-	store structured data.
+	store structured data, or use `update()` for atomic partial updates to JSON
+	values.
 </Callout>
 
 ## Common Patterns
@@ -151,6 +173,52 @@ async function setUserPreferences(
 ) {
 	await env.STATE.set(`prefs:${userId}`, JSON.stringify(prefs));
 }
+```
+
+### Atomic Partial Updates
+
+When you store JSON objects and only need to change a few fields, use `update()` instead of reading the whole object, modifying it, and writing it back:
+
+```typescript
+// Instead of this (read-modify-write):
+const raw = await env.STATE.get("user:123");
+const user = JSON.parse(raw!);
+user.lastSeen = Date.now();
+user.visits += 1;
+await env.STATE.set("user:123", JSON.stringify(user));
+
+// Do this (atomic update):
+await env.STATE.update("user:123", [
+	{ op: "set", path: "$.lastSeen", value: Date.now() },
+]);
+```
+
+This avoids race conditions when multiple requests update the same key concurrently, and is more efficient since only the changed fields are sent over the wire.
+
+#### Queue Management with update()
+
+```typescript
+// Append to a list
+await env.STATE.update("job-queue", [
+	{
+		op: "append",
+		path: "$.pending",
+		value: { id: "job_1", task: "send-email" },
+	},
+]);
+
+// Remove the first item from a list
+await env.STATE.update("job-queue", [{ op: "remove", path: "$.pending[0]" }]);
+
+// Multiple operations in one atomic call
+await env.STATE.update("job-queue", [
+	{ op: "remove", path: "$.pending[0]" },
+	{
+		op: "append",
+		path: "$.completed",
+		value: { id: "job_1", finishedAt: Date.now() },
+	},
+]);
 ```
 
 ## Multiple State Bindings

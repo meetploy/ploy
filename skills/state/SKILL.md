@@ -57,23 +57,56 @@ export {};
 
 ## State API
 
-The `StateBinding` interface provides three methods:
+The `StateBinding` interface provides four methods:
 
 ```typescript
 interface StateBinding {
   get: (key: string) => Promise<string | null>;
   set: (key: string, value: string) => Promise<void>;
   delete: (key: string) => Promise<void>;
+  update: (key: string, operations: StateUpdateOperation[]) => Promise<void>;
 }
 ```
 
 - **get(key)** - Returns the stored string value, or `null` if not found.
 - **set(key, value)** - Stores a string value. No TTL -- data persists until explicitly deleted.
 - **delete(key)** - Removes a key from the state store.
+- **update(key, operations)** - Applies atomic partial updates to a JSON value using SQLite JSON functions. No read-modify-write cycle needed.
 
-All values are strings. Use `JSON.stringify()` / `JSON.parse()` to store structured data.
+All values are strings. Use `JSON.stringify()` / `JSON.parse()` to store structured data, or use `update()` for atomic partial updates to JSON values.
 
 State is backed by SQLite and is durable. Data will survive worker restarts and redeployments.
+
+### Update Operations
+
+The `update` method accepts an array of operations applied atomically in a single write:
+
+```typescript
+type StateUpdateOperation =
+  | { op: "set"; path: string; value: unknown }    // Set a value at a JSON path
+  | { op: "remove"; path: string }                  // Remove a value at a JSON path
+  | { op: "append"; path: string; value: unknown }  // Append to an array at a JSON path
+```
+
+Paths use SQLite JSON path syntax: `$.field`, `$.nested.obj`, `$.array[0]`.
+
+```typescript
+// Update specific fields without loading the entire object
+await env.STATE.update("user:123", [
+  { op: "set", path: "$.role", value: "admin" },
+  { op: "set", path: "$.updatedAt", value: Date.now() },
+]);
+
+// Append to an array
+await env.STATE.update("user:123", [
+  { op: "append", path: "$.tags", value: "verified" },
+]);
+
+// Remove a field or array element
+await env.STATE.update("user:123", [
+  { op: "remove", path: "$.temporaryToken" },
+]);
+```
 
 ## Worker Implementation
 
@@ -166,6 +199,23 @@ async function getUserPreferences(env: PloyEnv, userId: string) {
 async function setUserPreferences(env: PloyEnv, userId: string, prefs: Record<string, string>) {
   await env.STATE.set(`prefs:${userId}`, JSON.stringify(prefs));
 }
+```
+
+### Atomic Partial Updates
+
+Use `update()` instead of read-modify-write when you only need to change a few fields:
+
+```typescript
+// Instead of this:
+const raw = await env.STATE.get("user:123");
+const user = JSON.parse(raw!);
+user.lastSeen = Date.now();
+await env.STATE.set("user:123", JSON.stringify(user));
+
+// Do this:
+await env.STATE.update("user:123", [
+  { op: "set", path: "$.lastSeen", value: Date.now() },
+]);
 ```
 
 ## Key Differences from Cache
