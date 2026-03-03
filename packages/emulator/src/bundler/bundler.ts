@@ -1,5 +1,6 @@
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { build, type BuildOptions, type Plugin } from "esbuild";
 
@@ -15,7 +16,26 @@ import { FS_RUNTIME_CODE } from "@/runtime/fs-runtime.js";
 import { QUEUE_RUNTIME_CODE } from "@/runtime/queue-runtime.js";
 import { STATE_RUNTIME_CODE } from "@/runtime/state-runtime.js";
 import { TIMER_RUNTIME_CODE } from "@/runtime/timer-runtime.js";
-import { WORKFLOW_RUNTIME_CODE } from "@/runtime/workflow-runtime.js";
+import { WORKFLOW_BINDING_CODE } from "@/runtime/workflow-runtime.js";
+
+/**
+ * Build the full workflow runtime code for esbuild injection.
+ *
+ * Combines the binding factory (initializeWorkflow — string template) with
+ * the step execution logic (createStepContext, executeWorkflow — read from
+ * the compiled workflow-executor.js so there is a single source of truth).
+ */
+function buildWorkflowRuntimeCode(): string {
+	const __filename = fileURLToPath(import.meta.url);
+	const __dirname = dirname(__filename);
+	// Read the compiled workflow-executor.js from the dist directory
+	const executorPath = join(__dirname, "..", "runtime", "workflow-executor.js");
+	const executorCode = readFileSync(executorPath, "utf-8");
+	// Combine: binding factory + executor (strip any import lines since the
+	// executor's compiled JS may still have empty import statements)
+	const strippedExecutor = executorCode.replace(/^import\s.*;\s*$/gm, "");
+	return WORKFLOW_BINDING_CODE + "\n" + strippedExecutor;
+}
 
 /**
  * Node.js built-in modules that should be marked as external.
@@ -456,8 +476,8 @@ function createRuntimePlugin(
 			build.onLoad(
 				{ filter: /^__ploy_workflow_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
-					contents: WORKFLOW_RUNTIME_CODE,
-					loader: "ts",
+					contents: buildWorkflowRuntimeCode(),
+					loader: "js",
 				}),
 			);
 

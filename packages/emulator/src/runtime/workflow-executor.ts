@@ -17,6 +17,7 @@ import type { WorkflowStep, WorkflowContext } from "@meetploy/types";
 export function createStepContext(
 	executionId: string,
 	serviceUrl: string,
+	defaultRetries: number = 3,
 ): WorkflowStep {
 	let stepIndex = 0;
 
@@ -27,7 +28,7 @@ export function createStepContext(
 			options?: { retries?: number },
 		): Promise<T> {
 			const currentStepIndex = stepIndex++;
-			const maxRetries = options?.retries ?? 0;
+			const maxRetries = options?.retries ?? defaultRetries;
 
 			const startResponse = await fetch(`${serviceUrl}/workflow/step/start`, {
 				method: "POST",
@@ -70,6 +71,8 @@ export function createStepContext(
 							stepName,
 							output: result,
 							durationMs,
+							attempt: attempt + 1,
+							maxRetries,
 						}),
 					});
 
@@ -93,6 +96,8 @@ export function createStepContext(
 					stepName,
 					error: lastError?.message ?? "Step execution failed",
 					durationMs,
+					attempt: maxRetries + 1,
+					maxRetries,
 				}),
 			});
 
@@ -140,12 +145,13 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
 	input: TInput,
 	env: TEnv,
 	serviceUrl: string,
+	defaultRetries: number = 3,
 	onError?: (
 		error: Error,
 		context: WorkflowContext<TEnv, TInput>,
 	) => Promise<void>,
 ): Promise<TOutput> {
-	const step = createStepContext(executionId, serviceUrl);
+	const step = createStepContext(executionId, serviceUrl, defaultRetries);
 	const context: WorkflowContext<TEnv, TInput> = { input, env, step };
 
 	try {

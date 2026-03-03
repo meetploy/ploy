@@ -269,6 +269,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			input,
 			env,
 			apiUrl,
+			undefined, // defaultRetries — uses emulator default (3)
 			workflowEntry.onError as
 				| ((error: Error, context: WorkflowContext<PloyEnv>) => Promise<void>)
 				| undefined,
