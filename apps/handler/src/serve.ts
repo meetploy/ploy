@@ -293,7 +293,7 @@ export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) 
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("Cache get failed: " + errorText);
+				throw new Error("Cache get failed (status " + response.status + "): " + errorText);
 			}
 			const result = await response.json();
 			return result.value ?? null;
@@ -306,7 +306,7 @@ export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) 
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("Cache set failed: " + errorText);
+				throw new Error("Cache set failed (status " + response.status + "): " + errorText);
 			}
 		},
 		async delete(key) {
@@ -317,7 +317,7 @@ export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) 
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("Cache delete failed: " + errorText);
+				throw new Error("Cache delete failed (status " + response.status + "): " + errorText);
 			}
 		},
 	};
@@ -337,7 +337,7 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("State get failed: " + errorText);
+				throw new Error("State get failed (status " + response.status + "): " + errorText);
 			}
 			const result = await response.json();
 			return result.value ?? null;
@@ -350,7 +350,7 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("State set failed: " + errorText);
+				throw new Error("State set failed (status " + response.status + "): " + errorText);
 			}
 		},
 		async delete(key) {
@@ -361,7 +361,7 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("State delete failed: " + errorText);
+				throw new Error("State delete failed (status " + response.status + "): " + errorText);
 			}
 		},
 	};
@@ -381,7 +381,7 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("File storage put failed: " + errorText);
+				throw new Error("File storage put failed (status " + response.status + "): " + errorText);
 			}
 			return await response.json();
 		},
@@ -393,7 +393,7 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("File storage get failed: " + errorText);
+				throw new Error("File storage get failed (status " + response.status + "): " + errorText);
 			}
 			const result = await response.json();
 			if (!result.found) return null;
@@ -407,7 +407,7 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("File storage delete failed: " + errorText);
+				throw new Error("File storage delete failed (status " + response.status + "): " + errorText);
 			}
 		},
 		async list(options) {
@@ -418,7 +418,7 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("File storage list failed: " + errorText);
+				throw new Error("File storage list failed (status " + response.status + "): " + errorText);
 			}
 			const result = await response.json();
 			return { keys: result.keys ?? [] };
