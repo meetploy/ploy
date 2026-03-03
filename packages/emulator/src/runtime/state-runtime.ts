@@ -1,8 +1,15 @@
 export const STATE_RUNTIME_CODE = `
+interface StateUpdateOperation {
+  op: "set" | "remove" | "append";
+  path: string;
+  value?: unknown;
+}
+
 interface StateBinding {
   get: (key: string) => Promise<string | null>;
   set: (key: string, value: string) => Promise<void>;
   delete: (key: string) => Promise<void>;
+  update: (key: string, operations: StateUpdateOperation[]) => Promise<void>;
 }
 
 export function initializeState(stateName: string, serviceUrl: string): StateBinding {
@@ -46,6 +53,19 @@ export function initializeState(stateName: string, serviceUrl: string): StateBin
       if (!response.ok) {
         const errorText = await response.text();
         throw new Error("State delete failed: " + errorText);
+      }
+    },
+
+    async update(key: string, operations: StateUpdateOperation[]): Promise<void> {
+      const response = await fetch(serviceUrl + "/state/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stateName, key, operations }),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error("State update failed: " + errorText);
       }
     },
   };

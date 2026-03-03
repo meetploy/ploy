@@ -6,6 +6,13 @@
 export { createAgent } from "@/create-agent.js";
 export { defineTool } from "@/define-tool.js";
 export { createStateManager } from "@/state-manager.js";
+export {
+	loadWorkspace,
+	saveWorkspace,
+	updateWorkspace,
+	deleteWorkspace,
+	createDefaultWorkspace,
+} from "@/workspace.js";
 
 export type {
 	AgentConfig,

@@ -5,6 +5,7 @@ import {
 	createDefaultWorkspace,
 	loadWorkspace,
 	saveWorkspace,
+	updateWorkspace,
 } from "@/workspace.js";
 
 import type {
@@ -36,16 +37,22 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 
 		// If there's an active run, queue the message
 		if (workspace.activeRunId) {
-			workspace.queue.push({ text, timestamp: Date.now() });
-			await saveWorkspace(state, workspace);
+			await updateWorkspace(state, userId, [
+				{
+					op: "append",
+					path: "$.queue",
+					value: { text, timestamp: Date.now() },
+				},
+			]);
 			return;
 		}
 
 		// Mark as active and trigger workflow
-		workspace.activeRunId = `run_${String(Date.now())}`;
-		workspace.chatId = chatId;
-		workspace.platform = platform;
-		await saveWorkspace(state, workspace);
+		await updateWorkspace(state, userId, [
+			{ op: "set", path: "$.activeRunId", value: `run_${String(Date.now())}` },
+			{ op: "set", path: "$.chatId", value: chatId },
+			{ op: "set", path: "$.platform", value: platform },
+		]);
 
 		// Send typing indicator
 		await messenger.sendTypingIndicator(chatId);
@@ -60,10 +67,9 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 			} satisfies AgentRunInput);
 		} catch {
 			// Trigger failed — clear the lock so the agent isn't stuck.
-			// Also drain the queue: if messages were queued while activeRunId
-			// was set, start a new run for the next one.
-			workspace.activeRunId = null;
-			await saveWorkspace(state, workspace);
+			await updateWorkspace(state, userId, [
+				{ op: "set", path: "$.activeRunId", value: null },
+			]);
 		}
 	};
 
@@ -115,20 +121,44 @@ export function createAgent(config: AgentConfig): AgentExport {
 
 			const state = createStateManager(env.STATE);
 
-			// Load workspace
-			const workspace =
-				(await loadWorkspace(state, payload.userId)) ??
-				createDefaultWorkspace(
+			// Load workspace — need to know if it exists
+			const existing = await loadWorkspace(state, payload.userId);
+
+			if (!existing) {
+				// Create a fresh workspace with the scheduled task injected
+				const ws = createDefaultWorkspace(
 					payload.userId,
 					payload.chatId,
 					payload.platform,
 				);
+				const text = `[Scheduled task]: ${payload.description}`;
+				ws.messages.push({ role: "user", content: text });
+				ws.activeRunId = `run_${String(Date.now())}`;
+				await saveWorkspace(state, ws);
 
-			// Inject the scheduled task as a user message
+				await env.AGENT_WORKFLOW.trigger({
+					userId: payload.userId,
+					chatId: payload.chatId,
+					platform: payload.platform,
+					text,
+				} satisfies AgentRunInput);
+				return;
+			}
+
+			// Inject the scheduled task as a user message via atomic update
 			const text = `[Scheduled task]: ${payload.description}`;
-			workspace.messages.push({ role: "user", content: text });
-			workspace.activeRunId = `run_${String(Date.now())}`;
-			await saveWorkspace(state, workspace);
+			await updateWorkspace(state, payload.userId, [
+				{
+					op: "append",
+					path: "$.messages",
+					value: { role: "user", content: text },
+				},
+				{
+					op: "set",
+					path: "$.activeRunId",
+					value: `run_${String(Date.now())}`,
+				},
+			]);
 
 			// Trigger workflow (fire-and-forget — execution is async)
 			await env.AGENT_WORKFLOW.trigger({
@@ -153,8 +183,9 @@ export function createAgent(config: AgentConfig): AgentExport {
 					const s = createStateManager(ctx.env.STATE);
 					const ws = await loadWorkspace(s, ctx.input.userId);
 					if (ws?.activeRunId) {
-						ws.activeRunId = null;
-						await saveWorkspace(s, ws);
+						await updateWorkspace(s, ctx.input.userId, [
+							{ op: "set", path: "$.activeRunId", value: null },
+						]);
 					}
 				},
 			},

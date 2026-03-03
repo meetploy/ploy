@@ -24,6 +24,53 @@ interface StateDeleteRequest {
 	key: string;
 }
 
+interface StateUpdateRequest {
+	stateId: string;
+	stateName: string;
+	organizationId: string;
+	key: string;
+	operations: Array<{
+		op: "set" | "remove" | "append";
+		path: string;
+		value?: unknown;
+	}>;
+}
+
+/**
+ * Build a SQL expression that applies a sequence of JSON update operations.
+ * Each operation wraps the previous expression, starting from the `value` column.
+ */
+function buildUpdateExpression(
+	operations: StateUpdateRequest["operations"],
+): {
+	sql: string;
+	params: unknown[];
+} {
+	let expr = "value";
+	const params: unknown[] = [];
+
+	for (const op of operations) {
+		switch (op.op) {
+			case "set":
+				expr = `json_set(${expr}, ?, json(?))`;
+				params.push(op.path, JSON.stringify(op.value));
+				break;
+
+			case "remove":
+				expr = `json_remove(${expr}, ?)`;
+				params.push(op.path);
+				break;
+
+			case "append":
+				expr = `json_insert(${expr}, ? || '[#]', json(?))`;
+				params.push(op.path, JSON.stringify(op.value));
+				break;
+		}
+	}
+
+	return { sql: expr, params };
+}
+
 const KV_TABLE_INIT = `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`;
 
 const DB_URL = process.env.DB_URL ?? "http://localhost:4004";
@@ -175,6 +222,44 @@ stateRoutes.post("/delete", async (c) => {
 		return c.json({ success: true });
 	} catch (error) {
 		logger.error("State delete failed", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			500,
+		);
+	}
+});
+
+stateRoutes.post("/update", async (c) => {
+	try {
+		const req: StateUpdateRequest = await c.req.json();
+
+		if (!req.operations || req.operations.length === 0) {
+			return c.json({ success: true });
+		}
+
+		const { sql: expr, params } = buildUpdateExpression(req.operations);
+
+		try {
+			await dbQuery(
+				req.stateId,
+				req.organizationId,
+				`UPDATE kv SET value = ${expr} WHERE key = ?`,
+				[...params, req.key],
+			);
+		} catch (error) {
+			if (!isTableMissingError(error)) throw error;
+			await ensureKVTable(req.stateId);
+			// Table was just created, nothing to update
+		}
+
+		return c.json({ success: true });
+	} catch (error) {
+		logger.error("State update failed", {
 			error: error instanceof Error ? error.message : String(error),
 		});
 		return c.json(

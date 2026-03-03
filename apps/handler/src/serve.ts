@@ -364,7 +364,7 @@ export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) 
 	};
 }`;
 
-// State runtime code - provides get/set/delete via broker (durable KV, no TTL)
+// State runtime code - provides get/set/delete/update via broker (durable KV, no TTL)
 const STATE_RUNTIME_CODE = `
 import { fetchWithRetry } from "./broker-retry.js";
 
@@ -403,6 +403,17 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("State delete failed (status " + response.status + "): " + errorText);
+			}
+		},
+		async update(key, operations) {
+			const response = await fetchWithRetry(serviceUrl + "state/update", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ stateId, stateName, organizationId, key, operations }),
+			}, 3);
+			if (!response.ok) {
+				const errorText = await response.text();
+				throw new Error("State update failed (status " + response.status + "): " + errorText);
 			}
 		},
 	};

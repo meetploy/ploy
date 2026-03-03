@@ -8,6 +8,7 @@ import {
 	deleteWorkspace,
 	loadWorkspace,
 	saveWorkspace,
+	updateWorkspace,
 } from "@/workspace.js";
 
 import type { InternalToolContext } from "@/tools.js";
@@ -40,8 +41,104 @@ function createMockStateBinding(): {
 				store.delete(key);
 				return Promise.resolve();
 			},
+			update: (key: string, operations) => {
+				const raw = store.get(key);
+				if (raw === undefined || raw === null) {
+					return Promise.resolve();
+				}
+				// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+				const obj = JSON.parse(raw);
+				for (const op of operations) {
+					const pathParts = parseJsonPath(op.path);
+					switch (op.op) {
+						case "set":
+							setNestedValue(obj, pathParts, op.value);
+							break;
+						case "remove":
+							removeNestedValue(obj, pathParts);
+							break;
+						case "append": {
+							const arr = getNestedValue(obj, pathParts);
+							if (Array.isArray(arr)) {
+								arr.push(op.value);
+							}
+							break;
+						}
+					}
+				}
+				store.set(key, JSON.stringify(obj));
+				return Promise.resolve();
+			},
 		},
 	};
+}
+
+// Helpers for mock update implementation
+function parseJsonPath(path: string): (string | number)[] {
+	// Parse "$.field.nested[0]" into ["field", "nested", 0]
+	const stripped = path.startsWith("$.") ? path.slice(2) : path;
+	const parts: (string | number)[] = [];
+	for (const segment of stripped.split(".")) {
+		const bracketMatch = segment.match(/^(.+?)\[(\d+)\]$/);
+		if (bracketMatch) {
+			parts.push(bracketMatch[1]);
+			parts.push(Number(bracketMatch[2]));
+		} else {
+			parts.push(segment);
+		}
+	}
+	return parts;
+}
+
+function getNestedValue(
+	obj: Record<string, unknown>,
+	parts: (string | number)[],
+): unknown {
+	let current: unknown = obj;
+	for (const p of parts) {
+		if (current === null || current === undefined) {
+			return undefined;
+		}
+		current = (current as Record<string | number, unknown>)[p];
+	}
+	return current;
+}
+
+function setNestedValue(
+	obj: Record<string, unknown>,
+	parts: (string | number)[],
+	value: unknown,
+): void {
+	let current: unknown = obj;
+	for (let i = 0; i < parts.length - 1; i++) {
+		current = (current as Record<string | number, unknown>)[parts[i]];
+	}
+	(current as Record<string | number, unknown>)[parts[parts.length - 1]] =
+		value;
+}
+
+function removeNestedValue(
+	obj: Record<string, unknown>,
+	parts: (string | number)[],
+): void {
+	let current: unknown = obj;
+	for (let i = 0; i < parts.length - 1; i++) {
+		current = (current as Record<string | number, unknown>)[parts[i]];
+	}
+	const last = parts[parts.length - 1];
+	if (Array.isArray(current) && typeof last === "number") {
+		current.splice(last, 1);
+	} else {
+		const map = current as
+			| Map<string | number, unknown>
+			| Record<string | number, unknown>;
+		if (map instanceof Map) {
+			map.delete(last);
+		} else {
+			// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+			delete (current as Record<string | number, unknown>)[last];
+		}
+	}
 }
 
 function createMockMessenger(): Messenger & {
@@ -146,6 +243,76 @@ describe("Workspace", () => {
 	test("buildMemoryBlock returns empty string with no memories", () => {
 		const ws = createDefaultWorkspace("u1", "c1", "http");
 		expect(buildMemoryBlock(ws)).toBe("");
+	});
+
+	test("updateWorkspace applies set operation", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+
+		const ws = createDefaultWorkspace("u1", "c1", "http");
+		await saveWorkspace(state, ws);
+
+		await updateWorkspace(state, "u1", [
+			{ op: "set", path: "$.activeRunId", value: "run_123" },
+		]);
+
+		const loaded = await loadWorkspace(state, "u1");
+		expect(loaded?.activeRunId).toBe("run_123");
+	});
+
+	test("updateWorkspace applies append operation", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+
+		const ws = createDefaultWorkspace("u1", "c1", "http");
+		await saveWorkspace(state, ws);
+
+		await updateWorkspace(state, "u1", [
+			{
+				op: "append",
+				path: "$.queue",
+				value: { text: "hello", timestamp: 1000 },
+			},
+		]);
+
+		const loaded = await loadWorkspace(state, "u1");
+		expect(loaded?.queue).toHaveLength(1);
+		expect(loaded?.queue[0].text).toBe("hello");
+	});
+
+	test("updateWorkspace applies remove operation", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+
+		const ws = createDefaultWorkspace("u1", "c1", "http");
+		ws.queue.push({ text: "first", timestamp: 1000 });
+		ws.queue.push({ text: "second", timestamp: 2000 });
+		await saveWorkspace(state, ws);
+
+		await updateWorkspace(state, "u1", [{ op: "remove", path: "$.queue[0]" }]);
+
+		const loaded = await loadWorkspace(state, "u1");
+		expect(loaded?.queue).toHaveLength(1);
+		expect(loaded?.queue[0].text).toBe("second");
+	});
+
+	test("updateWorkspace applies multiple operations atomically", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+
+		const ws = createDefaultWorkspace("u1", "c1", "http");
+		await saveWorkspace(state, ws);
+
+		await updateWorkspace(state, "u1", [
+			{ op: "set", path: "$.activeRunId", value: "run_456" },
+			{ op: "set", path: "$.chatId", value: "new_chat" },
+			{ op: "set", path: "$.platform", value: "slack" },
+		]);
+
+		const loaded = await loadWorkspace(state, "u1");
+		expect(loaded?.activeRunId).toBe("run_456");
+		expect(loaded?.chatId).toBe("new_chat");
+		expect(loaded?.platform).toBe("slack");
 	});
 
 	test("buildMemoryBlock formats memories correctly", () => {
