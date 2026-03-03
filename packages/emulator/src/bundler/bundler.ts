@@ -156,18 +156,20 @@ function generateWrapperCode(
 
     if (workflowName && executionId && userWorker.workflows && userWorker.workflows[workflowName]) {
       const input = await request.json();
-      const workflowDef = userWorker.workflows[workflowName];
-      if (!workflowDef || typeof workflowDef.handler !== "function") {
-        return new Response(JSON.stringify({ success: false, error: "Invalid workflow definition for: " + workflowName + ". Expected { handler: Function, onError?: Function }." }), {
+      const workflowEntry = userWorker.workflows[workflowName];
+      // Support both object form { handler, onError } and legacy direct function form
+      const workflowFn = typeof workflowEntry === "function" ? workflowEntry : workflowEntry?.handler;
+      const onErrorFn = typeof workflowEntry === "object" && typeof workflowEntry?.onError === "function" ? workflowEntry.onError : undefined;
+      if (typeof workflowFn !== "function") {
+        return new Response(JSON.stringify({ success: false, error: "Invalid workflow definition for: " + workflowName + ". Expected { handler: Function, onError?: Function } or a Function." }), {
           status: 400,
           headers: { "Content-Type": "application/json" }
         });
       }
-      const onErrorFn = typeof workflowDef.onError === "function" ? workflowDef.onError : undefined;
       try {
         await executeWorkflow(
           executionId,
-          workflowDef.handler,
+          workflowFn,
           input,
           injectedEnv,
           "${mockServiceUrl}",

@@ -26,29 +26,33 @@ import type {
 // Global storage for handlers imported from ploy.ts
 const PLOY_HANDLERS_SYMBOL = Symbol.for("__ploy-handlers__");
 
+type WorkflowHandlerFn = (context: {
+	input: unknown;
+	step: WorkflowStep;
+	env: PloyEnv;
+}) => Promise<unknown>;
+
 interface PloyHandlers {
 	message?: (
 		event: QueueMessageEvent,
 		env: PloyEnv,
 		ctx: ExecutionContext,
 	) => Promise<void>;
+	// Support both object form { handler, onError } and legacy direct function form
 	workflows?: Record<
 		string,
-		{
-			handler: (context: {
-				input: unknown;
-				step: WorkflowStep;
-				env: PloyEnv;
-			}) => Promise<unknown>;
-			onError?: (
-				error: Error,
-				context: {
-					input: unknown;
-					step: WorkflowStep;
-					env: PloyEnv;
-				},
-			) => Promise<void>;
-		}
+		| WorkflowHandlerFn
+		| {
+				handler: WorkflowHandlerFn;
+				onError?: (
+					error: Error,
+					context: {
+						input: unknown;
+						step: WorkflowStep;
+						env: PloyEnv;
+					},
+				) => Promise<void>;
+		  }
 	>;
 }
 
@@ -357,9 +361,17 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			},
 		};
 
-		const workflowDef = handlers.workflows[workflowName];
+		const workflowEntry = handlers.workflows[workflowName];
+		// Support both object form { handler, onError } and legacy direct function form
+		const workflowFn =
+			typeof workflowEntry === "function"
+				? workflowEntry
+				: workflowEntry?.handler;
+		if (typeof workflowFn !== "function") {
+			throw new Error(`Invalid workflow definition for: ${workflowName}`);
+		}
 		const context = { input, step, env };
-		const output = await workflowDef.handler(context);
+		const output = await workflowFn(context);
 
 		// Mark workflow as complete
 		await fetch(`${apiUrl}/workflow/complete`, {
@@ -378,8 +390,13 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 
 		// Call onError hook if defined
 		if (workflowName && workflowName in handlers.workflows) {
-			const workflowDef = handlers.workflows[workflowName];
-			if (typeof workflowDef.onError === "function") {
+			const catchEntry = handlers.workflows[workflowName];
+			const catchOnError =
+				typeof catchEntry === "object" &&
+				typeof catchEntry?.onError === "function"
+					? catchEntry.onError
+					: undefined;
+			if (catchOnError) {
 				try {
 					const err = error instanceof Error ? error : new Error(String(error));
 					const { env: catchEnv } = getPloyContext();
@@ -391,7 +408,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 							throw new Error("Cannot sleep in onError handler");
 						},
 					};
-					await workflowDef.onError(err, {
+					await catchOnError(err, {
 						input,
 						step: errorStep,
 						env: catchEnv,
