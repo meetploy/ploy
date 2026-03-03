@@ -1576,6 +1576,7 @@ export interface paths {
 						| "30d";
 					deploymentId?: string;
 					level?: "log" | "warn" | "error" | "info" | "debug";
+					traceId?: string;
 				};
 				header?: never;
 				path: {
@@ -1621,6 +1622,7 @@ export interface paths {
 								};
 								timestamp: string;
 								deploymentId: string;
+								traceId?: string | null;
 							}[];
 							total: number;
 							limit: number;
@@ -1661,6 +1663,7 @@ export interface paths {
 						| "7d"
 						| "30d";
 					deploymentId?: string;
+					traceId?: string;
 				};
 				header?: never;
 				path: {
@@ -1705,6 +1708,7 @@ export interface paths {
 										responseSize?: number | null;
 									};
 								};
+								traceId?: string | null;
 							}[];
 							total: number;
 							limit: number;
@@ -2483,6 +2487,7 @@ export interface paths {
 								level: "log" | "warn" | "error" | "info" | "debug";
 								message: string;
 								timestamp: string;
+								traceId?: string | null;
 							}[];
 							total: number;
 							limit: number;
@@ -2539,6 +2544,7 @@ export interface paths {
 								cpuTime: number | null;
 								outcome: string | null;
 								timestamp: string;
+								traceId?: string | null;
 							}[];
 							total: number;
 							limit: number;
