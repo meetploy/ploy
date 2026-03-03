@@ -33,6 +33,7 @@
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
+		"@meetploy/emulator": "workspace:*",
 		"@meetploy/types": "workspace:*"
 	}
 }

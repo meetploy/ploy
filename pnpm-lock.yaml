@@ -1576,6 +1576,9 @@ importers:
 
   packages/nextjs:
     dependencies:
+      '@meetploy/emulator':
+        specifier: workspace:*
+        version: link:../emulator
       '@meetploy/types':
         specifier: workspace:*
         version: link:../types

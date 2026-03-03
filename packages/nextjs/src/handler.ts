@@ -5,6 +5,9 @@
  * during local development. It eliminates the need for users to create
  * their own handler routes.
  *
+ * Workflow step execution is delegated to the emulator's executeWorkflow()
+ * — no workflow business logic is reimplemented here.
+ *
  * @example
  * Create `app/ploy-handler/[[...path]]/route.ts`:
  * ```typescript
@@ -14,12 +17,15 @@
  * @packageDocumentation
  */
 
+import { executeWorkflow } from "@meetploy/emulator";
+
 import { getPloyContext } from "./context.js";
 
 import type { PloyEnv } from "./types.js";
 import type {
 	ExecutionContext,
 	QueueMessageEvent,
+	WorkflowContext,
 	WorkflowStep,
 } from "@meetploy/types";
 
@@ -115,7 +121,7 @@ async function getHandlers(): Promise<PloyHandlers | undefined> {
 }
 
 /**
- * Create a NextResponse (we import dynamically to avoid bundling issues).
+ * Create a Response with JSON body.
  */
 function createResponse(body: unknown, init?: ResponseInit): Response {
 	return new Response(JSON.stringify(body), {
@@ -189,13 +195,12 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 
 /**
  * Handle workflow execution from the workflow dispatcher.
+ *
+ * Delegates to the emulator's executeWorkflow() for the actual step
+ * execution, completion, and failure lifecycle — no business logic here.
  */
 async function handleWorkflowExecution(request: Request): Promise<Response> {
 	const apiUrl = process.env.PLOY_MOCK_SERVER_URL ?? "http://localhost:4003";
-	let executionId: string | null = null;
-	let workflowName: string | null = null;
-	let input: unknown = {};
-	let step: WorkflowStep | null = null;
 
 	const handlers = await getHandlers();
 	if (!handlers?.workflows) {
@@ -205,172 +210,69 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 		);
 	}
 
-	try {
-		workflowName = request.headers.get("X-Ploy-Workflow-Name");
-		executionId = request.headers.get("X-Ploy-Execution-Id");
+	const workflowName = request.headers.get("X-Ploy-Workflow-Name");
+	const executionId = request.headers.get("X-Ploy-Execution-Id");
 
-		if (!workflowName || !executionId) {
-			return createResponse(
-				{ success: false, error: "Missing workflow headers" },
-				{ status: 400 },
-			);
-		}
+	if (!workflowName || !executionId) {
+		return createResponse(
+			{ success: false, error: "Missing workflow headers" },
+			{ status: 400 },
+		);
+	}
 
-		input = await request.json();
+	const input: unknown = await request.json();
 
-		// eslint-disable-next-line no-console
-		console.log("[Ploy Handler] Starting workflow:", {
-			workflowName,
-			executionId,
-		});
+	// eslint-disable-next-line no-console
+	console.log("[Ploy Handler] Starting workflow:", {
+		workflowName,
+		executionId,
+	});
 
-		const { env } = getPloyContext();
-
-		if (!(workflowName in handlers.workflows)) {
-			const errorMessage = `Unknown workflow: ${workflowName}`;
-			await fetch(`${apiUrl}/workflow/fail`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, error: errorMessage }),
-			});
-			return createResponse(
-				{ success: false, error: errorMessage },
-				{ status: 400 },
-			);
-		}
-
-		// Create the step context
-		const execId = executionId;
-		let stepIndex = 0;
-
-		step = {
-			async run<T>(
-				stepName: string,
-				fn: () => T | Promise<T>,
-				options?: { retries?: number },
-			): Promise<T> {
-				const currentStepIndex = stepIndex++;
-				const maxRetries = options?.retries ?? 0;
-
-				const startResponse = await fetch(`${apiUrl}/workflow/step/start`, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						executionId: execId,
-						stepName,
-						stepIndex: currentStepIndex,
-					}),
-				});
-
-				if (!startResponse.ok) {
-					throw new Error(
-						`Failed to start step: ${await startResponse.text()}`,
-					);
-				}
-
-				const startResult = (await startResponse.json()) as {
-					success: boolean;
-					alreadyCompleted?: boolean;
-					output?: T;
-				};
-
-				if (startResult.alreadyCompleted) {
-					return startResult.output as T;
-				}
-
-				const startTime = Date.now();
-				let lastError: Error | null = null;
-
-				for (let attempt = 0; attempt <= maxRetries; attempt++) {
-					try {
-						const result = await fn();
-						const durationMs = Date.now() - startTime;
-
-						await fetch(`${apiUrl}/workflow/step/complete`, {
-							method: "POST",
-							headers: { "Content-Type": "application/json" },
-							body: JSON.stringify({
-								executionId: execId,
-								stepName,
-								output: result,
-								durationMs,
-							}),
-						});
-
-						return result;
-					} catch (error) {
-						lastError =
-							error instanceof Error ? error : new Error(String(error));
-						if (attempt < maxRetries) {
-							await new Promise<void>((resolve) => {
-								setTimeout(
-									resolve,
-									Math.min(1000 * Math.pow(2, attempt), 30000),
-								);
-							});
-						}
-					}
-				}
-
-				const durationMs = Date.now() - startTime;
-				await fetch(`${apiUrl}/workflow/step/fail`, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						executionId: execId,
-						stepName,
-						error: lastError?.message ?? "Step execution failed",
-						durationMs,
-					}),
-				});
-
-				throw lastError ?? new Error("Step execution failed");
-			},
-
-			async sleep(durationMs: number): Promise<void> {
-				const sleepStepName = `__sleep_${String(stepIndex++)}`;
-
-				await fetch(`${apiUrl}/workflow/step/start`, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						executionId: execId,
-						stepName: sleepStepName,
-						stepIndex: stepIndex - 1,
-					}),
-				});
-
-				await new Promise<void>((resolve) => {
-					setTimeout(resolve, durationMs);
-				});
-
-				await fetch(`${apiUrl}/workflow/step/complete`, {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						executionId: execId,
-						stepName: sleepStepName,
-						output: { sleptMs: durationMs },
-						durationMs,
-					}),
-				});
-			},
-		};
-
-		const workflowEntry = handlers.workflows[workflowName];
-		const workflowFn = workflowEntry?.handler;
-		if (typeof workflowFn !== "function") {
-			throw new Error(`Invalid workflow definition for: ${workflowName}`);
-		}
-		const context = { input, step, env };
-		const output = await workflowFn(context);
-
-		// Mark workflow as complete
-		await fetch(`${apiUrl}/workflow/complete`, {
+	if (!(workflowName in handlers.workflows)) {
+		const errorMessage = `Unknown workflow: ${workflowName}`;
+		await fetch(`${apiUrl}/workflow/fail`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ executionId, output }),
+			body: JSON.stringify({ executionId, error: errorMessage }),
 		});
+		return createResponse(
+			{ success: false, error: errorMessage },
+			{ status: 400 },
+		);
+	}
+
+	const workflowEntry = handlers.workflows[workflowName];
+	const workflowFn = workflowEntry.handler;
+	if (typeof workflowFn !== "function") {
+		return createResponse(
+			{
+				success: false,
+				error: `Invalid workflow definition for: ${workflowName}`,
+			},
+			{ status: 400 },
+		);
+	}
+
+	try {
+		const { env } = getPloyContext();
+
+		// Delegate to the emulator's executeWorkflow — it handles:
+		// - Creating the step context (step.run, step.sleep)
+		// - Retry logic with exponential backoff
+		// - Step state tracking (start/complete/fail via mock server)
+		// - Idempotent step caching
+		// - Workflow completion/failure reporting
+		// - onError callback invocation
+		const output = await executeWorkflow(
+			executionId,
+			workflowFn as (context: WorkflowContext<PloyEnv>) => Promise<unknown>,
+			input,
+			env,
+			apiUrl,
+			workflowEntry.onError as
+				| ((error: Error, context: WorkflowContext<PloyEnv>) => Promise<void>)
+				| undefined,
+		);
 
 		// eslint-disable-next-line no-console
 		console.log("[Ploy Handler] Workflow completed:", output);
@@ -380,45 +282,8 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 		// eslint-disable-next-line no-console
 		console.error("[Ploy Handler] Workflow error:", error);
 
-		// Call onError hook if defined
-		if (workflowName && workflowName in handlers.workflows) {
-			const catchEntry = handlers.workflows[workflowName];
-			const catchOnError = catchEntry?.onError;
-			if (catchOnError) {
-				try {
-					const err = error instanceof Error ? error : new Error(String(error));
-					const { env: catchEnv } = getPloyContext();
-					const errorStep: WorkflowStep = step ?? {
-						run: () => {
-							throw new Error("Cannot run steps in onError handler");
-						},
-						sleep: () => {
-							throw new Error("Cannot sleep in onError handler");
-						},
-					};
-					await catchOnError(err, {
-						input,
-						step: errorStep,
-						env: catchEnv,
-					});
-				} catch (onErrorError) {
-					// eslint-disable-next-line no-console
-					console.error("[Ploy Handler] onError handler failed:", onErrorError);
-				}
-			}
-		}
-
-		if (executionId) {
-			await fetch(`${apiUrl}/workflow/fail`, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					executionId,
-					error: error instanceof Error ? error.message : String(error),
-				}),
-			}).catch(() => {});
-		}
-
+		// executeWorkflow already reported the failure to the mock server
+		// and called the onError handler, so we just return the error response.
 		return createResponse(
 			{
 				success: false,

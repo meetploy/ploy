@@ -7,6 +7,10 @@
 
 import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
 import { startMockServer } from "./services/mock-server.js";
+import {
+	createQueueProcessor,
+	type QueueProcessor,
+} from "./services/queue-service.js";
 import * as logger from "./utils/logger.js";
 import { ensureDataDir } from "./utils/paths.js";
 import { initializeDatabases } from "./utils/sqlite.js";
@@ -27,6 +31,12 @@ export interface DevDashboardOptions {
 	 * @default false
 	 */
 	verbose?: boolean;
+	/**
+	 * URL to dispatch workflow executions and queue messages to.
+	 * When set, the mock server will auto-dispatch workflow triggers
+	 * and a queue processor will poll and deliver messages to this URL.
+	 */
+	workerUrl?: string;
 }
 
 export interface DevDashboard {
@@ -70,15 +80,29 @@ export async function startDevDashboard(
 	logger.debug("Initialized databases", verbose);
 
 	// Start mock server with dashboard enabled
+	// Pass workerUrl so the mock server auto-dispatches workflow triggers
 	const mockServer = await startMockServer(dbManager, config, {
 		port,
 		dashboardEnabled: true,
+		workerUrl: options.workerUrl,
 	});
 
 	logger.debug(
 		`Mock server started on port ${String(mockServer.port)}`,
 		verbose,
 	);
+
+	// Start queue processor if queue bindings exist and a workerUrl is provided
+	let queueProcessor: QueueProcessor | null = null;
+	if (config.queue && options.workerUrl) {
+		queueProcessor = createQueueProcessor(
+			dbManager.emulatorDb,
+			config.queue,
+			options.workerUrl,
+		);
+		queueProcessor.start();
+		logger.debug("Queue processor started", verbose);
+	}
 
 	// Log bindings info
 	if (config.db) {
@@ -96,6 +120,9 @@ export async function startDevDashboard(
 	return {
 		port: mockServer.port,
 		close: async () => {
+			if (queueProcessor) {
+				queueProcessor.stop();
+			}
 			await mockServer.close();
 			dbManager.close();
 			logger.log("Dashboard stopped");
