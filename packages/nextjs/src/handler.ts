@@ -194,6 +194,8 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 	const apiUrl = process.env.PLOY_MOCK_SERVER_URL ?? "http://localhost:4003";
 	let executionId: string | null = null;
 	let workflowName: string | null = null;
+	let input: unknown = {};
+	let step: WorkflowStep | null = null;
 
 	const handlers = await getHandlers();
 	if (!handlers?.workflows) {
@@ -214,7 +216,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			);
 		}
 
-		const input: unknown = await request.json();
+		input = await request.json();
 
 		// eslint-disable-next-line no-console
 		console.log("[Ploy Handler] Starting workflow:", {
@@ -241,7 +243,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 		const execId = executionId;
 		let stepIndex = 0;
 
-		const step: WorkflowStep = {
+		step = {
 			async run<T>(
 				stepName: string,
 				fn: () => T | Promise<T>,
@@ -377,11 +379,11 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 		// Call onError hook if defined
 		if (workflowName && workflowName in handlers.workflows) {
 			const workflowDef = handlers.workflows[workflowName];
-			if (workflowDef.onError) {
+			if (typeof workflowDef.onError === "function") {
 				try {
 					const err = error instanceof Error ? error : new Error(String(error));
 					const { env: catchEnv } = getPloyContext();
-					const stubStep: WorkflowStep = {
+					const errorStep: WorkflowStep = step ?? {
 						run: () => {
 							throw new Error("Cannot run steps in onError handler");
 						},
@@ -390,12 +392,13 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 						},
 					};
 					await workflowDef.onError(err, {
-						input: {},
-						step: stubStep,
+						input,
+						step: errorStep,
 						env: catchEnv,
 					});
-				} catch {
-					// Ignore onError failures
+				} catch (onErrorError) {
+					// eslint-disable-next-line no-console
+					console.error("[Ploy Handler] onError handler failed:", onErrorError);
 				}
 			}
 		}

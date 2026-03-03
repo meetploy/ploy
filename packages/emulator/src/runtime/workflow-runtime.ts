@@ -198,8 +198,8 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
       try {
         const err = error instanceof Error ? error : new Error(String(error));
         await onError(err, context);
-      } catch (_onErrorError) {
-        // Ignore onError failures
+      } catch (onErrorError) {
+        console.error("Workflow onError handler threw:", onErrorError);
       }
     }
 

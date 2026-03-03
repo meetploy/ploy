@@ -894,7 +894,8 @@ function generateWrapperCode(config: WrapperConfig): string {
 			try {
 				const body = await request.json();
 				const input = body.input;
-				const output = await executeWorkflow(workflowExecutionId, workflowDef.handler, input, env, "http://broker/", workflowDef.onError);
+				const onErrorFn = typeof workflowDef.onError === "function" ? workflowDef.onError : undefined;
+				const output = await executeWorkflow(workflowExecutionId, workflowDef.handler, input, env, "http://broker/", onErrorFn);
 				return new Response(JSON.stringify({ success: true, output }), {
 					headers: { "Content-Type": "application/json" },
 				});

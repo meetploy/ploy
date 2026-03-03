@@ -53,7 +53,8 @@ export interface ExecutionContext {
 }
 
 /**
- * A map of workflow names to their handler functions.
+ * A map of workflow names to their handler configurations.
+ * Each workflow must be defined as a `{ handler, onError? }` object.
  */
 
 export type WorkflowHandlers<TEnv = unknown> = Record<

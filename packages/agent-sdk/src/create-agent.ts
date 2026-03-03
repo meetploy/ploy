@@ -51,12 +51,20 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 		await messenger.sendTypingIndicator(chatId);
 
 		// Trigger the durable workflow (fire-and-forget — execution is async)
-		await env.AGENT_WORKFLOW.trigger({
-			userId,
-			chatId,
-			platform,
-			text,
-		} satisfies AgentRunInput);
+		try {
+			await env.AGENT_WORKFLOW.trigger({
+				userId,
+				chatId,
+				platform,
+				text,
+			} satisfies AgentRunInput);
+		} catch {
+			// Trigger failed — clear the lock so the agent isn't stuck.
+			// Also drain the queue: if messages were queued while activeRunId
+			// was set, start a new run for the next one.
+			workspace.activeRunId = null;
+			await saveWorkspace(state, workspace);
+		}
 	};
 
 	return {

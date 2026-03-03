@@ -302,15 +302,23 @@ async function runAgentWorkflow(
 		if (ws.queue.length > 0) {
 			const queued = ws.queue[0];
 			ws.activeRunId = `run_${String(Date.now())}`;
+			// Persist activeRunId before triggering so concurrent messages
+			// observe the lock and queue instead of starting a new run.
+			await saveWorkspace(state, ws);
 
-			// Trigger the next workflow BEFORE removing from queue,
-			// so the message isn't lost if the trigger POST fails.
-			await env.AGENT_WORKFLOW.trigger({
-				userId,
-				chatId: ws.chatId,
-				platform: ws.platform,
-				text: queued.text,
-			});
+			try {
+				await env.AGENT_WORKFLOW.trigger({
+					userId,
+					chatId: ws.chatId,
+					platform: ws.platform,
+					text: queued.text,
+				});
+			} catch {
+				// Trigger failed — clear the lock but keep the queued message
+				ws.activeRunId = null;
+				await saveWorkspace(state, ws);
+				return;
+			}
 
 			// Trigger succeeded — now safe to dequeue the message
 			ws.queue.splice(0, 1);
