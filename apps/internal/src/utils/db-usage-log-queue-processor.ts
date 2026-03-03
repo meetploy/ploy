@@ -6,7 +6,7 @@ import {
 	initDbUsageLogStreamConsumerGroup,
 	MAX_LOG_RETRY_COUNT,
 } from "@meetploy/cache";
-import { db, inArray, tables } from "@meetploy/db";
+import { db, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { StreamDbUsageLogEntry } from "@meetploy/cache";
@@ -25,13 +25,6 @@ let isProcessing = false;
 let isClaimingPending = false;
 let consecutiveErrors = 0;
 let nextRetryAt = 0;
-
-function isForeignKeyViolation(error: unknown): boolean {
-	if (error && typeof error === "object" && "code" in error) {
-		return (error as { code: string }).code === "23503";
-	}
-	return false;
-}
 
 /**
  * Filters out entries that are too old (exceed ENTRY_MAX_AGE_MS)
@@ -80,68 +73,21 @@ async function processEntries(
 	}
 
 	const processedAt = new Date();
-	const toValues = (batch: StreamDbUsageLogEntry[]) =>
-		batch.map((entry) => ({
-			id: entry.id,
-			createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date(),
-			organizationId: entry.organizationId,
-			databaseId: entry.databaseId,
-			rowsRead: entry.rowsRead,
-			rowsWritten: entry.rowsWritten,
-			price: entry.price,
-			metadata: entry.metadata,
-			processedAt,
-		}));
+	const values = freshEntries.map((entry) => ({
+		id: entry.id,
+		createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date(),
+		organizationId: entry.organizationId,
+		databaseId: entry.databaseId,
+		rowsRead: entry.rowsRead,
+		rowsWritten: entry.rowsWritten,
+		price: entry.price,
+		metadata: entry.metadata,
+		processedAt,
+	}));
 
 	try {
-		await db
-			.insert(tables.dbUsageLog)
-			.values(toValues(freshEntries))
-			.onConflictDoNothing();
+		await db.insert(tables.dbUsageLog).values(values).onConflictDoNothing();
 	} catch (error) {
-		if (isForeignKeyViolation(error)) {
-			// A referenced database (or org) was deleted while entries were queued.
-			// Find which database IDs still exist and retry with only valid entries.
-			const uniqueDbIds = [...new Set(freshEntries.map((e) => e.databaseId))];
-			const existingDbs = await db
-				.select({ id: tables.database.id })
-				.from(tables.database)
-				.where(inArray(tables.database.id, uniqueDbIds));
-			const validDbIds = new Set(existingDbs.map((d: { id: string }) => d.id));
-
-			const validEntries = freshEntries.filter((e) =>
-				validDbIds.has(e.databaseId),
-			);
-			const invalidEntries = freshEntries.filter(
-				(e) => !validDbIds.has(e.databaseId),
-			);
-
-			if (invalidEntries.length > 0) {
-				logger.warn(
-					"Dropping DB usage log entries referencing deleted databases",
-					{
-						droppedCount: invalidEntries.length,
-						deletedDatabaseIds: [
-							...new Set(invalidEntries.map((e) => e.databaseId)),
-						],
-					},
-				);
-				await acknowledgeDbUsageLogEntries(
-					invalidEntries.map((e) => e.streamId),
-				);
-			}
-
-			if (validEntries.length > 0) {
-				await db
-					.insert(tables.dbUsageLog)
-					.values(toValues(validEntries))
-					.onConflictDoNothing();
-				await acknowledgeDbUsageLogEntries(validEntries.map((e) => e.streamId));
-			}
-
-			return validEntries.length;
-		}
-
 		logger.error("Failed to insert DB usage log entries", {
 			err: error,
 			entryCount: freshEntries.length,
