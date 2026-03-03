@@ -43,6 +43,20 @@ workflow:
   DATA_PIPELINE: data_pipeline
 ```
 
+With expanded configuration (retries, timeout):
+
+```yaml
+workflow:
+  ORDER_FLOW:
+    name: order_processing
+    retries: 5          # Retry failed steps up to 5 times (default: 3)
+    timeout: 3600       # Workflow timeout in seconds
+    step_timeout: 120   # Per-step timeout in seconds
+  FAST_FLOW:
+    name: quick_task
+    retries: 0          # No retries — fail immediately on error
+```
+
 ### env.d.ts
 
 ```typescript
@@ -277,13 +291,18 @@ await env.ORDER_FLOW.cancel(executionId);
 
 ### step.run()
 
-Execute a step. Steps are durable - they only run once even if the workflow restarts.
+Execute a step. Steps are durable - they only run once even if the workflow restarts. Failed steps are automatically retried up to 3 times by default (configurable in `ploy.yaml` or per-step).
 
 ```typescript
 const result = await step.run("step-name", async () => {
   // Your logic here
   return { data: "value" };
 });
+
+// With per-step retry override
+const result = await step.run("flaky-api-call", async () => {
+  return await callExternalAPI();
+}, { retries: 10 }); // Override: retry up to 10 times
 ```
 
 ### step.sleep()

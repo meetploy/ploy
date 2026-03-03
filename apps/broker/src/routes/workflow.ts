@@ -36,6 +36,8 @@ interface CompleteStepRequest {
 	stepName: string;
 	output: unknown;
 	durationMs?: number;
+	attempt?: number;
+	maxRetries?: number;
 }
 
 interface FailStepRequest {
@@ -43,6 +45,8 @@ interface FailStepRequest {
 	stepName: string;
 	error: string;
 	durationMs?: number;
+	attempt?: number;
+	maxRetries?: number;
 }
 
 interface GetExecutionRequest {
@@ -291,6 +295,8 @@ workflowRoutes.post("/step/complete", async (c) => {
 				status: WorkflowStepExecutionStatus.COMPLETED,
 				output: req.output,
 				durationMs: req.durationMs,
+				attempt: req.attempt,
+				maxRetries: req.maxRetries,
 			})
 			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
 
@@ -325,6 +331,8 @@ workflowRoutes.post("/step/fail", async (c) => {
 				status: WorkflowStepExecutionStatus.FAILED,
 				errorMessage: req.error,
 				durationMs: req.durationMs,
+				attempt: req.attempt,
+				maxRetries: req.maxRetries,
 			})
 			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
 

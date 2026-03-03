@@ -24,6 +24,32 @@ workflow:
 
 The key (`ORDER_FLOW`) is the binding name. The value (`order_processing`) must match the workflow function name in your code.
 
+### Configuring Retries
+
+By default, each step is retried up to **3 times** on failure with exponential backoff. You can customize the default retry count per workflow in `ploy.yaml`:
+
+```yaml title="ploy.yaml"
+workflow:
+  ORDER_FLOW:
+    name: order_processing
+    retries: 5 # Retry failed steps up to 5 times
+  FAST_FLOW:
+    name: quick_task
+    retries: 0 # No retries — fail immediately on error
+```
+
+You can also override retries per step using step options:
+
+```typescript
+const result = await step.run(
+	"call-external-api",
+	async () => {
+		return await callAPI();
+	},
+	{ retries: 10 }, // Override: retry this step up to 10 times
+);
+```
+
 Run `ploy types` to generate TypeScript types:
 
 ```typescript title="env.d.ts"
@@ -124,8 +150,9 @@ await step.sleep(5000); // Wait 5 seconds
 ```
 
 <Callout type="info">
-	Steps that throw are automatically retried. Use unique step names to ensure
-	idempotency.
+	Steps that throw are automatically retried up to 3 times by default
+	(configurable in `ploy.yaml` or per-step via options). Use unique step names
+	to ensure idempotency.
 </Callout>
 
 ## Error Handling

@@ -157,12 +157,13 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 	};
 }
 
-function createStepContext(executionId, serviceUrl) {
+function createStepContext(executionId, serviceUrl, defaultRetries) {
+	if (defaultRetries === undefined) defaultRetries = 3;
 	let stepIndex = 0;
 	return {
 		async run(stepName, fn, options) {
 			const currentStepIndex = stepIndex++;
-			const maxRetries = options?.retries ?? 0;
+			const maxRetries = options?.retries ?? defaultRetries;
 			const startResponse = await fetch(serviceUrl + "workflow/step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -184,7 +185,7 @@ function createStepContext(executionId, serviceUrl) {
 					await fetch(serviceUrl + "workflow/step/complete", {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ executionId, stepName, output: result, durationMs }),
+						body: JSON.stringify({ executionId, stepName, output: result, durationMs, attempt: attempt + 1, maxRetries }),
 					});
 					return result;
 				} catch (error) {
@@ -198,7 +199,7 @@ function createStepContext(executionId, serviceUrl) {
 			await fetch(serviceUrl + "workflow/step/fail", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs }),
+				body: JSON.stringify({ executionId, stepName, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs, attempt: maxRetries + 1, maxRetries }),
 			});
 			throw lastError || new Error("Step execution failed");
 		},
@@ -219,8 +220,8 @@ function createStepContext(executionId, serviceUrl) {
 	};
 }
 
-export async function executeWorkflow(executionId, workflowFn, input, env, serviceUrl, onError) {
-	const step = createStepContext(executionId, serviceUrl);
+export async function executeWorkflow(executionId, workflowFn, input, env, serviceUrl, defaultRetries, onError) {
+	const step = createStepContext(executionId, serviceUrl, defaultRetries);
 	const context = { input, env, step };
 	try {
 		const output = await workflowFn(context);
@@ -898,7 +899,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 			try {
 				const body = await request.json();
 				const input = body.input;
-				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, env, "http://broker/", onErrorFn);
+				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, env, "http://broker/", undefined, onErrorFn);
 				return new Response(JSON.stringify({ success: true, output }), {
 					headers: { "Content-Type": "application/json" },
 				});

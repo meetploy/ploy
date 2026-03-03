@@ -26,6 +26,8 @@ export interface WorkflowStep {
 	output: unknown;
 	error: string | null;
 	durationMs: number | null;
+	attempt: number | null;
+	maxRetries: number | null;
 	createdAt: number;
 }
 
@@ -237,17 +239,29 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 				stepIndex?: number;
 				output: unknown;
 				durationMs: number;
+				attempt?: number;
+				maxRetries?: number;
 			} = await c.req.json();
-			const { executionId, stepName, stepIndex, output, durationMs } = body;
+			const {
+				executionId,
+				stepName,
+				stepIndex,
+				output,
+				durationMs,
+				attempt,
+				maxRetries,
+			} = body;
 
 			if (stepIndex !== undefined) {
 				db.prepare(
 					`UPDATE workflow_steps
-					 SET status = 'completed', output = ?, duration_ms = ?
+					 SET status = 'completed', output = ?, duration_ms = ?, attempt = ?, max_retries = ?
 					 WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
 				).run(
 					JSON.stringify(output),
 					durationMs,
+					attempt ?? null,
+					maxRetries ?? null,
 					executionId,
 					stepName,
 					stepIndex,
@@ -255,9 +269,16 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 			} else {
 				db.prepare(
 					`UPDATE workflow_steps
-					 SET status = 'completed', output = ?, duration_ms = ?
+					 SET status = 'completed', output = ?, duration_ms = ?, attempt = ?, max_retries = ?
 					 WHERE execution_id = ? AND step_name = ?`,
-				).run(JSON.stringify(output), durationMs, executionId, stepName);
+				).run(
+					JSON.stringify(output),
+					durationMs,
+					attempt ?? null,
+					maxRetries ?? null,
+					executionId,
+					stepName,
+				);
 			}
 
 			return c.json({ success: true });
@@ -275,21 +296,46 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 				stepIndex?: number;
 				error: string;
 				durationMs: number;
+				attempt?: number;
+				maxRetries?: number;
 			} = await c.req.json();
-			const { executionId, stepName, stepIndex, error, durationMs } = body;
+			const {
+				executionId,
+				stepName,
+				stepIndex,
+				error,
+				durationMs,
+				attempt,
+				maxRetries,
+			} = body;
 
 			if (stepIndex !== undefined) {
 				db.prepare(
 					`UPDATE workflow_steps
-					 SET status = 'failed', error = ?, duration_ms = ?
+					 SET status = 'failed', error = ?, duration_ms = ?, attempt = ?, max_retries = ?
 					 WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
-				).run(error, durationMs, executionId, stepName, stepIndex);
+				).run(
+					error,
+					durationMs,
+					attempt ?? null,
+					maxRetries ?? null,
+					executionId,
+					stepName,
+					stepIndex,
+				);
 			} else {
 				db.prepare(
 					`UPDATE workflow_steps
-					 SET status = 'failed', error = ?, duration_ms = ?
+					 SET status = 'failed', error = ?, duration_ms = ?, attempt = ?, max_retries = ?
 					 WHERE execution_id = ? AND step_name = ?`,
-				).run(error, durationMs, executionId, stepName);
+				).run(
+					error,
+					durationMs,
+					attempt ?? null,
+					maxRetries ?? null,
+					executionId,
+					stepName,
+				);
 			}
 
 			return c.json({ success: true });

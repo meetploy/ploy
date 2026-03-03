@@ -1401,6 +1401,8 @@ export const workflowStepExecution = pgTable(
 		output: jsonb(),
 		errorMessage: text(),
 		durationMs: integer(),
+		attempt: integer(),
+		maxRetries: integer(),
 		idempotencyKey: text().notNull().unique(),
 	},
 	(table) => [

@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
   output TEXT,
   error TEXT,
   duration_ms INTEGER,
+  attempt INTEGER,
+  max_retries INTEGER,
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
   FOREIGN KEY (execution_id) REFERENCES workflow_executions(id)
 );

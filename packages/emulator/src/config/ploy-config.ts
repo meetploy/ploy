@@ -7,8 +7,10 @@ import {
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
+	getWorkflowRetries,
 	DEFAULT_WORKFLOW_TIMEOUT_S,
 	DEFAULT_STEP_TIMEOUT_S,
+	DEFAULT_RETRIES,
 	hasBindings as sharedHasBindings,
 } from "@meetploy/tools/cli";
 
@@ -17,8 +19,10 @@ export {
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
+	getWorkflowRetries,
 	DEFAULT_WORKFLOW_TIMEOUT_S,
 	DEFAULT_STEP_TIMEOUT_S,
+	DEFAULT_RETRIES,
 };
 
 export function readPloyConfig(

@@ -94,13 +94,13 @@ interface WorkflowContext<TInput = unknown, TEnv = unknown> {
   step: WorkflowStepContext;
 }
 
-export function createStepContext(executionId: string, serviceUrl: string): WorkflowStepContext {
+export function createStepContext(executionId: string, serviceUrl: string, defaultRetries: number = 3): WorkflowStepContext {
   let stepIndex = 0;
 
   return {
     async run<T>(stepName: string, fn: () => T | Promise<T>, options?: { retries?: number }): Promise<T> {
       const currentStepIndex = stepIndex++;
-      const maxRetries = options?.retries ?? 0;
+      const maxRetries = options?.retries ?? defaultRetries;
 
       const startResponse = await fetch(serviceUrl + "/workflow/step/start", {
         method: "POST",
@@ -130,7 +130,7 @@ export function createStepContext(executionId: string, serviceUrl: string): Work
           await fetch(serviceUrl + "/workflow/step/complete", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ executionId, stepName, output: result, durationMs }),
+            body: JSON.stringify({ executionId, stepName, output: result, durationMs, attempt: attempt + 1, maxRetries }),
           });
 
           return result;
@@ -146,7 +146,7 @@ export function createStepContext(executionId: string, serviceUrl: string): Work
       await fetch(serviceUrl + "/workflow/step/fail", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, error: lastError?.message || "Step execution failed", durationMs }),
+        body: JSON.stringify({ executionId, stepName, error: lastError?.message || "Step execution failed", durationMs, attempt: maxRetries + 1, maxRetries }),
       });
 
       throw lastError;
@@ -178,9 +178,10 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
   input: TInput,
   env: TEnv,
   serviceUrl: string,
+  defaultRetries: number = 3,
   onError?: (error: Error, context: WorkflowContext<TInput, TEnv>) => Promise<void>
 ): Promise<TOutput> {
-  const step = createStepContext(executionId, serviceUrl);
+  const step = createStepContext(executionId, serviceUrl, defaultRetries);
   const context: WorkflowContext<TInput, TEnv> = { input, env, step };
 
   try {

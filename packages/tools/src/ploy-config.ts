@@ -28,6 +28,9 @@ export const DEFAULT_WORKFLOW_TIMEOUT_S = 10 * 60;
 /** Default user-configurable step timeout: 2 minutes. */
 export const DEFAULT_STEP_TIMEOUT_S = 2 * 60;
 
+/** Default number of retries per step on error. */
+export const DEFAULT_RETRIES = 3;
+
 /**
  * Extended workflow binding config that supports per-workflow options.
  * A workflow binding value can be either a simple resource name string
@@ -40,6 +43,8 @@ export interface WorkflowBindingConfig {
 	timeout?: number;
 	/** Maximum execution time for each step in seconds (default: 120). */
 	step_timeout?: number;
+	/** Number of retries per step on error (default: 3). Set to 0 to disable retries. */
+	retries?: number;
 }
 
 /** A workflow binding value: either a simple name or a config object. */
@@ -70,6 +75,16 @@ export function getWorkflowStepTimeout(
 	value: WorkflowBindingValue,
 ): number | undefined {
 	return typeof value === "string" ? undefined : value.step_timeout;
+}
+
+/**
+ * Returns the number of retries for a workflow binding value,
+ * or undefined to use the default.
+ */
+export function getWorkflowRetries(
+	value: WorkflowBindingValue,
+): number | undefined {
+	return typeof value === "string" ? undefined : value.retries;
 }
 
 export interface PloyConfig {
@@ -299,6 +314,17 @@ function validateWorkflowBindings(
 				if (value.timeout !== undefined && value.step_timeout > value.timeout) {
 					throw new Error(
 						`'step_timeout' for workflow binding '${bindingName}' in ${configFile} cannot exceed its 'timeout' of ${value.timeout} seconds`,
+					);
+				}
+			}
+			if (value.retries !== undefined) {
+				if (
+					typeof value.retries !== "number" ||
+					!Number.isInteger(value.retries) ||
+					value.retries < 0
+				) {
+					throw new Error(
+						`'retries' for workflow binding '${bindingName}' in ${configFile} must be a non-negative integer`,
 					);
 				}
 			}
