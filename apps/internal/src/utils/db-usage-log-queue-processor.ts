@@ -15,7 +15,9 @@ const LOG_BATCH_SIZE = 100;
 const LOG_PROCESS_INTERVAL_MS = 1000;
 const PENDING_CLAIM_INTERVAL_MS = 30000;
 const PENDING_IDLE_THRESHOLD_MS = 60000;
-const MAX_BACKOFF_MS = 30000;
+const MAX_BACKOFF_MS = 120_000; // 2 minutes
+/** Entries older than this are dropped before processing */
+const ENTRY_MAX_AGE_MS = 5 * 60 * 1000; // 5 minutes
 
 let processorIntervalId: ReturnType<typeof setInterval> | null = null;
 let pendingClaimIntervalId: ReturnType<typeof setInterval> | null = null;
@@ -24,6 +26,39 @@ let isClaimingPending = false;
 let consecutiveErrors = 0;
 let nextRetryAt = 0;
 
+/**
+ * Filters out entries that are too old (exceed ENTRY_MAX_AGE_MS)
+ * and acknowledges them so they are removed from the stream.
+ */
+async function dropStaleEntries(
+	entries: StreamDbUsageLogEntry[],
+): Promise<StreamDbUsageLogEntry[]> {
+	const now = Date.now();
+	const fresh: StreamDbUsageLogEntry[] = [];
+	const staleStreamIds: string[] = [];
+
+	for (const entry of entries) {
+		const createdAt = entry.createdAt
+			? new Date(entry.createdAt).getTime()
+			: now;
+		if (now - createdAt > ENTRY_MAX_AGE_MS) {
+			staleStreamIds.push(entry.streamId);
+		} else {
+			fresh.push(entry);
+		}
+	}
+
+	if (staleStreamIds.length > 0) {
+		logger.warn("Dropping stale DB usage log entries that exceeded max age", {
+			droppedCount: staleStreamIds.length,
+			maxAgeMs: ENTRY_MAX_AGE_MS,
+		});
+		await acknowledgeDbUsageLogEntries(staleStreamIds);
+	}
+
+	return fresh;
+}
+
 async function processEntries(
 	entries: StreamDbUsageLogEntry[],
 ): Promise<number> {
@@ -31,8 +66,14 @@ async function processEntries(
 		return 0;
 	}
 
+	// Drop entries that have been sitting in the queue too long
+	const freshEntries = await dropStaleEntries(entries);
+	if (freshEntries.length === 0) {
+		return 0;
+	}
+
 	const processedAt = new Date();
-	const values = entries.map((entry) => ({
+	const values = freshEntries.map((entry) => ({
 		id: entry.id,
 		createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date(),
 		organizationId: entry.organizationId,
@@ -49,16 +90,16 @@ async function processEntries(
 	} catch (error) {
 		logger.error("Failed to insert DB usage log entries", {
 			err: error,
-			entryCount: entries.length,
-			firstEntryId: entries[0]?.id,
+			entryCount: freshEntries.length,
+			firstEntryId: freshEntries[0]?.id,
 		});
 		throw error;
 	}
 
-	const streamIds = entries.map((e) => e.streamId);
+	const streamIds = freshEntries.map((e) => e.streamId);
 	await acknowledgeDbUsageLogEntries(streamIds);
 
-	return entries.length;
+	return freshEntries.length;
 }
 
 export async function processDbUsageLogQueue(): Promise<number> {
@@ -89,10 +130,13 @@ export async function processDbUsageLogQueue(): Promise<number> {
 		});
 	} catch (error) {
 		consecutiveErrors++;
-		const backoff = Math.min(
+		const baseBackoff = Math.min(
 			1000 * Math.pow(2, consecutiveErrors),
 			MAX_BACKOFF_MS,
 		);
+		// Add random jitter (0-25% of base) to prevent thundering herd
+		const jitter = Math.floor(Math.random() * baseBackoff * 0.25);
+		const backoff = baseBackoff + jitter;
 		nextRetryAt = Date.now() + backoff;
 		logger.error("Error processing DB usage log queue", {
 			err: error,
