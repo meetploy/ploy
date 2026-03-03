@@ -940,18 +940,23 @@ function generateWrapperCode(config: WrapperConfig): string {
 		}`
 			: "";
 
-	// Set deployment host for queue and workflow triggers (prefer Host header for internal routing)
+	// Set deployment host for queue, workflow, and timer triggers.
+	// Prefer X-Ploy-Host header (set by broker for internal routing) over Host header,
+	// because when the broker calls the handler, Host is the internal K8s service address
+	// (e.g. ploy-handler.default.svc.cluster.local) while X-Ploy-Host carries the actual
+	// deployment hostname needed to resolve the project on subsequent executions.
+	const deploymentHostExpr = `(request.headers.get("X-Ploy-Host")?.split(":")[0] || request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname)`;
 	const setQueueHostCall =
 		config.queueBindings.length > 0
-			? `__setQueueDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
+			? `__setQueueDeploymentHost(${deploymentHostExpr});`
 			: "";
 	const setWorkflowHostCall =
 		config.workflowBindings.length > 0
-			? `__setDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
+			? `__setDeploymentHost(${deploymentHostExpr});`
 			: "";
 	const setTimerHostCall =
 		config.timerBindings.length > 0
-			? `__setTimerDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
+			? `__setTimerDeploymentHost(${deploymentHostExpr});`
 			: "";
 
 	// Import handlers module if present (for Next.js apps with separate queue/workflow handlers)
