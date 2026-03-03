@@ -219,7 +219,7 @@ function createStepContext(executionId, serviceUrl) {
 	};
 }
 
-export async function executeWorkflow(executionId, workflowFn, input, env, serviceUrl) {
+export async function executeWorkflow(executionId, workflowFn, input, env, serviceUrl, onError) {
 	const step = createStepContext(executionId, serviceUrl);
 	const context = { input, env, step };
 	try {
@@ -231,6 +231,14 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 		});
 		return output;
 	} catch (error) {
+		if (onError) {
+			try {
+				const err = error instanceof Error ? error : new Error(String(error));
+				await onError(err, context);
+			} catch (hookErr) {
+				console.error("[workflow] onError hook threw:", hookErr);
+			}
+		}
 		await fetch(serviceUrl + "workflow/fail", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
@@ -876,7 +884,14 @@ function generateWrapperCode(config: WrapperConfig): string {
 		const workflowExecutionId = request.headers.get("X-Ploy-Workflow-Execute");
 		const workflowName = request.headers.get("X-Ploy-Workflow-Name");
 		if (workflowExecutionId && workflowName && ${handlerSource}.workflows) {
-			const workflowFn = ${handlerSource}.workflows[workflowName];
+			const workflowDef = ${handlerSource}.workflows[workflowName];
+			let workflowFn, onErrorFn;
+			if (typeof workflowDef === "function") {
+				workflowFn = workflowDef;
+			} else if (workflowDef && typeof workflowDef.handler === "function") {
+				workflowFn = workflowDef.handler;
+				onErrorFn = workflowDef.onError;
+			}
 			if (!workflowFn) {
 				return new Response(JSON.stringify({ success: false, error: "Workflow not found: " + workflowName }), {
 					status: 404,
@@ -886,7 +901,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 			try {
 				const body = await request.json();
 				const input = body.input;
-				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, env, "http://broker/");
+				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, env, "http://broker/", onErrorFn);
 				return new Response(JSON.stringify({ success: true, output }), {
 					headers: { "Content-Type": "application/json" },
 				});

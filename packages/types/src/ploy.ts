@@ -6,7 +6,7 @@
 import type { QueueMessageEvent } from "./queue.js";
 import type { ScheduledHandler } from "./scheduled.js";
 import type { TimerEvent } from "./timer.js";
-import type { WorkflowHandler } from "./workflow.js";
+import type { WorkflowHandler, WorkflowHandlerConfig } from "./workflow.js";
 
 /**
  * The fetch handler function signature.
@@ -58,7 +58,7 @@ export interface ExecutionContext {
 
 export type WorkflowHandlers<TEnv = unknown> = Record<
 	string,
-	WorkflowHandler<TEnv, any, any>
+	WorkflowHandler<TEnv, any, any> | WorkflowHandlerConfig<TEnv, any, any>
 >;
 
 /**

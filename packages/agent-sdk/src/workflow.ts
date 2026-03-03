@@ -40,34 +40,15 @@ export function createAgentWorkflow(config: AgentConfig) {
 	return async function agentRun(
 		ctx: WorkflowContext<PloyEnv, AgentRunInput>,
 	): Promise<void> {
-		const { env } = ctx;
-		const { userId, chatId } = ctx.input;
-		const state = createStateManager(env.STATE);
-
 		// Wrap the entire workflow so onRunError fires on any unhandled failure
 		try {
 			await runAgentWorkflow(config, ctx);
 		} catch (err) {
 			const error = err instanceof Error ? err : new Error(String(err));
-
-			// Clear activeRunId so the agent isn't permanently stuck.
-			// Without this, a workflow failure leaves activeRunId set and
-			// all subsequent messages queue forever behind the dead run.
-			try {
-				const ws = await loadWorkspace(state, userId);
-				if (ws && ws.activeRunId) {
-					ws.activeRunId = null;
-					await saveWorkspace(state, ws);
-				}
-			} catch (cleanupErr) {
-				// eslint-disable-next-line no-console
-				console.error(
-					"[agent-sdk] failed to clear activeRunId after workflow error:",
-					cleanupErr,
-				);
-			}
-
 			if (config.hooks?.onRunError) {
+				const { env } = ctx;
+				const { userId, chatId } = ctx.input;
+				const state = createStateManager(env.STATE);
 				const hookCtx: HookContext = {
 					userId,
 					chatId,
