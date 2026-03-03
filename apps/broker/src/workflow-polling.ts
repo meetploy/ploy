@@ -48,14 +48,31 @@ async function processWorkflowExecution(
 			return;
 		}
 
-		// Mark as running
-		await db
+		// Mark as running, but only if still pending (it may have been cancelled)
+		const updated = await db
 			.update(tables.workflowExecution)
 			.set({
 				status: WorkflowExecutionStatus.RUNNING,
 				startedAt: new Date(),
 			})
-			.where(eq(tables.workflowExecution.id, execution.id));
+			.where(
+				and(
+					eq(tables.workflowExecution.id, execution.id),
+					eq(
+						tables.workflowExecution.status,
+						WorkflowExecutionStatus.PENDING,
+					),
+				),
+			)
+			.returning({ id: tables.workflowExecution.id });
+
+		if (updated.length === 0) {
+			logger.info(
+				"Workflow execution was cancelled or updated before processing, skipping",
+				{ executionId: execution.id },
+			);
+			return;
+		}
 
 		// Call the handler to execute the workflow
 		// Note: We use X-Ploy-Host instead of Host header because Node.js fetch
@@ -91,7 +108,8 @@ async function processWorkflowExecution(
 			error: error instanceof Error ? error.message : String(error),
 		});
 		// The workflow runtime should have already marked it as failed
-		// But let's ensure it's marked if there was a network error
+		// But let's ensure it's marked if there was a network error.
+		// Only update if still RUNNING to avoid overwriting a cancellation.
 		await db
 			.update(tables.workflowExecution)
 			.set({
@@ -99,7 +117,15 @@ async function processWorkflowExecution(
 				errorMessage: error instanceof Error ? error.message : String(error),
 				completedAt: new Date(),
 			})
-			.where(eq(tables.workflowExecution.id, execution.id));
+			.where(
+				and(
+					eq(tables.workflowExecution.id, execution.id),
+					eq(
+						tables.workflowExecution.status,
+						WorkflowExecutionStatus.RUNNING,
+					),
+				),
+			);
 	} finally {
 		inFlightExecutions.delete(execution.id);
 	}
