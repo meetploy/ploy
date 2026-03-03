@@ -16,7 +16,7 @@ Ignore the `fs` directory. Do not read or modify files in this directory, as it 
 
 - `pnpm install` - Install all dependencies
 - `pnpm setup` - Full development environment setup (starts Docker, syncs DB, seeds data)
-- `docker compose up -d` - Start PostgreSQL and Redis services
+- `docker compose up -d` - Start PostgreSQL and Redis services - run this before running dev or tests
 
 ### Development
 
@@ -40,6 +40,8 @@ Always run `pnpm format` before committing code. Run `pnpm generate` (in apps/ui
 ### Testing
 
 NOTE: these commands can only be run in the root directory of the repository, not in individual app directories.
+
+Run `docker compose up -d` before running tests.
 
 - `pnpm test:unit` - Run unit tests (\*.spec.ts files)
 - `pnpm test:e2e` - Run end-to-end tests (\*.e2e.ts files)
