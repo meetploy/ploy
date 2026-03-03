@@ -22,6 +22,42 @@ const WORKFLOW_POLL_INTERVAL =
 const WORKFLOW_STALL_TIMEOUT_S =
 	Number(process.env.WORKFLOW_STALL_TIMEOUT_S) || 100 * 60; // 100 minutes
 
+const MAX_ERROR_CAUSE_DEPTH = 10;
+
+// Formats an error with full stack trace and cause chain for storage
+function formatErrorForStorage(error: unknown): string {
+	if (!(error instanceof Error)) return String(error);
+
+	let result = error.stack || `${error.name}: ${error.message}`;
+
+	let cause: unknown = error.cause;
+	const seen = new Set<unknown>();
+	let depth = 0;
+
+	while (cause != null && depth < MAX_ERROR_CAUSE_DEPTH) {
+		if (seen.has(cause)) {
+			result += `\n\nCaused by: [cycle detected in error causes]`;
+			break;
+		}
+		seen.add(cause);
+
+		if (cause instanceof Error) {
+			result += `\n\nCaused by: ${cause.stack || `${cause.name}: ${cause.message}`}`;
+			cause = cause.cause;
+		} else {
+			result += `\n\nCaused by: ${String(cause)}`;
+			break;
+		}
+		depth++;
+	}
+
+	if (cause != null && depth >= MAX_ERROR_CAUSE_DEPTH) {
+		result += `\n\nCaused by: [additional error causes truncated]`;
+	}
+
+	return result;
+}
+
 // Track in-flight executions for graceful shutdown
 const inFlightExecutions = new Set<string>();
 let isShuttingDown = false;
@@ -103,9 +139,10 @@ async function processWorkflowExecution(
 			workflowName: execution.workflowName,
 		});
 	} catch (error) {
+		const fullError = formatErrorForStorage(error);
 		logger.error("Workflow execution error", {
 			executionId: execution.id,
-			error: error instanceof Error ? error.message : String(error),
+			error: fullError,
 		});
 		// The workflow runtime should have already marked it as failed
 		// But let's ensure it's marked if there was a network error.
@@ -114,7 +151,7 @@ async function processWorkflowExecution(
 			.update(tables.workflowExecution)
 			.set({
 				status: WorkflowExecutionStatus.FAILED,
-				errorMessage: error instanceof Error ? error.message : String(error),
+				errorMessage: fullError,
 				completedAt: new Date(),
 			})
 			.where(

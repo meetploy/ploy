@@ -23,6 +23,37 @@ import type {
 } from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
 
+// Shared JS snippet for formatErrorForStorage - injected into both the workflow
+// runtime module and the generated worker wrapper to avoid duplication.
+const FORMAT_ERROR_JS = `
+var MAX_ERROR_CAUSE_DEPTH = 10;
+function formatErrorForStorage(error) {
+	if (!(error instanceof Error)) return String(error);
+	var result = error.stack || (error.name + ": " + error.message);
+	var cause = error.cause;
+	var seen = new Set();
+	var depth = 0;
+	while (cause != null && depth < MAX_ERROR_CAUSE_DEPTH) {
+		if (seen.has(cause)) {
+			result += "\\n\\nCaused by: [cycle detected in error causes]";
+			break;
+		}
+		seen.add(cause);
+		if (cause instanceof Error) {
+			result += "\\n\\nCaused by: " + (cause.stack || (cause.name + ": " + cause.message));
+			cause = cause.cause;
+		} else {
+			result += "\\n\\nCaused by: " + String(cause);
+			break;
+		}
+		depth++;
+	}
+	if (cause != null && depth >= MAX_ERROR_CAUSE_DEPTH) {
+		result += "\\n\\nCaused by: [additional error causes truncated]";
+	}
+	return result;
+}`;
+
 // Queue runtime code bundled as a constant
 const QUEUE_RUNTIME_CODE = `
 let __queueDeploymentHost = null;
@@ -74,6 +105,8 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 const WORKFLOW_RUNTIME_CODE = `
 let __currentDeploymentHost = null;
 export function __setDeploymentHost(host) { __currentDeploymentHost = host; }
+
+${FORMAT_ERROR_JS}
 
 export function initializeWorkflow(workflowId, workflowName, organizationId, sourceProjectId, serviceUrl) {
 	return {
@@ -165,9 +198,9 @@ function createStepContext(executionId, serviceUrl) {
 			await fetch(serviceUrl + "workflow/step/fail", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, error: lastError?.message || "Step execution failed", durationMs }),
+				body: JSON.stringify({ executionId, stepName, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs }),
 			});
-			throw lastError;
+			throw lastError || new Error("Step execution failed");
 		},
 		async sleep(durationMs) {
 			const stepName = "__sleep_" + stepIndex++;
@@ -201,7 +234,7 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 		await fetch(serviceUrl + "workflow/fail", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ executionId, error: error instanceof Error ? error.message : String(error) }),
+			body: JSON.stringify({ executionId, error: formatErrorForStorage(error) }),
 		});
 		throw error;
 	}
@@ -827,7 +860,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
-				return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
@@ -858,7 +891,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
-				return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
@@ -887,7 +920,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
-				return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
@@ -934,6 +967,8 @@ ${handlersImport}
 
 ${initializations.join("\n")}
 
+${FORMAT_ERROR_JS}
+
 export default {
 	async fetch(request, env, ctx) {
 		${setQueueHostCall}
@@ -961,7 +996,7 @@ export default {
 						headers: { "Content-Type": "application/json" },
 					});
 				} catch (error) {
-					return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+					return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 						status: 500,
 						headers: { "Content-Type": "application/json" },
 					});
