@@ -23,6 +23,37 @@ import type {
 } from "@/api.js";
 import type { S3mini } from "@steebchen/s3mini";
 
+// Shared JS snippet for formatErrorForStorage - injected into both the workflow
+// runtime module and the generated worker wrapper to avoid duplication.
+const FORMAT_ERROR_JS = `
+var MAX_ERROR_CAUSE_DEPTH = 10;
+function formatErrorForStorage(error) {
+	if (!(error instanceof Error)) return String(error);
+	var result = error.stack || (error.name + ": " + error.message);
+	var cause = error.cause;
+	var seen = new Set();
+	var depth = 0;
+	while (cause != null && depth < MAX_ERROR_CAUSE_DEPTH) {
+		if (seen.has(cause)) {
+			result += "\\n\\nCaused by: [cycle detected in error causes]";
+			break;
+		}
+		seen.add(cause);
+		if (cause instanceof Error) {
+			result += "\\n\\nCaused by: " + (cause.stack || (cause.name + ": " + cause.message));
+			cause = cause.cause;
+		} else {
+			result += "\\n\\nCaused by: " + String(cause);
+			break;
+		}
+		depth++;
+	}
+	if (cause != null && depth >= MAX_ERROR_CAUSE_DEPTH) {
+		result += "\\n\\nCaused by: [additional error causes truncated]";
+	}
+	return result;
+}`;
+
 // Queue runtime code bundled as a constant
 const QUEUE_RUNTIME_CODE = `
 let __queueDeploymentHost = null;
@@ -75,21 +106,7 @@ const WORKFLOW_RUNTIME_CODE = `
 let __currentDeploymentHost = null;
 export function __setDeploymentHost(host) { __currentDeploymentHost = host; }
 
-function formatErrorForStorage(error) {
-	if (!(error instanceof Error)) return String(error);
-	let result = error.stack || (error.name + ": " + error.message);
-	let cause = error.cause;
-	while (cause) {
-		if (cause instanceof Error) {
-			result += "\\n\\nCaused by: " + (cause.stack || (cause.name + ": " + cause.message));
-			cause = cause.cause;
-		} else {
-			result += "\\n\\nCaused by: " + String(cause);
-			break;
-		}
-	}
-	return result;
-}
+${FORMAT_ERROR_JS}
 
 export function initializeWorkflow(workflowId, workflowName, organizationId, sourceProjectId, serviceUrl) {
 	return {
@@ -183,7 +200,7 @@ function createStepContext(executionId, serviceUrl) {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs }),
 			});
-			throw lastError;
+			throw lastError || new Error("Step execution failed");
 		},
 		async sleep(durationMs) {
 			const stepName = "__sleep_" + stepIndex++;
@@ -950,21 +967,7 @@ ${handlersImport}
 
 ${initializations.join("\n")}
 
-function formatErrorForStorage(error) {
-	if (!(error instanceof Error)) return String(error);
-	let result = error.stack || (error.name + ": " + error.message);
-	let cause = error.cause;
-	while (cause) {
-		if (cause instanceof Error) {
-			result += "\\n\\nCaused by: " + (cause.stack || (cause.name + ": " + cause.message));
-			cause = cause.cause;
-		} else {
-			result += "\\n\\nCaused by: " + String(cause);
-			break;
-		}
-	}
-	return result;
-}
+${FORMAT_ERROR_JS}
 
 export default {
 	async fetch(request, env, ctx) {

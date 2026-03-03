@@ -22,6 +22,8 @@ const WORKFLOW_POLL_INTERVAL =
 const WORKFLOW_STALL_TIMEOUT_S =
 	Number(process.env.WORKFLOW_STALL_TIMEOUT_S) || 100 * 60; // 100 minutes
 
+const MAX_ERROR_CAUSE_DEPTH = 10;
+
 // Formats an error with full stack trace and cause chain for storage
 function formatErrorForStorage(error: unknown): string {
 	if (!(error instanceof Error)) return String(error);
@@ -29,7 +31,16 @@ function formatErrorForStorage(error: unknown): string {
 	let result = error.stack || `${error.name}: ${error.message}`;
 
 	let cause: unknown = error.cause;
-	while (cause) {
+	const seen = new Set<unknown>();
+	let depth = 0;
+
+	while (cause != null && depth < MAX_ERROR_CAUSE_DEPTH) {
+		if (seen.has(cause)) {
+			result += `\n\nCaused by: [cycle detected in error causes]`;
+			break;
+		}
+		seen.add(cause);
+
 		if (cause instanceof Error) {
 			result += `\n\nCaused by: ${cause.stack || `${cause.name}: ${cause.message}`}`;
 			cause = cause.cause;
@@ -37,6 +48,11 @@ function formatErrorForStorage(error: unknown): string {
 			result += `\n\nCaused by: ${String(cause)}`;
 			break;
 		}
+		depth++;
+	}
+
+	if (cause != null && depth >= MAX_ERROR_CAUSE_DEPTH) {
+		result += `\n\nCaused by: [additional error causes truncated]`;
 	}
 
 	return result;
