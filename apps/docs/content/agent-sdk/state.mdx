@@ -49,13 +49,13 @@ interface StateManager {
 	get(key: string): Promise<string | null>;
 	set(key: string, value: string): Promise<void>;
 	delete(key: string): Promise<void>;
-	update(key: string, operations: StateUpdateOperation[]): Promise<void>;
+	update(key: string, update: StateUpdateDoc): Promise<void>;
 	getJSON<T>(key: string): Promise<T | null>;
 	setJSON(key: string, value: unknown): Promise<void>;
 }
 ```
 
-The `update` method applies atomic partial updates to JSON values using SQLite JSON functions. See [State > update()](/features/state#updatekey-operations---atomic-json-updates) for operation types and path syntax.
+The `update` method applies a MongoDB-style update document to JSON values atomically using SQLite JSON functions. Supported operators: `$set`, `$unset`, `$inc`, `$push`, `$pop`. See [State > update()](/features/state#updatekey-update---atomic-json-updates) for details.
 
 ### Usage in handle()
 
@@ -106,25 +106,19 @@ The SDK provides `updateWorkspace()` for partial updates to workspace state with
 import { updateWorkspace } from "@meetploy/agent-sdk";
 
 // Set a single field
-await updateWorkspace(state, userId, [
-	{ op: "set", path: "$.activeRunId", value: null },
-]);
+await updateWorkspace(state, userId, {
+	$set: { activeRunId: null },
+});
 
 // Append to the message queue
-await updateWorkspace(state, userId, [
-	{
-		op: "append",
-		path: "$.queue",
-		value: { text: "hello", timestamp: Date.now() },
-	},
-]);
+await updateWorkspace(state, userId, {
+	$push: { queue: { text: "hello", timestamp: Date.now() } },
+});
 
 // Multiple atomic operations
-await updateWorkspace(state, userId, [
-	{ op: "set", path: "$.activeRunId", value: "run_123" },
-	{ op: "set", path: "$.chatId", value: newChatId },
-	{ op: "set", path: "$.platform", value: "slack" },
-]);
+await updateWorkspace(state, userId, {
+	$set: { activeRunId: "run_123", chatId: newChatId, platform: "slack" },
+});
 ```
 
 This is more efficient than `loadWorkspace` + modify + `saveWorkspace` and avoids race conditions when concurrent requests touch the same workspace.

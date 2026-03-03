@@ -64,48 +64,60 @@ interface StateBinding {
   get: (key: string) => Promise<string | null>;
   set: (key: string, value: string) => Promise<void>;
   delete: (key: string) => Promise<void>;
-  update: (key: string, operations: StateUpdateOperation[]) => Promise<void>;
+  update: (key: string, update: StateUpdateDoc) => Promise<void>;
 }
 ```
 
 - **get(key)** - Returns the stored string value, or `null` if not found.
 - **set(key, value)** - Stores a string value. No TTL -- data persists until explicitly deleted.
 - **delete(key)** - Removes a key from the state store.
-- **update(key, operations)** - Applies atomic partial updates to a JSON value using SQLite JSON functions. No read-modify-write cycle needed.
+- **update(key, update)** - Applies a MongoDB-style update document to a JSON value atomically using SQLite JSON functions. No read-modify-write cycle needed.
 
 All values are strings. Use `JSON.stringify()` / `JSON.parse()` to store structured data, or use `update()` for atomic partial updates to JSON values.
 
 State is backed by SQLite and is durable. Data will survive worker restarts and redeployments.
 
-### Update Operations
+### Update Operators
 
-The `update` method accepts an array of operations applied atomically in a single write:
+The `update` method accepts a MongoDB-style update document with these operators:
 
 ```typescript
-type StateUpdateOperation =
-  | { op: "set"; path: string; value: unknown }    // Set a value at a JSON path
-  | { op: "remove"; path: string }                  // Remove a value at a JSON path
-  | { op: "append"; path: string; value: unknown }  // Append to an array at a JSON path
+interface StateUpdateDoc {
+  $set?: Record<string, unknown>;     // Set one or more fields
+  $unset?: Record<string, unknown>;   // Remove one or more fields
+  $inc?: Record<string, number>;      // Increment numeric fields
+  $push?: Record<string, unknown>;    // Append to arrays
+  $pop?: Record<string, 1 | -1>;     // Remove first (-1) or last (1) array element
+}
 ```
 
-Paths use SQLite JSON path syntax: `$.field`, `$.nested.obj`, `$.array[0]`.
+Fields use dot notation for nested paths: `"nested.field"`, `"array.0"`.
 
 ```typescript
-// Update specific fields without loading the entire object
-await env.STATE.update("user:123", [
-  { op: "set", path: "$.role", value: "admin" },
-  { op: "set", path: "$.updatedAt", value: Date.now() },
-]);
+// Set specific fields without loading the entire object
+await env.STATE.update("user:123", {
+  $set: { role: "admin", updatedAt: Date.now() },
+});
+
+// Increment a counter atomically
+await env.STATE.update("user:123", {
+  $inc: { visits: 1 },
+});
 
 // Append to an array
-await env.STATE.update("user:123", [
-  { op: "append", path: "$.tags", value: "verified" },
-]);
+await env.STATE.update("user:123", {
+  $push: { tags: "verified" },
+});
 
-// Remove a field or array element
-await env.STATE.update("user:123", [
-  { op: "remove", path: "$.temporaryToken" },
-]);
+// Remove a field
+await env.STATE.update("user:123", {
+  $unset: { temporaryToken: "" },
+});
+
+// Remove first element from an array
+await env.STATE.update("user:123", {
+  $pop: { queue: -1 },
+});
 ```
 
 ## Worker Implementation
@@ -180,12 +192,10 @@ const enabled = await isFeatureEnabled(env, "dark-mode");
 ### Persistent Counters
 
 ```typescript
-async function incrementCounter(env: PloyEnv, name: string): Promise<number> {
-  const current = await env.STATE.get(`counter:${name}`);
-  const newCount = current ? parseInt(current) + 1 : 1;
-  await env.STATE.set(`counter:${name}`, String(newCount));
-  return newCount;
-}
+// Atomic increment — no read-modify-write needed
+await env.STATE.update("counters", {
+  $inc: { pageViews: 1 },
+});
 ```
 
 ### User Preferences
@@ -210,12 +220,14 @@ Use `update()` instead of read-modify-write when you only need to change a few f
 const raw = await env.STATE.get("user:123");
 const user = JSON.parse(raw!);
 user.lastSeen = Date.now();
+user.visits += 1;
 await env.STATE.set("user:123", JSON.stringify(user));
 
 // Do this:
-await env.STATE.update("user:123", [
-  { op: "set", path: "$.lastSeen", value: Date.now() },
-]);
+await env.STATE.update("user:123", {
+  $set: { lastSeen: Date.now() },
+  $inc: { visits: 1 },
+});
 ```
 
 ## Key Differences from Cache

@@ -1,5 +1,5 @@
 import type { StateManager } from "@/types.js";
-import type { StateBinding, StateUpdateOperation } from "@meetploy/types";
+import type { StateBinding, StateUpdateDoc } from "@meetploy/types";
 
 /**
  * Creates a StateManager that wraps a raw StateBinding with JSON helpers.
@@ -18,8 +18,8 @@ export function createStateManager(binding: StateBinding): StateManager {
 			return binding.delete(key);
 		},
 
-		update(key: string, operations: StateUpdateOperation[]): Promise<void> {
-			return binding.update(key, operations);
+		update(key: string, update: StateUpdateDoc): Promise<void> {
+			return binding.update(key, update);
 		},
 
 		async getJSON<T>(key: string): Promise<T | null> {

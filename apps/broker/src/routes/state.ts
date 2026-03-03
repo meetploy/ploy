@@ -24,47 +24,89 @@ interface StateDeleteRequest {
 	key: string;
 }
 
+interface UpdateDoc {
+	$set?: Record<string, unknown>;
+	$unset?: Record<string, unknown>;
+	$inc?: Record<string, number>;
+	$push?: Record<string, unknown>;
+	$pop?: Record<string, 1 | -1>;
+}
+
 interface StateUpdateRequest {
 	stateId: string;
 	stateName: string;
 	organizationId: string;
 	key: string;
-	operations: Array<{
-		op: "set" | "remove" | "append";
-		path: string;
-		value?: unknown;
-	}>;
+	update: UpdateDoc;
 }
 
 /**
- * Build a SQL expression that applies a sequence of JSON update operations.
- * Each operation wraps the previous expression, starting from the `value` column.
+ * Convert a dot-notation field path to a SQLite JSON path.
+ * e.g. "name" → "$.name", "queue.0.text" → "$.queue[0].text"
  */
-function buildUpdateExpression(
-	operations: StateUpdateRequest["operations"],
-): {
+function fieldToJsonPath(field: string): string {
+	const segments = field.split(".");
+	let path = "$";
+	for (const seg of segments) {
+		if (/^\d+$/.test(seg)) {
+			path += `[${seg}]`;
+		} else {
+			path += `.${seg}`;
+		}
+	}
+	return path;
+}
+
+/**
+ * Build a SQL expression that applies MongoDB-style update operators.
+ * Each operator wraps the previous expression, starting from the `value` column.
+ */
+function buildUpdateExpression(doc: UpdateDoc): {
 	sql: string;
 	params: unknown[];
 } {
 	let expr = "value";
 	const params: unknown[] = [];
 
-	for (const op of operations) {
-		switch (op.op) {
-			case "set":
-				expr = `json_set(${expr}, ?, json(?))`;
-				params.push(op.path, JSON.stringify(op.value));
-				break;
+	if (doc.$set) {
+		for (const [field, val] of Object.entries(doc.$set)) {
+			expr = `json_set(${expr}, ?, json(?))`;
+			params.push(fieldToJsonPath(field), JSON.stringify(val));
+		}
+	}
 
-			case "remove":
-				expr = `json_remove(${expr}, ?)`;
-				params.push(op.path);
-				break;
+	if (doc.$unset) {
+		for (const field of Object.keys(doc.$unset)) {
+			expr = `json_remove(${expr}, ?)`;
+			params.push(fieldToJsonPath(field));
+		}
+	}
 
-			case "append":
-				expr = `json_insert(${expr}, ? || '[#]', json(?))`;
-				params.push(op.path, JSON.stringify(op.value));
-				break;
+	if (doc.$inc) {
+		for (const [field, amount] of Object.entries(doc.$inc)) {
+			const path = fieldToJsonPath(field);
+			expr = `json_set(${expr}, ?, COALESCE(json_extract(value, ?), 0) + ?)`;
+			params.push(path, path, amount);
+		}
+	}
+
+	if (doc.$push) {
+		for (const [field, val] of Object.entries(doc.$push)) {
+			expr = `json_insert(${expr}, ? || '[#]', json(?))`;
+			params.push(fieldToJsonPath(field), JSON.stringify(val));
+		}
+	}
+
+	if (doc.$pop) {
+		for (const [field, direction] of Object.entries(doc.$pop)) {
+			const path = fieldToJsonPath(field);
+			if (direction === -1) {
+				expr = `json_remove(${expr}, ? || '[0]')`;
+				params.push(path);
+			} else {
+				expr = `json_remove(${expr}, ? || '[' || CAST(json_array_length(json_extract(value, ?)) - 1 AS TEXT) || ']')`;
+				params.push(path, path);
+			}
 		}
 	}
 
@@ -238,11 +280,11 @@ stateRoutes.post("/update", async (c) => {
 	try {
 		const req: StateUpdateRequest = await c.req.json();
 
-		if (!req.operations || req.operations.length === 0) {
+		if (!req.update || Object.keys(req.update).length === 0) {
 			return c.json({ success: true });
 		}
 
-		const { sql: expr, params } = buildUpdateExpression(req.operations);
+		const { sql: expr, params } = buildUpdateExpression(req.update);
 
 		try {
 			await dbQuery(

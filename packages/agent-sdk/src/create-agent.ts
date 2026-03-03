@@ -37,22 +37,20 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 
 		// If there's an active run, queue the message
 		if (workspace.activeRunId) {
-			await updateWorkspace(state, userId, [
-				{
-					op: "append",
-					path: "$.queue",
-					value: { text, timestamp: Date.now() },
-				},
-			]);
+			await updateWorkspace(state, userId, {
+				$push: { queue: { text, timestamp: Date.now() } },
+			});
 			return;
 		}
 
 		// Mark as active and trigger workflow
-		await updateWorkspace(state, userId, [
-			{ op: "set", path: "$.activeRunId", value: `run_${String(Date.now())}` },
-			{ op: "set", path: "$.chatId", value: chatId },
-			{ op: "set", path: "$.platform", value: platform },
-		]);
+		await updateWorkspace(state, userId, {
+			$set: {
+				activeRunId: `run_${String(Date.now())}`,
+				chatId,
+				platform,
+			},
+		});
 
 		// Send typing indicator
 		await messenger.sendTypingIndicator(chatId);
@@ -67,9 +65,9 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 			} satisfies AgentRunInput);
 		} catch {
 			// Trigger failed — clear the lock so the agent isn't stuck.
-			await updateWorkspace(state, userId, [
-				{ op: "set", path: "$.activeRunId", value: null },
-			]);
+			await updateWorkspace(state, userId, {
+				$set: { activeRunId: null },
+			});
 		}
 	};
 
@@ -147,18 +145,10 @@ export function createAgent(config: AgentConfig): AgentExport {
 
 			// Inject the scheduled task as a user message via atomic update
 			const text = `[Scheduled task]: ${payload.description}`;
-			await updateWorkspace(state, payload.userId, [
-				{
-					op: "append",
-					path: "$.messages",
-					value: { role: "user", content: text },
-				},
-				{
-					op: "set",
-					path: "$.activeRunId",
-					value: `run_${String(Date.now())}`,
-				},
-			]);
+			await updateWorkspace(state, payload.userId, {
+				$push: { messages: { role: "user", content: text } },
+				$set: { activeRunId: `run_${String(Date.now())}` },
+			});
 
 			// Trigger workflow (fire-and-forget — execution is async)
 			await env.AGENT_WORKFLOW.trigger({
@@ -183,9 +173,9 @@ export function createAgent(config: AgentConfig): AgentExport {
 					const s = createStateManager(ctx.env.STATE);
 					const ws = await loadWorkspace(s, ctx.input.userId);
 					if (ws?.activeRunId) {
-						await updateWorkspace(s, ctx.input.userId, [
-							{ op: "set", path: "$.activeRunId", value: null },
-						]);
+						await updateWorkspace(s, ctx.input.userId, {
+							$set: { activeRunId: null },
+						});
 					}
 				},
 			},

@@ -304,13 +304,9 @@ async function runAgentWorkflow(
 			const queued = ws.queue[0];
 			// Persist activeRunId before triggering so concurrent messages
 			// observe the lock and queue instead of starting a new run.
-			await updateWorkspace(state, userId, [
-				{
-					op: "set",
-					path: "$.activeRunId",
-					value: `run_${String(Date.now())}`,
-				},
-			]);
+			await updateWorkspace(state, userId, {
+				$set: { activeRunId: `run_${String(Date.now())}` },
+			});
 
 			try {
 				await env.AGENT_WORKFLOW.trigger({
@@ -321,20 +317,20 @@ async function runAgentWorkflow(
 				});
 			} catch {
 				// Trigger failed — clear the lock but keep the queued message
-				await updateWorkspace(state, userId, [
-					{ op: "set", path: "$.activeRunId", value: null },
-				]);
+				await updateWorkspace(state, userId, {
+					$set: { activeRunId: null },
+				});
 				return;
 			}
 
 			// Trigger succeeded — now safe to dequeue the first message
-			await updateWorkspace(state, userId, [
-				{ op: "remove", path: "$.queue[0]" },
-			]);
+			await updateWorkspace(state, userId, {
+				$pop: { queue: -1 },
+			});
 		} else {
-			await updateWorkspace(state, userId, [
-				{ op: "set", path: "$.activeRunId", value: null },
-			]);
+			await updateWorkspace(state, userId, {
+				$set: { activeRunId: null },
+			});
 		}
 	});
 }

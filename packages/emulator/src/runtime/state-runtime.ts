@@ -1,15 +1,17 @@
 export const STATE_RUNTIME_CODE = `
-interface StateUpdateOperation {
-  op: "set" | "remove" | "append";
-  path: string;
-  value?: unknown;
+interface StateUpdateDoc {
+  $set?: Record<string, unknown>;
+  $unset?: Record<string, unknown>;
+  $inc?: Record<string, number>;
+  $push?: Record<string, unknown>;
+  $pop?: Record<string, 1 | -1>;
 }
 
 interface StateBinding {
   get: (key: string) => Promise<string | null>;
   set: (key: string, value: string) => Promise<void>;
   delete: (key: string) => Promise<void>;
-  update: (key: string, operations: StateUpdateOperation[]) => Promise<void>;
+  update: (key: string, update: StateUpdateDoc) => Promise<void>;
 }
 
 export function initializeState(stateName: string, serviceUrl: string): StateBinding {
@@ -56,11 +58,11 @@ export function initializeState(stateName: string, serviceUrl: string): StateBin
       }
     },
 
-    async update(key: string, operations: StateUpdateOperation[]): Promise<void> {
+    async update(key: string, update: StateUpdateDoc): Promise<void> {
       const response = await fetch(serviceUrl + "/state/update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stateName, key, operations }),
+        body: JSON.stringify({ stateName, key, update }),
       });
 
       if (!response.ok) {

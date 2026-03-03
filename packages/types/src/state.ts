@@ -4,27 +4,21 @@
  */
 
 /**
- * An atomic update operation applied to a JSON value stored in state.
- * Paths use SQLite JSON path syntax (e.g. "$.field", "$.nested.obj", "$.array[0]").
+ * MongoDB-style update document for atomic partial updates to JSON values.
+ * Fields use dot notation (e.g. "nested.field", "queue.0.text").
  */
-export type StateUpdateOperation =
-	| {
-			/** Set a value at the given JSON path. Creates the path if it doesn't exist. */
-			op: "set";
-			path: string;
-			value: unknown;
-	  }
-	| {
-			/** Remove the value at the given JSON path. */
-			op: "remove";
-			path: string;
-	  }
-	| {
-			/** Append a value to an array at the given JSON path. */
-			op: "append";
-			path: string;
-			value: unknown;
-	  };
+export interface StateUpdateDoc {
+	/** Set fields to the given values. Creates the path if it doesn't exist. */
+	$set?: Record<string, unknown>;
+	/** Remove fields. Values are ignored (convention: use `""` or `true`). */
+	$unset?: Record<string, unknown>;
+	/** Increment numeric fields by the given amount. Missing fields default to 0. */
+	$inc?: Record<string, number>;
+	/** Append a value to an array field. */
+	$push?: Record<string, unknown>;
+	/** Remove from an array: -1 removes the first element, 1 removes the last. */
+	$pop?: Record<string, 1 | -1>;
+}
 
 /**
  * State binding interface for get/set/delete operations.
@@ -52,10 +46,10 @@ export interface StateBinding {
 	delete: (key: string) => Promise<void>;
 
 	/**
-	 * Apply one or more atomic update operations to a JSON value in state.
-	 * Operations are applied sequentially in a single write — no read-modify-write cycle needed.
+	 * Apply atomic partial updates to a JSON value using MongoDB-style operators.
+	 * Operations are applied in a single write — no read-modify-write cycle needed.
 	 * @param key - The state key (must contain a valid JSON string).
-	 * @param operations - The update operations to apply.
+	 * @param update - A MongoDB-style update document with operators ($set, $unset, $inc, $push, $pop).
 	 */
-	update: (key: string, operations: StateUpdateOperation[]) => Promise<void>;
+	update: (key: string, update: StateUpdateDoc) => Promise<void>;
 }

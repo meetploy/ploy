@@ -405,11 +405,11 @@ export function initializeState(stateId, stateName, organizationId, serviceUrl) 
 				throw new Error("State delete failed (status " + response.status + "): " + errorText);
 			}
 		},
-		async update(key, operations) {
+		async update(key, update) {
 			const response = await fetchWithRetry(serviceUrl + "state/update", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ stateId, stateName, organizationId, key, operations }),
+				body: JSON.stringify({ stateId, stateName, organizationId, key, update }),
 			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();

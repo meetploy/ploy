@@ -53,7 +53,7 @@ export type { TimerBinding, TimerEvent, TimerOptions } from "./timer.js";
 export type { CacheBinding } from "./cache.js";
 
 // State types
-export type { StateBinding, StateUpdateOperation } from "./state.js";
+export type { StateBinding, StateUpdateDoc } from "./state.js";
 
 // File Storage types
 export type {
