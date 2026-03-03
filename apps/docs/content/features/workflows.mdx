@@ -49,26 +49,28 @@ export default {
 	},
 
 	workflows: {
-		async order_processing({
-			input,
-			step,
-		}: WorkflowContext<PloyEnv, { orderId: string; amount: number }>) {
-			// Step 1: Validate
-			const order = await step.run("validate", async () => {
-				return { valid: true, orderId: input.orderId };
-			});
+		order_processing: {
+			handler: async ({
+				input,
+				step,
+			}: WorkflowContext<PloyEnv, { orderId: string; amount: number }>) => {
+				// Step 1: Validate
+				const order = await step.run("validate", async () => {
+					return { valid: true, orderId: input.orderId };
+				});
 
-			// Step 2: Charge payment
-			const payment = await step.run("charge", async () => {
-				return { paymentId: `pay_${Date.now()}` };
-			});
+				// Step 2: Charge payment
+				const payment = await step.run("charge", async () => {
+					return { paymentId: `pay_${Date.now()}` };
+				});
 
-			// Step 3: Fulfill
-			const fulfillment = await step.run("fulfill", async () => {
-				return { trackingNumber: `TRACK_${Date.now()}` };
-			});
+				// Step 3: Fulfill
+				const fulfillment = await step.run("fulfill", async () => {
+					return { trackingNumber: `TRACK_${Date.now()}` };
+				});
 
-			return { orderId: order.orderId, paymentId: payment.paymentId };
+				return { orderId: order.orderId, paymentId: payment.paymentId };
+			},
 		},
 	},
 } satisfies Ploy;

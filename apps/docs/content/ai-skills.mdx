@@ -219,24 +219,26 @@ The AI will use the `workflow` skill:
 
 ```typescript
 workflows: {
-  async order_processing({ input, step, log }) {
-    log("Processing order", { orderId: input.orderId });
+  order_processing: {
+    handler: async ({ input, step, log }) => {
+      log("Processing order", { orderId: input.orderId });
 
-    const payment = await step.run("charge", async () => {
-      return await chargeCustomer(input.amount);
-    });
+      const payment = await step.run("charge", async () => {
+        return await chargeCustomer(input.amount);
+      });
 
-    const shipment = await step.run("ship", async () => {
-      return await createShipment(input.address);
-    });
+      const shipment = await step.run("ship", async () => {
+        return await createShipment(input.address);
+      });
 
-    await step.sleep(24 * 60 * 60 * 1000); // 24 hours
+      await step.sleep(24 * 60 * 60 * 1000); // 24 hours
 
-    await step.run("followup", async () => {
-      await sendFollowupEmail(input.email);
-    });
+      await step.run("followup", async () => {
+        await sendFollowupEmail(input.email);
+      });
 
-    return { paymentId: payment.id, trackingNumber: shipment.tracking };
+      return { paymentId: payment.id, trackingNumber: shipment.tracking };
+    },
   },
 }
 ```

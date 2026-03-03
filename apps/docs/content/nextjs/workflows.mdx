@@ -93,49 +93,51 @@ interface WorkflowOutput {
 
 export default {
 	workflows: {
-		async data_processing({
-			input,
-			env,
-			step,
-		}: WorkflowContext<PloyEnv, WorkflowInput>): Promise<WorkflowOutput> {
-			// Step 1: Validate input
-			const validation = await step.run("validate", async () => {
-				if (!input.action) {
-					throw new Error("Missing action");
-				}
-				return { valid: true, action: input.action };
-			});
+		data_processing: {
+			handler: async ({
+				input,
+				env,
+				step,
+			}: WorkflowContext<PloyEnv, WorkflowInput>): Promise<WorkflowOutput> => {
+				// Step 1: Validate input
+				const validation = await step.run("validate", async () => {
+					if (!input.action) {
+						throw new Error("Missing action");
+					}
+					return { valid: true, action: input.action };
+				});
 
-			// Step 2: Process the value
-			const processed = await step.run("process", async () => {
-				let result: number;
-				switch (input.action) {
-					case "double":
-						result = input.value * 2;
-						break;
-					case "square":
-						result = input.value * input.value;
-						break;
-					default:
-						result = input.value;
-				}
-				return { processedValue: result };
-			});
+				// Step 2: Process the value
+				const processed = await step.run("process", async () => {
+					let result: number;
+					switch (input.action) {
+						case "double":
+							result = input.value * 2;
+							break;
+						case "square":
+							result = input.value * input.value;
+							break;
+						default:
+							result = input.value;
+					}
+					return { processedValue: result };
+				});
 
-			// Step 3: Store result
-			await step.run("store", async () => {
-				await env.DB.prepare(
-					"INSERT INTO results (action, input, output) VALUES (?, ?, ?)",
-				)
-					.bind(input.action, input.value, processed.processedValue)
-					.run();
-			});
+				// Step 3: Store result
+				await step.run("store", async () => {
+					await env.DB.prepare(
+						"INSERT INTO results (action, input, output) VALUES (?, ?, ?)",
+					)
+						.bind(input.action, input.value, processed.processedValue)
+						.run();
+				});
 
-			return {
-				action: input.action,
-				originalValue: input.value,
-				processedValue: processed.processedValue,
-			};
+				return {
+					action: input.action,
+					originalValue: input.value,
+					processedValue: processed.processedValue,
+				};
+			},
 		},
 	},
 } satisfies Ploy;
