@@ -156,13 +156,15 @@ function generateWrapperCode(
 
     if (workflowName && executionId && userWorker.workflows && userWorker.workflows[workflowName]) {
       const input = await request.json();
+      const workflowDef = userWorker.workflows[workflowName];
       try {
         await executeWorkflow(
           executionId,
-          userWorker.workflows[workflowName],
+          workflowDef.handler,
           input,
           injectedEnv,
-          "${mockServiceUrl}"
+          "${mockServiceUrl}",
+          workflowDef.onError
         );
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json" }

@@ -128,6 +128,26 @@ await step.sleep(5000); // Wait 5 seconds
 	idempotency.
 </Callout>
 
+## Error Handling
+
+Each workflow definition supports an optional `onError` callback that runs when the handler throws. Use it for cleanup, alerting, or releasing locks:
+
+```typescript
+workflows: {
+	order_processing: {
+		handler: async ({ input, step }) => {
+			// ... workflow steps
+		},
+		onError: async (error, { env }) => {
+			console.error("Workflow failed:", error.message);
+			// Release locks, send alerts, clean up resources
+		},
+	},
+},
+```
+
+The `onError` hook runs **before** the workflow is marked as failed. If `onError` itself throws, the error is ignored and the workflow still fails normally.
+
 ## Next Steps
 
 - [Queues](/features/queues) - Send messages for async processing

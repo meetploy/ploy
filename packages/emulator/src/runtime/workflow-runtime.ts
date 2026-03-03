@@ -177,7 +177,8 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
   workflowFn: (context: WorkflowContext<TInput, TEnv>) => Promise<TOutput>,
   input: TInput,
   env: TEnv,
-  serviceUrl: string
+  serviceUrl: string,
+  onError?: (error: Error, context: WorkflowContext<TInput, TEnv>) => Promise<void>
 ): Promise<TOutput> {
   const step = createStepContext(executionId, serviceUrl);
   const context: WorkflowContext<TInput, TEnv> = { input, env, step };
@@ -193,6 +194,15 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
 
     return output;
   } catch (error) {
+    if (onError) {
+      try {
+        const err = error instanceof Error ? error : new Error(String(error));
+        await onError(err, context);
+      } catch (_onErrorError) {
+        // Ignore onError failures
+      }
+    }
+
     await fetch(serviceUrl + "/workflow/fail", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
