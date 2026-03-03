@@ -1,0 +1,1 @@
+ALTER TYPE "public"."live_log_level" ADD VALUE 'trace';

@@ -1,5 +1,5 @@
 {
-  "id": "a9cd491c-a8ee-454c-8bc6-e70740d356c6",
+  "id": "ac25d666-4ddd-4542-b871-56bcb8cbed6b",
   "prevId": "8284c4f8-580c-4ef6-9a6c-025489927239",
   "version": "7",
   "dialect": "postgresql",
@@ -7548,18 +7548,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "attempt": {
-          "name": "attempt",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "max_retries": {
-          "name": "max_retries",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "idempotency_key": {
           "name": "idempotency_key",
           "type": "text",
@@ -7872,7 +7860,8 @@
         "warn",
         "error",
         "info",
-        "debug"
+        "debug",
+        "trace"
       ]
     },
     "public.message_status": {
