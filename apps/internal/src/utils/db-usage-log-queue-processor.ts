@@ -15,7 +15,7 @@ const LOG_BATCH_SIZE = 100;
 const LOG_PROCESS_INTERVAL_MS = 1000;
 const PENDING_CLAIM_INTERVAL_MS = 30000;
 const PENDING_IDLE_THRESHOLD_MS = 60000;
-const MAX_BACKOFF_MS = 30000;
+const MAX_BACKOFF_MS = 120_000; // 2 minutes
 /** Entries older than this are dropped before processing */
 const ENTRY_MAX_AGE_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -130,10 +130,13 @@ export async function processDbUsageLogQueue(): Promise<number> {
 		});
 	} catch (error) {
 		consecutiveErrors++;
-		const backoff = Math.min(
+		const baseBackoff = Math.min(
 			1000 * Math.pow(2, consecutiveErrors),
 			MAX_BACKOFF_MS,
 		);
+		// Add random jitter (0-25% of base) to prevent thundering herd
+		const jitter = Math.floor(Math.random() * baseBackoff * 0.25);
+		const backoff = baseBackoff + jitter;
 		nextRetryAt = Date.now() + backoff;
 		logger.error("Error processing DB usage log queue", {
 			err: error,
