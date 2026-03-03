@@ -661,3 +661,204 @@ describe("workflow timeout enforcement", () => {
 		expect(step.status).toBe("running");
 	});
 });
+
+describe("workflow step retry tracking", () => {
+	let db: SqliteDatabase;
+	let app: Hono;
+
+	beforeEach(() => {
+		db = openDatabase(":memory:");
+		db.exec(SCHEMA);
+		app = createTestApp(db);
+	});
+
+	afterEach(() => {
+		db.close();
+	});
+
+	function insertExecution(id: string) {
+		const now = Math.floor(Date.now() / 1000);
+		db.prepare(
+			`INSERT INTO workflow_executions (id, workflow_name, status, started_at, created_at)
+			 VALUES (?, ?, 'running', ?, ?)`,
+		).run(id, "test_workflow", now, now);
+	}
+
+	function getStep(executionId: string, stepName: string) {
+		return db
+			.prepare(
+				`SELECT status, output, error, attempt, max_retries, duration_ms
+				 FROM workflow_steps WHERE execution_id = ? AND step_name = ?`,
+			)
+			.get(executionId, stepName) as {
+			status: string;
+			output: string | null;
+			error: string | null;
+			attempt: number | null;
+			max_retries: number | null;
+			duration_ms: number | null;
+		};
+	}
+
+	test("stepCompleteHandler stores attempt and maxRetries", async () => {
+		const executionId = randomUUID();
+		insertExecution(executionId);
+
+		await post(app, "/workflow/step/start", {
+			executionId,
+			stepName: "fetch_data",
+			stepIndex: 0,
+		});
+
+		const res = await post(app, "/workflow/step/complete", {
+			executionId,
+			stepName: "fetch_data",
+			stepIndex: 0,
+			output: { records: 10 },
+			durationMs: 150,
+			attempt: 3,
+			maxRetries: 3,
+		});
+
+		const body = (await res.json()) as { success: boolean };
+		expect(body.success).toBe(true);
+
+		const step = getStep(executionId, "fetch_data");
+		expect(step.status).toBe("completed");
+		expect(step.attempt).toBe(3);
+		expect(step.max_retries).toBe(3);
+		expect(step.output).toBe(JSON.stringify({ records: 10 }));
+	});
+
+	test("stepFailHandler stores attempt and maxRetries", async () => {
+		const executionId = randomUUID();
+		insertExecution(executionId);
+
+		await post(app, "/workflow/step/start", {
+			executionId,
+			stepName: "send_email",
+			stepIndex: 0,
+		});
+
+		const res = await post(app, "/workflow/step/fail", {
+			executionId,
+			stepName: "send_email",
+			stepIndex: 0,
+			error: "SMTP connection refused",
+			durationMs: 5000,
+			attempt: 4,
+			maxRetries: 3,
+		});
+
+		const body = (await res.json()) as { success: boolean };
+		expect(body.success).toBe(true);
+
+		const step = getStep(executionId, "send_email");
+		expect(step.status).toBe("failed");
+		expect(step.attempt).toBe(4);
+		expect(step.max_retries).toBe(3);
+		expect(step.error).toBe("SMTP connection refused");
+	});
+
+	test("stepCompleteHandler stores null attempt/maxRetries when not provided", async () => {
+		const executionId = randomUUID();
+		insertExecution(executionId);
+
+		await post(app, "/workflow/step/start", {
+			executionId,
+			stepName: "legacy_step",
+			stepIndex: 0,
+		});
+
+		await post(app, "/workflow/step/complete", {
+			executionId,
+			stepName: "legacy_step",
+			stepIndex: 0,
+			output: { ok: true },
+			durationMs: 50,
+			// no attempt or maxRetries
+		});
+
+		const step = getStep(executionId, "legacy_step");
+		expect(step.status).toBe("completed");
+		expect(step.attempt).toBeNull();
+		expect(step.max_retries).toBeNull();
+	});
+
+	test("stepFailHandler stores null attempt/maxRetries when not provided", async () => {
+		const executionId = randomUUID();
+		insertExecution(executionId);
+
+		await post(app, "/workflow/step/start", {
+			executionId,
+			stepName: "legacy_fail",
+			stepIndex: 0,
+		});
+
+		await post(app, "/workflow/step/fail", {
+			executionId,
+			stepName: "legacy_fail",
+			stepIndex: 0,
+			error: "Old error",
+			durationMs: 50,
+			// no attempt or maxRetries
+		});
+
+		const step = getStep(executionId, "legacy_fail");
+		expect(step.status).toBe("failed");
+		expect(step.attempt).toBeNull();
+		expect(step.max_retries).toBeNull();
+	});
+
+	test("attempt=1 maxRetries=0 means no-retry step that failed immediately", async () => {
+		const executionId = randomUUID();
+		insertExecution(executionId);
+
+		await post(app, "/workflow/step/start", {
+			executionId,
+			stepName: "no_retry",
+			stepIndex: 0,
+		});
+
+		await post(app, "/workflow/step/fail", {
+			executionId,
+			stepName: "no_retry",
+			stepIndex: 0,
+			error: "Immediate failure",
+			durationMs: 10,
+			attempt: 1,
+			maxRetries: 0,
+		});
+
+		const step = getStep(executionId, "no_retry");
+		expect(step.status).toBe("failed");
+		expect(step.attempt).toBe(1);
+		expect(step.max_retries).toBe(0);
+	});
+
+	test("attempt=1 maxRetries=3 means succeeded on first try with 3 retries available", async () => {
+		const executionId = randomUUID();
+		insertExecution(executionId);
+
+		await post(app, "/workflow/step/start", {
+			executionId,
+			stepName: "first_try_success",
+			stepIndex: 0,
+		});
+
+		await post(app, "/workflow/step/complete", {
+			executionId,
+			stepName: "first_try_success",
+			stepIndex: 0,
+			output: { data: "result" },
+			durationMs: 75,
+			attempt: 1,
+			maxRetries: 3,
+		});
+
+		const step = getStep(executionId, "first_try_success");
+		expect(step.status).toBe("completed");
+		expect(step.attempt).toBe(1);
+		expect(step.max_retries).toBe(3);
+	});
+});
