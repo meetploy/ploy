@@ -5,6 +5,7 @@ import {
 	createDefaultWorkspace,
 	loadWorkspace,
 	saveWorkspace,
+	updateWorkspace,
 } from "@/workspace.js";
 
 import type { InternalToolContext } from "@/tools.js";
@@ -301,10 +302,11 @@ async function runAgentWorkflow(
 
 		if (ws.queue.length > 0) {
 			const queued = ws.queue[0];
-			ws.activeRunId = `run_${String(Date.now())}`;
 			// Persist activeRunId before triggering so concurrent messages
 			// observe the lock and queue instead of starting a new run.
-			await saveWorkspace(state, ws);
+			await updateWorkspace(state, userId, {
+				$set: { activeRunId: `run_${String(Date.now())}` },
+			});
 
 			try {
 				await env.AGENT_WORKFLOW.trigger({
@@ -315,17 +317,20 @@ async function runAgentWorkflow(
 				});
 			} catch {
 				// Trigger failed — clear the lock but keep the queued message
-				ws.activeRunId = null;
-				await saveWorkspace(state, ws);
+				await updateWorkspace(state, userId, {
+					$set: { activeRunId: null },
+				});
 				return;
 			}
 
-			// Trigger succeeded — now safe to dequeue the message
-			ws.queue.splice(0, 1);
-			await saveWorkspace(state, ws);
+			// Trigger succeeded — now safe to dequeue the first message
+			await updateWorkspace(state, userId, {
+				$pop: { queue: -1 },
+			});
 		} else {
-			ws.activeRunId = null;
-			await saveWorkspace(state, ws);
+			await updateWorkspace(state, userId, {
+				$set: { activeRunId: null },
+			});
 		}
 	});
 }

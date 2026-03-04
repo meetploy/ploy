@@ -128,6 +128,7 @@ export async function startMockServer(
 		app.post("/state/get", stateHandlers.getHandler);
 		app.post("/state/set", stateHandlers.setHandler);
 		app.post("/state/delete", stateHandlers.deleteHandler);
+		app.post("/state/update", stateHandlers.updateHandler);
 	}
 
 	if (config.fs) {

@@ -49,10 +49,13 @@ interface StateManager {
 	get(key: string): Promise<string | null>;
 	set(key: string, value: string): Promise<void>;
 	delete(key: string): Promise<void>;
+	update(key: string, update: StateUpdateDoc): Promise<void>;
 	getJSON<T>(key: string): Promise<T | null>;
 	setJSON(key: string, value: unknown): Promise<void>;
 }
 ```
+
+The `update` method applies a MongoDB-style update document to JSON values atomically using SQLite JSON functions. Supported operators: `$set`, `$unset`, `$inc`, `$push`, `$pop`. See [State > update()](/features/state#updatekey-update---atomic-json-updates) for details.
 
 ### Usage in handle()
 
@@ -94,6 +97,31 @@ hooks: {
   },
 }
 ```
+
+### Atomic Workspace Updates
+
+The SDK provides `updateWorkspace()` for partial updates to workspace state without loading and saving the entire object:
+
+```typescript
+import { updateWorkspace } from "@meetploy/agent-sdk";
+
+// Set a single field
+await updateWorkspace(state, userId, {
+	$set: { activeRunId: null },
+});
+
+// Append to the message queue
+await updateWorkspace(state, userId, {
+	$push: { queue: { text: "hello", timestamp: Date.now() } },
+});
+
+// Multiple atomic operations
+await updateWorkspace(state, userId, {
+	$set: { activeRunId: "run_123", chatId: newChatId, platform: "slack" },
+});
+```
+
+This is more efficient than `loadWorkspace` + modify + `saveWorkspace` and avoids race conditions when concurrent requests touch the same workspace.
 
 ## Memory Entries
 

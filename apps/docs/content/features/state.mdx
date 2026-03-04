@@ -88,9 +88,32 @@ Removes a key from the state store.
 await env.STATE.delete("username");
 ```
 
+### update(key, update) - Atomic JSON Updates
+
+Applies a MongoDB-style update document to a JSON value in a single atomic write. No need to read the full value, modify it in memory, and write it back -- operations are applied directly in SQLite using JSON functions.
+
+```typescript
+await env.STATE.update("user:123", {
+	$set: { role: "admin", updatedAt: Date.now() },
+});
+```
+
+Five operators are supported:
+
+| Operator | Description                                             | Example                          |
+| -------- | ------------------------------------------------------- | -------------------------------- |
+| `$set`   | Set one or more fields                                  | `{ $set: { name: "Alice" } }`    |
+| `$unset` | Remove one or more fields                               | `{ $unset: { oldField: "" } }`   |
+| `$inc`   | Increment numeric fields                                | `{ $inc: { visits: 1 } }`        |
+| `$push`  | Append a value to an array                              | `{ $push: { tags: "new-tag" } }` |
+| `$pop`   | Remove first (`-1`) or last (`1`) element from an array | `{ $pop: { queue: -1 } }`        |
+
+Fields use dot notation for nested paths: `"nested.field"`, `"array.0"`.
+
 <Callout type="info">
 	All state values are strings. Use `JSON.stringify()` and `JSON.parse()` to
-	store structured data.
+	store structured data, or use `update()` for atomic partial updates to JSON
+	values.
 </Callout>
 
 ## Common Patterns
@@ -128,12 +151,10 @@ const enabled = await isFeatureEnabled(env, "dark-mode");
 ### Persistent Counters
 
 ```typescript
-async function incrementCounter(env: PloyEnv, name: string): Promise<number> {
-	const current = await env.STATE.get(`counter:${name}`);
-	const newCount = current ? parseInt(current) + 1 : 1;
-	await env.STATE.set(`counter:${name}`, String(newCount));
-	return newCount;
-}
+// Atomic increment — no read-modify-write needed
+await env.STATE.update("counters", {
+	$inc: { pageViews: 1 },
+});
 ```
 
 ### User Preferences
@@ -151,6 +172,55 @@ async function setUserPreferences(
 ) {
 	await env.STATE.set(`prefs:${userId}`, JSON.stringify(prefs));
 }
+```
+
+### Atomic Partial Updates
+
+When you store JSON objects and only need to change a few fields, use `update()` instead of reading the whole object, modifying it, and writing it back:
+
+```typescript
+// Instead of this (read-modify-write):
+const raw = await env.STATE.get("user:123");
+const user = JSON.parse(raw!);
+user.lastSeen = Date.now();
+user.visits += 1;
+await env.STATE.set("user:123", JSON.stringify(user));
+
+// Do this (atomic update):
+await env.STATE.update("user:123", {
+	$set: { lastSeen: Date.now() },
+});
+```
+
+This avoids race conditions when multiple requests update the same key concurrently, and is more efficient since only the changed fields are sent over the wire.
+
+#### Counters with $inc
+
+```typescript
+// Increment a counter atomically (no read-modify-write needed)
+await env.STATE.update("user:123", {
+	$inc: { visits: 1, score: 10 },
+});
+```
+
+#### Queue Management with update()
+
+```typescript
+// Append to a list
+await env.STATE.update("job-queue", {
+	$push: { pending: { id: "job_1", task: "send-email" } },
+});
+
+// Remove the first item from a list
+await env.STATE.update("job-queue", {
+	$pop: { pending: -1 },
+});
+
+// Multiple operations in one atomic call
+await env.STATE.update("job-queue", {
+	$pop: { pending: -1 },
+	$push: { completed: { id: "job_1", finishedAt: Date.now() } },
+});
 ```
 
 ## Multiple State Bindings
