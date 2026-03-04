@@ -54,15 +54,13 @@ export async function updateWorkspace(
 }
 
 /**
- * Delete all agent-SDK data for a user.
- *
- * When `env` is provided the cleanup also covers the response cache and
- * any files/artifacts stored under `{userId}/` in the FILES binding.
+ * Delete all agent-SDK data for a user: workspace state, response cache,
+ * and any files/artifacts stored under `{userId}/`.
  */
 export async function deleteWorkspace(
 	state: StateManager,
 	userId: string,
-	env?: PloyEnv,
+	env: PloyEnv,
 ): Promise<void> {
 	// Load workspace first so we know the chatId for response cleanup
 	const workspace = await loadWorkspace(state, userId);
@@ -71,10 +69,6 @@ export async function deleteWorkspace(
 	await state.delete(workspaceKey(userId));
 	// eslint-disable-next-line no-console
 	console.debug(TAG, "deleteWorkspace: workspace deleted", { userId });
-
-	if (!env) {
-		return;
-	}
 
 	// 2. Delete cached response (keyed by userId + chatId)
 	if (workspace?.chatId) {

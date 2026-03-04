@@ -271,12 +271,28 @@ describe("Workspace", () => {
 	test("deleteWorkspace removes the workspace", async () => {
 		const { binding } = createMockStateBinding();
 		const state = createStateManager(binding);
+		const fileStorage = createMockFileStorage();
+		const env: PloyEnv = {
+			PLOY_AI_URL: "http://localhost",
+			PLOY_AI_TOKEN: "test-token",
+			STATE: binding,
+			FILES: fileStorage,
+			AGENT_WORKFLOW: {
+				trigger: () => Promise.resolve(),
+			} as unknown as PloyEnv["AGENT_WORKFLOW"],
+			SCHEDULER: {
+				set: () => Promise.resolve(),
+				get: () => Promise.resolve(null),
+				delete: () => Promise.resolve(),
+			} as unknown as PloyEnv["SCHEDULER"],
+			vars: {},
+		};
 
 		const ws = createDefaultWorkspace("u1", "c1", "http");
 		await saveWorkspace(state, ws);
 		expect(await loadWorkspace(state, "u1")).not.toBeNull();
 
-		await deleteWorkspace(state, "u1");
+		await deleteWorkspace(state, "u1", env);
 		expect(await loadWorkspace(state, "u1")).toBeNull();
 	});
 
@@ -728,26 +744,5 @@ describe("deleteWorkspace with env", () => {
 		await expect(
 			deleteWorkspace(state, "nonexistent", env),
 		).resolves.toBeUndefined();
-	});
-
-	test("without env only deletes workspace key", async () => {
-		const { env, fileStorage } = buildEnvWithMocks();
-		const state = createStateManager(env.STATE);
-
-		// Seed workspace and files
-		const ws = createDefaultWorkspace("user1", "chat1", "http");
-		await saveWorkspace(state, ws);
-		await state.set("agent:response:user1:chat1", "cached");
-		await fileStorage.put("user1/file1.txt", "content1");
-
-		// Call deleteWorkspace WITHOUT env
-		await deleteWorkspace(state, "user1");
-
-		// Workspace should be gone
-		expect(await loadWorkspace(state, "user1")).toBeNull();
-
-		// Response cache and files should still exist
-		expect(await state.get("agent:response:user1:chat1")).toBe("cached");
-		expect(fileStorage.files.has("user1/file1.txt")).toBe(true);
 	});
 });
