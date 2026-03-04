@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,7 +19,8 @@ import { TIMER_RUNTIME_CODE } from "@/runtime/timer-runtime.js";
 import { WORKFLOW_BINDING_CODE } from "@/runtime/workflow-runtime.js";
 
 /**
- * Locate the compiled workflow-executor.js on disk.
+ * Locate the compiled workflow-executor.js on disk so esbuild can bundle
+ * it as a real module (via alias) instead of string injection.
  *
  * When running from the emulator's own dist, it's at ../runtime/ relative
  * to this file. When the CLI bundles the emulator via tsup, import.meta.url
@@ -58,21 +59,6 @@ function findWorkflowExecutorPath(): string {
 	throw new Error(
 		"Could not find workflow-executor.js — ensure @meetploy/emulator is built",
 	);
-}
-
-/**
- * Build the full workflow runtime code for esbuild injection.
- *
- * Combines the binding factory (initializeWorkflow — string template) with
- * the step execution logic (createStepContext, executeWorkflow — read from
- * the compiled workflow-executor.js so there is a single source of truth).
- */
-function buildWorkflowRuntimeCode(): string {
-	const executorCode = readFileSync(findWorkflowExecutorPath(), "utf-8");
-	// Strip import lines — the compiled JS only has `import type` remnants
-	// which are erased but may leave empty import statements
-	const strippedExecutor = executorCode.replace(/^import\s.*;\s*$/gm, "");
-	return WORKFLOW_BINDING_CODE + "\n" + strippedExecutor;
 }
 
 /**
@@ -189,7 +175,8 @@ function generateWrapperCode(
 
 	if (config.workflow) {
 		imports.push(
-			'import { initializeWorkflow, createStepContext, executeWorkflow } from "__ploy_workflow_runtime__";',
+			'import { initializeWorkflow } from "__ploy_workflow_runtime__";',
+			'import { createStepContext, executeWorkflow } from "__ploy_workflow_executor__";',
 		);
 		for (const [bindingName, value] of Object.entries(config.workflow)) {
 			const workflowName = getWorkflowName(value);
@@ -514,8 +501,8 @@ function createRuntimePlugin(
 			build.onLoad(
 				{ filter: /^__ploy_workflow_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
-					contents: buildWorkflowRuntimeCode(),
-					loader: "js",
+					contents: WORKFLOW_BINDING_CODE,
+					loader: "ts",
 				}),
 			);
 
@@ -577,6 +564,7 @@ export async function bundleWorker(options: BundlerOptions): Promise<string> {
 		],
 		alias: {
 			__ploy_user_worker__: entryPoint,
+			__ploy_workflow_executor__: findWorkflowExecutorPath(),
 		},
 		plugins: [createRuntimePlugin(config, envVars)],
 		absWorkingDir: projectDir,
