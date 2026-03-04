@@ -68,7 +68,7 @@ export function createAgentWorkflow(config: AgentConfig, log: Logger) {
 					state,
 					execute: async () => {
 						throw new Error(
-							"[agent-sdk] ctx.execute is not available in onRunError — tool execution from error hooks is not supported.",
+							"[@meetploy/agent-sdk] ctx.execute is not available in onRunError — tool execution from error hooks is not supported.",
 						);
 					},
 				};

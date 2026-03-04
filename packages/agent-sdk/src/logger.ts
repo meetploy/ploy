@@ -37,7 +37,7 @@ export function createLogger(level: LogLevel = "warn"): Logger {
 		if (LEVEL_PRIORITY[severity] < threshold) {
 			return;
 		}
-		const prefix = `[agent-sdk:${severity}]`;
+		const prefix = `["@meetploy/agent-sdk":${severity}]`;
 		/* eslint-disable no-console */
 		const fn =
 			severity === "error"
