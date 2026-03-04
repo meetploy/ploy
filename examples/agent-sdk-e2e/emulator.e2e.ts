@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 const EMULATOR_PORT = 18820;
+const DASHBOARD_PORT = EMULATOR_PORT + 1000;
 const EMULATOR_URL = `http://localhost:${EMULATOR_PORT}`;
+const DASHBOARD_URL = `http://localhost:${DASHBOARD_PORT}`;
 
 describe("agent-sdk-e2e emulator", () => {
 	let emulatorProcess: ChildProcess | null = null;
@@ -423,6 +425,73 @@ describe("agent-sdk-e2e emulator", () => {
 			(m) => m.role === "user" && m.content === "What is 2+2?",
 		);
 		expect(userMsg).toBeDefined();
+	}, 30000);
+
+	test("workflow execution starts and runs steps successfully", async () => {
+		// Send a message to trigger a workflow
+		await fetch(`${EMULATOR_URL}/chat`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				userId: "user-wf-check",
+				chatId: "chat-wf-check",
+				text: "Test workflow execution",
+			}),
+		});
+
+		// Poll the dashboard API for workflow executions
+		type WorkflowExecution = {
+			id: string;
+			workflowName: string;
+			status: string;
+			error: string | null;
+			steps: Array<{
+				stepName: string;
+				status: string;
+				error: string | null;
+			}>;
+		};
+
+		let execution: WorkflowExecution | null = null;
+		for (let i = 0; i < 30; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 500));
+
+			const execRes = await fetch(
+				`${DASHBOARD_URL}/api/workflow/AGENT_WORKFLOW/executions?limit=5`,
+			);
+			const execData = (await execRes.json()) as {
+				executions: WorkflowExecution[];
+			};
+
+			// Find the most recent execution
+			const latest = execData.executions?.find(
+				(e) => e.workflowName === "agent_run",
+			);
+			if (
+				latest &&
+				(latest.status === "completed" || latest.status === "failed")
+			) {
+				execution = latest;
+				break;
+			}
+		}
+
+		expect(execution).not.toBeNull();
+
+		// The workflow function itself must be callable - this catches
+		// "workflowFn is not a function" errors that indicate broken
+		// workflow handler registration.
+		if (execution!.error) {
+			expect(execution!.error).not.toContain("is not a function");
+			expect(execution!.error).not.toContain("Invalid workflow definition");
+		}
+
+		// The workflow should have executed at least the initial steps
+		// (load_workspace, build_prompt) before potentially failing on the AI call
+		const completedSteps = execution!.steps.filter(
+			(s) => s.status === "completed",
+		);
+		expect(completedSteps.length).toBeGreaterThanOrEqual(1);
 	}, 30000);
 
 	// ── Reset and re-create ──
