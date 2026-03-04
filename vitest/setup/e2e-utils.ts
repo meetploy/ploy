@@ -434,6 +434,16 @@ export async function setupTestDatabase(
 				})
 				.onConflictDoNothing();
 
+			// Create backing database record for usage log FK integrity
+			await db
+				.insert(tables.database)
+				.values({
+					id: stateId,
+					name: binding.stateName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
 			// Store stateId for cleanup
 			binding.stateId = stateId;
 

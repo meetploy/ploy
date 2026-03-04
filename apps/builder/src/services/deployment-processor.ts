@@ -832,6 +832,16 @@ async function performDeployment(
 					});
 				}
 
+				// Ensure a backing database record exists for usage log FK integrity
+				await db
+					.insert(tables.database)
+					.values({
+						id: stateRecord.id,
+						name: stateName,
+						organizationId: project.organizationId,
+					})
+					.onConflictDoNothing();
+
 				// Find or create the binding
 				const existingBinding = await db.query.projectStateBinding.findFirst({
 					where: {

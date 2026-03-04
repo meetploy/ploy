@@ -37,7 +37,7 @@ export const REQUEST_LOG_CONSUMER_NAME =
 	process.env.HOSTNAME ?? `request_consumer_${String(process.pid)}`;
 export const REQUEST_LOG_DEAD_LETTER_STREAM = "request_log_dead_letter";
 
-export const MAX_LOG_RETRY_COUNT = 15;
+export const MAX_LOG_RETRY_COUNT = 20;
 export const BASE_RETRY_DELAY_MS = 1000; // 1 second base delay for exponential backoff
 
 export interface QueuedLogEntry {
