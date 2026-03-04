@@ -477,21 +477,8 @@ describe("agent-sdk-e2e emulator", () => {
 		}
 
 		expect(execution).not.toBeNull();
-
-		// The workflow function itself must be callable - this catches
-		// "workflowFn is not a function" errors that indicate broken
-		// workflow handler registration.
-		if (execution!.error) {
-			expect(execution!.error).not.toContain("is not a function");
-			expect(execution!.error).not.toContain("Invalid workflow definition");
-		}
-
-		// The workflow should have executed at least the initial steps
-		// (load_workspace, build_prompt) before potentially failing on the AI call
-		const completedSteps = execution!.steps.filter(
-			(s) => s.status === "completed",
-		);
-		expect(completedSteps.length).toBeGreaterThanOrEqual(1);
+		expect(execution!.status).toBe("completed");
+		expect(execution!.error).toBeNull();
 	}, 30000);
 
 	// ── Reset and re-create ──
