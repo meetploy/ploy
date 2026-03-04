@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,6 +19,48 @@ import { TIMER_RUNTIME_CODE } from "@/runtime/timer-runtime.js";
 import { WORKFLOW_BINDING_CODE } from "@/runtime/workflow-runtime.js";
 
 /**
+ * Locate the compiled workflow-executor.js on disk.
+ *
+ * When running from the emulator's own dist, it's at ../runtime/ relative
+ * to this file. When the CLI bundles the emulator via tsup, import.meta.url
+ * points to the CLI's dist — so we walk up the directory tree looking for
+ * a node_modules/@meetploy/emulator installation.
+ */
+function findWorkflowExecutorPath(): string {
+	const __filename = fileURLToPath(import.meta.url);
+	const __dirname = dirname(__filename);
+
+	// Try 1: relative to this file (works when running from emulator dist)
+	const relativePath = join(__dirname, "..", "runtime", "workflow-executor.js");
+	if (existsSync(relativePath)) {
+		return relativePath;
+	}
+
+	// Try 2: walk up looking for node_modules/@meetploy/emulator (works when
+	// this code is bundled into another package like the CLI)
+	let dir = __dirname;
+	while (dir !== dirname(dir)) {
+		const candidate = join(
+			dir,
+			"node_modules",
+			"@meetploy",
+			"emulator",
+			"dist",
+			"runtime",
+			"workflow-executor.js",
+		);
+		if (existsSync(candidate)) {
+			return candidate;
+		}
+		dir = dirname(dir);
+	}
+
+	throw new Error(
+		"Could not find workflow-executor.js — ensure @meetploy/emulator is built",
+	);
+}
+
+/**
  * Build the full workflow runtime code for esbuild injection.
  *
  * Combines the binding factory (initializeWorkflow — string template) with
@@ -26,13 +68,9 @@ import { WORKFLOW_BINDING_CODE } from "@/runtime/workflow-runtime.js";
  * the compiled workflow-executor.js so there is a single source of truth).
  */
 function buildWorkflowRuntimeCode(): string {
-	const __filename = fileURLToPath(import.meta.url);
-	const __dirname = dirname(__filename);
-	// Read the compiled workflow-executor.js from the dist directory
-	const executorPath = join(__dirname, "..", "runtime", "workflow-executor.js");
-	const executorCode = readFileSync(executorPath, "utf-8");
-	// Combine: binding factory + executor (strip any import lines since the
-	// executor's compiled JS may still have empty import statements)
+	const executorCode = readFileSync(findWorkflowExecutorPath(), "utf-8");
+	// Strip import lines — the compiled JS only has `import type` remnants
+	// which are erased but may leave empty import statements
 	const strippedExecutor = executorCode.replace(/^import\s.*;\s*$/gm, "");
 	return WORKFLOW_BINDING_CODE + "\n" + strippedExecutor;
 }
