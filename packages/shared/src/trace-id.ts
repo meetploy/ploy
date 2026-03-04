@@ -29,6 +29,18 @@ export function extractTraceIdFromTraceparent(
 }
 
 /**
+ * Validates that a trace ID looks like a real value and not an unresolved
+ * template placeholder (e.g. "{http.request.trace_id}" from a misconfigured
+ * reverse proxy like Caddy).
+ */
+function isValidTraceId(traceId: string): boolean {
+	if (!traceId || traceId.includes("{") || traceId.includes("}")) {
+		return false;
+	}
+	return true;
+}
+
+/**
  * Extracts the trace ID from request headers.
  * Checks X-Trace-Id first, then traceparent header.
  *
@@ -47,13 +59,13 @@ export function extractTraceId(
 
 	// Check X-Trace-Id first (simple custom header)
 	const traceIdHeader = getHeader(TRACE_ID_HEADER);
-	if (traceIdHeader) {
+	if (traceIdHeader && isValidTraceId(traceIdHeader)) {
 		return traceIdHeader;
 	}
 
 	// Check traceparent header (W3C Trace Context)
 	const traceparent = getHeader(TRACEPARENT_HEADER);
-	if (traceparent) {
+	if (traceparent && isValidTraceId(traceparent)) {
 		return extractTraceIdFromTraceparent(traceparent);
 	}
 
