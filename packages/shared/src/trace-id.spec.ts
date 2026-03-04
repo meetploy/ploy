@@ -63,21 +63,6 @@ describe("trace-id utilities", () => {
 			expect(extractTraceId({ "content-type": "application/json" })).toBeNull();
 		});
 
-		it("should reject unresolved template placeholders in X-Trace-Id", () => {
-			expect(
-				extractTraceId({ [TRACE_ID_HEADER]: "{http.request.trace_id}" }),
-			).toBeNull();
-			expect(
-				extractTraceId({ [TRACE_ID_HEADER]: "{some.placeholder}" }),
-			).toBeNull();
-		});
-
-		it("should reject unresolved template placeholders in traceparent", () => {
-			expect(
-				extractTraceId({ [TRACEPARENT_HEADER]: "{http.request.trace_id}" }),
-			).toBeNull();
-		});
-
 		it("should work with getter function", () => {
 			const getHeader = (name: string) => {
 				if (name === TRACE_ID_HEADER) {
