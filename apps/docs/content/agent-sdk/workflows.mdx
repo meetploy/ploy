@@ -12,7 +12,7 @@ The Agent SDK uses Ploy's durable workflow system to run the agent loop. Each us
 
 ## The Tick Loop
 
-When `handleMessage()` triggers a workflow, the `agent_run` workflow executes these steps:
+When `handleMessage()` triggers a workflow, the `ploy_agent_run` workflow executes these steps:
 
 ### 1. Load Workspace
 
@@ -64,14 +64,14 @@ After the current run completes, the workflow dequeues and processes the next me
 
 ## Configuration
 
-The workflow is named `agent_run` and is automatically configured when you set `agentSDK: true` in `ploy.yaml`:
+The workflow is named `ploy_agent_run` and is automatically configured when you set `agentSDK: true` in `ploy.yaml`:
 
 ```yaml title="ploy.yaml"
 kind: worker
 agentSDK: true
 ```
 
-This expands to `workflow: { AGENT_WORKFLOW: agent_run }` along with all other required bindings. The SDK registers the workflow handler automatically. You do not need to implement it.
+This expands to `workflow: { PLOY_AGENT_WORKFLOW: ploy_agent_run }` along with all other required bindings. The SDK registers the workflow handler automatically. You do not need to implement it.
 
 ### maxSteps
 
@@ -92,11 +92,11 @@ Scheduled tasks use Ploy's timer binding. When a timer fires, the SDK's `timer` 
 
 1. Reads the task payload (userId, chatId, platform, description)
 2. Injects `[Scheduled task]: {description}` as a user message
-3. Triggers a new `agent_run` workflow
+3. Triggers a new `ploy_agent_run` workflow
 
 This means scheduled tasks are processed through the same durable loop as regular messages.
 
-The timer binding (`SCHEDULER`) is also automatically configured by `agentSDK: true`.
+The timer binding (`PLOY_SCHEDULER`) is also automatically configured by `agentSDK: true`.
 
 <Callout type="info">
 	The workflow and timer handlers are owned by the SDK. With `agentSDK: true`,

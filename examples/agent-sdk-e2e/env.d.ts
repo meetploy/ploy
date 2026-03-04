@@ -11,10 +11,10 @@ declare module "@meetploy/start/nextjs" {
 	interface PloyEnv {
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
-		STATE: StateBinding;
-		FILES: FileStorageBinding;
-		AGENT_WORKFLOW: WorkflowBinding;
-		SCHEDULER: TimerBinding;
+		PLOY_STATE: StateBinding;
+		PLOY_FILES: FileStorageBinding;
+		PLOY_AGENT_WORKFLOW: WorkflowBinding;
+		PLOY_SCHEDULER: TimerBinding;
 	}
 }
 
@@ -22,10 +22,10 @@ declare global {
 	interface PloyEnv {
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
-		STATE: StateBinding;
-		FILES: FileStorageBinding;
-		AGENT_WORKFLOW: WorkflowBinding;
-		SCHEDULER: TimerBinding;
+		PLOY_STATE: StateBinding;
+		PLOY_FILES: FileStorageBinding;
+		PLOY_AGENT_WORKFLOW: WorkflowBinding;
+		PLOY_SCHEDULER: TimerBinding;
 	}
 }
 

@@ -336,7 +336,7 @@ export async function executeTool(
 				filename,
 				contentLength: content.length,
 			});
-			await ctx.env.FILES.put(fileKey, content, {
+			await ctx.env.PLOY_FILES.put(fileKey, content, {
 				contentType: "application/octet-stream",
 			});
 			await ctx.messenger.sendDocument(
@@ -383,7 +383,7 @@ export async function executeTool(
 				intervalMs,
 			};
 
-			await ctx.env.SCHEDULER.set(taskId, scheduledTime, {
+			await ctx.env.PLOY_SCHEDULER.set(taskId, scheduledTime, {
 				payload: {
 					userId: workspace.userId,
 					chatId: workspace.chatId,

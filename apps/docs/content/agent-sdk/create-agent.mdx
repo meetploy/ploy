@@ -190,7 +190,7 @@ class TelegramMessenger implements Messenger {
 
 - `fetch` -- Handles HTTP requests (health check + delegates to your `handle` function)
 - `timer` -- Handles scheduled task triggers
-- `workflows.agent_run` -- The durable agent tick loop
+- `workflows.ploy_agent_run` -- The durable agent tick loop
 
 <Callout type="info">
 	The SDK owns the `timer` and `workflows` handlers. You do not need to define

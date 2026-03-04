@@ -225,14 +225,15 @@ async function addAgentSDKToPloyYaml(cwd: string): Promise<boolean> {
 		if (
 			config.state &&
 			Object.keys(config.state).length === 1 &&
-			config.state.STATE === "default"
+			(config.state.PLOY_STATE === "ploy_state" ||
+				config.state.STATE === "default")
 		) {
 			delete config.state;
 		}
 		if (
 			config.fs &&
 			Object.keys(config.fs).length === 1 &&
-			config.fs.FILES === "default"
+			(config.fs.PLOY_FILES === "ploy_files" || config.fs.FILES === "default")
 		) {
 			delete config.fs;
 		}
@@ -240,7 +241,10 @@ async function addAgentSDKToPloyYaml(cwd: string): Promise<boolean> {
 			const wf = config.workflow;
 			if (
 				Object.keys(wf).length === 1 &&
-				(wf.AGENT_WORKFLOW === "agent_run" ||
+				(wf.PLOY_AGENT_WORKFLOW === "ploy_agent_run" ||
+					wf.AGENT_WORKFLOW === "agent_run" ||
+					(typeof wf.PLOY_AGENT_WORKFLOW === "object" &&
+						wf.PLOY_AGENT_WORKFLOW.name === "ploy_agent_run") ||
 					(typeof wf.AGENT_WORKFLOW === "object" &&
 						wf.AGENT_WORKFLOW.name === "agent_run"))
 			) {
@@ -250,7 +254,8 @@ async function addAgentSDKToPloyYaml(cwd: string): Promise<boolean> {
 		if (
 			config.timer &&
 			Object.keys(config.timer).length === 1 &&
-			config.timer.SCHEDULER === "default"
+			(config.timer.PLOY_SCHEDULER === "ploy_scheduler" ||
+				config.timer.SCHEDULER === "default")
 		) {
 			delete config.timer;
 		}
