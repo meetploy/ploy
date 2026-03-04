@@ -16,13 +16,13 @@ export interface PloyEnv {
 	/** AI gateway auth token */
 	PLOY_AI_TOKEN: string;
 	/** State binding for durable key-value storage */
-	STATE: StateBinding;
+	PLOY_AGENT_STATE: StateBinding;
 	/** File storage binding for artifacts */
-	FILES: FileStorageBinding;
+	PLOY_AGENT_FILES: FileStorageBinding;
 	/** Workflow binding for durable agent runs */
-	AGENT_WORKFLOW: WorkflowBinding;
+	PLOY_AGENT_WORKFLOW: WorkflowBinding;
 	/** Timer binding for scheduled tasks */
-	SCHEDULER: TimerBinding;
+	PLOY_AGENT_SCHEDULER: TimerBinding;
 	/** User-defined environment variables */
 	vars: Record<string, string>;
 }
@@ -338,7 +338,7 @@ export interface QueuedMessage {
 }
 
 /**
- * Input to the agent_run workflow.
+ * Input to the ploy_agent_run workflow.
  */
 export interface AgentRunInput {
 	userId: string;

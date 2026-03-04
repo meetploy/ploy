@@ -24,7 +24,7 @@ const TAG = "[@meetploy/agent-sdk]";
  * Build the AgentContext that gets passed to the user's handle() function.
  */
 function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
-	const state = createStateManager(env.STATE);
+	const state = createStateManager(env.PLOY_AGENT_STATE);
 	const commands = createCommands(config, state, env);
 
 	const handleMessage = async (params: HandleMessageParams): Promise<void> => {
@@ -83,7 +83,7 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 		try {
 			// eslint-disable-next-line no-console
 			console.debug(TAG, "triggering agent workflow", { userId, chatId });
-			await env.AGENT_WORKFLOW.trigger({
+			await env.PLOY_AGENT_WORKFLOW.trigger({
 				userId,
 				chatId,
 				platform,
@@ -172,7 +172,7 @@ export function createAgent(config: AgentConfig): AgentExport {
 				description: payload.description,
 			});
 
-			const state = createStateManager(env.STATE);
+			const state = createStateManager(env.PLOY_AGENT_STATE);
 
 			// Load workspace — need to know if it exists
 			const existing = await loadWorkspace(state, payload.userId);
@@ -193,7 +193,7 @@ export function createAgent(config: AgentConfig): AgentExport {
 				ws.activeRunId = `run_${String(Date.now())}`;
 				await saveWorkspace(state, ws);
 
-				await env.AGENT_WORKFLOW.trigger({
+				await env.PLOY_AGENT_WORKFLOW.trigger({
 					userId: payload.userId,
 					chatId: payload.chatId,
 					platform: payload.platform,
@@ -214,7 +214,7 @@ export function createAgent(config: AgentConfig): AgentExport {
 			});
 
 			// Trigger workflow (fire-and-forget — execution is async)
-			await env.AGENT_WORKFLOW.trigger({
+			await env.PLOY_AGENT_WORKFLOW.trigger({
 				userId: payload.userId,
 				chatId: payload.chatId,
 				platform: payload.platform,
@@ -224,7 +224,7 @@ export function createAgent(config: AgentConfig): AgentExport {
 
 		// SDK owns the agent workflow
 		workflows: {
-			agent_run: {
+			ploy_agent_run: {
 				handler: workflowHandler,
 				onError: async (
 					error: Error,
@@ -238,7 +238,7 @@ export function createAgent(config: AgentConfig): AgentExport {
 					// Clear activeRunId so the agent isn't permanently stuck.
 					// Without this, a workflow failure leaves activeRunId set
 					// and all subsequent messages queue forever.
-					const s = createStateManager(ctx.env.STATE);
+					const s = createStateManager(ctx.env.PLOY_AGENT_STATE);
 					const ws = await loadWorkspace(s, ctx.input.userId);
 					if (ws?.activeRunId) {
 						await updateWorkspace(s, ctx.input.userId, {

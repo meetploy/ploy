@@ -97,6 +97,7 @@ export interface PloyConfig {
 	base?: string;
 	monorepo?: boolean;
 	ai?: boolean;
+	agentSDK?: boolean;
 	log_level?: PloyLogLevel;
 	env?: Record<string, string>;
 	db?: Record<string, string>;
@@ -459,6 +460,10 @@ export function validatePloyConfig(
 		throw new Error(`'ai' in ${configFile} must be a boolean`);
 	}
 
+	if (config.agentSDK !== undefined && typeof config.agentSDK !== "boolean") {
+		throw new Error(`'agentSDK' in ${configFile} must be a boolean`);
+	}
+
 	if (config.monorepo !== undefined && typeof config.monorepo !== "boolean") {
 		throw new Error(`'monorepo' in ${configFile} must be a boolean`);
 	}
@@ -636,8 +641,54 @@ export function hasBindings(config: PloyConfig): boolean {
 		config.cron ??
 		config.timer ??
 		config.ai ??
+		config.agentSDK ??
 		config.auth
 	);
+}
+
+/**
+ * Resolves Agent SDK bindings by expanding `agentSDK: true` into the
+ * individual bindings required by `@meetploy/agent-sdk`.
+ *
+ * When `agentSDK` is true the following defaults are injected (unless
+ * the user has already provided them):
+ *   - ai: true
+ *   - state.PLOY_AGENT_STATE = "ploy_agent_state"
+ *   - fs.PLOY_AGENT_FILES = "ploy_agent_files"
+ *   - workflow.PLOY_AGENT_WORKFLOW = "ploy_agent_run"
+ *   - timer.PLOY_AGENT_SCHEDULER = "ploy_agent_scheduler"
+ *
+ * Returns a **new** config object — the original is not mutated.
+ */
+export function resolveAgentSDKBindings(config: PloyConfig): PloyConfig {
+	if (!config.agentSDK) {
+		return config;
+	}
+
+	const resolved = { ...config };
+
+	// ai is always required for the agent SDK
+	resolved.ai = true;
+
+	// state: PLOY_AGENT_STATE = ploy_agent_state
+	resolved.state = { PLOY_AGENT_STATE: "ploy_agent_state", ...config.state };
+
+	// fs: PLOY_AGENT_FILES = ploy_agent_files
+	resolved.fs = { PLOY_AGENT_FILES: "ploy_agent_files", ...config.fs };
+
+	// workflow: PLOY_AGENT_WORKFLOW = ploy_agent_run
+	resolved.workflow = {
+		PLOY_AGENT_WORKFLOW: "ploy_agent_run" as WorkflowBindingValue,
+		...config.workflow,
+	};
+
+	// timer: PLOY_AGENT_SCHEDULER = ploy_agent_scheduler
+	resolved.timer = {
+		PLOY_AGENT_SCHEDULER: "ploy_agent_scheduler",
+		...config.timer,
+	};
+
+	return resolved;
 }
 
 /**

@@ -36,7 +36,7 @@ async function resolveSystemPrompt(
 }
 
 /**
- * The agent_run workflow handler.
+ * The ploy_agent_run workflow handler.
  * This is the durable tick loop that processes a user message.
  */
 export function createAgentWorkflow(config: AgentConfig) {
@@ -63,7 +63,7 @@ export function createAgentWorkflow(config: AgentConfig) {
 			if (config.hooks?.onRunError) {
 				const { env } = ctx;
 				const { userId, chatId } = ctx.input;
-				const state = createStateManager(env.STATE);
+				const state = createStateManager(env.PLOY_AGENT_STATE);
 				const hookCtx: HookContext = {
 					userId,
 					chatId,
@@ -105,7 +105,7 @@ async function runAgentWorkflow(
 	const { input, env, step } = ctx;
 	const { userId, chatId, platform, text } = input;
 
-	const state = createStateManager(env.STATE);
+	const state = createStateManager(env.PLOY_AGENT_STATE);
 	const maxSteps = config.maxSteps ?? 30;
 	const model = config.model ?? "auto";
 
@@ -484,7 +484,7 @@ async function runAgentWorkflow(
 			});
 
 			try {
-				await env.AGENT_WORKFLOW.trigger({
+				await env.PLOY_AGENT_WORKFLOW.trigger({
 					userId,
 					chatId: ws.chatId,
 					platform: ws.platform,
