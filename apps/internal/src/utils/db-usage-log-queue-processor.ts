@@ -91,7 +91,17 @@ async function processEntries(
 		logger.error("Failed to insert DB usage log entries", {
 			err: error,
 			entryCount: freshEntries.length,
-			firstEntryId: freshEntries[0]?.id,
+			entries: freshEntries.map((e) => ({
+				id: e.id,
+				organizationId: e.organizationId,
+				databaseId: e.databaseId,
+				rowsRead: e.rowsRead,
+				rowsWritten: e.rowsWritten,
+				price: e.price,
+				createdAt: e.createdAt,
+				streamId: e.streamId,
+				deliveryCount: e.deliveryCount,
+			})),
 		});
 		throw error;
 	}
