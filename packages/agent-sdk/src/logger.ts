@@ -3,6 +3,11 @@
  *
  * Default level is "warn" — only warn and error messages are emitted.
  * Set to "debug" or "info" when troubleshooting agent behaviour.
+ *
+ * Every log call emits two arguments:
+ *   1. A human-readable prefix: `["@meetploy/agent-sdk":<level>] <message>`
+ *   2. A JSON-friendly object with `kind: "@meetploy/agent-sdk"` plus any
+ *      extra data the caller passed — useful for structured log filtering.
  */
 
 export type LogLevel = "debug" | "info" | "warn" | "error" | "none";
@@ -14,6 +19,8 @@ const LEVEL_PRIORITY: Record<LogLevel, number> = {
 	error: 3,
 	none: 4,
 };
+
+const KIND = "@meetploy/agent-sdk" as const;
 
 export interface Logger {
 	debug: (message: string, data?: Record<string, unknown>) => void;
@@ -38,6 +45,7 @@ export function createLogger(level: LogLevel = "warn"): Logger {
 			return;
 		}
 		const prefix = `["@meetploy/agent-sdk":${severity}]`;
+		const payload = { kind: KIND, level: severity, msg: message, ...data };
 		/* eslint-disable no-console */
 		const fn =
 			severity === "error"
@@ -48,11 +56,7 @@ export function createLogger(level: LogLevel = "warn"): Logger {
 						? console.info
 						: console.debug;
 		/* eslint-enable no-console */
-		if (data) {
-			fn(prefix, message, data);
-		} else {
-			fn(prefix, message);
-		}
+		fn(prefix, payload);
 	}
 
 	return {
