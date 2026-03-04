@@ -62,6 +62,9 @@ export interface ResolvedDeployment {
 	ai?: boolean;
 }
 
+// Timeout for internal deployment resolution calls (ms)
+const RESOLVE_DEPLOYMENT_TIMEOUT_MS = 5_000;
+
 export async function resolveDeployment(
 	hostname: string,
 	ployInternalService: {
@@ -71,6 +74,7 @@ export async function resolveDeployment(
 	// Send the full hostname to support both platform domains and custom domains
 	const resolveResponse = await ployInternalService.fetch(
 		`http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}`,
+		{ signal: AbortSignal.timeout(RESOLVE_DEPLOYMENT_TIMEOUT_MS) },
 	);
 
 	if (!resolveResponse.ok) {

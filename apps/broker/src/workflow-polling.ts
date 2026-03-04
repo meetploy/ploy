@@ -22,6 +22,13 @@ const WORKFLOW_POLL_INTERVAL =
 const WORKFLOW_STALL_TIMEOUT_S =
 	Number(process.env.WORKFLOW_STALL_TIMEOUT_S) || 100 * 60; // 100 minutes
 
+// Timeout for the broker → handler workflow execution fetch (ms).
+// This should be slightly above DEFAULT_WORKFLOW_TIMEOUT_S so the handler has
+// time to complete, but prevents the fetch from hanging indefinitely if the
+// handler process is stuck.
+const HANDLER_FETCH_TIMEOUT_MS =
+	(Number(process.env.DEFAULT_WORKFLOW_TIMEOUT_S) || 10 * 60) * 1000 + 30_000;
+
 const MAX_ERROR_CAUSE_DEPTH = 10;
 
 // Formats an error with full stack trace and cause chain for storage
@@ -122,6 +129,7 @@ async function processWorkflowExecution(
 				"X-Ploy-Host": execution.deploymentHost,
 			},
 			body: JSON.stringify({ input: execution.input }),
+			signal: AbortSignal.timeout(HANDLER_FETCH_TIMEOUT_MS),
 		});
 
 		if (!response.ok) {

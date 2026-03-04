@@ -56,6 +56,7 @@ function formatErrorForStorage(error) {
 
 // Queue runtime code bundled as a constant
 const QUEUE_RUNTIME_CODE = `
+var QUEUE_FETCH_TIMEOUT_MS = 10000;
 let __queueDeploymentHost = null;
 export function __setQueueDeploymentHost(host) { __queueDeploymentHost = host; }
 
@@ -73,6 +74,7 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 					payload,
 					delaySeconds: options?.delaySeconds,
 				}),
+				signal: AbortSignal.timeout(QUEUE_FETCH_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -91,6 +93,7 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 					deploymentHost: __queueDeploymentHost,
 					messages,
 				}),
+				signal: AbortSignal.timeout(QUEUE_FETCH_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -103,6 +106,8 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 
 // Workflow runtime code bundled as a constant
 const WORKFLOW_RUNTIME_CODE = `
+var WORKFLOW_API_TIMEOUT_MS = 10000;
+var WORKFLOW_STEP_API_TIMEOUT_MS = 15000;
 let __currentDeploymentHost = null;
 export function __setDeploymentHost(host) { __currentDeploymentHost = host; }
 
@@ -122,6 +127,7 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 					input,
 					deploymentHost: __currentDeploymentHost,
 				}),
+				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -134,6 +140,7 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
+				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -147,6 +154,7 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
+				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -168,6 +176,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex }),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 			if (!startResponse.ok) {
 				throw new Error("Failed to start step: " + await startResponse.text());
@@ -186,6 +195,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({ executionId, stepName, output: result, durationMs, attempt: attempt + 1, maxRetries }),
+						signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 					});
 					return result;
 				} catch (error) {
@@ -200,6 +210,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs, attempt: maxRetries + 1, maxRetries }),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 			throw lastError || new Error("Step execution failed");
 		},
@@ -209,12 +220,14 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1 }),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 			await new Promise(resolve => setTimeout(resolve, durationMs));
 			await fetch(serviceUrl + "workflow/step/complete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, output: { sleptMs: durationMs }, durationMs }),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 		},
 	};
@@ -229,6 +242,7 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, output }),
+			signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 		});
 		return output;
 	} catch (error) {
@@ -244,6 +258,7 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, error: formatErrorForStorage(error) }),
+			signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 		});
 		throw error;
 	}
@@ -251,6 +266,7 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 
 // Auth runtime code - provides auth methods for server-side use
 const AUTH_RUNTIME_CODE = `
+var AUTH_FETCH_TIMEOUT_MS = 10000;
 export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 	async function makeAuthRequest(path, method, body, authToken) {
 		const headers = {
@@ -265,6 +281,7 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 			method,
 			headers,
 			body: body ? JSON.stringify(body) : undefined,
+			signal: AbortSignal.timeout(AUTH_FETCH_TIMEOUT_MS),
 		});
 		const data = await response.json();
 		if (!response.ok) {
@@ -305,6 +322,7 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 
 // Shared retry helper for all broker-backed runtimes (state, cache, fs)
 const BROKER_RETRY_CODE = `
+var BROKER_FETCH_TIMEOUT_MS = 10000;
 export async function fetchWithRetry(url, options, maxRetries) {
 	let lastError;
 	for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -312,7 +330,8 @@ export async function fetchWithRetry(url, options, maxRetries) {
 			await new Promise(r => setTimeout(r, Math.min(100 * Math.pow(2, attempt - 1), 1000)));
 		}
 		try {
-			return await fetch(url, options);
+			var opts = Object.assign({}, options, { signal: AbortSignal.timeout(BROKER_FETCH_TIMEOUT_MS) });
+			return await fetch(url, opts);
 		} catch (error) {
 			lastError = error;
 			if (!error?.overloaded) throw error;
@@ -470,6 +489,7 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 
 // Timer runtime code - provides set/get/delete via broker
 const TIMER_RUNTIME_CODE = `
+var TIMER_FETCH_TIMEOUT_MS = 10000;
 let __timerDeploymentHost = null;
 export function __setTimerDeploymentHost(host) { __timerDeploymentHost = host; }
 
@@ -492,6 +512,7 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ timerId, timerName, organizationId, deploymentHost: __timerDeploymentHost, id, scheduledTime: time, payload, intervalMs }),
+				signal: AbortSignal.timeout(TIMER_FETCH_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -503,6 +524,7 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ timerId, id }),
+				signal: AbortSignal.timeout(TIMER_FETCH_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -516,6 +538,7 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ timerId, id }),
+				signal: AbortSignal.timeout(TIMER_FETCH_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
