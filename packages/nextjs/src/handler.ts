@@ -17,7 +17,7 @@
  * @packageDocumentation
  */
 
-import { executeWorkflow } from "@meetploy/emulator";
+import { executeWorkflow } from "@meetploy/emulator/runtime/workflow-executor";
 
 import { getPloyContext } from "./context.js";
 
