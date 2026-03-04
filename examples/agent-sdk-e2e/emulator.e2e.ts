@@ -442,14 +442,10 @@ describe("agent-sdk-e2e emulator", () => {
 		// Poll the dashboard API for workflow executions
 		type WorkflowExecution = {
 			id: string;
-			workflowName: string;
 			status: string;
-			error: string | null;
-			steps: Array<{
-				stepName: string;
-				status: string;
-				error: string | null;
-			}>;
+			errorMessage: string | null;
+			stepsCount: number;
+			stepsCompleted: number;
 		};
 
 		let execution: WorkflowExecution | null = null;
@@ -463,22 +459,19 @@ describe("agent-sdk-e2e emulator", () => {
 				executions: WorkflowExecution[];
 			};
 
-			// Find the most recent execution
+			// Executions are already filtered by binding; find a terminal one
 			const latest = execData.executions?.find(
-				(e) => e.workflowName === "agent_run",
+				(e) => e.status === "COMPLETED" || e.status === "FAILED",
 			);
-			if (
-				latest &&
-				(latest.status === "completed" || latest.status === "failed")
-			) {
+			if (latest) {
 				execution = latest;
 				break;
 			}
 		}
 
 		expect(execution).not.toBeNull();
-		expect(execution!.status).toBe("completed");
-		expect(execution!.error).toBeNull();
+		expect(execution!.status).toBe("COMPLETED");
+		expect(execution!.errorMessage).toBeNull();
 	}, 30000);
 
 	// ── Reset and re-create ──
