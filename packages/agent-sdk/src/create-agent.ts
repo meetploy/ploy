@@ -24,7 +24,7 @@ const TAG = "[@meetploy/agent-sdk]";
  * Build the AgentContext that gets passed to the user's handle() function.
  */
 function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
-	const state = createStateManager(env.PLOY_STATE);
+	const state = createStateManager(env.PLOY_AGENT_STATE);
 	const commands = createCommands(config, state, env);
 
 	const handleMessage = async (params: HandleMessageParams): Promise<void> => {
@@ -172,7 +172,7 @@ export function createAgent(config: AgentConfig): AgentExport {
 				description: payload.description,
 			});
 
-			const state = createStateManager(env.PLOY_STATE);
+			const state = createStateManager(env.PLOY_AGENT_STATE);
 
 			// Load workspace — need to know if it exists
 			const existing = await loadWorkspace(state, payload.userId);
@@ -238,7 +238,7 @@ export function createAgent(config: AgentConfig): AgentExport {
 					// Clear activeRunId so the agent isn't permanently stuck.
 					// Without this, a workflow failure leaves activeRunId set
 					// and all subsequent messages queue forever.
-					const s = createStateManager(ctx.env.PLOY_STATE);
+					const s = createStateManager(ctx.env.PLOY_AGENT_STATE);
 					const ws = await loadWorkspace(s, ctx.input.userId);
 					if (ws?.activeRunId) {
 						await updateWorkspace(s, ctx.input.userId, {

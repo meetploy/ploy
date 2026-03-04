@@ -16,13 +16,13 @@ export interface PloyEnv {
 	/** AI gateway auth token */
 	PLOY_AI_TOKEN: string;
 	/** State binding for durable key-value storage */
-	PLOY_STATE: StateBinding;
+	PLOY_AGENT_STATE: StateBinding;
 	/** File storage binding for artifacts */
-	PLOY_FILES: FileStorageBinding;
+	PLOY_AGENT_FILES: FileStorageBinding;
 	/** Workflow binding for durable agent runs */
 	PLOY_AGENT_WORKFLOW: WorkflowBinding;
 	/** Timer binding for scheduled tasks */
-	PLOY_SCHEDULER: TimerBinding;
+	PLOY_AGENT_SCHEDULER: TimerBinding;
 	/** User-defined environment variables */
 	vars: Record<string, string>;
 }

@@ -286,10 +286,10 @@ build: pnpm build --filter docs
 Enables the [Agent SDK](/agent-sdk) bindings. When set to `true`, Ploy automatically configures all bindings required by `@meetploy/agent-sdk`:
 
 - `ai: true` (AI gateway)
-- `state: { PLOY_STATE: ploy_state }` (durable key-value storage)
-- `fs: { PLOY_FILES: ploy_files }` (file storage)
+- `state: { PLOY_AGENT_STATE: ploy_agent_state }` (durable key-value storage)
+- `fs: { PLOY_AGENT_FILES: ploy_agent_files }` (file storage)
 - `workflow: { PLOY_AGENT_WORKFLOW: ploy_agent_run }` (durable workflow)
-- `timer: { PLOY_SCHEDULER: ploy_scheduler }` (scheduled tasks)
+- `timer: { PLOY_AGENT_SCHEDULER: ploy_agent_scheduler }` (scheduled tasks)
 
 ```yaml
 kind: worker

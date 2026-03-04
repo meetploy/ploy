@@ -63,7 +63,7 @@ export function createAgentWorkflow(config: AgentConfig) {
 			if (config.hooks?.onRunError) {
 				const { env } = ctx;
 				const { userId, chatId } = ctx.input;
-				const state = createStateManager(env.PLOY_STATE);
+				const state = createStateManager(env.PLOY_AGENT_STATE);
 				const hookCtx: HookContext = {
 					userId,
 					chatId,
@@ -105,7 +105,7 @@ async function runAgentWorkflow(
 	const { input, env, step } = ctx;
 	const { userId, chatId, platform, text } = input;
 
-	const state = createStateManager(env.PLOY_STATE);
+	const state = createStateManager(env.PLOY_AGENT_STATE);
 	const maxSteps = config.maxSteps ?? 30;
 	const model = config.model ?? "auto";
 

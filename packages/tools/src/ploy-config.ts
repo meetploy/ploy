@@ -653,10 +653,10 @@ export function hasBindings(config: PloyConfig): boolean {
  * When `agentSDK` is true the following defaults are injected (unless
  * the user has already provided them):
  *   - ai: true
- *   - state.PLOY_STATE = "ploy_state"
- *   - fs.PLOY_FILES = "ploy_files"
+ *   - state.PLOY_AGENT_STATE = "ploy_agent_state"
+ *   - fs.PLOY_AGENT_FILES = "ploy_agent_files"
  *   - workflow.PLOY_AGENT_WORKFLOW = "ploy_agent_run"
- *   - timer.PLOY_SCHEDULER = "ploy_scheduler"
+ *   - timer.PLOY_AGENT_SCHEDULER = "ploy_agent_scheduler"
  *
  * Returns a **new** config object — the original is not mutated.
  */
@@ -670,11 +670,11 @@ export function resolveAgentSDKBindings(config: PloyConfig): PloyConfig {
 	// ai is always required for the agent SDK
 	resolved.ai = true;
 
-	// state: PLOY_STATE = ploy_state
-	resolved.state = { PLOY_STATE: "ploy_state", ...config.state };
+	// state: PLOY_AGENT_STATE = ploy_agent_state
+	resolved.state = { PLOY_AGENT_STATE: "ploy_agent_state", ...config.state };
 
-	// fs: PLOY_FILES = ploy_files
-	resolved.fs = { PLOY_FILES: "ploy_files", ...config.fs };
+	// fs: PLOY_AGENT_FILES = ploy_agent_files
+	resolved.fs = { PLOY_AGENT_FILES: "ploy_agent_files", ...config.fs };
 
 	// workflow: PLOY_AGENT_WORKFLOW = ploy_agent_run
 	resolved.workflow = {
@@ -682,8 +682,11 @@ export function resolveAgentSDKBindings(config: PloyConfig): PloyConfig {
 		...config.workflow,
 	};
 
-	// timer: PLOY_SCHEDULER = ploy_scheduler
-	resolved.timer = { PLOY_SCHEDULER: "ploy_scheduler", ...config.timer };
+	// timer: PLOY_AGENT_SCHEDULER = ploy_agent_scheduler
+	resolved.timer = {
+		PLOY_AGENT_SCHEDULER: "ploy_agent_scheduler",
+		...config.timer,
+	};
 
 	return resolved;
 }

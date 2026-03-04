@@ -275,16 +275,16 @@ describe("Workspace", () => {
 		const env: PloyEnv = {
 			PLOY_AI_URL: "http://localhost",
 			PLOY_AI_TOKEN: "test-token",
-			PLOY_STATE: binding,
-			PLOY_FILES: fileStorage,
+			PLOY_AGENT_STATE: binding,
+			PLOY_AGENT_FILES: fileStorage,
 			PLOY_AGENT_WORKFLOW: {
 				trigger: () => Promise.resolve(),
 			} as unknown as PloyEnv["PLOY_AGENT_WORKFLOW"],
-			PLOY_SCHEDULER: {
+			PLOY_AGENT_SCHEDULER: {
 				set: () => Promise.resolve(),
 				get: () => Promise.resolve(null),
 				delete: () => Promise.resolve(),
-			} as unknown as PloyEnv["PLOY_SCHEDULER"],
+			} as unknown as PloyEnv["PLOY_AGENT_SCHEDULER"],
 			vars: {},
 		};
 
@@ -502,25 +502,25 @@ describe("executeTool", () => {
 		return {
 			PLOY_AI_URL: "http://localhost",
 			PLOY_AI_TOKEN: "test-token",
-			PLOY_STATE: binding,
-			PLOY_FILES: {
+			PLOY_AGENT_STATE: binding,
+			PLOY_AGENT_FILES: {
 				put: () => Promise.resolve(),
 				get: () => Promise.resolve(null),
 				delete: () => Promise.resolve(),
-			} as unknown as PloyEnv["PLOY_FILES"],
+			} as unknown as PloyEnv["PLOY_AGENT_FILES"],
 			PLOY_AGENT_WORKFLOW: {
 				trigger: () => Promise.resolve(),
 			} as unknown as PloyEnv["PLOY_AGENT_WORKFLOW"],
-			PLOY_SCHEDULER: {
+			PLOY_AGENT_SCHEDULER: {
 				set: () => Promise.resolve(),
-			} as unknown as PloyEnv["PLOY_SCHEDULER"],
+			} as unknown as PloyEnv["PLOY_AGENT_SCHEDULER"],
 			vars: {},
 		};
 	}
 
 	function createToolContext(workspace?: Workspace): InternalToolContext {
 		const mockEnv = createMockEnv();
-		const state = createStateManager(mockEnv.PLOY_STATE);
+		const state = createStateManager(mockEnv.PLOY_AGENT_STATE);
 		const ws = workspace ?? createDefaultWorkspace("u1", "c1", "http");
 
 		return {
@@ -680,16 +680,16 @@ describe("deleteWorkspace with env", () => {
 		const env: PloyEnv = {
 			PLOY_AI_URL: "http://localhost",
 			PLOY_AI_TOKEN: "test-token",
-			PLOY_STATE: binding,
-			PLOY_FILES: fileStorage,
+			PLOY_AGENT_STATE: binding,
+			PLOY_AGENT_FILES: fileStorage,
 			PLOY_AGENT_WORKFLOW: {
 				trigger: () => Promise.resolve(),
 			} as unknown as PloyEnv["PLOY_AGENT_WORKFLOW"],
-			PLOY_SCHEDULER: {
+			PLOY_AGENT_SCHEDULER: {
 				set: () => Promise.resolve(),
 				get: () => Promise.resolve(null),
 				delete: () => Promise.resolve(),
-			} as unknown as PloyEnv["PLOY_SCHEDULER"],
+			} as unknown as PloyEnv["PLOY_AGENT_SCHEDULER"],
 			vars: {},
 		};
 		return { env, fileStorage };
@@ -697,7 +697,7 @@ describe("deleteWorkspace with env", () => {
 
 	test("deletes workspace, response cache, and files for a user", async () => {
 		const { env, fileStorage } = buildEnvWithMocks();
-		const state = createStateManager(env.PLOY_STATE);
+		const state = createStateManager(env.PLOY_AGENT_STATE);
 
 		// Seed workspace
 		const ws = createDefaultWorkspace("user1", "chat1", "http");

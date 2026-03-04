@@ -225,7 +225,8 @@ async function addAgentSDKToPloyYaml(cwd: string): Promise<boolean> {
 		if (
 			config.state &&
 			Object.keys(config.state).length === 1 &&
-			(config.state.PLOY_STATE === "ploy_state" ||
+			(config.state.PLOY_AGENT_STATE === "ploy_agent_state" ||
+				config.state.PLOY_STATE === "ploy_state" ||
 				config.state.STATE === "default")
 		) {
 			delete config.state;
@@ -233,7 +234,9 @@ async function addAgentSDKToPloyYaml(cwd: string): Promise<boolean> {
 		if (
 			config.fs &&
 			Object.keys(config.fs).length === 1 &&
-			(config.fs.PLOY_FILES === "ploy_files" || config.fs.FILES === "default")
+			(config.fs.PLOY_AGENT_FILES === "ploy_agent_files" ||
+				config.fs.PLOY_FILES === "ploy_files" ||
+				config.fs.FILES === "default")
 		) {
 			delete config.fs;
 		}
@@ -254,7 +257,8 @@ async function addAgentSDKToPloyYaml(cwd: string): Promise<boolean> {
 		if (
 			config.timer &&
 			Object.keys(config.timer).length === 1 &&
-			(config.timer.PLOY_SCHEDULER === "ploy_scheduler" ||
+			(config.timer.PLOY_AGENT_SCHEDULER === "ploy_agent_scheduler" ||
+				config.timer.PLOY_SCHEDULER === "ploy_scheduler" ||
 				config.timer.SCHEDULER === "default")
 		) {
 			delete config.timer;

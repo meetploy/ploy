@@ -63,7 +63,7 @@ export async function deleteWorkspace(
 	userId: string,
 	env: PloyEnv,
 ): Promise<void> {
-	const state = createStateManager(env.PLOY_STATE);
+	const state = createStateManager(env.PLOY_AGENT_STATE);
 
 	// Load workspace first so we know the chatId for response cleanup
 	const workspace = await loadWorkspace(state, userId);
@@ -84,9 +84,9 @@ export async function deleteWorkspace(
 	}
 
 	// 3. Delete all user files/artifacts from FILES binding
-	const listed = await env.PLOY_FILES.list({ prefix: `${userId}/` });
+	const listed = await env.PLOY_AGENT_FILES.list({ prefix: `${userId}/` });
 	for (const file of listed.keys) {
-		await env.PLOY_FILES.delete(file.key);
+		await env.PLOY_AGENT_FILES.delete(file.key);
 	}
 	// eslint-disable-next-line no-console
 	console.debug(TAG, "deleteWorkspace: files deleted", {
