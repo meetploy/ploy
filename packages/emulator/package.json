@@ -14,6 +14,14 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		},
+		"./nextjs-dev": {
+			"types": "./dist/nextjs-dev.d.ts",
+			"import": "./dist/nextjs-dev.js"
+		},
+		"./dev-dashboard": {
+			"types": "./dist/dev-dashboard.d.ts",
+			"import": "./dist/dev-dashboard.js"
+		},
 		"./runtime/workflow-executor": {
 			"types": "./dist/runtime/workflow-executor.d.ts",
 			"import": "./dist/runtime/workflow-executor.js"

@@ -122,7 +122,10 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 	if (cliMockServerUrl) {
 		// Under `ploy dev`: emulator's initPloyForDev handles context setup.
-		const { initPloyForDev: emulatorInit } = await import("@meetploy/emulator");
+		// Use subpath import to avoid pulling in esbuild via Turbopack.
+		const { initPloyForDev: emulatorInit } = await import(
+			"@meetploy/emulator/nextjs-dev"
+		);
 		await emulatorInit({
 			configPath: config?.configPath,
 			bindings: config?.bindings,
@@ -130,7 +133,10 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	} else {
 		// Standalone mode: start the emulator's dev dashboard with workerUrl
 		// so it dispatches workflow executions and queue messages to our handler.
-		const { startDevDashboard } = await import("@meetploy/emulator");
+		// Use subpath import to avoid pulling in esbuild via Turbopack.
+		const { startDevDashboard } = await import(
+			"@meetploy/emulator/dev-dashboard"
+		);
 
 		const dashboard = await startDevDashboard({
 			configPath: config?.configPath
@@ -147,7 +153,9 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 		// Now delegate to the emulator's initPloyForDev to build the context
 		// with binding proxies pointing to the dashboard.
-		const { initPloyForDev: emulatorInit } = await import("@meetploy/emulator");
+		const { initPloyForDev: emulatorInit } = await import(
+			"@meetploy/emulator/nextjs-dev"
+		);
 		await emulatorInit({
 			configPath: config?.configPath,
 			bindings: config?.bindings,
