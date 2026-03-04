@@ -5,6 +5,7 @@ import type {
 	AgentCommands,
 	AgentConfig,
 	McpServerTool,
+	PloyEnv,
 	StateManager,
 } from "@/types.js";
 
@@ -13,12 +14,13 @@ const TAG = "[@meetploy/agent-sdk]";
 export function createCommands(
 	config: AgentConfig,
 	state: StateManager,
+	env: PloyEnv,
 ): AgentCommands {
 	return {
 		async reset(userId: string, _chatId: string): Promise<string> {
 			// eslint-disable-next-line no-console
 			console.debug(TAG, "command: reset", { userId });
-			await deleteWorkspace(state, userId);
+			await deleteWorkspace(state, userId, env);
 			return "Context cleared. Starting fresh.";
 		},
 

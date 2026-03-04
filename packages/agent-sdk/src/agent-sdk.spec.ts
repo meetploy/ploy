@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 
-import { createAgent } from "@/create-agent.js";
 import { createStateManager } from "@/state-manager.js";
 import { buildOpenAITools, executeTool, listAllToolNames } from "@/tools.js";
 import {
@@ -656,11 +655,11 @@ describe("listAllToolNames", () => {
 	});
 });
 
-// ── resetUser ──
+// ── deleteWorkspace (full cleanup) ──
 
-describe("resetUser", () => {
+describe("deleteWorkspace with env", () => {
 	function buildEnvWithMocks() {
-		const { binding, store } = createMockStateBinding();
+		const { binding } = createMockStateBinding();
 		const fileStorage = createMockFileStorage();
 		const env: PloyEnv = {
 			PLOY_AI_URL: "http://localhost",
@@ -677,7 +676,7 @@ describe("resetUser", () => {
 			} as unknown as PloyEnv["SCHEDULER"],
 			vars: {},
 		};
-		return { env, stateStore: store, fileStorage };
+		return { env, fileStorage };
 	}
 
 	test("deletes workspace, response cache, and files for a user", async () => {
@@ -706,27 +705,8 @@ describe("resetUser", () => {
 		);
 		expect(fileStorage.files.size).toBe(3);
 
-		// Create agent and call resetUser via the handler
-		let capturedAgent: unknown = null;
-		const agentExport = createAgent({
-			systemPrompt: "test",
-			handle: (_req, _env, agent) => {
-				capturedAgent = agent;
-				return new Response("ok");
-			},
-		});
-
-		// Invoke fetch to capture the agent context
-		await agentExport.fetch(
-			new Request("http://localhost/test"),
-			env,
-			{} as unknown as Parameters<typeof agentExport.fetch>[2],
-		);
-
-		const agent = capturedAgent as {
-			resetUser: (userId: string) => Promise<void>;
-		};
-		await agent.resetUser("user1");
+		// Call deleteWorkspace with env for full cleanup
+		await deleteWorkspace(state, "user1", env);
 
 		// Workspace should be gone
 		expect(await loadWorkspace(state, "user1")).toBeNull();
@@ -742,27 +722,32 @@ describe("resetUser", () => {
 
 	test("handles user with no existing workspace", async () => {
 		const { env } = buildEnvWithMocks();
-
-		let capturedAgent: unknown = null;
-		const agentExport = createAgent({
-			systemPrompt: "test",
-			handle: (_req, _env, agent) => {
-				capturedAgent = agent;
-				return new Response("ok");
-			},
-		});
-
-		await agentExport.fetch(
-			new Request("http://localhost/test"),
-			env,
-			{} as unknown as Parameters<typeof agentExport.fetch>[2],
-		);
-
-		const agent = capturedAgent as {
-			resetUser: (userId: string) => Promise<void>;
-		};
+		const state = createStateManager(env.STATE);
 
 		// Should not throw when user has no data
-		await expect(agent.resetUser("nonexistent")).resolves.toBeUndefined();
+		await expect(
+			deleteWorkspace(state, "nonexistent", env),
+		).resolves.toBeUndefined();
+	});
+
+	test("without env only deletes workspace key", async () => {
+		const { env, fileStorage } = buildEnvWithMocks();
+		const state = createStateManager(env.STATE);
+
+		// Seed workspace and files
+		const ws = createDefaultWorkspace("user1", "chat1", "http");
+		await saveWorkspace(state, ws);
+		await state.set("agent:response:user1:chat1", "cached");
+		await fileStorage.put("user1/file1.txt", "content1");
+
+		// Call deleteWorkspace WITHOUT env
+		await deleteWorkspace(state, "user1");
+
+		// Workspace should be gone
+		expect(await loadWorkspace(state, "user1")).toBeNull();
+
+		// Response cache and files should still exist
+		expect(await state.get("agent:response:user1:chat1")).toBe("cached");
+		expect(fileStorage.files.has("user1/file1.txt")).toBe(true);
 	});
 });
