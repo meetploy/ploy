@@ -576,8 +576,22 @@ export function runWithPloyContext(context, handler) {
 //
 // This module is imported before the user worker module so the overrides are in place
 // before any user code — including module-level side effects — executes.
-const WORKER_CONSOLE_CODE = `
+function buildWorkerConsoleCode(logLevel?: string): string {
+	// Map level names to numeric thresholds for comparison.
+	// Methods at or above the threshold are kept; below are nooped.
+	// debug=0, info=1, log=1, warn=2, error=3
+	// Default threshold when no logLevel is set: 0 (everything passes through).
+	const levelMap: Record<string, number> = {
+		debug: 0,
+		info: 1,
+		warn: 2,
+		error: 3,
+	};
+	const threshold = logLevel ? (levelMap[logLevel] ?? 0) : 0;
+
+	return `
 const __ployTag = "[__worker__]";
+const __ployThreshold = ${String(threshold)};
 
 // Prefix every non-empty line in a string chunk.
 const __ployPrefixLines = (s) =>
@@ -594,12 +608,14 @@ const __ployError = console.error.bind(console);
 const __ployDebug = console.debug.bind(console);
 const __ployTrace = console.trace.bind(console);
 
-console.log   = (...args) => { __ployInConsole = true; __ployLog(__ployTag,   ...args); __ployInConsole = false; };
-console.info  = (...args) => { __ployInConsole = true; __ployInfo(__ployTag,  ...args); __ployInConsole = false; };
-console.warn  = (...args) => { __ployInConsole = true; __ployWarn(__ployTag,  ...args); __ployInConsole = false; };
+// Level values: debug=0, info/log=1, warn=2, error=3
+const __ployNoop = () => {};
+console.debug = __ployThreshold <= 0 ? (...args) => { __ployInConsole = true; __ployDebug(__ployTag, ...args); __ployInConsole = false; } : __ployNoop;
+console.log   = __ployThreshold <= 1 ? (...args) => { __ployInConsole = true; __ployLog(__ployTag,   ...args); __ployInConsole = false; } : __ployNoop;
+console.info  = __ployThreshold <= 1 ? (...args) => { __ployInConsole = true; __ployInfo(__ployTag,  ...args); __ployInConsole = false; } : __ployNoop;
+console.warn  = __ployThreshold <= 2 ? (...args) => { __ployInConsole = true; __ployWarn(__ployTag,  ...args); __ployInConsole = false; } : __ployNoop;
 console.error = (...args) => { __ployInConsole = true; __ployError(__ployTag, ...args); __ployInConsole = false; };
-console.debug = (...args) => { __ployInConsole = true; __ployDebug(__ployTag, ...args); __ployInConsole = false; };
-console.trace = (...args) => { __ployInConsole = true; __ployTrace(__ployTag, ...args); __ployInConsole = false; };
+console.trace = __ployThreshold <= 0 ? (...args) => { __ployInConsole = true; __ployTrace(__ployTag, ...args); __ployInConsole = false; } : __ployNoop;
 
 // Intercept direct process.stdout / process.stderr writes.
 if (typeof process !== "undefined") {
@@ -623,6 +639,7 @@ if (typeof addEventListener !== "undefined") {
   });
 }
 `;
+}
 
 interface CachedValue<T> {
 	value: T;
@@ -730,6 +747,8 @@ interface WrapperConfig {
 	handlersKey?: string;
 	/** Environment variables to inject into process.env at module scope */
 	environmentVariables?: Record<string, string>;
+	/** Log level threshold — console calls below this level become noops */
+	logLevel?: "debug" | "info" | "warn" | "error";
 }
 
 function generateWrapperCode(config: WrapperConfig): string {
@@ -1342,7 +1361,7 @@ export default {
 			// Always inject worker-console and context-runtime for every worker,
 			// regardless of whether bindings are present (fixes coverage gap for binding-free workers)
 			modules["__ploy_runtime/worker-console.js"] = {
-				js: WORKER_CONSOLE_CODE,
+				js: buildWorkerConsoleCode(deployment.logLevel),
 			};
 			modules["__ploy_runtime/context-runtime.js"] = {
 				js: PLOY_CONTEXT_RUNTIME_CODE,

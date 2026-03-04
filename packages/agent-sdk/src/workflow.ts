@@ -8,7 +8,6 @@ import {
 	updateWorkspace,
 } from "@/workspace.js";
 
-import type { Logger } from "@/logger.js";
 import type { InternalToolContext } from "@/tools.js";
 import type {
 	AgentConfig,
@@ -20,6 +19,8 @@ import type {
 	ToolCall,
 } from "@/types.js";
 import type { WorkflowContext } from "@meetploy/types";
+
+const TAG = "[@meetploy/agent-sdk]";
 
 /**
  * Resolve the system prompt — it can be a string or an async function.
@@ -38,11 +39,12 @@ async function resolveSystemPrompt(
  * The agent_run workflow handler.
  * This is the durable tick loop that processes a user message.
  */
-export function createAgentWorkflow(config: AgentConfig, log: Logger) {
+export function createAgentWorkflow(config: AgentConfig) {
 	return async function agentRun(
 		ctx: WorkflowContext<PloyEnv, AgentRunInput>,
 	): Promise<void> {
-		log.debug("workflow agentRun started", {
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "workflow agentRun started", {
 			userId: ctx.input.userId,
 			chatId: ctx.input.chatId,
 			platform: ctx.input.platform,
@@ -50,10 +52,11 @@ export function createAgentWorkflow(config: AgentConfig, log: Logger) {
 
 		// Wrap the entire workflow so onRunError fires on any unhandled failure
 		try {
-			await runAgentWorkflow(config, ctx, log);
+			await runAgentWorkflow(config, ctx);
 		} catch (err) {
 			const error = err instanceof Error ? err : new Error(String(err));
-			log.error("workflow failed with error", {
+			// eslint-disable-next-line no-console
+			console.error(TAG, "workflow failed with error", {
 				userId: ctx.input.userId,
 				error: error.message,
 			});
@@ -73,10 +76,13 @@ export function createAgentWorkflow(config: AgentConfig, log: Logger) {
 					},
 				};
 				try {
-					log.debug("calling onRunError hook", { userId });
+					// eslint-disable-next-line no-console
+					console.debug(TAG, "calling onRunError hook", { userId });
 					await config.hooks.onRunError(hookCtx, error);
 				} catch (hookErr) {
-					log.error(
+					// eslint-disable-next-line no-console
+					console.error(
+						TAG,
 						"onRunError hook threw",
 						hookErr instanceof Error
 							? { error: hookErr.message }
@@ -95,7 +101,6 @@ export function createAgentWorkflow(config: AgentConfig, log: Logger) {
 async function runAgentWorkflow(
 	config: AgentConfig,
 	ctx: WorkflowContext<PloyEnv, AgentRunInput>,
-	log: Logger,
 ): Promise<void> {
 	const { input, env, step } = ctx;
 	const { userId, chatId, platform, text } = input;
@@ -104,7 +109,8 @@ async function runAgentWorkflow(
 	const maxSteps = config.maxSteps ?? 30;
 	const model = config.model ?? "auto";
 
-	log.debug("runAgentWorkflow starting", {
+	// eslint-disable-next-line no-console
+	console.debug(TAG, "runAgentWorkflow starting", {
 		userId,
 		chatId,
 		model,
@@ -113,7 +119,8 @@ async function runAgentWorkflow(
 
 	// Step 1: Load or create workspace, append user message
 	const workspace = await step.run("load_workspace", async () => {
-		log.debug("step: load_workspace", { userId });
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "step: load_workspace", { userId });
 		const ws =
 			(await loadWorkspace(state, userId)) ??
 			createDefaultWorkspace(userId, chatId, platform);
@@ -122,14 +129,17 @@ async function runAgentWorkflow(
 
 		// Append user message
 		ws.messages.push({ role: "user", content: text });
-		log.debug("appended user message to workspace", {
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "appended user message to workspace", {
 			userId,
 			messageCount: ws.messages.length,
 		});
 
 		// Trim conversation to last 50 messages to prevent unbounded growth
 		if (ws.messages.length > 50) {
-			log.debug(
+			// eslint-disable-next-line no-console
+			console.debug(
+				TAG,
 				"trimming conversation history from " +
 					String(ws.messages.length) +
 					" to 50 messages",
@@ -144,11 +154,13 @@ async function runAgentWorkflow(
 
 	// Step 2: Build system prompt with memory
 	const systemPrompt = await step.run("build_prompt", async () => {
-		log.debug("step: build_prompt", { userId });
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "step: build_prompt", { userId });
 		const base = await resolveSystemPrompt(config, userId);
 		const memoryBlock = buildMemoryBlock(workspace);
 		const memoryKeyCount = Object.keys(workspace.memory).length;
-		log.debug("system prompt built", {
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "system prompt built", {
 			userId,
 			basePromptLength: base.length,
 			memoryKeys: memoryKeyCount,
@@ -168,7 +180,6 @@ async function runAgentWorkflow(
 			hooks: config.hooks,
 			env,
 			customTools: config.tools ?? [],
-			log,
 		};
 	}
 
@@ -191,7 +202,9 @@ async function runAgentWorkflow(
 
 	while (stepCount < maxSteps) {
 		stepCount++;
-		log.debug(
+		// eslint-disable-next-line no-console
+		console.debug(
+			TAG,
 			"tick loop iteration " + String(stepCount) + "/" + String(maxSteps),
 			{
 				userId,
@@ -205,7 +218,8 @@ async function runAgentWorkflow(
 			features,
 			currentWorkspace.mcpServers,
 		);
-		log.debug("built OpenAI tools", {
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "built OpenAI tools", {
 			userId,
 			toolCount: tools.length,
 			toolNames: tools.map((t) => t.function.name),
@@ -220,7 +234,8 @@ async function runAgentWorkflow(
 					...currentWorkspace.messages,
 				];
 
-				log.debug("sending AI request", {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "sending AI request", {
 					userId,
 					model,
 					messageCount: messages.length,
@@ -242,7 +257,8 @@ async function runAgentWorkflow(
 
 				if (!response.ok) {
 					const errorText = await response.text();
-					log.error("AI call failed", {
+					// eslint-disable-next-line no-console
+					console.error(TAG, "AI call failed", {
 						userId,
 						status: response.status,
 						body: errorText.slice(0, 500),
@@ -252,7 +268,8 @@ async function runAgentWorkflow(
 					);
 				}
 
-				log.debug("AI response received", {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "AI response received", {
 					userId,
 					status: response.status,
 				});
@@ -281,11 +298,13 @@ async function runAgentWorkflow(
 			  }
 			| undefined;
 		if (!choice) {
-			log.error("AI returned no choices", { userId });
+			// eslint-disable-next-line no-console
+			console.error(TAG, "AI returned no choices", { userId });
 			throw new Error("No response from AI");
 		}
 
-		log.debug("AI choice received", {
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "AI choice received", {
 			userId,
 			finishReason: choice.finish_reason,
 			hasContent: choice.message.content !== null,
@@ -303,7 +322,8 @@ async function runAgentWorkflow(
 
 		// If no tool calls, we're done — this is the final response
 		if (!choice.message.tool_calls || choice.message.tool_calls.length === 0) {
-			log.debug("no tool calls, finalizing response", {
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "no tool calls, finalizing response", {
 				userId,
 				stepCount,
 			});
@@ -311,13 +331,17 @@ async function runAgentWorkflow(
 			await step.run(`save_final_${String(stepCount)}`, async () => {
 				currentWorkspace.activeRunId = null;
 				await saveWorkspace(state, currentWorkspace);
-				log.debug("final workspace saved, activeRunId cleared", { userId });
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "final workspace saved, activeRunId cleared", {
+					userId,
+				});
 			});
 
 			// Send the response to the user
 			if (choice.message.content) {
 				await step.run(`send_response_${String(stepCount)}`, async () => {
-					log.debug("storing response in state", {
+					// eslint-disable-next-line no-console
+					console.debug(TAG, "storing response in state", {
 						userId,
 						chatId: currentWorkspace.chatId,
 						responseLength: choice.message.content?.length ?? 0,
@@ -330,7 +354,8 @@ async function runAgentWorkflow(
 			}
 
 			if (config.hooks?.onRunComplete && choice.message.content) {
-				log.debug("calling onRunComplete hook", { userId });
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "calling onRunComplete hook", { userId });
 				await config.hooks.onRunComplete(
 					buildHookContext(),
 					choice.message.content,
@@ -342,10 +367,15 @@ async function runAgentWorkflow(
 
 		// Execute tool calls
 		const toolCalls = choice.message.tool_calls;
-		log.debug("executing " + String(toolCalls.length) + " tool call(s)", {
-			userId,
-			tools: toolCalls.map((tc) => tc.function.name),
-		});
+		// eslint-disable-next-line no-console
+		console.debug(
+			TAG,
+			"executing " + String(toolCalls.length) + " tool call(s)",
+			{
+				userId,
+				tools: toolCalls.map((tc) => tc.function.name),
+			},
+		);
 
 		const toolResults = await step.run(
 			`tools_${String(stepCount)}`,
@@ -360,7 +390,9 @@ async function runAgentWorkflow(
 							unknown
 						>;
 					} catch {
-						log.warn(
+						// eslint-disable-next-line no-console
+						console.warn(
+							TAG,
 							"failed to parse tool call arguments, using empty object",
 							{
 								userId,
@@ -371,7 +403,8 @@ async function runAgentWorkflow(
 						parsedArgs = {};
 					}
 
-					log.debug("executing tool", {
+					// eslint-disable-next-line no-console
+					console.debug(TAG, "executing tool", {
 						userId,
 						tool: toolCall.function.name,
 						toolCallId: toolCall.id,
@@ -384,7 +417,8 @@ async function runAgentWorkflow(
 						buildInternalCtx(),
 					);
 
-					log.debug("tool execution completed", {
+					// eslint-disable-next-line no-console
+					console.debug(TAG, "tool execution completed", {
 						userId,
 						tool: toolCall.function.name,
 						outputLength: output.length,
@@ -411,7 +445,8 @@ async function runAgentWorkflow(
 
 		await step.run(`save_step_${String(stepCount)}`, async () => {
 			await saveWorkspace(state, currentWorkspace);
-			log.debug("workspace saved after step " + String(stepCount), {
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "workspace saved after step " + String(stepCount), {
 				userId,
 				messageCount: currentWorkspace.messages.length,
 			});
@@ -419,7 +454,8 @@ async function runAgentWorkflow(
 	}
 
 	if (stepCount >= maxSteps) {
-		log.warn("agent hit max steps limit", {
+		// eslint-disable-next-line no-console
+		console.warn(TAG, "agent hit max steps limit", {
 			userId,
 			maxSteps,
 		});
@@ -429,12 +465,14 @@ async function runAgentWorkflow(
 	await step.run("check_queue", async () => {
 		const ws = await loadWorkspace(state, userId);
 		if (!ws) {
-			log.debug("check_queue: no workspace found", { userId });
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "check_queue: no workspace found", { userId });
 			return;
 		}
 
 		if (ws.queue.length > 0) {
-			log.debug("found queued message(s), triggering next run", {
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "found queued message(s), triggering next run", {
 				userId,
 				queueLength: ws.queue.length,
 			});
@@ -452,9 +490,11 @@ async function runAgentWorkflow(
 					platform: ws.platform,
 					text: queued.text,
 				});
-				log.debug("queued message workflow triggered", { userId });
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "queued message workflow triggered", { userId });
 			} catch (err) {
-				log.error("failed to trigger workflow for queued message", {
+				// eslint-disable-next-line no-console
+				console.error(TAG, "failed to trigger workflow for queued message", {
 					userId,
 					error: err instanceof Error ? err.message : String(err),
 				});
@@ -470,14 +510,18 @@ async function runAgentWorkflow(
 				$pop: { queue: -1 },
 			});
 		} else {
-			log.debug("no queued messages, clearing activeRunId", { userId });
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "no queued messages, clearing activeRunId", {
+				userId,
+			});
 			await updateWorkspace(state, userId, {
 				$set: { activeRunId: null },
 			});
 		}
 	});
 
-	log.debug("workflow completed", { userId, totalSteps: stepCount });
+	// eslint-disable-next-line no-console
+	console.debug(TAG, "workflow completed", { userId, totalSteps: stepCount });
 }
 
 /**

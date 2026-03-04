@@ -60,6 +60,7 @@ export interface ResolvedDeployment {
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
+	logLevel?: "debug" | "info" | "warn" | "error";
 }
 
 export async function resolveDeployment(

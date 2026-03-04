@@ -1,7 +1,6 @@
 import { listAllToolNames } from "@/tools.js";
 import { deleteWorkspace, loadWorkspace, saveWorkspace } from "@/workspace.js";
 
-import type { Logger } from "@/logger.js";
 import type {
 	AgentCommands,
 	AgentConfig,
@@ -9,29 +8,34 @@ import type {
 	StateManager,
 } from "@/types.js";
 
+const TAG = "[@meetploy/agent-sdk]";
+
 export function createCommands(
 	config: AgentConfig,
 	state: StateManager,
-	log: Logger,
 ): AgentCommands {
 	return {
 		async reset(userId: string, _chatId: string): Promise<string> {
-			log.debug("command: reset", { userId });
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "command: reset", { userId });
 			await deleteWorkspace(state, userId);
 			return "Context cleared. Starting fresh.";
 		},
 
 		async debug(userId: string, _chatId: string): Promise<string> {
-			log.debug("command: debug toggle", { userId });
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "command: debug toggle", { userId });
 			const workspace = await loadWorkspace(state, userId);
 			if (!workspace) {
-				log.debug("debug toggle: no workspace found", { userId });
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "debug toggle: no workspace found", { userId });
 				return "No workspace found. Send a message first.";
 			}
 
 			workspace.debugMode = !workspace.debugMode;
 			await saveWorkspace(state, workspace);
-			log.debug("debug mode toggled", {
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "debug mode toggled", {
 				userId,
 				debugMode: workspace.debugMode,
 			});
@@ -46,24 +50,28 @@ export function createCommands(
 			chatId: string,
 			url: string,
 		): Promise<string> {
-			log.debug("command: installMcp", { userId, url });
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "command: installMcp", { userId, url });
 			if (!url) {
 				return "Usage: /install <mcp-server-url>";
 			}
 
 			const workspace = await loadWorkspace(state, userId);
 			if (!workspace) {
-				log.debug("installMcp: no workspace found", { userId });
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "installMcp: no workspace found", { userId });
 				return "No workspace found. Send a message first.";
 			}
 
 			// Fetch the MCP server manifest
 			let manifest: { name: string; tools: McpServerTool[] };
 			try {
-				log.debug("fetching MCP manifest", { url });
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "fetching MCP manifest", { url });
 				const response = await fetch(`${url}/manifest`);
 				if (!response.ok) {
-					log.warn("MCP manifest fetch failed", {
+					// eslint-disable-next-line no-console
+					console.warn(TAG, "MCP manifest fetch failed", {
 						url,
 						status: response.status,
 					});
@@ -73,12 +81,14 @@ export function createCommands(
 					name: string;
 					tools: McpServerTool[];
 				};
-				log.debug("MCP manifest fetched", {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "MCP manifest fetched", {
 					name: manifest.name,
 					toolCount: manifest.tools.length,
 				});
 			} catch (err) {
-				log.warn("failed to connect to MCP server", {
+				// eslint-disable-next-line no-console
+				console.warn(TAG, "failed to connect to MCP server", {
 					url,
 					error: err instanceof Error ? err.message : String(err),
 				});
@@ -90,11 +100,17 @@ export function createCommands(
 				(s) => s.name === manifest.name,
 			);
 			if (existing) {
-				log.debug("updating existing MCP server", { name: manifest.name });
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "updating existing MCP server", {
+					name: manifest.name,
+				});
 				existing.url = url;
 				existing.tools = manifest.tools;
 			} else {
-				log.debug("installing new MCP server", { name: manifest.name });
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "installing new MCP server", {
+					name: manifest.name,
+				});
 				workspace.mcpServers.push({
 					name: manifest.name,
 					url,
@@ -109,38 +125,44 @@ export function createCommands(
 		},
 
 		async uninstallMcp(userId: string, name: string): Promise<string> {
-			log.debug("command: uninstallMcp", { userId, name });
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "command: uninstallMcp", { userId, name });
 			if (!name) {
 				return "Usage: /uninstall <server-name>";
 			}
 
 			const workspace = await loadWorkspace(state, userId);
 			if (!workspace) {
-				log.debug("uninstallMcp: no workspace found", { userId });
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "uninstallMcp: no workspace found", { userId });
 				return "No workspace found. Send a message first.";
 			}
 
 			const idx = workspace.mcpServers.findIndex((s) => s.name === name);
 			if (idx === -1) {
-				log.debug("MCP server not found for uninstall", { name });
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "MCP server not found for uninstall", { name });
 				return `MCP server "${name}" not found.`;
 			}
 
 			workspace.mcpServers.splice(idx, 1);
 			await saveWorkspace(state, workspace);
-			log.debug("MCP server uninstalled", { name });
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "MCP server uninstalled", { name });
 
 			return `Uninstalled MCP server "${name}".`;
 		},
 
 		async listTools(userId: string): Promise<string> {
-			log.debug("command: listTools", { userId });
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "command: listTools", { userId });
 			const workspace = await loadWorkspace(state, userId);
 			const mcpServers = workspace?.mcpServers ?? [];
 			const features = config.features ?? {};
 			const names = listAllToolNames(config, features, mcpServers);
 
-			log.debug("listed tools", { count: names.length });
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "listed tools", { count: names.length });
 
 			if (names.length === 0) {
 				return "No tools available.";

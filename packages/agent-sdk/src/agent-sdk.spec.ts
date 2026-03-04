@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
 
-import { createLogger } from "@/logger.js";
 import { createStateManager } from "@/state-manager.js";
 import { buildOpenAITools, executeTool, listAllToolNames } from "@/tools.js";
 import {
@@ -465,7 +464,6 @@ describe("executeTool", () => {
 			messenger: createMockMessenger(),
 			env: mockEnv,
 			customTools: [],
-			log: createLogger("none"),
 		};
 	}
 

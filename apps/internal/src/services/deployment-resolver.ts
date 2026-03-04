@@ -74,6 +74,7 @@ interface ResolvedResult {
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
+	logLevel?: "debug" | "info" | "warn" | "error";
 }
 
 /**
@@ -168,6 +169,7 @@ async function resolveProjectBindings(
 		deploymentUrl: string;
 		ployYamlEnv: Record<string, string> | null;
 		ai: boolean | null;
+		logLevel: "debug" | "info" | "warn" | "error" | null;
 	},
 	deploymentId: string,
 	opts: {
@@ -292,6 +294,7 @@ async function resolveProjectBindings(
 		timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
 		authBinding: authBinding ?? undefined,
 		ai: project.ai ?? undefined,
+		logLevel: project.logLevel ?? undefined,
 	};
 }
 
