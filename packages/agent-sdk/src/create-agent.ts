@@ -25,7 +25,7 @@ const TAG = "[@meetploy/agent-sdk]";
  */
 function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 	const state = createStateManager(env.STATE);
-	const commands = createCommands(config, state);
+	const commands = createCommands(config, state, env);
 
 	const handleMessage = async (params: HandleMessageParams): Promise<void> => {
 		const { userId, chatId, platform, text, messenger } = params;

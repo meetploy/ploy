@@ -1,5 +1,9 @@
-import type { StateManager, Workspace } from "@/types.js";
+import { createStateManager } from "@/state-manager.js";
+
+import type { PloyEnv, StateManager, Workspace } from "@/types.js";
 import type { StateUpdateDoc } from "@meetploy/types";
+
+const TAG = "[@meetploy/agent-sdk]";
 
 const WORKSPACE_PREFIX = "agent:workspace:";
 
@@ -51,11 +55,44 @@ export async function updateWorkspace(
 	await state.update(workspaceKey(userId), update);
 }
 
+/**
+ * Delete all agent-SDK data for a user: workspace state, response cache,
+ * and any files/artifacts stored under `{userId}/`.
+ */
 export async function deleteWorkspace(
-	state: StateManager,
 	userId: string,
+	env: PloyEnv,
 ): Promise<void> {
+	const state = createStateManager(env.STATE);
+
+	// Load workspace first so we know the chatId for response cleanup
+	const workspace = await loadWorkspace(state, userId);
+
+	// 1. Delete workspace state
 	await state.delete(workspaceKey(userId));
+	// eslint-disable-next-line no-console
+	console.debug(TAG, "deleteWorkspace: workspace deleted", { userId });
+
+	// 2. Delete cached response (keyed by userId + chatId)
+	if (workspace?.chatId) {
+		await state.delete(`agent:response:${userId}:${workspace.chatId}`);
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "deleteWorkspace: response cache deleted", {
+			userId,
+			chatId: workspace.chatId,
+		});
+	}
+
+	// 3. Delete all user files/artifacts from FILES binding
+	const listed = await env.FILES.list({ prefix: `${userId}/` });
+	for (const file of listed.keys) {
+		await env.FILES.delete(file.key);
+	}
+	// eslint-disable-next-line no-console
+	console.debug(TAG, "deleteWorkspace: files deleted", {
+		userId,
+		fileCount: listed.keys.length,
+	});
 }
 
 /**
