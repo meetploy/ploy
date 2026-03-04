@@ -17,6 +17,8 @@ import type {
 	Workspace,
 } from "@/types.js";
 
+const TAG = "[@meetploy/agent-sdk]";
+
 /**
  * Internal tool executor context.
  */
@@ -253,10 +255,18 @@ export async function executeTool(
 			const key = args.key as string;
 			const value = args.value as string;
 			const secret = (args.secret as boolean | undefined) ?? false;
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "memory_set", {
+				userId: workspace.userId,
+				key,
+				secret,
+			});
 			const entry: MemoryEntry = { value, secret, createdAt: Date.now() };
 			workspace.memory[key] = entry;
 			await saveWorkspace(ctx.state, workspace);
 			if (ctx.hooks?.onMemorySet) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "calling onMemorySet hook", { key });
 				await ctx.hooks.onMemorySet(buildHookContext(), key, secret);
 			}
 			return { output: `Stored memory: ${key}`, workspace };
@@ -264,7 +274,14 @@ export async function executeTool(
 
 		case "memory_get": {
 			const key = args.key as string;
-			if (!(key in workspace.memory)) {
+			const found = key in workspace.memory;
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "memory_get", {
+				userId: workspace.userId,
+				key,
+				found,
+			});
+			if (!found) {
 				return { output: `No memory found for key: ${key}`, workspace };
 			}
 			return { output: workspace.memory[key].value, workspace };
@@ -273,10 +290,18 @@ export async function executeTool(
 		case "memory_delete": {
 			const key = args.key as string;
 			const existed = key in workspace.memory;
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "memory_delete", {
+				userId: workspace.userId,
+				key,
+				existed,
+			});
 			// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
 			delete workspace.memory[key];
 			await saveWorkspace(ctx.state, workspace);
 			if (existed && ctx.hooks?.onMemoryDelete) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "calling onMemoryDelete hook", { key });
 				await ctx.hooks.onMemoryDelete(buildHookContext(), key);
 			}
 			return {
@@ -289,6 +314,11 @@ export async function executeTool(
 
 		case "memory_list": {
 			const keys = Object.keys(workspace.memory);
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "memory_list", {
+				userId: workspace.userId,
+				keyCount: keys.length,
+			});
 			if (keys.length === 0) {
 				return { output: "No memories stored.", workspace };
 			}
@@ -300,6 +330,12 @@ export async function executeTool(
 			const content = args.content as string;
 			const caption = args.caption as string | undefined;
 			const fileKey = `${workspace.userId}/${filename}`;
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "artifact_create", {
+				userId: workspace.userId,
+				filename,
+				contentLength: content.length,
+			});
 			await ctx.env.FILES.put(fileKey, content, {
 				contentType: "application/octet-stream",
 			});
@@ -310,6 +346,8 @@ export async function executeTool(
 				caption,
 			);
 			if (ctx.hooks?.onArtifactCreated) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "calling onArtifactCreated hook", { filename });
 				await ctx.hooks.onArtifactCreated(
 					buildHookContext(),
 					filename,
@@ -326,6 +364,16 @@ export async function executeTool(
 			const intervalMs = args.intervalMs as number | undefined;
 			const taskId = `task_${workspace.userId}_${String(Date.now())}`;
 			const scheduledTime = Date.now() + delayMs;
+
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "schedule_task", {
+				userId: workspace.userId,
+				taskId,
+				description,
+				delayMs,
+				recurring,
+				scheduledTime: new Date(scheduledTime).toISOString(),
+			});
 
 			const task: ScheduledTask = {
 				id: taskId,
@@ -346,6 +394,8 @@ export async function executeTool(
 			});
 
 			if (ctx.hooks?.onTaskScheduled) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "calling onTaskScheduled hook", { taskId });
 				await ctx.hooks.onTaskScheduled(buildHookContext(), task);
 			}
 			return {
@@ -360,19 +410,38 @@ export async function executeTool(
 			const toolArgs =
 				(args.arguments as Record<string, unknown> | undefined) ?? {};
 
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "mcp_call_tool", {
+				userId: workspace.userId,
+				serverName,
+				toolName: toolNameArg,
+			});
+
 			const server = workspace.mcpServers.find((s) => s.name === serverName);
 			if (!server) {
+				// eslint-disable-next-line no-console
+				console.warn(TAG, "MCP server not found", { serverName });
 				return { output: `MCP server not found: ${serverName}`, workspace };
 			}
 
 			const tool = server.tools.find((t) => t.name === toolNameArg);
 			if (!tool) {
+				// eslint-disable-next-line no-console
+				console.warn(TAG, "MCP tool not found", {
+					serverName,
+					toolName: toolNameArg,
+				});
 				return {
 					output: `Tool "${toolNameArg}" not found on server "${serverName}"`,
 					workspace,
 				};
 			}
 
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "calling MCP server", {
+				url: server.url,
+				tool: toolNameArg,
+			});
 			const response = await fetch(`${server.url}/call`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -380,6 +449,12 @@ export async function executeTool(
 			});
 
 			if (!response.ok) {
+				// eslint-disable-next-line no-console
+				console.warn(TAG, "MCP call failed", {
+					serverName,
+					toolName: toolNameArg,
+					status: response.status,
+				});
 				return {
 					output: `MCP call failed: ${String(response.status)} ${response.statusText}`,
 					workspace,
@@ -387,6 +462,12 @@ export async function executeTool(
 			}
 
 			const result = await response.text();
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "MCP call succeeded", {
+				serverName,
+				toolName: toolNameArg,
+				resultLength: result.length,
+			});
 			return { output: result, workspace };
 		}
 
@@ -394,6 +475,11 @@ export async function executeTool(
 			// Try custom tools
 			const customTool = ctx.customTools.find((t) => t.name === toolName);
 			if (customTool) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "executing custom tool", {
+					userId: workspace.userId,
+					tool: toolName,
+				});
 				const toolCtx: ToolContext = {
 					userId: workspace.userId,
 					chatId: workspace.chatId,
@@ -402,8 +488,15 @@ export async function executeTool(
 					messenger: ctx.messenger,
 				};
 				const output = await customTool.execute(args, toolCtx);
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "custom tool completed", {
+					tool: toolName,
+					outputLength: output.length,
+				});
 				return { output, workspace };
 			}
+			// eslint-disable-next-line no-console
+			console.warn(TAG, "unknown tool requested", { toolName });
 			return { output: `Unknown tool: ${toolName}`, workspace };
 		}
 	}

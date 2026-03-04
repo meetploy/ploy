@@ -95,6 +95,9 @@ const resolveDeploymentRoute = createRoute({
 							})
 							.optional(),
 						ai: z.boolean().optional(),
+						logLevel: z
+							.enum(["trace", "debug", "info", "warn", "error"])
+							.optional(),
 					}),
 				},
 			},
@@ -123,5 +126,6 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		timerBindings: result.timerBindings,
 		authBinding: result.authBinding,
 		ai: result.ai,
+		logLevel: result.logLevel,
 	});
 });

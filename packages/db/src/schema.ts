@@ -429,6 +429,9 @@ export const project = pgTable(
 		buildCommand: text(),
 		buildCommandInInstallBase: boolean().notNull().default(false),
 		ai: boolean().notNull().default(false),
+		logLevel: text("log_level").$type<
+			"trace" | "debug" | "info" | "warn" | "error"
+		>(),
 		ployYamlEnv: jsonb().$type<Record<string, string>>(),
 	},
 	(table) => [

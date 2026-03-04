@@ -60,6 +60,7 @@ export interface ResolvedDeployment {
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
+	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
 
 // Timeout for internal deployment resolution calls (ms)

@@ -87,6 +87,8 @@ export function getWorkflowRetries(
 	return typeof value === "string" ? undefined : value.retries;
 }
 
+export type PloyLogLevel = "trace" | "debug" | "info" | "warn" | "error";
+
 export interface PloyConfig {
 	kind?: PloyConfigKind;
 	build?: string;
@@ -95,6 +97,7 @@ export interface PloyConfig {
 	base?: string;
 	monorepo?: boolean;
 	ai?: boolean;
+	log_level?: PloyLogLevel;
 	env?: Record<string, string>;
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
@@ -458,6 +461,22 @@ export function validatePloyConfig(
 
 	if (config.monorepo !== undefined && typeof config.monorepo !== "boolean") {
 		throw new Error(`'monorepo' in ${configFile} must be a boolean`);
+	}
+
+	// Validate log_level
+	if (config.log_level !== undefined) {
+		const validLevels: PloyLogLevel[] = [
+			"trace",
+			"debug",
+			"info",
+			"warn",
+			"error",
+		];
+		if (!validLevels.includes(config.log_level)) {
+			throw new Error(
+				`Invalid log_level '${String(config.log_level)}' in ${configFile}. Must be one of: ${validLevels.join(", ")}`,
+			);
+		}
 	}
 
 	// Validate compatibility_flags

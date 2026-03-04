@@ -904,6 +904,8 @@ export interface paths {
 								buildCommand: string | null;
 								buildCommandInInstallBase: boolean;
 								ai: boolean;
+								/** @enum {string|null} */
+								logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
@@ -1018,6 +1020,8 @@ export interface paths {
 								buildCommand: string | null;
 								buildCommandInInstallBase: boolean;
 								ai: boolean;
+								/** @enum {string|null} */
+								logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
@@ -1117,6 +1121,8 @@ export interface paths {
 								buildCommand: string | null;
 								buildCommandInInstallBase: boolean;
 								ai: boolean;
+								/** @enum {string|null} */
+								logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
@@ -1215,6 +1221,8 @@ export interface paths {
 								buildCommand: string | null;
 								buildCommandInInstallBase: boolean;
 								ai: boolean;
+								/** @enum {string|null} */
+								logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
@@ -1313,6 +1321,8 @@ export interface paths {
 								buildCommand: string | null;
 								buildCommandInInstallBase: boolean;
 								ai: boolean;
+								/** @enum {string|null} */
+								logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
@@ -1410,6 +1420,8 @@ export interface paths {
 								buildCommand: string | null;
 								buildCommandInInstallBase: boolean;
 								ai: boolean;
+								/** @enum {string|null} */
+								logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
@@ -2965,6 +2977,8 @@ export interface paths {
 								buildCommand: string | null;
 								buildCommandInInstallBase: boolean;
 								ai: boolean;
+								/** @enum {string|null} */
+								logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
