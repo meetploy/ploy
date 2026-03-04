@@ -580,7 +580,7 @@ function buildWorkerConsoleCode(logLevel?: string): string {
 	// Map level names to numeric thresholds for comparison.
 	// Methods at or above the threshold are kept; below are nooped.
 	// debug=0, info=1, log=1, warn=2, error=3
-	// Default threshold when no logLevel is set: 1 (debug) — trace requires explicit opt-in.
+	// Default threshold when no logLevel is set: 0 (trace) — all logs come through.
 	const levelMap: Record<string, number> = {
 		trace: 0,
 		debug: 1,
@@ -588,7 +588,7 @@ function buildWorkerConsoleCode(logLevel?: string): string {
 		warn: 3,
 		error: 4,
 	};
-	const threshold = logLevel ? (levelMap[logLevel] ?? 1) : 1;
+	const threshold = logLevel ? (levelMap[logLevel] ?? 0) : 0;
 
 	return `
 const __ployTag = "[__worker__]";
