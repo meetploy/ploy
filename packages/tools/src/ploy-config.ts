@@ -87,7 +87,7 @@ export function getWorkflowRetries(
 	return typeof value === "string" ? undefined : value.retries;
 }
 
-export type PloyLogLevel = "debug" | "info" | "warn" | "error";
+export type PloyLogLevel = "trace" | "debug" | "info" | "warn" | "error";
 
 export interface PloyConfig {
 	kind?: PloyConfigKind;
@@ -465,7 +465,13 @@ export function validatePloyConfig(
 
 	// Validate log_level
 	if (config.log_level !== undefined) {
-		const validLevels: PloyLogLevel[] = ["debug", "info", "warn", "error"];
+		const validLevels: PloyLogLevel[] = [
+			"trace",
+			"debug",
+			"info",
+			"warn",
+			"error",
+		];
 		if (!validLevels.includes(config.log_level)) {
 			throw new Error(
 				`Invalid log_level '${String(config.log_level)}' in ${configFile}. Must be one of: ${validLevels.join(", ")}`,

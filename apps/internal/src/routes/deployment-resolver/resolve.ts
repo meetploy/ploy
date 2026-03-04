@@ -95,7 +95,9 @@ const resolveDeploymentRoute = createRoute({
 							})
 							.optional(),
 						ai: z.boolean().optional(),
-						logLevel: z.enum(["debug", "info", "warn", "error"]).optional(),
+						logLevel: z
+							.enum(["trace", "debug", "info", "warn", "error"])
+							.optional(),
 					}),
 				},
 			},

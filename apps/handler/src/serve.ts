@@ -580,14 +580,15 @@ function buildWorkerConsoleCode(logLevel?: string): string {
 	// Map level names to numeric thresholds for comparison.
 	// Methods at or above the threshold are kept; below are nooped.
 	// debug=0, info=1, log=1, warn=2, error=3
-	// Default threshold when no logLevel is set: 0 (everything passes through).
+	// Default threshold when no logLevel is set: 1 (debug) — trace requires explicit opt-in.
 	const levelMap: Record<string, number> = {
-		debug: 0,
-		info: 1,
-		warn: 2,
-		error: 3,
+		trace: 0,
+		debug: 1,
+		info: 2,
+		warn: 3,
+		error: 4,
 	};
-	const threshold = logLevel ? (levelMap[logLevel] ?? 0) : 0;
+	const threshold = logLevel ? (levelMap[logLevel] ?? 1) : 1;
 
 	return `
 const __ployTag = "[__worker__]";
@@ -608,14 +609,14 @@ const __ployError = console.error.bind(console);
 const __ployDebug = console.debug.bind(console);
 const __ployTrace = console.trace.bind(console);
 
-// Level values: debug=0, info/log=1, warn=2, error=3
+// Level values: trace=0, debug=1, info/log=2, warn=3, error=4 (always on)
 const __ployNoop = () => {};
-console.debug = __ployThreshold <= 0 ? (...args) => { __ployInConsole = true; __ployDebug(__ployTag, ...args); __ployInConsole = false; } : __ployNoop;
-console.log   = __ployThreshold <= 1 ? (...args) => { __ployInConsole = true; __ployLog(__ployTag,   ...args); __ployInConsole = false; } : __ployNoop;
-console.info  = __ployThreshold <= 1 ? (...args) => { __ployInConsole = true; __ployInfo(__ployTag,  ...args); __ployInConsole = false; } : __ployNoop;
-console.warn  = __ployThreshold <= 2 ? (...args) => { __ployInConsole = true; __ployWarn(__ployTag,  ...args); __ployInConsole = false; } : __ployNoop;
-console.error = (...args) => { __ployInConsole = true; __ployError(__ployTag, ...args); __ployInConsole = false; };
 console.trace = __ployThreshold <= 0 ? (...args) => { __ployInConsole = true; __ployTrace(__ployTag, ...args); __ployInConsole = false; } : __ployNoop;
+console.debug = __ployThreshold <= 1 ? (...args) => { __ployInConsole = true; __ployDebug(__ployTag, ...args); __ployInConsole = false; } : __ployNoop;
+console.log   = __ployThreshold <= 2 ? (...args) => { __ployInConsole = true; __ployLog(__ployTag,   ...args); __ployInConsole = false; } : __ployNoop;
+console.info  = __ployThreshold <= 2 ? (...args) => { __ployInConsole = true; __ployInfo(__ployTag,  ...args); __ployInConsole = false; } : __ployNoop;
+console.warn  = __ployThreshold <= 3 ? (...args) => { __ployInConsole = true; __ployWarn(__ployTag,  ...args); __ployInConsole = false; } : __ployNoop;
+console.error = (...args) => { __ployInConsole = true; __ployError(__ployTag, ...args); __ployInConsole = false; };
 
 // Intercept direct process.stdout / process.stderr writes.
 if (typeof process !== "undefined") {
@@ -748,7 +749,7 @@ interface WrapperConfig {
 	/** Environment variables to inject into process.env at module scope */
 	environmentVariables?: Record<string, string>;
 	/** Log level threshold — console calls below this level become noops */
-	logLevel?: "debug" | "info" | "warn" | "error";
+	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
 
 function generateWrapperCode(config: WrapperConfig): string {
