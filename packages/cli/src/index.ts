@@ -136,12 +136,15 @@ async function startNextJsDev(options: {
 	const nextPort = options.port ?? 3000;
 	const dashboardPort = options.dashboardPort ?? nextPort + 1000;
 
-	// Start the dashboard/mock server
+	// Start the dashboard/mock server with workerUrl so workflow executions
+	// and queue messages are dispatched to the Next.js handler route
+	const handlerUrl = `http://localhost:${nextPort}/ploy-handler`;
 	const { startDevDashboard } = await import("@meetploy/emulator");
 	const dashboard = await startDevDashboard({
 		configPath: options.config,
 		port: dashboardPort,
 		verbose: options.verbose,
+		workerUrl: handlerUrl,
 	});
 
 	console.log(
