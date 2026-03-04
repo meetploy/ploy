@@ -226,6 +226,12 @@ export interface AgentContext {
 	commands: AgentCommands;
 	state: StateManager;
 	env: PloyEnv;
+	/**
+	 * Delete all state, files, and cached data for a given user.
+	 * This removes the workspace, response cache, and all stored artifacts.
+	 * Scheduled tasks cannot be removed automatically (TimerBinding has no list API).
+	 */
+	resetUser: (userId: string) => Promise<void>;
 }
 
 /**

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { createAgent } from "@/create-agent.js";
 import { createStateManager } from "@/state-manager.js";
 import { buildOpenAITools, executeTool, listAllToolNames } from "@/tools.js";
 import {
@@ -20,7 +21,11 @@ import type {
 	ToolDefinition,
 	Workspace,
 } from "@/types.js";
-import type { StateBinding } from "@meetploy/types";
+import type {
+	FileStorageBinding,
+	FileStorageKey,
+	StateBinding,
+} from "@meetploy/types";
 
 // ── Mock StateBinding ──
 
@@ -147,6 +152,51 @@ function createMockMessenger(): Messenger & {
 		},
 		sendTypingIndicator() {
 			return Promise.resolve();
+		},
+	};
+}
+
+function createMockFileStorage(): FileStorageBinding & {
+	files: Map<string, { body: string; contentType: string }>;
+} {
+	const files = new Map<string, { body: string; contentType: string }>();
+	return {
+		files,
+		async put(key, value, options) {
+			files.set(key, {
+				body: value,
+				contentType: options?.contentType ?? "application/octet-stream",
+			});
+		},
+		async get(key) {
+			const entry = files.get(key);
+			if (!entry) {
+				return null;
+			}
+			return {
+				body: entry.body,
+				contentType: entry.contentType,
+				size: entry.body.length,
+			};
+		},
+		async delete(key) {
+			files.delete(key);
+		},
+		async list(options) {
+			const keys: FileStorageKey[] = [];
+			for (const [key, entry] of files.entries()) {
+				if (!options?.prefix || key.startsWith(options.prefix)) {
+					keys.push({
+						key,
+						size: entry.body.length,
+						contentType: entry.contentType,
+					});
+				}
+				if (options?.limit && keys.length >= options.limit) {
+					break;
+				}
+			}
+			return { keys };
 		},
 	};
 }
@@ -603,5 +653,116 @@ describe("listAllToolNames", () => {
 			},
 		]);
 		expect(names).toContain("weather/get_forecast");
+	});
+});
+
+// ── resetUser ──
+
+describe("resetUser", () => {
+	function buildEnvWithMocks() {
+		const { binding, store } = createMockStateBinding();
+		const fileStorage = createMockFileStorage();
+		const env: PloyEnv = {
+			PLOY_AI_URL: "http://localhost",
+			PLOY_AI_TOKEN: "test-token",
+			STATE: binding,
+			FILES: fileStorage,
+			AGENT_WORKFLOW: {
+				trigger: () => Promise.resolve(),
+			} as unknown as PloyEnv["AGENT_WORKFLOW"],
+			SCHEDULER: {
+				set: () => Promise.resolve(),
+				get: () => Promise.resolve(null),
+				delete: () => Promise.resolve(),
+			} as unknown as PloyEnv["SCHEDULER"],
+			vars: {},
+		};
+		return { env, stateStore: store, fileStorage };
+	}
+
+	test("deletes workspace, response cache, and files for a user", async () => {
+		const { env, fileStorage } = buildEnvWithMocks();
+		const state = createStateManager(env.STATE);
+
+		// Seed workspace
+		const ws = createDefaultWorkspace("user1", "chat1", "http");
+		ws.messages.push({ role: "user", content: "hello" });
+		ws.memory["pref"] = { value: "dark", secret: false, createdAt: 1 };
+		await saveWorkspace(state, ws);
+
+		// Seed response cache
+		await state.set("agent:response:user1:chat1", "some cached response");
+
+		// Seed files
+		await fileStorage.put("user1/file1.txt", "content1");
+		await fileStorage.put("user1/file2.txt", "content2");
+		// Another user's file — should NOT be deleted
+		await fileStorage.put("user2/file3.txt", "other");
+
+		// Verify all data exists
+		expect(await loadWorkspace(state, "user1")).not.toBeNull();
+		expect(await state.get("agent:response:user1:chat1")).toBe(
+			"some cached response",
+		);
+		expect(fileStorage.files.size).toBe(3);
+
+		// Create agent and call resetUser via the handler
+		let capturedAgent: unknown = null;
+		const agentExport = createAgent({
+			systemPrompt: "test",
+			handle: (_req, _env, agent) => {
+				capturedAgent = agent;
+				return new Response("ok");
+			},
+		});
+
+		// Invoke fetch to capture the agent context
+		await agentExport.fetch(
+			new Request("http://localhost/test"),
+			env,
+			{} as unknown as Parameters<typeof agentExport.fetch>[2],
+		);
+
+		const agent = capturedAgent as {
+			resetUser: (userId: string) => Promise<void>;
+		};
+		await agent.resetUser("user1");
+
+		// Workspace should be gone
+		expect(await loadWorkspace(state, "user1")).toBeNull();
+
+		// Response cache should be gone
+		expect(await state.get("agent:response:user1:chat1")).toBeNull();
+
+		// User's files should be gone, other user's files untouched
+		expect(fileStorage.files.has("user1/file1.txt")).toBe(false);
+		expect(fileStorage.files.has("user1/file2.txt")).toBe(false);
+		expect(fileStorage.files.has("user2/file3.txt")).toBe(true);
+	});
+
+	test("handles user with no existing workspace", async () => {
+		const { env } = buildEnvWithMocks();
+
+		let capturedAgent: unknown = null;
+		const agentExport = createAgent({
+			systemPrompt: "test",
+			handle: (_req, _env, agent) => {
+				capturedAgent = agent;
+				return new Response("ok");
+			},
+		});
+
+		await agentExport.fetch(
+			new Request("http://localhost/test"),
+			env,
+			{} as unknown as Parameters<typeof agentExport.fetch>[2],
+		);
+
+		const agent = capturedAgent as {
+			resetUser: (userId: string) => Promise<void>;
+		};
+
+		// Should not throw when user has no data
+		await expect(agent.resetUser("nonexistent")).resolves.toBeUndefined();
 	});
 });

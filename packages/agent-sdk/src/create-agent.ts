@@ -3,6 +3,7 @@ import { createStateManager } from "@/state-manager.js";
 import { createAgentWorkflow } from "@/workflow.js";
 import {
 	createDefaultWorkspace,
+	deleteWorkspace,
 	loadWorkspace,
 	saveWorkspace,
 	updateWorkspace,
@@ -104,11 +105,47 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 		}
 	};
 
+	const resetUser = async (userId: string): Promise<void> => {
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "resetUser called", { userId });
+
+		// 1. Load workspace to discover chatId for response cleanup
+		const workspace = await loadWorkspace(state, userId);
+		const chatId = workspace?.chatId;
+
+		// 2. Delete workspace state
+		await deleteWorkspace(state, userId);
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "resetUser: workspace deleted", { userId });
+
+		// 3. Delete cached response (keyed by userId + chatId)
+		if (chatId) {
+			await state.delete(`agent:response:${userId}:${chatId}`);
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "resetUser: response cache deleted", {
+				userId,
+				chatId,
+			});
+		}
+
+		// 4. Delete all user files/artifacts from FILES binding
+		const listed = await env.FILES.list({ prefix: `${userId}/` });
+		for (const file of listed.keys) {
+			await env.FILES.delete(file.key);
+		}
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "resetUser: files deleted", {
+			userId,
+			fileCount: listed.keys.length,
+		});
+	};
+
 	return {
 		handleMessage,
 		commands,
 		state,
 		env,
+		resetUser,
 	};
 }
 
