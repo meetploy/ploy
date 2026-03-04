@@ -5,6 +5,7 @@
 
 export { createAgent } from "@/create-agent.js";
 export { defineTool } from "@/define-tool.js";
+export { createLogger } from "@/logger.js";
 export { createStateManager } from "@/state-manager.js";
 export {
 	loadWorkspace,
@@ -13,6 +14,8 @@ export {
 	deleteWorkspace,
 	createDefaultWorkspace,
 } from "@/workspace.js";
+
+export type { LogLevel, Logger } from "@/logger.js";
 
 export type {
 	AgentConfig,

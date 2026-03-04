@@ -8,6 +8,7 @@ import {
 	updateWorkspace,
 } from "@/workspace.js";
 
+import type { Logger } from "@/logger.js";
 import type { InternalToolContext } from "@/tools.js";
 import type {
 	AgentConfig,
@@ -37,15 +38,25 @@ async function resolveSystemPrompt(
  * The agent_run workflow handler.
  * This is the durable tick loop that processes a user message.
  */
-export function createAgentWorkflow(config: AgentConfig) {
+export function createAgentWorkflow(config: AgentConfig, log: Logger) {
 	return async function agentRun(
 		ctx: WorkflowContext<PloyEnv, AgentRunInput>,
 	): Promise<void> {
+		log.debug("workflow agentRun started", {
+			userId: ctx.input.userId,
+			chatId: ctx.input.chatId,
+			platform: ctx.input.platform,
+		});
+
 		// Wrap the entire workflow so onRunError fires on any unhandled failure
 		try {
-			await runAgentWorkflow(config, ctx);
+			await runAgentWorkflow(config, ctx, log);
 		} catch (err) {
 			const error = err instanceof Error ? err : new Error(String(err));
+			log.error("workflow failed with error", {
+				userId: ctx.input.userId,
+				error: error.message,
+			});
 			if (config.hooks?.onRunError) {
 				const { env } = ctx;
 				const { userId, chatId } = ctx.input;
@@ -62,10 +73,15 @@ export function createAgentWorkflow(config: AgentConfig) {
 					},
 				};
 				try {
+					log.debug("calling onRunError hook", { userId });
 					await config.hooks.onRunError(hookCtx, error);
 				} catch (hookErr) {
-					// eslint-disable-next-line no-console
-					console.error("[agent-sdk] onRunError hook threw:", hookErr);
+					log.error(
+						"onRunError hook threw",
+						hookErr instanceof Error
+							? { error: hookErr.message }
+							: { error: String(hookErr) },
+					);
 				}
 			}
 			throw error;
@@ -79,6 +95,7 @@ export function createAgentWorkflow(config: AgentConfig) {
 async function runAgentWorkflow(
 	config: AgentConfig,
 	ctx: WorkflowContext<PloyEnv, AgentRunInput>,
+	log: Logger,
 ): Promise<void> {
 	const { input, env, step } = ctx;
 	const { userId, chatId, platform, text } = input;
@@ -87,8 +104,16 @@ async function runAgentWorkflow(
 	const maxSteps = config.maxSteps ?? 30;
 	const model = config.model ?? "auto";
 
+	log.debug("runAgentWorkflow starting", {
+		userId,
+		chatId,
+		model,
+		maxSteps,
+	});
+
 	// Step 1: Load or create workspace, append user message
 	const workspace = await step.run("load_workspace", async () => {
+		log.debug("step: load_workspace", { userId });
 		const ws =
 			(await loadWorkspace(state, userId)) ??
 			createDefaultWorkspace(userId, chatId, platform);
@@ -97,9 +122,19 @@ async function runAgentWorkflow(
 
 		// Append user message
 		ws.messages.push({ role: "user", content: text });
+		log.debug("appended user message to workspace", {
+			userId,
+			messageCount: ws.messages.length,
+		});
 
 		// Trim conversation to last 50 messages to prevent unbounded growth
 		if (ws.messages.length > 50) {
+			log.debug(
+				"trimming conversation history from " +
+					String(ws.messages.length) +
+					" to 50 messages",
+				{ userId },
+			);
 			ws.messages = ws.messages.slice(-50);
 		}
 
@@ -109,8 +144,16 @@ async function runAgentWorkflow(
 
 	// Step 2: Build system prompt with memory
 	const systemPrompt = await step.run("build_prompt", async () => {
+		log.debug("step: build_prompt", { userId });
 		const base = await resolveSystemPrompt(config, userId);
 		const memoryBlock = buildMemoryBlock(workspace);
+		const memoryKeyCount = Object.keys(workspace.memory).length;
+		log.debug("system prompt built", {
+			userId,
+			basePromptLength: base.length,
+			memoryKeys: memoryKeyCount,
+			totalPromptLength: (base + memoryBlock).length,
+		});
 		return base + memoryBlock;
 	});
 
@@ -125,6 +168,7 @@ async function runAgentWorkflow(
 			hooks: config.hooks,
 			env,
 			customTools: config.tools ?? [],
+			log,
 		};
 	}
 
@@ -147,6 +191,13 @@ async function runAgentWorkflow(
 
 	while (stepCount < maxSteps) {
 		stepCount++;
+		log.debug(
+			"tick loop iteration " + String(stepCount) + "/" + String(maxSteps),
+			{
+				userId,
+				messageCount: currentWorkspace.messages.length,
+			},
+		);
 
 		const features = config.features ?? {};
 		const tools = buildOpenAITools(
@@ -154,6 +205,11 @@ async function runAgentWorkflow(
 			features,
 			currentWorkspace.mcpServers,
 		);
+		log.debug("built OpenAI tools", {
+			userId,
+			toolCount: tools.length,
+			toolNames: tools.map((t) => t.function.name),
+		});
 
 		// Call the AI
 		const aiResponse = await step.run(
@@ -163,6 +219,13 @@ async function runAgentWorkflow(
 					{ role: "system", content: systemPrompt },
 					...currentWorkspace.messages,
 				];
+
+				log.debug("sending AI request", {
+					userId,
+					model,
+					messageCount: messages.length,
+					toolCount: tools.length,
+				});
 
 				const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
 					method: "POST",
@@ -179,10 +242,20 @@ async function runAgentWorkflow(
 
 				if (!response.ok) {
 					const errorText = await response.text();
+					log.error("AI call failed", {
+						userId,
+						status: response.status,
+						body: errorText.slice(0, 500),
+					});
 					throw new Error(
 						`AI call failed: ${String(response.status)} ${errorText}`,
 					);
 				}
+
+				log.debug("AI response received", {
+					userId,
+					status: response.status,
+				});
 
 				return (await response.json()) as {
 					choices: Array<{
@@ -208,8 +281,17 @@ async function runAgentWorkflow(
 			  }
 			| undefined;
 		if (!choice) {
+			log.error("AI returned no choices", { userId });
 			throw new Error("No response from AI");
 		}
+
+		log.debug("AI choice received", {
+			userId,
+			finishReason: choice.finish_reason,
+			hasContent: choice.message.content !== null,
+			contentLength: choice.message.content?.length ?? 0,
+			toolCallCount: choice.message.tool_calls?.length ?? 0,
+		});
 
 		const assistantMessage: ChatMessage = {
 			role: "assistant",
@@ -221,14 +303,25 @@ async function runAgentWorkflow(
 
 		// If no tool calls, we're done — this is the final response
 		if (!choice.message.tool_calls || choice.message.tool_calls.length === 0) {
+			log.debug("no tool calls, finalizing response", {
+				userId,
+				stepCount,
+			});
+
 			await step.run(`save_final_${String(stepCount)}`, async () => {
 				currentWorkspace.activeRunId = null;
 				await saveWorkspace(state, currentWorkspace);
+				log.debug("final workspace saved, activeRunId cleared", { userId });
 			});
 
 			// Send the response to the user
 			if (choice.message.content) {
 				await step.run(`send_response_${String(stepCount)}`, async () => {
+					log.debug("storing response in state", {
+						userId,
+						chatId: currentWorkspace.chatId,
+						responseLength: choice.message.content?.length ?? 0,
+					});
 					await state.set(
 						`agent:response:${userId}:${currentWorkspace.chatId}`,
 						choice.message.content ?? "",
@@ -237,6 +330,7 @@ async function runAgentWorkflow(
 			}
 
 			if (config.hooks?.onRunComplete && choice.message.content) {
+				log.debug("calling onRunComplete hook", { userId });
 				await config.hooks.onRunComplete(
 					buildHookContext(),
 					choice.message.content,
@@ -248,6 +342,11 @@ async function runAgentWorkflow(
 
 		// Execute tool calls
 		const toolCalls = choice.message.tool_calls;
+		log.debug("executing " + String(toolCalls.length) + " tool call(s)", {
+			userId,
+			tools: toolCalls.map((tc) => tc.function.name),
+		});
+
 		const toolResults = await step.run(
 			`tools_${String(stepCount)}`,
 			async () => {
@@ -261,14 +360,36 @@ async function runAgentWorkflow(
 							unknown
 						>;
 					} catch {
+						log.warn(
+							"failed to parse tool call arguments, using empty object",
+							{
+								userId,
+								tool: toolCall.function.name,
+								rawArgs: toolCall.function.arguments.slice(0, 200),
+							},
+						);
 						parsedArgs = {};
 					}
+
+					log.debug("executing tool", {
+						userId,
+						tool: toolCall.function.name,
+						toolCallId: toolCall.id,
+						argKeys: Object.keys(parsedArgs),
+					});
 
 					const { output, workspace: updatedWorkspace } = await executeTool(
 						toolCall.function.name,
 						parsedArgs,
 						buildInternalCtx(),
 					);
+
+					log.debug("tool execution completed", {
+						userId,
+						tool: toolCall.function.name,
+						outputLength: output.length,
+						outputPreview: output.slice(0, 200),
+					});
 
 					currentWorkspace = updatedWorkspace;
 
@@ -290,6 +411,17 @@ async function runAgentWorkflow(
 
 		await step.run(`save_step_${String(stepCount)}`, async () => {
 			await saveWorkspace(state, currentWorkspace);
+			log.debug("workspace saved after step " + String(stepCount), {
+				userId,
+				messageCount: currentWorkspace.messages.length,
+			});
+		});
+	}
+
+	if (stepCount >= maxSteps) {
+		log.warn("agent hit max steps limit", {
+			userId,
+			maxSteps,
 		});
 	}
 
@@ -297,10 +429,15 @@ async function runAgentWorkflow(
 	await step.run("check_queue", async () => {
 		const ws = await loadWorkspace(state, userId);
 		if (!ws) {
+			log.debug("check_queue: no workspace found", { userId });
 			return;
 		}
 
 		if (ws.queue.length > 0) {
+			log.debug("found queued message(s), triggering next run", {
+				userId,
+				queueLength: ws.queue.length,
+			});
 			const queued = ws.queue[0];
 			// Persist activeRunId before triggering so concurrent messages
 			// observe the lock and queue instead of starting a new run.
@@ -315,7 +452,12 @@ async function runAgentWorkflow(
 					platform: ws.platform,
 					text: queued.text,
 				});
-			} catch {
+				log.debug("queued message workflow triggered", { userId });
+			} catch (err) {
+				log.error("failed to trigger workflow for queued message", {
+					userId,
+					error: err instanceof Error ? err.message : String(err),
+				});
 				// Trigger failed — clear the lock but keep the queued message
 				await updateWorkspace(state, userId, {
 					$set: { activeRunId: null },
@@ -328,11 +470,14 @@ async function runAgentWorkflow(
 				$pop: { queue: -1 },
 			});
 		} else {
+			log.debug("no queued messages, clearing activeRunId", { userId });
 			await updateWorkspace(state, userId, {
 				$set: { activeRunId: null },
 			});
 		}
 	});
+
+	log.debug("workflow completed", { userId, totalSteps: stepCount });
 }
 
 /**

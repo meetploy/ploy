@@ -1,3 +1,4 @@
+import type { LogLevel } from "@/logger.js";
 import type {
 	FileStorageBinding,
 	Ploy,
@@ -250,6 +251,8 @@ export interface AgentConfig {
 	hooks?: AgentHooks;
 	/** Max agent loop iterations. Default: 30. */
 	maxSteps?: number;
+	/** Log level for SDK debug output. Default: "warn". */
+	logLevel?: LogLevel;
 }
 
 /**
