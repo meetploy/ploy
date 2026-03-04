@@ -7,6 +7,7 @@ import {
 	getWorkerEntryPoint,
 	readPloyConfigSync,
 	validatePloyConfig,
+	resolveAgentSDKBindings,
 	getCompatibilityFlags,
 	getCompatibilityDate,
 	type PloyConfig,
@@ -141,9 +142,10 @@ export async function buildCommand(options: BuildCommandOptions = {}) {
 
 	console.log("Validating ploy.yaml...");
 
-	// Read and validate ploy.yaml
-	const config = readPloyConfigSync(cwd, options.config);
-	validatePloyConfig(config, configFile);
+	// Read and validate ploy.yaml, then resolve agentSDK bindings
+	const rawConfig = readPloyConfigSync(cwd, options.config);
+	validatePloyConfig(rawConfig, configFile);
+	const config = resolveAgentSDKBindings(rawConfig);
 
 	console.log("Configuration valid.");
 	console.log("");

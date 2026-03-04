@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 // Release 2025-02
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { apiCommand, parseApiArgs } from "./commands/api/index.js";
@@ -208,9 +208,61 @@ async function startNextJsDev(options: {
 	});
 }
 
+/**
+ * Checks if @meetploy/agent-sdk is listed in package.json dependencies.
+ */
+function hasAgentSDKInPackageJson(projectDir: string): boolean {
+	const pkgPath = join(projectDir, "package.json");
+	if (!existsSync(pkgPath)) {
+		return false;
+	}
+	try {
+		const pkg = JSON.parse(readFileSync(pkgPath, "utf-8")) as Record<
+			string,
+			unknown
+		>;
+		const deps = (pkg.dependencies ?? {}) as Record<string, string>;
+		const devDeps = (pkg.devDependencies ?? {}) as Record<string, string>;
+		return "@meetploy/agent-sdk" in deps || "@meetploy/agent-sdk" in devDeps;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Checks if agentSDK: true is set in ploy.yaml.
+ */
+function hasAgentSDKInConfig(projectDir: string, configPath?: string): boolean {
+	const configFile = configPath ?? "ploy.yaml";
+	const fullPath = join(projectDir, configFile);
+	if (!existsSync(fullPath)) {
+		return false;
+	}
+	try {
+		const content = readFileSync(fullPath, "utf-8");
+		// Simple check — look for agentSDK: true in the raw YAML text.
+		// This avoids importing the yaml parser at the top-level.
+		return /^agentSDK:\s*true$/m.test(content);
+	} catch {
+		return false;
+	}
+}
+
 if (command === "dev") {
 	const options = parseDevArgs(args.slice(1));
 	const projectDir = process.cwd();
+
+	// Warn if @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml
+	if (hasAgentSDKInPackageJson(projectDir)) {
+		if (!hasAgentSDKInConfig(projectDir, options.config)) {
+			console.warn(
+				"\x1b[33m" +
+					"WARN: @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml.\n" +
+					"      Add `agentSDK: true` to your ploy.yaml or run `pnpm ploy types` to automatically fix it." +
+					"\x1b[0m",
+			);
+		}
+	}
 
 	// Check if this is a Next.js project
 	const isNextJs = await isNextJsProject(projectDir, options.config);

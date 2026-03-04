@@ -1,7 +1,14 @@
+import { existsSync, readFileSync } from "node:fs";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 
-import { type PloyConfig, readPloyConfig } from "@meetploy/tools/cli";
+import { stringify as stringifyYaml } from "yaml";
+
+import {
+	type PloyConfig,
+	readPloyConfig,
+	resolveAgentSDKBindings,
+} from "@meetploy/tools/cli";
 
 interface TsConfig {
 	include?: string[];
@@ -163,21 +170,127 @@ function getOutputPath(options: TypesCommandOptions): string {
 	return "env.d.ts";
 }
 
+/**
+ * Checks if @meetploy/agent-sdk is listed as a dependency in package.json.
+ */
+function hasAgentSDKDependency(cwd: string): boolean {
+	const pkgPath = join(cwd, "package.json");
+	if (!existsSync(pkgPath)) {
+		return false;
+	}
+	try {
+		const pkg = JSON.parse(readFileSync(pkgPath, "utf-8")) as Record<
+			string,
+			unknown
+		>;
+		const deps = (pkg.dependencies ?? {}) as Record<string, string>;
+		const devDeps = (pkg.devDependencies ?? {}) as Record<string, string>;
+		return "@meetploy/agent-sdk" in deps || "@meetploy/agent-sdk" in devDeps;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Adds `agentSDK: true` to ploy.yaml if not already present.
+ * Rewrites the file with the updated config.
+ */
+async function addAgentSDKToPloyYaml(cwd: string): Promise<boolean> {
+	const configPath = join(cwd, "ploy.yaml");
+	if (!existsSync(configPath)) {
+		return false;
+	}
+	try {
+		const raw = readFileSync(configPath, "utf-8");
+		// Quick check — if agentSDK is already in the file, skip
+		if (raw.includes("agentSDK")) {
+			return false;
+		}
+
+		const config = (await readPloyConfig(cwd)) as PloyConfig & {
+			[key: string]: unknown;
+		};
+		if (!config || config.agentSDK) {
+			return false;
+		}
+
+		config.agentSDK = true;
+
+		// Remove the manually specified bindings that agentSDK covers so users
+		// don't need to keep them around. Only remove if they exactly match the
+		// defaults that agentSDK would inject.
+		if (config.ai === true) {
+			delete config.ai;
+		}
+		if (
+			config.state &&
+			Object.keys(config.state).length === 1 &&
+			config.state.STATE === "default"
+		) {
+			delete config.state;
+		}
+		if (
+			config.fs &&
+			Object.keys(config.fs).length === 1 &&
+			config.fs.FILES === "default"
+		) {
+			delete config.fs;
+		}
+		if (config.workflow) {
+			const wf = config.workflow;
+			if (
+				Object.keys(wf).length === 1 &&
+				(wf.AGENT_WORKFLOW === "agent_run" ||
+					(typeof wf.AGENT_WORKFLOW === "object" &&
+						wf.AGENT_WORKFLOW.name === "agent_run"))
+			) {
+				delete config.workflow;
+			}
+		}
+		if (
+			config.timer &&
+			Object.keys(config.timer).length === 1 &&
+			config.timer.SCHEDULER === "default"
+		) {
+			delete config.timer;
+		}
+
+		await writeFile(configPath, stringifyYaml(config), "utf-8");
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export async function typesCommand(options: TypesCommandOptions = {}) {
 	const cwd = process.cwd();
 
-	// Read ploy.yaml from current directory
-	const config = await readPloyConfig(cwd);
+	// Auto-detect agent SDK and add agentSDK: true to ploy.yaml if needed
+	if (hasAgentSDKDependency(cwd)) {
+		const added = await addAgentSDKToPloyYaml(cwd);
+		if (added) {
+			console.log(
+				"Detected @meetploy/agent-sdk — added agentSDK: true to ploy.yaml",
+			);
+		}
+	}
 
-	if (!config) {
+	// Read ploy.yaml from current directory
+	const rawConfig = await readPloyConfig(cwd);
+
+	if (!rawConfig) {
 		console.error("Error: ploy.yaml not found in current directory");
 		process.exit(1);
 	}
+
+	// Expand agentSDK: true into concrete bindings
+	const config = resolveAgentSDKBindings(rawConfig);
 
 	// Check if there are any bindings to generate
 	const hasBindings =
 		config.env ||
 		config.ai ||
+		config.agentSDK ||
 		config.db ||
 		config.queue ||
 		config.cache ||

@@ -64,14 +64,14 @@ After the current run completes, the workflow dequeues and processes the next me
 
 ## Configuration
 
-The workflow is named `agent_run` and must be bound in `ploy.yaml`:
+The workflow is named `agent_run` and is automatically configured when you set `agentSDK: true` in `ploy.yaml`:
 
 ```yaml title="ploy.yaml"
-workflow:
-  AGENT_WORKFLOW: agent_run
+kind: worker
+agentSDK: true
 ```
 
-The SDK registers the workflow handler automatically. You do not need to implement it.
+This expands to `workflow: { AGENT_WORKFLOW: agent_run }` along with all other required bindings. The SDK registers the workflow handler automatically. You do not need to implement it.
 
 ### maxSteps
 
@@ -96,15 +96,12 @@ Scheduled tasks use Ploy's timer binding. When a timer fires, the SDK's `timer` 
 
 This means scheduled tasks are processed through the same durable loop as regular messages.
 
-```yaml title="ploy.yaml"
-timer:
-  SCHEDULER: default
-```
+The timer binding (`SCHEDULER`) is also automatically configured by `agentSDK: true`.
 
 <Callout type="info">
-	The workflow and timer handlers are owned by the SDK. You only need to
-	configure the bindings in `ploy.yaml` and implement the `handle` function for
-	incoming requests.
+	The workflow and timer handlers are owned by the SDK. With `agentSDK: true`,
+	all bindings are configured automatically -- you only need to implement the
+	`handle` function for incoming requests.
 </Callout>
 
 ## Next Steps
