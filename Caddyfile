@@ -2,9 +2,7 @@ https://*.ploy.localtest.me http://*.ploy.localtest.me {
 	tls internal
 
 	handle /* {
-		reverse_proxy http://localhost:8080 {
-			header_up X-Trace-Id {http.request.uuid}
-		}
+		reverse_proxy http://localhost:8080
 	}
 }
 
