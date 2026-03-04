@@ -1,4 +1,5 @@
 import type { StateManager, Workspace } from "@/types.js";
+import type { StateUpdateDoc } from "@meetploy/types";
 
 const WORKSPACE_PREFIX = "agent:workspace:";
 
@@ -36,6 +37,18 @@ export async function saveWorkspace(
 	workspace: Workspace,
 ): Promise<void> {
 	await state.setJSON(workspaceKey(workspace.userId), workspace);
+}
+
+/**
+ * Apply a MongoDB-style update to a workspace in state without a full read-modify-write cycle.
+ * Uses SQLite JSON functions under the hood for atomic updates.
+ */
+export async function updateWorkspace(
+	state: StateManager,
+	userId: string,
+	update: StateUpdateDoc,
+): Promise<void> {
+	await state.update(workspaceKey(userId), update);
 }
 
 export async function deleteWorkspace(

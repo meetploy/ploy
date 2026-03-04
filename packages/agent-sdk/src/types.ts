@@ -2,6 +2,7 @@ import type {
 	FileStorageBinding,
 	Ploy,
 	StateBinding,
+	StateUpdateDoc,
 	TimerBinding,
 	WorkflowBinding,
 } from "@meetploy/types";
@@ -212,6 +213,7 @@ export interface StateManager {
 	get: (key: string) => Promise<string | null>;
 	set: (key: string, value: string) => Promise<void>;
 	delete: (key: string) => Promise<void>;
+	update: (key: string, update: StateUpdateDoc) => Promise<void>;
 	getJSON: <T>(key: string) => Promise<T | null>;
 	setJSON: (key: string, value: unknown) => Promise<void>;
 }
