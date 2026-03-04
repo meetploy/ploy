@@ -1,3 +1,5 @@
+import { createStateManager } from "@/state-manager.js";
+
 import type { PloyEnv, StateManager, Workspace } from "@/types.js";
 import type { StateUpdateDoc } from "@meetploy/types";
 
@@ -58,10 +60,11 @@ export async function updateWorkspace(
  * and any files/artifacts stored under `{userId}/`.
  */
 export async function deleteWorkspace(
-	state: StateManager,
 	userId: string,
 	env: PloyEnv,
 ): Promise<void> {
+	const state = createStateManager(env.STATE);
+
 	// Load workspace first so we know the chatId for response cleanup
 	const workspace = await loadWorkspace(state, userId);
 

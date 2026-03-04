@@ -20,7 +20,7 @@ export function createCommands(
 		async reset(userId: string, _chatId: string): Promise<string> {
 			// eslint-disable-next-line no-console
 			console.debug(TAG, "command: reset", { userId });
-			await deleteWorkspace(state, userId, env);
+			await deleteWorkspace(userId, env);
 			return "Context cleared. Starting fresh.";
 		},
 

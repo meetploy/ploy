@@ -292,7 +292,7 @@ describe("Workspace", () => {
 		await saveWorkspace(state, ws);
 		expect(await loadWorkspace(state, "u1")).not.toBeNull();
 
-		await deleteWorkspace(state, "u1", env);
+		await deleteWorkspace("u1", env);
 		expect(await loadWorkspace(state, "u1")).toBeNull();
 	});
 
@@ -722,7 +722,7 @@ describe("deleteWorkspace with env", () => {
 		expect(fileStorage.files.size).toBe(3);
 
 		// Call deleteWorkspace with env for full cleanup
-		await deleteWorkspace(state, "user1", env);
+		await deleteWorkspace("user1", env);
 
 		// Workspace should be gone
 		expect(await loadWorkspace(state, "user1")).toBeNull();
@@ -738,11 +738,8 @@ describe("deleteWorkspace with env", () => {
 
 	test("handles user with no existing workspace", async () => {
 		const { env } = buildEnvWithMocks();
-		const state = createStateManager(env.STATE);
 
 		// Should not throw when user has no data
-		await expect(
-			deleteWorkspace(state, "nonexistent", env),
-		).resolves.toBeUndefined();
+		await expect(deleteWorkspace("nonexistent", env)).resolves.toBeUndefined();
 	});
 });
