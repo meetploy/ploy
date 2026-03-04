@@ -23,6 +23,9 @@ const WORKFLOW_STALL_TIMEOUT_S =
 	Number(process.env.WORKFLOW_STALL_TIMEOUT_S) || 100 * 60; // 100 minutes
 
 const MAX_ERROR_CAUSE_DEPTH = 10;
+const FETCH_MAX_RETRIES = 4;
+const FETCH_INITIAL_BACKOFF_MS = 1000;
+const RETRIABLE_STATUS_CODES = new Set([502, 503, 504]);
 
 // Formats an error with full stack trace and cause chain for storage
 function formatErrorForStorage(error: unknown): string {
@@ -110,26 +113,86 @@ async function processWorkflowExecution(
 			return;
 		}
 
-		// Call the handler to execute the workflow
+		// Call the handler to execute the workflow with exponential backoff retry
+		// on network errors and transient 5xx responses (1s, 2s, 4s, 8s).
+		// Only 502/503/504 are retried — 500 indicates a real handler error.
 		// Note: We use X-Ploy-Host instead of Host header because Node.js fetch
 		// may not allow setting the Host header directly
-		const response = await fetch(`${HANDLER_URL}/_ploy/workflow/execute`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				"X-Ploy-Workflow-Execute": execution.id,
-				"X-Ploy-Workflow-Name": execution.workflowName,
-				"X-Ploy-Host": execution.deploymentHost,
-			},
-			body: JSON.stringify({ input: execution.input }),
-		});
+		let response: Response | undefined;
 
-		if (!response.ok) {
-			const errorText = await response.text();
-			throw new Error(`Handler returned ${response.status}: ${errorText}`);
+		for (let attempt = 0; attempt < FETCH_MAX_RETRIES; attempt++) {
+			if (isShuttingDown) {
+				throw new Error("Retry aborted: broker is shutting down");
+			}
+
+			try {
+				response = await fetch(
+					`${HANDLER_URL}/_ploy/workflow/execute`,
+					{
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							"X-Ploy-Workflow-Execute": execution.id,
+							"X-Ploy-Workflow-Name": execution.workflowName,
+							"X-Ploy-Host": execution.deploymentHost,
+						},
+						body: JSON.stringify({ input: execution.input }),
+					},
+				);
+			} catch (error) {
+				// Network-level failure (DNS, connection refused, etc.)
+				if (attempt < FETCH_MAX_RETRIES - 1) {
+					const backoffMs =
+						FETCH_INITIAL_BACKOFF_MS * 2 ** attempt;
+					logger.warn("Workflow handler fetch failed, retrying", {
+						executionId: execution.id,
+						attempt: attempt + 1,
+						maxRetries: FETCH_MAX_RETRIES,
+						error:
+							error instanceof Error
+								? error.message
+								: String(error),
+						backoffMs,
+					});
+					await new Promise((resolve) =>
+						setTimeout(resolve, backoffMs),
+					);
+					continue;
+				}
+				throw error;
+			}
+
+			// Only retry transient gateway errors (502/503/504).
+			// 500 indicates a real handler/workflow error — don't retry.
+			if (
+				RETRIABLE_STATUS_CODES.has(response.status) &&
+				attempt < FETCH_MAX_RETRIES - 1
+			) {
+				const backoffMs = FETCH_INITIAL_BACKOFF_MS * 2 ** attempt;
+				logger.warn("Workflow handler returned transient error, retrying", {
+					executionId: execution.id,
+					attempt: attempt + 1,
+					maxRetries: FETCH_MAX_RETRIES,
+					status: response.status,
+					backoffMs,
+				});
+				await new Promise((resolve) =>
+					setTimeout(resolve, backoffMs),
+				);
+				continue;
+			}
+
+			break;
 		}
 
-		const result = await response.json();
+		if (!response!.ok) {
+			const errorText = await response!.text();
+			throw new Error(
+				`Handler returned ${response!.status}: ${errorText}`,
+			);
+		}
+
+		const result = await response!.json();
 		if (!result.success) {
 			throw new Error(result.error || "Workflow execution failed");
 		}
