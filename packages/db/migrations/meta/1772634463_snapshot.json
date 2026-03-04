@@ -1,6 +1,6 @@
 {
-  "id": "a106a076-111c-4b67-8d2b-44487e359779",
-  "prevId": "ac25d666-4ddd-4542-b871-56bcb8cbed6b",
+  "id": "fab3ebe7-37f2-4e09-a44e-313cf5ac0b88",
+  "prevId": "a106a076-111c-4b67-8d2b-44487e359779",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3672,6 +3672,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "log_level": {
+          "name": "log_level",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "ploy_yaml_env": {
           "name": "ploy_yaml_env",
