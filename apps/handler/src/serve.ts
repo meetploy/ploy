@@ -56,6 +56,7 @@ function formatErrorForStorage(error) {
 
 // Queue runtime code bundled as a constant
 const QUEUE_RUNTIME_CODE = `
+var QUEUE_FETCH_TIMEOUT_MS = 10000;
 let __queueDeploymentHost = null;
 export function __setQueueDeploymentHost(host) { __queueDeploymentHost = host; }
 
@@ -73,6 +74,7 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 					payload,
 					delaySeconds: options?.delaySeconds,
 				}),
+				signal: AbortSignal.timeout(QUEUE_FETCH_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -91,6 +93,7 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 					deploymentHost: __queueDeploymentHost,
 					messages,
 				}),
+				signal: AbortSignal.timeout(QUEUE_FETCH_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -103,6 +106,8 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 
 // Workflow runtime code bundled as a constant
 const WORKFLOW_RUNTIME_CODE = `
+var WORKFLOW_API_TIMEOUT_MS = 10000;
+var WORKFLOW_STEP_API_TIMEOUT_MS = 15000;
 let __currentDeploymentHost = null;
 export function __setDeploymentHost(host) { __currentDeploymentHost = host; }
 
@@ -122,6 +127,7 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 					input,
 					deploymentHost: __currentDeploymentHost,
 				}),
+				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -134,6 +140,7 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
+				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -147,6 +154,7 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
+				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -168,6 +176,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex }),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 			if (!startResponse.ok) {
 				throw new Error("Failed to start step: " + await startResponse.text());
@@ -186,6 +195,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({ executionId, stepName, output: result, durationMs, attempt: attempt + 1, maxRetries }),
+						signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 					});
 					return result;
 				} catch (error) {
@@ -200,6 +210,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs, attempt: maxRetries + 1, maxRetries }),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 			throw lastError || new Error("Step execution failed");
 		},
@@ -209,12 +220,14 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1 }),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 			await new Promise(resolve => setTimeout(resolve, durationMs));
 			await fetch(serviceUrl + "workflow/step/complete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, output: { sleptMs: durationMs }, durationMs }),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 		},
 	};
@@ -229,6 +242,7 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, output }),
+			signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 		});
 		return output;
 	} catch (error) {
@@ -244,6 +258,7 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, error: formatErrorForStorage(error) }),
+			signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 		});
 		throw error;
 	}
@@ -251,6 +266,7 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 
 // Auth runtime code - provides auth methods for server-side use
 const AUTH_RUNTIME_CODE = `
+var AUTH_FETCH_TIMEOUT_MS = 10000;
 export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 	async function makeAuthRequest(path, method, body, authToken) {
 		const headers = {
@@ -265,6 +281,7 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 			method,
 			headers,
 			body: body ? JSON.stringify(body) : undefined,
+			signal: AbortSignal.timeout(AUTH_FETCH_TIMEOUT_MS),
 		});
 		const data = await response.json();
 		if (!response.ok) {
@@ -305,6 +322,7 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 
 // Shared retry helper for all broker-backed runtimes (state, cache, fs)
 const BROKER_RETRY_CODE = `
+var BROKER_FETCH_TIMEOUT_MS = 10000;
 export async function fetchWithRetry(url, options, maxRetries) {
 	let lastError;
 	for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -312,7 +330,8 @@ export async function fetchWithRetry(url, options, maxRetries) {
 			await new Promise(r => setTimeout(r, Math.min(100 * Math.pow(2, attempt - 1), 1000)));
 		}
 		try {
-			return await fetch(url, options);
+			var opts = Object.assign({}, options, { signal: AbortSignal.timeout(BROKER_FETCH_TIMEOUT_MS) });
+			return await fetch(url, opts);
 		} catch (error) {
 			lastError = error;
 			if (!error?.overloaded) throw error;
@@ -481,6 +500,7 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 
 // Timer runtime code - provides set/get/delete via broker
 const TIMER_RUNTIME_CODE = `
+var TIMER_FETCH_TIMEOUT_MS = 10000;
 let __timerDeploymentHost = null;
 export function __setTimerDeploymentHost(host) { __timerDeploymentHost = host; }
 
@@ -503,6 +523,7 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ timerId, timerName, organizationId, deploymentHost: __timerDeploymentHost, id, scheduledTime: time, payload, intervalMs }),
+				signal: AbortSignal.timeout(TIMER_FETCH_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -514,6 +535,7 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ timerId, id }),
+				signal: AbortSignal.timeout(TIMER_FETCH_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -527,6 +549,7 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ timerId, id }),
+				signal: AbortSignal.timeout(TIMER_FETCH_TIMEOUT_MS),
 			});
 			if (!response.ok) {
 				const errorText = await response.text();
@@ -576,8 +599,23 @@ export function runWithPloyContext(context, handler) {
 //
 // This module is imported before the user worker module so the overrides are in place
 // before any user code — including module-level side effects — executes.
-const WORKER_CONSOLE_CODE = `
+function buildWorkerConsoleCode(logLevel?: string): string {
+	// Map level names to numeric thresholds for comparison.
+	// Methods at or above the threshold are kept; below are nooped.
+	// debug=0, info=1, log=1, warn=2, error=3
+	// Default threshold when no logLevel is set: 0 (trace) — all logs come through.
+	const levelMap: Record<string, number> = {
+		trace: 0,
+		debug: 1,
+		info: 2,
+		warn: 3,
+		error: 4,
+	};
+	const threshold = logLevel ? (levelMap[logLevel] ?? 0) : 0;
+
+	return `
 const __ployTag = "[__worker__]";
+const __ployThreshold = ${String(threshold)};
 
 // Prefix every non-empty line in a string chunk.
 const __ployPrefixLines = (s) =>
@@ -594,12 +632,14 @@ const __ployError = console.error.bind(console);
 const __ployDebug = console.debug.bind(console);
 const __ployTrace = console.trace.bind(console);
 
-console.log   = (...args) => { __ployInConsole = true; __ployLog(__ployTag,   ...args); __ployInConsole = false; };
-console.info  = (...args) => { __ployInConsole = true; __ployInfo(__ployTag,  ...args); __ployInConsole = false; };
-console.warn  = (...args) => { __ployInConsole = true; __ployWarn(__ployTag,  ...args); __ployInConsole = false; };
+// Level values: trace=0, debug=1, info/log=2, warn=3, error=4 (always on)
+const __ployNoop = () => {};
+console.trace = __ployThreshold <= 0 ? (...args) => { __ployInConsole = true; __ployTrace(__ployTag, ...args); __ployInConsole = false; } : __ployNoop;
+console.debug = __ployThreshold <= 1 ? (...args) => { __ployInConsole = true; __ployDebug(__ployTag, ...args); __ployInConsole = false; } : __ployNoop;
+console.log   = __ployThreshold <= 2 ? (...args) => { __ployInConsole = true; __ployLog(__ployTag,   ...args); __ployInConsole = false; } : __ployNoop;
+console.info  = __ployThreshold <= 2 ? (...args) => { __ployInConsole = true; __ployInfo(__ployTag,  ...args); __ployInConsole = false; } : __ployNoop;
+console.warn  = __ployThreshold <= 3 ? (...args) => { __ployInConsole = true; __ployWarn(__ployTag,  ...args); __ployInConsole = false; } : __ployNoop;
 console.error = (...args) => { __ployInConsole = true; __ployError(__ployTag, ...args); __ployInConsole = false; };
-console.debug = (...args) => { __ployInConsole = true; __ployDebug(__ployTag, ...args); __ployInConsole = false; };
-console.trace = (...args) => { __ployInConsole = true; __ployTrace(__ployTag, ...args); __ployInConsole = false; };
 
 // Intercept direct process.stdout / process.stderr writes.
 if (typeof process !== "undefined") {
@@ -623,6 +663,7 @@ if (typeof addEventListener !== "undefined") {
   });
 }
 `;
+}
 
 interface CachedValue<T> {
 	value: T;
@@ -730,6 +771,8 @@ interface WrapperConfig {
 	handlersKey?: string;
 	/** Environment variables to inject into process.env at module scope */
 	environmentVariables?: Record<string, string>;
+	/** Log level threshold — console calls below this level become noops */
+	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
 
 function generateWrapperCode(config: WrapperConfig): string {
@@ -1342,7 +1385,7 @@ export default {
 			// Always inject worker-console and context-runtime for every worker,
 			// regardless of whether bindings are present (fixes coverage gap for binding-free workers)
 			modules["__ploy_runtime/worker-console.js"] = {
-				js: WORKER_CONSOLE_CODE,
+				js: buildWorkerConsoleCode(deployment.logLevel),
 			};
 			modules["__ploy_runtime/context-runtime.js"] = {
 				js: PLOY_CONTEXT_RUNTIME_CODE,

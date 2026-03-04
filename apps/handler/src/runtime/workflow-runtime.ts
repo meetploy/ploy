@@ -1,6 +1,11 @@
 // Workflow Runtime Module - Gets bundled with user workers
 // This code runs inside the worker context and has access to fetch()
 
+// Timeout for workflow management API calls (trigger, status, cancel) in ms
+const WORKFLOW_API_TIMEOUT_MS = 10_000;
+// Timeout for step-level API calls (start, complete, fail, workflow complete/fail) in ms
+const WORKFLOW_STEP_API_TIMEOUT_MS = 15_000;
+
 export interface WorkflowTriggerResult {
 	success: boolean;
 	executionId?: string;
@@ -85,6 +90,7 @@ export function initializeWorkflow<TInput = unknown>(
 					workflowName,
 					input,
 				}),
+				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
 			});
 
 			if (!response.ok) {
@@ -103,6 +109,7 @@ export function initializeWorkflow<TInput = unknown>(
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
+				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
 			});
 
 			if (!response.ok) {
@@ -121,6 +128,7 @@ export function initializeWorkflow<TInput = unknown>(
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
+				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
 			});
 
 			if (!response.ok) {
@@ -161,6 +169,7 @@ export function createStepContext(
 					stepName,
 					stepIndex: currentStepIndex,
 				}),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 
 			if (!startResponse.ok) {
@@ -197,6 +206,7 @@ export function createStepContext(
 							output: result,
 							durationMs,
 						}),
+						signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 					});
 
 					return result;
@@ -224,6 +234,7 @@ export function createStepContext(
 					),
 					durationMs,
 				}),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 
 			throw lastError ?? new Error("Step execution failed");
@@ -244,6 +255,7 @@ export function createStepContext(
 					stepName,
 					stepIndex: stepIndex - 1,
 				}),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 
 			// Actually sleep
@@ -260,6 +272,7 @@ export function createStepContext(
 					output: { sleptMs: durationMs },
 					durationMs,
 				}),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 		},
 	};
@@ -327,6 +340,7 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, output }),
+			signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 		});
 
 		return output;
@@ -350,6 +364,7 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
 				executionId,
 				error: formatErrorForStorage(error),
 			}),
+			signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 		});
 
 		throw error;

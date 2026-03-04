@@ -351,6 +351,21 @@ async function performDeployment(
 			});
 		}
 
+		// Update log level in database if specified in ploy.yaml
+		if (ployConfig.log_level !== undefined) {
+			await db
+				.update(tables.project)
+				.set({
+					logLevel: ployConfig.log_level,
+				})
+				.where(eq(tables.project.id, projectId));
+
+			logger.info("Updated log level from ploy.yaml", {
+				projectId,
+				logLevel: ployConfig.log_level,
+			});
+		}
+
 		// Persist ploy.yaml env declarations (key-value pairs) to the project
 		await db
 			.update(tables.project)

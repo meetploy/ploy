@@ -65,6 +65,7 @@ const projectSchema = z.object({
 	buildCommand: z.string().nullable(),
 	buildCommandInInstallBase: z.boolean(),
 	ai: z.boolean(),
+	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
 	ployYamlEnv: z.record(z.string(), z.string()).nullable(),
 });
 
