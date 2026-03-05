@@ -359,9 +359,25 @@ export async function executeTool(
 
 		case "schedule_task": {
 			const description = args.description as string;
-			const delayMs = args.delayMs as number;
+			const delayMs = Number(args.delayMs);
+			if (!Number.isFinite(delayMs) || delayMs < 0) {
+				return {
+					output: `Invalid delayMs: "${String(args.delayMs)}". Must be a non-negative number of milliseconds.`,
+					workspace,
+				};
+			}
 			const recurring = (args.recurring as boolean | undefined) ?? false;
-			const intervalMs = args.intervalMs as number | undefined;
+			const intervalMs =
+				args.intervalMs !== undefined ? Number(args.intervalMs) : undefined;
+			if (
+				intervalMs !== undefined &&
+				(!Number.isFinite(intervalMs) || intervalMs <= 0)
+			) {
+				return {
+					output: `Invalid intervalMs: "${String(args.intervalMs)}". Must be a positive number of milliseconds.`,
+					workspace,
+				};
+			}
 			const taskId = `task_${workspace.userId}_${String(Date.now())}`;
 			const scheduledTime = Date.now() + delayMs;
 
