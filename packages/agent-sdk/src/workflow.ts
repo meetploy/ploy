@@ -411,11 +411,24 @@ async function runAgentWorkflow(
 						argKeys: Object.keys(parsedArgs),
 					});
 
-					const { output, workspace: updatedWorkspace } = await executeTool(
-						toolCall.function.name,
-						parsedArgs,
-						buildInternalCtx(),
-					);
+					let output: string;
+					try {
+						const result = await executeTool(
+							toolCall.function.name,
+							parsedArgs,
+							buildInternalCtx(),
+						);
+						output = result.output;
+						currentWorkspace = result.workspace;
+					} catch (error) {
+						// eslint-disable-next-line no-console
+						console.error(TAG, "tool execution threw unexpected error", {
+							userId,
+							tool: toolCall.function.name,
+							error: String(error),
+						});
+						output = `Tool execution failed: ${String(error)}. Please analyze the error and try again.`;
+					}
 
 					// eslint-disable-next-line no-console
 					console.debug(TAG, "tool execution completed", {
@@ -424,8 +437,6 @@ async function runAgentWorkflow(
 						outputLength: output.length,
 						outputPreview: output.slice(0, 200),
 					});
-
-					currentWorkspace = updatedWorkspace;
 
 					results.push({
 						role: "tool",
