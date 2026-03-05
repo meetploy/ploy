@@ -427,7 +427,7 @@ async function runAgentWorkflow(
 							tool: toolCall.function.name,
 							error: String(error),
 						});
-						output = `Tool execution failed: ${String(error)}. Please fix the parameters and try again.`;
+						output = `Tool execution failed: ${String(error)}. Please analyze the error and try again.`;
 					}
 
 					// eslint-disable-next-line no-console
