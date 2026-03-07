@@ -9,6 +9,7 @@ import {
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
+	resolveAgentSDKBindings,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,
 } from "@meetploy/tools";
@@ -68,7 +69,7 @@ export async function readPloyConfigFromDirectory(
 			logger.info("No ploy.yaml found in directory", { projectDir });
 		}
 
-		return config;
+		return resolveAgentSDKBindings(config);
 	} catch (error) {
 		logger.warn("Error reading ploy.yaml from directory", { error });
 		throw error;
