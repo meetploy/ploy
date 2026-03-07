@@ -607,6 +607,35 @@ describe("executeTool", () => {
 		expect(result.output).toContain("Send reminder");
 	});
 
+	test("schedule_task returns validation error when delay overflows date range", async () => {
+		const ctx = createToolContext();
+		const result = await executeTool(
+			"schedule_task",
+			{ description: "Send reminder", delayMs: 9e15 },
+			ctx,
+		);
+		expect(result.output).toContain("Computed scheduled time is out of range");
+	});
+
+	test("update_scheduled_task returns validation error when new delay overflows date range", async () => {
+		const ws = createDefaultWorkspace("u1", "c1", "http");
+		ws.scheduledTasks = {
+			task_1: {
+				id: "task_1",
+				description: "Send reminder",
+				scheduledTime: Date.now() + 60_000,
+				recurring: false,
+			},
+		};
+		const ctx = createToolContext(ws);
+		const result = await executeTool(
+			"update_scheduled_task",
+			{ id: "task_1", delayMs: 9e15 },
+			ctx,
+		);
+		expect(result.output).toContain("Computed scheduled time is out of range");
+	});
+
 	test("custom tool execution", async () => {
 		const customTool: ToolDefinition<{ text: string }> = {
 			name: "echo",
