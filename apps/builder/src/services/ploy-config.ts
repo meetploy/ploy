@@ -69,7 +69,7 @@ export async function readPloyConfigFromDirectory(
 			logger.info("No ploy.yaml found in directory", { projectDir });
 		}
 
-		return resolveAgentSDKBindings(config);
+		return config ? resolveAgentSDKBindings(config) : null;
 	} catch (error) {
 		logger.warn("Error reading ploy.yaml from directory", { error });
 		throw error;
