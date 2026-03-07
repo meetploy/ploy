@@ -300,6 +300,7 @@ export interface Workspace {
 	debugMode: boolean;
 	activeRunId: string | null;
 	queue: QueuedMessage[];
+	scheduledTasks: Record<string, ScheduledTask>;
 }
 
 /**
