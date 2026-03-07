@@ -18,6 +18,16 @@ import type {
 } from "@/types.js";
 
 const TAG = "[@meetploy/agent-sdk]";
+const MIN_VALID_DATE_MS = -8.64e15;
+const MAX_VALID_DATE_MS = 8.64e15;
+
+function isValidDateMs(value: number): boolean {
+	return (
+		Number.isFinite(value) &&
+		value >= MIN_VALID_DATE_MS &&
+		value <= MAX_VALID_DATE_MS
+	);
+}
 
 /**
  * Internal tool executor context.
@@ -474,6 +484,13 @@ export async function executeTool(
 			}
 			const taskId = `task_${workspace.userId}_${String(Date.now())}`;
 			const scheduledTime = Date.now() + delayMs;
+			if (!isValidDateMs(scheduledTime)) {
+				return {
+					output: `Invalid delayMs: "${String(args.delayMs)}". Computed scheduled time is out of range.`,
+					workspace,
+				};
+			}
+			const scheduledTimeIso = new Date(scheduledTime).toISOString();
 
 			// eslint-disable-next-line no-console
 			console.debug(TAG, "schedule_task", {
@@ -482,7 +499,7 @@ export async function executeTool(
 				description,
 				delayMs,
 				recurring,
-				scheduledTime: new Date(scheduledTime).toISOString(),
+				scheduledTime: scheduledTimeIso,
 			});
 
 			const task: ScheduledTask = {
@@ -513,7 +530,7 @@ export async function executeTool(
 				await ctx.hooks.onTaskScheduled(buildHookContext(), task);
 			}
 			return {
-				output: `Scheduled task "${description}" for ${new Date(scheduledTime).toISOString()} (id: ${taskId})`,
+				output: `Scheduled task "${description}" for ${scheduledTimeIso} (id: ${taskId})`,
 				workspace,
 			};
 		}
@@ -615,13 +632,20 @@ export async function executeTool(
 					workspace,
 				};
 			}
+			if (!isValidDateMs(newScheduledTime)) {
+				return {
+					output: `Invalid delayMs: "${String(args.delayMs)}". Computed scheduled time is out of range.`,
+					workspace,
+				};
+			}
+			const newScheduledTimeIso = new Date(newScheduledTime).toISOString();
 
 			// eslint-disable-next-line no-console
 			console.debug(TAG, "update_scheduled_task", {
 				userId: workspace.userId,
 				id,
 				newDescription,
-				newScheduledTime: new Date(newScheduledTime).toISOString(),
+				newScheduledTime: newScheduledTimeIso,
 				newRecurring,
 				newIntervalMs,
 			});
@@ -648,7 +672,7 @@ export async function executeTool(
 			await saveWorkspace(ctx.state, workspace);
 
 			return {
-				output: `Updated task "${id}": "${newDescription}" rescheduled for ${new Date(newScheduledTime).toISOString()}`,
+				output: `Updated task "${id}": "${newDescription}" rescheduled for ${newScheduledTimeIso}`,
 				workspace,
 			};
 		}

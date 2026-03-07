@@ -367,13 +367,16 @@ async function runAgentWorkflow(
 
 		// Execute tool calls
 		const toolCalls = choice.message.tool_calls;
+		const toolNames = toolCalls.map(
+			(tc) => tc.function?.name ?? "unknown_tool",
+		);
 		// eslint-disable-next-line no-console
 		console.debug(
 			TAG,
 			"executing " + String(toolCalls.length) + " tool call(s)",
 			{
 				userId,
-				tools: toolCalls.map((tc) => tc.function.name),
+				tools: toolNames,
 			},
 		);
 
@@ -383,36 +386,54 @@ async function runAgentWorkflow(
 				const results: ChatMessage[] = [];
 
 				for (const toolCall of toolCalls) {
-					let parsedArgs: Record<string, unknown>;
-					try {
-						parsedArgs = JSON.parse(toolCall.function.arguments) as Record<
-							string,
-							unknown
-						>;
-					} catch {
-						// eslint-disable-next-line no-console
-						console.warn(
-							TAG,
-							"failed to parse tool call arguments, using empty object",
-							{
-								userId,
-								tool: toolCall.function.name,
-								rawArgs: toolCall.function.arguments.slice(0, 200),
-							},
-						);
-						parsedArgs = {};
-					}
-
-					// eslint-disable-next-line no-console
-					console.debug(TAG, "executing tool", {
-						userId,
-						tool: toolCall.function.name,
-						toolCallId: toolCall.id,
-						argKeys: Object.keys(parsedArgs),
-					});
-
 					let output: string;
 					try {
+						let parsedArgs: Record<string, unknown>;
+						try {
+							const rawArgs = JSON.parse(
+								toolCall.function.arguments,
+							) as unknown;
+							if (
+								rawArgs === null ||
+								typeof rawArgs !== "object" ||
+								Array.isArray(rawArgs)
+							) {
+								// eslint-disable-next-line no-console
+								console.warn(
+									TAG,
+									"tool call arguments were not an object, using empty object",
+									{
+										userId,
+										tool: toolCall.function.name,
+										rawType: rawArgs === null ? "null" : typeof rawArgs,
+									},
+								);
+								parsedArgs = {};
+							} else {
+								parsedArgs = rawArgs as Record<string, unknown>;
+							}
+						} catch {
+							// eslint-disable-next-line no-console
+							console.warn(
+								TAG,
+								"failed to parse tool call arguments, using empty object",
+								{
+									userId,
+									tool: toolCall.function.name,
+									rawArgs: toolCall.function.arguments.slice(0, 200),
+								},
+							);
+							parsedArgs = {};
+						}
+
+						// eslint-disable-next-line no-console
+						console.debug(TAG, "executing tool", {
+							userId,
+							tool: toolCall.function.name,
+							toolCallId: toolCall.id,
+							argKeys: Object.keys(parsedArgs),
+						});
+
 						const result = await executeTool(
 							toolCall.function.name,
 							parsedArgs,
