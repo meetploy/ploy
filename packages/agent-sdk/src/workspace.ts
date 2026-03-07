@@ -26,6 +26,7 @@ export function createDefaultWorkspace(
 		debugMode: false,
 		activeRunId: null,
 		queue: [],
+		scheduledTasks: {},
 	};
 }
 

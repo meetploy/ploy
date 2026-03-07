@@ -162,6 +162,94 @@ const scheduleTaskTool: OpenAITool = {
 	},
 };
 
+const listScheduledTasksTool: OpenAITool = {
+	type: "function",
+	function: {
+		name: "list_scheduled_tasks",
+		description:
+			"List all scheduled tasks for the current user. Returns task IDs, descriptions, and scheduled times.",
+		parameters: {
+			type: "object",
+			properties: {},
+		},
+	},
+};
+
+const getScheduledTaskTool: OpenAITool = {
+	type: "function",
+	function: {
+		name: "get_scheduled_task",
+		description:
+			"Get the current status and details of a scheduled task by its ID. Returns null if the task has already fired or was deleted.",
+		parameters: {
+			type: "object",
+			properties: {
+				id: {
+					type: "string",
+					description: "The task ID to look up",
+				},
+			},
+			required: ["id"],
+		},
+	},
+};
+
+const updateScheduledTaskTool: OpenAITool = {
+	type: "function",
+	function: {
+		name: "update_scheduled_task",
+		description:
+			"Update a scheduled task: change its description, reschedule it, or modify its recurrence. Provide only the fields you want to change.",
+		parameters: {
+			type: "object",
+			properties: {
+				id: {
+					type: "string",
+					description: "The task ID to update",
+				},
+				description: {
+					type: "string",
+					description:
+						"New task description (what the agent should do when it fires)",
+				},
+				delayMs: {
+					type: "number",
+					description: "Reschedule to this many milliseconds from now",
+				},
+				intervalMs: {
+					type: "number",
+					description:
+						"New recurring interval in ms. Omit to keep existing value",
+				},
+				recurring: {
+					type: "boolean",
+					description: "Set to false to make a recurring task one-shot",
+				},
+			},
+			required: ["id"],
+		},
+	},
+};
+
+const deleteScheduledTaskTool: OpenAITool = {
+	type: "function",
+	function: {
+		name: "delete_scheduled_task",
+		description:
+			"Cancel and delete a scheduled task so it will no longer fire. For recurring tasks, this stops all future executions.",
+		parameters: {
+			type: "object",
+			properties: {
+				id: {
+					type: "string",
+					description: "The task ID to cancel",
+				},
+			},
+			required: ["id"],
+		},
+	},
+};
+
 // ── MCP tools ──
 
 const mcpCallToolTool: OpenAITool = {
@@ -203,7 +291,13 @@ export function buildOpenAITools(
 	}
 
 	if (features.scheduling !== false) {
-		tools.push(scheduleTaskTool);
+		tools.push(
+			scheduleTaskTool,
+			listScheduledTasksTool,
+			getScheduledTaskTool,
+			updateScheduledTaskTool,
+			deleteScheduledTaskTool,
+		);
 	}
 
 	if (features.mcp !== false && mcpServers.length > 0) {
@@ -409,13 +503,180 @@ export async function executeTool(
 				intervalMs: recurring ? intervalMs : undefined,
 			});
 
+			workspace.scheduledTasks = workspace.scheduledTasks ?? {};
+			workspace.scheduledTasks[taskId] = task;
+			await saveWorkspace(ctx.state, workspace);
+
 			if (ctx.hooks?.onTaskScheduled) {
 				// eslint-disable-next-line no-console
 				console.debug(TAG, "calling onTaskScheduled hook", { taskId });
 				await ctx.hooks.onTaskScheduled(buildHookContext(), task);
 			}
 			return {
-				output: `Scheduled task "${description}" for ${new Date(scheduledTime).toISOString()}`,
+				output: `Scheduled task "${description}" for ${new Date(scheduledTime).toISOString()} (id: ${taskId})`,
+				workspace,
+			};
+		}
+
+		case "list_scheduled_tasks": {
+			const tasks = Object.values(workspace.scheduledTasks ?? {});
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "list_scheduled_tasks", {
+				userId: workspace.userId,
+				taskCount: tasks.length,
+			});
+			if (tasks.length === 0) {
+				return { output: "No scheduled tasks.", workspace };
+			}
+			const lines = tasks.map((t) => {
+				const time = new Date(t.scheduledTime).toISOString();
+				const recurrence = t.recurring
+					? ` (recurring every ${String(t.intervalMs)}ms)`
+					: "";
+				return `- ${t.id}: "${t.description}" at ${time}${recurrence}`;
+			});
+			return { output: `Scheduled tasks:\n${lines.join("\n")}`, workspace };
+		}
+
+		case "get_scheduled_task": {
+			const id = args.id as string;
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "get_scheduled_task", {
+				userId: workspace.userId,
+				id,
+			});
+			const entry = await ctx.env.PLOY_AGENT_SCHEDULER.get(id);
+			if (!entry) {
+				return {
+					output: `Task "${id}" not found (may have already fired or been deleted).`,
+					workspace,
+				};
+			}
+			const localTask = (workspace.scheduledTasks ?? {})[id];
+			const taskDescription = localTask?.description ?? "(unknown)";
+			const scheduledAt = new Date(entry.scheduledTime).toISOString();
+			const recurrence = entry.intervalMs
+				? ` (recurring every ${String(entry.intervalMs)}ms)`
+				: "";
+			return {
+				output: `Task "${id}": "${taskDescription}" scheduled for ${scheduledAt}${recurrence}`,
+				workspace,
+			};
+		}
+
+		case "update_scheduled_task": {
+			const id = args.id as string;
+			const localTasks = workspace.scheduledTasks ?? {};
+			const existing = localTasks[id];
+
+			if (!existing) {
+				return {
+					output: `Task "${id}" not found. Use list_scheduled_tasks to see available tasks.`,
+					workspace,
+				};
+			}
+
+			const newDescription =
+				args.description !== undefined
+					? (args.description as string)
+					: existing.description;
+
+			const newRecurring =
+				args.recurring !== undefined
+					? (args.recurring as boolean)
+					: existing.recurring;
+
+			const newIntervalMs =
+				args.intervalMs !== undefined
+					? Number(args.intervalMs)
+					: existing.intervalMs;
+
+			if (
+				newIntervalMs !== undefined &&
+				(!Number.isFinite(newIntervalMs) || newIntervalMs <= 0)
+			) {
+				return {
+					output: `Invalid intervalMs: "${String(args.intervalMs)}". Must be a positive number of milliseconds.`,
+					workspace,
+				};
+			}
+
+			const newScheduledTime =
+				args.delayMs !== undefined
+					? Date.now() + Number(args.delayMs)
+					: existing.scheduledTime;
+
+			if (
+				args.delayMs !== undefined &&
+				(!Number.isFinite(newScheduledTime) || newScheduledTime < 0)
+			) {
+				return {
+					output: `Invalid delayMs: "${String(args.delayMs)}". Must be a non-negative number of milliseconds.`,
+					workspace,
+				};
+			}
+
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "update_scheduled_task", {
+				userId: workspace.userId,
+				id,
+				newDescription,
+				newScheduledTime: new Date(newScheduledTime).toISOString(),
+				newRecurring,
+				newIntervalMs,
+			});
+
+			const updatedTask: ScheduledTask = {
+				id,
+				description: newDescription,
+				scheduledTime: newScheduledTime,
+				recurring: newRecurring,
+				intervalMs: newIntervalMs,
+			};
+
+			await ctx.env.PLOY_AGENT_SCHEDULER.set(id, newScheduledTime, {
+				payload: {
+					userId: workspace.userId,
+					chatId: workspace.chatId,
+					platform: workspace.platform,
+					description: newDescription,
+				},
+				intervalMs: newRecurring ? newIntervalMs : undefined,
+			});
+
+			workspace.scheduledTasks[id] = updatedTask;
+			await saveWorkspace(ctx.state, workspace);
+
+			return {
+				output: `Updated task "${id}": "${newDescription}" rescheduled for ${new Date(newScheduledTime).toISOString()}`,
+				workspace,
+			};
+		}
+
+		case "delete_scheduled_task": {
+			const id = args.id as string;
+			const localTasks = workspace.scheduledTasks ?? {};
+			const existed = id in localTasks;
+
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "delete_scheduled_task", {
+				userId: workspace.userId,
+				id,
+				existed,
+			});
+
+			await ctx.env.PLOY_AGENT_SCHEDULER.delete(id);
+
+			if (existed) {
+				// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+				delete workspace.scheduledTasks[id];
+				await saveWorkspace(ctx.state, workspace);
+			}
+
+			return {
+				output: existed
+					? `Deleted scheduled task "${id}".`
+					: `Task "${id}" was not found locally but delete was sent to the scheduler.`,
 				workspace,
 			};
 		}
@@ -535,7 +796,13 @@ export function listAllToolNames(
 		names.push("artifact_create");
 	}
 	if (features.scheduling !== false) {
-		names.push("schedule_task");
+		names.push(
+			"schedule_task",
+			"list_scheduled_tasks",
+			"get_scheduled_task",
+			"update_scheduled_task",
+			"delete_scheduled_task",
+		);
 	}
 	if (features.mcp !== false && mcpServers.length > 0) {
 		names.push("mcp_call_tool");
