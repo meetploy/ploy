@@ -163,7 +163,46 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
  *
  * Function signature: initializeDB(databaseId: string, organizationId: string, serviceUrl: string)
  */
-export const DB_RUNTIME_CODE_PRODUCTION = `export function initializeDB(databaseId, organizationId, serviceUrl) {
+export const DB_RUNTIME_CODE_PRODUCTION = `const DB_COMPONENT = "db-runtime/production";
+const DB_FETCH_TIMEOUT_MS = Number(
+	(typeof process !== "undefined" && process?.env?.PLOY_DB_FETCH_TIMEOUT_MS) ||
+		"10000",
+);
+
+function isDbTimeoutError(error) {
+	return error?.name === "TimeoutError" || error?.name === "AbortError";
+}
+
+async function dbRequest(serviceUrl, operation, body) {
+	try {
+		return await fetch(serviceUrl, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+			signal: AbortSignal.timeout(DB_FETCH_TIMEOUT_MS),
+		});
+	} catch (error) {
+		if (isDbTimeoutError(error)) {
+			throw new Error(
+				"[" +
+					DB_COMPONENT +
+					"] " +
+					operation +
+					" timed out after " +
+					DB_FETCH_TIMEOUT_MS +
+					"ms while calling " +
+					serviceUrl,
+			);
+		}
+		const message =
+			error instanceof Error ? error.message : String(error ?? "unknown error");
+		throw new Error(
+			"[" + DB_COMPONENT + "] " + operation + " request failed: " + message,
+		);
+	}
+}
+
+export function initializeDB(databaseId, organizationId, serviceUrl) {
 	return {
 		prepare(query) {
 			let boundParams = [];
@@ -175,20 +214,18 @@ export const DB_RUNTIME_CODE_PRODUCTION = `export function initializeDB(database
 					return stmt;
 				},
 				async run() {
-					const response = await fetch(serviceUrl, {
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({
-							databaseId,
-							organizationId,
-							method: "prepare",
-							query,
-							params: boundParams,
-						}),
+					const response = await dbRequest(serviceUrl, "prepare.run", {
+						databaseId,
+						organizationId,
+						method: "prepare",
+						query,
+						params: boundParams,
 					});
 					if (!response.ok) {
 						const errorText = await response.text();
-						throw new Error(\`DB query failed: \${errorText}\`);
+						throw new Error(
+							"[" + DB_COMPONENT + "] DB query failed: " + errorText,
+						);
 					}
 					return await response.json();
 				},
@@ -223,17 +260,15 @@ export const DB_RUNTIME_CODE_PRODUCTION = `export function initializeDB(database
 			return stmt;
 		},
 		async dump() {
-			const response = await fetch(serviceUrl, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					databaseId,
-					organizationId,
-					method: "dump",
-				}),
+			const response = await dbRequest(serviceUrl, "dump", {
+				databaseId,
+				organizationId,
+				method: "dump",
 			});
 			if (!response.ok) {
-				throw new Error(\`DB dump failed: \${response.statusText}\`);
+				throw new Error(
+					"[" + DB_COMPONENT + "] DB dump failed: " + response.statusText,
+				);
 			}
 			return await response.arrayBuffer();
 		},
@@ -245,34 +280,30 @@ export const DB_RUNTIME_CODE_PRODUCTION = `export function initializeDB(database
 					stmts.push(stmtData);
 				}
 			}
-			const response = await fetch(serviceUrl, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					databaseId,
-					organizationId,
-					method: "batch",
-					statements: stmts,
-				}),
+			const response = await dbRequest(serviceUrl, "batch", {
+				databaseId,
+				organizationId,
+				method: "batch",
+				statements: stmts,
 			});
 			if (!response.ok) {
-				throw new Error(\`DB batch failed: \${response.statusText}\`);
+				throw new Error(
+					"[" + DB_COMPONENT + "] DB batch failed: " + response.statusText,
+				);
 			}
 			return await response.json();
 		},
 		async exec(query) {
-			const response = await fetch(serviceUrl, {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					databaseId,
-					organizationId,
-					method: "exec",
-					query,
-				}),
+			const response = await dbRequest(serviceUrl, "exec", {
+				databaseId,
+				organizationId,
+				method: "exec",
+				query,
 			});
 			if (!response.ok) {
-				throw new Error(\`DB exec failed: \${response.statusText}\`);
+				throw new Error(
+					"[" + DB_COMPONENT + "] DB exec failed: " + response.statusText,
+				);
 			}
 			return await response.json();
 		},

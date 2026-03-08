@@ -144,11 +144,38 @@ export function createAgent(config: AgentConfig): AgentExport {
 				url: req.url,
 			});
 
-			// Build agent context from env + config
-			const agent = buildAgentContext(config, env);
+			try {
+				// Build agent context from env + config
+				const agent = buildAgentContext(config, env);
 
-			// Delegate to user's handler
-			return await config.handle(req, env, agent);
+				// Delegate to user's handler
+				return await config.handle(req, env, agent);
+			} catch (err) {
+				const error = err instanceof Error ? err : new Error(String(err));
+				const isTimeoutError =
+					error.name === "TimeoutError" || error.name === "AbortError";
+				// eslint-disable-next-line no-console
+				console.error(TAG, "fetch handler error", {
+					component: "agent-sdk/fetch",
+					method: req.method,
+					url: req.url,
+					errorName: error.name,
+					error: error.message,
+				});
+
+				// Always return a response so webhook providers don't hang/retry forever.
+				return new Response(
+					JSON.stringify({
+						ok: false,
+						error: isTimeoutError ? "timeout" : "internal_error",
+						component: "agent-sdk/fetch",
+					}),
+					{
+						status: 200,
+						headers: { "content-type": "application/json" },
+					},
+				);
+			}
 		},
 
 		// SDK owns timer/alarm handling for scheduled tasks

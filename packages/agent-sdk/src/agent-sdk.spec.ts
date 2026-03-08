@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { createAgent } from "@/create-agent.js";
 import { createStateManager } from "@/state-manager.js";
 import { buildOpenAITools, executeTool, listAllToolNames } from "@/tools.js";
 import {
@@ -697,6 +698,52 @@ describe("listAllToolNames", () => {
 			},
 		]);
 		expect(names).toContain("weather/get_forecast");
+	});
+});
+
+describe("createAgent fetch error handling", () => {
+	function createMockEnv(): PloyEnv {
+		const { binding } = createMockStateBinding();
+		return {
+			PLOY_AI_URL: "http://localhost",
+			PLOY_AI_TOKEN: "test-token",
+			PLOY_AGENT_STATE: binding,
+			PLOY_AGENT_FILES: {
+				put: () => Promise.resolve(),
+				get: () => Promise.resolve(null),
+				delete: () => Promise.resolve(),
+			} as unknown as PloyEnv["PLOY_AGENT_FILES"],
+			PLOY_AGENT_WORKFLOW: {
+				trigger: () => Promise.resolve(),
+			} as unknown as PloyEnv["PLOY_AGENT_WORKFLOW"],
+			PLOY_AGENT_SCHEDULER: {
+				set: () => Promise.resolve(),
+				get: () => Promise.resolve(null),
+				delete: () => Promise.resolve(),
+			} as unknown as PloyEnv["PLOY_AGENT_SCHEDULER"],
+			vars: {},
+		};
+	}
+
+	test("returns a fallback response when custom handle throws", async () => {
+		const agent = createAgent({
+			systemPrompt: "test",
+			handle: async () => {
+				throw new Error("boom");
+			},
+		});
+
+		const req = new Request("http://localhost/telegram-webhook", {
+			method: "POST",
+		});
+		const res = await agent.fetch(req, createMockEnv(), {} as ExecutionContext);
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			ok: false,
+			error: "internal_error",
+			component: "agent-sdk/fetch",
+		});
 	});
 });
 

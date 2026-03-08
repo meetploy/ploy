@@ -5,6 +5,15 @@ import { logger } from "@meetploy/logger";
 
 import { relations } from "./relations.js";
 
+const DB_STATEMENT_TIMEOUT_MS = parseInt(
+	process.env.DB_STATEMENT_TIMEOUT_MS ?? "8000",
+	10,
+);
+const DB_QUERY_TIMEOUT_MS = parseInt(
+	process.env.DB_QUERY_TIMEOUT_MS ?? String(DB_STATEMENT_TIMEOUT_MS + 1000),
+	10,
+);
+
 // Single shared pool for all database connections within this process.
 // Note: each Node process that imports this module gets its own pool instance,
 // so keep max low to avoid exhausting PostgreSQL's connection limit across services.
@@ -16,7 +25,9 @@ export const pool = new Pool({
 	min: parseInt(process.env.DB_POOL_MIN ?? "0", 10), // Minimum idle connections (default 0, connect on demand)
 	idleTimeoutMillis: 30000, // Close idle connections after 30 seconds
 	connectionTimeoutMillis: 10000, // Fail to connect after 10 seconds
-	statement_timeout: 60000, // Kill queries after 60 seconds
+	// Keep statement timeout below client query timeout so PostgreSQL is the first failure source.
+	statement_timeout: DB_STATEMENT_TIMEOUT_MS,
+	query_timeout: DB_QUERY_TIMEOUT_MS,
 	// Keep-alive settings to maintain persistent connections
 	keepAlive: true,
 	keepAliveInitialDelayMillis: 10000, // Send keepalive probes after 10s idle
