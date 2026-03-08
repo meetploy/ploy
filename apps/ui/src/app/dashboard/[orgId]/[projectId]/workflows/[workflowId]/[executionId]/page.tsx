@@ -8,7 +8,9 @@ import { StepTimeline } from "@/app/dashboard/[orgId]/[projectId]/workflows/_com
 import { ExecutionStatusBadge } from "@/components/workflows";
 import { useApi } from "@/lib/fetch-client";
 
-import { formatDuration, GlassContainer } from "@meetploy/storybook";
+import { formatDuration, GlassContainer, Time } from "@meetploy/storybook";
+
+import type { ReactNode } from "react";
 
 function MetricCard({
 	label,
@@ -16,7 +18,7 @@ function MetricCard({
 	subValue,
 }: {
 	label: string;
-	value: string;
+	value: ReactNode;
 	subValue?: string;
 }) {
 	return (
@@ -166,17 +168,21 @@ export default function ExecutionDetailPage() {
 					<MetricCard
 						label="Started"
 						value={
-							execution.startedAt
-								? new Date(execution.startedAt).toLocaleString()
-								: "Not started"
+							execution.startedAt ? (
+								<Time timestamp={execution.startedAt} />
+							) : (
+								"Not started"
+							)
 						}
 					/>
 					<MetricCard
 						label="Completed"
 						value={
-							execution.completedAt
-								? new Date(execution.completedAt).toLocaleString()
-								: "In progress"
+							execution.completedAt ? (
+								<Time timestamp={execution.completedAt} />
+							) : (
+								"In progress"
+							)
 						}
 					/>
 				</div>

@@ -18,6 +18,7 @@ import {
 	Button,
 	Input,
 	Label,
+	Time,
 } from "@meetploy/storybook";
 
 interface PitrRestoreDialogProps {
@@ -215,8 +216,8 @@ export function PitrRestoreDialog({
 								/>
 								{oldestSnapshotDate ? (
 									<p className="text-xs text-muted-foreground">
-										Available range:{" "}
-										{new Date(oldestSnapshotDate).toLocaleString()} - Now
+										Available range: <Time timestamp={oldestSnapshotDate} /> -
+										Now
 									</p>
 								) : (
 									<p className="text-xs text-muted-foreground">
