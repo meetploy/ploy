@@ -2,7 +2,7 @@
 
 import { Clock } from "lucide-react";
 
-import { formatDuration } from "@meetploy/storybook";
+import { formatDuration, Time } from "@meetploy/storybook";
 
 import type React from "react";
 
@@ -117,7 +117,7 @@ export function StepTimeline({ steps }: StepTimelineProps) {
 									</span>
 								</div>
 								<div className="text-xs dark:text-gray-600 text-gray-500">
-									{new Date(step.createdAt).toLocaleString()}
+									<Time timestamp={step.createdAt} />
 								</div>
 
 								{renderStepDetails(step)}
