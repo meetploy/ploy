@@ -83,6 +83,19 @@ export function EnvironmentVariablesSettings({
 			return false;
 		}
 
+		const allowedProjectSettingKeys = ployYamlEnv
+			? Object.values(ployYamlEnv)
+					.filter((value) => value.startsWith("$"))
+					.map((value) => value.slice(1))
+			: [];
+
+		if (!allowedProjectSettingKeys.includes(key)) {
+			toast.error(
+				`Key must be declared as a $VAR reference in ploy.yaml before it can be managed here`,
+			);
+			return false;
+		}
+
 		return true;
 	};
 
@@ -313,13 +326,19 @@ export function EnvironmentVariablesSettings({
 		}
 	};
 
-	const ployYamlEnvKeys = ployYamlEnv ? Object.keys(ployYamlEnv) : [];
+	const allowedProjectSettingKeys = ployYamlEnv
+		? Object.values(ployYamlEnv)
+				.filter((value) => value.startsWith("$"))
+				.map((value) => value.slice(1))
+		: [];
 	const uiVarKeys = variables.map((v) => v.key);
-	const missingInUi = ployYamlEnvKeys.filter(
-		(k) => !uiVarKeys.includes(k) && !k.startsWith("PLOY_"),
+	const missingInUi = allowedProjectSettingKeys.filter(
+		(k) => !uiVarKeys.includes(k),
 	);
 	const notInPloyYaml = variables.filter(
-		(v) => ployYamlEnvKeys.length > 0 && !ployYamlEnvKeys.includes(v.key),
+		(v) =>
+			allowedProjectSettingKeys.length > 0 &&
+			!allowedProjectSettingKeys.includes(v.key),
 	);
 
 	const renderMismatchSummary = () => {
@@ -393,7 +412,7 @@ export function EnvironmentVariablesSettings({
 	};
 
 	const renderVariablesList = () => {
-		if (variables.length === 0 && ployYamlEnvKeys.length === 0) {
+		if (variables.length === 0 && allowedProjectSettingKeys.length === 0) {
 			return (
 				<p className="text-muted-foreground text-sm">
 					No environment variables configured
@@ -404,7 +423,7 @@ export function EnvironmentVariablesSettings({
 		return (
 			<div className="space-y-2">
 				{variables.map((variable) => {
-					const inPloyYaml = ployYamlEnvKeys.includes(variable.key);
+					const inPloyYaml = allowedProjectSettingKeys.includes(variable.key);
 					return (
 						<div
 							key={variable.id}
@@ -490,6 +509,7 @@ export function EnvironmentVariablesSettings({
 				<div className="flex items-center justify-between">
 					<Button
 						size="sm"
+						disabled={allowedProjectSettingKeys.length === 0}
 						onClick={() => {
 							handleOpenDialog();
 						}}

@@ -10,6 +10,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isProjectEnvironmentVariableDeclaredInPloyYaml } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -49,6 +50,19 @@ const updateEnvironmentVariableSchema = z.object({
 	value: z.string().optional(),
 	kind: z.enum(["secret", "plaintext"]).optional(),
 });
+
+function assertProjectEnvironmentVariableIsDeclared(
+	ployYamlEnv: Record<string, string> | null | undefined,
+	key: string,
+): void {
+	if (isProjectEnvironmentVariableDeclaredInPloyYaml(ployYamlEnv, key)) {
+		return;
+	}
+
+	throw new HTTPException(400, {
+		message: `Environment variable "${key}" must be declared as a $VAR reference in ploy.yaml before it can be managed in project settings`,
+	});
+}
 
 const listEnvironmentVariablesRoute = createRoute({
 	method: "get",
@@ -363,6 +377,8 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 		});
 	}
 
+	assertProjectEnvironmentVariableIsDeclared(project.ployYamlEnv, key);
+
 	const [newVariable] = await db
 		.insert(tables.environmentVariable)
 		.values({
@@ -460,6 +476,9 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 			message: "Environment variable not found",
 		});
 	}
+
+	const effectiveKey = key ?? variable.key;
+	assertProjectEnvironmentVariableIsDeclared(project.ployYamlEnv, effectiveKey);
 
 	const updateData: Record<string, unknown> = {};
 	if (key !== undefined) {

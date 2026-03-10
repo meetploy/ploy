@@ -11,6 +11,7 @@ import { logger } from "@meetploy/logger";
 import {
 	constructPloyUrls,
 	MemorySWRCache,
+	resolvePloyYamlEnvironmentVariables,
 	substituteEnvVars,
 } from "@meetploy/shared";
 
@@ -132,30 +133,14 @@ function buildEnvVars(
 	deployment: { commitSha: string; branch: string },
 	customDomain?: string,
 ): Record<string, string> {
-	// Merge ploy.yaml env vars into the environment.
-	// Resolve $VAR references against project settings env vars,
-	// then merge with project settings (project settings take precedence).
-	let mergedEnvVars = rawEnvVars;
-	if (project.ployYamlEnv) {
-		const resolvedPloyEnv: Record<string, string> = {};
-		for (const [key, value] of Object.entries(project.ployYamlEnv)) {
-			if (value.startsWith("$")) {
-				const refName = value.slice(1);
-				const resolved =
-					(refName in rawEnvVars ? rawEnvVars[refName] : undefined) ??
-					process.env[refName];
-				if (resolved !== undefined) {
-					resolvedPloyEnv[key] = resolved;
-				}
-			} else {
-				resolvedPloyEnv[key] = value;
-			}
-		}
-		mergedEnvVars = {
-			...resolvedPloyEnv,
-			...rawEnvVars,
-		};
-	}
+	// Runtime only receives values declared in ploy.yaml.
+	// $VAR entries resolve from project settings or process env; hardcoded
+	// ploy.yaml values remain fixed and undeclared project settings are ignored.
+	const mergedEnvVars = resolvePloyYamlEnvironmentVariables(
+		project.ployYamlEnv,
+		rawEnvVars,
+		process.env,
+	);
 
 	const customDomainSuffix = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 	const ployUrls = constructPloyUrls(
