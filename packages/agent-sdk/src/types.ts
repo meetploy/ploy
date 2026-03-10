@@ -299,6 +299,8 @@ export interface Workspace {
 	mcpServers: McpServer[];
 	debugMode: boolean;
 	activeRunId: string | null;
+	activeRunStartedAt: number | null;
+	activeRunLeaseExpiresAt: number | null;
 	queue: QueuedMessage[];
 	scheduledTasks: Record<string, ScheduledTask>;
 }

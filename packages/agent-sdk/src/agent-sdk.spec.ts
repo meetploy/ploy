@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
 
+import {
+	clearActiveRunLock,
+	createActiveRunLock,
+	hasValidActiveRunLock,
+	isStaleActiveRunLock,
+} from "@/run-lock.js";
 import { createStateManager } from "@/state-manager.js";
 import { buildOpenAITools, executeTool, listAllToolNames } from "@/tools.js";
 import {
@@ -245,6 +251,8 @@ describe("Workspace", () => {
 		expect(ws.mcpServers).toEqual([]);
 		expect(ws.debugMode).toBe(false);
 		expect(ws.activeRunId).toBeNull();
+		expect(ws.activeRunStartedAt).toBeNull();
+		expect(ws.activeRunLeaseExpiresAt).toBeNull();
 		expect(ws.queue).toEqual([]);
 	});
 
@@ -422,6 +430,37 @@ describe("Workspace", () => {
 		expect(block).toContain("name: Alice");
 		expect(block).toContain("apiKey: [SECRET]");
 		expect(block).not.toContain("sk-123");
+	});
+});
+
+describe("Run lock", () => {
+	test("createActiveRunLock sets startedAt and expiry", () => {
+		const lock = createActiveRunLock("run_1", 1000);
+		expect(lock.activeRunId).toBe("run_1");
+		expect(lock.activeRunStartedAt).toBe(1000);
+		expect(lock.activeRunLeaseExpiresAt).toBe(601000);
+	});
+
+	test("hasValidActiveRunLock returns false without lease", () => {
+		const ws = createDefaultWorkspace("u1", "c1", "http");
+		ws.activeRunId = "run_1";
+		expect(hasValidActiveRunLock(ws, 1000)).toBe(false);
+		expect(isStaleActiveRunLock(ws, 1000)).toBe(true);
+	});
+
+	test("hasValidActiveRunLock returns true before expiry", () => {
+		const ws = createDefaultWorkspace("u1", "c1", "http");
+		ws.activeRunId = "run_1";
+		ws.activeRunLeaseExpiresAt = 2000;
+		expect(hasValidActiveRunLock(ws, 1500)).toBe(true);
+		expect(isStaleActiveRunLock(ws, 1500)).toBe(false);
+	});
+
+	test("clearActiveRunLock resets lock fields", () => {
+		const cleared = clearActiveRunLock();
+		expect(cleared.activeRunId).toBeNull();
+		expect(cleared.activeRunStartedAt).toBeNull();
+		expect(cleared.activeRunLeaseExpiresAt).toBeNull();
 	});
 });
 
