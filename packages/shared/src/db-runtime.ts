@@ -163,7 +163,36 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
  *
  * Function signature: initializeDB(databaseId: string, organizationId: string, serviceUrl: string)
  */
-export const DB_RUNTIME_CODE_PRODUCTION = `export function initializeDB(databaseId, organizationId, serviceUrl) {
+export const DB_RUNTIME_CODE_PRODUCTION = `function createServiceUnavailableError(serviceName, error, response) {
+	const message = response
+		? response.status === 503
+			? serviceName + " service is temporarily unavailable"
+			: serviceName + " service request failed"
+		: serviceName + " service is temporarily unavailable";
+	const serviceError = new Error(message);
+	serviceError.name = "PloyServiceUnavailableError";
+	serviceError.status = 503;
+	serviceError.serviceName = serviceName;
+	if (error !== undefined) {
+		serviceError.cause = error;
+	}
+	return serviceError;
+}
+
+async function fetchInternalService(serviceName, serviceUrl, init) {
+	let response;
+	try {
+		response = await fetch(serviceUrl, init);
+	} catch (error) {
+		throw createServiceUnavailableError(serviceName, error);
+	}
+	if (response.status === 503) {
+		throw createServiceUnavailableError(serviceName, undefined, response);
+	}
+	return response;
+}
+
+export function initializeDB(databaseId, organizationId, serviceUrl) {
 	return {
 		prepare(query) {
 			let boundParams = [];
@@ -175,7 +204,7 @@ export const DB_RUNTIME_CODE_PRODUCTION = `export function initializeDB(database
 					return stmt;
 				},
 				async run() {
-					const response = await fetch(serviceUrl, {
+					const response = await fetchInternalService("database", serviceUrl, {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({
@@ -223,7 +252,7 @@ export const DB_RUNTIME_CODE_PRODUCTION = `export function initializeDB(database
 			return stmt;
 		},
 		async dump() {
-			const response = await fetch(serviceUrl, {
+			const response = await fetchInternalService("database", serviceUrl, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -245,7 +274,7 @@ export const DB_RUNTIME_CODE_PRODUCTION = `export function initializeDB(database
 					stmts.push(stmtData);
 				}
 			}
-			const response = await fetch(serviceUrl, {
+			const response = await fetchInternalService("database", serviceUrl, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -261,7 +290,7 @@ export const DB_RUNTIME_CODE_PRODUCTION = `export function initializeDB(database
 			return await response.json();
 		},
 		async exec(query) {
-			const response = await fetch(serviceUrl, {
+			const response = await fetchInternalService("database", serviceUrl, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({

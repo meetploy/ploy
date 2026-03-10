@@ -60,10 +60,42 @@ var QUEUE_FETCH_TIMEOUT_MS = 10000;
 let __queueDeploymentHost = null;
 export function __setQueueDeploymentHost(host) { __queueDeploymentHost = host; }
 
+function createServiceUnavailableError(serviceName, error, response) {
+	const message = response
+		? response.status === 503
+			? serviceName + " service is temporarily unavailable"
+			: serviceName + " service request failed"
+		: serviceName + " service is temporarily unavailable";
+	const serviceError = new Error(message);
+	serviceError.name = "PloyServiceUnavailableError";
+	serviceError.status = 503;
+	serviceError.serviceName = serviceName;
+	if (error !== undefined) {
+		serviceError.cause = error;
+	}
+	return serviceError;
+}
+
+async function fetchInternalService(serviceName, url, init, timeoutMs) {
+	let response;
+	try {
+		response = await fetch(url, {
+			...init,
+			signal: AbortSignal.timeout(timeoutMs),
+		});
+	} catch (error) {
+		throw createServiceUnavailableError(serviceName, error);
+	}
+	if (response.status === 503) {
+		throw createServiceUnavailableError(serviceName, undefined, response);
+	}
+	return response;
+}
+
 export function initializeQueue(queueId, organizationId, sourceProjectId, serviceUrl) {
 	return {
 		async send(payload, options) {
-			const response = await fetch(serviceUrl + "queue/send", {
+			const response = await fetchInternalService("broker", serviceUrl + "queue/send", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -74,8 +106,7 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 					payload,
 					delaySeconds: options?.delaySeconds,
 				}),
-				signal: AbortSignal.timeout(QUEUE_FETCH_TIMEOUT_MS),
-			});
+			}, QUEUE_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				return { success: false, error: "Queue send failed: " + errorText };
@@ -83,7 +114,7 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 			return await response.json();
 		},
 		async sendBatch(messages) {
-			const response = await fetch(serviceUrl + "queue/batch-send", {
+			const response = await fetchInternalService("broker", serviceUrl + "queue/batch-send", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -93,8 +124,7 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 					deploymentHost: __queueDeploymentHost,
 					messages,
 				}),
-				signal: AbortSignal.timeout(QUEUE_FETCH_TIMEOUT_MS),
-			});
+			}, QUEUE_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				return { success: false, error: "Queue batch send failed: " + errorText };
@@ -111,12 +141,44 @@ var WORKFLOW_STEP_API_TIMEOUT_MS = 15000;
 let __currentDeploymentHost = null;
 export function __setDeploymentHost(host) { __currentDeploymentHost = host; }
 
+function createServiceUnavailableError(serviceName, error, response) {
+	const message = response
+		? response.status === 503
+			? serviceName + " service is temporarily unavailable"
+			: serviceName + " service request failed"
+		: serviceName + " service is temporarily unavailable";
+	const serviceError = new Error(message);
+	serviceError.name = "PloyServiceUnavailableError";
+	serviceError.status = 503;
+	serviceError.serviceName = serviceName;
+	if (error !== undefined) {
+		serviceError.cause = error;
+	}
+	return serviceError;
+}
+
+async function fetchInternalService(serviceName, url, init, timeoutMs) {
+	let response;
+	try {
+		response = await fetch(url, {
+			...init,
+			signal: AbortSignal.timeout(timeoutMs),
+		});
+	} catch (error) {
+		throw createServiceUnavailableError(serviceName, error);
+	}
+	if (response.status === 503) {
+		throw createServiceUnavailableError(serviceName, undefined, response);
+	}
+	return response;
+}
+
 ${FORMAT_ERROR_JS}
 
 export function initializeWorkflow(workflowId, workflowName, organizationId, sourceProjectId, serviceUrl) {
 	return {
 		async trigger(input) {
-			const response = await fetch(serviceUrl + "workflow/trigger", {
+			const response = await fetchInternalService("broker", serviceUrl + "workflow/trigger", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -127,8 +189,7 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 					input,
 					deploymentHost: __currentDeploymentHost,
 				}),
-				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
-			});
+			}, WORKFLOW_API_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				return { success: false, error: "Workflow trigger failed: " + errorText };
@@ -136,12 +197,11 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 			return await response.json();
 		},
 		async getExecution(executionId) {
-			const response = await fetch(serviceUrl + "workflow/status", {
+			const response = await fetchInternalService("broker", serviceUrl + "workflow/status", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
-				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
-			});
+			}, WORKFLOW_API_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Workflow status failed: " + errorText);
@@ -150,12 +210,11 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 			return data.execution;
 		},
 		async cancel(executionId) {
-			const response = await fetch(serviceUrl + "workflow/cancel", {
+			const response = await fetchInternalService("broker", serviceUrl + "workflow/cancel", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
-				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
-			});
+			}, WORKFLOW_API_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				return { success: false, error: "Workflow cancel failed: " + errorText };
@@ -172,12 +231,11 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 		async run(stepName, fn, options) {
 			const currentStepIndex = stepIndex++;
 			const maxRetries = options?.retries ?? defaultRetries;
-			const startResponse = await fetch(serviceUrl + "workflow/step/start", {
+			const startResponse = await fetchInternalService("broker", serviceUrl + "workflow/step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex }),
-				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
-			});
+			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 			if (!startResponse.ok) {
 				throw new Error("Failed to start step: " + await startResponse.text());
 			}
@@ -191,12 +249,11 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				try {
 					const result = await fn();
 					const durationMs = Date.now() - startTime;
-					await fetch(serviceUrl + "workflow/step/complete", {
+					await fetchInternalService("broker", serviceUrl + "workflow/step/complete", {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({ executionId, stepName, output: result, durationMs, attempt: attempt + 1, maxRetries }),
-						signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
-					});
+					}, WORKFLOW_STEP_API_TIMEOUT_MS);
 					return result;
 				} catch (error) {
 					lastError = error instanceof Error ? error : new Error(String(error));
@@ -206,29 +263,26 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				}
 			}
 			const durationMs = Date.now() - startTime;
-			await fetch(serviceUrl + "workflow/step/fail", {
+			await fetchInternalService("broker", serviceUrl + "workflow/step/fail", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs, attempt: maxRetries + 1, maxRetries }),
-				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
-			});
+			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 			throw lastError || new Error("Step execution failed");
 		},
 		async sleep(durationMs) {
 			const stepName = "__sleep_" + stepIndex++;
-			await fetch(serviceUrl + "workflow/step/start", {
+			await fetchInternalService("broker", serviceUrl + "workflow/step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1 }),
-				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
-			});
+			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 			await new Promise(resolve => setTimeout(resolve, durationMs));
-			await fetch(serviceUrl + "workflow/step/complete", {
+			await fetchInternalService("broker", serviceUrl + "workflow/step/complete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, output: { sleptMs: durationMs }, durationMs }),
-				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
-			});
+			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 		},
 	};
 }
@@ -238,12 +292,11 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 	const context = { input, env, step };
 	try {
 		const output = await workflowFn(context);
-		await fetch(serviceUrl + "workflow/complete", {
+		await fetchInternalService("broker", serviceUrl + "workflow/complete", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, output }),
-			signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
-		});
+		}, WORKFLOW_STEP_API_TIMEOUT_MS);
 		return output;
 	} catch (error) {
 		if (onError) {
@@ -254,12 +307,11 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 				console.error("[workflow] onError hook threw:", hookErr);
 			}
 		}
-		await fetch(serviceUrl + "workflow/fail", {
+		await fetchInternalService("broker", serviceUrl + "workflow/fail", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, error: formatErrorForStorage(error) }),
-			signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
-		});
+		}, WORKFLOW_STEP_API_TIMEOUT_MS);
 		throw error;
 	}
 }`;
@@ -267,6 +319,38 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 // Auth runtime code - provides auth methods for server-side use
 const AUTH_RUNTIME_CODE = `
 var AUTH_FETCH_TIMEOUT_MS = 10000;
+function createServiceUnavailableError(serviceName, error, response) {
+	const message = response
+		? response.status === 503
+			? serviceName + " service is temporarily unavailable"
+			: serviceName + " service request failed"
+		: serviceName + " service is temporarily unavailable";
+	const serviceError = new Error(message);
+	serviceError.name = "PloyServiceUnavailableError";
+	serviceError.status = 503;
+	serviceError.serviceName = serviceName;
+	if (error !== undefined) {
+		serviceError.cause = error;
+	}
+	return serviceError;
+}
+
+async function fetchInternalService(serviceName, url, init, timeoutMs) {
+	let response;
+	try {
+		response = await fetch(url, {
+			...init,
+			signal: AbortSignal.timeout(timeoutMs),
+		});
+	} catch (error) {
+		throw createServiceUnavailableError(serviceName, error);
+	}
+	if (response.status === 503) {
+		throw createServiceUnavailableError(serviceName, undefined, response);
+	}
+	return response;
+}
+
 export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 	async function makeAuthRequest(path, method, body, authToken) {
 		const headers = {
@@ -277,12 +361,11 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 		if (authToken) {
 			headers["Authorization"] = "Bearer " + authToken;
 		}
-		const response = await fetch(internalUrl + "/auth" + path, {
+		const response = await fetchInternalService("internal", internalUrl + "/auth" + path, {
 			method,
 			headers,
 			body: body ? JSON.stringify(body) : undefined,
-			signal: AbortSignal.timeout(AUTH_FETCH_TIMEOUT_MS),
-		});
+		}, AUTH_FETCH_TIMEOUT_MS);
 		const data = await response.json();
 		if (!response.ok) {
 			const error = new Error(data.message || data.error || "Auth request failed");
@@ -323,6 +406,22 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 // Shared retry helper for all broker-backed runtimes (state, cache, fs)
 const BROKER_RETRY_CODE = `
 var BROKER_FETCH_TIMEOUT_MS = 10000;
+function createServiceUnavailableError(serviceName, error, response) {
+	const message = response
+		? response.status === 503
+			? serviceName + " service is temporarily unavailable"
+			: serviceName + " service request failed"
+		: serviceName + " service is temporarily unavailable";
+	const serviceError = new Error(message);
+	serviceError.name = "PloyServiceUnavailableError";
+	serviceError.status = 503;
+	serviceError.serviceName = serviceName;
+	if (error !== undefined) {
+		serviceError.cause = error;
+	}
+	return serviceError;
+}
+
 export async function fetchWithRetry(url, options, maxRetries) {
 	let lastError;
 	for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -331,13 +430,19 @@ export async function fetchWithRetry(url, options, maxRetries) {
 		}
 		try {
 			var opts = Object.assign({}, options, { signal: AbortSignal.timeout(BROKER_FETCH_TIMEOUT_MS) });
-			return await fetch(url, opts);
+			var response = await fetch(url, opts);
+			if (response.status === 503) {
+				throw createServiceUnavailableError("broker", undefined, response);
+			}
+			return response;
 		} catch (error) {
 			lastError = error;
-			if (!error?.overloaded) throw error;
+			if (error?.name === "PloyServiceUnavailableError") throw error;
+			if (!error?.overloaded) throw createServiceUnavailableError("broker", error);
 		}
 	}
-	throw lastError;
+	if (lastError?.name === "PloyServiceUnavailableError") throw lastError;
+	throw createServiceUnavailableError("broker", lastError);
 }`;
 
 // Cache runtime code - provides get/set/delete via broker
@@ -504,6 +609,38 @@ var TIMER_FETCH_TIMEOUT_MS = 10000;
 let __timerDeploymentHost = null;
 export function __setTimerDeploymentHost(host) { __timerDeploymentHost = host; }
 
+function createServiceUnavailableError(serviceName, error, response) {
+	const message = response
+		? response.status === 503
+			? serviceName + " service is temporarily unavailable"
+			: serviceName + " service request failed"
+		: serviceName + " service is temporarily unavailable";
+	const serviceError = new Error(message);
+	serviceError.name = "PloyServiceUnavailableError";
+	serviceError.status = 503;
+	serviceError.serviceName = serviceName;
+	if (error !== undefined) {
+		serviceError.cause = error;
+	}
+	return serviceError;
+}
+
+async function fetchInternalService(serviceName, url, init, timeoutMs) {
+	let response;
+	try {
+		response = await fetch(url, {
+			...init,
+			signal: AbortSignal.timeout(timeoutMs),
+		});
+	} catch (error) {
+		throw createServiceUnavailableError(serviceName, error);
+	}
+	if (response.status === 503) {
+		throw createServiceUnavailableError(serviceName, undefined, response);
+	}
+	return response;
+}
+
 function __parseTimerOptions(options) {
 	if (options === undefined || options === null) {
 		return { payload: undefined, intervalMs: undefined };
@@ -519,24 +656,22 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 		async set(id, scheduledTime, options) {
 			const time = scheduledTime instanceof Date ? scheduledTime.getTime() : scheduledTime;
 			const { payload, intervalMs } = __parseTimerOptions(options);
-			const response = await fetch(serviceUrl + "timer/set", {
+			const response = await fetchInternalService("broker", serviceUrl + "timer/set", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ timerId, timerName, organizationId, deploymentHost: __timerDeploymentHost, id, scheduledTime: time, payload, intervalMs }),
-				signal: AbortSignal.timeout(TIMER_FETCH_TIMEOUT_MS),
-			});
+			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Timer set failed: " + errorText);
 			}
 		},
 		async get(id) {
-			const response = await fetch(serviceUrl + "timer/get", {
+			const response = await fetchInternalService("broker", serviceUrl + "timer/get", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ timerId, id }),
-				signal: AbortSignal.timeout(TIMER_FETCH_TIMEOUT_MS),
-			});
+			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Timer get failed: " + errorText);
@@ -545,12 +680,11 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 			return result.timer ?? null;
 		},
 		async delete(id) {
-			const response = await fetch(serviceUrl + "timer/delete", {
+			const response = await fetchInternalService("broker", serviceUrl + "timer/delete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ timerId, id }),
-				signal: AbortSignal.timeout(TIMER_FETCH_TIMEOUT_MS),
-			});
+			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Timer delete failed: " + errorText);
@@ -663,6 +797,60 @@ if (typeof addEventListener !== "undefined") {
   });
 }
 `;
+}
+
+function isServiceUnavailableError(
+	error: unknown,
+): error is Error & { status: number; serviceName?: string } {
+	return (
+		error instanceof Error &&
+		error.name === "PloyServiceUnavailableError" &&
+		(error as { status?: unknown }).status === 503
+	);
+}
+
+function createServiceUnavailableError(
+	serviceName: string,
+	error?: unknown,
+): Error & { status: number; serviceName: string } {
+	const serviceError = new Error(
+		`${serviceName} service is temporarily unavailable`,
+		{ cause: error },
+	) as Error & { status: number; serviceName: string };
+	serviceError.name = "PloyServiceUnavailableError";
+	serviceError.status = 503;
+	serviceError.serviceName = serviceName;
+	return serviceError;
+}
+
+function createServiceUnavailableResponse(
+	error: Error & { serviceName?: string },
+	request?: Request,
+): Response {
+	const serviceName = error.serviceName ?? "internal";
+	const message = `${serviceName} service is temporarily unavailable`;
+	const accept = request?.headers.get("Accept") ?? "";
+	const prefersJson =
+		accept.includes("application/json") ||
+		request?.headers.get("X-Requested-With") === "XMLHttpRequest";
+
+	if (prefersJson) {
+		return new Response(
+			JSON.stringify({
+				error: message,
+				service: serviceName,
+			}),
+			{
+				status: 503,
+				headers: { "Content-Type": "application/json" },
+			},
+		);
+	}
+
+	return new Response(message, {
+		status: 503,
+		headers: { "Content-Type": "text/plain; charset=utf-8" },
+	});
 }
 
 interface CachedValue<T> {
@@ -925,6 +1113,9 @@ function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
+				if (isServiceUnavailableError(error)) {
+					return createServiceUnavailableResponse(error, request);
+				}
 				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
@@ -958,6 +1149,9 @@ function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
+				if (isServiceUnavailableError(error)) {
+					return createServiceUnavailableResponse(error, request);
+				}
 				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
@@ -987,6 +1181,9 @@ function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
+				if (isServiceUnavailableError(error)) {
+					return createServiceUnavailableResponse(error, request);
+				}
 				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
@@ -1041,6 +1238,30 @@ ${initializations.join("\n")}
 
 ${FORMAT_ERROR_JS}
 
+function isServiceUnavailableError(error) {
+	return error instanceof Error && error.name === "PloyServiceUnavailableError" && error.status === 503;
+}
+
+function createServiceUnavailableResponse(error, request) {
+	const serviceName = error.serviceName || "internal";
+	const message = serviceName + " service is temporarily unavailable";
+	const accept = request?.headers.get("Accept") || "";
+	const prefersJson = accept.includes("application/json") || request?.headers.get("X-Requested-With") === "XMLHttpRequest";
+	if (prefersJson) {
+		return new Response(JSON.stringify({
+			error: message,
+			service: serviceName,
+		}), {
+			status: 503,
+			headers: { "Content-Type": "application/json" },
+		});
+	}
+	return new Response(message, {
+		status: 503,
+		headers: { "Content-Type": "text/plain; charset=utf-8" },
+	});
+}
+
 export default {
 	async fetch(request, env, ctx) {
 		${setQueueHostCall}
@@ -1068,6 +1289,9 @@ export default {
 						headers: { "Content-Type": "application/json" },
 					});
 				} catch (error) {
+					if (isServiceUnavailableError(error)) {
+						return createServiceUnavailableResponse(error, request);
+					}
 					return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 						status: 500,
 						headers: { "Content-Type": "application/json" },
@@ -1078,9 +1302,16 @@ export default {
 
 		// Wrap with Ploy context for getPloyContext() support in Next.js
 		const ployContext = { env, cf: request.cf, ctx };
-		return await runWithPloyContext(ployContext, async () => {
-			return await userWorkerModule.fetch(request, env, ctx);
-		});
+		try {
+			return await runWithPloyContext(ployContext, async () => {
+				return await userWorkerModule.fetch(request, env, ctx);
+			});
+		} catch (error) {
+			if (isServiceUnavailableError(error)) {
+				return createServiceUnavailableResponse(error, request);
+			}
+			throw error;
+		}
 	}
 };
 `.trim();
@@ -1141,7 +1372,10 @@ export default {
 				hostname: host,
 				error: formattedError,
 			});
-			throw new Error("Failed to resolve deployment", { cause: error });
+			return createServiceUnavailableResponse(
+				createServiceUnavailableError("internal", error),
+				event,
+			);
 		}
 
 		if (!deployment) {
@@ -1168,21 +1402,36 @@ export default {
 
 			// Forward to internal auth service
 			const authPath = pathname.replace("/_ploy/auth", "/auth");
-			const response = await env.internal.fetch(
-				`http://internal${authPath}${url.search}`,
-				{
-					method: event.method,
-					headers: {
-						"Content-Type":
-							event.headers.get("Content-Type") ?? "application/json",
-						Authorization: event.headers.get("Authorization") ?? "",
-						Cookie: event.headers.get("Cookie") ?? "",
-						"X-Ploy-Auth-DB": authBinding.databaseId,
-						"X-Ploy-Auth-Secret": authBinding.jwtSecret,
+			let response: Response;
+			try {
+				response = await env.internal.fetch(
+					`http://internal${authPath}${url.search}`,
+					{
+						method: event.method,
+						headers: {
+							"Content-Type":
+								event.headers.get("Content-Type") ?? "application/json",
+							Authorization: event.headers.get("Authorization") ?? "",
+							Cookie: event.headers.get("Cookie") ?? "",
+							"X-Ploy-Auth-DB": authBinding.databaseId,
+							"X-Ploy-Auth-Secret": authBinding.jwtSecret,
+						},
+						body: event.method !== "GET" ? event.body : undefined,
 					},
-					body: event.method !== "GET" ? event.body : undefined,
-				},
-			);
+				);
+			} catch (error) {
+				return createServiceUnavailableResponse(
+					createServiceUnavailableError("internal", error),
+					event,
+				);
+			}
+
+			if (response.status === 503) {
+				return createServiceUnavailableResponse(
+					createServiceUnavailableError("internal"),
+					event,
+				);
+			}
 
 			// Return the response from auth service
 			return new Response(response.body, {
@@ -1223,11 +1472,18 @@ export default {
 		// Forward to primary region if deployment uses databases and we're not in primary region
 		if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
 			// Forward entire request to primary region
-			return await env.primary.fetch(event.url, {
-				method: event.method,
-				headers: event.headers,
-				body: event.body,
-			});
+			try {
+				return await env.primary.fetch(event.url, {
+					method: event.method,
+					headers: event.headers,
+					body: event.body,
+				});
+			} catch (error) {
+				return createServiceUnavailableResponse(
+					createServiceUnavailableError("primary handler", error),
+					event,
+				);
+			}
 		}
 
 		// For static projects, serve files directly from the assets directory
@@ -1521,6 +1777,13 @@ export default {
 		});
 
 		const defaultEntrypoint = worker.getEntrypoint();
-		return await defaultEntrypoint.fetch(event);
+		try {
+			return await defaultEntrypoint.fetch(event);
+		} catch (error) {
+			if (isServiceUnavailableError(error)) {
+				return createServiceUnavailableResponse(error, event);
+			}
+			throw error;
+		}
 	},
 };
