@@ -164,7 +164,14 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
  * Function signature: initializeDB(databaseId: string, organizationId: string, serviceUrl: string)
  */
 export const DB_RUNTIME_CODE_PRODUCTION = `function createServiceUnavailableError(serviceName, error) {
-	const serviceError = new Error(serviceName + " service is temporarily unavailable");
+	const detail = error instanceof Error
+		? error.message
+		: error !== undefined
+			? String(error)
+			: undefined;
+	const serviceError = new Error(detail
+		? serviceName + " service is temporarily unavailable: " + detail
+		: serviceName + " service is temporarily unavailable");
 	serviceError.name = "PloyServiceUnavailableError";
 	serviceError.status = 503;
 	serviceError.serviceName = serviceName;

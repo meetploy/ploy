@@ -61,8 +61,16 @@ let __queueDeploymentHost = null;
 export function __setQueueDeploymentHost(host) { __queueDeploymentHost = host; }
 
 function createServiceUnavailableError(serviceName, error) {
+	const detail =
+		error instanceof Error
+			? error.message
+			: error !== undefined
+				? String(error)
+				: undefined;
 	const serviceError = new Error(
-		serviceName + " service is temporarily unavailable",
+		detail
+			? serviceName + " service is temporarily unavailable: " + detail
+			: serviceName + " service is temporarily unavailable",
 	);
 	serviceError.name = "PloyServiceUnavailableError";
 	serviceError.status = 503;
@@ -136,8 +144,16 @@ let __currentDeploymentHost = null;
 export function __setDeploymentHost(host) { __currentDeploymentHost = host; }
 
 function createServiceUnavailableError(serviceName, error) {
+	const detail =
+		error instanceof Error
+			? error.message
+			: error !== undefined
+				? String(error)
+				: undefined;
 	const serviceError = new Error(
-		serviceName + " service is temporarily unavailable",
+		detail
+			? serviceName + " service is temporarily unavailable: " + detail
+			: serviceName + " service is temporarily unavailable",
 	);
 	serviceError.name = "PloyServiceUnavailableError";
 	serviceError.status = 503;
@@ -308,8 +324,16 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 const AUTH_RUNTIME_CODE = `
 var AUTH_FETCH_TIMEOUT_MS = 10000;
 function createServiceUnavailableError(serviceName, error) {
+	const detail =
+		error instanceof Error
+			? error.message
+			: error !== undefined
+				? String(error)
+				: undefined;
 	const serviceError = new Error(
-		serviceName + " service is temporarily unavailable",
+		detail
+			? serviceName + " service is temporarily unavailable: " + detail
+			: serviceName + " service is temporarily unavailable",
 	);
 	serviceError.name = "PloyServiceUnavailableError";
 	serviceError.status = 503;
@@ -389,8 +413,16 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 const BROKER_RETRY_CODE = `
 var BROKER_FETCH_TIMEOUT_MS = 10000;
 function createServiceUnavailableError(serviceName, error) {
+	const detail =
+		error instanceof Error
+			? error.message
+			: error !== undefined
+				? String(error)
+				: undefined;
 	const serviceError = new Error(
-		serviceName + " service is temporarily unavailable",
+		detail
+			? serviceName + " service is temporarily unavailable: " + detail
+			: serviceName + " service is temporarily unavailable",
 	);
 	serviceError.name = "PloyServiceUnavailableError";
 	serviceError.status = 503;
@@ -586,8 +618,16 @@ let __timerDeploymentHost = null;
 export function __setTimerDeploymentHost(host) { __timerDeploymentHost = host; }
 
 function createServiceUnavailableError(serviceName, error) {
+	const detail =
+		error instanceof Error
+			? error.message
+			: error !== undefined
+				? String(error)
+				: undefined;
 	const serviceError = new Error(
-		serviceName + " service is temporarily unavailable",
+		detail
+			? serviceName + " service is temporarily unavailable: " + detail
+			: serviceName + " service is temporarily unavailable",
 	);
 	serviceError.name = "PloyServiceUnavailableError";
 	serviceError.status = 503;
@@ -783,8 +823,16 @@ function createServiceUnavailableError(
 	serviceName: string,
 	error?: unknown,
 ): Error & { status: number; serviceName: string } {
+	const detail =
+		error instanceof Error
+			? error.message
+			: error !== undefined
+				? String(error)
+				: undefined;
 	const serviceError = new Error(
-		`${serviceName} service is temporarily unavailable`,
+		detail
+			? `${serviceName} service is temporarily unavailable: ${detail}`
+			: `${serviceName} service is temporarily unavailable`,
 		{ cause: error },
 	) as Error & { status: number; serviceName: string };
 	serviceError.name = "PloyServiceUnavailableError";
@@ -798,7 +846,8 @@ function createServiceUnavailableResponse(
 	request?: Request,
 ): Response {
 	const serviceName = error.serviceName ?? "internal";
-	const message = `${serviceName} service is temporarily unavailable`;
+	const message =
+		error.message || `${serviceName} service is temporarily unavailable`;
 	const accept = request?.headers.get("Accept") ?? "";
 	const prefersJson =
 		accept.includes("application/json") ||
@@ -1214,7 +1263,7 @@ function isServiceUnavailableError(error) {
 
 function createServiceUnavailableResponse(error, request) {
 	const serviceName = error.serviceName || "internal";
-	const message = serviceName + " service is temporarily unavailable";
+	const message = error.message || (serviceName + " service is temporarily unavailable");
 	const accept = request?.headers.get("Accept") || "";
 	const prefersJson = accept.includes("application/json") || request?.headers.get("X-Requested-With") === "XMLHttpRequest";
 	if (prefersJson) {
