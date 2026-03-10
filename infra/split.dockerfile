@@ -255,13 +255,13 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handle
 
 # Handler runtime stage
 FROM runtime AS handler
-RUN apt-get update && apt-get install -y --no-install-recommends dnsutils ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=handler-prep /app/handler-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 EXPOSE 8080
-CMD sh -c 'resolve() { u="${1#http://}"; u="${u#https://}"; h="${u%%:*}"; p="${u##*:}"; ip=$(getent ahostsv4 "$h" 2>/dev/null | head -n1 | awk "{print \$1}"); if [ -z "$ip" ]; then echo "ERROR: failed to resolve $h" >&2; exit 1; fi; echo "$ip:$p"; }; INTERNAL_ADDR=$(resolve "${INTERNAL_URL:-localhost:4003}") && S3_ADDR=$(resolve "${S3_URL:-localhost:9000}") && DB_ADDR=$(resolve "${DB_URL:-localhost:4004}") && PRIMARY_ADDR=$(resolve "${PRIMARY_HANDLER_URL:-localhost:8080}") && BROKER_ADDR=$(resolve "${BROKER_URL:-localhost:4005}") && echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY_ADDR broker=$BROKER_ADDR" && exec node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr "internal=$INTERNAL_ADDR" --external-addr "s3=$S3_ADDR" --external-addr "db=$DB_ADDR" --external-addr "primary=$PRIMARY_ADDR" --external-addr "broker=$BROKER_ADDR"'
+CMD sh -c 'normalize_addr() { u="${1#http://}"; u="${u#https://}"; u="${u%/}"; if [ -z "$u" ]; then echo "ERROR: empty upstream address" >&2; exit 1; fi; echo "$u"; }; INTERNAL_ADDR=$(normalize_addr "${INTERNAL_URL:-localhost:4003}") && S3_ADDR=$(normalize_addr "${S3_URL:-localhost:9000}") && DB_ADDR=$(normalize_addr "${DB_URL:-localhost:4004}") && PRIMARY_ADDR=$(normalize_addr "${PRIMARY_HANDLER_URL:-localhost:8080}") && BROKER_ADDR=$(normalize_addr "${BROKER_URL:-localhost:4005}") && echo "Using: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY_ADDR broker=$BROKER_ADDR" && exec node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr "internal=$INTERNAL_ADDR" --external-addr "s3=$S3_ADDR" --external-addr "db=$DB_ADDR" --external-addr "primary=$PRIMARY_ADDR" --external-addr "broker=$BROKER_ADDR"'
 
 # Internal preparation stage
 FROM internal-builder AS internal-prep
