@@ -60,13 +60,10 @@ var QUEUE_FETCH_TIMEOUT_MS = 10000;
 let __queueDeploymentHost = null;
 export function __setQueueDeploymentHost(host) { __queueDeploymentHost = host; }
 
-function createServiceUnavailableError(serviceName, error, response) {
-	const message = response
-		? response.status === 503
-			? serviceName + " service is temporarily unavailable"
-			: serviceName + " service request failed"
-		: serviceName + " service is temporarily unavailable";
-	const serviceError = new Error(message);
+function createServiceUnavailableError(serviceName, error) {
+	const serviceError = new Error(
+		serviceName + " service is temporarily unavailable",
+	);
 	serviceError.name = "PloyServiceUnavailableError";
 	serviceError.status = 503;
 	serviceError.serviceName = serviceName;
@@ -85,9 +82,6 @@ async function fetchInternalService(serviceName, url, init, timeoutMs) {
 		});
 	} catch (error) {
 		throw createServiceUnavailableError(serviceName, error);
-	}
-	if (response.status === 503) {
-		throw createServiceUnavailableError(serviceName, undefined, response);
 	}
 	return response;
 }
@@ -141,13 +135,10 @@ var WORKFLOW_STEP_API_TIMEOUT_MS = 15000;
 let __currentDeploymentHost = null;
 export function __setDeploymentHost(host) { __currentDeploymentHost = host; }
 
-function createServiceUnavailableError(serviceName, error, response) {
-	const message = response
-		? response.status === 503
-			? serviceName + " service is temporarily unavailable"
-			: serviceName + " service request failed"
-		: serviceName + " service is temporarily unavailable";
-	const serviceError = new Error(message);
+function createServiceUnavailableError(serviceName, error) {
+	const serviceError = new Error(
+		serviceName + " service is temporarily unavailable",
+	);
 	serviceError.name = "PloyServiceUnavailableError";
 	serviceError.status = 503;
 	serviceError.serviceName = serviceName;
@@ -166,9 +157,6 @@ async function fetchInternalService(serviceName, url, init, timeoutMs) {
 		});
 	} catch (error) {
 		throw createServiceUnavailableError(serviceName, error);
-	}
-	if (response.status === 503) {
-		throw createServiceUnavailableError(serviceName, undefined, response);
 	}
 	return response;
 }
@@ -319,13 +307,10 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 // Auth runtime code - provides auth methods for server-side use
 const AUTH_RUNTIME_CODE = `
 var AUTH_FETCH_TIMEOUT_MS = 10000;
-function createServiceUnavailableError(serviceName, error, response) {
-	const message = response
-		? response.status === 503
-			? serviceName + " service is temporarily unavailable"
-			: serviceName + " service request failed"
-		: serviceName + " service is temporarily unavailable";
-	const serviceError = new Error(message);
+function createServiceUnavailableError(serviceName, error) {
+	const serviceError = new Error(
+		serviceName + " service is temporarily unavailable",
+	);
 	serviceError.name = "PloyServiceUnavailableError";
 	serviceError.status = 503;
 	serviceError.serviceName = serviceName;
@@ -344,9 +329,6 @@ async function fetchInternalService(serviceName, url, init, timeoutMs) {
 		});
 	} catch (error) {
 		throw createServiceUnavailableError(serviceName, error);
-	}
-	if (response.status === 503) {
-		throw createServiceUnavailableError(serviceName, undefined, response);
 	}
 	return response;
 }
@@ -406,13 +388,10 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 // Shared retry helper for all broker-backed runtimes (state, cache, fs)
 const BROKER_RETRY_CODE = `
 var BROKER_FETCH_TIMEOUT_MS = 10000;
-function createServiceUnavailableError(serviceName, error, response) {
-	const message = response
-		? response.status === 503
-			? serviceName + " service is temporarily unavailable"
-			: serviceName + " service request failed"
-		: serviceName + " service is temporarily unavailable";
-	const serviceError = new Error(message);
+function createServiceUnavailableError(serviceName, error) {
+	const serviceError = new Error(
+		serviceName + " service is temporarily unavailable",
+	);
 	serviceError.name = "PloyServiceUnavailableError";
 	serviceError.status = 503;
 	serviceError.serviceName = serviceName;
@@ -431,9 +410,6 @@ export async function fetchWithRetry(url, options, maxRetries) {
 		try {
 			var opts = Object.assign({}, options, { signal: AbortSignal.timeout(BROKER_FETCH_TIMEOUT_MS) });
 			var response = await fetch(url, opts);
-			if (response.status === 503) {
-				throw createServiceUnavailableError("broker", undefined, response);
-			}
 			return response;
 		} catch (error) {
 			lastError = error;
@@ -609,13 +585,10 @@ var TIMER_FETCH_TIMEOUT_MS = 10000;
 let __timerDeploymentHost = null;
 export function __setTimerDeploymentHost(host) { __timerDeploymentHost = host; }
 
-function createServiceUnavailableError(serviceName, error, response) {
-	const message = response
-		? response.status === 503
-			? serviceName + " service is temporarily unavailable"
-			: serviceName + " service request failed"
-		: serviceName + " service is temporarily unavailable";
-	const serviceError = new Error(message);
+function createServiceUnavailableError(serviceName, error) {
+	const serviceError = new Error(
+		serviceName + " service is temporarily unavailable",
+	);
 	serviceError.name = "PloyServiceUnavailableError";
 	serviceError.status = 503;
 	serviceError.serviceName = serviceName;
@@ -634,9 +607,6 @@ async function fetchInternalService(serviceName, url, init, timeoutMs) {
 		});
 	} catch (error) {
 		throw createServiceUnavailableError(serviceName, error);
-	}
-	if (response.status === 503) {
-		throw createServiceUnavailableError(serviceName, undefined, response);
 	}
 	return response;
 }
@@ -1422,13 +1392,6 @@ export default {
 			} catch (error) {
 				return createServiceUnavailableResponse(
 					createServiceUnavailableError("internal", error),
-					event,
-				);
-			}
-
-			if (response.status === 503) {
-				return createServiceUnavailableResponse(
-					createServiceUnavailableError("internal"),
 					event,
 				);
 			}

@@ -163,13 +163,8 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
  *
  * Function signature: initializeDB(databaseId: string, organizationId: string, serviceUrl: string)
  */
-export const DB_RUNTIME_CODE_PRODUCTION = `function createServiceUnavailableError(serviceName, error, response) {
-	const message = response
-		? response.status === 503
-			? serviceName + " service is temporarily unavailable"
-			: serviceName + " service request failed"
-		: serviceName + " service is temporarily unavailable";
-	const serviceError = new Error(message);
+export const DB_RUNTIME_CODE_PRODUCTION = `function createServiceUnavailableError(serviceName, error) {
+	const serviceError = new Error(serviceName + " service is temporarily unavailable");
 	serviceError.name = "PloyServiceUnavailableError";
 	serviceError.status = 503;
 	serviceError.serviceName = serviceName;
@@ -185,9 +180,6 @@ async function fetchInternalService(serviceName, serviceUrl, init) {
 		response = await fetch(serviceUrl, init);
 	} catch (error) {
 		throw createServiceUnavailableError(serviceName, error);
-	}
-	if (response.status === 503) {
-		throw createServiceUnavailableError(serviceName, undefined, response);
 	}
 	return response;
 }
