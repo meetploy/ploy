@@ -66,6 +66,28 @@ export interface ResolvedDeployment {
 // Timeout for internal deployment resolution calls (ms)
 const RESOLVE_DEPLOYMENT_TIMEOUT_MS = 5_000;
 
+function createServiceUnavailableError(
+	serviceName: string,
+	error?: unknown,
+): Error & { status: number; serviceName: string } {
+	const detail =
+		error instanceof Error
+			? error.message
+			: error !== undefined
+				? String(error)
+				: undefined;
+	const serviceError = new Error(
+		detail
+			? `${serviceName} service is temporarily unavailable: ${detail}`
+			: `${serviceName} service is temporarily unavailable`,
+		{ cause: error },
+	) as Error & { status: number; serviceName: string };
+	serviceError.name = "PloyServiceUnavailableError";
+	serviceError.status = 503;
+	serviceError.serviceName = serviceName;
+	return serviceError;
+}
+
 export async function resolveDeployment(
 	hostname: string,
 	ployInternalService: {
@@ -77,6 +99,10 @@ export async function resolveDeployment(
 		`http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}`,
 		{ signal: AbortSignal.timeout(RESOLVE_DEPLOYMENT_TIMEOUT_MS) },
 	);
+
+	if (resolveResponse.status === 503) {
+		throw createServiceUnavailableError("internal");
+	}
 
 	if (!resolveResponse.ok) {
 		// eslint-disable-next-line no-console

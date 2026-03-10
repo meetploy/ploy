@@ -9,7 +9,10 @@ import {
 } from "@/load.js";
 import { createToken } from "@/token.js";
 
-import { DB_RUNTIME_CODE_PRODUCTION } from "@meetploy/shared";
+import {
+	DB_RUNTIME_CODE_PRODUCTION,
+	SERVICE_UNAVAILABLE_RUNTIME_CODE,
+} from "@meetploy/shared";
 
 import type {
 	TimerBinding,
@@ -59,40 +62,7 @@ const QUEUE_RUNTIME_CODE = `
 var QUEUE_FETCH_TIMEOUT_MS = 10000;
 let __queueDeploymentHost = null;
 export function __setQueueDeploymentHost(host) { __queueDeploymentHost = host; }
-
-function createServiceUnavailableError(serviceName, error) {
-	const detail =
-		error instanceof Error
-			? error.message
-			: error !== undefined
-				? String(error)
-				: undefined;
-	const serviceError = new Error(
-		detail
-			? serviceName + " service is temporarily unavailable: " + detail
-			: serviceName + " service is temporarily unavailable",
-	);
-	serviceError.name = "PloyServiceUnavailableError";
-	serviceError.status = 503;
-	serviceError.serviceName = serviceName;
-	if (error !== undefined) {
-		serviceError.cause = error;
-	}
-	return serviceError;
-}
-
-async function fetchInternalService(serviceName, url, init, timeoutMs) {
-	let response;
-	try {
-		response = await fetch(url, {
-			...init,
-			signal: AbortSignal.timeout(timeoutMs),
-		});
-	} catch (error) {
-		throw createServiceUnavailableError(serviceName, error);
-	}
-	return response;
-}
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 export function initializeQueue(queueId, organizationId, sourceProjectId, serviceUrl) {
 	return {
@@ -142,40 +112,7 @@ var WORKFLOW_API_TIMEOUT_MS = 10000;
 var WORKFLOW_STEP_API_TIMEOUT_MS = 15000;
 let __currentDeploymentHost = null;
 export function __setDeploymentHost(host) { __currentDeploymentHost = host; }
-
-function createServiceUnavailableError(serviceName, error) {
-	const detail =
-		error instanceof Error
-			? error.message
-			: error !== undefined
-				? String(error)
-				: undefined;
-	const serviceError = new Error(
-		detail
-			? serviceName + " service is temporarily unavailable: " + detail
-			: serviceName + " service is temporarily unavailable",
-	);
-	serviceError.name = "PloyServiceUnavailableError";
-	serviceError.status = 503;
-	serviceError.serviceName = serviceName;
-	if (error !== undefined) {
-		serviceError.cause = error;
-	}
-	return serviceError;
-}
-
-async function fetchInternalService(serviceName, url, init, timeoutMs) {
-	let response;
-	try {
-		response = await fetch(url, {
-			...init,
-			signal: AbortSignal.timeout(timeoutMs),
-		});
-	} catch (error) {
-		throw createServiceUnavailableError(serviceName, error);
-	}
-	return response;
-}
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 ${FORMAT_ERROR_JS}
 
@@ -323,39 +260,7 @@ export async function executeWorkflow(executionId, workflowFn, input, env, servi
 // Auth runtime code - provides auth methods for server-side use
 const AUTH_RUNTIME_CODE = `
 var AUTH_FETCH_TIMEOUT_MS = 10000;
-function createServiceUnavailableError(serviceName, error) {
-	const detail =
-		error instanceof Error
-			? error.message
-			: error !== undefined
-				? String(error)
-				: undefined;
-	const serviceError = new Error(
-		detail
-			? serviceName + " service is temporarily unavailable: " + detail
-			: serviceName + " service is temporarily unavailable",
-	);
-	serviceError.name = "PloyServiceUnavailableError";
-	serviceError.status = 503;
-	serviceError.serviceName = serviceName;
-	if (error !== undefined) {
-		serviceError.cause = error;
-	}
-	return serviceError;
-}
-
-async function fetchInternalService(serviceName, url, init, timeoutMs) {
-	let response;
-	try {
-		response = await fetch(url, {
-			...init,
-			signal: AbortSignal.timeout(timeoutMs),
-		});
-	} catch (error) {
-		throw createServiceUnavailableError(serviceName, error);
-	}
-	return response;
-}
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 	async function makeAuthRequest(path, method, body, authToken) {
@@ -412,26 +317,7 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 // Shared retry helper for all broker-backed runtimes (state, cache, fs)
 const BROKER_RETRY_CODE = `
 var BROKER_FETCH_TIMEOUT_MS = 10000;
-function createServiceUnavailableError(serviceName, error) {
-	const detail =
-		error instanceof Error
-			? error.message
-			: error !== undefined
-				? String(error)
-				: undefined;
-	const serviceError = new Error(
-		detail
-			? serviceName + " service is temporarily unavailable: " + detail
-			: serviceName + " service is temporarily unavailable",
-	);
-	serviceError.name = "PloyServiceUnavailableError";
-	serviceError.status = 503;
-	serviceError.serviceName = serviceName;
-	if (error !== undefined) {
-		serviceError.cause = error;
-	}
-	return serviceError;
-}
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 export async function fetchWithRetry(url, options, maxRetries) {
 	let lastError;
@@ -616,40 +502,7 @@ const TIMER_RUNTIME_CODE = `
 var TIMER_FETCH_TIMEOUT_MS = 10000;
 let __timerDeploymentHost = null;
 export function __setTimerDeploymentHost(host) { __timerDeploymentHost = host; }
-
-function createServiceUnavailableError(serviceName, error) {
-	const detail =
-		error instanceof Error
-			? error.message
-			: error !== undefined
-				? String(error)
-				: undefined;
-	const serviceError = new Error(
-		detail
-			? serviceName + " service is temporarily unavailable: " + detail
-			: serviceName + " service is temporarily unavailable",
-	);
-	serviceError.name = "PloyServiceUnavailableError";
-	serviceError.status = 503;
-	serviceError.serviceName = serviceName;
-	if (error !== undefined) {
-		serviceError.cause = error;
-	}
-	return serviceError;
-}
-
-async function fetchInternalService(serviceName, url, init, timeoutMs) {
-	let response;
-	try {
-		response = await fetch(url, {
-			...init,
-			signal: AbortSignal.timeout(timeoutMs),
-		});
-	} catch (error) {
-		throw createServiceUnavailableError(serviceName, error);
-	}
-	return response;
-}
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 function __parseTimerOptions(options) {
 	if (options === undefined || options === null) {

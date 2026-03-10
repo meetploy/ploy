@@ -15,6 +15,8 @@
  *
  * Function signature: initializeDB(bindingName: string, serviceUrl: string)
  */
+import { SERVICE_UNAVAILABLE_RUNTIME_CODE } from "./service-unavailable-runtime.js";
+
 export const DB_RUNTIME_CODE = `
 interface DBResult {
   results: unknown[];
@@ -163,33 +165,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
  *
  * Function signature: initializeDB(databaseId: string, organizationId: string, serviceUrl: string)
  */
-export const DB_RUNTIME_CODE_PRODUCTION = `function createServiceUnavailableError(serviceName, error) {
-	const detail = error instanceof Error
-		? error.message
-		: error !== undefined
-			? String(error)
-			: undefined;
-	const serviceError = new Error(detail
-		? serviceName + " service is temporarily unavailable: " + detail
-		: serviceName + " service is temporarily unavailable");
-	serviceError.name = "PloyServiceUnavailableError";
-	serviceError.status = 503;
-	serviceError.serviceName = serviceName;
-	if (error !== undefined) {
-		serviceError.cause = error;
-	}
-	return serviceError;
-}
-
-async function fetchInternalService(serviceName, serviceUrl, init) {
-	let response;
-	try {
-		response = await fetch(serviceUrl, init);
-	} catch (error) {
-		throw createServiceUnavailableError(serviceName, error);
-	}
-	return response;
-}
+export const DB_RUNTIME_CODE_PRODUCTION = `${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 export function initializeDB(databaseId, organizationId, serviceUrl) {
 	return {
