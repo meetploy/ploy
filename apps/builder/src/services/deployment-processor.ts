@@ -4,7 +4,6 @@ import { join } from "node:path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
-import { deleteCache } from "@meetploy/cache";
 import {
 	and,
 	BuildLogLevel,
@@ -18,11 +17,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import {
-	getDeploymentResolverCacheKeys,
-	constructPloyUrls,
-	substituteEnvVars,
-} from "@meetploy/shared";
+import { constructPloyUrls, substituteEnvVars } from "@meetploy/shared";
 
 import { initializeAuthSchema } from "./auth-schema.js";
 import { buildProject, cleanupDynamicBuildDirectory } from "./build.js";
@@ -59,54 +54,6 @@ export interface DeploymentJob {
 	commitSha: string;
 	deploymentId: string;
 	commits?: any[];
-}
-
-async function invalidateDeploymentResolverCache(
-	projectId: string,
-	deploymentId: string,
-): Promise<void> {
-	const [project, deployment, customDomains] = await Promise.all([
-		db.query.project.findFirst({
-			where: { id: { eq: projectId } },
-		}),
-		db.query.deployment.findFirst({
-			where: { id: { eq: deploymentId } },
-		}),
-		db.query.customDomain.findMany({
-			where: {
-				projectId: { eq: projectId },
-				verified: true,
-			},
-		}),
-	]);
-
-	if (!project || !deployment) {
-		logger.warn("Skipping deployment resolver cache invalidation", {
-			projectId,
-			deploymentId,
-			reason: "project or deployment not found",
-		});
-		return;
-	}
-
-	const cacheKeys = getDeploymentResolverCacheKeys(
-		project.deploymentUrl,
-		deployment.commitSha,
-		deployment.branch,
-		customDomains.map((customDomain) => customDomain.domain),
-	);
-
-	await Promise.all(
-		cacheKeys.map(async (key) => {
-			await deleteCache(key);
-		}),
-	);
-
-	logger.info("Invalidated deployment resolver cache", {
-		projectId,
-		deploymentId,
-		cacheKeys,
-	});
 }
 
 async function performDeployment(
@@ -689,6 +636,38 @@ async function performDeployment(
 			}
 		}
 
+		const desiredWorkflowBindingNames = new Set(
+			Object.keys(ployConfig.workflow ?? {}),
+		);
+		const existingWorkflowBindings =
+			await db.query.projectWorkflowBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			});
+
+		for (const existingBinding of existingWorkflowBindings) {
+			if (desiredWorkflowBindingNames.has(existingBinding.bindingName)) {
+				continue;
+			}
+
+			await db
+				.delete(tables.projectWorkflowBinding)
+				.where(eq(tables.projectWorkflowBinding.id, existingBinding.id));
+
+			logger.info("Deleted workflow binding removed from ploy.yaml", {
+				projectId,
+				bindingName: existingBinding.bindingName,
+				workflowId: existingBinding.workflowId,
+			});
+
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Deleted workflow binding removed from ploy.yaml: ${existingBinding.bindingName}`,
+			);
+		}
+
 		// Process timer bindings from ploy.yaml
 		if (ployConfig.timer) {
 			addLogEntry(
@@ -1244,8 +1223,6 @@ async function performDeployment(
 			})
 			.where(eq(tables.project.id, projectId));
 	}
-
-	await invalidateDeploymentResolverCache(projectId, deploymentId);
 
 	return {
 		uploadedFiles: uploadResult.uploadedFiles,

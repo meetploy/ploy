@@ -43,14 +43,6 @@ export async function getCache(key: string): Promise<unknown> {
 	}
 }
 
-export async function deleteCache(key: string): Promise<void> {
-	try {
-		await redisClient.del(key);
-	} catch (error) {
-		logger.error("Error deleting cache:", error as Error);
-	}
-}
-
 // Streaming cache data structure
 interface StreamingCacheChunk {
 	data: string;
