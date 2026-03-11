@@ -1,3 +1,4 @@
+import { clearActiveRunLock, createActiveRunLock } from "@/run-lock.js";
 import { createStateManager } from "@/state-manager.js";
 import { buildOpenAITools, executeTool } from "@/tools.js";
 import {
@@ -43,6 +44,13 @@ export function createAgentWorkflow(config: AgentConfig) {
 	return async function agentRun(
 		ctx: WorkflowContext<PloyEnv, AgentRunInput>,
 	): Promise<void> {
+		const state = createStateManager(ctx.env.PLOY_AGENT_STATE);
+		const clearRunLock = async (): Promise<void> => {
+			await updateWorkspace(state, ctx.input.userId, {
+				$set: clearActiveRunLock(),
+			});
+		};
+
 		// eslint-disable-next-line no-console
 		console.debug(TAG, "workflow agentRun started", {
 			userId: ctx.input.userId,
@@ -89,6 +97,18 @@ export function createAgentWorkflow(config: AgentConfig) {
 							: { error: String(hookErr) },
 					);
 				}
+			}
+			try {
+				await clearRunLock();
+			} catch (clearErr) {
+				// eslint-disable-next-line no-console
+				console.error(
+					TAG,
+					"failed to clear active run lock after workflow error",
+					clearErr instanceof Error
+						? { userId: ctx.input.userId, error: clearErr.message }
+						: { userId: ctx.input.userId, error: String(clearErr) },
+				);
 			}
 			throw error;
 		}
@@ -152,6 +172,19 @@ async function runAgentWorkflow(
 		return ws;
 	});
 
+	const activeRunId = workspace.activeRunId ?? `run_${String(Date.now())}`;
+	const activeRunStartedAt = workspace.activeRunStartedAt ?? Date.now();
+	await step.run("refresh_run_lock_initial", async () => {
+		const lock = createActiveRunLock(
+			activeRunId,
+			Date.now(),
+			activeRunStartedAt,
+		);
+		await updateWorkspace(state, userId, {
+			$set: lock,
+		});
+	});
+
 	// Step 2: Build system prompt with memory
 	const systemPrompt = await step.run("build_prompt", async () => {
 		// eslint-disable-next-line no-console
@@ -202,6 +235,16 @@ async function runAgentWorkflow(
 
 	while (stepCount < maxSteps) {
 		stepCount++;
+		await step.run(`refresh_run_lock_${String(stepCount)}`, async () => {
+			const lock = createActiveRunLock(
+				activeRunId,
+				Date.now(),
+				activeRunStartedAt,
+			);
+			await updateWorkspace(state, userId, {
+				$set: lock,
+			});
+		});
 		// eslint-disable-next-line no-console
 		console.debug(
 			TAG,
@@ -329,7 +372,11 @@ async function runAgentWorkflow(
 			});
 
 			await step.run(`save_final_${String(stepCount)}`, async () => {
-				currentWorkspace.activeRunId = null;
+				const clearedLock = clearActiveRunLock();
+				currentWorkspace.activeRunId = clearedLock.activeRunId;
+				currentWorkspace.activeRunStartedAt = clearedLock.activeRunStartedAt;
+				currentWorkspace.activeRunLeaseExpiresAt =
+					clearedLock.activeRunLeaseExpiresAt;
 				await saveWorkspace(state, currentWorkspace);
 				// eslint-disable-next-line no-console
 				console.debug(TAG, "final workspace saved, activeRunId cleared", {
@@ -512,7 +559,7 @@ async function runAgentWorkflow(
 			// Persist activeRunId before triggering so concurrent messages
 			// observe the lock and queue instead of starting a new run.
 			await updateWorkspace(state, userId, {
-				$set: { activeRunId: `run_${String(Date.now())}` },
+				$set: createActiveRunLock(`run_${String(Date.now())}`),
 			});
 
 			try {
@@ -532,7 +579,7 @@ async function runAgentWorkflow(
 				});
 				// Trigger failed — clear the lock but keep the queued message
 				await updateWorkspace(state, userId, {
-					$set: { activeRunId: null },
+					$set: clearActiveRunLock(),
 				});
 				return;
 			}
@@ -547,7 +594,7 @@ async function runAgentWorkflow(
 				userId,
 			});
 			await updateWorkspace(state, userId, {
-				$set: { activeRunId: null },
+				$set: clearActiveRunLock(),
 			});
 		}
 	});
