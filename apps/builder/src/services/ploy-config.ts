@@ -21,9 +21,20 @@ export {
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
+	resolveAgentSDKBindings,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,
 };
+
+export function normalizePloyConfig(config: PloyConfig): PloyConfig;
+export function normalizePloyConfig(
+	config: PloyConfig | null | undefined,
+): PloyConfig | null;
+export function normalizePloyConfig(
+	config: PloyConfig | null | undefined,
+): PloyConfig | null {
+	return config ? resolveAgentSDKBindings(config) : null;
+}
 
 /**
  * Reads ploy.yaml from a local directory.
@@ -48,28 +59,34 @@ export async function readPloyConfigFromDirectory(
 				logger.info("ploy.yaml: defaulting to 'dynamic' kind");
 			}
 
-			logger.info("Successfully read ploy.yaml from directory", { config });
+			const resolvedConfig = normalizePloyConfig(config);
 
-			if (config.db) {
+			logger.info("Successfully read ploy.yaml from directory", {
+				config: resolvedConfig,
+			});
+
+			if (resolvedConfig.db) {
 				logger.info("ploy.yaml: validated database bindings", {
-					bindings: Object.keys(config.db),
+					bindings: Object.keys(resolvedConfig.db),
 				});
 			}
-			if (config.queue) {
+			if (resolvedConfig.queue) {
 				logger.info("ploy.yaml: validated queue bindings", {
-					bindings: Object.keys(config.queue),
+					bindings: Object.keys(resolvedConfig.queue),
 				});
 			}
-			if (config.workflow) {
+			if (resolvedConfig.workflow) {
 				logger.info("ploy.yaml: validated workflow bindings", {
-					bindings: Object.keys(config.workflow),
+					bindings: Object.keys(resolvedConfig.workflow),
 				});
 			}
+
+			return resolvedConfig;
 		} else {
 			logger.info("No ploy.yaml found in directory", { projectDir });
 		}
 
-		return config ? resolveAgentSDKBindings(config) : null;
+		return null;
 	} catch (error) {
 		logger.warn("Error reading ploy.yaml from directory", { error });
 		throw error;

@@ -39,6 +39,7 @@ import {
 	getWorkflowStepTimeout,
 	getWorkflowTimeout,
 	mapKindToProjectKind,
+	normalizePloyConfig,
 } from "./ploy-config.js";
 import { uploadToS3 } from "./upload.js";
 
@@ -232,7 +233,7 @@ async function performDeployment(
 	}
 
 	// Process ploy.yaml config after successful build
-	const ployConfig = buildResult.ployConfig;
+	const ployConfig = normalizePloyConfig(buildResult.ployConfig);
 	let effectiveProjectKind = projectKind;
 
 	logger.info("Extracted ployConfig from build result", {
