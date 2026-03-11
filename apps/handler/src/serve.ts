@@ -387,53 +387,55 @@ export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) 
 const STATE_RUNTIME_CODE = `
 import { fetchWithRetry } from "./broker-retry.js";
 
+function getErrorMessage(error) {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function createStateRequestError(action, endpoint, error) {
+	const message = "State " + action + " failed while calling " + endpoint + ": " + getErrorMessage(error);
+	if (error instanceof Error) {
+		return new Error(message, { cause: error });
+	}
+	return new Error(message);
+}
+
+async function requestState(action, serviceUrl, payload) {
+	const endpoint = serviceUrl + "state/" + action;
+	let response;
+
+	try {
+		response = await fetchWithRetry(endpoint, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(payload),
+		}, 3);
+	} catch (error) {
+		throw createStateRequestError(action, endpoint, error);
+	}
+
+	if (!response.ok) {
+		const errorText = await response.text();
+		throw new Error("State " + action + " failed (status " + response.status + " " + response.statusText + ") from " + endpoint + ": " + (errorText || "empty response body"));
+	}
+
+	return response;
+}
+
 export function initializeState(stateId, stateName, organizationId, serviceUrl) {
 	return {
 		async get(key) {
-			const response = await fetchWithRetry(serviceUrl + "state/get", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ stateId, stateName, organizationId, key }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("State get failed (status " + response.status + "): " + errorText);
-			}
+			const response = await requestState("get", serviceUrl, { stateId, stateName, organizationId, key });
 			const result = await response.json();
 			return result.value ?? null;
 		},
 		async set(key, value) {
-			const response = await fetchWithRetry(serviceUrl + "state/set", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ stateId, stateName, organizationId, key, value }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("State set failed (status " + response.status + "): " + errorText);
-			}
+			await requestState("set", serviceUrl, { stateId, stateName, organizationId, key, value });
 		},
 		async delete(key) {
-			const response = await fetchWithRetry(serviceUrl + "state/delete", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ stateId, stateName, organizationId, key }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("State delete failed (status " + response.status + "): " + errorText);
-			}
+			await requestState("delete", serviceUrl, { stateId, stateName, organizationId, key });
 		},
 		async update(key, update) {
-			const response = await fetchWithRetry(serviceUrl + "state/update", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ stateId, stateName, organizationId, key, update }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("State update failed (status " + response.status + "): " + errorText);
-			}
+			await requestState("update", serviceUrl, { stateId, stateName, organizationId, key, update });
 		},
 	};
 }`;
