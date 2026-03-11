@@ -44,6 +44,13 @@ export function createAgentWorkflow(config: AgentConfig) {
 	return async function agentRun(
 		ctx: WorkflowContext<PloyEnv, AgentRunInput>,
 	): Promise<void> {
+		const state = createStateManager(ctx.env.PLOY_AGENT_STATE);
+		const clearRunLock = async (): Promise<void> => {
+			await updateWorkspace(state, ctx.input.userId, {
+				$set: clearActiveRunLock(),
+			});
+		};
+
 		// eslint-disable-next-line no-console
 		console.debug(TAG, "workflow agentRun started", {
 			userId: ctx.input.userId,
@@ -90,6 +97,18 @@ export function createAgentWorkflow(config: AgentConfig) {
 							: { error: String(hookErr) },
 					);
 				}
+			}
+			try {
+				await clearRunLock();
+			} catch (clearErr) {
+				// eslint-disable-next-line no-console
+				console.error(
+					TAG,
+					"failed to clear active run lock after workflow error",
+					clearErr instanceof Error
+						? { userId: ctx.input.userId, error: clearErr.message }
+						: { userId: ctx.input.userId, error: String(clearErr) },
+				);
 			}
 			throw error;
 		}

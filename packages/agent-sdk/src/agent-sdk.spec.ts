@@ -2,12 +2,14 @@ import { describe, expect, test } from "vitest";
 
 import {
 	clearActiveRunLock,
+	ACTIVE_RUN_LEASE_MS,
 	createActiveRunLock,
 	hasValidActiveRunLock,
 	isStaleActiveRunLock,
 } from "@/run-lock.js";
 import { createStateManager } from "@/state-manager.js";
 import { buildOpenAITools, executeTool, listAllToolNames } from "@/tools.js";
+import { createAgentWorkflow } from "@/workflow.js";
 import {
 	buildMemoryBlock,
 	createDefaultWorkspace,
@@ -30,6 +32,7 @@ import type {
 	FileStorageBinding,
 	FileStorageKey,
 	StateBinding,
+	WorkflowContext,
 } from "@meetploy/types";
 
 // ── Mock StateBinding ──
@@ -438,7 +441,7 @@ describe("Run lock", () => {
 		const lock = createActiveRunLock("run_1", 1000);
 		expect(lock.activeRunId).toBe("run_1");
 		expect(lock.activeRunStartedAt).toBe(1000);
-		expect(lock.activeRunLeaseExpiresAt).toBe(601000);
+		expect(lock.activeRunLeaseExpiresAt).toBe(1000 + ACTIVE_RUN_LEASE_MS);
 	});
 
 	test("hasValidActiveRunLock returns false without lease", () => {
@@ -461,6 +464,59 @@ describe("Run lock", () => {
 		expect(cleared.activeRunId).toBeNull();
 		expect(cleared.activeRunStartedAt).toBeNull();
 		expect(cleared.activeRunLeaseExpiresAt).toBeNull();
+	});
+});
+
+describe("createAgentWorkflow", () => {
+	test("clears the active run lock when the workflow throws", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const initialWorkspace = createDefaultWorkspace("u1", "c1", "http");
+		Object.assign(initialWorkspace, createActiveRunLock("run_1", 1000));
+		await saveWorkspace(state, initialWorkspace);
+
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			hooks: {
+				onRunError: async () => {
+					await Promise.resolve();
+				},
+			},
+		});
+
+		await expect(
+			workflow({
+				env: {
+					PLOY_AGENT_FILES: createMockFileStorage(),
+					PLOY_AGENT_SCHEDULER: {} as PloyEnv["PLOY_AGENT_SCHEDULER"],
+					PLOY_AGENT_STATE: binding,
+					PLOY_AGENT_WORKFLOW: {} as PloyEnv["PLOY_AGENT_WORKFLOW"],
+					PLOY_AI_TOKEN: "token",
+					PLOY_AI_URL: "http://localhost:3000",
+					vars: {},
+				},
+				input: {
+					userId: "u1",
+					chatId: "c1",
+					platform: "http",
+					text: "hello",
+				},
+				step: {
+					run: async () => {
+						throw new Error("workflow failed");
+					},
+				},
+			} as unknown as WorkflowContext<
+				PloyEnv,
+				{ userId: string; chatId: string; platform: string; text: string }
+			>),
+		).rejects.toThrow("workflow failed");
+
+		const workspace = await loadWorkspace(state, "u1");
+		expect(workspace?.activeRunId).toBeNull();
+		expect(workspace?.activeRunStartedAt).toBeNull();
+		expect(workspace?.activeRunLeaseExpiresAt).toBeNull();
 	});
 });
 

@@ -2,7 +2,7 @@ import type { Workspace } from "@/types.js";
 
 export const ACTIVE_RUN_LEASE_MS = 10 * 60 * 1000;
 
-export interface ActiveRunLockFields {
+export interface ActiveRunLockFields extends Record<string, unknown> {
 	activeRunId: string | null;
 	activeRunStartedAt: number | null;
 	activeRunLeaseExpiresAt: number | null;
