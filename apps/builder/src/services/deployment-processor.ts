@@ -243,6 +243,18 @@ async function performDeployment(
 		ployConfigKeys: ployConfig ? Object.keys(ployConfig) : [],
 	});
 
+	if (
+		ployConfig?.agentSDK &&
+		(!ployConfig.workflow?.PLOY_AGENT_WORKFLOW ||
+			!ployConfig.state?.PLOY_AGENT_STATE ||
+			!ployConfig.fs?.PLOY_AGENT_FILES ||
+			!ployConfig.timer?.PLOY_AGENT_SCHEDULER)
+	) {
+		throw new Error(
+			"agentSDK: true was present in ploy.yaml but the internal Agent SDK bindings were not resolved",
+		);
+	}
+
 	if (ployConfig) {
 		const bindingSummary = [
 			ployConfig.db ? `db(${Object.keys(ployConfig.db).join(",")})` : null,
