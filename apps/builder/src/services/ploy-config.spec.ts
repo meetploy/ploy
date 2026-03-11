@@ -36,4 +36,21 @@ main: src/index.ts
 		expect(config?.workflow?.PLOY_AGENT_WORKFLOW).toBe("ploy_agent_run");
 		expect(config?.timer?.PLOY_AGENT_SCHEDULER).toBe("ploy_agent_scheduler");
 	});
+
+	test("canonicalizes legacy agent workflow overrides", async () => {
+		await writeFile(
+			join(testDir, "ploy.yaml"),
+			`kind: worker
+agentSDK: true
+main: src/index.ts
+workflow:
+  PLOY_AGENT_WORKFLOW: agent_run
+`,
+			"utf-8",
+		);
+
+		const config = await readPloyConfigFromDirectory(testDir);
+
+		expect(config?.workflow?.PLOY_AGENT_WORKFLOW).toBe("ploy_agent_run");
+	});
 });

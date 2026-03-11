@@ -1004,7 +1004,10 @@ function generateWrapperCode(config: WrapperConfig): string {
 		const workflowExecutionId = request.headers.get("X-Ploy-Workflow-Execute");
 		const workflowName = request.headers.get("X-Ploy-Workflow-Name");
 		if (workflowExecutionId && workflowName && ${handlerSource}.workflows) {
-			const workflowEntry = ${handlerSource}.workflows[workflowName];
+			const workflowAlias = workflowName === "agent_run" ? "ploy_agent_run" : workflowName;
+			const workflowEntry =
+				${handlerSource}.workflows[workflowName] ??
+				${handlerSource}.workflows[workflowAlias];
 			const workflowFn = workflowEntry?.handler;
 			const onErrorFn = typeof workflowEntry?.onError === "function" ? workflowEntry.onError : undefined;
 			if (typeof workflowFn !== "function") {

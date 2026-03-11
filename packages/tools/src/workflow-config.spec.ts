@@ -4,6 +4,7 @@ import {
 	DEFAULT_RETRIES,
 	getWorkflowRetries,
 	getWorkflowName,
+	resolveAgentSDKBindings,
 	validatePloyConfig,
 	type PloyConfig,
 } from "./ploy-config.js";
@@ -122,5 +123,42 @@ describe("validatePloyConfig workflow retries", () => {
 		expect(binding.timeout).toBe(600);
 		expect(binding.step_timeout).toBe(120);
 		expect(binding.retries).toBe(5);
+	});
+});
+
+describe("resolveAgentSDKBindings", () => {
+	test("canonicalizes legacy agent workflow names", () => {
+		const resolved = resolveAgentSDKBindings({
+			kind: "worker",
+			agentSDK: true,
+			workflow: {
+				PLOY_AGENT_WORKFLOW: "agent_run",
+			},
+		});
+
+		expect(resolved.workflow?.PLOY_AGENT_WORKFLOW).toBe("ploy_agent_run");
+	});
+
+	test("migrates AGENT_WORKFLOW options onto PLOY_AGENT_WORKFLOW", () => {
+		const resolved = resolveAgentSDKBindings({
+			kind: "worker",
+			agentSDK: true,
+			workflow: {
+				AGENT_WORKFLOW: {
+					name: "agent_run",
+					timeout: 123,
+					step_timeout: 45,
+					retries: 6,
+				},
+			},
+		});
+
+		expect(resolved.workflow?.AGENT_WORKFLOW).toBeUndefined();
+		expect(resolved.workflow?.PLOY_AGENT_WORKFLOW).toEqual({
+			name: "ploy_agent_run",
+			timeout: 123,
+			step_timeout: 45,
+			retries: 6,
+		});
 	});
 });

@@ -225,8 +225,12 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 		});
 
 		const { env } = getPloyContext();
+		const workflowAlias =
+			workflowName === "agent_run" ? "ploy_agent_run" : workflowName;
+		const workflowEntry =
+			handlers.workflows[workflowName] ?? handlers.workflows[workflowAlias];
 
-		if (!(workflowName in handlers.workflows)) {
+		if (!workflowEntry) {
 			const errorMessage = `Unknown workflow: ${workflowName}`;
 			await fetch(`${apiUrl}/workflow/fail`, {
 				method: "POST",
@@ -357,7 +361,6 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			},
 		};
 
-		const workflowEntry = handlers.workflows[workflowName];
 		const workflowFn = workflowEntry?.handler;
 		if (typeof workflowFn !== "function") {
 			throw new Error(`Invalid workflow definition for: ${workflowName}`);
@@ -381,8 +384,11 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 		console.error("[Ploy Handler] Workflow error:", error);
 
 		// Call onError hook if defined
-		if (workflowName && workflowName in handlers.workflows) {
-			const catchEntry = handlers.workflows[workflowName];
+		if (workflowName) {
+			const workflowAlias =
+				workflowName === "agent_run" ? "ploy_agent_run" : workflowName;
+			const catchEntry =
+				handlers.workflows[workflowName] ?? handlers.workflows[workflowAlias];
 			const catchOnError = catchEntry?.onError;
 			if (catchOnError) {
 				try {

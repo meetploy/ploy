@@ -50,6 +50,8 @@ export interface WorkflowBindingConfig {
 /** A workflow binding value: either a simple name or a config object. */
 export type WorkflowBindingValue = string | WorkflowBindingConfig;
 
+const PLOY_AGENT_WORKFLOW_NAME = "ploy_agent_run";
+
 /**
  * Returns the resource name for a workflow binding value.
  */
@@ -85,6 +87,19 @@ export function getWorkflowRetries(
 	value: WorkflowBindingValue,
 ): number | undefined {
 	return typeof value === "string" ? undefined : value.retries;
+}
+
+function normalizeAgentSDKWorkflowBinding(
+	value?: WorkflowBindingValue,
+): WorkflowBindingValue {
+	if (!value || typeof value === "string") {
+		return PLOY_AGENT_WORKFLOW_NAME;
+	}
+
+	return {
+		...value,
+		name: PLOY_AGENT_WORKFLOW_NAME,
+	};
 }
 
 export type PloyLogLevel = "trace" | "debug" | "info" | "warn" | "error";
@@ -666,6 +681,8 @@ export function resolveAgentSDKBindings(config: PloyConfig): PloyConfig {
 	}
 
 	const resolved = { ...config };
+	const workflowBinding =
+		config.workflow?.PLOY_AGENT_WORKFLOW ?? config.workflow?.AGENT_WORKFLOW;
 
 	// ai is always required for the agent SDK
 	resolved.ai = true;
@@ -678,9 +695,10 @@ export function resolveAgentSDKBindings(config: PloyConfig): PloyConfig {
 
 	// workflow: PLOY_AGENT_WORKFLOW = ploy_agent_run
 	resolved.workflow = {
-		PLOY_AGENT_WORKFLOW: "ploy_agent_run" as WorkflowBindingValue,
 		...config.workflow,
+		PLOY_AGENT_WORKFLOW: normalizeAgentSDKWorkflowBinding(workflowBinding),
 	};
+	delete resolved.workflow.AGENT_WORKFLOW;
 
 	// timer: PLOY_AGENT_SCHEDULER = ploy_agent_scheduler
 	resolved.timer = {

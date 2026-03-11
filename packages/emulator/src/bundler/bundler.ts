@@ -172,12 +172,15 @@ function generateWrapperCode(
   if (request.headers.get("X-Ploy-Workflow-Execution") === "true") {
     const workflowName = request.headers.get("X-Ploy-Workflow-Name");
     const executionId = request.headers.get("X-Ploy-Execution-Id");
+    const workflowAlias = workflowName === "agent_run" ? "ploy_agent_run" : workflowName;
+    const workflowEntry = workflowName && userWorker.workflows
+      ? (userWorker.workflows[workflowName] ?? userWorker.workflows[workflowAlias])
+      : undefined;
 
-    if (workflowName && executionId && userWorker.workflows && userWorker.workflows[workflowName]) {
+    if (workflowName && executionId && workflowEntry) {
       const input = await request.json();
       const __workflowRetries = ${workflowRetriesMap};
-      const defaultRetries = __workflowRetries[workflowName] ?? ${DEFAULT_RETRIES};
-      const workflowEntry = userWorker.workflows[workflowName];
+      const defaultRetries = __workflowRetries[workflowAlias] ?? __workflowRetries[workflowName] ?? ${DEFAULT_RETRIES};
       const workflowFn = workflowEntry?.handler;
       const onErrorFn = typeof workflowEntry?.onError === "function" ? workflowEntry.onError : undefined;
       if (typeof workflowFn !== "function") {
