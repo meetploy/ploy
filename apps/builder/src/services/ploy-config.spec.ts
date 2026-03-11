@@ -37,7 +37,7 @@ main: src/index.ts
 		expect(config?.timer?.PLOY_AGENT_SCHEDULER).toBe("ploy_agent_scheduler");
 	});
 
-	test("canonicalizes legacy agent workflow overrides", async () => {
+	test("rejects user-defined reserved PLOY bindings", async () => {
 		await writeFile(
 			join(testDir, "ploy.yaml"),
 			`kind: worker
@@ -49,8 +49,8 @@ workflow:
 			"utf-8",
 		);
 
-		const config = await readPloyConfigFromDirectory(testDir);
-
-		expect(config?.workflow?.PLOY_AGENT_WORKFLOW).toBe("ploy_agent_run");
+		await expect(readPloyConfigFromDirectory(testDir)).rejects.toThrow(
+			"Bindings starting with 'PLOY_' are managed by Ploy",
+		);
 	});
 });

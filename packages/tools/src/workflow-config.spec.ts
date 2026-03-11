@@ -4,7 +4,6 @@ import {
 	DEFAULT_RETRIES,
 	getWorkflowRetries,
 	getWorkflowName,
-	resolveAgentSDKBindings,
 	validatePloyConfig,
 	type PloyConfig,
 } from "./ploy-config.js";
@@ -126,39 +125,26 @@ describe("validatePloyConfig workflow retries", () => {
 	});
 });
 
-describe("resolveAgentSDKBindings", () => {
-	test("canonicalizes legacy agent workflow names", () => {
-		const resolved = resolveAgentSDKBindings({
-			kind: "worker",
-			agentSDK: true,
-			workflow: {
-				PLOY_AGENT_WORKFLOW: "agent_run",
-			},
-		});
-
-		expect(resolved.workflow?.PLOY_AGENT_WORKFLOW).toBe("ploy_agent_run");
+describe("reserved PLOY_* bindings", () => {
+	test("rejects reserved workflow bindings", () => {
+		expect(() =>
+			validatePloyConfig({
+				kind: "worker",
+				workflow: {
+					PLOY_AGENT_WORKFLOW: "agent_run",
+				},
+			}),
+		).toThrow("Bindings starting with 'PLOY_' are managed by Ploy");
 	});
 
-	test("migrates AGENT_WORKFLOW options onto PLOY_AGENT_WORKFLOW", () => {
-		const resolved = resolveAgentSDKBindings({
-			kind: "worker",
-			agentSDK: true,
-			workflow: {
-				AGENT_WORKFLOW: {
-					name: "agent_run",
-					timeout: 123,
-					step_timeout: 45,
-					retries: 6,
+	test("rejects reserved state bindings", () => {
+		expect(() =>
+			validatePloyConfig({
+				kind: "worker",
+				state: {
+					PLOY_AGENT_STATE: "default",
 				},
-			},
-		});
-
-		expect(resolved.workflow?.AGENT_WORKFLOW).toBeUndefined();
-		expect(resolved.workflow?.PLOY_AGENT_WORKFLOW).toEqual({
-			name: "ploy_agent_run",
-			timeout: 123,
-			step_timeout: 45,
-			retries: 6,
-		});
+			}),
+		).toThrow("Bindings starting with 'PLOY_' are managed by Ploy");
 	});
 });

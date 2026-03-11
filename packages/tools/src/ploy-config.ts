@@ -50,8 +50,6 @@ export interface WorkflowBindingConfig {
 /** A workflow binding value: either a simple name or a config object. */
 export type WorkflowBindingValue = string | WorkflowBindingConfig;
 
-const PLOY_AGENT_WORKFLOW_NAME = "ploy_agent_run";
-
 /**
  * Returns the resource name for a workflow binding value.
  */
@@ -87,19 +85,6 @@ export function getWorkflowRetries(
 	value: WorkflowBindingValue,
 ): number | undefined {
 	return typeof value === "string" ? undefined : value.retries;
-}
-
-function normalizeAgentSDKWorkflowBinding(
-	value?: WorkflowBindingValue,
-): WorkflowBindingValue {
-	if (!value || typeof value === "string") {
-		return PLOY_AGENT_WORKFLOW_NAME;
-	}
-
-	return {
-		...value,
-		name: PLOY_AGENT_WORKFLOW_NAME,
-	};
 }
 
 export type PloyLogLevel = "trace" | "debug" | "info" | "warn" | "error";
@@ -183,6 +168,21 @@ export interface PloyConfigValidationOptions {
 const BINDING_NAME_REGEX = /^[A-Z][A-Z0-9_]*$/;
 const RESOURCE_NAME_REGEX = /^[a-z][a-z0-9_]*$/;
 
+function validateReservedBindingName(
+	bindingName: string,
+	bindingType: string,
+	configFile: string,
+): void {
+	if (!bindingName.startsWith("PLOY_")) {
+		return;
+	}
+
+	throw new Error(
+		`Reserved ${bindingType} binding name '${bindingName}' in ${configFile}. ` +
+			`Bindings starting with 'PLOY_' are managed by Ploy and cannot be defined in ploy.yaml.`,
+	);
+}
+
 /**
  * Validates binding names and resource names in the config.
  */
@@ -202,6 +202,7 @@ function validateBindings(
 					`Binding names must be uppercase with underscores (e.g., DB, USERS_DB)`,
 			);
 		}
+		validateReservedBindingName(bindingName, bindingType, configFile);
 
 		if (typeof resourceName !== "string") {
 			throw new Error(
@@ -242,6 +243,7 @@ function validateCronBindings(
 					`Binding names must be uppercase with underscores (e.g., HOURLY_CLEANUP, DAILY_REPORT)`,
 			);
 		}
+		validateReservedBindingName(bindingName, "cron", configFile);
 
 		if (typeof cronExpression !== "string") {
 			throw new Error(
@@ -277,6 +279,7 @@ function validateWorkflowBindings(
 					`Binding names must be uppercase with underscores (e.g., ORDER_FLOW)`,
 			);
 		}
+		validateReservedBindingName(bindingName, "workflow", configFile);
 
 		if (typeof value === "string") {
 			if (!RESOURCE_NAME_REGEX.test(value)) {
@@ -681,8 +684,6 @@ export function resolveAgentSDKBindings(config: PloyConfig): PloyConfig {
 	}
 
 	const resolved = { ...config };
-	const workflowBinding =
-		config.workflow?.PLOY_AGENT_WORKFLOW ?? config.workflow?.AGENT_WORKFLOW;
 
 	// ai is always required for the agent SDK
 	resolved.ai = true;
@@ -695,10 +696,9 @@ export function resolveAgentSDKBindings(config: PloyConfig): PloyConfig {
 
 	// workflow: PLOY_AGENT_WORKFLOW = ploy_agent_run
 	resolved.workflow = {
+		PLOY_AGENT_WORKFLOW: "ploy_agent_run" as WorkflowBindingValue,
 		...config.workflow,
-		PLOY_AGENT_WORKFLOW: normalizeAgentSDKWorkflowBinding(workflowBinding),
 	};
-	delete resolved.workflow.AGENT_WORKFLOW;
 
 	// timer: PLOY_AGENT_SCHEDULER = ploy_agent_scheduler
 	resolved.timer = {
