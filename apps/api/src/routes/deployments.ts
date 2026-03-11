@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { getTimeThreshold } from "@/lib/time.js";
 
+import { deleteCache } from "@meetploy/cache";
 import {
 	and,
 	asc,
@@ -17,6 +18,7 @@ import {
 } from "@meetploy/db";
 import {
 	formatUnifiedLogMessage,
+	getDeploymentResolverCacheKeys,
 	getMaxBranchLength,
 	sanitizeBranchForUrl,
 } from "@meetploy/shared";
@@ -24,6 +26,33 @@ import {
 import type { ServerTypes } from "@/vars.js";
 
 export const deployments = new OpenAPIHono<ServerTypes>();
+
+async function invalidateDeploymentResolverCacheForRollback(
+	projectId: string,
+	baseDeploymentUrl: string,
+	commitSha: string,
+	branch: string,
+): Promise<void> {
+	const customDomains = await db.query.customDomain.findMany({
+		where: {
+			projectId: { eq: projectId },
+			verified: true,
+		},
+	});
+
+	const cacheKeys = getDeploymentResolverCacheKeys(
+		baseDeploymentUrl,
+		commitSha,
+		branch,
+		customDomains.map((customDomain) => customDomain.domain),
+	);
+
+	await Promise.all(
+		cacheKeys.map(async (key) => {
+			await deleteCache(key);
+		}),
+	);
+}
 
 // Zod schemas
 const deploymentStatusSchema = z.enum([
@@ -780,6 +809,13 @@ deployments.openapi(rollbackDeploymentRoute, async (c) => {
 			latestDeploymentId: deploymentId,
 		})
 		.where(eq(tables.project.id, deployment.projectId));
+
+	await invalidateDeploymentResolverCacheForRollback(
+		deployment.projectId,
+		deployment.project.deploymentUrl,
+		deployment.commitSha,
+		deployment.branch,
+	);
 
 	return c.json({
 		success: true,
