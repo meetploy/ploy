@@ -124,3 +124,27 @@ describe("validatePloyConfig workflow retries", () => {
 		expect(binding.retries).toBe(5);
 	});
 });
+
+describe("reserved PLOY_* bindings", () => {
+	test("rejects reserved workflow bindings", () => {
+		expect(() =>
+			validatePloyConfig({
+				kind: "worker",
+				workflow: {
+					PLOY_AGENT_WORKFLOW: "agent_run",
+				},
+			}),
+		).toThrow("Bindings starting with 'PLOY_' are managed by Ploy");
+	});
+
+	test("rejects reserved state bindings", () => {
+		expect(() =>
+			validatePloyConfig({
+				kind: "worker",
+				state: {
+					PLOY_AGENT_STATE: "default",
+				},
+			}),
+		).toThrow("Bindings starting with 'PLOY_' are managed by Ploy");
+	});
+});

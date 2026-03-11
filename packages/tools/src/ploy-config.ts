@@ -168,6 +168,21 @@ export interface PloyConfigValidationOptions {
 const BINDING_NAME_REGEX = /^[A-Z][A-Z0-9_]*$/;
 const RESOURCE_NAME_REGEX = /^[a-z][a-z0-9_]*$/;
 
+function validateReservedBindingName(
+	bindingName: string,
+	bindingType: string,
+	configFile: string,
+): void {
+	if (!bindingName.startsWith("PLOY_")) {
+		return;
+	}
+
+	throw new Error(
+		`Reserved ${bindingType} binding name '${bindingName}' in ${configFile}. ` +
+			`Bindings starting with 'PLOY_' are managed by Ploy and cannot be defined in ploy.yaml.`,
+	);
+}
+
 /**
  * Validates binding names and resource names in the config.
  */
@@ -187,6 +202,7 @@ function validateBindings(
 					`Binding names must be uppercase with underscores (e.g., DB, USERS_DB)`,
 			);
 		}
+		validateReservedBindingName(bindingName, bindingType, configFile);
 
 		if (typeof resourceName !== "string") {
 			throw new Error(
@@ -227,6 +243,7 @@ function validateCronBindings(
 					`Binding names must be uppercase with underscores (e.g., HOURLY_CLEANUP, DAILY_REPORT)`,
 			);
 		}
+		validateReservedBindingName(bindingName, "cron", configFile);
 
 		if (typeof cronExpression !== "string") {
 			throw new Error(
@@ -262,6 +279,7 @@ function validateWorkflowBindings(
 					`Binding names must be uppercase with underscores (e.g., ORDER_FLOW)`,
 			);
 		}
+		validateReservedBindingName(bindingName, "workflow", configFile);
 
 		if (typeof value === "string") {
 			if (!RESOURCE_NAME_REGEX.test(value)) {

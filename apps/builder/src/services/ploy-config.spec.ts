@@ -36,4 +36,21 @@ main: src/index.ts
 		expect(config?.workflow?.PLOY_AGENT_WORKFLOW).toBe("ploy_agent_run");
 		expect(config?.timer?.PLOY_AGENT_SCHEDULER).toBe("ploy_agent_scheduler");
 	});
+
+	test("rejects user-defined reserved PLOY bindings", async () => {
+		await writeFile(
+			join(testDir, "ploy.yaml"),
+			`kind: worker
+agentSDK: true
+main: src/index.ts
+workflow:
+  PLOY_AGENT_WORKFLOW: agent_run
+`,
+			"utf-8",
+		);
+
+		await expect(readPloyConfigFromDirectory(testDir)).rejects.toThrow(
+			"Bindings starting with 'PLOY_' are managed by Ploy",
+		);
+	});
 });

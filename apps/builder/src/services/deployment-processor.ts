@@ -636,6 +636,38 @@ async function performDeployment(
 			}
 		}
 
+		const desiredWorkflowBindingNames = new Set(
+			Object.keys(ployConfig.workflow ?? {}),
+		);
+		const existingWorkflowBindings =
+			await db.query.projectWorkflowBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			});
+
+		for (const existingBinding of existingWorkflowBindings) {
+			if (desiredWorkflowBindingNames.has(existingBinding.bindingName)) {
+				continue;
+			}
+
+			await db
+				.delete(tables.projectWorkflowBinding)
+				.where(eq(tables.projectWorkflowBinding.id, existingBinding.id));
+
+			logger.info("Deleted workflow binding removed from ploy.yaml", {
+				projectId,
+				bindingName: existingBinding.bindingName,
+				workflowId: existingBinding.workflowId,
+			});
+
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Deleted workflow binding removed from ploy.yaml: ${existingBinding.bindingName}`,
+			);
+		}
+
 		// Process timer bindings from ploy.yaml
 		if (ployConfig.timer) {
 			addLogEntry(
