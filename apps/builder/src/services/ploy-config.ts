@@ -24,14 +24,24 @@ export {
 	DEFAULT_COMPATIBILITY_DATE,
 };
 
-const BUILDER_AGENT_STATE_BINDING = "PLOY_AGENT_STATE";
-const BUILDER_AGENT_STATE_RESOURCE = "ploy_agent_state";
-const BUILDER_AGENT_FILES_BINDING = "PLOY_AGENT_FILES";
-const BUILDER_AGENT_FILES_RESOURCE = "ploy_agent_files";
-const BUILDER_AGENT_WORKFLOW_BINDING = "PLOY_AGENT_WORKFLOW";
-const BUILDER_AGENT_WORKFLOW_RESOURCE = "ploy_agent_run";
-const BUILDER_AGENT_SCHEDULER_BINDING = "PLOY_AGENT_SCHEDULER";
-const BUILDER_AGENT_SCHEDULER_RESOURCE = "ploy_agent_scheduler";
+export const BUILDER_AGENT_SDK_BINDINGS = {
+	state: {
+		binding: "PLOY_AGENT_STATE",
+		resource: "ploy_agent_state",
+	},
+	fs: {
+		binding: "PLOY_AGENT_FILES",
+		resource: "ploy_agent_files",
+	},
+	workflow: {
+		binding: "PLOY_AGENT_WORKFLOW",
+		resource: "ploy_agent_run",
+	},
+	timer: {
+		binding: "PLOY_AGENT_SCHEDULER",
+		resource: "ploy_agent_scheduler",
+	},
+} as const;
 
 export function normalizePloyConfig(config: PloyConfig): PloyConfig;
 export function normalizePloyConfig(
@@ -52,19 +62,23 @@ export function normalizePloyConfig(
 		...config,
 		ai: true,
 		state: {
-			[BUILDER_AGENT_STATE_BINDING]: BUILDER_AGENT_STATE_RESOURCE,
+			[BUILDER_AGENT_SDK_BINDINGS.state.binding]:
+				BUILDER_AGENT_SDK_BINDINGS.state.resource,
 			...(config.state ?? {}),
 		},
 		fs: {
-			[BUILDER_AGENT_FILES_BINDING]: BUILDER_AGENT_FILES_RESOURCE,
+			[BUILDER_AGENT_SDK_BINDINGS.fs.binding]:
+				BUILDER_AGENT_SDK_BINDINGS.fs.resource,
 			...(config.fs ?? {}),
 		},
 		workflow: {
-			[BUILDER_AGENT_WORKFLOW_BINDING]: BUILDER_AGENT_WORKFLOW_RESOURCE,
+			[BUILDER_AGENT_SDK_BINDINGS.workflow.binding]:
+				BUILDER_AGENT_SDK_BINDINGS.workflow.resource,
 			...(config.workflow ?? {}),
 		},
 		timer: {
-			[BUILDER_AGENT_SCHEDULER_BINDING]: BUILDER_AGENT_SCHEDULER_RESOURCE,
+			[BUILDER_AGENT_SDK_BINDINGS.timer.binding]:
+				BUILDER_AGENT_SDK_BINDINGS.timer.resource,
 			...(config.timer ?? {}),
 		},
 	};

@@ -35,6 +35,7 @@ import {
 	runningDeployments,
 } from "./lock-manager.js";
 import {
+	BUILDER_AGENT_SDK_BINDINGS,
 	getWorkflowName,
 	getWorkflowStepTimeout,
 	getWorkflowTimeout,
@@ -243,16 +244,33 @@ async function performDeployment(
 		ployConfigKeys: ployConfig ? Object.keys(ployConfig) : [],
 	});
 
-	if (
-		ployConfig?.agentSDK &&
-		(!ployConfig.workflow?.PLOY_AGENT_WORKFLOW ||
-			!ployConfig.state?.PLOY_AGENT_STATE ||
-			!ployConfig.fs?.PLOY_AGENT_FILES ||
-			!ployConfig.timer?.PLOY_AGENT_SCHEDULER)
-	) {
-		throw new Error(
-			"agentSDK: true was present in ploy.yaml but the internal Agent SDK bindings were not resolved",
-		);
+	if (ployConfig?.agentSDK) {
+		const missingAgentBindings: string[] = [];
+
+		if (!ployConfig.workflow?.[BUILDER_AGENT_SDK_BINDINGS.workflow.binding]) {
+			missingAgentBindings.push(
+				`workflow.${BUILDER_AGENT_SDK_BINDINGS.workflow.binding}`,
+			);
+		}
+		if (!ployConfig.state?.[BUILDER_AGENT_SDK_BINDINGS.state.binding]) {
+			missingAgentBindings.push(
+				`state.${BUILDER_AGENT_SDK_BINDINGS.state.binding}`,
+			);
+		}
+		if (!ployConfig.fs?.[BUILDER_AGENT_SDK_BINDINGS.fs.binding]) {
+			missingAgentBindings.push(`fs.${BUILDER_AGENT_SDK_BINDINGS.fs.binding}`);
+		}
+		if (!ployConfig.timer?.[BUILDER_AGENT_SDK_BINDINGS.timer.binding]) {
+			missingAgentBindings.push(
+				`timer.${BUILDER_AGENT_SDK_BINDINGS.timer.binding}`,
+			);
+		}
+
+		if (missingAgentBindings.length > 0) {
+			throw new Error(
+				`agentSDK: true was present in ploy.yaml but the internal Agent SDK bindings were not resolved. Missing bindings: ${missingAgentBindings.join(", ")}`,
+			);
+		}
 	}
 
 	if (ployConfig) {
