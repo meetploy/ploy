@@ -35,7 +35,6 @@ import {
 	runningDeployments,
 } from "./lock-manager.js";
 import {
-	BUILDER_AGENT_SDK_BINDINGS,
 	getWorkflowName,
 	getWorkflowStepTimeout,
 	getWorkflowTimeout,
@@ -56,6 +55,39 @@ export interface DeploymentJob {
 	commitSha: string;
 	deploymentId: string;
 	commits?: any[];
+}
+
+interface BindingRecord {
+	id: string;
+	bindingName: string;
+}
+
+async function deleteRemovedBindings(
+	deploymentId: string,
+	projectId: string,
+	bindingType: string,
+	existingBindings: BindingRecord[],
+	desiredBindingNames: Set<string>,
+	deleteBinding: (bindingId: string) => Promise<void>,
+): Promise<void> {
+	for (const existingBinding of existingBindings) {
+		if (desiredBindingNames.has(existingBinding.bindingName)) {
+			continue;
+		}
+
+		await deleteBinding(existingBinding.id);
+
+		logger.info(`Deleted ${bindingType} removed from ploy.yaml`, {
+			projectId,
+			bindingName: existingBinding.bindingName,
+		});
+
+		addLogEntry(
+			deploymentId,
+			BuildLogLevel.INFO,
+			`Deleted ${bindingType} removed from ploy.yaml: ${existingBinding.bindingName}`,
+		);
+	}
 }
 
 async function performDeployment(
@@ -244,36 +276,14 @@ async function performDeployment(
 		ployConfigKeys: ployConfig ? Object.keys(ployConfig) : [],
 	});
 
-	if (ployConfig?.agentSDK) {
-		const missingAgentBindings: string[] = [];
-
-		if (!ployConfig.workflow?.[BUILDER_AGENT_SDK_BINDINGS.workflow.binding]) {
-			missingAgentBindings.push(
-				`workflow.${BUILDER_AGENT_SDK_BINDINGS.workflow.binding}`,
-			);
-		}
-		if (!ployConfig.state?.[BUILDER_AGENT_SDK_BINDINGS.state.binding]) {
-			missingAgentBindings.push(
-				`state.${BUILDER_AGENT_SDK_BINDINGS.state.binding}`,
-			);
-		}
-		if (!ployConfig.fs?.[BUILDER_AGENT_SDK_BINDINGS.fs.binding]) {
-			missingAgentBindings.push(`fs.${BUILDER_AGENT_SDK_BINDINGS.fs.binding}`);
-		}
-		if (!ployConfig.timer?.[BUILDER_AGENT_SDK_BINDINGS.timer.binding]) {
-			missingAgentBindings.push(
-				`timer.${BUILDER_AGENT_SDK_BINDINGS.timer.binding}`,
-			);
-		}
-
-		if (missingAgentBindings.length > 0) {
-			throw new Error(
-				`agentSDK: true was present in ploy.yaml but the internal Agent SDK bindings were not resolved. Missing bindings: ${missingAgentBindings.join(", ")}`,
-			);
-		}
-	}
-
 	if (ployConfig) {
+		const desiredDatabaseBindingNames = new Set(
+			Object.keys(ployConfig.db ?? {}),
+		);
+		if (ployConfig.auth) {
+			desiredDatabaseBindingNames.add(ployConfig.auth.binding);
+		}
+
 		const bindingSummary = [
 			ployConfig.db ? `db(${Object.keys(ployConfig.db).join(",")})` : null,
 			ployConfig.queue
@@ -493,6 +503,23 @@ async function performDeployment(
 			}
 		}
 
+		await deleteRemovedBindings(
+			deploymentId,
+			projectId,
+			"database binding",
+			await db.query.projectDatabaseBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			desiredDatabaseBindingNames,
+			async (bindingId) => {
+				await db
+					.delete(tables.projectDatabaseBinding)
+					.where(eq(tables.projectDatabaseBinding.id, bindingId));
+			},
+		);
+
 		// Process queue bindings from ploy.yaml
 		if (ployConfig.queue) {
 			addLogEntry(
@@ -570,6 +597,23 @@ async function performDeployment(
 				}
 			}
 		}
+
+		await deleteRemovedBindings(
+			deploymentId,
+			projectId,
+			"queue binding",
+			await db.query.projectQueueBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			new Set(Object.keys(ployConfig.queue ?? {})),
+			async (bindingId) => {
+				await db
+					.delete(tables.projectQueueBinding)
+					.where(eq(tables.projectQueueBinding.id, bindingId));
+			},
+		);
 
 		// Process workflow bindings from ploy.yaml
 		if (ployConfig.workflow) {
@@ -667,37 +711,22 @@ async function performDeployment(
 			}
 		}
 
-		const desiredWorkflowBindingNames = new Set(
-			Object.keys(ployConfig.workflow ?? {}),
-		);
-		const existingWorkflowBindings =
+		await deleteRemovedBindings(
+			deploymentId,
+			projectId,
+			"workflow binding",
 			await db.query.projectWorkflowBinding.findMany({
 				where: {
 					projectId: { eq: projectId },
 				},
-			});
-
-		for (const existingBinding of existingWorkflowBindings) {
-			if (desiredWorkflowBindingNames.has(existingBinding.bindingName)) {
-				continue;
-			}
-
-			await db
-				.delete(tables.projectWorkflowBinding)
-				.where(eq(tables.projectWorkflowBinding.id, existingBinding.id));
-
-			logger.info("Deleted workflow binding removed from ploy.yaml", {
-				projectId,
-				bindingName: existingBinding.bindingName,
-				workflowId: existingBinding.workflowId,
-			});
-
-			addLogEntry(
-				deploymentId,
-				BuildLogLevel.INFO,
-				`Deleted workflow binding removed from ploy.yaml: ${existingBinding.bindingName}`,
-			);
-		}
+			}),
+			new Set(Object.keys(ployConfig.workflow ?? {})),
+			async (bindingId) => {
+				await db
+					.delete(tables.projectWorkflowBinding)
+					.where(eq(tables.projectWorkflowBinding.id, bindingId));
+			},
+		);
 
 		// Process timer bindings from ploy.yaml
 		if (ployConfig.timer) {
@@ -777,6 +806,23 @@ async function performDeployment(
 			}
 		}
 
+		await deleteRemovedBindings(
+			deploymentId,
+			projectId,
+			"timer binding",
+			await db.query.projectTimerBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			new Set(Object.keys(ployConfig.timer ?? {})),
+			async (bindingId) => {
+				await db
+					.delete(tables.projectTimerBinding)
+					.where(eq(tables.projectTimerBinding.id, bindingId));
+			},
+		);
+
 		// Process cache bindings from ploy.yaml
 		if (ployConfig.cache) {
 			addLogEntry(
@@ -854,6 +900,23 @@ async function performDeployment(
 				}
 			}
 		}
+
+		await deleteRemovedBindings(
+			deploymentId,
+			projectId,
+			"cache binding",
+			await db.query.projectCacheBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			new Set(Object.keys(ployConfig.cache ?? {})),
+			async (bindingId) => {
+				await db
+					.delete(tables.projectCacheBinding)
+					.where(eq(tables.projectCacheBinding.id, bindingId));
+			},
+		);
 
 		// Process state bindings from ploy.yaml
 		if (ployConfig.state) {
@@ -943,6 +1006,23 @@ async function performDeployment(
 			}
 		}
 
+		await deleteRemovedBindings(
+			deploymentId,
+			projectId,
+			"state binding",
+			await db.query.projectStateBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			new Set(Object.keys(ployConfig.state ?? {})),
+			async (bindingId) => {
+				await db
+					.delete(tables.projectStateBinding)
+					.where(eq(tables.projectStateBinding.id, bindingId));
+			},
+		);
+
 		// Process file storage bindings from ploy.yaml
 		if (ployConfig.fs) {
 			addLogEntry(
@@ -1021,6 +1101,23 @@ async function performDeployment(
 				}
 			}
 		}
+
+		await deleteRemovedBindings(
+			deploymentId,
+			projectId,
+			"file storage binding",
+			await db.query.projectFileStorageBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			new Set(Object.keys(ployConfig.fs ?? {})),
+			async (bindingId) => {
+				await db
+					.delete(tables.projectFileStorageBinding)
+					.where(eq(tables.projectFileStorageBinding.id, bindingId));
+			},
+		);
 
 		// Process auth configuration from ploy.yaml
 		if (ployConfig.auth) {
@@ -1157,6 +1254,23 @@ async function performDeployment(
 				});
 			}
 		}
+
+		await deleteRemovedBindings(
+			deploymentId,
+			projectId,
+			"auth binding",
+			await db.query.projectAuthBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			new Set(ployConfig.auth ? [ployConfig.auth.binding] : []),
+			async (bindingId) => {
+				await db
+					.delete(tables.projectAuthBinding)
+					.where(eq(tables.projectAuthBinding.id, bindingId));
+			},
+		);
 	} else {
 		logger.warn(
 			"No ploy.yaml config found in build result, skipping binding processing",

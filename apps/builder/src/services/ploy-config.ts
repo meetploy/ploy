@@ -9,6 +9,7 @@ import {
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
+	resolveAgentSDKBindings,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,
 } from "@meetploy/tools";
@@ -20,28 +21,10 @@ export {
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
+	resolveAgentSDKBindings,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,
 };
-
-export const BUILDER_AGENT_SDK_BINDINGS = {
-	state: {
-		binding: "PLOY_AGENT_STATE",
-		resource: "ploy_agent_state",
-	},
-	fs: {
-		binding: "PLOY_AGENT_FILES",
-		resource: "ploy_agent_files",
-	},
-	workflow: {
-		binding: "PLOY_AGENT_WORKFLOW",
-		resource: "ploy_agent_run",
-	},
-	timer: {
-		binding: "PLOY_AGENT_SCHEDULER",
-		resource: "ploy_agent_scheduler",
-	},
-} as const;
 
 export function normalizePloyConfig(config: PloyConfig): PloyConfig;
 export function normalizePloyConfig(
@@ -50,38 +33,7 @@ export function normalizePloyConfig(
 export function normalizePloyConfig(
 	config: PloyConfig | null | undefined,
 ): PloyConfig | null {
-	if (!config) {
-		return null;
-	}
-
-	if (!config.agentSDK) {
-		return config;
-	}
-
-	return {
-		...config,
-		ai: true,
-		state: {
-			[BUILDER_AGENT_SDK_BINDINGS.state.binding]:
-				BUILDER_AGENT_SDK_BINDINGS.state.resource,
-			...(config.state ?? {}),
-		},
-		fs: {
-			[BUILDER_AGENT_SDK_BINDINGS.fs.binding]:
-				BUILDER_AGENT_SDK_BINDINGS.fs.resource,
-			...(config.fs ?? {}),
-		},
-		workflow: {
-			[BUILDER_AGENT_SDK_BINDINGS.workflow.binding]:
-				BUILDER_AGENT_SDK_BINDINGS.workflow.resource,
-			...(config.workflow ?? {}),
-		},
-		timer: {
-			[BUILDER_AGENT_SDK_BINDINGS.timer.binding]:
-				BUILDER_AGENT_SDK_BINDINGS.timer.resource,
-			...(config.timer ?? {}),
-		},
-	};
+	return config ? resolveAgentSDKBindings(config) : null;
 }
 
 /**
