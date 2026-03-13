@@ -108,7 +108,9 @@ describe("agent-sdk-e2e build", () => {
 		expect(result.outputDir).toBe(ctx.distDir);
 
 		await expect(access(result.outputDir)).resolves.toBeUndefined();
-		await expect(access(join(result.outputDir, "index.js"))).resolves.toBeUndefined();
+		await expect(
+			access(join(result.outputDir, "index.js")),
+		).resolves.toBeUndefined();
 
 		const uploadResult = await uploadToS3(
 			ctx.distDir,
@@ -126,15 +128,18 @@ describe("agent-sdk-e2e build", () => {
 		expect(rootResponse.status).toBe(200);
 		expect(await rootResponse.text()).toContain("Agent SDK E2E Example");
 
-		const chatResponse = await fetch(`${ctx.testConfig.deploymentBaseUrl}/chat`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				userId: "build-user-1",
-				chatId: "build-chat-1",
-				text: "Hello agent!",
-			}),
-		});
+		const chatResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/chat`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					userId: "build-user-1",
+					chatId: "build-chat-1",
+					text: "Hello agent!",
+				}),
+			},
+		);
 
 		expect(chatResponse.status).toBe(200);
 		const chatData = (await chatResponse.json()) as {
