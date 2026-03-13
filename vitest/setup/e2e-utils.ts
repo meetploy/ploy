@@ -6,7 +6,10 @@ import { promisify } from "util";
 
 import { expect } from "vitest";
 
-import { readAndValidatePloyConfig } from "../../packages/tools/src/ploy-config.js";
+import {
+	readAndValidatePloyConfig,
+	resolveAgentSDKBindings,
+} from "../../packages/tools/src/ploy-config.js";
 import {
 	db,
 	EnvironmentVariableKind,
@@ -889,7 +892,10 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	console.log("All ports are free, proceeding with service startup...");
 
 	// Parse ploy.yaml to get database and queue bindings automatically
-	const ployConfig = await readAndValidatePloyConfig(ctx.projectDir);
+	const rawPloyConfig = await readAndValidatePloyConfig(ctx.projectDir);
+	const ployConfig = rawPloyConfig
+		? resolveAgentSDKBindings(rawPloyConfig)
+		: null;
 	if (ployConfig?.db) {
 		ctx.testConfig.dbBindings = Object.entries(ployConfig.db).map(
 			([bindingName, databaseName]) => ({
