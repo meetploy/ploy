@@ -66,16 +66,28 @@ export interface ResolvedDeployment {
 // Timeout for internal deployment resolution calls (ms)
 const RESOLVE_DEPLOYMENT_TIMEOUT_MS = 5_000;
 
+function getErrorDetail(error: unknown): string | undefined {
+	if (error instanceof Error) {
+		return error.message;
+	}
+
+	if (
+		typeof error === "string" ||
+		typeof error === "number" ||
+		typeof error === "boolean" ||
+		typeof error === "bigint"
+	) {
+		return String(error);
+	}
+
+	return undefined;
+}
+
 function createServiceUnavailableError(
 	serviceName: string,
 	error?: unknown,
 ): Error & { status: number; serviceName: string } {
-	const detail =
-		error instanceof Error
-			? error.message
-			: error !== undefined
-				? String(error)
-				: undefined;
+	const detail = getErrorDetail(error);
 	const serviceError = new Error(
 		detail
 			? `${serviceName} service is temporarily unavailable: ${detail}`
@@ -88,6 +100,19 @@ function createServiceUnavailableError(
 	return serviceError;
 }
 
+function createResolveDeploymentError(
+	hostname: string,
+	internalUrl: string,
+	timeoutMs: number,
+	error: unknown,
+): Error {
+	const detail = getErrorDetail(error) ?? "Unknown error";
+	return new Error(
+		`Failed to resolve deployment for hostname ${hostname} via ${internalUrl} within ${String(timeoutMs)}ms: ${detail}`,
+		{ cause: error },
+	);
+}
+
 export async function resolveDeployment(
 	hostname: string,
 	ployInternalService: {
@@ -95,10 +120,20 @@ export async function resolveDeployment(
 	},
 ): Promise<ResolvedDeployment | null> {
 	// Send the full hostname to support both platform domains and custom domains
-	const resolveResponse = await ployInternalService.fetch(
-		`http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}`,
-		{ signal: AbortSignal.timeout(RESOLVE_DEPLOYMENT_TIMEOUT_MS) },
-	);
+	const internalUrl = `http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}`;
+	let resolveResponse: Response;
+	try {
+		resolveResponse = await ployInternalService.fetch(internalUrl, {
+			signal: AbortSignal.timeout(RESOLVE_DEPLOYMENT_TIMEOUT_MS),
+		});
+	} catch (error) {
+		throw createResolveDeploymentError(
+			hostname,
+			internalUrl,
+			RESOLVE_DEPLOYMENT_TIMEOUT_MS,
+			error,
+		);
+	}
 
 	if (resolveResponse.status === 503) {
 		throw createServiceUnavailableError("internal");
