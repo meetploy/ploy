@@ -16,7 +16,10 @@ import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
 import { buildStaticProject } from "./build-static.js";
 import { buildSimpleWorker, setupSimpleWorkerProject } from "./build-worker.js";
 import { cloneOrUpdateRepository } from "./git-operations.js";
-import { readPloyConfigFromDirectory } from "./ploy-config.js";
+import {
+	normalizePloyConfig,
+	readPloyConfigFromDirectory,
+} from "./ploy-config.js";
 import {
 	detectNextJsProject,
 	detectNuxtProject,
@@ -543,13 +546,17 @@ export async function buildProject(
 		);
 
 		// Read ploy.yaml from the cloned repository root
-		let ployConfig = await readPloyConfigFromDirectory(projectDir);
+		let ployConfig = normalizePloyConfig(
+			await readPloyConfigFromDirectory(projectDir),
+		);
 		let ployConfigDir = projectDir;
 
 		// If there's a working directory different from the project root,
 		// try reading ploy.yaml from there — it takes precedence over root
 		if (workingDir !== projectDir) {
-			const workingDirConfig = await readPloyConfigFromDirectory(workingDir);
+			const workingDirConfig = normalizePloyConfig(
+				await readPloyConfigFromDirectory(workingDir),
+			);
 			if (workingDirConfig) {
 				logger.info(
 					"Using ploy.yaml from working directory (takes precedence over root)",
