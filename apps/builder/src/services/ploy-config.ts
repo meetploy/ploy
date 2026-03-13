@@ -9,9 +9,9 @@ import {
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
-	resolveAgentSDKBindings,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,
+	type WorkflowBindingValue,
 } from "@meetploy/tools";
 
 export type { PloyConfig, PloyConfigKind };
@@ -21,10 +21,31 @@ export {
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
-	resolveAgentSDKBindings,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,
 };
+
+export function resolveAgentSDKBindings(config: PloyConfig): PloyConfig {
+	if (!config.agentSDK) {
+		return config;
+	}
+
+	const resolved = { ...config };
+
+	resolved.ai = true;
+	resolved.state = { PLOY_AGENT_STATE: "ploy_agent_state", ...config.state };
+	resolved.fs = { PLOY_AGENT_FILES: "ploy_agent_files", ...config.fs };
+	resolved.workflow = {
+		PLOY_AGENT_WORKFLOW: "ploy_agent_run" as WorkflowBindingValue,
+		...config.workflow,
+	};
+	resolved.timer = {
+		PLOY_AGENT_SCHEDULER: "ploy_agent_scheduler",
+		...config.timer,
+	};
+
+	return resolved;
+}
 
 export function normalizePloyConfig(config: PloyConfig): PloyConfig;
 export function normalizePloyConfig(
