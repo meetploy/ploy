@@ -39,21 +39,43 @@ export const REQUEST_LOG_DEAD_LETTER_STREAM = "request_log_dead_letter";
 
 export const MAX_LOG_RETRY_COUNT = 20;
 export const BASE_RETRY_DELAY_MS = 1000; // 1 second base delay for exponential backoff
-const DEFAULT_STREAM_MAX_LENGTH = Number(
-	process.env.REDIS_STREAM_MAX_LENGTH ?? "10000",
-);
-const DEFAULT_DEAD_LETTER_STREAM_MAX_LENGTH = Number(
-	process.env.REDIS_DEAD_LETTER_STREAM_MAX_LENGTH ?? "1000",
-);
 
-function getStreamMaxLength(stream: string): number {
-	if (stream.endsWith("_dead_letter")) {
-		return DEFAULT_DEAD_LETTER_STREAM_MAX_LENGTH;
+function parsePositiveIntegerEnv(
+	value: string | undefined,
+	fallback: number,
+	name: string,
+): number {
+	if (value === undefined || value.trim() === "") {
+		return fallback;
 	}
-	return DEFAULT_STREAM_MAX_LENGTH;
+
+	const parsedValue = Number.parseInt(value, 10);
+	if (Number.isFinite(parsedValue) && parsedValue > 0) {
+		return parsedValue;
+	}
+
+	logger.warn("Invalid Redis stream length configuration, using fallback", {
+		envVar: name,
+		value,
+		fallback,
+	});
+	return fallback;
 }
 
+const DEFAULT_DEAD_LETTER_STREAM_MAX_LENGTH = parsePositiveIntegerEnv(
+	process.env.REDIS_DEAD_LETTER_STREAM_MAX_LENGTH,
+	1000,
+	"REDIS_DEAD_LETTER_STREAM_MAX_LENGTH",
+);
+
 async function appendToStream(
+	stream: string,
+	...fields: string[]
+): Promise<void> {
+	await redisClient.xadd(stream, "*", ...fields);
+}
+
+async function appendToDeadLetterStream(
 	stream: string,
 	...fields: string[]
 ): Promise<void> {
@@ -61,7 +83,7 @@ async function appendToStream(
 		stream,
 		"MAXLEN",
 		"~",
-		getStreamMaxLength(stream),
+		DEFAULT_DEAD_LETTER_STREAM_MAX_LENGTH,
 		"*",
 		...fields,
 	);
@@ -72,7 +94,19 @@ async function acknowledgeAndDeleteEntries(
 	group: string,
 	streamIds: string[],
 ): Promise<void> {
-	await redisClient.xack(stream, group, ...streamIds);
+	const acknowledgedCount = await redisClient.xack(stream, group, ...streamIds);
+	if (acknowledgedCount !== streamIds.length) {
+		logger.error("Failed to acknowledge all Redis stream entries", {
+			stream,
+			group,
+			expectedCount: streamIds.length,
+			acknowledgedCount,
+			streamIds,
+		});
+		throw new Error(
+			`Acknowledged ${String(acknowledgedCount)} of ${String(streamIds.length)} Redis stream entries for ${stream}`,
+		);
+	}
 	await redisClient.xdel(stream, ...streamIds);
 }
 
@@ -517,7 +551,7 @@ export async function moveToDeadLetterQueue(
 ): Promise<void> {
 	try {
 		// Add to dead letter stream with metadata
-		await appendToStream(
+		await appendToDeadLetterStream(
 			BUILD_LOG_DEAD_LETTER_STREAM,
 			"data",
 			JSON.stringify(entry),
@@ -914,7 +948,7 @@ export async function moveLiveLogToDeadLetterQueue(
 	reason: string,
 ): Promise<void> {
 	try {
-		await appendToStream(
+		await appendToDeadLetterStream(
 			LIVE_LOG_DEAD_LETTER_STREAM,
 			"data",
 			JSON.stringify(entry),
@@ -1304,7 +1338,7 @@ export async function moveRequestLogToDeadLetterQueue(
 	reason: string,
 ): Promise<void> {
 	try {
-		await appendToStream(
+		await appendToDeadLetterStream(
 			REQUEST_LOG_DEAD_LETTER_STREAM,
 			"data",
 			JSON.stringify(entry),
@@ -1667,7 +1701,7 @@ export async function moveDbUsageLogToDeadLetterQueue(
 	reason: string,
 ): Promise<void> {
 	try {
-		await appendToStream(
+		await appendToDeadLetterStream(
 			DB_USAGE_LOG_DEAD_LETTER_STREAM,
 			"data",
 			JSON.stringify(entry),
