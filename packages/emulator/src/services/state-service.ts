@@ -9,6 +9,17 @@ interface UpdateDoc {
 	$pop?: Record<string, 1 | -1>;
 }
 
+interface StateEntryRow {
+	value: string;
+	metadata: string | null;
+	expiration: number | null;
+	encoding: string;
+}
+
+function getNowInSeconds(): number {
+	return Math.floor(Date.now() / 1000);
+}
+
 /**
  * Convert a dot-notation field path to a SQLite JSON path.
  * e.g. "name" → "$.name", "queue.0.text" → "$.queue[0].text"
@@ -93,14 +104,24 @@ export function createStateHandlers(db: SqliteDatabase) {
 	const getHandler = async (c: Context) => {
 		const body: { stateName: string; key: string } = await c.req.json();
 		const { stateName, key } = body;
+		const now = getNowInSeconds();
 
 		const row = db
 			.prepare(
-				`SELECT value FROM state_entries WHERE state_name = ? AND key = ?`,
+				`SELECT value, metadata, expiration, encoding
+				 FROM state_entries
+				 WHERE state_name = ?
+				   AND key = ?
+				   AND (expiration IS NULL OR expiration > ?)`,
 			)
-			.get(stateName, key) as { value: string } | undefined;
+			.get(stateName, key, now) as StateEntryRow | undefined;
 
-		return c.json({ value: row?.value ?? null });
+		return c.json({
+			value: row?.value ?? null,
+			metadata: row?.metadata ? JSON.parse(row.metadata) : null,
+			expiration: row?.expiration ?? null,
+			encoding: row?.encoding ?? "text",
+		});
 	};
 
 	const setHandler = async (c: Context) => {
@@ -108,12 +129,24 @@ export function createStateHandlers(db: SqliteDatabase) {
 			stateName: string;
 			key: string;
 			value: string;
+			metadata?: unknown;
+			expiration?: number | null;
+			encoding?: string;
 		} = await c.req.json();
-		const { stateName, key, value } = body;
+		const { stateName, key, value, metadata, expiration, encoding } = body;
 
 		db.prepare(
-			`INSERT OR REPLACE INTO state_entries (state_name, key, value) VALUES (?, ?, ?)`,
-		).run(stateName, key, value);
+			`INSERT OR REPLACE INTO state_entries
+			 (state_name, key, value, metadata, expiration, encoding)
+			 VALUES (?, ?, ?, ?, ?, ?)`,
+		).run(
+			stateName,
+			key,
+			value,
+			metadata === undefined ? null : JSON.stringify(metadata),
+			expiration ?? null,
+			encoding ?? "text",
+		);
 
 		return c.json({ success: true });
 	};
@@ -142,12 +175,89 @@ export function createStateHandlers(db: SqliteDatabase) {
 		}
 
 		const { sql: expr, params } = buildUpdateExpression(update);
+		const now = getNowInSeconds();
 
 		db.prepare(
-			`UPDATE state_entries SET value = ${expr} WHERE state_name = ? AND key = ?`,
-		).run(...params, stateName, key);
+			`UPDATE state_entries
+			 SET value = ${expr}, encoding = 'text'
+			 WHERE state_name = ?
+			   AND key = ?
+			   AND (expiration IS NULL OR expiration > ?)`,
+		).run(...params, stateName, key, now);
 
 		return c.json({ success: true });
+	};
+
+	const listHandler = async (c: Context) => {
+		const body: {
+			stateName: string;
+			prefix?: string;
+			limit?: number;
+			cursor?: string;
+		} = await c.req.json();
+		const { stateName, prefix = "", limit = 1000, cursor } = body;
+		const now = getNowInSeconds();
+		const safeLimit = Math.max(1, Math.min(limit, 1000));
+
+		const rows = db
+			.prepare(
+				`SELECT key, metadata, expiration
+				 FROM state_entries
+				 WHERE state_name = ?
+				   AND key LIKE ? || '%'
+				   AND (? IS NULL OR key > ?)
+				   AND (expiration IS NULL OR expiration > ?)
+				 ORDER BY key ASC
+				 LIMIT ?`,
+			)
+			.all(
+				stateName,
+				prefix,
+				cursor ?? null,
+				cursor ?? null,
+				now,
+				safeLimit + 1,
+			) as Array<{
+			key: string;
+			metadata: string | null;
+			expiration: number | null;
+		}>;
+
+		const hasMore = rows.length > safeLimit;
+		const visibleRows = hasMore ? rows.slice(0, safeLimit) : rows;
+
+		return c.json({
+			keys: visibleRows.map((row) => ({
+				name: row.key,
+				expiration: row.expiration ?? undefined,
+				metadata: row.metadata ? JSON.parse(row.metadata) : undefined,
+			})),
+			list_complete: !hasMore,
+			cursor: hasMore ? (visibleRows.at(-1)?.key ?? "") : "",
+		});
+	};
+
+	const getWithMetadataHandler = async (c: Context) => {
+		const body: { stateName: string; key: string } = await c.req.json();
+		const { stateName, key } = body;
+		const now = getNowInSeconds();
+
+		const row = db
+			.prepare(
+				`SELECT value, metadata, expiration, encoding
+				 FROM state_entries
+				 WHERE state_name = ?
+				   AND key = ?
+				   AND (expiration IS NULL OR expiration > ?)`,
+			)
+			.get(stateName, key, now) as StateEntryRow | undefined;
+
+		return c.json({
+			value: row?.value ?? null,
+			metadata: row?.metadata ? JSON.parse(row.metadata) : null,
+			expiration: row?.expiration ?? null,
+			encoding: row?.encoding ?? "text",
+		});
 	};
 
 	return {
@@ -155,5 +265,7 @@ export function createStateHandlers(db: SqliteDatabase) {
 		setHandler,
 		deleteHandler,
 		updateHandler,
+		listHandler,
+		getWithMetadataHandler,
 	};
 }

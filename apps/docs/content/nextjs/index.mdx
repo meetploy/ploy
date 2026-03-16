@@ -8,7 +8,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Next.js
 
-Ploy provides first-class support for Next.js applications with access to databases, queues, and workflows through a simple integration package.
+Ploy provides first-class support for Next.js applications with access to
+Cloudflare-compatible D1 and KV bindings, plus queues and workflows, through a
+simple integration package.
 
 ## Installation
 
@@ -108,11 +110,12 @@ pnpm ploy types
 This creates an `env.d.ts` file with type-safe bindings:
 
 ```typescript title="env.d.ts"
-import type { Database } from "@meetploy/types";
+import type { D1Database, StateBinding } from "@meetploy/types";
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
-		DB: Database;
+		DB: D1Database;
+		STATE: StateBinding;
 	}
 }
 ```
@@ -121,7 +124,8 @@ Now `getPloyContext()` returns properly typed bindings:
 
 ```typescript
 const { env } = getPloyContext();
-// env.DB is typed as Database
+// env.DB is typed as D1Database
+// env.STATE is typed as StateBinding (Cloudflare KV-compatible)
 ```
 
 ## Next Steps

@@ -130,6 +130,8 @@ export async function startMockServer(
 		app.post("/state/set", stateHandlers.setHandler);
 		app.post("/state/delete", stateHandlers.deleteHandler);
 		app.post("/state/update", stateHandlers.updateHandler);
+		app.post("/state/list", stateHandlers.listHandler);
+		app.post("/state/get-with-metadata", stateHandlers.getWithMetadataHandler);
 	}
 
 	if (config.fs) {

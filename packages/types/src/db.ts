@@ -10,6 +10,11 @@ export interface DBResultMeta {
 	duration: number;
 	rows_read: number;
 	rows_written: number;
+	changes?: number;
+	last_row_id?: number | bigint;
+	changed_db?: boolean;
+	size_after?: number;
+	served_by?: string;
 }
 
 /**
@@ -20,6 +25,14 @@ export interface DBResult<T = unknown> {
 	success: boolean;
 	meta: DBResultMeta;
 }
+
+export interface D1ExecResult {
+	count: number;
+	duration: number;
+}
+
+export type D1SessionConstraint = "first-primary" | "first-unconstrained";
+export type D1SessionBookmark = string;
 
 /**
  * A prepared statement that can be bound with values and executed.
@@ -58,6 +71,16 @@ export interface DBPreparedStatement {
 	 * @returns A promise resolving to an array of row arrays.
 	 */
 	raw: <T = unknown>(options?: { columnNames?: boolean }) => Promise<T[][]>;
+
+	/**
+	 * Internal statement payload used by the runtime to send batched statements.
+	 * Mirrors the prepared statement shape used by Cloudflare D1 wrappers.
+	 * @internal
+	 */
+	__db_data?: {
+		query: string;
+		params: unknown[];
+	};
 }
 
 /**
@@ -83,7 +106,7 @@ export interface Database {
 	 * @param query - The SQL query string to execute.
 	 * @returns A promise resolving to the result.
 	 */
-	exec: (query: string) => Promise<DBResult>;
+	exec: (query: string) => Promise<D1ExecResult>;
 
 	/**
 	 * Execute multiple statements in a batch.
@@ -93,4 +116,27 @@ export interface Database {
 	batch: <T = unknown>(
 		statements: DBPreparedStatement[],
 	) => Promise<DBResult<T>[]>;
+
+	/**
+	 * Create a D1 session-compatible view of this database.
+	 * Ploy currently treats sessions as a no-op and returns the same binding.
+	 */
+	withSession: (
+		constraintOrBookmark?: D1SessionBookmark | D1SessionConstraint,
+	) => D1DatabaseSession;
 }
+
+export interface D1DatabaseSession {
+	prepare: (query: string) => DBPreparedStatement;
+	batch: <T = unknown>(
+		statements: DBPreparedStatement[],
+	) => Promise<DBResult<T>[]>;
+	getBookmark: () => D1SessionBookmark | null;
+}
+
+/**
+ * Cloudflare-compatible D1 type aliases.
+ */
+export type D1Database = Database;
+export type D1PreparedStatement = DBPreparedStatement;
+export type D1Result<T = unknown> = DBResult<T>;

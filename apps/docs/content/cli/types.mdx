@@ -119,12 +119,15 @@ include `PLOY_AI_URL` / `PLOY_AI_TOKEN` for direct gateway calls when needed.
 | `queue`          | `QueueBinding` per binding name                              |
 | `workflow`       | `WorkflowBinding` per binding name                           |
 | `cache`          | `CacheBinding` per binding name                              |
-| `state`          | `StateBinding` per binding name                              |
+| `state`          | `StateBinding` per binding name (`KVNamespace` compatible)   |
 | `fs`             | `FileStorageBinding` per binding name                        |
 | `timer`          | `TimerBinding` per binding name                              |
 | `auth`           | `PloyAuth` as `PLOY_AUTH`                                    |
 | `ai: true`       | `AI: Ai`, `PLOY_AI_URL: string`, and `PLOY_AI_TOKEN: string` |
 | `agentSDK: true` | All Agent SDK bindings (ai, state, fs, workflow, timer)      |
+
+`StateBinding` keeps Ploy's existing binding names while supporting the
+Cloudflare KV methods `get`, `put`, `delete`, `getWithMetadata`, and `list`.
 
 <Callout type="info">
 	When `@meetploy/agent-sdk` is installed in your project and `agentSDK: true`

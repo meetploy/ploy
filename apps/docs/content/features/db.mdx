@@ -27,10 +27,10 @@ The key (`DB`) is the binding name available in your worker's `env`. The value (
 Run `ploy types` to generate TypeScript types:
 
 ```typescript title="env.d.ts"
-import type { Database } from "@meetploy/types";
+import type { D1Database } from "@meetploy/types";
 
 export interface Env {
-	DB: Database;
+	DB: D1Database;
 }
 ```
 
@@ -86,10 +86,25 @@ console.log(result.meta.rows_written); // 1
 ### exec() - Run Raw SQL
 
 ```typescript
-await env.DB.exec(`
+const result = await env.DB.exec(`
   CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY, title TEXT);
   CREATE INDEX IF NOT EXISTS idx_title ON posts(title);
 `);
+
+console.log(result.count); // number of statements executed
+```
+
+### withSession() - D1 Session Compatibility
+
+Ploy exposes `withSession()` so existing Cloudflare Workers code that expects a
+D1 session object can keep using `prepare()` and `batch()` unchanged.
+
+```typescript
+const session = env.DB.withSession("first-primary");
+const user = await session
+	.prepare("SELECT * FROM users WHERE id = ?")
+	.bind(1)
+	.first<User>();
 ```
 
 ## TypeScript Support
