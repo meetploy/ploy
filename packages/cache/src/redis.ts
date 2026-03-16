@@ -39,6 +39,42 @@ export const REQUEST_LOG_DEAD_LETTER_STREAM = "request_log_dead_letter";
 
 export const MAX_LOG_RETRY_COUNT = 20;
 export const BASE_RETRY_DELAY_MS = 1000; // 1 second base delay for exponential backoff
+const DEFAULT_STREAM_MAX_LENGTH = Number(
+	process.env.REDIS_STREAM_MAX_LENGTH ?? "10000",
+);
+const DEFAULT_DEAD_LETTER_STREAM_MAX_LENGTH = Number(
+	process.env.REDIS_DEAD_LETTER_STREAM_MAX_LENGTH ?? "1000",
+);
+
+function getStreamMaxLength(stream: string): number {
+	if (stream.endsWith("_dead_letter")) {
+		return DEFAULT_DEAD_LETTER_STREAM_MAX_LENGTH;
+	}
+	return DEFAULT_STREAM_MAX_LENGTH;
+}
+
+async function appendToStream(
+	stream: string,
+	...fields: string[]
+): Promise<void> {
+	await redisClient.xadd(
+		stream,
+		"MAXLEN",
+		"~",
+		getStreamMaxLength(stream),
+		"*",
+		...fields,
+	);
+}
+
+async function acknowledgeAndDeleteEntries(
+	stream: string,
+	group: string,
+	streamIds: string[],
+): Promise<void> {
+	await redisClient.xack(stream, group, ...streamIds);
+	await redisClient.xdel(stream, ...streamIds);
+}
 
 export interface QueuedLogEntry {
 	id: string;
@@ -138,12 +174,7 @@ export async function initLogStreamConsumerGroup(): Promise<void> {
  */
 export async function publishLogEntry(entry: QueuedLogEntry): Promise<void> {
 	try {
-		await redisClient.xadd(
-			BUILD_LOG_STREAM,
-			"*",
-			"data",
-			JSON.stringify(entry),
-		);
+		await appendToStream(BUILD_LOG_STREAM, "data", JSON.stringify(entry));
 	} catch (error) {
 		logger.error(
 			"Error publishing log entry to stream",
@@ -247,10 +278,10 @@ export async function acknowledgeLogEntries(
 	}
 
 	try {
-		await redisClient.xack(
+		await acknowledgeAndDeleteEntries(
 			BUILD_LOG_STREAM,
 			BUILD_LOG_CONSUMER_GROUP,
-			...streamIds,
+			streamIds,
 		);
 		logger.debug("Acknowledged log entries", { count: streamIds.length });
 	} catch (error) {
@@ -486,9 +517,8 @@ export async function moveToDeadLetterQueue(
 ): Promise<void> {
 	try {
 		// Add to dead letter stream with metadata
-		await redisClient.xadd(
+		await appendToStream(
 			BUILD_LOG_DEAD_LETTER_STREAM,
-			"*",
 			"data",
 			JSON.stringify(entry),
 			"reason",
@@ -500,10 +530,10 @@ export async function moveToDeadLetterQueue(
 		);
 
 		// Acknowledge the original message to remove it from pending
-		await redisClient.xack(
+		await acknowledgeAndDeleteEntries(
 			BUILD_LOG_STREAM,
 			BUILD_LOG_CONSUMER_GROUP,
-			entry.streamId,
+			[entry.streamId],
 		);
 
 		logger.warn("Moved log entry to dead letter queue", {
@@ -572,7 +602,7 @@ export async function publishLiveLogEntry(
 	entry: QueuedLiveLogEntry,
 ): Promise<void> {
 	try {
-		await redisClient.xadd(LIVE_LOG_STREAM, "*", "data", JSON.stringify(entry));
+		await appendToStream(LIVE_LOG_STREAM, "data", JSON.stringify(entry));
 	} catch (error) {
 		logger.error(
 			"Error publishing live log entry to stream",
@@ -674,10 +704,10 @@ export async function acknowledgeLiveLogEntries(
 	}
 
 	try {
-		await redisClient.xack(
+		await acknowledgeAndDeleteEntries(
 			LIVE_LOG_STREAM,
 			LIVE_LOG_CONSUMER_GROUP,
-			...streamIds,
+			streamIds,
 		);
 		logger.debug("Acknowledged live log entries", { count: streamIds.length });
 	} catch (error) {
@@ -884,9 +914,8 @@ export async function moveLiveLogToDeadLetterQueue(
 	reason: string,
 ): Promise<void> {
 	try {
-		await redisClient.xadd(
+		await appendToStream(
 			LIVE_LOG_DEAD_LETTER_STREAM,
-			"*",
 			"data",
 			JSON.stringify(entry),
 			"reason",
@@ -897,10 +926,10 @@ export async function moveLiveLogToDeadLetterQueue(
 			new Date().toISOString(),
 		);
 
-		await redisClient.xack(
+		await acknowledgeAndDeleteEntries(
 			LIVE_LOG_STREAM,
 			LIVE_LOG_CONSUMER_GROUP,
-			entry.streamId,
+			[entry.streamId],
 		);
 
 		logger.warn("Moved live log entry to dead letter queue", {
@@ -959,12 +988,7 @@ export async function publishRequestLogEntry(
 	entry: QueuedRequestLogEntry,
 ): Promise<void> {
 	try {
-		await redisClient.xadd(
-			REQUEST_LOG_STREAM,
-			"*",
-			"data",
-			JSON.stringify(entry),
-		);
+		await appendToStream(REQUEST_LOG_STREAM, "data", JSON.stringify(entry));
 	} catch (error) {
 		logger.error(
 			"Error publishing request log entry to stream",
@@ -1066,10 +1090,10 @@ export async function acknowledgeRequestLogEntries(
 	}
 
 	try {
-		await redisClient.xack(
+		await acknowledgeAndDeleteEntries(
 			REQUEST_LOG_STREAM,
 			REQUEST_LOG_CONSUMER_GROUP,
-			...streamIds,
+			streamIds,
 		);
 		logger.debug("Acknowledged request log entries", {
 			count: streamIds.length,
@@ -1280,9 +1304,8 @@ export async function moveRequestLogToDeadLetterQueue(
 	reason: string,
 ): Promise<void> {
 	try {
-		await redisClient.xadd(
+		await appendToStream(
 			REQUEST_LOG_DEAD_LETTER_STREAM,
-			"*",
 			"data",
 			JSON.stringify(entry),
 			"reason",
@@ -1293,10 +1316,10 @@ export async function moveRequestLogToDeadLetterQueue(
 			new Date().toISOString(),
 		);
 
-		await redisClient.xack(
+		await acknowledgeAndDeleteEntries(
 			REQUEST_LOG_STREAM,
 			REQUEST_LOG_CONSUMER_GROUP,
-			entry.streamId,
+			[entry.streamId],
 		);
 
 		logger.warn("Moved request log entry to dead letter queue", {
@@ -1370,12 +1393,7 @@ export async function publishDbUsageLogEntry(
 	entry: QueuedDbUsageLogEntry,
 ): Promise<void> {
 	try {
-		await redisClient.xadd(
-			DB_USAGE_LOG_STREAM,
-			"*",
-			"data",
-			JSON.stringify(entry),
-		);
+		await appendToStream(DB_USAGE_LOG_STREAM, "data", JSON.stringify(entry));
 	} catch (error) {
 		logger.error(
 			"Error publishing DB usage log entry to stream",
@@ -1465,10 +1483,10 @@ export async function acknowledgeDbUsageLogEntries(
 		return;
 	}
 	try {
-		await redisClient.xack(
+		await acknowledgeAndDeleteEntries(
 			DB_USAGE_LOG_STREAM,
 			DB_USAGE_LOG_CONSUMER_GROUP,
-			...streamIds,
+			streamIds,
 		);
 		logger.debug("Acknowledged DB usage log entries", {
 			count: streamIds.length,
@@ -1649,9 +1667,8 @@ export async function moveDbUsageLogToDeadLetterQueue(
 	reason: string,
 ): Promise<void> {
 	try {
-		await redisClient.xadd(
+		await appendToStream(
 			DB_USAGE_LOG_DEAD_LETTER_STREAM,
-			"*",
 			"data",
 			JSON.stringify(entry),
 			"reason",
@@ -1661,10 +1678,10 @@ export async function moveDbUsageLogToDeadLetterQueue(
 			"failedAt",
 			new Date().toISOString(),
 		);
-		await redisClient.xack(
+		await acknowledgeAndDeleteEntries(
 			DB_USAGE_LOG_STREAM,
 			DB_USAGE_LOG_CONSUMER_GROUP,
-			entry.streamId,
+			[entry.streamId],
 		);
 		logger.warn("Moved DB usage log entry to dead letter queue", {
 			streamId: entry.streamId,
