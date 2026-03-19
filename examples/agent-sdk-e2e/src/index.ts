@@ -47,6 +47,17 @@ class HttpMessenger implements Messenger {
 		return Promise.resolve();
 	}
 
+	public sendPartialMessage(
+		chatId: string,
+		partial: { key: string; text: string },
+	): Promise<void> {
+		this.responses.push({
+			type: "partial",
+			data: { chatId, key: partial.key, text: partial.text },
+		});
+		return Promise.resolve();
+	}
+
 	public getResponses(): Array<{ type: string; data: unknown }> {
 		return this.responses;
 	}
@@ -165,6 +176,9 @@ async function httpHandler(
 
 export default createAgent({
 	model: "auto",
+	streaming: {
+		enabled: true,
+	},
 	systemPrompt:
 		"You are a helpful test assistant. Keep responses short and concise.",
 	features: {
@@ -176,6 +190,9 @@ export default createAgent({
 	tools: [echoTool],
 	handle: httpHandler,
 	hooks: {
+		onRunPartial(_ctx, _partial) {
+			return Promise.resolve();
+		},
 		onRunComplete(_ctx, _response) {
 			return Promise.resolve();
 		},

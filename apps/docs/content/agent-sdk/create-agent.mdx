@@ -22,9 +22,13 @@ export default createAgent({
 
 	// Optional
 	model: "auto",
+	streaming: { enabled: false },
 	features: { memory: true, artifacts: true, scheduling: true, mcp: true },
 	tools: [myTool],
 	hooks: {
+		onRunPartial(ctx, partial) {
+			/* ... */
+		},
 		onRunComplete(ctx, response) {
 			/* ... */
 		},
@@ -106,6 +110,21 @@ features: {
 }
 ```
 
+### streaming
+
+Enable first-class partial generation inside the SDK workflow:
+
+```typescript
+streaming: {
+	enabled: true,
+	throttleMs: 400,
+	minCharsDelta: 24,
+	maxPartialLength: 4096,
+}
+```
+
+When enabled, the SDK requests `stream: true` from the AI gateway, emits throttled partial updates during generation, and still persists only the final assistant message into workspace history.
+
 ### tools
 
 Array of custom tool definitions. Use `defineTool()` for type-safe args:
@@ -180,6 +199,11 @@ class TelegramMessenger implements Messenger {
 			method: "POST",
 			body: JSON.stringify({ chat_id: chatId, action: "typing" }),
 		}).then(() => undefined);
+	}
+
+	sendPartialMessage(chatId: string, partial: PartialMessage) {
+		// Optional: map partial.key to a transport-specific draft/update ID.
+		return sendDraft(chatId, partial.text);
 	}
 }
 ```

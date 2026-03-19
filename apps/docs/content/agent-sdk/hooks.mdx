@@ -40,6 +40,16 @@ hooks: {
 
 ## Available Hooks
 
+### onRunPartial
+
+Fires during streamed generation when `streaming.enabled` is `true`.
+
+```typescript
+onRunPartial?: (ctx: HookContext, partial: RunPartial) => Promise<void>
+```
+
+`RunPartial` contains a stable `key` for the in-progress assistant turn, the current accumulated `text`, the latest `delta`, the loop `step`, and `isFinal` for the last partial emitted before normal completion handling continues.
+
 ### onMemorySet
 
 Fires when the agent stores a memory entry.

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import {
 	clearActiveRunLock,
@@ -9,7 +9,11 @@ import {
 } from "@/run-lock.js";
 import { createStateManager } from "@/state-manager.js";
 import { buildOpenAITools, executeTool, listAllToolNames } from "@/tools.js";
-import { createAgentWorkflow } from "@/workflow.js";
+import {
+	createAgentWorkflow,
+	createPartialEmitter,
+	mergeToolCallDelta,
+} from "@/workflow.js";
 import {
 	buildMemoryBlock,
 	createDefaultWorkspace,
@@ -22,10 +26,12 @@ import {
 import type { InternalToolContext } from "@/tools.js";
 import type {
 	AgentConfig,
+	AgentRunInput,
 	FeatureFlags,
 	Messenger,
 	PloyEnv,
 	ToolDefinition,
+	ToolCall,
 	Workspace,
 } from "@/types.js";
 import type {
@@ -34,6 +40,10 @@ import type {
 	StateBinding,
 	WorkflowContext,
 } from "@meetploy/types";
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
 
 // ── Mock StateBinding ──
 
@@ -207,6 +217,52 @@ function createMockFileStorage(): FileStorageBinding & {
 			return { keys };
 		},
 	};
+}
+
+function createWorkflowStep() {
+	return {
+		run: async <T>(_name: string, fn: () => Promise<T>) => await fn(),
+	};
+}
+
+function createWorkflowEnv(binding: StateBinding): PloyEnv {
+	return {
+		PLOY_AI_URL: "http://localhost",
+		PLOY_AI_TOKEN: "test-token",
+		PLOY_AGENT_STATE: binding,
+		PLOY_AGENT_FILES: createMockFileStorage(),
+		PLOY_AGENT_WORKFLOW: {
+			trigger: () => Promise.resolve(),
+		} as unknown as PloyEnv["PLOY_AGENT_WORKFLOW"],
+		PLOY_AGENT_SCHEDULER: {
+			set: () => Promise.resolve(),
+			get: () => Promise.resolve(null),
+			delete: () => Promise.resolve(),
+		} as unknown as PloyEnv["PLOY_AGENT_SCHEDULER"],
+		vars: {},
+	};
+}
+
+function createSseResponse(events: unknown[]): Response {
+	const encoder = new TextEncoder();
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			for (const event of events) {
+				const data =
+					event === "[DONE]"
+						? "data: [DONE]\n\n"
+						: `data: ${JSON.stringify(event)}\n\n`;
+				controller.enqueue(encoder.encode(data));
+			}
+			controller.close();
+		},
+	});
+
+	return new Response(body, {
+		headers: {
+			"content-type": "text/event-stream",
+		},
+	});
 }
 
 // ── StateManager ──
@@ -517,6 +573,441 @@ describe("createAgentWorkflow", () => {
 		expect(workspace?.activeRunId).toBeNull();
 		expect(workspace?.activeRunStartedAt).toBeNull();
 		expect(workspace?.activeRunLeaseExpiresAt).toBeNull();
+	});
+
+	test("keeps the non-streaming path unchanged", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const partials: string[] = [];
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			hooks: {
+				onRunPartial: async (_ctx, partial) => {
+					partials.push(partial.text);
+				},
+			},
+		});
+
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					choices: [
+						{
+							message: { role: "assistant", content: "final response" },
+							finish_reason: "stop",
+						},
+					],
+				}),
+				{
+					headers: {
+						"content-type": "application/json",
+					},
+				},
+			),
+		);
+
+		await workflow({
+			env: createWorkflowEnv(binding),
+			input: {
+				userId: "u1",
+				chatId: "c1",
+				platform: "http",
+				text: "hello",
+			},
+			step: createWorkflowStep(),
+		} as unknown as WorkflowContext<PloyEnv, AgentRunInput>);
+
+		const workspace = await loadWorkspace(state, "u1");
+		expect(workspace?.messages).toEqual([
+			{ role: "user", content: "hello" },
+			{ role: "assistant", content: "final response", tool_calls: undefined },
+		]);
+		expect(await state.get("agent:response:u1:c1")).toBe("final response");
+		expect(partials).toEqual([]);
+	});
+
+	test("streaming emits throttled partials and final completion", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const partials: Array<{
+			text: string;
+			delta: string;
+			isFinal: boolean;
+		}> = [];
+		const completions: string[] = [];
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			streaming: {
+				enabled: true,
+				throttleMs: 0,
+				minCharsDelta: 1,
+			},
+			hooks: {
+				onRunPartial: async (_ctx, partial) => {
+					partials.push({
+						text: partial.text,
+						delta: partial.delta,
+						isFinal: partial.isFinal,
+					});
+				},
+				onRunComplete: async (_ctx, response) => {
+					completions.push(response);
+				},
+			},
+		});
+
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			createSseResponse([
+				{
+					choices: [{ delta: { content: "Hello" }, finish_reason: null }],
+				},
+				{
+					choices: [{ delta: { content: " world" }, finish_reason: null }],
+				},
+				{
+					choices: [{ delta: {}, finish_reason: "stop" }],
+				},
+				"[DONE]",
+			]),
+		);
+
+		await workflow({
+			env: createWorkflowEnv(binding),
+			input: {
+				userId: "u1",
+				chatId: "c1",
+				platform: "http",
+				text: "hello",
+			},
+			step: createWorkflowStep(),
+		} as unknown as WorkflowContext<PloyEnv, AgentRunInput>);
+
+		expect(partials.length).toBeGreaterThanOrEqual(2);
+		expect(partials[0]).toMatchObject({
+			text: "Hello",
+			delta: "Hello",
+			isFinal: false,
+		});
+		expect(partials.at(-1)).toMatchObject({
+			text: "Hello world",
+			isFinal: true,
+		});
+		expect(completions).toEqual(["Hello world"]);
+		expect(await state.get("agent:response:u1:c1")).toBe("Hello world");
+
+		const workspace = await loadWorkspace(state, "u1");
+		const assistantMessages =
+			workspace?.messages.filter((message) => message.role === "assistant") ??
+			[];
+		expect(assistantMessages).toHaveLength(1);
+		expect(assistantMessages[0]?.content).toBe("Hello world");
+	});
+
+	test("streamed tool calls are reconstructed and executed correctly", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			streaming: {
+				enabled: true,
+				throttleMs: 0,
+				minCharsDelta: 1,
+			},
+			tools: [
+				{
+					name: "echo",
+					description: "Echo text",
+					parameters: {
+						type: "object",
+						properties: {
+							text: { type: "string" },
+						},
+						required: ["text"],
+					},
+					execute: async (args: { text?: string }) =>
+						`Echo: ${args.text ?? ""}`,
+				},
+			],
+		});
+
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		fetchSpy
+			.mockResolvedValueOnce(
+				createSseResponse([
+					{
+						choices: [
+							{
+								delta: {
+									tool_calls: [
+										{
+											index: 0,
+											id: "call_123",
+											type: "function",
+											function: {
+												name: "ec",
+												arguments: '{"text":"he',
+											},
+										},
+									],
+								},
+								finish_reason: null,
+							},
+						],
+					},
+					{
+						choices: [
+							{
+								delta: {
+									tool_calls: [
+										{
+											index: 0,
+											function: {
+												name: "ho",
+												arguments: 'llo"}',
+											},
+										},
+									],
+								},
+								finish_reason: "tool_calls",
+							},
+						],
+					},
+					"[DONE]",
+				]),
+			)
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						choices: [
+							{
+								message: { role: "assistant", content: "done" },
+								finish_reason: "stop",
+							},
+						],
+					}),
+					{
+						headers: {
+							"content-type": "application/json",
+						},
+					},
+				),
+			);
+
+		await workflow({
+			env: createWorkflowEnv(binding),
+			input: {
+				userId: "u1",
+				chatId: "c1",
+				platform: "http",
+				text: "hello",
+			},
+			step: createWorkflowStep(),
+		} as unknown as WorkflowContext<PloyEnv, AgentRunInput>);
+
+		const workspace = await loadWorkspace(state, "u1");
+		expect(workspace?.messages[1]).toMatchObject({
+			role: "assistant",
+			content: null,
+			tool_calls: [
+				{
+					id: "call_123",
+					type: "function",
+					function: {
+						name: "echo",
+						arguments: '{"text":"hello"}',
+					},
+				},
+			],
+		});
+		expect(workspace?.messages[2]).toMatchObject({
+			role: "tool",
+			content: "Echo: hello",
+			tool_call_id: "call_123",
+		});
+		expect(workspace?.messages[3]).toMatchObject({
+			role: "assistant",
+			content: "done",
+		});
+	});
+
+	test("streaming falls back to non-streaming when the backend rejects stream mode", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			streaming: {
+				enabled: true,
+			},
+		});
+
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		fetchSpy
+			.mockResolvedValueOnce(
+				new Response("stream unsupported", { status: 400 }),
+			)
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						choices: [
+							{
+								message: { role: "assistant", content: "fallback ok" },
+								finish_reason: "stop",
+							},
+						],
+					}),
+					{
+						headers: {
+							"content-type": "application/json",
+						},
+					},
+				),
+			);
+
+		await workflow({
+			env: createWorkflowEnv(binding),
+			input: {
+				userId: "u1",
+				chatId: "c1",
+				platform: "http",
+				text: "hello",
+			},
+			step: createWorkflowStep(),
+		} as unknown as WorkflowContext<PloyEnv, AgentRunInput>);
+
+		expect(fetchSpy).toHaveBeenCalledTimes(2);
+		expect(await state.get("agent:response:u1:c1")).toBe("fallback ok");
+	});
+
+	test("onRunPartial hook failures do not fail the run", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			streaming: {
+				enabled: true,
+				throttleMs: 0,
+				minCharsDelta: 1,
+			},
+			hooks: {
+				onRunPartial: async () => {
+					throw new Error("hook failed");
+				},
+			},
+		});
+
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			createSseResponse([
+				{
+					choices: [{ delta: { content: "works" }, finish_reason: null }],
+				},
+				{
+					choices: [{ delta: {}, finish_reason: "stop" }],
+				},
+				"[DONE]",
+			]),
+		);
+
+		await expect(
+			workflow({
+				env: createWorkflowEnv(binding),
+				input: {
+					userId: "u1",
+					chatId: "c1",
+					platform: "http",
+					text: "hello",
+				},
+				step: createWorkflowStep(),
+			} as unknown as WorkflowContext<PloyEnv, AgentRunInput>),
+		).resolves.toBeUndefined();
+
+		expect(await state.get("agent:response:u1:c1")).toBe("works");
+	});
+});
+
+describe("streaming helpers", () => {
+	test("mergeToolCallDelta reconstructs streamed tool calls", () => {
+		const toolCalls: ToolCall[] = [];
+
+		mergeToolCallDelta(toolCalls, {
+			index: 0,
+			id: "call_1",
+			type: "function",
+			function: {
+				name: "mem",
+				arguments: '{"key":"na',
+			},
+		});
+		mergeToolCallDelta(toolCalls, {
+			index: 0,
+			function: {
+				name: "ory_set",
+				arguments: 'me"}',
+			},
+		});
+
+		expect(toolCalls).toEqual([
+			{
+				id: "call_1",
+				type: "function",
+				function: {
+					name: "memory_set",
+					arguments: '{"key":"name"}',
+				},
+			},
+		]);
+	});
+
+	test("partial transport failure disables transport but still calls onRunPartial", async () => {
+		const hookCalls: string[] = [];
+		const messenger: Messenger = {
+			sendMessage: async () => {
+				await Promise.resolve();
+			},
+			sendDocument: async () => {
+				await Promise.resolve();
+			},
+			sendTypingIndicator: async () => {
+				await Promise.resolve();
+			},
+			sendPartialMessage: async () => {
+				throw new Error("transport down");
+			},
+		};
+
+		const emitter = createPartialEmitter({
+			config: {
+				enabled: true,
+				throttleMs: 0,
+				minCharsDelta: 1,
+				maxPartialLength: 4096,
+			},
+			messenger,
+			hooks: {
+				onRunPartial: async (_ctx, partial) => {
+					hookCalls.push(partial.text);
+				},
+			},
+			buildHookContext: () => ({
+				userId: "u1",
+				chatId: "c1",
+				env: createWorkflowEnv(createMockStateBinding().binding),
+				state: createStateManager(createMockStateBinding().binding),
+				execute: async () => "",
+			}),
+			chatId: "c1",
+			step: 1,
+			key: "run_1",
+		});
+
+		await emitter.push("Hello", "Hello");
+		await emitter.push("Hello world", " world", true);
+
+		expect(hookCalls).toEqual(["Hello", "Hello world"]);
 	});
 });
 
