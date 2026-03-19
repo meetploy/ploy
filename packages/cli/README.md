@@ -75,7 +75,7 @@ ploy types [options]
 declare module "@meetploy/nextjs" {
   interface PloyEnv {
     vars: { API_URL: string };
-    DB: D1Database;
+    DB: Database;
     STATE: StateBinding;
     QUEUE: QueueBinding;
     PLOY_AUTH: PloyAuth;
@@ -86,7 +86,7 @@ declare module "@meetploy/nextjs" {
 declare global {
   interface PloyEnv {
     vars: { API_URL: string };
-    DB: D1Database;
+    DB: Database;
     STATE: StateBinding;
     QUEUE: QueueBinding;
     PLOY_AUTH: PloyAuth;
@@ -206,7 +206,7 @@ auth:
 
 After editing bindings, regenerate types with `ploy types`.
 
-`db` bindings map to `D1Database`. `state` bindings map to `StateBinding`,
+`db` bindings map to `Database`. `state` bindings map to `StateBinding`,
 which is compatible with the Cloudflare KV API while preserving Ploy's existing
 binding names.
 

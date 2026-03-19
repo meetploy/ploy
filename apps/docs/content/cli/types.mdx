@@ -75,7 +75,7 @@ declare module "@meetploy/nextjs" {
 		vars: {
 			API_URL: string;
 		};
-		DB: D1Database;
+		DB: Database;
 		TASKS: QueueBinding;
 		FLOW: WorkflowBinding;
 		CACHE: CacheBinding;
@@ -92,7 +92,7 @@ declare global {
 		vars: {
 			API_URL: string;
 		};
-		DB: D1Database;
+		DB: Database;
 		TASKS: QueueBinding;
 		FLOW: WorkflowBinding;
 		CACHE: CacheBinding;
@@ -115,7 +115,7 @@ include `PLOY_AI_URL` / `PLOY_AI_TOKEN` for direct gateway calls when needed.
 | ploy.yaml key    | Type in PloyEnv                                              |
 | ---------------- | ------------------------------------------------------------ |
 | `env`            | `vars: { KEY: string }` per variable                         |
-| `db`             | `D1Database` per binding name                                |
+| `db`             | `Database` per binding name                                  |
 | `queue`          | `QueueBinding` per binding name                              |
 | `workflow`       | `WorkflowBinding` per binding name                           |
 | `cache`          | `CacheBinding` per binding name                              |
