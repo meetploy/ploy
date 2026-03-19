@@ -48,7 +48,9 @@ Fires during streamed generation when `streaming.enabled` is `true`.
 onRunPartial?: (ctx: HookContext, partial: RunPartial) => Promise<void>
 ```
 
-`RunPartial` contains a stable `key` for the in-progress assistant turn, the current accumulated `text`, the latest `delta`, the loop `step`, and `isFinal` for the last partial emitted before normal completion handling continues.
+`RunPartial` contains a stable `key` for the in-progress assistant turn, the current accumulated `text`, the latest emitted `delta`, the loop `step`, and `isFinal` when the hook is receiving a forced flush with remaining text before normal completion handling continues.
+
+Use this hook as the primary way to observe streamed output today. The durable workflow does not hold onto the runtime `Messenger` instance passed to `handleMessage()`.
 
 ### onMemorySet
 

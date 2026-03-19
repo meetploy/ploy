@@ -75,6 +75,8 @@ const DEFAULT_STREAMING_CONFIG: Required<StreamingConfig> = {
 	maxPartialLength: 4096,
 };
 
+const STREAMING_UNSUPPORTED_STATUSES = new Set([400, 404, 405, 415, 422, 501]);
+
 /**
  * Resolve the system prompt — it can be a string or an async function.
  */
@@ -167,6 +169,7 @@ export async function parseStreamingResponse(params: {
 	let finishReason: string | null = null;
 	const toolCalls: ToolCall[] = [];
 	let toolCallsStarted = false;
+	let sawDone = false;
 
 	async function processEvent(rawEvent: string): Promise<boolean> {
 		const lines = rawEvent
@@ -184,6 +187,7 @@ export async function parseStreamingResponse(params: {
 			return false;
 		}
 		if (payload === "[DONE]") {
+			sawDone = true;
 			return true;
 		}
 
@@ -232,6 +236,11 @@ export async function parseStreamingResponse(params: {
 
 	try {
 		while (true) {
+			if (sawDone) {
+				await reader.cancel();
+				break;
+			}
+
 			const { done, value } = await reader.read();
 			if (done) {
 				break;
@@ -250,7 +259,7 @@ export async function parseStreamingResponse(params: {
 		}
 
 		buffer += decoder.decode();
-		if (buffer.trim()) {
+		if (!sawDone && buffer.trim()) {
 			await processEvent(buffer);
 		}
 	} catch (error) {
@@ -337,8 +346,12 @@ export function createPartialEmitter(params: {
 			const partialText = text.slice(0, config.maxPartialLength);
 			const now = Date.now();
 			const charsDelta = partialText.length - lastText.length;
+			const derivedDelta = partialText.startsWith(lastText)
+				? partialText.slice(lastText.length)
+				: partialText;
+			const effectiveDelta = delta.length > 0 ? delta : derivedDelta;
 			const shouldEmit =
-				force ||
+				(force && effectiveDelta.length > 0) ||
 				(partialText !== lastText &&
 					(now - lastSentAt >= config.throttleMs ||
 						charsDelta >= config.minCharsDelta));
@@ -371,7 +384,7 @@ export function createPartialEmitter(params: {
 				const partial: RunPartial = {
 					key,
 					text: partialText,
-					delta,
+					delta: effectiveDelta,
 					step,
 					isFinal: force,
 				};
@@ -413,6 +426,18 @@ export async function callAiWithStreaming(params: {
 
 	if (!response.ok) {
 		const errorText = await response.text();
+		if (!STREAMING_UNSUPPORTED_STATUSES.has(response.status)) {
+			// eslint-disable-next-line no-console
+			console.error(TAG, "streaming AI request failed", {
+				userId,
+				status: response.status,
+				body: errorText.slice(0, 500),
+			});
+			throw new Error(
+				`AI call failed: ${String(response.status)} ${errorText}`,
+			);
+		}
+
 		// eslint-disable-next-line no-console
 		console.warn(
 			TAG,

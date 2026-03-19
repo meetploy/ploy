@@ -123,7 +123,9 @@ streaming: {
 }
 ```
 
-When enabled, the SDK requests `stream: true` from the AI gateway, emits throttled partial updates during generation, and still persists only the final assistant message into workspace history.
+When enabled, the SDK requests `stream: true` from the AI gateway, emits throttled partial updates to `hooks.onRunPartial` during generation, and still persists only the final assistant message into workspace history.
+
+Because the durable workflow does not carry a live runtime messenger instance today, streamed partials are currently consumed through hooks. The `Messenger.sendPartialMessage` method is available for transports or adapters that can bridge partial delivery themselves.
 
 ### tools
 
@@ -201,9 +203,11 @@ class TelegramMessenger implements Messenger {
 		}).then(() => undefined);
 	}
 
-	sendPartialMessage(chatId: string, partial: PartialMessage) {
-		// Optional: map partial.key to a transport-specific draft/update ID.
-		return sendDraft(chatId, partial.text);
+	// Optional for transports that can bridge partial delivery outside
+	// the durable workflow. The SDK's built-in streaming flow currently
+	// emits partials through hooks.onRunPartial.
+	sendPartialMessage?(chatId: string, partial: PartialMessage) {
+		return updateDraft(chatId, partial.key, partial.text);
 	}
 }
 ```

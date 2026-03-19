@@ -28,7 +28,7 @@ The core loop runs up to `maxSteps` iterations (default: 30):
 
 1. Build the message array (system prompt + conversation history)
 2. Call the AI gateway at `env.PLOY_AI_URL/chat/completions`
-3. If `streaming.enabled` is on, the SDK parses OpenAI-compatible SSE chunks and emits throttled partial updates before finalizing the assistant turn
+3. If `streaming.enabled` is on, the SDK parses OpenAI-compatible SSE chunks and emits throttled `onRunPartial` hook updates before finalizing the assistant turn
 4. If the AI responds **without tool calls** -- the run is complete, the response is stored
 5. If the AI responds **with tool calls** -- execute each tool, append results to the conversation, and loop
 

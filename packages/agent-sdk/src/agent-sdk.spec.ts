@@ -692,7 +692,8 @@ describe("createAgentWorkflow", () => {
 		});
 		expect(partials.at(-1)).toMatchObject({
 			text: "Hello world",
-			isFinal: true,
+			delta: " world",
+			isFinal: false,
 		});
 		expect(completions).toEqual(["Hello world"]);
 		expect(await state.get("agent:response:u1:c1")).toBe("Hello world");
@@ -847,7 +848,7 @@ describe("createAgentWorkflow", () => {
 		const fetchSpy = vi.spyOn(globalThis, "fetch");
 		fetchSpy
 			.mockResolvedValueOnce(
-				new Response("stream unsupported", { status: 400 }),
+				new Response("stream unsupported", { status: 415 }),
 			)
 			.mockResolvedValueOnce(
 				new Response(
@@ -880,6 +881,37 @@ describe("createAgentWorkflow", () => {
 
 		expect(fetchSpy).toHaveBeenCalledTimes(2);
 		expect(await state.get("agent:response:u1:c1")).toBe("fallback ok");
+	});
+
+	test("streaming does not retry non-support errors", async () => {
+		const { binding } = createMockStateBinding();
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			streaming: {
+				enabled: true,
+			},
+		});
+
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		fetchSpy.mockResolvedValueOnce(
+			new Response("unauthorized", { status: 401 }),
+		);
+
+		await expect(
+			workflow({
+				env: createWorkflowEnv(binding),
+				input: {
+					userId: "u1",
+					chatId: "c1",
+					platform: "http",
+					text: "hello",
+				},
+				step: createWorkflowStep(),
+			} as unknown as WorkflowContext<PloyEnv, AgentRunInput>),
+		).rejects.toThrow("AI call failed: 401 unauthorized");
+
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
 	});
 
 	test("onRunPartial hook failures do not fail the run", async () => {
@@ -1008,6 +1040,51 @@ describe("streaming helpers", () => {
 		await emitter.push("Hello world", " world", true);
 
 		expect(hookCalls).toEqual(["Hello", "Hello world"]);
+	});
+
+	test("forced partials derive the remaining delta when throttling skipped earlier chunks", async () => {
+		const hookCalls: Array<{ text: string; delta: string; isFinal: boolean }> =
+			[];
+		vi.spyOn(Date, "now").mockReturnValue(0);
+		const emitter = createPartialEmitter({
+			config: {
+				enabled: true,
+				throttleMs: 10_000,
+				minCharsDelta: 100,
+				maxPartialLength: 4096,
+			},
+			messenger: createMockMessenger(),
+			hooks: {
+				onRunPartial: async (_ctx, partial) => {
+					hookCalls.push({
+						text: partial.text,
+						delta: partial.delta,
+						isFinal: partial.isFinal,
+					});
+				},
+			},
+			buildHookContext: () => ({
+				userId: "u1",
+				chatId: "c1",
+				env: createWorkflowEnv(createMockStateBinding().binding),
+				state: createStateManager(createMockStateBinding().binding),
+				execute: async () => "",
+			}),
+			chatId: "c1",
+			step: 1,
+			key: "run_1",
+		});
+
+		await emitter.push("Hello", "Hello");
+		await emitter.push("Hello world", "", true);
+
+		expect(hookCalls).toEqual([
+			{
+				text: "Hello world",
+				delta: "Hello world",
+				isFinal: true,
+			},
+		]);
 	});
 });
 
