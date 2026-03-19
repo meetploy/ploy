@@ -8,7 +8,32 @@ export interface AITokenPayload {
 }
 
 function getSecretKey(): string {
-	return process.env.PLOY_AI_TOKEN_SECRET ?? DEFAULT_SECRET;
+	const secret = process.env.PLOY_AI_TOKEN_SECRET;
+
+	if (secret) {
+		return secret;
+	}
+
+	if (process.env.NODE_ENV === "production") {
+		throw new Error("PLOY_AI_TOKEN_SECRET must be set in production");
+	}
+
+	return DEFAULT_SECRET;
+}
+
+function isAITokenPayload(value: unknown): value is AITokenPayload {
+	if (!value || typeof value !== "object") {
+		return false;
+	}
+
+	const payload = value as Record<string, unknown>;
+	return (
+		typeof payload.projectId === "string" &&
+		typeof payload.exp === "number" &&
+		Number.isFinite(payload.exp) &&
+		(payload.deploymentId === undefined ||
+			typeof payload.deploymentId === "string")
+	);
 }
 
 function base64UrlEncode(str: string): string {
@@ -92,7 +117,11 @@ export async function verifyAIToken(
 		}
 
 		const payloadStr = base64UrlDecode(payloadB64);
-		const payload = JSON.parse(payloadStr) as AITokenPayload;
+		const payload = JSON.parse(payloadStr);
+
+		if (!isAITokenPayload(payload)) {
+			return null;
+		}
 
 		if (payload.exp < Date.now()) {
 			return null;

@@ -2,12 +2,20 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db, OrganizationPlan, ProjectStatus } from "@meetploy/db";
+import {
+	and,
+	db,
+	eq,
+	inArray,
+	OrganizationPlan,
+	ProjectStatus,
+} from "@meetploy/db";
 import { createAIToken } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const devAiRoutes = new OpenAPIHono<ServerTypes>();
+const DEV_AI_TOKEN_TTL_MS = 60 * 60 * 1000;
 
 const resolveDevAiBindingRoute = createRoute({
 	method: "post",
@@ -82,10 +90,39 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 		)
 		.map((uo) => uo.organization.id);
 
-	const candidateProjects = await db.query.project.findMany({
+	if (orgIds.length === 0) {
+		throw new HTTPException(404, {
+			message:
+				baseDirectory === null
+					? `No Ploy project matched ${body.repositoryFullName} at the repository root`
+					: `No Ploy project matched ${body.repositoryFullName} in ${baseDirectory}`,
+		});
+	}
+
+	const repository = await db.query.repository.findFirst({
 		where: {
-			organizationId: { in: orgIds },
+			fullName: body.repositoryFullName,
 		},
+		columns: {
+			id: true,
+		},
+	});
+
+	if (!repository) {
+		throw new HTTPException(404, {
+			message:
+				baseDirectory === null
+					? `No Ploy project matched ${body.repositoryFullName} at the repository root`
+					: `No Ploy project matched ${body.repositoryFullName} in ${baseDirectory}`,
+		});
+	}
+
+	const candidateProjects = await db.query.project.findMany({
+		where: (project) =>
+			and(
+				inArray(project.organizationId, orgIds),
+				eq(project.repositoryId, repository.id),
+			),
 		with: {
 			organization: true,
 			repository: true,
@@ -138,8 +175,8 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 		});
 	}
 
-	const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
-	const token = await createAIToken(project.id);
+	const expiresAt = new Date(Date.now() + DEV_AI_TOKEN_TTL_MS);
+	const token = await createAIToken(project.id, undefined, DEV_AI_TOKEN_TTL_MS);
 
 	return c.json({
 		projectId: project.id,

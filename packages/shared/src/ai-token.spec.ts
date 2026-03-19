@@ -5,6 +5,7 @@ import { createAIToken, verifyAIToken } from "./ai-token.js";
 describe("ai token", () => {
 	beforeEach(() => {
 		vi.useRealTimers();
+		vi.unstubAllEnvs();
 	});
 
 	it("round-trips a deployment-scoped token", async () => {
@@ -36,5 +37,50 @@ describe("ai token", () => {
 		vi.advanceTimersByTime(1001);
 
 		await expect(verifyAIToken(token)).resolves.toBeNull();
+	});
+
+	it("rejects malformed payloads even when signed", async () => {
+		const secret = "test-ai-token-secret";
+		vi.stubEnv("PLOY_AI_TOKEN_SECRET", secret);
+
+		const payloadB64 = btoa(
+			JSON.stringify({
+				projectId: 123,
+				exp: "not-a-number",
+			}),
+		)
+			.replace(/\+/g, "-")
+			.replace(/\//g, "_")
+			.replace(/=+$/, "");
+		const encoder = new TextEncoder();
+		const key = await crypto.subtle.importKey(
+			"raw",
+			encoder.encode(secret),
+			{ name: "HMAC", hash: "SHA-256" },
+			false,
+			["sign"],
+		);
+		const signature = await crypto.subtle.sign(
+			"HMAC",
+			key,
+			encoder.encode(payloadB64),
+		);
+		const signatureB64 = btoa(String.fromCharCode(...new Uint8Array(signature)))
+			.replace(/\+/g, "-")
+			.replace(/\//g, "_")
+			.replace(/=+$/, "");
+
+		await expect(
+			verifyAIToken(`${payloadB64}.${signatureB64}`),
+		).resolves.toBeNull();
+	});
+
+	it("requires an explicit secret in production", async () => {
+		vi.stubEnv("NODE_ENV", "production");
+		vi.stubEnv("PLOY_AI_TOKEN_SECRET", "");
+
+		await expect(createAIToken("project-1")).rejects.toThrow(
+			"PLOY_AI_TOKEN_SECRET must be set in production",
+		);
 	});
 });

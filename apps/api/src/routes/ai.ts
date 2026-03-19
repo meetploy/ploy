@@ -18,6 +18,107 @@ export const aiRoutes = new OpenAPIHono<ServerTypes>();
 
 const LLM_GATEWAY_BASE_URL =
 	process.env.LLM_GATEWAY_BASE_URL ?? "https://api.llmgateway.io";
+const HOP_BY_HOP_HEADERS = new Set([
+	"connection",
+	"keep-alive",
+	"proxy-authenticate",
+	"proxy-authorization",
+	"te",
+	"trailer",
+	"transfer-encoding",
+	"upgrade",
+]);
+
+function getAIToken(request: Request): string | null {
+	const authHeader = request.headers.get("Authorization");
+	if (authHeader?.startsWith("Bearer ")) {
+		return authHeader.slice("Bearer ".length).trim();
+	}
+
+	if (process.env.NODE_ENV === "development") {
+		return new URL(request.url).searchParams.get("token");
+	}
+
+	return null;
+}
+
+function buildProxyHeaders(
+	sourceHeaders: Headers,
+	targetUrl: URL,
+	apiKey: string,
+): Headers {
+	const headers = new Headers();
+
+	for (const [key, value] of sourceHeaders.entries()) {
+		const lowerKey = key.toLowerCase();
+		if (lowerKey === "authorization") {
+			continue;
+		}
+		if (HOP_BY_HOP_HEADERS.has(lowerKey)) {
+			continue;
+		}
+
+		headers.set(key, value);
+	}
+
+	headers.set("authorization", `Bearer ${apiKey}`);
+	headers.set("host", targetUrl.host);
+	return headers;
+}
+
+async function createAILog(
+	project: NonNullable<Awaited<ReturnType<typeof db.query.project.findFirst>>>,
+	payload: Awaited<ReturnType<typeof verifyAIToken>>,
+	requestUrl: string,
+	method: string,
+	path: string,
+	response: Response,
+): Promise<void> {
+	if (!payload?.deploymentId || !response.ok) {
+		return;
+	}
+
+	const contentType = response.headers.get("content-type") ?? "";
+	if (contentType.includes("text/event-stream")) {
+		return;
+	}
+
+	try {
+		const responseData = (await response.clone().json()) as Record<
+			string,
+			unknown
+		>;
+		const usage = responseData.usage as Record<string, unknown> | undefined;
+		const aiCost = usage?.cost_usd_total as number | undefined;
+		const { choices: _choices, ...responseMetadata } = responseData;
+
+		await db.insert(tables.liveLog).values({
+			deploymentId: payload.deploymentId,
+			requestUrl,
+			level: LiveLogLevel.INFO,
+			kind: LiveLogKind.AI,
+			message: {
+				type: "ai-request",
+				method,
+				path,
+				status: response.status,
+			},
+			metadata: {
+				organizationId: project.organizationId,
+				projectId: project.id,
+				hasUsageData: aiCost !== undefined,
+				response: responseMetadata,
+			},
+			price: aiCost !== undefined ? String(aiCost) : null,
+		});
+	} catch (error) {
+		logger.warn("Failed to create AI live log", {
+			deploymentId: payload.deploymentId,
+			projectId: project.id,
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
 
 aiRoutes.all("/*", async (c) => {
 	const apiKey = process.env.LLM_GATEWAY_API_KEY;
@@ -27,10 +128,7 @@ aiRoutes.all("/*", async (c) => {
 		});
 	}
 
-	const url = new URL(c.req.url);
-	const token =
-		url.searchParams.get("token") ??
-		c.req.header("Authorization")?.replace("Bearer ", "");
+	const token = getAIToken(c.req.raw);
 
 	if (!token) {
 		throw new HTTPException(401, {
@@ -56,6 +154,12 @@ aiRoutes.all("/*", async (c) => {
 		});
 	}
 
+	if (!project.ai) {
+		throw new HTTPException(403, {
+			message: "AI is not enabled for this project",
+		});
+	}
+
 	if (project.organization?.plan !== OrganizationPlan.PRO) {
 		logger.info("AI request blocked - Pro plan required", {
 			organizationId: project.organizationId,
@@ -68,19 +172,22 @@ aiRoutes.all("/*", async (c) => {
 				error: "Pro plan required",
 				message:
 					"AI service requires a Pro plan. Please upgrade to use this feature.",
-				upgrade_url: "http://upgrade-to-ploy-pro-to-use",
 			},
 			403,
 		);
 	}
 
 	const path = c.req.path.replace(/^\/ai/, "");
-	const targetUrl = `${LLM_GATEWAY_BASE_URL}${path}`;
-	const headers = new Headers();
-	headers.set("Authorization", `Bearer ${apiKey}`);
-	headers.set("Content-Type", "application/json");
-
-	const requestBody = c.req.method !== "GET" ? await c.req.text() : undefined;
+	const targetUrl = new URL(`${LLM_GATEWAY_BASE_URL}${path}`);
+	targetUrl.search = new URL(c.req.url).search;
+	if (process.env.NODE_ENV === "development") {
+		targetUrl.searchParams.delete("token");
+	}
+	const headers = buildProxyHeaders(c.req.raw.headers, targetUrl, apiKey);
+	const requestBody =
+		c.req.method === "GET" || c.req.method === "HEAD"
+			? undefined
+			: c.req.raw.body;
 
 	logger.info("Dev AI proxy request", {
 		projectId: project.id,
@@ -95,51 +202,11 @@ aiRoutes.all("/*", async (c) => {
 		body: requestBody,
 	});
 
-	const responseHeaders = new Headers();
-	responseHeaders.set(
-		"Content-Type",
-		response.headers.get("Content-Type") ?? "application/json",
-	);
+	await createAILog(project, payload, c.req.url, c.req.method, path, response);
 
-	const responseBody = await response.text();
-
-	if (payload.deploymentId && response.ok) {
-		try {
-			const responseData = JSON.parse(responseBody) as Record<string, unknown>;
-			const usage = responseData.usage as Record<string, unknown> | undefined;
-			const aiCost = usage?.cost_usd_total as number | undefined;
-			const { choices: _choices, ...responseMetadata } = responseData;
-
-			await db.insert(tables.liveLog).values({
-				deploymentId: payload.deploymentId,
-				requestUrl: c.req.url,
-				level: LiveLogLevel.INFO,
-				kind: LiveLogKind.AI,
-				message: {
-					type: "ai-request",
-					method: c.req.method,
-					path,
-					status: response.status,
-				},
-				metadata: {
-					organizationId: project.organizationId,
-					projectId: project.id,
-					hasUsageData: aiCost !== undefined,
-					response: responseMetadata,
-				},
-				price: aiCost !== undefined ? String(aiCost) : null,
-			});
-		} catch (error) {
-			logger.warn("Failed to create AI live log", {
-				deploymentId: payload.deploymentId,
-				projectId: project.id,
-				error: error instanceof Error ? error.message : String(error),
-			});
-		}
-	}
-
-	return new Response(responseBody, {
+	return new Response(response.body, {
 		status: response.status,
-		headers: responseHeaders,
+		statusText: response.statusText,
+		headers: response.headers,
 	});
 });
