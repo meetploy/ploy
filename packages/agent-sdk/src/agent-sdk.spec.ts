@@ -709,6 +709,7 @@ describe("createAgentWorkflow", () => {
 	test("streamed tool calls are reconstructed and executed correctly", async () => {
 		const { binding } = createMockStateBinding();
 		const state = createStateManager(binding);
+		const partialKeys = new Set<string>();
 		const workflow = createAgentWorkflow({
 			systemPrompt: "test",
 			handle: () => new Response("ok"),
@@ -716,6 +717,11 @@ describe("createAgentWorkflow", () => {
 				enabled: true,
 				throttleMs: 0,
 				minCharsDelta: 1,
+			},
+			hooks: {
+				onRunPartial: async (_ctx, partial) => {
+					partialKeys.add(partial.key);
+				},
 			},
 			tools: [
 				{
@@ -742,6 +748,7 @@ describe("createAgentWorkflow", () => {
 						choices: [
 							{
 								delta: {
+									content: "Prep",
 									tool_calls: [
 										{
 											index: 0,
@@ -780,21 +787,15 @@ describe("createAgentWorkflow", () => {
 				]),
 			)
 			.mockResolvedValueOnce(
-				new Response(
-					JSON.stringify({
-						choices: [
-							{
-								message: { role: "assistant", content: "done" },
-								finish_reason: "stop",
-							},
-						],
-					}),
+				createSseResponse([
 					{
-						headers: {
-							"content-type": "application/json",
-						},
+						choices: [{ delta: { content: "done" }, finish_reason: null }],
 					},
-				),
+					{
+						choices: [{ delta: {}, finish_reason: "stop" }],
+					},
+					"[DONE]",
+				]),
 			);
 
 		await workflow({
@@ -811,7 +812,7 @@ describe("createAgentWorkflow", () => {
 		const workspace = await loadWorkspace(state, "u1");
 		expect(workspace?.messages[1]).toMatchObject({
 			role: "assistant",
-			content: null,
+			content: "Prep",
 			tool_calls: [
 				{
 					id: "call_123",
@@ -832,6 +833,12 @@ describe("createAgentWorkflow", () => {
 			role: "assistant",
 			content: "done",
 		});
+		expect(partialKeys.size).toBe(2);
+		expect(
+			Array.from(partialKeys).every(
+				(key) => key.endsWith("_step_1") || key.endsWith("_step_2"),
+			),
+		).toBe(true);
 	});
 
 	test("streaming falls back to non-streaming when the backend rejects stream mode", async () => {
@@ -996,6 +1003,9 @@ describe("streaming helpers", () => {
 
 	test("partial transport failure disables transport but still calls onRunPartial", async () => {
 		const hookCalls: string[] = [];
+		const { binding } = createMockStateBinding();
+		const env = createWorkflowEnv(binding);
+		const state = createStateManager(binding);
 		const messenger: Messenger = {
 			sendMessage: async () => {
 				await Promise.resolve();
@@ -1027,8 +1037,8 @@ describe("streaming helpers", () => {
 			buildHookContext: () => ({
 				userId: "u1",
 				chatId: "c1",
-				env: createWorkflowEnv(createMockStateBinding().binding),
-				state: createStateManager(createMockStateBinding().binding),
+				env,
+				state,
 				execute: async () => "",
 			}),
 			chatId: "c1",
@@ -1046,6 +1056,9 @@ describe("streaming helpers", () => {
 		const hookCalls: Array<{ text: string; delta: string; isFinal: boolean }> =
 			[];
 		vi.spyOn(Date, "now").mockReturnValue(0);
+		const { binding } = createMockStateBinding();
+		const env = createWorkflowEnv(binding);
+		const state = createStateManager(binding);
 		const emitter = createPartialEmitter({
 			config: {
 				enabled: true,
@@ -1066,8 +1079,8 @@ describe("streaming helpers", () => {
 			buildHookContext: () => ({
 				userId: "u1",
 				chatId: "c1",
-				env: createWorkflowEnv(createMockStateBinding().binding),
-				state: createStateManager(createMockStateBinding().binding),
+				env,
+				state,
 				execute: async () => "",
 			}),
 			chatId: "c1",

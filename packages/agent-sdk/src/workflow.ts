@@ -741,7 +741,7 @@ async function runAgentWorkflow(
 					buildHookContext,
 					chatId: currentWorkspace.chatId,
 					step: stepCount,
-					key: `run_${String(activeRunStartedAt)}`,
+					key: `${activeRunId}_step_${String(stepCount)}`,
 				});
 
 				return await callAiWithStreaming({

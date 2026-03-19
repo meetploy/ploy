@@ -1,6 +1,11 @@
 import { createAgent, defineTool } from "@meetploy/agent-sdk";
 
-import type { AgentContext, Messenger, PloyEnv } from "@meetploy/agent-sdk";
+import type {
+	AgentContext,
+	Messenger,
+	PartialMessage,
+	PloyEnv,
+} from "@meetploy/agent-sdk";
 
 // ── Custom tool example ──
 
@@ -49,7 +54,7 @@ class HttpMessenger implements Messenger {
 
 	public sendPartialMessage(
 		chatId: string,
-		partial: { key: string; text: string },
+		partial: PartialMessage,
 	): Promise<void> {
 		this.responses.push({
 			type: "partial",
