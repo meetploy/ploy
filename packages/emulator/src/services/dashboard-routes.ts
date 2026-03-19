@@ -47,6 +47,37 @@ function getMimeType(filePath: string): string {
 	return MIME_TYPES[ext] || "application/octet-stream";
 }
 
+interface StoredStepIoPayload {
+	__ployStepIo: true;
+	input?: unknown;
+	output?: unknown;
+}
+
+function isStoredStepIoPayload(value: unknown): value is StoredStepIoPayload {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"__ployStepIo" in value &&
+		(value as { __ployStepIo?: unknown }).__ployStepIo === true
+	);
+}
+
+function extractStepInput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return null;
+	}
+
+	return value.input ?? null;
+}
+
+function extractStepOutput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return value ?? null;
+	}
+
+	return value.output ?? null;
+}
+
 export function createDashboardRoutes(
 	app: Hono,
 	dbManager: DatabaseManager,
@@ -969,7 +1000,12 @@ export function createDashboardRoutes(
 					stepName: s.step_name,
 					stepIndex: s.step_index,
 					status: s.status.toUpperCase(),
-					output: s.output ? (JSON.parse(s.output) as unknown) : null,
+					input: s.output
+						? extractStepInput(JSON.parse(s.output) as unknown)
+						: null,
+					output: s.output
+						? extractStepOutput(JSON.parse(s.output) as unknown)
+						: null,
 					errorMessage: s.error,
 					durationMs: s.duration_ms,
 					attempt: s.attempt,

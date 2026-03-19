@@ -12,6 +12,7 @@ interface Step {
 	stepIndex: number;
 	status: string;
 	durationMs: number | null;
+	input?: unknown;
 	output?: unknown;
 	errorMessage?: string | null;
 	createdAt: string;
@@ -31,17 +32,31 @@ function renderStepDetails(step: Step): React.ReactNode {
 				</div>
 			)}
 
-			{/* Output */}
-			{step.output && step.status === "COMPLETED" && (
+			{/* Input */}
+			{step.input !== null && step.input !== undefined && (
 				<details className="mt-2">
 					<summary className="text-xs dark:text-gray-500 text-gray-500 cursor-pointer dark:hover:text-white hover:text-gray-900">
-						View output
+						View input
 					</summary>
 					<pre className="mt-1 p-2 rounded dark:bg-white/[0.04] bg-black/[0.04] text-xs font-mono overflow-x-auto">
-						{JSON.stringify(step.output, null, 2)}
+						{JSON.stringify(step.input, null, 2)}
 					</pre>
 				</details>
 			)}
+
+			{/* Output */}
+			{step.output !== null &&
+				step.output !== undefined &&
+				step.status === "COMPLETED" && (
+					<details className="mt-2">
+						<summary className="text-xs dark:text-gray-500 text-gray-500 cursor-pointer dark:hover:text-white hover:text-gray-900">
+							View output
+						</summary>
+						<pre className="mt-1 p-2 rounded dark:bg-white/[0.04] bg-black/[0.04] text-xs font-mono overflow-x-auto">
+							{JSON.stringify(step.output, null, 2)}
+						</pre>
+					</details>
+				)}
 		</>
 	);
 }

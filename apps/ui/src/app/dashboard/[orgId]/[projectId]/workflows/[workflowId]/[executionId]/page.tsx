@@ -5,6 +5,12 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 
 import { StepTimeline } from "@/app/dashboard/[orgId]/[projectId]/workflows/_components/step-timeline";
+import {
+	LogsViewer,
+	makeTraceIdField,
+	requestUrlField,
+	type LogEntry,
+} from "@/components/logs-viewer";
 import { ExecutionStatusBadge } from "@/components/workflows";
 import { useApi } from "@/lib/fetch-client";
 
@@ -101,6 +107,34 @@ export default function ExecutionDetailPage() {
 				const status = query.state.data?.execution?.status;
 				// Keep refreshing if the execution is still running
 				if (status === "PENDING" || status === "RUNNING") {
+					return 2000;
+				}
+				return false;
+			},
+		},
+	);
+
+	const { data: relatedLogsData, isLoading: relatedLogsLoading } = api.useQuery(
+		"get",
+		"/projects/{id}/live-logs",
+		{
+			params: {
+				path: { id: projectId },
+				query: {
+					limit: "100",
+					traceId: executionId,
+				},
+			},
+		},
+		{
+			enabled: true,
+			refetchInterval: (query) => {
+				const executionStatus = data?.execution?.status;
+				if (
+					executionStatus === "PENDING" ||
+					executionStatus === "RUNNING" ||
+					query.state.data === undefined
+				) {
 					return 2000;
 				}
 				return false;
@@ -239,6 +273,29 @@ export default function ExecutionDetailPage() {
 						</p>
 					</div>
 					<StepTimeline steps={steps} />
+				</GlassContainer>
+
+				<GlassContainer rounded="2xl" shadow="lg" className="p-6">
+					<div className="mb-6">
+						<h2 className="text-lg font-semibold dark:text-white text-gray-900 mb-1">
+							Related Logs
+						</h2>
+						<p className="text-sm dark:text-gray-500 text-gray-500">
+							Runtime logs correlated to this execution via trace ID{" "}
+							<code>{executionId}</code>
+						</p>
+					</div>
+					<LogsViewer
+						logs={(relatedLogsData?.logs ?? []) as LogEntry[]}
+						isLoading={relatedLogsLoading}
+						autoScroll={
+							execution.status === "PENDING" || execution.status === "RUNNING"
+						}
+						emptyMessage="No workflow logs captured for this execution yet."
+						className="h-[320px]"
+						summaryFields={[requestUrlField, makeTraceIdField(() => {})]}
+						showHeader={false}
+					/>
 				</GlassContainer>
 			</div>
 		</div>

@@ -247,7 +247,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			async run<T>(
 				stepName: string,
 				fn: () => T | Promise<T>,
-				options?: { retries?: number },
+				options?: { retries?: number; input?: unknown },
 			): Promise<T> {
 				const currentStepIndex = stepIndex++;
 				const maxRetries = options?.retries ?? 0;
@@ -259,6 +259,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 						executionId: execId,
 						stepName,
 						stepIndex: currentStepIndex,
+						input: options?.input,
 					}),
 				});
 
@@ -292,6 +293,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 							body: JSON.stringify({
 								executionId: execId,
 								stepName,
+								input: options?.input,
 								output: result,
 								durationMs,
 							}),
@@ -319,6 +321,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 					body: JSON.stringify({
 						executionId: execId,
 						stepName,
+						input: options?.input,
 						error: lastError?.message ?? "Step execution failed",
 						durationMs,
 					}),
@@ -337,6 +340,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 						executionId: execId,
 						stepName: sleepStepName,
 						stepIndex: stepIndex - 1,
+						input: { sleptMs: durationMs },
 					}),
 				});
 
@@ -350,6 +354,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 					body: JSON.stringify({
 						executionId: execId,
 						stepName: sleepStepName,
+						input: { sleptMs: durationMs },
 						output: { sleptMs: durationMs },
 						durationMs,
 					}),
