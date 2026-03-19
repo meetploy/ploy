@@ -5887,6 +5887,7 @@ export interface paths {
                                 stepIndex: number;
                                 status: string;
                                 durationMs: number | null;
+                                input?: unknown;
                                 output?: unknown;
                                 errorMessage: string | null;
                                 createdAt: string;
