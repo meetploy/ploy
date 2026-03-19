@@ -39,6 +39,18 @@ export interface Messenger {
 		caption?: string,
 	) => Promise<void>;
 	sendTypingIndicator: (chatId: string) => Promise<void>;
+	sendPartialMessage?: (
+		chatId: string,
+		partial: PartialMessage,
+	) => Promise<void>;
+}
+
+export interface PartialMessage {
+	key: string;
+	text: string;
+	mode?: "replace";
+	format?: "plain" | "html" | "markdown";
+	metadata?: Record<string, unknown>;
 }
 
 /**
@@ -164,6 +176,14 @@ export interface HookContext {
 	execute: (toolName: string, args: Record<string, unknown>) => Promise<string>;
 }
 
+export interface RunPartial {
+	key: string;
+	text: string;
+	delta: string;
+	step: number;
+	isFinal: boolean;
+}
+
 /**
  * Lifecycle hooks for the agent.
  */
@@ -180,6 +200,7 @@ export interface AgentHooks {
 		content: string,
 	) => Promise<void>;
 	onTaskScheduled?: (ctx: HookContext, task: ScheduledTask) => Promise<void>;
+	onRunPartial?: (ctx: HookContext, partial: RunPartial) => Promise<void>;
 	onRunComplete?: (ctx: HookContext, response: string) => Promise<void>;
 	onRunError?: (ctx: HookContext, error: Error) => Promise<void>;
 }
@@ -236,6 +257,8 @@ export interface AgentConfig {
 	model?: string;
 	/** System prompt for the agent. Can be a string or a function returning a string. */
 	systemPrompt: string | ((userId: string) => string | Promise<string>);
+	/** Streaming response delivery. Disabled by default. */
+	streaming?: StreamingConfig;
 	/** Feature flags for built-in capabilities. All default to true. */
 	features?: FeatureFlags;
 	/** Custom tools available to the agent. */
@@ -250,6 +273,13 @@ export interface AgentConfig {
 	hooks?: AgentHooks;
 	/** Max agent loop iterations. Default: 30. */
 	maxSteps?: number;
+}
+
+export interface StreamingConfig {
+	enabled?: boolean;
+	throttleMs?: number;
+	minCharsDelta?: number;
+	maxPartialLength?: number;
 }
 
 /**
