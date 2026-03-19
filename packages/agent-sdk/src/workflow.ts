@@ -802,7 +802,7 @@ async function runAgentWorkflow(
 			break;
 		}
 
-		const toolCalls = choice.message.tool_calls as ToolCall[];
+		const toolCalls = choice.message.tool_calls;
 		const toolNames = toolCalls.map(
 			(tc) => tc.function?.name ?? "unknown_tool",
 		);
