@@ -108,5 +108,10 @@ test.describe("Workflow Dashboard", () => {
 		// Wait for the execution to appear in the table
 		const truncatedId = executionId.slice(0, 8);
 		await expect(page.getByText(truncatedId)).toBeVisible({ timeout: 10000 });
+
+		await page.getByRole("link", { name: truncatedId }).click();
+		await expect(page.getByText("Execution Details")).toBeVisible();
+		await expect(page.getByText("View execution input")).toBeVisible();
+		await expect(page.getByText("View input")).toBeVisible();
 	});
 });

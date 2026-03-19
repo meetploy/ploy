@@ -26,30 +26,47 @@ import type {
 // Global storage for handlers imported from ploy.ts
 const PLOY_HANDLERS_SYMBOL = Symbol.for("__ploy-handlers__");
 
+interface WorkflowHandlerContext {
+	input: unknown;
+	step: WorkflowStep;
+	env: PloyEnv;
+}
+
+interface StructuredWorkflowEntry {
+	handler: (context: WorkflowHandlerContext) => Promise<unknown>;
+	onError?: (error: Error, context: WorkflowHandlerContext) => Promise<void>;
+}
+
+type LegacyWorkflowEntry = (
+	context: WorkflowHandlerContext,
+) => Promise<unknown>;
+type WorkflowRegistryEntry = StructuredWorkflowEntry | LegacyWorkflowEntry;
+
 interface PloyHandlers {
 	message?: (
 		event: QueueMessageEvent,
 		env: PloyEnv,
 		ctx: ExecutionContext,
 	) => Promise<void>;
-	workflows?: Record<
-		string,
-		{
-			handler: (context: {
-				input: unknown;
-				step: WorkflowStep;
-				env: PloyEnv;
-			}) => Promise<unknown>;
-			onError?: (
-				error: Error,
-				context: {
-					input: unknown;
-					step: WorkflowStep;
-					env: PloyEnv;
-				},
-			) => Promise<void>;
-		}
-	>;
+	workflows?: Record<string, WorkflowRegistryEntry>;
+}
+
+function resolveWorkflowEntry(entry: WorkflowRegistryEntry | undefined): {
+	handler?: (context: WorkflowHandlerContext) => Promise<unknown>;
+	onError?: (error: Error, context: WorkflowHandlerContext) => Promise<void>;
+} {
+	if (typeof entry === "function") {
+		return { handler: entry };
+	}
+
+	if (entry && typeof entry.handler === "function") {
+		return {
+			handler: entry.handler,
+			onError: typeof entry.onError === "function" ? entry.onError : undefined,
+		};
+	}
+
+	return {};
 }
 
 /**
@@ -362,8 +379,10 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			},
 		};
 
-		const workflowEntry = handlers.workflows[workflowName];
-		const workflowFn = workflowEntry?.handler;
+		const workflowEntry = resolveWorkflowEntry(
+			handlers.workflows[workflowName],
+		);
+		const workflowFn = workflowEntry.handler;
 		if (typeof workflowFn !== "function") {
 			throw new Error(`Invalid workflow definition for: ${workflowName}`);
 		}
@@ -387,8 +406,8 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 
 		// Call onError hook if defined
 		if (workflowName && workflowName in handlers.workflows) {
-			const catchEntry = handlers.workflows[workflowName];
-			const catchOnError = catchEntry?.onError;
+			const catchEntry = resolveWorkflowEntry(handlers.workflows[workflowName]);
+			const catchOnError = catchEntry.onError;
 			if (catchOnError) {
 				try {
 					const err = error instanceof Error ? error : new Error(String(error));
