@@ -150,6 +150,11 @@ function generateWrapperCode(
 		}
 	}
 
+	if (config.ai && envVars?.PLOY_AI_URL && envVars?.PLOY_AI_TOKEN) {
+		bindings.push(`  PLOY_AI_URL: ${JSON.stringify(envVars.PLOY_AI_URL)},`);
+		bindings.push(`  PLOY_AI_TOKEN: ${JSON.stringify(envVars.PLOY_AI_TOKEN)},`);
+	}
+
 	imports.push('import userWorker from "__ploy_user_worker__";');
 
 	// Build workflow retries lookup map

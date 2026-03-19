@@ -6,6 +6,7 @@
  */
 
 import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
+import { resolveDevAiBindings } from "./dev-ai.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
 import { ensureDataDir } from "./utils/paths.js";
 import { initializeDatabases, type DatabaseManager } from "./utils/sqlite.js";
@@ -262,8 +263,10 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		const hasDbBindings =
 			ployConfig.db && Object.keys(ployConfig.db).length > 0;
 		const hasAuthConfig = !!ployConfig.auth;
+		const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
+		const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
 
-		if (!hasDbBindings && !hasAuthConfig) {
+		if (!hasDbBindings && !hasAuthConfig && !hasAiConfig) {
 			return;
 		}
 
@@ -271,13 +274,19 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		const env: PloyEnv = {};
 		if (hasDbBindings && ployConfig.db) {
 			for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
-				env[bindingName] = createDevDB(databaseId, cliMockServerUrl);
+				env[bindingName] = createDevDB(String(databaseId), cliMockServerUrl);
 			}
 		}
 
 		// Add PLOY_AUTH binding if auth is configured
 		if (hasAuthConfig) {
 			env.PLOY_AUTH = createDevPloyAuth(cliMockServerUrl);
+		}
+		if (hasAiConfig) {
+			env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
+			env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
+			process.env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
+			process.env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
 		}
 
 		// Store context globally
@@ -330,8 +339,10 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	// Check if we have any bindings that need the mock server
 	const hasDbBindings = ployConfig.db && Object.keys(ployConfig.db).length > 0;
 	const hasAuthConfig = !!ployConfig.auth;
+	const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
+	const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
 
-	if (!hasDbBindings && !hasAuthConfig) {
+	if (!hasDbBindings && !hasAuthConfig && !hasAiConfig) {
 		return;
 	}
 
@@ -351,7 +362,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 	if (hasDbBindings && ployConfig.db) {
 		for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
-			env[bindingName] = createDevDB(databaseId, apiUrl);
+			env[bindingName] = createDevDB(String(databaseId), apiUrl);
 		}
 	}
 
@@ -360,6 +371,12 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		env.PLOY_AUTH = createDevPloyAuth(apiUrl);
 		// Also set auth URL for client-side auth provider in development
 		process.env.NEXT_PUBLIC_PLOY_AUTH_URL = `${apiUrl}/auth`;
+	}
+	if (hasAiConfig) {
+		env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
+		env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
+		process.env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
+		process.env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
 	}
 
 	// Store context globally for sync access
