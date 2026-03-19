@@ -257,6 +257,8 @@ export interface AgentConfig {
 	model?: string;
 	/** System prompt for the agent. Can be a string or a function returning a string. */
 	systemPrompt: string | ((userId: string) => string | Promise<string>);
+	/** Optional context compression for long-running conversations. */
+	contextCompression?: ContextCompressionConfig;
 	/** Streaming response delivery. Disabled by default. */
 	streaming?: StreamingConfig;
 	/** Feature flags for built-in capabilities. All default to true. */
@@ -280,6 +282,22 @@ export interface StreamingConfig {
 	throttleMs?: number;
 	minCharsDelta?: number;
 	maxPartialLength?: number;
+}
+
+export interface ContextCompressionConfig {
+	/** Enable summary-based compression. Disabled by default. */
+	enabled?: boolean;
+	/** Estimated max prompt budget before older history is summarized. */
+	maxTokens: number;
+	/** Model used for summary generation. Defaults to the main model. */
+	summaryModel?: string;
+	/** Number of most recent chat messages to keep verbatim. Default: 12. */
+	preserveRecentMessages?: number;
+	/**
+	 * Optional prompt template for summarization.
+	 * Supports `{summary}` and `{messages}` placeholders.
+	 */
+	summaryPrompt?: string;
 }
 
 /**
@@ -325,6 +343,7 @@ export interface Workspace {
 	chatId: string;
 	platform: string;
 	messages: ChatMessage[];
+	conversationSummary: string | null;
 	memory: Record<string, MemoryEntry>;
 	mcpServers: McpServer[];
 	debugMode: boolean;

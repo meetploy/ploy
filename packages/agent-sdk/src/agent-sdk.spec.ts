@@ -627,6 +627,243 @@ describe("createAgentWorkflow", () => {
 		expect(partials).toEqual([]);
 	});
 
+	test("trims to the last 50 messages when context compression is disabled", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const ws = createDefaultWorkspace("u1", "c1", "http");
+		for (let i = 0; i < 50; i++) {
+			ws.messages.push({ role: "user", content: `old-${String(i)}` });
+		}
+		await saveWorkspace(state, ws);
+
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+		});
+
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					choices: [
+						{
+							message: { role: "assistant", content: "final response" },
+							finish_reason: "stop",
+						},
+					],
+				}),
+				{
+					headers: {
+						"content-type": "application/json",
+					},
+				},
+			),
+		);
+
+		await workflow({
+			env: createWorkflowEnv(binding),
+			input: {
+				userId: "u1",
+				chatId: "c1",
+				platform: "http",
+				text: "hello",
+			},
+			step: createWorkflowStep(),
+		} as unknown as WorkflowContext<PloyEnv, AgentRunInput>);
+
+		const workspace = await loadWorkspace(state, "u1");
+		expect(workspace?.messages).toHaveLength(51);
+		expect(workspace?.messages[0]).toEqual({ role: "user", content: "old-1" });
+		expect(workspace?.messages.at(-1)).toEqual({
+			role: "assistant",
+			content: "final response",
+			tool_calls: undefined,
+		});
+	});
+
+	test("summarizes older history and stores a running conversation summary", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const ws = createDefaultWorkspace("u1", "c1", "http");
+		ws.messages.push({ role: "user", content: "My name is Alice." });
+		ws.messages.push({
+			role: "assistant",
+			content: "Noted. You are planning a Japan trip.",
+		});
+		ws.messages.push({ role: "user", content: "I prefer hiking." });
+		ws.messages.push({
+			role: "assistant",
+			content: "I will optimize for hiking recommendations.",
+		});
+		await saveWorkspace(state, ws);
+
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			contextCompression: {
+				enabled: true,
+				maxTokens: 20,
+				preserveRecentMessages: 2,
+				summaryModel: "summary-model",
+			},
+		});
+
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		fetchSpy
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						choices: [
+							{
+								message: {
+									role: "assistant",
+									content: "Alice is planning a Japan trip and prefers hiking.",
+								},
+								finish_reason: "stop",
+							},
+						],
+					}),
+					{
+						headers: {
+							"content-type": "application/json",
+						},
+					},
+				),
+			)
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						choices: [
+							{
+								message: {
+									role: "assistant",
+									content: "Use the Japanese Alps.",
+								},
+								finish_reason: "stop",
+							},
+						],
+					}),
+					{
+						headers: {
+							"content-type": "application/json",
+						},
+					},
+				),
+			);
+
+		await workflow({
+			env: createWorkflowEnv(binding),
+			input: {
+				userId: "u1",
+				chatId: "c1",
+				platform: "http",
+				text: "Where should I hike?",
+			},
+			step: createWorkflowStep(),
+		} as unknown as WorkflowContext<PloyEnv, AgentRunInput>);
+
+		const requestBodies = fetchSpy.mock.calls.map((call) =>
+			JSON.parse(String(call[1]?.body ?? "{}")),
+		);
+		expect(requestBodies[0]?.model).toBe("summary-model");
+		expect(requestBodies[0]?.tools).toBeUndefined();
+
+		const workspace = await loadWorkspace(state, "u1");
+		expect(workspace?.conversationSummary).toBe(
+			"Alice is planning a Japan trip and prefers hiking.",
+		);
+		expect(workspace?.messages).toEqual([
+			{
+				role: "assistant",
+				content: "I will optimize for hiking recommendations.",
+			},
+			{ role: "user", content: "Where should I hike?" },
+			{
+				role: "assistant",
+				content: "Use the Japanese Alps.",
+				tool_calls: undefined,
+			},
+		]);
+	});
+
+	test("injects the stored conversation summary into the next model prompt", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const ws = createDefaultWorkspace("u1", "c1", "http");
+		ws.messages.push({ role: "user", content: "Old preference" });
+		ws.messages.push({ role: "assistant", content: "Old answer" });
+		await saveWorkspace(state, ws);
+
+		const workflow = createAgentWorkflow({
+			systemPrompt: "Base prompt.",
+			handle: () => new Response("ok"),
+			contextCompression: {
+				enabled: true,
+				maxTokens: 5,
+				preserveRecentMessages: 1,
+			},
+		});
+
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		fetchSpy
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						choices: [
+							{
+								message: {
+									role: "assistant",
+									content: "Summary text for older history.",
+								},
+								finish_reason: "stop",
+							},
+						],
+					}),
+					{
+						headers: {
+							"content-type": "application/json",
+						},
+					},
+				),
+			)
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						choices: [
+							{
+								message: { role: "assistant", content: "Final answer" },
+								finish_reason: "stop",
+							},
+						],
+					}),
+					{
+						headers: {
+							"content-type": "application/json",
+						},
+					},
+				),
+			);
+
+		await workflow({
+			env: createWorkflowEnv(binding),
+			input: {
+				userId: "u1",
+				chatId: "c1",
+				platform: "http",
+				text: "new question",
+			},
+			step: createWorkflowStep(),
+		} as unknown as WorkflowContext<PloyEnv, AgentRunInput>);
+
+		const finalRequestBody = JSON.parse(
+			String(fetchSpy.mock.calls[1]?.[1]?.body ?? "{}"),
+		) as { messages?: Array<{ role: string; content: string }> };
+		expect(finalRequestBody.messages?.[0]?.role).toBe("system");
+		expect(finalRequestBody.messages?.[0]?.content).toContain("Base prompt.");
+		expect(finalRequestBody.messages?.[0]?.content).toContain(
+			"Conversation summary:\nSummary text for older history.",
+		);
+	});
+
 	test("streaming emits throttled partials and final completion", async () => {
 		const { binding } = createMockStateBinding();
 		const state = createStateManager(binding);
