@@ -236,30 +236,107 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		return;
 	}
 	(globalThis as Record<string, unknown>).__PLOY_DEV_INITIALIZED__ = true;
+	try {
+		// Check if running under `pnpm ploy dev` which manages its own mock server
+		const cliMockServerUrl = process.env.PLOY_MOCK_SERVER_URL;
+		if (cliMockServerUrl) {
+			// When running under `ploy dev`, the CLI already started the mock server.
+			// We just need to set up the DB clients to point to it.
+			const configPath = config?.configPath ?? "./ploy.yaml";
+			const projectDir = process.cwd();
 
-	// Check if running under `pnpm ploy dev` which manages its own mock server
-	const cliMockServerUrl = process.env.PLOY_MOCK_SERVER_URL;
-	if (cliMockServerUrl) {
-		// When running under `ploy dev`, the CLI already started the mock server.
-		// We just need to set up the DB clients to point to it.
+			let ployConfig: PloyConfig;
+			try {
+				ployConfig = readPloyConfig(projectDir, configPath);
+			} catch {
+				if (config?.bindings?.db) {
+					ployConfig = { db: config.bindings.db };
+				} else {
+					return;
+				}
+			}
+
+			if (config?.bindings?.db) {
+				ployConfig = { ...ployConfig, db: config.bindings.db };
+			}
+
+			const hasDbBindings =
+				ployConfig.db && Object.keys(ployConfig.db).length > 0;
+			const hasAuthConfig = !!ployConfig.auth;
+			const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
+			const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
+
+			if (!hasDbBindings && !hasAuthConfig && !hasAiConfig) {
+				return;
+			}
+
+			// Build env object with mock bindings pointing to CLI's mock server
+			const env: PloyEnv = {};
+			if (hasDbBindings && ployConfig.db) {
+				for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
+					env[bindingName] = createDevDB(String(databaseId), cliMockServerUrl);
+				}
+			}
+
+			// Add PLOY_AUTH binding if auth is configured
+			if (hasAuthConfig) {
+				env.PLOY_AUTH = createDevPloyAuth(cliMockServerUrl);
+			}
+			if (hasAiConfig) {
+				env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
+				env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
+				process.env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
+				process.env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
+			}
+
+			// Store context globally
+			const context: PloyContext = { env, cf: undefined, ctx: undefined };
+			(globalThis as Record<string, unknown>).__PLOY_DEV_CONTEXT__ = context;
+			Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
+				get() {
+					return context;
+				},
+				configurable: true,
+			});
+
+			const bindingNames = Object.keys(env);
+			const features: string[] = [];
+			if (bindingNames.length > 0) {
+				features.push(`bindings: ${bindingNames.join(", ")}`);
+			}
+			if (hasAuthConfig) {
+				features.push("auth");
+			}
+			// eslint-disable-next-line no-console
+			console.log(
+				`[Ploy] Using CLI mock server at ${cliMockServerUrl} (${features.join(", ")})`,
+			);
+			return;
+		}
+
 		const configPath = config?.configPath ?? "./ploy.yaml";
 		const projectDir = process.cwd();
 
+		// Read ploy.yaml config or use manual bindings
 		let ployConfig: PloyConfig;
 		try {
 			ployConfig = readPloyConfig(projectDir, configPath);
 		} catch {
+			// If no config file, check for manual bindings
 			if (config?.bindings?.db) {
 				ployConfig = { db: config.bindings.db };
 			} else {
+				// No config found, nothing to set up
 				return;
 			}
 		}
 
+		// Override with manual bindings if provided
 		if (config?.bindings?.db) {
 			ployConfig = { ...ployConfig, db: config.bindings.db };
 		}
 
+		// Check if we have any bindings that need the mock server
 		const hasDbBindings =
 			ployConfig.db && Object.keys(ployConfig.db).length > 0;
 		const hasAuthConfig = !!ployConfig.auth;
@@ -270,17 +347,31 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			return;
 		}
 
-		// Build env object with mock bindings pointing to CLI's mock server
+		// Ensure data directory exists for SQLite databases
+		ensureDataDir(projectDir);
+
+		// Initialize SQLite databases
+		dbManager = initializeDatabases(projectDir);
+
+		// Start mock server
+		mockServer = await startMockServer(dbManager, ployConfig, {});
+
+		const apiUrl = `http://localhost:${String(mockServer.port)}`;
+
+		// Build env object with mock bindings
 		const env: PloyEnv = {};
+
 		if (hasDbBindings && ployConfig.db) {
 			for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
-				env[bindingName] = createDevDB(String(databaseId), cliMockServerUrl);
+				env[bindingName] = createDevDB(String(databaseId), apiUrl);
 			}
 		}
 
 		// Add PLOY_AUTH binding if auth is configured
 		if (hasAuthConfig) {
-			env.PLOY_AUTH = createDevPloyAuth(cliMockServerUrl);
+			env.PLOY_AUTH = createDevPloyAuth(apiUrl);
+			// Also set auth URL for client-side auth provider in development
+			process.env.NEXT_PUBLIC_PLOY_AUTH_URL = `${apiUrl}/auth`;
 		}
 		if (hasAiConfig) {
 			env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
@@ -289,9 +380,16 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			process.env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
 		}
 
-		// Store context globally
-		const context: PloyContext = { env, cf: undefined, ctx: undefined };
+		// Store context globally for sync access
+		const context: PloyContext = {
+			env,
+			cf: undefined,
+			ctx: undefined,
+		};
+
 		(globalThis as Record<string, unknown>).__PLOY_DEV_CONTEXT__ = context;
+
+		// Also set up the symbol for consistency with production
 		Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
 			get() {
 				return context;
@@ -309,136 +407,43 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		}
 		// eslint-disable-next-line no-console
 		console.log(
-			`[Ploy] Using CLI mock server at ${cliMockServerUrl} (${features.join(", ")})`,
+			`[Ploy] Development context initialized with ${features.join(", ")}`,
 		);
-		return;
-	}
+		// eslint-disable-next-line no-console
+		console.log(`[Ploy] Mock server running at ${apiUrl}`);
 
-	const configPath = config?.configPath ?? "./ploy.yaml";
-	const projectDir = process.cwd();
+		// Set up cleanup on process exit
+		const cleanup = async () => {
+			if (mockServer) {
+				await mockServer.close();
+				mockServer = null;
+			}
+			if (dbManager) {
+				dbManager.close();
+				dbManager = null;
+			}
+		};
 
-	// Read ploy.yaml config or use manual bindings
-	let ployConfig: PloyConfig;
-	try {
-		ployConfig = readPloyConfig(projectDir, configPath);
-	} catch {
-		// If no config file, check for manual bindings
-		if (config?.bindings?.db) {
-			ployConfig = { db: config.bindings.db };
-		} else {
-			// No config found, nothing to set up
-			return;
-		}
-	}
-
-	// Override with manual bindings if provided
-	if (config?.bindings?.db) {
-		ployConfig = { ...ployConfig, db: config.bindings.db };
-	}
-
-	// Check if we have any bindings that need the mock server
-	const hasDbBindings = ployConfig.db && Object.keys(ployConfig.db).length > 0;
-	const hasAuthConfig = !!ployConfig.auth;
-	const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
-	const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
-
-	if (!hasDbBindings && !hasAuthConfig && !hasAiConfig) {
-		return;
-	}
-
-	// Ensure data directory exists for SQLite databases
-	ensureDataDir(projectDir);
-
-	// Initialize SQLite databases
-	dbManager = initializeDatabases(projectDir);
-
-	// Start mock server
-	mockServer = await startMockServer(dbManager, ployConfig, {});
-
-	const apiUrl = `http://localhost:${String(mockServer.port)}`;
-
-	// Build env object with mock bindings
-	const env: PloyEnv = {};
-
-	if (hasDbBindings && ployConfig.db) {
-		for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
-			env[bindingName] = createDevDB(String(databaseId), apiUrl);
-		}
-	}
-
-	// Add PLOY_AUTH binding if auth is configured
-	if (hasAuthConfig) {
-		env.PLOY_AUTH = createDevPloyAuth(apiUrl);
-		// Also set auth URL for client-side auth provider in development
-		process.env.NEXT_PUBLIC_PLOY_AUTH_URL = `${apiUrl}/auth`;
-	}
-	if (hasAiConfig) {
-		env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
-		env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
-		process.env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
-		process.env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
-	}
-
-	// Store context globally for sync access
-	const context: PloyContext = {
-		env,
-		cf: undefined,
-		ctx: undefined,
-	};
-
-	(globalThis as Record<string, unknown>).__PLOY_DEV_CONTEXT__ = context;
-
-	// Also set up the symbol for consistency with production
-	Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
-		get() {
-			return context;
-		},
-		configurable: true,
-	});
-
-	const bindingNames = Object.keys(env);
-	const features: string[] = [];
-	if (bindingNames.length > 0) {
-		features.push(`bindings: ${bindingNames.join(", ")}`);
-	}
-	if (hasAuthConfig) {
-		features.push("auth");
-	}
-	// eslint-disable-next-line no-console
-	console.log(
-		`[Ploy] Development context initialized with ${features.join(", ")}`,
-	);
-	// eslint-disable-next-line no-console
-	console.log(`[Ploy] Mock server running at ${apiUrl}`);
-
-	// Set up cleanup on process exit
-	const cleanup = async () => {
-		if (mockServer) {
-			await mockServer.close();
-			mockServer = null;
-		}
-		if (dbManager) {
-			dbManager.close();
-			dbManager = null;
-		}
-	};
-
-	process.on("exit", () => {
-		// Sync cleanup on exit
-		if (dbManager) {
-			dbManager.close();
-		}
-	});
-
-	process.on("SIGINT", () => {
-		void cleanup().then(() => {
-			process.exit(0);
+		process.on("exit", () => {
+			// Sync cleanup on exit
+			if (dbManager) {
+				dbManager.close();
+			}
 		});
-	});
 
-	process.on("SIGTERM", () => {
-		void cleanup().then(() => {
-			process.exit(0);
+		process.on("SIGINT", () => {
+			void cleanup().then(() => {
+				process.exit(0);
+			});
 		});
-	});
+
+		process.on("SIGTERM", () => {
+			void cleanup().then(() => {
+				process.exit(0);
+			});
+		});
+	} catch (error) {
+		(globalThis as Record<string, unknown>).__PLOY_DEV_INITIALIZED__ = false;
+		throw error;
+	}
 }

@@ -332,18 +332,33 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 		});
 	}
 
-	const project = await ensureDevSandboxProject(targetOrganizationId);
-	const deployment = await ensureDevSandboxDeployment(
-		project.id,
-		project.deploymentUrl,
-	);
+	const targetOrganization = userOrgs.find(
+		(
+			userOrganization,
+		): userOrganization is typeof userOrganization & {
+			organization: NonNullable<typeof userOrganization.organization>;
+		} =>
+			userOrganization.organization !== null &&
+			userOrganization.organization.id === targetOrganizationId,
+	)?.organization;
+	if (!targetOrganization) {
+		throw new HTTPException(404, {
+			message: "Organization not found",
+		});
+	}
 
-	if (project.organization?.plan !== OrganizationPlan.PRO) {
+	if (targetOrganization.plan !== OrganizationPlan.PRO) {
 		throw new HTTPException(403, {
 			message:
 				"AI service requires a Pro plan. Please upgrade this organization before using AI in local dev.",
 		});
 	}
+
+	const project = await ensureDevSandboxProject(targetOrganizationId);
+	const deployment = await ensureDevSandboxDeployment(
+		project.id,
+		project.deploymentUrl,
+	);
 
 	const expiresAt = new Date(Date.now() + DEV_AI_TOKEN_TTL_MS);
 	const token = await createAIToken(

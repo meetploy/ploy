@@ -35,14 +35,27 @@ aiRoutes.all("/*", async (c) => {
 	let deploymentId: string | undefined;
 
 	if (token) {
-		const payload = await verifyAIToken(token);
-		if (!payload) {
-			throw new HTTPException(401, {
-				message: "Invalid or expired token",
-			});
+		try {
+			const payload = await verifyAIToken(token);
+			if (!payload) {
+				throw new HTTPException(401, {
+					message: "Invalid or expired token",
+				});
+			}
+			projectId = payload.projectId;
+			deploymentId = payload.deploymentId;
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				error.message === "PLOY_AI_TOKEN_SECRET must be set in production"
+			) {
+				throw new HTTPException(503, {
+					message: "AI token verification is not configured",
+				});
+			}
+
+			throw error;
 		}
-		projectId = payload.projectId;
-		deploymentId = payload.deploymentId;
 	}
 
 	let organizationId: string | null = null;
@@ -83,7 +96,6 @@ aiRoutes.all("/*", async (c) => {
 				error: "Pro plan required",
 				message:
 					"AI service requires a Pro plan. Please upgrade to use this feature.",
-				upgrade_url: "http://upgrade-to-ploy-pro-to-use",
 			},
 			403,
 		);
