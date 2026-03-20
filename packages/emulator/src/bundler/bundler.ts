@@ -174,7 +174,7 @@ function generateWrapperCode(
 	const workflowHandlerCode = config.workflow
 		? `
   // Handle workflow execution requests
-  if (request.headers.get("X-Ploy-Workflow-Execution") === "true") {
+	if (request.headers.get("X-Ploy-Workflow-Execution") === "true") {
     const workflowName = request.headers.get("X-Ploy-Workflow-Name");
     const executionId = request.headers.get("X-Ploy-Execution-Id");
 
@@ -184,7 +184,9 @@ function generateWrapperCode(
       const defaultRetries = __workflowRetries[workflowName] ?? ${DEFAULT_RETRIES};
       const workflowEntry = userWorker.workflows[workflowName];
       const workflowFn = workflowEntry?.handler;
-      const onErrorFn = typeof workflowEntry?.onError === "function" ? workflowEntry.onError : undefined;
+      const onErrorFn = typeof workflowEntry?.onError === "function"
+        ? workflowEntry.onError
+        : undefined;
       if (typeof workflowFn !== "function") {
         return new Response(JSON.stringify({ success: false, error: "Invalid workflow definition for: " + workflowName + ". Expected { handler: Function, onError?: Function }." }), {
           status: 400,

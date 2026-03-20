@@ -7,6 +7,7 @@ import {
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { TRACE_ID_HEADER } from "@meetploy/shared";
 
 // Default user-configurable timeouts (should align with @meetploy/tools constants)
 const DEFAULT_WORKFLOW_TIMEOUT_S =
@@ -141,6 +142,7 @@ async function processWorkflowExecution(
 						"X-Ploy-Workflow-Execute": execution.id,
 						"X-Ploy-Workflow-Name": execution.workflowName,
 						"X-Ploy-Host": execution.deploymentHost,
+						[TRACE_ID_HEADER]: execution.id,
 					},
 					body: JSON.stringify({ input: execution.input }),
 					signal: AbortSignal.timeout(HANDLER_FETCH_TIMEOUT_MS),
