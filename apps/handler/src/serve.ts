@@ -765,10 +765,45 @@ interface Env {
 	DB_PRIMARY_REGION?: string;
 	DEPLOYMENT_CACHE_TTL_MS?: string;
 	DEPLOYMENT_CACHE_NEGATIVE_TTL_MS?: string;
+	DEPLOYMENT_CACHE_STALE_IF_ERROR_MS?: string;
 }
 
 interface CachedDeployment {
 	deployment: ResolvedDeployment | null;
+}
+
+interface DeploymentFallbackEntry {
+	deployment: ResolvedDeployment | null;
+	cachedAt: number;
+}
+
+const deploymentFallbackCache = new Map<string, DeploymentFallbackEntry>();
+
+function getDeploymentFallback(
+	host: string,
+	maxAgeMs: number,
+): { hit: boolean; deployment: ResolvedDeployment | null } {
+	const cached = deploymentFallbackCache.get(host);
+	if (!cached) {
+		return { hit: false, deployment: null };
+	}
+
+	if (Date.now() - cached.cachedAt > maxAgeMs) {
+		deploymentFallbackCache.delete(host);
+		return { hit: false, deployment: null };
+	}
+
+	return { hit: true, deployment: cached.deployment };
+}
+
+function setDeploymentFallback(
+	host: string,
+	deployment: ResolvedDeployment | null,
+): void {
+	deploymentFallbackCache.set(host, {
+		deployment,
+		cachedAt: Date.now(),
+	});
 }
 
 interface WorkerConfig {
@@ -1215,6 +1250,9 @@ export default {
 		}
 
 		let deployment: ResolvedDeployment | null;
+		const staleIfErrorMs = env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS
+			? Number(env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS)
+			: 60 * 60 * 1000;
 		try {
 			// Cache TTL configuration (in milliseconds)
 			// Positive cache (found deployments): default 5 seconds
@@ -1239,17 +1277,29 @@ export default {
 				},
 			);
 			deployment = cached.deployment;
+			setDeploymentFallback(host, deployment);
 		} catch (error) {
-			const formattedError = formatError(error);
-			// eslint-disable-next-line no-console
-			console.error("[handler] Failed to resolve deployment", {
-				hostname: host,
-				error: formattedError,
-			});
-			return createServiceUnavailableResponse(
-				createServiceUnavailableError("internal", error),
-				event,
-			);
+			const fallback = getDeploymentFallback(host, staleIfErrorMs);
+			if (fallback.hit) {
+				// eslint-disable-next-line no-console
+				console.warn("[handler] Serving stale deployment fallback", {
+					hostname: host,
+					hasDeployment: fallback.deployment !== null,
+					error: formatError(error),
+				});
+				deployment = fallback.deployment;
+			} else {
+				const formattedError = formatError(error);
+				// eslint-disable-next-line no-console
+				console.error("[handler] Failed to resolve deployment", {
+					hostname: host,
+					error: formattedError,
+				});
+				return createServiceUnavailableResponse(
+					createServiceUnavailableError("internal", error),
+					event,
+				);
+			}
 		}
 
 		if (!deployment) {

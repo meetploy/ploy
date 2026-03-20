@@ -107,23 +107,75 @@ interface SWRCacheEntry<T> {
 }
 
 const inflightRequests = new Map<string, Promise<unknown>>();
+const localSWRCache = new Map<string, SWRCacheEntry<unknown>>();
+
+interface SWRCacheOptions {
+	freshSeconds: number;
+	staleSeconds: number;
+	staleIfErrorSeconds?: number;
+}
+
+function getEntryMaxAgeSeconds(options: SWRCacheOptions): number {
+	return (
+		options.freshSeconds +
+		options.staleSeconds +
+		(options.staleIfErrorSeconds ?? 0)
+	);
+}
+
+function getLocalSWRCache<T>(
+	key: string,
+	maxAgeSeconds: number,
+): SWRCacheEntry<T> | null {
+	const entry = localSWRCache.get(key) as SWRCacheEntry<T> | undefined;
+	if (!entry) {
+		return null;
+	}
+
+	const ageSeconds = (Date.now() - entry.cachedAt) / 1000;
+	if (ageSeconds >= maxAgeSeconds) {
+		localSWRCache.delete(key);
+		return null;
+	}
+
+	return entry;
+}
+
+async function getSWRCacheEntry<T>(
+	key: string,
+	maxAgeSeconds: number,
+): Promise<SWRCacheEntry<T> | null> {
+	try {
+		const cachedValue = await redisClient.get(key);
+		if (cachedValue) {
+			const entry = JSON.parse(cachedValue) as SWRCacheEntry<T>;
+			localSWRCache.set(key, entry);
+			return entry;
+		}
+	} catch (error) {
+		logger.warn("Error getting SWR cache from Redis, falling back to memory", {
+			key,
+			error,
+		});
+	}
+
+	return getLocalSWRCache<T>(key, maxAgeSeconds);
+}
 
 export async function getSWRCache<T>(
 	key: string,
 	factory: () => Promise<T>,
-	options: {
-		freshSeconds: number;
-		staleSeconds: number;
-	},
+	options: SWRCacheOptions,
 ): Promise<T> {
 	if (process.env.NODE_ENV === "test") {
 		return await factory();
 	}
 
-	const cachedValue = await redisClient.get(key);
+	const maxAgeSeconds = getEntryMaxAgeSeconds(options);
+	const cachedEntry = await getSWRCacheEntry<T>(key, maxAgeSeconds);
 
-	if (cachedValue) {
-		const entry = JSON.parse(cachedValue) as SWRCacheEntry<T>;
+	if (cachedEntry) {
+		const entry = cachedEntry;
 		const age = (Date.now() - entry.cachedAt) / 1000;
 
 		if (age < options.freshSeconds) {
@@ -132,17 +184,53 @@ export async function getSWRCache<T>(
 
 		if (age < options.freshSeconds + options.staleSeconds) {
 			if (!inflightRequests.has(key)) {
-				const refreshPromise = refreshSWRCache(
-					key,
-					factory,
-					options.freshSeconds + options.staleSeconds,
-				);
+				const refreshPromise = refreshSWRCache(key, factory, maxAgeSeconds);
 				inflightRequests.set(key, refreshPromise);
 			}
 			return entry.data;
 		}
+
+		try {
+			const freshData = await getOrCreateInflight(key, factory, maxAgeSeconds);
+			return freshData;
+		} catch (error) {
+			if (age < maxAgeSeconds) {
+				logger.warn("Serving stale SWR cache entry after refresh failure", {
+					key,
+					error,
+				});
+				return entry.data;
+			}
+			throw error;
+		}
 	}
 
+	return await getOrCreateInflight(key, factory, maxAgeSeconds);
+}
+
+async function setSWRCache(
+	key: string,
+	data: unknown,
+	expirationSeconds: number,
+): Promise<void> {
+	const entry: SWRCacheEntry<unknown> = {
+		data,
+		cachedAt: Date.now(),
+	};
+	localSWRCache.set(key, entry);
+
+	try {
+		await redisClient.set(key, JSON.stringify(entry), "EX", expirationSeconds);
+	} catch (error) {
+		logger.error("Error setting SWR cache:", error as Error);
+	}
+}
+
+async function getOrCreateInflight<T>(
+	key: string,
+	factory: () => Promise<T>,
+	expirationSeconds: number,
+): Promise<T> {
 	if (inflightRequests.has(key)) {
 		return (await inflightRequests.get(key)) as T;
 	}
@@ -152,30 +240,10 @@ export async function getSWRCache<T>(
 
 	try {
 		const freshData = await promise;
-		await setSWRCache(
-			key,
-			freshData,
-			options.freshSeconds + options.staleSeconds,
-		);
+		await setSWRCache(key, freshData, expirationSeconds);
 		return freshData;
 	} finally {
 		inflightRequests.delete(key);
-	}
-}
-
-async function setSWRCache(
-	key: string,
-	data: unknown,
-	expirationSeconds: number,
-): Promise<void> {
-	try {
-		const entry: SWRCacheEntry<unknown> = {
-			data,
-			cachedAt: Date.now(),
-		};
-		await redisClient.set(key, JSON.stringify(entry), "EX", expirationSeconds);
-	} catch (error) {
-		logger.error("Error setting SWR cache:", error as Error);
 	}
 }
 

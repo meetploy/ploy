@@ -93,6 +93,20 @@ interface ResolvedTarget {
 	logContext: Record<string, unknown>;
 }
 
+function getResolverCacheSeconds() {
+	return {
+		freshSeconds: process.env.DEPLOYMENT_RESOLVER_FRESH_SECONDS
+			? Number(process.env.DEPLOYMENT_RESOLVER_FRESH_SECONDS)
+			: 10,
+		staleSeconds: process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS
+			? Number(process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS)
+			: 20,
+		staleIfErrorSeconds: process.env.DEPLOYMENT_RESOLVER_STALE_IF_ERROR_SECONDS
+			? Number(process.env.DEPLOYMENT_RESOLVER_STALE_IF_ERROR_SECONDS)
+			: 3600,
+	};
+}
+
 /**
  * Fetch all project bindings and env vars using a single drizzle findFirst
  * with relational includes. Returns null if the project is not found.
@@ -630,27 +644,22 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 		});
 	}
 
-	// Cache durations are configurable via environment variables
-	const freshSeconds = process.env.DEPLOYMENT_RESOLVER_FRESH_SECONDS
-		? Number(process.env.DEPLOYMENT_RESOLVER_FRESH_SECONDS)
-		: 10;
-	const staleSeconds = process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS
-		? Number(process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS)
-		: 20;
-
-	const target = await resolveDeploymentTargetUncached(url);
+	const cacheOptions = getResolverCacheSeconds();
+	const normalizedUrl = url.toLowerCase();
+	const target = await getSWRCache(
+		`deployment-resolver-target:${normalizedUrl}`,
+		() => resolveDeploymentTargetUncached(normalizedUrl),
+		cacheOptions,
+	);
 
 	return await getSWRCache(
-		`deployment-resolver:${url.toLowerCase()}:${target.deploymentId}`,
+		`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
 		() =>
 			resolveProjectBindings(target.project, target.deploymentId, {
 				customDomainId: target.customDomainId,
 				customDomain: target.customDomain,
 				logContext: target.logContext,
 			}),
-		{
-			freshSeconds,
-			staleSeconds,
-		},
+		cacheOptions,
 	);
 }

@@ -1,3 +1,4 @@
+import { getSWRCache } from "@meetploy/cache";
 import { db, DomainVerificationStatus, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
@@ -49,14 +50,34 @@ export interface DnsRecordEntry {
 	proxied: boolean;
 }
 
+function getDnsResolverCacheSeconds() {
+	return {
+		freshSeconds: process.env.DNS_RESOLVER_FRESH_SECONDS
+			? Number(process.env.DNS_RESOLVER_FRESH_SECONDS)
+			: 10,
+		staleSeconds: process.env.DNS_RESOLVER_STALE_SECONDS
+			? Number(process.env.DNS_RESOLVER_STALE_SECONDS)
+			: 50,
+		staleIfErrorSeconds: process.env.DNS_RESOLVER_STALE_IF_ERROR_SECONDS
+			? Number(process.env.DNS_RESOLVER_STALE_IF_ERROR_SECONDS)
+			: 3600,
+	};
+}
+
 export async function lookupOrganizationDomain(
 	domain: string,
 ): Promise<OrganizationDomainRecord | null> {
-	const orgDomain = await db.query.organizationDomain.findFirst({
-		where: {
-			domain: { eq: domain.toLowerCase() },
-		},
-	});
+	const normalizedDomain = domain.toLowerCase();
+	const orgDomain = await getSWRCache(
+		`dns-resolver:organization-domain:${normalizedDomain}`,
+		async () =>
+			await db.query.organizationDomain.findFirst({
+				where: {
+					domain: { eq: normalizedDomain },
+				},
+			}),
+		getDnsResolverCacheSeconds(),
+	);
 
 	if (!orgDomain) {
 		return null;
@@ -77,13 +98,20 @@ export async function lookupDnsRecords(
 	name: string,
 	typeStr: string,
 ): Promise<DnsRecordEntry[]> {
-	const records = await db.query.dnsRecord.findMany({
-		where: {
-			organizationDomainId: { eq: organizationDomainId },
-			name: { eq: name.toLowerCase() },
-			type: { eq: typeStr.toLowerCase() as DnsRecordType },
-		},
-	});
+	const normalizedName = name.toLowerCase();
+	const normalizedType = typeStr.toLowerCase() as DnsRecordType;
+	const records = await getSWRCache(
+		`dns-resolver:dns-records:${organizationDomainId}:${normalizedName}:${normalizedType}`,
+		async () =>
+			await db.query.dnsRecord.findMany({
+				where: {
+					organizationDomainId: { eq: organizationDomainId },
+					name: { eq: normalizedName },
+					type: { eq: normalizedType },
+				},
+			}),
+		getDnsResolverCacheSeconds(),
+	);
 
 	return records.map((r) => ({
 		id: r.id,
@@ -104,12 +132,18 @@ export async function lookupAllDnsRecords(
 	organizationDomainId: string,
 	name: string,
 ): Promise<DnsRecordEntry[]> {
-	const records = await db.query.dnsRecord.findMany({
-		where: {
-			organizationDomainId: { eq: organizationDomainId },
-			name: { eq: name.toLowerCase() },
-		},
-	});
+	const normalizedName = name.toLowerCase();
+	const records = await getSWRCache(
+		`dns-resolver:all-dns-records:${organizationDomainId}:${normalizedName}`,
+		async () =>
+			await db.query.dnsRecord.findMany({
+				where: {
+					organizationDomainId: { eq: organizationDomainId },
+					name: { eq: normalizedName },
+				},
+			}),
+		getDnsResolverCacheSeconds(),
+	);
 
 	return records.map((r) => ({
 		id: r.id,
