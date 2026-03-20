@@ -235,6 +235,8 @@ The local dashboard lets you inspect both execution-level state and per-step pro
 
 The execution detail view is where execution input/output, step input/output, retry attempts, and timing become visible. This example was triggered from `examples/workflow-simple` with a custom order payload.
 
+That example now exposes both `/trigger` for a successful execution and `/trigger-failing` for a workflow that fails the `charge_payment` step after all retries, which is useful for inspecting the final failure state and retry history in the UI.
+
 If you do not see the newer workflow fields locally, remove `.ploy` in the project root and restart the emulator so it recreates the dashboard database with the current schema.
 
 <ThemedImage

@@ -272,6 +272,8 @@ After you trigger a workflow locally, open the Ploy dashboard to inspect recent 
 
 The execution detail screen shows execution input/output plus the step timeline, step inputs, step outputs, durations, and retry attempts.
 
+In `examples/workflow-simple`, use `/trigger` for a successful execution and `/trigger-failing` for a run that exhausts every retry in `charge_payment`, so you can inspect the final failed-step state in the UI.
+
 If your local dashboard is missing the newer workflow fields, remove `.ploy` in the project root and start the emulator again so it recreates the local state with the current schema.
 
 <ThemedImage
