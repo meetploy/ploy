@@ -12,6 +12,19 @@ import {
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
 
+function extractStoredStepInput(value: unknown): unknown {
+	if (
+		typeof value === "object" &&
+		value !== null &&
+		"__ployStepIo" in value &&
+		(value as { __ployStepIo?: unknown }).__ployStepIo === true
+	) {
+		return (value as { input?: unknown }).input ?? null;
+	}
+
+	return null;
+}
+
 // Helper to wait for workflow completion
 async function waitForWorkflowCompletion(
 	executionId: string,
@@ -208,7 +221,7 @@ describe("workflow-simple build", () => {
 		const validateStep = steps.find((s) => s.stepName === "validate_order");
 		expect(validateStep).toBeDefined();
 		expect(validateStep?.status).toBe("completed");
-		expect(validateStep?.input).toEqual({
+		expect(extractStoredStepInput(validateStep?.output)).toEqual({
 			order: {
 				orderId: output.orderId,
 				customerId: "cust_demo_42",
