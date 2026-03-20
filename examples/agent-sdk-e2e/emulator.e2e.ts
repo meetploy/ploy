@@ -1,14 +1,76 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { rm } from "node:fs/promises";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 const EMULATOR_PORT = 18820;
 const EMULATOR_URL = `http://localhost:${EMULATOR_PORT}`;
+const MOCK_AI_PORT = 18821;
+const MOCK_AI_URL = `http://127.0.0.1:${MOCK_AI_PORT}`;
+const MOCK_AI_TOKEN = "test-ai-token";
+
+async function readJsonBody(
+	request: IncomingMessage,
+): Promise<Record<string, unknown>> {
+	let body = "";
+	for await (const chunk of request) {
+		body += chunk.toString();
+	}
+	return body ? (JSON.parse(body) as Record<string, unknown>) : {};
+}
 
 describe("agent-sdk-e2e emulator", () => {
 	let emulatorProcess: ChildProcess | null = null;
+	let mockAiServer: Server | null = null;
+
+	async function startMockAiServer(): Promise<void> {
+		mockAiServer = createServer(async (request, response) => {
+			if (
+				request.method !== "POST" ||
+				request.url !== "/chat/completions" ||
+				request.headers.authorization !== `Bearer ${MOCK_AI_TOKEN}`
+			) {
+				response.writeHead(404);
+				response.end("Not found");
+				return;
+			}
+
+			const body = await readJsonBody(request);
+			const messages = Array.isArray(body.messages) ? body.messages : [];
+			const lastUserMessage = [...messages]
+				.reverse()
+				.find(
+					(message): message is { role?: unknown; content?: unknown } =>
+						typeof message === "object" && message !== null,
+				);
+			const prompt =
+				lastUserMessage?.role === "user" &&
+				typeof lastUserMessage.content === "string"
+					? lastUserMessage.content
+					: "Hello from the mock AI service.";
+
+			response.writeHead(200, { "Content-Type": "application/json" });
+			response.end(
+				JSON.stringify({
+					choices: [
+						{
+							message: {
+								role: "assistant",
+								content: `Mock response: ${prompt}`,
+							},
+							finish_reason: "stop",
+						},
+					],
+				}),
+			);
+		});
+
+		mockAiServer.listen(MOCK_AI_PORT, "127.0.0.1");
+		await once(mockAiServer, "listening");
+	}
 
 	async function startEmulator(): Promise<void> {
 		return new Promise((resolve, reject) => {
@@ -32,7 +94,11 @@ describe("agent-sdk-e2e emulator", () => {
 				{
 					cwd: projectDir,
 					stdio: ["pipe", "pipe", "pipe"],
-					env: { ...process.env },
+					env: {
+						...process.env,
+						PLOY_DEV_AI_URL: MOCK_AI_URL,
+						PLOY_DEV_AI_TOKEN: MOCK_AI_TOKEN,
+					},
 				},
 			);
 
@@ -91,11 +157,17 @@ describe("agent-sdk-e2e emulator", () => {
 	}
 
 	beforeAll(async () => {
+		await startMockAiServer();
 		await startEmulator();
 	}, 60000);
 
-	afterAll(() => {
+	afterAll(async () => {
 		stopEmulator();
+		if (mockAiServer) {
+			mockAiServer.close();
+			await once(mockAiServer, "close");
+			mockAiServer = null;
+		}
 	});
 
 	// ── Health check ──
