@@ -21,6 +21,7 @@ const traceEventSchema = z.object({
 				createdAt: z.string(),
 				level: z.string(),
 				message: z.array(z.unknown()),
+				metadata: z.record(z.string(), z.unknown()).optional(),
 				timestamp: z.number(),
 			}),
 		)
@@ -108,6 +109,7 @@ interface IngestLog {
 	createdAt: string;
 	level: string;
 	message: unknown[];
+	metadata?: Record<string, unknown>;
 	timestamp: number;
 }
 
@@ -168,6 +170,10 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 			// Publish each log entry to Redis stream (fire-and-forget)
 			// Use pre-generated id and createdAt from handler to ensure accurate timing
 			for (const log of event.logs) {
+				const combinedMetadata = {
+					...(metadata ?? {}),
+					...(log.metadata ?? {}),
+				};
 				const entry: QueuedLiveLogEntry = {
 					id: log.id,
 					createdAt: log.createdAt,
@@ -175,7 +181,8 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 					requestUrl: url,
 					level: levelMap[log.level] ?? LiveLogLevel.LOG,
 					message: formatToUnifiedLog(log.message),
-					metadata,
+					metadata:
+						Object.keys(combinedMetadata).length > 0 ? combinedMetadata : null,
 					timestamp: log.timestamp
 						? new Date(log.timestamp).toISOString()
 						: log.createdAt,

@@ -12,7 +12,20 @@ describe("handler tail workflow log ingestion", () => {
 			logs: [
 				{
 					level: "log",
-					message: ["workflow log line"],
+					message: [
+						"workflow log line",
+						{
+							__ployInternalLogMeta: {
+								workflow: {
+									executionId: "exec_123",
+									stepName: "fetchOrders",
+									stepIndex: 2,
+									attempt: 1,
+									maxRetries: 3,
+								},
+							},
+						},
+					],
 					timestamp: Date.now(),
 				},
 			],
@@ -53,6 +66,20 @@ describe("handler tail workflow log ingestion", () => {
 				workflowExecutionId: string;
 				workflowName: string;
 			};
+			event: {
+				logs: Array<{
+					message: unknown[];
+					metadata?: {
+						workflow?: {
+							executionId: string;
+							stepName: string;
+							stepIndex: number;
+							attempt: number;
+							maxRetries: number;
+						};
+					};
+				}>;
+			};
 		};
 
 		expect(body).toMatchObject({
@@ -62,6 +89,16 @@ describe("handler tail workflow log ingestion", () => {
 				workflowId: "workflow_123",
 				workflowExecutionId: "exec_123",
 				workflowName: "sync-orders",
+			},
+		});
+		expect(body.event.logs[0]?.message).toEqual(["workflow log line"]);
+		expect(body.event.logs[0]?.metadata).toEqual({
+			workflow: {
+				executionId: "exec_123",
+				stepName: "fetchOrders",
+				stepIndex: 2,
+				attempt: 1,
+				maxRetries: 3,
 			},
 		});
 	});

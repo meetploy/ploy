@@ -187,10 +187,23 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 function createStepContext(executionId, serviceUrl, defaultRetries) {
 	if (defaultRetries === undefined) defaultRetries = 3;
 	let stepIndex = 0;
+	const logWorkflowStep = (level, message, workflowLogContext, payload) => {
+		const args = payload === undefined ? [message] : [message, payload];
+		return runWithWorkflowLogContext(workflowLogContext, () => {
+			console[level](...args);
+		});
+	};
 	return {
 		async run(stepName, fn, options) {
 			const currentStepIndex = stepIndex++;
 			const maxRetries = options?.retries ?? defaultRetries;
+			const buildWorkflowLogContext = (attempt) => ({
+				executionId,
+				stepName,
+				stepIndex: currentStepIndex,
+				attempt,
+				maxRetries,
+			});
 			const startResponse = await fetchInternalService("broker", serviceUrl + "workflow/step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -201,19 +214,38 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 			}
 			const startResult = await startResponse.json();
 			if (startResult.alreadyCompleted) {
+				logWorkflowStep("info", "Workflow step reused cached result", buildWorkflowLogContext(0), {
+					stepName,
+					stepIndex: currentStepIndex,
+				});
 				return startResult.output;
 			}
+			logWorkflowStep("info", "Workflow step started", buildWorkflowLogContext(1), {
+				stepName,
+				stepIndex: currentStepIndex,
+				maxRetries,
+			});
 			const startTime = Date.now();
 			let lastError = null;
 			for (let attempt = 0; attempt <= maxRetries; attempt++) {
 				try {
-					const result = await fn();
+					const result = await runWithWorkflowLogContext(
+						buildWorkflowLogContext(attempt + 1),
+						() => fn(),
+					);
 					const durationMs = Date.now() - startTime;
 					await fetchInternalService("broker", serviceUrl + "workflow/step/complete", {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({ executionId, stepName, input: options?.input, output: result, durationMs, attempt: attempt + 1, maxRetries }),
 					}, WORKFLOW_STEP_API_TIMEOUT_MS);
+					logWorkflowStep("info", "Workflow step finished", buildWorkflowLogContext(attempt + 1), {
+						stepName,
+						stepIndex: currentStepIndex,
+						durationMs,
+						attempt: attempt + 1,
+						maxRetries,
+					});
 					return result;
 				} catch (error) {
 					lastError = error instanceof Error ? error : new Error(String(error));
@@ -227,6 +259,14 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 						if (!retryResponse.ok) {
 							throw new Error("Failed to record step retry: " + await retryResponse.text());
 						}
+						logWorkflowStep("warn", "Workflow step retry scheduled", buildWorkflowLogContext(attempt + 1), {
+							stepName,
+							stepIndex: currentStepIndex,
+							error: formatErrorForStorage(lastError),
+							durationMs,
+							attempt: attempt + 1,
+							maxRetries,
+						});
 						await new Promise(resolve => setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt), 30000)));
 					}
 				}
@@ -237,21 +277,49 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs, attempt: maxRetries + 1, maxRetries }),
 			}, WORKFLOW_STEP_API_TIMEOUT_MS);
+			logWorkflowStep("error", "Workflow step failed", buildWorkflowLogContext(maxRetries + 1), {
+				stepName,
+				stepIndex: currentStepIndex,
+				error: formatErrorForStorage(lastError || new Error("Step execution failed")),
+				durationMs,
+				attempt: maxRetries + 1,
+				maxRetries,
+			});
 			throw lastError || new Error("Step execution failed");
 		},
 		async sleep(durationMs) {
+			const sleepStepIndex = stepIndex;
 			const stepName = "__sleep_" + stepIndex++;
+			const workflowLogContext = {
+				executionId,
+				stepName,
+				stepIndex: sleepStepIndex,
+				attempt: 1,
+				maxRetries: 0,
+			};
+			logWorkflowStep("info", "Workflow step started", workflowLogContext, {
+				stepName,
+				stepIndex: sleepStepIndex,
+				maxRetries: 0,
+			});
 			await fetchInternalService("broker", serviceUrl + "workflow/step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1, input: { sleptMs: durationMs } }),
+				body: JSON.stringify({ executionId, stepName, stepIndex: sleepStepIndex, input: { sleptMs: durationMs } }),
 			}, WORKFLOW_STEP_API_TIMEOUT_MS);
-			await new Promise(resolve => setTimeout(resolve, durationMs));
+			await runWithWorkflowLogContext(workflowLogContext, () => new Promise(resolve => setTimeout(resolve, durationMs)));
 			await fetchInternalService("broker", serviceUrl + "workflow/step/complete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId, stepName, input: { sleptMs: durationMs }, output: { sleptMs: durationMs }, durationMs, attempt: 1, maxRetries: 0 }),
 			}, WORKFLOW_STEP_API_TIMEOUT_MS);
+			logWorkflowStep("info", "Workflow step finished", workflowLogContext, {
+				stepName,
+				stepIndex: sleepStepIndex,
+				durationMs,
+				attempt: 1,
+				maxRetries: 0,
+			});
 		},
 	};
 }
@@ -605,6 +673,15 @@ Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
 export function runWithPloyContext(context, handler) {
 	return ployContextALS.run(context, handler);
 }
+
+export function getPloyWorkflowLogContext() {
+	return ployContextALS.getStore()?.workflowLogContext ?? null;
+}
+
+export function runWithWorkflowLogContext(workflowLogContext, handler) {
+	const currentContext = ployContextALS.getStore() ?? {};
+	return ployContextALS.run({ ...currentContext, workflowLogContext }, handler);
+}
 `;
 
 // Worker console override - prefixes all worker output with [__worker__] so it is visually
@@ -641,8 +718,19 @@ function buildWorkerConsoleCode(logLevel?: string): string {
 	const threshold = logLevel ? (levelMap[logLevel] ?? 0) : 0;
 
 	return `
+import { getPloyWorkflowLogContext } from "./context-runtime.js";
+
 const __ployTag = "[__worker__]";
 const __ployThreshold = ${String(threshold)};
+
+const __ployWorkflowLogMarker = "__ployInternalLogMeta";
+const __ployBuildWorkflowLogMarker = () => {
+  const workflowLogContext = getPloyWorkflowLogContext();
+  if (!workflowLogContext) {
+    return [];
+  }
+  return [{ [__ployWorkflowLogMarker]: { workflow: workflowLogContext } }];
+};
 
 // Prefix every non-empty line in a string chunk.
 const __ployPrefixLines = (s) =>
@@ -659,14 +747,16 @@ const __ployError = console.error.bind(console);
 const __ployDebug = console.debug.bind(console);
 const __ployTrace = console.trace.bind(console);
 
+const __ployWithWorkflowMarker = (args) => [...args, ...__ployBuildWorkflowLogMarker()];
+
 // Level values: trace=0, debug=1, info/log=2, warn=3, error=4 (always on)
 const __ployNoop = () => {};
-console.trace = __ployThreshold <= 0 ? (...args) => { __ployInConsole = true; __ployTrace(__ployTag, ...args); __ployInConsole = false; } : __ployNoop;
-console.debug = __ployThreshold <= 1 ? (...args) => { __ployInConsole = true; __ployDebug(__ployTag, ...args); __ployInConsole = false; } : __ployNoop;
-console.log   = __ployThreshold <= 2 ? (...args) => { __ployInConsole = true; __ployLog(__ployTag,   ...args); __ployInConsole = false; } : __ployNoop;
-console.info  = __ployThreshold <= 2 ? (...args) => { __ployInConsole = true; __ployInfo(__ployTag,  ...args); __ployInConsole = false; } : __ployNoop;
-console.warn  = __ployThreshold <= 3 ? (...args) => { __ployInConsole = true; __ployWarn(__ployTag,  ...args); __ployInConsole = false; } : __ployNoop;
-console.error = (...args) => { __ployInConsole = true; __ployError(__ployTag, ...args); __ployInConsole = false; };
+console.trace = __ployThreshold <= 0 ? (...args) => { __ployInConsole = true; __ployTrace(__ployTag, ...__ployWithWorkflowMarker(args)); __ployInConsole = false; } : __ployNoop;
+console.debug = __ployThreshold <= 1 ? (...args) => { __ployInConsole = true; __ployDebug(__ployTag, ...__ployWithWorkflowMarker(args)); __ployInConsole = false; } : __ployNoop;
+console.log   = __ployThreshold <= 2 ? (...args) => { __ployInConsole = true; __ployLog(__ployTag,   ...__ployWithWorkflowMarker(args)); __ployInConsole = false; } : __ployNoop;
+console.info  = __ployThreshold <= 2 ? (...args) => { __ployInConsole = true; __ployInfo(__ployTag,  ...__ployWithWorkflowMarker(args)); __ployInConsole = false; } : __ployNoop;
+console.warn  = __ployThreshold <= 3 ? (...args) => { __ployInConsole = true; __ployWarn(__ployTag,  ...__ployWithWorkflowMarker(args)); __ployInConsole = false; } : __ployNoop;
+console.error = (...args) => { __ployInConsole = true; __ployError(__ployTag, ...__ployWithWorkflowMarker(args)); __ployInConsole = false; };
 
 // Intercept direct process.stdout / process.stderr writes.
 if (typeof process !== "undefined") {
@@ -872,7 +962,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 
 	// Always import context runtime for getPloyContext() support
 	imports.push(
-		'import { runWithPloyContext } from "./__ploy_runtime/context-runtime.js";',
+		'import { runWithPloyContext, runWithWorkflowLogContext } from "./__ploy_runtime/context-runtime.js";',
 	);
 
 	// DB bindings

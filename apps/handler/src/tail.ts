@@ -16,6 +16,17 @@ interface WorkflowLogContext {
 	workflowId?: string;
 	workflowExecutionId?: string;
 	workflowName?: string;
+	executionId?: string;
+	stepName?: string;
+	stepIndex?: number;
+	attempt?: number;
+	maxRetries?: number;
+}
+
+interface InternalLogMetadataMarker {
+	__ployInternalLogMeta?: {
+		workflow?: WorkflowLogContext;
+	};
 }
 
 function getHeader(
@@ -46,6 +57,31 @@ function resolveLogRequestUrl(
 	}
 
 	return null;
+}
+
+function extractInternalLogMetadata(message: unknown[]): {
+	message: unknown[];
+	workflow: WorkflowLogContext | null;
+} {
+	if (message.length === 0) {
+		return { message, workflow: null };
+	}
+
+	const lastEntry = message.at(-1);
+	if (
+		typeof lastEntry !== "object" ||
+		lastEntry === null ||
+		!("__ployInternalLogMeta" in (lastEntry as InternalLogMetadataMarker))
+	) {
+		return { message, workflow: null };
+	}
+
+	const internalMetadata = (lastEntry as InternalLogMetadataMarker)
+		.__ployInternalLogMeta;
+	return {
+		message: message.slice(0, -1),
+		workflow: internalMetadata?.workflow ?? null,
+	};
 }
 
 export default {
@@ -97,11 +133,18 @@ export default {
 				// Generate IDs and timestamps at the source (before HTTP latency)
 				// to ensure accurate timing regardless of network delays
 				const now = new Date().toISOString();
-				const logsWithIds = logs.map((log) => ({
-					...log,
-					id: id(),
-					createdAt: now,
-				}));
+				const logsWithIds = logs.map((log) => {
+					const extractedMetadata = extractInternalLogMetadata(log.message);
+					return {
+						...log,
+						id: id(),
+						createdAt: now,
+						message: extractedMetadata.message,
+						metadata: extractedMetadata.workflow
+							? { workflow: extractedMetadata.workflow }
+							: undefined,
+					};
+				});
 
 				// Create a plain object copy to avoid serialization issues
 				// Parse and stringify to ensure all nested objects are serializable
