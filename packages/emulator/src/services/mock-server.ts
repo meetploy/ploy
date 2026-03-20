@@ -73,6 +73,7 @@ export async function startMockServer(
 		app.post("/workflow/status", workflowHandlers.statusHandler);
 		app.post("/workflow/cancel", workflowHandlers.cancelHandler);
 		app.post("/workflow/step/start", workflowHandlers.stepStartHandler);
+		app.post("/workflow/step/retry", workflowHandlers.stepRetryHandler);
 		app.post("/workflow/step/complete", workflowHandlers.stepCompleteHandler);
 		app.post("/workflow/step/fail", workflowHandlers.stepFailHandler);
 		app.post("/workflow/complete", workflowHandlers.completeHandler);

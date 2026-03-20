@@ -5890,6 +5890,13 @@ export interface paths {
                                 input?: unknown;
                                 output?: unknown;
                                 errorMessage: string | null;
+                                attempt: number | null;
+                                maxRetries: number | null;
+                                retryAttempts: {
+                                    attempt: number;
+                                    errorMessage: string;
+                                    durationMs: number | null;
+                                }[];
                                 createdAt: string;
                             }[];
                         };

@@ -51,6 +51,13 @@ interface StoredStepIoPayload {
 	__ployStepIo: true;
 	input?: unknown;
 	output?: unknown;
+	retryAttempts?: StoredStepRetryAttempt[];
+}
+
+interface StoredStepRetryAttempt {
+	attempt: number;
+	errorMessage: string;
+	durationMs: number | null;
 }
 
 function isStoredStepIoPayload(value: unknown): value is StoredStepIoPayload {
@@ -76,6 +83,34 @@ function extractStepOutput(value: unknown): unknown {
 	}
 
 	return value.output ?? null;
+}
+
+function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
+	if (!isStoredStepIoPayload(value) || !Array.isArray(value.retryAttempts)) {
+		return [];
+	}
+
+	const retryAttempts: StoredStepRetryAttempt[] = [];
+
+	for (const entry of value.retryAttempts) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			typeof entry.attempt !== "number" ||
+			typeof entry.errorMessage !== "string"
+		) {
+			continue;
+		}
+
+		retryAttempts.push({
+			attempt: entry.attempt,
+			errorMessage: entry.errorMessage,
+			durationMs:
+				typeof entry.durationMs === "number" ? entry.durationMs : null,
+		});
+	}
+
+	return retryAttempts;
 }
 
 export function createDashboardRoutes(
@@ -1013,6 +1048,9 @@ export function createDashboardRoutes(
 					durationMs: s.duration_ms,
 					attempt: s.attempt,
 					maxRetries: s.max_retries,
+					retryAttempts: s.output
+						? extractStepRetryAttempts(JSON.parse(s.output) as unknown)
+						: [],
 					createdAt: new Date(s.created_at * 1000).toISOString(),
 				})),
 			});

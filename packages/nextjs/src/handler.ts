@@ -46,6 +46,47 @@ interface PloyHandlers {
 	workflows?: Record<string, StructuredWorkflowEntry>;
 }
 
+const MAX_ERROR_CAUSE_DEPTH = 5;
+
+function formatErrorForStorage(error: unknown): string {
+	if (!(error instanceof Error)) {
+		return String(error);
+	}
+
+	let result = error.stack ?? `${error.name}: ${error.message}`;
+	const seen = new Set<unknown>();
+	let cause: unknown = error.cause;
+	let depth = 0;
+
+	while (
+		cause !== null &&
+		cause !== undefined &&
+		depth < MAX_ERROR_CAUSE_DEPTH
+	) {
+		if (seen.has(cause)) {
+			result += "\n\nCaused by: [cycle detected in error causes]";
+			break;
+		}
+		seen.add(cause);
+
+		if (cause instanceof Error) {
+			result += `\n\nCaused by: ${cause.stack ?? `${cause.name}: ${cause.message}`}`;
+			cause = cause.cause;
+		} else {
+			result += `\n\nCaused by: ${typeof cause === "string" ? cause : JSON.stringify(cause)}`;
+			break;
+		}
+
+		depth++;
+	}
+
+	if (cause !== null && cause !== undefined && depth >= MAX_ERROR_CAUSE_DEPTH) {
+		result += "\n\nCaused by: [additional error causes truncated]";
+	}
+
+	return result;
+}
+
 /**
  * Register handlers from ploy.ts for use by the development handler.
  * Called by initPloyForDev() after importing the user's ploy.ts.
@@ -290,6 +331,8 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 								input: options?.input,
 								output: result,
 								durationMs,
+								attempt: attempt + 1,
+								maxRetries,
 							}),
 						});
 
@@ -298,6 +341,30 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 						lastError =
 							error instanceof Error ? error : new Error(String(error));
 						if (attempt < maxRetries) {
+							const durationMs = Date.now() - startTime;
+							const retryResponse = await fetch(
+								`${apiUrl}/workflow/step/retry`,
+								{
+									method: "POST",
+									headers: { "Content-Type": "application/json" },
+									body: JSON.stringify({
+										executionId: execId,
+										stepName,
+										input: options?.input,
+										error: formatErrorForStorage(lastError),
+										durationMs,
+										attempt: attempt + 1,
+										maxRetries,
+									}),
+								},
+							);
+
+							if (!retryResponse.ok) {
+								throw new Error(
+									`Failed to record step retry: ${await retryResponse.text()}`,
+								);
+							}
+
 							await new Promise<void>((resolve) => {
 								setTimeout(
 									resolve,
@@ -316,8 +383,12 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 						executionId: execId,
 						stepName,
 						input: options?.input,
-						error: lastError?.message ?? "Step execution failed",
+						error: formatErrorForStorage(
+							lastError ?? new Error("Step execution failed"),
+						),
 						durationMs,
+						attempt: maxRetries + 1,
+						maxRetries,
 					}),
 				});
 
@@ -351,6 +422,8 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 						input: { sleptMs: durationMs },
 						output: { sleptMs: durationMs },
 						durationMs,
+						attempt: 1,
+						maxRetries: 0,
 					}),
 				});
 			},

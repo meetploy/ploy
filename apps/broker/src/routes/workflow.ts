@@ -51,21 +51,46 @@ interface FailStepRequest {
 	maxRetries?: number;
 }
 
+interface RetryStepRequest {
+	executionId: string;
+	stepName: string;
+	input?: unknown;
+	error: string;
+	durationMs?: number;
+	attempt: number;
+	maxRetries: number;
+}
+
 interface GetExecutionRequest {
 	executionId: string;
+}
+
+interface StoredStepRetryAttempt {
+	attempt: number;
+	errorMessage: string;
+	durationMs: number | null;
 }
 
 interface StoredStepIoPayload {
 	__ployStepIo: true;
 	input?: unknown;
 	output?: unknown;
+	retryAttempts?: StoredStepRetryAttempt[];
 }
 
-function buildStoredStepIoPayload(
-	input: unknown,
-	output?: unknown,
-): StoredStepIoPayload | unknown {
-	if (input === undefined) {
+function buildStoredStepIoPayload({
+	input,
+	output,
+	retryAttempts,
+}: {
+	input: unknown;
+	output?: unknown;
+	retryAttempts?: StoredStepRetryAttempt[];
+}): StoredStepIoPayload | unknown {
+	if (
+		input === undefined &&
+		(retryAttempts === undefined || retryAttempts.length === 0)
+	) {
 		return output;
 	}
 
@@ -73,6 +98,7 @@ function buildStoredStepIoPayload(
 		__ployStepIo: true,
 		input,
 		output,
+		retryAttempts,
 	};
 }
 
@@ -99,6 +125,34 @@ function extractStepOutput(value: unknown): unknown {
 	}
 
 	return value.output ?? null;
+}
+
+function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
+	if (!isStoredStepIoPayload(value) || !Array.isArray(value.retryAttempts)) {
+		return [];
+	}
+
+	const retryAttempts: StoredStepRetryAttempt[] = [];
+
+	for (const entry of value.retryAttempts) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			typeof entry.attempt !== "number" ||
+			typeof entry.errorMessage !== "string"
+		) {
+			continue;
+		}
+
+		retryAttempts.push({
+			attempt: entry.attempt,
+			errorMessage: entry.errorMessage,
+			durationMs:
+				typeof entry.durationMs === "number" ? entry.durationMs : null,
+		});
+	}
+
+	return retryAttempts;
 }
 
 async function logWorkflowUsage(
@@ -206,6 +260,9 @@ workflowRoutes.post("/status", async (c) => {
 					output: extractStepOutput(s.output),
 					error: s.errorMessage,
 					durationMs: s.durationMs,
+					attempt: s.attempt,
+					maxRetries: s.maxRetries,
+					retryAttempts: extractStepRetryAttempts(s.output),
 				})),
 			},
 		});
@@ -265,7 +322,11 @@ workflowRoutes.post("/step/start", async (c) => {
 				.set({
 					status: WorkflowStepExecutionStatus.RUNNING,
 					errorMessage: null,
-					output: buildStoredStepIoPayload(req.input),
+					output: buildStoredStepIoPayload({
+						input: req.input ?? extractStepInput(existingStep.output),
+						output: extractStepOutput(existingStep.output) ?? undefined,
+						retryAttempts: extractStepRetryAttempts(existingStep.output),
+					}),
 					// Bump timestamp so timeout enforcement treats resumed steps as freshly started
 					createdAt: new Date(),
 				})
@@ -309,7 +370,7 @@ workflowRoutes.post("/step/start", async (c) => {
 				stepName: req.stepName,
 				stepIndex: req.stepIndex,
 				status: WorkflowStepExecutionStatus.RUNNING,
-				output: buildStoredStepIoPayload(req.input),
+				output: buildStoredStepIoPayload({ input: req.input }),
 				idempotencyKey,
 			})
 			.returning();
@@ -322,6 +383,60 @@ workflowRoutes.post("/step/start", async (c) => {
 		});
 	} catch (error) {
 		logger.error("Failed to start step", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			500,
+		);
+	}
+});
+
+// Record a failed retry attempt while keeping the step in-progress
+workflowRoutes.post("/step/retry", async (c) => {
+	try {
+		const req: RetryStepRequest = await c.req.json();
+
+		const idempotencyKey = generateIdempotencyKey(
+			req.executionId,
+			req.stepName,
+		);
+
+		const existingStep = await db.query.workflowStepExecution.findFirst({
+			where: { idempotencyKey },
+		});
+
+		const retryAttempts = [
+			...extractStepRetryAttempts(existingStep?.output),
+			{
+				attempt: req.attempt,
+				errorMessage: req.error,
+				durationMs: req.durationMs ?? null,
+			},
+		];
+
+		await db
+			.update(tables.workflowStepExecution)
+			.set({
+				status: WorkflowStepExecutionStatus.RUNNING,
+				output: buildStoredStepIoPayload({
+					input: req.input ?? extractStepInput(existingStep?.output),
+					output: extractStepOutput(existingStep?.output) ?? undefined,
+					retryAttempts,
+				}),
+				errorMessage: null,
+				durationMs: req.durationMs,
+				attempt: req.attempt,
+				maxRetries: req.maxRetries,
+			})
+			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
+
+		return c.json({ success: true });
+	} catch (error) {
+		logger.error("Failed to record retry attempt", {
 			error: error instanceof Error ? error.message : String(error),
 		});
 		return c.json(
@@ -352,10 +467,12 @@ workflowRoutes.post("/step/complete", async (c) => {
 			.update(tables.workflowStepExecution)
 			.set({
 				status: WorkflowStepExecutionStatus.COMPLETED,
-				output: buildStoredStepIoPayload(
-					req.input ?? extractStepInput(existingStep?.output),
-					req.output,
-				),
+				output: buildStoredStepIoPayload({
+					input: req.input ?? extractStepInput(existingStep?.output),
+					output: req.output,
+					retryAttempts: extractStepRetryAttempts(existingStep?.output),
+				}),
+				errorMessage: null,
 				durationMs: req.durationMs,
 				attempt: req.attempt,
 				maxRetries: req.maxRetries,
@@ -395,9 +512,10 @@ workflowRoutes.post("/step/fail", async (c) => {
 			.update(tables.workflowStepExecution)
 			.set({
 				status: WorkflowStepExecutionStatus.FAILED,
-				output: buildStoredStepIoPayload(
-					req.input ?? extractStepInput(existingStep?.output),
-				),
+				output: buildStoredStepIoPayload({
+					input: req.input ?? extractStepInput(existingStep?.output),
+					retryAttempts: extractStepRetryAttempts(existingStep?.output),
+				}),
 				errorMessage: req.error,
 				durationMs: req.durationMs,
 				attempt: req.attempt,

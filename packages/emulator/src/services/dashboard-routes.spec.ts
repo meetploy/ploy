@@ -94,9 +94,16 @@ describe("dashboard workflow detail route", () => {
 				__ployStepIo: true,
 				input: { orderId: "docs-demo-42" },
 				output: { valid: true },
+				retryAttempts: [
+					{
+						attempt: 1,
+						errorMessage: "Temporary inventory lookup failure",
+						durationMs: 15,
+					},
+				],
 			}),
 			25,
-			1,
+			2,
 			3,
 			now,
 		);
@@ -116,6 +123,11 @@ describe("dashboard workflow detail route", () => {
 				output: unknown;
 				attempt: number | null;
 				maxRetries: number | null;
+				retryAttempts: Array<{
+					attempt: number;
+					errorMessage: string;
+					durationMs?: number | null;
+				}>;
 			}>;
 		};
 
@@ -126,7 +138,14 @@ describe("dashboard workflow detail route", () => {
 		expect(body.steps).toHaveLength(1);
 		expect(body.steps[0]?.input).toEqual({ orderId: "docs-demo-42" });
 		expect(body.steps[0]?.output).toEqual({ valid: true });
-		expect(body.steps[0]?.attempt).toBe(1);
+		expect(body.steps[0]?.attempt).toBe(2);
 		expect(body.steps[0]?.maxRetries).toBe(3);
+		expect(body.steps[0]?.retryAttempts).toEqual([
+			{
+				attempt: 1,
+				errorMessage: "Temporary inventory lookup failure",
+				durationMs: 15,
+			},
+		]);
 	});
 });

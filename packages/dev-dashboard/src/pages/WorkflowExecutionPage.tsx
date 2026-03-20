@@ -1,6 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, Clock, Loader2, RefreshCw, XCircle } from "lucide-react";
+import {
+	ArrowLeft,
+	CheckCircle2,
+	Clock,
+	Loader2,
+	RefreshCw,
+	XCircle,
+} from "lucide-react";
 import { Link, useParams } from "react-router-dom";
+
+import { EmptyState, LoadingState, TruncatedId } from "@/components/shared";
+import { ExecutionStatusBadge } from "@/components/status-badges";
+import { fetchWorkflowExecution, type WorkflowStep } from "@/lib/api";
 
 import {
 	Button,
@@ -13,9 +24,6 @@ import {
 	formatDuration,
 	Time,
 } from "@meetploy/storybook";
-import { EmptyState, LoadingState, TruncatedId } from "@/components/shared";
-import { ExecutionStatusBadge } from "@/components/status-badges";
-import { fetchWorkflowExecution, type WorkflowStep } from "@/lib/api";
 
 function hasValue(value: unknown): boolean {
 	return value !== null && value !== undefined;
@@ -74,6 +82,14 @@ function getStatusColor(status: string): string {
 	}
 }
 
+function shouldShowAttemptBadge(step: WorkflowStep): boolean {
+	return (
+		step.attempt != null &&
+		step.maxRetries != null &&
+		(step.attempt > 1 || step.status !== "COMPLETED")
+	);
+}
+
 function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 	if (steps.length === 0) {
 		return <EmptyState>No steps recorded for this execution</EmptyState>;
@@ -118,79 +134,106 @@ function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 
 			{/* Step list */}
 			<div className="relative">
-				{steps.map((step, index) => (
-					<div key={step.id} className="relative pb-6 last:pb-0">
-						{/* Connecting line */}
-						{index < steps.length - 1 && (
-							<div
-								className={cn(
-									"absolute left-[9px] top-6 w-0.5 h-full -ml-px",
-									step.status === "COMPLETED"
-										? "bg-green-200 dark:bg-green-900"
-										: "bg-muted",
-								)}
-							/>
-						)}
+				{steps.map((step, index) => {
+					const showAttemptBadge = shouldShowAttemptBadge(step);
 
-						<div className="flex gap-4">
-							{/* Icon */}
-							<div className="flex-shrink-0 relative z-10 bg-background">
-								<StepIcon status={step.status} />
-							</div>
+					return (
+						<div key={step.id} className="relative pb-6 last:pb-0">
+							{/* Connecting line */}
+							{index < steps.length - 1 && (
+								<div
+									className={cn(
+										"absolute left-[9px] top-6 w-0.5 h-full -ml-px",
+										step.status === "COMPLETED"
+											? "bg-green-200 dark:bg-green-900"
+											: "bg-muted",
+									)}
+								/>
+							)}
 
-							{/* Content */}
-							<div className="flex-1 min-w-0">
-								<div className="flex items-center justify-between">
-									<div className="flex items-center gap-2">
-										<span className="font-medium">{step.stepName}</span>
-										<span className="text-xs text-muted-foreground">
-											(Step {step.stepIndex + 1})
-										</span>
-										{step.maxRetries != null && step.maxRetries > 0 && step.attempt != null && (
-											<span
-												className={cn(
-													"inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded-full font-mono",
-													step.attempt > 1
-														? step.status === "FAILED"
-															? "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
-															: "bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-300"
-														: "bg-muted text-muted-foreground",
-												)}
-											>
-												<RefreshCw className="h-3 w-3" />
-												{step.attempt}/{step.maxRetries + 1}
-											</span>
-										)}
-									</div>
-									<span className="text-sm font-mono text-muted-foreground">
-										{formatDuration(step.durationMs)}
-									</span>
+							<div className="flex gap-4">
+								{/* Icon */}
+								<div className="flex-shrink-0 relative z-10 bg-background">
+									<StepIcon status={step.status} />
 								</div>
 
-								{/* Error message */}
-								{step.errorMessage && (
-									<div className="mt-2 p-2 rounded bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300 text-sm font-mono">
-										{step.errorMessage}
+								{/* Content */}
+								<div className="flex-1 min-w-0">
+									<div className="flex items-center justify-between">
+										<div className="flex items-center gap-2">
+											<span className="font-medium">{step.stepName}</span>
+											<span className="text-xs text-muted-foreground">
+												(Step {step.stepIndex + 1})
+											</span>
+											{showAttemptBadge && (
+												<span
+													className={cn(
+														"inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded-full font-mono",
+														step.attempt != null && step.attempt > 1
+															? step.status === "FAILED"
+																? "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
+																: "bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-300"
+															: "bg-muted text-muted-foreground",
+													)}
+												>
+													<RefreshCw className="h-3 w-3" />
+													{step.attempt}/{(step.maxRetries ?? 0) + 1}
+												</span>
+											)}
+										</div>
+										<span className="text-sm font-mono text-muted-foreground">
+											{formatDuration(step.durationMs)}
+										</span>
 									</div>
-								)}
 
-								<JsonDetails
-									label="View input"
-									value={step.input}
-									defaultOpen={index === 0}
-								/>
-								<JsonDetails
-									label="View output"
-									value={step.output}
-								/>
+									{/* Error message */}
+									{step.errorMessage && (
+										<div className="mt-2 p-2 rounded bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300 text-sm font-mono">
+											{step.errorMessage}
+										</div>
+									)}
 
-								<div className="mt-1 text-xs text-muted-foreground">
-									<Time timestamp={step.createdAt} />
+									{step.retryAttempts && step.retryAttempts.length > 0 && (
+										<div className="mt-2 space-y-2">
+											<div className="text-xs font-medium text-muted-foreground">
+												Previous failures
+											</div>
+											{step.retryAttempts.map((retry) => (
+												<div
+													key={`${step.id}-${retry.attempt}`}
+													className="rounded border border-yellow-200 bg-yellow-50 px-3 py-2 dark:border-yellow-900 dark:bg-yellow-950/40"
+												>
+													<div className="mb-1 flex items-center justify-between gap-2 text-xs text-yellow-800 dark:text-yellow-200">
+														<span className="font-medium">
+															Attempt {retry.attempt} failed
+														</span>
+														<span className="font-mono">
+															{formatDuration(retry.durationMs ?? null)}
+														</span>
+													</div>
+													<pre className="whitespace-pre-wrap text-xs font-mono text-yellow-900 dark:text-yellow-100">
+														{retry.errorMessage}
+													</pre>
+												</div>
+											))}
+										</div>
+									)}
+
+									<JsonDetails
+										label="View input"
+										value={step.input}
+										defaultOpen={index === 0}
+									/>
+									<JsonDetails label="View output" value={step.output} />
+
+									<div className="mt-1 text-xs text-muted-foreground">
+										<Time timestamp={step.createdAt} />
+									</div>
 								</div>
 							</div>
 						</div>
-					</div>
-				))}
+					);
+				})}
 			</div>
 		</div>
 	);

@@ -30,6 +30,13 @@ export interface WorkflowStatusResult {
 			output: unknown;
 			error: string | null;
 			durationMs: number | null;
+			attempt?: number | null;
+			maxRetries?: number | null;
+			retryAttempts?: Array<{
+				attempt: number;
+				errorMessage: string;
+				durationMs?: number | null;
+			}>;
 		}>;
 	};
 	error?: string;
@@ -207,6 +214,8 @@ export function createStepContext(
 							input: options?.input,
 							output: result,
 							durationMs,
+							attempt: attempt + 1,
+							maxRetries,
 						}),
 						signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 					});
@@ -215,6 +224,30 @@ export function createStepContext(
 				} catch (error) {
 					lastError = error instanceof Error ? error : new Error(String(error));
 					if (attempt < maxRetries) {
+						const durationMs = Date.now() - startTime;
+						const retryResponse = await fetch(
+							`${serviceUrl}/workflow/step/retry`,
+							{
+								method: "POST",
+								headers: { "Content-Type": "application/json" },
+								body: JSON.stringify({
+									executionId,
+									stepName,
+									input: options?.input,
+									error: formatErrorForStorage(lastError),
+									durationMs,
+									attempt: attempt + 1,
+									maxRetries,
+								}),
+								signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
+							},
+						);
+
+						if (!retryResponse.ok) {
+							const errorText = await retryResponse.text();
+							throw new Error(`Failed to record step retry: ${errorText}`);
+						}
+
 						// Wait before retry with exponential backoff
 						await new Promise((resolve) => {
 							setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt), 30000));
@@ -276,6 +309,8 @@ export function createStepContext(
 					input: { sleptMs: durationMs },
 					output: { sleptMs: durationMs },
 					durationMs,
+					attempt: 1,
+					maxRetries: 0,
 				}),
 				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});

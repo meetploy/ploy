@@ -199,6 +199,15 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 				} catch (error) {
 					lastError = error instanceof Error ? error : new Error(String(error));
 					if (attempt < maxRetries) {
+						const durationMs = Date.now() - startTime;
+						const retryResponse = await fetchInternalService("broker", serviceUrl + "workflow/step/retry", {
+							method: "POST",
+							headers: { "Content-Type": "application/json" },
+							body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError), durationMs, attempt: attempt + 1, maxRetries }),
+						}, WORKFLOW_STEP_API_TIMEOUT_MS);
+						if (!retryResponse.ok) {
+							throw new Error("Failed to record step retry: " + await retryResponse.text());
+						}
 						await new Promise(resolve => setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt), 30000)));
 					}
 				}
@@ -222,7 +231,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 			await fetchInternalService("broker", serviceUrl + "workflow/step/complete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, input: { sleptMs: durationMs }, output: { sleptMs: durationMs }, durationMs }),
+				body: JSON.stringify({ executionId, stepName, input: { sleptMs: durationMs }, output: { sleptMs: durationMs }, durationMs, attempt: 1, maxRetries: 0 }),
 			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 		},
 	};

@@ -17,6 +17,13 @@ interface StoredStepIoPayload {
 	__ployStepIo: true;
 	input?: unknown;
 	output?: unknown;
+	retryAttempts?: StoredStepRetryAttempt[];
+}
+
+interface StoredStepRetryAttempt {
+	attempt: number;
+	errorMessage: string;
+	durationMs: number | null;
 }
 
 function isStoredStepIoPayload(value: unknown): value is StoredStepIoPayload {
@@ -42,6 +49,34 @@ function extractStepOutput(value: unknown): unknown {
 	}
 
 	return value.output ?? null;
+}
+
+function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
+	if (!isStoredStepIoPayload(value) || !Array.isArray(value.retryAttempts)) {
+		return [];
+	}
+
+	const retryAttempts: StoredStepRetryAttempt[] = [];
+
+	for (const entry of value.retryAttempts) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			typeof entry.attempt !== "number" ||
+			typeof entry.errorMessage !== "string"
+		) {
+			continue;
+		}
+
+		retryAttempts.push({
+			attempt: entry.attempt,
+			errorMessage: entry.errorMessage,
+			durationMs:
+				typeof entry.durationMs === "number" ? entry.durationMs : null,
+		});
+	}
+
+	return retryAttempts;
 }
 
 // Helper to verify user has access to project
@@ -397,6 +432,15 @@ const getExecutionDetailsRoute = createRoute({
 								input: z.any().nullable(),
 								output: z.any().nullable(),
 								errorMessage: z.string().nullable(),
+								attempt: z.number().nullable(),
+								maxRetries: z.number().nullable(),
+								retryAttempts: z.array(
+									z.object({
+										attempt: z.number(),
+										errorMessage: z.string(),
+										durationMs: z.number().nullable(),
+									}),
+								),
 								createdAt: z.string(),
 							}),
 						),
@@ -501,6 +545,9 @@ workflowRoutes.openapi(getExecutionDetailsRoute, async (c) => {
 				input: extractStepInput(s.output),
 				output: extractStepOutput(s.output),
 				errorMessage: s.errorMessage,
+				attempt: s.attempt ?? null,
+				maxRetries: s.maxRetries ?? null,
+				retryAttempts: extractStepRetryAttempts(s.output),
 				createdAt: s.createdAt.toISOString(),
 			})),
 		},
