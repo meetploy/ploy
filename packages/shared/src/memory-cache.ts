@@ -65,7 +65,7 @@ export class ExpiringMemoryCache<T> {
 	}
 }
 
-interface MemorySWROptions {
+export interface MemorySWROptions {
 	freshMs: number;
 	staleMs: number;
 }
@@ -102,8 +102,9 @@ export class MemorySWRCache<T> {
 			return cached.value;
 		}
 
-		if (this.inflight.has(key)) {
-			return await this.inflight.get(key)!;
+		const inflight = this.inflight.get(key);
+		if (inflight) {
+			return await inflight;
 		}
 
 		const promise = this.loadAndStore(key, factory, options);

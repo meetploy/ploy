@@ -642,11 +642,12 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 	const staleSeconds = process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS
 		? Number(process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS)
 		: 20;
+	const target = await resolveDeploymentTargetUncached(url);
+	const cacheKey = `deployment-resolver:${url.toLowerCase()}:${target.deploymentId}`;
 
 	return await deploymentResolverCache.get(
-		`deployment-resolver:${url.toLowerCase()}`,
+		cacheKey,
 		async () => {
-			const target = await resolveDeploymentTargetUncached(url);
 			return await resolveProjectBindings(target.project, target.deploymentId, {
 				customDomainId: target.customDomainId,
 				customDomain: target.customDomain,
