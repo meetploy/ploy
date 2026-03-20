@@ -108,6 +108,8 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 
 // Workflow runtime code bundled as a constant
 const WORKFLOW_RUNTIME_CODE = `
+import { runWithWorkflowLogContext } from "./context-runtime.js";
+
 var WORKFLOW_API_TIMEOUT_MS = 10000;
 var WORKFLOW_STEP_API_TIMEOUT_MS = 15000;
 let __currentDeploymentHost = null;
