@@ -7,7 +7,7 @@ import { openDatabase, type SqliteDatabase } from "@/utils/sqlite-db.js";
 
 import { createDashboardRoutes } from "./dashboard-routes.js";
 
-const LEGACY_SCHEMA = `
+const SCHEMA = `
 CREATE TABLE IF NOT EXISTS workflow_executions (
   id TEXT PRIMARY KEY,
   workflow_name TEXT NOT NULL,
@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
   output TEXT,
   error TEXT,
   duration_ms INTEGER,
+  attempt INTEGER,
+  max_retries INTEGER,
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
   FOREIGN KEY (execution_id) REFERENCES workflow_executions(id)
 );
@@ -40,7 +42,7 @@ describe("dashboard workflow detail route", () => {
 
 	beforeEach(() => {
 		db = openDatabase(":memory:");
-		db.exec(LEGACY_SCHEMA);
+		db.exec(SCHEMA);
 
 		app = new Hono();
 		createDashboardRoutes(
@@ -62,7 +64,7 @@ describe("dashboard workflow detail route", () => {
 		db.close();
 	});
 
-	test("returns workflow details for legacy workflow_steps schemas", async () => {
+	test("returns workflow details with step input, output, and retry metadata", async () => {
 		const executionId = randomUUID();
 		const now = Math.floor(Date.now() / 1000);
 
@@ -81,8 +83,8 @@ describe("dashboard workflow detail route", () => {
 		);
 
 		db.prepare(
-			`INSERT INTO workflow_steps (execution_id, step_name, step_index, status, output, duration_ms, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO workflow_steps (execution_id, step_name, step_index, status, output, duration_ms, attempt, max_retries, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		).run(
 			executionId,
 			"validate_order",
@@ -94,6 +96,8 @@ describe("dashboard workflow detail route", () => {
 				output: { valid: true },
 			}),
 			25,
+			1,
+			3,
 			now,
 		);
 
@@ -122,7 +126,7 @@ describe("dashboard workflow detail route", () => {
 		expect(body.steps).toHaveLength(1);
 		expect(body.steps[0]?.input).toEqual({ orderId: "docs-demo-42" });
 		expect(body.steps[0]?.output).toEqual({ valid: true });
-		expect(body.steps[0]?.attempt).toBeNull();
-		expect(body.steps[0]?.maxRetries).toBeNull();
+		expect(body.steps[0]?.attempt).toBe(1);
+		expect(body.steps[0]?.maxRetries).toBe(3);
 	});
 });

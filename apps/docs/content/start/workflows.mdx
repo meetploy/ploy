@@ -131,6 +131,13 @@ const validation = await ctx.step.run(
 	This is useful for debugging transformed payloads, retries, and fan-out steps.
 </Callout>
 
+<Callout type="warn">
+	Step input snapshots require a build of `@meetploy/cli` and `@meetploy/types`
+	that includes `step.run(..., {input})` support. Older published releases may
+	run the workflow successfully but still omit step input in the local
+	dashboard.
+</Callout>
+
 ## Step Functions
 
 ### ctx.step.run
@@ -264,6 +271,8 @@ After you trigger a workflow locally, open the Ploy dashboard to inspect recent 
 />
 
 The execution detail screen shows execution input/output plus the step timeline, step inputs, step outputs, durations, and retry attempts.
+
+If your local dashboard is missing the newer workflow fields, remove `.ploy` in the project root and start the emulator again so it recreates the local state with the current schema.
 
 <ThemedImage
 	lightSrc="/guides/workflows/execution-detail.png"
