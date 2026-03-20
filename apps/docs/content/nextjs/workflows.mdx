@@ -179,12 +179,6 @@ const processed = await step.run(
 );
 ```
 
-<Callout type="warn">
-	Step input snapshots require a build of `@meetploy/cli` and `@meetploy/types`
-	that includes `step.run(..., {input})` support. Older published releases may
-	omit step input in the local dashboard.
-</Callout>
-
 This is especially useful when a workflow transforms data between steps and you want the dashboard to show what each step actually received.
 
 ## Step API
@@ -248,8 +242,6 @@ During development, the local Ploy dashboard at `http://localhost:4000` lets you
 />
 
 Open an execution to inspect execution input/output, step-level input/output, retry attempts, and timing details.
-
-If your local emulator was started with an older schema, remove `.ploy` in the project root and restart it so the dashboard database is recreated with the current workflow fields.
 
 <ThemedImage
 	lightSrc="/guides/workflows/execution-detail.png"

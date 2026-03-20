@@ -230,7 +230,7 @@ export default function ExecutionDetailPage() {
 		);
 	}
 
-	if (error || !data) {
+	if (error || !data || execution === null) {
 		return (
 			<div className="flex flex-col">
 				<div className="flex-1 space-y-6 pt-6">
@@ -273,7 +273,7 @@ export default function ExecutionDetailPage() {
 				</Link>
 
 				{/* Header */}
-				<div className="flex items-center justify-between">
+				<div className="flex items-start justify-between gap-4">
 					<div>
 						<h1 className="text-3xl font-bold dark:text-white text-gray-900 mb-2">
 							Execution Details
@@ -282,7 +282,19 @@ export default function ExecutionDetailPage() {
 							{execution.workflowName}
 						</div>
 					</div>
-					<ExecutionStatusBadge status={execution.status} />
+					<div className="flex items-center gap-3">
+						{ioSectionIds.length > 0 && (
+							<Button variant="ghost" size="sm" onClick={handleToggleAllIo}>
+								{allIoExpanded ? (
+									<ChevronsDownUp className="h-4 w-4" />
+								) : (
+									<ChevronsUpDown className="h-4 w-4" />
+								)}
+								{allIoExpanded ? "Collapse All I/O" : "Expand All I/O"}
+							</Button>
+						)}
+						<ExecutionStatusBadge status={execution.status} />
+					</div>
 				</div>
 
 				{/* Metrics Grid */}
@@ -361,7 +373,7 @@ export default function ExecutionDetailPage() {
 
 				{/* Timeline Section */}
 				<GlassContainer rounded="2xl" shadow="lg" className="p-6">
-					<div className="mb-6 flex items-start justify-between gap-4">
+					<div className="mb-6">
 						<div>
 							<h2 className="text-lg font-semibold dark:text-white text-gray-900 mb-1">
 								Step Execution Timeline
@@ -371,16 +383,6 @@ export default function ExecutionDetailPage() {
 								execution
 							</p>
 						</div>
-						{ioSectionIds.length > 0 && (
-							<Button variant="ghost" size="sm" onClick={handleToggleAllIo}>
-								{allIoExpanded ? (
-									<ChevronsDownUp className="h-4 w-4" />
-								) : (
-									<ChevronsUpDown className="h-4 w-4" />
-								)}
-								{allIoExpanded ? "Collapse All I/O" : "Expand All I/O"}
-							</Button>
-						)}
 					</div>
 					<StepTimeline
 						steps={steps}

@@ -218,15 +218,15 @@ function StepTimeline({
 												(Step {step.stepIndex + 1})
 											</span>
 											{showAttemptBadge && (
-													<span
-														className={cn(
-															"inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded-full font-mono",
-															step.attempt !== null &&
-																step.attempt !== undefined &&
-																step.attempt > 1
-																? step.status === "FAILED"
-																	? "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
-																	: "bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-300"
+												<span
+													className={cn(
+														"inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded-full font-mono",
+														step.attempt !== null &&
+															step.attempt !== undefined &&
+															step.attempt > 1
+															? step.status === "FAILED"
+																? "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
+																: "bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-300"
 															: "bg-muted text-muted-foreground",
 													)}
 												>
@@ -347,16 +347,28 @@ export function WorkflowExecutionPage() {
 	return (
 		<div className="flex flex-col">
 			<div className="flex-1 space-y-4 pt-6">
-				<div className="flex items-center gap-4">
-					<Link to={`/workflows/${bindingName}`}>
-						<Button variant="ghost" size="sm">
-							<ArrowLeft className="mr-2 h-4 w-4" />
-							Back
+				<div className="flex items-start justify-between gap-4">
+					<div className="flex items-center gap-4">
+						<Link to={`/workflows/${bindingName}`}>
+							<Button variant="ghost" size="sm">
+								<ArrowLeft className="mr-2 h-4 w-4" />
+								Back
+							</Button>
+						</Link>
+						<h2 className="text-3xl font-bold tracking-tight">
+							Execution: <TruncatedId id={execId} />
+						</h2>
+					</div>
+					{ioSectionIds.length > 0 && (
+						<Button variant="ghost" size="sm" onClick={handleToggleAllIo}>
+							{allIoExpanded ? (
+								<ChevronsDownUp className="h-4 w-4" />
+							) : (
+								<ChevronsUpDown className="h-4 w-4" />
+							)}
+							{allIoExpanded ? "Collapse All I/O" : "Expand All I/O"}
 						</Button>
-					</Link>
-					<h2 className="text-3xl font-bold tracking-tight">
-						Execution: <TruncatedId id={execId} />
-					</h2>
+					)}
 				</div>
 
 				{isLoading ? (
@@ -448,27 +460,11 @@ export function WorkflowExecutionPage() {
 
 						<Card>
 							<CardHeader>
-								<div className="flex items-start justify-between gap-4">
-									<div>
-										<CardTitle>Steps</CardTitle>
-										<CardDescription>
-											Workflow step execution timeline
-										</CardDescription>
-									</div>
-									{ioSectionIds.length > 0 && (
-										<Button
-											variant="ghost"
-											size="sm"
-											onClick={handleToggleAllIo}
-										>
-											{allIoExpanded ? (
-												<ChevronsDownUp className="h-4 w-4" />
-											) : (
-												<ChevronsUpDown className="h-4 w-4" />
-											)}
-											{allIoExpanded ? "Collapse All I/O" : "Expand All I/O"}
-										</Button>
-									)}
+								<div>
+									<CardTitle>Steps</CardTitle>
+									<CardDescription>
+										Workflow step execution timeline
+									</CardDescription>
 								</div>
 							</CardHeader>
 							<CardContent>
