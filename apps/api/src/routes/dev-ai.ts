@@ -2,7 +2,25 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { db, OrganizationPlan, ProjectStatus } from "@meetploy/db";
+import {
+	DEV_AI_SANDBOX_BRANCH,
+	DEV_AI_SANDBOX_COMMIT_MESSAGE,
+	DEV_AI_SANDBOX_COMMIT_SHA,
+	DEV_AI_SANDBOX_DESCRIPTION,
+	DEV_AI_SANDBOX_NAME,
+	getDevAiSandboxDeploymentInstanceUrl,
+	getDevAiSandboxDeploymentUrl,
+} from "@/utils/dev-ai-sandbox.js";
+
+import {
+	db,
+	DeploymentStatus,
+	OrganizationPlan,
+	ProjectKind,
+	ProjectStatus,
+	ProjectVisibility,
+	tables,
+} from "@meetploy/db";
 import { createAIToken } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
@@ -67,6 +85,148 @@ function normalizeBaseDirectory(
 	return normalized === "" || normalized === "." ? null : normalized;
 }
 
+function buildNoMatchMessage(
+	repositoryFullName: string,
+	baseDirectory: string | null,
+): string {
+	return baseDirectory === null
+		? `No Ploy project matched ${repositoryFullName} at the repository root`
+		: `No Ploy project matched ${repositoryFullName} in ${baseDirectory}`;
+}
+
+async function findProjectMatchForCheckout(
+	orgIds: string[],
+	repositoryFullName: string,
+	baseDirectory: string | null,
+) {
+	const repository = await db.query.repository.findFirst({
+		where: {
+			fullName: repositoryFullName,
+		},
+		columns: {
+			id: true,
+		},
+	});
+
+	if (!repository) {
+		return null;
+	}
+
+	const candidateProjects = await db.query.project.findMany({
+		where: {
+			organizationId: { in: orgIds },
+			repositoryId: repository.id,
+		},
+		with: {
+			organization: true,
+			repository: true,
+		},
+	});
+
+	const matches = candidateProjects.filter((candidateProject) => {
+		if (candidateProject.status === ProjectStatus.DELETED) {
+			return false;
+		}
+		if (candidateProject.repository?.fullName !== repositoryFullName) {
+			return false;
+		}
+		return (
+			normalizeBaseDirectory(candidateProject.baseDirectory) === baseDirectory
+		);
+	});
+
+	if (matches.length > 1) {
+		throw new HTTPException(409, {
+			message: `Multiple Ploy projects matched this checkout: ${matches.map((candidateProject) => candidateProject.id).join(", ")}`,
+		});
+	}
+
+	return matches[0] ?? null;
+}
+
+async function ensureDevSandboxProject(organizationId: string) {
+	const deploymentUrl = getDevAiSandboxDeploymentUrl(organizationId);
+	const existingProject = await db.query.project.findFirst({
+		where: {
+			organizationId,
+			deploymentUrl,
+			status: { ne: ProjectStatus.DELETED },
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	if (existingProject) {
+		return existingProject;
+	}
+
+	const [project] = await db
+		.insert(tables.project)
+		.values({
+			name: DEV_AI_SANDBOX_NAME,
+			description: DEV_AI_SANDBOX_DESCRIPTION,
+			organizationId,
+			visibility: ProjectVisibility.PRIVATE,
+			kind: ProjectKind.DYNAMIC,
+			deploymentUrl,
+			ai: true,
+			logLevel: "info",
+		})
+		.returning();
+
+	const sandboxProject = await db.query.project.findFirst({
+		where: {
+			id: project.id,
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	if (!sandboxProject) {
+		throw new HTTPException(500, {
+			message: "Failed to create local development AI sandbox project",
+		});
+	}
+
+	return sandboxProject;
+}
+
+async function ensureDevSandboxDeployment(
+	projectId: string,
+	projectDeploymentUrl: string,
+) {
+	const existingDeployment = await db.query.deployment.findFirst({
+		where: {
+			projectId,
+			branch: DEV_AI_SANDBOX_BRANCH,
+			commitSha: DEV_AI_SANDBOX_COMMIT_SHA,
+		},
+	});
+
+	if (existingDeployment) {
+		return existingDeployment;
+	}
+
+	const [deployment] = await db
+		.insert(tables.deployment)
+		.values({
+			projectId,
+			commitSha: DEV_AI_SANDBOX_COMMIT_SHA,
+			commitMessage: DEV_AI_SANDBOX_COMMIT_MESSAGE,
+			branch: DEV_AI_SANDBOX_BRANCH,
+			sanitizedBranch: DEV_AI_SANDBOX_BRANCH,
+			status: DeploymentStatus.SUCCESS,
+			url: getDevAiSandboxDeploymentInstanceUrl(projectDeploymentUrl),
+			startedAt: new Date(),
+			completedAt: new Date(),
+		})
+		.returning();
+
+	return deployment;
+}
+
 devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 	const user = c.get("user");
 	if (!user) {
@@ -99,16 +259,17 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 			message:
 				typeof body.projectId === "string"
 					? `No Ploy project matched ${body.projectId}`
-					: baseDirectory === null
-						? `No Ploy project matched ${body.repositoryFullName} at the repository root`
-						: `No Ploy project matched ${body.repositoryFullName} in ${baseDirectory}`,
+					: buildNoMatchMessage(
+							body.repositoryFullName ?? "unknown",
+							baseDirectory,
+						),
 		});
 	}
 
-	let targetProjectId: string | null = null;
+	let targetOrganizationId: string | null = null;
 
 	if (typeof body.projectId === "string") {
-		const project = await db.query.project.findFirst({
+		const selectedProject = await db.query.project.findFirst({
 			where: {
 				id: body.projectId,
 				organizationId: { in: orgIds },
@@ -119,13 +280,13 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 			},
 		});
 
-		if (!project || project.status === ProjectStatus.DELETED) {
+		if (!selectedProject || selectedProject.status === ProjectStatus.DELETED) {
 			throw new HTTPException(404, {
 				message: `No Ploy project matched ${body.projectId}`,
 			});
 		}
 
-		targetProjectId = project.id;
+		targetOrganizationId = selectedProject.organizationId;
 	} else {
 		const repositoryFullName = body.repositoryFullName;
 		if (typeof repositoryFullName !== "string") {
@@ -135,95 +296,47 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 			});
 		}
 
-		const repository = await db.query.repository.findFirst({
-			where: {
-				fullName: repositoryFullName,
-			},
-			columns: {
-				id: true,
-			},
-		});
+		const matchedProject = await findProjectMatchForCheckout(
+			orgIds,
+			repositoryFullName,
+			baseDirectory,
+		);
+		targetOrganizationId = matchedProject?.organizationId ?? null;
 
-		if (!repository) {
-			throw new HTTPException(404, {
-				message:
-					baseDirectory === null
-						? `No Ploy project matched ${repositoryFullName} at the repository root`
-						: `No Ploy project matched ${repositoryFullName} in ${baseDirectory}`,
-			});
-		}
-
-		const candidateProjects = await db.query.project.findMany({
-			where: {
-				organizationId: { in: orgIds },
-				repositoryId: repository.id,
-			},
-			with: {
-				organization: true,
-				repository: true,
-			},
-		});
-
-		const matches = candidateProjects.filter((candidateProject) => {
-			if (candidateProject.status === ProjectStatus.DELETED) {
-				return false;
-			}
-			if (candidateProject.repository?.fullName !== repositoryFullName) {
-				return false;
-			}
-			return (
-				normalizeBaseDirectory(candidateProject.baseDirectory) === baseDirectory
+		if (!targetOrganizationId) {
+			const proOrganizations = userOrgs.filter(
+				(
+					userOrganization,
+				): userOrganization is typeof userOrganization & {
+					organization: NonNullable<typeof userOrganization.organization>;
+				} =>
+					userOrganization.organization !== null &&
+					userOrganization.organization.plan === OrganizationPlan.PRO,
 			);
-		});
 
-		if (matches.length === 0) {
-			throw new HTTPException(404, {
-				message:
-					baseDirectory === null
-						? `No Ploy project matched ${repositoryFullName} at the repository root`
-						: `No Ploy project matched ${repositoryFullName} in ${baseDirectory}`,
-			});
+			if (proOrganizations.length === 1) {
+				targetOrganizationId = proOrganizations[0].organization.id;
+			} else if (orgIds.length === 1) {
+				targetOrganizationId = orgIds[0] ?? null;
+			} else {
+				throw new HTTPException(409, {
+					message: `${buildNoMatchMessage(repositoryFullName, baseDirectory)}. Multiple organizations are available, so set PLOY_DEV_AI_PROJECT_ID to choose which organization's local dev AI sandbox to use.`,
+				});
+			}
 		}
-
-		if (matches.length > 1) {
-			throw new HTTPException(409, {
-				message: `Multiple Ploy projects matched this checkout: ${matches.map((candidateProject) => candidateProject.id).join(", ")}`,
-			});
-		}
-
-		const [matchedProject] = matches;
-		targetProjectId = matchedProject?.id ?? null;
 	}
 
-	if (!targetProjectId) {
+	if (!targetOrganizationId) {
 		throw new HTTPException(404, {
-			message: "Project not found",
+			message: "Organization not found",
 		});
 	}
 
-	const project = await db.query.project.findFirst({
-		where: {
-			id: targetProjectId,
-			organizationId: { in: orgIds },
-		},
-		with: {
-			organization: true,
-			repository: true,
-		},
-	});
-
-	if (!project || project.status === ProjectStatus.DELETED) {
-		throw new HTTPException(404, {
-			message: "Project not found",
-		});
-	}
-
-	if (!project.ai) {
-		throw new HTTPException(400, {
-			message:
-				"AI is not enabled for this project yet. Deploy the project with ai: true before using remote AI bindings in local dev.",
-		});
-	}
+	const project = await ensureDevSandboxProject(targetOrganizationId);
+	const deployment = await ensureDevSandboxDeployment(
+		project.id,
+		project.deploymentUrl,
+	);
 
 	if (project.organization?.plan !== OrganizationPlan.PRO) {
 		throw new HTTPException(403, {
@@ -233,7 +346,11 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 	}
 
 	const expiresAt = new Date(Date.now() + DEV_AI_TOKEN_TTL_MS);
-	const token = await createAIToken(project.id, undefined, DEV_AI_TOKEN_TTL_MS);
+	const token = await createAIToken(
+		project.id,
+		deployment.id,
+		DEV_AI_TOKEN_TTL_MS,
+	);
 
 	return c.json({
 		projectId: project.id,
