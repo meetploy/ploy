@@ -1173,6 +1173,19 @@ function extractPloyTraceId(request) {
 	if (existingTraceId) {
 		return existingTraceId;
 	}
+	const cloudTraceContext =
+		request.headers.get("X-Cloud-Trace-Context") ||
+		request.headers.get("x-cloud-trace-context");
+	if (cloudTraceContext) {
+		const slashIndex = cloudTraceContext.indexOf("/");
+		const traceId =
+			slashIndex === -1
+				? cloudTraceContext
+				: cloudTraceContext.slice(0, slashIndex);
+		if (traceId) {
+			return traceId;
+		}
+	}
 	const traceparent = request.headers.get("traceparent");
 	if (!traceparent) {
 		return crypto.randomUUID().replaceAll("-", "");

@@ -18,7 +18,7 @@ describe("handler tail workflow log ingestion", () => {
 			],
 			event: {
 				request: {
-					url: "http://internal/_ploy/workflow/execute",
+					url: "http://ploy-handler.default.svc.cluster.local/_ploy/workflow/execute",
 					method: "POST",
 					headers: {
 						"X-Ploy-Host": "example.ploy.dev",

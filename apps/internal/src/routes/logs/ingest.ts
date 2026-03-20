@@ -143,7 +143,9 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 		const { deploymentId } = await typedResolveDeployment(host);
 
 		// Extract user-agent from request headers
-		const userAgent = event.event?.request?.headers?.["user-agent"];
+		const userAgent =
+			event.event?.request?.headers?.["user-agent"] ??
+			event.event?.request?.headers?.["User-Agent"];
 		const metadata =
 			userAgent || workflow
 				? {

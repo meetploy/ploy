@@ -31,25 +31,21 @@ function resolveLogRequestUrl(
 	requestUrl: string,
 	requestHeaders: Record<string, string>,
 ): string | null {
+	const deploymentHost = getHeader(requestHeaders, "X-Ploy-Host");
+	if (deploymentHost) {
+		try {
+			const parsedRequestUrl = new URL(requestUrl);
+			return `https://${deploymentHost}${parsedRequestUrl.pathname}`;
+		} catch {
+			return `https://${deploymentHost}/_ploy/workflow/execute`;
+		}
+	}
+
 	if (shouldLogRequest(requestUrl)) {
 		return requestUrl;
 	}
 
-	const workflowExecutionId = getHeader(
-		requestHeaders,
-		"X-Ploy-Workflow-Execute",
-	);
-	const deploymentHost = getHeader(requestHeaders, "X-Ploy-Host");
-	if (!workflowExecutionId || !deploymentHost) {
-		return null;
-	}
-
-	try {
-		const parsedRequestUrl = new URL(requestUrl);
-		return `https://${deploymentHost}${parsedRequestUrl.pathname}`;
-	} catch {
-		return `https://${deploymentHost}/_ploy/workflow/execute`;
-	}
+	return null;
 }
 
 export default {
@@ -64,23 +60,22 @@ export default {
 			// Extract trace ID from request headers or generate a new one
 			// This allows request correlation across logs and request entries
 			const requestHeaders = event.event?.request?.headers ?? {};
-			const shouldIngestRequestLog = shouldLogRequest(rawRequestUrl);
+			const workflowExecutionId = getHeader(
+				requestHeaders,
+				"X-Ploy-Workflow-Execute",
+			);
+			const shouldIngestRequestLog =
+				!workflowExecutionId && shouldLogRequest(rawRequestUrl);
 			const requestUrl = resolveLogRequestUrl(rawRequestUrl, requestHeaders);
 			if (!requestUrl) {
 				// Skip internal requests unless they are workflow execution requests
 				continue;
 			}
 			const traceId = extractTraceId(requestHeaders) ?? id();
-			const workflow: WorkflowLogContext | null = getHeader(
-				requestHeaders,
-				"X-Ploy-Workflow-Execute",
-			)
+			const workflow: WorkflowLogContext | null = workflowExecutionId
 				? {
 						workflowId: getHeader(requestHeaders, "X-Ploy-Workflow-Id"),
-						workflowExecutionId: getHeader(
-							requestHeaders,
-							"X-Ploy-Workflow-Execute",
-						),
+						workflowExecutionId,
 						workflowName: getHeader(requestHeaders, "X-Ploy-Workflow-Name"),
 					}
 				: null;
