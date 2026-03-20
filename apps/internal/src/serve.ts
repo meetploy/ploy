@@ -30,6 +30,20 @@ import type { NodeSDK } from "@opentelemetry/sdk-node";
 
 let sdk: NodeSDK | null = null;
 
+async function startOptionalBackgroundTask(
+	name: string,
+	start: () => Promise<void>,
+): Promise<void> {
+	try {
+		await start();
+	} catch (error) {
+		logger.error(
+			`Failed to start ${name}`,
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
+
 async function startServer() {
 	const port = Number(process.env.PORT) || 4003;
 	console.log("Starting server on port", port);
@@ -43,13 +57,22 @@ async function startServer() {
 		logger.error("Failed to initialize instrumentation", error as Error);
 	}
 
-	// Start log queue processors
-	await startLiveLogQueueProcessor();
-	await startRequestLogQueueProcessor();
-	await startDbUsageLogQueueProcessor();
-
-	// Start analytics aggregator
-	await startAnalyticsAggregator();
+	await startOptionalBackgroundTask(
+		"live log queue processor",
+		startLiveLogQueueProcessor,
+	);
+	await startOptionalBackgroundTask(
+		"request log queue processor",
+		startRequestLogQueueProcessor,
+	);
+	await startOptionalBackgroundTask(
+		"db usage log queue processor",
+		startDbUsageLogQueueProcessor,
+	);
+	await startOptionalBackgroundTask(
+		"analytics aggregator",
+		startAnalyticsAggregator,
+	);
 
 	logger.info("Server listening", { port });
 

@@ -1,6 +1,5 @@
 import { HTTPException } from "hono/http-exception";
 
-import { getSWRCache } from "@meetploy/cache";
 import {
 	db,
 	DeploymentStatus,
@@ -9,7 +8,11 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { constructPloyUrls, substituteEnvVars } from "@meetploy/shared";
+import {
+	constructPloyUrls,
+	MemorySWRCache,
+	substituteEnvVars,
+} from "@meetploy/shared";
 
 interface DatabaseBinding {
 	bindingName: string;
@@ -92,6 +95,8 @@ interface ResolvedTarget {
 	customDomain?: string;
 	logContext: Record<string, unknown>;
 }
+
+const deploymentResolverCache = new MemorySWRCache<ResolvedResult>();
 
 /**
  * Fetch all project bindings and env vars using a single drizzle findFirst
@@ -637,20 +642,21 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 	const staleSeconds = process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS
 		? Number(process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS)
 		: 20;
-
 	const target = await resolveDeploymentTargetUncached(url);
+	const cacheKey = `deployment-resolver:${url.toLowerCase()}:${target.deploymentId}`;
 
-	return await getSWRCache(
-		`deployment-resolver:${url.toLowerCase()}:${target.deploymentId}`,
-		() =>
-			resolveProjectBindings(target.project, target.deploymentId, {
+	return await deploymentResolverCache.get(
+		cacheKey,
+		async () => {
+			return await resolveProjectBindings(target.project, target.deploymentId, {
 				customDomainId: target.customDomainId,
 				customDomain: target.customDomain,
 				logContext: target.logContext,
-			}),
+			});
+		},
 		{
-			freshSeconds,
-			staleSeconds,
+			freshMs: freshSeconds * 1000,
+			staleMs: staleSeconds * 1000,
 		},
 	);
 }
