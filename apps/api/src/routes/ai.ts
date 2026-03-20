@@ -188,6 +188,14 @@ aiRoutes.all("/*", async (c) => {
 		c.req.method === "GET" || c.req.method === "HEAD"
 			? undefined
 			: c.req.raw.body;
+	const requestInit: RequestInit & { duplex?: "half" } = {
+		method: c.req.method,
+		headers,
+		body: requestBody,
+	};
+	if (requestBody) {
+		requestInit.duplex = "half";
+	}
 
 	logger.info("Dev AI proxy request", {
 		projectId: project.id,
@@ -196,11 +204,7 @@ aiRoutes.all("/*", async (c) => {
 		path,
 	});
 
-	const response = await fetch(targetUrl, {
-		method: c.req.method,
-		headers,
-		body: requestBody,
-	});
+	const response = await fetch(targetUrl, requestInit);
 
 	if (response.status === 401 || response.status === 403) {
 		const errorText = await response.text();
