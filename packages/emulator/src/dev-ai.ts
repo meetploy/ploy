@@ -21,6 +21,12 @@ interface DevAiBindingResponse {
 	expiresAt: string;
 }
 
+interface DevAiBindingRequest {
+	projectId?: string;
+	repositoryFullName?: string;
+	baseDirectory?: string | null;
+}
+
 const CONFIG_FILE = join(homedir(), ".ploy", "config.json");
 const DEFAULT_API_URL = "https://api.meetploy.com";
 
@@ -53,6 +59,24 @@ function formatAuthError(apiUrl: string): string {
 	].join("\n");
 }
 
+function formatProjectResolutionError(
+	message: string,
+	metadata: {
+		repositoryFullName: string;
+		baseDirectory: string | null;
+	},
+): string {
+	return [
+		message,
+		"",
+		`Repository: ${metadata.repositoryFullName}`,
+		`Base directory: ${metadata.baseDirectory ?? "."}`,
+		"",
+		"If this checkout is not linked to a hosted Ploy project, set PLOY_DEV_AI_PROJECT_ID",
+		"to an AI-enabled project ID, or set PLOY_DEV_AI_URL and PLOY_DEV_AI_TOKEN manually.",
+	].join("\n");
+}
+
 function runGit(args: string[], cwd: string): string {
 	const result = spawnSync("git", args, {
 		cwd,
@@ -62,10 +86,7 @@ function runGit(args: string[], cwd: string): string {
 
 	if (result.error) {
 		const code =
-			typeof result.error === "object" &&
-			result.error !== null &&
-			"code" in result.error &&
-			typeof result.error.code === "string"
+			"code" in result.error && typeof result.error.code === "string"
 				? result.error.code
 				: undefined;
 		const message = code
@@ -114,7 +135,7 @@ async function readStoredConfig(): Promise<StoredCliConfig> {
 }
 
 async function getAuthToken(): Promise<string | undefined> {
-	const envToken = process.env.PLOY_API_TOKEN || process.env.PLOY_API_KEY;
+	const envToken = process.env.PLOY_API_TOKEN ?? process.env.PLOY_API_KEY;
 	if (envToken) {
 		return envToken;
 	}
@@ -183,13 +204,18 @@ export async function resolveDevAiBindings(
 	}
 
 	const metadata = resolveCheckoutMetadata(projectDir);
+	const requestBody: DevAiBindingRequest = process.env.PLOY_DEV_AI_PROJECT_ID
+		? {
+				projectId: process.env.PLOY_DEV_AI_PROJECT_ID,
+			}
+		: metadata;
 	const response = await fetch(`${apiUrl}/projects/resolve-ai-binding`, {
 		method: "POST",
 		headers: {
 			Authorization: `Bearer ${authToken}`,
 			"Content-Type": "application/json",
 		},
-		body: JSON.stringify(metadata),
+		body: JSON.stringify(requestBody),
 	});
 
 	if (!response.ok) {
@@ -207,14 +233,7 @@ export async function resolveDevAiBindings(
 			throw new Error(formatAuthError(apiUrl));
 		}
 
-		throw new Error(
-			[
-				message,
-				"",
-				`Repository: ${metadata.repositoryFullName}`,
-				`Base directory: ${metadata.baseDirectory ?? "."}`,
-			].join("\n"),
-		);
+		throw new Error(formatProjectResolutionError(message, metadata));
 	}
 
 	const binding = (await response.json()) as DevAiBindingResponse;
@@ -226,6 +245,7 @@ export async function resolveDevAiBindings(
 
 export const __test__ = {
 	formatAuthError,
+	formatProjectResolutionError,
 	getManualLoginUrl,
 	parseRepositoryFullName,
 };

@@ -38,4 +38,24 @@ describe("dev ai helpers", () => {
 				If browser launch fails, 'ploy auth login' will print the OAuth URL you can open manually."
 			`);
 	});
+
+	it("includes manual override guidance in project resolution errors", () => {
+		expect(
+			__test__.formatProjectResolutionError(
+				"No Ploy project matched meetploy/ploy in examples/ai-simple",
+				{
+					repositoryFullName: "meetploy/ploy",
+					baseDirectory: "examples/ai-simple",
+				},
+			),
+		).toMatchInlineSnapshot(`
+			"No Ploy project matched meetploy/ploy in examples/ai-simple
+
+			Repository: meetploy/ploy
+			Base directory: examples/ai-simple
+
+			If this checkout is not linked to a hosted Ploy project, set PLOY_DEV_AI_PROJECT_ID
+			to an AI-enabled project ID, or set PLOY_DEV_AI_URL and PLOY_DEV_AI_TOKEN manually."
+		`);
+	});
 });

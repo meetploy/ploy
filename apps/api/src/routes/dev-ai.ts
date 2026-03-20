@@ -17,10 +17,21 @@ const resolveDevAiBindingRoute = createRoute({
 		body: {
 			content: {
 				"application/json": {
-					schema: z.object({
-						repositoryFullName: z.string().min(1),
-						baseDirectory: z.string().nullable().optional(),
-					}),
+					schema: z
+						.object({
+							projectId: z.string().min(1).optional(),
+							repositoryFullName: z.string().min(1).optional(),
+							baseDirectory: z.string().nullable().optional(),
+						})
+						.refine(
+							(body) =>
+								typeof body.projectId === "string" ||
+								typeof body.repositoryFullName === "string",
+							{
+								message:
+									"Either projectId or repositoryFullName must be provided",
+							},
+						),
 				},
 			},
 		},
@@ -86,34 +97,114 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 	if (orgIds.length === 0) {
 		throw new HTTPException(404, {
 			message:
-				baseDirectory === null
-					? `No Ploy project matched ${body.repositoryFullName} at the repository root`
-					: `No Ploy project matched ${body.repositoryFullName} in ${baseDirectory}`,
+				typeof body.projectId === "string"
+					? `No Ploy project matched ${body.projectId}`
+					: baseDirectory === null
+						? `No Ploy project matched ${body.repositoryFullName} at the repository root`
+						: `No Ploy project matched ${body.repositoryFullName} in ${baseDirectory}`,
 		});
 	}
 
-	const repository = await db.query.repository.findFirst({
-		where: {
-			fullName: body.repositoryFullName,
-		},
-		columns: {
-			id: true,
-		},
-	});
+	let targetProjectId: string | null = null;
 
-	if (!repository) {
+	if (typeof body.projectId === "string") {
+		const project = await db.query.project.findFirst({
+			where: {
+				id: body.projectId,
+				organizationId: { in: orgIds },
+			},
+			with: {
+				organization: true,
+				repository: true,
+			},
+		});
+
+		if (!project || project.status === ProjectStatus.DELETED) {
+			throw new HTTPException(404, {
+				message: `No Ploy project matched ${body.projectId}`,
+			});
+		}
+
+		targetProjectId = project.id;
+	} else {
+		const repositoryFullName = body.repositoryFullName;
+		if (typeof repositoryFullName !== "string") {
+			throw new HTTPException(400, {
+				message:
+					"repositoryFullName is required when projectId is not provided",
+			});
+		}
+
+		const repository = await db.query.repository.findFirst({
+			where: {
+				fullName: repositoryFullName,
+			},
+			columns: {
+				id: true,
+			},
+		});
+
+		if (!repository) {
+			throw new HTTPException(404, {
+				message:
+					baseDirectory === null
+						? `No Ploy project matched ${repositoryFullName} at the repository root`
+						: `No Ploy project matched ${repositoryFullName} in ${baseDirectory}`,
+			});
+		}
+
+		const candidateProjects = await db.query.project.findMany({
+			where: {
+				organizationId: { in: orgIds },
+				repositoryId: repository.id,
+			},
+			with: {
+				organization: true,
+				repository: true,
+			},
+		});
+
+		const matches = candidateProjects.filter((candidateProject) => {
+			if (candidateProject.status === ProjectStatus.DELETED) {
+				return false;
+			}
+			if (candidateProject.repository?.fullName !== repositoryFullName) {
+				return false;
+			}
+			return (
+				normalizeBaseDirectory(candidateProject.baseDirectory) === baseDirectory
+			);
+		});
+
+		if (matches.length === 0) {
+			throw new HTTPException(404, {
+				message:
+					baseDirectory === null
+						? `No Ploy project matched ${repositoryFullName} at the repository root`
+						: `No Ploy project matched ${repositoryFullName} in ${baseDirectory}`,
+			});
+		}
+
+		if (matches.length > 1) {
+			throw new HTTPException(409, {
+				message: `Multiple Ploy projects matched this checkout: ${matches.map((candidateProject) => candidateProject.id).join(", ")}`,
+			});
+		}
+
+		const [matchedProject] = matches;
+		targetProjectId = matchedProject?.id ?? null;
+	}
+
+	if (!targetProjectId) {
 		throw new HTTPException(404, {
-			message:
-				baseDirectory === null
-					? `No Ploy project matched ${body.repositoryFullName} at the repository root`
-					: `No Ploy project matched ${body.repositoryFullName} in ${baseDirectory}`,
+			message: "Project not found",
 		});
 	}
 
-	const candidateProjects = await db.query.project.findMany({
+	const project = await db.query.project.findFirst({
 		where: {
+			id: targetProjectId,
 			organizationId: { in: orgIds },
-			repositoryId: repository.id,
 		},
 		with: {
 			organization: true,
@@ -121,33 +212,7 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 		},
 	});
 
-	const matches = candidateProjects.filter((project) => {
-		if (project.status === ProjectStatus.DELETED) {
-			return false;
-		}
-		if (project.repository?.fullName !== body.repositoryFullName) {
-			return false;
-		}
-		return normalizeBaseDirectory(project.baseDirectory) === baseDirectory;
-	});
-
-	if (matches.length === 0) {
-		throw new HTTPException(404, {
-			message:
-				baseDirectory === null
-					? `No Ploy project matched ${body.repositoryFullName} at the repository root`
-					: `No Ploy project matched ${body.repositoryFullName} in ${baseDirectory}`,
-		});
-	}
-
-	if (matches.length > 1) {
-		throw new HTTPException(409, {
-			message: `Multiple Ploy projects matched this checkout: ${matches.map((project) => project.id).join(", ")}`,
-		});
-	}
-
-	const [project] = matches;
-	if (!project) {
+	if (!project || project.status === ProjectStatus.DELETED) {
 		throw new HTTPException(404, {
 			message: "Project not found",
 		});

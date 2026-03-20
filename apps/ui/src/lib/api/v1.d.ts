@@ -1807,7 +1807,8 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        repositoryFullName: string;
+                        projectId?: string;
+                        repositoryFullName?: string;
                         baseDirectory?: string | null;
                     };
                 };

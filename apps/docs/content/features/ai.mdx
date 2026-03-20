@@ -24,6 +24,20 @@ This injects two environment variables into your worker:
 - `PLOY_AI_URL` - Base URL for AI API requests
 - `PLOY_AI_TOKEN` - Authentication token (automatically managed per deployment)
 
+## Local Development
+
+When you run `ploy dev`, remote AI bindings are resolved from a hosted Ploy project.
+
+- If your checkout matches a deployed project, `ploy dev` resolves the binding automatically.
+- If your checkout does not match a deployed project, set `PLOY_DEV_AI_PROJECT_ID` to an existing AI-enabled project ID.
+- For full manual control, set both `PLOY_DEV_AI_URL` and `PLOY_DEV_AI_TOKEN`.
+
+Example:
+
+```bash
+PLOY_DEV_AI_PROJECT_ID=proj_123 pnpm exec ploy dev
+```
+
 ## Basic AI Example
 
 Here's a simple worker that calls an AI model:
