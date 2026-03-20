@@ -27,9 +27,15 @@ interface Step {
 
 interface StepTimelineProps {
 	steps: Step[];
+	openIoSectionIds: Set<string>;
+	onToggleIoSection: (id: string, isOpen: boolean) => void;
 }
 
-function renderStepDetails(step: Step): React.ReactNode {
+function renderStepDetails(
+	step: Step,
+	openIoSectionIds: Set<string>,
+	onToggleIoSection: (id: string, isOpen: boolean) => void,
+): React.ReactNode {
 	return (
 		<>
 			{step.retryAttempts && step.retryAttempts.length > 0 && (
@@ -67,7 +73,13 @@ function renderStepDetails(step: Step): React.ReactNode {
 
 			{/* Input */}
 			{step.input !== null && step.input !== undefined && (
-				<details className="mt-2">
+				<details
+					className="mt-2"
+					open={openIoSectionIds.has(`${step.id}-input`)}
+					onToggle={(event) => {
+						onToggleIoSection(`${step.id}-input`, event.currentTarget.open);
+					}}
+				>
 					<summary className="text-xs dark:text-gray-500 text-gray-500 cursor-pointer dark:hover:text-white hover:text-gray-900">
 						View input
 					</summary>
@@ -81,7 +93,13 @@ function renderStepDetails(step: Step): React.ReactNode {
 			{step.output !== null &&
 				step.output !== undefined &&
 				step.status === "COMPLETED" && (
-					<details className="mt-2">
+					<details
+						className="mt-2"
+						open={openIoSectionIds.has(`${step.id}-output`)}
+						onToggle={(event) => {
+							onToggleIoSection(`${step.id}-output`, event.currentTarget.open);
+						}}
+					>
 						<summary className="text-xs dark:text-gray-500 text-gray-500 cursor-pointer dark:hover:text-white hover:text-gray-900">
 							View output
 						</summary>
@@ -104,7 +122,11 @@ function shouldShowAttemptBadge(step: Step): boolean {
 	);
 }
 
-export function StepTimeline({ steps }: StepTimelineProps) {
+export function StepTimeline({
+	steps,
+	openIoSectionIds,
+	onToggleIoSection,
+}: StepTimelineProps) {
 	if (steps.length === 0) {
 		return (
 			<div className="text-center py-8 dark:text-gray-500 text-gray-500">
@@ -196,7 +218,7 @@ export function StepTimeline({ steps }: StepTimelineProps) {
 									<Time timestamp={step.createdAt} />
 								</div>
 
-								{renderStepDetails(step)}
+								{renderStepDetails(step, openIoSectionIds, onToggleIoSection)}
 							</div>
 						</div>
 					);

@@ -3,10 +3,13 @@ import {
 	ArrowLeft,
 	CheckCircle2,
 	Clock,
+	ChevronsDownUp,
+	ChevronsUpDown,
 	Loader2,
 	RefreshCw,
 	XCircle,
 } from "lucide-react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { EmptyState, LoadingState, TruncatedId } from "@/components/shared";
@@ -29,21 +32,60 @@ function hasValue(value: unknown): boolean {
 	return value !== null && value !== undefined;
 }
 
+function getIoSectionIds(
+	execution: {
+		input?: unknown;
+		output?: unknown;
+	} | null,
+	steps: WorkflowStep[],
+): string[] {
+	const ids: string[] = [];
+
+	if (execution && hasValue(execution.input)) {
+		ids.push("execution-input");
+	}
+
+	if (execution && hasValue(execution.output)) {
+		ids.push("execution-output");
+	}
+
+	for (const step of steps) {
+		if (hasValue(step.input)) {
+			ids.push(`${step.id}-input`);
+		}
+		if (hasValue(step.output)) {
+			ids.push(`${step.id}-output`);
+		}
+	}
+
+	return ids;
+}
+
 function JsonDetails({
+	id,
 	label,
 	value,
-	defaultOpen = false,
+	isOpen,
+	onToggle,
 }: {
+	id: string;
 	label: string;
 	value: unknown;
-	defaultOpen?: boolean;
+	isOpen: boolean;
+	onToggle: (id: string, isOpen: boolean) => void;
 }) {
 	if (!hasValue(value)) {
 		return null;
 	}
 
 	return (
-		<details className="mt-2" open={defaultOpen}>
+		<details
+			className="mt-2"
+			open={isOpen}
+			onToggle={(event) => {
+				onToggle(id, event.currentTarget.open);
+			}}
+		>
 			<summary className="text-xs text-muted-foreground cursor-pointer hover:text-foreground">
 				{label}
 			</summary>
@@ -84,13 +126,23 @@ function getStatusColor(status: string): string {
 
 function shouldShowAttemptBadge(step: WorkflowStep): boolean {
 	return (
-		step.attempt != null &&
-		step.maxRetries != null &&
+		step.attempt !== null &&
+		step.attempt !== undefined &&
+		step.maxRetries !== null &&
+		step.maxRetries !== undefined &&
 		(step.attempt > 1 || step.status !== "COMPLETED")
 	);
 }
 
-function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
+function StepTimeline({
+	steps,
+	openIoSectionIds,
+	onToggleIoSection,
+}: {
+	steps: WorkflowStep[];
+	openIoSectionIds: Set<string>;
+	onToggleIoSection: (id: string, isOpen: boolean) => void;
+}) {
 	if (steps.length === 0) {
 		return <EmptyState>No steps recorded for this execution</EmptyState>;
 	}
@@ -166,13 +218,15 @@ function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 												(Step {step.stepIndex + 1})
 											</span>
 											{showAttemptBadge && (
-												<span
-													className={cn(
-														"inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded-full font-mono",
-														step.attempt != null && step.attempt > 1
-															? step.status === "FAILED"
-																? "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
-																: "bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-300"
+													<span
+														className={cn(
+															"inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded-full font-mono",
+															step.attempt !== null &&
+																step.attempt !== undefined &&
+																step.attempt > 1
+																? step.status === "FAILED"
+																	? "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
+																	: "bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-300"
 															: "bg-muted text-muted-foreground",
 													)}
 												>
@@ -220,11 +274,19 @@ function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 									)}
 
 									<JsonDetails
+										id={`${step.id}-input`}
 										label="View input"
 										value={step.input}
-										defaultOpen={index === 0}
+										isOpen={openIoSectionIds.has(`${step.id}-input`)}
+										onToggle={onToggleIoSection}
 									/>
-									<JsonDetails label="View output" value={step.output} />
+									<JsonDetails
+										id={`${step.id}-output`}
+										label="View output"
+										value={step.output}
+										isOpen={openIoSectionIds.has(`${step.id}-output`)}
+										onToggle={onToggleIoSection}
+									/>
 
 									<div className="mt-1 text-xs text-muted-foreground">
 										<Time timestamp={step.createdAt} />
@@ -256,6 +318,31 @@ export function WorkflowExecutionPage() {
 
 	const execution = data?.execution;
 	const steps = data?.steps || [];
+	const ioSectionIds = getIoSectionIds(execution ?? null, steps);
+	const [openIoSectionIds, setOpenIoSectionIds] = useState<Set<string>>(
+		() => new Set(),
+	);
+	const allIoExpanded =
+		ioSectionIds.length > 0 &&
+		ioSectionIds.every((id) => openIoSectionIds.has(id));
+
+	function handleToggleIoSection(id: string, isOpen: boolean) {
+		setOpenIoSectionIds((current) => {
+			const next = new Set(current);
+			if (isOpen) {
+				next.add(id);
+			} else {
+				next.delete(id);
+			}
+			return next;
+		});
+	}
+
+	function handleToggleAllIo() {
+		setOpenIoSectionIds(() =>
+			allIoExpanded ? new Set() : new Set(ioSectionIds),
+		);
+	}
 
 	return (
 		<div className="flex flex-col">
@@ -336,9 +423,11 @@ export function WorkflowExecutionPage() {
 											Execution Input
 										</p>
 										<JsonDetails
+											id="execution-input"
 											label="View execution input"
 											value={execution.input}
-											defaultOpen
+											isOpen={openIoSectionIds.has("execution-input")}
+											onToggle={handleToggleIoSection}
 										/>
 									</div>
 									<div>
@@ -346,8 +435,11 @@ export function WorkflowExecutionPage() {
 											Execution Output
 										</p>
 										<JsonDetails
+											id="execution-output"
 											label="View execution output"
 											value={execution.output}
+											isOpen={openIoSectionIds.has("execution-output")}
+											onToggle={handleToggleIoSection}
 										/>
 									</div>
 								</div>
@@ -356,13 +448,35 @@ export function WorkflowExecutionPage() {
 
 						<Card>
 							<CardHeader>
-								<CardTitle>Steps</CardTitle>
-								<CardDescription>
-									Workflow step execution timeline
-								</CardDescription>
+								<div className="flex items-start justify-between gap-4">
+									<div>
+										<CardTitle>Steps</CardTitle>
+										<CardDescription>
+											Workflow step execution timeline
+										</CardDescription>
+									</div>
+									{ioSectionIds.length > 0 && (
+										<Button
+											variant="ghost"
+											size="sm"
+											onClick={handleToggleAllIo}
+										>
+											{allIoExpanded ? (
+												<ChevronsDownUp className="h-4 w-4" />
+											) : (
+												<ChevronsUpDown className="h-4 w-4" />
+											)}
+											{allIoExpanded ? "Collapse All I/O" : "Expand All I/O"}
+										</Button>
+									)}
+								</div>
 							</CardHeader>
 							<CardContent>
-								<StepTimeline steps={steps} />
+								<StepTimeline
+									steps={steps}
+									openIoSectionIds={openIoSectionIds}
+									onToggleIoSection={handleToggleIoSection}
+								/>
 							</CardContent>
 						</Card>
 					</>

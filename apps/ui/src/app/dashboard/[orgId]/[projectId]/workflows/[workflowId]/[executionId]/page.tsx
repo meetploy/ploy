@@ -1,8 +1,14 @@
 "use client";
 
-import { ChevronLeft, Loader2 } from "lucide-react";
+import {
+	ChevronLeft,
+	ChevronsDownUp,
+	ChevronsUpDown,
+	Loader2,
+} from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useState } from "react";
 
 import { StepTimeline } from "@/app/dashboard/[orgId]/[projectId]/workflows/_components/step-timeline";
 import {
@@ -14,9 +20,51 @@ import {
 import { ExecutionStatusBadge } from "@/components/workflows";
 import { useApi } from "@/lib/fetch-client";
 
-import { formatDuration, GlassContainer, Time } from "@meetploy/storybook";
+import {
+	Button,
+	formatDuration,
+	GlassContainer,
+	Time,
+} from "@meetploy/storybook";
 
 import type { ReactNode } from "react";
+
+function hasValue(value: unknown): boolean {
+	return value !== null && value !== undefined;
+}
+
+function getIoSectionIds(
+	execution: {
+		input?: unknown;
+		output?: unknown;
+	} | null,
+	steps: Array<{
+		id: string;
+		input?: unknown;
+		output?: unknown;
+	}>,
+): string[] {
+	const ids: string[] = [];
+
+	if (execution && hasValue(execution.input)) {
+		ids.push("execution-input");
+	}
+
+	if (execution && hasValue(execution.output)) {
+		ids.push("execution-output");
+	}
+
+	for (const step of steps) {
+		if (hasValue(step.input)) {
+			ids.push(`${step.id}-input`);
+		}
+		if (hasValue(step.output)) {
+			ids.push(`${step.id}-output`);
+		}
+	}
+
+	return ids;
+}
 
 function MetricCard({
 	label,
@@ -49,15 +97,21 @@ function MetricCard({
 }
 
 function CodeBlock({
+	id,
 	title,
 	description,
 	code,
 	noData,
+	isOpen,
+	onToggle,
 }: {
+	id: string;
 	title: string;
 	description?: string;
 	code?: string;
 	noData?: string;
+	isOpen: boolean;
+	onToggle: (id: string, isOpen: boolean) => void;
 }) {
 	return (
 		<GlassContainer rounded="xl" shadow="sm" className="flex flex-col h-full">
@@ -73,12 +127,24 @@ function CodeBlock({
 			</div>
 			<div className="p-5 overflow-auto flex-1 dark:bg-black/20 bg-gray-50/50">
 				{code ? (
-					<pre className="font-mono text-xs leading-relaxed dark:text-gray-300 text-gray-700 whitespace-pre-wrap">
-						{code}
-					</pre>
+					<details
+						open={isOpen}
+						onToggle={(event) => {
+							onToggle(id, event.currentTarget.open);
+						}}
+					>
+						<summary className="cursor-pointer text-xs dark:text-gray-500 text-gray-500 dark:hover:text-white hover:text-gray-900">
+							{title === "Input"
+								? "View execution input"
+								: "View execution output"}
+						</summary>
+						<pre className="mt-3 font-mono text-xs leading-relaxed dark:text-gray-300 text-gray-700 whitespace-pre-wrap">
+							{code}
+						</pre>
+					</details>
 				) : (
 					<span className="text-sm dark:text-gray-500 text-gray-500">
-						{noData || "No data"}
+						{noData ?? "No data"}
 					</span>
 				)}
 			</div>
@@ -104,7 +170,7 @@ export default function ExecutionDetailPage() {
 		},
 		{
 			refetchInterval: (query) => {
-				const status = query.state.data?.execution?.status;
+				const status = query.state.data?.execution.status;
 				// Keep refreshing if the execution is still running
 				if (status === "PENDING" || status === "RUNNING") {
 					return 2000;
@@ -129,7 +195,7 @@ export default function ExecutionDetailPage() {
 		{
 			enabled: true,
 			refetchInterval: (query) => {
-				const executionStatus = data?.execution?.status;
+				const executionStatus = data?.execution.status;
 				if (
 					executionStatus === "PENDING" ||
 					executionStatus === "RUNNING" ||
@@ -141,6 +207,16 @@ export default function ExecutionDetailPage() {
 			},
 		},
 	);
+
+	const execution = data?.execution ?? null;
+	const steps = data?.steps ?? [];
+	const ioSectionIds = getIoSectionIds(execution, steps);
+	const [openIoSectionIds, setOpenIoSectionIds] = useState<Set<string>>(
+		() => new Set(),
+	);
+	const allIoExpanded =
+		ioSectionIds.length > 0 &&
+		ioSectionIds.every((id) => openIoSectionIds.has(id));
 
 	if (isLoading) {
 		return (
@@ -166,7 +242,23 @@ export default function ExecutionDetailPage() {
 		);
 	}
 
-	const { execution, steps } = data;
+	function handleToggleIoSection(id: string, isOpen: boolean) {
+		setOpenIoSectionIds((current) => {
+			const next = new Set(current);
+			if (isOpen) {
+				next.add(id);
+			} else {
+				next.delete(id);
+			}
+			return next;
+		});
+	}
+
+	function handleToggleAllIo() {
+		setOpenIoSectionIds(() =>
+			allIoExpanded ? new Set() : new Set(ioSectionIds),
+		);
+	}
 
 	return (
 		<div className="flex flex-col">
@@ -240,6 +332,7 @@ export default function ExecutionDetailPage() {
 				{/* Input/Output Grid */}
 				<div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-80">
 					<CodeBlock
+						id="execution-input"
 						title="Input"
 						description="Data passed to the workflow"
 						code={
@@ -248,8 +341,11 @@ export default function ExecutionDetailPage() {
 								: undefined
 						}
 						noData="No input"
+						isOpen={openIoSectionIds.has("execution-input")}
+						onToggle={handleToggleIoSection}
 					/>
 					<CodeBlock
+						id="execution-output"
 						title="Output"
 						description="Result from the workflow"
 						code={
@@ -258,21 +354,39 @@ export default function ExecutionDetailPage() {
 								: undefined
 						}
 						noData="No output yet"
+						isOpen={openIoSectionIds.has("execution-output")}
+						onToggle={handleToggleIoSection}
 					/>
 				</div>
 
 				{/* Timeline Section */}
 				<GlassContainer rounded="2xl" shadow="lg" className="p-6">
-					<div className="mb-6">
-						<h2 className="text-lg font-semibold dark:text-white text-gray-900 mb-1">
-							Step Execution Timeline
-						</h2>
-						<p className="text-sm dark:text-gray-500 text-gray-500">
-							{steps.length} step{steps.length !== 1 ? "s" : ""} in this
-							execution
-						</p>
+					<div className="mb-6 flex items-start justify-between gap-4">
+						<div>
+							<h2 className="text-lg font-semibold dark:text-white text-gray-900 mb-1">
+								Step Execution Timeline
+							</h2>
+							<p className="text-sm dark:text-gray-500 text-gray-500">
+								{steps.length} step{steps.length !== 1 ? "s" : ""} in this
+								execution
+							</p>
+						</div>
+						{ioSectionIds.length > 0 && (
+							<Button variant="ghost" size="sm" onClick={handleToggleAllIo}>
+								{allIoExpanded ? (
+									<ChevronsDownUp className="h-4 w-4" />
+								) : (
+									<ChevronsUpDown className="h-4 w-4" />
+								)}
+								{allIoExpanded ? "Collapse All I/O" : "Expand All I/O"}
+							</Button>
+						)}
 					</div>
-					<StepTimeline steps={steps} />
+					<StepTimeline
+						steps={steps}
+						openIoSectionIds={openIoSectionIds}
+						onToggleIoSection={handleToggleIoSection}
+					/>
 				</GlassContainer>
 
 				<GlassContainer rounded="2xl" shadow="lg" className="p-6">
