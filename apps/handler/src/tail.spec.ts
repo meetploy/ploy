@@ -1,0 +1,68 @@
+import { describe, expect, it, vi } from "vitest";
+
+import tailHandler from "./tail.js";
+
+import type { TraceEvent } from "@meetploy/shared";
+
+describe("handler tail workflow log ingestion", () => {
+	it("ingests workflow execution console logs with workflow metadata and trace ID", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		const event: TraceEvent = {
+			logs: [
+				{
+					level: "log",
+					message: ["workflow log line"],
+					timestamp: Date.now(),
+				},
+			],
+			event: {
+				request: {
+					url: "http://internal/_ploy/workflow/execute",
+					method: "POST",
+					headers: {
+						"X-Ploy-Host": "example.ploy.dev",
+						"X-Ploy-Workflow-Execute": "exec_123",
+						"X-Ploy-Workflow-Id": "workflow_123",
+						"X-Ploy-Workflow-Name": "sync-orders",
+						"X-Trace-Id": "trace_123",
+					},
+				},
+			},
+		};
+
+		await tailHandler.tail([event], {
+			internal: {
+				fetch: fetchMock,
+			},
+		});
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(fetchMock).toHaveBeenCalledWith(
+			"http://internal/logs/ingest",
+			expect.any(Object),
+		);
+
+		const body = JSON.parse(
+			String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body),
+		) as {
+			url: string;
+			traceId: string;
+			workflow: {
+				workflowId: string;
+				workflowExecutionId: string;
+				workflowName: string;
+			};
+		};
+
+		expect(body).toMatchObject({
+			url: "https://example.ploy.dev/_ploy/workflow/execute",
+			traceId: "trace_123",
+			workflow: {
+				workflowId: "workflow_123",
+				workflowExecutionId: "exec_123",
+				workflowName: "sync-orders",
+			},
+		});
+	});
+});

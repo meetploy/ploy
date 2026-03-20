@@ -77,6 +77,23 @@ function formatErrorForStorage(error: unknown): string {
 const inFlightExecutions = new Set<string>();
 let isShuttingDown = false;
 
+export function buildWorkflowExecutionHeaders(execution: {
+	id: string;
+	workflowId: string;
+	workflowName: string;
+	deploymentHost: string | null;
+	traceId: string | null;
+}): Record<string, string> {
+	return {
+		"Content-Type": "application/json",
+		"X-Ploy-Workflow-Execute": execution.id,
+		"X-Ploy-Workflow-Id": execution.workflowId,
+		"X-Ploy-Workflow-Name": execution.workflowName,
+		"X-Ploy-Host": execution.deploymentHost ?? "",
+		[TRACE_ID_HEADER]: execution.traceId ?? execution.id,
+	};
+}
+
 async function processWorkflowExecution(
 	execution: typeof tables.workflowExecution.$inferSelect,
 ): Promise<void> {
@@ -137,14 +154,7 @@ async function processWorkflowExecution(
 			try {
 				response = await fetch(`${HANDLER_URL}/_ploy/workflow/execute`, {
 					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						"X-Ploy-Workflow-Execute": execution.id,
-						"X-Ploy-Workflow-Id": execution.workflowId,
-						"X-Ploy-Workflow-Name": execution.workflowName,
-						"X-Ploy-Host": execution.deploymentHost,
-						[TRACE_ID_HEADER]: execution.traceId ?? execution.id,
-					},
+					headers: buildWorkflowExecutionHeaders(execution),
 					body: JSON.stringify({ input: execution.input }),
 					signal: AbortSignal.timeout(HANDLER_FETCH_TIMEOUT_MS),
 				});
