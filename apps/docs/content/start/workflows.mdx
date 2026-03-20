@@ -96,6 +96,41 @@ interface EnhancedWorkflowContext<Env, Input> {
 }
 ```
 
+## Inputs and Outputs
+
+Every workflow has a durable execution record:
+
+- **Execution input** comes from `ctx.env.ORDER_FLOW.trigger(...)`
+- **Execution output** is the object returned by the workflow handler
+
+Each `ctx.step.run()` can also persist step-level snapshots:
+
+- **Step input** comes from the optional `input` field in step options
+- **Step output** is the value returned by the step callback
+
+```typescript
+const validation = await ctx.step.run(
+	"validate",
+	async () => {
+		return {
+			valid: true,
+			orderId: ctx.input.orderId,
+		};
+	},
+	{
+		input: {
+			orderId: ctx.input.orderId,
+			amount: ctx.input.amount,
+		},
+	},
+);
+```
+
+<Callout type="info">
+	Only data you pass through the step `input` option is captured as step input.
+	This is useful for debugging transformed payloads, retries, and fan-out steps.
+</Callout>
+
 ## Step Functions
 
 ### ctx.step.run
@@ -217,6 +252,16 @@ Trigger workflows via the binding in HTTP routes:
   return { execution };
 })
 ```
+
+## Inspecting Executions
+
+After you trigger a workflow locally, open the Ploy dashboard to inspect recent executions and step history.
+
+![Workflow executions list](/guides/workflows/executions-list.png)
+
+The execution detail screen shows the step timeline, durations, retry attempts, and captured outputs for each step.
+
+![Workflow execution detail view](/guides/workflows/execution-detail.png)
 
 ### Cancel Execution
 

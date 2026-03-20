@@ -152,6 +152,35 @@ export default {
 } satisfies Ploy;
 ```
 
+## Inputs and Outputs
+
+There are two levels of persisted workflow data:
+
+- **Execution input**: the payload passed to `env.DATA_FLOW.trigger(...)`
+- **Execution output**: the final value returned by the workflow handler
+
+For deeper debugging, each step can also persist its own snapshots:
+
+- **Step input**: optional metadata passed with `step.run(..., { input })`
+- **Step output**: the value returned from the step callback
+
+```typescript
+const processed = await step.run(
+	"process",
+	async () => {
+		return { processedValue: input.value * 2 };
+	},
+	{
+		input: {
+			action: input.action,
+			value: input.value,
+		},
+	},
+);
+```
+
+This is especially useful when a workflow transforms data between steps and you want the dashboard to show what each step actually received.
+
 ## Step API
 
 ### step.run
@@ -205,6 +234,12 @@ During development, the local Ploy dashboard at `http://localhost:4000` lets you
 - View workflow executions
 - Inspect step results
 - Monitor execution status
+
+![Workflow executions list](/guides/workflows/executions-list.png)
+
+Open an execution to inspect step-level output, retry attempts, and timing details.
+
+![Workflow execution detail view](/guides/workflows/execution-detail.png)
 
 ## Next Steps
 

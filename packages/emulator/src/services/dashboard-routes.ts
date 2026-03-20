@@ -78,6 +78,17 @@ function extractStepOutput(value: unknown): unknown {
 	return value.output ?? null;
 }
 
+function hasTableColumn(
+	db: DatabaseManager["emulatorDb"],
+	tableName: string,
+	columnName: string,
+): boolean {
+	const columns = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{
+		name: string;
+	}>;
+	return columns.some((column) => column.name === columnName);
+}
+
 export function createDashboardRoutes(
 	app: Hono,
 	dbManager: DatabaseManager,
@@ -925,6 +936,12 @@ export function createDashboardRoutes(
 
 		try {
 			const db = dbManager.emulatorDb;
+			const hasAttemptColumn = hasTableColumn(db, "workflow_steps", "attempt");
+			const hasMaxRetriesColumn = hasTableColumn(
+				db,
+				"workflow_steps",
+				"max_retries",
+			);
 
 			const execution = db
 				.prepare(
@@ -952,7 +969,10 @@ export function createDashboardRoutes(
 
 			const steps = db
 				.prepare(
-					`SELECT id, step_name, step_index, status, output, error, duration_ms, attempt, max_retries, created_at
+					`SELECT id, step_name, step_index, status, output, error, duration_ms,
+					 ${hasAttemptColumn ? "attempt" : "NULL as attempt"},
+					 ${hasMaxRetriesColumn ? "max_retries" : "NULL as max_retries"},
+					 created_at
 					 FROM workflow_steps
 					 WHERE execution_id = ?
 					 ORDER BY step_index`,
