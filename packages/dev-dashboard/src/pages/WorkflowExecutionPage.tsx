@@ -17,6 +17,35 @@ import { EmptyState, LoadingState, TruncatedId } from "@/components/shared";
 import { ExecutionStatusBadge } from "@/components/status-badges";
 import { fetchWorkflowExecution, type WorkflowStep } from "@/lib/api";
 
+function hasValue(value: unknown): boolean {
+	return value !== null && value !== undefined;
+}
+
+function JsonDetails({
+	label,
+	value,
+	defaultOpen = false,
+}: {
+	label: string;
+	value: unknown;
+	defaultOpen?: boolean;
+}) {
+	if (!hasValue(value)) {
+		return null;
+	}
+
+	return (
+		<details className="mt-2" open={defaultOpen}>
+			<summary className="text-xs text-muted-foreground cursor-pointer hover:text-foreground">
+				{label}
+			</summary>
+			<pre className="mt-1 p-2 rounded bg-muted text-xs font-mono overflow-x-auto">
+				{JSON.stringify(value, null, 2)}
+			</pre>
+		</details>
+	);
+}
+
 function StepIcon({ status }: { status: string }) {
 	switch (status) {
 		case "COMPLETED":
@@ -145,17 +174,15 @@ function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 									</div>
 								)}
 
-								{/* Output */}
-								{step.output && step.status === "COMPLETED" && (
-									<details className="mt-2">
-										<summary className="text-xs text-muted-foreground cursor-pointer hover:text-foreground">
-											View output
-										</summary>
-										<pre className="mt-1 p-2 rounded bg-muted text-xs font-mono overflow-x-auto">
-											{JSON.stringify(step.output, null, 2)}
-										</pre>
-									</details>
-								)}
+								<JsonDetails
+									label="View input"
+									value={step.input}
+									defaultOpen={index === 0}
+								/>
+								<JsonDetails
+									label="View output"
+									value={step.output}
+								/>
 
 								<div className="mt-1 text-xs text-muted-foreground">
 									<Time timestamp={step.createdAt} />
@@ -260,6 +287,27 @@ export function WorkflowExecutionPage() {
 										{execution.errorMessage}
 									</div>
 								)}
+								<div className="mt-4 grid gap-3 md:grid-cols-2">
+									<div>
+										<p className="text-sm text-muted-foreground">
+											Execution Input
+										</p>
+										<JsonDetails
+											label="View execution input"
+											value={execution.input}
+											defaultOpen
+										/>
+									</div>
+									<div>
+										<p className="text-sm text-muted-foreground">
+											Execution Output
+										</p>
+										<JsonDetails
+											label="View execution output"
+											value={execution.output}
+										/>
+									</div>
+								</div>
 							</CardContent>
 						</Card>
 

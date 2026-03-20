@@ -13,6 +13,37 @@ import type { ServerTypes } from "@/vars.js";
 
 const workflowRoutes = new OpenAPIHono<ServerTypes>();
 
+interface StoredStepIoPayload {
+	__ployStepIo: true;
+	input?: unknown;
+	output?: unknown;
+}
+
+function isStoredStepIoPayload(value: unknown): value is StoredStepIoPayload {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"__ployStepIo" in value &&
+		(value as { __ployStepIo?: unknown }).__ployStepIo === true
+	);
+}
+
+function extractStepInput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return null;
+	}
+
+	return value.input ?? null;
+}
+
+function extractStepOutput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return value ?? null;
+	}
+
+	return value.output ?? null;
+}
+
 // Helper to verify user has access to project
 async function verifyProjectAccess(
 	userId: string,
@@ -363,6 +394,7 @@ const getExecutionDetailsRoute = createRoute({
 								stepIndex: z.number(),
 								status: z.string(),
 								durationMs: z.number().nullable(),
+								input: z.any().nullable(),
 								output: z.any().nullable(),
 								errorMessage: z.string().nullable(),
 								createdAt: z.string(),
@@ -466,7 +498,8 @@ workflowRoutes.openapi(getExecutionDetailsRoute, async (c) => {
 				stepIndex: s.stepIndex,
 				status: s.status,
 				durationMs: s.durationMs,
-				output: s.output,
+				input: extractStepInput(s.output),
+				output: extractStepOutput(s.output),
 				errorMessage: s.errorMessage,
 				createdAt: s.createdAt.toISOString(),
 			})),

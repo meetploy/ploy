@@ -581,66 +581,91 @@ async function runAgentWorkflow(
 	});
 
 	// Step 1: Load or create workspace, append user message
-	const workspace = await step.run("load_workspace", async () => {
-		// eslint-disable-next-line no-console
-		console.debug(TAG, "step: load_workspace", { userId });
-		const ws =
-			(await loadWorkspace(state, userId)) ??
-			createDefaultWorkspace(userId, chatId, platform);
-		ws.chatId = chatId;
-		ws.platform = platform;
-
-		ws.messages.push({ role: "user", content: text });
-		// eslint-disable-next-line no-console
-		console.debug(TAG, "appended user message to workspace", {
-			userId,
-			messageCount: ws.messages.length,
-		});
-
-		if (ws.messages.length > 50) {
+	const workspace = await step.run(
+		"load_workspace",
+		async () => {
 			// eslint-disable-next-line no-console
-			console.debug(
-				TAG,
-				"trimming conversation history from " +
-					String(ws.messages.length) +
-					" to 50 messages",
-				{ userId },
-			);
-			ws.messages = ws.messages.slice(-50);
-		}
+			console.debug(TAG, "step: load_workspace", { userId });
+			const ws =
+				(await loadWorkspace(state, userId)) ??
+				createDefaultWorkspace(userId, chatId, platform);
+			ws.chatId = chatId;
+			ws.platform = platform;
 
-		await saveWorkspace(state, ws);
-		return ws;
-	});
+			ws.messages.push({ role: "user", content: text });
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "appended user message to workspace", {
+				userId,
+				messageCount: ws.messages.length,
+			});
+
+			if (ws.messages.length > 50) {
+				// eslint-disable-next-line no-console
+				console.debug(
+					TAG,
+					"trimming conversation history from " +
+						String(ws.messages.length) +
+						" to 50 messages",
+					{ userId },
+				);
+				ws.messages = ws.messages.slice(-50);
+			}
+
+			await saveWorkspace(state, ws);
+			return ws;
+		},
+		{
+			input: { userId, chatId, platform, text },
+		},
+	);
 
 	const activeRunId = workspace.activeRunId ?? `run_${String(Date.now())}`;
 	const activeRunStartedAt = workspace.activeRunStartedAt ?? Date.now();
-	await step.run("refresh_run_lock_initial", async () => {
-		const lock = createActiveRunLock(
-			activeRunId,
-			Date.now(),
-			activeRunStartedAt,
-		);
-		await updateWorkspace(state, userId, {
-			$set: lock,
-		});
-	});
+	await step.run(
+		"refresh_run_lock_initial",
+		async () => {
+			const lock = createActiveRunLock(
+				activeRunId,
+				Date.now(),
+				activeRunStartedAt,
+			);
+			await updateWorkspace(state, userId, {
+				$set: lock,
+			});
+		},
+		{
+			input: { activeRunId, activeRunStartedAt },
+		},
+	);
 
-	const systemPrompt = await step.run("build_prompt", async () => {
-		// eslint-disable-next-line no-console
-		console.debug(TAG, "step: build_prompt", { userId });
-		const base = await resolveSystemPrompt(config, userId);
-		const memoryBlock = buildMemoryBlock(workspace);
-		const memoryKeyCount = Object.keys(workspace.memory).length;
-		// eslint-disable-next-line no-console
-		console.debug(TAG, "system prompt built", {
-			userId,
-			basePromptLength: base.length,
-			memoryKeys: memoryKeyCount,
-			totalPromptLength: (base + memoryBlock).length,
-		});
-		return base + memoryBlock;
-	});
+	const systemPrompt = await step.run(
+		"build_prompt",
+		async () => {
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "step: build_prompt", { userId });
+			const base = await resolveSystemPrompt(config, userId);
+			const memoryBlock = buildMemoryBlock(workspace);
+			const memoryKeyCount = Object.keys(workspace.memory).length;
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "system prompt built", {
+				userId,
+				basePromptLength: base.length,
+				memoryKeys: memoryKeyCount,
+				totalPromptLength: (base + memoryBlock).length,
+			});
+			return base + memoryBlock;
+		},
+		{
+			input: {
+				basePrompt:
+					typeof config.systemPrompt === "string"
+						? config.systemPrompt
+						: "[dynamic system prompt]",
+				memory: workspace.memory,
+				messageCount: workspace.messages.length,
+			},
+		},
+	);
 
 	let currentWorkspace = workspace;
 
@@ -673,16 +698,22 @@ async function runAgentWorkflow(
 
 	while (stepCount < maxSteps) {
 		stepCount++;
-		await step.run(`refresh_run_lock_${String(stepCount)}`, async () => {
-			const lock = createActiveRunLock(
-				activeRunId,
-				Date.now(),
-				activeRunStartedAt,
-			);
-			await updateWorkspace(state, userId, {
-				$set: lock,
-			});
-		});
+		await step.run(
+			`refresh_run_lock_${String(stepCount)}`,
+			async () => {
+				const lock = createActiveRunLock(
+					activeRunId,
+					Date.now(),
+					activeRunStartedAt,
+				);
+				await updateWorkspace(state, userId, {
+					$set: lock,
+				});
+			},
+			{
+				input: { activeRunId, activeRunStartedAt, iteration: stepCount },
+			},
+		);
 
 		// eslint-disable-next-line no-console
 		console.debug(
@@ -700,6 +731,10 @@ async function runAgentWorkflow(
 			features,
 			currentWorkspace.mcpServers,
 		);
+		const aiMessages: ChatMessage[] = [
+			{ role: "system", content: systemPrompt },
+			...currentWorkspace.messages,
+		];
 		// eslint-disable-next-line no-console
 		console.debug(TAG, "built OpenAI tools", {
 			userId,
@@ -710,16 +745,11 @@ async function runAgentWorkflow(
 		const aiResponse = await step.run(
 			`ai_call_${String(stepCount)}`,
 			async () => {
-				const messages: ChatMessage[] = [
-					{ role: "system", content: systemPrompt },
-					...currentWorkspace.messages,
-				];
-
 				// eslint-disable-next-line no-console
 				console.debug(TAG, "sending AI request", {
 					userId,
 					model,
-					messageCount: messages.length,
+					messageCount: aiMessages.length,
 					toolCount: tools.length,
 					streamingEnabled: streamingConfig.enabled,
 				});
@@ -729,7 +759,7 @@ async function runAgentWorkflow(
 						env,
 						userId,
 						model,
-						messages,
+						messages: aiMessages,
 						tools,
 					});
 				}
@@ -748,11 +778,19 @@ async function runAgentWorkflow(
 					env,
 					userId,
 					model,
-					messages,
+					messages: aiMessages,
 					tools,
 					emitter,
 					step: stepCount,
 				});
+			},
+			{
+				input: {
+					model,
+					streamingEnabled: streamingConfig.enabled,
+					messages: aiMessages,
+					tools: tools.map((tool) => tool.function),
+				},
 			},
 		);
 
@@ -787,32 +825,50 @@ async function runAgentWorkflow(
 				stepCount,
 			});
 
-			await step.run(`save_final_${String(stepCount)}`, async () => {
-				const clearedLock = clearActiveRunLock();
-				currentWorkspace.activeRunId = clearedLock.activeRunId;
-				currentWorkspace.activeRunStartedAt = clearedLock.activeRunStartedAt;
-				currentWorkspace.activeRunLeaseExpiresAt =
-					clearedLock.activeRunLeaseExpiresAt;
-				await saveWorkspace(state, currentWorkspace);
-				// eslint-disable-next-line no-console
-				console.debug(TAG, "final workspace saved, activeRunId cleared", {
-					userId,
-				});
-			});
+			await step.run(
+				`save_final_${String(stepCount)}`,
+				async () => {
+					const clearedLock = clearActiveRunLock();
+					currentWorkspace.activeRunId = clearedLock.activeRunId;
+					currentWorkspace.activeRunStartedAt = clearedLock.activeRunStartedAt;
+					currentWorkspace.activeRunLeaseExpiresAt =
+						clearedLock.activeRunLeaseExpiresAt;
+					await saveWorkspace(state, currentWorkspace);
+					// eslint-disable-next-line no-console
+					console.debug(TAG, "final workspace saved, activeRunId cleared", {
+						userId,
+					});
+				},
+				{
+					input: {
+						finalMessage: choice.message.content,
+						messageCount: currentWorkspace.messages.length,
+					},
+				},
+			);
 
 			if (choice.message.content) {
-				await step.run(`send_response_${String(stepCount)}`, async () => {
-					// eslint-disable-next-line no-console
-					console.debug(TAG, "storing response in state", {
-						userId,
-						chatId: currentWorkspace.chatId,
-						responseLength: choice.message.content?.length ?? 0,
-					});
-					await state.set(
-						`agent:response:${userId}:${currentWorkspace.chatId}`,
-						choice.message.content ?? "",
-					);
-				});
+				await step.run(
+					`send_response_${String(stepCount)}`,
+					async () => {
+						// eslint-disable-next-line no-console
+						console.debug(TAG, "storing response in state", {
+							userId,
+							chatId: currentWorkspace.chatId,
+							responseLength: choice.message.content?.length ?? 0,
+						});
+						await state.set(
+							`agent:response:${userId}:${currentWorkspace.chatId}`,
+							choice.message.content ?? "",
+						);
+					},
+					{
+						input: {
+							chatId: currentWorkspace.chatId,
+							response: choice.message.content ?? "",
+						},
+					},
+				);
 			}
 
 			if (config.hooks?.onRunComplete && choice.message.content) {
@@ -929,20 +985,36 @@ async function runAgentWorkflow(
 
 				return results;
 			},
+			{
+				input: toolCalls.map((toolCall) => ({
+					id: toolCall.id,
+					name: toolCall.function.name,
+					arguments: toolCall.function.arguments,
+				})),
+			},
 		);
 
 		for (const result of toolResults) {
 			currentWorkspace.messages.push(result);
 		}
 
-		await step.run(`save_step_${String(stepCount)}`, async () => {
-			await saveWorkspace(state, currentWorkspace);
-			// eslint-disable-next-line no-console
-			console.debug(TAG, "workspace saved after step " + String(stepCount), {
-				userId,
-				messageCount: currentWorkspace.messages.length,
-			});
-		});
+		await step.run(
+			`save_step_${String(stepCount)}`,
+			async () => {
+				await saveWorkspace(state, currentWorkspace);
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "workspace saved after step " + String(stepCount), {
+					userId,
+					messageCount: currentWorkspace.messages.length,
+				});
+			},
+			{
+				input: {
+					messageCount: currentWorkspace.messages.length,
+					lastMessages: currentWorkspace.messages.slice(-3),
+				},
+			},
+		);
 	}
 
 	if (stepCount >= maxSteps) {
@@ -953,59 +1025,67 @@ async function runAgentWorkflow(
 		});
 	}
 
-	await step.run("check_queue", async () => {
-		const ws = await loadWorkspace(state, userId);
-		if (!ws) {
-			// eslint-disable-next-line no-console
-			console.debug(TAG, "check_queue: no workspace found", { userId });
-			return;
-		}
+	await step.run(
+		"check_queue",
+		async () => {
+			const ws = await loadWorkspace(state, userId);
+			if (!ws) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "check_queue: no workspace found", { userId });
+				return;
+			}
 
-		if (ws.queue.length > 0) {
-			// eslint-disable-next-line no-console
-			console.debug(TAG, "found queued message(s), triggering next run", {
-				userId,
-				queueLength: ws.queue.length,
-			});
-			const queued = ws.queue[0];
-			await updateWorkspace(state, userId, {
-				$set: createActiveRunLock(`run_${String(Date.now())}`),
-			});
-
-			try {
-				await env.PLOY_AGENT_WORKFLOW.trigger({
+			if (ws.queue.length > 0) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "found queued message(s), triggering next run", {
 					userId,
-					chatId: ws.chatId,
-					platform: ws.platform,
-					text: queued.text,
+					queueLength: ws.queue.length,
 				});
+				const queued = ws.queue[0];
+				await updateWorkspace(state, userId, {
+					$set: createActiveRunLock(`run_${String(Date.now())}`),
+				});
+
+				try {
+					await env.PLOY_AGENT_WORKFLOW.trigger({
+						userId,
+						chatId: ws.chatId,
+						platform: ws.platform,
+						text: queued.text,
+					});
+					// eslint-disable-next-line no-console
+					console.debug(TAG, "queued message workflow triggered", { userId });
+				} catch (err) {
+					// eslint-disable-next-line no-console
+					console.error(TAG, "failed to trigger workflow for queued message", {
+						userId,
+						error: err instanceof Error ? err.message : String(err),
+					});
+					await updateWorkspace(state, userId, {
+						$set: clearActiveRunLock(),
+					});
+					return;
+				}
+
+				await updateWorkspace(state, userId, {
+					$pop: { queue: -1 },
+				});
+			} else {
 				// eslint-disable-next-line no-console
-				console.debug(TAG, "queued message workflow triggered", { userId });
-			} catch (err) {
-				// eslint-disable-next-line no-console
-				console.error(TAG, "failed to trigger workflow for queued message", {
+				console.debug(TAG, "no queued messages, clearing activeRunId", {
 					userId,
-					error: err instanceof Error ? err.message : String(err),
 				});
 				await updateWorkspace(state, userId, {
 					$set: clearActiveRunLock(),
 				});
-				return;
 			}
-
-			await updateWorkspace(state, userId, {
-				$pop: { queue: -1 },
-			});
-		} else {
-			// eslint-disable-next-line no-console
-			console.debug(TAG, "no queued messages, clearing activeRunId", {
-				userId,
-			});
-			await updateWorkspace(state, userId, {
-				$set: clearActiveRunLock(),
-			});
-		}
-	});
+		},
+		{
+			input: {
+				queueLength: currentWorkspace.queue.length,
+			},
+		},
+	);
 
 	// eslint-disable-next-line no-console
 	console.debug(TAG, "workflow completed", { userId, totalSteps: stepCount });

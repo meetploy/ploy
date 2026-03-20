@@ -207,9 +207,7 @@ async function addAgentSDKToPloyYaml(cwd: string): Promise<boolean> {
 			return false;
 		}
 
-		const config = (await readPloyConfig(cwd)) as PloyConfig & {
-			[key: string]: unknown;
-		};
+		const config = await readPloyConfig(cwd);
 		if (!config || config.agentSDK) {
 			return false;
 		}

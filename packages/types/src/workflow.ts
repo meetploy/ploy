@@ -97,6 +97,11 @@ export interface WorkflowStepOptions {
 	 * Number of times to retry the step on failure.
 	 */
 	retries?: number;
+
+	/**
+	 * Optional serializable input snapshot to persist for this step.
+	 */
+	input?: unknown;
 }
 
 /**

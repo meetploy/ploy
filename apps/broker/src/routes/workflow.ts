@@ -34,6 +34,7 @@ interface TriggerWorkflowRequest {
 interface CompleteStepRequest {
 	executionId: string;
 	stepName: string;
+	input?: unknown;
 	output: unknown;
 	durationMs?: number;
 	attempt?: number;
@@ -43,6 +44,7 @@ interface CompleteStepRequest {
 interface FailStepRequest {
 	executionId: string;
 	stepName: string;
+	input?: unknown;
 	error: string;
 	durationMs?: number;
 	attempt?: number;
@@ -51,6 +53,52 @@ interface FailStepRequest {
 
 interface GetExecutionRequest {
 	executionId: string;
+}
+
+interface StoredStepIoPayload {
+	__ployStepIo: true;
+	input?: unknown;
+	output?: unknown;
+}
+
+function buildStoredStepIoPayload(
+	input: unknown,
+	output?: unknown,
+): StoredStepIoPayload | unknown {
+	if (input === undefined) {
+		return output;
+	}
+
+	return {
+		__ployStepIo: true,
+		input,
+		output,
+	};
+}
+
+function isStoredStepIoPayload(value: unknown): value is StoredStepIoPayload {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"__ployStepIo" in value &&
+		(value as { __ployStepIo?: unknown }).__ployStepIo === true
+	);
+}
+
+function extractStepInput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return null;
+	}
+
+	return value.input ?? null;
+}
+
+function extractStepOutput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return value ?? null;
+	}
+
+	return value.output ?? null;
 }
 
 async function logWorkflowUsage(
@@ -154,7 +202,8 @@ workflowRoutes.post("/status", async (c) => {
 					stepName: s.stepName,
 					stepIndex: s.stepIndex,
 					status: s.status,
-					output: s.output,
+					input: extractStepInput(s.output),
+					output: extractStepOutput(s.output),
 					error: s.errorMessage,
 					durationMs: s.durationMs,
 				})),
@@ -177,8 +226,12 @@ workflowRoutes.post("/status", async (c) => {
 // Start a step (called by handler runtime)
 workflowRoutes.post("/step/start", async (c) => {
 	try {
-		const req: { executionId: string; stepName: string; stepIndex: number } =
-			await c.req.json();
+		const req: {
+			executionId: string;
+			stepName: string;
+			stepIndex: number;
+			input?: unknown;
+		} = await c.req.json();
 
 		const idempotencyKey = generateIdempotencyKey(
 			req.executionId,
@@ -199,7 +252,7 @@ workflowRoutes.post("/step/start", async (c) => {
 					success: true,
 					stepId: existingStep.id,
 					status: existingStep.status,
-					output: existingStep.output,
+					output: extractStepOutput(existingStep.output),
 					alreadyCompleted: true,
 				});
 			}
@@ -212,6 +265,7 @@ workflowRoutes.post("/step/start", async (c) => {
 				.set({
 					status: WorkflowStepExecutionStatus.RUNNING,
 					errorMessage: null,
+					output: buildStoredStepIoPayload(req.input),
 					// Bump timestamp so timeout enforcement treats resumed steps as freshly started
 					createdAt: new Date(),
 				})
@@ -255,6 +309,7 @@ workflowRoutes.post("/step/start", async (c) => {
 				stepName: req.stepName,
 				stepIndex: req.stepIndex,
 				status: WorkflowStepExecutionStatus.RUNNING,
+				output: buildStoredStepIoPayload(req.input),
 				idempotencyKey,
 			})
 			.returning();
@@ -289,11 +344,18 @@ workflowRoutes.post("/step/complete", async (c) => {
 			req.stepName,
 		);
 
+		const existingStep = await db.query.workflowStepExecution.findFirst({
+			where: { idempotencyKey },
+		});
+
 		await db
 			.update(tables.workflowStepExecution)
 			.set({
 				status: WorkflowStepExecutionStatus.COMPLETED,
-				output: req.output,
+				output: buildStoredStepIoPayload(
+					req.input ?? extractStepInput(existingStep?.output),
+					req.output,
+				),
 				durationMs: req.durationMs,
 				attempt: req.attempt,
 				maxRetries: req.maxRetries,
@@ -325,10 +387,17 @@ workflowRoutes.post("/step/fail", async (c) => {
 			req.stepName,
 		);
 
+		const existingStep = await db.query.workflowStepExecution.findFirst({
+			where: { idempotencyKey },
+		});
+
 		await db
 			.update(tables.workflowStepExecution)
 			.set({
 				status: WorkflowStepExecutionStatus.FAILED,
+				output: buildStoredStepIoPayload(
+					req.input ?? extractStepInput(existingStep?.output),
+				),
 				errorMessage: req.error,
 				durationMs: req.durationMs,
 				attempt: req.attempt,

@@ -84,7 +84,7 @@ export function initializeWorkflow<TInput = unknown>(
 }
 
 interface WorkflowStepContext {
-  run: <T>(stepName: string, fn: () => T | Promise<T>, options?: { retries?: number }) => Promise<T>;
+  run: <T>(stepName: string, fn: () => T | Promise<T>, options?: { retries?: number; input?: unknown }) => Promise<T>;
   sleep: (durationMs: number) => Promise<void>;
 }
 
@@ -98,14 +98,14 @@ export function createStepContext(executionId: string, serviceUrl: string, defau
   let stepIndex = 0;
 
   return {
-    async run<T>(stepName: string, fn: () => T | Promise<T>, options?: { retries?: number }): Promise<T> {
+    async run<T>(stepName: string, fn: () => T | Promise<T>, options?: { retries?: number; input?: unknown }): Promise<T> {
       const currentStepIndex = stepIndex++;
       const maxRetries = options?.retries ?? defaultRetries;
 
       const startResponse = await fetch(serviceUrl + "/workflow/step/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex }),
+        body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex, input: options?.input }),
       });
 
       if (!startResponse.ok) {
@@ -130,7 +130,7 @@ export function createStepContext(executionId: string, serviceUrl: string, defau
           await fetch(serviceUrl + "/workflow/step/complete", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ executionId, stepName, output: result, durationMs, attempt: attempt + 1, maxRetries }),
+            body: JSON.stringify({ executionId, stepName, input: options?.input, output: result, durationMs, attempt: attempt + 1, maxRetries }),
           });
 
           return result;
@@ -146,7 +146,7 @@ export function createStepContext(executionId: string, serviceUrl: string, defau
       await fetch(serviceUrl + "/workflow/step/fail", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, error: lastError?.message || "Step execution failed", durationMs, attempt: maxRetries + 1, maxRetries }),
+        body: JSON.stringify({ executionId, stepName, input: options?.input, error: lastError?.message || "Step execution failed", durationMs, attempt: maxRetries + 1, maxRetries }),
       });
 
       throw lastError;
@@ -158,7 +158,7 @@ export function createStepContext(executionId: string, serviceUrl: string, defau
       await fetch(serviceUrl + "/workflow/step/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1 }),
+        body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1, input: { sleptMs: durationMs } }),
       });
 
       await new Promise((resolve) => setTimeout(resolve, durationMs));
@@ -166,7 +166,7 @@ export function createStepContext(executionId: string, serviceUrl: string, defau
       await fetch(serviceUrl + "/workflow/step/complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, output: { sleptMs: durationMs }, durationMs }),
+        body: JSON.stringify({ executionId, stepName, input: { sleptMs: durationMs }, output: { sleptMs: durationMs }, durationMs }),
       });
     },
   };

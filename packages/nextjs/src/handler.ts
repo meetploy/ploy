@@ -26,30 +26,24 @@ import type {
 // Global storage for handlers imported from ploy.ts
 const PLOY_HANDLERS_SYMBOL = Symbol.for("__ploy-handlers__");
 
+interface WorkflowHandlerContext {
+	input: unknown;
+	step: WorkflowStep;
+	env: PloyEnv;
+}
+
+interface StructuredWorkflowEntry {
+	handler: (context: WorkflowHandlerContext) => Promise<unknown>;
+	onError?: (error: Error, context: WorkflowHandlerContext) => Promise<void>;
+}
+
 interface PloyHandlers {
 	message?: (
 		event: QueueMessageEvent,
 		env: PloyEnv,
 		ctx: ExecutionContext,
 	) => Promise<void>;
-	workflows?: Record<
-		string,
-		{
-			handler: (context: {
-				input: unknown;
-				step: WorkflowStep;
-				env: PloyEnv;
-			}) => Promise<unknown>;
-			onError?: (
-				error: Error,
-				context: {
-					input: unknown;
-					step: WorkflowStep;
-					env: PloyEnv;
-				},
-			) => Promise<void>;
-		}
-	>;
+	workflows?: Record<string, StructuredWorkflowEntry>;
 }
 
 /**
@@ -247,7 +241,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			async run<T>(
 				stepName: string,
 				fn: () => T | Promise<T>,
-				options?: { retries?: number },
+				options?: { retries?: number; input?: unknown },
 			): Promise<T> {
 				const currentStepIndex = stepIndex++;
 				const maxRetries = options?.retries ?? 0;
@@ -259,6 +253,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 						executionId: execId,
 						stepName,
 						stepIndex: currentStepIndex,
+						input: options?.input,
 					}),
 				});
 
@@ -292,6 +287,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 							body: JSON.stringify({
 								executionId: execId,
 								stepName,
+								input: options?.input,
 								output: result,
 								durationMs,
 							}),
@@ -319,6 +315,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 					body: JSON.stringify({
 						executionId: execId,
 						stepName,
+						input: options?.input,
 						error: lastError?.message ?? "Step execution failed",
 						durationMs,
 					}),
@@ -337,6 +334,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 						executionId: execId,
 						stepName: sleepStepName,
 						stepIndex: stepIndex - 1,
+						input: { sleptMs: durationMs },
 					}),
 				});
 
@@ -350,6 +348,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 					body: JSON.stringify({
 						executionId: execId,
 						stepName: sleepStepName,
+						input: { sleptMs: durationMs },
 						output: { sleptMs: durationMs },
 						durationMs,
 					}),
@@ -360,7 +359,9 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 		const workflowEntry = handlers.workflows[workflowName];
 		const workflowFn = workflowEntry?.handler;
 		if (typeof workflowFn !== "function") {
-			throw new Error(`Invalid workflow definition for: ${workflowName}`);
+			throw new Error(
+				`Invalid workflow definition for: ${workflowName}. Expected { handler: Function, onError?: Function }.`,
+			);
 		}
 		const context = { input, step, env };
 		const output = await workflowFn(context);
@@ -382,8 +383,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 
 		// Call onError hook if defined
 		if (workflowName && workflowName in handlers.workflows) {
-			const catchEntry = handlers.workflows[workflowName];
-			const catchOnError = catchEntry?.onError;
+			const catchOnError = handlers.workflows[workflowName]?.onError;
 			if (catchOnError) {
 				try {
 					const err = error instanceof Error ? error : new Error(String(error));

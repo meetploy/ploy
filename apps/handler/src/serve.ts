@@ -175,7 +175,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 			const startResponse = await fetchInternalService("broker", serviceUrl + "workflow/step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex }),
+				body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex, input: options?.input }),
 			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 			if (!startResponse.ok) {
 				throw new Error("Failed to start step: " + await startResponse.text());
@@ -193,7 +193,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 					await fetchInternalService("broker", serviceUrl + "workflow/step/complete", {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ executionId, stepName, output: result, durationMs, attempt: attempt + 1, maxRetries }),
+						body: JSON.stringify({ executionId, stepName, input: options?.input, output: result, durationMs, attempt: attempt + 1, maxRetries }),
 					}, WORKFLOW_STEP_API_TIMEOUT_MS);
 					return result;
 				} catch (error) {
@@ -207,7 +207,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 			await fetchInternalService("broker", serviceUrl + "workflow/step/fail", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs, attempt: maxRetries + 1, maxRetries }),
+				body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs, attempt: maxRetries + 1, maxRetries }),
 			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 			throw lastError || new Error("Step execution failed");
 		},
@@ -216,13 +216,13 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 			await fetchInternalService("broker", serviceUrl + "workflow/step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1 }),
+				body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1, input: { sleptMs: durationMs } }),
 			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 			await new Promise(resolve => setTimeout(resolve, durationMs));
 			await fetchInternalService("broker", serviceUrl + "workflow/step/complete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, output: { sleptMs: durationMs }, durationMs }),
+				body: JSON.stringify({ executionId, stepName, input: { sleptMs: durationMs }, output: { sleptMs: durationMs }, durationMs }),
 			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 		},
 	};
@@ -1008,10 +1008,12 @@ function generateWrapperCode(config: WrapperConfig): string {
 		if (workflowExecutionId && workflowName && ${handlerSource}.workflows) {
 			const workflowEntry = ${handlerSource}.workflows[workflowName];
 			const workflowFn = workflowEntry?.handler;
-			const onErrorFn = typeof workflowEntry?.onError === "function" ? workflowEntry.onError : undefined;
+			const onErrorFn = typeof workflowEntry?.onError === "function"
+				? workflowEntry.onError
+				: undefined;
 			if (typeof workflowFn !== "function") {
-				return new Response(JSON.stringify({ success: false, error: "Workflow not found: " + workflowName }), {
-					status: 404,
+				return new Response(JSON.stringify({ success: false, error: "Invalid workflow definition for: " + workflowName + ". Expected { handler: Function, onError?: Function }." }), {
+					status: 400,
 					headers: { "Content-Type": "application/json" },
 				});
 			}

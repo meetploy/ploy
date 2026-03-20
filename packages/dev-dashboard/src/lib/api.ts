@@ -66,6 +66,8 @@ export interface QueueMessage {
 export interface WorkflowExecution {
 	id: string;
 	status: string;
+	input?: unknown;
+	output?: unknown;
 	startedAt: string | null;
 	completedAt: string | null;
 	durationMs: number | null;
@@ -80,6 +82,7 @@ export interface WorkflowStep {
 	stepName: string;
 	stepIndex: number;
 	status: string;
+	input?: unknown;
 	durationMs: number | null;
 	output?: unknown;
 	errorMessage?: string | null;

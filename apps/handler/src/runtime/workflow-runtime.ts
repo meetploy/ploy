@@ -45,7 +45,7 @@ export interface WorkflowStepContext {
 	run: <T>(
 		stepName: string,
 		fn: () => T | Promise<T>,
-		options?: { retries?: number },
+		options?: { retries?: number; input?: unknown },
 	) => Promise<T>;
 	sleep: (durationMs: number) => Promise<void>;
 }
@@ -155,7 +155,7 @@ export function createStepContext(
 		async run<T>(
 			stepName: string,
 			fn: () => T | Promise<T>,
-			options?: { retries?: number },
+			options?: { retries?: number; input?: unknown },
 		): Promise<T> {
 			const currentStepIndex = stepIndex++;
 			const maxRetries = options?.retries ?? 0;
@@ -168,6 +168,7 @@ export function createStepContext(
 					executionId,
 					stepName,
 					stepIndex: currentStepIndex,
+					input: options?.input,
 				}),
 				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
@@ -203,6 +204,7 @@ export function createStepContext(
 						body: JSON.stringify({
 							executionId,
 							stepName,
+							input: options?.input,
 							output: result,
 							durationMs,
 						}),
@@ -229,6 +231,7 @@ export function createStepContext(
 				body: JSON.stringify({
 					executionId,
 					stepName,
+					input: options?.input,
 					error: formatErrorForStorage(
 						lastError ?? new Error("Step execution failed"),
 					),
@@ -254,6 +257,7 @@ export function createStepContext(
 					executionId,
 					stepName,
 					stepIndex: stepIndex - 1,
+					input: { sleptMs: durationMs },
 				}),
 				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
@@ -269,6 +273,7 @@ export function createStepContext(
 				body: JSON.stringify({
 					executionId,
 					stepName,
+					input: { sleptMs: durationMs },
 					output: { sleptMs: durationMs },
 					durationMs,
 				}),
