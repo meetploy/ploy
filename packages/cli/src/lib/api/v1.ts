@@ -1829,7 +1829,8 @@ export interface paths {
 			requestBody?: {
 				content: {
 					"application/json": {
-						repositoryFullName: string;
+						projectId?: string;
+						repositoryFullName?: string;
 						baseDirectory?: string | null;
 					};
 				};
@@ -5999,6 +6000,13 @@ export interface paths {
 								input?: unknown;
 								output?: unknown;
 								errorMessage: string | null;
+								attempt: number | null;
+								maxRetries: number | null;
+								retryAttempts: {
+									attempt: number;
+									errorMessage: string;
+									durationMs: number | null;
+								}[];
 								createdAt: string;
 							}[];
 						};
