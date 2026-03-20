@@ -237,7 +237,7 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 
 	const body = c.req.valid("json");
 	const baseDirectory = normalizeBaseDirectory(body.baseDirectory);
-	const apiUrl = process.env.API_URL ?? "https://api.meetploy.com";
+	const apiUrl = process.env.API_URL ?? new URL(c.req.url).origin;
 
 	const userOrgs = await db.query.userOrganization.findMany({
 		where: { userId: user.id },

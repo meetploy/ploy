@@ -202,6 +202,20 @@ aiRoutes.all("/*", async (c) => {
 		body: requestBody,
 	});
 
+	if (response.status === 401 || response.status === 403) {
+		const errorText = await response.text();
+		logger.error("LLM Gateway auth request failed", {
+			projectId: project.id,
+			deploymentId: payload.deploymentId,
+			status: response.status,
+			error: errorText,
+		});
+
+		throw new HTTPException(500, {
+			message: "AI upstream request failed",
+		});
+	}
+
 	await createAILog(project, payload, c.req.url, c.req.method, path, response);
 
 	return new Response(response.body, {
