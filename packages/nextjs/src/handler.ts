@@ -37,36 +37,13 @@ interface StructuredWorkflowEntry {
 	onError?: (error: Error, context: WorkflowHandlerContext) => Promise<void>;
 }
 
-type LegacyWorkflowEntry = (
-	context: WorkflowHandlerContext,
-) => Promise<unknown>;
-type WorkflowRegistryEntry = StructuredWorkflowEntry | LegacyWorkflowEntry;
-
 interface PloyHandlers {
 	message?: (
 		event: QueueMessageEvent,
 		env: PloyEnv,
 		ctx: ExecutionContext,
 	) => Promise<void>;
-	workflows?: Record<string, WorkflowRegistryEntry>;
-}
-
-function resolveWorkflowEntry(entry: WorkflowRegistryEntry | undefined): {
-	handler?: (context: WorkflowHandlerContext) => Promise<unknown>;
-	onError?: (error: Error, context: WorkflowHandlerContext) => Promise<void>;
-} {
-	if (typeof entry === "function") {
-		return { handler: entry };
-	}
-
-	if (entry && typeof entry.handler === "function") {
-		return {
-			handler: entry.handler,
-			onError: typeof entry.onError === "function" ? entry.onError : undefined,
-		};
-	}
-
-	return {};
+	workflows?: Record<string, StructuredWorkflowEntry>;
 }
 
 /**
@@ -379,12 +356,12 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			},
 		};
 
-		const workflowEntry = resolveWorkflowEntry(
-			handlers.workflows[workflowName],
-		);
-		const workflowFn = workflowEntry.handler;
+		const workflowEntry = handlers.workflows[workflowName];
+		const workflowFn = workflowEntry?.handler;
 		if (typeof workflowFn !== "function") {
-			throw new Error(`Invalid workflow definition for: ${workflowName}`);
+			throw new Error(
+				`Invalid workflow definition for: ${workflowName}. Expected { handler: Function, onError?: Function }.`,
+			);
 		}
 		const context = { input, step, env };
 		const output = await workflowFn(context);
@@ -406,8 +383,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 
 		// Call onError hook if defined
 		if (workflowName && workflowName in handlers.workflows) {
-			const catchEntry = resolveWorkflowEntry(handlers.workflows[workflowName]);
-			const catchOnError = catchEntry.onError;
+			const catchOnError = handlers.workflows[workflowName]?.onError;
 			if (catchOnError) {
 				try {
 					const err = error instanceof Error ? error : new Error(String(error));

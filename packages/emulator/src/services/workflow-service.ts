@@ -52,6 +52,16 @@ function buildStoredStepIoPayload(
 	};
 }
 
+function serializeStepPayload(
+	value: StoredStepIoPayload | unknown,
+): string | null {
+	if (value === undefined) {
+		return null;
+	}
+
+	return JSON.stringify(value);
+}
+
 function isStoredStepIoPayload(value: unknown): value is StoredStepIoPayload {
 	return (
 		typeof value === "object" &&
@@ -269,7 +279,7 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 				db.prepare(
 					`UPDATE workflow_steps SET status = 'running', output = ?, error = NULL, created_at = ? WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
 				).run(
-					JSON.stringify(buildStoredStepIoPayload(input)),
+					serializeStepPayload(buildStoredStepIoPayload(input)),
 					now,
 					executionId,
 					stepName,
@@ -283,7 +293,7 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 					executionId,
 					stepName,
 					stepIndex,
-					JSON.stringify(buildStoredStepIoPayload(input)),
+					serializeStepPayload(buildStoredStepIoPayload(input)),
 					now,
 				);
 			}
@@ -342,7 +352,7 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 					 SET status = 'completed', output = ?, duration_ms = ?, attempt = ?, max_retries = ?
 					 WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
 				).run(
-					JSON.stringify(storedOutput),
+					serializeStepPayload(storedOutput),
 					durationMs,
 					attempt ?? null,
 					maxRetries ?? null,
@@ -356,7 +366,7 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 					 SET status = 'completed', output = ?, duration_ms = ?, attempt = ?, max_retries = ?
 					 WHERE execution_id = ? AND step_name = ?`,
 				).run(
-					JSON.stringify(storedOutput),
+					serializeStepPayload(storedOutput),
 					durationMs,
 					attempt ?? null,
 					maxRetries ?? null,
@@ -418,7 +428,7 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 					 SET status = 'failed', output = ?, error = ?, duration_ms = ?, attempt = ?, max_retries = ?
 					 WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
 				).run(
-					JSON.stringify(storedOutput),
+					serializeStepPayload(storedOutput),
 					error,
 					durationMs,
 					attempt ?? null,
@@ -433,7 +443,7 @@ export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 					 SET status = 'failed', output = ?, error = ?, duration_ms = ?, attempt = ?, max_retries = ?
 					 WHERE execution_id = ? AND step_name = ?`,
 				).run(
-					JSON.stringify(storedOutput),
+					serializeStepPayload(storedOutput),
 					error,
 					durationMs,
 					attempt ?? null,
