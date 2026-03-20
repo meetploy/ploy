@@ -87,7 +87,12 @@ export async function verifyAIToken(
 	token: string,
 ): Promise<AITokenPayload | null> {
 	try {
-		const [payloadB64, signatureB64] = token.split(".");
+		const parts = token.split(".");
+		if (parts.length !== 2) {
+			return null;
+		}
+
+		const [payloadB64, signatureB64] = parts;
 		if (!payloadB64 || !signatureB64) {
 			return null;
 		}
@@ -128,7 +133,14 @@ export async function verifyAIToken(
 		}
 
 		return payload;
-	} catch {
+	} catch (error) {
+		if (
+			error instanceof Error &&
+			error.message === "PLOY_AI_TOKEN_SECRET must be set in production"
+		) {
+			throw error;
+		}
+
 		return null;
 	}
 }

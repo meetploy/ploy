@@ -60,6 +60,20 @@ function runGit(args: string[], cwd: string): string {
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 
+	if (result.error) {
+		const code =
+			typeof result.error === "object" &&
+			result.error !== null &&
+			"code" in result.error &&
+			typeof result.error.code === "string"
+				? result.error.code
+				: undefined;
+		const message = code
+			? `${code}: ${result.error.message}`
+			: result.error.message;
+		throw new Error(message);
+	}
+
 	if (result.status !== 0) {
 		throw new Error(
 			(result.stderr || result.stdout || "git command failed").trim(),

@@ -75,11 +75,26 @@ describe("ai token", () => {
 		).resolves.toBeNull();
 	});
 
+	it("rejects tokens with extra segments", async () => {
+		const token = await createAIToken("project-1");
+
+		await expect(verifyAIToken(`${token}.junk`)).resolves.toBeNull();
+	});
+
 	it("requires an explicit secret in production", async () => {
 		vi.stubEnv("NODE_ENV", "production");
 		vi.stubEnv("PLOY_AI_TOKEN_SECRET", "");
 
 		await expect(createAIToken("project-1")).rejects.toThrow(
+			"PLOY_AI_TOKEN_SECRET must be set in production",
+		);
+	});
+
+	it("surfaces missing production secret during verification", async () => {
+		vi.stubEnv("NODE_ENV", "production");
+		vi.stubEnv("PLOY_AI_TOKEN_SECRET", "");
+
+		await expect(verifyAIToken("invalid.token")).rejects.toThrow(
 			"PLOY_AI_TOKEN_SECRET must be set in production",
 		);
 	});

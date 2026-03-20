@@ -2,14 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import {
-	and,
-	db,
-	eq,
-	inArray,
-	OrganizationPlan,
-	ProjectStatus,
-} from "@meetploy/db";
+import { db, OrganizationPlan, ProjectStatus } from "@meetploy/db";
 import { createAIToken } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
@@ -118,11 +111,10 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 	}
 
 	const candidateProjects = await db.query.project.findMany({
-		where: (project) =>
-			and(
-				inArray(project.organizationId, orgIds),
-				eq(project.repositoryId, repository.id),
-			),
+		where: {
+			organizationId: { in: orgIds },
+			repositoryId: repository.id,
+		},
 		with: {
 			organization: true,
 			repository: true,
