@@ -221,11 +221,19 @@ The `onError` hook runs **before** the workflow is marked as failed. If `onError
 
 The local dashboard lets you inspect both execution-level state and per-step progress after you trigger a workflow.
 
-![Workflow executions list](/guides/workflows/executions-list.png)
+<ThemedImage
+	lightSrc="/guides/workflows/executions-list.png"
+	darkSrc="/guides/workflows/executions-list-dark.png"
+	alt="Workflow executions list in the local Ploy dashboard"
+/>
 
-The execution detail view is where step output, retry attempts, and timing become visible. This example was triggered from `examples/workflow-simple` with a custom order payload.
+The execution detail view is where execution input/output, step input/output, retry attempts, and timing become visible. This example was triggered from `examples/workflow-simple` with a custom order payload.
 
-![Workflow execution detail view](/guides/workflows/execution-detail.png)
+<ThemedImage
+	lightSrc="/guides/workflows/execution-detail.png"
+	darkSrc="/guides/workflows/execution-detail-dark.png"
+	alt="Workflow execution detail view showing execution and step inputs and outputs"
+/>
 
 ## Next Steps
 
