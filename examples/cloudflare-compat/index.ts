@@ -88,8 +88,5 @@ export default {
 		);
 	},
 } satisfies {
-	fetch: (
-		request: Request,
-		env: PloyEnv,
-	) => Response | Promise<Response>;
+	fetch: (request: Request, env: PloyEnv) => Response | Promise<Response>;
 };

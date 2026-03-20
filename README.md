@@ -109,28 +109,31 @@ See the [docs](https://docs.meetploy.com) for full guides on building workers, N
 
 ## Packages
 
-| Package | Description |
-|---|---|
-| `@meetploy/cli` | CLI: `ploy dev`, `ploy types`, `ploy build` |
-| `@meetploy/start` | Type-safe worker framework with Zod + Drizzle |
-| `@meetploy/nextjs` | Next.js App Router integration |
-| `@meetploy/types` | TypeScript type definitions for workers |
-| `@meetploy/auth-react` | React components for Ploy Auth |
-| `@meetploy/emulator` | Local development emulator |
+| Package                | Description                                   |
+| ---------------------- | --------------------------------------------- |
+| `@meetploy/cli`        | CLI: `ploy dev`, `ploy types`, `ploy build`   |
+| `@meetploy/start`      | Type-safe worker framework with Zod + Drizzle |
+| `@meetploy/nextjs`     | Next.js App Router integration                |
+| `@meetploy/types`      | TypeScript type definitions for workers       |
+| `@meetploy/auth-react` | React components for Ploy Auth                |
+| `@meetploy/emulator`   | Local development emulator                    |
 
 ## Development Setup
 
 1. Install dependencies:
+
    ```bash
    pnpm install
    ```
 
 2. Start development servers:
+
    ```bash
    pnpm dev
    ```
 
 3. Build for production:
+
    ```bash
    pnpm build
    ```
