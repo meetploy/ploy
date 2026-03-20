@@ -9,6 +9,7 @@ import {
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { extractTraceId } from "@meetploy/shared";
 
 // Workflow pricing constants
 const WORKFLOW_EXECUTION_RATE = new Decimal("0.00001"); // $10 / 1M executions
@@ -29,6 +30,7 @@ interface TriggerWorkflowRequest {
 	workflowName: string;
 	input: unknown;
 	deploymentHost?: string;
+	traceId?: string;
 }
 
 interface CompleteStepRequest {
@@ -187,6 +189,10 @@ export const workflowRoutes = new Hono();
 workflowRoutes.post("/trigger", async (c) => {
 	try {
 		const req: TriggerWorkflowRequest = await c.req.json();
+		const traceId =
+			req.traceId ??
+			extractTraceId((name: string) => c.req.header(name) ?? null) ??
+			null;
 
 		const [execution] = await db
 			.insert(tables.workflowExecution)
@@ -195,6 +201,7 @@ workflowRoutes.post("/trigger", async (c) => {
 				sourceProjectId: req.sourceProjectId,
 				workflowName: req.workflowName,
 				deploymentHost: req.deploymentHost,
+				traceId,
 				input: req.input,
 				status: WorkflowExecutionStatus.PENDING,
 			})

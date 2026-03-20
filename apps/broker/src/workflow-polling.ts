@@ -140,9 +140,10 @@ async function processWorkflowExecution(
 					headers: {
 						"Content-Type": "application/json",
 						"X-Ploy-Workflow-Execute": execution.id,
+						"X-Ploy-Workflow-Id": execution.workflowId,
 						"X-Ploy-Workflow-Name": execution.workflowName,
 						"X-Ploy-Host": execution.deploymentHost,
-						[TRACE_ID_HEADER]: execution.id,
+						[TRACE_ID_HEADER]: execution.traceId ?? execution.id,
 					},
 					body: JSON.stringify({ input: execution.input }),
 					signal: AbortSignal.timeout(HANDLER_FETCH_TIMEOUT_MS),

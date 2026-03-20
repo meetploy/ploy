@@ -116,12 +116,30 @@ ${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 ${FORMAT_ERROR_JS}
 
+function __getPloyContext() {
+	return globalThis[Symbol.for("__ploy-context__")];
+}
+
+function __extractTraceIdFromHeaders(headers) {
+	if (!headers?.get) return null;
+	const traceId = headers.get("X-Trace-Id") || headers.get("x-trace-id");
+	if (traceId) return traceId;
+	const traceparent = headers.get("traceparent");
+	if (!traceparent) return null;
+	const parts = traceparent.split("-");
+	return parts.length >= 2 && parts[1] && parts[1].length === 32 ? parts[1] : null;
+}
+
 export function initializeWorkflow(workflowId, workflowName, organizationId, sourceProjectId, serviceUrl) {
 	return {
 		async trigger(input) {
+			const traceId = __extractTraceIdFromHeaders(__getPloyContext()?.request?.headers);
 			const response = await fetchInternalService("broker", serviceUrl + "workflow/trigger", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					...(traceId ? { "X-Trace-Id": traceId } : {}),
+				},
 				body: JSON.stringify({
 					workflowId,
 					organizationId,
@@ -129,6 +147,7 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 					workflowName,
 					input,
 					deploymentHost: __currentDeploymentHost,
+					traceId,
 				}),
 			}, WORKFLOW_API_TIMEOUT_MS);
 			if (!response.ok) {
@@ -1147,8 +1166,36 @@ function createServiceUnavailableResponse(error, request) {
 	});
 }
 
+function extractPloyTraceId(request) {
+	const existingTraceId =
+		request.headers.get("X-Trace-Id") ||
+		request.headers.get("x-trace-id");
+	if (existingTraceId) {
+		return existingTraceId;
+	}
+	const traceparent = request.headers.get("traceparent");
+	if (!traceparent) {
+		return crypto.randomUUID().replaceAll("-", "");
+	}
+	const parts = traceparent.split("-");
+	if (parts.length >= 2 && parts[1] && parts[1].length === 32) {
+		return parts[1];
+	}
+	return crypto.randomUUID().replaceAll("-", "");
+}
+
+function ensureTraceRequest(request) {
+	if (request.headers.get("X-Trace-Id") || request.headers.get("x-trace-id")) {
+		return request;
+	}
+	const headers = new Headers(request.headers);
+	headers.set("X-Trace-Id", extractPloyTraceId(request));
+	return new Request(request, { headers });
+}
+
 export default {
 	async fetch(request, env, ctx) {
+		request = ensureTraceRequest(request);
 		${setQueueHostCall}
 		${setWorkflowHostCall}
 		${setTimerHostCall}
@@ -1186,7 +1233,7 @@ export default {
 		}
 
 		// Wrap with Ploy context for getPloyContext() support in Next.js
-		const ployContext = { env, cf: request.cf, ctx };
+		const ployContext = { env, cf: request.cf, ctx, request };
 		try {
 			return await runWithPloyContext(ployContext, async () => {
 				return await userWorkerModule.fetch(request, env, ctx);

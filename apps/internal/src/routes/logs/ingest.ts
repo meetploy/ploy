@@ -75,6 +75,14 @@ const ingestRoute = createRoute({
 					schema: z.object({
 						url: z.string(),
 						traceId: z.string().optional(),
+						workflow: z
+							.object({
+								workflowId: z.string().optional(),
+								workflowExecutionId: z.string().optional(),
+								workflowName: z.string().optional(),
+							})
+							.nullable()
+							.optional(),
 						event: traceEventSchema,
 					}),
 				},
@@ -112,10 +120,17 @@ interface IngestEvent {
 	};
 }
 
+interface IngestWorkflowContext {
+	workflowId?: string;
+	workflowExecutionId?: string;
+	workflowName?: string;
+}
+
 logsRoutes.openapi(ingestRoute, async (c) => {
-	const { url, traceId, event } = c.req.valid("json") as {
+	const { url, traceId, workflow, event } = c.req.valid("json") as {
 		url: string;
 		traceId?: string;
+		workflow?: IngestWorkflowContext | null;
 		event: IngestEvent;
 	};
 
@@ -129,9 +144,13 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 
 		// Extract user-agent from request headers
 		const userAgent = event.event?.request?.headers?.["user-agent"];
-		const metadata = userAgent
-			? { headers: { "user-agent": userAgent } }
-			: null;
+		const metadata =
+			userAgent || workflow
+				? {
+						...(userAgent ? { headers: { "user-agent": userAgent } } : {}),
+						...(workflow ? { workflow } : {}),
+					}
+				: null;
 
 		// Publish logs to Redis stream for async processing
 		if (event.logs && event.logs.length > 0) {

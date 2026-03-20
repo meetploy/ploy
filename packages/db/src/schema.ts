@@ -1372,6 +1372,7 @@ export const workflowExecution = pgTable(
 		workflowName: text().notNull(),
 		// Host where the workflow should be executed (e.g., "my-project.ploy.dev")
 		deploymentHost: text(),
+		traceId: text(),
 		status: workflowExecutionStatusEnum()
 			.notNull()
 			.default(WorkflowExecutionStatus.PENDING),
