@@ -117,10 +117,26 @@ describe("workflow-simple emulator", () => {
 		const response = await fetch(`${EMULATOR_URL}/trigger`);
 		expect(response.status).toBe(200);
 
-		const data = (await response.json()) as { executionId: string };
+		const data = (await response.json()) as {
+			executionId: string;
+			input: {
+				orderId: string;
+				customerId: string;
+				amount: number;
+				priority: string;
+			};
+			note: string;
+		};
 		expect(data.executionId).toBeDefined();
 		expect(typeof data.executionId).toBe("string");
 		expect(data.executionId.length).toBeGreaterThan(0);
+		expect(data.input).toMatchObject({
+			orderId: expect.stringMatching(/^order-/),
+			customerId: "cust_demo_42",
+			amount: 99.99,
+			priority: "expedited",
+		});
+		expect(data.note).toContain("per-step input/output snapshots");
 	});
 
 	test("gets workflow execution status", async () => {
@@ -189,14 +205,20 @@ describe("workflow-simple emulator", () => {
 		// The workflow should return orderId, paymentId, and trackingNumber
 		const result = execution!.result as {
 			orderId: string;
+			customerId: string;
+			invoiceId: string;
 			paymentId: string;
 			trackingNumber: string;
+			carrier: string;
 		};
-		expect(result.orderId).toBe("test-123");
+		expect(result.orderId).toMatch(/^order-/);
+		expect(result.customerId).toBe("cust_demo_42");
+		expect(result.invoiceId).toMatch(/^inv_/);
 		expect(result.paymentId).toBeDefined();
 		expect(result.paymentId).toMatch(/^pay_/);
 		expect(result.trackingNumber).toBeDefined();
 		expect(result.trackingNumber).toMatch(/^TRACK_/);
+		expect(result.carrier).toBe("UPS");
 	});
 
 	test("can cancel a running workflow", async () => {
