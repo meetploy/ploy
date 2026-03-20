@@ -1574,6 +1574,7 @@ const liveLogSchema = z.object({
 	timestamp: z.string(),
 	deploymentId: z.string(),
 	traceId: z.string().nullable().optional(),
+	metadata: z.unknown().nullable().optional(),
 });
 
 const requestLogSchema = z.object({
@@ -1809,6 +1810,7 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 			timestamp: log.timestamp.toISOString(),
 			deploymentId: log.deploymentId,
 			traceId: log.traceId,
+			metadata: log.metadata,
 		})),
 		total: Number(countResult?.count || 0),
 		limit,

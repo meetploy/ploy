@@ -1,0 +1,105 @@
+import { describe, expect, it, vi } from "vitest";
+
+import tailHandler from "./tail.js";
+
+import type { TraceEvent } from "@meetploy/shared";
+
+describe("handler tail workflow log ingestion", () => {
+	it("ingests workflow execution console logs with workflow metadata and trace ID", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		const event: TraceEvent = {
+			logs: [
+				{
+					level: "log",
+					message: [
+						"workflow log line",
+						{
+							__ployInternalLogMeta: {
+								workflowStep: {
+									workflowExecutionId: "exec_123",
+									stepName: "fetchOrders",
+									stepIndex: 2,
+									attempt: 1,
+									maxRetries: 3,
+								},
+							},
+						},
+					],
+					timestamp: Date.now(),
+				},
+			],
+			event: {
+				request: {
+					url: "http://ploy-handler.default.svc.cluster.local/_ploy/workflow/execute",
+					method: "POST",
+					headers: {
+						"X-Ploy-Host": "example.ploy.dev",
+						"X-Ploy-Workflow-Execute": "exec_123",
+						"X-Ploy-Workflow-Id": "workflow_123",
+						"X-Ploy-Workflow-Name": "sync-orders",
+						"X-Trace-Id": "trace_123",
+					},
+				},
+			},
+		};
+
+		await tailHandler.tail([event], {
+			internal: {
+				fetch: fetchMock,
+			},
+		});
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(fetchMock).toHaveBeenCalledWith(
+			"http://internal/logs/ingest",
+			expect.any(Object),
+		);
+
+		const body = JSON.parse(
+			String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body),
+		) as {
+			url: string;
+			traceId: string;
+			workflow: {
+				workflowId: string;
+				workflowExecutionId: string;
+				workflowName: string;
+			};
+			event: {
+				logs: Array<{
+					message: unknown[];
+					metadata?: {
+						workflowStep?: {
+							workflowExecutionId: string;
+							stepName: string;
+							stepIndex: number;
+							attempt: number;
+							maxRetries: number;
+						};
+					};
+				}>;
+			};
+		};
+
+		expect(body).toMatchObject({
+			url: "https://example.ploy.dev/_ploy/workflow/execute",
+			traceId: "trace_123",
+			workflow: {
+				workflowId: "workflow_123",
+				workflowExecutionId: "exec_123",
+				workflowName: "sync-orders",
+			},
+		});
+		expect(body.event.logs[0]?.message).toEqual(["workflow log line"]);
+		expect(body.event.logs[0]?.metadata).toEqual({
+			workflowStep: {
+				workflowExecutionId: "exec_123",
+				stepName: "fetchOrders",
+				stepIndex: 2,
+				attempt: 1,
+				maxRetries: 3,
+			},
+		});
+	});
+});

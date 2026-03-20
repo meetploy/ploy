@@ -1624,6 +1624,7 @@ export interface paths {
                                 timestamp: string;
                                 deploymentId: string;
                                 traceId?: string | null;
+                                metadata?: unknown;
                             }[];
                             total: number;
                             limit: number;
@@ -2457,6 +2458,7 @@ export interface paths {
                                 message: string;
                                 timestamp: string;
                                 traceId?: string | null;
+                                metadata?: unknown;
                             }[];
                             total: number;
                             limit: number;
