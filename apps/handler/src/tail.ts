@@ -16,7 +16,10 @@ interface WorkflowLogContext {
 	workflowId?: string;
 	workflowExecutionId?: string;
 	workflowName?: string;
-	executionId?: string;
+}
+
+interface WorkflowStepLogContext {
+	workflowExecutionId?: string;
 	stepName?: string;
 	stepIndex?: number;
 	attempt?: number;
@@ -25,7 +28,7 @@ interface WorkflowLogContext {
 
 interface InternalLogMetadataMarker {
 	__ployInternalLogMeta?: {
-		workflow?: WorkflowLogContext;
+		workflowStep?: WorkflowStepLogContext;
 	};
 }
 
@@ -61,10 +64,10 @@ function resolveLogRequestUrl(
 
 function extractInternalLogMetadata(message: unknown[]): {
 	message: unknown[];
-	workflow: WorkflowLogContext | null;
+	workflowStep: WorkflowStepLogContext | null;
 } {
 	if (message.length === 0) {
-		return { message, workflow: null };
+		return { message, workflowStep: null };
 	}
 
 	const lastEntry = message.at(-1);
@@ -73,14 +76,14 @@ function extractInternalLogMetadata(message: unknown[]): {
 		lastEntry === null ||
 		!("__ployInternalLogMeta" in (lastEntry as InternalLogMetadataMarker))
 	) {
-		return { message, workflow: null };
+		return { message, workflowStep: null };
 	}
 
 	const internalMetadata = (lastEntry as InternalLogMetadataMarker)
 		.__ployInternalLogMeta;
 	return {
 		message: message.slice(0, -1),
-		workflow: internalMetadata?.workflow ?? null,
+		workflowStep: internalMetadata?.workflowStep ?? null,
 	};
 }
 
@@ -140,8 +143,8 @@ export default {
 						id: id(),
 						createdAt: now,
 						message: extractedMetadata.message,
-						metadata: extractedMetadata.workflow
-							? { workflow: extractedMetadata.workflow }
+						metadata: extractedMetadata.workflowStep
+							? { workflowStep: extractedMetadata.workflowStep }
 							: undefined,
 					};
 				});

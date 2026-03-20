@@ -200,7 +200,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 			const currentStepIndex = stepIndex++;
 			const maxRetries = options?.retries ?? defaultRetries;
 			const buildWorkflowLogContext = (attempt) => ({
-				executionId,
+				workflowExecutionId: executionId,
 				stepName,
 				stepIndex: currentStepIndex,
 				attempt,
@@ -293,7 +293,7 @@ function createStepContext(executionId, serviceUrl, defaultRetries) {
 			const sleepStepIndex = stepIndex;
 			const stepName = "__sleep_" + stepIndex++;
 			const workflowLogContext = {
-				executionId,
+				workflowExecutionId: executionId,
 				stepName,
 				stepIndex: sleepStepIndex,
 				attempt: 1,
@@ -731,7 +731,7 @@ const __ployBuildWorkflowLogMarker = () => {
   if (!workflowLogContext) {
     return [];
   }
-  return [{ [__ployWorkflowLogMarker]: { workflow: workflowLogContext } }];
+  return [{ [__ployWorkflowLogMarker]: { workflowStep: workflowLogContext } }];
 };
 
 // Prefix every non-empty line in a string chunk.

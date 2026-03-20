@@ -16,8 +16,8 @@ describe("handler tail workflow log ingestion", () => {
 						"workflow log line",
 						{
 							__ployInternalLogMeta: {
-								workflow: {
-									executionId: "exec_123",
+								workflowStep: {
+									workflowExecutionId: "exec_123",
 									stepName: "fetchOrders",
 									stepIndex: 2,
 									attempt: 1,
@@ -70,8 +70,8 @@ describe("handler tail workflow log ingestion", () => {
 				logs: Array<{
 					message: unknown[];
 					metadata?: {
-						workflow?: {
-							executionId: string;
+						workflowStep?: {
+							workflowExecutionId: string;
 							stepName: string;
 							stepIndex: number;
 							attempt: number;
@@ -93,8 +93,8 @@ describe("handler tail workflow log ingestion", () => {
 		});
 		expect(body.event.logs[0]?.message).toEqual(["workflow log line"]);
 		expect(body.event.logs[0]?.metadata).toEqual({
-			workflow: {
-				executionId: "exec_123",
+			workflowStep: {
+				workflowExecutionId: "exec_123",
 				stepName: "fetchOrders",
 				stepIndex: 2,
 				attempt: 1,
