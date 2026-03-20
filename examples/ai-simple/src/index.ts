@@ -1,6 +1,9 @@
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
+		const aiExampleUrl = new URL("/ai", url.origin);
+		aiExampleUrl.searchParams.set("prompt", "Write a haiku about local dev");
+		aiExampleUrl.searchParams.set("model", "auto");
 
 		// Health check endpoint
 		if (url.pathname === "/health") {
@@ -11,8 +14,8 @@ export default {
 		if (url.pathname === "/ai") {
 			try {
 				// Get model and prompt from query parameters
-				const model = url.searchParams.get("model") || "auto";
-				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
+				const model = url.searchParams.get("model") ?? "auto";
+				const prompt = url.searchParams.get("prompt") ?? "just reply 'OK'";
 
 				const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
 					method: "POST",
@@ -26,7 +29,7 @@ export default {
 					}),
 				});
 
-				const data = await response.json();
+				const data = (await response.json()) as unknown;
 				return new Response(JSON.stringify(data), {
 					status: response.status,
 					headers: { "Content-Type": "application/json" },
@@ -41,6 +44,30 @@ export default {
 			}
 		}
 
-		return new Response("hi!");
+		return new Response(
+			[
+				"# ai-simple",
+				"",
+				"This example proxies a chat completion through `env.PLOY_AI_URL`.",
+				"",
+				"## Try it",
+				"",
+				`GET ${aiExampleUrl.toString()}`,
+				"",
+				"```bash",
+				`curl "${aiExampleUrl.toString()}"`,
+				"```",
+				"",
+				"## Endpoints",
+				"",
+				`- \`GET ${new URL("/health", url.origin).toString()}\``,
+				`- \`GET ${new URL("/ai", url.origin).toString()}?prompt=...&model=auto\``,
+			].join("\n"),
+			{
+				headers: {
+					"Content-Type": "text/markdown; charset=utf-8",
+				},
+			},
+		);
 	},
 } satisfies Ploy;

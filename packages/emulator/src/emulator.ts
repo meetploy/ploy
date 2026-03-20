@@ -12,6 +12,7 @@ import {
 	type PloyConfig,
 } from "./config/ploy-config.js";
 import { writeWorkerdConfig } from "./config/workerd-config.js";
+import { resolveDevAiBindings } from "./dev-ai.js";
 import {
 	createCronScheduler,
 	type CronScheduler,
@@ -78,6 +79,14 @@ export class EmulatorServer {
 
 			// Resolve env vars from config + .env file + process.env
 			this.resolvedEnvVars = resolveEnvVars(this.projectDir, this.config);
+			const devAiEnvVars = await resolveDevAiBindings(
+				this.projectDir,
+				this.config,
+			);
+			this.resolvedEnvVars = {
+				...this.resolvedEnvVars,
+				...devAiEnvVars,
+			};
 			if (Object.keys(this.resolvedEnvVars).length > 0) {
 				logger.debug(
 					`Resolved env vars: ${Object.keys(this.resolvedEnvVars).join(", ")}`,
@@ -215,6 +224,9 @@ export class EmulatorServer {
 				logger.log(
 					`  Timer bindings: ${Object.keys(this.config.timer).join(", ")}`,
 				);
+			}
+			if (this.config.ai) {
+				logger.log(`  AI binding: ${this.resolvedEnvVars.PLOY_AI_URL}`);
 			}
 
 			this.setupSignalHandlers();

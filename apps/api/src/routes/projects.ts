@@ -10,6 +10,7 @@ import {
 	generateProjectDeploymentUrl,
 	generateUniqueProjectName,
 } from "@/services/deployment.js";
+import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 
 import {
 	and,
@@ -894,7 +895,9 @@ projects.openapi(createProject, async (c) => {
 		},
 	});
 
-	const projectCount = existingProjects.length;
+	const projectCount = existingProjects.filter(
+		(project) => !isDevAiSandboxProject(project),
+	).length;
 	const plan = userOrganization.organization?.plan || "free";
 	const projectLimit = PROJECT_LIMITS[plan];
 
