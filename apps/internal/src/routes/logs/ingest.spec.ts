@@ -10,7 +10,7 @@ vi.mock("@/services/deployment-resolver.js", () => ({
 vi.mock("@meetploy/cache", async (importOriginal) => {
 	const actual = await importOriginal();
 	return {
-		...actual,
+		...(actual as object),
 		publishLiveLogEntry,
 	};
 });
