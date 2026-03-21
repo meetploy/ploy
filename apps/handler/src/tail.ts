@@ -37,6 +37,13 @@ interface ExtractedLogMetadata {
 	workflowStep?: WorkflowStepLogContext;
 }
 
+interface TailLogEntry {
+	level: string;
+	message: unknown[];
+	metadata?: Record<string, unknown>;
+	timestamp: number;
+}
+
 const WORKER_LOG_PREFIX = "[__worker__]";
 
 function getHeader(
@@ -180,8 +187,8 @@ export default {
 			// Send logs to internal API
 			try {
 				// Add exceptions as error-level logs with full stack traces
-				const logs = [
-					...(event.logs ?? []),
+				const logs: TailLogEntry[] = [
+					...(event.logs ?? []).map((log) => ({ ...log })),
 					...(event.exceptions?.map((exception) => ({
 						level: "error",
 						message: exception.stack
