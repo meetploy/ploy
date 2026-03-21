@@ -151,4 +151,51 @@ describe("logs ingestion workflow metadata", () => {
 			}),
 		);
 	});
+
+	it("preserves worker log source metadata during ingestion", async () => {
+		const { logsRoutes } = await import("./ingest.js");
+
+		await logsRoutes.request("/ingest", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				url: "https://example.ploy.dev/api/test",
+				event: {
+					event: {
+						request: {
+							url: "https://example.ploy.dev/api/test",
+							method: "GET",
+							headers: {
+								"user-agent": "vitest",
+							},
+						},
+					},
+					logs: [
+						{
+							id: "log_worker_123",
+							createdAt: new Date("2026-03-20T19:00:02.000Z").toISOString(),
+							level: "debug",
+							message: ["worker debug line"],
+							metadata: {
+								source: "worker",
+							},
+							timestamp: Date.parse("2026-03-20T19:00:02.000Z"),
+						},
+					],
+				},
+			}),
+		});
+
+		expect(publishLiveLogEntry).toHaveBeenCalledWith(
+			expect.objectContaining({
+				message: { message: "worker debug line" },
+				metadata: {
+					headers: { "user-agent": "vitest" },
+					source: "worker",
+				},
+			}),
+		);
+	});
 });

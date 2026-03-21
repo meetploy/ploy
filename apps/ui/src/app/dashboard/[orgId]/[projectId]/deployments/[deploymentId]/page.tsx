@@ -696,6 +696,7 @@ export default function DeploymentDetailPage() {
 									isLoading={liveLogsLoading && !liveLogsData}
 									emptyMessage="No runtime logs yet. Logs will appear here when the deployment is accessed."
 									summaryFields={[requestUrlField]}
+									filterToWorkerLogsByDefault
 								/>
 							</LogSection>
 						)}

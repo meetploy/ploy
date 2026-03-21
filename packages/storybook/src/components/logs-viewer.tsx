@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertCircle, AlertTriangle, Bug, Info, ListTree } from "lucide-react";
-import { useMemo, useEffect, useRef, useCallback } from "react";
+import { useMemo, useEffect, useRef, useCallback, useState } from "react";
 
 import { cn, formatLogTime } from "@/lib/utils";
 
@@ -40,6 +40,11 @@ export interface UnifiedLogMessage {
 	http?: HttpLogData;
 }
 
+export interface LogMetadata {
+	source?: string;
+	[key: string]: unknown;
+}
+
 export interface LogEntry {
 	id: string;
 	createdAt?: string;
@@ -53,6 +58,8 @@ export interface LogEntry {
 	requestUrl?: string;
 	/** Trace ID for correlating live logs with request logs */
 	traceId?: string | null;
+	/** Optional metadata attached at ingestion time */
+	metadata?: LogMetadata | null;
 }
 
 /**
@@ -92,6 +99,8 @@ export interface LogsViewerProps {
 	title?: string;
 	/** Whether to show the header */
 	showHeader?: boolean;
+	/** Whether runtime logs should default to worker-originated entries only */
+	filterToWorkerLogsByDefault?: boolean;
 }
 
 // ============================================================================
@@ -409,6 +418,10 @@ const glassContainerStyles = cn(
 	"dark:shadow-[0_8px_32px_rgba(0,0,0,0.4)] shadow-[0_2px_8px_rgba(0,0,0,0.04)]",
 );
 
+function isWorkerLog(log: LogEntry): boolean {
+	return log.metadata?.source === "worker";
+}
+
 export function LogsViewer({
 	logs,
 	isLoading = false,
@@ -420,14 +433,33 @@ export function LogsViewer({
 	showWallTime = false,
 	title,
 	showHeader = true,
+	filterToWorkerLogsByDefault = false,
 }: LogsViewerProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
+	const [showAllDebugLogs, setShowAllDebugLogs] = useState(false);
+
+	const hasWorkerLogs = useMemo(() => logs.some(isWorkerLog), [logs]);
+	const hasNonWorkerLogs = useMemo(
+		() => logs.some((log) => !isWorkerLog(log)),
+		[logs],
+	);
+
+	const displayedLogs = useMemo(() => {
+		if (!filterToWorkerLogsByDefault || showAllDebugLogs || !hasWorkerLogs) {
+			return logs;
+		}
+
+		return logs.filter(isWorkerLog);
+	}, [filterToWorkerLogsByDefault, hasWorkerLogs, logs, showAllDebugLogs]);
+
+	const showDebugToggle =
+		filterToWorkerLogsByDefault && hasWorkerLogs && hasNonWorkerLogs;
 
 	useEffect(() => {
-		if (autoScroll && containerRef.current && logs.length > 0) {
+		if (autoScroll && containerRef.current && displayedLogs.length > 0) {
 			containerRef.current.scrollTop = containerRef.current.scrollHeight;
 		}
-	}, [logs, autoScroll]);
+	}, [displayedLogs, autoScroll]);
 
 	const formatTimestamp = useCallback((log: LogEntry): string => {
 		const timestamp = log.timestamp ?? log.createdAt;
@@ -545,7 +577,7 @@ export function LogsViewer({
 	);
 
 	const content = useMemo(() => {
-		if (isLoading && logs.length === 0) {
+		if (isLoading && displayedLogs.length === 0) {
 			return (
 				<div className="flex items-center justify-center h-full p-6">
 					<div className="text-sm text-gray-500 dark:text-gray-400">
@@ -555,7 +587,7 @@ export function LogsViewer({
 			);
 		}
 
-		if (logs.length === 0) {
+		if (displayedLogs.length === 0) {
 			return (
 				<div className="flex items-center justify-center h-full p-6">
 					<div className="text-sm text-gray-500 dark:text-gray-400">
@@ -565,8 +597,10 @@ export function LogsViewer({
 			);
 		}
 
-		return <div className="space-y-0.5 p-3">{logs.map(renderLogEntry)}</div>;
-	}, [isLoading, logs, emptyMessage, renderLogEntry]);
+		return (
+			<div className="space-y-0.5 p-3">{displayedLogs.map(renderLogEntry)}</div>
+		);
+	}, [isLoading, displayedLogs, emptyMessage, renderLogEntry]);
 
 	return (
 		<div className={cn(glassContainerStyles, "flex flex-col", className)}>
@@ -590,12 +624,42 @@ export function LogsViewer({
 			{/* Header */}
 			{showHeader && (
 				<div className="relative z-10 px-6 py-4 border-b dark:border-white/[0.08] border-gray-200 dark:bg-white/[0.02] bg-gray-50/50">
-					<h2 className="font-semibold text-sm tracking-wide text-gray-900 dark:text-white">
-						{title ?? "Logs"}
-						<span className="text-gray-500 dark:text-gray-500 ml-2 font-normal">
-							({logs.length})
-						</span>
-					</h2>
+					<div className="flex items-center justify-between gap-4">
+						<h2 className="font-semibold text-sm tracking-wide text-gray-900 dark:text-white">
+							{title ?? "Logs"}
+							<span className="text-gray-500 dark:text-gray-500 ml-2 font-normal">
+								({displayedLogs.length})
+							</span>
+						</h2>
+						{showDebugToggle && (
+							<label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
+								<input
+									type="checkbox"
+									checked={showAllDebugLogs}
+									onChange={(event) => {
+										setShowAllDebugLogs(event.target.checked);
+									}}
+									className="rounded"
+								/>
+								Show all debug logs
+							</label>
+						)}
+					</div>
+				</div>
+			)}
+			{!showHeader && showDebugToggle && (
+				<div className="relative z-10 px-3 pt-3">
+					<label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
+						<input
+							type="checkbox"
+							checked={showAllDebugLogs}
+							onChange={(event) => {
+								setShowAllDebugLogs(event.target.checked);
+							}}
+							className="rounded"
+						/>
+						Show all debug logs
+					</label>
 				</div>
 			)}
 

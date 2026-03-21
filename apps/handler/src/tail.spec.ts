@@ -102,4 +102,92 @@ describe("handler tail workflow log ingestion", () => {
 			},
 		});
 	});
+
+	it("marks worker-originated logs and tail exceptions as worker logs", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		const event: TraceEvent = {
+			logs: [
+				{
+					level: "debug",
+					message: ["[__worker__]", "user debug log", { value: 42 }],
+					timestamp: Date.now(),
+				},
+				{
+					level: "debug",
+					message: ["injectBindings ready"],
+					timestamp: Date.now(),
+				},
+				{
+					level: "log",
+					message: ["[__worker__]stdout line 1\n[__worker__] stdout line 2"],
+					timestamp: Date.now(),
+				},
+			],
+			exceptions: [
+				{
+					name: "Error",
+					message: "boom",
+					stack: "Error: boom\n    at worker.ts:1:1",
+					timestamp: Date.now(),
+				},
+			],
+			event: {
+				request: {
+					url: "https://example.ploy.dev/api/test",
+					method: "GET",
+					headers: {
+						"X-Trace-Id": "trace_worker_123",
+					},
+				},
+			},
+		};
+
+		await tailHandler.tail([event], {
+			internal: {
+				fetch: fetchMock,
+			},
+		});
+
+		const body = JSON.parse(
+			String((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.body),
+		) as {
+			event: {
+				logs: Array<{
+					level: string;
+					message: unknown[];
+					metadata?: {
+						source?: string;
+					};
+				}>;
+			};
+		};
+
+		expect(body.event.logs).toHaveLength(4);
+		expect(body.event.logs[0]).toMatchObject({
+			level: "debug",
+			message: ["user debug log", { value: 42 }],
+			metadata: {
+				source: "worker",
+			},
+		});
+		expect(body.event.logs[1]).toMatchObject({
+			level: "debug",
+			message: ["injectBindings ready"],
+		});
+		expect(body.event.logs[1]?.metadata).toBeUndefined();
+		expect(body.event.logs[2]).toMatchObject({
+			level: "log",
+			message: ["stdout line 1\nstdout line 2"],
+			metadata: {
+				source: "worker",
+			},
+		});
+		expect(body.event.logs[3]).toMatchObject({
+			level: "error",
+			metadata: {
+				source: "worker",
+			},
+		});
+	});
 });

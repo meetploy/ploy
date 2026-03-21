@@ -476,6 +476,7 @@ export default function OrganizationLogsPage() {
 							parseAnsi={logType === "build"}
 							summaryFields={summaryFields}
 							showWallTime={logType === "request"}
+							filterToWorkerLogsByDefault={logType === "live"}
 						/>
 					</div>
 				)}

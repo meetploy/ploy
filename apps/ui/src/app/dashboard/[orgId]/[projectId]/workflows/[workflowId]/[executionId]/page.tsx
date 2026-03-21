@@ -411,6 +411,7 @@ export default function ExecutionDetailPage() {
 						className="h-[320px]"
 						summaryFields={[requestUrlField, makeTraceIdField(() => {})]}
 						showHeader={false}
+						filterToWorkerLogsByDefault
 					/>
 				</GlassContainer>
 			</div>

@@ -32,6 +32,13 @@ interface InternalLogMetadataMarker {
 	};
 }
 
+interface ExtractedLogMetadata {
+	source?: "worker";
+	workflowStep?: WorkflowStepLogContext;
+}
+
+const WORKER_LOG_PREFIX = "[__worker__]";
+
 function getHeader(
 	headers: Record<string, string>,
 	name: string,
@@ -62,13 +69,38 @@ function resolveLogRequestUrl(
 	return null;
 }
 
-function extractInternalLogMetadata(message: unknown[]): {
+function stripWorkerPrefix(value: unknown): {
+	isWorkerLog: boolean;
+	value: unknown;
+} {
+	if (typeof value !== "string") {
+		return { isWorkerLog: false, value };
+	}
+
+	if (value === WORKER_LOG_PREFIX) {
+		return {
+			isWorkerLog: true,
+			value: "",
+		};
+	}
+
+	const strippedValue = value.replace(/^\[__worker__\]\s?/gm, "");
+	return {
+		isWorkerLog: strippedValue !== value,
+		value: strippedValue,
+	};
+}
+
+function extractLogMetadata(message: unknown[]): {
 	message: unknown[];
-	workflowStep: WorkflowStepLogContext | null;
+	metadata: ExtractedLogMetadata | null;
 } {
 	if (message.length === 0) {
-		return { message, workflowStep: null };
+		return { message, metadata: null };
 	}
+
+	let trimmedMessage = message;
+	let workflowStep: WorkflowStepLogContext | undefined;
 
 	const lastEntry = message.at(-1);
 	if (
@@ -76,14 +108,40 @@ function extractInternalLogMetadata(message: unknown[]): {
 		lastEntry === null ||
 		!("__ployInternalLogMeta" in (lastEntry as InternalLogMetadataMarker))
 	) {
-		return { message, workflowStep: null };
+		trimmedMessage = message;
+	} else {
+		const internalMetadata = (lastEntry as InternalLogMetadataMarker)
+			.__ployInternalLogMeta;
+		workflowStep = internalMetadata?.workflowStep ?? undefined;
+		trimmedMessage = message.slice(0, -1);
 	}
 
-	const internalMetadata = (lastEntry as InternalLogMetadataMarker)
-		.__ployInternalLogMeta;
+	let isWorkerLog = false;
+	let normalizedMessage = trimmedMessage;
+
+	const firstEntry = trimmedMessage[0];
+	if (firstEntry === WORKER_LOG_PREFIX) {
+		isWorkerLog = true;
+		normalizedMessage = trimmedMessage.slice(1);
+	} else if (firstEntry !== undefined) {
+		const strippedFirstEntry = stripWorkerPrefix(firstEntry);
+		if (strippedFirstEntry.isWorkerLog) {
+			isWorkerLog = true;
+			normalizedMessage = [
+				strippedFirstEntry.value,
+				...trimmedMessage.slice(1),
+			].filter((entry) => entry !== "");
+		}
+	}
+
+	const metadata: ExtractedLogMetadata = {
+		...(isWorkerLog ? { source: "worker" as const } : {}),
+		...(workflowStep ? { workflowStep } : {}),
+	};
+
 	return {
-		message: message.slice(0, -1),
-		workflowStep: internalMetadata?.workflowStep ?? null,
+		message: normalizedMessage,
+		metadata: Object.keys(metadata).length > 0 ? metadata : null,
 	};
 }
 
@@ -129,6 +187,9 @@ export default {
 						message: exception.stack
 							? [exception.name, exception.message, exception.stack]
 							: [exception.name, exception.message],
+						metadata: {
+							source: "worker" as const,
+						},
 						timestamp: exception.timestamp,
 					})) ?? []),
 				];
@@ -137,15 +198,20 @@ export default {
 				// to ensure accurate timing regardless of network delays
 				const now = new Date().toISOString();
 				const logsWithIds = logs.map((log) => {
-					const extractedMetadata = extractInternalLogMetadata(log.message);
+					const extractedMetadata = extractLogMetadata(log.message);
+					const metadata = {
+						...(typeof log.metadata === "object" && log.metadata !== null
+							? log.metadata
+							: {}),
+						...(extractedMetadata.metadata ?? {}),
+					};
+
 					return {
 						...log,
 						id: id(),
 						createdAt: now,
 						message: extractedMetadata.message,
-						metadata: extractedMetadata.workflowStep
-							? { workflowStep: extractedMetadata.workflowStep }
-							: undefined,
+						metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
 					};
 				});
 

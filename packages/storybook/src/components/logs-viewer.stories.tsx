@@ -33,6 +33,11 @@ const meta: Meta<typeof LogsViewer> = {
 			control: "boolean",
 			description: "Whether to show the header with title and count",
 		},
+		filterToWorkerLogsByDefault: {
+			control: "boolean",
+			description:
+				"Whether runtime logs default to worker-originated entries only",
+		},
 	},
 };
 
@@ -84,6 +89,7 @@ const liveLogs: LogEntry[] = [
 		level: "info",
 		requestUrl: "/api/users",
 		message: { message: "Fetching user data" },
+		metadata: { source: "worker" },
 	},
 	{
 		id: "2",
@@ -91,20 +97,30 @@ const liveLogs: LogEntry[] = [
 		level: "log",
 		requestUrl: "/api/users",
 		message: { payload: { userId: 123, action: "login" } },
+		metadata: { source: "worker" },
 	},
 	{
 		id: "3",
 		timestamp: new Date().toISOString(),
-		level: "error",
+		level: "debug",
 		requestUrl: "/api/posts",
-		message: { message: "Database connection failed" },
+		message: { message: "injectBindings ready" },
 	},
 	{
 		id: "4",
 		timestamp: new Date().toISOString(),
+		level: "error",
+		requestUrl: "/api/posts",
+		message: { message: "Database connection failed" },
+		metadata: { source: "worker" },
+	},
+	{
+		id: "5",
+		timestamp: new Date().toISOString(),
 		level: "warn",
 		requestUrl: "/api/health",
 		message: { message: "High memory usage detected" },
+		metadata: { source: "worker" },
 	},
 ];
 
@@ -185,6 +201,7 @@ for (let i = 91; i <= 100; i++) {
 		level: "info",
 		requestUrl: "http://testdb-370.ploy.io...",
 		message: { message: `Batch ${String(i)}: executing 10 statements...` },
+		metadata: { source: "worker" },
 	});
 	runtimeLogs.push({
 		id: `log-${String(i)}-2`,
@@ -192,6 +209,7 @@ for (let i = 91; i <= 100; i++) {
 		level: "info",
 		requestUrl: "http://testdb-370.ploy.io...",
 		message: { message: `Batch ${String(i)}: got 0 results` },
+		metadata: { source: "worker" },
 	});
 	runtimeLogs.push({
 		id: `log-${String(i)}-3`,
@@ -201,8 +219,16 @@ for (let i = 91; i <= 100; i++) {
 		message: {
 			message: `Batch ${String(i)}: db.batch returned empty or null results`,
 		},
+		metadata: { source: "worker" },
 	});
 }
+runtimeLogs.unshift({
+	id: "log-wrapper-debug",
+	timestamp: new Date().toISOString(),
+	level: "debug",
+	requestUrl: "http://testdb-370.ploy.io...",
+	message: { message: "injectBindings ready" },
+});
 runtimeLogs.push({
 	id: "log-final",
 	timestamp: new Date().toISOString(),
@@ -211,6 +237,7 @@ runtimeLogs.push({
 	message: {
 		message: "Bulk insert complete: expected 1000, actually wrote 0 rows",
 	},
+	metadata: { source: "worker" },
 });
 
 export const BuildLogs: Story = {
@@ -231,6 +258,7 @@ export const LiveLogs: Story = {
 		emptyMessage: "No runtime logs yet",
 		title: "Runtime Logs",
 		className: "h-[350px]",
+		filterToWorkerLogsByDefault: true,
 	},
 };
 
@@ -252,6 +280,7 @@ export const RuntimeLogsScrollable: Story = {
 		emptyMessage: "No runtime logs yet",
 		title: "Runtime Logs",
 		className: "h-[500px]",
+		filterToWorkerLogsByDefault: true,
 	},
 };
 
@@ -279,6 +308,7 @@ export const NoHeader: Story = {
 		summaryFields: [requestUrlField],
 		showHeader: false,
 		className: "h-[300px]",
+		filterToWorkerLogsByDefault: true,
 	},
 };
 
@@ -292,6 +322,7 @@ export const LightAndDark: Story = {
 					summaryFields={[requestUrlField]}
 					title="Runtime Logs"
 					className="h-[400px]"
+					filterToWorkerLogsByDefault
 				/>
 			</div>
 			<div className="flex-1 dark p-6 rounded-xl bg-[#0a0a0a]">
@@ -301,6 +332,7 @@ export const LightAndDark: Story = {
 					summaryFields={[requestUrlField]}
 					title="Runtime Logs"
 					className="h-[400px]"
+					filterToWorkerLogsByDefault
 				/>
 			</div>
 		</div>

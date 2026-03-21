@@ -389,6 +389,7 @@ export default function LogsPage() {
 					parseAnsi={logType === "build"}
 					summaryFields={summaryFields}
 					showWallTime={logType === "request"}
+					filterToWorkerLogsByDefault={logType === "live"}
 				/>
 			</div>
 		</div>
