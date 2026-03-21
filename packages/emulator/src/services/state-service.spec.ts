@@ -143,5 +143,26 @@ describe("state service Cloudflare KV compatibility", () => {
 
 		expect(secondBody.keys.map((key) => key.name)).toEqual(["gamma"]);
 		expect(secondBody.list_complete).toBe(true);
+		expect("cursor" in secondBody).toBe(false);
+	});
+
+	test("treats prefix literally instead of as a LIKE wildcard pattern", async () => {
+		for (const key of ["user_1%a", "userX1Za", "user_1%b"]) {
+			await post(app, "/state/set", {
+				stateName: "kv",
+				key,
+				value: key,
+			});
+		}
+
+		const response = await post(app, "/state/list", {
+			stateName: "kv",
+			prefix: "user_1%",
+		});
+		const body = (await response.json()) as {
+			keys: Array<{ name: string }>;
+		};
+
+		expect(body.keys.map((key) => key.name)).toEqual(["user_1%a", "user_1%b"]);
 	});
 });

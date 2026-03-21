@@ -386,11 +386,18 @@ function createDevState(stateName: string, apiUrl: string): StateBinding {
 				stateName,
 				...options,
 			});
-			return (await response.json()) as {
+			const raw = (await response.json()) as {
 				keys: Array<{ name: string; expiration?: number; metadata?: unknown }>;
 				list_complete: boolean;
-				cursor?: string;
+				cursor?: string | null;
 			};
+
+			const normalizedCursor =
+				!raw.cursor || raw.list_complete ? undefined : raw.cursor;
+
+			return normalizedCursor
+				? { ...raw, cursor: normalizedCursor }
+				: { keys: raw.keys, list_complete: raw.list_complete };
 		},
 		async update(key: string, update: StateUpdateDoc): Promise<void> {
 			await requestState("update", apiUrl, {

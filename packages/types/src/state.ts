@@ -133,8 +133,9 @@ export interface KVNamespace<Metadata = unknown> {
 }
 
 /**
- * State binding interface for get/set/delete operations.
- * Values are strings. No expiry — values persist until explicitly deleted.
+ * State binding interface for durable key-value storage.
+ * Extends the Cloudflare Workers KV surface with Ploy's `set()` and `update()`
+ * helpers for string writes and JSON patch-style updates.
  */
 export interface StateBinding<Metadata = unknown>
 	extends KVNamespace<Metadata> {

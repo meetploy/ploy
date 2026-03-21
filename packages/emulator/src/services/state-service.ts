@@ -20,6 +20,13 @@ function getNowInSeconds(): number {
 	return Math.floor(Date.now() / 1000);
 }
 
+function escapeLikePattern(value: string): string {
+	return value
+		.replaceAll("\\", "\\\\")
+		.replaceAll("%", "\\%")
+		.replaceAll("_", "\\_");
+}
+
 /**
  * Convert a dot-notation field path to a SQLite JSON path.
  * e.g. "name" → "$.name", "queue.0.text" → "$.queue[0].text"
@@ -198,13 +205,14 @@ export function createStateHandlers(db: SqliteDatabase) {
 		const { stateName, prefix = "", limit = 1000, cursor } = body;
 		const now = getNowInSeconds();
 		const safeLimit = Math.max(1, Math.min(limit, 1000));
+		const escapedPrefix = `${escapeLikePattern(prefix)}%`;
 
 		const rows = db
 			.prepare(
 				`SELECT key, metadata, expiration
 				 FROM state_entries
 				 WHERE state_name = ?
-				   AND key LIKE ? || '%'
+				   AND key LIKE ? ESCAPE '\\'
 				   AND (? IS NULL OR key > ?)
 				   AND (expiration IS NULL OR expiration > ?)
 				 ORDER BY key ASC
@@ -212,7 +220,7 @@ export function createStateHandlers(db: SqliteDatabase) {
 			)
 			.all(
 				stateName,
-				prefix,
+				escapedPrefix,
 				cursor ?? null,
 				cursor ?? null,
 				now,
@@ -226,15 +234,17 @@ export function createStateHandlers(db: SqliteDatabase) {
 		const hasMore = rows.length > safeLimit;
 		const visibleRows = hasMore ? rows.slice(0, safeLimit) : rows;
 
-		return c.json({
+		const response = {
 			keys: visibleRows.map((row) => ({
 				name: row.key,
 				expiration: row.expiration ?? undefined,
 				metadata: row.metadata ? JSON.parse(row.metadata) : undefined,
 			})),
 			list_complete: !hasMore,
-			cursor: hasMore ? (visibleRows.at(-1)?.key ?? "") : "",
-		});
+		};
+
+		const nextCursor = hasMore ? visibleRows.at(-1)?.key : undefined;
+		return c.json(nextCursor ? { ...response, cursor: nextCursor } : response);
 	};
 
 	const getWithMetadataHandler = async (c: Context) => {

@@ -167,8 +167,9 @@ export default {
 Ploy workers run on `workerd`, and Ploy's storage bindings now follow the
 Cloudflare shapes for the most common migration targets:
 
-- `db` bindings generate `D1Database` types and support `prepare`, `batch`,
-  `exec`, and `withSession`.
+- `db` bindings generate `Database` types, which stay compatible with the
+  Cloudflare `D1Database` API and support `prepare`, `batch`, `exec`, and
+  `withSession`.
 - `state` bindings keep the same Ploy names but expose the Cloudflare KV API
   (`get`, `put`, `delete`, `getWithMetadata`, `list`) in addition to Ploy's
   `set()` and `update()`.
