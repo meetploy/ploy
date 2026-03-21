@@ -631,8 +631,11 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			try {
 				ployConfig = readPloyConfig(projectDir, configPath);
 			} catch {
-				if (config?.bindings?.db) {
-					ployConfig = { db: config.bindings.db };
+				if (config?.bindings?.db || config?.bindings?.state) {
+					ployConfig = {
+						db: config.bindings.db,
+						state: config.bindings.state,
+					};
 				} else {
 					return;
 				}
@@ -641,14 +644,24 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			if (config?.bindings?.db) {
 				ployConfig = { ...ployConfig, db: config.bindings.db };
 			}
+			if (config?.bindings?.state) {
+				ployConfig = { ...ployConfig, state: config.bindings.state };
+			}
 
 			const hasDbBindings =
 				ployConfig.db && Object.keys(ployConfig.db).length > 0;
+			const hasStateBindings =
+				ployConfig.state && Object.keys(ployConfig.state).length > 0;
 			const hasAuthConfig = !!ployConfig.auth;
 			const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 			const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
 
-			if (!hasDbBindings && !hasAuthConfig && !hasAiConfig) {
+			if (
+				!hasDbBindings &&
+				!hasStateBindings &&
+				!hasAuthConfig &&
+				!hasAiConfig
+			) {
 				return;
 			}
 
@@ -657,6 +670,13 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			if (hasDbBindings && ployConfig.db) {
 				for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
 					env[bindingName] = createDevDB(String(databaseId), cliMockServerUrl);
+				}
+			}
+			if (hasStateBindings && ployConfig.state) {
+				for (const [bindingName, stateName] of Object.entries(
+					ployConfig.state,
+				)) {
+					env[bindingName] = createDevState(stateName, cliMockServerUrl);
 				}
 			}
 
@@ -736,7 +756,6 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
 		const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
 
-		if (!hasDbBindings && !hasAuthConfig && !hasAiConfig) {
 		if (!hasDbBindings && !hasStateBindings && !hasAuthConfig && !hasAiConfig) {
 			return;
 		}
