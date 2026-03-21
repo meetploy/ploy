@@ -1,6 +1,6 @@
 {
-  "id": "fab3ebe7-37f2-4e09-a44e-313cf5ac0b88",
-  "prevId": "a106a076-111c-4b67-8d2b-44487e359779",
+  "id": "28a47784-df1e-49d5-b333-05ad5c0d2d84",
+  "prevId": "fab3ebe7-37f2-4e09-a44e-313cf5ac0b88",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -7384,6 +7384,12 @@
         },
         "deployment_host": {
           "name": "deployment_host",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "trace_id": {
+          "name": "trace_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
