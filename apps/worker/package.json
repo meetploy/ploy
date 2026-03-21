@@ -24,6 +24,7 @@
 	},
 	"dependencies": {
 		"@meetploy/cache": "workspace:*",
+		"@meetploy/clickhouse": "workspace:*",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",

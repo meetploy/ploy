@@ -2,8 +2,10 @@ import { Decimal } from "decimal.js";
 import { and, eq, ne } from "drizzle-orm";
 import { Hono } from "hono";
 
+import { insertWorkflowUsageEvent } from "@meetploy/clickhouse";
 import {
 	db,
+	deductOrganizationCredits,
 	tables,
 	WorkflowExecutionStatus,
 	WorkflowStepExecutionStatus,
@@ -166,14 +168,17 @@ async function logWorkflowUsage(
 ): Promise<void> {
 	try {
 		const price = calculateWorkflowPrice(executionCount);
-		await db.insert(tables.workflowUsageLog).values({
+		await insertWorkflowUsageEvent({
+			id: crypto.randomUUID(),
 			organizationId,
 			workflowId,
 			executionCount,
 			stepCount,
-			price,
+			price: new Decimal(price).toNumber(),
 			metadata,
+			createdAt: new Date().toISOString(),
 		});
+		await deductOrganizationCredits(organizationId, price);
 	} catch (error) {
 		logger.warn("Failed to log workflow usage", {
 			organizationId,

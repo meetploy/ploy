@@ -1,17 +1,17 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { Decimal } from "decimal.js";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { resolveDeployment } from "@/services/deployment-resolver.js";
 
-import { publishLiveLogEntry } from "@meetploy/cache";
-import { LiveLogLevel } from "@meetploy/db";
+import { insertLiveLog } from "@meetploy/clickhouse";
+import { db, deductOrganizationCredits, LiveLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { formatToUnifiedLog } from "@meetploy/shared";
 
-import type { QueuedLiveLogEntry } from "@meetploy/cache";
-
 export const logsRoutes = new OpenAPIHono();
+const LIVE_LOG_BASE_PRICE = new Decimal("0.00005");
 
 const traceEventSchema = z.object({
 	logs: z
@@ -173,6 +173,23 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 			url: string,
 		) => Promise<{ deploymentId: string }>;
 		const { deploymentId } = await typedResolveDeployment(host);
+		const deployment = await db.query.deployment.findFirst({
+			where: { id: deploymentId },
+			with: {
+				project: {
+					columns: {
+						id: true,
+						organizationId: true,
+					},
+				},
+			},
+		});
+
+		if (!deployment?.project) {
+			throw new HTTPException(404, {
+				message: "Deployment project not found",
+			});
+		}
 
 		// Extract user-agent from request headers
 		const userAgent =
@@ -201,21 +218,27 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 			// Use pre-generated id and createdAt from handler to ensure accurate timing
 			for (const log of event.logs) {
 				const combinedMetadata = mergeLogMetadata(metadata, log.metadata);
-				const entry: QueuedLiveLogEntry = {
+				await insertLiveLog({
 					id: log.id,
 					createdAt: log.createdAt,
 					deploymentId,
+					projectId: deployment.project.id,
+					organizationId: deployment.project.organizationId,
 					requestUrl: url,
 					level: levelMap[log.level] ?? LiveLogLevel.LOG,
+					kind: null,
 					message: formatToUnifiedLog(log.message),
 					metadata: combinedMetadata,
 					timestamp: log.timestamp
 						? new Date(log.timestamp).toISOString()
 						: log.createdAt,
-					traceId,
-				};
-				// Fire-and-forget: don't await to avoid blocking the response
-				void publishLiveLogEntry(entry);
+					traceId: traceId ?? null,
+					price: LIVE_LOG_BASE_PRICE.toNumber(),
+				});
+				await deductOrganizationCredits(
+					deployment.project.organizationId,
+					LIVE_LOG_BASE_PRICE.toString(),
+				);
 			}
 		}
 

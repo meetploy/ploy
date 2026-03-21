@@ -1,16 +1,22 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { Decimal } from "decimal.js";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { resolveDeployment } from "@/services/deployment-resolver.js";
 import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
 
-import { publishRequestLogEntry } from "@meetploy/cache";
+import { insertRequestLog } from "@meetploy/clickhouse";
+import { db, deductOrganizationCredits } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-import type { QueuedRequestLogEntry } from "@meetploy/cache";
-
 export const requestsRoutes = new OpenAPIHono();
+const REQUEST_LOG_BASE_PRICE = new Decimal("0.0001");
+const REQUEST_LOG_CPU_RATE = new Decimal("0.00001");
+
+function calculateRequestLogCost(cpuTimeMs: number): Decimal {
+	return REQUEST_LOG_BASE_PRICE.plus(REQUEST_LOG_CPU_RATE.mul(cpuTimeMs));
+}
 
 const ingestRoute = createRoute({
 	method: "post",
@@ -78,6 +84,23 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			url: string,
 		) => Promise<{ deploymentId: string }>;
 		const { deploymentId } = await typedResolveDeployment(host);
+		const deployment = await db.query.deployment.findFirst({
+			where: { id: deploymentId },
+			with: {
+				project: {
+					columns: {
+						id: true,
+						organizationId: true,
+					},
+				},
+			},
+		});
+
+		if (!deployment?.project) {
+			throw new HTTPException(404, {
+				message: "Deployment project not found",
+			});
+		}
 
 		// Extract path from URL
 		const parsedUrl = new URL(payload.url);
@@ -99,30 +122,38 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 
 		// Publish request log to Redis stream for async processing
 		// Use pre-generated id and createdAt from handler to ensure accurate timing
-		const entry: QueuedRequestLogEntry = {
+		const price = calculateRequestLogCost(payload.cpuTime ?? 0);
+
+		await insertRequestLog({
 			id: payload.id,
 			createdAt: payload.createdAt,
 			deploymentId,
+			projectId: deployment.project.id,
+			organizationId: deployment.project.organizationId,
 			method: payload.method,
 			path,
 			url: payload.url,
 			headers: payload.headers ?? {},
-			statusCode: payload.statusCode,
-			clientIp: payload.clientIp,
-			wallTime: payload.wallTime,
-			cpuTime: payload.cpuTime,
-			outcome: payload.outcome,
+			statusCode: payload.statusCode ?? null,
+			clientIp: payload.clientIp ?? null,
+			wallTime: payload.wallTime ?? null,
+			cpuTime: payload.cpuTime ?? null,
+			outcome: payload.outcome ?? null,
 			timestamp: payload.eventTimestamp
 				? new Date(payload.eventTimestamp).toISOString()
 				: payload.createdAt,
-			// Analytics fields
-			responseContentType,
-			origin: payload.origin,
-			visitorHash,
-			traceId: payload.traceId,
-		};
-		// Fire-and-forget: don't await to avoid blocking the response
-		void publishRequestLogEntry(entry);
+			responseContentType: responseContentType ?? null,
+			origin: payload.origin ?? null,
+			requestSize: null,
+			responseSize: null,
+			visitorHash: visitorHash ?? null,
+			traceId: payload.traceId ?? null,
+			price: new Decimal(price).toNumber(),
+		});
+		await deductOrganizationCredits(
+			deployment.project.organizationId,
+			price.toString(),
+		);
 
 		return c.json({ success: true });
 	} catch (error) {

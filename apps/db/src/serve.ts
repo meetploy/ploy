@@ -7,7 +7,8 @@ import Database from "better-sqlite3";
 import { Decimal } from "decimal.js";
 import { Hono } from "hono";
 
-import { publishDbUsageLogEntry } from "@meetploy/cache";
+import { insertDbUsageEvent } from "@meetploy/clickhouse";
+import { deductOrganizationCredits } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 // DB pricing constants (inline to avoid circular deps with worker)
@@ -73,22 +74,47 @@ function enqueueDBUsage(
 		const normalizedQuery = normalizeQuery(queryInsights.query);
 		enhancedMetadata.queryHash = hashQuery(normalizedQuery);
 		enhancedMetadata.queryText = normalizedQuery;
+		enhancedMetadata.queryType = getQueryType(queryInsights.query);
 		enhancedMetadata.durationMs = queryInsights.durationMs;
 		if (queryInsights.queryPlan) {
 			enhancedMetadata.queryPlan = queryInsights.queryPlan;
 		}
 	}
 
-	void publishDbUsageLogEntry({
-		id: randomUUID(),
-		createdAt: new Date().toISOString(),
-		organizationId,
-		databaseId,
-		rowsRead,
-		rowsWritten,
-		price,
-		metadata: enhancedMetadata,
-	}).catch((error: unknown) => {
+	void (async () => {
+		const numericPrice = new Decimal(price).toNumber();
+		await insertDbUsageEvent({
+			id: randomUUID(),
+			createdAt: new Date().toISOString(),
+			organizationId,
+			databaseId,
+			rowsRead,
+			rowsWritten,
+			price: numericPrice,
+			metadata: enhancedMetadata,
+			queryHash:
+				typeof enhancedMetadata.queryHash === "string"
+					? enhancedMetadata.queryHash
+					: null,
+			queryText:
+				typeof enhancedMetadata.queryText === "string"
+					? enhancedMetadata.queryText
+					: null,
+			queryType:
+				typeof enhancedMetadata.queryType === "string"
+					? enhancedMetadata.queryType
+					: null,
+			queryPlan:
+				typeof enhancedMetadata.queryPlan === "string"
+					? enhancedMetadata.queryPlan
+					: null,
+			durationMs:
+				typeof enhancedMetadata.durationMs === "number"
+					? enhancedMetadata.durationMs
+					: null,
+		});
+		await deductOrganizationCredits(organizationId, price);
+	})().catch((error: unknown) => {
 		logger.warn("Failed to enqueue DB usage log entry", {
 			organizationId,
 			databaseId,

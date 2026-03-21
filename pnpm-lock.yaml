@@ -143,6 +143,9 @@ importers:
       '@meetploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
+      '@meetploy/clickhouse':
+        specifier: workspace:*
+        version: link:../../packages/clickhouse
       '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -188,6 +191,9 @@ importers:
       better-auth:
         specifier: 'catalog:'
         version: 1.2.7
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
       dotenv:
         specifier: 16.5.0
         version: 16.5.0
@@ -255,6 +261,9 @@ importers:
       '@hono/node-server':
         specifier: ^1.14.4
         version: 1.19.0(hono@4.9.7)
+      '@meetploy/clickhouse':
+        specifier: workspace:*
+        version: link:../../packages/clickhouse
       '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -289,6 +298,9 @@ importers:
       '@meetploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
+      '@meetploy/clickhouse':
+        specifier: workspace:*
+        version: link:../../packages/clickhouse
       '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -319,6 +331,12 @@ importers:
       '@meetploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
+      '@meetploy/clickhouse':
+        specifier: workspace:*
+        version: link:../../packages/clickhouse
+      '@meetploy/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@meetploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
@@ -479,6 +497,9 @@ importers:
       '@meetploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
+      '@meetploy/clickhouse':
+        specifier: workspace:*
+        version: link:../../packages/clickhouse
       '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -500,6 +521,9 @@ importers:
       '@steebchen/id':
         specifier: 1.5.0
         version: 1.5.0
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
       dotenv:
         specifier: 16.5.0
         version: 16.5.0
@@ -729,6 +753,9 @@ importers:
       '@meetploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
+      '@meetploy/clickhouse':
+        specifier: workspace:*
+        version: link:../../packages/clickhouse
       '@meetploy/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -1379,6 +1406,15 @@ importers:
         specifier: ^8.0.0
         version: 8.5.1(@microsoft/api-extractor@7.55.2(@types/node@24.3.3))(jiti@2.6.1)(postcss@8.5.6)(tsx@4.20.6)(typescript@5.9.2)(yaml@2.8.1)
 
+  packages/clickhouse:
+    dependencies:
+      '@clickhouse/client':
+        specifier: ^1.12.1
+        version: 1.18.2
+      '@meetploy/logger':
+        specifier: workspace:*
+        version: link:../logger
+
   packages/db:
     dependencies:
       '@meetploy/cache':
@@ -1393,6 +1429,9 @@ importers:
       '@steebchen/id':
         specifier: 1.5.0
         version: 1.5.0
+      decimal.js:
+        specifier: ^10.5.0
+        version: 10.6.0
       drizzle-orm:
         specifier: 1.0.0-beta.1-57a367f
         version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@12.6.2)(gel@2.1.0)(pg@8.16.3)
@@ -1558,6 +1597,9 @@ importers:
 
   packages/mcp:
     dependencies:
+      '@meetploy/clickhouse':
+        specifier: workspace:*
+        version: link:../clickhouse
       '@meetploy/db':
         specifier: workspace:*
         version: link:../db
@@ -2475,6 +2517,13 @@ packages:
 
   '@cfworker/json-schema@4.1.1':
     resolution: {integrity: sha512-gAmrUZSGtKc3AiBL71iNWxDsyUC5uMaKKGdvzYsBoTW/xi42JQHl7eKV2OYzCUqvc+D2RCcf7EXY2iCyFIk6og==}
+
+  '@clickhouse/client-common@1.18.2':
+    resolution: {integrity: sha512-J0SG6q9V31ydxonglpj9xhNRsUxCsF71iEZ784yldqMYwsHixj/9xHFDgBDX3DuMiDx/kPDfXnf+pimp08wIBA==}
+
+  '@clickhouse/client@1.18.2':
+    resolution: {integrity: sha512-fuquQswRSHWM6D079ZeuGqkMOsqtcUPL06UdTnowmoeeYjVrqisfVmvnw8pc3OeKS4kVb91oygb/MfLDiMs0TQ==}
+    engines: {node: '>=16'}
 
   '@cloudflare/kv-asset-handler@0.4.1':
     resolution: {integrity: sha512-Nu8ahitGFFJztxUml9oD/DLb7Z28C8cd8F46IVQ7y5Btz575pvMY8AqZsXkX7Gds29eCKdMgIHjIvzskHgPSFg==}
@@ -16221,6 +16270,12 @@ snapshots:
   '@better-fetch/fetch@1.1.18': {}
 
   '@cfworker/json-schema@4.1.1': {}
+
+  '@clickhouse/client-common@1.18.2': {}
+
+  '@clickhouse/client@1.18.2':
+    dependencies:
+      '@clickhouse/client-common': 1.18.2
 
   '@cloudflare/kv-asset-handler@0.4.1':
     dependencies:

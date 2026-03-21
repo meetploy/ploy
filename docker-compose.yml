@@ -1,6 +1,15 @@
 name: ploy
 
 services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.3
+    restart: always
+    ports:
+      - "8123:8123"
+      - "9009:9000"
+    environment:
+      CLICKHOUSE_DB: default
+
   postgres:
     command: postgres -c log_statement=all
     image: postgres:17-alpine

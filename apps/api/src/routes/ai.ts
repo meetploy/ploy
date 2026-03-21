@@ -1,13 +1,15 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { Decimal } from "decimal.js";
 import { HTTPException } from "hono/http-exception";
 
+import { insertLiveLog } from "@meetploy/clickhouse";
 import {
 	db,
+	deductOrganizationCredits,
 	LiveLogKind,
 	LiveLogLevel,
 	OrganizationPlan,
 	ProjectStatus,
-	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { verifyAIToken } from "@meetploy/shared";
@@ -15,6 +17,7 @@ import { verifyAIToken } from "@meetploy/shared";
 import type { ServerTypes } from "@/vars.js";
 
 export const aiRoutes = new OpenAPIHono<ServerTypes>();
+const LIVE_LOG_BASE_PRICE = new Decimal("0.00005");
 
 const LLM_GATEWAY_BASE_URL =
 	process.env.LLM_GATEWAY_BASE_URL ?? "https://api.llmgateway.io";
@@ -92,8 +95,13 @@ async function createAILog(
 		const aiCost = usage?.cost_usd_total as number | undefined;
 		const { choices: _choices, ...responseMetadata } = responseData;
 
-		await db.insert(tables.liveLog).values({
+		const totalPrice = LIVE_LOG_BASE_PRICE.plus(new Decimal(aiCost ?? 0));
+		await insertLiveLog({
+			id: crypto.randomUUID(),
+			createdAt: new Date().toISOString(),
 			deploymentId: payload.deploymentId,
+			projectId: project.id,
+			organizationId: project.organizationId,
 			requestUrl,
 			level: LiveLogLevel.INFO,
 			kind: LiveLogKind.AI,
@@ -109,8 +117,14 @@ async function createAILog(
 				hasUsageData: aiCost !== undefined,
 				response: responseMetadata,
 			},
-			price: aiCost !== undefined ? String(aiCost) : null,
+			price: totalPrice.toNumber(),
+			traceId: null,
+			timestamp: new Date().toISOString(),
 		});
+		await deductOrganizationCredits(
+			project.organizationId,
+			totalPrice.toString(),
+		);
 	} catch (error) {
 		logger.warn("Failed to create AI live log", {
 			deploymentId: payload.deploymentId,

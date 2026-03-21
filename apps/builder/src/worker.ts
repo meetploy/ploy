@@ -1,4 +1,5 @@
 import { closeRedisClient } from "@meetploy/cache";
+import { closeClickHouse } from "@meetploy/clickhouse";
 import { closeDatabase, db, DeploymentStatus, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
@@ -10,10 +11,6 @@ import {
 } from "./services/lock-manager.js";
 import { checkDeploymentTimeouts } from "./services/timeout-manager.js";
 import { killAllActiveProcesses } from "./utils/exec-stream.js";
-import {
-	startLogQueueProcessor,
-	stopLogQueueProcessor,
-} from "./utils/log-queue-processor.js";
 
 // Re-export functions needed by other modules
 export {
@@ -139,8 +136,6 @@ export async function startWorker() {
 
 	logger.info("Timeout checker started");
 
-	await startLogQueueProcessor();
-
 	while (!shouldStop) {
 		try {
 			await processPendingDeployments(deploymentSemaphore);
@@ -221,19 +216,9 @@ export async function stopWorker(): Promise<void> {
 	// Reset semaphore
 	deploymentSemaphore = null;
 
-	// Stop log queue processor and flush remaining logs
-	try {
-		await stopLogQueueProcessor();
-	} catch (error) {
-		logger.error(
-			"Error stopping log queue processor",
-			error instanceof Error ? error : new Error(String(error)),
-		);
-	}
-
 	// Close database and Redis connections
 	try {
-		await Promise.all([closeDatabase(), closeRedisClient()]);
+		await Promise.all([closeDatabase(), closeRedisClient(), closeClickHouse()]);
 		logger.info("All connections closed successfully");
 	} catch (error) {
 		logger.error(

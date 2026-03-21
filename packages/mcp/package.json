@@ -22,6 +22,7 @@
 		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
+		"@meetploy/clickhouse": "workspace:*",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",

@@ -12,6 +12,7 @@
 	"dependencies": {
 		"@aws-sdk/client-s3": "^3.899.0",
 		"@hono/node-server": "^1.14.4",
+		"@meetploy/clickhouse": "workspace:*",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",

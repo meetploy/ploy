@@ -5,7 +5,8 @@ import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 
-import { db, InternalUsageKind, tables } from "@meetploy/db";
+import { insertInternalUsageEvent } from "@meetploy/clickhouse";
+import { db, InternalUsageKind } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	createMcpTools,
@@ -279,7 +280,8 @@ agent.openapi(chatRoute, async (c) => {
 
 		// Log AI usage for billing
 		try {
-			await db.insert(tables.internalUsageLog).values({
+			await insertInternalUsageEvent({
+				id: crypto.randomUUID(),
 				organizationId,
 				projectId: null,
 				userId: user.id,
@@ -291,6 +293,7 @@ agent.openapi(chatRoute, async (c) => {
 					toolCallCount: toolCallResults.length,
 					toolsUsed: toolCallResults.map((tc) => tc.name),
 				},
+				createdAt: new Date().toISOString(),
 			});
 		} catch (logError) {
 			logger.warn("Failed to log AI agent usage", {
@@ -451,7 +454,8 @@ agent.openapi(streamChatRoute, async (c) => {
 
 			// Log AI usage for billing
 			try {
-				await db.insert(tables.internalUsageLog).values({
+				await insertInternalUsageEvent({
+					id: crypto.randomUUID(),
 					organizationId,
 					projectId: null,
 					userId: user.id,
@@ -463,6 +467,7 @@ agent.openapi(streamChatRoute, async (c) => {
 						toolCallCount: toolCallResults.length,
 						toolsUsed: toolCallResults.map((tc) => tc.name),
 					},
+					createdAt: new Date().toISOString(),
 				});
 			} catch (logError) {
 				logger.warn("Failed to log AI agent usage (streaming)", {

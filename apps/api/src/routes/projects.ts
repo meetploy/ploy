@@ -13,18 +13,17 @@ import {
 import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 
 import {
-	and,
-	asc,
+	getBuildLogs,
+	getLiveLogs,
+	getRequestLogs,
+} from "@meetploy/clickhouse";
+import {
 	db,
 	DeploymentStatus,
-	desc,
 	eq,
 	getGitHubToken,
-	gte,
-	inArray,
 	OrganizationStatus,
 	ProjectStatus,
-	sql,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -35,12 +34,7 @@ import {
 } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
-import type {
-	ProjectKind,
-	ProjectVisibility,
-	BuildLogLevel,
-	LiveLogLevel,
-} from "@meetploy/db";
+import type { ProjectKind, ProjectVisibility } from "@meetploy/db";
 
 export const projects = new OpenAPIHono<ServerTypes>();
 
@@ -1769,53 +1763,29 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
-	const conditions = [];
-	if (targetDeploymentId) {
-		conditions.push(eq(tables.liveLog.deploymentId, targetDeploymentId));
-	} else {
-		conditions.push(inArray(tables.liveLog.deploymentId, deploymentIds));
-	}
-	if (timeThreshold) {
-		conditions.push(gte(tables.liveLog.timestamp, timeThreshold));
-	}
-	if (filterLevel) {
-		conditions.push(eq(tables.liveLog.level, filterLevel as LiveLogLevel));
-	}
-	if (filterTraceId) {
-		conditions.push(eq(tables.liveLog.traceId, filterTraceId));
-	}
-
-	const logs = await db
-		.select()
-		.from(tables.liveLog)
-		.where(and(...conditions))
-		.orderBy(
-			timeRange
-				? asc(tables.liveLog.timestamp)
-				: desc(tables.liveLog.timestamp),
-		)
-		.limit(limit);
-
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
-		.from(tables.liveLog)
-		.where(and(...conditions));
-
-	const orderedLogs = timeRange ? logs : logs.reverse();
+	const { logs: liveLogs, total } = await getLiveLogs({
+		deploymentIds,
+		deploymentId: targetDeploymentId,
+		since: timeThreshold,
+		level: filterLevel,
+		traceId: filterTraceId,
+		limit,
+		ascending: Boolean(timeRange),
+	});
 
 	return c.json({
-		logs: orderedLogs.map((log) => ({
+		logs: liveLogs.map((log) => ({
 			id: log.id,
-			createdAt: log.createdAt.toISOString(),
+			createdAt: log.createdAt,
 			requestUrl: log.requestUrl,
 			level: log.level,
 			message: normalizeLogMessage(log.message),
-			timestamp: log.timestamp.toISOString(),
+			timestamp: log.timestamp,
 			deploymentId: log.deploymentId,
 			traceId: log.traceId,
 			metadata: log.metadata,
 		})),
-		total: Number(countResult?.count || 0),
+		total,
 		limit,
 	});
 });
@@ -1869,42 +1839,20 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
-	const conditions = [];
-	if (targetDeploymentId) {
-		conditions.push(eq(tables.requestLog.deploymentId, targetDeploymentId));
-	} else {
-		conditions.push(inArray(tables.requestLog.deploymentId, deploymentIds));
-	}
-	if (timeThreshold) {
-		conditions.push(gte(tables.requestLog.timestamp, timeThreshold));
-	}
-	if (filterTraceId) {
-		conditions.push(eq(tables.requestLog.traceId, filterTraceId));
-	}
-
-	const logs = await db
-		.select()
-		.from(tables.requestLog)
-		.where(and(...conditions))
-		.orderBy(
-			timeRange
-				? asc(tables.requestLog.timestamp)
-				: desc(tables.requestLog.timestamp),
-		)
-		.limit(limit);
-
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
-		.from(tables.requestLog)
-		.where(and(...conditions));
-
-	const orderedLogs = timeRange ? logs : logs.reverse();
+	const { logs: requestLogs, total } = await getRequestLogs({
+		deploymentIds,
+		deploymentId: targetDeploymentId,
+		since: timeThreshold,
+		traceId: filterTraceId,
+		limit,
+		ascending: Boolean(timeRange),
+	});
 
 	return c.json({
-		logs: orderedLogs.map((log) => ({
+		logs: requestLogs.map((log) => ({
 			id: log.id,
-			createdAt: log.createdAt.toISOString(),
-			timestamp: log.timestamp.toISOString(),
+			createdAt: log.createdAt,
+			timestamp: log.timestamp,
 			deploymentId: log.deploymentId,
 			level: "log" as const,
 			message: {
@@ -1925,7 +1873,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 			},
 			traceId: log.traceId,
 		})),
-		total: Number(countResult?.count || 0),
+		total,
 		limit,
 	});
 });
@@ -1976,38 +1924,23 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 		return c.json({ logs: [], total: 0, limit });
 	}
 
-	const conditions = [];
-	if (targetDeploymentId) {
-		conditions.push(eq(tables.buildLog.deploymentId, targetDeploymentId));
-	} else {
-		conditions.push(inArray(tables.buildLog.deploymentId, deploymentIds));
-	}
-	if (filterLevel) {
-		conditions.push(eq(tables.buildLog.level, filterLevel as BuildLogLevel));
-	}
-
-	const logs = await db
-		.select()
-		.from(tables.buildLog)
-		.where(and(...conditions))
-		.orderBy(desc(tables.buildLog.id))
-		.limit(limit);
-
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
-		.from(tables.buildLog)
-		.where(and(...conditions));
+	const { logs: buildLogs, total } = await getBuildLogs({
+		deploymentIds,
+		deploymentId: targetDeploymentId,
+		level: filterLevel,
+		limit,
+	});
 
 	return c.json({
-		logs: logs.reverse().map((log) => ({
+		logs: buildLogs.map((log) => ({
 			id: log.id,
-			createdAt: log.createdAt.toISOString(),
+			createdAt: log.createdAt,
 			level: log.level,
 			message: normalizeLogMessage(log.message),
 			command: log.command,
 			deploymentId: log.deploymentId,
 		})),
-		total: Number(countResult?.count || 0),
+		total,
 		limit,
 	});
 });

@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
+import { closeClickHouse } from "@meetploy/clickhouse";
 import { logger } from "@meetploy/logger";
 
 import { startTimerPolling } from "./timer-polling.js";
@@ -51,6 +52,7 @@ async function gracefulShutdown(signal: string) {
 		cleanupWorkflowPolling(),
 		cleanupQueuePolling(),
 	]);
+	await closeClickHouse();
 
 	logger.info("Graceful shutdown complete");
 	process.exit(0);

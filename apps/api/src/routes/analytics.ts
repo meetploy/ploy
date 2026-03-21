@@ -8,6 +8,12 @@ import {
 	getTimeThreshold,
 } from "@/lib/time.js";
 
+import {
+	getAnalyticsSummary,
+	getAnalyticsTimeSeries,
+	getStatusCodeBreakdown,
+	getTopBreakdown,
+} from "@meetploy/clickhouse";
 import { db, ProjectStatus } from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
@@ -48,6 +54,19 @@ async function verifyProjectAccess(
 	}
 
 	return { projectId: project.id, organizationId: project.organizationId };
+}
+
+async function getProjectDeploymentIds(projectId: string): Promise<string[]> {
+	const deployments = await db.query.deployment.findMany({
+		where: {
+			projectId,
+		},
+		columns: {
+			id: true,
+		},
+	});
+
+	return deployments.map((deployment) => deployment.id);
 }
 
 // Schema for analytics time range
@@ -128,45 +147,30 @@ analyticsRoutes.openapi(getSummaryRoute, async (c) => {
 	const { timeRange } = c.req.valid("query");
 
 	await verifyProjectAccess(user.id, id);
+	const deploymentIds = await getProjectDeploymentIds(id);
 
 	const threshold = getTimeThreshold(timeRange);
 	if (!threshold) {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	// Aggregate from hourly buckets
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: id,
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-	});
-
-	const summary = hourlyData.reduce(
-		(acc, hour) => ({
-			totalRequests: acc.totalRequests + hour.totalRequests,
-			uniqueVisitors: acc.uniqueVisitors + hour.uniqueVisitors,
-			pageviews: acc.pageviews + hour.pageviews,
-			errors: acc.errors + hour.errors,
-			totalBandwidth:
-				acc.totalBandwidth +
-				BigInt(hour.totalRequestSize ?? 0) +
-				BigInt(hour.totalResponseSize ?? 0),
-			totalWallTime:
-				acc.totalWallTime + (hour.avgWallTime ?? 0) * hour.totalRequests,
-			requestCount: acc.requestCount + hour.totalRequests,
-		}),
-		{
-			totalRequests: 0,
-			uniqueVisitors: 0,
-			pageviews: 0,
-			errors: 0,
-			totalBandwidth: BigInt(0),
-			totalWallTime: 0,
-			requestCount: 0,
-		},
-	);
+	const summary = deploymentIds.length
+		? await getAnalyticsSummary({
+				deploymentIds,
+				since: threshold,
+			})
+		: {
+				totalRequests: 0,
+				uniqueVisitors: 0,
+				pageviews: 0,
+				errors: 0,
+				requestErrors: 0,
+				liveLogErrors: 0,
+				totalRequestSize: 0,
+				totalResponseSize: 0,
+				avgWallTime: null,
+				maxWallTime: null,
+			};
 
 	return c.json({
 		summary: {
@@ -174,11 +178,10 @@ analyticsRoutes.openapi(getSummaryRoute, async (c) => {
 			uniqueVisitors: summary.uniqueVisitors,
 			pageviews: summary.pageviews,
 			errors: summary.errors,
-			totalBandwidth: summary.totalBandwidth.toString(),
-			avgResponseTime:
-				summary.requestCount > 0
-					? summary.totalWallTime / summary.requestCount
-					: null,
+			totalBandwidth: String(
+				summary.totalRequestSize + summary.totalResponseSize,
+			),
+			avgResponseTime: summary.avgWallTime,
 		},
 	});
 });
@@ -229,6 +232,7 @@ analyticsRoutes.openapi(getTimeSeriesRoute, async (c) => {
 	const { timeRange, metric } = c.req.valid("query");
 
 	await verifyProjectAccess(user.id, id);
+	const deploymentIds = await getProjectDeploymentIds(id);
 
 	const threshold = getTimeThreshold(timeRange);
 	if (!threshold) {
@@ -238,20 +242,18 @@ analyticsRoutes.openapi(getTimeSeriesRoute, async (c) => {
 	// Generate all hourly buckets for the time range
 	const buckets = generateHourlyBuckets(timeRange);
 
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: id,
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-		orderBy: { periodStart: "asc" },
-	});
+	const hourlyData = deploymentIds.length
+		? await getAnalyticsTimeSeries({
+				deploymentIds,
+				since: threshold,
+			})
+		: [];
 
 	// Group by hour (aggregate across deployments)
 	const hourlyMap = new Map<string, { timestamp: string; value: number }>();
 
 	for (const hour of hourlyData) {
-		const hourKey = hour.periodStart.toISOString();
+		const hourKey = hour.periodStart;
 		const existing = hourlyMap.get(hourKey);
 
 		let value: number;
@@ -269,9 +271,7 @@ analyticsRoutes.openapi(getTimeSeriesRoute, async (c) => {
 				value = hour.errors;
 				break;
 			case "bandwidth":
-				value =
-					Number(hour.totalRequestSize ?? 0) +
-					Number(hour.totalResponseSize ?? 0);
+				value = hour.totalRequestSize + hour.totalResponseSize;
 				break;
 		}
 
@@ -328,36 +328,23 @@ analyticsRoutes.openapi(getTopPathsRoute, async (c) => {
 	const { timeRange, limit } = c.req.valid("query");
 
 	await verifyProjectAccess(user.id, id);
+	const deploymentIds = await getProjectDeploymentIds(id);
 
 	const threshold = getTimeThreshold(timeRange);
 	if (!threshold) {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: id,
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-	});
-
-	// Aggregate path breakdowns
-	const pathCounts: Record<string, number> = {};
-	for (const hour of hourlyData) {
-		if (hour.pathBreakdown) {
-			for (const [path, count] of Object.entries(
-				hour.pathBreakdown as Record<string, number>,
-			)) {
-				pathCounts[path] = (pathCounts[path] ?? 0) + count;
-			}
-		}
-	}
-
-	const paths = Object.entries(pathCounts)
-		.map(([path, count]) => ({ path, count }))
-		.sort((a, b) => b.count - a.count)
-		.slice(0, limit);
+	const paths = deploymentIds.length
+		? (
+				await getTopBreakdown({
+					deploymentIds,
+					since: threshold,
+					column: "path",
+					limit,
+				})
+			).map((entry) => ({ path: entry.value, count: entry.count }))
+		: [];
 
 	return c.json({ paths });
 });
@@ -402,36 +389,23 @@ analyticsRoutes.openapi(getTopOriginsRoute, async (c) => {
 	const { timeRange, limit } = c.req.valid("query");
 
 	await verifyProjectAccess(user.id, id);
+	const deploymentIds = await getProjectDeploymentIds(id);
 
 	const threshold = getTimeThreshold(timeRange);
 	if (!threshold) {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: id,
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-	});
-
-	// Aggregate origin breakdowns
-	const originCounts: Record<string, number> = {};
-	for (const hour of hourlyData) {
-		if (hour.originBreakdown) {
-			for (const [origin, count] of Object.entries(
-				hour.originBreakdown as Record<string, number>,
-			)) {
-				originCounts[origin] = (originCounts[origin] ?? 0) + count;
-			}
-		}
-	}
-
-	const origins = Object.entries(originCounts)
-		.map(([origin, count]) => ({ origin, count }))
-		.sort((a, b) => b.count - a.count)
-		.slice(0, limit);
+	const origins = deploymentIds.length
+		? (
+				await getTopBreakdown({
+					deploymentIds,
+					since: threshold,
+					column: "origin",
+					limit,
+				})
+			).map((entry) => ({ origin: entry.value, count: entry.count }))
+		: [];
 
 	return c.json({ origins });
 });
@@ -475,36 +449,21 @@ analyticsRoutes.openapi(getStatusCodesRoute, async (c) => {
 	const { timeRange } = c.req.valid("query");
 
 	await verifyProjectAccess(user.id, id);
+	const deploymentIds = await getProjectDeploymentIds(id);
 
 	const threshold = getTimeThreshold(timeRange);
 	if (!threshold) {
 		throw new HTTPException(400, { message: "Invalid time range" });
 	}
 
-	const hourlyData = await db.query.projectAnalyticsHourly.findMany({
-		where: {
-			projectId: id,
-			periodStart: { gte: threshold },
-			processedAt: { isNotNull: true },
-		},
-	});
-
-	// Aggregate status code breakdowns
-	const statusCodeCounts: Record<string, number> = {};
-	for (const hour of hourlyData) {
-		if (hour.statusCodeBreakdown) {
-			for (const [statusCode, count] of Object.entries(
-				hour.statusCodeBreakdown as Record<string, number>,
-			)) {
-				statusCodeCounts[statusCode] =
-					(statusCodeCounts[statusCode] ?? 0) + count;
-			}
-		}
-	}
-
-	const statusCodes = Object.entries(statusCodeCounts)
-		.map(([statusCode, count]) => ({ statusCode, count }))
-		.sort((a, b) => a.statusCode.localeCompare(b.statusCode));
+	const statusCodes = deploymentIds.length
+		? (
+				await getStatusCodeBreakdown({
+					deploymentIds,
+					since: threshold,
+				})
+			).map((entry) => ({ statusCode: entry.code, count: entry.count }))
+		: [];
 
 	return c.json({ statusCodes });
 });

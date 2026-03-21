@@ -1,6 +1,12 @@
 import { Octokit } from "@octokit/rest";
 
 import {
+	getAnalyticsSummary,
+	getBuildLogs as getBuildLogsFromClickHouse,
+	getLiveLogs as getLiveLogsFromClickHouse,
+	getRequestLogs as getRequestLogsFromClickHouse,
+} from "@meetploy/clickhouse";
+import {
 	and,
 	count,
 	desc,
@@ -12,7 +18,6 @@ import {
 	ProjectStatus,
 	DeploymentStatus,
 	getGitHubToken,
-	type BuildLogLevel,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
@@ -31,7 +36,7 @@ import type {
 	GetRequestLogsInput,
 	CreateDeploymentInput,
 } from "./tool-definitions.js";
-import type { db as dbType, LiveLogLevel } from "@meetploy/db";
+import type { db as dbType } from "@meetploy/db";
 
 export interface McpToolContext {
 	userId: string;
@@ -330,18 +335,12 @@ export function createMcpTools(context: McpToolContext) {
 			throw new Error("Deployment not found or you do not have access");
 		}
 
-		const conditions = [eq(tables.buildLog.deploymentId, input.deploymentId)];
-
-		if (input.level) {
-			conditions.push(eq(tables.buildLog.level, input.level as BuildLogLevel));
-		}
-
-		const logs = await database
-			.select()
-			.from(tables.buildLog)
-			.where(and(...conditions))
-			.orderBy(tables.buildLog.createdAt)
-			.limit(input.limit || 20);
+		const { logs } = await getBuildLogsFromClickHouse({
+			deploymentIds: [input.deploymentId],
+			deploymentId: input.deploymentId,
+			level: input.level,
+			limit: input.limit || 20,
+		});
 
 		return {
 			deployment: {
@@ -355,7 +354,7 @@ export function createMcpTools(context: McpToolContext) {
 				level: l.level,
 				message: normalizeLogMessage(l.message),
 				command: l.command,
-				createdAt: l.createdAt.toISOString(),
+				createdAt: l.createdAt,
 			})),
 			total: logs.length,
 		};
@@ -418,37 +417,29 @@ export function createMcpTools(context: McpToolContext) {
 		let logStats = { total: 0, errors: 0, warnings: 0 };
 
 		if (deploymentIds.length > 0) {
-			// Request stats
-			const [reqStats] = await database
-				.select({
-					total: count(),
-					avgWallTime: sql<number>`avg(${tables.requestLog.wallTime})`,
-					errorCount: sql<number>`count(*) filter (where ${tables.requestLog.statusCode} >= 400)`,
-				})
-				.from(tables.requestLog)
-				.where(
-					and(
-						inArray(tables.requestLog.deploymentId, deploymentIds),
-						gte(tables.requestLog.timestamp, timeThreshold),
-					),
-				);
-			requestStats = reqStats;
+			const [summary, liveLogs] = await Promise.all([
+				getAnalyticsSummary({
+					deploymentIds,
+					since: timeThreshold,
+				}),
+				getLiveLogsFromClickHouse({
+					deploymentIds,
+					since: timeThreshold,
+					limit: 1000,
+					ascending: false,
+				}),
+			]);
 
-			// Live log stats
-			const [lStats] = await database
-				.select({
-					total: count(),
-					errors: sql<number>`count(*) filter (where ${tables.liveLog.level} = 'error')`,
-					warnings: sql<number>`count(*) filter (where ${tables.liveLog.level} = 'warn')`,
-				})
-				.from(tables.liveLog)
-				.where(
-					and(
-						inArray(tables.liveLog.deploymentId, deploymentIds),
-						gte(tables.liveLog.timestamp, timeThreshold),
-					),
-				);
-			logStats = lStats;
+			requestStats = {
+				total: summary.totalRequests,
+				avgWallTime: summary.avgWallTime ?? 0,
+				errorCount: summary.requestErrors,
+			};
+			logStats = {
+				total: liveLogs.total,
+				errors: summary.liveLogErrors,
+				warnings: liveLogs.logs.filter((log) => log.level === "warn").length,
+			};
 		}
 
 		return {
@@ -507,21 +498,14 @@ export function createMcpTools(context: McpToolContext) {
 
 		const timeThreshold = getTimeThreshold(input.timeRange);
 
-		const conditions = [
-			inArray(tables.liveLog.deploymentId, deploymentIds),
-			gte(tables.liveLog.timestamp, timeThreshold),
-		];
-
-		if (input.level) {
-			conditions.push(eq(tables.liveLog.level, input.level as LiveLogLevel));
-		}
-
-		const logs = await database
-			.select()
-			.from(tables.liveLog)
-			.where(and(...conditions))
-			.orderBy(desc(tables.liveLog.timestamp))
-			.limit(input.limit || 20);
+		const { logs, total } = await getLiveLogsFromClickHouse({
+			deploymentIds,
+			deploymentId: input.deploymentId,
+			since: timeThreshold,
+			level: input.level,
+			limit: input.limit || 20,
+			ascending: false,
+		});
 
 		return {
 			projectId: input.projectId,
@@ -532,9 +516,9 @@ export function createMcpTools(context: McpToolContext) {
 				level: l.level,
 				message: normalizeLogMessage(l.message),
 				requestUrl: l.requestUrl,
-				timestamp: l.timestamp.toISOString(),
+				timestamp: l.timestamp,
 			})),
-			total: logs.length,
+			total,
 		};
 	}
 
@@ -569,17 +553,13 @@ export function createMcpTools(context: McpToolContext) {
 
 		const timeThreshold = getTimeThreshold(input.timeRange);
 
-		const logs = await database
-			.select()
-			.from(tables.requestLog)
-			.where(
-				and(
-					inArray(tables.requestLog.deploymentId, deploymentIds),
-					gte(tables.requestLog.timestamp, timeThreshold),
-				),
-			)
-			.orderBy(desc(tables.requestLog.timestamp))
-			.limit(input.limit || 20);
+		const { logs, total } = await getRequestLogsFromClickHouse({
+			deploymentIds,
+			deploymentId: input.deploymentId,
+			since: timeThreshold,
+			limit: input.limit || 20,
+			ascending: false,
+		});
 
 		return {
 			projectId: input.projectId,
@@ -595,9 +575,9 @@ export function createMcpTools(context: McpToolContext) {
 				wallTime: l.wallTime,
 				cpuTime: l.cpuTime,
 				outcome: l.outcome,
-				timestamp: l.timestamp.toISOString(),
+				timestamp: l.timestamp,
 			})),
-			total: logs.length,
+			total,
 		};
 	}
 

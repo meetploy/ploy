@@ -1,19 +1,36 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const publishLiveLogEntry = vi.fn();
+const insertLiveLog = vi.fn();
+const deductOrganizationCredits = vi.fn();
 const resolveDeployment = vi.fn();
+const findFirst = vi.fn();
 
 vi.mock("@/services/deployment-resolver.js", () => ({
 	resolveDeployment,
 }));
 
-vi.mock("@meetploy/cache", async (importOriginal) => {
-	const actual = await importOriginal();
-	return {
-		...(actual as object),
-		publishLiveLogEntry,
-	};
-});
+vi.mock("@meetploy/clickhouse", () => ({
+	insertLiveLog,
+}));
+
+vi.mock("@meetploy/db", () => ({
+	db: {
+		query: {
+			deployment: {
+				findFirst,
+			},
+		},
+	},
+	deductOrganizationCredits,
+	LiveLogLevel: {
+		LOG: "log",
+		WARN: "warn",
+		ERROR: "error",
+		INFO: "info",
+		DEBUG: "debug",
+		TRACE: "trace",
+	},
+}));
 
 vi.mock("@meetploy/logger", () => ({
 	logger: {
@@ -26,7 +43,14 @@ describe("logs ingestion workflow metadata", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		resolveDeployment.mockResolvedValue({ deploymentId: "deployment_123" });
-		publishLiveLogEntry.mockResolvedValue(undefined);
+		insertLiveLog.mockResolvedValue(undefined);
+		deductOrganizationCredits.mockResolvedValue(undefined);
+		findFirst.mockResolvedValue({
+			project: {
+				id: "project_123",
+				organizationId: "org_123",
+			},
+		});
 	});
 
 	it("preserves workflow context while attaching workflow step metadata", async () => {
@@ -78,9 +102,11 @@ describe("logs ingestion workflow metadata", () => {
 		});
 
 		expect(response.status).toBe(200);
-		expect(publishLiveLogEntry).toHaveBeenCalledWith(
+		expect(insertLiveLog).toHaveBeenCalledWith(
 			expect.objectContaining({
 				deploymentId: "deployment_123",
+				projectId: "project_123",
+				organizationId: "org_123",
 				requestUrl: "https://example.ploy.dev/_ploy/workflow/execute",
 				traceId: "trace_123",
 				metadata: {
@@ -99,6 +125,10 @@ describe("logs ingestion workflow metadata", () => {
 					},
 				},
 			}),
+		);
+		expect(deductOrganizationCredits).toHaveBeenCalledWith(
+			"org_123",
+			"0.00005",
 		);
 	});
 
@@ -137,7 +167,7 @@ describe("logs ingestion workflow metadata", () => {
 			}),
 		});
 
-		expect(publishLiveLogEntry).toHaveBeenCalledWith(
+		expect(insertLiveLog).toHaveBeenCalledWith(
 			expect.objectContaining({
 				metadata: {
 					workflow: {

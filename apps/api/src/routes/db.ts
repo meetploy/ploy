@@ -1,15 +1,21 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import { Decimal } from "decimal.js";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { httpClient } from "@/lib/http-client.js";
 
 import {
+	getDatabaseInsights,
+	getDatabaseQueryDetail,
+	insertInternalUsageEvent,
+} from "@meetploy/clickhouse";
+import {
 	db,
+	deductOrganizationCredits,
 	InternalUsageKind,
 	OrganizationPlan,
 	ProjectStatus,
-	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
@@ -859,7 +865,8 @@ dbRoutes.openapi(generateQueryRoute, async (c) => {
 		// Log AI usage for billing
 		const aiCost = responseData?.usage?.cost_usd_total;
 		try {
-			await db.insert(tables.internalUsageLog).values({
+			await insertInternalUsageEvent({
+				id: crypto.randomUUID(),
 				organizationId,
 				projectId,
 				userId: user.id,
@@ -867,12 +874,19 @@ dbRoutes.openapi(generateQueryRoute, async (c) => {
 				model: responseData?.model ?? LLM_DEFAULT_MODEL,
 				inputTokens: responseData?.usage?.prompt_tokens,
 				outputTokens: responseData?.usage?.completion_tokens,
-				price: aiCost !== undefined && aiCost !== null ? String(aiCost) : null,
+				price:
+					aiCost !== undefined && aiCost !== null
+						? new Decimal(aiCost).toNumber()
+						: null,
 				metadata: {
 					promptLength: prompt.length,
 					schemaTablesCount: schema.length,
 				},
+				createdAt: new Date().toISOString(),
 			});
+			if (aiCost !== undefined && aiCost !== null) {
+				await deductOrganizationCredits(organizationId, String(aiCost));
+			}
 		} catch (logError) {
 			logger.warn("Failed to log AI usage", {
 				organizationId,
@@ -1567,7 +1581,8 @@ dbRoutes.openapi(generateOrgQueryRoute, async (c) => {
 		// Log AI usage for billing (no projectId for org-level queries)
 		const aiCost = responseData?.usage?.cost_usd_total;
 		try {
-			await db.insert(tables.internalUsageLog).values({
+			await insertInternalUsageEvent({
+				id: crypto.randomUUID(),
 				organizationId,
 				projectId: null,
 				userId: user.id,
@@ -1575,12 +1590,19 @@ dbRoutes.openapi(generateOrgQueryRoute, async (c) => {
 				model: responseData?.model ?? LLM_DEFAULT_MODEL,
 				inputTokens: responseData?.usage?.prompt_tokens,
 				outputTokens: responseData?.usage?.completion_tokens,
-				price: aiCost !== undefined && aiCost !== null ? String(aiCost) : null,
+				price:
+					aiCost !== undefined && aiCost !== null
+						? new Decimal(aiCost).toNumber()
+						: null,
 				metadata: {
 					promptLength: prompt.length,
 					schemaTablesCount: schema.length,
 				},
+				createdAt: new Date().toISOString(),
 			});
+			if (aiCost !== undefined && aiCost !== null) {
+				await deductOrganizationCredits(organizationId, String(aiCost));
+			}
 		} catch (logError) {
 			logger.warn("Failed to log AI usage", {
 				organizationId,
@@ -1719,95 +1741,12 @@ dbRoutes.openapi(getInsightsRoute, async (c) => {
 			break;
 	}
 
-	// Query the aggregated insights
-	const aggregates = await db.query.queryInsightsAggregate.findMany({
-		where: {
-			databaseId,
-			periodStart: { gte: cutoffDate },
-		},
+	const { summary, topQueries } = await getDatabaseInsights({
+		databaseId,
+		since: cutoffDate,
+		sortBy,
+		limit,
 	});
-
-	// Group and aggregate by queryHash
-	const queryMap = new Map<
-		string,
-		{
-			queryHash: string;
-			queryText: string;
-			queryType: string;
-			totalCalls: number;
-			totalDurationMs: number;
-			maxDurationMs: number;
-			totalRowsRead: number;
-			totalRowsWritten: number;
-		}
-	>();
-
-	for (const agg of aggregates) {
-		const existing = queryMap.get(agg.queryHash);
-		if (existing) {
-			existing.totalCalls += agg.totalCalls;
-			existing.totalDurationMs += agg.totalDurationMs;
-			existing.maxDurationMs = Math.max(
-				existing.maxDurationMs,
-				agg.maxDurationMs,
-			);
-			existing.totalRowsRead += agg.totalRowsRead;
-			existing.totalRowsWritten += agg.totalRowsWritten;
-		} else {
-			queryMap.set(agg.queryHash, {
-				queryHash: agg.queryHash,
-				queryText: agg.queryText,
-				queryType: agg.queryType,
-				totalCalls: agg.totalCalls,
-				totalDurationMs: agg.totalDurationMs,
-				maxDurationMs: agg.maxDurationMs,
-				totalRowsRead: agg.totalRowsRead,
-				totalRowsWritten: agg.totalRowsWritten,
-			});
-		}
-	}
-
-	// Convert to array and calculate averages
-	const queries = Array.from(queryMap.values()).map((q) => ({
-		...q,
-		avgDurationMs: q.totalCalls > 0 ? q.totalDurationMs / q.totalCalls : 0,
-	}));
-
-	// Sort based on sortBy parameter
-	queries.sort((a, b) => {
-		switch (sortBy) {
-			case "calls":
-				return b.totalCalls - a.totalCalls;
-			case "rowsRead":
-				return b.totalRowsRead - a.totalRowsRead;
-			case "rowsWritten":
-				return b.totalRowsWritten - a.totalRowsWritten;
-			case "duration":
-			default:
-				return b.totalDurationMs - a.totalDurationMs;
-		}
-	});
-
-	// Calculate summary
-	const summary = {
-		totalQueries: queries.reduce((sum, q) => sum + q.totalCalls, 0),
-		uniqueQueries: queries.length,
-		totalDurationMs: queries.reduce((sum, q) => sum + q.totalDurationMs, 0),
-		totalRowsRead: queries.reduce((sum, q) => sum + q.totalRowsRead, 0),
-		totalRowsWritten: queries.reduce((sum, q) => sum + q.totalRowsWritten, 0),
-	};
-
-	// Return top queries based on limit
-	const topQueries = queries.slice(0, limit).map((q) => ({
-		queryHash: q.queryHash,
-		queryText: q.queryText,
-		queryType: q.queryType,
-		totalCalls: q.totalCalls,
-		totalDurationMs: q.totalDurationMs,
-		avgDurationMs: q.avgDurationMs,
-		totalRowsRead: q.totalRowsRead,
-		totalRowsWritten: q.totalRowsWritten,
-	}));
 
 	return c.json(
 		{
@@ -1932,72 +1871,31 @@ dbRoutes.openapi(getQueryDetailRoute, async (c) => {
 			break;
 	}
 
-	// Query the aggregated insights for this specific query hash
-	const aggregates = await db.query.queryInsightsAggregate.findMany({
-		where: {
-			databaseId,
-			queryHash,
-			periodStart: { gte: cutoffDate },
-		},
+	const { queries, planSamples } = await getDatabaseQueryDetail({
+		databaseId,
+		queryHash,
+		since: cutoffDate,
 	});
 
-	if (aggregates.length === 0) {
+	if (queries.length === 0) {
 		throw new HTTPException(404, { message: "Query not found" });
 	}
-
-	// Aggregate the data
-	let totalCalls = 0;
-	let totalDurationMs = 0;
-	let maxDurationMs = 0;
-	let totalRowsRead = 0;
-	let totalRowsWritten = 0;
-	let queryText = "";
-	let queryType = "";
-
-	for (const agg of aggregates) {
-		totalCalls += agg.totalCalls;
-		totalDurationMs += agg.totalDurationMs;
-		maxDurationMs = Math.max(maxDurationMs, agg.maxDurationMs);
-		totalRowsRead += agg.totalRowsRead;
-		totalRowsWritten += agg.totalRowsWritten;
-		queryText = agg.queryText;
-		queryType = agg.queryType;
-	}
-
-	const avgDurationMs = totalCalls > 0 ? totalDurationMs / totalCalls : 0;
-
-	// Get plan samples for this query
-	const planSamples = await db.query.queryPlanSample.findMany({
-		where: {
-			databaseId,
-			queryHash,
-			createdAt: { gte: cutoffDate },
-		},
-		orderBy: (sample, { desc }) => [desc(sample.createdAt)],
-		limit: 50,
-	});
+	const [query] = queries;
 
 	return c.json(
 		{
 			query: {
-				queryHash,
-				queryText,
-				queryType,
-				totalCalls,
-				totalDurationMs,
-				avgDurationMs,
-				maxDurationMs,
-				totalRowsRead,
-				totalRowsWritten,
+				queryHash: query.queryHash,
+				queryText: query.queryText,
+				queryType: query.queryType,
+				totalCalls: query.totalCalls,
+				totalDurationMs: query.totalDurationMs,
+				avgDurationMs: query.avgDurationMs,
+				maxDurationMs: query.maxDurationMs,
+				totalRowsRead: query.totalRowsRead,
+				totalRowsWritten: query.totalRowsWritten,
 			},
-			planSamples: planSamples.map((sample) => ({
-				id: sample.id,
-				createdAt: sample.createdAt.toISOString(),
-				queryPlan: sample.queryPlan,
-				durationMs: sample.durationMs,
-				rowsRead: sample.rowsRead,
-				rowsWritten: sample.rowsWritten,
-			})),
+			planSamples,
 			timeRange,
 		},
 		200,

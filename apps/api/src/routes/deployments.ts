@@ -5,16 +5,11 @@ import { z } from "zod";
 import { getTimeThreshold } from "@/lib/time.js";
 
 import {
-	and,
-	asc,
-	db,
-	DeploymentStatus,
-	desc,
-	eq,
-	gte,
-	sql,
-	tables,
-} from "@meetploy/db";
+	getBuildLogs,
+	getLiveLogs,
+	getRequestLogs,
+} from "@meetploy/clickhouse";
+import { and, db, DeploymentStatus, desc, eq, sql, tables } from "@meetploy/db";
 import {
 	formatUnifiedLogMessage,
 	getMaxBranchLength,
@@ -821,29 +816,21 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 		throw new HTTPException(403, { message: "Unauthorized" });
 	}
 
-	// Fetch logs
-	const logs = await db.query.buildLog.findMany({
-		where: { deploymentId: { eq: deploymentId } },
-		orderBy: (buildLog, { asc }) => [asc(buildLog.id)],
-		limit,
-		offset,
+	const { logs, total } = await getBuildLogs({
+		deploymentIds: [deploymentId],
+		deploymentId,
+		limit: limit + offset,
 	});
 
-	// Get total count
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
-		.from(tables.buildLog)
-		.where(eq(tables.buildLog.deploymentId, deploymentId));
-
 	return c.json({
-		logs: logs.map((log) => ({
+		logs: logs.slice(offset).map((log) => ({
 			id: log.id,
-			createdAt: log.createdAt.toISOString(),
+			createdAt: log.createdAt,
 			level: log.level,
 			message: formatUnifiedLogMessage(log.message),
 			command: log.command,
 		})),
-		total: Number(countResult?.count ?? 0),
+		total,
 		limit,
 		offset,
 	});
@@ -883,38 +870,26 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
-	// Build where conditions
-	const conditions = [eq(tables.liveLog.deploymentId, deploymentId)];
-	if (timeThreshold) {
-		conditions.push(gte(tables.liveLog.timestamp, timeThreshold));
-	}
-
-	// Fetch logs
-	const logs = await db
-		.select()
-		.from(tables.liveLog)
-		.where(and(...conditions))
-		.orderBy(asc(tables.liveLog.timestamp))
-		.limit(limit);
-
-	// Get total count
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
-		.from(tables.liveLog)
-		.where(and(...conditions));
+	const { logs, total } = await getLiveLogs({
+		deploymentIds: [deploymentId],
+		deploymentId,
+		since: timeThreshold,
+		limit,
+		ascending: true,
+	});
 
 	return c.json({
 		logs: logs.map((log) => ({
 			id: log.id,
-			createdAt: log.createdAt.toISOString(),
+			createdAt: log.createdAt,
 			requestUrl: log.requestUrl,
 			level: log.level,
 			message: formatUnifiedLogMessage(log.message),
-			timestamp: log.timestamp.toISOString(),
+			timestamp: log.timestamp,
 			traceId: log.traceId,
 			metadata: log.metadata,
 		})),
-		total: Number(countResult?.count ?? 0),
+		total,
 		limit,
 	});
 });
@@ -953,30 +928,18 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 
 	const timeThreshold = timeRange ? getTimeThreshold(timeRange) : null;
 
-	// Build where conditions
-	const conditions = [eq(tables.requestLog.deploymentId, deploymentId)];
-	if (timeThreshold) {
-		conditions.push(gte(tables.requestLog.timestamp, timeThreshold));
-	}
-
-	// Fetch logs
-	const logs = await db
-		.select()
-		.from(tables.requestLog)
-		.where(and(...conditions))
-		.orderBy(asc(tables.requestLog.timestamp))
-		.limit(limit);
-
-	// Get total count
-	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
-		.from(tables.requestLog)
-		.where(and(...conditions));
+	const { logs, total } = await getRequestLogs({
+		deploymentIds: [deploymentId],
+		deploymentId,
+		since: timeThreshold,
+		limit,
+		ascending: true,
+	});
 
 	return c.json({
 		logs: logs.map((log) => ({
 			id: log.id,
-			createdAt: log.createdAt.toISOString(),
+			createdAt: log.createdAt,
 			method: log.method,
 			path: log.path,
 			url: log.url,
@@ -985,10 +948,10 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 			wallTime: log.wallTime,
 			cpuTime: log.cpuTime,
 			outcome: log.outcome,
-			timestamp: log.timestamp.toISOString(),
+			timestamp: log.timestamp,
 			traceId: log.traceId,
 		})),
-		total: Number(countResult?.count ?? 0),
+		total,
 		limit,
 	});
 });

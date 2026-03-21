@@ -1,5 +1,6 @@
 import { serve, type ServerType } from "@hono/node-server";
 
+import { closeClickHouse } from "@meetploy/clickhouse";
 import { closeDatabase, runMigrations } from "@meetploy/db";
 import {
 	initializeInstrumentation,
@@ -89,6 +90,10 @@ const gracefulShutdown = async (signal: string, server: ServerType) => {
 		logger.info("Closing database connection");
 		await closeDatabase();
 		logger.info("Database connection closed");
+
+		logger.info("Closing ClickHouse connection");
+		await closeClickHouse();
+		logger.info("ClickHouse connection closed");
 
 		// Shutdown instrumentation last to ensure all spans are flushed
 		if (sdk) {

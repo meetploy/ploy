@@ -1,22 +1,17 @@
 import { logger } from "@meetploy/logger";
 
-import { processBillingJob } from "./billing.js";
-import { processInsightsAggregationJob } from "./insights-aggregator.js";
-
 import type { WorkerJob } from "./types.js";
+
+async function runIdleMaintenanceJob(): Promise<void> {
+	logger.debug("Worker bulk-data jobs disabled after ClickHouse cutover");
+}
 
 export const JOBS: WorkerJob[] = [
 	{
-		name: "billing",
-		lockKey: "worker:billing:lock",
-		intervalMs: 5000,
-		execute: processBillingJob,
-	},
-	{
-		name: "insights-aggregation",
-		lockKey: "worker:insights-aggregation:lock",
+		name: "idle-maintenance",
+		lockKey: "worker:idle-maintenance:lock",
 		intervalMs: 60000,
-		execute: processInsightsAggregationJob,
+		execute: runIdleMaintenanceJob,
 	},
 ];
 

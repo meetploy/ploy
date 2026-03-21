@@ -2,7 +2,8 @@ import { Decimal } from "decimal.js";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 
-import { db, MessageStatus, tables } from "@meetploy/db";
+import { insertQueueUsageEvent } from "@meetploy/clickhouse";
+import { db, deductOrganizationCredits, MessageStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 // Queue pricing constants
@@ -53,13 +54,16 @@ async function logQueueUsage(
 ): Promise<void> {
 	try {
 		const price = calculateQueuePrice(messageCount);
-		await db.insert(tables.queueUsageLog).values({
+		await insertQueueUsageEvent({
+			id: crypto.randomUUID(),
 			organizationId,
 			queueId,
 			messageCount,
-			price,
+			price: new Decimal(price).toNumber(),
 			metadata,
+			createdAt: new Date().toISOString(),
 		});
+		await deductOrganizationCredits(organizationId, price);
 	} catch (error) {
 		logger.warn("Failed to log queue usage", {
 			organizationId,
