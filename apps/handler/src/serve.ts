@@ -686,6 +686,16 @@ export function runWithWorkflowLogContext(workflowLogContext, handler) {
 }
 `;
 
+const PLOY_RAW_CONSOLE_RUNTIME_CODE = `
+globalThis.__ployRawConsole = {
+	debug: console.debug.bind(console),
+	error: console.error.bind(console),
+	info: console.info.bind(console),
+	log: console.log.bind(console),
+	warn: console.warn.bind(console),
+};
+`;
+
 // Worker console override - prefixes all worker output with [__worker__] so it is visually
 // distinct from handler/loader infrastructure logs in the same raw log stream.
 //
@@ -1224,6 +1234,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 		: "";
 
 	return `
+import "./__ploy_runtime/raw-console.js";
 import "./__ploy_runtime/worker-console.js";
 ${imports.join("\n")}
 ${envInjectImport}
@@ -1301,6 +1312,22 @@ function ensureTraceRequest(request) {
 export default {
 	async fetch(request, env, ctx) {
 		request = ensureTraceRequest(request);
+		globalThis.__ployRawConsole?.debug?.("injectBindings ready", {
+			shouldInjectBindings: ${String(
+				config.databaseBindings.length > 0 ||
+					config.queueBindings.length > 0 ||
+					config.cacheBindings.length > 0 ||
+					config.stateBindings.length > 0 ||
+					config.fsBindings.length > 0 ||
+					config.workflowBindings.length > 0 ||
+					config.timerBindings.length > 0 ||
+					!!config.authBinding ||
+					!!(
+						config.environmentVariables &&
+						Object.keys(config.environmentVariables).length > 0
+					),
+			)},
+		});
 		${setQueueHostCall}
 		${setWorkflowHostCall}
 		${setTimerHostCall}
@@ -1672,6 +1699,9 @@ export default {
 			// regardless of whether bindings are present (fixes coverage gap for binding-free workers)
 			modules["__ploy_runtime/worker-console.js"] = {
 				js: buildWorkerConsoleCode(deployment.logLevel),
+			};
+			modules["__ploy_runtime/raw-console.js"] = {
+				js: PLOY_RAW_CONSOLE_RUNTIME_CODE,
 			};
 			modules["__ploy_runtime/context-runtime.js"] = {
 				js: PLOY_CONTEXT_RUNTIME_CODE,

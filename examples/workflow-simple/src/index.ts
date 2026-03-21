@@ -148,6 +148,11 @@ curl ${baseUrl}/cancel-failing/<execution-id>
 				}
 			>) => {
 				const orderInput = input;
+				// eslint-disable-next-line no-console
+				console.debug("PLOY_WORKFLOW_DEBUG_TEST", {
+					orderId: orderInput.orderId,
+					workflow: "order_processing",
+				});
 
 				const validation = await step.run(
 					"validate_order",
@@ -275,6 +280,11 @@ curl ${baseUrl}/cancel-failing/<execution-id>
 				}
 			>) => {
 				const orderInput = input;
+				// eslint-disable-next-line no-console
+				console.debug("PLOY_WORKFLOW_DEBUG_TEST", {
+					orderId: orderInput.orderId,
+					workflow: "order_processing_failure",
+				});
 
 				const validation = await step.run(
 					"validate_order",

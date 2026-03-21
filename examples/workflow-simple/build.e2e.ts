@@ -51,6 +51,21 @@ function extractStoredRetryAttempts(value: unknown): Array<{
 	return [];
 }
 
+interface StoredWorkflowLiveLog {
+	message: {
+		message?: string;
+		payload?: unknown;
+	};
+	metadata?: {
+		source?: string;
+		workflow?: {
+			workflowExecutionId?: string;
+			workflowId?: string;
+			workflowName?: string;
+		};
+	};
+}
+
 // Helper to wait for workflow completion
 async function waitForWorkflowCompletion(
 	executionId: string,
@@ -73,6 +88,34 @@ async function waitForWorkflowCompletion(
 		});
 	}
 	return null;
+}
+
+async function waitForWorkflowLogs(
+	deploymentId: string,
+	workflowExecutionId: string,
+	predicate: (logs: StoredWorkflowLiveLog[]) => boolean,
+	timeoutMs = 15000,
+): Promise<StoredWorkflowLiveLog[]> {
+	const startTime = Date.now();
+	while (Date.now() - startTime < timeoutMs) {
+		const logs = (await db.query.liveLog.findMany({
+			where: { deploymentId },
+		})) as StoredWorkflowLiveLog[];
+		const workflowLogs = logs.filter(
+			(log) =>
+				log.metadata?.workflow?.workflowExecutionId === workflowExecutionId,
+		);
+		if (predicate(workflowLogs)) {
+			return workflowLogs;
+		}
+		await new Promise((resolve) => {
+			setTimeout(resolve, 500);
+		});
+	}
+
+	throw new Error(
+		`Timed out waiting for logs for workflow execution ${workflowExecutionId}`,
+	);
 }
 
 describe("workflow-simple build", () => {
@@ -296,6 +339,82 @@ describe("workflow-simple build", () => {
 		const fulfillStep = steps.find((s) => s.stepName === "fulfill_order");
 		expect(fulfillStep).toBeDefined();
 		expect(fulfillStep?.status).toBe("completed");
+	}, 60000);
+
+	test("persists workflow logs with worker source metadata while keeping wrapper logs untagged", async () => {
+		const orderId = `log-check-${Date.now()}`;
+		const triggerResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/trigger?orderId=${orderId}&customerId=cust_log_test&amount=149.5&priority=overnight`,
+		);
+		expect(triggerResponse.status).toBe(200);
+		const { executionId } = (await triggerResponse.json()) as {
+			executionId: string;
+		};
+
+		const execution = await waitForWorkflowCompletion(executionId);
+		expect(execution?.status).toBe(WorkflowExecutionStatus.COMPLETED);
+
+		const logs = await waitForWorkflowLogs(
+			ctx.testConfig.deploymentId,
+			executionId,
+			(entries) => {
+				const workerDebugLog = entries.find(
+					(entry) =>
+						entry.message.message === "PLOY_WORKFLOW_DEBUG_TEST" &&
+						entry.metadata?.source === "worker" &&
+						entry.message.payload &&
+						typeof entry.message.payload === "object" &&
+						"orderId" in (entry.message.payload as Record<string, unknown>) &&
+						(entry.message.payload as Record<string, unknown>).orderId ===
+							orderId,
+				);
+				const wrapperDebugLog = entries.find(
+					(entry) =>
+						entry.message.message === "injectBindings ready" &&
+						entry.metadata?.source !== "worker",
+				);
+				return !!workerDebugLog && !!wrapperDebugLog;
+			},
+		);
+
+		const workerDebugLog = logs.find(
+			(entry) =>
+				entry.message.message === "PLOY_WORKFLOW_DEBUG_TEST" &&
+				entry.metadata?.source === "worker",
+		);
+		const wrapperDebugLog = logs.find(
+			(entry) => entry.message.message === "injectBindings ready",
+		);
+
+		expect(workerDebugLog).toMatchObject({
+			message: {
+				message: "PLOY_WORKFLOW_DEBUG_TEST",
+				payload: {
+					orderId,
+					workflow: "order_processing",
+				},
+			},
+			metadata: {
+				source: "worker",
+				workflow: {
+					workflowExecutionId: executionId,
+				},
+			},
+		});
+		expect(wrapperDebugLog).toMatchObject({
+			message: {
+				message: "injectBindings ready",
+				payload: {
+					shouldInjectBindings: true,
+				},
+			},
+			metadata: {
+				workflow: {
+					workflowExecutionId: executionId,
+				},
+			},
+		});
+		expect(wrapperDebugLog?.metadata?.source).toBeUndefined();
 	}, 60000);
 
 	test("failing workflow exhausts retries and stores final failure details", async () => {
