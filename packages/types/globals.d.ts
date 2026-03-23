@@ -30,6 +30,11 @@ declare global {
 	type TimerBinding = import("@meetploy/types").TimerBinding;
 	type PloyAuth = import("@meetploy/types").PloyAuth;
 	type PloyUser = import("@meetploy/types").PloyUser;
+	type Ai = import("@meetploy/types").Ai;
+	type AiGateway = import("@meetploy/types").AiGateway;
+	type AiGatewayOptions = import("@meetploy/types").AiGatewayOptions;
+	type AiGatewayRetries = import("@meetploy/types").AiGatewayRetries;
+	type AiRunOptions = import("@meetploy/types").AiRunOptions;
 
 	// --- Handler and context types ---
 	type WorkflowContext<

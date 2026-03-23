@@ -686,6 +686,113 @@ export function runWithWorkflowLogContext(workflowLogContext, handler) {
 }
 `;
 
+const AI_RUNTIME_CODE = `
+function __ployCreateAiErrorMessage(status, bodyText, fallback) {
+	if (!bodyText) {
+		return fallback;
+	}
+
+	try {
+		const parsed = JSON.parse(bodyText);
+		if (typeof parsed?.error === "string") {
+			return parsed.error;
+		}
+		if (typeof parsed?.error?.message === "string") {
+			return parsed.error.message;
+		}
+		if (typeof parsed?.message === "string") {
+			return parsed.message;
+		}
+	} catch {
+		// Fall back to the raw text below.
+	}
+
+	return bodyText;
+}
+
+function __ployNormalizeAiRunBody(model, inputs, options) {
+	const body = {
+		...inputs,
+		model,
+	};
+
+	if ("prompt" in body && !("messages" in body)) {
+		body.messages = [{ role: "user", content: body.prompt }];
+		delete body.prompt;
+	}
+
+	if (options?.prefix !== undefined) {
+		body.prefix = options.prefix;
+	}
+
+	return body;
+}
+
+export function initializeAI(baseUrl, token) {
+	return {
+		aiGatewayLogId: null,
+		gateway(gatewayId) {
+			return {
+				async run() {
+					throw new Error(
+						"env.AI.gateway(" +
+							JSON.stringify(gatewayId) +
+							").run() is not implemented in Ploy.",
+					);
+				},
+			};
+		},
+		async run(model, inputs, options) {
+			const response = await fetch(new URL("/chat/completions", baseUrl).toString(), {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: "Bearer " + token,
+					...(options?.extraHeaders && typeof options.extraHeaders === "object"
+						? options.extraHeaders
+						: {}),
+				},
+				body: JSON.stringify(__ployNormalizeAiRunBody(model, inputs, options)),
+			});
+
+			if (options?.returnRawResponse || options?.websocket) {
+				return response;
+			}
+
+			if (inputs?.stream === true) {
+				if (!response.ok) {
+					const errorText = await response.text();
+					throw new Error(
+						__ployCreateAiErrorMessage(
+							response.status,
+							errorText,
+							"AI run failed with status " + String(response.status),
+						),
+					);
+				}
+				if (!response.body) {
+					throw new Error("AI stream response body was empty");
+				}
+				return response.body;
+			}
+
+			const responseText = await response.text();
+			if (!response.ok) {
+				throw new Error(
+					__ployCreateAiErrorMessage(
+						response.status,
+						responseText,
+						"AI run failed with status " + String(response.status),
+					),
+				);
+			}
+
+			return JSON.parse(responseText);
+		},
+	};
+}
+`;
+
 // Worker console override - prefixes all worker output with [__worker__] so it is visually
 // distinct from handler/loader infrastructure logs in the same raw log stream.
 //
@@ -938,6 +1045,7 @@ interface WrapperConfig {
 	workerKey: string;
 	projectId: string;
 	organizationId: string;
+	hasAI: boolean;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
 	cacheBindings: CacheBinding[];
@@ -1077,6 +1185,15 @@ function generateWrapperCode(config: WrapperConfig): string {
 			`const __PLOY_AUTH = initializeAuth("${config.authBinding.databaseId}", "${config.authBinding.jwtSecret}", "http://internal");`,
 		);
 		envInjections.push("env.PLOY_AUTH = __PLOY_AUTH;");
+	}
+
+	if (config.hasAI) {
+		imports.push(
+			'import { initializeAI } from "./__ploy_runtime/ai-runtime.js";',
+		);
+		envInjections.push(
+			"env.AI = initializeAI(env.PLOY_AI_URL, env.PLOY_AI_TOKEN);",
+		);
 	}
 
 	// Determine which module has queue/workflow handlers
@@ -1660,12 +1777,13 @@ export default {
 				hasFsBindings ||
 				hasWorkflowBindings ||
 				hasTimerBindings ||
+				hasAI ||
 				hasAuthBinding ||
 				hasEnvVars;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
+				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, ai=${String(hasAI)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
 			);
 
 			// Always inject worker-console and context-runtime for every worker,
@@ -1724,6 +1842,11 @@ export default {
 						js: TIMER_RUNTIME_CODE,
 					};
 				}
+				if (hasAI) {
+					modules["__ploy_runtime/ai-runtime.js"] = {
+						js: AI_RUNTIME_CODE,
+					};
+				}
 				if (hasAuthBinding) {
 					modules["__ploy_runtime/auth-runtime.js"] = {
 						js: AUTH_RUNTIME_CODE,
@@ -1752,6 +1875,7 @@ export default {
 				workerKey,
 				projectId,
 				organizationId: deployment.organizationId,
+				hasAI,
 				databaseBindings: shouldInjectDB ? databaseBindings : [],
 				queueBindings,
 				cacheBindings,

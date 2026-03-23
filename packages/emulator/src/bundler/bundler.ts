@@ -9,6 +9,7 @@ import {
 	DEFAULT_RETRIES,
 	type PloyConfig,
 } from "@/config/ploy-config.js";
+import { AI_RUNTIME_CODE } from "@/runtime/ai-runtime.js";
 import { CACHE_RUNTIME_CODE } from "@/runtime/cache-runtime.js";
 import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
 import { FS_RUNTIME_CODE } from "@/runtime/fs-runtime.js";
@@ -151,6 +152,10 @@ function generateWrapperCode(
 	}
 
 	if (config.ai && envVars?.PLOY_AI_URL && envVars?.PLOY_AI_TOKEN) {
+		imports.push('import { initializeAI } from "__ploy_ai_runtime__";');
+		bindings.push(
+			`  AI: initializeAI(${JSON.stringify(envVars.PLOY_AI_URL)}, ${JSON.stringify(envVars.PLOY_AI_TOKEN)}),`,
+		);
 		bindings.push(`  PLOY_AI_URL: ${JSON.stringify(envVars.PLOY_AI_URL)},`);
 		bindings.push(`  PLOY_AI_TOKEN: ${JSON.stringify(envVars.PLOY_AI_TOKEN)},`);
 	}
@@ -419,6 +424,11 @@ function createRuntimePlugin(
 				namespace: "ploy-runtime",
 			}));
 
+			build.onResolve({ filter: /^__ploy_ai_runtime__$/ }, () => ({
+				path: "__ploy_ai_runtime__",
+				namespace: "ploy-runtime",
+			}));
+
 			// Load runtime code from strings
 			build.onLoad(
 				{ filter: /^__ploy_db_runtime__$/, namespace: "ploy-runtime" },
@@ -472,6 +482,14 @@ function createRuntimePlugin(
 				{ filter: /^__ploy_timer_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
 					contents: TIMER_RUNTIME_CODE,
+					loader: "ts",
+				}),
+			);
+
+			build.onLoad(
+				{ filter: /^__ploy_ai_runtime__$/, namespace: "ploy-runtime" },
+				() => ({
+					contents: AI_RUNTIME_CODE,
 					loader: "ts",
 				}),
 			);

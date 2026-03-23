@@ -74,6 +74,7 @@ declare module "@meetploy/nextjs" {
     DB: D1Database;
     QUEUE: QueueBinding;
     PLOY_AUTH: PloyAuth;
+    AI: Ai;
   }
 }
 
@@ -83,11 +84,16 @@ declare global {
     DB: D1Database;
     QUEUE: QueueBinding;
     PLOY_AUTH: PloyAuth;
+    AI: Ai;
   }
 }
 
 export {};
 ```
+
+When `ai: true` is enabled, the generated types include `AI: Ai` for
+`env.AI.run(...)` as the primary binding, plus `PLOY_AI_URL` and
+`PLOY_AI_TOKEN` for direct calls.
 
 Run it whenever you change bindings in `ploy.yaml`:
 

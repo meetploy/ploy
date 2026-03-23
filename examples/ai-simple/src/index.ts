@@ -10,28 +10,19 @@ export default {
 			return new Response("ok");
 		}
 
-		// AI test endpoint - uses env.PLOY_AI_URL and env.PLOY_AI_TOKEN
+		// AI test endpoint - uses the Cloudflare-style env.AI binding
 		if (url.pathname === "/ai") {
 			try {
 				// Get model and prompt from query parameters
 				const model = url.searchParams.get("model") ?? "auto";
 				const prompt = url.searchParams.get("prompt") ?? "just reply 'OK'";
 
-				const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						Authorization: `Bearer ${env.PLOY_AI_TOKEN}`,
-					},
-					body: JSON.stringify({
-						model: model,
-						messages: [{ role: "user", content: prompt }],
-					}),
+				const response = await env.AI.run(model, {
+					prompt,
 				});
 
-				const data = (await response.json()) as unknown;
-				return new Response(JSON.stringify(data), {
-					status: response.status,
+				return new Response(JSON.stringify(response), {
+					status: 200,
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
@@ -48,7 +39,7 @@ export default {
 			[
 				"# ai-simple",
 				"",
-				"This example proxies a chat completion through `env.PLOY_AI_URL`.",
+				"This example runs a prompt through `env.AI.run()`.",
 				"",
 				"## Try it",
 				"",

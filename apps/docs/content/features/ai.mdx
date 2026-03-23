@@ -19,8 +19,9 @@ kind: dynamic
 ai: true
 ```
 
-This injects two environment variables into your worker:
+This injects a Cloudflare-style `env.AI` binding plus the raw escape-hatch environment variables:
 
+- `AI` - AI binding with `env.AI.run(model, inputs, options?)`
 - `PLOY_AI_URL` - Base URL for AI API requests
 - `PLOY_AI_TOKEN` - Authentication token (automatically managed per deployment)
 
@@ -44,6 +45,7 @@ Here's a simple worker that calls an AI model:
 
 ```typescript title="src/index.ts"
 interface Env {
+	AI: Ai;
 	PLOY_AI_URL: string;
 	PLOY_AI_TOKEN: string;
 }
@@ -64,22 +66,9 @@ export default {
 				const model = url.searchParams.get("model") || "glm-4.6v-flash";
 				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
 
-				// Call AI API
-				const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						Authorization: `Bearer ${env.PLOY_AI_TOKEN}`,
-					},
-					body: JSON.stringify({
-						model: model,
-						messages: [{ role: "user", content: prompt }],
-					}),
-				});
-
-				const data = await response.json();
+				const data = await env.AI.run(model, { prompt });
 				return new Response(JSON.stringify(data), {
-					status: response.status,
+					status: 200,
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
@@ -112,6 +101,18 @@ curl "https://your-deployment.ploy.app/ai?prompt=What is TypeScript?"
 # Different model
 curl "https://your-deployment.ploy.app/ai?model=gpt-4&prompt=Hello"
 ```
+
+## `env.AI.run()`
+
+Ploy follows the common Cloudflare Workers AI call shape:
+
+```typescript
+const response = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+	prompt: "Hello, World",
+});
+```
+
+Under the hood, Ploy translates that into its OpenAI-compatible upstream format. The raw `PLOY_AI_URL` and `PLOY_AI_TOKEN` variables still remain available when you want to call the gateway directly.
 
 ## OpenAI-Compatible API
 

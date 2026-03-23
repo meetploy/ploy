@@ -70,3 +70,12 @@ export type { ScheduledEvent, ScheduledHandler } from "./scheduled.js";
 
 // Auth types
 export type { PloyAuth, PloyUser } from "./auth.js";
+
+// AI binding types
+export type {
+	Ai,
+	AiGateway,
+	AiGatewayOptions,
+	AiGatewayRetries,
+	AiRunOptions,
+} from "./ai.js";
