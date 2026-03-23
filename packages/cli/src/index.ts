@@ -104,6 +104,41 @@ async function isNextJsProject(
 	return false;
 }
 
+async function isCloudflareViteProject(projectDir: string): Promise<boolean> {
+	const viteConfigFiles = [
+		"vite.config.ts",
+		"vite.config.mts",
+		"vite.config.js",
+		"vite.config.mjs",
+	];
+
+	const hasViteConfig = viteConfigFiles.some((file) =>
+		existsSync(join(projectDir, file)),
+	);
+	if (!hasViteConfig) {
+		return false;
+	}
+
+	const packageJsonPath = join(projectDir, "package.json");
+	if (!existsSync(packageJsonPath)) {
+		return false;
+	}
+
+	try {
+		const packageJson = JSON.parse(
+			readFileSync(packageJsonPath, "utf-8"),
+		) as Record<string, unknown>;
+		const deps = {
+			...((packageJson.dependencies ?? {}) as Record<string, string>),
+			...((packageJson.devDependencies ?? {}) as Record<string, string>),
+		};
+
+		return "@cloudflare/vite-plugin" in deps;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Find the next binary in node_modules/.bin
  */
@@ -120,6 +155,21 @@ function findNextBinary(projectDir: string): string {
 	}
 
 	return "npx next";
+}
+
+function findViteBinary(projectDir: string): string {
+	const possiblePaths = [
+		join(projectDir, "node_modules", ".bin", "vite"),
+		"npx vite",
+	];
+
+	for (const p of possiblePaths) {
+		if (p.includes("npx") || existsSync(p)) {
+			return p;
+		}
+	}
+
+	return "npx vite";
 }
 
 /**
@@ -208,6 +258,77 @@ async function startNextJsDev(options: {
 	});
 }
 
+async function startCloudflareViteDev(options: {
+	port?: number;
+	host?: string;
+	config?: string;
+	verbose: boolean;
+	dashboardPort?: number;
+}): Promise<void> {
+	const projectDir = process.cwd();
+	const vitePort = options.port ?? 3000;
+	const dashboardPort = options.dashboardPort ?? vitePort + 1000;
+
+	const { startDevDashboard } = await import("@meetploy/emulator");
+	const dashboard = await startDevDashboard({
+		configPath: options.config,
+		port: dashboardPort,
+		verbose: options.verbose,
+	});
+
+	console.log(
+		`\n  Ploy Dashboard: http://${options.host ?? "localhost"}:${dashboard.port}`,
+	);
+	console.log("  Starting Cloudflare Vite dev server...");
+
+	const viteBin = findViteBinary(projectDir);
+	const viteArgs = ["--port", String(vitePort), "--strictPort"];
+
+	if (options.host) {
+		viteArgs.push("--host", options.host);
+	}
+
+	const childEnv = {
+		...process.env,
+		PLOY_MOCK_SERVER_URL: `http://localhost:${dashboard.port}`,
+		PLOY_DASHBOARD_URL: `http://localhost:${dashboard.port}`,
+		PORT: String(vitePort),
+	};
+
+	let viteProcess: ChildProcess;
+
+	if (viteBin.includes("npx")) {
+		viteProcess = spawn("npx", ["vite", ...viteArgs], {
+			cwd: projectDir,
+			stdio: "inherit",
+			shell: true,
+			env: childEnv,
+		});
+	} else {
+		viteProcess = spawn(viteBin, viteArgs, {
+			cwd: projectDir,
+			stdio: "inherit",
+			shell: true,
+			env: childEnv,
+		});
+	}
+
+	const cleanup = async () => {
+		console.log("\nShutting down...");
+		viteProcess.kill("SIGTERM");
+		await dashboard.close();
+		process.exit(0);
+	};
+
+	process.on("SIGINT", cleanup);
+	process.on("SIGTERM", cleanup);
+
+	viteProcess.on("exit", async (code) => {
+		await dashboard.close();
+		process.exit(code ?? 0);
+	});
+}
+
 /**
  * Checks if @meetploy/agent-sdk is listed in package.json dependencies.
  */
@@ -266,10 +387,19 @@ if (command === "dev") {
 
 	// Check if this is a Next.js project
 	const isNextJs = await isNextJsProject(projectDir, options.config);
+	const isCloudflareVite = await isCloudflareViteProject(projectDir);
 
 	if (isNextJs) {
 		// Run next dev with dashboard
 		await startNextJsDev({
+			port: options.port,
+			host: options.host,
+			config: options.config,
+			verbose: options.verbose,
+			dashboardPort: options.dashboardPort,
+		});
+	} else if (isCloudflareVite) {
+		await startCloudflareViteDev({
 			port: options.port,
 			host: options.host,
 			config: options.config,
