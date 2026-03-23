@@ -53,7 +53,7 @@ export default {
 				`GET ${aiExampleUrl.toString()}`,
 				"",
 				"```bash",
-				`curl -N \"${aiExampleUrl.toString()}\"`,
+				`curl -N "${aiExampleUrl.toString()}"`,
 				"```",
 				"",
 				"## Endpoints",
