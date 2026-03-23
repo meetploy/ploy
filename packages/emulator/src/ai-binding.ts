@@ -1,5 +1,11 @@
 import type { Ai, AiGateway, AiRunOptions } from "@meetploy/types";
 
+interface AiRunError extends Error {
+	status: number;
+	bodyText: string;
+	payload?: unknown;
+}
+
 function createErrorMessage(
 	status: number,
 	bodyText: string,
@@ -28,6 +34,35 @@ function createErrorMessage(
 	}
 
 	return bodyText;
+}
+
+function parseErrorPayload(bodyText: string): unknown {
+	if (!bodyText) {
+		return undefined;
+	}
+
+	try {
+		return JSON.parse(bodyText);
+	} catch {
+		return undefined;
+	}
+}
+
+function createAiRunError(
+	status: number,
+	bodyText: string,
+	fallback: string,
+): AiRunError {
+	const error = new Error(
+		createErrorMessage(status, bodyText, fallback),
+	) as AiRunError;
+	error.status = status;
+	error.bodyText = bodyText;
+	const payload = parseErrorPayload(bodyText);
+	if (payload !== undefined) {
+		error.payload = payload;
+	}
+	return error;
 }
 
 function normalizeRunBody(
@@ -102,12 +137,10 @@ export function createAiBinding(baseUrl: string, token: string): Ai {
 		if (inputs.stream === true) {
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error(
-					createErrorMessage(
-						response.status,
-						errorText,
-						`AI run failed with status ${String(response.status)}`,
-					),
+				throw createAiRunError(
+					response.status,
+					errorText,
+					`AI run failed with status ${String(response.status)}`,
 				);
 			}
 			if (!response.body) {
@@ -118,12 +151,10 @@ export function createAiBinding(baseUrl: string, token: string): Ai {
 
 		const responseText = await response.text();
 		if (!response.ok) {
-			throw new Error(
-				createErrorMessage(
-					response.status,
-					responseText,
-					`AI run failed with status ${String(response.status)}`,
-				),
+			throw createAiRunError(
+				response.status,
+				responseText,
+				`AI run failed with status ${String(response.status)}`,
 			);
 		}
 

@@ -22,6 +22,29 @@ function __ployCreateAiErrorMessage(status, bodyText, fallback) {
 	return bodyText;
 }
 
+function __ployParseAiErrorPayload(bodyText) {
+	if (!bodyText) {
+		return undefined;
+	}
+
+	try {
+		return JSON.parse(bodyText);
+	} catch {
+		return undefined;
+	}
+}
+
+function __ployCreateAiRunError(status, bodyText, fallback) {
+	const error = new Error(__ployCreateAiErrorMessage(status, bodyText, fallback));
+	error.status = status;
+	error.bodyText = bodyText;
+	const payload = __ployParseAiErrorPayload(bodyText);
+	if (payload !== undefined) {
+		error.payload = payload;
+	}
+	return error;
+}
+
 function __ployNormalizeAiRunBody(model, inputs, options) {
 	const body = {
 		...inputs,
@@ -81,12 +104,10 @@ export function initializeAI(baseUrl, token) {
 			if (inputs?.stream === true) {
 				if (!response.ok) {
 					const errorText = await response.text();
-					throw new Error(
-						__ployCreateAiErrorMessage(
-							response.status,
-							errorText,
-							"AI run failed with status " + String(response.status),
-						),
+					throw __ployCreateAiRunError(
+						response.status,
+						errorText,
+						"AI run failed with status " + String(response.status),
 					);
 				}
 				if (!response.body) {
@@ -97,12 +118,10 @@ export function initializeAI(baseUrl, token) {
 
 			const responseText = await response.text();
 			if (!response.ok) {
-				throw new Error(
-					__ployCreateAiErrorMessage(
-						response.status,
-						responseText,
-						"AI run failed with status " + String(response.status),
-					),
+				throw __ployCreateAiRunError(
+					response.status,
+					responseText,
+					"AI run failed with status " + String(response.status),
 				);
 			}
 

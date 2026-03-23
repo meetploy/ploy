@@ -47,4 +47,35 @@ describe("createAiBinding", () => {
 
 		expect(result).toBe(stream);
 	});
+
+	it("preserves status and parsed payload on non-raw errors", async () => {
+		const fetchMock = vi.fn(async () => {
+			return new Response(
+				JSON.stringify({
+					error: "Pro plan required",
+					message:
+						"AI service requires a Pro plan. Please upgrade to use this feature.",
+				}),
+				{
+					status: 403,
+					headers: { "Content-Type": "application/json" },
+				},
+			);
+		});
+		vi.stubGlobal("fetch", fetchMock);
+
+		const ai = createAiBinding("https://example.com/v1", "test-token");
+
+		await expect(
+			ai.run("test-model", { prompt: "Hello" }),
+		).rejects.toMatchObject({
+			message: "Pro plan required",
+			status: 403,
+			payload: {
+				error: "Pro plan required",
+				message:
+					"AI service requires a Pro plan. Please upgrade to use this feature.",
+			},
+		});
+	});
 });

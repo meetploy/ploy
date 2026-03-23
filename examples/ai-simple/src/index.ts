@@ -26,12 +26,26 @@ export default {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
-				return new Response(
-					JSON.stringify({
-						error: error instanceof Error ? error.message : String(error),
-					}),
-					{ status: 500, headers: { "Content-Type": "application/json" } },
-				);
+				const status =
+					error instanceof Error &&
+					"status" in error &&
+					typeof error.status === "number"
+						? error.status
+						: 500;
+				const payload =
+					error instanceof Error &&
+					"payload" in error &&
+					typeof error.payload === "object" &&
+					error.payload !== null
+						? error.payload
+						: {
+								error: error instanceof Error ? error.message : String(error),
+							};
+
+				return new Response(JSON.stringify(payload), {
+					status,
+					headers: { "Content-Type": "application/json" },
+				});
 			}
 		}
 
