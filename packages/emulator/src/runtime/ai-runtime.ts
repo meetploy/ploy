@@ -40,6 +40,13 @@ function __ployNormalizeAiRunBody(model, inputs, options) {
 	return body;
 }
 
+function __ployGetAiRunUrl(baseUrl) {
+	return new URL(
+		"chat/completions",
+		baseUrl.endsWith("/") ? baseUrl : baseUrl + "/",
+	).toString();
+}
+
 export function initializeAI(baseUrl, token) {
 	return {
 		aiGatewayLogId: null,
@@ -55,7 +62,7 @@ export function initializeAI(baseUrl, token) {
 			};
 		},
 		async run(model, inputs, options) {
-			const response = await fetch(new URL("/chat/completions", baseUrl).toString(), {
+			const response = await fetch(__ployGetAiRunUrl(baseUrl), {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",

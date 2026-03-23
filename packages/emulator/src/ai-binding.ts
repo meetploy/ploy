@@ -54,6 +54,13 @@ function normalizeRunBody(
 	return body;
 }
 
+function getRunUrl(baseUrl: string): string {
+	return new URL(
+		"chat/completions",
+		baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`,
+	).toString();
+}
+
 export function createAiBinding(baseUrl: string, token: string): Ai {
 	function runAi(
 		model: string,
@@ -75,7 +82,7 @@ export function createAiBinding(baseUrl: string, token: string): Ai {
 		inputs: Record<string, unknown>,
 		options?: AiRunOptions,
 	): Promise<T | Response | ReadableStream> {
-		const url = new URL("/chat/completions", baseUrl).toString();
+		const url = getRunUrl(baseUrl);
 		const response = await fetch(url, {
 			method: "POST",
 			headers: {

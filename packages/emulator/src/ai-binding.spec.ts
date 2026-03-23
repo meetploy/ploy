@@ -20,7 +20,8 @@ describe("createAiBinding", () => {
 		await ai.run("test-model", { prompt: "Hello, World" });
 
 		expect(fetchMock).toHaveBeenCalledTimes(1);
-		const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(url).toBe("https://example.com/v1/chat/completions");
 		expect(init?.headers).toMatchObject({
 			"Content-Type": "application/json",
 			Authorization: "Bearer test-token",
