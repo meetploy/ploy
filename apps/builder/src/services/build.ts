@@ -14,6 +14,7 @@ import { detectMonorepo, resolveEnvVars } from "@meetploy/tools";
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
 import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
 import { buildStaticProject } from "./build-static.js";
+import { buildViteCloudflareProject } from "./build-vite-cloudflare.js";
 import { buildSimpleWorker, setupSimpleWorkerProject } from "./build-worker.js";
 import { cloneOrUpdateRepository } from "./git-operations.js";
 import {
@@ -24,6 +25,7 @@ import {
 	detectNextJsProject,
 	detectNuxtProject,
 	detectSimpleWorker,
+	detectViteCloudflareProject,
 } from "./project-detector.js";
 
 import type { PloyConfig } from "./ploy-config.js";
@@ -95,6 +97,11 @@ export interface BuildResult {
 	ployConfig?: PloyConfig | null;
 	/** Whether the project has Ploy handlers (queue/workflow) bundled as handlers.js */
 	hasHandlers?: boolean;
+	assetsDir?: string;
+	assetConfig?: {
+		notFoundHandling?: "none" | "404-page" | "single-page-application";
+		runWorkerFirst?: boolean | string[];
+	};
 }
 
 export interface BuildFromDirectoryOptions {
@@ -267,9 +274,11 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 	let isNextJsProject = false;
 	let isNuxtProject = false;
 	let isSimpleWorker = false;
+	let isViteCloudflareProject = false;
 	let simpleWorkerEntrypoint: string | null = null;
 	let nextConfigFile: string | null = null;
 	let nuxtConfigFile: string | null = null;
+	let viteConfigFile: string | null = null;
 
 	if (isDynamic) {
 		nextConfigFile = await detectNextJsProject(workingDir);
@@ -306,28 +315,35 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 					nuxtConfigFile,
 				);
 			} else {
-				// Not a Nuxt project, check for simple worker
-				simpleWorkerEntrypoint = await detectSimpleWorker(workingDir);
+				// Not a Nuxt project, check for Cloudflare Vite
+				viteConfigFile = await detectViteCloudflareProject(workingDir);
 
-				if (simpleWorkerEntrypoint) {
-					isSimpleWorker = true;
-					await setupSimpleWorkerProject(
-						{
-							workingDir,
-							buildCommandDir,
-							projectDir,
-							packageManager,
-							customBuildCommand,
-							environmentVariables,
-							deploymentId,
-							ployConfig,
-						},
-						simpleWorkerEntrypoint,
-					);
+				if (viteConfigFile) {
+					isViteCloudflareProject = true;
 				} else {
-					throw new Error(
-						"Repository is not a Next.js, Nuxt, or simple worker project (no next.config.*, nuxt.config.*, index.ts, or src/index.ts found)",
-					);
+					// Not a Cloudflare Vite project, check for simple worker
+					simpleWorkerEntrypoint = await detectSimpleWorker(workingDir);
+
+					if (simpleWorkerEntrypoint) {
+						isSimpleWorker = true;
+						await setupSimpleWorkerProject(
+							{
+								workingDir,
+								buildCommandDir,
+								projectDir,
+								packageManager,
+								customBuildCommand,
+								environmentVariables,
+								deploymentId,
+								ployConfig,
+							},
+							simpleWorkerEntrypoint,
+						);
+					} else {
+						throw new Error(
+							"Repository is not a Next.js, Nuxt, Cloudflare Vite, or simple worker project (no next.config.*, nuxt.config.*, Cloudflare Vite plugin, index.ts, or src/index.ts found)",
+						);
+					}
 				}
 			}
 		}
@@ -335,6 +351,13 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 
 	let outputDir: string;
 	let hasHandlers = false;
+	let assetsDir: string | undefined;
+	let assetConfig:
+		| {
+				notFoundHandling?: "none" | "404-page" | "single-page-application";
+				runWorkerFirst?: boolean | string[];
+		  }
+		| undefined;
 
 	if (isDynamic && isNextJsProject && nextConfigFile) {
 		const nextJsResult = await buildNextJsProject(
@@ -363,6 +386,18 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 			deploymentId,
 			ployConfig,
 		});
+	} else if (isDynamic && isViteCloudflareProject) {
+		const viteCloudflareResult = await buildViteCloudflareProject({
+			workingDir,
+			packageManager,
+			customBuildCommand,
+			customOutDir,
+			environmentVariables,
+			deploymentId,
+		});
+		outputDir = viteCloudflareResult.outputDir;
+		assetsDir = viteCloudflareResult.assetsDir;
+		assetConfig = viteCloudflareResult.assetConfig;
 	} else if (isDynamic && isSimpleWorker) {
 		outputDir = await buildSimpleWorker({
 			workingDir,
@@ -412,6 +447,8 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 		outputDir,
 		success: true,
 		hasHandlers,
+		assetsDir,
+		assetConfig,
 	};
 }
 

@@ -105,6 +105,46 @@ export interface LoadModulesResult {
 	hasHandlers: boolean;
 }
 
+export interface BuildManifest {
+	version: number;
+	mainModule?: string;
+	assets?: {
+		notFoundHandling?: "none" | "404-page" | "single-page-application";
+		runWorkerFirst?: boolean | string[];
+	};
+}
+
+async function loadBuildManifestFromS3(
+	s3Client: S3mini,
+	prefix: string,
+): Promise<BuildManifest | null> {
+	try {
+		const manifestContent = await s3Client.getObject(
+			`${prefix}ploy-manifest.json`,
+		);
+		if (!manifestContent) {
+			return null;
+		}
+		return JSON.parse(manifestContent) as BuildManifest;
+	} catch {
+		return null;
+	}
+}
+
+export async function loadBuildManifest(
+	basePath: string,
+	env: S3EnvBindings,
+): Promise<BuildManifest | null> {
+	const s3Config = getS3Config(env);
+	if (!s3Config) {
+		throw new Error("S3 configuration is required");
+	}
+
+	const s3Client = createS3Client(s3Config, env.s3);
+	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
+	return await loadBuildManifestFromS3(s3Client, prefix);
+}
+
 async function loadModulesFromS3(
 	s3Config: S3Config,
 	basePath: string,
@@ -119,9 +159,12 @@ async function loadModulesFromS3(
 	const s3Client = createS3Client(s3Config, s3Service);
 
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
+	const manifest = await loadBuildManifestFromS3(s3Client, prefix);
 
 	// Load the bundled worker.js file directly, fallback to index.js for simple workers
-	let workerKey = `${prefix}worker.js`;
+	let workerKey = manifest?.mainModule
+		? `${prefix}${manifest.mainModule.replace(/^\.\//, "")}`
+		: `${prefix}worker.js`;
 	let content: string | null = null;
 
 	try {

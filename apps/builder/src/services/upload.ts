@@ -1,5 +1,5 @@
 import { lstat, readdir, readFile, stat } from "fs/promises";
-import { join, relative } from "path";
+import { join, relative, resolve } from "path";
 import { promisify } from "util";
 import { gzip } from "zlib";
 
@@ -143,18 +143,35 @@ async function collectFilesForUpload(
 	prefix: string,
 	dirPath: string,
 	baseDir: string,
+	excludedPaths: Set<string> = new Set(),
 ): Promise<FileToUpload[]> {
 	const files: FileToUpload[] = [];
 	const entries = await readdir(dirPath, { withFileTypes: true });
 
 	for (const entry of entries) {
 		const fullPath = join(dirPath, entry.name);
+		const resolvedFullPath = resolve(fullPath);
+
+		if (
+			Array.from(excludedPaths).some(
+				(excludedPath) =>
+					resolvedFullPath === excludedPath ||
+					resolvedFullPath.startsWith(`${excludedPath}/`),
+			)
+		) {
+			continue;
+		}
 
 		// Use stat to properly handle symlinks
 		const stats = await stat(fullPath);
 
 		if (stats.isDirectory()) {
-			const subFiles = await collectFilesForUpload(prefix, fullPath, baseDir);
+			const subFiles = await collectFilesForUpload(
+				prefix,
+				fullPath,
+				baseDir,
+				excludedPaths,
+			);
 			files.push(...subFiles);
 		} else if (stats.isFile()) {
 			const relativePath = relative(baseDir, fullPath);
@@ -218,8 +235,14 @@ async function uploadDirectory(
 	prefix: string,
 	dirPath: string,
 	baseDir: string,
+	excludedPaths: Set<string> = new Set(),
 ): Promise<number> {
-	const files = await collectFilesForUpload(prefix, dirPath, baseDir);
+	const files = await collectFilesForUpload(
+		prefix,
+		dirPath,
+		baseDir,
+		excludedPaths,
+	);
 	return await uploadFilesWithConcurrency(
 		s3Client,
 		bucket,
@@ -233,6 +256,9 @@ export async function uploadToS3(
 	projectId: string,
 	deploymentId: string,
 	projectKind?: "static" | "dynamic",
+	options?: {
+		assetsDir?: string;
+	},
 ): Promise<UploadResult> {
 	try {
 		const bucket = process.env.S3_BUCKET;
@@ -279,6 +305,10 @@ export async function uploadToS3(
 		// Upload all files from dist directory (for dynamic builds)
 		// This includes worker.js, WASM files, and any other bundled assets
 		const isDynamic = projectKind === "dynamic";
+		const normalizedAssetsDir = options?.assetsDir
+			? resolve(options.assetsDir)
+			: undefined;
+
 		if (isDynamic) {
 			try {
 				await stat(outputDir);
@@ -288,6 +318,9 @@ export async function uploadToS3(
 					prefix,
 					outputDir,
 					outputDir,
+					normalizedAssetsDir
+						? new Set([normalizedAssetsDir])
+						: new Set<string>(),
 				);
 				uploadedFiles += distCount;
 				logger.info("Uploaded all files from dist directory", {
@@ -302,7 +335,9 @@ export async function uploadToS3(
 		// For dynamic builds: assets are in .open-next/assets (go up from dist directory)
 		// For static builds: assets are directly in the outputDir (the out directory)
 		let assetsDir: string;
-		if (isDynamic) {
+		if (normalizedAssetsDir) {
+			assetsDir = normalizedAssetsDir;
+		} else if (isDynamic) {
 			// The outputDir is 'dist', so we need to go up one level and look in .open-next/assets
 			assetsDir = join(outputDir, "..", ".open-next", "assets");
 		} else {

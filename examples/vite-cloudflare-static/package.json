@@ -1,0 +1,25 @@
+{
+	"name": "vite-cloudflare-static",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "tsc --noEmit && vite build",
+		"format": "eslint --fix . && prettier --write .",
+		"lint-all": "eslint . && prettier --check .",
+		"preview": "vite preview"
+	},
+	"dependencies": {
+		"react": "19.2.3",
+		"react-dom": "19.2.3"
+	},
+	"devDependencies": {
+		"@cloudflare/vite-plugin": "1.30.0",
+		"@types/react": "19.2.9",
+		"@types/react-dom": "19.2.3",
+		"@vitejs/plugin-react": "4.4.1",
+		"typescript": "5.8.3",
+		"vite": "6.3.5",
+		"wrangler": "4.76.0"
+	}
+}

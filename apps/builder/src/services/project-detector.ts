@@ -63,6 +63,54 @@ export async function detectNuxtProject(
 	return null;
 }
 
+export async function detectViteCloudflareProject(
+	projectDir: string,
+): Promise<string | null> {
+	const configFiles = [
+		"vite.config.ts",
+		"vite.config.mts",
+		"vite.config.js",
+		"vite.config.mjs",
+	];
+
+	let viteConfigFile: string | null = null;
+	for (const configFile of configFiles) {
+		try {
+			await access(join(projectDir, configFile));
+			viteConfigFile = configFile;
+			break;
+		} catch {
+			// Continue searching
+		}
+	}
+
+	if (!viteConfigFile) {
+		logger.info("No Vite configuration found");
+		return null;
+	}
+
+	try {
+		const packageJson = await readFile(
+			join(projectDir, "package.json"),
+			"utf-8",
+		);
+		if (
+			packageJson.includes('"@cloudflare/vite-plugin"') ||
+			packageJson.includes("'@cloudflare/vite-plugin'")
+		) {
+			logger.info("Detected Cloudflare Vite project", { viteConfigFile });
+			return viteConfigFile;
+		}
+	} catch {
+		// Missing package.json or unreadable package.json means this is not the adapter we want.
+	}
+
+	logger.info(
+		"Vite configuration found, but Cloudflare Vite plugin not detected",
+	);
+	return null;
+}
+
 export async function modifyNextConfigForStandalone(
 	projectDir: string,
 	configFileName: string,

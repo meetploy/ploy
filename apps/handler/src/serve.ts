@@ -4,6 +4,7 @@ import { handleImageProxy } from "@/image-proxy.js";
 import {
 	createS3Client,
 	getS3Config,
+	loadBuildManifest,
 	loadModulesFromFiles,
 	MIME_TYPES,
 } from "@/load.js";
@@ -24,6 +25,7 @@ import type {
 	StateBinding,
 	WorkflowBinding,
 } from "@/api.js";
+import type { BuildManifest } from "@/load.js";
 import type { S3mini } from "@steebchen/s3mini";
 
 // Shared JS snippet for formatErrorForStorage - injected into both the workflow
@@ -891,6 +893,10 @@ interface CachedDeployment {
 	deployment: ResolvedDeployment | null;
 }
 
+interface CachedBuildManifest {
+	manifest: BuildManifest | null;
+}
+
 interface WorkerConfig {
 	compatibilityDate: string;
 	compatibilityFlags: string[];
@@ -932,6 +938,124 @@ async function fetchAssetFromS3(
 		console.error("[handler] fetchAssetFromS3 error:", formattedError);
 		return null;
 	}
+}
+
+function buildAssetResponse(
+	asset: AssetResponse,
+	filePath: string,
+	status = 200,
+): Response {
+	const ext = filePath.substring(filePath.lastIndexOf("."));
+	const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
+	const headers: Record<string, string> = {
+		"Content-Type": contentType,
+	};
+
+	if (asset.contentEncoding) {
+		headers["Content-Encoding"] = asset.contentEncoding;
+	}
+
+	return new Response(asset.content, {
+		status,
+		headers,
+	});
+}
+
+function shouldTreatAsNavigationRequest(
+	request: Request,
+	pathname: string,
+): boolean {
+	if (!(request.method === "GET" || request.method === "HEAD")) {
+		return false;
+	}
+
+	if (pathname.includes(".") && !pathname.endsWith("/")) {
+		return false;
+	}
+
+	const accept = request.headers.get("Accept") ?? "";
+	const secFetchMode = request.headers.get("Sec-Fetch-Mode") ?? "";
+	const secFetchDest = request.headers.get("Sec-Fetch-Dest") ?? "";
+
+	return (
+		pathname === "/" ||
+		accept.includes("text/html") ||
+		secFetchMode === "navigate" ||
+		secFetchDest === "document"
+	);
+}
+
+function matchWorkerFirstPattern(pathname: string, pattern: string): boolean {
+	const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+	const regex = new RegExp(`^${escaped.replace(/\*/g, ".*")}$`);
+	return regex.test(pathname);
+}
+
+function shouldRunWorkerFirst(
+	pathname: string,
+	runWorkerFirst: boolean | string[] | undefined,
+): boolean {
+	if (runWorkerFirst === true) {
+		return true;
+	}
+
+	if (!Array.isArray(runWorkerFirst)) {
+		return false;
+	}
+
+	return runWorkerFirst.some((pattern) =>
+		matchWorkerFirstPattern(pathname, pattern),
+	);
+}
+
+async function tryServeDynamicAsset(
+	s3Client: S3mini,
+	fsDir: string,
+	pathname: string,
+	request: Request,
+	manifest: BuildManifest,
+): Promise<Response | null> {
+	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
+
+	const assetCandidates = hasExtension
+		? [pathname]
+		: [
+				pathname.endsWith("/")
+					? `${pathname}index.html`
+					: `${pathname}/index.html`,
+			];
+
+	for (const filePath of assetCandidates) {
+		const asset = await fetchAssetFromS3(s3Client, `${fsDir}assets${filePath}`);
+		if (asset) {
+			return buildAssetResponse(asset, filePath);
+		}
+	}
+
+	if (
+		manifest.assets?.notFoundHandling === "single-page-application" &&
+		shouldTreatAsNavigationRequest(request, pathname)
+	) {
+		const fallbackAsset = await fetchAssetFromS3(
+			s3Client,
+			`${fsDir}assets/index.html`,
+		);
+		if (fallbackAsset) {
+			return buildAssetResponse(fallbackAsset, "/index.html");
+		}
+	}
+
+	if (manifest.assets?.notFoundHandling === "404-page") {
+		const notFoundAsset = await fetchAssetFromS3(
+			s3Client,
+			`${fsDir}assets/404.html`,
+		);
+		if (notFoundAsset) {
+			return buildAssetResponse(notFoundAsset, "/404.html", 404);
+		}
+	}
+
+	return null;
 }
 
 interface WrapperConfig {
@@ -1516,6 +1640,21 @@ export default {
 			}
 		}
 
+		let dynamicBuildManifest: BuildManifest | null = null;
+		if (projectKind === "dynamic") {
+			const cachedBuildManifest =
+				await env.memoryCache.read<CachedBuildManifest>(
+					`build-manifest:${deploymentId}`,
+					async () => ({
+						value: {
+							manifest: await loadBuildManifest(fsDir, env),
+						},
+						expiration: Date.now() + 5000,
+					}),
+				);
+			dynamicBuildManifest = cachedBuildManifest.manifest;
+		}
+
 		// For static projects, serve files directly from the assets directory
 		if (projectKind === "static") {
 			// Try to serve the requested file
@@ -1583,6 +1722,31 @@ export default {
 			return new Response("Not Found", { status: 404 });
 		}
 
+		if (
+			dynamicBuildManifest &&
+			!shouldRunWorkerFirst(
+				pathname,
+				dynamicBuildManifest.assets?.runWorkerFirst,
+			)
+		) {
+			const s3Config = getS3Config(env);
+			if (!s3Config) {
+				throw new Error("S3 configuration is required");
+			}
+
+			const s3Client = createS3Client(s3Config, env.s3);
+			const assetResponse = await tryServeDynamicAsset(
+				s3Client,
+				fsDir,
+				pathname,
+				event,
+				dynamicBuildManifest,
+			);
+			if (assetResponse) {
+				return assetResponse;
+			}
+		}
+
 		// For dynamic projects, serve assets if they match specific patterns
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 
@@ -1600,7 +1764,10 @@ export default {
 			});
 		}
 
-		if (pathname.startsWith("/_next/") || hasExtension) {
+		if (
+			!dynamicBuildManifest &&
+			(pathname.startsWith("/_next/") || hasExtension)
+		) {
 			const s3Config = getS3Config(env);
 			if (!s3Config) {
 				throw new Error("S3 configuration is required");
