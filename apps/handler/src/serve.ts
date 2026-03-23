@@ -1003,9 +1003,40 @@ function shouldRunWorkerFirst(
 		return false;
 	}
 
-	return runWorkerFirst.some((pattern) =>
-		matchWorkerFirstPattern(pathname, pattern),
-	);
+	let shouldRunFirst = false;
+
+	for (const pattern of runWorkerFirst) {
+		const isExclusion = pattern.startsWith("!/");
+		const matcher = isExclusion ? pattern.slice(1) : pattern;
+		if (!matchWorkerFirstPattern(pathname, matcher)) {
+			continue;
+		}
+
+		shouldRunFirst = !isExclusion;
+	}
+
+	return shouldRunFirst;
+}
+
+function getNearestNotFoundCandidates(pathname: string): string[] {
+	const normalizedPath = pathname.replace(/\/+$/, "") || "/";
+	const rawSegments = normalizedPath.split("/").filter(Boolean);
+	const directorySegments =
+		normalizedPath === "/" || pathname.endsWith("/")
+			? rawSegments
+			: rawSegments.slice(0, -1);
+	const candidates: string[] = [];
+
+	for (let index = directorySegments.length; index >= 0; index -= 1) {
+		const currentSegments = directorySegments.slice(0, index);
+		candidates.push(
+			currentSegments.length > 0
+				? `/${currentSegments.join("/")}/404.html`
+				: "/404.html",
+		);
+	}
+
+	return [...new Set(candidates)];
 }
 
 async function tryServeDynamicAsset(
@@ -1020,6 +1051,7 @@ async function tryServeDynamicAsset(
 	const assetCandidates = hasExtension
 		? [pathname]
 		: [
+				...(pathname.endsWith("/") ? [] : [`${pathname}.html`]),
 				pathname.endsWith("/")
 					? `${pathname}index.html`
 					: `${pathname}/index.html`,
@@ -1046,12 +1078,14 @@ async function tryServeDynamicAsset(
 	}
 
 	if (manifest.assets?.notFoundHandling === "404-page") {
-		const notFoundAsset = await fetchAssetFromS3(
-			s3Client,
-			`${fsDir}assets/404.html`,
-		);
-		if (notFoundAsset) {
-			return buildAssetResponse(notFoundAsset, "/404.html", 404);
+		for (const filePath of getNearestNotFoundCandidates(pathname)) {
+			const notFoundAsset = await fetchAssetFromS3(
+				s3Client,
+				`${fsDir}assets${filePath}`,
+			);
+			if (notFoundAsset) {
+				return buildAssetResponse(notFoundAsset, filePath, 404);
+			}
 		}
 	}
 
@@ -1061,6 +1095,7 @@ async function tryServeDynamicAsset(
 interface WrapperConfig {
 	workerKey: string;
 	projectId: string;
+	deploymentId: string;
 	organizationId: string;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
@@ -1075,6 +1110,8 @@ interface WrapperConfig {
 	};
 	/** Key for the handlers.js module if present (for Next.js queue/workflow handlers) */
 	handlersKey?: string;
+	/** Binding name to expose Cloudflare static assets inside the worker */
+	assetsBinding?: string;
 	/** Environment variables to inject into process.env at module scope */
 	environmentVariables?: Record<string, string>;
 	/** Log level threshold — console calls below this level become noops */
@@ -1201,6 +1238,19 @@ function generateWrapperCode(config: WrapperConfig): string {
 			`const __PLOY_AUTH = initializeAuth("${config.authBinding.databaseId}", "${config.authBinding.jwtSecret}", "http://internal");`,
 		);
 		envInjections.push("env.PLOY_AUTH = __PLOY_AUTH;");
+	}
+
+	if (config.assetsBinding) {
+		envInjections.push(
+			`env.${config.assetsBinding} = { fetch: async (input, init) => {
+				const assetRequest = input instanceof Request
+					? new Request(input, init)
+					: new Request(new URL(input instanceof URL ? input.toString() : String(input), request.url), init);
+				const headers = new Headers(assetRequest.headers);
+				headers.set("X-Ploy-Asset-Fetch", ${JSON.stringify(config.deploymentId)});
+				return fetch(new Request(assetRequest, { headers }));
+			} };`,
+		);
 	}
 
 	// Determine which module has queue/workflow handlers
@@ -1655,6 +1705,27 @@ export default {
 			dynamicBuildManifest = cachedBuildManifest.manifest;
 		}
 
+		if (
+			projectKind === "dynamic" &&
+			dynamicBuildManifest?.assets &&
+			event.headers.get("X-Ploy-Asset-Fetch") === deploymentId
+		) {
+			const s3Config = getS3Config(env);
+			if (!s3Config) {
+				throw new Error("S3 configuration is required");
+			}
+
+			const s3Client = createS3Client(s3Config, env.s3);
+			const assetResponse = await tryServeDynamicAsset(
+				s3Client,
+				fsDir,
+				pathname,
+				event,
+				dynamicBuildManifest,
+			);
+			return assetResponse ?? new Response("Not Found", { status: 404 });
+		}
+
 		// For static projects, serve files directly from the assets directory
 		if (projectKind === "static") {
 			// Try to serve the requested file
@@ -1723,10 +1794,10 @@ export default {
 		}
 
 		if (
-			dynamicBuildManifest &&
+			dynamicBuildManifest?.assets &&
 			!shouldRunWorkerFirst(
 				pathname,
-				dynamicBuildManifest.assets?.runWorkerFirst,
+				dynamicBuildManifest.assets.runWorkerFirst,
 			)
 		) {
 			const s3Config = getS3Config(env);
@@ -1918,6 +1989,7 @@ export default {
 			const wrapperCode = generateWrapperCode({
 				workerKey,
 				projectId,
+				deploymentId,
 				organizationId: deployment.organizationId,
 				databaseBindings: shouldInjectDB ? databaseBindings : [],
 				queueBindings,
@@ -1928,6 +2000,7 @@ export default {
 				timerBindings,
 				authBinding: deployment.authBinding,
 				handlersKey,
+				assetsBinding: dynamicBuildManifest?.assets?.binding,
 				environmentVariables,
 			});
 			modules["__ploy_wrapper.js"] = { js: wrapperCode };

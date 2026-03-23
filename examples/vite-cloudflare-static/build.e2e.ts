@@ -42,8 +42,9 @@ describe("vite-cloudflare-static build", () => {
 		expect(result.outputDir).toBe(ctx.distDir);
 		expect(result.assetsDir).toBe(join(ctx.distDir, "client"));
 		expect(result.assetConfig).toEqual({
+			binding: "ASSETS",
 			notFoundHandling: "single-page-application",
-			runWorkerFirst: ["/api/*"],
+			runWorkerFirst: ["/api/*", "!/api/docs/*"],
 		});
 
 		await expect(
@@ -54,6 +55,12 @@ describe("vite-cloudflare-static build", () => {
 		).resolves.toBeUndefined();
 		await expect(
 			access(join(ctx.distDir, "client", "docs", "index.html")),
+		).resolves.toBeUndefined();
+		await expect(
+			access(join(ctx.distDir, "client", "about.html")),
+		).resolves.toBeUndefined();
+		await expect(
+			access(join(ctx.distDir, "client", "api", "docs", "index.html")),
 		).resolves.toBeUndefined();
 
 		const manifest = JSON.parse(
@@ -98,11 +105,31 @@ describe("vite-cloudflare-static build", () => {
 			pathname: "/api/hello",
 		});
 
+		const assetBindingResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/api/docs-via-assets`,
+		);
+		expect(assetBindingResponse.status).toBe(200);
+		expect(await assetBindingResponse.text()).toContain("Static docs page");
+
 		const docsResponse = await fetch(
 			`${ctx.testConfig.deploymentBaseUrl}/docs/`,
 		);
 		expect(docsResponse.status).toBe(200);
 		expect(await docsResponse.text()).toContain("Static docs page");
+
+		const aboutResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/about`,
+		);
+		expect(aboutResponse.status).toBe(200);
+		expect(await aboutResponse.text()).toContain("About page");
+
+		const excludedWorkerFirstResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/api/docs/`,
+		);
+		expect(excludedWorkerFirstResponse.status).toBe(200);
+		expect(await excludedWorkerFirstResponse.text()).toContain(
+			"API docs served as an asset",
+		);
 
 		const spaResponse = await fetch(
 			`${ctx.testConfig.deploymentBaseUrl}/settings/profile`,

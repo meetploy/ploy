@@ -111,9 +111,25 @@ describe("vite-cloudflare-static dev", () => {
 			pathname: "/api/hello",
 		});
 
+		const assetBindingResponse = await fetch(
+			`${appBaseUrl}/api/docs-via-assets`,
+		);
+		expect(assetBindingResponse.status).toBe(200);
+		expect(await assetBindingResponse.text()).toContain("Static docs page");
+
 		const docsResponse = await fetch(`${appBaseUrl}/docs/`);
 		expect(docsResponse.status).toBe(200);
 		expect(await docsResponse.text()).toContain("Static docs page");
+
+		const aboutResponse = await fetch(`${appBaseUrl}/about`);
+		expect(aboutResponse.status).toBe(200);
+		expect(await aboutResponse.text()).toContain("About page");
+
+		const excludedWorkerFirstResponse = await fetch(`${appBaseUrl}/api/docs/`);
+		expect(excludedWorkerFirstResponse.status).toBe(200);
+		expect(await excludedWorkerFirstResponse.text()).toContain(
+			"API docs served as an asset",
+		);
 
 		const spaResponse = await fetch(`${appBaseUrl}/settings/profile`, {
 			headers: {

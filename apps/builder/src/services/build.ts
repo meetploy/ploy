@@ -99,6 +99,7 @@ export interface BuildResult {
 	hasHandlers?: boolean;
 	assetsDir?: string;
 	assetConfig?: {
+		binding?: string;
 		notFoundHandling?: "none" | "404-page" | "single-page-application";
 		runWorkerFirst?: boolean | string[];
 	};
@@ -354,6 +355,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 	let assetsDir: string | undefined;
 	let assetConfig:
 		| {
+				binding?: string;
 				notFoundHandling?: "none" | "404-page" | "single-page-application";
 				runWorkerFirst?: boolean | string[];
 		  }
@@ -389,6 +391,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 	} else if (isDynamic && isViteCloudflareProject) {
 		const viteCloudflareResult = await buildViteCloudflareProject({
 			workingDir,
+			buildCommandDir,
 			packageManager,
 			customBuildCommand,
 			customOutDir,

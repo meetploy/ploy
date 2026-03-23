@@ -109,6 +109,7 @@ export interface BuildManifest {
 	version: number;
 	mainModule?: string;
 	assets?: {
+		binding?: string;
 		notFoundHandling?: "none" | "404-page" | "single-page-application";
 		runWorkerFirst?: boolean | string[];
 	};

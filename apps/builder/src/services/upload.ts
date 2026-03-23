@@ -1,5 +1,5 @@
 import { lstat, readdir, readFile, stat } from "fs/promises";
-import { join, relative, resolve } from "path";
+import { join, relative, resolve, sep } from "path";
 import { promisify } from "util";
 import { gzip } from "zlib";
 
@@ -153,11 +153,18 @@ async function collectFilesForUpload(
 		const resolvedFullPath = resolve(fullPath);
 
 		if (
-			Array.from(excludedPaths).some(
-				(excludedPath) =>
-					resolvedFullPath === excludedPath ||
-					resolvedFullPath.startsWith(`${excludedPath}/`),
-			)
+			Array.from(excludedPaths).some((excludedPath) => {
+				if (resolvedFullPath === excludedPath) {
+					return true;
+				}
+
+				const relativePath = relative(excludedPath, resolvedFullPath);
+				return (
+					relativePath !== "" &&
+					!relativePath.startsWith(`..${sep}`) &&
+					relativePath !== ".."
+				);
+			})
 		) {
 			continue;
 		}

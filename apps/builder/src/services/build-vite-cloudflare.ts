@@ -7,7 +7,7 @@ import {
 	stat,
 	writeFile,
 } from "fs/promises";
-import { dirname, join, resolve } from "path";
+import { dirname, join, resolve, sep } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
@@ -23,6 +23,7 @@ export type AssetNotFoundHandling =
 	| "single-page-application";
 
 export interface DynamicAssetConfig {
+	binding?: string;
 	notFoundHandling?: AssetNotFoundHandling;
 	runWorkerFirst?: boolean | string[];
 }
@@ -34,6 +35,7 @@ export interface BuildViteCloudflareResult {
 }
 
 interface WranglerAssetsConfig {
+	binding?: string;
 	directory?: string;
 	not_found_handling?: AssetNotFoundHandling;
 	run_worker_first?: boolean | string[];
@@ -46,6 +48,7 @@ interface WranglerConfig {
 
 export interface BuildViteCloudflareOptions {
 	workingDir: string;
+	buildCommandDir: string;
 	packageManager: PackageManagerConfig;
 	customBuildCommand?: string;
 	customOutDir?: string;
@@ -53,7 +56,7 @@ export interface BuildViteCloudflareOptions {
 	deploymentId?: string;
 }
 
-function parseJsonc(content: string): WranglerConfig {
+function stripJsonComments(content: string): string {
 	let stripped = "";
 	let inString = false;
 	let stringQuote = "";
@@ -120,7 +123,74 @@ function parseJsonc(content: string): WranglerConfig {
 		stripped += currentChar;
 	}
 
-	return JSON.parse(stripped) as WranglerConfig;
+	return stripped;
+}
+
+function stripJsonTrailingCommas(content: string): string {
+	let stripped = "";
+	let inString = false;
+	let stringQuote = "";
+	let isEscaped = false;
+
+	for (let index = 0; index < content.length; index += 1) {
+		const currentChar = content[index];
+
+		if (inString) {
+			stripped += currentChar;
+
+			if (isEscaped) {
+				isEscaped = false;
+				continue;
+			}
+
+			if (currentChar === "\\") {
+				isEscaped = true;
+				continue;
+			}
+
+			if (currentChar === stringQuote) {
+				inString = false;
+				stringQuote = "";
+			}
+
+			continue;
+		}
+
+		if (currentChar === '"' || currentChar === "'") {
+			inString = true;
+			stringQuote = currentChar;
+			stripped += currentChar;
+			continue;
+		}
+
+		if (currentChar === ",") {
+			let lookahead = index + 1;
+			while (
+				lookahead < content.length &&
+				/\s/.test(content[lookahead] ?? "")
+			) {
+				lookahead += 1;
+			}
+
+			if (content[lookahead] === "}" || content[lookahead] === "]") {
+				continue;
+			}
+		}
+
+		stripped += currentChar;
+	}
+
+	return stripped;
+}
+
+function parseJsonc(content: string): WranglerConfig {
+	return JSON.parse(
+		stripJsonTrailingCommas(stripJsonComments(content)),
+	) as WranglerConfig;
+}
+
+function getPathDepth(filePath: string): number {
+	return filePath.split(sep).length;
 }
 
 async function findWranglerConfigs(dir: string): Promise<string[]> {
@@ -145,7 +215,7 @@ async function findWranglerConfigs(dir: string): Promise<string[]> {
 async function findGeneratedWranglerConfig(outputDir: string): Promise<string> {
 	const configs = await findWranglerConfigs(outputDir);
 	const sortedConfigs = configs.sort(
-		(a, b) => b.split("/").length - a.split("/").length,
+		(a, b) => getPathDepth(b) - getPathDepth(a),
 	);
 
 	for (const configPath of sortedConfigs) {
@@ -192,6 +262,7 @@ export async function buildViteCloudflareProject(
 ): Promise<BuildViteCloudflareResult> {
 	const {
 		workingDir,
+		buildCommandDir,
 		packageManager,
 		customBuildCommand,
 		customOutDir,
@@ -218,7 +289,7 @@ export async function buildViteCloudflareProject(
 	}
 
 	const buildResult = await execStream(buildCommand, {
-		cwd: workingDir,
+		cwd: buildCommandDir,
 		env: {
 			...(environmentVariables ?? {}),
 			NODE_ENV: "production",
@@ -274,6 +345,7 @@ export async function buildViteCloudflareProject(
 		mainModule: generatedWranglerConfig.main.replace(/^\.\//, ""),
 		assets: assetsDir
 			? {
+					binding: generatedWranglerConfig.assets?.binding,
 					notFoundHandling: generatedWranglerConfig.assets?.not_found_handling,
 					runWorkerFirst: generatedWranglerConfig.assets?.run_worker_first,
 				}
