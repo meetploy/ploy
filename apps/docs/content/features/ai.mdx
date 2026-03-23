@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # AI Integration
 
-Ploy provides built-in AI integration for workers, allowing you to easily build AI-powered applications using OpenAI-compatible APIs.
+Ploy provides built-in AI integration for workers, allowing you to build AI-powered applications with `env.AI.run()` and with direct OpenAI-compatible SDK calls when needed.
 
 ## Enabling AI
 
@@ -22,7 +22,7 @@ ai: true
 This injects an `env.AI` binding plus the raw escape-hatch environment variables:
 
 - `AI` - AI binding with `env.AI.run(model, inputs, options?)`
-- `PLOY_AI_URL` - Base URL for AI API requests
+- `PLOY_AI_URL` - OpenAI-compatible base URL for direct SDK or HTTP requests
 - `PLOY_AI_TOKEN` - Authentication token (automatically managed per deployment)
 
 ## Local Development
@@ -112,7 +112,7 @@ const response = await env.AI.run("auto", {
 });
 ```
 
-Under the hood, Ploy translates that into its OpenAI-compatible upstream format. The raw `PLOY_AI_URL` and `PLOY_AI_TOKEN` variables still remain available when you want to call the gateway directly.
+`env.AI.run()` is the primary worker API. The raw `PLOY_AI_URL` and `PLOY_AI_TOKEN` variables remain available when you want to call the OpenAI-compatible gateway directly with your own client.
 
 ## Examples
 

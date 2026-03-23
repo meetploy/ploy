@@ -7,7 +7,7 @@ interface AiRunError extends Error {
 }
 
 function createErrorMessage(
-	status: number,
+	_status: number,
 	bodyText: string,
 	fallback: string,
 ): string {
@@ -66,13 +66,11 @@ function createAiRunError(
 }
 
 function normalizeRunBody(
-	model: string,
 	inputs: Record<string, unknown>,
 	options?: AiRunOptions,
 ): Record<string, unknown> {
 	const body: Record<string, unknown> = {
 		...inputs,
-		model,
 	};
 
 	// Cloudflare's examples commonly pass `prompt`; translate that into the
@@ -89,11 +87,37 @@ function normalizeRunBody(
 	return body;
 }
 
-function getRunUrl(baseUrl: string): string {
+function getRunUrl(baseUrl: string, model: string): string {
+	const runBaseUrl = baseUrl.replace(/\/?v1\/?$/, "/");
 	return new URL(
-		"chat/completions",
-		baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`,
+		`run/${encodeURIComponent(model)}`,
+		runBaseUrl.endsWith("/") ? runBaseUrl : `${runBaseUrl}/`,
 	).toString();
+}
+
+function getExtraHeaders(options?: AiRunOptions): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(options?.extraHeaders ?? {}).filter(([key]) => {
+			const lowerKey = key.toLowerCase();
+			return lowerKey !== "authorization" && lowerKey !== "content-type";
+		}),
+	);
+}
+
+function assertSupportedOptions(options?: AiRunOptions): void {
+	if (options?.queueRequest === true) {
+		throw new Error("env.AI.run() does not support queueRequest in Ploy.");
+	}
+
+	if (options?.gateway !== undefined) {
+		throw new Error(
+			"env.AI.run() does not support gateway overrides in Ploy. Use env.AI.gateway() when available.",
+		);
+	}
+
+	if ((options?.tags?.length ?? 0) > 0) {
+		throw new Error("env.AI.run() does not support tags in Ploy.");
+	}
 }
 
 export function createAiBinding(baseUrl: string, token: string): Ai {
@@ -117,17 +141,17 @@ export function createAiBinding(baseUrl: string, token: string): Ai {
 		inputs: Record<string, unknown>,
 		options?: AiRunOptions,
 	): Promise<T | Response | ReadableStream> {
-		const url = getRunUrl(baseUrl);
+		assertSupportedOptions(options);
+		const url = getRunUrl(baseUrl, model);
+		const extraHeaders = getExtraHeaders(options);
 		const response = await fetch(url, {
 			method: "POST",
 			headers: {
+				...extraHeaders,
 				"Content-Type": "application/json",
 				Authorization: `Bearer ${token}`,
-				...(options?.extraHeaders && typeof options.extraHeaders === "object"
-					? (options.extraHeaders as Record<string, string>)
-					: {}),
 			},
-			body: JSON.stringify(normalizeRunBody(model, inputs, options)),
+			body: JSON.stringify(normalizeRunBody(inputs, options)),
 		});
 
 		if (options?.returnRawResponse || options?.websocket) {

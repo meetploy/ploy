@@ -1,6 +1,4 @@
-/**
- * AI binding types modelled after Cloudflare's Workers AI binding.
- */
+type AiGatewayMetadataValue = number | string | boolean | null;
 
 export interface AiGatewayRetries {
 	maxAttempts?: 1 | 2 | 3 | 4 | 5;
@@ -13,7 +11,7 @@ export interface AiGatewayOptions {
 	cacheKey?: string;
 	cacheTtl?: number;
 	skipCache?: boolean;
-	metadata?: Record<string, number | string | boolean | null | bigint>;
+	metadata?: Record<string, AiGatewayMetadataValue>;
 	collectLog?: boolean;
 	eventId?: string;
 	requestTimeoutMs?: number;
@@ -27,7 +25,7 @@ export interface AiRunOptions {
 	gateway?: AiGatewayOptions;
 	returnRawResponse?: boolean;
 	prefix?: string;
-	extraHeaders?: object;
+	extraHeaders?: Record<string, string>;
 }
 
 export interface AiGateway {

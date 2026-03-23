@@ -7,7 +7,7 @@ describe("createAiBinding", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("translates prompt inputs into OpenAI-compatible messages", async () => {
+	it("routes AI.run() through the model endpoint and translates prompt inputs", async () => {
 		const fetchMock = vi.fn(async (_input, init?: RequestInit) => {
 			return new Response(JSON.stringify({ ok: true }), {
 				status: 200,
@@ -21,15 +21,32 @@ describe("createAiBinding", () => {
 
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-		expect(url).toBe("https://example.com/v1/chat/completions");
+		expect(url).toBe("https://example.com/run/test-model");
 		expect(init?.headers).toMatchObject({
 			"Content-Type": "application/json",
 			Authorization: "Bearer test-token",
 		});
 		expect(JSON.parse(String(init?.body))).toEqual({
-			model: "test-model",
 			messages: [{ role: "user", content: "Hello, World" }],
 		});
+	});
+
+	it("preserves the AI base path and encodes model names", async () => {
+		const fetchMock = vi.fn(async () => {
+			return new Response(JSON.stringify({ ok: true }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		});
+		vi.stubGlobal("fetch", fetchMock);
+
+		const ai = createAiBinding("https://example.com/ai/v1", "test-token");
+		await ai.run("@cf/meta/llama-3.1-8b-instruct", { prompt: "Hello" });
+
+		const [url] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe(
+			"https://example.com/ai/run/%40cf%2Fmeta%2Fllama-3.1-8b-instruct",
+		);
 	});
 
 	it("returns the response body stream for streamed requests", async () => {
@@ -46,6 +63,59 @@ describe("createAiBinding", () => {
 		const result = await ai.run("test-model", { messages: [], stream: true });
 
 		expect(result).toBe(stream);
+	});
+
+	it("ignores extra Authorization and Content-Type headers", async () => {
+		const fetchMock = vi.fn(async () => {
+			return new Response(JSON.stringify({ ok: true }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		});
+		vi.stubGlobal("fetch", fetchMock);
+
+		const ai = createAiBinding("https://example.com/v1", "test-token");
+		await ai.run(
+			"test-model",
+			{ prompt: "Hello" },
+			{
+				extraHeaders: {
+					Authorization: "Bearer wrong-token",
+					"Content-Type": "text/plain",
+					"X-Test": "ok",
+				},
+			},
+		);
+
+		const [, init] = fetchMock.mock.calls[0] as unknown as [
+			string,
+			RequestInit,
+		];
+		expect(init?.headers).toMatchObject({
+			Authorization: "Bearer test-token",
+			"Content-Type": "application/json",
+			"X-Test": "ok",
+		});
+	});
+
+	it("rejects unsupported AI.run options instead of silently dropping them", async () => {
+		const ai = createAiBinding("https://example.com/v1", "test-token");
+
+		await expect(
+			ai.run("test-model", { prompt: "Hello" }, { queueRequest: true }),
+		).rejects.toThrow("queueRequest");
+		await expect(
+			ai.run("test-model", { prompt: "Hello" }, { tags: ["demo"] }),
+		).rejects.toThrow("tags");
+		await expect(
+			ai.run(
+				"test-model",
+				{ prompt: "Hello" },
+				{
+					gateway: { id: "gateway-1" },
+				},
+			),
+		).rejects.toThrow("gateway overrides");
 	});
 
 	it("preserves status and parsed payload on non-raw errors", async () => {

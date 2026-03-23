@@ -1,5 +1,5 @@
 export const AI_RUNTIME_CODE = `
-function __ployCreateAiErrorMessage(status, bodyText, fallback) {
+function __ployCreateAiErrorMessage(_status, bodyText, fallback) {
 	if (!bodyText) {
 		return fallback;
 	}
@@ -45,10 +45,9 @@ function __ployCreateAiRunError(status, bodyText, fallback) {
 	return error;
 }
 
-function __ployNormalizeAiRunBody(model, inputs, options) {
+function __ployNormalizeAiRunBody(inputs, options) {
 	const body = {
 		...inputs,
-		model,
 	};
 
 	if ("prompt" in body && !("messages" in body)) {
@@ -63,11 +62,37 @@ function __ployNormalizeAiRunBody(model, inputs, options) {
 	return body;
 }
 
-function __ployGetAiRunUrl(baseUrl) {
+function __ployGetAiRunUrl(baseUrl, model) {
+	const runBaseUrl = baseUrl.replace(/\\/?v1\\/?$/, "/");
 	return new URL(
-		"chat/completions",
-		baseUrl.endsWith("/") ? baseUrl : baseUrl + "/",
+		"run/" + encodeURIComponent(model),
+		runBaseUrl.endsWith("/") ? runBaseUrl : runBaseUrl + "/",
 	).toString();
+}
+
+function __ployGetAiExtraHeaders(options) {
+	return Object.fromEntries(
+		Object.entries(options?.extraHeaders ?? {}).filter(([key]) => {
+			const lowerKey = key.toLowerCase();
+			return lowerKey !== "authorization" && lowerKey !== "content-type";
+		}),
+	);
+}
+
+function __ployAssertSupportedAiRunOptions(options) {
+	if (options?.queueRequest === true) {
+		throw new Error("env.AI.run() does not support queueRequest in Ploy.");
+	}
+
+	if (options?.gateway !== undefined) {
+		throw new Error(
+			"env.AI.run() does not support gateway overrides in Ploy. Use env.AI.gateway() when available.",
+		);
+	}
+
+	if ((options?.tags?.length ?? 0) > 0) {
+		throw new Error("env.AI.run() does not support tags in Ploy.");
+	}
 }
 
 export function initializeAI(baseUrl, token) {
@@ -85,16 +110,15 @@ export function initializeAI(baseUrl, token) {
 			};
 		},
 		async run(model, inputs, options) {
-			const response = await fetch(__ployGetAiRunUrl(baseUrl), {
+			__ployAssertSupportedAiRunOptions(options);
+			const response = await fetch(__ployGetAiRunUrl(baseUrl, model), {
 				method: "POST",
 				headers: {
+					...__ployGetAiExtraHeaders(options),
 					"Content-Type": "application/json",
 					Authorization: "Bearer " + token,
-					...(options?.extraHeaders && typeof options.extraHeaders === "object"
-						? options.extraHeaders
-						: {}),
 				},
-				body: JSON.stringify(__ployNormalizeAiRunBody(model, inputs, options)),
+				body: JSON.stringify(__ployNormalizeAiRunBody(inputs, options)),
 			});
 
 			if (options?.returnRawResponse || options?.websocket) {

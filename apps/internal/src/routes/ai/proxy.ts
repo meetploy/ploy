@@ -126,14 +126,6 @@ aiRoutes.all("/*", async (c) => {
 			body: requestBody,
 		});
 
-		const responseHeaders = new Headers();
-		responseHeaders.set(
-			"Content-Type",
-			response.headers.get("Content-Type") ?? "application/json",
-		);
-
-		const responseBody = await response.text();
-
 		console.log("AI proxy response", {
 			organizationId,
 			projectId,
@@ -144,7 +136,7 @@ aiRoutes.all("/*", async (c) => {
 		// Create live log entry with AI cost if deployment ID is available
 		if (deploymentId && response.ok) {
 			try {
-				const responseData = JSON.parse(responseBody) as Record<
+				const responseData = (await response.clone().json()) as Record<
 					string,
 					unknown
 				>;
@@ -188,9 +180,10 @@ aiRoutes.all("/*", async (c) => {
 			}
 		}
 
-		return new Response(responseBody, {
+		return new Response(response.body, {
 			status: response.status,
-			headers: responseHeaders,
+			statusText: response.statusText,
+			headers: response.headers,
 		});
 	} catch (error) {
 		logger.error("AI proxy request failed", {
