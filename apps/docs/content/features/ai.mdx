@@ -107,12 +107,18 @@ curl "https://your-deployment.ploy.app/ai?model=gpt-4&prompt=Hello"
 Ploy exposes `env.AI.run(model, inputs, options?)`:
 
 ```typescript
-const response = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+const response = await env.AI.run("auto", {
 	prompt: "Hello, World",
 });
 ```
 
 Under the hood, Ploy translates that into its OpenAI-compatible upstream format. The raw `PLOY_AI_URL` and `PLOY_AI_TOKEN` variables still remain available when you want to call the gateway directly.
+
+## Examples
+
+- `examples/ai-simple` uses `env.AI.run()` for the basic request path.
+- `examples/ai-streaming` uses `env.AI.run()` with `stream: true` and returns SSE.
+- `examples/ai-openai` uses the OpenAI SDK with `PLOY_AI_URL` and `PLOY_AI_TOKEN`.
 
 ## OpenAI-Compatible API
 
@@ -186,19 +192,9 @@ export default {
 				...messages,
 			];
 
-			const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					Authorization: `Bearer ${env.PLOY_AI_TOKEN}`,
-				},
-				body: JSON.stringify({
-					model,
-					messages: fullMessages,
-				}),
+			const data = await env.AI.run(model, {
+				messages: fullMessages,
 			});
-
-			const data = await response.json();
 			return new Response(JSON.stringify(data), {
 				headers: { "Content-Type": "application/json" },
 			});
@@ -215,6 +211,41 @@ export default {
 		}
 	},
 };
+```
+
+## Direct SDK Usage
+
+If you need a library that expects an OpenAI-compatible `baseURL` and `apiKey`, use the injected raw variables:
+
+```typescript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+	apiKey: env.PLOY_AI_TOKEN,
+	baseURL: env.PLOY_AI_URL,
+});
+
+const response = await client.chat.completions.create({
+	model: "auto",
+	messages: [{ role: "user", content: "Hello" }],
+});
+```
+
+## Streaming
+
+`env.AI.run()` also supports streaming:
+
+```typescript
+const stream = await env.AI.run("auto", {
+	prompt: "Write one short sentence.",
+	stream: true,
+});
+
+return new Response(stream, {
+	headers: {
+		"Content-Type": "text/event-stream; charset=utf-8",
+	},
+});
 ```
 
 ### Usage

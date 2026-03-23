@@ -35,6 +35,7 @@ import type {
 	Workspace,
 } from "@/types.js";
 import type {
+	Ai,
 	FileStorageBinding,
 	FileStorageKey,
 	StateBinding,
@@ -225,8 +226,61 @@ function createWorkflowStep() {
 	};
 }
 
+function createMockAi(baseUrl: string, token: string): Ai {
+	return {
+		aiGatewayLogId: null,
+		gateway: () => ({
+			run: () =>
+				Promise.reject(new Error("AI gateway is not implemented in tests")),
+		}),
+		run: (async (
+			model: string,
+			inputs: Record<string, unknown>,
+			options?: {
+				returnRawResponse?: boolean;
+				websocket?: boolean;
+			},
+		) => {
+			const response = await fetch(`${baseUrl}/chat/completions`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({
+					...inputs,
+					model,
+				}),
+			});
+
+			if (options?.returnRawResponse || options?.websocket) {
+				return response;
+			}
+
+			if (inputs.stream === true) {
+				if (!response.ok) {
+					throw new Error(
+						`AI run failed with status ${String(response.status)}`,
+					);
+				}
+				if (!response.body) {
+					throw new Error("AI stream response body was empty");
+				}
+				return response.body;
+			}
+
+			if (!response.ok) {
+				throw new Error(`AI run failed with status ${String(response.status)}`);
+			}
+
+			return await response.json();
+		}) as Ai["run"],
+	};
+}
+
 function createWorkflowEnv(binding: StateBinding): PloyEnv {
 	return {
+		AI: createMockAi("http://localhost", "test-token"),
 		PLOY_AI_URL: "http://localhost",
 		PLOY_AI_TOKEN: "test-token",
 		PLOY_AGENT_STATE: binding,
@@ -340,6 +394,7 @@ describe("Workspace", () => {
 		const state = createStateManager(binding);
 		const fileStorage = createMockFileStorage();
 		const env: PloyEnv = {
+			AI: createMockAi("http://localhost", "test-token"),
 			PLOY_AI_URL: "http://localhost",
 			PLOY_AI_TOKEN: "test-token",
 			PLOY_AGENT_STATE: binding,
@@ -544,6 +599,7 @@ describe("createAgentWorkflow", () => {
 		await expect(
 			workflow({
 				env: {
+					AI: createMockAi("http://localhost:3000", "token"),
 					PLOY_AGENT_FILES: createMockFileStorage(),
 					PLOY_AGENT_SCHEDULER: {} as PloyEnv["PLOY_AGENT_SCHEDULER"],
 					PLOY_AGENT_STATE: binding,
@@ -1176,6 +1232,7 @@ describe("executeTool", () => {
 	function createMockEnv(): PloyEnv {
 		const { binding } = createMockStateBinding();
 		return {
+			AI: createMockAi("http://localhost", "test-token"),
 			PLOY_AI_URL: "http://localhost",
 			PLOY_AI_TOKEN: "test-token",
 			PLOY_AGENT_STATE: binding,
@@ -1383,6 +1440,7 @@ describe("deleteWorkspace with env", () => {
 		const { binding } = createMockStateBinding();
 		const fileStorage = createMockFileStorage();
 		const env: PloyEnv = {
+			AI: createMockAi("http://localhost", "test-token"),
 			PLOY_AI_URL: "http://localhost",
 			PLOY_AI_TOKEN: "test-token",
 			PLOY_AGENT_STATE: binding,
