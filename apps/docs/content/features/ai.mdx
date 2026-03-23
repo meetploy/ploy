@@ -19,7 +19,7 @@ kind: dynamic
 ai: true
 ```
 
-This injects a Cloudflare-style `env.AI` binding plus the raw escape-hatch environment variables:
+This injects an `env.AI` binding plus the raw escape-hatch environment variables:
 
 - `AI` - AI binding with `env.AI.run(model, inputs, options?)`
 - `PLOY_AI_URL` - Base URL for AI API requests
@@ -104,7 +104,7 @@ curl "https://your-deployment.ploy.app/ai?model=gpt-4&prompt=Hello"
 
 ## `env.AI.run()`
 
-Ploy follows the common Cloudflare Workers AI call shape:
+Ploy exposes `env.AI.run(model, inputs, options?)`:
 
 ```typescript
 const response = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {

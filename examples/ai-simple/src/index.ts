@@ -10,7 +10,7 @@ export default {
 			return new Response("ok");
 		}
 
-		// AI test endpoint - uses the Cloudflare-style env.AI binding
+		// AI test endpoint - uses env.AI.run()
 		if (url.pathname === "/ai") {
 			try {
 				// Get model and prompt from query parameters
