@@ -16,39 +16,38 @@ export default async function ProjectPage({ params }: ProjectPageProps) {
 	const { orgId, projectId } = await params;
 
 	try {
-		// Fetch project details
-		const project = await fetchServerData<Project>("GET", "/projects/{id}", {
-			params: {
-				path: {
-					id: projectId,
+		const projectData = await fetchServerData<{ project: Project }>(
+			"GET",
+			"/projects/{id}",
+			{
+				params: {
+					path: {
+						id: projectId,
+					},
 				},
 			},
-		});
+		);
+		const project = projectData?.project ?? null;
 
 		if (!project || project.organizationId !== orgId) {
 			notFound();
 		}
 
-		// Fetch repository details if project has one
-		const repository: Repository | null = null;
-		// TODO: Fix repository endpoint registration in OpenAPI
-		// if (project.repositoryId) {
-		// 	try {
-		// 		repository = await fetchServerData<Repository>(
-		// 			"GET",
-		// 			"/repositories/{repositoryId}",
-		// 			{
-		// 				params: {
-		// 					path: {
-		// 						repositoryId: project.repositoryId,
-		// 					},
-		// 				},
-		// 			},
-		// 		);
-		// 	} catch (error) {
-		// 		console.error("Failed to fetch repository:", error);
-		// 	}
-		// }
+		let repository: Repository | null = null;
+		if (project.repositoryId) {
+			const repositoryData = await fetchServerData<{ repository: Repository }>(
+				"GET",
+				"/repositories/{repositoryId}",
+				{
+					params: {
+						path: {
+							repositoryId: project.repositoryId,
+						},
+					},
+				},
+			);
+			repository = repositoryData?.repository ?? null;
+		}
 
 		return (
 			<Suspense fallback={<ProjectPageSkeleton />}>
