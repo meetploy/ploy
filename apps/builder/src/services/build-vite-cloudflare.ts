@@ -224,7 +224,13 @@ async function findGeneratedWranglerConfig(outputDir: string): Promise<string> {
 		try {
 			const content = await readFile(configPath, "utf-8");
 			const config = parseJsonc(content);
-			if (config.main) {
+			if (!config.main) {
+				continue;
+			}
+
+			const generatedMainPath = resolve(dirname(configPath), config.main);
+			const mainStats = await stat(generatedMainPath).catch(() => null);
+			if (mainStats?.isFile()) {
 				return configPath;
 			}
 		} catch (error) {

@@ -4,7 +4,7 @@ import {
 	unlink as unlinkFile,
 	writeFile as writeFileAsync,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 import { parse as parseYaml } from "yaml";
@@ -208,8 +208,28 @@ function hasPackageDependency(
 	}
 }
 
+export function hasPackageDependencyInAncestors(
+	projectDir: string,
+	packageName: string,
+): boolean {
+	let currentDir = projectDir;
+
+	while (true) {
+		if (hasPackageDependency(currentDir, packageName)) {
+			return true;
+		}
+
+		const parentDir = dirname(currentDir);
+		if (parentDir === currentDir) {
+			return false;
+		}
+
+		currentDir = parentDir;
+	}
+}
+
 export function inferCloudflareViteMain(projectDir: string): string | null {
-	if (hasPackageDependency(projectDir, "@tanstack/react-start")) {
+	if (hasPackageDependencyInAncestors(projectDir, "@tanstack/react-start")) {
 		return "@tanstack/react-start/server-entry";
 	}
 
@@ -240,6 +260,7 @@ export function getWranglerConfigFromPloy(
 	const wranglerConfig: WranglerConfig = {};
 	const main =
 		options.main ??
+		config.main ??
 		(options.projectDir ? inferCloudflareViteMain(options.projectDir) : null);
 	const compatibilityFlags = getCompatibilityFlags(config);
 	const compatibilityDate = getCompatibilityDate(config);
@@ -288,6 +309,7 @@ export async function ensureTemporaryWranglerConfig(
 	const existingPaths = [
 		join(projectDir, "wrangler.json"),
 		join(projectDir, "wrangler.jsonc"),
+		join(projectDir, "wrangler.toml"),
 	];
 
 	for (const existingPath of existingPaths) {

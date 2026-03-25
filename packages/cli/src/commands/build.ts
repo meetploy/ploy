@@ -32,7 +32,7 @@ interface BuildCommandOptions {
 }
 
 /**
- * Reads an existing wrangler.json or wrangler.toml if present.
+ * Reads an existing wrangler.json or wrangler.jsonc if present.
  * Returns the parsed config or an empty object.
  */
 function readExistingWranglerConfig(cwd: string): WranglerConfig {
@@ -73,7 +73,21 @@ function runWranglerBuild(
 		const wranglerConfig: WranglerConfig = {
 			...existingConfig,
 			...generatedConfig,
-			assets: generatedConfig.assets ?? existingConfig.assets,
+			compatibility_date:
+				ployConfig.compatibility_date ??
+				existingConfig.compatibility_date ??
+				generatedConfig.compatibility_date,
+			compatibility_flags: ployConfig.compatibility_flags
+				? generatedConfig.compatibility_flags
+				: (existingConfig.compatibility_flags ??
+					generatedConfig.compatibility_flags),
+			assets:
+				existingConfig.assets || generatedConfig.assets
+					? {
+							...(existingConfig.assets ?? {}),
+							...(generatedConfig.assets ?? {}),
+						}
+					: undefined,
 		};
 
 		// Write temporary wrangler config
@@ -135,6 +149,7 @@ export async function buildCommand(options: BuildCommandOptions = {}) {
 	console.log("");
 
 	const wranglerMain =
+		config.main ??
 		inferCloudflareViteMain(cwd) ??
 		relative(cwd, getWorkerEntryPoint(cwd, config));
 	console.log(`Using Wrangler main: ${wranglerMain}`);

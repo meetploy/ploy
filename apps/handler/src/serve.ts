@@ -1954,16 +1954,13 @@ export default {
 		}
 
 		const worker = env.loader.get(id, async () => {
-			const { modules, hasHandlers } = await loadModulesFromFiles(fsDir, env);
+			const { modules, hasHandlers, entrypointKey } =
+				await loadModulesFromFiles(fsDir, env);
 
-			// The bundled worker.js is now loaded directly
-			// Find the worker.js module key, fallback to index.js for simple workers
-			const workerKey =
-				Object.keys(modules).find((key) => key.endsWith("worker.js")) ??
-				Object.keys(modules).find((key) => key.endsWith("index.js"));
+			const workerKey = entrypointKey;
 
 			if (!workerKey) {
-				throw new Error("Bundled worker.js or index.js not found in modules");
+				throw new Error("Bundled worker entrypoint not found in modules");
 			}
 
 			// Find handlers.js key if present (for Next.js queue/workflow handlers)

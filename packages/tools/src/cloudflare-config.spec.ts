@@ -1,4 +1,8 @@
-import { describe, expect, test } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, test } from "vitest";
 
 import {
 	inferCloudflareViteMain,
@@ -8,6 +12,16 @@ import {
 } from "./ploy-config.js";
 
 describe("Cloudflare wrangler config", () => {
+	const temporaryDirs: string[] = [];
+
+	afterEach(async () => {
+		await Promise.all(
+			temporaryDirs.splice(0).map(async (dir) => {
+				await rm(dir, { force: true, recursive: true });
+			}),
+		);
+	});
+
 	test("builds wrangler config from native ploy settings", () => {
 		const config: PloyConfig = {
 			kind: "dynamic",
@@ -28,7 +42,7 @@ describe("Cloudflare wrangler config", () => {
 			name: "tanstack-start-prerender",
 			main: "@tanstack/react-start/server-entry",
 			compatibility_date: "2026-03-17",
-			compatibility_flags: ["nodejs_compat"],
+			compatibility_flags: ["nodejs_compat_v2", "nodejs_compat"],
 			d1_databases: [
 				{
 					binding: "DB",
@@ -63,10 +77,27 @@ describe("Cloudflare wrangler config", () => {
 	});
 
 	test("infers TanStack Start cloudflare main from dependencies", () => {
-		expect(
-			inferCloudflareViteMain(
-				"/Users/steebchen/projects/ploy/ploy/examples/tanstack-start-prerender",
-			),
-		).toBe("@tanstack/react-start/server-entry");
+		return (async () => {
+			const projectDir = await mkdtemp(join(tmpdir(), "ploy-tanstack-start-"));
+			temporaryDirs.push(projectDir);
+			await writeFile(
+				join(projectDir, "package.json"),
+				JSON.stringify(
+					{
+						name: "fixture",
+						devDependencies: {
+							"@tanstack/react-start": "1.0.0",
+						},
+					},
+					null,
+					2,
+				),
+				"utf-8",
+			);
+
+			expect(inferCloudflareViteMain(projectDir)).toBe(
+				"@tanstack/react-start/server-entry",
+			);
+		})();
 	});
 });

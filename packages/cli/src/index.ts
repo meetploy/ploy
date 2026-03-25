@@ -4,7 +4,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { apiCommand, parseApiArgs } from "./commands/api/index.js";
 import { authCommand, parseAuthArgs } from "./commands/auth/index.js";
@@ -82,7 +82,12 @@ function parseViteArgs(args: string[]): {
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i];
 
-		if (arg === "-c" || arg === "--config") {
+		if (arg === "--") {
+			options.viteArgs.push(...args.slice(i + 1));
+			break;
+		}
+
+		if (arg === "--ploy-config") {
 			const value = args[i + 1];
 			if (!value || value.startsWith("-")) {
 				console.error(`Error: ${arg} requires a path argument`);
@@ -97,6 +102,49 @@ function parseViteArgs(args: string[]): {
 	}
 
 	return options;
+}
+
+function hasPackageDependency(
+	projectDir: string,
+	packageName: string,
+): boolean {
+	const packageJsonPath = join(projectDir, "package.json");
+	if (!existsSync(packageJsonPath)) {
+		return false;
+	}
+
+	try {
+		const packageJson = JSON.parse(
+			readFileSync(packageJsonPath, "utf-8"),
+		) as Record<string, unknown>;
+		const deps = {
+			...((packageJson.dependencies ?? {}) as Record<string, string>),
+			...((packageJson.devDependencies ?? {}) as Record<string, string>),
+		};
+		return packageName in deps;
+	} catch {
+		return false;
+	}
+}
+
+function hasPackageDependencyInAncestors(
+	projectDir: string,
+	packageName: string,
+): boolean {
+	let currentDir = projectDir;
+
+	while (true) {
+		if (hasPackageDependency(currentDir, packageName)) {
+			return true;
+		}
+
+		const parentDir = dirname(currentDir);
+		if (parentDir === currentDir) {
+			return false;
+		}
+
+		currentDir = parentDir;
+	}
 }
 
 /**
@@ -157,15 +205,10 @@ async function isCloudflareViteProject(projectDir: string): Promise<boolean> {
 	}
 
 	try {
-		const packageJson = JSON.parse(
-			readFileSync(packageJsonPath, "utf-8"),
-		) as Record<string, unknown>;
-		const deps = {
-			...((packageJson.dependencies ?? {}) as Record<string, string>),
-			...((packageJson.devDependencies ?? {}) as Record<string, string>),
-		};
-
-		return "@cloudflare/vite-plugin" in deps;
+		return hasPackageDependencyInAncestors(
+			projectDir,
+			"@cloudflare/vite-plugin",
+		);
 	} catch {
 		return false;
 	}

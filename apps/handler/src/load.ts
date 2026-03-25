@@ -103,6 +103,7 @@ export function createS3Client(
 export interface LoadModulesResult {
 	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
 	hasHandlers: boolean;
+	entrypointKey: string;
 }
 
 export interface BuildManifest {
@@ -200,7 +201,17 @@ async function loadBuildManifestFromS3(
 		if (!manifestContent) {
 			return null;
 		}
-		return JSON.parse(manifestContent) as BuildManifest;
+
+		try {
+			return JSON.parse(manifestContent) as BuildManifest;
+		} catch (error) {
+			const formattedError = formatError(error);
+			// eslint-disable-next-line no-console
+			console.warn(
+				`[loader] Failed to parse ploy-manifest.json for prefix ${prefix}: ${String(formattedError.message)}`,
+			);
+			return null;
+		}
 	} catch {
 		return null;
 	}
@@ -385,7 +396,7 @@ async function loadModulesFromS3(
 		);
 	}
 
-	return { modules, hasHandlers };
+	return { modules, hasHandlers, entrypointKey: workerKey };
 }
 
 export async function loadModulesFromFiles(

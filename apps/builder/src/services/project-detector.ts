@@ -1,10 +1,57 @@
 import { access, readFile, writeFile } from "fs/promises";
-import { join } from "path";
+import { dirname, join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+
+function hasPackageDependency(
+	packageJsonContent: string,
+	packageName: string,
+): boolean {
+	try {
+		const packageJson = JSON.parse(packageJsonContent) as Record<
+			string,
+			unknown
+		>;
+		const dependencies = {
+			...((packageJson.dependencies ?? {}) as Record<string, string>),
+			...((packageJson.devDependencies ?? {}) as Record<string, string>),
+		};
+		return packageName in dependencies;
+	} catch {
+		return false;
+	}
+}
+
+async function hasPackageDependencyInAncestors(
+	projectDir: string,
+	packageName: string,
+): Promise<boolean> {
+	let currentDir = projectDir;
+
+	while (true) {
+		try {
+			const packageJsonContent = await readFile(
+				join(currentDir, "package.json"),
+				"utf-8",
+			);
+			if (hasPackageDependency(packageJsonContent, packageName)) {
+				return true;
+			}
+		} catch {
+			// Keep walking upward.
+		}
+
+		const parentDir = dirname(currentDir);
+		if (parentDir === currentDir) {
+			return false;
+		}
+
+		currentDir = parentDir;
+	}
+}
 
 export async function detectNextJsProject(
 	projectDir: string,
@@ -90,13 +137,12 @@ export async function detectViteCloudflareProject(
 	}
 
 	try {
-		const packageJson = await readFile(
-			join(projectDir, "package.json"),
-			"utf-8",
-		);
+		await readFile(join(projectDir, "package.json"), "utf-8");
 		if (
-			packageJson.includes('"@cloudflare/vite-plugin"') ||
-			packageJson.includes("'@cloudflare/vite-plugin'")
+			await hasPackageDependencyInAncestors(
+				projectDir,
+				"@cloudflare/vite-plugin",
+			)
 		) {
 			logger.info("Detected Cloudflare Vite project", { viteConfigFile });
 			return viteConfigFile;

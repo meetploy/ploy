@@ -25,10 +25,10 @@ ploy vite dev [options]
 
 ## Options
 
-| Flag                  | Description                   | Default       |
-| --------------------- | ----------------------------- | ------------- |
-| `-c, --config <path>` | Path to `ploy.yaml`           | auto-detected |
-| `...args`             | Additional arguments for Vite | none          |
+| Flag                   | Description                   | Default       |
+| ---------------------- | ----------------------------- | ------------- |
+| `--ploy-config <path>` | Path to `ploy.yaml`           | auto-detected |
+| `...args`              | Additional arguments for Vite | none          |
 
 Any extra arguments are forwarded to the underlying Vite command.
 
@@ -176,4 +176,5 @@ compatibility settings and asset config.
 
 - Keep compatibility settings in `ploy.yaml`, not in `wrangler.json`.
 - Use `assets` for static file behavior instead of Cloudflare-only config files.
-- If you need a custom config path, run `ploy vite build -c path/to/ploy.yaml`.
+- If you need a custom Ploy config path, run `ploy vite build --ploy-config path/to/ploy.yaml`.
+- If you need to pass Vite's own `--config`, forward it directly: `ploy vite build -- --config vite.config.custom.ts`.
