@@ -109,12 +109,21 @@ export interface WranglerAssetsConfig extends PloyAssetsConfig {
 	directory?: string;
 }
 
+export interface WranglerD1DatabaseConfig {
+	binding: string;
+	database_name: string;
+	database_id?: string;
+	preview_database_id?: string;
+	remote?: boolean;
+}
+
 export interface WranglerConfig {
 	name?: string;
 	main?: string;
 	compatibility_date?: string;
 	compatibility_flags?: string[];
 	assets?: WranglerAssetsConfig;
+	d1_databases?: WranglerD1DatabaseConfig[];
 	[key: string]: unknown;
 }
 
@@ -248,6 +257,15 @@ export function getWranglerConfigFromPloy(
 
 	if (config.assets) {
 		wranglerConfig.assets = { ...config.assets };
+	}
+
+	if (config.db) {
+		wranglerConfig.d1_databases = Object.entries(config.db).map(
+			([binding, databaseName]) => ({
+				binding,
+				database_name: databaseName,
+			}),
+		);
 	}
 
 	return wranglerConfig;

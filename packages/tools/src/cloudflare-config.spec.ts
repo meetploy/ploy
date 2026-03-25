@@ -13,6 +13,9 @@ describe("Cloudflare wrangler config", () => {
 			kind: "dynamic",
 			compatibility_date: "2026-03-17",
 			compatibility_flags: ["nodejs_compat"],
+			db: {
+				DB: "default",
+			},
 		};
 
 		expect(
@@ -26,6 +29,12 @@ describe("Cloudflare wrangler config", () => {
 			main: "@tanstack/react-start/server-entry",
 			compatibility_date: "2026-03-17",
 			compatibility_flags: ["nodejs_compat"],
+			d1_databases: [
+				{
+					binding: "DB",
+					database_name: "default",
+				},
+			],
 		});
 	});
 
