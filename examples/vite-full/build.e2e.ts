@@ -11,9 +11,9 @@ import {
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
 
-describe("vite-cloudflare-static build", () => {
+describe("vite-full build", () => {
 	const ctx = createE2EContext({
-		testSuiteName: "vite-cloudflare-static",
+		testSuiteName: "vite-full",
 		projectDirname: import.meta.dirname,
 	});
 

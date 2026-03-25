@@ -49,7 +49,7 @@ async function stopProcess(process: ChildProcess | null): Promise<void> {
 	}
 }
 
-describe("vite-cloudflare-static dev", () => {
+describe("vite-full dev", () => {
 	let devProcess: ChildProcess | null = null;
 
 	beforeAll(async () => {
