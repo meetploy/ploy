@@ -7,6 +7,13 @@
 // Database types
 export type {
 	Database,
+	D1Database,
+	D1DatabaseSession,
+	D1ExecResult,
+	D1PreparedStatement,
+	D1Result,
+	D1SessionBookmark,
+	D1SessionConstraint,
 	DBPreparedStatement,
 	DBResult,
 	DBResultMeta,
@@ -49,11 +56,19 @@ export type {
 // Timer types
 export type { TimerBinding, TimerEvent, TimerOptions } from "./timer.js";
 
-// Cache types
-export type { CacheBinding } from "./cache.js";
-
 // State types
-export type { StateBinding, StateUpdateDoc } from "./state.js";
+export type {
+	KVNamespace,
+	KVNamespaceGetOptions,
+	KVNamespaceGetMethodOptions,
+	KVNamespaceGetWithMetadataResult,
+	KVNamespaceListKey,
+	KVNamespaceListOptions,
+	KVNamespaceListResult,
+	KVNamespacePutOptions,
+	StateBinding,
+	StateUpdateDoc,
+} from "./state.js";
 
 // File Storage types
 export type {

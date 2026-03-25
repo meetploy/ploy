@@ -10,7 +10,6 @@ import {
 	type PloyConfig,
 } from "@/config/ploy-config.js";
 import { AI_RUNTIME_CODE } from "@/runtime/ai-runtime.js";
-import { CACHE_RUNTIME_CODE } from "@/runtime/cache-runtime.js";
 import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
 import { FS_RUNTIME_CODE } from "@/runtime/fs-runtime.js";
 import { QUEUE_RUNTIME_CODE } from "@/runtime/queue-runtime.js";
@@ -97,15 +96,6 @@ function generateWrapperCode(
 		for (const [bindingName, queueName] of Object.entries(config.queue)) {
 			bindings.push(
 				`  ${bindingName}: initializeQueue("${queueName}", "${mockServiceUrl}"),`,
-			);
-		}
-	}
-
-	if (config.cache) {
-		imports.push('import { initializeCache } from "__ploy_cache_runtime__";');
-		for (const [bindingName, cacheName] of Object.entries(config.cache)) {
-			bindings.push(
-				`  ${bindingName}: initializeCache("${cacheName}", "${mockServiceUrl}"),`,
 			);
 		}
 	}
@@ -399,11 +389,6 @@ function createRuntimePlugin(
 				namespace: "ploy-runtime",
 			}));
 
-			build.onResolve({ filter: /^__ploy_cache_runtime__$/ }, () => ({
-				path: "__ploy_cache_runtime__",
-				namespace: "ploy-runtime",
-			}));
-
 			build.onResolve({ filter: /^__ploy_state_runtime__$/ }, () => ({
 				path: "__ploy_state_runtime__",
 				namespace: "ploy-runtime",
@@ -442,14 +427,6 @@ function createRuntimePlugin(
 				{ filter: /^__ploy_queue_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
 					contents: QUEUE_RUNTIME_CODE,
-					loader: "ts",
-				}),
-			);
-
-			build.onLoad(
-				{ filter: /^__ploy_cache_runtime__$/, namespace: "ploy-runtime" },
-				() => ({
-					contents: CACHE_RUNTIME_CODE,
 					loader: "ts",
 				}),
 			);

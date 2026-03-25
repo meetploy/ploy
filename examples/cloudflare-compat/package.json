@@ -1,15 +1,14 @@
 {
-	"name": "cache-simple",
+	"name": "cloudflare-compat",
 	"version": "0.0.0",
 	"private": true,
 	"type": "module",
 	"main": "index.ts",
 	"scripts": {
-		"build": "tsc --noEmit && ploy build",
-		"dev:test": "pnpm exec ploy dev",
+		"build": "tsc --noEmit && node ../../packages/cli/dist/index.js build",
+		"dev:test": "node ../../packages/cli/dist/index.js dev",
 		"format": "eslint --fix . && prettier --write .",
-		"lint-all": "eslint . && prettier --check .",
-		"types": "ploy types -o env.d.ts"
+		"lint-all": "eslint . && prettier --check ."
 	},
 	"dependencies": {
 		"@meetploy/cli": "workspace:*",

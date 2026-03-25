@@ -3,13 +3,15 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
-		CACHE: CacheBinding;
+		DB: Database;
+		KV: KVNamespace;
 	}
 }
 
 declare global {
 	interface PloyEnv {
-		CACHE: CacheBinding;
+		DB: Database;
+		KV: KVNamespace;
 	}
 }
 

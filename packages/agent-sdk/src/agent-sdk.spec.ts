@@ -53,10 +53,54 @@ function createMockStateBinding(): {
 	store: Map<string, string>;
 } {
 	const store = new Map<string, string>();
+	const getImpl = async (
+		keyOrKeys: string | string[],
+		type?: string | { type?: string },
+	) => {
+		const resolvedType =
+			typeof type === "string" ? type : (type?.type ?? "text");
+		const readValue = (key: string) => {
+			const value = store.get(key) ?? null;
+			if (value === null) {
+				return null;
+			}
+			if (resolvedType === "json") {
+				return JSON.parse(value) as unknown;
+			}
+			return value;
+		};
+
+		if (Array.isArray(keyOrKeys)) {
+			return new Map(keyOrKeys.map((key) => [key, readValue(key)]));
+		}
+
+		return readValue(keyOrKeys);
+	};
+
+	const getWithMetadataImpl = async (
+		key: string,
+		type?: string | { type?: string },
+	) => ({
+		value: await getImpl(key, type),
+		metadata: null,
+	});
+
+	const get = getImpl as unknown as StateBinding["get"];
+	const getWithMetadata =
+		getWithMetadataImpl as unknown as StateBinding["getWithMetadata"];
+
 	return {
 		store,
 		binding: {
-			get: (key: string) => Promise.resolve(store.get(key) ?? null),
+			get,
+			getWithMetadata,
+			put: (key, value) => {
+				if (typeof value !== "string") {
+					throw new Error("Mock state binding only supports string values");
+				}
+				store.set(key, value);
+				return Promise.resolve();
+			},
 			set: (key: string, value: string) => {
 				store.set(key, value);
 				return Promise.resolve();
@@ -64,6 +108,16 @@ function createMockStateBinding(): {
 			delete: (key: string) => {
 				store.delete(key);
 				return Promise.resolve();
+			},
+			list: (options) => {
+				const keys = Array.from(store.keys())
+					.filter((key) => !options?.prefix || key.startsWith(options.prefix))
+					.slice(0, options?.limit)
+					.map((name) => ({ name }));
+				return Promise.resolve({
+					keys,
+					list_complete: true,
+				});
 			},
 			update: (key: string, update) => {
 				const raw = store.get(key);

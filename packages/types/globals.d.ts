@@ -19,10 +19,16 @@ declare global {
 
 	// --- Binding types ---
 	type Database = import("@meetploy/types").Database;
+	type D1Database = import("@meetploy/types").D1Database;
+	type D1DatabaseSession = import("@meetploy/types").D1DatabaseSession;
+	type D1ExecResult = import("@meetploy/types").D1ExecResult;
 	type DBPreparedStatement = import("@meetploy/types").DBPreparedStatement;
+	type D1PreparedStatement = import("@meetploy/types").D1PreparedStatement;
 	type DBResult<T = unknown> = import("@meetploy/types").DBResult<T>;
+	type D1Result<T = unknown> = import("@meetploy/types").D1Result<T>;
 	type DBResultMeta = import("@meetploy/types").DBResultMeta;
-	type CacheBinding = import("@meetploy/types").CacheBinding;
+	type KVNamespace<Metadata = unknown> =
+		import("@meetploy/types").KVNamespace<Metadata>;
 	type QueueBinding = import("@meetploy/types").QueueBinding;
 	type StateBinding = import("@meetploy/types").StateBinding;
 	type WorkflowBinding = import("@meetploy/types").WorkflowBinding;

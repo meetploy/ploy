@@ -831,7 +831,7 @@ importers:
         specifier: 5.9.2
         version: 5.9.2
 
-  examples/cache-simple:
+  examples/cloudflare-compat:
     dependencies:
       '@meetploy/cli':
         specifier: workspace:*

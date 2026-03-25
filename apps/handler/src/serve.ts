@@ -16,7 +16,6 @@ import {
 
 import type {
 	TimerBinding,
-	CacheBinding,
 	DatabaseBinding,
 	FsBinding,
 	QueueBinding,
@@ -435,50 +434,6 @@ export async function fetchWithRetry(url, options, maxRetries) {
 	}
 	if (lastError?.name === "PloyServiceUnavailableError") throw lastError;
 	throw createServiceUnavailableError("broker", lastError);
-}`;
-
-// Cache runtime code - provides get/set/delete via broker
-const CACHE_RUNTIME_CODE = `
-import { fetchWithRetry } from "./broker-retry.js";
-
-export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) {
-	return {
-		async get(key) {
-			const response = await fetchWithRetry(serviceUrl + "cache/get", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ cacheId, cacheName, organizationId, key }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache get failed (status " + response.status + "): " + errorText);
-			}
-			const result = await response.json();
-			return result.value ?? null;
-		},
-		async set(key, value, opts) {
-			const response = await fetchWithRetry(serviceUrl + "cache/set", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ cacheId, cacheName, organizationId, key, value, ttl: opts.ttl }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache set failed (status " + response.status + "): " + errorText);
-			}
-		},
-		async delete(key) {
-			const response = await fetchWithRetry(serviceUrl + "cache/delete", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ cacheId, cacheName, organizationId, key }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache delete failed (status " + response.status + "): " + errorText);
-			}
-		},
-	};
 }`;
 
 // State runtime code - provides get/set/delete/update via broker (durable KV, no TTL)
@@ -1080,7 +1035,6 @@ interface WrapperConfig {
 	hasAI: boolean;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
-	cacheBindings: CacheBinding[];
 	stateBindings: StateBinding[];
 	fsBindings: FsBinding[];
 	workflowBindings: WorkflowBinding[];
@@ -1131,21 +1085,6 @@ function generateWrapperCode(config: WrapperConfig): string {
 			);
 			envInjections.push(
 				`env.${b.bindingName} = __PLOY_QUEUE_${b.bindingName};`,
-			);
-		}
-	}
-
-	// Cache bindings
-	if (config.cacheBindings.length > 0) {
-		imports.push(
-			'import { initializeCache } from "./__ploy_runtime/cache-runtime.js";',
-		);
-		for (const b of config.cacheBindings) {
-			initializations.push(
-				`const __PLOY_CACHE_${b.bindingName} = initializeCache("${b.cacheId}", "${b.cacheName}", "${config.organizationId}", "http://broker/");`,
-			);
-			envInjections.push(
-				`env.${b.bindingName} = __PLOY_CACHE_${b.bindingName};`,
 			);
 		}
 	}
@@ -1626,14 +1565,12 @@ export default {
 		// Check if this deployment uses bindings
 		const databaseBindings = deployment.databaseBindings ?? [];
 		const queueBindings = deployment.queueBindings ?? [];
-		const cacheBindings = deployment.cacheBindings ?? [];
 		const stateBindings = deployment.stateBindings ?? [];
 		const fsBindings = deployment.fsBindings ?? [];
 		const workflowBindings = deployment.workflowBindings ?? [];
 		const timerBindings = deployment.timerBindings ?? [];
 		const hasDBBindings = databaseBindings.length > 0;
 		const hasQueueBindings = queueBindings.length > 0;
-		const hasCacheBindings = cacheBindings.length > 0;
 		const hasStateBindings = stateBindings.length > 0;
 		const hasFsBindings = fsBindings.length > 0;
 		const hasWorkflowBindings = workflowBindings.length > 0;
@@ -1642,7 +1579,6 @@ export default {
 		const _hasAnyBindings =
 			hasDBBindings ||
 			hasQueueBindings ||
-			hasCacheBindings ||
 			hasStateBindings ||
 			hasFsBindings ||
 			hasWorkflowBindings ||
@@ -1804,7 +1740,6 @@ export default {
 			const shouldInjectBindings =
 				shouldInjectDB ||
 				hasQueueBindings ||
-				hasCacheBindings ||
 				hasStateBindings ||
 				hasFsBindings ||
 				hasWorkflowBindings ||
@@ -1815,7 +1750,7 @@ export default {
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, ai=${String(hasAI)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
+				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, ai=${String(hasAI)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
 			);
 
 			// Always inject worker-console and context-runtime for every worker,
@@ -1844,14 +1779,9 @@ export default {
 						js: QUEUE_RUNTIME_CODE,
 					};
 				}
-				if (hasCacheBindings || hasStateBindings || hasFsBindings) {
+				if (hasStateBindings || hasFsBindings) {
 					modules["__ploy_runtime/broker-retry.js"] = {
 						js: BROKER_RETRY_CODE,
-					};
-				}
-				if (hasCacheBindings) {
-					modules["__ploy_runtime/cache-runtime.js"] = {
-						js: CACHE_RUNTIME_CODE,
 					};
 				}
 				if (hasStateBindings) {
@@ -1910,7 +1840,6 @@ export default {
 				hasAI,
 				databaseBindings: shouldInjectDB ? databaseBindings : [],
 				queueBindings,
-				cacheBindings,
 				stateBindings,
 				fsBindings,
 				workflowBindings,

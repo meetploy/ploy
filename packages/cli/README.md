@@ -1,6 +1,7 @@
 # @meetploy/cli
 
-The Ploy CLI for local development, type generation, and building workers.
+The Ploy CLI for local development, type generation, and building workers with
+Cloudflare-compatible D1 and KV bindings.
 
 **[Full Documentation](https://docs.meetploy.com/cli)** · [meetploy.com](https://meetploy.com)
 
@@ -33,13 +34,16 @@ ploy dev [options]
 | `-v, --verbose`             | Verbose output        | `false`       |
 | `--dashboard-port <number>` | Dev dashboard port    | `port + 1000` |
 
-**Worker projects** — starts the local emulator with all Ploy services (database, queues, workflows, cache, etc.):
+**Worker projects** — starts the local emulator with all Ploy services (database, queues, workflows, state, etc.):
 
 ```bash
 ploy dev
 # Worker running at http://localhost:3000
 # Dashboard at http://localhost:4000
 ```
+
+Database bindings are exposed as `D1Database`. State bindings keep their Ploy
+names while supporting the Cloudflare `KVNamespace` API.
 
 **Next.js projects** — starts `next dev` alongside the Ploy mock server (auto-detected via `kind: nextjs` in `ploy.yaml` or the presence of `next.config.*`):
 
@@ -71,7 +75,8 @@ ploy types [options]
 declare module "@meetploy/nextjs" {
   interface PloyEnv {
     vars: { API_URL: string };
-    DB: D1Database;
+    DB: Database;
+    STATE: StateBinding;
     QUEUE: QueueBinding;
     PLOY_AUTH: PloyAuth;
     AI: Ai;
@@ -81,7 +86,8 @@ declare module "@meetploy/nextjs" {
 declare global {
   interface PloyEnv {
     vars: { API_URL: string };
-    DB: D1Database;
+    DB: Database;
+    STATE: StateBinding;
     QUEUE: QueueBinding;
     PLOY_AUTH: PloyAuth;
     AI: Ai;
@@ -180,9 +186,6 @@ queue:
 workflow:
   FLOW: my_flow
 
-cache:
-  CACHE: default
-
 state:
   STATE: default
 
@@ -199,6 +202,10 @@ auth:
 ```
 
 After editing bindings, regenerate types with `ploy types`.
+
+`db` bindings map to `Database`. `state` bindings map to `StateBinding`,
+which is compatible with the Cloudflare KV API while preserving Ploy's existing
+binding names.
 
 ## Documentation
 

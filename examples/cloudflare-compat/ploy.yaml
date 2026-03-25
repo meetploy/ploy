@@ -1,5 +1,7 @@
 kind: dynamic
 build: pnpm build
 out: dist
-cache:
-  CACHE: default
+db:
+  DB: default
+state:
+  KV: default

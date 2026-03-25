@@ -9,5 +9,5 @@
 		"esModuleInterop": true
 	},
 	"include": ["*.ts", "env.d.ts"],
-	"exclude": ["build.e2e.ts"]
+	"exclude": ["*.e2e.ts"]
 }
