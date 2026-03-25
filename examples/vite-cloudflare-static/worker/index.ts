@@ -121,8 +121,9 @@ function getDatabase(env: WorkerEnv): Database {
 		return env.DB;
 	}
 
-	if (__PLOY_MOCK_SERVER_URL__ !== "") {
-		return createDevDatabase("default", __PLOY_MOCK_SERVER_URL__);
+	const mockServerUrl = __PLOY_MOCK_SERVER_URL__;
+	if (mockServerUrl) {
+		return createDevDatabase("default", mockServerUrl);
 	}
 
 	throw new Error("DB binding not available");
