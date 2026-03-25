@@ -27,7 +27,6 @@ declare global {
 	type DBResult<T = unknown> = import("@meetploy/types").DBResult<T>;
 	type D1Result<T = unknown> = import("@meetploy/types").D1Result<T>;
 	type DBResultMeta = import("@meetploy/types").DBResultMeta;
-	type CacheBinding = import("@meetploy/types").CacheBinding;
 	type KVNamespace<Metadata = unknown> =
 		import("@meetploy/types").KVNamespace<Metadata>;
 	type QueueBinding = import("@meetploy/types").QueueBinding;

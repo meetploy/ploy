@@ -56,9 +56,6 @@ export type {
 // Timer types
 export type { TimerBinding, TimerEvent, TimerOptions } from "./timer.js";
 
-// Cache types
-export type { CacheBinding } from "./cache.js";
-
 // State types
 export type {
 	KVNamespace,

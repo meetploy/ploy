@@ -56,9 +56,6 @@ queue:
 workflow:
   FLOW: my_flow
 
-cache:
-  CACHE: default
-
 state:
   STATE: default
 
@@ -78,7 +75,6 @@ declare module "@meetploy/nextjs" {
 		DB: Database;
 		TASKS: QueueBinding;
 		FLOW: WorkflowBinding;
-		CACHE: CacheBinding;
 		STATE: StateBinding;
 		PLOY_AUTH: PloyAuth;
 		AI: Ai;
@@ -95,7 +91,6 @@ declare global {
 		DB: Database;
 		TASKS: QueueBinding;
 		FLOW: WorkflowBinding;
-		CACHE: CacheBinding;
 		STATE: StateBinding;
 		PLOY_AUTH: PloyAuth;
 		AI: Ai;
@@ -118,7 +113,6 @@ include `PLOY_AI_URL` / `PLOY_AI_TOKEN` for direct gateway calls when needed.
 | `db`             | `Database` per binding name                                  |
 | `queue`          | `QueueBinding` per binding name                              |
 | `workflow`       | `WorkflowBinding` per binding name                           |
-| `cache`          | `CacheBinding` per binding name                              |
 | `state`          | `StateBinding` per binding name (`KVNamespace` compatible)   |
 | `fs`             | `FileStorageBinding` per binding name                        |
 | `timer`          | `TimerBinding` per binding name                              |

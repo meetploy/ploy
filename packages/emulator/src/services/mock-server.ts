@@ -11,7 +11,6 @@ import {
 import { getDataDir } from "@/utils/paths.js";
 
 import { createAuthHandlers } from "./auth-service.js";
-import { createCacheHandlers } from "./cache-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
 import { createFsHandlers } from "./fs-service.js";
@@ -115,13 +114,6 @@ export async function startMockServer(
 				DEFAULT_STALL_TIMEOUT_S,
 			);
 		}
-	}
-
-	if (config.cache) {
-		const cacheHandlers = createCacheHandlers(dbManager.emulatorDb);
-		app.post("/cache/get", cacheHandlers.getHandler);
-		app.post("/cache/set", cacheHandlers.setHandler);
-		app.post("/cache/delete", cacheHandlers.deleteHandler);
 	}
 
 	if (config.state) {

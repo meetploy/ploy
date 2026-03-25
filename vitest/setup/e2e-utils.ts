@@ -44,12 +44,6 @@ export interface WorkflowBinding {
 	workflowId?: string;
 }
 
-export interface CacheBinding {
-	bindingName: string;
-	cacheName: string;
-	cacheId?: string;
-}
-
 export interface StateBinding {
 	bindingName: string;
 	stateName: string;
@@ -148,7 +142,6 @@ export interface TestDatabaseConfig {
 	dbBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
-	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	fileStorageBindings?: FileStorageBinding[];
 	timerBindings?: TimerBinding[];
@@ -386,37 +379,6 @@ export async function setupTestDatabase(
 					id: bindingId,
 					projectId: config.projectId,
 					workflowId: workflowId,
-					bindingName: binding.bindingName,
-				})
-				.onConflictDoNothing();
-		}
-	}
-
-	// Set up cache bindings if configured
-	if (config.cacheBindings && config.cacheBindings.length > 0) {
-		for (const binding of config.cacheBindings) {
-			// Create the cache resource if it doesn't exist
-			const cacheId = `${config.organizationId}-${binding.cacheName}`;
-			await db
-				.insert(tables.cache)
-				.values({
-					id: cacheId,
-					name: binding.cacheName,
-					organizationId: config.organizationId,
-				})
-				.onConflictDoNothing();
-
-			// Store cacheId for cleanup
-			binding.cacheId = cacheId;
-
-			// Create the project cache binding
-			const bindingId = `${config.projectId}-${binding.bindingName}`;
-			await db
-				.insert(tables.projectCacheBinding)
-				.values({
-					id: bindingId,
-					projectId: config.projectId,
-					cacheId: cacheId,
 					bindingName: binding.bindingName,
 				})
 				.onConflictDoNothing();
@@ -679,22 +641,6 @@ export async function cleanupTestDatabase(
 			}
 		}
 
-		// Clean up cache bindings
-		if (config.cacheBindings && config.cacheBindings.length > 0) {
-			for (const binding of config.cacheBindings) {
-				const bindingId = `${config.projectId}-${binding.bindingName}`;
-				await db
-					.delete(tables.projectCacheBinding)
-					.where(eq(tables.projectCacheBinding.id, bindingId));
-
-				if (binding.cacheId) {
-					await db
-						.delete(tables.cache)
-						.where(eq(tables.cache.id, binding.cacheId));
-				}
-			}
-		}
-
 		// Clean up file storage bindings
 		if (config.fileStorageBindings && config.fileStorageBindings.length > 0) {
 			for (const binding of config.fileStorageBindings) {
@@ -932,18 +878,6 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
-	if (ployConfig?.cache) {
-		ctx.testConfig.cacheBindings = Object.entries(ployConfig.cache).map(
-			([bindingName, cacheName]) => ({
-				bindingName,
-				cacheName,
-			}),
-		);
-		console.log(
-			`Found cache bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.cacheBindings)}`,
-		);
-	}
-
 	if (ployConfig?.state) {
 		ctx.testConfig.stateBindings = Object.entries(ployConfig.state).map(
 			([bindingName, stateName]) => ({
@@ -1038,14 +972,12 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[handler]",
 	});
 
-	// Start broker service if queue, workflow, cache, state, file storage, or timer bindings are configured
+	// Start broker service if queue, workflow, state, file storage, or timer bindings are configured
 	const hasQueueBindings =
 		ctx.testConfig.queueBindings && ctx.testConfig.queueBindings.length > 0;
 	const hasWorkflowBindings =
 		ctx.testConfig.workflowBindings &&
 		ctx.testConfig.workflowBindings.length > 0;
-	const hasCacheBindings =
-		ctx.testConfig.cacheBindings && ctx.testConfig.cacheBindings.length > 0;
 	const hasStateBindings =
 		ctx.testConfig.stateBindings && ctx.testConfig.stateBindings.length > 0;
 	const hasFsBindings =
@@ -1053,7 +985,13 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		ctx.testConfig.fileStorageBindings.length > 0;
 	const hasTimerBindings =
 		ctx.testConfig.timerBindings && ctx.testConfig.timerBindings.length > 0;
-	if (hasQueueBindings || hasWorkflowBindings || hasCacheBindings || hasStateBindings || hasFsBindings || hasTimerBindings) {
+	if (
+		hasQueueBindings ||
+		hasWorkflowBindings ||
+		hasStateBindings ||
+		hasFsBindings ||
+		hasTimerBindings
+	) {
 		console.log("Starting broker service...");
 		ctx.queueProcess = startService({
 			filter: "broker",

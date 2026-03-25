@@ -34,7 +34,7 @@ ploy dev [options]
 | `-v, --verbose`             | Verbose output        | `false`       |
 | `--dashboard-port <number>` | Dev dashboard port    | `port + 1000` |
 
-**Worker projects** — starts the local emulator with all Ploy services (database, queues, workflows, cache, etc.):
+**Worker projects** — starts the local emulator with all Ploy services (database, queues, workflows, state, etc.):
 
 ```bash
 ploy dev
@@ -185,9 +185,6 @@ queue:
 
 workflow:
   FLOW: my_flow
-
-cache:
-  CACHE: default
 
 state:
   STATE: default
