@@ -1,4 +1,9 @@
 import { readFile, readFileSync, existsSync } from "node:fs";
+import {
+	access,
+	unlink as unlinkFile,
+	writeFile as writeFileAsync,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -89,6 +94,30 @@ export function getWorkflowRetries(
 
 export type PloyLogLevel = "trace" | "debug" | "info" | "warn" | "error";
 
+export type AssetNotFoundHandling =
+	| "none"
+	| "404-page"
+	| "single-page-application";
+
+export interface PloyAssetsConfig {
+	binding?: string;
+	not_found_handling?: AssetNotFoundHandling;
+	run_worker_first?: boolean | string[];
+}
+
+export interface WranglerAssetsConfig extends PloyAssetsConfig {
+	directory?: string;
+}
+
+export interface WranglerConfig {
+	name?: string;
+	main?: string;
+	compatibility_date?: string;
+	compatibility_flags?: string[];
+	assets?: WranglerAssetsConfig;
+	[key: string]: unknown;
+}
+
 export interface PloyConfig {
 	kind?: PloyConfigKind;
 	build?: string;
@@ -109,6 +138,7 @@ export interface PloyConfig {
 	cron?: Record<string, string>;
 	timer?: Record<string, string>;
 	auth?: PloyAuthConfig;
+	assets?: PloyAssetsConfig;
 	compatibility_flags?: string[];
 	compatibility_date?: string;
 }
@@ -145,6 +175,149 @@ export function getCompatibilityFlags(config: PloyConfig): string[] {
  */
 export function getCompatibilityDate(config: PloyConfig): string {
 	return config.compatibility_date ?? DEFAULT_COMPATIBILITY_DATE;
+}
+
+function hasPackageDependency(
+	projectDir: string,
+	packageName: string,
+): boolean {
+	const packageJsonPath = join(projectDir, "package.json");
+	if (!existsSync(packageJsonPath)) {
+		return false;
+	}
+
+	try {
+		const packageJson = JSON.parse(
+			readFileSync(packageJsonPath, "utf-8"),
+		) as Record<string, unknown>;
+		const dependencies = {
+			...((packageJson.dependencies ?? {}) as Record<string, string>),
+			...((packageJson.devDependencies ?? {}) as Record<string, string>),
+		};
+		return packageName in dependencies;
+	} catch {
+		return false;
+	}
+}
+
+export function inferCloudflareViteMain(projectDir: string): string | null {
+	if (hasPackageDependency(projectDir, "@tanstack/react-start")) {
+		return "@tanstack/react-start/server-entry";
+	}
+
+	const workerCandidates = [
+		"worker/index.ts",
+		"worker/index.js",
+		"worker/index.mts",
+		"worker/index.mjs",
+	];
+
+	for (const candidate of workerCandidates) {
+		if (existsSync(join(projectDir, candidate))) {
+			return `./${candidate}`;
+		}
+	}
+
+	return null;
+}
+
+export function getWranglerConfigFromPloy(
+	config: PloyConfig,
+	options: {
+		projectDir?: string;
+		name?: string;
+		main?: string;
+	} = {},
+): WranglerConfig {
+	const wranglerConfig: WranglerConfig = {};
+	const main =
+		options.main ??
+		(options.projectDir ? inferCloudflareViteMain(options.projectDir) : null);
+	const compatibilityFlags = getCompatibilityFlags(config);
+	const compatibilityDate = getCompatibilityDate(config);
+
+	if (options.name) {
+		wranglerConfig.name = options.name;
+	}
+
+	if (main) {
+		wranglerConfig.main = main;
+	}
+
+	wranglerConfig.compatibility_date = compatibilityDate;
+	wranglerConfig.compatibility_flags = compatibilityFlags;
+
+	if (config.assets) {
+		wranglerConfig.assets = { ...config.assets };
+	}
+
+	return wranglerConfig;
+}
+
+export interface TemporaryWranglerConfigHandle {
+	cleanup: () => Promise<void>;
+	created: boolean;
+	path?: string;
+}
+
+export async function ensureTemporaryWranglerConfig(
+	projectDir: string,
+	config: PloyConfig,
+	options: {
+		name?: string;
+		main?: string;
+	} = {},
+): Promise<TemporaryWranglerConfigHandle> {
+	const existingPaths = [
+		join(projectDir, "wrangler.json"),
+		join(projectDir, "wrangler.jsonc"),
+	];
+
+	for (const existingPath of existingPaths) {
+		try {
+			await access(existingPath);
+			return {
+				cleanup: async () => {},
+				created: false,
+				path: existingPath,
+			};
+		} catch {
+			// Continue checking.
+		}
+	}
+
+	const wranglerConfig = getWranglerConfigFromPloy(config, {
+		...options,
+		projectDir,
+	});
+	if (
+		wranglerConfig.main === undefined &&
+		wranglerConfig.assets === undefined
+	) {
+		return {
+			cleanup: async () => {},
+			created: false,
+		};
+	}
+
+	const tempConfigPath = join(projectDir, "wrangler.json");
+	await writeFileAsync(
+		tempConfigPath,
+		JSON.stringify(wranglerConfig, null, "\t"),
+		"utf-8",
+	);
+
+	return {
+		cleanup: async () => {
+			try {
+				await unlinkFile(tempConfigPath);
+			} catch {
+				// Ignore cleanup errors.
+			}
+		},
+		created: true,
+		path: tempConfigPath,
+	};
 }
 
 export interface PloyConfigValidationOptions {
@@ -530,6 +703,59 @@ export function validatePloyConfig(
 			throw new Error(
 				`'compatibility_date' in ${configFile} must be in YYYY-MM-DD format (e.g., 2025-04-02)`,
 			);
+		}
+	}
+
+	if (config.assets !== undefined) {
+		if (
+			typeof config.assets !== "object" ||
+			config.assets === null ||
+			Array.isArray(config.assets)
+		) {
+			throw new Error(`'assets' in ${configFile} must be an object`);
+		}
+
+		if (config.assets.binding !== undefined) {
+			if (typeof config.assets.binding !== "string") {
+				throw new Error(`'assets.binding' in ${configFile} must be a string`);
+			}
+
+			if (!BINDING_NAME_REGEX.test(config.assets.binding)) {
+				throw new Error(
+					`Invalid asset binding name '${config.assets.binding}' in ${configFile}. Binding names must be uppercase with underscores (e.g., ASSETS)`,
+				);
+			}
+
+			validateReservedBindingName(config.assets.binding, "asset", configFile);
+		}
+
+		if (
+			config.assets.not_found_handling !== undefined &&
+			config.assets.not_found_handling !== "none" &&
+			config.assets.not_found_handling !== "404-page" &&
+			config.assets.not_found_handling !== "single-page-application"
+		) {
+			throw new Error(
+				`Invalid assets.not_found_handling '${String(config.assets.not_found_handling)}' in ${configFile}. Must be one of: none, 404-page, single-page-application`,
+			);
+		}
+
+		if (config.assets.run_worker_first !== undefined) {
+			if (typeof config.assets.run_worker_first === "boolean") {
+				// Valid.
+			} else if (Array.isArray(config.assets.run_worker_first)) {
+				for (const pattern of config.assets.run_worker_first) {
+					if (typeof pattern !== "string") {
+						throw new Error(
+							`'assets.run_worker_first' in ${configFile} must contain only strings when provided as an array`,
+						);
+					}
+				}
+			} else {
+				throw new Error(
+					`'assets.run_worker_first' in ${configFile} must be a boolean or an array of strings`,
+				);
+			}
 		}
 	}
 

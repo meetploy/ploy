@@ -4,8 +4,8 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"build": "vite build && tsc --noEmit",
-		"dev": "vite dev",
+		"build": "ploy vite build && tsc --noEmit",
+		"dev": "ploy vite dev",
 		"format": "eslint --fix . && prettier --write .",
 		"lint-all": "eslint . && prettier --check .",
 		"preview": "vite preview",

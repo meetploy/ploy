@@ -7,7 +7,7 @@ import {
 	stat,
 	writeFile,
 } from "fs/promises";
-import { dirname, join, resolve, sep } from "path";
+import { basename, dirname, join, resolve, sep } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
@@ -15,16 +15,17 @@ import { execStream } from "@/utils/exec-stream.js";
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
+import {
+	ensureTemporaryWranglerConfig,
+	type PloyConfig,
+	type PloyAssetsConfig,
+} from "./ploy-config.js";
 
-export type AssetNotFoundHandling =
-	| "none"
-	| "404-page"
-	| "single-page-application";
+import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
 
 export interface DynamicAssetConfig {
 	binding?: string;
-	notFoundHandling?: AssetNotFoundHandling;
+	notFoundHandling?: PloyAssetsConfig["not_found_handling"];
 	runWorkerFirst?: boolean | string[];
 }
 
@@ -37,7 +38,7 @@ export interface BuildViteCloudflareResult {
 interface WranglerAssetsConfig {
 	binding?: string;
 	directory?: string;
-	not_found_handling?: AssetNotFoundHandling;
+	not_found_handling?: PloyAssetsConfig["not_found_handling"];
 	run_worker_first?: boolean | string[];
 }
 
@@ -50,6 +51,7 @@ export interface BuildViteCloudflareOptions {
 	workingDir: string;
 	buildCommandDir: string;
 	packageManager: PackageManagerConfig;
+	ployConfig?: PloyConfig | null;
 	customBuildCommand?: string;
 	customOutDir?: string;
 	environmentVariables?: Record<string, string>;
@@ -264,6 +266,7 @@ export async function buildViteCloudflareProject(
 		workingDir,
 		buildCommandDir,
 		packageManager,
+		ployConfig,
 		customBuildCommand,
 		customOutDir,
 		environmentVariables,
@@ -288,15 +291,29 @@ export async function buildViteCloudflareProject(
 		);
 	}
 
-	const buildResult = await execStream(buildCommand, {
-		cwd: buildCommandDir,
-		env: {
-			...(environmentVariables ?? {}),
-			NODE_ENV: "production",
+	const temporaryWranglerConfig = await ensureTemporaryWranglerConfig(
+		workingDir,
+		ployConfig ?? {},
+		{
+			name: basename(workingDir),
 		},
-		deploymentId,
-		command: buildCommand,
-	});
+	);
+
+	const buildResult = await (async () => {
+		try {
+			return await execStream(buildCommand, {
+				cwd: buildCommandDir,
+				env: {
+					...(environmentVariables ?? {}),
+					NODE_ENV: "production",
+				},
+				deploymentId,
+				command: buildCommand,
+			});
+		} finally {
+			await temporaryWranglerConfig.cleanup();
+		}
+	})();
 
 	if (buildResult.exitCode !== 0) {
 		throw new Error(
@@ -313,6 +330,7 @@ export async function buildViteCloudflareProject(
 	const generatedWranglerConfig = parseJsonc(
 		await readFile(generatedWranglerConfigPath, "utf-8"),
 	);
+	const fallbackAssetsConfig = ployConfig?.assets;
 
 	if (!generatedWranglerConfig.main) {
 		throw new Error(
@@ -345,9 +363,15 @@ export async function buildViteCloudflareProject(
 		mainModule: generatedWranglerConfig.main.replace(/^\.\//, ""),
 		assets: assetsDir
 			? {
-					binding: generatedWranglerConfig.assets?.binding,
-					notFoundHandling: generatedWranglerConfig.assets?.not_found_handling,
-					runWorkerFirst: generatedWranglerConfig.assets?.run_worker_first,
+					binding:
+						generatedWranglerConfig.assets?.binding ??
+						fallbackAssetsConfig?.binding,
+					notFoundHandling:
+						generatedWranglerConfig.assets?.not_found_handling ??
+						fallbackAssetsConfig?.not_found_handling,
+					runWorkerFirst:
+						generatedWranglerConfig.assets?.run_worker_first ??
+						fallbackAssetsConfig?.run_worker_first,
 				}
 			: undefined,
 	};

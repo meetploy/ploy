@@ -143,7 +143,7 @@ export async function buildFromDirectory(
 		deploymentId,
 		installDir: customInstallDir,
 		buildCommandDir: customBuildCommandDir,
-		ployConfig,
+		ployConfig: providedPloyConfig,
 	} = options;
 
 	const isDynamic = projectKind === "dynamic";
@@ -154,6 +154,23 @@ export async function buildFromDirectory(
 	const buildCommandDir = customBuildCommandDir ?? workingDir;
 
 	try {
+		let ployConfig = normalizePloyConfig(providedPloyConfig);
+
+		if (!ployConfig) {
+			ployConfig = normalizePloyConfig(
+				await readPloyConfigFromDirectory(projectDir),
+			);
+
+			if (buildCommandDir !== projectDir) {
+				const buildCommandDirConfig = normalizePloyConfig(
+					await readPloyConfigFromDirectory(buildCommandDir),
+				);
+				if (buildCommandDirConfig) {
+					ployConfig = buildCommandDirConfig;
+				}
+			}
+		}
+
 		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {
 			projectDir,
 			projectKind,
@@ -393,6 +410,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 			workingDir,
 			buildCommandDir,
 			packageManager,
+			ployConfig,
 			customBuildCommand,
 			customOutDir,
 			environmentVariables,
