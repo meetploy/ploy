@@ -3,13 +3,17 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
-		CACHE: CacheBinding;
+		AI: Ai;
+		PLOY_AI_URL: string;
+		PLOY_AI_TOKEN: string;
 	}
 }
 
 declare global {
 	interface PloyEnv {
-		CACHE: CacheBinding;
+		AI: Ai;
+		PLOY_AI_URL: string;
+		PLOY_AI_TOKEN: string;
 	}
 }
 

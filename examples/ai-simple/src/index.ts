@@ -10,37 +10,59 @@ export default {
 			return new Response("ok");
 		}
 
-		// AI test endpoint - uses env.PLOY_AI_URL and env.PLOY_AI_TOKEN
+		// AI test endpoint - uses env.AI.run()
 		if (url.pathname === "/ai") {
 			try {
 				// Get model and prompt from query parameters
 				const model = url.searchParams.get("model") ?? "auto";
 				const prompt = url.searchParams.get("prompt") ?? "just reply 'OK'";
 
-				const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						Authorization: `Bearer ${env.PLOY_AI_TOKEN}`,
-					},
-					body: JSON.stringify({
-						model: model,
-						messages: [{ role: "user", content: prompt }],
-					}),
+				const response = await env.AI.run(model, {
+					prompt,
 				});
 
-				const data = (await response.json()) as unknown;
-				return new Response(JSON.stringify(data), {
-					status: response.status,
+				return new Response(JSON.stringify(response), {
+					status: 200,
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
-				return new Response(
-					JSON.stringify({
-						error: error instanceof Error ? error.message : String(error),
-					}),
-					{ status: 500, headers: { "Content-Type": "application/json" } },
-				);
+				const payload =
+					error instanceof Error &&
+					"payload" in error &&
+					typeof error.payload === "object" &&
+					error.payload !== null
+						? error.payload
+						: {
+								error: error instanceof Error ? error.message : String(error),
+							};
+				const status =
+					error instanceof Error &&
+					"status" in error &&
+					typeof error.status === "number"
+						? error.status
+						: payload &&
+							  typeof payload === "object" &&
+							  "error" in payload &&
+							  payload.error === "Pro plan required"
+							? 403
+							: 500;
+				const responsePayload =
+					status === 403 &&
+					payload &&
+					typeof payload === "object" &&
+					"error" in payload &&
+					payload.error === "Pro plan required"
+						? {
+								error: "Pro plan required",
+								message:
+									"AI service requires a Pro plan. Please upgrade to use this feature.",
+							}
+						: payload;
+
+				return new Response(JSON.stringify(responsePayload), {
+					status,
+					headers: { "Content-Type": "application/json" },
+				});
 			}
 		}
 
@@ -48,7 +70,7 @@ export default {
 			[
 				"# ai-simple",
 				"",
-				"This example proxies a chat completion through `env.PLOY_AI_URL`.",
+				"This example runs a prompt through `env.AI.run()`.",
 				"",
 				"## Try it",
 				"",

@@ -1,4 +1,5 @@
 import type {
+	Ai,
 	FileStorageBinding,
 	Ploy,
 	StateBinding,
@@ -11,6 +12,8 @@ import type {
  * The environment bindings injected by Ploy when ai: true is set.
  */
 export interface PloyEnv {
+	/** Cloudflare-style AI binding */
+	AI: Ai;
 	/** AI gateway URL for OpenAI-compatible completions */
 	PLOY_AI_URL: string;
 	/** AI gateway auth token */

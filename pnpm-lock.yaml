@@ -789,6 +789,22 @@ importers:
         specifier: 5.9.2
         version: 5.9.2
 
+  examples/ai-openai:
+    dependencies:
+      '@meetploy/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@meetploy/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+      openai:
+        specifier: ^5.19.1
+        version: 5.19.1(ws@8.19.0)(zod@3.25.76)
+    devDependencies:
+      typescript:
+        specifier: 5.9.2
+        version: 5.9.2
+
   examples/ai-simple:
     dependencies:
       '@meetploy/cli':
@@ -802,7 +818,20 @@ importers:
         specifier: 5.9.2
         version: 5.9.2
 
-  examples/cache-simple:
+  examples/ai-streaming:
+    dependencies:
+      '@meetploy/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@meetploy/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+    devDependencies:
+      typescript:
+        specifier: 5.9.2
+        version: 5.9.2
+
+  examples/cloudflare-compat:
     dependencies:
       '@meetploy/cli':
         specifier: workspace:*
@@ -28093,6 +28122,11 @@ snapshots:
       define-lazy-prop: 2.0.0
       is-docker: 2.2.1
       is-wsl: 2.2.0
+
+  openai@5.19.1(ws@8.19.0)(zod@3.25.76):
+    optionalDependencies:
+      ws: 8.19.0
+      zod: 3.25.76
 
   openai@5.19.1(ws@8.19.0)(zod@4.3.5):
     optionalDependencies:

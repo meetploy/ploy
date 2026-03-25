@@ -131,7 +131,6 @@ export interface PloyConfig {
 	env?: Record<string, string>;
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
-	cache?: Record<string, string>;
 	state?: Record<string, string>;
 	fs?: Record<string, string>;
 	workflow?: Record<string, WorkflowBindingValue>;
@@ -639,7 +638,6 @@ export function validatePloyConfig(
 	// Validate binding configurations
 	validateBindings(config.db, "db", configFile);
 	validateBindings(config.queue, "queue", configFile);
-	validateBindings(config.cache, "cache", configFile);
 	validateBindings(config.state, "state", configFile);
 	validateBindings(config.fs, "fs", configFile);
 	validateWorkflowBindings(config.workflow, configFile);
@@ -878,7 +876,6 @@ export function hasBindings(config: PloyConfig): boolean {
 		config.env ??
 		config.db ??
 		config.queue ??
-		config.cache ??
 		config.state ??
 		config.fs ??
 		config.workflow ??

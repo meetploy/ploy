@@ -17,7 +17,6 @@ import {
 
 import type {
 	TimerBinding,
-	CacheBinding,
 	DatabaseBinding,
 	FsBinding,
 	QueueBinding,
@@ -439,50 +438,6 @@ export async function fetchWithRetry(url, options, maxRetries) {
 	throw createServiceUnavailableError("broker", lastError);
 }`;
 
-// Cache runtime code - provides get/set/delete via broker
-const CACHE_RUNTIME_CODE = `
-import { fetchWithRetry } from "./broker-retry.js";
-
-export function initializeCache(cacheId, cacheName, organizationId, serviceUrl) {
-	return {
-		async get(key) {
-			const response = await fetchWithRetry(serviceUrl + "cache/get", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ cacheId, cacheName, organizationId, key }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache get failed (status " + response.status + "): " + errorText);
-			}
-			const result = await response.json();
-			return result.value ?? null;
-		},
-		async set(key, value, opts) {
-			const response = await fetchWithRetry(serviceUrl + "cache/set", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ cacheId, cacheName, organizationId, key, value, ttl: opts.ttl }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache set failed (status " + response.status + "): " + errorText);
-			}
-		},
-		async delete(key) {
-			const response = await fetchWithRetry(serviceUrl + "cache/delete", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ cacheId, cacheName, organizationId, key }),
-			}, 3);
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("Cache delete failed (status " + response.status + "): " + errorText);
-			}
-		},
-	};
-}`;
-
 // State runtime code - provides get/set/delete/update via broker (durable KV, no TTL)
 const STATE_RUNTIME_CODE = `
 import { fetchWithRetry } from "./broker-retry.js";
@@ -685,6 +640,145 @@ export function getPloyWorkflowLogContext() {
 export function runWithWorkflowLogContext(workflowLogContext, handler) {
 	const currentContext = ployContextALS.getStore() ?? {};
 	return ployContextALS.run({ ...currentContext, workflowLogContext }, handler);
+}
+`;
+
+const AI_RUNTIME_CODE = `
+function __ployCreateAiErrorMessage(_status, bodyText, fallback) {
+	if (!bodyText) {
+		return fallback;
+	}
+
+	try {
+		const parsed = JSON.parse(bodyText);
+		if (typeof parsed?.error === "string") {
+			return parsed.error;
+		}
+		if (typeof parsed?.error?.message === "string") {
+			return parsed.error.message;
+		}
+		if (typeof parsed?.message === "string") {
+			return parsed.message;
+		}
+	} catch {
+		// Fall back to the raw text below.
+	}
+
+	return bodyText;
+}
+
+function __ployNormalizeAiRunBody(model, inputs, options) {
+	const body = {
+		model,
+		...inputs,
+	};
+
+	if ("prompt" in body && !("messages" in body)) {
+		body.messages = [{ role: "user", content: body.prompt }];
+		delete body.prompt;
+	}
+
+	if (options?.prefix !== undefined) {
+		body.prefix = options.prefix;
+	}
+
+	return body;
+}
+
+function __ployGetAiRunUrl(baseUrl) {
+	const runBaseUrl = baseUrl.replace(/\\/?v1\\/?$/, "/");
+	return new URL(
+		"run",
+		runBaseUrl.endsWith("/") ? runBaseUrl : runBaseUrl + "/",
+	).toString();
+}
+
+function __ployGetAiExtraHeaders(options) {
+	return Object.fromEntries(
+		Object.entries(options?.extraHeaders ?? {}).filter(([key]) => {
+			const lowerKey = key.toLowerCase();
+			return lowerKey !== "authorization" && lowerKey !== "content-type";
+		}),
+	);
+}
+
+function __ployAssertSupportedAiRunOptions(options) {
+	if (options?.queueRequest === true) {
+		throw new Error("env.AI.run() does not support queueRequest in Ploy.");
+	}
+
+	if (options?.gateway !== undefined) {
+		throw new Error(
+			"env.AI.run() does not support gateway overrides in Ploy. Use env.AI.gateway() when available.",
+		);
+	}
+
+	if ((options?.tags?.length ?? 0) > 0) {
+		throw new Error("env.AI.run() does not support tags in Ploy.");
+	}
+}
+
+export function initializeAI(baseUrl, token) {
+	return {
+		aiGatewayLogId: null,
+		gateway(gatewayId) {
+			return {
+				async run() {
+					throw new Error(
+						"env.AI.gateway(" +
+							JSON.stringify(gatewayId) +
+							").run() is not implemented in Ploy.",
+					);
+				},
+			};
+		},
+		async run(model, inputs, options) {
+			__ployAssertSupportedAiRunOptions(options);
+			const response = await fetch(__ployGetAiRunUrl(baseUrl), {
+				method: "POST",
+				headers: {
+					...__ployGetAiExtraHeaders(options),
+					"Content-Type": "application/json",
+					Authorization: "Bearer " + token,
+				},
+				body: JSON.stringify(__ployNormalizeAiRunBody(model, inputs, options)),
+			});
+
+			if (options?.returnRawResponse || options?.websocket) {
+				return response;
+			}
+
+			if (inputs?.stream === true) {
+				if (!response.ok) {
+					const errorText = await response.text();
+					throw new Error(
+						__ployCreateAiErrorMessage(
+							response.status,
+							errorText,
+							"AI run failed with status " + String(response.status),
+						),
+					);
+				}
+				if (!response.body) {
+					throw new Error("AI stream response body was empty");
+				}
+				return response.body;
+			}
+
+			const responseText = await response.text();
+			if (!response.ok) {
+				throw new Error(
+					__ployCreateAiErrorMessage(
+						response.status,
+						responseText,
+						"AI run failed with status " + String(response.status),
+					),
+				);
+			}
+
+			return JSON.parse(responseText);
+		},
+	};
 }
 `;
 
@@ -1097,9 +1191,9 @@ interface WrapperConfig {
 	projectId: string;
 	deploymentId: string;
 	organizationId: string;
+	hasAI: boolean;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
-	cacheBindings: CacheBinding[];
 	stateBindings: StateBinding[];
 	fsBindings: FsBinding[];
 	workflowBindings: WorkflowBinding[];
@@ -1152,21 +1246,6 @@ function generateWrapperCode(config: WrapperConfig): string {
 			);
 			envInjections.push(
 				`env.${b.bindingName} = __PLOY_QUEUE_${b.bindingName};`,
-			);
-		}
-	}
-
-	// Cache bindings
-	if (config.cacheBindings.length > 0) {
-		imports.push(
-			'import { initializeCache } from "./__ploy_runtime/cache-runtime.js";',
-		);
-		for (const b of config.cacheBindings) {
-			initializations.push(
-				`const __PLOY_CACHE_${b.bindingName} = initializeCache("${b.cacheId}", "${b.cacheName}", "${config.organizationId}", "http://broker/");`,
-			);
-			envInjections.push(
-				`env.${b.bindingName} = __PLOY_CACHE_${b.bindingName};`,
 			);
 		}
 	}
@@ -1251,6 +1330,15 @@ function generateWrapperCode(config: WrapperConfig): string {
 				headers.set("X-Ploy-Host", new URL(request.url).host);
 				return env.primary.fetch(new Request(assetRequest, { headers }));
 			} };`,
+		);
+	}
+
+	if (config.hasAI) {
+		imports.push(
+			'import { initializeAI } from "./__ploy_runtime/ai-runtime.js";',
+		);
+		envInjections.push(
+			"env.AI = initializeAI(env.PLOY_AI_URL, env.PLOY_AI_TOKEN);",
 		);
 	}
 
@@ -1652,14 +1740,12 @@ export default {
 		// Check if this deployment uses bindings
 		const databaseBindings = deployment.databaseBindings ?? [];
 		const queueBindings = deployment.queueBindings ?? [];
-		const cacheBindings = deployment.cacheBindings ?? [];
 		const stateBindings = deployment.stateBindings ?? [];
 		const fsBindings = deployment.fsBindings ?? [];
 		const workflowBindings = deployment.workflowBindings ?? [];
 		const timerBindings = deployment.timerBindings ?? [];
 		const hasDBBindings = databaseBindings.length > 0;
 		const hasQueueBindings = queueBindings.length > 0;
-		const hasCacheBindings = cacheBindings.length > 0;
 		const hasStateBindings = stateBindings.length > 0;
 		const hasFsBindings = fsBindings.length > 0;
 		const hasWorkflowBindings = workflowBindings.length > 0;
@@ -1668,7 +1754,6 @@ export default {
 		const _hasAnyBindings =
 			hasDBBindings ||
 			hasQueueBindings ||
-			hasCacheBindings ||
 			hasStateBindings ||
 			hasFsBindings ||
 			hasWorkflowBindings ||
@@ -1894,17 +1979,17 @@ export default {
 			const shouldInjectBindings =
 				shouldInjectDB ||
 				hasQueueBindings ||
-				hasCacheBindings ||
 				hasStateBindings ||
 				hasFsBindings ||
 				hasWorkflowBindings ||
 				hasTimerBindings ||
+				hasAI ||
 				hasAuthBinding ||
 				hasEnvVars;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
+				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, ai=${String(hasAI)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
 			);
 
 			// Always inject worker-console and context-runtime for every worker,
@@ -1933,14 +2018,9 @@ export default {
 						js: QUEUE_RUNTIME_CODE,
 					};
 				}
-				if (hasCacheBindings || hasStateBindings || hasFsBindings) {
+				if (hasStateBindings || hasFsBindings) {
 					modules["__ploy_runtime/broker-retry.js"] = {
 						js: BROKER_RETRY_CODE,
-					};
-				}
-				if (hasCacheBindings) {
-					modules["__ploy_runtime/cache-runtime.js"] = {
-						js: CACHE_RUNTIME_CODE,
 					};
 				}
 				if (hasStateBindings) {
@@ -1961,6 +2041,11 @@ export default {
 				if (hasTimerBindings) {
 					modules["__ploy_runtime/timer-runtime.js"] = {
 						js: TIMER_RUNTIME_CODE,
+					};
+				}
+				if (hasAI) {
+					modules["__ploy_runtime/ai-runtime.js"] = {
+						js: AI_RUNTIME_CODE,
 					};
 				}
 				if (hasAuthBinding) {
@@ -1992,9 +2077,9 @@ export default {
 				projectId,
 				deploymentId,
 				organizationId: deployment.organizationId,
+				hasAI,
 				databaseBindings: shouldInjectDB ? databaseBindings : [],
 				queueBindings,
-				cacheBindings,
 				stateBindings,
 				fsBindings,
 				workflowBindings,

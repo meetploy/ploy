@@ -112,6 +112,9 @@ CREATE TABLE IF NOT EXISTS state_entries (
   state_name TEXT NOT NULL,
   key TEXT NOT NULL,
   value TEXT NOT NULL,
+  metadata TEXT,
+  expiration INTEGER,
+  encoding TEXT NOT NULL DEFAULT 'text',
   PRIMARY KEY (state_name, key)
 );
 
@@ -185,6 +188,7 @@ export function initializeDatabases(projectDir: string): DatabaseManager {
 	const emulatorDb = openDatabase(join(dataDir, "emulator.db"));
 	emulatorDb.pragma("journal_mode = WAL");
 	emulatorDb.exec(EMULATOR_SCHEMA);
+	ensureStateTableCompatibility(emulatorDb);
 
 	function getDatabase(bindingName: string): SqliteDatabase {
 		let db = databases.get(bindingName);
@@ -209,4 +213,27 @@ export function initializeDatabases(projectDir: string): DatabaseManager {
 		getDatabase,
 		close,
 	};
+}
+
+function ensureStateTableCompatibility(db: SqliteDatabase): void {
+	const columns = db
+		.prepare(`PRAGMA table_info("state_entries")`)
+		.all() as Array<{
+		name: string;
+	}>;
+	const columnNames = new Set(columns.map((column) => column.name));
+
+	if (!columnNames.has("metadata")) {
+		db.exec(`ALTER TABLE state_entries ADD COLUMN metadata TEXT`);
+	}
+
+	if (!columnNames.has("expiration")) {
+		db.exec(`ALTER TABLE state_entries ADD COLUMN expiration INTEGER`);
+	}
+
+	if (!columnNames.has("encoding")) {
+		db.exec(
+			`ALTER TABLE state_entries ADD COLUMN encoding TEXT NOT NULL DEFAULT 'text'`,
+		);
+	}
 }
