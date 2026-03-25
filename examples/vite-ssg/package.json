@@ -20,6 +20,7 @@
 		"@cloudflare/vite-plugin": "1.30.0",
 		"@meetploy/cli": "workspace:*",
 		"@tailwindcss/vite": "4.1.11",
+		"@types/node": "24.3.3",
 		"@types/react": "19.2.9",
 		"@types/react-dom": "19.2.3",
 		"@vitejs/plugin-react": "4.4.1",
