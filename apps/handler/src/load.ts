@@ -115,6 +115,80 @@ export interface BuildManifest {
 	};
 }
 
+interface WorkerModuleKeyOptions {
+	prefix: string;
+	key: string;
+	workerKey: string;
+	handlersKey: string;
+	mainModule?: string;
+}
+
+function normalizeManifestModulePath(modulePath?: string): string | null {
+	if (!modulePath) {
+		return null;
+	}
+
+	const normalizedPath = modulePath.replace(/^\.\//, "");
+	return normalizedPath.length > 0 ? normalizedPath : null;
+}
+
+function getWorkerChunkDirectoryPrefix(
+	prefix: string,
+	mainModule?: string,
+): string | null {
+	const normalizedMainModule = normalizeManifestModulePath(mainModule);
+	if (!normalizedMainModule) {
+		return null;
+	}
+
+	const lastSlashIndex = normalizedMainModule.lastIndexOf("/");
+	if (lastSlashIndex < 0) {
+		return null;
+	}
+
+	return `${prefix}${normalizedMainModule.slice(0, lastSlashIndex + 1)}`;
+}
+
+function isStaticAssetKey(prefix: string, key: string): boolean {
+	return key.startsWith(`${prefix}assets/`);
+}
+
+export function isWorkerModuleKey({
+	prefix,
+	key,
+	workerKey,
+	handlersKey,
+	mainModule,
+}: WorkerModuleKeyOptions): boolean {
+	const isJavaScriptModule =
+		(key.endsWith(".js") || key.endsWith(".mjs") || key.endsWith(".cjs")) &&
+		!key.endsWith(".js.map");
+	if (!isJavaScriptModule) {
+		return false;
+	}
+
+	if (key === workerKey || key === handlersKey) {
+		return false;
+	}
+
+	if (isStaticAssetKey(prefix, key)) {
+		return false;
+	}
+
+	const workerChunkDirectoryPrefix = getWorkerChunkDirectoryPrefix(
+		prefix,
+		mainModule,
+	);
+	if (
+		workerChunkDirectoryPrefix &&
+		!key.startsWith(workerChunkDirectoryPrefix)
+	) {
+		return false;
+	}
+
+	return true;
+}
+
 async function loadBuildManifestFromS3(
 	s3Client: S3mini,
 	prefix: string,
@@ -225,13 +299,13 @@ async function loadModulesFromS3(
 					continue;
 				}
 
-				const isWorkerChunk =
-					(obj.Key.endsWith(".js") ||
-						obj.Key.endsWith(".mjs") ||
-						obj.Key.endsWith(".cjs")) &&
-					!obj.Key.endsWith(".js.map") &&
-					obj.Key !== workerKey &&
-					obj.Key !== handlersKey;
+				const isWorkerChunk = isWorkerModuleKey({
+					prefix,
+					key: obj.Key,
+					workerKey,
+					handlersKey,
+					mainModule: manifest?.mainModule,
+				});
 
 				if (isWorkerChunk) {
 					try {
