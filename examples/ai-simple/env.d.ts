@@ -3,6 +3,7 @@
 
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
+		AI: Ai;
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
 	}
@@ -10,6 +11,7 @@ declare module "@meetploy/nextjs" {
 
 declare global {
 	interface PloyEnv {
+		AI: Ai;
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
 	}

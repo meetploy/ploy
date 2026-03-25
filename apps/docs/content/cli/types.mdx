@@ -81,6 +81,7 @@ declare module "@meetploy/nextjs" {
 		CACHE: CacheBinding;
 		STATE: StateBinding;
 		PLOY_AUTH: PloyAuth;
+		AI: Ai;
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
 	}
@@ -97,6 +98,7 @@ declare global {
 		CACHE: CacheBinding;
 		STATE: StateBinding;
 		PLOY_AUTH: PloyAuth;
+		AI: Ai;
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
 	}
@@ -104,6 +106,9 @@ declare global {
 
 export {};
 ```
+
+With `ai: true`, the generated types expose `env.AI.run()` first, and also
+include `PLOY_AI_URL` / `PLOY_AI_TOKEN` for direct gateway calls when needed.
 
 ## Supported Binding Types
 
@@ -118,7 +123,7 @@ export {};
 | `fs`             | `FileStorageBinding` per binding name                        |
 | `timer`          | `TimerBinding` per binding name                              |
 | `auth`           | `PloyAuth` as `PLOY_AUTH`                                    |
-| `ai: true`       | `PLOY_AI_URL: string` and `PLOY_AI_TOKEN: string` properties |
+| `ai: true`       | `AI: Ai`, `PLOY_AI_URL: string`, and `PLOY_AI_TOKEN: string` |
 | `agentSDK: true` | All Agent SDK bindings (ai, state, fs, workflow, timer)      |
 
 <Callout type="info">

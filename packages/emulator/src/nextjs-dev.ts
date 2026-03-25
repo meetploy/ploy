@@ -5,6 +5,7 @@
  * and sets up DB clients that proxy to it for development with `next dev`.
  */
 
+import { createAiBinding } from "./ai-binding.js";
 import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
 import { resolveDevAiBindings } from "./dev-ai.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
@@ -283,6 +284,10 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 				env.PLOY_AUTH = createDevPloyAuth(cliMockServerUrl);
 			}
 			if (hasAiConfig) {
+				env.AI = createAiBinding(
+					devAiEnvVars.PLOY_AI_URL,
+					devAiEnvVars.PLOY_AI_TOKEN,
+				);
 				env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
 				env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
 				process.env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
@@ -374,6 +379,10 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 			process.env.NEXT_PUBLIC_PLOY_AUTH_URL = `${apiUrl}/auth`;
 		}
 		if (hasAiConfig) {
+			env.AI = createAiBinding(
+				devAiEnvVars.PLOY_AI_URL,
+				devAiEnvVars.PLOY_AI_TOKEN,
+			);
 			env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
 			env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
 			process.env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
