@@ -63,6 +63,20 @@ describe("vite-cloudflare-static build", () => {
 			access(join(ctx.distDir, "client", "api", "docs", "index.html")),
 		).resolves.toBeUndefined();
 
+		const aboutHtml = await readFile(
+			join(ctx.distDir, "client", "about.html"),
+			"utf-8",
+		);
+		expect(aboutHtml).toContain("Built from React, shipped as HTML");
+		expect(aboutHtml).not.toContain('<div id="root"></div>');
+
+		const docsHtml = await readFile(
+			join(ctx.distDir, "client", "docs", "index.html"),
+			"utf-8",
+		);
+		expect(docsHtml).toContain("Directory routes work too");
+		expect(docsHtml).not.toContain('<div id="root"></div>');
+
 		const manifest = JSON.parse(
 			await readFile(join(ctx.distDir, "ploy-manifest.json"), "utf-8"),
 		) as { mainModule: string };
