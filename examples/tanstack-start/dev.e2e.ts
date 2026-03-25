@@ -115,8 +115,9 @@ describe("tanstack-start-prerender dev", () => {
 		const apiResponse = await fetch(`${appBaseUrl}/api/hello`);
 		expect(apiResponse.status).toBe(200);
 		expect(await apiResponse.json()).toEqual({
-			capabilities: ["prerendered routes", "worker runtime"],
-			message: "hello from tanstack start",
+			capabilities: ["prerendered routes", "worker routes"],
+			message: "hello from worker",
+			pathname: "/api/hello",
 		});
 
 		const dashboardHealth = await fetch(`${dashboardBaseUrl}/health`);

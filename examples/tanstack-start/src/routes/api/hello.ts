@@ -3,10 +3,11 @@ import { createFileRoute } from "@tanstack/react-router";
 export const Route = createFileRoute("/api/hello")({
 	server: {
 		handlers: {
-			GET: async () =>
+			GET: ({ pathname }) =>
 				Response.json({
-					capabilities: ["prerendered routes", "worker runtime"],
-					message: "hello from tanstack start",
+					capabilities: ["prerendered routes", "worker routes"],
+					message: "hello from worker",
+					pathname,
 				}),
 		},
 	},
