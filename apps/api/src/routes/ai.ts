@@ -28,7 +28,7 @@ const HOP_BY_HOP_HEADERS = new Set([
 	"transfer-encoding",
 	"upgrade",
 ]);
-const AI_RUN_PATH_PATTERN = /^\/run\/(.+)$/;
+const AI_RUN_PATH = "/run";
 
 function getAIToken(request: Request): string | null {
 	const authHeader = request.headers.get("Authorization");
@@ -67,15 +67,6 @@ function buildProxyHeaders(
 	return headers;
 }
 
-function getAiRunModel(path: string): string | null {
-	const match = path.match(AI_RUN_PATH_PATTERN);
-	if (!match) {
-		return null;
-	}
-
-	return decodeURIComponent(match[1]);
-}
-
 async function buildUpstreamRequest(params: {
 	request: Request;
 	path: string;
@@ -89,8 +80,7 @@ async function buildUpstreamRequest(params: {
 		};
 	}
 
-	const runModel = getAiRunModel(path);
-	if (!runModel) {
+	if (path !== AI_RUN_PATH) {
 		return {
 			body: request.body ?? undefined,
 			targetPath: path,
@@ -110,10 +100,7 @@ async function buildUpstreamRequest(params: {
 	}
 
 	return {
-		body: JSON.stringify({
-			...parsedBody,
-			model: runModel,
-		}),
+		body: JSON.stringify(parsedBody),
 		targetPath: "/v1/chat/completions",
 	};
 }

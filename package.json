@@ -26,7 +26,7 @@
 		"seed": "pnpm --filter @meetploy/db seed",
 		"setup": "pnpm build --filter=@meetploy/* && docker compose down -v && docker compose up -d && sleep 5 && pnpm push-test && pnpm push-dev && pnpm seed",
 		"sync": "pnpm push-dev; pnpm push-test",
-		"test:e2e": "pnpm build --filter=@meetploy/* && E2E_TEST=true vitest run -c vitest/vitest.e2e.config.mts --no-file-parallelism",
+		"test:e2e": "TURBO_TOKEN=turbotokenoss turbo run build --filter=@meetploy/* --filter=handler --filter=internal --filter=db --filter=broker --concurrency=${TURBO_CONCURRENCY:-10} 2>&1 && E2E_TEST=true vitest run -c vitest/vitest.e2e.config.mts --no-file-parallelism",
 		"test:unit": "pnpm build --filter=@meetploy/* && cross-env-shell \"DATABASE_URL=${DATABASE_URL:-postgres://postgres:pw@localhost:5433/ploytest}\" vitest run --no-file-parallelism",
 		"types": "turbo run types"
 	},

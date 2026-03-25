@@ -7,7 +7,7 @@ describe("createAiBinding", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("routes AI.run() through the model endpoint and translates prompt inputs", async () => {
+	it("routes AI.run() through /run and translates prompt inputs", async () => {
 		const fetchMock = vi.fn(async (_input, init?: RequestInit) => {
 			return new Response(JSON.stringify({ ok: true }), {
 				status: 200,
@@ -21,17 +21,18 @@ describe("createAiBinding", () => {
 
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-		expect(url).toBe("https://example.com/run/test-model");
+		expect(url).toBe("https://example.com/run");
 		expect(init?.headers).toMatchObject({
 			"Content-Type": "application/json",
 			Authorization: "Bearer test-token",
 		});
 		expect(JSON.parse(String(init?.body))).toEqual({
+			model: "test-model",
 			messages: [{ role: "user", content: "Hello, World" }],
 		});
 	});
 
-	it("preserves the AI base path and encodes model names", async () => {
+	it("preserves the AI base path and sends model names in the JSON body", async () => {
 		const fetchMock = vi.fn(async () => {
 			return new Response(JSON.stringify({ ok: true }), {
 				status: 200,
@@ -43,10 +44,15 @@ describe("createAiBinding", () => {
 		const ai = createAiBinding("https://example.com/ai/v1", "test-token");
 		await ai.run("@cf/meta/llama-3.1-8b-instruct", { prompt: "Hello" });
 
-		const [url] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-		expect(url).toBe(
-			"https://example.com/ai/run/%40cf%2Fmeta%2Fllama-3.1-8b-instruct",
-		);
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [
+			string,
+			RequestInit,
+		];
+		expect(url).toBe("https://example.com/ai/run");
+		expect(JSON.parse(String(init?.body))).toMatchObject({
+			model: "@cf/meta/llama-3.1-8b-instruct",
+			messages: [{ role: "user", content: "Hello" }],
+		});
 	});
 
 	it("returns the response body stream for streamed requests", async () => {

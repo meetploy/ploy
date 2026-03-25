@@ -710,8 +710,9 @@ function __ployCreateAiErrorMessage(_status, bodyText, fallback) {
 	return bodyText;
 }
 
-function __ployNormalizeAiRunBody(inputs, options) {
+function __ployNormalizeAiRunBody(model, inputs, options) {
 	const body = {
+		model,
 		...inputs,
 	};
 
@@ -727,10 +728,10 @@ function __ployNormalizeAiRunBody(inputs, options) {
 	return body;
 }
 
-function __ployGetAiRunUrl(baseUrl, model) {
+function __ployGetAiRunUrl(baseUrl) {
 	const runBaseUrl = baseUrl.replace(/\\/?v1\\/?$/, "/");
 	return new URL(
-		"run/" + encodeURIComponent(model),
+		"run",
 		runBaseUrl.endsWith("/") ? runBaseUrl : runBaseUrl + "/",
 	).toString();
 }
@@ -776,14 +777,14 @@ export function initializeAI(baseUrl, token) {
 		},
 		async run(model, inputs, options) {
 			__ployAssertSupportedAiRunOptions(options);
-			const response = await fetch(__ployGetAiRunUrl(baseUrl, model), {
+			const response = await fetch(__ployGetAiRunUrl(baseUrl), {
 				method: "POST",
 				headers: {
 					...__ployGetAiExtraHeaders(options),
 					"Content-Type": "application/json",
 					Authorization: "Bearer " + token,
 				},
-				body: JSON.stringify(__ployNormalizeAiRunBody(inputs, options)),
+				body: JSON.stringify(__ployNormalizeAiRunBody(model, inputs, options)),
 			});
 
 			if (options?.returnRawResponse || options?.websocket) {

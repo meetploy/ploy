@@ -66,10 +66,12 @@ function createAiRunError(
 }
 
 function normalizeRunBody(
+	model: string,
 	inputs: Record<string, unknown>,
 	options?: AiRunOptions,
 ): Record<string, unknown> {
 	const body: Record<string, unknown> = {
+		model,
 		...inputs,
 	};
 
@@ -87,10 +89,10 @@ function normalizeRunBody(
 	return body;
 }
 
-function getRunUrl(baseUrl: string, model: string): string {
+function getRunUrl(baseUrl: string): string {
 	const runBaseUrl = baseUrl.replace(/\/?v1\/?$/, "/");
 	return new URL(
-		`run/${encodeURIComponent(model)}`,
+		"run",
 		runBaseUrl.endsWith("/") ? runBaseUrl : `${runBaseUrl}/`,
 	).toString();
 }
@@ -142,7 +144,7 @@ export function createAiBinding(baseUrl: string, token: string): Ai {
 		options?: AiRunOptions,
 	): Promise<T | Response | ReadableStream> {
 		assertSupportedOptions(options);
-		const url = getRunUrl(baseUrl, model);
+		const url = getRunUrl(baseUrl);
 		const extraHeaders = getExtraHeaders(options);
 		const response = await fetch(url, {
 			method: "POST",
@@ -151,7 +153,7 @@ export function createAiBinding(baseUrl: string, token: string): Ai {
 				"Content-Type": "application/json",
 				Authorization: `Bearer ${token}`,
 			},
-			body: JSON.stringify(normalizeRunBody(inputs, options)),
+			body: JSON.stringify(normalizeRunBody(model, inputs, options)),
 		});
 
 		if (options?.returnRawResponse || options?.websocket) {

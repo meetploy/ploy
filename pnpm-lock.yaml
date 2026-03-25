@@ -911,6 +911,9 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
+      wrangler:
+        specifier: 4.53.0
+        version: 4.53.0(@cloudflare/workers-types@4.20251221.0)
 
   examples/next-fumadocs:
     dependencies:
@@ -1006,6 +1009,9 @@ importers:
       typescript:
         specifier: 5.8.3
         version: 5.8.3
+      wrangler:
+        specifier: 4.59.2
+        version: 4.59.2
 
   examples/nextjs-db:
     dependencies:
@@ -1327,6 +1333,9 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
+      wrangler:
+        specifier: 4.53.0
+        version: 4.53.0(@cloudflare/workers-types@4.20251221.0)
 
   packages/agent-sdk:
     dependencies:

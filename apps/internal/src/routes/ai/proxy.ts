@@ -17,16 +17,7 @@ export const aiRoutes = new OpenAPIHono<ServerTypes>();
 
 const LLM_GATEWAY_BASE_URL =
 	process.env.LLM_GATEWAY_BASE_URL ?? "https://api.llmgateway.io";
-const AI_RUN_PATH_PATTERN = /^\/run\/(.+)$/;
-
-function getAiRunModel(path: string): string | null {
-	const match = path.match(AI_RUN_PATH_PATTERN);
-	if (!match) {
-		return null;
-	}
-
-	return decodeURIComponent(match[1]);
-}
+const AI_RUN_PATH = "/run";
 
 async function buildUpstreamRequest(params: {
 	method: string;
@@ -41,8 +32,7 @@ async function buildUpstreamRequest(params: {
 		};
 	}
 
-	const runModel = getAiRunModel(path);
-	if (!runModel) {
+	if (path !== AI_RUN_PATH) {
 		return {
 			body: await requestText(),
 			targetPath: path,
@@ -62,10 +52,7 @@ async function buildUpstreamRequest(params: {
 	}
 
 	return {
-		body: JSON.stringify({
-			...parsedBody,
-			model: runModel,
-		}),
+		body: JSON.stringify(parsedBody),
 		targetPath: "/v1/chat/completions",
 	};
 }
