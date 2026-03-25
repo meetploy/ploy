@@ -17,6 +17,58 @@ export const aiRoutes = new OpenAPIHono<ServerTypes>();
 
 const LLM_GATEWAY_BASE_URL =
 	process.env.LLM_GATEWAY_BASE_URL ?? "https://api.llmgateway.io";
+const AI_RUN_PATH_PATTERN = /^\/run\/(.+)$/;
+
+function getAiRunModel(path: string): string | null {
+	const match = path.match(AI_RUN_PATH_PATTERN);
+	if (!match) {
+		return null;
+	}
+
+	return decodeURIComponent(match[1]);
+}
+
+async function buildUpstreamRequest(params: {
+	method: string;
+	path: string;
+	requestText: () => Promise<string>;
+}): Promise<{ body: string | undefined; targetPath: string }> {
+	const { method, path, requestText } = params;
+	if (method === "GET" || method === "HEAD") {
+		return {
+			body: undefined,
+			targetPath: path,
+		};
+	}
+
+	const runModel = getAiRunModel(path);
+	if (!runModel) {
+		return {
+			body: await requestText(),
+			targetPath: path,
+		};
+	}
+
+	const rawBody = await requestText();
+	const parsedBody = rawBody === "" ? {} : (JSON.parse(rawBody) as unknown);
+	if (
+		parsedBody === null ||
+		Array.isArray(parsedBody) ||
+		typeof parsedBody !== "object"
+	) {
+		throw new HTTPException(400, {
+			message: "AI.run() requests must use a JSON object body",
+		});
+	}
+
+	return {
+		body: JSON.stringify({
+			...parsedBody,
+			model: runModel,
+		}),
+		targetPath: "/v1/chat/completions",
+	};
+}
 
 aiRoutes.all("/*", async (c) => {
 	const apiKey = process.env.LLM_GATEWAY_API_KEY;
@@ -102,13 +154,16 @@ aiRoutes.all("/*", async (c) => {
 	}
 
 	const path = c.req.path.replace(/^\/ai/, "");
-	const targetUrl = `${LLM_GATEWAY_BASE_URL}${path}`;
+	const { body: requestBody, targetPath } = await buildUpstreamRequest({
+		method: c.req.method,
+		path,
+		requestText: async () => await c.req.text(),
+	});
+	const targetUrl = `${LLM_GATEWAY_BASE_URL}${targetPath}`;
 
 	const headers = new Headers();
 	headers.set("Authorization", `Bearer ${apiKey}`);
 	headers.set("Content-Type", "application/json");
-
-	const requestBody = c.req.method !== "GET" ? await c.req.text() : undefined;
 
 	console.log("AI proxy request", {
 		organizationId,
@@ -116,6 +171,7 @@ aiRoutes.all("/*", async (c) => {
 		deploymentId,
 		method: c.req.method,
 		path,
+		targetPath,
 		targetUrl,
 	});
 
