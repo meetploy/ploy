@@ -26,12 +26,6 @@ export default {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
-				const status =
-					error instanceof Error &&
-					"status" in error &&
-					typeof error.status === "number"
-						? error.status
-						: 500;
 				const payload =
 					error instanceof Error &&
 					"payload" in error &&
@@ -41,8 +35,31 @@ export default {
 						: {
 								error: error instanceof Error ? error.message : String(error),
 							};
+				const status =
+					error instanceof Error &&
+					"status" in error &&
+					typeof error.status === "number"
+						? error.status
+						: payload &&
+							  typeof payload === "object" &&
+							  "error" in payload &&
+							  payload.error === "Pro plan required"
+							? 403
+							: 500;
+				const responsePayload =
+					status === 403 &&
+					payload &&
+					typeof payload === "object" &&
+					"error" in payload &&
+					payload.error === "Pro plan required"
+						? {
+								error: "Pro plan required",
+								message:
+									"AI service requires a Pro plan. Please upgrade to use this feature.",
+							}
+						: payload;
 
-				return new Response(JSON.stringify(payload), {
+				return new Response(JSON.stringify(responsePayload), {
 					status,
 					headers: { "Content-Type": "application/json" },
 				});
