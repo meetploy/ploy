@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
-
-import { generateEnvType } from "./types-generator.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
 import { afterEach, beforeEach, vi } from "vitest";
+
+import { generateEnvType } from "./types-generator.js";
 import { typesCommand } from "./types.js";
 
 describe("generateEnvType", () => {
