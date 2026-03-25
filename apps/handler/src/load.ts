@@ -221,9 +221,39 @@ async function loadModulesFromS3(
 
 		if (objects) {
 			for (const obj of objects) {
+				if (!obj.Key) {
+					continue;
+				}
+
+				const isWorkerChunk =
+					(obj.Key.endsWith(".js") ||
+						obj.Key.endsWith(".mjs") ||
+						obj.Key.endsWith(".cjs")) &&
+					!obj.Key.endsWith(".js.map") &&
+					obj.Key !== workerKey &&
+					obj.Key !== handlersKey;
+
+				if (isWorkerChunk) {
+					try {
+						const chunkContent = await s3Client.getObject(obj.Key);
+						if (chunkContent) {
+							modules[obj.Key] = obj.Key.endsWith(".cjs")
+								? { cjs: chunkContent }
+								: { js: chunkContent };
+						}
+					} catch (error) {
+						const formattedError = formatError(error);
+						// eslint-disable-next-line no-console
+						console.error(
+							`[loader] Failed to load JS chunk ${obj.Key}:`,
+							formattedError,
+						);
+					}
+				}
+
 				// Match WASM files - must end with .wasm (not .wasm.map or other extensions)
 				// This includes both simple names (resvg.wasm) and hashed names (77d9f...-resvg.wasm)
-				if (obj.Key && obj.Key.endsWith(".wasm")) {
+				if (obj.Key.endsWith(".wasm")) {
 					try {
 						const response = await s3Client.getObjectResponse(obj.Key);
 						if (response) {
@@ -250,7 +280,7 @@ async function loadModulesFromS3(
 
 				// Match .bin files (e.g. .ttf.bin font files used by @vercel/og's getFallbackFont)
 				// These are binary data modules imported by the worker at runtime
-				if (obj.Key && obj.Key.endsWith(".bin")) {
+				if (obj.Key.endsWith(".bin")) {
 					try {
 						const response = await s3Client.getObjectResponse(obj.Key);
 						if (response) {
