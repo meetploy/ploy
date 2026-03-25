@@ -7,7 +7,8 @@
 		"build": "tsc --noEmit && vite build",
 		"format": "eslint --fix . && prettier --write .",
 		"lint-all": "eslint . && prettier --check .",
-		"preview": "vite preview"
+		"preview": "vite preview",
+		"types": "ploy types -o env.d.ts"
 	},
 	"dependencies": {
 		"@meetploy/types": "workspace:*",
@@ -17,9 +18,11 @@
 	"devDependencies": {
 		"@cloudflare/vite-plugin": "1.30.0",
 		"@meetploy/cli": "workspace:*",
+		"@tailwindcss/vite": "4.1.11",
 		"@types/react": "19.2.9",
 		"@types/react-dom": "19.2.3",
 		"@vitejs/plugin-react": "4.4.1",
+		"tailwindcss": "4.1.12",
 		"typescript": "5.8.3",
 		"vite": "6.3.5"
 	}

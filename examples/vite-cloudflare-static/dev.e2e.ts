@@ -102,13 +102,42 @@ describe("vite-cloudflare-static dev", () => {
 	test("serves the app and worker routes through ploy dev", async () => {
 		const homeResponse = await fetch(`${appBaseUrl}/`);
 		expect(homeResponse.status).toBe(200);
-		expect(await homeResponse.text()).toContain("Vite Cloudflare Worker App");
+		expect(await homeResponse.text()).toContain(
+			"Ploy Cloudflare Vite Full-Stack App",
+		);
 
 		const apiResponse = await fetch(`${appBaseUrl}/api/hello`);
 		expect(apiResponse.status).toBe(200);
 		expect(await apiResponse.json()).toEqual({
 			message: "hello from worker",
 			pathname: "/api/hello",
+			capabilities: ["static assets", "worker routes", "ploy db binding"],
+		});
+
+		const createUserResponse = await fetch(`${appBaseUrl}/api/users/test`, {
+			method: "POST",
+		});
+		expect(createUserResponse.status).toBe(200);
+		const createdUserPayload = (await createUserResponse.json()) as {
+			success: boolean;
+			user: {
+				id: number;
+				name: string;
+				email: string;
+				created_at: string;
+			};
+			count: number;
+		};
+		expect(createdUserPayload.success).toBe(true);
+		expect(createdUserPayload.user.email).toContain("vite-worker-");
+		expect(createdUserPayload.count).toBeGreaterThan(0);
+
+		const latestUserResponse = await fetch(`${appBaseUrl}/api/users/latest`);
+		expect(latestUserResponse.status).toBe(200);
+		expect(await latestUserResponse.json()).toEqual({
+			success: true,
+			user: createdUserPayload.user,
+			count: createdUserPayload.count,
 		});
 
 		const assetBindingResponse = await fetch(
@@ -137,7 +166,9 @@ describe("vite-cloudflare-static dev", () => {
 			},
 		});
 		expect(spaResponse.status).toBe(200);
-		expect(await spaResponse.text()).toContain("Vite Cloudflare Worker App");
+		expect(await spaResponse.text()).toContain(
+			"Ploy Cloudflare Vite Full-Stack App",
+		);
 
 		const dashboardHealth = await fetch(`${dashboardBaseUrl}/health`);
 		expect(dashboardHealth.status).toBe(200);
