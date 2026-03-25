@@ -1248,7 +1248,8 @@ function generateWrapperCode(config: WrapperConfig): string {
 					: new Request(new URL(input instanceof URL ? input.toString() : String(input), request.url), init);
 				const headers = new Headers(assetRequest.headers);
 				headers.set("X-Ploy-Asset-Fetch", ${JSON.stringify(config.deploymentId)});
-				return fetch(new Request(assetRequest, { headers }));
+				headers.set("X-Ploy-Host", new URL(request.url).host);
+				return env.primary.fetch(new Request(assetRequest, { headers }));
 			} };`,
 		);
 	}
@@ -2025,6 +2026,7 @@ export default {
 				modules,
 
 				env: {
+					primary: env.primary,
 					// Inject AI bindings only if ai: true in ploy.yaml
 					...(hasAI
 						? {
