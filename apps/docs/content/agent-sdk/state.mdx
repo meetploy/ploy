@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # State & Workspaces
 
-The Agent SDK manages per-user state automatically through **workspaces**. Each user gets an isolated workspace containing their conversation history, memory entries, MCP server configs, and run state. The `StateManager` provides a typed wrapper over the raw Ploy `StateBinding`.
+The Agent SDK manages per-user state automatically through **workspaces**. Each user gets an isolated workspace containing their conversation history, optional conversation summary, memory entries, MCP server configs, and run state. The `StateManager` provides a typed wrapper over the raw Ploy `StateBinding`.
 
 ## Workspaces
 
@@ -19,7 +19,8 @@ interface Workspace {
 	userId: string;
 	chatId: string;
 	platform: string;
-	messages: ChatMessage[]; // Conversation history (last 50 messages)
+	messages: ChatMessage[]; // Conversation history
+	conversationSummary: string | null; // Running summary used for compressed context
 	memory: Record<string, MemoryEntry>; // User memories (set via memory tools)
 	mcpServers: McpServer[]; // Installed MCP servers
 	debugMode: boolean; // Debug mode toggle
@@ -33,8 +34,10 @@ interface Workspace {
 The SDK handles these workspace operations automatically:
 
 - **Creation** -- A default workspace is created on the user's first message
-- **Message trimming** -- Conversation history is capped at 50 messages to prevent unbounded growth
+- **Message trimming** -- Without context compression, conversation history is capped at 50 messages
+- **Context compression** -- With `contextCompression` enabled, older history is summarized into `conversationSummary`
 - **Memory injection** -- Memory entries are appended to the system prompt (secrets are hidden)
+- **Summary injection** -- `conversationSummary` is appended to the system prompt when present
 - **Message queuing** -- Messages received during an active run are queued and processed in order
 - **Run tracking** -- `activeRunId` prevents concurrent runs for the same user
 

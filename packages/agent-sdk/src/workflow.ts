@@ -2,6 +2,7 @@ import { clearActiveRunLock, createActiveRunLock } from "@/run-lock.js";
 import { createStateManager } from "@/state-manager.js";
 import { buildOpenAITools, executeTool } from "@/tools.js";
 import {
+	buildConversationSummaryBlock,
 	buildMemoryBlock,
 	createDefaultWorkspace,
 	loadWorkspace,
@@ -14,12 +15,15 @@ import type {
 	AgentConfig,
 	AgentRunInput,
 	ChatMessage,
+	ContextCompressionConfig,
 	HookContext,
 	Messenger,
 	PloyEnv,
 	RunPartial,
+	StateManager,
 	StreamingConfig,
 	ToolCall,
+	Workspace,
 } from "@/types.js";
 import type { WorkflowContext } from "@meetploy/types";
 
@@ -76,6 +80,22 @@ const DEFAULT_STREAMING_CONFIG: Required<StreamingConfig> = {
 };
 
 const STREAMING_UNSUPPORTED_STATUSES = new Set([400, 404, 405, 415, 422, 501]);
+const DEFAULT_CONTEXT_COMPRESSION = {
+	enabled: false,
+	preserveRecentMessages: 12,
+} satisfies Pick<
+	Required<ContextCompressionConfig>,
+	"enabled" | "preserveRecentMessages"
+>;
+const DEFAULT_SUMMARY_PROMPT = `You compress prior conversation history for another assistant call.
+
+Existing summary:
+{summary}
+
+Older messages to summarize:
+{messages}
+
+Write a concise summary that preserves user goals, preferences, constraints, decisions, unfinished work, and any factual details the assistant will need next.`;
 
 /**
  * Resolve the system prompt — it can be a string or an async function.
@@ -101,6 +121,191 @@ function getStreamingConfig(
 		maxPartialLength:
 			config?.maxPartialLength ?? DEFAULT_STREAMING_CONFIG.maxPartialLength,
 	};
+}
+
+function getContextCompressionConfig(
+	config?: ContextCompressionConfig,
+): Required<ContextCompressionConfig> | null {
+	if (!config?.enabled) {
+		return null;
+	}
+
+	return {
+		enabled: true,
+		maxTokens: config.maxTokens,
+		summaryModel: config.summaryModel ?? "",
+		preserveRecentMessages:
+			config.preserveRecentMessages ??
+			DEFAULT_CONTEXT_COMPRESSION.preserveRecentMessages,
+		summaryPrompt: config.summaryPrompt ?? DEFAULT_SUMMARY_PROMPT,
+	};
+}
+
+function estimateTextTokens(text: string): number {
+	return Math.ceil(text.length / 4);
+}
+
+function estimateMessageTokens(message: ChatMessage): number {
+	const toolCallsText =
+		message.tool_calls
+			?.map((toolCall) => JSON.stringify(toolCall))
+			.join("\n") ?? "";
+	return estimateTextTokens(
+		[
+			message.role,
+			message.name ?? "",
+			message.tool_call_id ?? "",
+			message.content ?? "",
+			toolCallsText,
+		].join("\n"),
+	);
+}
+
+function estimatePromptTokens(params: {
+	systemPrompt: string;
+	messages: ChatMessage[];
+}): number {
+	const { systemPrompt, messages } = params;
+	return (
+		estimateTextTokens(systemPrompt) +
+		messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0)
+	);
+}
+
+function formatMessagesForSummary(messages: ChatMessage[]): string {
+	return messages
+		.map((message) => {
+			const content = message.content ?? "";
+			const toolCalls =
+				message.tool_calls?.length && message.tool_calls.length > 0
+					? `\nTool calls: ${JSON.stringify(message.tool_calls)}`
+					: "";
+			const toolResult = message.tool_call_id
+				? `\nTool call ID: ${message.tool_call_id}`
+				: "";
+			return `[${message.role}] ${content}${toolCalls}${toolResult}`.trim();
+		})
+		.join("\n\n");
+}
+
+function buildSummaryPrompt(params: {
+	config: Required<ContextCompressionConfig>;
+	existingSummary: string | null;
+	messages: ChatMessage[];
+}): string {
+	const { config, existingSummary, messages } = params;
+	const transcript = formatMessagesForSummary(messages);
+	return config.summaryPrompt
+		.replaceAll("{summary}", existingSummary ?? "None.")
+		.replaceAll("{messages}", transcript);
+}
+
+function buildRuntimeSystemPrompt(
+	basePrompt: string,
+	workspace: Workspace,
+): string {
+	const memoryBlock = buildMemoryBlock(workspace);
+	const summaryBlock = buildConversationSummaryBlock(workspace);
+	return basePrompt + memoryBlock + summaryBlock;
+}
+
+async function maybeCompressConversation(params: {
+	config: AgentConfig;
+	env: PloyEnv;
+	userId: string;
+	model: string;
+	basePrompt: string;
+	workspace: Workspace;
+	state: StateManager;
+}): Promise<Workspace> {
+	const { config, env, userId, model, basePrompt, workspace, state } = params;
+	const compression = getContextCompressionConfig(config.contextCompression);
+	if (!compression) {
+		if (workspace.messages.length > 50) {
+			// eslint-disable-next-line no-console
+			console.debug(
+				TAG,
+				"trimming conversation history from " +
+					String(workspace.messages.length) +
+					" to 50 messages",
+				{ userId },
+			);
+			workspace.messages = workspace.messages.slice(-50);
+			await saveWorkspace(state, workspace);
+		}
+		return workspace;
+	}
+
+	const systemPrompt = buildRuntimeSystemPrompt(basePrompt, workspace);
+	const estimatedTokens = estimatePromptTokens({
+		systemPrompt,
+		messages: workspace.messages,
+	});
+	if (estimatedTokens <= compression.maxTokens) {
+		return workspace;
+	}
+
+	if (workspace.messages.length <= compression.preserveRecentMessages) {
+		// eslint-disable-next-line no-console
+		console.warn(
+			TAG,
+			"context compression threshold exceeded but no messages are eligible for summarization",
+			{
+				userId,
+				estimatedTokens,
+				maxTokens: compression.maxTokens,
+				messageCount: workspace.messages.length,
+			},
+		);
+		return workspace;
+	}
+
+	const splitIndex = Math.max(
+		workspace.messages.length - compression.preserveRecentMessages,
+		1,
+	);
+	const messagesToSummarize = workspace.messages.slice(0, splitIndex);
+	const recentMessages = workspace.messages.slice(splitIndex);
+
+	// eslint-disable-next-line no-console
+	console.debug(TAG, "compressing conversation history", {
+		userId,
+		estimatedTokens,
+		maxTokens: compression.maxTokens,
+		summarizedMessages: messagesToSummarize.length,
+		preservedMessages: recentMessages.length,
+	});
+
+	const summaryResponse = await callAiNonStreaming({
+		env,
+		userId,
+		model: compression.summaryModel || model,
+		messages: [
+			{
+				role: "system",
+				content: "You summarize conversation history for context compression.",
+			},
+			{
+				role: "user",
+				content: buildSummaryPrompt({
+					config: compression,
+					existingSummary: workspace.conversationSummary,
+					messages: messagesToSummarize,
+				}),
+			},
+		],
+		tools: [],
+	});
+
+	const summary = summaryResponse.choices[0]?.message.content?.trim();
+	if (!summary) {
+		throw new Error("Context compression failed: summarizer returned no text");
+	}
+
+	workspace.conversationSummary = summary;
+	workspace.messages = recentMessages;
+	await saveWorkspace(state, workspace);
+	return workspace;
 }
 
 function buildAiInputs(params: {
@@ -630,22 +835,23 @@ async function runAgentWorkflow(
 		},
 	);
 
-	const systemPrompt = await step.run(
+	const baseSystemPrompt = await step.run(
 		"build_prompt",
 		async () => {
 			// eslint-disable-next-line no-console
 			console.debug(TAG, "step: build_prompt", { userId });
 			const base = await resolveSystemPrompt(config, userId);
-			const memoryBlock = buildMemoryBlock(workspace);
+			const prompt = buildRuntimeSystemPrompt(base, workspace);
 			const memoryKeyCount = Object.keys(workspace.memory).length;
 			// eslint-disable-next-line no-console
 			console.debug(TAG, "system prompt built", {
 				userId,
 				basePromptLength: base.length,
 				memoryKeys: memoryKeyCount,
-				totalPromptLength: (base + memoryBlock).length,
+				hasConversationSummary: workspace.conversationSummary !== null,
+				totalPromptLength: prompt.length,
 			});
-			return base + memoryBlock;
+			return base;
 		},
 		{
 			input: {
@@ -654,6 +860,7 @@ async function runAgentWorkflow(
 						? config.systemPrompt
 						: "[dynamic system prompt]",
 				memory: workspace.memory,
+				conversationSummary: workspace.conversationSummary,
 				messageCount: workspace.messages.length,
 			},
 		},
@@ -723,10 +930,6 @@ async function runAgentWorkflow(
 			features,
 			currentWorkspace.mcpServers,
 		);
-		const aiMessages: ChatMessage[] = [
-			{ role: "system", content: systemPrompt },
-			...currentWorkspace.messages,
-		];
 		// eslint-disable-next-line no-console
 		console.debug(TAG, "built OpenAI tools", {
 			userId,
@@ -737,11 +940,28 @@ async function runAgentWorkflow(
 		const aiResponse = await step.run(
 			`ai_call_${String(stepCount)}`,
 			async () => {
+				currentWorkspace = await maybeCompressConversation({
+					config,
+					env,
+					userId,
+					model,
+					basePrompt: baseSystemPrompt,
+					workspace: currentWorkspace,
+					state,
+				});
+				const systemPrompt = buildRuntimeSystemPrompt(
+					baseSystemPrompt,
+					currentWorkspace,
+				);
+				const messages: ChatMessage[] = [
+					{ role: "system", content: systemPrompt },
+					...currentWorkspace.messages,
+				];
 				// eslint-disable-next-line no-console
 				console.debug(TAG, "sending AI request", {
 					userId,
 					model,
-					messageCount: aiMessages.length,
+					messageCount: messages.length,
 					toolCount: tools.length,
 					streamingEnabled: streamingConfig.enabled,
 				});
@@ -751,7 +971,7 @@ async function runAgentWorkflow(
 						env,
 						userId,
 						model,
-						messages: aiMessages,
+						messages,
 						tools,
 					});
 				}
@@ -770,7 +990,7 @@ async function runAgentWorkflow(
 					env,
 					userId,
 					model,
-					messages: aiMessages,
+					messages,
 					tools,
 					emitter,
 					step: stepCount,
@@ -780,7 +1000,7 @@ async function runAgentWorkflow(
 				input: {
 					model,
 					streamingEnabled: streamingConfig.enabled,
-					messages: aiMessages,
+					messages: currentWorkspace.messages,
 					tools: tools.map((tool) => tool.function),
 				},
 			},
@@ -875,9 +1095,9 @@ async function runAgentWorkflow(
 			break;
 		}
 
-		const toolCalls = choice.message.tool_calls;
+		const toolCalls: ToolCall[] = choice.message.tool_calls;
 		const toolNames = toolCalls.map(
-			(tc) => tc.function?.name ?? "unknown_tool",
+			(tc: ToolCall) => tc.function?.name ?? "unknown_tool",
 		);
 		// eslint-disable-next-line no-console
 		console.debug(
