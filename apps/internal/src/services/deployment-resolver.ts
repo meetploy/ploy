@@ -255,12 +255,12 @@ async function resolveProjectBindings(
 ): Promise<ResolvedResult> {
 	const [projectWithBindings, deployment, externalSecretBindings] =
 		await Promise.all([
-		getProjectWithBindings(project.id),
-		db.query.deployment.findFirst({
-			where: { id: { eq: deploymentId } },
-		}),
-		getExternalSecretBindings(project.id),
-	]);
+			getProjectWithBindings(project.id),
+			db.query.deployment.findFirst({
+				where: { id: { eq: deploymentId } },
+			}),
+			getExternalSecretBindings(project.id),
+		]);
 
 	const rawEnvVars = (projectWithBindings?.environmentVariables ?? []).reduce<
 		Record<string, string>
