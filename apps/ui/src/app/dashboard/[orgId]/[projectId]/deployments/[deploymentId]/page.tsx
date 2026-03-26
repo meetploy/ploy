@@ -115,7 +115,9 @@ function LogSection({
 	return (
 		<div className="border-b border-border last:border-0">
 			<button
-				onClick={() => setIsExpanded(!isExpanded)}
+				onClick={() => {
+					setIsExpanded(!isExpanded);
+				}}
 				className="w-full flex items-center justify-between px-4 py-3 hover:bg-accent/50 transition-colors"
 			>
 				<div className="flex items-center gap-3">
@@ -134,12 +136,14 @@ function LogSection({
 				</div>
 				{onTimeRangeChange ? (
 					<select
-						value={timeRange || ""}
+						value={timeRange ?? ""}
 						onChange={(e) => {
 							e.stopPropagation();
 							onTimeRangeChange((e.target.value as TimeRange) || undefined);
 						}}
-						onClick={(e) => e.stopPropagation()}
+						onClick={(e) => {
+							e.stopPropagation();
+						}}
 						className="text-xs border rounded px-2 py-1 bg-background text-muted-foreground"
 					>
 						<option value="">Last 20 logs</option>
@@ -426,7 +430,9 @@ export default function DeploymentDetailPage() {
 								<Button
 									variant="outline"
 									size="sm"
-									onClick={() => setShowRollbackConfirm(false)}
+									onClick={() => {
+										setShowRollbackConfirm(false);
+									}}
 									disabled={isRollingBack}
 								>
 									Cancel
@@ -434,7 +440,7 @@ export default function DeploymentDetailPage() {
 								<Button
 									variant="destructive"
 									size="sm"
-									onClick={handleRollback}
+									onClick={() => void handleRollback()}
 									disabled={isRollingBack}
 								>
 									<Undo2
@@ -492,14 +498,20 @@ export default function DeploymentDetailPage() {
 							variant="outline"
 							size="sm"
 							disabled={isRollingBack}
-							onClick={() => setShowRollbackConfirm(true)}
+							onClick={() => {
+								setShowRollbackConfirm(true);
+							}}
 						>
 							<Undo2 className="mr-2 h-4 w-4" />
 							Rollback
 						</Button>
 					)}
 					{canRetry && (
-						<Button size="sm" disabled={isRetrying} onClick={handleRetry}>
+						<Button
+							size="sm"
+							disabled={isRetrying}
+							onClick={() => void handleRetry()}
+						>
 							<RotateCw
 								className={`mr-2 h-4 w-4 ${isRetrying ? "animate-spin" : ""}`}
 							/>
@@ -675,12 +687,12 @@ export default function DeploymentDetailPage() {
 							<LogSection
 								icon={Activity}
 								label="Live Logs"
-								count={liveLogsData?.total || 0}
+								count={liveLogsData?.total ?? 0}
 								timeRange={liveLogsTimeRange}
 								onTimeRangeChange={setLiveLogsTimeRange}
 							>
 								<LogsViewer
-									logs={(liveLogsData?.logs || []) as LogEntry[]}
+									logs={(liveLogsData?.logs ?? []) as LogEntry[]}
 									isLoading={liveLogsLoading && !liveLogsData}
 									emptyMessage="No runtime logs yet. Logs will appear here when the deployment is accessed."
 									summaryFields={[requestUrlField]}
@@ -693,7 +705,7 @@ export default function DeploymentDetailPage() {
 							<LogSection
 								icon={Server}
 								label="Request Logs"
-								count={requestLogsData?.total || 0}
+								count={requestLogsData?.total ?? 0}
 								timeRange={requestLogsTimeRange}
 								onTimeRangeChange={setRequestLogsTimeRange}
 							>
@@ -711,7 +723,7 @@ export default function DeploymentDetailPage() {
 						<LogSection
 							icon={Wrench}
 							label="Build Logs"
-							count={logsData?.total || 0}
+							count={logsData?.total ?? 0}
 							defaultExpanded
 						>
 							{isInProgress && (!logsData || logsData.logs.length === 0) ? (
@@ -721,7 +733,7 @@ export default function DeploymentDetailPage() {
 								/>
 							) : (
 								<LogsViewer
-									logs={(logsData?.logs || []) as LogEntry[]}
+									logs={(logsData?.logs ?? []) as LogEntry[]}
 									isLoading={logsLoading}
 									parseAnsi
 									summaryFields={[buildCommandField]}

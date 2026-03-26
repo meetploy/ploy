@@ -92,7 +92,7 @@ export const CustomFormatters: Story = {
 			if (v >= 1024) {
 				return `${(v / 1024).toFixed(2)} KB`;
 			}
-			return `${v} B`;
+			return `${String(v)} B`;
 		},
 	},
 };

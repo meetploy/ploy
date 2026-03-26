@@ -8,6 +8,7 @@ import {
 } from "@meetploy/cache";
 import { db, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { normalizeLogMessage } from "@meetploy/shared";
 
 import type { StreamLiveLogEntry } from "@meetploy/cache";
 import type { LiveLogLevel, LiveLogKind } from "@meetploy/db";
@@ -16,11 +17,14 @@ const LOG_BATCH_SIZE = 100;
 const LOG_PROCESS_INTERVAL_MS = 1000;
 const PENDING_CLAIM_INTERVAL_MS = 30000;
 const PENDING_IDLE_THRESHOLD_MS = 60000;
+const MAX_BACKOFF_MS = 30000;
 
 let processorIntervalId: ReturnType<typeof setInterval> | null = null;
 let pendingClaimIntervalId: ReturnType<typeof setInterval> | null = null;
 let isProcessing = false;
 let isClaimingPending = false;
+let consecutiveErrors = 0;
+let nextRetryAt = 0;
 
 /**
  * Process a batch of live log entries - insert into DB and acknowledge on success.
@@ -38,11 +42,12 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 		deploymentId: entry.deploymentId,
 		requestUrl: entry.requestUrl,
 		level: entry.level as LiveLogLevel,
-		kind: (entry.kind || "standard") as LiveLogKind,
-		message: entry.message,
+		kind: (entry.kind ?? "standard") as LiveLogKind,
+		message: normalizeLogMessage(entry.message),
 		metadata: entry.metadata,
 		timestamp: new Date(entry.timestamp),
 		processedAt,
+		traceId: entry.traceId,
 	}));
 
 	// Insert into database with ON CONFLICT DO NOTHING
@@ -60,6 +65,10 @@ export async function processLiveLogQueue(): Promise<number> {
 		return 0;
 	}
 
+	if (Date.now() < nextRetryAt) {
+		return 0;
+	}
+
 	isProcessing = true;
 	let totalProcessed = 0;
 
@@ -71,14 +80,23 @@ export async function processLiveLogQueue(): Promise<number> {
 		}
 
 		totalProcessed = await processEntries(entries);
+		consecutiveErrors = 0;
+		nextRetryAt = 0;
 
 		logger.debug("Processed live log entries from stream", {
 			count: totalProcessed,
 		});
 	} catch (error) {
+		consecutiveErrors++;
+		const backoff = Math.min(
+			1000 * Math.pow(2, consecutiveErrors),
+			MAX_BACKOFF_MS,
+		);
+		nextRetryAt = Date.now() + backoff;
 		logger.error("Error processing live log queue", {
 			err: error instanceof Error ? error : new Error(String(error)),
-			maxRetries: MAX_LOG_RETRY_COUNT,
+			consecutiveErrors,
+			nextRetryInMs: backoff,
 		});
 	} finally {
 		isProcessing = false;
@@ -153,7 +171,7 @@ export async function startLiveLogQueueProcessor(): Promise<void> {
 
 	// Start main processing loop
 	processorIntervalId = setInterval(() => {
-		processLiveLogQueue().catch((error) => {
+		processLiveLogQueue().catch((error: unknown) => {
 			logger.error(
 				"Error in live log queue processor interval",
 				error instanceof Error ? error : new Error(String(error)),
@@ -163,7 +181,7 @@ export async function startLiveLogQueueProcessor(): Promise<void> {
 
 	// Start pending message recovery loop
 	pendingClaimIntervalId = setInterval(() => {
-		processPendingMessages().catch((error) => {
+		processPendingMessages().catch((error: unknown) => {
 			logger.error(
 				"Error in pending live log message claim interval",
 				error instanceof Error ? error : new Error(String(error)),
@@ -195,12 +213,10 @@ export async function stopLiveLogQueueProcessor(): Promise<void> {
 	let totalFlushed = 0;
 
 	// First, process any new messages
-	while (true) {
-		const processed = await processLiveLogQueue();
-		if (processed === 0) {
-			break;
-		}
+	let processed = await processLiveLogQueue();
+	while (processed > 0) {
 		totalFlushed += processed;
+		processed = await processLiveLogQueue();
 	}
 
 	// Then process any pending messages

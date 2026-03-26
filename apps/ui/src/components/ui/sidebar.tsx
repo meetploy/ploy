@@ -7,7 +7,7 @@ import {
 	useMemo,
 	useState,
 	useEffect,
-	useContext,
+	use,
 	createContext,
 	useCallback,
 	type ComponentProps,
@@ -54,7 +54,7 @@ interface SidebarContextProps {
 const SidebarContext = createContext<SidebarContextProps | null>(null);
 
 function useSidebar() {
-	const context = useContext(SidebarContext);
+	const context = use(SidebarContext);
 	if (!context) {
 		throw new Error("useSidebar must be used within a SidebarProvider.");
 	}
@@ -118,7 +118,11 @@ function SidebarProvider({
 
 	// Helper to toggle the sidebar.
 	const toggleSidebar = useCallback(() => {
-		return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
+		if (isMobile) {
+			setOpenMobile((open) => !open);
+		} else {
+			setOpen((open) => !open);
+		}
 	}, [isMobile, setOpen, setOpenMobile]);
 
 	// Adds a keyboard shortcut to toggle the sidebar.
@@ -134,7 +138,9 @@ function SidebarProvider({
 		};
 
 		window.addEventListener("keydown", handleKeyDown);
-		return () => window.removeEventListener("keydown", handleKeyDown);
+		return () => {
+			window.removeEventListener("keydown", handleKeyDown);
+		};
 	}, [toggleSidebar]);
 
 	// We add a state so that we can do data-state="expanded" or "collapsed".
@@ -155,7 +161,7 @@ function SidebarProvider({
 	);
 
 	return (
-		<SidebarContext.Provider value={contextValue}>
+		<SidebarContext value={contextValue}>
 			<TooltipProvider delayDuration={0}>
 				<div
 					data-slot="sidebar-wrapper"
@@ -175,7 +181,7 @@ function SidebarProvider({
 					{children}
 				</div>
 			</TooltipProvider>
-		</SidebarContext.Provider>
+		</SidebarContext>
 	);
 }
 
@@ -549,7 +555,6 @@ function SidebarMenuButton({
 	}
 
 	if (typeof tooltip === "string") {
-		// eslint-disable-next-line no-param-reassign
 		tooltip = {
 			children: tooltip,
 		};

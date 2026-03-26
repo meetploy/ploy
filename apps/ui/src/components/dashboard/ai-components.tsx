@@ -17,13 +17,13 @@ import {
 import { useState } from "react";
 
 import { AnalyticsMetricCard } from "@/components/analytics";
-import { cn } from "@/lib/utils";
 
 import {
 	Card,
 	CardContent,
 	CardHeader,
 	CardTitle,
+	cn,
 	Collapsible,
 	CollapsibleContent,
 	CollapsibleTrigger,
@@ -142,16 +142,16 @@ export function AIToolCallsCollapsible({
 	}
 
 	// Group tool calls by round
-	const groupedByRound = toolCalls.reduce(
+	const groupedByRound = toolCalls.reduce<Record<number, ToolCall[]>>(
 		(acc, tc) => {
-			const round = (tc as ToolCall & { round?: number }).round || 1;
+			const round = (tc as ToolCall & { round?: number }).round ?? 1;
 			if (!acc[round]) {
 				acc[round] = [];
 			}
 			acc[round].push(tc);
 			return acc;
 		},
-		{} as Record<number, ToolCall[]>,
+		{},
 	);
 
 	const rounds = Object.keys(groupedByRound)
@@ -168,7 +168,7 @@ export function AIToolCallsCollapsible({
 				<Code2 className="h-3 w-3" />
 				<span>
 					{toolCalls.length} tool call{toolCalls.length !== 1 ? "s" : ""}
-					{hasMultipleRounds && ` in ${rounds.length} rounds`}
+					{hasMultipleRounds && ` in ${String(rounds.length)} rounds`}
 				</span>
 			</CollapsibleTrigger>
 			<CollapsibleContent className="mt-2 space-y-2">
@@ -179,13 +179,18 @@ export function AIToolCallsCollapsible({
 								<div className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
 									Round {round}
 								</div>
-								{groupedByRound[round].map((tc, i) => (
-									<ToolCallDetail key={i} toolCall={tc} />
+								{groupedByRound[round]?.map((tc, i) => (
+									<ToolCallDetail
+										key={`${round}-${tc.name}-${i}`}
+										toolCall={tc}
+									/>
 								))}
 							</div>
 						))
 					: // Single round - no grouping header
-						toolCalls.map((tc, i) => <ToolCallDetail key={i} toolCall={tc} />)}
+						toolCalls.map((tc, i) => (
+							<ToolCallDetail key={`${tc.name}-${i}`} toolCall={tc} />
+						))}
 			</CollapsibleContent>
 		</Collapsible>
 	);
@@ -194,16 +199,16 @@ export function AIToolCallsCollapsible({
 // Streaming tool call display - shows tool calls as they arrive in real-time
 export function StreamingToolCall({ toolCalls }: { toolCalls: ToolCall[] }) {
 	// Group tool calls by round
-	const groupedByRound = toolCalls.reduce(
+	const groupedByRound = toolCalls.reduce<Record<number, ToolCall[]>>(
 		(acc, tc) => {
-			const round = (tc as ToolCall & { round?: number }).round || 1;
+			const round = (tc as ToolCall & { round?: number }).round ?? 1;
 			if (!acc[round]) {
 				acc[round] = [];
 			}
 			acc[round].push(tc);
 			return acc;
 		},
-		{} as Record<number, ToolCall[]>,
+		{},
 	);
 
 	const rounds = Object.keys(groupedByRound)
@@ -221,8 +226,11 @@ export function StreamingToolCall({ toolCalls }: { toolCalls: ToolCall[] }) {
 							<Code2 className="h-3 w-3" />
 							Round {round}
 						</div>
-						{groupedByRound[round].map((tc, i) => (
-							<StreamingToolCallItem key={i} toolCall={tc} />
+						{groupedByRound[round]?.map((tc, i) => (
+							<StreamingToolCallItem
+								key={`${round}-${tc.name}-${i}`}
+								toolCall={tc}
+							/>
 						))}
 					</div>
 				))
@@ -234,7 +242,7 @@ export function StreamingToolCall({ toolCalls }: { toolCalls: ToolCall[] }) {
 						Tool calls
 					</div>
 					{toolCalls.map((tc, i) => (
-						<StreamingToolCallItem key={i} toolCall={tc} />
+						<StreamingToolCallItem key={`${tc.name}-${i}`} toolCall={tc} />
 					))}
 				</>
 			)}
@@ -245,10 +253,10 @@ export function StreamingToolCall({ toolCalls }: { toolCalls: ToolCall[] }) {
 // Individual streaming tool call item (expandable to show full result)
 function StreamingToolCallItem({ toolCall }: { toolCall: ToolCall }) {
 	const [isOpen, setIsOpen] = useState(false);
-	const label = toolLabels[toolCall.name] || toolCall.name;
+	const label = toolLabels[toolCall.name] ?? toolCall.name;
 
 	// Filter out internal fields from arguments display
-	const displayArgs = Object.entries(toolCall.arguments || {}).filter(
+	const displayArgs = Object.entries(toolCall.arguments ?? {}).filter(
 		([key]) => !["organizationId"].includes(key),
 	);
 
@@ -317,10 +325,10 @@ function StreamingToolCallItem({ toolCall }: { toolCall: ToolCall }) {
 // Individual tool call detail component
 function ToolCallDetail({ toolCall }: { toolCall: ToolCall }) {
 	const [isOpen, setIsOpen] = useState(false);
-	const label = toolLabels[toolCall.name] || toolCall.name;
+	const label = toolLabels[toolCall.name] ?? toolCall.name;
 
 	// Filter out internal/large fields from arguments display
-	const displayArgs = Object.entries(toolCall.arguments || {}).filter(
+	const displayArgs = Object.entries(toolCall.arguments ?? {}).filter(
 		([key]) => !["organizationId"].includes(key),
 	);
 
@@ -536,7 +544,7 @@ function DeploymentCard({ deployment }: { deployment: DeploymentItem }) {
 		uploading: { color: "text-blue-500", icon: Clock, label: "Uploading" },
 	};
 
-	const status = statusConfig[deployment.status] || statusConfig.pending;
+	const status = statusConfig[deployment.status] ?? statusConfig.pending;
 	const StatusIcon = status.icon;
 	const timeAgo = getRelativeTime(deployment.createdAt);
 
@@ -550,7 +558,7 @@ function DeploymentCard({ deployment }: { deployment: DeploymentItem }) {
 								className={cn("h-4 w-4 flex-shrink-0", status.color)}
 							/>
 							<span className="text-sm font-medium truncate">
-								{deployment.commitMessage || "No commit message"}
+								{deployment.commitMessage ?? "No commit message"}
 							</span>
 						</div>
 						<div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
@@ -678,7 +686,7 @@ function CreateDeploymentResult({ data }: { data: CreateDeploymentData }) {
 				<div className="flex items-center gap-2 text-green-600">
 					<CheckCircle2 className="h-4 w-4" />
 					<span className="font-medium">
-						{data.message || "Deployment Created"}
+						{data.message ?? "Deployment Created"}
 					</span>
 				</div>
 				<div className="mt-2 space-y-1.5 text-sm">

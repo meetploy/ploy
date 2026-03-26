@@ -131,10 +131,8 @@ export function CustomDomainsSettings({
 				setNewBranch(defaultBranch);
 				toast.success("Custom domain added successfully");
 			}
-		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : "Failed to add custom domain",
-			);
+		} catch {
+			// Error toast is handled by the global mutation error handler
 		}
 	};
 
@@ -158,12 +156,8 @@ export function CustomDomainsSettings({
 				setSelectedDomain(null);
 			}
 			toast.success("Custom domain deleted successfully");
-		} catch (error) {
-			toast.error(
-				error instanceof Error
-					? error.message
-					: "Failed to delete custom domain",
-			);
+		} catch {
+			// Error toast is handled by the global mutation error handler
 		}
 	};
 
@@ -288,7 +282,9 @@ export function CustomDomainsSettings({
 					<Input
 						id="domain"
 						value={newDomain}
-						onChange={(e) => handleDomainChange(e.target.value)}
+						onChange={(e) => {
+							handleDomainChange(e.target.value);
+						}}
 						onPaste={(e) => {
 							e.preventDefault();
 							const pastedText = e.clipboardData.getData("text");
@@ -309,7 +305,9 @@ export function CustomDomainsSettings({
 					<Input
 						id="branch"
 						value={newBranch}
-						onChange={(e) => setNewBranch(e.target.value)}
+						onChange={(e) => {
+							setNewBranch(e.target.value);
+						}}
 						placeholder={defaultBranch}
 						disabled={!isProPlan || createDomainMutation.isPending}
 					/>
@@ -408,7 +406,13 @@ export function CustomDomainsSettings({
 					)}
 
 					<DialogFooter>
-						<Button onClick={() => setIsDialogOpen(false)}>Close</Button>
+						<Button
+							onClick={() => {
+								setIsDialogOpen(false);
+							}}
+						>
+							Close
+						</Button>
 					</DialogFooter>
 				</DialogContent>
 			</Dialog>

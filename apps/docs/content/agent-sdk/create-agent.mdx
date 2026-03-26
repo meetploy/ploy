@@ -1,0 +1,264 @@
+---
+title: createAgent()
+description: Configure and create an AI agent with a single function call.
+icon: Settings
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# createAgent()
+
+`createAgent(config)` is the main entry point of the Agent SDK. It takes an `AgentConfig` and returns a `Ploy<PloyEnv>` export that handles fetch requests, timer events, and the durable agent workflow.
+
+## AgentConfig
+
+```typescript
+import { createAgent } from "@meetploy/agent-sdk";
+
+export default createAgent({
+	// Required
+	systemPrompt: "You are a helpful assistant.",
+	handle: myHandler,
+
+	// Optional
+	model: "auto",
+	streaming: { enabled: false },
+	features: { memory: true, artifacts: true, scheduling: true, mcp: true },
+	tools: [myTool],
+	hooks: {
+		onRunPartial(ctx, partial) {
+			/* ... */
+		},
+		onRunComplete(ctx, response) {
+			/* ... */
+		},
+	},
+	maxSteps: 30,
+});
+```
+
+### systemPrompt
+
+The system prompt sent to the AI on every turn. Can be a static string or a function that returns a per-user prompt:
+
+```typescript
+// Static
+systemPrompt: "You are a helpful assistant.";
+
+// Dynamic per-user
+systemPrompt: async (userId) => {
+	const prefs = await loadPreferences(userId);
+	return `You are a helpful assistant. Language: ${prefs.language}.`;
+};
+```
+
+The SDK automatically appends the user's stored memories to the system prompt.
+
+### handle
+
+Your custom request handler. This is where you parse incoming requests (HTTP, webhooks, etc.), call `agent.handleMessage()`, and return a response:
+
+```typescript
+async function handle(req: Request, env: PloyEnv, agent: AgentContext) {
+	const body = (await req.json()) as {
+		userId: string;
+		chatId: string;
+		text: string;
+	};
+
+	const messenger = new MyMessenger();
+
+	await agent.handleMessage({
+		userId: body.userId,
+		chatId: body.chatId,
+		platform: "http",
+		text: body.text,
+		messenger,
+	});
+
+	return Response.json({ ok: true });
+}
+```
+
+The `AgentContext` passed to your handler provides:
+
+| Property        | Type                        | Description                                  |
+| --------------- | --------------------------- | -------------------------------------------- |
+| `handleMessage` | `(params) => Promise<void>` | Enqueue a user message for processing        |
+| `commands`      | `AgentCommands`             | Built-in commands (reset, debug, tools, MCP) |
+| `state`         | `StateManager`              | Direct access to the state binding           |
+| `env`           | `PloyEnv`                   | The full Ploy environment bindings           |
+
+### model
+
+The model name passed to the AI gateway. Defaults to `"auto"`.
+
+```typescript
+model: "gpt-4o";
+```
+
+### features
+
+Toggle built-in tool categories. All default to `true`:
+
+```typescript
+features: {
+  memory: true,      // memory_set, memory_get, memory_delete, memory_list
+  artifacts: true,   // artifact_create
+  scheduling: true,  // schedule_task, list_scheduled_tasks, get_scheduled_task, update_scheduled_task, delete_scheduled_task
+  mcp: true,         // mcp_call_tool (when MCP servers are installed)
+}
+```
+
+### streaming
+
+Enable first-class partial generation inside the SDK workflow:
+
+```typescript
+streaming: {
+	enabled: true,
+	throttleMs: 400,
+	minCharsDelta: 24,
+	maxPartialLength: 4096,
+}
+```
+
+When enabled, the SDK requests `stream: true` from the AI gateway, emits throttled partial updates to `hooks.onRunPartial` during generation, and still persists only the final assistant message into workspace history.
+
+Because the durable workflow does not carry a live runtime messenger instance today, streamed partials are currently consumed through hooks. The `Messenger.sendPartialMessage` method is available for transports or adapters that can bridge partial delivery themselves.
+
+Example:
+
+```typescript
+import { createAgent } from "@meetploy/agent-sdk";
+
+export default createAgent({
+	systemPrompt: "You are a helpful assistant.",
+	handle: myHandler,
+	streaming: {
+		enabled: true,
+		throttleMs: 250,
+		minCharsDelta: 12,
+	},
+	hooks: {
+		async onRunPartial(ctx, partial) {
+			await ctx.state.setJSON(`draft:${ctx.chatId}`, {
+				key: partial.key,
+				text: partial.text,
+				step: partial.step,
+				isFinal: partial.isFinal,
+			});
+		},
+		async onRunComplete(ctx, response) {
+			await ctx.state.delete(`draft:${ctx.chatId}`);
+			await ctx.state.set(`last_response:${ctx.chatId}`, response);
+		},
+	},
+});
+```
+
+In that flow, `onRunPartial` receives the current accumulated assistant text as it grows. `partial.key` stays stable for the in-progress assistant turn, so your UI or adapter can replace the same draft message instead of appending a new one on every update.
+
+### tools
+
+Array of custom tool definitions. Use `defineTool()` for type-safe args:
+
+```typescript
+import { defineTool } from "@meetploy/agent-sdk";
+
+const myTool = defineTool({
+	name: "lookup_user",
+	description: "Look up a user by ID",
+	parameters: {
+		type: "object",
+		properties: { userId: { type: "string" } },
+		required: ["userId"],
+	},
+	async execute(args, ctx) {
+		// args.userId is typed as string
+		const data = await ctx.state.get(`user:${args.userId}`);
+		return data ?? "User not found";
+	},
+});
+```
+
+See [Tools](/agent-sdk/tools) for full documentation.
+
+### hooks
+
+Lifecycle hooks that fire during agent execution. Every hook receives a `HookContext` with access to `env`, `state`, and an `execute()` function for calling tools:
+
+```typescript
+hooks: {
+  async onRunComplete(ctx, response) {
+    await ctx.state.set(`last_response:${ctx.userId}`, response);
+  },
+  async onRunError(ctx, error) {
+    console.error(`Agent error for ${ctx.userId}: ${error.message}`);
+  },
+}
+```
+
+See [Hooks](/agent-sdk/hooks) for the full list.
+
+### maxSteps
+
+Maximum iterations of the AI-call-then-tool-execution loop per run. Prevents runaway tool loops. Defaults to `30`.
+
+```typescript
+maxSteps: 50;
+```
+
+## Messenger Interface
+
+The `Messenger` you pass to `handleMessage()` defines how the agent sends responses back to the user. Implement it for your platform:
+
+```typescript
+import type { Messenger } from "@meetploy/agent-sdk";
+
+class TelegramMessenger implements Messenger {
+	sendMessage(chatId: string, text: string) {
+		return fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+			method: "POST",
+			body: JSON.stringify({ chat_id: chatId, text }),
+		}).then(() => undefined);
+	}
+
+	sendDocument(chatId: string, filename: string, content: string | Uint8Array) {
+		// Upload file to Telegram
+	}
+
+	sendTypingIndicator(chatId: string) {
+		return fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
+			method: "POST",
+			body: JSON.stringify({ chat_id: chatId, action: "typing" }),
+		}).then(() => undefined);
+	}
+
+	// Optional for transports that can bridge partial delivery outside
+	// the durable workflow. The SDK's built-in streaming flow currently
+	// emits partials through hooks.onRunPartial.
+	sendPartialMessage?(chatId: string, partial: PartialMessage) {
+		return updateDraft(chatId, partial.key, partial.text);
+	}
+}
+```
+
+## Return Value
+
+`createAgent()` returns a `Ploy<PloyEnv>` object with:
+
+- `fetch` -- Handles HTTP requests (health check + delegates to your `handle` function)
+- `timer` -- Handles scheduled task triggers
+- `workflows.ploy_agent_run` -- The durable agent tick loop
+
+<Callout type="info">
+	The SDK owns the `timer` and `workflows` handlers. You do not need to define
+	these yourself -- only implement the `handle` function.
+</Callout>
+
+## Next Steps
+
+- [Tools](/agent-sdk/tools) -- Define custom tools with `defineTool()`
+- [Hooks](/agent-sdk/hooks) -- React to agent lifecycle events
+- [State & Workspaces](/agent-sdk/state) -- Understand per-user state

@@ -76,9 +76,9 @@ const getRepository = createRoute({
 });
 
 repositories.get("/", async (c) => {
-	const user = c.get("user");
-	const limitStr = c.req.query("limit") || "50";
-	const offsetStr = c.req.query("offset") || "0";
+	const user = c.get("user")!;
+	const limitStr = c.req.query("limit") ?? "50";
+	const offsetStr = c.req.query("offset") ?? "0";
 	const status = c.req.query("status") as RepositoryStatus | undefined;
 
 	const limit = Math.min(parseInt(limitStr, 10), 100);
@@ -87,10 +87,10 @@ repositories.get("/", async (c) => {
 	try {
 		const whereCondition = status
 			? and(
-					eq(tables.repository.userId, user!.id),
+					eq(tables.repository.userId, user.id),
 					eq(tables.repository.status, status),
 				)
-			: eq(tables.repository.userId, user!.id);
+			: eq(tables.repository.userId, user.id);
 
 		const [repositories, countResult] = await Promise.all([
 			db
@@ -108,8 +108,8 @@ repositories.get("/", async (c) => {
 				...repo,
 				createdAt: repo.createdAt.toISOString(),
 				updatedAt: repo.updatedAt.toISOString(),
-				pushedAt: repo.pushedAt?.toISOString() || null,
-				lastSyncAt: repo.lastSyncAt?.toISOString() || null,
+				pushedAt: repo.pushedAt?.toISOString() ?? null,
+				lastSyncAt: repo.lastSyncAt?.toISOString() ?? null,
 			})),
 			total: countResult.length,
 			limit,
@@ -125,7 +125,7 @@ repositories.get("/", async (c) => {
 });
 
 repositories.openapi(getRepository, async (c) => {
-	const user = c.get("user");
+	const user = c.get("user")!;
 	const { repositoryId } = c.req.valid("param");
 
 	try {
@@ -135,7 +135,7 @@ repositories.openapi(getRepository, async (c) => {
 			.where(
 				and(
 					eq(tables.repository.id, repositoryId),
-					eq(tables.repository.userId, user!.id),
+					eq(tables.repository.userId, user.id),
 				),
 			)
 			.limit(1);
@@ -150,8 +150,8 @@ repositories.openapi(getRepository, async (c) => {
 					...repository,
 					createdAt: repository.createdAt.toISOString(),
 					updatedAt: repository.updatedAt.toISOString(),
-					pushedAt: repository.pushedAt?.toISOString() || null,
-					lastSyncAt: repository.lastSyncAt?.toISOString() || null,
+					pushedAt: repository.pushedAt?.toISOString() ?? null,
+					lastSyncAt: repository.lastSyncAt?.toISOString() ?? null,
 				},
 			},
 			200,
@@ -166,7 +166,7 @@ repositories.openapi(getRepository, async (c) => {
 });
 
 repositories.patch("/:repositoryId", async (c) => {
-	const user = c.get("user");
+	const user = c.get("user")!;
 	const repositoryId = c.req.param("repositoryId");
 	const updateData = await c.req.json();
 
@@ -178,7 +178,7 @@ repositories.patch("/:repositoryId", async (c) => {
 			.where(
 				and(
 					eq(tables.repository.id, repositoryId),
-					eq(tables.repository.userId, user!.id),
+					eq(tables.repository.userId, user.id),
 				),
 			)
 			.limit(1);
@@ -198,8 +198,8 @@ repositories.patch("/:repositoryId", async (c) => {
 			...updatedRepository,
 			createdAt: updatedRepository.createdAt.toISOString(),
 			updatedAt: updatedRepository.updatedAt.toISOString(),
-			pushedAt: updatedRepository.pushedAt?.toISOString() || null,
-			lastSyncAt: updatedRepository.lastSyncAt?.toISOString() || null,
+			pushedAt: updatedRepository.pushedAt?.toISOString() ?? null,
+			lastSyncAt: updatedRepository.lastSyncAt?.toISOString() ?? null,
 		});
 	} catch (error) {
 		logger.error(
@@ -262,7 +262,7 @@ const updateDefaultBranchRoute = createRoute({
 });
 
 repositories.openapi(updateDefaultBranchRoute, async (c) => {
-	const user = c.get("user");
+	const user = c.get("user")!;
 	const { repositoryId } = c.req.valid("param");
 	const { defaultBranch } = c.req.valid("json");
 
@@ -273,7 +273,7 @@ repositories.openapi(updateDefaultBranchRoute, async (c) => {
 			.where(
 				and(
 					eq(tables.repository.id, repositoryId),
-					eq(tables.repository.userId, user!.id),
+					eq(tables.repository.userId, user.id),
 				),
 			)
 			.limit(1);
@@ -294,8 +294,8 @@ repositories.openapi(updateDefaultBranchRoute, async (c) => {
 					...updatedRepository,
 					createdAt: updatedRepository.createdAt.toISOString(),
 					updatedAt: updatedRepository.updatedAt.toISOString(),
-					pushedAt: updatedRepository.pushedAt?.toISOString() || null,
-					lastSyncAt: updatedRepository.lastSyncAt?.toISOString() || null,
+					pushedAt: updatedRepository.pushedAt?.toISOString() ?? null,
+					lastSyncAt: updatedRepository.lastSyncAt?.toISOString() ?? null,
 				},
 			},
 			200,
@@ -372,7 +372,7 @@ const getInstallationStatus = createRoute({
 });
 
 repositories.openapi(getInstallationStatus, async (c) => {
-	const user = c.get("user");
+	const user = c.get("user")!;
 	const { repositoryId } = c.req.valid("param");
 
 	try {
@@ -382,7 +382,7 @@ repositories.openapi(getInstallationStatus, async (c) => {
 			.where(
 				and(
 					eq(tables.repository.id, repositoryId),
-					eq(tables.repository.userId, user!.id),
+					eq(tables.repository.userId, user.id),
 				),
 			)
 			.limit(1);

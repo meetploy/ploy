@@ -137,10 +137,6 @@ export default function DnsRecordsPage() {
 				resetForm();
 				toast.success("DNS record created successfully");
 			},
-			onError: (error: unknown) => {
-				const err = error as { message?: string };
-				toast.error(err.message || "Failed to create DNS record");
-			},
 		},
 	);
 
@@ -161,10 +157,6 @@ export default function DnsRecordsPage() {
 				resetForm();
 				toast.success("DNS record updated successfully");
 			},
-			onError: (error: unknown) => {
-				const err = error as { message?: string };
-				toast.error(err.message || "Failed to update DNS record");
-			},
 		},
 	);
 
@@ -182,9 +174,6 @@ export default function DnsRecordsPage() {
 				).queryKey;
 				void queryClient.invalidateQueries({ queryKey });
 				toast.success("DNS record deleted successfully");
-			},
-			onError: () => {
-				toast.error("Failed to delete DNS record");
 			},
 		},
 	);
@@ -261,12 +250,12 @@ export default function DnsRecordsPage() {
 		setRecordType(record.type);
 		setRecordContent(record.content);
 		setRecordTtl(record.ttl.toString());
-		setRecordPriority(record.priority?.toString() || "");
+		setRecordPriority(record.priority?.toString() ?? "");
 		setFlattenCname(record.flattenCname);
 	};
 
 	const domain = domainData?.domain as OrganizationDomain | undefined;
-	const records = (recordsData?.records || []) as DnsRecord[];
+	const records = (recordsData?.records ?? []) as DnsRecord[];
 
 	const isLoading = isDomainLoading || isRecordsLoading;
 
@@ -314,7 +303,11 @@ export default function DnsRecordsPage() {
 					</div>
 					<Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
 						<DialogTrigger asChild>
-							<Button onClick={() => resetForm()}>
+							<Button
+								onClick={() => {
+									resetForm();
+								}}
+							>
 								<Plus className="mr-2 h-4 w-4" />
 								Add Record
 							</Button>
@@ -334,7 +327,9 @@ export default function DnsRecordsPage() {
 											id="name"
 											placeholder="@ or subdomain"
 											value={recordName}
-											onChange={(e) => setRecordName(e.target.value)}
+											onChange={(e) => {
+												setRecordName(e.target.value);
+											}}
 										/>
 										<p className="text-xs text-muted-foreground">
 											Use @ for apex domain
@@ -372,7 +367,9 @@ export default function DnsRecordsPage() {
 															: "Value"
 										}
 										value={recordContent}
-										onChange={(e) => setRecordContent(e.target.value)}
+										onChange={(e) => {
+											setRecordContent(e.target.value);
+										}}
 									/>
 								</div>
 								<div className="grid grid-cols-2 gap-4">
@@ -384,7 +381,9 @@ export default function DnsRecordsPage() {
 											min="60"
 											max="86400"
 											value={recordTtl}
-											onChange={(e) => setRecordTtl(e.target.value)}
+											onChange={(e) => {
+												setRecordTtl(e.target.value);
+											}}
 										/>
 									</div>
 									{recordType === "mx" && (
@@ -396,7 +395,9 @@ export default function DnsRecordsPage() {
 												min="0"
 												placeholder="10"
 												value={recordPriority}
-												onChange={(e) => setRecordPriority(e.target.value)}
+												onChange={(e) => {
+													setRecordPriority(e.target.value);
+												}}
 											/>
 										</div>
 									)}
@@ -407,7 +408,9 @@ export default function DnsRecordsPage() {
 											type="checkbox"
 											id="flattenCname"
 											checked={flattenCname}
-											onChange={(e) => setFlattenCname(e.target.checked)}
+											onChange={(e) => {
+												setFlattenCname(e.target.checked);
+											}}
 											className="rounded border-gray-300"
 										/>
 										<Label htmlFor="flattenCname" className="text-sm">
@@ -419,7 +422,9 @@ export default function DnsRecordsPage() {
 							<DialogFooter>
 								<Button
 									variant="outline"
-									onClick={() => setIsAddDialogOpen(false)}
+									onClick={() => {
+										setIsAddDialogOpen(false);
+									}}
 								>
 									Cancel
 								</Button>
@@ -519,14 +524,18 @@ export default function DnsRecordsPage() {
 													<Button
 														variant="ghost"
 														size="sm"
-														onClick={() => openEditDialog(record)}
+														onClick={() => {
+															openEditDialog(record);
+														}}
 													>
 														<Pencil className="h-4 w-4" />
 													</Button>
 													<Button
 														variant="ghost"
 														size="sm"
-														onClick={() => handleDeleteRecord(record.id)}
+														onClick={() => {
+															handleDeleteRecord(record.id);
+														}}
 														disabled={deleteRecordMutation.isPending}
 													>
 														<Trash2 className="h-4 w-4 text-destructive" />
@@ -566,7 +575,9 @@ export default function DnsRecordsPage() {
 								<Input
 									id="edit-content"
 									value={recordContent}
-									onChange={(e) => setRecordContent(e.target.value)}
+									onChange={(e) => {
+										setRecordContent(e.target.value);
+									}}
 								/>
 							</div>
 							<div className="grid grid-cols-2 gap-4">
@@ -578,7 +589,9 @@ export default function DnsRecordsPage() {
 										min="60"
 										max="86400"
 										value={recordTtl}
-										onChange={(e) => setRecordTtl(e.target.value)}
+										onChange={(e) => {
+											setRecordTtl(e.target.value);
+										}}
 									/>
 								</div>
 								{editingRecord?.type === "mx" && (
@@ -589,7 +602,9 @@ export default function DnsRecordsPage() {
 											type="number"
 											min="0"
 											value={recordPriority}
-											onChange={(e) => setRecordPriority(e.target.value)}
+											onChange={(e) => {
+												setRecordPriority(e.target.value);
+											}}
 										/>
 									</div>
 								)}
@@ -601,7 +616,9 @@ export default function DnsRecordsPage() {
 											type="checkbox"
 											id="edit-flattenCname"
 											checked={flattenCname}
-											onChange={(e) => setFlattenCname(e.target.checked)}
+											onChange={(e) => {
+												setFlattenCname(e.target.checked);
+											}}
 											className="rounded border-gray-300"
 										/>
 										<Label htmlFor="edit-flattenCname" className="text-sm">
@@ -611,7 +628,12 @@ export default function DnsRecordsPage() {
 								)}
 						</div>
 						<DialogFooter>
-							<Button variant="outline" onClick={() => setEditingRecord(null)}>
+							<Button
+								variant="outline"
+								onClick={() => {
+									setEditingRecord(null);
+								}}
+							>
 								Cancel
 							</Button>
 							<Button

@@ -2,8 +2,9 @@
 
 import * as React from "react";
 
-import { GlassContainer } from "./card";
 import { cn } from "@/lib/utils";
+
+import { GlassContainer } from "./card";
 
 interface IconContainerProps extends React.ComponentProps<"div"> {
 	icon?: React.ReactNode;

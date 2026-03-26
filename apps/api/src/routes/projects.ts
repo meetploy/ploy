@@ -10,6 +10,7 @@ import {
 	generateProjectDeploymentUrl,
 	generateUniqueProjectName,
 } from "@/services/deployment.js";
+import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 
 import {
 	and,
@@ -27,7 +28,11 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { getMaxBranchLength, sanitizeBranchForUrl } from "@meetploy/shared";
+import {
+	getMaxBranchLength,
+	normalizeLogMessage,
+	sanitizeBranchForUrl,
+} from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 import type {
@@ -61,6 +66,8 @@ const projectSchema = z.object({
 	buildCommand: z.string().nullable(),
 	buildCommandInInstallBase: z.boolean(),
 	ai: z.boolean(),
+	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
+	ployYamlEnv: z.record(z.string(), z.string()).nullable(),
 });
 
 const createProjectSchema = z.object({
@@ -734,14 +741,15 @@ projects.openapi(createProject, async (c) => {
 	}
 
 	const body = c.req.valid("json");
-	let {
-		name,
+	const {
+		name: bodyName,
 		organizationId,
 		repositoryId,
 		description,
 		visibility = "public",
 		kind = "static",
 	} = body;
+	let name = bodyName;
 
 	const userOrganization = await db.query.userOrganization.findFirst({
 		where: {
@@ -887,7 +895,9 @@ projects.openapi(createProject, async (c) => {
 		},
 	});
 
-	const projectCount = existingProjects.length;
+	const projectCount = existingProjects.filter(
+		(project) => !isDevAiSandboxProject(project),
+	).length;
 	const plan = userOrganization.organization?.plan || "free";
 	const projectLimit = PROJECT_LIMITS[plan];
 
@@ -1562,10 +1572,12 @@ const liveLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
 	requestUrl: z.string(),
-	level: z.enum(["log", "warn", "error", "info", "debug"]),
+	level: z.enum(["log", "warn", "error", "info", "debug", "trace"]),
 	message: unifiedLogMessageSchema,
 	timestamp: z.string(),
 	deploymentId: z.string(),
+	traceId: z.string().nullable().optional(),
+	metadata: z.unknown().nullable().optional(),
 });
 
 const requestLogSchema = z.object({
@@ -1573,8 +1585,9 @@ const requestLogSchema = z.object({
 	createdAt: z.string(),
 	timestamp: z.string(),
 	deploymentId: z.string(),
-	level: z.enum(["log", "warn", "error", "info", "debug"]),
+	level: z.enum(["log", "warn", "error", "info", "debug", "trace"]),
 	message: unifiedLogMessageSchema,
+	traceId: z.string().nullable().optional(),
 });
 
 const buildLogSchema = z.object({
@@ -1611,7 +1624,10 @@ const getProjectLiveLogsRoute = createRoute({
 				])
 				.optional(),
 			deploymentId: z.string().optional(),
-			level: z.enum(["log", "warn", "error", "info", "debug"]).optional(),
+			level: z
+				.enum(["log", "warn", "error", "info", "debug", "trace"])
+				.optional(),
+			traceId: z.string().optional(),
 		}),
 	},
 	responses: {
@@ -1655,6 +1671,7 @@ const getProjectRequestLogsRoute = createRoute({
 				])
 				.optional(),
 			deploymentId: z.string().optional(),
+			traceId: z.string().optional(),
 		}),
 	},
 	responses: {
@@ -1714,6 +1731,7 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 		timeRange,
 		deploymentId: filterDeploymentId,
 		level: filterLevel,
+		traceId: filterTraceId,
 	} = c.req.valid("query");
 
 	const limit = Math.min(parseInt(limitStr || "100", 10), 1000);
@@ -1763,6 +1781,9 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 	if (filterLevel) {
 		conditions.push(eq(tables.liveLog.level, filterLevel as LiveLogLevel));
 	}
+	if (filterTraceId) {
+		conditions.push(eq(tables.liveLog.traceId, filterTraceId));
+	}
 
 	const logs = await db
 		.select()
@@ -1788,9 +1809,11 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 			createdAt: log.createdAt.toISOString(),
 			requestUrl: log.requestUrl,
 			level: log.level,
-			message: log.message,
+			message: normalizeLogMessage(log.message),
 			timestamp: log.timestamp.toISOString(),
 			deploymentId: log.deploymentId,
+			traceId: log.traceId,
+			metadata: log.metadata,
 		})),
 		total: Number(countResult?.count || 0),
 		limit,
@@ -1808,6 +1831,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 		limit: limitStr,
 		timeRange,
 		deploymentId: filterDeploymentId,
+		traceId: filterTraceId,
 	} = c.req.valid("query");
 
 	const limit = Math.min(parseInt(limitStr || "100", 10), 1000);
@@ -1854,6 +1878,9 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 	if (timeThreshold) {
 		conditions.push(gte(tables.requestLog.timestamp, timeThreshold));
 	}
+	if (filterTraceId) {
+		conditions.push(eq(tables.requestLog.traceId, filterTraceId));
+	}
 
 	const logs = await db
 		.select()
@@ -1896,6 +1923,7 @@ projects.openapi(getProjectRequestLogsRoute, async (c) => {
 					responseSize: log.responseSize,
 				},
 			},
+			traceId: log.traceId,
 		})),
 		total: Number(countResult?.count || 0),
 		limit,
@@ -1975,7 +2003,7 @@ projects.openapi(getProjectBuildLogsRoute, async (c) => {
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
 			level: log.level,
-			message: log.message,
+			message: normalizeLogMessage(log.message),
 			command: log.command,
 			deploymentId: log.deploymentId,
 		})),

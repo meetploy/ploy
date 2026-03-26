@@ -105,7 +105,9 @@ function MultipleCollapsibleItems() {
 				<Collapsible
 					key={item.id}
 					open={openItems.includes(item.id)}
-					onOpenChange={() => toggle(item.id)}
+					onOpenChange={() => {
+						toggle(item.id);
+					}}
 				>
 					<CollapsibleTrigger className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted">
 						{openItems.includes(item.id) ? (

@@ -1,10 +1,22 @@
 // API client for local dev dashboard
 // All requests go to the mock server which is running on the same port
 
+export interface PloyAuthConfig {
+	binding: string;
+}
+
 export interface PloyConfig {
 	db?: Record<string, { name: string }>;
-	queue?: Record<string, { name: string; maxAttempts?: number; visibilityTimeoutSeconds?: number }>;
+	queue?: Record<
+		string,
+		{ name: string; maxAttempts?: number; visibilityTimeoutSeconds?: number }
+	>;
+	state?: Record<string, string>;
+	fs?: Record<string, string>;
 	workflow?: Record<string, { name: string; className: string }>;
+	cron?: Record<string, string>;
+	timer?: Record<string, string>;
+	auth?: PloyAuthConfig;
 }
 
 export interface QueryResult {
@@ -53,6 +65,8 @@ export interface QueueMessage {
 export interface WorkflowExecution {
 	id: string;
 	status: string;
+	input?: unknown;
+	output?: unknown;
 	startedAt: string | null;
 	completedAt: string | null;
 	durationMs: number | null;
@@ -67,9 +81,17 @@ export interface WorkflowStep {
 	stepName: string;
 	stepIndex: number;
 	status: string;
+	input?: unknown;
 	durationMs: number | null;
 	output?: unknown;
 	errorMessage?: string | null;
+	attempt?: number | null;
+	maxRetries?: number | null;
+	retryAttempts?: Array<{
+		attempt: number;
+		errorMessage: string;
+		durationMs?: number | null;
+	}>;
 	createdAt: string;
 }
 
@@ -89,24 +111,31 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 		throw new Error(error || `Request failed: ${response.status}`);
 	}
 
-	return response.json();
+	return await response.json();
 }
 
 // Config API
 export async function fetchConfig(): Promise<PloyConfig> {
-	return request<PloyConfig>("/api/config");
+	return await request<PloyConfig>("/api/config");
 }
 
 // Database APIs
-export async function executeQuery(bindingName: string, query: string): Promise<QueryResult> {
-	return request<QueryResult>(`/api/db/${bindingName}/query`, {
+export async function executeQuery(
+	bindingName: string,
+	query: string,
+): Promise<QueryResult> {
+	return await request<QueryResult>(`/api/db/${bindingName}/query`, {
 		method: "POST",
 		body: JSON.stringify({ query }),
 	});
 }
 
-export async function fetchTables(bindingName: string): Promise<{ tables: TableInfo[] }> {
-	return request<{ tables: TableInfo[] }>(`/api/db/${bindingName}/tables`);
+export async function fetchTables(
+	bindingName: string,
+): Promise<{ tables: TableInfo[] }> {
+	return await request<{ tables: TableInfo[] }>(
+		`/api/db/${bindingName}/tables`,
+	);
 }
 
 export async function fetchTableData(
@@ -114,41 +143,267 @@ export async function fetchTableData(
 	tableName: string,
 	limit: number,
 	offset: number,
-): Promise<{ data: Record<string, unknown>[]; columns: string[]; total: number }> {
-	return request(`/api/db/${bindingName}/tables/${tableName}?limit=${limit}&offset=${offset}`);
+): Promise<{
+	data: Record<string, unknown>[];
+	columns: string[];
+	total: number;
+}> {
+	return await request(
+		`/api/db/${bindingName}/tables/${tableName}?limit=${limit}&offset=${offset}`,
+	);
 }
 
-export async function fetchSchema(bindingName: string): Promise<{ tables: TableSchema[] }> {
-	return request<{ tables: TableSchema[] }>(`/api/db/${bindingName}/schema`);
+export async function fetchSchema(
+	bindingName: string,
+): Promise<{ tables: TableSchema[] }> {
+	return await request<{ tables: TableSchema[] }>(
+		`/api/db/${bindingName}/schema`,
+	);
+}
+
+// State APIs
+export interface StateEntry {
+	key: string;
+	value: string;
+}
+
+export interface StateEntriesResult {
+	entries: StateEntry[];
+	hasMore: boolean;
+	limit: number;
+	offset: number;
+}
+
+export async function fetchStateEntries(
+	bindingName: string,
+	limit: number = 20,
+	offset: number = 0,
+	search: string = "",
+): Promise<StateEntriesResult> {
+	const params = new URLSearchParams({
+		limit: String(limit),
+		offset: String(offset),
+	});
+	if (search) {
+		params.set("search", search);
+	}
+	return await request<StateEntriesResult>(
+		`/api/state/${bindingName}/entries?${params.toString()}`,
+	);
 }
 
 // Queue APIs
-export async function fetchQueueMetrics(bindingName: string): Promise<{ metrics: QueueMetrics }> {
-	return request<{ metrics: QueueMetrics }>(`/api/queue/${bindingName}/metrics`);
+export async function fetchQueueMetrics(
+	bindingName: string,
+): Promise<{ metrics: QueueMetrics }> {
+	return await request<{ metrics: QueueMetrics }>(
+		`/api/queue/${bindingName}/metrics`,
+	);
 }
 
 export async function fetchQueueMessages(
 	bindingName: string,
 	limit: number = 10,
 ): Promise<{ messages: QueueMessage[] }> {
-	return request<{ messages: QueueMessage[] }>(`/api/queue/${bindingName}/messages?limit=${limit}`);
+	return await request<{ messages: QueueMessage[] }>(
+		`/api/queue/${bindingName}/messages?limit=${limit}`,
+	);
 }
 
 // Workflow APIs
 export async function fetchWorkflowExecutions(
 	bindingName: string,
 	limit: number = 20,
-): Promise<{ executions: WorkflowExecution[] }> {
-	return request<{ executions: WorkflowExecution[] }>(
-		`/api/workflow/${bindingName}/executions?limit=${limit}`,
-	);
+	offset: number = 0,
+	status?: string,
+	since?: string,
+): Promise<{
+	executions: WorkflowExecution[];
+	total: number;
+	limit: number;
+	offset: number;
+}> {
+	const params = new URLSearchParams({
+		limit: String(limit),
+		offset: String(offset),
+	});
+	if (status) {
+		params.set("status", status);
+	}
+	if (since) {
+		params.set("since", since);
+	}
+	return await request<{
+		executions: WorkflowExecution[];
+		total: number;
+		limit: number;
+		offset: number;
+	}>(`/api/workflow/${bindingName}/executions?${params.toString()}`);
 }
 
 export async function fetchWorkflowExecution(
 	bindingName: string,
 	executionId: string,
 ): Promise<{ execution: WorkflowExecution; steps: WorkflowStep[] }> {
-	return request<{ execution: WorkflowExecution; steps: WorkflowStep[] }>(
+	return await request<{ execution: WorkflowExecution; steps: WorkflowStep[] }>(
 		`/api/workflow/${bindingName}/executions/${executionId}`,
+	);
+}
+
+// Timer APIs
+export interface TimerEntry {
+	id: string;
+	scheduledTime: string;
+	payload: unknown;
+	intervalMs: number | null;
+	status: string;
+	createdAt: string;
+}
+
+export interface TimerMetrics {
+	pending: number;
+	fired: number;
+}
+
+export interface TimerExecution {
+	id: number;
+	timerId: string;
+	scheduledTime: string;
+	status: string;
+	error: string | null;
+	durationMs: number | null;
+	createdAt: string;
+}
+
+export async function fetchTimerEntries(
+	bindingName: string,
+	limit: number = 20,
+	offset: number = 0,
+): Promise<{
+	entries: TimerEntry[];
+	total: number;
+	limit: number;
+	offset: number;
+}> {
+	return await request(
+		`/api/timer/${bindingName}/entries?limit=${limit}&offset=${offset}`,
+	);
+}
+
+export async function fetchTimerMetrics(
+	bindingName: string,
+): Promise<{ metrics: TimerMetrics }> {
+	return await request<{ metrics: TimerMetrics }>(
+		`/api/timer/${bindingName}/metrics`,
+	);
+}
+
+export async function fetchTimerExecutions(
+	bindingName: string,
+	limit: number = 20,
+): Promise<{ executions: TimerExecution[] }> {
+	return await request<{ executions: TimerExecution[] }>(
+		`/api/timer/${bindingName}/executions?limit=${limit}`,
+	);
+}
+
+// Cron APIs
+export interface CronExecution {
+	id: string;
+	status: string;
+	error: string | null;
+	durationMs: number | null;
+	triggeredAt: string;
+	completedAt: string | null;
+	createdAt: string;
+}
+
+export interface CronExecutionsResult {
+	cronExpression: string;
+	executions: CronExecution[];
+}
+
+export async function fetchCronExecutions(
+	bindingName: string,
+	limit: number = 20,
+): Promise<CronExecutionsResult> {
+	return await request<CronExecutionsResult>(
+		`/api/cron/${bindingName}/executions?limit=${limit}`,
+	);
+}
+
+// Auth Database APIs
+export async function fetchAuthTables(): Promise<{ tables: TableInfo[] }> {
+	return await request<{ tables: TableInfo[] }>("/api/auth/tables");
+}
+
+export async function fetchAuthTableData(
+	tableName: string,
+	limit: number,
+	offset: number,
+): Promise<{
+	data: Record<string, unknown>[];
+	columns: string[];
+	total: number;
+}> {
+	return await request(
+		`/api/auth/tables/${tableName}?limit=${limit}&offset=${offset}`,
+	);
+}
+
+export async function fetchAuthSchema(): Promise<{ tables: TableSchema[] }> {
+	return await request<{ tables: TableSchema[] }>("/api/auth/schema");
+}
+
+export async function executeAuthQuery(query: string): Promise<QueryResult> {
+	return await request<QueryResult>("/api/auth/query", {
+		method: "POST",
+		body: JSON.stringify({ query }),
+	});
+}
+
+// Auth Settings APIs
+export interface AuthSettings {
+	sessionTokenExpiry: number;
+	allowSignups: boolean;
+	requireEmailVerification: boolean;
+	requireName: boolean;
+}
+
+export async function fetchAuthSettings(): Promise<AuthSettings> {
+	return await request<AuthSettings>("/api/auth/settings");
+}
+
+export async function updateAuthSettings(
+	settings: Partial<AuthSettings>,
+): Promise<AuthSettings> {
+	return await request<AuthSettings>("/api/auth/settings", {
+		method: "PATCH",
+		body: JSON.stringify(settings),
+	});
+}
+
+// File Storage APIs
+export interface FileStorageEntry {
+	key: string;
+	size: number;
+	contentType: string;
+	createdAt: string;
+}
+
+export interface FileStorageEntriesResult {
+	entries: FileStorageEntry[];
+	total: number;
+	limit: number;
+	offset: number;
+}
+
+export async function fetchFileStorageEntries(
+	bindingName: string,
+	limit: number = 20,
+	offset: number = 0,
+): Promise<FileStorageEntriesResult> {
+	return await request<FileStorageEntriesResult>(
+		`/api/fs/${bindingName}/entries?limit=${limit}&offset=${offset}`,
 	);
 }

@@ -67,7 +67,9 @@ export function ProjectNameSettings({
 					<Input
 						id="projectName"
 						value={name}
-						onChange={(e) => setName(e.target.value)}
+						onChange={(e) => {
+							setName(e.target.value);
+						}}
 						placeholder="My Project"
 						className="flex-1"
 						disabled={updateProjectMutation.isPending}

@@ -64,7 +64,9 @@ export function DefaultBranchSettings({
 						id="default-branch"
 						type="text"
 						value={defaultBranch}
-						onChange={(e) => setDefaultBranch(e.target.value)}
+						onChange={(e) => {
+							setDefaultBranch(e.target.value);
+						}}
 						placeholder="main"
 						className="max-w-md"
 					/>

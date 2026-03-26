@@ -47,10 +47,10 @@ function getFilesRecursively(dir: string, baseDir: string): TemplateFile[] {
 			try {
 				const content = readFileSync(fullPath, "utf-8");
 				files.push({ path: relativePath, content });
-			} catch (error) {
+			} catch (error: unknown) {
 				logger.warn("Failed to read template file", {
 					path: relativePath,
-					error,
+					error: error instanceof Error ? error : new Error(String(error)),
 				});
 			}
 		}
@@ -83,9 +83,12 @@ export function getTemplateFiles(template: TemplateType): TemplateFile[] {
 	return files.map((file) => {
 		if (file.path === "package.json") {
 			try {
-				const pkg = JSON.parse(file.content);
+				const pkg = JSON.parse(file.content) as Record<string, unknown>;
 				// Remove workspace-specific name prefix
-				if (pkg.name?.startsWith("@ploy/template-")) {
+				if (
+					typeof pkg.name === "string" &&
+					pkg.name.startsWith("@ploy/template-")
+				) {
 					pkg.name = pkg.name.replace("@ploy/template-", "");
 				}
 				// Add appropriate scripts based on template type
@@ -102,11 +105,11 @@ export function getTemplateFiles(template: TemplateType): TemplateFile[] {
 					};
 				}
 				return { ...file, content: JSON.stringify(pkg, null, "\t") + "\n" };
-			} catch (error) {
+			} catch (error: unknown) {
 				logger.warn("Failed to parse template package.json", {
 					template,
 					path: file.path,
-					error,
+					error: error instanceof Error ? error : new Error(String(error)),
 				});
 				return file;
 			}

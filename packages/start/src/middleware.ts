@@ -182,16 +182,16 @@ export function logger(options: LoggerOptions = {}): Middleware {
 		try {
 			const response = await next();
 			const duration = timing ? Date.now() - start : 0;
-			const timingStr = timing ? ` ${duration}ms` : "";
+			const timingStr = timing ? ` ${String(duration)}ms` : "";
 
 			log(
-				`${ctx.request.method} ${url.pathname} ${response.status}${timingStr}`,
+				`${ctx.request.method} ${url.pathname} ${String(response.status)}${timingStr}`,
 			);
 
 			return response;
 		} catch (error) {
 			const duration = timing ? Date.now() - start : 0;
-			const timingStr = timing ? ` ${duration}ms` : "";
+			const timingStr = timing ? ` ${String(duration)}ms` : "";
 
 			log(`${ctx.request.method} ${url.pathname} ERROR${timingStr}`);
 			throw error;

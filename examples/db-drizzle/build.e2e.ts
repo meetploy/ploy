@@ -136,7 +136,7 @@ describe("db-drizzle build", () => {
 		expect(data.name).toBe("Jane Doe");
 	}, 30000);
 
-	test("queries database with raw D1 API", async () => {
+	test("queries database with raw DB API", async () => {
 		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/raw`);
 		expect(response.status).toBe(200);
 

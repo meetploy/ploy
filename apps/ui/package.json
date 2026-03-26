@@ -8,7 +8,7 @@
 		".next"
 	],
 	"scripts": {
-		"build": "pnpm generate && next build && tsc && mkdir -p .next/static && cp -r .next/static .next/standalone/apps/ui/.next/ && test -d public && cp -r public .next/standalone/apps/ui/",
+		"build": "pnpm generate && next build && tsc && mkdir -p .next/standalone/apps/ui/.next/static && cp -r .next/static .next/standalone/apps/ui/.next/ && test -d public && cp -r public .next/standalone/apps/ui/ || true",
 		"dev": "next dev --port 3002 --turbopack",
 		"format": "eslint --fix . && prettier --write .",
 		"generate": "openapi-typescript ../api/openapi.json -o ./src/lib/api/v1.d.ts",
@@ -60,7 +60,7 @@
 		"lucide-react": "^0.488.0",
 		"markdown-to-jsx": "7.7.13",
 		"motion": "12.23.12",
-		"next": "15.5.9",
+		"next": "16.1.4",
 		"next-themes": "1.0.0-beta.0",
 		"openapi-fetch": "0.14.0",
 		"openapi-react-query": "0.5.0",

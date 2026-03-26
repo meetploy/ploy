@@ -3,7 +3,6 @@ import { eq } from "drizzle-orm";
 import { redisClient } from "@meetploy/cache";
 
 import {
-	closeCachedDatabase,
 	closeDatabase,
 	db,
 	OrganizationPlan,
@@ -11,7 +10,7 @@ import {
 	tables,
 } from "./index.js";
 
-import type { PgTable } from "drizzle-orm/pg-core";
+import type { PgTable, TableConfig } from "drizzle-orm/pg-core";
 
 /**
  * Universal upsert function that handles inserting data with conflict resolution
@@ -20,16 +19,22 @@ import type { PgTable } from "drizzle-orm/pg-core";
  * @param uniqueKey The column name that serves as the unique identifier (usually 'id')
  * @returns The result of the insert operation
  */
-async function upsert<T extends Record<string, any>>(
-	table: PgTable<any>,
-	values: T,
+
+async function upsert<T extends TableConfig>(
+	table: PgTable<T>,
+
+	values: any,
 	uniqueKey = "id",
 ) {
 	return await db
+
 		.insert(table)
+		// eslint-disable-next-line @typescript-eslint/no-unsafe-argument
 		.values(values)
 		.onConflictDoUpdate({
+			// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
 			target: table[uniqueKey as keyof typeof table] as any,
+			// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
 			set: values,
 		});
 }
@@ -90,7 +95,7 @@ async function seed() {
 		githubId: 123456789,
 		name: "docs-repo",
 		fullName: "testuser/docs-repo",
-		description: "Sample documentation repository",
+		description: "Sample repository",
 		url: "https://github.com/testuser/docs-repo",
 		cloneUrl: "https://github.com/testuser/docs-repo.git",
 		sshUrl: "git@github.com:testuser/docs-repo.git",
@@ -113,7 +118,7 @@ async function seed() {
 		.where(eq(tables.project.id, "test-project-id"));
 
 	// Cleanup all connections
-	await Promise.all([closeDatabase(), closeCachedDatabase()]);
+	await closeDatabase();
 
 	await redisClient.quit();
 }

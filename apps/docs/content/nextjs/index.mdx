@@ -1,0 +1,135 @@
+---
+title: Next.js
+description: Deploy Next.js applications with Ploy's serverless runtime.
+icon: Box
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Next.js
+
+Ploy provides first-class support for Next.js applications with access to
+Cloudflare-compatible D1 and KV bindings, plus queues and workflows, through a
+simple integration package.
+
+## Installation
+
+Install the Ploy CLI and Next.js integration:
+
+```bash
+pnpm add @meetploy/cli @meetploy/nextjs
+```
+
+Add a dev script to your `package.json`:
+
+```json title="package.json"
+{
+	"scripts": {
+		"dev": "ploy dev"
+	}
+}
+```
+
+## Configuration
+
+Create a `ploy.yaml` file in your project root:
+
+```yaml title="ploy.yaml"
+kind: dynamic
+build: pnpm build
+out: dist
+```
+
+Update your `next.config.ts` to initialize Ploy bindings in development:
+
+```typescript title="next.config.ts"
+import type { NextConfig } from "next";
+import { initPloyForDev } from "@meetploy/nextjs";
+
+if (process.env.NODE_ENV === "development") {
+	await initPloyForDev();
+}
+
+const nextConfig: NextConfig = {
+	output: "standalone",
+};
+
+export default nextConfig;
+```
+
+<Callout type="info">
+	The `initPloyForDev()` function reads your `ploy.yaml` and sets up mock
+	bindings that proxy to the local Ploy emulator.
+</Callout>
+
+## Usage
+
+Use `getPloyContext()` to access Ploy bindings in Server Components or API routes:
+
+```typescript title="app/api/example/route.ts"
+import { NextResponse } from "next/server";
+import { getPloyContext } from "@meetploy/nextjs";
+
+export async function GET() {
+	const { env } = getPloyContext();
+
+	// Access your bindings through env
+	const result = await env.DB.prepare("SELECT * FROM users").all();
+
+	return NextResponse.json({ users: result.results });
+}
+```
+
+## Local Development
+
+Run your Next.js app with Ploy:
+
+```bash
+pnpm dev
+```
+
+This starts:
+
+- Your Next.js app
+- The Ploy emulator for databases, queues, and workflows
+- A local dashboard at `http://localhost:4000` for insights
+
+<Callout type="info">
+	The local dashboard lets you inspect database contents, view queue messages,
+	and monitor workflow executions.
+</Callout>
+
+## Type Safety
+
+Generate TypeScript types from your `ploy.yaml`:
+
+```bash
+pnpm ploy types
+```
+
+This creates an `env.d.ts` file with type-safe bindings:
+
+```typescript title="env.d.ts"
+import type { Database, StateBinding } from "@meetploy/types";
+
+declare module "@meetploy/nextjs" {
+	interface PloyEnv {
+		DB: Database;
+		STATE: StateBinding;
+	}
+}
+```
+
+Now `getPloyContext()` returns properly typed bindings:
+
+```typescript
+const { env } = getPloyContext();
+// env.DB is typed as Database
+// env.STATE is typed as StateBinding (Cloudflare KV-compatible)
+```
+
+## Next Steps
+
+- [Database](/nextjs/database) - Add SQLite databases to your app
+- [Queues](/nextjs/queues) - Process background jobs
+- [Workflows](/nextjs/workflows) - Build durable multi-step processes

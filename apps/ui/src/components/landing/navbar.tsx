@@ -6,10 +6,10 @@ import { useEffect, useState } from "react";
 import { AuthLink } from "@/components/shared/auth-link";
 import { useAppConfig } from "@/lib/config";
 import Logo from "@/lib/icons/Logo";
-import { cn } from "@/lib/utils";
 
 import {
 	Button,
+	cn,
 	NavigationMenu,
 	NavigationMenuContent,
 	NavigationMenuItem,
@@ -131,7 +131,9 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 			setIsScrolled(window.scrollY > 50);
 		};
 		window.addEventListener("scroll", handleScroll);
-		return () => window.removeEventListener("scroll", handleScroll);
+		return () => {
+			window.removeEventListener("scroll", handleScroll);
+		};
 	}, []);
 
 	return (
@@ -163,7 +165,9 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 							</Link>
 
 							<button
-								onClick={() => setMenuState(!menuState)}
+								onClick={() => {
+									setMenuState(!menuState);
+								}}
 								aria-label={menuState ? "Close Menu" : "Open Menu"}
 								className="relative z-20 -m-2.5 -mr-4 block cursor-pointer p-2.5 lg:hidden"
 							>
@@ -175,8 +179,8 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 						<div className="m-auto hidden size-fit lg:block">
 							<NavigationMenu viewport={false}>
 								<NavigationMenuList className="flex gap-2 text-sm">
-									{menuItems.map((item, index) => (
-										<NavigationMenuItem key={index}>
+									{menuItems.map((item) => (
+										<NavigationMenuItem key={item.name}>
 											{item.external ? (
 												<NavigationMenuLink asChild>
 													<a
@@ -254,8 +258,8 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 						<div className="bg-background group-data-[state=active]:block lg:group-data-[state=active]:flex mb-6 hidden w-full flex-wrap items-center justify-end space-y-8 rounded-3xl border p-6 shadow-2xl shadow-zinc-300/20 md:flex-nowrap lg:m-0 lg:flex lg:w-fit lg:gap-6 lg:space-y-0 lg:border-transparent lg:bg-transparent lg:p-0 lg:shadow-none dark:shadow-none dark:lg:bg-transparent">
 							<div className="lg:hidden">
 								<ul className="space-y-6 text-base">
-									{menuItems.map((item, index) => (
-										<li key={index}>
+									{menuItems.map((item) => (
+										<li key={item.name}>
 											{item.external ? (
 												<a
 													href={item.href}
@@ -282,8 +286,8 @@ export const Navbar = ({ children }: { children?: React.ReactNode }) => {
 											Resources
 										</div>
 										<ul className="space-y-3 pl-4">
-											{resourcesItems.map((item, index) => (
-												<li key={index}>
+											{resourcesItems.map((item) => (
+												<li key={item.name}>
 													<Link
 														href={item.href}
 														className="text-muted-foreground hover:text-accent-foreground block duration-150"

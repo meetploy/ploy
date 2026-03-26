@@ -10,7 +10,7 @@ describe("modifyNextConfigForStandalone", () => {
 	let testDir: string;
 
 	beforeEach(async () => {
-		testDir = join(tmpdir(), `build-dynamic-test-${Date.now()}`);
+		testDir = join(tmpdir(), `build-dynamic-test-${String(Date.now())}`);
 		await mkdir(testDir, { recursive: true });
 	});
 

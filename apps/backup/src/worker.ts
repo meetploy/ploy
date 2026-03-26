@@ -1,5 +1,5 @@
 import { closeRedisClient } from "@meetploy/cache";
-import { closeCachedDatabase, closeDatabase } from "@meetploy/db";
+import { closeDatabase } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { executeJob, JOBS } from "./jobs/registry.js";
@@ -16,7 +16,7 @@ const workerState = {
 };
 
 const MAX_CONCURRENT_JOBS = parseInt(
-	process.env.MAX_CONCURRENT_JOBS || "3",
+	process.env.MAX_CONCURRENT_JOBS ?? "3",
 	10,
 );
 
@@ -38,7 +38,7 @@ class Semaphore {
 			return;
 		}
 
-		return await new Promise<void>((resolve) => {
+		await new Promise<void>((resolve) => {
 			this.waiting.push(resolve);
 		});
 	}
@@ -93,6 +93,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 				await releaseLock(job.lockKey);
 			}
 
+			// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- value may change during await
 			if (!workerState.shouldStop) {
 				await sleep(job.intervalMs);
 			}
@@ -102,6 +103,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 				error instanceof Error ? error : new Error(String(error)),
 			);
 
+			// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- value may change during await
 			if (!workerState.shouldStop) {
 				await sleep(job.intervalMs);
 			}
@@ -113,7 +115,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 }
 
 async function sleep(ms: number): Promise<void> {
-	return await new Promise<void>((resolve) => {
+	await new Promise<void>((resolve) => {
 		setTimeout(resolve, ms);
 	});
 }
@@ -159,6 +161,7 @@ export async function stopWorker(): Promise<void> {
 	const maxWaitTime = 15000;
 	const startTime = Date.now();
 
+	// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- value may change during await
 	while (workerState.activeJobCount > 0 && workerState.isRunning) {
 		if (Date.now() - startTime > maxWaitTime) {
 			logger.warn("Worker stop timeout exceeded, forcing shutdown", {
@@ -172,11 +175,7 @@ export async function stopWorker(): Promise<void> {
 	jobSemaphore = null;
 
 	try {
-		await Promise.all([
-			closeDatabase(),
-			closeCachedDatabase(),
-			closeRedisClient(),
-		]);
+		await Promise.all([closeDatabase(), closeRedisClient()]);
 		logger.info("All connections closed successfully");
 	} catch (error) {
 		logger.error(

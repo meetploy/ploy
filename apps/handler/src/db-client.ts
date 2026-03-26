@@ -1,27 +1,43 @@
 import type {
-	D1Database,
-	D1PreparedStatement,
-	D1Result,
+	Database,
+	D1DatabaseSession,
+	D1ExecResult,
+	DBPreparedStatement,
+	DBResult,
 } from "@meetploy/types";
+
+function getFirstValueOrThrow<T>(
+	row: Record<string, unknown>,
+	colName: string,
+): T | null {
+	if (!(colName in row)) {
+		throw new Error(`D1_ERROR: no such column: ${colName}`);
+	}
+
+	return (row[colName] as T) ?? null;
+}
 
 export function createDBBinding(
 	databaseId: string,
 	dbServiceUrl = "http://db/",
-): D1Database {
+): Database {
 	// Create plain JavaScript object (not class instance) that can be serialized
-	const db: D1Database = {
-		prepare(query: string): D1PreparedStatement {
+	const db: Database = {
+		prepare(query: string): DBPreparedStatement {
 			let boundParams: unknown[] = [];
 
-			const stmt: D1PreparedStatement = {
+			const stmt: DBPreparedStatement = {
+				__db_data: { query, params: boundParams },
 				bind(...values: unknown[]) {
 					boundParams = values;
-					// Store data for batch operations
-					(stmt as any)._data = { query, params: boundParams };
+					stmt.__db_data = {
+						query,
+						params: boundParams,
+					};
 					return stmt;
 				},
 
-				async run<T = unknown>(): Promise<D1Result<T>> {
+				async run<T = unknown>(): Promise<DBResult<T>> {
 					const response = await fetch(dbServiceUrl, {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
@@ -38,10 +54,10 @@ export function createDBBinding(
 						throw new Error(`DB query failed: ${errorText}`);
 					}
 
-					return await response.json();
+					return (await response.json()) as DBResult<T>;
 				},
 
-				async all<T = unknown>(): Promise<D1Result<T>> {
+				async all<T = unknown>(): Promise<DBResult<T>> {
 					return await stmt.run<T>();
 				},
 
@@ -53,7 +69,7 @@ export function createDBBinding(
 
 					const firstRow = result.results[0] as Record<string, unknown>;
 					if (colName) {
-						return (firstRow[colName] as T) ?? null;
+						return getFirstValueOrThrow<T>(firstRow, colName);
 					}
 					return firstRow as T;
 				},
@@ -102,18 +118,17 @@ export function createDBBinding(
 		},
 
 		async batch<T = unknown>(
-			statements: D1PreparedStatement[],
-		): Promise<D1Result<T>[]> {
-			// Extract query and params from each statement
-			const stmts: Array<{ query: string; params?: unknown[] }> = [];
-
-			for (const stmt of statements) {
-				// Store query and params on statement object for batch
-				const stmtData = (stmt as any)._data;
-				if (stmtData) {
-					stmts.push(stmtData);
+			statements: DBPreparedStatement[],
+		): Promise<DBResult<T>[]> {
+			const stmts = statements.map((statement) => {
+				const data = statement.__db_data;
+				if (!data) {
+					throw new Error(
+						"DB batch failed: statement is missing bound query data",
+					);
 				}
-			}
+				return data;
+			});
 
 			const response = await fetch(dbServiceUrl, {
 				method: "POST",
@@ -129,10 +144,10 @@ export function createDBBinding(
 				throw new Error(`DB batch failed: ${response.statusText}`);
 			}
 
-			return await response.json();
+			return (await response.json()) as DBResult<T>[];
 		},
 
-		async exec(query: string): Promise<D1Result> {
+		async exec(query: string): Promise<D1ExecResult> {
 			const response = await fetch(dbServiceUrl, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -147,7 +162,23 @@ export function createDBBinding(
 				throw new Error(`DB exec failed: ${response.statusText}`);
 			}
 
-			return await response.json();
+			return (await response.json()) as D1ExecResult;
+		},
+
+		withSession(): D1DatabaseSession {
+			return {
+				prepare(query: string): DBPreparedStatement {
+					return db.prepare(query);
+				},
+				async batch<T = unknown>(
+					statements: DBPreparedStatement[],
+				): Promise<DBResult<T>[]> {
+					return await db.batch(statements);
+				},
+				getBookmark(): string | null {
+					return null;
+				},
+			};
 		},
 	};
 

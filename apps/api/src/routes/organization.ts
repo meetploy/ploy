@@ -2,9 +2,12 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
+
 import {
 	db,
 	eq,
+	DeploymentStatus,
 	MessageStatus,
 	OrganizationRole,
 	OrganizationStatus,
@@ -67,6 +70,8 @@ const projectSchema = z.object({
 	buildCommand: z.string().nullable(),
 	buildCommandInInstallBase: z.boolean(),
 	ai: z.boolean(),
+	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
+	ployYamlEnv: z.record(z.string(), z.string()).nullable(),
 	latestDeployment: z
 		.object({
 			id: z.string(),
@@ -275,30 +280,66 @@ organization.openapi(getProjects, async (c) => {
 			repository: true,
 		},
 	});
+	const visibleProjects = projects.filter(
+		(project) => !isDevAiSandboxProject(project),
+	);
 
 	const projectsWithDeployments = await Promise.all(
-		projects.map(async (project) => {
+		visibleProjects.map(async (project) => {
 			if (!project.repositoryId || !project.repository) {
 				return project;
 			}
 
-			const latestDeployment = await db.query.deployment.findFirst({
+			const deploymentColumns = {
+				id: true,
+				status: true,
+				url: true,
+				createdAt: true,
+			} as const;
+
+			// Check for any in-progress deployment on the default branch first
+			const activeDeployment = await db.query.deployment.findFirst({
 				where: {
-					projectId: {
-						eq: project.id,
-					},
-					branch: {
-						eq: project.repository.defaultBranch,
+					projectId: { eq: project.id },
+					branch: { eq: project.repository.defaultBranch },
+					status: {
+						in: [
+							DeploymentStatus.PENDING,
+							DeploymentStatus.SYNCING,
+							DeploymentStatus.BUILDING,
+							DeploymentStatus.UPLOADING,
+						],
 					},
 				},
 				orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
-				columns: {
-					id: true,
-					status: true,
-					url: true,
-					createdAt: true,
-				},
+				columns: deploymentColumns,
 			});
+
+			// If there's an active deployment, show that; otherwise use the
+			// project's latestDeploymentId which tracks the last *successful*
+			// production deployment, avoiding stale "failed" status from retries.
+			let latestDeployment = activeDeployment ?? null;
+			if (!latestDeployment && project.latestDeploymentId) {
+				latestDeployment =
+					(await db.query.deployment.findFirst({
+						where: { id: { eq: project.latestDeploymentId } },
+						columns: deploymentColumns,
+					})) ?? null;
+			}
+
+			// Fallback: if no successful deployment has been recorded yet,
+			// show the most recent deployment regardless of status
+			if (!latestDeployment) {
+				latestDeployment =
+					(await db.query.deployment.findFirst({
+						where: {
+							projectId: { eq: project.id },
+							branch: { eq: project.repository.defaultBranch },
+						},
+						orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+						columns: deploymentColumns,
+					})) ?? null;
+			}
 
 			const defaultBranchCustomDomain = await db.query.customDomain.findFirst({
 				where: {
@@ -1824,6 +1865,277 @@ organization.openapi(removeOrganizationMember, async (c) => {
 
 	return c.json({
 		message: "Member removed successfully",
+	});
+});
+
+// ============================================================================
+// Auth Binding Routes
+// ============================================================================
+
+const authBindingSchema = z.object({
+	id: z.string(),
+	projectId: z.string(),
+	projectName: z.string(),
+	databaseId: z.string(),
+	databaseName: z.string(),
+	bindingName: z.string(),
+	accessTokenExpiry: z.number(),
+	refreshTokenExpiry: z.number(),
+	allowSignups: z.boolean(),
+	requireEmailVerification: z.boolean(),
+	requireName: z.boolean(),
+	createdAt: z.coerce.date(),
+	updatedAt: z.coerce.date(),
+});
+
+const getOrganizationAuthBindings = createRoute({
+	method: "get",
+	path: "/{id}/auth-bindings",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		query: z.object({
+			projectId: z.string().optional(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						authBindings: z.array(authBindingSchema).openapi({}),
+					}),
+				},
+			},
+			description: "List of auth bindings for the organization",
+		},
+	},
+});
+
+organization.openapi(getOrganizationAuthBindings, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+	const { projectId } = c.req.query();
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: user.id,
+			organizationId: id,
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	// Get all projects for the organization to filter auth bindings
+	const projects = await db.query.project.findMany({
+		where: projectId
+			? {
+					id: projectId,
+					organizationId: id,
+					status: { ne: ProjectStatus.DELETED },
+				}
+			: {
+					organizationId: id,
+					status: { ne: ProjectStatus.DELETED },
+				},
+	});
+
+	const projectIds = projects.map((p) => p.id);
+	const projectMap = new Map(projects.map((p) => [p.id, p]));
+
+	if (projectIds.length === 0) {
+		return c.json({ authBindings: [] });
+	}
+
+	const authBindings = await db.query.projectAuthBinding.findMany({
+		where: {
+			projectId: {
+				in: projectIds,
+			},
+		},
+		with: {
+			database: true,
+		},
+	});
+
+	return c.json({
+		authBindings: authBindings.map((b) => ({
+			id: b.id,
+			projectId: b.projectId,
+			projectName: projectMap.get(b.projectId)?.name || "Unknown",
+			databaseId: b.databaseId,
+			databaseName: b.database?.name || "Unknown",
+			bindingName: b.bindingName,
+			accessTokenExpiry: b.accessTokenExpiry,
+			refreshTokenExpiry: b.refreshTokenExpiry,
+			allowSignups: b.allowSignups,
+			requireEmailVerification: b.requireEmailVerification,
+			requireName: b.requireName,
+			createdAt: b.createdAt,
+			updatedAt: b.updatedAt,
+		})),
+	});
+});
+
+const updateAuthBindingSettingsSchema = z.object({
+	accessTokenExpiry: z.number().min(60).max(86400).optional(), // 1 minute to 24 hours
+	refreshTokenExpiry: z.number().min(3600).max(7776000).optional(), // 1 hour to 90 days
+	allowSignups: z.boolean().optional(),
+	requireEmailVerification: z.boolean().optional(),
+	requireName: z.boolean().optional(),
+});
+
+const updateOrganizationAuthBinding = createRoute({
+	method: "patch",
+	path: "/{id}/auth-bindings/{authBindingId}",
+	request: {
+		params: z.object({
+			id: z.string(),
+			authBindingId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: updateAuthBindingSettingsSchema,
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						authBinding: authBindingSchema.openapi({}),
+					}),
+				},
+			},
+			description: "Auth binding updated successfully",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Access denied",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Auth binding not found",
+		},
+	},
+});
+
+organization.openapi(updateOrganizationAuthBinding, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id, authBindingId } = c.req.param();
+	const updateData = c.req.valid("json");
+
+	const userOrganization = await db.query.userOrganization.findFirst({
+		where: {
+			userId: user.id,
+			organizationId: id,
+		},
+	});
+
+	if (!userOrganization) {
+		throw new HTTPException(403, {
+			message: "You do not have access to this organization",
+		});
+	}
+
+	// Verify the auth binding exists and belongs to a project in this organization
+	const authBinding = await db.query.projectAuthBinding.findFirst({
+		where: {
+			id: authBindingId,
+		},
+		with: {
+			database: true,
+		},
+	});
+
+	if (!authBinding) {
+		throw new HTTPException(404, {
+			message: "Auth binding not found",
+		});
+	}
+
+	// Verify the project belongs to this organization
+	const project = await db.query.project.findFirst({
+		where: {
+			id: authBinding.projectId,
+			organizationId: id,
+			status: { ne: ProjectStatus.DELETED },
+		},
+	});
+
+	if (!project) {
+		throw new HTTPException(404, {
+			message: "Auth binding not found in this organization",
+		});
+	}
+
+	// Only owners and admins can update auth settings
+	if (
+		userOrganization.role !== OrganizationRole.OWNER &&
+		userOrganization.role !== OrganizationRole.ADMIN
+	) {
+		throw new HTTPException(403, {
+			message: "Only owners and admins can update auth settings",
+		});
+	}
+
+	// Update the auth binding
+	const [updated] = await db
+		.update(tables.projectAuthBinding)
+		.set(updateData)
+		.where(eq(tables.projectAuthBinding.id, authBindingId))
+		.returning();
+
+	return c.json({
+		message: "Auth binding updated successfully",
+		authBinding: {
+			id: updated.id,
+			projectId: updated.projectId,
+			projectName: project.name,
+			databaseId: updated.databaseId,
+			databaseName: authBinding.database?.name || "Unknown",
+			bindingName: updated.bindingName,
+			accessTokenExpiry: updated.accessTokenExpiry,
+			refreshTokenExpiry: updated.refreshTokenExpiry,
+			allowSignups: updated.allowSignups,
+			requireEmailVerification: updated.requireEmailVerification,
+			requireName: updated.requireName,
+			createdAt: updated.createdAt,
+			updatedAt: updated.updatedAt,
+		},
 	});
 });
 

@@ -90,7 +90,7 @@ export function DashboardContent({
 		{
 			params: {
 				path: {
-					repositoryId: repositoryId || "",
+					repositoryId: repositoryId ?? "",
 				},
 			},
 		},
@@ -107,7 +107,7 @@ export function DashboardContent({
 		{
 			params: {
 				path: {
-					repositoryId: repositoryId || "",
+					repositoryId: repositoryId ?? "",
 				},
 			},
 		},
@@ -127,7 +127,7 @@ export function DashboardContent({
 		{
 			params: {
 				query: {
-					projectId: projectId || "",
+					projectId: projectId ?? "",
 					limit: "3",
 				},
 			},
@@ -144,7 +144,7 @@ export function DashboardContent({
 		{
 			params: {
 				path: {
-					projectId: projectId || "",
+					projectId: projectId ?? "",
 				},
 			},
 		},
@@ -176,12 +176,12 @@ export function DashboardContent({
 
 	const deployments = deploymentsData?.deployments ?? initialDeployments ?? [];
 	const lastDeployment = deployments[0];
-	const lastBuildTime = lastDeployment?.createdAt || null;
-	const lastBuildStatus = lastDeployment?.status || "N/A";
+	const lastBuildTime = lastDeployment?.createdAt ?? null;
+	const lastBuildStatus = lastDeployment?.status ?? "N/A";
 
 	const currentDeployment = project?.latestDeploymentId
-		? deployments.find((d) => d.id === project.latestDeploymentId) ||
-			lastDeployment
+		? (deployments.find((d) => d.id === project.latestDeploymentId) ??
+			lastDeployment)
 		: lastDeployment;
 
 	const isProduction = currentDeployment?.id === project?.latestDeploymentId;
@@ -190,7 +190,9 @@ export function DashboardContent({
 		{
 			icon: Plus,
 			label: "Create Deployment",
-			onClick: () => setIsCreateDeploymentOpen(true),
+			onClick: () => {
+				setIsCreateDeploymentOpen(true);
+			},
 		},
 		...(fullDeploymentUrl
 			? [
@@ -231,7 +233,7 @@ export function DashboardContent({
 				setIsOpen={setIsCreateDeploymentOpen}
 				projectId={projectId}
 				onDeploymentCreated={() => {
-					refetchDeployments();
+					void refetchDeployments();
 				}}
 			/>
 
@@ -248,7 +250,9 @@ export function DashboardContent({
 				<div className="flex items-center gap-3">
 					<Button
 						variant="outline"
-						onClick={() => setIsCreateDeploymentOpen(true)}
+						onClick={() => {
+							setIsCreateDeploymentOpen(true);
+						}}
 					>
 						<Plus className="h-4 w-4 mr-2" />
 						Create Deployment
@@ -367,7 +371,7 @@ export function DashboardContent({
 						<CardTitle>Live URLs</CardTitle>
 						<Button variant="ghost" size="icon" asChild>
 							<a
-								href={fullDeploymentUrl || "#"}
+								href={fullDeploymentUrl ?? "#"}
 								target="_blank"
 								rel="noopener noreferrer"
 							>
@@ -415,7 +419,7 @@ export function DashboardContent({
 						</div>
 						<Button variant="ghost" size="icon" asChild>
 							<Link
-								href={`/dashboard/${orgId}/${projectId}/deployments/${currentDeployment?.id || ""}`}
+								href={`/dashboard/${orgId}/${projectId}/deployments/${currentDeployment?.id ?? ""}`}
 							>
 								<GitBranch className="h-4 w-4" />
 							</Link>
@@ -550,7 +554,7 @@ export function DashboardContent({
 						</div>
 					</CardHeader>
 					<CardContent className="space-y-3">
-						{quickActions.map((action, index) => {
+						{quickActions.map((action) => {
 							const ActionIcon = action.icon;
 							const content = (
 								<GlassContainer
@@ -570,7 +574,7 @@ export function DashboardContent({
 							if (action.onClick) {
 								return (
 									<button
-										key={index}
+										key={action.label}
 										onClick={action.onClick}
 										className="w-full text-left"
 									>
@@ -582,7 +586,7 @@ export function DashboardContent({
 							if (action.external) {
 								return (
 									<a
-										key={index}
+										key={action.label}
 										href={action.href}
 										target="_blank"
 										rel="noopener noreferrer"
@@ -594,7 +598,11 @@ export function DashboardContent({
 							}
 
 							return (
-								<Link key={index} href={action.href || "#"} className="block">
+								<Link
+									key={action.label}
+									href={action.href ?? "#"}
+									className="block"
+								>
 									{content}
 								</Link>
 							);
@@ -723,27 +731,27 @@ export function DashboardContent({
 											icon: Activity,
 											label: "Requests",
 											value:
-												analyticsSummary?.totalRequests?.toLocaleString() ||
+												analyticsSummary?.totalRequests?.toLocaleString() ??
 												"0",
 										},
 										{
 											icon: Users,
 											label: "Visitors",
 											value:
-												analyticsSummary?.uniqueVisitors?.toLocaleString() ||
+												analyticsSummary?.uniqueVisitors?.toLocaleString() ??
 												"0",
 										},
 										{
 											icon: Eye,
 											label: "Pageviews",
 											value:
-												analyticsSummary?.pageviews?.toLocaleString() || "0",
+												analyticsSummary?.pageviews?.toLocaleString() ?? "0",
 										},
-									].map((metric, index) => {
+									].map((metric) => {
 										const MetricIcon = metric.icon;
 										return (
 											<div
-												key={index}
+												key={metric.label}
 												className="flex flex-col items-center justify-center text-center"
 											>
 												<MetricIcon className="w-5 h-5 mb-3 text-muted-foreground" />

@@ -1,7 +1,7 @@
 import { fetchServerData } from "@/lib/server-api";
 
-import { DatabaseNotConfigured } from "./_components/d1-not-enabled";
 import { DatabasePageClient } from "./_components/database-page-client";
+import { DatabaseNotConfigured } from "./_components/db-not-enabled";
 
 interface Organization {
 	id: string;
@@ -49,7 +49,7 @@ export default async function DatabasePage({
 		},
 	});
 
-	const organizationPlan = organizationData?.organization?.plan || "free";
+	const organizationPlan = organizationData?.organization?.plan ?? "free";
 
 	return (
 		<DatabasePageClient

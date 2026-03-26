@@ -4,9 +4,9 @@ import { ChevronDown, ChevronRight, RefreshCw, Table2 } from "lucide-react";
 import { useState } from "react";
 
 import { useApi } from "@/lib/fetch-client";
-import { cn } from "@/lib/utils";
 
 import {
+	cn,
 	Collapsible,
 	CollapsibleContent,
 	CollapsibleTrigger,
@@ -196,7 +196,7 @@ export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
 
 	// Track which table is expanded (for single expand mode)
 	const [expandedTable, setExpandedTable] = useState<string | null>(
-		selectedTable || null,
+		selectedTable ?? null,
 	);
 
 	// Keep expanded table in sync with selected table in single expand mode
@@ -244,7 +244,7 @@ export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
 		props.mode === "project" ? projectSchemaQuery : orgSchemaQuery;
 
 	const allTables =
-		(schemaQuery.data?.tables as TableSchema[] | undefined) || [];
+		(schemaQuery.data?.tables as TableSchema[] | undefined) ?? [];
 	// Filter out internal litestream tables
 	const tables = allTables.filter(
 		(table) => !table.name.startsWith("_litestream_"),
@@ -284,7 +284,7 @@ export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
 					</p>
 				) : (
 					<div className="space-y-0.5">
-						{tables.map((table, index) => (
+						{tables.map((table) => (
 							<TableItem
 								key={table.name}
 								table={table}

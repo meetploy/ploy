@@ -1,12 +1,5 @@
 import { closeRedisClient } from "@meetploy/cache";
-import {
-	closeCachedDatabase,
-	closeDatabase,
-	db,
-	DeploymentStatus,
-	eq,
-	tables,
-} from "@meetploy/db";
+import { closeDatabase, db, DeploymentStatus, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { processPendingDeployments } from "./services/deployment-processor.js";
@@ -148,7 +141,6 @@ export async function startWorker() {
 
 	await startLogQueueProcessor();
 
-	// eslint-disable-next-line no-unmodified-loop-condition
 	while (!shouldStop) {
 		try {
 			await processPendingDeployments(deploymentSemaphore);
@@ -216,7 +208,6 @@ export async function stopWorker(): Promise<void> {
 	const maxWaitTime = 15000; // 15 seconds timeout
 	const startTime = Date.now();
 
-	// eslint-disable-next-line no-unmodified-loop-condition
 	while (isWorkerRunning) {
 		if (Date.now() - startTime > maxWaitTime) {
 			logger.warn("Worker stop timeout exceeded, forcing shutdown");
@@ -242,11 +233,7 @@ export async function stopWorker(): Promise<void> {
 
 	// Close database and Redis connections
 	try {
-		await Promise.all([
-			closeDatabase(),
-			closeCachedDatabase(),
-			closeRedisClient(),
-		]);
+		await Promise.all([closeDatabase(), closeRedisClient()]);
 		logger.info("All connections closed successfully");
 	} catch (error) {
 		logger.error(

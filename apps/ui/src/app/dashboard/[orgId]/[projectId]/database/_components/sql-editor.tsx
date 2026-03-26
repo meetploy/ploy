@@ -104,7 +104,7 @@ export function SqlEditor(props: SqlEditorProps) {
 
 	const schemaQuery =
 		props.mode === "project" ? projectSchemaQuery : orgSchemaQuery;
-	const schema = (schemaQuery.data?.tables as TableSchema[] | undefined) || [];
+	const schema = (schemaQuery.data?.tables as TableSchema[] | undefined) ?? [];
 
 	// Insert text at cursor position via CodeMirror
 	const handleInsertText = useCallback((text: string) => {
@@ -213,7 +213,7 @@ export function SqlEditor(props: SqlEditorProps) {
 			if (error?.status === 403) {
 				toast.error("Pro plan required to use AI query generation");
 			} else {
-				toast.error(error?.message || "Failed to generate query");
+				toast.error(error?.message ?? "Failed to generate query");
 			}
 		}
 	};
@@ -221,7 +221,7 @@ export function SqlEditor(props: SqlEditorProps) {
 	const handleAiKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
 		if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
 			e.preventDefault();
-			handleGenerateQuery();
+			void handleGenerateQuery();
 		}
 	};
 
@@ -293,7 +293,9 @@ export function SqlEditor(props: SqlEditorProps) {
 									<div className="py-4">
 										<Textarea
 											value={aiPrompt}
-											onChange={(e) => setAiPrompt(e.target.value)}
+											onChange={(e) => {
+												setAiPrompt(e.target.value);
+											}}
 											onKeyDown={handleAiKeyDown}
 											placeholder="e.g., Show me the top 10 users by order count, including their email and total orders"
 											className="min-h-[100px]"
@@ -305,12 +307,14 @@ export function SqlEditor(props: SqlEditorProps) {
 									<DialogFooter>
 										<Button
 											variant="outline"
-											onClick={() => setAiDialogOpen(false)}
+											onClick={() => {
+												setAiDialogOpen(false);
+											}}
 										>
 											Cancel
 										</Button>
 										<Button
-											onClick={handleGenerateQuery}
+											onClick={() => void handleGenerateQuery()}
 											disabled={generateMutation.isPending || !aiPrompt.trim()}
 										>
 											{generateMutation.isPending ? (
@@ -353,7 +357,7 @@ export function SqlEditor(props: SqlEditorProps) {
 							</span>
 
 							<button
-								onClick={handleExecute}
+								onClick={() => void handleExecute()}
 								disabled={executeMutation.isPending || !query.trim()}
 								className="flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-black hover:bg-gray-100 font-medium text-sm shadow-lg shadow-white/10 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-white dark:text-black"
 							>

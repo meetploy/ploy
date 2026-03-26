@@ -6,8 +6,9 @@
 	"main": "src/index.ts",
 	"scripts": {
 		"build": "tsc --noEmit && ploy build",
+		"dev:test": "pnpm exec ploy dev",
 		"format": "eslint --fix . && prettier --write .",
-		"lint": "eslint . && prettier --check .",
+		"lint-all": "eslint . && prettier --check .",
 		"types": "ploy types"
 	},
 	"dependencies": {
@@ -17,7 +18,6 @@
 		"drizzle-orm": "1.0.0-beta.1-57a367f"
 	},
 	"devDependencies": {
-		"typescript": "5.9.2",
-		"wrangler": "4.53.0"
+		"typescript": "5.9.2"
 	}
 }

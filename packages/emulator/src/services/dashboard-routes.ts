@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { getWorkflowName } from "@/config/ploy-config.js";
+
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
 import type { Hono } from "hono";
@@ -45,6 +47,72 @@ function getMimeType(filePath: string): string {
 	return MIME_TYPES[ext] || "application/octet-stream";
 }
 
+interface StoredStepIoPayload {
+	__ployStepIo: true;
+	input?: unknown;
+	output?: unknown;
+	retryAttempts?: StoredStepRetryAttempt[];
+}
+
+interface StoredStepRetryAttempt {
+	attempt: number;
+	errorMessage: string;
+	durationMs: number | null;
+}
+
+function isStoredStepIoPayload(value: unknown): value is StoredStepIoPayload {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"__ployStepIo" in value &&
+		(value as { __ployStepIo?: unknown }).__ployStepIo === true
+	);
+}
+
+function extractStepInput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return null;
+	}
+
+	return value.input ?? null;
+}
+
+function extractStepOutput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return value ?? null;
+	}
+
+	return value.output ?? null;
+}
+
+function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
+	if (!isStoredStepIoPayload(value) || !Array.isArray(value.retryAttempts)) {
+		return [];
+	}
+
+	const retryAttempts: StoredStepRetryAttempt[] = [];
+
+	for (const entry of value.retryAttempts) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			typeof entry.attempt !== "number" ||
+			typeof entry.errorMessage !== "string"
+		) {
+			continue;
+		}
+
+		retryAttempts.push({
+			attempt: entry.attempt,
+			errorMessage: entry.errorMessage,
+			durationMs:
+				typeof entry.durationMs === "number" ? entry.durationMs : null,
+		});
+	}
+
+	return retryAttempts;
+}
+
 export function createDashboardRoutes(
 	app: Hono,
 	dbManager: DatabaseManager,
@@ -64,9 +132,305 @@ export function createDashboardRoutes(
 		return c.json({
 			db: config.db,
 			queue: config.queue,
+			state: config.state,
+			fs: config.fs,
 			workflow: config.workflow,
+			cron: config.cron,
+			timer: config.timer,
+			auth: config.auth,
 		});
 	});
+
+	// Auth Database API routes (uses emulatorDb for auth tables)
+	if (config.auth) {
+		app.get("/api/auth/tables", (c) => {
+			try {
+				const db = dbManager.emulatorDb;
+				// Only return auth-related tables
+				const tables = db
+					.prepare(
+						`SELECT name FROM sqlite_master
+						 WHERE type='table' AND (name = 'auth_users' OR name = 'auth_sessions')
+						 ORDER BY name`,
+					)
+					.all() as Array<{ name: string }>;
+
+				return c.json({ tables });
+			} catch (err) {
+				return c.json(
+					{ error: err instanceof Error ? err.message : String(err) },
+					500,
+				);
+			}
+		});
+
+		app.get("/api/auth/tables/:tableName", (c) => {
+			const tableName = c.req.param("tableName");
+
+			// Only allow auth tables
+			if (tableName !== "auth_users" && tableName !== "auth_sessions") {
+				return c.json({ error: "Table not found" }, 404);
+			}
+
+			const limit = parseInt(c.req.query("limit") ?? "50", 10);
+			const offset = parseInt(c.req.query("offset") ?? "0", 10);
+
+			try {
+				const db = dbManager.emulatorDb;
+
+				// Get columns
+				const columnsResult = db
+					.prepare(`PRAGMA table_info("${tableName}")`)
+					.all() as Array<{ name: string }>;
+				const columns = columnsResult.map((col) => col.name);
+
+				// Get total count
+				const countResult = db
+					.prepare(`SELECT COUNT(*) as count FROM "${tableName}"`)
+					.get() as { count: number };
+				const total = countResult.count;
+
+				// Get data (hide sensitive fields for auth_users)
+				let data: Record<string, unknown>[];
+				if (tableName === "auth_users") {
+					// Don't expose password_hash
+					data = db
+						.prepare(
+							`SELECT id, email, email_verified, created_at, updated_at, metadata FROM "${tableName}" LIMIT ? OFFSET ?`,
+						)
+						.all(limit, offset) as Record<string, unknown>[];
+				} else {
+					data = db
+						.prepare(`SELECT * FROM "${tableName}" LIMIT ? OFFSET ?`)
+						.all(limit, offset) as Record<string, unknown>[];
+				}
+
+				// Filter out password_hash from columns for auth_users
+				const visibleColumns =
+					tableName === "auth_users"
+						? columns.filter((c) => c !== "password_hash")
+						: columns;
+
+				return c.json({ data, columns: visibleColumns, total });
+			} catch (err) {
+				return c.json(
+					{ error: err instanceof Error ? err.message : String(err) },
+					500,
+				);
+			}
+		});
+
+		app.get("/api/auth/schema", (c) => {
+			try {
+				const db = dbManager.emulatorDb;
+
+				const tables = ["auth_users", "auth_sessions"].map((tableName) => {
+					const columnsResult = db
+						.prepare(`PRAGMA table_info("${tableName}")`)
+						.all() as Array<{
+						name: string;
+						type: string;
+						notnull: number;
+						pk: number;
+					}>;
+
+					// Filter out password_hash for auth_users display
+					const visibleColumns =
+						tableName === "auth_users"
+							? columnsResult.filter((col) => col.name !== "password_hash")
+							: columnsResult;
+
+					return {
+						name: tableName,
+						columns: visibleColumns.map((col) => ({
+							name: col.name,
+							type: col.type,
+							notNull: col.notnull === 1,
+							primaryKey: col.pk === 1,
+						})),
+					};
+				});
+
+				return c.json({ tables });
+			} catch (err) {
+				return c.json(
+					{ error: err instanceof Error ? err.message : String(err) },
+					500,
+				);
+			}
+		});
+
+		app.post("/api/auth/query", async (c) => {
+			const body: { query: string } = await c.req.json();
+			const { query } = body;
+
+			if (!query) {
+				return c.json({ error: "Query is required" }, 400);
+			}
+
+			// Only allow SELECT queries on auth tables for safety
+			const normalizedQuery = query.trim().toUpperCase();
+			if (!normalizedQuery.startsWith("SELECT")) {
+				return c.json(
+					{ error: "Only SELECT queries are allowed on auth tables" },
+					400,
+				);
+			}
+
+			// Check that query only references auth tables
+			const allowedTables = ["auth_users", "auth_sessions"];
+			const hasDisallowedTable = !allowedTables.some(
+				(table) =>
+					query.toLowerCase().includes(`from ${table}`) ||
+					query.toLowerCase().includes(`join ${table}`),
+			);
+
+			if (hasDisallowedTable) {
+				return c.json(
+					{
+						error:
+							"Query must reference auth tables (auth_users or auth_sessions)",
+					},
+					400,
+				);
+			}
+
+			try {
+				const db = dbManager.emulatorDb;
+				const startTime = Date.now();
+				const stmt = db.prepare(query);
+				const results = stmt.all() as Record<string, unknown>[];
+
+				// Remove password_hash from results if present
+				const sanitizedResults = results.map((row) => {
+					const { password_hash: _, ...rest } = row;
+					return rest;
+				});
+
+				const duration = Date.now() - startTime;
+				return c.json({
+					results: sanitizedResults,
+					success: true,
+					meta: {
+						duration,
+						rows_read: results.length,
+						rows_written: 0,
+					},
+				});
+			} catch (err) {
+				return c.json(
+					{
+						results: [],
+						success: false,
+						error: err instanceof Error ? err.message : String(err),
+						meta: { duration: 0, rows_read: 0, rows_written: 0 },
+					},
+					400,
+				);
+			}
+		});
+
+		// Auth settings API
+		app.get("/api/auth/settings", (c) => {
+			try {
+				const db = dbManager.emulatorDb;
+				const settings = db
+					.prepare("SELECT * FROM auth_settings WHERE id = 1")
+					.get() as
+					| {
+							session_token_expiry: number;
+							allow_signups: number;
+							require_email_verification: number;
+							require_name: number;
+							updated_at: number;
+					  }
+					| undefined;
+
+				if (!settings) {
+					return c.json({
+						sessionTokenExpiry: 604800,
+						allowSignups: true,
+						requireEmailVerification: false,
+						requireName: false,
+					});
+				}
+
+				return c.json({
+					sessionTokenExpiry: settings.session_token_expiry,
+					allowSignups: settings.allow_signups === 1,
+					requireEmailVerification: settings.require_email_verification === 1,
+					requireName: settings.require_name === 1,
+				});
+			} catch (err) {
+				return c.json(
+					{ error: err instanceof Error ? err.message : String(err) },
+					500,
+				);
+			}
+		});
+
+		app.patch("/api/auth/settings", async (c) => {
+			try {
+				const body: {
+					sessionTokenExpiry?: number;
+					allowSignups?: boolean;
+					requireEmailVerification?: boolean;
+					requireName?: boolean;
+				} = await c.req.json();
+
+				const db = dbManager.emulatorDb;
+
+				// Build update query dynamically based on provided fields
+				const updates: string[] = [];
+				const values: (number | string)[] = [];
+
+				if (body.sessionTokenExpiry !== undefined) {
+					updates.push("session_token_expiry = ?");
+					values.push(body.sessionTokenExpiry);
+				}
+				if (body.allowSignups !== undefined) {
+					updates.push("allow_signups = ?");
+					values.push(body.allowSignups ? 1 : 0);
+				}
+				if (body.requireEmailVerification !== undefined) {
+					updates.push("require_email_verification = ?");
+					values.push(body.requireEmailVerification ? 1 : 0);
+				}
+				if (body.requireName !== undefined) {
+					updates.push("require_name = ?");
+					values.push(body.requireName ? 1 : 0);
+				}
+
+				if (updates.length > 0) {
+					updates.push("updated_at = strftime('%s', 'now')");
+					const sql = `UPDATE auth_settings SET ${updates.join(", ")} WHERE id = 1`;
+					db.prepare(sql).run(...values);
+				}
+
+				// Return updated settings
+				const settings = db
+					.prepare("SELECT * FROM auth_settings WHERE id = 1")
+					.get() as {
+					session_token_expiry: number;
+					allow_signups: number;
+					require_email_verification: number;
+					require_name: number;
+				};
+
+				return c.json({
+					sessionTokenExpiry: settings.session_token_expiry,
+					allowSignups: settings.allow_signups === 1,
+					requireEmailVerification: settings.require_email_verification === 1,
+					requireName: settings.require_name === 1,
+				});
+			} catch (err) {
+				return c.json(
+					{ error: err instanceof Error ? err.message : String(err) },
+					500,
+				);
+			}
+		});
+	}
 
 	// Database API routes
 	app.post("/api/db/:binding/query", async (c) => {
@@ -77,15 +441,15 @@ export function createDashboardRoutes(
 			return c.json({ error: `Database binding '${binding}' not found` }, 404);
 		}
 
-		const body = await c.req.json();
-		const { query } = body as { query: string };
+		const body: { query: string } = await c.req.json();
+		const { query } = body;
 
 		if (!query) {
 			return c.json({ error: "Query is required" }, 400);
 		}
 
 		try {
-			const db = dbManager.getD1Database(resourceName);
+			const db = dbManager.getDatabase(resourceName);
 			const startTime = Date.now();
 			const stmt = db.prepare(query);
 			const isSelect = query.trim().toUpperCase().startsWith("SELECT");
@@ -132,7 +496,7 @@ export function createDashboardRoutes(
 		}
 
 		try {
-			const db = dbManager.getD1Database(resourceName);
+			const db = dbManager.getDatabase(resourceName);
 			const tables = db
 				.prepare(
 					`SELECT name FROM sqlite_master
@@ -159,11 +523,11 @@ export function createDashboardRoutes(
 		}
 
 		const tableName = c.req.param("tableName");
-		const limit = parseInt(c.req.query("limit") || "50", 10);
-		const offset = parseInt(c.req.query("offset") || "0", 10);
+		const limit = parseInt(c.req.query("limit") ?? "50", 10);
+		const offset = parseInt(c.req.query("offset") ?? "0", 10);
 
 		try {
-			const db = dbManager.getD1Database(resourceName);
+			const db = dbManager.getDatabase(resourceName);
 
 			// Get columns
 			const columnsResult = db
@@ -202,7 +566,7 @@ export function createDashboardRoutes(
 		}
 
 		try {
-			const db = dbManager.getD1Database(resourceName);
+			const db = dbManager.getDatabase(resourceName);
 
 			// Get all tables
 			const tablesResult = db
@@ -298,7 +662,7 @@ export function createDashboardRoutes(
 	app.get("/api/queue/:binding/messages", (c) => {
 		const binding = c.req.param("binding");
 		const queueName = config.queue?.[binding];
-		const limit = parseInt(c.req.query("limit") || "10", 10);
+		const limit = parseInt(c.req.query("limit") ?? "10", 10);
 
 		if (!queueName) {
 			return c.json({ error: "Queue not found" }, 404);
@@ -327,10 +691,68 @@ export function createDashboardRoutes(
 				messages: messages.map((m) => ({
 					id: m.id,
 					status: m.status.toUpperCase(),
-					payload: JSON.parse(m.payload),
+					payload: JSON.parse(m.payload) as unknown,
 					attempt: m.attempt,
 					createdAt: new Date(m.created_at * 1000).toISOString(),
 				})),
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// State API routes
+	app.get("/api/state/:binding/entries", (c) => {
+		const binding = c.req.param("binding");
+		const stateName = config.state?.[binding];
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+		const offset = parseInt(c.req.query("offset") ?? "0", 10);
+		const search = c.req.query("search") ?? "";
+
+		if (!stateName) {
+			return c.json({ error: "State binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+			const fetchLimit = limit + 1;
+
+			const entries = search
+				? (db
+						.prepare(
+							`SELECT key, value
+						 FROM state_entries
+						 WHERE state_name = ? AND key LIKE ?
+						 ORDER BY key ASC
+						 LIMIT ? OFFSET ?`,
+						)
+						.all(stateName, `%${search}%`, fetchLimit, offset) as Array<{
+						key: string;
+						value: string;
+					}>)
+				: (db
+						.prepare(
+							`SELECT key, value
+					 FROM state_entries
+					 WHERE state_name = ?
+					 ORDER BY key ASC
+					 LIMIT ? OFFSET ?`,
+						)
+						.all(stateName, fetchLimit, offset) as Array<{
+						key: string;
+						value: string;
+					}>);
+
+			const hasMore = entries.length > limit;
+
+			return c.json({
+				entries: entries.slice(0, limit),
+				hasMore,
+				limit,
+				offset,
 			});
 		} catch (err) {
 			return c.json(
@@ -344,16 +766,70 @@ export function createDashboardRoutes(
 	app.get("/api/workflow/:binding/executions", (c) => {
 		const binding = c.req.param("binding");
 		const workflowConfig = config.workflow?.[binding];
-		const limit = parseInt(c.req.query("limit") || "20", 10);
+		const limit = Math.min(
+			Math.max(1, parseInt(c.req.query("limit") ?? "20", 10)),
+			100,
+		);
+		const offset = Math.max(0, parseInt(c.req.query("offset") ?? "0", 10));
+		const statusFilter = c.req.query("status")?.toLowerCase() ?? null;
+		// since: duration string "1h", "24h", "7d", "30m" etc. or raw seconds
+		const sinceRaw = c.req.query("since") ?? null;
 
 		if (!workflowConfig) {
 			return c.json({ error: "Workflow not found" }, 404);
 		}
 
+		const validStatuses = new Set([
+			"pending",
+			"running",
+			"completed",
+			"failed",
+			"cancelled",
+		]);
+
 		try {
 			const db = dbManager.emulatorDb;
-			// workflowConfig is the workflow name string directly (Record<string, string>)
-			const workflowName = workflowConfig;
+			const workflowName = getWorkflowName(workflowConfig);
+
+			// Resolve the `since` param to a unix timestamp (seconds)
+			let sinceTs: number | null = null;
+			if (sinceRaw) {
+				const match = sinceRaw.match(/^(\d+)(s|m|h|d)?$/);
+				if (match) {
+					const val = parseInt(match[1], 10);
+					const unit = match[2] ?? "s";
+					const multipliers: Record<string, number> = {
+						s: 1,
+						m: 60,
+						h: 3600,
+						d: 86400,
+					};
+					sinceTs =
+						Math.floor(Date.now() / 1000) - val * (multipliers[unit] ?? 1);
+				}
+			}
+
+			// Build WHERE clause dynamically
+			const conditions: string[] = ["e.workflow_name = ?"];
+			const queryArgs: (string | number)[] = [workflowName];
+
+			if (statusFilter && validStatuses.has(statusFilter)) {
+				conditions.push("e.status = ?");
+				queryArgs.push(statusFilter);
+			}
+
+			if (sinceTs !== null) {
+				conditions.push("e.created_at >= ?");
+				queryArgs.push(sinceTs);
+			}
+
+			const where = conditions.join(" AND ");
+
+			const countRow = db
+				.prepare(
+					`SELECT COUNT(*) as count FROM workflow_executions e WHERE ${where}`,
+				)
+				.get(...queryArgs) as { count: number };
 
 			const executions = db
 				.prepare(
@@ -368,11 +844,11 @@ export function createDashboardRoutes(
 						(SELECT COUNT(*) FROM workflow_steps WHERE execution_id = e.id) as steps_count,
 						(SELECT COUNT(*) FROM workflow_steps WHERE execution_id = e.id AND status = 'completed') as steps_completed
 					 FROM workflow_executions e
-					 WHERE e.workflow_name = ?
+					 WHERE ${where}
 					 ORDER BY e.created_at DESC
-					 LIMIT ?`,
+					 LIMIT ? OFFSET ?`,
 				)
-				.all(workflowName, limit) as Array<{
+				.all(...queryArgs, limit, offset) as Array<{
 				id: string;
 				workflow_name: string;
 				status: string;
@@ -403,6 +879,9 @@ export function createDashboardRoutes(
 					errorMessage: e.error,
 					createdAt: new Date(e.created_at * 1000).toISOString(),
 				})),
+				total: countRow.count,
+				limit,
+				offset,
 			});
 		} catch (err) {
 			return c.json(
@@ -426,7 +905,7 @@ export function createDashboardRoutes(
 
 			const execution = db
 				.prepare(
-					`SELECT id, workflow_name, status, error, started_at, completed_at, created_at
+					`SELECT id, workflow_name, status, input, output, error, started_at, completed_at, created_at
 					 FROM workflow_executions
 					 WHERE id = ?`,
 				)
@@ -435,6 +914,8 @@ export function createDashboardRoutes(
 						id: string;
 						workflow_name: string;
 						status: string;
+						input: string | null;
+						output: string | null;
 						error: string | null;
 						started_at: number | null;
 						completed_at: number | null;
@@ -448,7 +929,10 @@ export function createDashboardRoutes(
 
 			const steps = db
 				.prepare(
-					`SELECT id, step_name, step_index, status, output, error, duration_ms, created_at
+					`SELECT id, step_name, step_index, status, output, error, duration_ms,
+					 attempt,
+					 max_retries,
+					 created_at
 					 FROM workflow_steps
 					 WHERE execution_id = ?
 					 ORDER BY step_index`,
@@ -461,6 +945,8 @@ export function createDashboardRoutes(
 				output: string | null;
 				error: string | null;
 				duration_ms: number | null;
+				attempt: number | null;
+				max_retries: number | null;
 				created_at: number;
 			}>;
 
@@ -468,6 +954,12 @@ export function createDashboardRoutes(
 				execution: {
 					id: execution.id,
 					status: execution.status.toUpperCase(),
+					input: execution.input
+						? (JSON.parse(execution.input) as unknown)
+						: null,
+					output: execution.output
+						? (JSON.parse(execution.output) as unknown)
+						: null,
 					startedAt: execution.started_at
 						? new Date(execution.started_at * 1000).toISOString()
 						: null,
@@ -488,10 +980,277 @@ export function createDashboardRoutes(
 					stepName: s.step_name,
 					stepIndex: s.step_index,
 					status: s.status.toUpperCase(),
-					output: s.output ? JSON.parse(s.output) : null,
+					input: s.output
+						? extractStepInput(JSON.parse(s.output) as unknown)
+						: null,
+					output: s.output
+						? extractStepOutput(JSON.parse(s.output) as unknown)
+						: null,
 					errorMessage: s.error,
 					durationMs: s.duration_ms,
+					attempt: s.attempt,
+					maxRetries: s.max_retries,
+					retryAttempts: s.output
+						? extractStepRetryAttempts(JSON.parse(s.output) as unknown)
+						: [],
 					createdAt: new Date(s.created_at * 1000).toISOString(),
+				})),
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// File Storage API routes
+	app.get("/api/fs/:binding/entries", (c) => {
+		const binding = c.req.param("binding");
+		const fsName = config.fs?.[binding];
+		const limit = parseInt(c.req.query("limit") || "20", 10);
+		const offset = parseInt(c.req.query("offset") || "0", 10);
+
+		if (!fsName) {
+			return c.json({ error: "File storage binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const total = (
+				db
+					.prepare(`SELECT COUNT(*) as count FROM fs_entries WHERE fs_name = ?`)
+					.get(fsName) as { count: number }
+			).count;
+
+			const entries = db
+				.prepare(
+					`SELECT key, size, content_type, created_at
+					 FROM fs_entries
+					 WHERE fs_name = ?
+					 ORDER BY key ASC
+					 LIMIT ? OFFSET ?`,
+				)
+				.all(fsName, limit, offset) as Array<{
+				key: string;
+				size: number;
+				content_type: string;
+				created_at: number;
+			}>;
+
+			return c.json({
+				entries: entries.map((e) => ({
+					key: e.key,
+					size: e.size,
+					contentType: e.content_type,
+					createdAt: new Date(e.created_at * 1000).toISOString(),
+				})),
+				total,
+				limit,
+				offset,
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// Cron API routes
+	app.get("/api/cron/:binding/executions", (c) => {
+		const binding = c.req.param("binding");
+		const cronExpression = config.cron?.[binding];
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+
+		if (!cronExpression) {
+			return c.json({ error: "Cron binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const executions = db
+				.prepare(
+					`SELECT id, cron_name, cron_expression, status, error, duration_ms, triggered_at, completed_at, created_at
+					 FROM cron_executions
+					 WHERE cron_name = ?
+					 ORDER BY triggered_at DESC
+					 LIMIT ?`,
+				)
+				.all(binding, limit) as Array<{
+				id: string;
+				cron_name: string;
+				cron_expression: string;
+				status: string;
+				error: string | null;
+				duration_ms: number | null;
+				triggered_at: number;
+				completed_at: number | null;
+				created_at: number;
+			}>;
+
+			return c.json({
+				cronExpression,
+				executions: executions.map((e) => ({
+					id: e.id,
+					status: e.status.toUpperCase(),
+					error: e.error,
+					durationMs: e.duration_ms,
+					triggeredAt: new Date(e.triggered_at * 1000).toISOString(),
+					completedAt: e.completed_at
+						? new Date(e.completed_at * 1000).toISOString()
+						: null,
+					createdAt: new Date(e.created_at * 1000).toISOString(),
+				})),
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	// Timer API routes
+	app.get("/api/timer/:binding/entries", (c) => {
+		const binding = c.req.param("binding");
+		const timerName = config.timer?.[binding];
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+		const offset = parseInt(c.req.query("offset") ?? "0", 10);
+
+		if (!timerName) {
+			return c.json({ error: "Timer binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const total = (
+				db
+					.prepare(
+						`SELECT COUNT(*) as count FROM timer_entries WHERE timer_name = ?`,
+					)
+					.get(timerName) as { count: number }
+			).count;
+
+			const entries = db
+				.prepare(
+					`SELECT id, scheduled_time, payload, interval_ms, status, created_at
+					 FROM timer_entries
+					 WHERE timer_name = ?
+					 ORDER BY scheduled_time DESC
+					 LIMIT ? OFFSET ?`,
+				)
+				.all(timerName, limit, offset) as Array<{
+				id: string;
+				scheduled_time: number;
+				payload: string | null;
+				interval_ms: number | null;
+				status: string;
+				created_at: number;
+			}>;
+
+			return c.json({
+				entries: entries.map((e) => ({
+					id: e.id,
+					scheduledTime: new Date(e.scheduled_time * 1000).toISOString(),
+					payload: e.payload ? (JSON.parse(e.payload) as unknown) : null,
+					intervalMs: e.interval_ms,
+					status: e.status.toUpperCase(),
+					createdAt: new Date(e.created_at * 1000).toISOString(),
+				})),
+				total,
+				limit,
+				offset,
+			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	app.get("/api/timer/:binding/metrics", (c) => {
+		const binding = c.req.param("binding");
+		const timerName = config.timer?.[binding];
+
+		if (!timerName) {
+			return c.json({ error: "Timer binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const metrics = { pending: 0, fired: 0 };
+
+			const statusCounts = db
+				.prepare(
+					`SELECT status, COUNT(*) as count
+					 FROM timer_entries
+					 WHERE timer_name = ?
+					 GROUP BY status`,
+				)
+				.all(timerName) as Array<{ status: string; count: number }>;
+
+			for (const row of statusCounts) {
+				if (row.status === "pending") {
+					metrics.pending = row.count;
+				} else if (row.status === "fired") {
+					metrics.fired = row.count;
+				}
+			}
+
+			return c.json({ metrics });
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	app.get("/api/timer/:binding/executions", (c) => {
+		const binding = c.req.param("binding");
+		const timerName = config.timer?.[binding];
+		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+
+		if (!timerName) {
+			return c.json({ error: "Timer binding not found" }, 404);
+		}
+
+		try {
+			const db = dbManager.emulatorDb;
+
+			const executions = db
+				.prepare(
+					`SELECT id, timer_id, scheduled_time, status, error, duration_ms, created_at
+					 FROM timer_executions
+					 WHERE timer_name = ?
+					 ORDER BY created_at DESC
+					 LIMIT ?`,
+				)
+				.all(timerName, limit) as Array<{
+				id: number;
+				timer_id: string;
+				scheduled_time: number;
+				status: string;
+				error: string | null;
+				duration_ms: number | null;
+				created_at: number;
+			}>;
+
+			return c.json({
+				executions: executions.map((e) => ({
+					id: e.id,
+					timerId: e.timer_id,
+					scheduledTime: new Date(e.scheduled_time * 1000).toISOString(),
+					status: e.status.toUpperCase(),
+					error: e.error,
+					durationMs: e.duration_ms,
+					createdAt: new Date(e.created_at * 1000).toISOString(),
 				})),
 			});
 		} catch (err) {

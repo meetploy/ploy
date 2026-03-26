@@ -6,7 +6,6 @@ import { resolveDeployment } from "@/services/deployment-resolver.js";
 import { hashVisitor, inferContentType } from "@/utils/visitor-hash.js";
 
 import { publishRequestLogEntry } from "@meetploy/cache";
-import { shortid } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { QueuedRequestLogEntry } from "@meetploy/cache";
@@ -21,7 +20,10 @@ const ingestRoute = createRoute({
 			content: {
 				"application/json": {
 					schema: z.object({
+						id: z.string(),
+						createdAt: z.string(),
 						url: z.string(),
+						traceId: z.string().optional(),
 						method: z.string(),
 						headers: z.record(z.string(), z.string()).optional(),
 						statusCode: z.number().optional(),
@@ -52,35 +54,59 @@ const ingestRoute = createRoute({
 });
 
 requestsRoutes.openapi(ingestRoute, async (c) => {
-	const payload = c.req.valid("json");
+	const payload = c.req.valid("json") as {
+		id: string;
+		createdAt: string;
+		url: string;
+		traceId?: string;
+		method: string;
+		headers?: Record<string, string>;
+		statusCode?: number;
+		clientIp?: string;
+		wallTime?: number;
+		cpuTime?: number;
+		outcome?: string;
+		eventTimestamp?: number;
+		origin?: string;
+		userAgent?: string;
+	};
 
 	try {
 		// Resolve deployment from URL
 		const host = new URL(payload.url).host;
-		const { deploymentId } = await resolveDeployment(host);
+		const typedResolveDeployment = resolveDeployment as (
+			url: string,
+		) => Promise<{ deploymentId: string }>;
+		const { deploymentId } = await typedResolveDeployment(host);
 
 		// Extract path from URL
 		const parsedUrl = new URL(payload.url);
 		const path = parsedUrl.pathname + parsedUrl.search;
 
 		// Compute visitor hash for analytics
-		const visitorHash =
+		const typedHashVisitor = hashVisitor as (
+			ip: string,
+			userAgent: string,
+		) => string;
+		const visitorHash: string | undefined =
 			payload.clientIp && payload.userAgent
-				? hashVisitor(payload.clientIp, payload.userAgent)
+				? typedHashVisitor(payload.clientIp, payload.userAgent)
 				: undefined;
 
 		// Infer content type from path
-		const responseContentType = inferContentType(path);
+		const typedInferContentType = inferContentType as (path: string) => string;
+		const responseContentType: string = typedInferContentType(path);
 
 		// Publish request log to Redis stream for async processing
+		// Use pre-generated id and createdAt from handler to ensure accurate timing
 		const entry: QueuedRequestLogEntry = {
-			id: shortid(),
-			createdAt: new Date().toISOString(),
+			id: payload.id,
+			createdAt: payload.createdAt,
 			deploymentId,
 			method: payload.method,
 			path,
 			url: payload.url,
-			headers: payload.headers || {},
+			headers: payload.headers ?? {},
 			statusCode: payload.statusCode,
 			clientIp: payload.clientIp,
 			wallTime: payload.wallTime,
@@ -88,14 +114,15 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 			outcome: payload.outcome,
 			timestamp: payload.eventTimestamp
 				? new Date(payload.eventTimestamp).toISOString()
-				: new Date().toISOString(),
+				: payload.createdAt,
 			// Analytics fields
 			responseContentType,
 			origin: payload.origin,
 			visitorHash,
+			traceId: payload.traceId,
 		};
 		// Fire-and-forget: don't await to avoid blocking the response
-		publishRequestLogEntry(entry);
+		void publishRequestLogEntry(entry);
 
 		return c.json({ success: true });
 	} catch (error) {
@@ -113,7 +140,7 @@ requestsRoutes.openapi(ingestRoute, async (c) => {
 
 		logger.error("Failed to ingest request log", {
 			url: payload.url,
-			error: error instanceof Error ? error.message : String(error),
+			err: error,
 		});
 
 		throw new HTTPException(500, {

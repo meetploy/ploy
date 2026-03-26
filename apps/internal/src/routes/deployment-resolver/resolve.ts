@@ -42,6 +42,24 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
+						stateBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									stateId: z.string(),
+									stateName: z.string(),
+								}),
+							)
+							.optional(),
+						fsBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									fsId: z.string(),
+									fsName: z.string(),
+								}),
+							)
+							.optional(),
 						workflowBindings: z
 							.array(
 								z.object({
@@ -51,7 +69,26 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
+						timerBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									timerId: z.string(),
+									timerName: z.string(),
+								}),
+							)
+							.optional(),
+						authBinding: z
+							.object({
+								bindingName: z.string(),
+								databaseId: z.string(),
+								jwtSecret: z.string(),
+							})
+							.optional(),
 						ai: z.boolean().optional(),
+						logLevel: z
+							.enum(["trace", "debug", "info", "warn", "error"])
+							.optional(),
 					}),
 				},
 			},
@@ -73,7 +110,12 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		environmentVariables: result.environmentVariables,
 		databaseBindings: result.databaseBindings,
 		queueBindings: result.queueBindings,
+		stateBindings: result.stateBindings,
+		fsBindings: result.fsBindings,
 		workflowBindings: result.workflowBindings,
+		timerBindings: result.timerBindings,
+		authBinding: result.authBinding,
 		ai: result.ai,
+		logLevel: result.logLevel,
 	});
 });

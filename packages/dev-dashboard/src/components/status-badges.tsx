@@ -1,0 +1,145 @@
+import {
+	AlertCircle,
+	Ban,
+	CheckCircle2,
+	Clock,
+	Loader2,
+	XCircle,
+} from "lucide-react";
+
+import { Tag } from "@meetploy/storybook";
+
+import type { ReactNode } from "react";
+
+interface StatusConfig {
+	variant:
+		| "default"
+		| "success"
+		| "error"
+		| "warning"
+		| "purple"
+		| "blue"
+		| "orange"
+		| "emerald";
+	icon: ReactNode;
+	label: string;
+}
+
+const executionStatusConfigs: Record<string, StatusConfig> = {
+	PENDING: {
+		variant: "default",
+		icon: <Clock className="h-3 w-3" />,
+		label: "Pending",
+	},
+	RUNNING: {
+		variant: "blue",
+		icon: <Loader2 className="h-3 w-3 animate-spin" />,
+		label: "Running",
+	},
+	COMPLETED: {
+		variant: "success",
+		icon: <CheckCircle2 className="h-3 w-3" />,
+		label: "Completed",
+	},
+	FAILED: {
+		variant: "error",
+		icon: <XCircle className="h-3 w-3" />,
+		label: "Failed",
+	},
+	CANCELLED: {
+		variant: "default",
+		icon: <Ban className="h-3 w-3" />,
+		label: "Cancelled",
+	},
+};
+
+const queueStatusConfigs: Record<string, StatusConfig> = {
+	PENDING: {
+		variant: "default",
+		icon: <Clock className="h-3 w-3" />,
+		label: "Pending",
+	},
+	PROCESSING: {
+		variant: "blue",
+		icon: <Loader2 className="h-3 w-3 animate-spin" />,
+		label: "Processing",
+	},
+	ACKNOWLEDGED: {
+		variant: "success",
+		icon: <CheckCircle2 className="h-3 w-3" />,
+		label: "Acknowledged",
+	},
+	FAILED: {
+		variant: "error",
+		icon: <XCircle className="h-3 w-3" />,
+		label: "Failed",
+	},
+	DEAD_LETTER: {
+		variant: "orange",
+		icon: <AlertCircle className="h-3 w-3" />,
+		label: "Dead Letter",
+	},
+};
+
+interface StatusBadgeProps {
+	status: string;
+}
+
+export function ExecutionStatusBadge({ status }: StatusBadgeProps) {
+	const config = executionStatusConfigs[status];
+	if (!config) {
+		return <Tag>{status}</Tag>;
+	}
+	return (
+		<Tag variant={config.variant} icon={config.icon}>
+			{config.label}
+		</Tag>
+	);
+}
+
+const timerStatusConfigs: Record<string, StatusConfig> = {
+	PENDING: {
+		variant: "default",
+		icon: <Clock className="h-3 w-3" />,
+		label: "Pending",
+	},
+	FIRED: {
+		variant: "success",
+		icon: <CheckCircle2 className="h-3 w-3" />,
+		label: "Fired",
+	},
+	COMPLETED: {
+		variant: "success",
+		icon: <CheckCircle2 className="h-3 w-3" />,
+		label: "Completed",
+	},
+	FAILED: {
+		variant: "error",
+		icon: <XCircle className="h-3 w-3" />,
+		label: "Failed",
+	},
+};
+
+export function TimerStatusBadge({ status }: StatusBadgeProps) {
+	const config = timerStatusConfigs[status];
+	if (!config) {
+		return <Tag>{status}</Tag>;
+	}
+	return (
+		<Tag variant={config.variant} icon={config.icon}>
+			{config.label}
+		</Tag>
+	);
+}
+
+export function QueueStatusBadge({ status }: StatusBadgeProps) {
+	const config = queueStatusConfigs[status];
+	if (!config) {
+		return <Tag>{status}</Tag>;
+	}
+	return (
+		<Tag variant={config.variant} icon={config.icon}>
+			{config.label}
+		</Tag>
+	);
+}

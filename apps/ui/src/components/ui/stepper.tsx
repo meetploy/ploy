@@ -84,7 +84,9 @@ export function Stepper({
 			<div className="flex justify-between">
 				<Button
 					variant="outline"
-					onClick={() => onStepChange(activeStep - 1)}
+					onClick={() => {
+						onStepChange(activeStep - 1);
+					}}
 					disabled={activeStep === 0}
 				>
 					Back
@@ -93,13 +95,17 @@ export function Stepper({
 					{steps[activeStep]?.optional && (
 						<Button
 							variant="ghost"
-							onClick={() => onStepChange(activeStep + 1)}
+							onClick={() => {
+								onStepChange(activeStep + 1);
+							}}
 						>
 							Skip
 						</Button>
 					)}
 					<Button
-						onClick={() => onStepChange(activeStep + 1)}
+						onClick={() => {
+							onStepChange(activeStep + 1);
+						}}
 						disabled={nextButtonDisabled ?? activeStep === steps.length - 1}
 					>
 						{currentStep?.customNextText ||

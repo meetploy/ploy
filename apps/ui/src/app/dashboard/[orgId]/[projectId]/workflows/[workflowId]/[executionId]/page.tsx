@@ -1,26 +1,69 @@
 "use client";
 
-import { ChevronLeft, Loader2 } from "lucide-react";
+import {
+	ChevronLeft,
+	ChevronsDownUp,
+	ChevronsUpDown,
+	Loader2,
+} from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useState } from "react";
 
 import { StepTimeline } from "@/app/dashboard/[orgId]/[projectId]/workflows/_components/step-timeline";
+import {
+	LogsViewer,
+	makeTraceIdField,
+	requestUrlField,
+	type LogEntry,
+} from "@/components/logs-viewer";
 import { ExecutionStatusBadge } from "@/components/workflows";
 import { useApi } from "@/lib/fetch-client";
 
-import { GlassContainer } from "@meetploy/storybook";
+import {
+	Button,
+	formatDuration,
+	GlassContainer,
+	Time,
+} from "@meetploy/storybook";
 
-function formatDuration(ms: number | null): string {
-	if (ms === null) {
-		return "-";
+import type { ReactNode } from "react";
+
+function hasValue(value: unknown): boolean {
+	return value !== null && value !== undefined;
+}
+
+function getIoSectionIds(
+	execution: {
+		input?: unknown;
+		output?: unknown;
+	} | null,
+	steps: Array<{
+		id: string;
+		input?: unknown;
+		output?: unknown;
+	}>,
+): string[] {
+	const ids: string[] = [];
+
+	if (execution && hasValue(execution.input)) {
+		ids.push("execution-input");
 	}
-	if (ms < 1000) {
-		return `${ms}ms`;
+
+	if (execution && hasValue(execution.output)) {
+		ids.push("execution-output");
 	}
-	if (ms < 60000) {
-		return `${(ms / 1000).toFixed(1)}s`;
+
+	for (const step of steps) {
+		if (hasValue(step.input)) {
+			ids.push(`${step.id}-input`);
+		}
+		if (hasValue(step.output)) {
+			ids.push(`${step.id}-output`);
+		}
 	}
-	return `${(ms / 60000).toFixed(1)}m`;
+
+	return ids;
 }
 
 function MetricCard({
@@ -29,7 +72,7 @@ function MetricCard({
 	subValue,
 }: {
 	label: string;
-	value: string;
+	value: ReactNode;
 	subValue?: string;
 }) {
 	return (
@@ -54,15 +97,21 @@ function MetricCard({
 }
 
 function CodeBlock({
+	id,
 	title,
 	description,
 	code,
 	noData,
+	isOpen,
+	onToggle,
 }: {
+	id: string;
 	title: string;
 	description?: string;
 	code?: string;
 	noData?: string;
+	isOpen: boolean;
+	onToggle: (id: string, isOpen: boolean) => void;
 }) {
 	return (
 		<GlassContainer rounded="xl" shadow="sm" className="flex flex-col h-full">
@@ -78,12 +127,24 @@ function CodeBlock({
 			</div>
 			<div className="p-5 overflow-auto flex-1 dark:bg-black/20 bg-gray-50/50">
 				{code ? (
-					<pre className="font-mono text-xs leading-relaxed dark:text-gray-300 text-gray-700 whitespace-pre-wrap">
-						{code}
-					</pre>
+					<details
+						open={isOpen}
+						onToggle={(event) => {
+							onToggle(id, event.currentTarget.open);
+						}}
+					>
+						<summary className="cursor-pointer text-xs dark:text-gray-500 text-gray-500 dark:hover:text-white hover:text-gray-900">
+							{title === "Input"
+								? "View execution input"
+								: "View execution output"}
+						</summary>
+						<pre className="mt-3 font-mono text-xs leading-relaxed dark:text-gray-300 text-gray-700 whitespace-pre-wrap">
+							{code}
+						</pre>
+					</details>
 				) : (
 					<span className="text-sm dark:text-gray-500 text-gray-500">
-						{noData || "No data"}
+						{noData ?? "No data"}
 					</span>
 				)}
 			</div>
@@ -109,7 +170,7 @@ export default function ExecutionDetailPage() {
 		},
 		{
 			refetchInterval: (query) => {
-				const status = query.state.data?.execution?.status;
+				const status = query.state.data?.execution.status;
 				// Keep refreshing if the execution is still running
 				if (status === "PENDING" || status === "RUNNING") {
 					return 2000;
@@ -118,6 +179,44 @@ export default function ExecutionDetailPage() {
 			},
 		},
 	);
+
+	const { data: relatedLogsData, isLoading: relatedLogsLoading } = api.useQuery(
+		"get",
+		"/projects/{id}/live-logs",
+		{
+			params: {
+				path: { id: projectId },
+				query: {
+					limit: "100",
+					traceId: executionId,
+				},
+			},
+		},
+		{
+			enabled: true,
+			refetchInterval: (query) => {
+				const executionStatus = data?.execution.status;
+				if (
+					executionStatus === "PENDING" ||
+					executionStatus === "RUNNING" ||
+					query.state.data === undefined
+				) {
+					return 2000;
+				}
+				return false;
+			},
+		},
+	);
+
+	const execution = data?.execution ?? null;
+	const steps = data?.steps ?? [];
+	const ioSectionIds = getIoSectionIds(execution, steps);
+	const [openIoSectionIds, setOpenIoSectionIds] = useState<Set<string>>(
+		() => new Set(),
+	);
+	const allIoExpanded =
+		ioSectionIds.length > 0 &&
+		ioSectionIds.every((id) => openIoSectionIds.has(id));
 
 	if (isLoading) {
 		return (
@@ -131,7 +230,7 @@ export default function ExecutionDetailPage() {
 		);
 	}
 
-	if (error || !data) {
+	if (error || !data || execution === null) {
 		return (
 			<div className="flex flex-col">
 				<div className="flex-1 space-y-6 pt-6">
@@ -143,7 +242,23 @@ export default function ExecutionDetailPage() {
 		);
 	}
 
-	const { execution, steps } = data;
+	function handleToggleIoSection(id: string, isOpen: boolean) {
+		setOpenIoSectionIds((current) => {
+			const next = new Set(current);
+			if (isOpen) {
+				next.add(id);
+			} else {
+				next.delete(id);
+			}
+			return next;
+		});
+	}
+
+	function handleToggleAllIo() {
+		setOpenIoSectionIds(() =>
+			allIoExpanded ? new Set() : new Set(ioSectionIds),
+		);
+	}
 
 	return (
 		<div className="flex flex-col">
@@ -158,7 +273,7 @@ export default function ExecutionDetailPage() {
 				</Link>
 
 				{/* Header */}
-				<div className="flex items-center justify-between">
+				<div className="flex items-start justify-between gap-4">
 					<div>
 						<h1 className="text-3xl font-bold dark:text-white text-gray-900 mb-2">
 							Execution Details
@@ -167,7 +282,19 @@ export default function ExecutionDetailPage() {
 							{execution.workflowName}
 						</div>
 					</div>
-					<ExecutionStatusBadge status={execution.status} />
+					<div className="flex items-center gap-3">
+						{ioSectionIds.length > 0 && (
+							<Button variant="ghost" size="sm" onClick={handleToggleAllIo}>
+								{allIoExpanded ? (
+									<ChevronsDownUp className="h-4 w-4" />
+								) : (
+									<ChevronsUpDown className="h-4 w-4" />
+								)}
+								{allIoExpanded ? "Collapse All I/O" : "Expand All I/O"}
+							</Button>
+						)}
+						<ExecutionStatusBadge status={execution.status} />
+					</div>
 				</div>
 
 				{/* Metrics Grid */}
@@ -179,17 +306,21 @@ export default function ExecutionDetailPage() {
 					<MetricCard
 						label="Started"
 						value={
-							execution.startedAt
-								? new Date(execution.startedAt).toLocaleString()
-								: "Not started"
+							execution.startedAt ? (
+								<Time timestamp={execution.startedAt} />
+							) : (
+								"Not started"
+							)
 						}
 					/>
 					<MetricCard
 						label="Completed"
 						value={
-							execution.completedAt
-								? new Date(execution.completedAt).toLocaleString()
-								: "In progress"
+							execution.completedAt ? (
+								<Time timestamp={execution.completedAt} />
+							) : (
+								"In progress"
+							)
 						}
 					/>
 				</div>
@@ -213,6 +344,7 @@ export default function ExecutionDetailPage() {
 				{/* Input/Output Grid */}
 				<div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-80">
 					<CodeBlock
+						id="execution-input"
 						title="Input"
 						description="Data passed to the workflow"
 						code={
@@ -221,8 +353,11 @@ export default function ExecutionDetailPage() {
 								: undefined
 						}
 						noData="No input"
+						isOpen={openIoSectionIds.has("execution-input")}
+						onToggle={handleToggleIoSection}
 					/>
 					<CodeBlock
+						id="execution-output"
 						title="Output"
 						description="Result from the workflow"
 						code={
@@ -231,21 +366,52 @@ export default function ExecutionDetailPage() {
 								: undefined
 						}
 						noData="No output yet"
+						isOpen={openIoSectionIds.has("execution-output")}
+						onToggle={handleToggleIoSection}
 					/>
 				</div>
 
 				{/* Timeline Section */}
 				<GlassContainer rounded="2xl" shadow="lg" className="p-6">
 					<div className="mb-6">
+						<div>
+							<h2 className="text-lg font-semibold dark:text-white text-gray-900 mb-1">
+								Step Execution Timeline
+							</h2>
+							<p className="text-sm dark:text-gray-500 text-gray-500">
+								{steps.length} step{steps.length !== 1 ? "s" : ""} in this
+								execution
+							</p>
+						</div>
+					</div>
+					<StepTimeline
+						steps={steps}
+						openIoSectionIds={openIoSectionIds}
+						onToggleIoSection={handleToggleIoSection}
+					/>
+				</GlassContainer>
+
+				<GlassContainer rounded="2xl" shadow="lg" className="p-6">
+					<div className="mb-6">
 						<h2 className="text-lg font-semibold dark:text-white text-gray-900 mb-1">
-							Step Execution Timeline
+							Related Logs
 						</h2>
 						<p className="text-sm dark:text-gray-500 text-gray-500">
-							{steps.length} step{steps.length !== 1 ? "s" : ""} in this
-							execution
+							Runtime logs correlated to this execution via trace ID{" "}
+							<code>{executionId}</code>
 						</p>
 					</div>
-					<StepTimeline steps={steps} />
+					<LogsViewer
+						logs={(relatedLogsData?.logs ?? []) as LogEntry[]}
+						isLoading={relatedLogsLoading}
+						autoScroll={
+							execution.status === "PENDING" || execution.status === "RUNNING"
+						}
+						emptyMessage="No workflow logs captured for this execution yet."
+						className="h-[320px]"
+						summaryFields={[requestUrlField, makeTraceIdField(() => {})]}
+						showHeader={false}
+					/>
 				</GlassContainer>
 			</div>
 		</div>

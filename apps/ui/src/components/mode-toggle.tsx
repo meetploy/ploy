@@ -2,10 +2,10 @@ import { MoonIcon, SunIcon, ComputerIcon } from "lucide-react";
 import { useTheme } from "next-themes";
 
 import { useHasMounted } from "@/hooks/useHasMounted";
-import { cn } from "@/lib/utils";
 
 import {
 	Button,
+	cn,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
@@ -32,15 +32,27 @@ export function ModeToggle({ className }: { className?: string }) {
 				</Button>
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="end">
-				<DropdownMenuItem onClick={() => setTheme("light")}>
+				<DropdownMenuItem
+					onClick={() => {
+						setTheme("light");
+					}}
+				>
 					<SunIcon className="mr-2 size-4" />
 					<span>Light</span>
 				</DropdownMenuItem>
-				<DropdownMenuItem onClick={() => setTheme("dark")}>
+				<DropdownMenuItem
+					onClick={() => {
+						setTheme("dark");
+					}}
+				>
 					<MoonIcon className="mr-2 size-4" />
 					<span>Dark</span>
 				</DropdownMenuItem>
-				<DropdownMenuItem onClick={() => setTheme("system")}>
+				<DropdownMenuItem
+					onClick={() => {
+						setTheme("system");
+					}}
+				>
 					<ComputerIcon className="mr-2 size-4" />
 					<span>System</span>
 				</DropdownMenuItem>

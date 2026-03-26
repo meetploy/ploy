@@ -37,6 +37,18 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.workflow.organizationId,
 		}),
+		states: r.many.state({
+			from: r.organization.id,
+			to: r.state.organizationId,
+		}),
+		fileStorages: r.many.fileStorage({
+			from: r.organization.id,
+			to: r.fileStorage.organizationId,
+		}),
+		timers: r.many.timer({
+			from: r.organization.id,
+			to: r.timer.organizationId,
+		}),
 		domains: r.many.organizationDomain({
 			from: r.organization.id,
 			to: r.organizationDomain.organizationId,
@@ -92,6 +104,26 @@ export const relations = defineRelations(schema, (r) => ({
 		workflowBindings: r.many.projectWorkflowBinding({
 			from: r.project.id,
 			to: r.projectWorkflowBinding.projectId,
+		}),
+		cacheBindings: r.many.projectCacheBinding({
+			from: r.project.id,
+			to: r.projectCacheBinding.projectId,
+		}),
+		stateBindings: r.many.projectStateBinding({
+			from: r.project.id,
+			to: r.projectStateBinding.projectId,
+		}),
+		fileStorageBindings: r.many.projectFileStorageBinding({
+			from: r.project.id,
+			to: r.projectFileStorageBinding.projectId,
+		}),
+		timerBindings: r.many.projectTimerBinding({
+			from: r.project.id,
+			to: r.projectTimerBinding.projectId,
+		}),
+		authBinding: r.one.projectAuthBinding({
+			from: r.project.id,
+			to: r.projectAuthBinding.projectId,
 		}),
 	},
 	passkey: {
@@ -235,6 +267,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.database.id,
 			to: r.projectDatabaseBinding.databaseId,
 		}),
+		authBindings: r.many.projectAuthBinding({
+			from: r.database.id,
+			to: r.projectAuthBinding.databaseId,
+		}),
 		backupSnapshots: r.many.databaseBackupSnapshot({
 			from: r.database.id,
 			to: r.databaseBackupSnapshot.databaseId,
@@ -320,6 +356,76 @@ export const relations = defineRelations(schema, (r) => ({
 		workflow: r.one.workflow({
 			from: r.projectWorkflowBinding.workflowId,
 			to: r.workflow.id,
+		}),
+	},
+	cache: {
+		organization: r.one.organization({
+			from: r.cache.organizationId,
+			to: r.organization.id,
+		}),
+		bindings: r.many.projectCacheBinding({
+			from: r.cache.id,
+			to: r.projectCacheBinding.cacheId,
+		}),
+	},
+	projectCacheBinding: {
+		project: r.one.project({
+			from: r.projectCacheBinding.projectId,
+			to: r.project.id,
+		}),
+		cache: r.one.cache({
+			from: r.projectCacheBinding.cacheId,
+			to: r.cache.id,
+		}),
+	},
+	state: {
+		organization: r.one.organization({
+			from: r.state.organizationId,
+			to: r.organization.id,
+		}),
+		bindings: r.many.projectStateBinding({
+			from: r.state.id,
+			to: r.projectStateBinding.stateId,
+		}),
+	},
+	projectStateBinding: {
+		project: r.one.project({
+			from: r.projectStateBinding.projectId,
+			to: r.project.id,
+		}),
+		state: r.one.state({
+			from: r.projectStateBinding.stateId,
+			to: r.state.id,
+		}),
+	},
+	fileStorage: {
+		organization: r.one.organization({
+			from: r.fileStorage.organizationId,
+			to: r.organization.id,
+		}),
+		bindings: r.many.projectFileStorageBinding({
+			from: r.fileStorage.id,
+			to: r.projectFileStorageBinding.fileStorageId,
+		}),
+	},
+	projectFileStorageBinding: {
+		project: r.one.project({
+			from: r.projectFileStorageBinding.projectId,
+			to: r.project.id,
+		}),
+		fileStorage: r.one.fileStorage({
+			from: r.projectFileStorageBinding.fileStorageId,
+			to: r.fileStorage.id,
+		}),
+	},
+	projectAuthBinding: {
+		project: r.one.project({
+			from: r.projectAuthBinding.projectId,
+			to: r.project.id,
+		}),
+		database: r.one.database({
+			from: r.projectAuthBinding.databaseId,
+			to: r.database.id,
 		}),
 	},
 	queueMessage: {
@@ -420,6 +526,36 @@ export const relations = defineRelations(schema, (r) => ({
 		deployment: r.one.deployment({
 			from: r.projectAnalyticsHourly.deploymentId,
 			to: r.deployment.id,
+		}),
+	},
+	timer: {
+		organization: r.one.organization({
+			from: r.timer.organizationId,
+			to: r.organization.id,
+		}),
+		bindings: r.many.projectTimerBinding({
+			from: r.timer.id,
+			to: r.projectTimerBinding.timerId,
+		}),
+		entries: r.many.timerEntry({
+			from: r.timer.id,
+			to: r.timerEntry.timerId,
+		}),
+	},
+	projectTimerBinding: {
+		project: r.one.project({
+			from: r.projectTimerBinding.projectId,
+			to: r.project.id,
+		}),
+		timer: r.one.timer({
+			from: r.projectTimerBinding.timerId,
+			to: r.timer.id,
+		}),
+	},
+	timerEntry: {
+		timer: r.one.timer({
+			from: r.timerEntry.timerId,
+			to: r.timer.id,
 		}),
 	},
 }));

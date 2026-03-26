@@ -1,5 +1,5 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Ban, CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 
 import {
@@ -8,61 +8,42 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
+	formatDuration,
 	Table,
 	TableBody,
 	TableCell,
 	TableHead,
 	TableHeader,
 	TableRow,
-	Tag,
+	Time,
 } from "@meetploy/storybook";
+import {
+	EmptyState,
+	LoadingState,
+	PageHeader,
+	TruncatedId,
+} from "@/components/shared";
+import { ExecutionStatusBadge } from "@/components/status-badges";
 import { fetchWorkflowExecutions, type WorkflowExecution } from "@/lib/api";
 
-function ExecutionStatusBadge({ status }: { status: string }) {
-	switch (status) {
-		case "PENDING":
-			return (
-				<Tag icon={<Clock className="h-3 w-3" />}>Pending</Tag>
-			);
-		case "RUNNING":
-			return (
-				<Tag variant="blue" icon={<Loader2 className="h-3 w-3 animate-spin" />}>
-					Running
-				</Tag>
-			);
-		case "COMPLETED":
-			return (
-				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
-					Completed
-				</Tag>
-			);
-		case "FAILED":
-			return (
-				<Tag variant="error" icon={<XCircle className="h-3 w-3" />}>
-					Failed
-				</Tag>
-			);
-		case "CANCELLED":
-			return (
-				<Tag icon={<Ban className="h-3 w-3" />}>Cancelled</Tag>
-			);
-		default:
-			return <Tag>{status}</Tag>;
-	}
-}
+const PAGE_SIZE = 20;
 
-function formatDuration(ms: number | null): string {
-	if (ms === null) {
-		return "-";
-	}
-	if (ms < 1000) {
-		return `${ms}ms`;
-	}
-	if (ms < 60000) {
-		return `${(ms / 1000).toFixed(1)}s`;
-	}
-	return `${(ms / 60000).toFixed(1)}m`;
-}
+const STATUS_OPTIONS = [
+	{ value: "", label: "All statuses" },
+	{ value: "pending", label: "Pending" },
+	{ value: "running", label: "Running" },
+	{ value: "completed", label: "Completed" },
+	{ value: "failed", label: "Failed" },
+	{ value: "cancelled", label: "Cancelled" },
+];
+
+const SINCE_OPTIONS = [
+	{ value: "", label: "All time" },
+	{ value: "1h", label: "Last hour" },
+	{ value: "24h", label: "Last 24 hours" },
+	{ value: "7d", label: "Last 7 days" },
+	{ value: "30d", label: "Last 30 days" },
+];
 
 function WorkflowExecutionsTable({
 	executions,
@@ -77,17 +58,15 @@ function WorkflowExecutionsTable({
 		<Card>
 			<CardHeader>
 				<CardTitle>Recent Executions</CardTitle>
-				<CardDescription>Workflow executions (auto-refreshes every 5 seconds)</CardDescription>
+				<CardDescription>
+					Workflow executions (auto-refreshes every 5 seconds)
+				</CardDescription>
 			</CardHeader>
 			<CardContent>
 				{isLoading ? (
-					<div className="flex items-center justify-center py-8">
-						<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-					</div>
+					<LoadingState />
 				) : !executions?.length ? (
-					<div className="flex items-center justify-center py-8 text-muted-foreground">
-						No executions for this workflow
-					</div>
+					<EmptyState>No executions for this workflow</EmptyState>
 				) : (
 					<Table>
 						<TableHeader>
@@ -103,8 +82,8 @@ function WorkflowExecutionsTable({
 						<TableBody>
 							{executions.map((execution) => (
 								<TableRow key={execution.id}>
-									<TableCell className="font-mono text-xs">
-										{execution.id.slice(0, 8)}...
+									<TableCell>
+										<TruncatedId id={execution.id} />
 									</TableCell>
 									<TableCell>
 										<ExecutionStatusBadge status={execution.status} />
@@ -117,10 +96,12 @@ function WorkflowExecutionsTable({
 									<TableCell className="text-sm">
 										{formatDuration(execution.durationMs)}
 									</TableCell>
-									<TableCell className="text-xs text-muted-foreground">
-										{execution.startedAt
-											? new Date(execution.startedAt).toLocaleString()
-											: "-"}
+									<TableCell>
+										{execution.startedAt ? (
+											<Time timestamp={execution.startedAt} />
+										) : (
+											"-"
+										)}
 									</TableCell>
 									<TableCell>
 										<Link
@@ -144,23 +125,92 @@ export function WorkflowsPage() {
 	const { binding } = useParams<{ binding: string }>();
 	const bindingName = binding || "";
 
-	const { data: executionsData, isLoading: executionsLoading } = useQuery({
-		queryKey: ["workflowExecutions", bindingName],
-		queryFn: () => fetchWorkflowExecutions(bindingName, 20),
+	const [statusFilter, setStatusFilter] = useState("");
+	const [sinceFilter, setSinceFilter] = useState("");
+	const [page, setPage] = useState(0);
+
+	const offset = page * PAGE_SIZE;
+
+	const { data, isLoading } = useQuery({
+		queryKey: ["workflowExecutions", bindingName, statusFilter, sinceFilter, page],
+		queryFn: () =>
+			fetchWorkflowExecutions(
+				bindingName,
+				PAGE_SIZE,
+				offset,
+				statusFilter || undefined,
+				sinceFilter || undefined,
+			),
 		enabled: !!bindingName,
 		refetchInterval: 5000,
 	});
 
+	const totalPages = data ? Math.ceil(data.total / PAGE_SIZE) : 0;
+
+	const resetPage = () => setPage(0);
+
 	return (
 		<div className="flex flex-col">
 			<div className="flex-1 space-y-4 pt-6">
-				<h2 className="text-3xl font-bold tracking-tight">Workflow: {bindingName}</h2>
+				<PageHeader title={`Workflow: ${bindingName}`} />
+
+				{/* Filters */}
+				<div className="flex items-center gap-3 flex-wrap">
+					<select
+						value={statusFilter}
+						onChange={(e) => { setStatusFilter(e.target.value); resetPage(); }}
+						className="text-sm border rounded px-2 py-1 bg-background"
+					>
+						{STATUS_OPTIONS.map((o) => (
+							<option key={o.value} value={o.value}>{o.label}</option>
+						))}
+					</select>
+
+					<select
+						value={sinceFilter}
+						onChange={(e) => { setSinceFilter(e.target.value); resetPage(); }}
+						className="text-sm border rounded px-2 py-1 bg-background"
+					>
+						{SINCE_OPTIONS.map((o) => (
+							<option key={o.value} value={o.value}>{o.label}</option>
+						))}
+					</select>
+
+					{data && (
+						<span className="text-sm text-muted-foreground">
+							{data.total} total
+						</span>
+					)}
+				</div>
 
 				<WorkflowExecutionsTable
-					executions={executionsData?.executions}
-					isLoading={executionsLoading}
+					executions={data?.executions}
+					isLoading={isLoading}
 					bindingName={bindingName}
 				/>
+
+				{/* Pagination */}
+				{totalPages > 1 && (
+					<div className="flex items-center justify-between pt-2">
+						<button
+							className="text-sm px-3 py-1 border rounded disabled:opacity-40"
+							disabled={page === 0}
+							onClick={() => setPage((p) => p - 1)}
+						>
+							Previous
+						</button>
+						<span className="text-sm text-muted-foreground">
+							Page {page + 1} of {totalPages}
+						</span>
+						<button
+							className="text-sm px-3 py-1 border rounded disabled:opacity-40"
+							disabled={page >= totalPages - 1}
+							onClick={() => setPage((p) => p + 1)}
+						>
+							Next
+						</button>
+					</div>
+				)}
 			</div>
 		</div>
 	);

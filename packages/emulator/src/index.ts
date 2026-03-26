@@ -1,3 +1,4 @@
+// Release 2025-02
 export { EmulatorServer, startEmulator } from "./emulator.js";
 export type { EmulatorOptions } from "./emulator.js";
 

@@ -153,15 +153,11 @@ export function Comparison() {
 						</div>
 					</div>
 
-					{comparisonData.map((category, categoryIndex) => (
-						<div key={categoryIndex}>
-							{categoryIndex > 0 && (
-								<div className="border-t-2 border-border/50" />
-							)}
-
-							{category.features.map((feature, featureIndex) => (
+					{comparisonData.map((category) => (
+						<div key={category.category}>
+							{category.features.map((feature) => (
 								<div
-									key={featureIndex}
+									key={feature.title}
 									className="grid grid-cols-3 gap-4 p-6 border-b border-border/50 hover:bg-muted/30 transition-colors"
 								>
 									<div>

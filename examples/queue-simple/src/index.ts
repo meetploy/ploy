@@ -1,5 +1,3 @@
-import type { Ploy, QueueMessageEvent } from "@meetploy/types";
-
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
@@ -69,4 +67,4 @@ curl ${baseUrl}/batch
 			attempt: event.attempt,
 		});
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;

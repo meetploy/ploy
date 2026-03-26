@@ -64,6 +64,7 @@ const listEnvironmentVariablesRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						variables: z.array(publicEnvironmentVariableSchema.openapi({})),
+						ployYamlEnv: z.record(z.string(), z.string()).nullable().optional(),
 					}),
 				},
 			},
@@ -246,7 +247,15 @@ environmentVariables.openapi(listEnvironmentVariablesRoute, async (c) => {
 		},
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 
 	const project = await db.query.project.findFirst({
 		where: {
@@ -280,6 +289,7 @@ environmentVariables.openapi(listEnvironmentVariablesRoute, async (c) => {
 
 	return c.json({
 		variables: publicVariables,
+		ployYamlEnv: project.ployYamlEnv ?? null,
 	});
 });
 
@@ -309,7 +319,15 @@ environmentVariables.openapi(createEnvironmentVariableRoute, async (c) => {
 		},
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 
 	const project = await db.query.project.findFirst({
 		where: {
@@ -399,7 +417,15 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 		},
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 
 	const project = await db.query.project.findFirst({
 		where: {
@@ -435,7 +461,7 @@ environmentVariables.openapi(updateEnvironmentVariableRoute, async (c) => {
 		});
 	}
 
-	const updateData: any = {};
+	const updateData: Record<string, unknown> = {};
 	if (key !== undefined) {
 		updateData.key = key;
 	}
@@ -507,7 +533,15 @@ environmentVariables.openapi(deleteEnvironmentVariableRoute, async (c) => {
 		},
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 
 	const project = await db.query.project.findFirst({
 		where: {

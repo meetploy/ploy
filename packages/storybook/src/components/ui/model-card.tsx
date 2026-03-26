@@ -3,11 +3,12 @@
 import { ExternalLinkIcon, PlusIcon } from "lucide-react";
 import * as React from "react";
 
+import { cn } from "@/lib/utils";
+
 import { Tag } from "./badge";
 import { Button } from "./button";
 import { Card } from "./card";
 import { IconContainer } from "./icon-container";
-import { cn } from "@/lib/utils";
 
 interface Capability {
 	icon: React.ReactNode;

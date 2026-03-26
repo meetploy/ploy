@@ -26,7 +26,7 @@ export class Semaphore {
 			return;
 		}
 
-		return await new Promise<void>((resolve) => {
+		await new Promise<void>((resolve) => {
 			this.waiting.push(resolve);
 		});
 	}

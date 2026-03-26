@@ -26,6 +26,15 @@ workflow:
 
 The key is the binding name (accessed via `ctx.env`), the value is the workflow function name.
 
+You can use the expanded form to configure per-workflow retry defaults:
+
+```yaml title="ploy.yaml"
+workflow:
+  ORDER_FLOW:
+    name: order_processing
+    retries: 5 # Retry failed steps up to 5 times (default: 3)
+```
+
 ### 2. Generate Types
 
 ```bash
@@ -40,9 +49,8 @@ Use `.workflow()` to define a type-safe workflow:
 
 ```typescript title="src/index.ts"
 import { ploy, z } from "@meetploy/start";
-import type { Env } from "./env.js";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.workflow(
 		"order_processing",
 		{
@@ -88,6 +96,41 @@ interface EnhancedWorkflowContext<Env, Input> {
 }
 ```
 
+## Inputs and Outputs
+
+Every workflow has a durable execution record:
+
+- **Execution input** comes from `ctx.env.ORDER_FLOW.trigger(...)`
+- **Execution output** is the object returned by the workflow handler
+
+Each `ctx.step.run()` can also persist step-level snapshots:
+
+- **Step input** comes from the optional `input` field in step options
+- **Step output** is the value returned by the step callback
+
+```typescript
+const validation = await ctx.step.run(
+	"validate",
+	async () => {
+		return {
+			valid: true,
+			orderId: ctx.input.orderId,
+		};
+	},
+	{
+		input: {
+			orderId: ctx.input.orderId,
+			amount: ctx.input.amount,
+		},
+	},
+);
+```
+
+<Callout type="info">
+	Only data you pass through the step `input` option is captured as step input.
+	This is useful for debugging transformed payloads, retries, and fan-out steps.
+</Callout>
+
 ## Step Functions
 
 ### ctx.step.run
@@ -128,7 +171,7 @@ Execute a named step with automatic persistence:
 
 ### Step Options
 
-Configure retries and timeouts:
+Configure per-step retries and timeouts (overrides the workflow-level default):
 
 ```typescript
 await ctx.step.run(
@@ -137,11 +180,17 @@ await ctx.step.run(
 		return await callExternalAPI();
 	},
 	{
-		retries: 3, // Retry up to 3 times
+		retries: 5, // Retry up to 5 times (overrides ploy.yaml default)
 		timeout: 30000, // Timeout after 30 seconds
 	},
 );
 ```
+
+<Callout type="info">
+	By default, each step retries up to **3 times** on failure with exponential
+	backoff. Configure the default in `ploy.yaml` or override per-step with the
+	`retries` option.
+</Callout>
 
 ### ctx.step.sleep
 
@@ -204,6 +253,26 @@ Trigger workflows via the binding in HTTP routes:
 })
 ```
 
+## Inspecting Executions
+
+After you trigger a workflow locally, open the Ploy dashboard to inspect recent executions and step history.
+
+<ThemedImage
+	lightSrc="/guides/workflows/executions-list.png"
+	darkSrc="/guides/workflows/executions-list-dark.png"
+	alt="Workflow executions list in the local Ploy dashboard"
+/>
+
+The execution detail screen shows execution input/output plus the step timeline, step inputs, step outputs, durations, and retry attempts.
+
+In `examples/workflow-simple`, use `/trigger` for a successful execution and `/trigger-failing` for a run that exhausts every retry in `charge_payment`, so you can inspect the final failed-step state in the UI.
+
+<ThemedImage
+	lightSrc="/guides/workflows/execution-detail.png"
+	darkSrc="/guides/workflows/execution-detail-dark.png"
+	alt="Workflow execution detail view showing execution and step inputs and outputs"
+/>
+
 ### Cancel Execution
 
 ```typescript
@@ -252,9 +321,8 @@ Handle errors in individual steps:
 ```typescript
 import { ploy } from "@meetploy/start";
 import { z } from "zod";
-import type { Env } from "./env.js";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	// Trigger endpoint
 	.post(
 		"/orders",

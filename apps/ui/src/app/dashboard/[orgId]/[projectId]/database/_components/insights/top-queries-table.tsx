@@ -15,6 +15,8 @@ import {
 	Tag,
 } from "@meetploy/storybook";
 
+import { formatDuration, formatNumber, queryTypeVariants } from "./utils";
+
 interface TopQueriesTableProps {
 	orgId: string;
 	databaseId: string;
@@ -24,46 +26,10 @@ interface TopQueriesTableProps {
 type SortBy = "calls" | "duration" | "rowsRead" | "rowsWritten";
 type TimeRange = "24h" | "7d" | "30d";
 
-function formatDuration(ms: number): string {
-	if (ms < 1000) {
-		return `${ms.toFixed(1)}ms`;
-	}
-	if (ms < 60000) {
-		return `${(ms / 1000).toFixed(2)}s`;
-	}
-	return `${(ms / 60000).toFixed(2)}m`;
-}
-
-function formatNumber(num: number): string {
-	if (num >= 1000000) {
-		return `${(num / 1000000).toFixed(2)}M`;
-	}
-	if (num >= 1000) {
-		return `${(num / 1000).toFixed(2)}K`;
-	}
-	return num.toLocaleString();
-}
-
-const queryTypeVariants: Record<
-	string,
-	| "default"
-	| "success"
-	| "error"
-	| "warning"
-	| "purple"
-	| "blue"
-	| "orange"
-	| "emerald"
-> = {
-	SELECT: "blue",
-	INSERT: "emerald",
-	UPDATE: "warning",
-	DELETE: "error",
-	CREATE: "purple",
-	DROP: "error",
-	ALTER: "orange",
-	PRAGMA: "default",
-	OTHER: "default",
+// Note: top-queries-table uses emerald for INSERT instead of success
+const localQueryTypeVariants = {
+	...queryTypeVariants,
+	INSERT: "emerald" as const,
 };
 
 export function TopQueriesTable({
@@ -106,7 +72,7 @@ export function TopQueriesTable({
 		);
 	}
 
-	const queries = data?.topQueries || [];
+	const queries = data?.topQueries ?? [];
 
 	return (
 		<GlassContainer rounded="2xl" shadow="lg" className="p-6">
@@ -120,7 +86,9 @@ export function TopQueriesTable({
 				<div className="flex items-center gap-3">
 					<Select
 						value={timeRange}
-						onValueChange={(v) => setTimeRange(v as TimeRange)}
+						onValueChange={(v) => {
+							setTimeRange(v as TimeRange);
+						}}
 					>
 						<SelectTrigger className="w-[140px]">
 							<SelectValue />
@@ -131,7 +99,12 @@ export function TopQueriesTable({
 							<SelectItem value="30d">Last 30 days</SelectItem>
 						</SelectContent>
 					</Select>
-					<Select value={sortBy} onValueChange={(v) => setSortBy(v as SortBy)}>
+					<Select
+						value={sortBy}
+						onValueChange={(v) => {
+							setSortBy(v as SortBy);
+						}}
+					>
 						<SelectTrigger className="w-[160px]">
 							<SelectValue />
 						</SelectTrigger>
@@ -198,8 +171,9 @@ export function TopQueriesTable({
 										<div className="flex justify-end">
 											<Tag
 												variant={
-													queryTypeVariants[query.queryType] ||
-													queryTypeVariants.OTHER
+													localQueryTypeVariants[
+														query.queryType as keyof typeof localQueryTypeVariants
+													] ?? queryTypeVariants.OTHER
 												}
 											>
 												{query.queryType}

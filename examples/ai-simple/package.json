@@ -7,7 +7,7 @@
 	"scripts": {
 		"build": "tsc --noEmit && ploy build",
 		"format": "eslint --fix . && prettier --write .",
-		"lint": "eslint . && prettier --check .",
+		"lint-all": "eslint . && prettier --check .",
 		"types": "ploy types"
 	},
 	"dependencies": {
@@ -15,7 +15,6 @@
 		"@meetploy/types": "workspace:*"
 	},
 	"devDependencies": {
-		"typescript": "5.9.2",
-		"wrangler": "4.53.0"
+		"typescript": "5.9.2"
 	}
 }

@@ -2,5 +2,17 @@
 	"title": "Features",
 	"description": "Ploy Feature Documentation",
 	"icon": "Sparkles",
-	"pages": ["workers", "db", "queues", "workflows", "ai"]
+	"pages": [
+		"workers",
+		"env-vars",
+		"db",
+		"auth",
+		"state",
+		"file-storage",
+		"queues",
+		"workflows",
+		"cron",
+		"timers",
+		"ai"
+	]
 }

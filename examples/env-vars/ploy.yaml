@@ -1,0 +1,7 @@
+kind: dynamic
+build: pnpm build
+out: dist
+env:
+  APP_NAME: my-app
+  SECRET_KEY: $SECRET_KEY
+  API_URL: $API_URL

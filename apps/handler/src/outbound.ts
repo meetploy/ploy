@@ -1,11 +1,12 @@
 /**
  * Outbound worker that intercepts fetch requests from user workers.
- * Routes http://ai/*, http://d1/*, and http://broker/* requests to their respective services.
+ * Routes http://ai/*, http://db/*, http://broker/*, and http://internal/* requests to their respective services.
  * All other requests go to the internet.
  *
  * User code should call fetch("http://ai/v1/chat/completions", ...) to use the AI service.
- * User code should call fetch("http://d1/", ...) to use the D1 database service.
+ * User code should call fetch("http://db/", ...) to use the DB database service.
  * User code should call fetch("http://broker/", ...) to use the Broker service.
+ * User code should call fetch("http://internal/", ...) to use the Internal service.
  */
 import type { Ploy } from "@meetploy/types";
 
@@ -13,10 +14,13 @@ interface InternalEnv {
 	ai: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
-	d1: {
+	db: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
 	broker: {
+		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
+	};
+	internal: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	};
 	internet: {
@@ -33,14 +37,19 @@ export default {
 			return await env.ai.fetch(request);
 		}
 
-		// Intercept requests to http://d1/* and route to the D1 service
-		if (url.hostname === "d1") {
-			return await env.d1.fetch(request);
+		// Intercept requests to http://db/* and route to the DB service
+		if (url.hostname === "db") {
+			return await env.db.fetch(request);
 		}
 
 		// Intercept requests to http://broker/* and route to the Broker service
 		if (url.hostname === "broker") {
 			return await env.broker.fetch(request);
+		}
+
+		// Intercept requests to http://internal/* and route to the Internal service
+		if (url.hostname === "internal") {
+			return await env.internal.fetch(request);
 		}
 
 		// All other requests go to the internet

@@ -10,7 +10,7 @@
 		"openapi.json"
 	],
 	"scripts": {
-		"build": "fumadocs-mdx && next build && mkdir -p .next/static && cp -r .next/static .next/standalone/apps/docs/.next/ && test -d public && cp -r public .next/standalone/apps/docs/",
+		"build": "fumadocs-mdx && next build && mkdir -p .next/standalone/apps/docs/.next/static && cp -r .next/static .next/standalone/apps/docs/.next/ && test -d public && cp -r public .next/standalone/apps/docs/ || true",
 		"dev": "next dev --turbo --port 3005",
 		"format": "eslint --fix . && prettier --write .",
 		"postinstall": "fumadocs-mdx || true",
@@ -18,13 +18,14 @@
 		"start": "next start -H 0.0.0.0"
 	},
 	"dependencies": {
+		"babel-plugin-react-compiler": "1.0.0",
 		"class-variance-authority": "^0.7.1",
 		"fumadocs-core": "15.8.3",
 		"fumadocs-mdx": "12.0.1",
 		"fumadocs-openapi": "9.4.1",
 		"fumadocs-ui": "15.8.3",
 		"lucide-react": "^0.544.0",
-		"next": "15.5.9",
+		"next": "16.1.4",
 		"posthog-js": "1.255.1",
 		"react": "^19.2.3",
 		"react-dom": "^19.2.3",

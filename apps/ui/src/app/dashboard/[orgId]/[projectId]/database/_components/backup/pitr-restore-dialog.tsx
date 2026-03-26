@@ -18,6 +18,7 @@ import {
 	Button,
 	Input,
 	Label,
+	Time,
 } from "@meetploy/storybook";
 
 interface PitrRestoreDialogProps {
@@ -70,7 +71,7 @@ export function PitrRestoreDialog({
 		"/orgs/{orgId}/databases/{databaseId}/restore/{restoreId}",
 		{
 			params: {
-				path: { orgId, databaseId, restoreId: restoreId || "" },
+				path: { orgId, databaseId, restoreId: restoreId ?? "" },
 			},
 		},
 		{
@@ -90,7 +91,7 @@ export function PitrRestoreDialog({
 			onRestoreInitiated?.();
 		} else if (restoreStatus.status === "failed") {
 			setRestoreState("failed");
-			setError(restoreStatus.errorMessage || "Restore failed");
+			setError(restoreStatus.errorMessage ?? "Restore failed");
 		}
 	}, [restoreStatus, restoreState, onRestoreInitiated]);
 
@@ -215,8 +216,8 @@ export function PitrRestoreDialog({
 								/>
 								{oldestSnapshotDate ? (
 									<p className="text-xs text-muted-foreground">
-										Available range:{" "}
-										{new Date(oldestSnapshotDate).toLocaleString()} - Now
+										Available range: <Time timestamp={oldestSnapshotDate} /> -
+										Now
 									</p>
 								) : (
 									<p className="text-xs text-muted-foreground">
@@ -239,7 +240,13 @@ export function PitrRestoreDialog({
 
 				<AlertDialogFooter>
 					{restoreState === "completed" || restoreState === "failed" ? (
-						<Button onClick={() => handleOpenChange(false)}>Close</Button>
+						<Button
+							onClick={() => {
+								handleOpenChange(false);
+							}}
+						>
+							Close
+						</Button>
 					) : (
 						<>
 							<AlertDialogCancel disabled={isProcessing}>
@@ -248,7 +255,7 @@ export function PitrRestoreDialog({
 							<AlertDialogAction
 								onClick={(e) => {
 									e.preventDefault();
-									handleRestore();
+									void handleRestore();
 								}}
 								disabled={isProcessing || !targetDateTime}
 								className="bg-destructive text-destructive-foreground hover:bg-destructive/90"

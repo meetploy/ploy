@@ -1,7 +1,7 @@
 "use client";
 
 import { Check, Clipboard } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { GlassContainer } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -24,17 +24,20 @@ function getRelativeTime(date: Date): string {
 	const now = new Date();
 	const diffInSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
 
-	if (diffInSeconds < 60) {
+	if (diffInSeconds < 5) {
 		return "just now";
 	}
+	if (diffInSeconds < 60) {
+		return `${String(diffInSeconds)}s ago`;
+	}
 	if (diffInSeconds < 3600) {
-		return `${Math.floor(diffInSeconds / 60)}m ago`;
+		return `${String(Math.floor(diffInSeconds / 60))}m ago`;
 	}
 	if (diffInSeconds < 86400) {
-		return `${Math.floor(diffInSeconds / 3600)}h ago`;
+		return `${String(Math.floor(diffInSeconds / 3600))}h ago`;
 	}
 	if (diffInSeconds < 604800) {
-		return `${Math.floor(diffInSeconds / 86400)}d ago`;
+		return `${String(Math.floor(diffInSeconds / 86400))}d ago`;
 	}
 	return date.toLocaleDateString();
 }
@@ -45,23 +48,33 @@ function getRelativeTime(date: Date): string {
 function CopyButton({ value }: { value: string }) {
 	const [copied, setCopied] = useState(false);
 
-	const handleCopy = async (e: React.MouseEvent) => {
+	const handleCopy = (e: React.MouseEvent) => {
 		e.stopPropagation();
-		try {
-			await navigator.clipboard.writeText(value);
-			setCopied(true);
-			setTimeout(() => setCopied(false), 2000);
-		} catch {
-			// Fallback for older browsers
-			const textarea = document.createElement("textarea");
-			textarea.value = value;
-			document.body.appendChild(textarea);
-			textarea.select();
-			document.execCommand("copy");
-			document.body.removeChild(textarea);
-			setCopied(true);
-			setTimeout(() => setCopied(false), 2000);
-		}
+		void navigator.clipboard
+			.writeText(value)
+			.then(() => {
+				setCopied(true);
+				setTimeout(() => {
+					setCopied(false);
+				}, 2000);
+			})
+			.catch(() => {
+				// Fallback for older browsers
+				const textarea = document.createElement("textarea");
+				textarea.value = value;
+				document.body.appendChild(textarea);
+				textarea.select();
+				try {
+					document.execCommand("copy"); // eslint-disable-line @typescript-eslint/no-deprecated
+				} catch {
+					// ignore copy failure
+				}
+				document.body.removeChild(textarea);
+				setCopied(true);
+				setTimeout(() => {
+					setCopied(false);
+				}, 2000);
+			});
 	};
 
 	return (
@@ -95,7 +108,19 @@ export function Time({
 	forceOpen = false,
 }: TimeProps) {
 	const [isHovered, setIsHovered] = useState(false);
+	const [, setTick] = useState(0);
 	const isOpen = forceOpen || isHovered;
+
+	// Refresh the component every second to update relative time
+	useEffect(() => {
+		const interval = setInterval(() => {
+			setTick((t) => t + 1);
+		}, 1000);
+
+		return () => {
+			clearInterval(interval);
+		};
+	}, []);
 
 	if (!timestamp) {
 		return null;
@@ -124,8 +149,12 @@ export function Time({
 	return (
 		<div
 			className={cn("relative inline-block", className)}
-			onMouseEnter={() => setIsHovered(true)}
-			onMouseLeave={() => setIsHovered(false)}
+			onMouseEnter={() => {
+				setIsHovered(true);
+			}}
+			onMouseLeave={() => {
+				setIsHovered(false);
+			}}
 		>
 			<time
 				dateTime={isoString}
@@ -157,9 +186,17 @@ export function Time({
 								</div>
 								<div className="flex items-center gap-1">
 									<span className="font-mono text-gray-700 dark:text-gray-200 break-all leading-tight">
-										{String(rawValue)}
+										{typeof rawValue === "object"
+											? JSON.stringify(rawValue)
+											: String(rawValue as string | number | boolean)}
 									</span>
-									<CopyButton value={String(rawValue)} />
+									<CopyButton
+										value={
+											typeof rawValue === "object"
+												? JSON.stringify(rawValue)
+												: String(rawValue as string | number | boolean)
+										}
+									/>
 								</div>
 							</div>
 						)}

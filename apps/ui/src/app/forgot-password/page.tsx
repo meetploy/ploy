@@ -79,7 +79,9 @@ export default function ForgotPassword() {
 						<Button
 							variant="outline"
 							className="w-full"
-							onClick={() => setIsSubmitted(false)}
+							onClick={() => {
+								setIsSubmitted(false);
+							}}
 						>
 							Try another email
 						</Button>

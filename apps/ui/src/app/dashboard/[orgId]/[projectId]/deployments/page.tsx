@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, GitCommit, Plus, Undo2 } from "lucide-react";
+import { ChevronDown, GitCommit, Plus, RotateCw, Undo2 } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
@@ -9,7 +9,18 @@ import { DeploymentCard } from "@/components/deployment";
 import { useDashboardContext } from "@/lib/dashboard-context";
 import { useApi } from "@/lib/fetch-client";
 
-import { Button, GlassContainer } from "@meetploy/storybook";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+	Button,
+	GlassContainer,
+} from "@meetploy/storybook";
 
 export default function DeploymentsPage() {
 	const { selectedProject } = useDashboardContext();
@@ -26,6 +37,8 @@ export default function DeploymentsPage() {
 	const [rollbackConfirmId, setRollbackConfirmId] = useState<string | null>(
 		null,
 	);
+	const [retryConfirmId, setRetryConfirmId] = useState<string | null>(null);
+	const [retryClearCache, setRetryClearCache] = useState(false);
 	const [selectedBranch, setSelectedBranch] = useState<string>("");
 	const [isCreateDeploymentOpen, setIsCreateDeploymentOpen] = useState(false);
 
@@ -57,7 +70,7 @@ export default function DeploymentsPage() {
 		{
 			params: {
 				query: {
-					projectId: projectId || "",
+					projectId: projectId ?? "",
 					...(selectedBranch && { branch: selectedBranch }),
 					limit: "50",
 				},
@@ -89,9 +102,20 @@ export default function DeploymentsPage() {
 		"/deployments/{deploymentId}/rollback",
 	);
 
-	const handleRetry = async (deploymentId: string, e: React.MouseEvent) => {
+	const handleRetryClick = (deploymentId: string, e: React.MouseEvent) => {
 		e.preventDefault();
 		e.stopPropagation();
+		setRetryClearCache(false);
+		setRetryConfirmId(deploymentId);
+	};
+
+	const handleRetryConfirm = async () => {
+		if (!retryConfirmId) {
+			return;
+		}
+		const deploymentId = retryConfirmId;
+		const clearCache = retryClearCache;
+		setRetryConfirmId(null);
 
 		setRetryingDeployments((prev) => new Set(prev).add(deploymentId));
 
@@ -101,6 +125,9 @@ export default function DeploymentsPage() {
 					path: {
 						deploymentId,
 					},
+				},
+				body: {
+					clearCache,
 				},
 			});
 
@@ -173,8 +200,8 @@ export default function DeploymentsPage() {
 				setIsOpen={setIsCreateDeploymentOpen}
 				projectId={projectId}
 				onDeploymentCreated={() => {
-					refetch();
-					refetchProject();
+					void refetch();
+					void refetchProject();
 				}}
 			/>
 			{rollbackConfirmId && (
@@ -193,7 +220,9 @@ export default function DeploymentsPage() {
 							<Button
 								variant="outline"
 								size="sm"
-								onClick={() => setRollbackConfirmId(null)}
+								onClick={() => {
+									setRollbackConfirmId(null);
+								}}
 								disabled={rollingBackDeployments.has(rollbackConfirmId)}
 							>
 								Cancel
@@ -201,7 +230,7 @@ export default function DeploymentsPage() {
 							<Button
 								variant="destructive"
 								size="sm"
-								onClick={() => handleRollback(rollbackConfirmId)}
+								onClick={() => void handleRollback(rollbackConfirmId)}
 								disabled={rollingBackDeployments.has(rollbackConfirmId)}
 							>
 								<Undo2
@@ -215,6 +244,47 @@ export default function DeploymentsPage() {
 					</GlassContainer>
 				</div>
 			)}
+
+			<AlertDialog
+				open={!!retryConfirmId}
+				onOpenChange={(open) => {
+					if (!open) {
+						setRetryConfirmId(null);
+					}
+				}}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>Confirm Retry</AlertDialogTitle>
+						<AlertDialogDescription>
+							Are you sure you want to retry this deployment?
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<label className="flex items-center gap-2 cursor-pointer select-none text-sm">
+						<input
+							type="checkbox"
+							checked={retryClearCache}
+							onChange={(e) => {
+								setRetryClearCache(e.target.checked);
+							}}
+							className="h-4 w-4 rounded border-border accent-foreground cursor-pointer"
+						/>
+						<span>
+							Clear build cache{" "}
+							<span className="text-muted-foreground">
+								(delete cached node_modules &amp; build artifacts)
+							</span>
+						</span>
+					</label>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction onClick={() => void handleRetryConfirm()}>
+							<RotateCw className="mr-2 h-4 w-4" />
+							Retry
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 
 			{/* Page Header */}
 			<div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -239,7 +309,9 @@ export default function DeploymentsPage() {
 							</button>
 							<select
 								value={selectedBranch}
-								onChange={(e) => setSelectedBranch(e.target.value)}
+								onChange={(e) => {
+									setSelectedBranch(e.target.value);
+								}}
 								className="sr-only"
 							>
 								<option value="">All branches</option>
@@ -251,7 +323,12 @@ export default function DeploymentsPage() {
 							</select>
 						</div>
 					)}
-					<Button size="sm" onClick={() => setIsCreateDeploymentOpen(true)}>
+					<Button
+						size="sm"
+						onClick={() => {
+							setIsCreateDeploymentOpen(true);
+						}}
+					>
 						<Plus className="h-4 w-4 mr-1" />
 						Create Deployment
 					</Button>
@@ -263,7 +340,7 @@ export default function DeploymentsPage() {
 					<GitCommit className="mx-auto h-12 w-12 text-muted-foreground" />
 					<h3 className="mt-4 text-lg font-medium">No deployments yet</h3>
 					<p className="mt-2 text-sm text-muted-foreground">
-						Deploy your documentation by pushing to your connected repository.
+						Deploy your project by pushing to your connected repository.
 					</p>
 				</GlassContainer>
 			) : (
@@ -287,8 +364,10 @@ export default function DeploymentsPage() {
 								isCurrent={isCurrent}
 								canRetry={canRetry}
 								canRollback={canRollback && !isCurrent}
-								onRetry={handleRetry}
-								onRollback={(id) => setRollbackConfirmId(id)}
+								onRetry={handleRetryClick}
+								onRollback={(id) => {
+									setRollbackConfirmId(id);
+								}}
 							/>
 						);
 					})}

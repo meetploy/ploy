@@ -2,6 +2,8 @@
  * Queue handler builder with typed payloads and validation.
  */
 
+import { z } from "zod";
+
 import type {
 	QueueConfig,
 	QueueDefinition,
@@ -14,7 +16,6 @@ import type {
 	ExecutionContext,
 	MessageHandler,
 } from "@meetploy/types";
-import type { z } from "zod";
 
 /**
  * Build a message handler from registered queue handlers.
@@ -44,7 +45,7 @@ export function buildMessageHandler<TEnv, TState>(
 			// eslint-disable-next-line no-console
 			console.error(
 				`Invalid queue payload for ${event.queueName}:`,
-				parseResult.error.flatten(),
+				z.treeifyError(parseResult.error),
 			);
 			throw new Error(
 				`Queue payload validation failed: ${parseResult.error.message}`,
@@ -59,11 +60,13 @@ export function buildMessageHandler<TEnv, TState>(
 				})
 			: ({} as TState);
 
-		// Track control flow
-		let acknowledged = false;
-		let shouldRetry = false;
-		let _retryDelayMs: number | undefined;
-		let deadLetterReason: string | undefined;
+		// Track control flow (using object to allow closure mutation tracking)
+		const flow = {
+			acknowledged: false,
+			shouldRetry: false,
+			retryDelayMs: undefined as number | undefined,
+			deadLetterReason: undefined as string | undefined,
+		};
 
 		const queueCtx: QueueContext<TEnv, TState, unknown> = {
 			message: {
@@ -77,15 +80,15 @@ export function buildMessageHandler<TEnv, TState>(
 			state,
 			ctx,
 			ack: () => {
-				acknowledged = true;
+				flow.acknowledged = true;
 			},
 			retry: (delayMs) => {
-				shouldRetry = true;
-				_retryDelayMs = delayMs;
+				flow.shouldRetry = true;
+				flow.retryDelayMs = delayMs;
 			},
 			deadLetter: (reason) => {
-				deadLetterReason = reason;
-				acknowledged = true;
+				flow.deadLetterReason = reason;
+				flow.acknowledged = true;
 			},
 		};
 
@@ -93,31 +96,33 @@ export function buildMessageHandler<TEnv, TState>(
 			await handler(queueCtx);
 		} catch (error) {
 			// If not explicitly acknowledged, propagate error for retry
-			if (!acknowledged) {
+			if (!flow.acknowledged) {
 				throw error;
 			}
 		}
 
 		// Handle dead-letter
-		if (deadLetterReason !== undefined) {
+		if (flow.deadLetterReason !== undefined) {
 			// eslint-disable-next-line no-console
-			console.error(`Dead-lettering message ${event.id}: ${deadLetterReason}`);
+			console.error(
+				`Dead-lettering message ${event.id}: ${flow.deadLetterReason}`,
+			);
 			// In a real implementation, this would send to a DLQ
 			return;
 		}
 
 		// Handle retry request
-		if (shouldRetry) {
+		if (flow.shouldRetry) {
 			const maxRetries = config.maxRetries ?? 3;
 			if (event.attempt < maxRetries) {
 				// Throw to trigger retry
 				throw new Error(
-					`Retry requested (attempt ${event.attempt}/${maxRetries})`,
+					`Retry requested (attempt ${String(event.attempt)}/${String(maxRetries)})`,
 				);
 			} else {
 				// eslint-disable-next-line no-console
 				console.error(
-					`Max retries (${maxRetries}) exceeded for message ${event.id}`,
+					`Max retries (${String(maxRetries)}) exceeded for message ${event.id}`,
 				);
 			}
 		}

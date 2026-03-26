@@ -81,6 +81,6 @@ export function fillTimeSeriesWithZeros(
 ): { timestamp: string; value: number }[] {
 	return buckets.map((timestamp) => {
 		const existing = data.get(timestamp);
-		return existing || { timestamp, value: 0 };
+		return existing ?? { timestamp, value: 0 };
 	});
 }

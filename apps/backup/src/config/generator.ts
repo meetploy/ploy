@@ -2,10 +2,13 @@ import { stringify } from "yaml";
 
 import type { DatabaseInfo, LitestreamConfig } from "./types.js";
 
-const BACKUP_BUCKET = process.env.S3_BACKUP_BUCKET || "ploy-backups";
+const BACKUP_BUCKET = process.env.S3_BACKUP_BUCKET ?? "ploy-backups";
 const S3_ENDPOINT = process.env.S3_ENDPOINT;
-const S3_REGION = process.env.S3_REGION || "us-east-1";
-const DB_STORAGE_DIR = process.env.DB_STORAGE_DIR || "/tmp/ploy-db-storage";
+const S3_REGION = process.env.S3_REGION ?? "us-east-1";
+const DB_STORAGE_DIR = process.env.DB_STORAGE_DIR;
+if (!DB_STORAGE_DIR) {
+	throw new Error("DB_STORAGE_DIR environment variable is required");
+}
 
 export function generateLitestreamConfig(
 	organizationId: string,
@@ -13,7 +16,7 @@ export function generateLitestreamConfig(
 ): string {
 	const config: LitestreamConfig = {
 		dbs: databases.map((database) => ({
-			path: `${DB_STORAGE_DIR}/databases/${database.id}/default.db`,
+			path: `${DB_STORAGE_DIR!}/databases/${database.id}/default.db`,
 			replicas: [
 				{
 					type: "s3",

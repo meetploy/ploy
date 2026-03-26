@@ -28,8 +28,12 @@ let llmGateway: ReturnType<typeof createLLMGateway> | null = null;
 
 function getLLMGateway() {
 	if (!llmGateway) {
+		const apiKey = process.env.LLM_GATEWAY_API_KEY;
+		if (!apiKey) {
+			throw new Error("LLM_GATEWAY_API_KEY environment variable is not set");
+		}
 		llmGateway = createLLMGateway({
-			apiKey: process.env.LLM_GATEWAY_API_KEY!,
+			apiKey,
 		});
 	}
 	return llmGateway;
@@ -198,7 +202,15 @@ agent.openapi(chatRoute, async (c) => {
 		},
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 	if (!orgIds.includes(organizationId)) {
 		throw new HTTPException(403, {
 			message: "You do not have access to this organization",
@@ -216,7 +228,7 @@ agent.openapi(chatRoute, async (c) => {
 	// Build conversation messages
 	const messages = [
 		...conversationHistory.map((msg) => ({
-			role: msg.role as "user" | "assistant",
+			role: msg.role,
 			content: msg.content,
 		})),
 		{ role: "user" as const, content: message },
@@ -289,7 +301,7 @@ agent.openapi(chatRoute, async (c) => {
 
 		return c.json({
 			response:
-				finalResponse || "I apologize, but I couldn't generate a response.",
+				finalResponse ?? "I apologize, but I couldn't generate a response.",
 			toolCalls: toolCallResults.length > 0 ? toolCallResults : undefined,
 		});
 	} catch (error) {
@@ -341,7 +353,15 @@ agent.openapi(streamChatRoute, async (c) => {
 		},
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 	if (!orgIds.includes(organizationId)) {
 		throw new HTTPException(403, {
 			message: "You do not have access to this organization",
@@ -360,7 +380,7 @@ agent.openapi(streamChatRoute, async (c) => {
 		// Build conversation messages
 		const messages = [
 			...conversationHistory.map((msg) => ({
-				role: msg.role as "user" | "assistant",
+				role: msg.role,
 				content: msg.content,
 			})),
 			{ role: "user" as const, content: message },
@@ -457,7 +477,7 @@ agent.openapi(streamChatRoute, async (c) => {
 				event: "response",
 				data: JSON.stringify({
 					response:
-						finalResponse || "I apologize, but I couldn't generate a response.",
+						finalResponse ?? "I apologize, but I couldn't generate a response.",
 				}),
 			});
 

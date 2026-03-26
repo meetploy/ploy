@@ -1,8 +1,53 @@
+import { basename } from "node:path";
+
 import { watch, type FSWatcher } from "chokidar";
+
+import * as logger from "@/utils/logger.js";
 
 export interface FileWatcher {
 	start: () => void;
 	stop: () => void;
+}
+
+// Directory names that should never be watched.
+// Hidden dirs (starting with .) are handled separately.
+const IGNORED_DIRS = new Set(["node_modules", "dist", "coverage", "build"]);
+
+// File names that should never trigger a rebuild notification.
+const IGNORED_FILES = new Set([
+	"pnpm-lock.yaml",
+	"package-lock.json",
+	"yarn.lock",
+]);
+
+/**
+ * Chokidar v4 `ignored` must be a function, regex, or exact path — not a glob.
+ * This function checks both directory and file ignore rules.
+ */
+function isIgnored(filePath: string): boolean {
+	const name = basename(filePath);
+
+	// Ignore hidden files and directories (starting with .)
+	if (name.startsWith(".")) {
+		return true;
+	}
+
+	// Ignore specific directory names
+	if (IGNORED_DIRS.has(name)) {
+		return true;
+	}
+
+	// Ignore specific file names
+	if (IGNORED_FILES.has(name)) {
+		return true;
+	}
+
+	// Ignore .log files
+	if (name.endsWith(".log")) {
+		return true;
+	}
+
+	return false;
 }
 
 export function createFileWatcher(
@@ -23,17 +68,17 @@ export function createFileWatcher(
 			clearTimeout(debounceTimer);
 		}
 
-		debounceTimer = setTimeout(async () => {
+		debounceTimer = setTimeout(() => {
 			if (isRebuilding) {
 				return;
 			}
 
 			isRebuilding = true;
-			try {
-				await onRebuild();
-			} finally {
-				isRebuilding = false;
-			}
+			onRebuild()
+				.finally(() => {
+					isRebuilding = false;
+				})
+				.catch(() => {});
 		}, 100);
 	}
 
@@ -46,7 +91,14 @@ export function createFileWatcher(
 			watcher = watch(srcDir, {
 				persistent: true,
 				ignoreInitial: true,
-				ignored: ["**/node_modules/**", "**/dist/**", "**/.ploy/**", "**/.*"],
+				ignored: isIgnored,
+			});
+
+			watcher.on("error", (err) => {
+				const error = err as NodeJS.ErrnoException;
+				if (error.code !== "EMFILE") {
+					logger.error(`File watcher error: ${error.message || String(err)}`);
+				}
 			});
 
 			watcher.on("change", (filePath) => {
@@ -75,7 +127,7 @@ export function createFileWatcher(
 			}
 
 			if (watcher) {
-				watcher.close();
+				void watcher.close();
 				watcher = null;
 			}
 		},

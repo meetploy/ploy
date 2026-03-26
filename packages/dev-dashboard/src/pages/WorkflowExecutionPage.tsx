@@ -1,6 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Ban, CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
+import {
+	ArrowLeft,
+	CheckCircle2,
+	Clock,
+	ChevronsDownUp,
+	ChevronsUpDown,
+	Loader2,
+	RefreshCw,
+	XCircle,
+} from "lucide-react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
+
+import { EmptyState, LoadingState, TruncatedId } from "@/components/shared";
+import { ExecutionStatusBadge } from "@/components/status-badges";
+import { fetchWorkflowExecution, type WorkflowStep } from "@/lib/api";
 
 import {
 	Button,
@@ -9,55 +23,77 @@ import {
 	CardDescription,
 	CardHeader,
 	CardTitle,
-	Tag,
+	cn,
+	formatDuration,
+	Time,
 } from "@meetploy/storybook";
-import { fetchWorkflowExecution, type WorkflowStep } from "@/lib/api";
-import { cn } from "@/lib/utils";
 
-function ExecutionStatusBadge({ status }: { status: string }) {
-	switch (status) {
-		case "PENDING":
-			return (
-				<Tag icon={<Clock className="h-3 w-3" />}>Pending</Tag>
-			);
-		case "RUNNING":
-			return (
-				<Tag variant="blue" icon={<Loader2 className="h-3 w-3 animate-spin" />}>
-					Running
-				</Tag>
-			);
-		case "COMPLETED":
-			return (
-				<Tag variant="success" icon={<CheckCircle2 className="h-3 w-3" />}>
-					Completed
-				</Tag>
-			);
-		case "FAILED":
-			return (
-				<Tag variant="error" icon={<XCircle className="h-3 w-3" />}>
-					Failed
-				</Tag>
-			);
-		case "CANCELLED":
-			return (
-				<Tag icon={<Ban className="h-3 w-3" />}>Cancelled</Tag>
-			);
-		default:
-			return <Tag>{status}</Tag>;
-	}
+function hasValue(value: unknown): boolean {
+	return value !== null && value !== undefined;
 }
 
-function formatDuration(ms: number | null): string {
-	if (ms === null) {
-		return "-";
+function getIoSectionIds(
+	execution: {
+		input?: unknown;
+		output?: unknown;
+	} | null,
+	steps: WorkflowStep[],
+): string[] {
+	const ids: string[] = [];
+
+	if (execution && hasValue(execution.input)) {
+		ids.push("execution-input");
 	}
-	if (ms < 1000) {
-		return `${ms}ms`;
+
+	if (execution && hasValue(execution.output)) {
+		ids.push("execution-output");
 	}
-	if (ms < 60000) {
-		return `${(ms / 1000).toFixed(1)}s`;
+
+	for (const step of steps) {
+		if (hasValue(step.input)) {
+			ids.push(`${step.id}-input`);
+		}
+		if (hasValue(step.output)) {
+			ids.push(`${step.id}-output`);
+		}
 	}
-	return `${(ms / 60000).toFixed(1)}m`;
+
+	return ids;
+}
+
+function JsonDetails({
+	id,
+	label,
+	value,
+	isOpen,
+	onToggle,
+}: {
+	id: string;
+	label: string;
+	value: unknown;
+	isOpen: boolean;
+	onToggle: (id: string, isOpen: boolean) => void;
+}) {
+	if (!hasValue(value)) {
+		return null;
+	}
+
+	return (
+		<details
+			className="mt-2"
+			open={isOpen}
+			onToggle={(event) => {
+				onToggle(id, event.currentTarget.open);
+			}}
+		>
+			<summary className="text-xs text-muted-foreground cursor-pointer hover:text-foreground">
+				{label}
+			</summary>
+			<pre className="mt-1 p-2 rounded bg-muted text-xs font-mono overflow-x-auto">
+				{JSON.stringify(value, null, 2)}
+			</pre>
+		</details>
+	);
 }
 
 function StepIcon({ status }: { status: string }) {
@@ -88,17 +124,34 @@ function getStatusColor(status: string): string {
 	}
 }
 
-function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
+function shouldShowAttemptBadge(step: WorkflowStep): boolean {
+	return (
+		step.attempt !== null &&
+		step.attempt !== undefined &&
+		step.maxRetries !== null &&
+		step.maxRetries !== undefined &&
+		(step.attempt > 1 || step.status !== "COMPLETED")
+	);
+}
+
+function StepTimeline({
+	steps,
+	openIoSectionIds,
+	onToggleIoSection,
+}: {
+	steps: WorkflowStep[];
+	openIoSectionIds: Set<string>;
+	onToggleIoSection: (id: string, isOpen: boolean) => void;
+}) {
 	if (steps.length === 0) {
-		return (
-			<div className="text-center py-8 text-muted-foreground">
-				No steps recorded for this execution
-			</div>
-		);
+		return <EmptyState>No steps recorded for this execution</EmptyState>;
 	}
 
 	// Calculate total duration for the progress bar
-	const totalDuration = steps.reduce((acc, step) => acc + (step.durationMs || 0), 0);
+	const totalDuration = steps.reduce(
+		(acc, step) => acc + (step.durationMs || 0),
+		0,
+	);
 
 	return (
 		<div className="space-y-4">
@@ -111,7 +164,9 @@ function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 					</div>
 					<div className="h-3 bg-muted rounded-full overflow-hidden flex">
 						{steps.map((step, index) => {
-							const width = step.durationMs ? (step.durationMs / totalDuration) * 100 : 0;
+							const width = step.durationMs
+								? (step.durationMs / totalDuration) * 100
+								: 0;
 							return (
 								<div
 									key={step.id}
@@ -131,71 +186,126 @@ function StepTimeline({ steps }: { steps: WorkflowStep[] }) {
 
 			{/* Step list */}
 			<div className="relative">
-				{steps.map((step, index) => (
-					<div key={step.id} className="relative pb-6 last:pb-0">
-						{/* Connecting line */}
-						{index < steps.length - 1 && (
-							<div
-								className={cn(
-									"absolute left-[9px] top-6 w-0.5 h-full -ml-px",
-									step.status === "COMPLETED" ? "bg-green-200 dark:bg-green-900" : "bg-muted",
-								)}
-							/>
-						)}
+				{steps.map((step, index) => {
+					const showAttemptBadge = shouldShowAttemptBadge(step);
 
-						<div className="flex gap-4">
-							{/* Icon */}
-							<div className="flex-shrink-0 relative z-10 bg-background">
-								<StepIcon status={step.status} />
-							</div>
+					return (
+						<div key={step.id} className="relative pb-6 last:pb-0">
+							{/* Connecting line */}
+							{index < steps.length - 1 && (
+								<div
+									className={cn(
+										"absolute left-[9px] top-6 w-0.5 h-full -ml-px",
+										step.status === "COMPLETED"
+											? "bg-green-200 dark:bg-green-900"
+											: "bg-muted",
+									)}
+								/>
+							)}
 
-							{/* Content */}
-							<div className="flex-1 min-w-0">
-								<div className="flex items-center justify-between">
-									<div className="flex items-center gap-2">
-										<span className="font-medium">{step.stepName}</span>
-										<span className="text-xs text-muted-foreground">
-											(Step {step.stepIndex + 1})
-										</span>
-									</div>
-									<span className="text-sm font-mono text-muted-foreground">
-										{formatDuration(step.durationMs)}
-									</span>
+							<div className="flex gap-4">
+								{/* Icon */}
+								<div className="flex-shrink-0 relative z-10 bg-background">
+									<StepIcon status={step.status} />
 								</div>
 
-								{/* Error message */}
-								{step.errorMessage && (
-									<div className="mt-2 p-2 rounded bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300 text-sm font-mono">
-										{step.errorMessage}
+								{/* Content */}
+								<div className="flex-1 min-w-0">
+									<div className="flex items-center justify-between">
+										<div className="flex items-center gap-2">
+											<span className="font-medium">{step.stepName}</span>
+											<span className="text-xs text-muted-foreground">
+												(Step {step.stepIndex + 1})
+											</span>
+											{showAttemptBadge && (
+												<span
+													className={cn(
+														"inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded-full font-mono",
+														step.attempt !== null &&
+															step.attempt !== undefined &&
+															step.attempt > 1
+															? step.status === "FAILED"
+																? "bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300"
+																: "bg-yellow-100 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-300"
+															: "bg-muted text-muted-foreground",
+													)}
+												>
+													<RefreshCw className="h-3 w-3" />
+													{step.attempt}/{(step.maxRetries ?? 0) + 1}
+												</span>
+											)}
+										</div>
+										<span className="text-sm font-mono text-muted-foreground">
+											{formatDuration(step.durationMs)}
+										</span>
 									</div>
-								)}
 
-								{/* Output */}
-								{step.output && step.status === "COMPLETED" && (
-									<details className="mt-2">
-										<summary className="text-xs text-muted-foreground cursor-pointer hover:text-foreground">
-											View output
-										</summary>
-										<pre className="mt-1 p-2 rounded bg-muted text-xs font-mono overflow-x-auto">
-											{JSON.stringify(step.output, null, 2)}
-										</pre>
-									</details>
-								)}
+									{/* Error message */}
+									{step.errorMessage && (
+										<div className="mt-2 p-2 rounded bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300 text-sm font-mono">
+											{step.errorMessage}
+										</div>
+									)}
 
-								<div className="mt-1 text-xs text-muted-foreground">
-									{new Date(step.createdAt).toLocaleString()}
+									{step.retryAttempts && step.retryAttempts.length > 0 && (
+										<div className="mt-2 space-y-2">
+											<div className="text-xs font-medium text-muted-foreground">
+												Previous failures
+											</div>
+											{step.retryAttempts.map((retry) => (
+												<div
+													key={`${step.id}-${retry.attempt}`}
+													className="rounded border border-yellow-200 bg-yellow-50 px-3 py-2 dark:border-yellow-900 dark:bg-yellow-950/40"
+												>
+													<div className="mb-1 flex items-center justify-between gap-2 text-xs text-yellow-800 dark:text-yellow-200">
+														<span className="font-medium">
+															Attempt {retry.attempt} failed
+														</span>
+														<span className="font-mono">
+															{formatDuration(retry.durationMs ?? null)}
+														</span>
+													</div>
+													<pre className="whitespace-pre-wrap text-xs font-mono text-yellow-900 dark:text-yellow-100">
+														{retry.errorMessage}
+													</pre>
+												</div>
+											))}
+										</div>
+									)}
+
+									<JsonDetails
+										id={`${step.id}-input`}
+										label="View input"
+										value={step.input}
+										isOpen={openIoSectionIds.has(`${step.id}-input`)}
+										onToggle={onToggleIoSection}
+									/>
+									<JsonDetails
+										id={`${step.id}-output`}
+										label="View output"
+										value={step.output}
+										isOpen={openIoSectionIds.has(`${step.id}-output`)}
+										onToggle={onToggleIoSection}
+									/>
+
+									<div className="mt-1 text-xs text-muted-foreground">
+										<Time timestamp={step.createdAt} />
+									</div>
 								</div>
 							</div>
 						</div>
-					</div>
-				))}
+					);
+				})}
 			</div>
 		</div>
 	);
 }
 
 export function WorkflowExecutionPage() {
-	const { binding, executionId } = useParams<{ binding: string; executionId: string }>();
+	const { binding, executionId } = useParams<{
+		binding: string;
+		executionId: string;
+	}>();
 	const bindingName = binding || "";
 	const execId = executionId || "";
 
@@ -208,26 +318,61 @@ export function WorkflowExecutionPage() {
 
 	const execution = data?.execution;
 	const steps = data?.steps || [];
+	const ioSectionIds = getIoSectionIds(execution ?? null, steps);
+	const [openIoSectionIds, setOpenIoSectionIds] = useState<Set<string>>(
+		() => new Set(),
+	);
+	const allIoExpanded =
+		ioSectionIds.length > 0 &&
+		ioSectionIds.every((id) => openIoSectionIds.has(id));
+
+	function handleToggleIoSection(id: string, isOpen: boolean) {
+		setOpenIoSectionIds((current) => {
+			const next = new Set(current);
+			if (isOpen) {
+				next.add(id);
+			} else {
+				next.delete(id);
+			}
+			return next;
+		});
+	}
+
+	function handleToggleAllIo() {
+		setOpenIoSectionIds(() =>
+			allIoExpanded ? new Set() : new Set(ioSectionIds),
+		);
+	}
 
 	return (
 		<div className="flex flex-col">
 			<div className="flex-1 space-y-4 pt-6">
-				<div className="flex items-center gap-4">
-					<Link to={`/workflows/${bindingName}`}>
-						<Button variant="ghost" size="sm">
-							<ArrowLeft className="mr-2 h-4 w-4" />
-							Back
+				<div className="flex items-start justify-between gap-4">
+					<div className="flex items-center gap-4">
+						<Link to={`/workflows/${bindingName}`}>
+							<Button variant="ghost" size="sm">
+								<ArrowLeft className="mr-2 h-4 w-4" />
+								Back
+							</Button>
+						</Link>
+						<h2 className="text-3xl font-bold tracking-tight">
+							Execution: <TruncatedId id={execId} />
+						</h2>
+					</div>
+					{ioSectionIds.length > 0 && (
+						<Button variant="ghost" size="sm" onClick={handleToggleAllIo}>
+							{allIoExpanded ? (
+								<ChevronsDownUp className="h-4 w-4" />
+							) : (
+								<ChevronsUpDown className="h-4 w-4" />
+							)}
+							{allIoExpanded ? "Collapse All I/O" : "Expand All I/O"}
 						</Button>
-					</Link>
-					<h2 className="text-3xl font-bold tracking-tight">
-						Execution: {execId.slice(0, 8)}...
-					</h2>
+					)}
 				</div>
 
 				{isLoading ? (
-					<div className="flex items-center justify-center py-8">
-						<Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-					</div>
+					<LoadingState />
 				) : execution ? (
 					<>
 						<Card>
@@ -236,9 +381,13 @@ export function WorkflowExecutionPage() {
 									<div>
 										<CardTitle>Execution Details</CardTitle>
 										<CardDescription>
-											{execution.startedAt
-												? `Started ${new Date(execution.startedAt).toLocaleString()}`
-												: "Not started yet"}
+											{execution.startedAt ? (
+												<>
+													Started <Time timestamp={execution.startedAt} />
+												</>
+											) : (
+												"Not started yet"
+											)}
 										</CardDescription>
 									</div>
 									<ExecutionStatusBadge status={execution.status} />
@@ -248,10 +397,14 @@ export function WorkflowExecutionPage() {
 								<div className="grid grid-cols-2 md:grid-cols-4 gap-4">
 									<div>
 										<p className="text-sm text-muted-foreground">Duration</p>
-										<p className="font-mono">{formatDuration(execution.durationMs)}</p>
+										<p className="font-mono">
+											{formatDuration(execution.durationMs)}
+										</p>
 									</div>
 									<div>
-										<p className="text-sm text-muted-foreground">Steps Completed</p>
+										<p className="text-sm text-muted-foreground">
+											Steps Completed
+										</p>
 										<p className="font-mono">
 											{execution.stepsCompleted} / {execution.stepsCount}
 										</p>
@@ -259,14 +412,14 @@ export function WorkflowExecutionPage() {
 									<div>
 										<p className="text-sm text-muted-foreground">Created</p>
 										<p className="font-mono text-sm">
-											{new Date(execution.createdAt).toLocaleString()}
+											<Time timestamp={execution.createdAt} />
 										</p>
 									</div>
 									{execution.completedAt && (
 										<div>
 											<p className="text-sm text-muted-foreground">Completed</p>
 											<p className="font-mono text-sm">
-												{new Date(execution.completedAt).toLocaleString()}
+												<Time timestamp={execution.completedAt} />
 											</p>
 										</div>
 									)}
@@ -276,21 +429,55 @@ export function WorkflowExecutionPage() {
 										{execution.errorMessage}
 									</div>
 								)}
+								<div className="mt-4 grid gap-3 md:grid-cols-2">
+									<div>
+										<p className="text-sm text-muted-foreground">
+											Execution Input
+										</p>
+										<JsonDetails
+											id="execution-input"
+											label="View execution input"
+											value={execution.input}
+											isOpen={openIoSectionIds.has("execution-input")}
+											onToggle={handleToggleIoSection}
+										/>
+									</div>
+									<div>
+										<p className="text-sm text-muted-foreground">
+											Execution Output
+										</p>
+										<JsonDetails
+											id="execution-output"
+											label="View execution output"
+											value={execution.output}
+											isOpen={openIoSectionIds.has("execution-output")}
+											onToggle={handleToggleIoSection}
+										/>
+									</div>
+								</div>
 							</CardContent>
 						</Card>
 
 						<Card>
 							<CardHeader>
-								<CardTitle>Steps</CardTitle>
-								<CardDescription>Workflow step execution timeline</CardDescription>
+								<div>
+									<CardTitle>Steps</CardTitle>
+									<CardDescription>
+										Workflow step execution timeline
+									</CardDescription>
+								</div>
 							</CardHeader>
 							<CardContent>
-								<StepTimeline steps={steps} />
+								<StepTimeline
+									steps={steps}
+									openIoSectionIds={openIoSectionIds}
+									onToggleIoSection={handleToggleIoSection}
+								/>
 							</CardContent>
 						</Card>
 					</>
 				) : (
-					<div className="text-center py-8 text-muted-foreground">Execution not found</div>
+					<EmptyState>Execution not found</EmptyState>
 				)}
 			</div>
 		</div>

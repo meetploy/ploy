@@ -111,7 +111,6 @@ export { Switch } from "./components/ui/switch";
 
 // Tabs
 export { Tabs, TabsList, TabsTrigger, TabsContent } from "./components/ui/tabs";
-export type { TabsVariant } from "./components/ui/tabs";
 
 // Progress
 export { Progress } from "./components/ui/progress";
@@ -212,6 +211,7 @@ export {
 	httpMethodField,
 	buildCommandField,
 	requestUrlField,
+	makeTraceIdField,
 } from "./components/logs-viewer";
 export type {
 	LogsViewerProps,
@@ -223,4 +223,4 @@ export type {
 } from "./components/logs-viewer";
 
 // Utils
-export { cn, formatLogTime } from "./lib/utils";
+export { cn, formatLogTime, formatDuration } from "./lib/utils";

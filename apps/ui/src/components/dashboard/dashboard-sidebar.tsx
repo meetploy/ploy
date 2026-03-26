@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import {
+	Archive,
 	BarChart3,
 	ChevronUp,
 	ComputerIcon,
@@ -9,9 +10,11 @@ import {
 	Database,
 	ExternalLink,
 	FolderKanban,
+	FolderOpen,
 	GitBranchPlus,
 	GitCommit,
 	Globe,
+	KeyRound,
 	LayoutDashboard,
 	ListChecks,
 	MoonIcon,
@@ -56,9 +59,9 @@ import { clearLastUsedProjectCookiesAction } from "@/lib/actions/last-used-proje
 import { useAuth } from "@/lib/auth-client";
 import Logo from "@/lib/icons/Logo";
 import { buildUrlWithParams } from "@/lib/navigation-utils";
-import { cn } from "@/lib/utils";
 
 import {
+	cn,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
@@ -107,6 +110,16 @@ const PROJECT_NAVIGATION = [
 		href: "queues",
 		label: "Queues",
 		icon: ListChecks,
+	},
+	{
+		href: "state",
+		label: "State",
+		icon: Archive,
+	},
+	{
+		href: "file-storage",
+		label: "File Storage",
+		icon: FolderOpen,
 	},
 	{
 		href: "workflows",
@@ -162,9 +175,24 @@ const ORGANIZATION_NAVIGATION = [
 		icon: Database,
 	},
 	{
+		href: "auth",
+		label: "Auth",
+		icon: KeyRound,
+	},
+	{
 		href: "queues",
 		label: "Queues",
 		icon: ListChecks,
+	},
+	{
+		href: "state",
+		label: "State",
+		icon: Archive,
+	},
+	{
+		href: "file-storage",
+		label: "File Storage",
+		icon: FolderOpen,
 	},
 	{
 		href: "workflows",
@@ -434,7 +462,6 @@ function OrganizationSection({
 
 function ToolsResourcesSection({
 	toolsResources,
-	isActive,
 	isMobile,
 	toggleSidebar,
 }: {
@@ -444,7 +471,6 @@ function ToolsResourcesSection({
 		icon: LucideIcon;
 		internal: boolean;
 	}[];
-	isActive: (path: string) => boolean;
 	isMobile: boolean;
 	toggleSidebar: () => void;
 }) {
@@ -781,7 +807,6 @@ export function DashboardSidebar({
 
 				<ToolsResourcesSection
 					toolsResources={toolsResources}
-					isActive={isActive}
 					isMobile={isMobile}
 					toggleSidebar={toggleSidebar}
 				/>
@@ -794,7 +819,7 @@ export function DashboardSidebar({
 							user={user}
 							isMobile={isMobile}
 							toggleSidebar={toggleSidebar}
-							onLogout={logout}
+							onLogout={() => void logout()}
 						/>
 					</SidebarMenuItem>
 				</SidebarMenu>

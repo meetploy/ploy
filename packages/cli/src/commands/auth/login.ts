@@ -129,7 +129,9 @@ async function exchangeCodeForToken(
 
 	if (!response.ok) {
 		const errorBody = await response.text();
-		throw new Error(`Token exchange failed: ${response.status} - ${errorBody}`);
+		throw new Error(
+			`Token exchange failed: ${String(response.status)} - ${errorBody}`,
+		);
 	}
 
 	return (await response.json()) as TokenResponse;
@@ -166,47 +168,50 @@ function createCallbackServer(
 			5 * 60 * 1000,
 		);
 
-		server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
-			const reqUrl = new URL(
-				req.url || "/",
-				`http://${CALLBACK_HOST}:${CALLBACK_PORT}`,
-			);
+		server = createServer((req: IncomingMessage, res: ServerResponse) => {
+			void (async () => {
+				const reqUrl = new URL(
+					req.url ?? "/",
+					`http://${CALLBACK_HOST}:${String(CALLBACK_PORT)}`,
+				);
 
-			if (reqUrl.pathname !== "/callback") {
-				res.writeHead(404);
-				res.end("Not found");
-				return;
-			}
+				if (reqUrl.pathname !== "/callback") {
+					res.writeHead(404);
+					res.end("Not found");
+					return;
+				}
 
-			const code = reqUrl.searchParams.get("code");
-			const state = reqUrl.searchParams.get("state");
-			const error = reqUrl.searchParams.get("error");
-			const errorDescription = reqUrl.searchParams.get("error_description");
+				const code = reqUrl.searchParams.get("code");
+				const state = reqUrl.searchParams.get("state");
+				const error = reqUrl.searchParams.get("error");
+				const errorDescription = reqUrl.searchParams.get("error_description");
 
-			if (error) {
-				clearTimeout(timeout);
-				res.writeHead(400, { "Content-Type": "text/html" });
-				res.end(`
+				if (error) {
+					clearTimeout(timeout);
+					res.writeHead(400, { "Content-Type": "text/html" });
+					res.end(`
 					<!DOCTYPE html>
 					<html>
 						<head><title>Login Failed</title></head>
 						<body style="font-family: system-ui; padding: 40px; text-align: center;">
 							<h1>Login Failed</h1>
 							<p>Error: ${error}</p>
-							<p>${errorDescription || ""}</p>
+							<p>${errorDescription ?? ""}</p>
 							<p>You can close this window.</p>
 						</body>
 					</html>
 				`);
-				server?.close();
-				reject(new Error(`OAuth error: ${error} - ${errorDescription || ""}`));
-				return;
-			}
+					server?.close();
+					reject(
+						new Error(`OAuth error: ${error} - ${errorDescription ?? ""}`),
+					);
+					return;
+				}
 
-			if (!code) {
-				clearTimeout(timeout);
-				res.writeHead(400, { "Content-Type": "text/html" });
-				res.end(`
+				if (!code) {
+					clearTimeout(timeout);
+					res.writeHead(400, { "Content-Type": "text/html" });
+					res.end(`
 					<!DOCTYPE html>
 					<html>
 						<head><title>Login Failed</title></head>
@@ -217,15 +222,15 @@ function createCallbackServer(
 						</body>
 					</html>
 				`);
-				server?.close();
-				reject(new Error("No authorization code received"));
-				return;
-			}
+					server?.close();
+					reject(new Error("No authorization code received"));
+					return;
+				}
 
-			if (state !== expectedState) {
-				clearTimeout(timeout);
-				res.writeHead(400, { "Content-Type": "text/html" });
-				res.end(`
+				if (state !== expectedState) {
+					clearTimeout(timeout);
+					res.writeHead(400, { "Content-Type": "text/html" });
+					res.end(`
 					<!DOCTYPE html>
 					<html>
 						<head><title>Login Failed</title></head>
@@ -236,22 +241,22 @@ function createCallbackServer(
 						</body>
 					</html>
 				`);
-				server?.close();
-				reject(new Error("State mismatch - possible CSRF attack"));
-				return;
-			}
+					server?.close();
+					reject(new Error("State mismatch - possible CSRF attack"));
+					return;
+				}
 
-			try {
-				const redirectUri = `http://${CALLBACK_HOST}:${CALLBACK_PORT}/callback`;
-				const tokenResponse = await exchangeCodeForToken(
-					apiUrl,
-					code,
-					redirectUri,
-				);
+				try {
+					const redirectUri = `http://${CALLBACK_HOST}:${String(CALLBACK_PORT)}/callback`;
+					const tokenResponse = await exchangeCodeForToken(
+						apiUrl,
+						code,
+						redirectUri,
+					);
 
-				clearTimeout(timeout);
-				res.writeHead(200, { "Content-Type": "text/html" });
-				res.end(`
+					clearTimeout(timeout);
+					res.writeHead(200, { "Content-Type": "text/html" });
+					res.end(`
 					<!DOCTYPE html>
 					<html>
 						<head><title>Login Successful</title></head>
@@ -262,12 +267,12 @@ function createCallbackServer(
 						</body>
 					</html>
 				`);
-				server?.close();
-				resolve(tokenResponse);
-			} catch (err) {
-				clearTimeout(timeout);
-				res.writeHead(500, { "Content-Type": "text/html" });
-				res.end(`
+					server?.close();
+					resolve(tokenResponse);
+				} catch (err) {
+					clearTimeout(timeout);
+					res.writeHead(500, { "Content-Type": "text/html" });
+					res.end(`
 					<!DOCTYPE html>
 					<html>
 						<head><title>Login Failed</title></head>
@@ -279,16 +284,17 @@ function createCallbackServer(
 						</body>
 					</html>
 				`);
-				server?.close();
-				reject(err);
-			}
+					server?.close();
+					reject(err instanceof Error ? err : new Error(String(err)));
+				}
+			})();
 		});
 
 		server.on("error", (err: NodeJS.ErrnoException) => {
 			clearTimeout(timeout);
 			if (err.code === "EADDRINUSE") {
 				const portError = new Error(
-					`Port ${CALLBACK_PORT} is already in use. Please close any other process using this port and try again.`,
+					`Port ${String(CALLBACK_PORT)} is already in use. Please close any other process using this port and try again.`,
 				);
 				reject(portError);
 				rejectListening(portError);
@@ -312,9 +318,9 @@ function createCallbackServer(
 export async function loginCommand(
 	options: LoginCommandOptions = {},
 ): Promise<void> {
-	const apiUrl = options.apiUrl || (await getApiUrl());
+	const apiUrl: string = options.apiUrl ?? (await getApiUrl());
 	const state = generateState();
-	const redirectUri = `http://${CALLBACK_HOST}:${CALLBACK_PORT}/callback`;
+	const redirectUri = `http://${CALLBACK_HOST}:${String(CALLBACK_PORT)}/callback`;
 
 	console.log("Starting login flow...");
 	console.log("");
@@ -355,10 +361,12 @@ export async function loginCommand(
 		const tokenResponse = await tokenPromise;
 
 		// Store the token
+
 		await setAuthToken(tokenResponse.access_token, tokenResponse.expires_in);
 
 		console.log("Login successful!");
 		console.log("");
+
 		console.log(`Credentials saved to: ${getConfigFile()}`);
 		console.log("");
 		console.log("You can now use 'ploy api' commands.");

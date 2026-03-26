@@ -11,8 +11,10 @@ import billing from "./billing.js";
 import customDomains from "./custom-domains.js";
 import dbRoutes from "./db.js";
 import { deployments } from "./deployments.js";
+import { devAiRoutes } from "./dev-ai.js";
 import dnsRecords from "./dns-records.js";
 import environmentVariables from "./environment-variables.js";
+import fsRoutes from "./fs.js";
 import { github } from "./github.js";
 import { invitations } from "./invitations.js";
 import { inviteCodes } from "./invite-codes.js";
@@ -22,6 +24,7 @@ import organization from "./organization.js";
 import projects from "./projects.js";
 import queueRoutes from "./queues.js";
 import { repositories } from "./repositories.js";
+import stateRoutes from "./state.js";
 import { user } from "./user.js";
 import workflowRoutes from "./workflows.js";
 
@@ -62,7 +65,8 @@ routes.use("/*", async (c, next) => {
 					image: user.image,
 				});
 				c.set("session", session);
-				return await next();
+				await next();
+				return;
 			}
 		}
 	}
@@ -77,11 +81,13 @@ routes.use("/*", async (c, next) => {
 	c.set("user", session.user);
 	c.set("session", session.session);
 
-	return await next();
+	await next();
+	return undefined;
 });
 
 routes.route("/user", user);
 routes.route("/projects", projects);
+routes.route("/projects", devAiRoutes);
 routes.route("/repositories", repositories);
 routes.route("/deployments", deployments);
 routes.route("/github", github);
@@ -94,8 +100,12 @@ routes.route("/billing", billing);
 routes.route("/projects", dbRoutes);
 routes.route("/projects", queueRoutes);
 routes.route("/projects", workflowRoutes);
+routes.route("/projects", stateRoutes);
+routes.route("/projects", fsRoutes);
 routes.route("/projects", analyticsRoutes);
 routes.route("/orgs", dbRoutes);
+routes.route("/orgs", stateRoutes);
+routes.route("/orgs", fsRoutes);
 routes.route("/orgs", organizationDomains);
 routes.route("/orgs", dnsRecords);
 routes.route("/orgs", backupRoutes);

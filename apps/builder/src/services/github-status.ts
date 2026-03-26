@@ -13,7 +13,9 @@ export function createOctokit(auth: string): Octokit {
 		log: {
 			debug: () => {},
 			info: () => {},
-			warn: (message: string) => logger.warn(message),
+			warn: (message: string) => {
+				logger.warn(message);
+			},
 			error: (message: string) => {
 				if (message.includes("404")) {
 					logger.warn(message);
@@ -94,12 +96,15 @@ export async function updateAggregatedCommitStatus(
 			(d) => d.status === DeploymentStatus.SUCCESS,
 		);
 		const anyFailure = deployments.some(
-			(d) => d.status === DeploymentStatus.FAILURE,
+			(d) =>
+				d.status === DeploymentStatus.FAILURE ||
+				d.status === DeploymentStatus.TIMEOUT,
 		);
 		const allCompleted = deployments.every(
 			(d) =>
 				d.status === DeploymentStatus.SUCCESS ||
-				d.status === DeploymentStatus.FAILURE,
+				d.status === DeploymentStatus.FAILURE ||
+				d.status === DeploymentStatus.TIMEOUT,
 		);
 
 		let state: "pending" | "success" | "failure";
@@ -110,28 +115,31 @@ export async function updateAggregatedCommitStatus(
 			description =
 				deployments.length === 1
 					? "Project deployed successfully"
-					: `All ${deployments.length} projects deployed successfully`;
+					: `All ${String(deployments.length)} projects deployed successfully`;
 		} else if (anyFailure && allCompleted) {
 			state = "failure";
 			const failedCount = deployments.filter(
-				(d) => d.status === DeploymentStatus.FAILURE,
+				(d) =>
+					d.status === DeploymentStatus.FAILURE ||
+					d.status === DeploymentStatus.TIMEOUT,
 			).length;
 			description =
 				deployments.length === 1
 					? "Deployment failed"
-					: `${failedCount} of ${deployments.length} deployments failed`;
+					: `${String(failedCount)} of ${String(deployments.length)} deployments failed`;
 		} else {
 			// Still pending - some deployments are in progress
 			state = "pending";
 			const completedCount = deployments.filter(
 				(d) =>
 					d.status === DeploymentStatus.SUCCESS ||
-					d.status === DeploymentStatus.FAILURE,
+					d.status === DeploymentStatus.FAILURE ||
+					d.status === DeploymentStatus.TIMEOUT,
 			).length;
 			description =
 				deployments.length === 1
-					? "Building documentation..."
-					: `Deploying ${deployments.length} project(s)... (${completedCount}/${deployments.length} complete)`;
+					? "Building..."
+					: `Deploying ${String(deployments.length)} project(s)... (${String(completedCount)}/${String(deployments.length)} complete)`;
 		}
 
 		// Construct the target URL for the commit check
@@ -143,13 +151,17 @@ export async function updateAggregatedCommitStatus(
 
 		if (deploymentsWithProjects.length === 1) {
 			// Single deployment: link directly to the deployment detail page
-			const deployment = deploymentsWithProjects[0]!;
-			const project = deployment.project!;
-			targetUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deployment.id}`;
+			const deployment = deploymentsWithProjects[0];
+			const project = deployment.project;
+			if (project) {
+				targetUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${deployment.id}`;
+			}
 		} else if (deploymentsWithProjects.length > 1) {
 			// Multiple deployments: link to org deployments page with commit filter
-			const firstProject = deploymentsWithProjects[0]!.project!;
-			targetUrl = `${uiUrl}/dashboard/${firstProject.organizationId}/deployments?commitSha=${commitSha}&branch=${encodeURIComponent(branch)}`;
+			const firstProject = deploymentsWithProjects[0].project;
+			if (firstProject) {
+				targetUrl = `${uiUrl}/dashboard/${firstProject.organizationId}/deployments?commitSha=${commitSha}&branch=${encodeURIComponent(branch)}`;
+			}
 		}
 
 		await createCommitStatus(
@@ -234,7 +246,7 @@ export async function updateConsolidatedPrCommentForCommit(
 		}
 
 		// Build project deployment info array
-		const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+		const customDomainSuffix = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 		const shortCommitSha = commitSha.substring(0, 7);
 		const uiUrl = getUiUrl(logger);
 
@@ -242,7 +254,7 @@ export async function updateConsolidatedPrCommentForCommit(
 			.filter((d) => d.project && d.project.deploymentUrl) // Only include projects with deployment URLs
 			.map((d) => {
 				// TypeScript now knows project is not null due to filter above
-				const project = d.project!;
+				const project = d.project!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
 				const branchPreviewUrl = `${project.deploymentUrl}---${d.sanitizedBranch}.${customDomainSuffix}`;
 				const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
 				const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${d.id}`;
@@ -399,7 +411,7 @@ export async function getDeploymentEnvironmentUrl(
 	defaultBranch: string,
 	baseDeploymentUrl: string,
 ): Promise<string> {
-	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+	const customDomainSuffix = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 	const isProduction = branch === defaultBranch;
 
 	if (isProduction) {

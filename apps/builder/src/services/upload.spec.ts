@@ -18,9 +18,9 @@ describe("upload service", () => {
 
 	beforeEach(async () => {
 		// Create a temporary directory for test files
-		testDir = join(tmpdir(), `upload-test-${Date.now()}`);
-		testRepositoryId = `test-repo-${Date.now()}`;
-		testDeploymentId = `test-deployment-${Date.now()}`;
+		testDir = join(tmpdir(), `upload-test-${String(Date.now())}`);
+		testRepositoryId = `test-repo-${String(Date.now())}`;
+		testDeploymentId = `test-deployment-${String(Date.now())}`;
 		await mkdir(testDir, { recursive: true });
 	});
 
