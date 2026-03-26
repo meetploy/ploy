@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import type { WrappedDatabase } from "@/utils/sqlite.js";
 import * as logger from "@/utils/logger.js";
+
+import type { WrappedDatabase } from "@/utils/sqlite.js";
 import type { Context } from "hono";
 
 export interface WorkflowExecution {

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import initSqlJs from "sql.js";
+
 import { ensureDataDir } from "./paths.js";
 
 import type {
@@ -18,7 +19,7 @@ function getSqlJs(): Promise<SqlJsStatic> {
 	if (!sqlJsPromise) {
 		sqlJsPromise = initSqlJs();
 	}
-	return sqlJsPromise!;
+	return sqlJsPromise;
 }
 
 // --- Compatibility wrapper ---
