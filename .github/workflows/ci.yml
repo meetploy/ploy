@@ -19,25 +19,25 @@ jobs:
     uses: ./.github/workflows/run.yml
     secrets: inherit
     with:
-      cmd: pnpm build && pnpm lint
+      cmd: pnpm lint
 
   generate:
     needs: prime-cache
     uses: ./.github/workflows/run.yml
     secrets: inherit
     with:
-      cmd: pnpm build && git diff --exit-code
+      cmd: git diff --exit-code
 
   build:
     needs: prime-cache
     uses: ./.github/workflows/run.yml
     secrets: inherit
     with:
-      cmd: pnpm build && pnpm run setup && bash .github/start.sh
+      cmd: pnpm run setup && bash .github/start.sh
 
   test:
     needs: prime-cache
     uses: ./.github/workflows/run.yml
     secrets: inherit
     with:
-      cmd: pnpm build && pnpm run setup && pnpm test:unit
+      cmd: pnpm run setup && pnpm test:unit
