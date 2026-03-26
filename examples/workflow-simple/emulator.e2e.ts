@@ -10,6 +10,44 @@ const EMULATOR_URL = `http://localhost:${EMULATOR_PORT}`;
 describe("workflow-simple emulator", () => {
 	let emulatorProcess: ChildProcess | null = null;
 
+	async function waitForExecutionStatus(
+		pathname: string,
+		executionId: string,
+		timeoutMs = 10000,
+	): Promise<{
+		id: string;
+		status: string;
+		error?: string;
+		result?: unknown;
+	}> {
+		const startTime = Date.now();
+		while (Date.now() - startTime < timeoutMs) {
+			await new Promise((resolve) => setTimeout(resolve, 500));
+
+			const statusResponse = await fetch(
+				`${EMULATOR_URL}${pathname}/${executionId}`,
+			);
+			const execution = (await statusResponse.json()) as {
+				id: string;
+				status: string;
+				error?: string;
+				result?: unknown;
+			};
+
+			if (
+				execution.status === "completed" ||
+				execution.status === "failed" ||
+				execution.status === "cancelled"
+			) {
+				return execution;
+			}
+		}
+
+		throw new Error(
+			`Workflow ${executionId} did not finish within ${String(timeoutMs)}ms`,
+		);
+	}
+
 	async function startEmulator(): Promise<void> {
 		return new Promise((resolve, reject) => {
 			const projectDir = import.meta.dirname;
@@ -109,18 +147,64 @@ describe("workflow-simple emulator", () => {
 		const text = await response.text();
 		expect(text).toContain("Workflow Simple Example");
 		expect(text).toContain("/trigger");
+		expect(text).toContain("/trigger-failing");
 		expect(text).toContain("/status");
+		expect(text).toContain("/status-failing");
 		expect(text).toContain("/cancel");
+		expect(text).toContain("/cancel-failing");
 	});
 
 	test("triggers a workflow and returns execution ID", async () => {
 		const response = await fetch(`${EMULATOR_URL}/trigger`);
 		expect(response.status).toBe(200);
 
-		const data = (await response.json()) as { executionId: string };
+		const data = (await response.json()) as {
+			executionId: string;
+			input: {
+				orderId: string;
+				customerId: string;
+				amount: number;
+				priority: string;
+			};
+			note: string;
+		};
 		expect(data.executionId).toBeDefined();
 		expect(typeof data.executionId).toBe("string");
 		expect(data.executionId.length).toBeGreaterThan(0);
+		expect(data.input).toMatchObject({
+			orderId: expect.stringMatching(/^order-/),
+			customerId: "cust_demo_42",
+			amount: 99.99,
+			priority: "expedited",
+		});
+		expect(data.note).toContain("per-step input/output snapshots");
+	});
+
+	test("triggers a failing workflow and returns execution ID", async () => {
+		const response = await fetch(`${EMULATOR_URL}/trigger-failing`);
+		expect(response.status).toBe(200);
+
+		const data = (await response.json()) as {
+			executionId: string;
+			input: {
+				orderId: string;
+				customerId: string;
+				amount: number;
+				priority: string;
+			};
+			note: string;
+		};
+		expect(data.executionId).toBeDefined();
+		expect(typeof data.executionId).toBe("string");
+		expect(data.executionId.length).toBeGreaterThan(0);
+		expect(data.input).toMatchObject({
+			orderId: expect.stringMatching(/^failed-order-/),
+			customerId: "cust_demo_42",
+			amount: 99.99,
+			priority: "overnight",
+		});
+		expect(data.note).toContain("always fails");
+		expect(data.note).toContain("workflow UI");
 	});
 
 	test("gets workflow execution status", async () => {
@@ -189,14 +273,42 @@ describe("workflow-simple emulator", () => {
 		// The workflow should return orderId, paymentId, and trackingNumber
 		const result = execution!.result as {
 			orderId: string;
+			customerId: string;
+			invoiceId: string;
 			paymentId: string;
 			trackingNumber: string;
+			carrier: string;
 		};
-		expect(result.orderId).toBe("test-123");
+		expect(result.orderId).toMatch(/^order-/);
+		expect(result.customerId).toBe("cust_demo_42");
+		expect(result.invoiceId).toMatch(/^inv_/);
 		expect(result.paymentId).toBeDefined();
 		expect(result.paymentId).toMatch(/^pay_/);
 		expect(result.trackingNumber).toBeDefined();
 		expect(result.trackingNumber).toMatch(/^TRACK_/);
+		expect(result.carrier).toBe("UPS");
+	});
+
+	test("failing workflow exhausts retries and stays failed", async () => {
+		const triggerResponse = await fetch(`${EMULATOR_URL}/trigger-failing`);
+		const { executionId, input } = (await triggerResponse.json()) as {
+			executionId: string;
+			input: {
+				orderId: string;
+			};
+		};
+
+		const execution = await waitForExecutionStatus(
+			"/status-failing",
+			executionId,
+			15000,
+		);
+
+		expect(execution.id).toBe(executionId);
+		expect(execution.status).toBe("failed");
+		expect(execution.error).toBe(
+			`Card processor rejected charge for ${input.orderId}: gateway permanently unavailable`,
+		);
 	});
 
 	test("can cancel a running workflow", async () => {

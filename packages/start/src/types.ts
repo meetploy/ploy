@@ -252,6 +252,7 @@ export interface EnhancedWorkflowStep {
 		opts?: {
 			retries?: number;
 			timeout?: number;
+			input?: unknown;
 		},
 	) => Promise<T>;
 

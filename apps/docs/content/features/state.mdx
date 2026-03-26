@@ -1,6 +1,6 @@
 ---
 title: State
-description: Add durable key-value storage to your workers with simple get/set/delete operations.
+description: Add durable key-value storage to your workers with a Cloudflare KV-compatible API.
 icon: Database
 ---
 
@@ -8,7 +8,10 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # State
 
-Ploy State provides a durable key-value store backed by SQLite. Unlike cache, state has no expiry -- data persists until you explicitly delete it. This makes it ideal for user preferences, feature flags, counters, and any data that should survive restarts.
+Ploy State provides a durable key-value store backed by SQLite. The binding type
+is still `StateBinding`, but it now implements the Cloudflare `KVNamespace` API
+so existing Workers code can keep using `get`, `put`, `delete`,
+`getWithMetadata`, and `list` with the same binding names as before.
 
 ## Configuration
 
@@ -34,6 +37,9 @@ export interface Env {
 }
 ```
 
+`StateBinding` is a KV superset: it supports the Cloudflare KV API plus
+Ploy-specific `set()` and atomic JSON `update()`.
+
 ## Basic Example
 
 ```typescript title="src/index.ts"
@@ -41,14 +47,23 @@ export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 
-		if (url.pathname === "/set") {
-			await env.STATE.set("greeting", "hello world");
+		if (url.pathname === "/put") {
+			await env.STATE.put("greeting", JSON.stringify({ message: "hello" }), {
+				metadata: { source: "example" },
+			});
 			return Response.json({ success: true });
 		}
 
 		if (url.pathname === "/get") {
-			const value = await env.STATE.get("greeting");
+			const value = await env.STATE.get("greeting", "json");
 			return Response.json({ value });
+		}
+
+		if (url.pathname === "/get-with-metadata") {
+			const result = await env.STATE.getWithMetadata("greeting", {
+				type: "json",
+			});
+			return Response.json(result);
 		}
 
 		if (url.pathname === "/delete") {
@@ -72,9 +87,50 @@ const value = await env.STATE.get("my-key");
 // value is string | null
 ```
 
+Cloudflare-style typed reads are also supported:
+
+```typescript
+const settings = await env.STATE.get("settings", {
+	type: "json",
+	cacheTtl: 60,
+});
+const blob = await env.STATE.get("avatar", "arrayBuffer");
+```
+
+### get(keys) - Bulk Get
+
+Pass an array of keys to receive a `Map`, just like Cloudflare KV.
+
+```typescript
+const values = await env.STATE.get(["user:1", "user:2"], { type: "json" });
+const user1 = values.get("user:1");
+```
+
+### getWithMetadata(key) - Get Value and Metadata
+
+```typescript
+const result = await env.STATE.getWithMetadata("settings", { type: "json" });
+
+console.log(result.value);
+console.log(result.metadata);
+```
+
+### put(key, value) - Store a Value
+
+`put()` matches the Cloudflare KV write API. It supports strings, JSON blobs,
+`ArrayBuffer`, typed arrays, and `ReadableStream`, plus metadata and expiration.
+
+```typescript
+await env.STATE.put("username", "alice", {
+	expirationTtl: 3600,
+	metadata: { updatedBy: "admin" },
+});
+```
+
 ### set(key, value) - Set a Value
 
-Stores a string value. Overwrites any existing value for the same key. Data persists until explicitly deleted.
+`set()` remains available for existing Ploy code. It is equivalent to storing a
+plain string value without KV options.
 
 ```typescript
 await env.STATE.set("username", "alice");
@@ -86,6 +142,17 @@ Removes a key from the state store.
 
 ```typescript
 await env.STATE.delete("username");
+```
+
+### list() - List Keys
+
+List keys with Cloudflare-compatible `prefix`, `limit`, and `cursor` options.
+
+```typescript
+const page = await env.STATE.list({ prefix: "user:", limit: 100 });
+
+console.log(page.keys);
+console.log(page.cursor);
 ```
 
 ### update(key, update) - Atomic JSON Updates
@@ -111,9 +178,9 @@ Five operators are supported:
 Fields use dot notation for nested paths: `"nested.field"`, `"array.0"`.
 
 <Callout type="info">
-	All state values are strings. Use `JSON.stringify()` and `JSON.parse()` to
-	store structured data, or use `update()` for atomic partial updates to JSON
-	values.
+	Use `put()` when you want Cloudflare KV compatibility, metadata, expiration,
+	or binary payloads. Use `update()` when you want atomic partial updates to a
+	JSON document without a read-modify-write cycle.
 </Callout>
 
 ## Common Patterns
@@ -121,13 +188,12 @@ Fields use dot notation for nested paths: `"nested.field"`, `"array.0"`.
 ### Storing JSON Data
 
 ```typescript
-// Set
-const user = { name: "Alice", role: "admin" };
-await env.STATE.set("user:123", JSON.stringify(user));
+await env.STATE.put(
+	"user:123",
+	JSON.stringify({ name: "Alice", role: "admin" }),
+);
 
-// Get
-const raw = await env.STATE.get("user:123");
-const user = raw ? JSON.parse(raw) : null;
+const user = await env.STATE.get("user:123", "json");
 ```
 
 ### Feature Flags
@@ -142,7 +208,7 @@ async function isFeatureEnabled(
 }
 
 // Enable a feature
-await env.STATE.set("feature:dark-mode", "true");
+await env.STATE.put("feature:dark-mode", "true");
 
 // Check the feature
 const enabled = await isFeatureEnabled(env, "dark-mode");
@@ -170,7 +236,7 @@ async function setUserPreferences(
 	userId: string,
 	prefs: Record<string, string>,
 ) {
-	await env.STATE.set(`prefs:${userId}`, JSON.stringify(prefs));
+	await env.STATE.put(`prefs:${userId}`, JSON.stringify(prefs));
 }
 ```
 
@@ -184,7 +250,7 @@ const raw = await env.STATE.get("user:123");
 const user = JSON.parse(raw!);
 user.lastSeen = Date.now();
 user.visits += 1;
-await env.STATE.set("user:123", JSON.stringify(user));
+await env.STATE.put("user:123", JSON.stringify(user));
 
 // Do this (atomic update):
 await env.STATE.update("user:123", {
@@ -235,14 +301,13 @@ state:
 
 ```typescript
 // General state
-await env.STATE.set("config", value);
+await env.STATE.put("config", value);
 
 // User-specific state
-await env.USER_STATE.set("user:abc", userData);
+await env.USER_STATE.put("user:abc", userData);
 ```
 
 ## Next Steps
 
-- [Cache](/features/cache) - Add temporary key-value caching with TTL
 - [Databases](/features/db) - Add persistent SQLite databases
 - [Workers](/features/workers) - Learn about Ploy workers

@@ -1,6 +1,5 @@
 import { HTTPException } from "hono/http-exception";
 
-import { getSWRCache } from "@meetploy/cache";
 import {
 	db,
 	DeploymentStatus,
@@ -9,7 +8,11 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { constructPloyUrls, substituteEnvVars } from "@meetploy/shared";
+import {
+	constructPloyUrls,
+	MemorySWRCache,
+	substituteEnvVars,
+} from "@meetploy/shared";
 
 interface DatabaseBinding {
 	bindingName: string;
@@ -26,12 +29,6 @@ interface WorkflowBinding {
 	bindingName: string;
 	workflowId: string;
 	workflowName: string;
-}
-
-interface CacheBinding {
-	bindingName: string;
-	cacheId: string;
-	cacheName: string;
 }
 
 interface StateBinding {
@@ -67,14 +64,32 @@ interface ResolvedResult {
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
-	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	fsBindings?: FsBinding[];
 	workflowBindings?: WorkflowBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
+	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
+
+interface ResolvedTarget {
+	project: {
+		id: string;
+		kind: "static" | "dynamic";
+		organizationId: string;
+		deploymentUrl: string;
+		ployYamlEnv: Record<string, string> | null;
+		ai: boolean | null;
+		logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
+	};
+	deploymentId: string;
+	customDomainId?: string;
+	customDomain?: string;
+	logContext: Record<string, unknown>;
+}
+
+const deploymentResolverCache = new MemorySWRCache<ResolvedResult>();
 
 /**
  * Fetch all project bindings and env vars using a single drizzle findFirst
@@ -88,7 +103,6 @@ async function getProjectWithBindings(projectId: string) {
 			databaseBindings: true,
 			queueBindings: { with: { queue: true } },
 			workflowBindings: { with: { workflow: true } },
-			cacheBindings: { with: { cache: true } },
 			stateBindings: { with: { state: true } },
 			fileStorageBindings: { with: { fileStorage: true } },
 			timerBindings: { with: { timer: true } },
@@ -168,6 +182,7 @@ async function resolveProjectBindings(
 		deploymentUrl: string;
 		ployYamlEnv: Record<string, string> | null;
 		ai: boolean | null;
+		logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
 	},
 	deploymentId: string,
 	opts: {
@@ -209,13 +224,6 @@ async function resolveProjectBindings(
 		bindingName: b.bindingName,
 		workflowId: b.workflowId,
 		workflowName: b.workflow?.name ?? "",
-	}));
-	const cacheBindings: CacheBinding[] = (
-		projectWithBindings?.cacheBindings ?? []
-	).map((b) => ({
-		bindingName: b.bindingName,
-		cacheId: b.cacheId,
-		cacheName: b.cache?.name ?? "",
 	}));
 	const stateBindings: StateBinding[] = (
 		projectWithBindings?.stateBindings ?? []
@@ -265,7 +273,6 @@ async function resolveProjectBindings(
 			db: databaseBindings.length,
 			queue: queueBindings.length,
 			workflow: workflowBindings.length,
-			cache: cacheBindings.length,
 			state: stateBindings.length,
 			fs: fsBindings.length,
 			timer: timerBindings.length,
@@ -284,7 +291,6 @@ async function resolveProjectBindings(
 		databaseBindings:
 			databaseBindings.length > 0 ? databaseBindings : undefined,
 		queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
-		cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
 		stateBindings: stateBindings.length > 0 ? stateBindings : undefined,
 		fsBindings: fsBindings.length > 0 ? fsBindings : undefined,
 		workflowBindings:
@@ -292,12 +298,13 @@ async function resolveProjectBindings(
 		timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
 		authBinding: authBinding ?? undefined,
 		ai: project.ai ?? undefined,
+		logLevel: project.logLevel ?? undefined,
 	};
 }
 
 async function resolveViaOrganizationDomain(
 	url: string,
-): Promise<ResolvedResult | null> {
+): Promise<ResolvedTarget | null> {
 	// Parse the hostname to find the org domain and subdomain
 	const parts = url.toLowerCase().split(".");
 
@@ -372,7 +379,9 @@ async function resolveViaOrganizationDomain(
 			});
 		}
 
-		return await resolveProjectBindings(project, deploymentId, {
+		return {
+			project,
+			deploymentId,
 			customDomain: url,
 			logContext: {
 				via: "organization domain",
@@ -380,13 +389,15 @@ async function resolveViaOrganizationDomain(
 				orgDomain: testApex,
 				subdomain,
 			},
-		});
+		};
 	}
 
 	return null;
 }
 
-async function resolveDeploymentUncached(url: string): Promise<ResolvedResult> {
+async function resolveDeploymentTargetUncached(
+	url: string,
+): Promise<ResolvedTarget> {
 	// First, try to resolve via organization domain DNS records (for Ploy-managed DNS)
 	const orgDomainResult = await resolveViaOrganizationDomain(url);
 	if (orgDomainResult) {
@@ -443,11 +454,13 @@ async function resolveDeploymentUncached(url: string): Promise<ResolvedResult> {
 			});
 		}
 
-		return await resolveProjectBindings(project, project.latestDeploymentId, {
+		return {
+			project,
+			deploymentId: project.latestDeploymentId,
 			customDomainId: customDomainRecord.id,
 			customDomain: customDomainRecord.domain,
 			logContext: { via: "custom domain", domain: url },
-		});
+		};
 	}
 
 	// Strip custom domain suffix if present
@@ -498,10 +511,12 @@ async function resolveDeploymentUncached(url: string): Promise<ResolvedResult> {
 			},
 		});
 
-		return await resolveProjectBindings(project, deployment.id, {
+		return {
+			project,
+			deploymentId: deployment.id,
 			customDomain: branchCustomDomain?.domain,
 			logContext: { via: "branch URL" },
-		});
+		};
 	} else if (url.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
 		const deployment = await db.query.deployment.findFirst({
@@ -532,10 +547,12 @@ async function resolveDeploymentUncached(url: string): Promise<ResolvedResult> {
 			},
 		});
 
-		return await resolveProjectBindings(project, deployment.id, {
+		return {
+			project,
+			deploymentId: deployment.id,
 			customDomain: shaCustomDomain?.domain,
 			logContext: { via: "SHA URL" },
-		});
+		};
 	} else {
 		// exact format; production deployment - use latestDeploymentId
 		const project = await db.query.project.findFirst({
@@ -573,10 +590,12 @@ async function resolveDeploymentUncached(url: string): Promise<ResolvedResult> {
 			},
 		});
 
-		return await resolveProjectBindings(project, project.latestDeploymentId, {
+		return {
+			project,
+			deploymentId: project.latestDeploymentId,
 			customDomain: prodCustomDomain?.domain,
 			logContext: { via: "production URL", hostname: url },
-		});
+		};
 	}
 }
 
@@ -591,7 +610,12 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 
 	// Disable caching in E2E tests to ensure fresh data
 	if (process.env.E2E_TEST === "true") {
-		return await resolveDeploymentUncached(url);
+		const target = await resolveDeploymentTargetUncached(url);
+		return await resolveProjectBindings(target.project, target.deploymentId, {
+			customDomainId: target.customDomainId,
+			customDomain: target.customDomain,
+			logContext: target.logContext,
+		});
 	}
 
 	// Cache durations are configurable via environment variables
@@ -601,13 +625,21 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 	const staleSeconds = process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS
 		? Number(process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS)
 		: 20;
+	const target = await resolveDeploymentTargetUncached(url);
+	const cacheKey = `deployment-resolver:${url.toLowerCase()}:${target.deploymentId}`;
 
-	return await getSWRCache(
-		`deployment-resolver:${url.toLowerCase()}`,
-		() => resolveDeploymentUncached(url),
+	return await deploymentResolverCache.get(
+		cacheKey,
+		async () => {
+			return await resolveProjectBindings(target.project, target.deploymentId, {
+				customDomainId: target.customDomainId,
+				customDomain: target.customDomain,
+				logContext: target.logContext,
+			});
+		},
 		{
-			freshSeconds,
-			staleSeconds,
+			freshMs: freshSeconds * 1000,
+			staleMs: staleSeconds * 1000,
 		},
 	);
 }

@@ -262,6 +262,7 @@ const liveLogSchema = z.object({
 	message: z.string(),
 	timestamp: z.string(),
 	traceId: z.string().nullable().optional(),
+	metadata: z.unknown().nullable().optional(),
 });
 
 const getLiveLogsRoute = createRoute({
@@ -911,6 +912,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 			message: formatUnifiedLogMessage(log.message),
 			timestamp: log.timestamp.toISOString(),
 			traceId: log.traceId,
+			metadata: log.metadata,
 		})),
 		total: Number(countResult?.count ?? 0),
 		limit,

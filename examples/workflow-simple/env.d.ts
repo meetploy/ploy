@@ -4,12 +4,14 @@
 declare module "@meetploy/nextjs" {
 	interface PloyEnv {
 		ORDER_FLOW: WorkflowBinding;
+		FAILING_FLOW: WorkflowBinding;
 	}
 }
 
 declare global {
 	interface PloyEnv {
 		ORDER_FLOW: WorkflowBinding;
+		FAILING_FLOW: WorkflowBinding;
 	}
 }
 

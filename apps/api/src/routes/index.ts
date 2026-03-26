@@ -11,6 +11,7 @@ import billing from "./billing.js";
 import customDomains from "./custom-domains.js";
 import dbRoutes from "./db.js";
 import { deployments } from "./deployments.js";
+import { devAiRoutes } from "./dev-ai.js";
 import dnsRecords from "./dns-records.js";
 import environmentVariables from "./environment-variables.js";
 import fsRoutes from "./fs.js";
@@ -86,6 +87,7 @@ routes.use("/*", async (c, next) => {
 
 routes.route("/user", user);
 routes.route("/projects", projects);
+routes.route("/projects", devAiRoutes);
 routes.route("/repositories", repositories);
 routes.route("/deployments", deployments);
 routes.route("/github", github);

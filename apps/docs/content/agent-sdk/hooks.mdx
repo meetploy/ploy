@@ -40,6 +40,57 @@ hooks: {
 
 ## Available Hooks
 
+### onRunPartial
+
+Fires during streamed generation when `streaming.enabled` is `true`.
+
+```typescript
+onRunPartial?: (ctx: HookContext, partial: RunPartial) => Promise<void>
+```
+
+`RunPartial` contains:
+
+```typescript
+interface RunPartial {
+	key: string;
+	text: string;
+	delta: string;
+	step: number;
+	isFinal: boolean;
+}
+```
+
+- `key` is stable for the current assistant turn, so you can update one draft message in place
+- `text` is the full accumulated partial text emitted so far
+- `delta` is the newest chunk for this emission
+- `step` is the current AI loop iteration
+- `isFinal` is `true` only when the SDK forces a last flush of buffered text before normal completion handling continues
+
+Example:
+
+```typescript
+hooks: {
+	async onRunPartial(ctx, partial) {
+		await ctx.state.setJSON(`stream:${ctx.chatId}`, {
+			key: partial.key,
+			text: partial.text,
+			lastDelta: partial.delta,
+			step: partial.step,
+			done: partial.isFinal,
+		});
+	},
+	async onRunComplete(ctx) {
+		await ctx.state.delete(`stream:${ctx.chatId}`);
+	},
+}
+```
+
+If you bridge partials into your own transport, treat `text` as the source of truth and use `key` as the message identity. `delta` is useful for logging or append-only transports, but `text` is the safer field for rendering.
+
+Use this hook as the primary way to observe streamed output today. The durable workflow does not hold onto the runtime `Messenger` instance passed to `handleMessage()`.
+
+`onRunPartial` is best-effort. If the hook throws, the SDK logs a warning and continues the run instead of failing the assistant response.
+
 ### onMemorySet
 
 Fires when the agent stores a memory entry.

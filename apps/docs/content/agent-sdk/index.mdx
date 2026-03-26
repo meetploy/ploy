@@ -32,16 +32,10 @@ Configure your `ploy.yaml`:
 
 ```yaml title="ploy.yaml"
 kind: worker
-ai: true
-state:
-  STATE: default
-fs:
-  FILES: default
-workflow:
-  AGENT_WORKFLOW: agent_run
-timer:
-  SCHEDULER: default
+agentSDK: true
 ```
+
+The `agentSDK: true` flag automatically sets up all required bindings (`ai`, `state`, `fs`, `workflow`, `timer`) with the correct names and defaults. No manual binding configuration needed.
 
 Create your agent:
 

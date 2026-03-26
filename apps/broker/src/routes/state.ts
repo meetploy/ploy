@@ -40,6 +40,109 @@ interface StateUpdateRequest {
 	update: UpdateDoc;
 }
 
+type StateRequest =
+	| StateGetRequest
+	| StateSetRequest
+	| StateDeleteRequest
+	| StateUpdateRequest;
+
+function getErrorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function createErrorWithCause(message: string, cause: unknown): Error {
+	if (cause instanceof Error) {
+		return new Error(message, { cause });
+	}
+	return new Error(`${message}: ${String(cause)}`);
+}
+
+function formatRequestContext(
+	context: Record<string, unknown>,
+): Record<string, string> {
+	return Object.fromEntries(
+		Object.entries(context)
+			.filter(([, value]) => value !== undefined && value !== "")
+			.map(([key, value]) => [key, String(value)]),
+	);
+}
+
+function stateRequestLogContext(
+	req: Partial<StateRequest>,
+): Record<string, string> {
+	return formatRequestContext({
+		stateId: req.stateId,
+		stateName: req.stateName,
+		organizationId: req.organizationId,
+		key: req.key,
+	});
+}
+
+async function readResponseError(response: Response): Promise<string> {
+	const errorText = await response.text();
+	return errorText || response.statusText || "empty response body";
+}
+
+async function fetchStateDb(
+	operation: string,
+	body: Record<string, unknown>,
+	context: Record<string, unknown>,
+): Promise<Response> {
+	let response: Response;
+
+	try {
+		response = await fetch(`${DB_URL}/`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	} catch (error) {
+		const requestContext = formatRequestContext({ dbUrl: DB_URL, ...context });
+		throw createErrorWithCause(
+			`${operation} failed while calling state DB (${JSON.stringify(requestContext)}): ${getErrorMessage(error)}`,
+			error,
+		);
+	}
+
+	if (!response.ok) {
+		const errorText = await readResponseError(response);
+		const requestContext = formatRequestContext({
+			dbUrl: DB_URL,
+			status: response.status,
+			statusText: response.statusText,
+			...context,
+		});
+		throw new Error(
+			`${operation} failed: ${errorText} (${JSON.stringify(requestContext)})`,
+		);
+	}
+
+	return response;
+}
+
+function logStateRouteError(
+	operation: string,
+	req: Partial<StateRequest>,
+	error: unknown,
+): Error {
+	const normalizedError =
+		error instanceof Error ? error : new Error(String(error));
+	const cause =
+		normalizedError.cause instanceof Error
+			? {
+					type: normalizedError.cause.name,
+					message: normalizedError.cause.message,
+					stack: normalizedError.cause.stack,
+				}
+			: normalizedError.cause;
+	logger.error(`State ${operation} failed`, {
+		error: normalizedError,
+		cause,
+		...stateRequestLogContext(req),
+	});
+	return normalizedError;
+}
+
 /**
  * Convert a dot-notation field path to a SQLite JSON path.
  * e.g. "name" → "$.name", "queue.0.text" → "$.queue[0].text"
@@ -118,20 +221,18 @@ const KV_TABLE_INIT = `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, valu
 const DB_URL = process.env.DB_URL ?? "http://localhost:4004";
 
 async function ensureKVTable(stateId: string): Promise<void> {
-	const response = await fetch(`${DB_URL}/`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
+	await fetchStateDb(
+		"Initialize state KV table",
+		{
 			databaseId: stateId,
 			method: "exec",
 			query: KV_TABLE_INIT,
-		}),
-	});
-
-	if (!response.ok) {
-		const errorText = await response.text();
-		throw new Error(`Failed to initialize state KV table: ${errorText}`);
-	}
+		},
+		{
+			stateId,
+			method: "exec",
+		},
+	);
 }
 
 function isTableMissingError(error: unknown): boolean {
@@ -149,22 +250,22 @@ async function dbQuery(
 	success: boolean;
 	meta: { rows_read: number; rows_written: number };
 }> {
-	const response = await fetch(`${DB_URL}/`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
+	const response = await fetchStateDb(
+		"State DB query",
+		{
 			databaseId: stateId,
 			organizationId,
 			method: "prepare",
 			query,
 			params,
-		}),
-	});
-
-	if (!response.ok) {
-		const errorText = await response.text();
-		throw new Error(`DB query failed: ${errorText}`);
-	}
+		},
+		{
+			stateId,
+			organizationId,
+			method: "prepare",
+			query,
+		},
+	);
 
 	return (await response.json()) as {
 		results: unknown[];
@@ -176,31 +277,32 @@ async function dbQuery(
 export const stateRoutes = new Hono();
 
 stateRoutes.post("/get", async (c) => {
+	let req: Partial<StateGetRequest> = {};
+
 	try {
-		const req: StateGetRequest = await c.req.json();
+		const parsedReq = (await c.req.json()) as StateGetRequest;
+		req = parsedReq;
 
 		try {
 			const result = await dbQuery(
-				req.stateId,
-				req.organizationId,
+				parsedReq.stateId,
+				parsedReq.organizationId,
 				"SELECT value FROM kv WHERE key = ?",
-				[req.key],
+				[parsedReq.key],
 			);
 			const row = result.results[0] as { value: string } | undefined;
 			return c.json({ success: true, value: row?.value ?? null });
 		} catch (error) {
 			if (!isTableMissingError(error)) throw error;
-			await ensureKVTable(req.stateId);
+			await ensureKVTable(parsedReq.stateId);
 			return c.json({ success: true, value: null });
 		}
 	} catch (error) {
-		logger.error("State get failed", {
-			error: error instanceof Error ? error.message : String(error),
-		});
+		const normalizedError = logStateRouteError("get", req, error);
 		return c.json(
 			{
 				success: false,
-				error: error instanceof Error ? error.message : String(error),
+				error: normalizedError.message,
 			},
 			500,
 		);
@@ -208,36 +310,37 @@ stateRoutes.post("/get", async (c) => {
 });
 
 stateRoutes.post("/set", async (c) => {
+	let req: Partial<StateSetRequest> = {};
+
 	try {
-		const req: StateSetRequest = await c.req.json();
+		const parsedReq = (await c.req.json()) as StateSetRequest;
+		req = parsedReq;
 
 		try {
 			await dbQuery(
-				req.stateId,
-				req.organizationId,
+				parsedReq.stateId,
+				parsedReq.organizationId,
 				"INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
-				[req.key, req.value],
+				[parsedReq.key, parsedReq.value],
 			);
 		} catch (error) {
 			if (!isTableMissingError(error)) throw error;
-			await ensureKVTable(req.stateId);
+			await ensureKVTable(parsedReq.stateId);
 			await dbQuery(
-				req.stateId,
-				req.organizationId,
+				parsedReq.stateId,
+				parsedReq.organizationId,
 				"INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
-				[req.key, req.value],
+				[parsedReq.key, parsedReq.value],
 			);
 		}
 
 		return c.json({ success: true });
 	} catch (error) {
-		logger.error("State set failed", {
-			error: error instanceof Error ? error.message : String(error),
-		});
+		const normalizedError = logStateRouteError("set", req, error);
 		return c.json(
 			{
 				success: false,
-				error: error instanceof Error ? error.message : String(error),
+				error: normalizedError.message,
 			},
 			500,
 		);
@@ -245,31 +348,32 @@ stateRoutes.post("/set", async (c) => {
 });
 
 stateRoutes.post("/delete", async (c) => {
+	let req: Partial<StateDeleteRequest> = {};
+
 	try {
-		const req: StateDeleteRequest = await c.req.json();
+		const parsedReq = (await c.req.json()) as StateDeleteRequest;
+		req = parsedReq;
 
 		try {
 			await dbQuery(
-				req.stateId,
-				req.organizationId,
+				parsedReq.stateId,
+				parsedReq.organizationId,
 				"DELETE FROM kv WHERE key = ?",
-				[req.key],
+				[parsedReq.key],
 			);
 		} catch (error) {
 			if (!isTableMissingError(error)) throw error;
-			await ensureKVTable(req.stateId);
+			await ensureKVTable(parsedReq.stateId);
 			// Table was just created, nothing to delete
 		}
 
 		return c.json({ success: true });
 	} catch (error) {
-		logger.error("State delete failed", {
-			error: error instanceof Error ? error.message : String(error),
-		});
+		const normalizedError = logStateRouteError("delete", req, error);
 		return c.json(
 			{
 				success: false,
-				error: error instanceof Error ? error.message : String(error),
+				error: normalizedError.message,
 			},
 			500,
 		);
@@ -277,37 +381,38 @@ stateRoutes.post("/delete", async (c) => {
 });
 
 stateRoutes.post("/update", async (c) => {
-	try {
-		const req: StateUpdateRequest = await c.req.json();
+	let req: Partial<StateUpdateRequest> = {};
 
-		if (!req.update || Object.keys(req.update).length === 0) {
+	try {
+		const parsedReq = (await c.req.json()) as StateUpdateRequest;
+		req = parsedReq;
+
+		if (!parsedReq.update || Object.keys(parsedReq.update).length === 0) {
 			return c.json({ success: true });
 		}
 
-		const { sql: expr, params } = buildUpdateExpression(req.update);
+		const { sql: expr, params } = buildUpdateExpression(parsedReq.update);
 
 		try {
 			await dbQuery(
-				req.stateId,
-				req.organizationId,
+				parsedReq.stateId,
+				parsedReq.organizationId,
 				`UPDATE kv SET value = ${expr} WHERE key = ?`,
-				[...params, req.key],
+				[...params, parsedReq.key],
 			);
 		} catch (error) {
 			if (!isTableMissingError(error)) throw error;
-			await ensureKVTable(req.stateId);
+			await ensureKVTable(parsedReq.stateId);
 			// Table was just created, nothing to update
 		}
 
 		return c.json({ success: true });
 	} catch (error) {
-		logger.error("State update failed", {
-			error: error instanceof Error ? error.message : String(error),
-		});
+		const normalizedError = logStateRouteError("update", req, error);
 		return c.json(
 			{
 				success: false,
-				error: error instanceof Error ? error.message : String(error),
+				error: normalizedError.message,
 			},
 			500,
 		);
