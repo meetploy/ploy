@@ -1,0 +1,30 @@
+{
+	"name": "tanstack-start-prerender",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "ploy vite build && tsc --noEmit",
+		"format": "eslint --fix . && prettier --write .",
+		"lint-all": "eslint . && prettier --check .",
+		"preview": "vite preview",
+		"types": "ploy types -o env.d.ts"
+	},
+	"dependencies": {
+		"@tanstack/react-router": "1.168.3",
+		"@tanstack/react-start": "1.167.6",
+		"react": "19.2.3",
+		"react-dom": "19.2.3"
+	},
+	"devDependencies": {
+		"@cloudflare/vite-plugin": "1.30.0",
+		"@meetploy/cli": "workspace:*",
+		"@types/node": "24.3.3",
+		"@types/react": "19.2.9",
+		"@types/react-dom": "19.2.3",
+		"@vitejs/plugin-react": "6.0.1",
+		"typescript": "5.9.2",
+		"vite": "8.0.0",
+		"wrangler": "4.76.0"
+	}
+}

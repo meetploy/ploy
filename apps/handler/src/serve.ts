@@ -4,6 +4,7 @@ import { handleImageProxy } from "@/image-proxy.js";
 import {
 	createS3Client,
 	getS3Config,
+	loadBuildManifest,
 	loadModulesFromFiles,
 	MIME_TYPES,
 } from "@/load.js";
@@ -23,6 +24,7 @@ import type {
 	StateBinding,
 	WorkflowBinding,
 } from "@/api.js";
+import type { BuildManifest } from "@/load.js";
 import type { S3mini } from "@steebchen/s3mini";
 
 // Shared JS snippet for formatErrorForStorage - injected into both the workflow
@@ -985,6 +987,10 @@ interface CachedDeployment {
 	deployment: ResolvedDeployment | null;
 }
 
+interface CachedBuildManifest {
+	manifest: BuildManifest | null;
+}
+
 interface WorkerConfig {
 	compatibilityDate: string;
 	compatibilityFlags: string[];
@@ -1028,9 +1034,162 @@ async function fetchAssetFromS3(
 	}
 }
 
+function buildAssetResponse(
+	asset: AssetResponse,
+	filePath: string,
+	status = 200,
+): Response {
+	const ext = filePath.substring(filePath.lastIndexOf("."));
+	const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
+	const headers: Record<string, string> = {
+		"Content-Type": contentType,
+	};
+
+	if (asset.contentEncoding) {
+		headers["Content-Encoding"] = asset.contentEncoding;
+	}
+
+	return new Response(asset.content, {
+		status,
+		headers,
+	});
+}
+
+function shouldTreatAsNavigationRequest(
+	request: Request,
+	pathname: string,
+): boolean {
+	if (!(request.method === "GET" || request.method === "HEAD")) {
+		return false;
+	}
+
+	if (pathname.includes(".") && !pathname.endsWith("/")) {
+		return false;
+	}
+
+	const accept = request.headers.get("Accept") ?? "";
+	const secFetchMode = request.headers.get("Sec-Fetch-Mode") ?? "";
+	const secFetchDest = request.headers.get("Sec-Fetch-Dest") ?? "";
+
+	return (
+		pathname === "/" ||
+		accept.includes("text/html") ||
+		secFetchMode === "navigate" ||
+		secFetchDest === "document"
+	);
+}
+
+function matchWorkerFirstPattern(pathname: string, pattern: string): boolean {
+	const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+	const regex = new RegExp(`^${escaped.replace(/\*/g, ".*")}$`);
+	return regex.test(pathname);
+}
+
+function shouldRunWorkerFirst(
+	pathname: string,
+	runWorkerFirst: boolean | string[] | undefined,
+): boolean {
+	if (runWorkerFirst === true) {
+		return true;
+	}
+
+	if (!Array.isArray(runWorkerFirst)) {
+		return false;
+	}
+
+	let shouldRunFirst = false;
+
+	for (const pattern of runWorkerFirst) {
+		const isExclusion = pattern.startsWith("!/");
+		const matcher = isExclusion ? pattern.slice(1) : pattern;
+		if (!matchWorkerFirstPattern(pathname, matcher)) {
+			continue;
+		}
+
+		shouldRunFirst = !isExclusion;
+	}
+
+	return shouldRunFirst;
+}
+
+function getNearestNotFoundCandidates(pathname: string): string[] {
+	const normalizedPath = pathname.replace(/\/+$/, "") || "/";
+	const rawSegments = normalizedPath.split("/").filter(Boolean);
+	const directorySegments =
+		normalizedPath === "/" || pathname.endsWith("/")
+			? rawSegments
+			: rawSegments.slice(0, -1);
+	const candidates: string[] = [];
+
+	for (let index = directorySegments.length; index >= 0; index -= 1) {
+		const currentSegments = directorySegments.slice(0, index);
+		candidates.push(
+			currentSegments.length > 0
+				? `/${currentSegments.join("/")}/404.html`
+				: "/404.html",
+		);
+	}
+
+	return [...new Set(candidates)];
+}
+
+async function tryServeDynamicAsset(
+	s3Client: S3mini,
+	fsDir: string,
+	pathname: string,
+	request: Request,
+	manifest: BuildManifest,
+): Promise<Response | null> {
+	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
+
+	const assetCandidates = hasExtension
+		? [pathname]
+		: [
+				...(pathname.endsWith("/") ? [] : [`${pathname}.html`]),
+				pathname.endsWith("/")
+					? `${pathname}index.html`
+					: `${pathname}/index.html`,
+			];
+
+	for (const filePath of assetCandidates) {
+		const asset = await fetchAssetFromS3(s3Client, `${fsDir}assets${filePath}`);
+		if (asset) {
+			return buildAssetResponse(asset, filePath);
+		}
+	}
+
+	if (
+		manifest.assets?.notFoundHandling === "single-page-application" &&
+		shouldTreatAsNavigationRequest(request, pathname)
+	) {
+		const fallbackAsset = await fetchAssetFromS3(
+			s3Client,
+			`${fsDir}assets/index.html`,
+		);
+		if (fallbackAsset) {
+			return buildAssetResponse(fallbackAsset, "/index.html");
+		}
+	}
+
+	if (manifest.assets?.notFoundHandling === "404-page") {
+		for (const filePath of getNearestNotFoundCandidates(pathname)) {
+			const notFoundAsset = await fetchAssetFromS3(
+				s3Client,
+				`${fsDir}assets${filePath}`,
+			);
+			if (notFoundAsset) {
+				return buildAssetResponse(notFoundAsset, filePath, 404);
+			}
+		}
+	}
+
+	return null;
+}
+
 interface WrapperConfig {
 	workerKey: string;
 	projectId: string;
+	deploymentId: string;
 	organizationId: string;
 	hasAI: boolean;
 	databaseBindings: DatabaseBinding[];
@@ -1045,6 +1204,8 @@ interface WrapperConfig {
 	};
 	/** Key for the handlers.js module if present (for Next.js queue/workflow handlers) */
 	handlersKey?: string;
+	/** Binding name to expose Cloudflare static assets inside the worker */
+	assetsBinding?: string;
 	/** Environment variables to inject into process.env at module scope */
 	environmentVariables?: Record<string, string>;
 	/** Log level threshold — console calls below this level become noops */
@@ -1156,6 +1317,20 @@ function generateWrapperCode(config: WrapperConfig): string {
 			`const __PLOY_AUTH = initializeAuth("${config.authBinding.databaseId}", "${config.authBinding.jwtSecret}", "http://internal");`,
 		);
 		envInjections.push("env.PLOY_AUTH = __PLOY_AUTH;");
+	}
+
+	if (config.assetsBinding) {
+		envInjections.push(
+			`env.${config.assetsBinding} = { fetch: async (input, init) => {
+				const assetRequest = input instanceof Request
+					? new Request(input, init)
+					: new Request(new URL(input instanceof URL ? input.toString() : String(input), request.url), init);
+				const headers = new Headers(assetRequest.headers);
+				headers.set("X-Ploy-Asset-Fetch", ${JSON.stringify(config.deploymentId)});
+				headers.set("X-Ploy-Host", new URL(request.url).host);
+				return env.primary.fetch(new Request(assetRequest, { headers }));
+			} };`,
+		);
 	}
 
 	if (config.hasAI) {
@@ -1601,6 +1776,42 @@ export default {
 			}
 		}
 
+		let dynamicBuildManifest: BuildManifest | null = null;
+		if (projectKind === "dynamic") {
+			const cachedBuildManifest =
+				await env.memoryCache.read<CachedBuildManifest>(
+					`build-manifest:${deploymentId}`,
+					async () => ({
+						value: {
+							manifest: await loadBuildManifest(fsDir, env),
+						},
+						expiration: Date.now() + 5000,
+					}),
+				);
+			dynamicBuildManifest = cachedBuildManifest.manifest;
+		}
+
+		if (
+			projectKind === "dynamic" &&
+			dynamicBuildManifest?.assets &&
+			event.headers.get("X-Ploy-Asset-Fetch") === deploymentId
+		) {
+			const s3Config = getS3Config(env);
+			if (!s3Config) {
+				throw new Error("S3 configuration is required");
+			}
+
+			const s3Client = createS3Client(s3Config, env.s3);
+			const assetResponse = await tryServeDynamicAsset(
+				s3Client,
+				fsDir,
+				pathname,
+				event,
+				dynamicBuildManifest,
+			);
+			return assetResponse ?? new Response("Not Found", { status: 404 });
+		}
+
 		// For static projects, serve files directly from the assets directory
 		if (projectKind === "static") {
 			// Try to serve the requested file
@@ -1668,6 +1879,31 @@ export default {
 			return new Response("Not Found", { status: 404 });
 		}
 
+		if (
+			dynamicBuildManifest?.assets &&
+			!shouldRunWorkerFirst(
+				pathname,
+				dynamicBuildManifest.assets.runWorkerFirst,
+			)
+		) {
+			const s3Config = getS3Config(env);
+			if (!s3Config) {
+				throw new Error("S3 configuration is required");
+			}
+
+			const s3Client = createS3Client(s3Config, env.s3);
+			const assetResponse = await tryServeDynamicAsset(
+				s3Client,
+				fsDir,
+				pathname,
+				event,
+				dynamicBuildManifest,
+			);
+			if (assetResponse) {
+				return assetResponse;
+			}
+		}
+
 		// For dynamic projects, serve assets if they match specific patterns
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 
@@ -1685,7 +1921,10 @@ export default {
 			});
 		}
 
-		if (pathname.startsWith("/_next/") || hasExtension) {
+		if (
+			!dynamicBuildManifest &&
+			(pathname.startsWith("/_next/") || hasExtension)
+		) {
 			const s3Config = getS3Config(env);
 			if (!s3Config) {
 				throw new Error("S3 configuration is required");
@@ -1715,16 +1954,13 @@ export default {
 		}
 
 		const worker = env.loader.get(id, async () => {
-			const { modules, hasHandlers } = await loadModulesFromFiles(fsDir, env);
+			const { modules, hasHandlers, entrypointKey } =
+				await loadModulesFromFiles(fsDir, env);
 
-			// The bundled worker.js is now loaded directly
-			// Find the worker.js module key, fallback to index.js for simple workers
-			const workerKey =
-				Object.keys(modules).find((key) => key.endsWith("worker.js")) ??
-				Object.keys(modules).find((key) => key.endsWith("index.js"));
+			const workerKey = entrypointKey;
 
 			if (!workerKey) {
-				throw new Error("Bundled worker.js or index.js not found in modules");
+				throw new Error("Bundled worker entrypoint not found in modules");
 			}
 
 			// Find handlers.js key if present (for Next.js queue/workflow handlers)
@@ -1836,6 +2072,7 @@ export default {
 			const wrapperCode = generateWrapperCode({
 				workerKey,
 				projectId,
+				deploymentId,
 				organizationId: deployment.organizationId,
 				hasAI,
 				databaseBindings: shouldInjectDB ? databaseBindings : [],
@@ -1846,6 +2083,7 @@ export default {
 				timerBindings,
 				authBinding: deployment.authBinding,
 				handlersKey,
+				assetsBinding: dynamicBuildManifest?.assets?.binding,
 				environmentVariables,
 			});
 			modules["__ploy_wrapper.js"] = { js: wrapperCode };
@@ -1870,6 +2108,7 @@ export default {
 				modules,
 
 				env: {
+					primary: env.primary,
 					// Inject AI bindings only if ai: true in ploy.yaml
 					...(hasAI
 						? {
