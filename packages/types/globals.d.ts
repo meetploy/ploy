@@ -27,6 +27,12 @@ declare global {
 	type DBResult<T = unknown> = import("@meetploy/types").DBResult<T>;
 	type D1Result<T = unknown> = import("@meetploy/types").D1Result<T>;
 	type DBResultMeta = import("@meetploy/types").DBResultMeta;
+	type AssetBinding = {
+		fetch: (
+			input: Request | URL | string,
+			init?: RequestInit,
+		) => Promise<Response>;
+	};
 	type KVNamespace<Metadata = unknown> =
 		import("@meetploy/types").KVNamespace<Metadata>;
 	type QueueBinding = import("@meetploy/types").QueueBinding;

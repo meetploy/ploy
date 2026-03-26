@@ -1106,6 +1106,9 @@ async function performDeployment(
 		projectId,
 		deploymentId,
 		effectiveProjectKind,
+		{
+			assetsDir: buildResult.assetsDir,
+		},
 	);
 
 	await cleanupDynamicBuildDirectory(buildResult.outputDir);

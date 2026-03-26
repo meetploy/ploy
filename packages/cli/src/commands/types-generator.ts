@@ -2,6 +2,9 @@ interface EnvTypeConfig {
 	env?: Record<string, string>;
 	ai?: boolean;
 	db?: Record<string, string>;
+	assets?: {
+		binding?: string;
+	};
 	queue?: Record<string, string>;
 	cache?: Record<string, string>;
 	state?: Record<string, string>;
@@ -31,6 +34,10 @@ export function generateEnvType(config: EnvTypeConfig): string {
 		for (const bindingName of Object.keys(config.db)) {
 			properties.push(`\t${bindingName}: Database;`);
 		}
+	}
+
+	if (config.assets?.binding) {
+		properties.push(`\t${config.assets.binding}: AssetBinding;`);
 	}
 
 	if (config.queue) {

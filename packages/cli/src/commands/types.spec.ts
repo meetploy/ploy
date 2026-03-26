@@ -18,6 +18,16 @@ describe("generateEnvType", () => {
 		expect(output).toContain("\t\tPLOY_AI_URL: string;");
 		expect(output).toContain("\t\tPLOY_AI_TOKEN: string;");
 	});
+
+	it("includes asset bindings when configured", () => {
+		const output = generateEnvType({
+			assets: {
+				binding: "ASSETS",
+			},
+		});
+
+		expect(output).toContain("\t\tASSETS: AssetBinding;");
+	});
 });
 
 describe("types command", () => {
@@ -54,6 +64,8 @@ describe("types command", () => {
 				"kind: worker",
 				"db:",
 				"  DB: default",
+				"assets:",
+				"  binding: ASSETS",
 				"state:",
 				"  STATE: default",
 				"",
@@ -74,6 +86,7 @@ describe("types command", () => {
 			'/// <reference types="@meetploy/types/globals" />',
 		);
 		expect(envTypes).toContain("\t\tDB: Database;");
+		expect(envTypes).toContain("\t\tASSETS: AssetBinding;");
 		expect(envTypes).toContain("\t\tSTATE: StateBinding;");
 		expect(envTypes).not.toContain("CacheBinding");
 

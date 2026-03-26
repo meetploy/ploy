@@ -2,7 +2,9 @@
 // Release 2025-02
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 
 import { apiCommand, parseApiArgs } from "./commands/api/index.js";
 import { authCommand, parseAuthArgs } from "./commands/auth/index.js";
@@ -19,6 +21,7 @@ if (!command) {
 	console.error("  auth    Manage authentication (login, logout)");
 	console.error("  build   Build your Ploy project");
 	console.error("  dev     Start development server");
+	console.error("  vite    Run Cloudflare Vite with ploy.yaml config");
 	console.error("  types   Generate TypeScript types from ploy.yaml");
 	process.exit(1);
 }
@@ -67,6 +70,83 @@ function parseDevArgs(args: string[]): {
 	return options;
 }
 
+function parseViteArgs(args: string[]): {
+	config?: string;
+	viteArgs: string[];
+} {
+	const options = {
+		config: undefined as string | undefined,
+		viteArgs: [] as string[],
+	};
+
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i];
+
+		if (arg === "--") {
+			options.viteArgs.push(...args.slice(i + 1));
+			break;
+		}
+
+		if (arg === "--ploy-config") {
+			const value = args[i + 1];
+			if (!value || value.startsWith("-")) {
+				console.error(`Error: ${arg} requires a path argument`);
+				process.exit(1);
+			}
+			options.config = value;
+			i++;
+			continue;
+		}
+
+		options.viteArgs.push(arg);
+	}
+
+	return options;
+}
+
+function hasPackageDependency(
+	projectDir: string,
+	packageName: string,
+): boolean {
+	const packageJsonPath = join(projectDir, "package.json");
+	if (!existsSync(packageJsonPath)) {
+		return false;
+	}
+
+	try {
+		const packageJson = JSON.parse(
+			readFileSync(packageJsonPath, "utf-8"),
+		) as Record<string, unknown>;
+		const deps = {
+			...((packageJson.dependencies ?? {}) as Record<string, string>),
+			...((packageJson.devDependencies ?? {}) as Record<string, string>),
+		};
+		return packageName in deps;
+	} catch {
+		return false;
+	}
+}
+
+function hasPackageDependencyInAncestors(
+	projectDir: string,
+	packageName: string,
+): boolean {
+	let currentDir = projectDir;
+
+	while (true) {
+		if (hasPackageDependency(currentDir, packageName)) {
+			return true;
+		}
+
+		const parentDir = dirname(currentDir);
+		if (parentDir === currentDir) {
+			return false;
+		}
+
+		currentDir = parentDir;
+	}
+}
+
 /**
  * Detect if the project is a Next.js project by checking:
  * 1. ploy.yaml has kind: nextjs
@@ -104,6 +184,36 @@ async function isNextJsProject(
 	return false;
 }
 
+async function isCloudflareViteProject(projectDir: string): Promise<boolean> {
+	const viteConfigFiles = [
+		"vite.config.ts",
+		"vite.config.mts",
+		"vite.config.js",
+		"vite.config.mjs",
+	];
+
+	const hasViteConfig = viteConfigFiles.some((file) =>
+		existsSync(join(projectDir, file)),
+	);
+	if (!hasViteConfig) {
+		return false;
+	}
+
+	const packageJsonPath = join(projectDir, "package.json");
+	if (!existsSync(packageJsonPath)) {
+		return false;
+	}
+
+	try {
+		return hasPackageDependencyInAncestors(
+			projectDir,
+			"@cloudflare/vite-plugin",
+		);
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Find the next binary in node_modules/.bin
  */
@@ -120,6 +230,114 @@ function findNextBinary(projectDir: string): string {
 	}
 
 	return "npx next";
+}
+
+function findViteBinary(projectDir: string): string {
+	const possiblePaths = [
+		join(projectDir, "node_modules", ".bin", "vite"),
+		"npx vite",
+	];
+
+	for (const p of possiblePaths) {
+		if (p.includes("npx") || existsSync(p)) {
+			return p;
+		}
+	}
+
+	return "npx vite";
+}
+
+interface TemporaryDirectoryHandle {
+	path: string;
+	cleanup: () => Promise<void>;
+}
+
+async function createTemporaryDirectory(
+	prefix: string,
+): Promise<TemporaryDirectoryHandle> {
+	const path = await mkdtemp(join(tmpdir(), prefix));
+
+	return {
+		path,
+		cleanup: async () => {
+			await rm(path, {
+				force: true,
+				recursive: true,
+			});
+		},
+	};
+}
+
+async function runCloudflareViteCommand(options: {
+	config?: string;
+	mode: "build" | "dev";
+	viteArgs: string[];
+}): Promise<void> {
+	const projectDir = process.cwd();
+	const {
+		readPloyConfigSync,
+		validatePloyConfig,
+		resolveAgentSDKBindings,
+		ensureTemporaryWranglerConfig,
+	} = await import("@meetploy/tools/cli");
+	const rawConfig = readPloyConfigSync(projectDir, options.config);
+	validatePloyConfig(rawConfig, options.config ?? "ploy.yaml");
+	const config = resolveAgentSDKBindings(rawConfig);
+	const temporaryWranglerConfig = await ensureTemporaryWranglerConfig(
+		projectDir,
+		config,
+		{
+			name: basename(projectDir),
+		},
+	);
+	const temporaryRegistryDir = await createTemporaryDirectory(
+		`ploy-miniflare-${basename(projectDir)}-${options.mode}-`,
+	);
+	const childEnv = {
+		...process.env,
+		MINIFLARE_REGISTRY_PATH: temporaryRegistryDir.path,
+		WRANGLER_REGISTRY_PATH: temporaryRegistryDir.path,
+	};
+	const viteBin = findViteBinary(projectDir);
+	const viteProcess = viteBin.includes("npx")
+		? spawn("npx", ["vite", options.mode, ...options.viteArgs], {
+				cwd: projectDir,
+				env: childEnv,
+				stdio: "inherit",
+				shell: true,
+			})
+		: spawn(viteBin, [options.mode, ...options.viteArgs], {
+				cwd: projectDir,
+				env: childEnv,
+				stdio: "inherit",
+				shell: true,
+			});
+
+	const cleanup = async (exitCode?: number) => {
+		await temporaryWranglerConfig.cleanup();
+		await temporaryRegistryDir.cleanup();
+		if (exitCode !== undefined) {
+			process.exit(exitCode);
+		}
+	};
+
+	process.on("SIGINT", async () => {
+		viteProcess.kill("SIGTERM");
+		await cleanup(0);
+	});
+
+	process.on("SIGTERM", async () => {
+		viteProcess.kill("SIGTERM");
+		await cleanup(0);
+	});
+
+	viteProcess.on("error", async () => {
+		await cleanup(1);
+	});
+
+	viteProcess.on("exit", async (code) => {
+		await cleanup(code ?? 0);
+	});
 }
 
 /**
@@ -208,6 +426,108 @@ async function startNextJsDev(options: {
 	});
 }
 
+async function startCloudflareViteDev(options: {
+	port?: number;
+	host?: string;
+	config?: string;
+	verbose: boolean;
+	dashboardPort?: number;
+}): Promise<void> {
+	const projectDir = process.cwd();
+	const vitePort = options.port ?? 3000;
+	const dashboardPort = options.dashboardPort ?? vitePort + 1000;
+	const {
+		readPloyConfigSync,
+		validatePloyConfig,
+		resolveAgentSDKBindings,
+		ensureTemporaryWranglerConfig,
+	} = await import("@meetploy/tools/cli");
+	const rawConfig = readPloyConfigSync(projectDir, options.config);
+	validatePloyConfig(rawConfig, options.config ?? "ploy.yaml");
+	const config = resolveAgentSDKBindings(rawConfig);
+
+	const { startDevDashboard } = await import("@meetploy/emulator");
+	const dashboard = await startDevDashboard({
+		configPath: options.config,
+		port: dashboardPort,
+		verbose: options.verbose,
+	});
+	const temporaryWranglerConfig = await ensureTemporaryWranglerConfig(
+		projectDir,
+		config,
+		{
+			name: basename(projectDir),
+		},
+	);
+	const temporaryRegistryDir = await createTemporaryDirectory(
+		`ploy-miniflare-${basename(projectDir)}-dev-`,
+	);
+
+	console.log(
+		`\n  Ploy Dashboard: http://${options.host ?? "localhost"}:${dashboard.port}`,
+	);
+	console.log("  Starting Cloudflare Vite dev server...");
+
+	const viteBin = findViteBinary(projectDir);
+	const viteArgs = ["--port", String(vitePort), "--strictPort"];
+
+	if (options.host) {
+		viteArgs.push("--host", options.host);
+	}
+
+	const childEnv = {
+		...process.env,
+		MINIFLARE_REGISTRY_PATH: temporaryRegistryDir.path,
+		PLOY_MOCK_SERVER_URL: `http://localhost:${dashboard.port}`,
+		PLOY_DASHBOARD_URL: `http://localhost:${dashboard.port}`,
+		PORT: String(vitePort),
+		WRANGLER_REGISTRY_PATH: temporaryRegistryDir.path,
+	};
+
+	let viteProcess: ChildProcess;
+
+	if (viteBin.includes("npx")) {
+		viteProcess = spawn("npx", ["vite", ...viteArgs], {
+			cwd: projectDir,
+			stdio: "inherit",
+			shell: true,
+			env: childEnv,
+		});
+	} else {
+		viteProcess = spawn(viteBin, viteArgs, {
+			cwd: projectDir,
+			stdio: "inherit",
+			shell: true,
+			env: childEnv,
+		});
+	}
+
+	const cleanup = async () => {
+		console.log("\nShutting down...");
+		viteProcess.kill("SIGTERM");
+		await temporaryWranglerConfig.cleanup();
+		await temporaryRegistryDir.cleanup();
+		await dashboard.close();
+		process.exit(0);
+	};
+
+	process.on("SIGINT", cleanup);
+	process.on("SIGTERM", cleanup);
+
+	viteProcess.on("error", async () => {
+		await temporaryWranglerConfig.cleanup();
+		await temporaryRegistryDir.cleanup();
+		await dashboard.close();
+	});
+
+	viteProcess.on("exit", async (code) => {
+		await temporaryWranglerConfig.cleanup();
+		await temporaryRegistryDir.cleanup();
+		await dashboard.close();
+		process.exit(code ?? 0);
+	});
+}
+
 /**
  * Checks if @meetploy/agent-sdk is listed in package.json dependencies.
  */
@@ -248,35 +568,50 @@ function hasAgentSDKInConfig(projectDir: string, configPath?: string): boolean {
 	}
 }
 
-if (command === "dev") {
-	const options = parseDevArgs(args.slice(1));
-	const projectDir = process.cwd();
+async function main(): Promise<void> {
+	if (command === "dev") {
+		const options = parseDevArgs(args.slice(1));
+		const projectDir = process.cwd();
 
-	// Warn if @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml
-	if (hasAgentSDKInPackageJson(projectDir)) {
-		if (!hasAgentSDKInConfig(projectDir, options.config)) {
-			console.warn(
-				"\x1b[33m" +
-					"WARN: @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml.\n" +
-					"      Add `agentSDK: true` to your ploy.yaml or run `pnpm ploy types` to automatically fix it." +
-					"\x1b[0m",
-			);
+		// Warn if @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml
+		if (hasAgentSDKInPackageJson(projectDir)) {
+			if (!hasAgentSDKInConfig(projectDir, options.config)) {
+				console.warn(
+					"\x1b[33m" +
+						"WARN: @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml.\n" +
+						"      Add `agentSDK: true` to your ploy.yaml or run `pnpm ploy types` to automatically fix it." +
+						"\x1b[0m",
+				);
+			}
 		}
-	}
 
-	// Check if this is a Next.js project
-	const isNextJs = await isNextJsProject(projectDir, options.config);
+		// Check if this is a Next.js project
+		const isNextJs = await isNextJsProject(projectDir, options.config);
+		const isCloudflareVite = await isCloudflareViteProject(projectDir);
 
-	if (isNextJs) {
-		// Run next dev with dashboard
-		await startNextJsDev({
-			port: options.port,
-			host: options.host,
-			config: options.config,
-			verbose: options.verbose,
-			dashboardPort: options.dashboardPort,
-		});
-	} else {
+		if (isNextJs) {
+			// Run next dev with dashboard
+			await startNextJsDev({
+				port: options.port,
+				host: options.host,
+				config: options.config,
+				verbose: options.verbose,
+				dashboardPort: options.dashboardPort,
+			});
+			return;
+		}
+
+		if (isCloudflareVite) {
+			await startCloudflareViteDev({
+				port: options.port,
+				host: options.host,
+				config: options.config,
+				verbose: options.verbose,
+				dashboardPort: options.dashboardPort,
+			});
+			return;
+		}
+
 		// Run the standard emulator for worker projects
 		const { startEmulator } = await import("@meetploy/emulator");
 		await startEmulator({
@@ -287,27 +622,62 @@ if (command === "dev") {
 			verbose: options.verbose,
 			dashboardPort: options.dashboardPort,
 		});
+		return;
 	}
-} else if (command === "types") {
-	const options = parseTypesArgs(args.slice(1));
-	await typesCommand(options);
-} else if (command === "build") {
-	const options = parseBuildArgs(args.slice(1));
-	await buildCommand(options);
-} else if (command === "api") {
-	const options = parseApiArgs(args.slice(1));
-	await apiCommand(options);
-} else if (command === "auth") {
-	const options = parseAuthArgs(args.slice(1));
-	await authCommand(options);
-} else {
+
+	if (command === "types") {
+		const options = parseTypesArgs(args.slice(1));
+		await typesCommand(options);
+		return;
+	}
+
+	if (command === "build") {
+		const options = parseBuildArgs(args.slice(1));
+		await buildCommand(options);
+		return;
+	}
+
+	if (command === "api") {
+		const options = parseApiArgs(args.slice(1));
+		await apiCommand(options);
+		return;
+	}
+
+	if (command === "auth") {
+		const options = parseAuthArgs(args.slice(1));
+		await authCommand(options);
+		return;
+	}
+
+	if (command === "vite") {
+		const viteCommand = args[1];
+
+		if (viteCommand !== "build" && viteCommand !== "dev") {
+			console.error("Usage: ploy vite <build|dev> [options]");
+			process.exit(1);
+		}
+
+		const options = parseViteArgs(args.slice(2));
+		await runCloudflareViteCommand({
+			config: options.config,
+			mode: viteCommand,
+			viteArgs: options.viteArgs,
+		});
+		return;
+	}
+
 	console.error(`Unknown command: ${command}`);
 	console.error("\nAvailable commands:");
 	console.error("  api     Interact with the Ploy API");
 	console.error("  auth    Manage authentication (login, logout)");
 	console.error("  build   Build your Ploy project");
 	console.error("  dev     Start development server");
+	console.error("  vite    Run Cloudflare Vite with ploy.yaml config");
 	console.error("  types   Generate TypeScript types from ploy.yaml");
-
 	process.exit(1);
 }
+
+void main().catch((error: unknown) => {
+	console.error(error);
+	process.exit(1);
+});

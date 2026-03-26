@@ -1,0 +1,6 @@
+.ploy/
+.turbo/
+.wrangler/
+dist/
+node_modules/
+.tool-versions
