@@ -22,9 +22,13 @@ export default createAgent({
 
 	// Optional
 	model: "auto",
+	streaming: { enabled: false },
 	features: { memory: true, artifacts: true, scheduling: true, mcp: true },
 	tools: [myTool],
 	hooks: {
+		onRunPartial(ctx, partial) {
+			/* ... */
+		},
 		onRunComplete(ctx, response) {
 			/* ... */
 		},
@@ -106,6 +110,55 @@ features: {
 }
 ```
 
+### streaming
+
+Enable first-class partial generation inside the SDK workflow:
+
+```typescript
+streaming: {
+	enabled: true,
+	throttleMs: 400,
+	minCharsDelta: 24,
+	maxPartialLength: 4096,
+}
+```
+
+When enabled, the SDK requests `stream: true` from the AI gateway, emits throttled partial updates to `hooks.onRunPartial` during generation, and still persists only the final assistant message into workspace history.
+
+Because the durable workflow does not carry a live runtime messenger instance today, streamed partials are currently consumed through hooks. The `Messenger.sendPartialMessage` method is available for transports or adapters that can bridge partial delivery themselves.
+
+Example:
+
+```typescript
+import { createAgent } from "@meetploy/agent-sdk";
+
+export default createAgent({
+	systemPrompt: "You are a helpful assistant.",
+	handle: myHandler,
+	streaming: {
+		enabled: true,
+		throttleMs: 250,
+		minCharsDelta: 12,
+	},
+	hooks: {
+		async onRunPartial(ctx, partial) {
+			await ctx.state.setJSON(`draft:${ctx.chatId}`, {
+				key: partial.key,
+				text: partial.text,
+				step: partial.step,
+				isFinal: partial.isFinal,
+			});
+		},
+		async onRunComplete(ctx, response) {
+			await ctx.state.delete(`draft:${ctx.chatId}`);
+			await ctx.state.set(`last_response:${ctx.chatId}`, response);
+		},
+	},
+});
+```
+
+In that flow, `onRunPartial` receives the current accumulated assistant text as it grows. `partial.key` stays stable for the in-progress assistant turn, so your UI or adapter can replace the same draft message instead of appending a new one on every update.
+
 ### tools
 
 Array of custom tool definitions. Use `defineTool()` for type-safe args:
@@ -180,6 +233,13 @@ class TelegramMessenger implements Messenger {
 			method: "POST",
 			body: JSON.stringify({ chat_id: chatId, action: "typing" }),
 		}).then(() => undefined);
+	}
+
+	// Optional for transports that can bridge partial delivery outside
+	// the durable workflow. The SDK's built-in streaming flow currently
+	// emits partials through hooks.onRunPartial.
+	sendPartialMessage?(chatId: string, partial: PartialMessage) {
+		return updateDraft(chatId, partial.key, partial.text);
 	}
 }
 ```

@@ -1,7 +1,7 @@
-import { redisClient } from "@meetploy/cache";
 import { logger } from "@meetploy/logger";
+import { ExpiringMemoryCache } from "@meetploy/shared";
 
-const CACHE_PREFIX = "dns-resolver:";
+const dnsResponseCache = new ExpiringMemoryCache<CachedDnsResponse>();
 
 export interface CachedDnsResponse {
 	answers: DnsAnswer[];
@@ -20,16 +20,15 @@ export async function getCachedResponse(
 	cacheKey: string,
 ): Promise<DnsAnswer[] | null> {
 	try {
-		const cached = await redisClient.get(`${CACHE_PREFIX}${cacheKey}`);
+		const cached = dnsResponseCache.get(cacheKey);
 		if (!cached) {
 			return null;
 		}
 
-		const parsed = JSON.parse(cached) as CachedDnsResponse;
-		const elapsed = Math.floor((Date.now() - parsed.cachedAt) / 1000);
+		const elapsed = Math.floor((Date.now() - cached.cachedAt) / 1000);
 
 		// Adjust TTLs based on elapsed time
-		const answers = parsed.answers.map((answer) => ({
+		const answers = cached.answers.map((answer) => ({
 			...answer,
 			ttl: Math.max(0, answer.ttl - elapsed),
 		}));
@@ -59,11 +58,7 @@ export async function setCachedResponse(
 
 		// Cache for the minimum TTL
 		const cacheTtl = Math.max(1, Math.min(ttl, 300)); // Cap at 5 minutes
-		await redisClient.setex(
-			`${CACHE_PREFIX}${cacheKey}`,
-			cacheTtl,
-			JSON.stringify(data),
-		);
+		dnsResponseCache.set(cacheKey, data, cacheTtl * 1000);
 	} catch (error) {
 		logger.warn("Failed to cache DNS response", { cacheKey, error });
 	}

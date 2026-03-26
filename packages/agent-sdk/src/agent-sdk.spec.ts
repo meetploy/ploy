@@ -1,8 +1,20 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createAgent } from "@/create-agent.js";
+import {
+	clearActiveRunLock,
+	ACTIVE_RUN_LEASE_MS,
+	createActiveRunLock,
+	hasValidActiveRunLock,
+	isStaleActiveRunLock,
+} from "@/run-lock.js";
 import { createStateManager } from "@/state-manager.js";
 import { buildOpenAITools, executeTool, listAllToolNames } from "@/tools.js";
+import {
+	createAgentWorkflow,
+	createPartialEmitter,
+	mergeToolCallDelta,
+} from "@/workflow.js";
 import {
 	buildMemoryBlock,
 	createDefaultWorkspace,
@@ -15,17 +27,25 @@ import {
 import type { InternalToolContext } from "@/tools.js";
 import type {
 	AgentConfig,
+	AgentRunInput,
 	FeatureFlags,
 	Messenger,
 	PloyEnv,
 	ToolDefinition,
+	ToolCall,
 	Workspace,
 } from "@/types.js";
 import type {
+	Ai,
 	FileStorageBinding,
 	FileStorageKey,
 	StateBinding,
+	WorkflowContext,
 } from "@meetploy/types";
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
 
 // ── Mock StateBinding ──
 
@@ -34,10 +54,54 @@ function createMockStateBinding(): {
 	store: Map<string, string>;
 } {
 	const store = new Map<string, string>();
+	const getImpl = async (
+		keyOrKeys: string | string[],
+		type?: string | { type?: string },
+	) => {
+		const resolvedType =
+			typeof type === "string" ? type : (type?.type ?? "text");
+		const readValue = (key: string) => {
+			const value = store.get(key) ?? null;
+			if (value === null) {
+				return null;
+			}
+			if (resolvedType === "json") {
+				return JSON.parse(value) as unknown;
+			}
+			return value;
+		};
+
+		if (Array.isArray(keyOrKeys)) {
+			return new Map(keyOrKeys.map((key) => [key, readValue(key)]));
+		}
+
+		return readValue(keyOrKeys);
+	};
+
+	const getWithMetadataImpl = async (
+		key: string,
+		type?: string | { type?: string },
+	) => ({
+		value: await getImpl(key, type),
+		metadata: null,
+	});
+
+	const get = getImpl as unknown as StateBinding["get"];
+	const getWithMetadata =
+		getWithMetadataImpl as unknown as StateBinding["getWithMetadata"];
+
 	return {
 		store,
 		binding: {
-			get: (key: string) => Promise.resolve(store.get(key) ?? null),
+			get,
+			getWithMetadata,
+			put: (key, value) => {
+				if (typeof value !== "string") {
+					throw new Error("Mock state binding only supports string values");
+				}
+				store.set(key, value);
+				return Promise.resolve();
+			},
 			set: (key: string, value: string) => {
 				store.set(key, value);
 				return Promise.resolve();
@@ -45,6 +109,16 @@ function createMockStateBinding(): {
 			delete: (key: string) => {
 				store.delete(key);
 				return Promise.resolve();
+			},
+			list: (options) => {
+				const keys = Array.from(store.keys())
+					.filter((key) => !options?.prefix || key.startsWith(options.prefix))
+					.slice(0, options?.limit)
+					.map((name) => ({ name }));
+				return Promise.resolve({
+					keys,
+					list_complete: true,
+				});
 			},
 			update: (key: string, update) => {
 				const raw = store.get(key);
@@ -201,6 +275,105 @@ function createMockFileStorage(): FileStorageBinding & {
 	};
 }
 
+function createWorkflowStep() {
+	return {
+		run: async <T>(_name: string, fn: () => Promise<T>) => await fn(),
+	};
+}
+
+function createMockAi(baseUrl: string, token: string): Ai {
+	return {
+		aiGatewayLogId: null,
+		gateway: () => ({
+			run: () =>
+				Promise.reject(new Error("AI gateway is not implemented in tests")),
+		}),
+		run: (async (
+			model: string,
+			inputs: Record<string, unknown>,
+			options?: {
+				returnRawResponse?: boolean;
+				websocket?: boolean;
+			},
+		) => {
+			const response = await fetch(`${baseUrl}/chat/completions`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({
+					...inputs,
+					model,
+				}),
+			});
+
+			if (options?.returnRawResponse || options?.websocket) {
+				return response;
+			}
+
+			if (inputs.stream === true) {
+				if (!response.ok) {
+					throw new Error(
+						`AI run failed with status ${String(response.status)}`,
+					);
+				}
+				if (!response.body) {
+					throw new Error("AI stream response body was empty");
+				}
+				return response.body;
+			}
+
+			if (!response.ok) {
+				throw new Error(`AI run failed with status ${String(response.status)}`);
+			}
+
+			return await response.json();
+		}) as Ai["run"],
+	};
+}
+
+function createWorkflowEnv(binding: StateBinding): PloyEnv {
+	return {
+		AI: createMockAi("http://localhost", "test-token"),
+		PLOY_AI_URL: "http://localhost",
+		PLOY_AI_TOKEN: "test-token",
+		PLOY_AGENT_STATE: binding,
+		PLOY_AGENT_FILES: createMockFileStorage(),
+		PLOY_AGENT_WORKFLOW: {
+			trigger: () => Promise.resolve(),
+		} as unknown as PloyEnv["PLOY_AGENT_WORKFLOW"],
+		PLOY_AGENT_SCHEDULER: {
+			set: () => Promise.resolve(),
+			get: () => Promise.resolve(null),
+			delete: () => Promise.resolve(),
+		} as unknown as PloyEnv["PLOY_AGENT_SCHEDULER"],
+		vars: {},
+	};
+}
+
+function createSseResponse(events: unknown[]): Response {
+	const encoder = new TextEncoder();
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			for (const event of events) {
+				const data =
+					event === "[DONE]"
+						? "data: [DONE]\n\n"
+						: `data: ${JSON.stringify(event)}\n\n`;
+				controller.enqueue(encoder.encode(data));
+			}
+			controller.close();
+		},
+	});
+
+	return new Response(body, {
+		headers: {
+			"content-type": "text/event-stream",
+		},
+	});
+}
+
 // ── StateManager ──
 
 describe("StateManager", () => {
@@ -246,6 +419,8 @@ describe("Workspace", () => {
 		expect(ws.mcpServers).toEqual([]);
 		expect(ws.debugMode).toBe(false);
 		expect(ws.activeRunId).toBeNull();
+		expect(ws.activeRunStartedAt).toBeNull();
+		expect(ws.activeRunLeaseExpiresAt).toBeNull();
 		expect(ws.queue).toEqual([]);
 	});
 
@@ -274,6 +449,7 @@ describe("Workspace", () => {
 		const state = createStateManager(binding);
 		const fileStorage = createMockFileStorage();
 		const env: PloyEnv = {
+			AI: createMockAi("http://localhost", "test-token"),
 			PLOY_AI_URL: "http://localhost",
 			PLOY_AI_TOKEN: "test-token",
 			PLOY_AGENT_STATE: binding,
@@ -426,6 +602,616 @@ describe("Workspace", () => {
 	});
 });
 
+describe("Run lock", () => {
+	test("createActiveRunLock sets startedAt and expiry", () => {
+		const lock = createActiveRunLock("run_1", 1000);
+		expect(lock.activeRunId).toBe("run_1");
+		expect(lock.activeRunStartedAt).toBe(1000);
+		expect(lock.activeRunLeaseExpiresAt).toBe(1000 + ACTIVE_RUN_LEASE_MS);
+	});
+
+	test("hasValidActiveRunLock returns false without lease", () => {
+		const ws = createDefaultWorkspace("u1", "c1", "http");
+		ws.activeRunId = "run_1";
+		expect(hasValidActiveRunLock(ws, 1000)).toBe(false);
+		expect(isStaleActiveRunLock(ws, 1000)).toBe(true);
+	});
+
+	test("hasValidActiveRunLock returns true before expiry", () => {
+		const ws = createDefaultWorkspace("u1", "c1", "http");
+		ws.activeRunId = "run_1";
+		ws.activeRunLeaseExpiresAt = 2000;
+		expect(hasValidActiveRunLock(ws, 1500)).toBe(true);
+		expect(isStaleActiveRunLock(ws, 1500)).toBe(false);
+	});
+
+	test("clearActiveRunLock resets lock fields", () => {
+		const cleared = clearActiveRunLock();
+		expect(cleared.activeRunId).toBeNull();
+		expect(cleared.activeRunStartedAt).toBeNull();
+		expect(cleared.activeRunLeaseExpiresAt).toBeNull();
+	});
+});
+
+describe("createAgentWorkflow", () => {
+	test("clears the active run lock when the workflow throws", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const initialWorkspace = createDefaultWorkspace("u1", "c1", "http");
+		Object.assign(initialWorkspace, createActiveRunLock("run_1", 1000));
+		await saveWorkspace(state, initialWorkspace);
+
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			hooks: {
+				onRunError: async () => {
+					await Promise.resolve();
+				},
+			},
+		});
+
+		await expect(
+			workflow({
+				env: {
+					AI: createMockAi("http://localhost:3000", "token"),
+					PLOY_AGENT_FILES: createMockFileStorage(),
+					PLOY_AGENT_SCHEDULER: {} as PloyEnv["PLOY_AGENT_SCHEDULER"],
+					PLOY_AGENT_STATE: binding,
+					PLOY_AGENT_WORKFLOW: {} as PloyEnv["PLOY_AGENT_WORKFLOW"],
+					PLOY_AI_TOKEN: "token",
+					PLOY_AI_URL: "http://localhost:3000",
+					vars: {},
+				},
+				input: {
+					userId: "u1",
+					chatId: "c1",
+					platform: "http",
+					text: "hello",
+				},
+				step: {
+					run: async () => {
+						throw new Error("workflow failed");
+					},
+				},
+			} as unknown as WorkflowContext<
+				PloyEnv,
+				{ userId: string; chatId: string; platform: string; text: string }
+			>),
+		).rejects.toThrow("workflow failed");
+
+		const workspace = await loadWorkspace(state, "u1");
+		expect(workspace?.activeRunId).toBeNull();
+		expect(workspace?.activeRunStartedAt).toBeNull();
+		expect(workspace?.activeRunLeaseExpiresAt).toBeNull();
+	});
+
+	test("keeps the non-streaming path unchanged", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const partials: string[] = [];
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			hooks: {
+				onRunPartial: async (_ctx, partial) => {
+					partials.push(partial.text);
+				},
+			},
+		});
+
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					choices: [
+						{
+							message: { role: "assistant", content: "final response" },
+							finish_reason: "stop",
+						},
+					],
+				}),
+				{
+					headers: {
+						"content-type": "application/json",
+					},
+				},
+			),
+		);
+
+		await workflow({
+			env: createWorkflowEnv(binding),
+			input: {
+				userId: "u1",
+				chatId: "c1",
+				platform: "http",
+				text: "hello",
+			},
+			step: createWorkflowStep(),
+		} as unknown as WorkflowContext<PloyEnv, AgentRunInput>);
+
+		const workspace = await loadWorkspace(state, "u1");
+		expect(workspace?.messages).toEqual([
+			{ role: "user", content: "hello" },
+			{ role: "assistant", content: "final response", tool_calls: undefined },
+		]);
+		expect(await state.get("agent:response:u1:c1")).toBe("final response");
+		expect(partials).toEqual([]);
+	});
+
+	test("streaming emits throttled partials and final completion", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const partials: Array<{
+			text: string;
+			delta: string;
+			isFinal: boolean;
+		}> = [];
+		const completions: string[] = [];
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			streaming: {
+				enabled: true,
+				throttleMs: 0,
+				minCharsDelta: 1,
+			},
+			hooks: {
+				onRunPartial: async (_ctx, partial) => {
+					partials.push({
+						text: partial.text,
+						delta: partial.delta,
+						isFinal: partial.isFinal,
+					});
+				},
+				onRunComplete: async (_ctx, response) => {
+					completions.push(response);
+				},
+			},
+		});
+
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			createSseResponse([
+				{
+					choices: [{ delta: { content: "Hello" }, finish_reason: null }],
+				},
+				{
+					choices: [{ delta: { content: " world" }, finish_reason: null }],
+				},
+				{
+					choices: [{ delta: {}, finish_reason: "stop" }],
+				},
+				"[DONE]",
+			]),
+		);
+
+		await workflow({
+			env: createWorkflowEnv(binding),
+			input: {
+				userId: "u1",
+				chatId: "c1",
+				platform: "http",
+				text: "hello",
+			},
+			step: createWorkflowStep(),
+		} as unknown as WorkflowContext<PloyEnv, AgentRunInput>);
+
+		expect(partials.length).toBeGreaterThanOrEqual(2);
+		expect(partials[0]).toMatchObject({
+			text: "Hello",
+			delta: "Hello",
+			isFinal: false,
+		});
+		expect(partials.at(-1)).toMatchObject({
+			text: "Hello world",
+			delta: " world",
+			isFinal: false,
+		});
+		expect(completions).toEqual(["Hello world"]);
+		expect(await state.get("agent:response:u1:c1")).toBe("Hello world");
+
+		const workspace = await loadWorkspace(state, "u1");
+		const assistantMessages =
+			workspace?.messages.filter((message) => message.role === "assistant") ??
+			[];
+		expect(assistantMessages).toHaveLength(1);
+		expect(assistantMessages[0]?.content).toBe("Hello world");
+	});
+
+	test("streamed tool calls are reconstructed and executed correctly", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const partialKeys = new Set<string>();
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			streaming: {
+				enabled: true,
+				throttleMs: 0,
+				minCharsDelta: 1,
+			},
+			hooks: {
+				onRunPartial: async (_ctx, partial) => {
+					partialKeys.add(partial.key);
+				},
+			},
+			tools: [
+				{
+					name: "echo",
+					description: "Echo text",
+					parameters: {
+						type: "object",
+						properties: {
+							text: { type: "string" },
+						},
+						required: ["text"],
+					},
+					execute: async (args: { text?: string }) =>
+						`Echo: ${args.text ?? ""}`,
+				},
+			],
+		});
+
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		fetchSpy
+			.mockResolvedValueOnce(
+				createSseResponse([
+					{
+						choices: [
+							{
+								delta: {
+									content: "Prep",
+									tool_calls: [
+										{
+											index: 0,
+											id: "call_123",
+											type: "function",
+											function: {
+												name: "ec",
+												arguments: '{"text":"he',
+											},
+										},
+									],
+								},
+								finish_reason: null,
+							},
+						],
+					},
+					{
+						choices: [
+							{
+								delta: {
+									tool_calls: [
+										{
+											index: 0,
+											function: {
+												name: "ho",
+												arguments: 'llo"}',
+											},
+										},
+									],
+								},
+								finish_reason: "tool_calls",
+							},
+						],
+					},
+					"[DONE]",
+				]),
+			)
+			.mockResolvedValueOnce(
+				createSseResponse([
+					{
+						choices: [{ delta: { content: "done" }, finish_reason: null }],
+					},
+					{
+						choices: [{ delta: {}, finish_reason: "stop" }],
+					},
+					"[DONE]",
+				]),
+			);
+
+		await workflow({
+			env: createWorkflowEnv(binding),
+			input: {
+				userId: "u1",
+				chatId: "c1",
+				platform: "http",
+				text: "hello",
+			},
+			step: createWorkflowStep(),
+		} as unknown as WorkflowContext<PloyEnv, AgentRunInput>);
+
+		const workspace = await loadWorkspace(state, "u1");
+		expect(workspace?.messages[1]).toMatchObject({
+			role: "assistant",
+			content: "Prep",
+			tool_calls: [
+				{
+					id: "call_123",
+					type: "function",
+					function: {
+						name: "echo",
+						arguments: '{"text":"hello"}',
+					},
+				},
+			],
+		});
+		expect(workspace?.messages[2]).toMatchObject({
+			role: "tool",
+			content: "Echo: hello",
+			tool_call_id: "call_123",
+		});
+		expect(workspace?.messages[3]).toMatchObject({
+			role: "assistant",
+			content: "done",
+		});
+		expect(partialKeys.size).toBe(2);
+		expect(
+			Array.from(partialKeys).every(
+				(key) => key.endsWith("_step_1") || key.endsWith("_step_2"),
+			),
+		).toBe(true);
+	});
+
+	test("streaming falls back to non-streaming when the backend rejects stream mode", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			streaming: {
+				enabled: true,
+			},
+		});
+
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		fetchSpy
+			.mockResolvedValueOnce(
+				new Response("stream unsupported", { status: 415 }),
+			)
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						choices: [
+							{
+								message: { role: "assistant", content: "fallback ok" },
+								finish_reason: "stop",
+							},
+						],
+					}),
+					{
+						headers: {
+							"content-type": "application/json",
+						},
+					},
+				),
+			);
+
+		await workflow({
+			env: createWorkflowEnv(binding),
+			input: {
+				userId: "u1",
+				chatId: "c1",
+				platform: "http",
+				text: "hello",
+			},
+			step: createWorkflowStep(),
+		} as unknown as WorkflowContext<PloyEnv, AgentRunInput>);
+
+		expect(fetchSpy).toHaveBeenCalledTimes(2);
+		expect(await state.get("agent:response:u1:c1")).toBe("fallback ok");
+	});
+
+	test("streaming does not retry non-support errors", async () => {
+		const { binding } = createMockStateBinding();
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			streaming: {
+				enabled: true,
+			},
+		});
+
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		fetchSpy.mockResolvedValueOnce(
+			new Response("unauthorized", { status: 401 }),
+		);
+
+		await expect(
+			workflow({
+				env: createWorkflowEnv(binding),
+				input: {
+					userId: "u1",
+					chatId: "c1",
+					platform: "http",
+					text: "hello",
+				},
+				step: createWorkflowStep(),
+			} as unknown as WorkflowContext<PloyEnv, AgentRunInput>),
+		).rejects.toThrow("AI call failed: 401 unauthorized");
+
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+	});
+
+	test("onRunPartial hook failures do not fail the run", async () => {
+		const { binding } = createMockStateBinding();
+		const state = createStateManager(binding);
+		const workflow = createAgentWorkflow({
+			systemPrompt: "test",
+			handle: () => new Response("ok"),
+			streaming: {
+				enabled: true,
+				throttleMs: 0,
+				minCharsDelta: 1,
+			},
+			hooks: {
+				onRunPartial: async () => {
+					throw new Error("hook failed");
+				},
+			},
+		});
+
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			createSseResponse([
+				{
+					choices: [{ delta: { content: "works" }, finish_reason: null }],
+				},
+				{
+					choices: [{ delta: {}, finish_reason: "stop" }],
+				},
+				"[DONE]",
+			]),
+		);
+
+		await expect(
+			workflow({
+				env: createWorkflowEnv(binding),
+				input: {
+					userId: "u1",
+					chatId: "c1",
+					platform: "http",
+					text: "hello",
+				},
+				step: createWorkflowStep(),
+			} as unknown as WorkflowContext<PloyEnv, AgentRunInput>),
+		).resolves.toBeUndefined();
+
+		expect(await state.get("agent:response:u1:c1")).toBe("works");
+	});
+});
+
+describe("streaming helpers", () => {
+	test("mergeToolCallDelta reconstructs streamed tool calls", () => {
+		const toolCalls: ToolCall[] = [];
+
+		mergeToolCallDelta(toolCalls, {
+			index: 0,
+			id: "call_1",
+			type: "function",
+			function: {
+				name: "mem",
+				arguments: '{"key":"na',
+			},
+		});
+		mergeToolCallDelta(toolCalls, {
+			index: 0,
+			function: {
+				name: "ory_set",
+				arguments: 'me"}',
+			},
+		});
+
+		expect(toolCalls).toEqual([
+			{
+				id: "call_1",
+				type: "function",
+				function: {
+					name: "memory_set",
+					arguments: '{"key":"name"}',
+				},
+			},
+		]);
+	});
+
+	test("partial transport failure disables transport but still calls onRunPartial", async () => {
+		const hookCalls: string[] = [];
+		const { binding } = createMockStateBinding();
+		const env = createWorkflowEnv(binding);
+		const state = createStateManager(binding);
+		const messenger: Messenger = {
+			sendMessage: async () => {
+				await Promise.resolve();
+			},
+			sendDocument: async () => {
+				await Promise.resolve();
+			},
+			sendTypingIndicator: async () => {
+				await Promise.resolve();
+			},
+			sendPartialMessage: async () => {
+				throw new Error("transport down");
+			},
+		};
+
+		const emitter = createPartialEmitter({
+			config: {
+				enabled: true,
+				throttleMs: 0,
+				minCharsDelta: 1,
+				maxPartialLength: 4096,
+			},
+			messenger,
+			hooks: {
+				onRunPartial: async (_ctx, partial) => {
+					hookCalls.push(partial.text);
+				},
+			},
+			buildHookContext: () => ({
+				userId: "u1",
+				chatId: "c1",
+				env,
+				state,
+				execute: async () => "",
+			}),
+			chatId: "c1",
+			step: 1,
+			key: "run_1",
+		});
+
+		await emitter.push("Hello", "Hello");
+		await emitter.push("Hello world", " world", true);
+
+		expect(hookCalls).toEqual(["Hello", "Hello world"]);
+	});
+
+	test("forced partials derive the remaining delta when throttling skipped earlier chunks", async () => {
+		const hookCalls: Array<{ text: string; delta: string; isFinal: boolean }> =
+			[];
+		vi.spyOn(Date, "now").mockReturnValue(0);
+		const { binding } = createMockStateBinding();
+		const env = createWorkflowEnv(binding);
+		const state = createStateManager(binding);
+		const emitter = createPartialEmitter({
+			config: {
+				enabled: true,
+				throttleMs: 10_000,
+				minCharsDelta: 100,
+				maxPartialLength: 4096,
+			},
+			messenger: createMockMessenger(),
+			hooks: {
+				onRunPartial: async (_ctx, partial) => {
+					hookCalls.push({
+						text: partial.text,
+						delta: partial.delta,
+						isFinal: partial.isFinal,
+					});
+				},
+			},
+			buildHookContext: () => ({
+				userId: "u1",
+				chatId: "c1",
+				env,
+				state,
+				execute: async () => "",
+			}),
+			chatId: "c1",
+			step: 1,
+			key: "run_1",
+		});
+
+		await emitter.push("Hello", "Hello");
+		await emitter.push("Hello world", "", true);
+
+		expect(hookCalls).toEqual([
+			{
+				text: "Hello world",
+				delta: "Hello world",
+				isFinal: true,
+			},
+		]);
+	});
+});
+
 // ── Tools ──
 
 describe("buildOpenAITools", () => {
@@ -501,6 +1287,7 @@ describe("executeTool", () => {
 	function createMockEnv(): PloyEnv {
 		const { binding } = createMockStateBinding();
 		return {
+			AI: createMockAi("http://localhost", "test-token"),
 			PLOY_AI_URL: "http://localhost",
 			PLOY_AI_TOKEN: "test-token",
 			PLOY_AGENT_STATE: binding,
@@ -754,6 +1541,7 @@ describe("deleteWorkspace with env", () => {
 		const { binding } = createMockStateBinding();
 		const fileStorage = createMockFileStorage();
 		const env: PloyEnv = {
+			AI: createMockAi("http://localhost", "test-token"),
 			PLOY_AI_URL: "http://localhost",
 			PLOY_AI_TOKEN: "test-token",
 			PLOY_AGENT_STATE: binding,

@@ -17,6 +17,31 @@ export function ensureStackTrace(error: unknown): Error {
 	return error;
 }
 
+function serializeErrorCause(error: unknown, depth = 0): unknown {
+	if (depth >= 5) {
+		return "[Truncated error cause chain]";
+	}
+
+	if (error instanceof Error) {
+		const ensuredError = ensureStackTrace(error);
+		return {
+			name: ensuredError.name,
+			message: ensuredError.message,
+			stack: ensuredError.stack,
+			cause:
+				ensuredError.cause === undefined
+					? undefined
+					: serializeErrorCause(ensuredError.cause, depth + 1),
+		};
+	}
+
+	if (error && typeof error === "object") {
+		return Object.fromEntries(Object.entries(error));
+	}
+
+	return error;
+}
+
 /**
  * Formats an error for logging with full details including stack trace.
  */
@@ -32,6 +57,7 @@ export function formatError(error: unknown): {
 		name: err.name,
 		message: err.message,
 		stack: err.stack,
-		cause: err.cause,
+		cause:
+			err.cause === undefined ? undefined : serializeErrorCause(err.cause, 1),
 	};
 }

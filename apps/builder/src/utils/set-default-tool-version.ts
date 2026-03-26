@@ -94,13 +94,12 @@ export async function setDefaultToolVersion(
 			} catch (error) {
 				const errorMessage =
 					error instanceof Error ? error.message : String(error);
-				logger.error("Failed to run asdf install for existing .tool-versions", {
-					path: projectDir,
-					error: errorMessage,
-				});
-				throw new Error(
-					`Failed to install tool versions from .tool-versions: ${errorMessage}. ` +
-						`Please check that the versions specified in your .tool-versions file are valid.`,
+				logger.warn(
+					"Failed to run asdf install for existing .tool-versions; continuing build",
+					{
+						path: projectDir,
+						error: errorMessage,
+					},
 				);
 			}
 		} else {
@@ -162,16 +161,12 @@ export async function setDefaultToolVersion(
 		} catch (error) {
 			const errorMessage =
 				error instanceof Error ? error.message : String(error);
-			logger.error("Failed to run asdf install", {
+			logger.warn("Failed to run asdf install; continuing build", {
 				path: projectDir,
 				name: packageManagerName,
 				version: packageManagerVersion,
 				error: errorMessage,
 			});
-			throw new Error(
-				`Failed to install ${packageManagerName}@${packageManagerVersion}: ${errorMessage}. ` +
-					`Please check that the version specified in your package.json packageManager field is valid.`,
-			);
 		}
 	} else {
 		logger.debug("asdf not available, skipping asdf install", {

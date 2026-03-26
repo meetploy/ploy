@@ -146,6 +146,7 @@ export default [
 			"**/.conductor/",
 			"**/out/",
 			"**/.content-collections/",
+			"**/routeTree.gen.ts",
 			"myapp/**",
 		],
 	},

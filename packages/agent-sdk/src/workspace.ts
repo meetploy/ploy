@@ -25,6 +25,8 @@ export function createDefaultWorkspace(
 		mcpServers: [],
 		debugMode: false,
 		activeRunId: null,
+		activeRunStartedAt: null,
+		activeRunLeaseExpiresAt: null,
 		queue: [],
 		scheduledTasks: {},
 	};

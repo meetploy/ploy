@@ -1,4 +1,10 @@
 import { createCommands } from "@/commands.js";
+import {
+	clearActiveRunLock,
+	createActiveRunLock,
+	hasValidActiveRunLock,
+	isStaleActiveRunLock,
+} from "@/run-lock.js";
 import { createStateManager } from "@/state-manager.js";
 import { createAgentWorkflow } from "@/workflow.js";
 import {
@@ -52,25 +58,47 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 
 		// If there's an active run, queue the message
 		if (workspace.activeRunId) {
-			// eslint-disable-next-line no-console
-			console.debug(TAG, "active run in progress, queueing message", {
-				userId,
-				activeRunId: workspace.activeRunId,
-			});
+			if (hasValidActiveRunLock(workspace)) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "active run in progress, queueing message", {
+					userId,
+					activeRunId: workspace.activeRunId,
+					leaseExpiresAt: workspace.activeRunLeaseExpiresAt,
+				});
+				await updateWorkspace(state, userId, {
+					$push: { queue: { text, timestamp: Date.now() } },
+				});
+				return;
+			}
+
+			if (isStaleActiveRunLock(workspace)) {
+				// eslint-disable-next-line no-console
+				console.warn(TAG, "stale active run lock detected, releasing", {
+					userId,
+					activeRunId: workspace.activeRunId,
+					activeRunStartedAt: workspace.activeRunStartedAt ?? "null",
+					activeRunLeaseExpiresAt: workspace.activeRunLeaseExpiresAt ?? "null",
+				});
+			}
+
 			await updateWorkspace(state, userId, {
-				$push: { queue: { text, timestamp: Date.now() } },
+				$set: clearActiveRunLock(),
 			});
-			return;
+			workspace = {
+				...workspace,
+				...clearActiveRunLock(),
+			};
 		}
 
 		const runId = `run_${String(Date.now())}`;
+		const runLock = createActiveRunLock(runId);
 		// eslint-disable-next-line no-console
 		console.debug(TAG, "no active run, starting new run", { userId, runId });
 
 		// Mark as active and trigger workflow
 		await updateWorkspace(state, userId, {
 			$set: {
-				activeRunId: runId,
+				...runLock,
 				chatId,
 				platform,
 			},
@@ -99,7 +127,7 @@ function buildAgentContext(config: AgentConfig, env: PloyEnv): AgentContext {
 			});
 			// Trigger failed — clear the lock so the agent isn't stuck.
 			await updateWorkspace(state, userId, {
-				$set: { activeRunId: null },
+				$set: clearActiveRunLock(),
 			});
 		}
 	};
@@ -200,6 +228,8 @@ export function createAgent(config: AgentConfig): AgentExport {
 			});
 
 			const state = createStateManager(env.PLOY_AGENT_STATE);
+			const runId = `run_${String(Date.now())}`;
+			const runLock = createActiveRunLock(runId);
 
 			// Load workspace — need to know if it exists
 			const existing = await loadWorkspace(state, payload.userId);
@@ -217,15 +247,33 @@ export function createAgent(config: AgentConfig): AgentExport {
 				);
 				const text = `[Scheduled task]: ${payload.description}`;
 				ws.messages.push({ role: "user", content: text });
-				ws.activeRunId = `run_${String(Date.now())}`;
+				ws.activeRunId = runLock.activeRunId;
+				ws.activeRunStartedAt = runLock.activeRunStartedAt;
+				ws.activeRunLeaseExpiresAt = runLock.activeRunLeaseExpiresAt;
 				await saveWorkspace(state, ws);
 
-				await env.PLOY_AGENT_WORKFLOW.trigger({
-					userId: payload.userId,
-					chatId: payload.chatId,
-					platform: payload.platform,
-					text,
-				} satisfies AgentRunInput);
+				try {
+					await env.PLOY_AGENT_WORKFLOW.trigger({
+						userId: payload.userId,
+						chatId: payload.chatId,
+						platform: payload.platform,
+						text,
+					} satisfies AgentRunInput);
+				} catch (err) {
+					// eslint-disable-next-line no-console
+					console.error(
+						TAG,
+						"timer workflow trigger failed for new workspace, clearing lock",
+						{
+							userId: payload.userId,
+							error: err instanceof Error ? err.message : String(err),
+						},
+					);
+					await updateWorkspace(state, payload.userId, {
+						$set: clearActiveRunLock(),
+					});
+					throw err;
+				}
 				return;
 			}
 
@@ -237,16 +285,28 @@ export function createAgent(config: AgentConfig): AgentExport {
 			});
 			await updateWorkspace(state, payload.userId, {
 				$push: { messages: { role: "user", content: text } },
-				$set: { activeRunId: `run_${String(Date.now())}` },
+				$set: runLock,
 			});
 
 			// Trigger workflow (fire-and-forget — execution is async)
-			await env.PLOY_AGENT_WORKFLOW.trigger({
-				userId: payload.userId,
-				chatId: payload.chatId,
-				platform: payload.platform,
-				text,
-			} satisfies AgentRunInput);
+			try {
+				await env.PLOY_AGENT_WORKFLOW.trigger({
+					userId: payload.userId,
+					chatId: payload.chatId,
+					platform: payload.platform,
+					text,
+				} satisfies AgentRunInput);
+			} catch (err) {
+				// eslint-disable-next-line no-console
+				console.error(TAG, "timer workflow trigger failed, clearing lock", {
+					userId: payload.userId,
+					error: err instanceof Error ? err.message : String(err),
+				});
+				await updateWorkspace(state, payload.userId, {
+					$set: clearActiveRunLock(),
+				});
+				throw err;
+			}
 		},
 
 		// SDK owns the agent workflow
@@ -269,7 +329,7 @@ export function createAgent(config: AgentConfig): AgentExport {
 					const ws = await loadWorkspace(s, ctx.input.userId);
 					if (ws?.activeRunId) {
 						await updateWorkspace(s, ctx.input.userId, {
-							$set: { activeRunId: null },
+							$set: clearActiveRunLock(),
 						});
 					}
 				},

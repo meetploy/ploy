@@ -2,6 +2,8 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
+
 import {
 	db,
 	eq,
@@ -278,9 +280,12 @@ organization.openapi(getProjects, async (c) => {
 			repository: true,
 		},
 	});
+	const visibleProjects = projects.filter(
+		(project) => !isDevAiSandboxProject(project),
+	);
 
 	const projectsWithDeployments = await Promise.all(
-		projects.map(async (project) => {
+		visibleProjects.map(async (project) => {
 			if (!project.repositoryId || !project.repository) {
 				return project;
 			}
