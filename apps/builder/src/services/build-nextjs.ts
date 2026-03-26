@@ -173,7 +173,7 @@ export default defineCloudflareConfig({});
 			);
 		}
 	} catch {
-		packagesToAdd.push("wrangler@4.59.2");
+		packagesToAdd.push("wrangler@4.77.0");
 	}
 
 	if (packagesToAdd.length > 0) {
