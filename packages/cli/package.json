@@ -40,7 +40,7 @@
 		"esbuild": "^0.24.0",
 		"hono": "^4.7.0",
 		"openapi-fetch": "0.14.0",
-		"workerd": "1.20260117.0",
+		"workerd": "catalog:",
 		"wrangler": "4.77.0",
 		"yaml": "2.8.1"
 	},
