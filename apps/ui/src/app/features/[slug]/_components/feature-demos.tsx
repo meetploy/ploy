@@ -48,6 +48,7 @@ import {
 	TabsTrigger,
 	Tag,
 	Textarea,
+	Time,
 } from "@meetploy/storybook";
 
 export function AutoDeploysDemo() {
@@ -910,7 +911,7 @@ export function QueuesDemo() {
 									</TableCell>
 									<TableCell>{message.attempt}</TableCell>
 									<TableCell className="text-xs text-muted-foreground">
-										{new Date(message.createdAt).toLocaleString()}
+										<Time timestamp={message.createdAt} />
 									</TableCell>
 								</TableRow>
 							))}
@@ -1037,7 +1038,7 @@ export function WorkflowsDemo() {
 									{formatDuration(execution.durationMs)}
 								</TableCell>
 								<TableCell className="text-xs text-muted-foreground">
-									{new Date(execution.startedAt).toLocaleString()}
+									<Time timestamp={execution.startedAt} />
 								</TableCell>
 								<TableCell>
 									<span className="flex items-center text-sm text-primary cursor-pointer hover:underline">

@@ -21,6 +21,7 @@ const traceEventSchema = z.object({
 				createdAt: z.string(),
 				level: z.string(),
 				message: z.array(z.unknown()),
+				metadata: z.record(z.string(), z.unknown()).optional(),
 				timestamp: z.number(),
 			}),
 		)
@@ -75,6 +76,14 @@ const ingestRoute = createRoute({
 					schema: z.object({
 						url: z.string(),
 						traceId: z.string().optional(),
+						workflow: z
+							.object({
+								workflowId: z.string().optional(),
+								workflowExecutionId: z.string().optional(),
+								workflowName: z.string().optional(),
+							})
+							.nullable()
+							.optional(),
 						event: traceEventSchema,
 					}),
 				},
@@ -100,6 +109,7 @@ interface IngestLog {
 	createdAt: string;
 	level: string;
 	message: unknown[];
+	metadata?: Record<string, unknown>;
 	timestamp: number;
 }
 
@@ -112,10 +122,47 @@ interface IngestEvent {
 	};
 }
 
+interface IngestWorkflowContext {
+	workflowId?: string;
+	workflowExecutionId?: string;
+	workflowName?: string;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
+
+function mergeLogMetadata(
+	baseMetadata: Record<string, unknown> | null,
+	logMetadata?: Record<string, unknown>,
+): Record<string, unknown> | null {
+	if (!baseMetadata && !logMetadata) {
+		return null;
+	}
+
+	const combinedMetadata = {
+		...(baseMetadata ?? {}),
+		...(logMetadata ?? {}),
+	};
+
+	if (
+		isObjectRecord(baseMetadata?.workflow) &&
+		isObjectRecord(logMetadata?.workflow)
+	) {
+		combinedMetadata.workflow = {
+			...baseMetadata.workflow,
+			...logMetadata.workflow,
+		};
+	}
+
+	return Object.keys(combinedMetadata).length > 0 ? combinedMetadata : null;
+}
+
 logsRoutes.openapi(ingestRoute, async (c) => {
-	const { url, traceId, event } = c.req.valid("json") as {
+	const { url, traceId, workflow, event } = c.req.valid("json") as {
 		url: string;
 		traceId?: string;
+		workflow?: IngestWorkflowContext | null;
 		event: IngestEvent;
 	};
 
@@ -128,10 +175,16 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 		const { deploymentId } = await typedResolveDeployment(host);
 
 		// Extract user-agent from request headers
-		const userAgent = event.event?.request?.headers?.["user-agent"];
-		const metadata = userAgent
-			? { headers: { "user-agent": userAgent } }
-			: null;
+		const userAgent =
+			event.event?.request?.headers?.["user-agent"] ??
+			event.event?.request?.headers?.["User-Agent"];
+		const metadata =
+			userAgent || workflow
+				? {
+						...(userAgent ? { headers: { "user-agent": userAgent } } : {}),
+						...(workflow ? { workflow } : {}),
+					}
+				: null;
 
 		// Publish logs to Redis stream for async processing
 		if (event.logs && event.logs.length > 0) {
@@ -147,6 +200,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 			// Publish each log entry to Redis stream (fire-and-forget)
 			// Use pre-generated id and createdAt from handler to ensure accurate timing
 			for (const log of event.logs) {
+				const combinedMetadata = mergeLogMetadata(metadata, log.metadata);
 				const entry: QueuedLiveLogEntry = {
 					id: log.id,
 					createdAt: log.createdAt,
@@ -154,7 +208,7 @@ logsRoutes.openapi(ingestRoute, async (c) => {
 					requestUrl: url,
 					level: levelMap[log.level] ?? LiveLogLevel.LOG,
 					message: formatToUnifiedLog(log.message),
-					metadata,
+					metadata: combinedMetadata,
 					timestamp: log.timestamp
 						? new Date(log.timestamp).toISOString()
 						: log.createdAt,

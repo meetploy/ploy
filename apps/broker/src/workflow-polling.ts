@@ -7,6 +7,7 @@ import {
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { TRACE_ID_HEADER } from "@meetploy/shared";
 
 // Default user-configurable timeouts (should align with @meetploy/tools constants)
 const DEFAULT_WORKFLOW_TIMEOUT_S =
@@ -21,6 +22,17 @@ const WORKFLOW_POLL_INTERVAL =
 // This is NOT user-configurable; it should be much higher than any user workflow timeout.
 const WORKFLOW_STALL_TIMEOUT_S =
 	Number(process.env.WORKFLOW_STALL_TIMEOUT_S) || 100 * 60; // 100 minutes
+// Faster reconciliation for RUNNING executions with no active steps.
+// This catches cases where a run was marked RUNNING but never progressed.
+const WORKFLOW_ORPHANED_RUNNING_TIMEOUT_S =
+	Number(process.env.WORKFLOW_ORPHANED_RUNNING_TIMEOUT_S) || 5 * 60; // 5 minutes
+
+// Timeout for the broker → handler workflow execution fetch (ms).
+// This should be slightly above DEFAULT_WORKFLOW_TIMEOUT_S so the handler has
+// time to complete, but prevents the fetch from hanging indefinitely if the
+// handler process is stuck.
+const HANDLER_FETCH_TIMEOUT_MS =
+	(Number(process.env.DEFAULT_WORKFLOW_TIMEOUT_S) || 10 * 60) * 1000 + 30_000;
 
 const MAX_ERROR_CAUSE_DEPTH = 10;
 const FETCH_MAX_RETRIES = 4;
@@ -65,6 +77,23 @@ function formatErrorForStorage(error: unknown): string {
 const inFlightExecutions = new Set<string>();
 let isShuttingDown = false;
 
+export function buildWorkflowExecutionHeaders(execution: {
+	id: string;
+	workflowId: string;
+	workflowName: string;
+	deploymentHost: string | null;
+	traceId: string | null;
+}): Record<string, string> {
+	return {
+		"Content-Type": "application/json",
+		"X-Ploy-Workflow-Execute": execution.id,
+		"X-Ploy-Workflow-Id": execution.workflowId,
+		"X-Ploy-Workflow-Name": execution.workflowName,
+		"X-Ploy-Host": execution.deploymentHost ?? "",
+		[TRACE_ID_HEADER]: execution.traceId ?? execution.id,
+	};
+}
+
 async function processWorkflowExecution(
 	execution: typeof tables.workflowExecution.$inferSelect,
 ): Promise<void> {
@@ -97,10 +126,7 @@ async function processWorkflowExecution(
 			.where(
 				and(
 					eq(tables.workflowExecution.id, execution.id),
-					eq(
-						tables.workflowExecution.status,
-						WorkflowExecutionStatus.PENDING,
-					),
+					eq(tables.workflowExecution.status, WorkflowExecutionStatus.PENDING),
 				),
 			)
 			.returning({ id: tables.workflowExecution.id });
@@ -126,37 +152,24 @@ async function processWorkflowExecution(
 			}
 
 			try {
-				response = await fetch(
-					`${HANDLER_URL}/_ploy/workflow/execute`,
-					{
-						method: "POST",
-						headers: {
-							"Content-Type": "application/json",
-							"X-Ploy-Workflow-Execute": execution.id,
-							"X-Ploy-Workflow-Name": execution.workflowName,
-							"X-Ploy-Host": execution.deploymentHost,
-						},
-						body: JSON.stringify({ input: execution.input }),
-					},
-				);
+				response = await fetch(`${HANDLER_URL}/_ploy/workflow/execute`, {
+					method: "POST",
+					headers: buildWorkflowExecutionHeaders(execution),
+					body: JSON.stringify({ input: execution.input }),
+					signal: AbortSignal.timeout(HANDLER_FETCH_TIMEOUT_MS),
+				});
 			} catch (error) {
 				// Network-level failure (DNS, connection refused, etc.)
 				if (attempt < FETCH_MAX_RETRIES - 1) {
-					const backoffMs =
-						FETCH_INITIAL_BACKOFF_MS * 2 ** attempt;
+					const backoffMs = FETCH_INITIAL_BACKOFF_MS * 2 ** attempt;
 					logger.warn("Workflow handler fetch failed, retrying", {
 						executionId: execution.id,
 						attempt: attempt + 1,
 						maxRetries: FETCH_MAX_RETRIES,
-						error:
-							error instanceof Error
-								? error.message
-								: String(error),
+						error: error instanceof Error ? error.message : String(error),
 						backoffMs,
 					});
-					await new Promise((resolve) =>
-						setTimeout(resolve, backoffMs),
-					);
+					await new Promise((resolve) => setTimeout(resolve, backoffMs));
 					continue;
 				}
 				throw error;
@@ -176,9 +189,7 @@ async function processWorkflowExecution(
 					status: response.status,
 					backoffMs,
 				});
-				await new Promise((resolve) =>
-					setTimeout(resolve, backoffMs),
-				);
+				await new Promise((resolve) => setTimeout(resolve, backoffMs));
 				continue;
 			}
 
@@ -187,9 +198,7 @@ async function processWorkflowExecution(
 
 		if (!response!.ok) {
 			const errorText = await response!.text();
-			throw new Error(
-				`Handler returned ${response!.status}: ${errorText}`,
-			);
+			throw new Error(`Handler returned ${response!.status}: ${errorText}`);
 		}
 
 		const result = await response!.json();
@@ -220,10 +229,7 @@ async function processWorkflowExecution(
 			.where(
 				and(
 					eq(tables.workflowExecution.id, execution.id),
-					eq(
-						tables.workflowExecution.status,
-						WorkflowExecutionStatus.RUNNING,
-					),
+					eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
 				),
 			);
 	} finally {
@@ -301,6 +307,71 @@ async function recoverStalledWorkflows(): Promise<void> {
 	}
 }
 
+async function recoverOrphanedRunningExecutions(): Promise<void> {
+	const orphanedThreshold = new Date(
+		Date.now() - WORKFLOW_ORPHANED_RUNNING_TIMEOUT_S * 1000,
+	);
+
+	try {
+		const staleRunningExecutions = await db.query.workflowExecution.findMany({
+			where: {
+				status: WorkflowExecutionStatus.RUNNING,
+				startedAt: { lt: orphanedThreshold },
+			},
+			limit: 10,
+			orderBy: (t, { asc }) => asc(t.startedAt),
+		});
+
+		for (const execution of staleRunningExecutions) {
+			const [runningStep, pendingStep] = await Promise.all([
+				db.query.workflowStepExecution.findFirst({
+					where: {
+						workflowExecutionId: { eq: execution.id },
+						status: WorkflowStepExecutionStatus.RUNNING,
+					},
+				}),
+				db.query.workflowStepExecution.findFirst({
+					where: {
+						workflowExecutionId: { eq: execution.id },
+						status: WorkflowStepExecutionStatus.PENDING,
+					},
+				}),
+			]);
+
+			if (runningStep || pendingStep) {
+				continue;
+			}
+
+			logger.warn("Recovering orphaned running workflow execution", {
+				executionId: execution.id,
+				workflowName: execution.workflowName,
+				startedAt: execution.startedAt,
+				orphanedTimeoutS: WORKFLOW_ORPHANED_RUNNING_TIMEOUT_S,
+			});
+
+			await db
+				.update(tables.workflowExecution)
+				.set({
+					status: WorkflowExecutionStatus.PENDING,
+					startedAt: null,
+				})
+				.where(
+					and(
+						eq(tables.workflowExecution.id, execution.id),
+						eq(
+							tables.workflowExecution.status,
+							WorkflowExecutionStatus.RUNNING,
+						),
+					),
+				);
+		}
+	} catch (error) {
+		logger.error("Error recovering orphaned running workflows", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+	}
+}
+
 async function enforceWorkflowTimeouts(): Promise<void> {
 	try {
 		// Find RUNNING workflows that have exceeded their configured timeout.
@@ -319,10 +390,7 @@ async function enforceWorkflowTimeouts(): Promise<void> {
 			)
 			.where(
 				and(
-					eq(
-						tables.workflowExecution.status,
-						WorkflowExecutionStatus.RUNNING,
-					),
+					eq(tables.workflowExecution.status, WorkflowExecutionStatus.RUNNING),
 					sql`${tables.workflowExecution.startedAt} < NOW() - MAKE_INTERVAL(secs => COALESCE(${tables.workflow.timeoutS}, ${DEFAULT_WORKFLOW_TIMEOUT_S}))`,
 				),
 			)
@@ -394,12 +462,15 @@ async function enforceStepTimeouts(): Promise<void> {
 			.limit(10);
 
 		for (const step of timedOutSteps) {
-			logger.info("Step exceeded timeout, marking step and workflow as failed", {
-				stepId: step.stepId,
-				stepName: step.stepName,
-				executionId: step.executionId,
-				stepTimeoutS: step.stepTimeoutS,
-			});
+			logger.info(
+				"Step exceeded timeout, marking step and workflow as failed",
+				{
+					stepId: step.stepId,
+					stepName: step.stepName,
+					executionId: step.executionId,
+					stepTimeoutS: step.stepTimeoutS,
+				},
+			);
 
 			// Mark the step as failed
 			await db
@@ -456,6 +527,8 @@ async function pollWorkflowExecutions(): Promise<void> {
 
 		// Recover stalled workflows (emergency fallback for killed workers)
 		await recoverStalledWorkflows();
+		// Recover orphaned RUNNING workflows with no active steps.
+		await recoverOrphanedRunningExecutions();
 
 		// Find pending workflow executions
 		const pendingExecutions = await db.query.workflowExecution.findMany({
@@ -490,9 +563,12 @@ async function markInFlightStepsAsPending(): Promise<void> {
 		return;
 	}
 
-	logger.info("Marking in-flight workflow steps as pending for graceful shutdown", {
-		executionCount: inFlightExecutions.size,
-	});
+	logger.info(
+		"Marking in-flight workflow steps as pending for graceful shutdown",
+		{
+			executionCount: inFlightExecutions.size,
+		},
+	);
 
 	for (const executionId of inFlightExecutions) {
 		try {
@@ -541,7 +617,10 @@ async function markInFlightStepsAsPending(): Promise<void> {
 }
 
 export function startWorkflowPolling(): () => Promise<void> {
-	const intervalId = setInterval(pollWorkflowExecutions, WORKFLOW_POLL_INTERVAL);
+	const intervalId = setInterval(
+		pollWorkflowExecutions,
+		WORKFLOW_POLL_INTERVAL,
+	);
 	logger.info("Workflow polling started", {
 		intervalMs: WORKFLOW_POLL_INTERVAL,
 	});
@@ -559,7 +638,10 @@ export function startWorkflowPolling(): () => Promise<void> {
 		const shutdownTimeout = 30000;
 		const startTime = Date.now();
 
-		while (inFlightExecutions.size > 0 && Date.now() - startTime < shutdownTimeout) {
+		while (
+			inFlightExecutions.size > 0 &&
+			Date.now() - startTime < shutdownTimeout
+		) {
 			await new Promise((resolve) => {
 				setTimeout(resolve, 100);
 			});

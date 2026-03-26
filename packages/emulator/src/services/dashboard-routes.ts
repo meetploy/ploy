@@ -47,6 +47,72 @@ function getMimeType(filePath: string): string {
 	return MIME_TYPES[ext] || "application/octet-stream";
 }
 
+interface StoredStepIoPayload {
+	__ployStepIo: true;
+	input?: unknown;
+	output?: unknown;
+	retryAttempts?: StoredStepRetryAttempt[];
+}
+
+interface StoredStepRetryAttempt {
+	attempt: number;
+	errorMessage: string;
+	durationMs: number | null;
+}
+
+function isStoredStepIoPayload(value: unknown): value is StoredStepIoPayload {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"__ployStepIo" in value &&
+		(value as { __ployStepIo?: unknown }).__ployStepIo === true
+	);
+}
+
+function extractStepInput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return null;
+	}
+
+	return value.input ?? null;
+}
+
+function extractStepOutput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return value ?? null;
+	}
+
+	return value.output ?? null;
+}
+
+function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
+	if (!isStoredStepIoPayload(value) || !Array.isArray(value.retryAttempts)) {
+		return [];
+	}
+
+	const retryAttempts: StoredStepRetryAttempt[] = [];
+
+	for (const entry of value.retryAttempts) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			typeof entry.attempt !== "number" ||
+			typeof entry.errorMessage !== "string"
+		) {
+			continue;
+		}
+
+		retryAttempts.push({
+			attempt: entry.attempt,
+			errorMessage: entry.errorMessage,
+			durationMs:
+				typeof entry.durationMs === "number" ? entry.durationMs : null,
+		});
+	}
+
+	return retryAttempts;
+}
+
 export function createDashboardRoutes(
 	app: Hono,
 	dbManager: DatabaseManager,
@@ -66,7 +132,6 @@ export function createDashboardRoutes(
 		return c.json({
 			db: config.db,
 			queue: config.queue,
-			cache: config.cache,
 			state: config.state,
 			fs: config.fs,
 			workflow: config.workflow,
@@ -639,63 +704,6 @@ export function createDashboardRoutes(
 		}
 	});
 
-	// Cache API routes
-	app.get("/api/cache/:binding/entries", (c) => {
-		const binding = c.req.param("binding");
-		const cacheName = config.cache?.[binding];
-		const limit = parseInt(c.req.query("limit") ?? "20", 10);
-		const offset = parseInt(c.req.query("offset") ?? "0", 10);
-		const now = Math.floor(Date.now() / 1000);
-
-		if (!cacheName) {
-			return c.json({ error: "Cache binding not found" }, 404);
-		}
-
-		try {
-			const db = dbManager.emulatorDb;
-
-			const total = (
-				db
-					.prepare(
-						`SELECT COUNT(*) as count FROM cache_entries
-						 WHERE cache_name = ? AND expires_at > ?`,
-					)
-					.get(cacheName, now) as { count: number }
-			).count;
-
-			const entries = db
-				.prepare(
-					`SELECT key, value, expires_at
-					 FROM cache_entries
-					 WHERE cache_name = ? AND expires_at > ?
-					 ORDER BY key ASC
-					 LIMIT ? OFFSET ?`,
-				)
-				.all(cacheName, now, limit, offset) as Array<{
-				key: string;
-				value: string;
-				expires_at: number;
-			}>;
-
-			return c.json({
-				entries: entries.map((e) => ({
-					key: e.key,
-					value: e.value,
-					ttlSeconds: Math.max(0, e.expires_at - now),
-					expiresAt: new Date(e.expires_at * 1000).toISOString(),
-				})),
-				total,
-				limit,
-				offset,
-			});
-		} catch (err) {
-			return c.json(
-				{ error: err instanceof Error ? err.message : String(err) },
-				500,
-			);
-		}
-	});
-
 	// State API routes
 	app.get("/api/state/:binding/entries", (c) => {
 		const binding = c.req.param("binding");
@@ -921,7 +929,10 @@ export function createDashboardRoutes(
 
 			const steps = db
 				.prepare(
-					`SELECT id, step_name, step_index, status, output, error, duration_ms, attempt, max_retries, created_at
+					`SELECT id, step_name, step_index, status, output, error, duration_ms,
+					 attempt,
+					 max_retries,
+					 created_at
 					 FROM workflow_steps
 					 WHERE execution_id = ?
 					 ORDER BY step_index`,
@@ -969,11 +980,19 @@ export function createDashboardRoutes(
 					stepName: s.step_name,
 					stepIndex: s.step_index,
 					status: s.status.toUpperCase(),
-					output: s.output ? (JSON.parse(s.output) as unknown) : null,
+					input: s.output
+						? extractStepInput(JSON.parse(s.output) as unknown)
+						: null,
+					output: s.output
+						? extractStepOutput(JSON.parse(s.output) as unknown)
+						: null,
 					errorMessage: s.error,
 					durationMs: s.duration_ms,
 					attempt: s.attempt,
 					maxRetries: s.max_retries,
+					retryAttempts: s.output
+						? extractStepRetryAttempts(JSON.parse(s.output) as unknown)
+						: [],
 					createdAt: new Date(s.created_at * 1000).toISOString(),
 				})),
 			});

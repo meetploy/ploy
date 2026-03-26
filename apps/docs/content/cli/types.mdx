@@ -56,9 +56,6 @@ queue:
 workflow:
   FLOW: my_flow
 
-cache:
-  CACHE: default
-
 state:
   STATE: default
 
@@ -75,12 +72,12 @@ declare module "@meetploy/nextjs" {
 		vars: {
 			API_URL: string;
 		};
-		DB: D1Database;
+		DB: Database;
 		TASKS: QueueBinding;
 		FLOW: WorkflowBinding;
-		CACHE: CacheBinding;
 		STATE: StateBinding;
 		PLOY_AUTH: PloyAuth;
+		AI: Ai;
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
 	}
@@ -91,12 +88,12 @@ declare global {
 		vars: {
 			API_URL: string;
 		};
-		DB: D1Database;
+		DB: Database;
 		TASKS: QueueBinding;
 		FLOW: WorkflowBinding;
-		CACHE: CacheBinding;
 		STATE: StateBinding;
 		PLOY_AUTH: PloyAuth;
+		AI: Ai;
 		PLOY_AI_URL: string;
 		PLOY_AI_TOKEN: string;
 	}
@@ -105,20 +102,32 @@ declare global {
 export {};
 ```
 
+With `ai: true`, the generated types expose `env.AI.run()` first, and also
+include `PLOY_AI_URL` / `PLOY_AI_TOKEN` for direct gateway calls when needed.
+
 ## Supported Binding Types
 
-| ploy.yaml key | Type in PloyEnv                                              |
-| ------------- | ------------------------------------------------------------ |
-| `env`         | `vars: { KEY: string }` per variable                         |
-| `db`          | `D1Database` per binding name                                |
-| `queue`       | `QueueBinding` per binding name                              |
-| `workflow`    | `WorkflowBinding` per binding name                           |
-| `cache`       | `CacheBinding` per binding name                              |
-| `state`       | `StateBinding` per binding name                              |
-| `fs`          | `FileStorageBinding` per binding name                        |
-| `timer`       | `TimerBinding` per binding name                              |
-| `auth`        | `PloyAuth` as `PLOY_AUTH`                                    |
-| `ai: true`    | `PLOY_AI_URL: string` and `PLOY_AI_TOKEN: string` properties |
+| ploy.yaml key    | Type in PloyEnv                                              |
+| ---------------- | ------------------------------------------------------------ |
+| `env`            | `vars: { KEY: string }` per variable                         |
+| `db`             | `Database` per binding name                                  |
+| `queue`          | `QueueBinding` per binding name                              |
+| `workflow`       | `WorkflowBinding` per binding name                           |
+| `state`          | `StateBinding` per binding name (`KVNamespace` compatible)   |
+| `fs`             | `FileStorageBinding` per binding name                        |
+| `timer`          | `TimerBinding` per binding name                              |
+| `auth`           | `PloyAuth` as `PLOY_AUTH`                                    |
+| `ai: true`       | `AI: Ai`, `PLOY_AI_URL: string`, and `PLOY_AI_TOKEN: string` |
+| `agentSDK: true` | All Agent SDK bindings (ai, state, fs, workflow, timer)      |
+
+`StateBinding` keeps Ploy's existing binding names while supporting the
+Cloudflare KV methods `get`, `put`, `delete`, `getWithMetadata`, and `list`.
+
+<Callout type="info">
+	When `@meetploy/agent-sdk` is installed in your project and `agentSDK: true`
+	is not set in `ploy.yaml`, running `ploy types` will automatically add it for
+	you.
+</Callout>
 
 ## Using the Types
 

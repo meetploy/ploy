@@ -1,0 +1,245 @@
+import { transform } from "esbuild";
+import { Hono } from "hono";
+import { beforeEach, describe, expect, test } from "vitest";
+
+import {
+	DB_RUNTIME_CODE,
+	DB_RUNTIME_CODE_PRODUCTION,
+} from "@/runtime/db-runtime.js";
+import { createDbHandler } from "@/services/db-service.js";
+import { openDatabase, type SqliteDatabase } from "@/utils/sqlite-db.js";
+
+interface RuntimePreparedStatement {
+	bind: (...values: unknown[]) => RuntimePreparedStatement;
+	run: () => Promise<{
+		results: unknown[];
+		success: boolean;
+		meta: {
+			rows_read: number;
+			rows_written: number;
+			changes?: number;
+			last_row_id?: number;
+		};
+	}>;
+	all: () => Promise<{ results: unknown[] }>;
+	first: <T = unknown>(columnName?: string) => Promise<T | null>;
+	raw: (options?: { columnNames?: boolean }) => Promise<unknown[][]>;
+}
+
+interface RuntimeDBBinding {
+	prepare: (query: string) => RuntimePreparedStatement;
+	batch: (statements: RuntimePreparedStatement[]) => Promise<
+		Array<{
+			results: unknown[];
+			meta: { changes?: number };
+		}>
+	>;
+	exec: (query: string) => Promise<{ count: number; duration: number }>;
+	withSession: (constraintOrBookmark?: string) => {
+		prepare: (query: string) => RuntimePreparedStatement;
+		batch: RuntimeDBBinding["batch"];
+		getBookmark: () => string | null;
+	};
+}
+
+interface RuntimeModule {
+	initializeDB: (bindingName: string, serviceUrl: string) => RuntimeDBBinding;
+}
+
+async function loadRuntimeModule(): Promise<RuntimeModule> {
+	const transformed = await transform(DB_RUNTIME_CODE, {
+		loader: "ts",
+		format: "esm",
+		target: "es2022",
+	});
+
+	return (await import(
+		`data:text/javascript;charset=utf-8,${encodeURIComponent(transformed.code)}`
+	)) as RuntimeModule;
+}
+
+async function loadProductionRuntimeModule(): Promise<{
+	initializeDB: (
+		databaseId: string,
+		organizationId: string,
+		serviceUrl: string,
+	) => RuntimeDBBinding;
+}> {
+	const transformed = await transform(DB_RUNTIME_CODE_PRODUCTION, {
+		loader: "ts",
+		format: "esm",
+		target: "es2022",
+	});
+
+	return (await import(
+		`data:text/javascript;charset=utf-8,${encodeURIComponent(transformed.code)}`
+	)) as {
+		initializeDB: (
+			databaseId: string,
+			organizationId: string,
+			serviceUrl: string,
+		) => RuntimeDBBinding;
+	};
+}
+
+describe("db runtime D1 compatibility", () => {
+	let db: SqliteDatabase;
+	let app: Hono;
+
+	beforeEach(() => {
+		db = openDatabase(":memory:");
+		db.exec(
+			`CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)`,
+		);
+
+		app = new Hono();
+		app.post(
+			"/db",
+			createDbHandler(() => db),
+		);
+	});
+
+	test("supports exec with Cloudflare-style result metadata", async () => {
+		const { initializeDB } = await loadRuntimeModule();
+		const binding = initializeDB("DB", "https://mock/db");
+
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = async (input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			return await app.request(new URL(url).pathname, init);
+		};
+
+		try {
+			const result = await binding.exec(
+				"CREATE TABLE audit (id INTEGER PRIMARY KEY); INSERT INTO audit DEFAULT VALUES;",
+			);
+
+			expect(result.count).toBe(2);
+			expect(result.duration).toBeGreaterThanOrEqual(0);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("supports prepared batches and raw columnNames responses", async () => {
+		const { initializeDB } = await loadRuntimeModule();
+		const binding = initializeDB("DB", "https://mock/db");
+
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = async (input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			return await app.request(new URL(url).pathname, init);
+		};
+
+		try {
+			const insert = binding
+				.prepare("INSERT INTO users (name) VALUES (?)")
+				.bind("Ada");
+			const select = binding.prepare(
+				"SELECT id, name FROM users ORDER BY id ASC",
+			);
+
+			const batch = await binding.batch([insert, select]);
+			expect(batch[0]?.meta.changes).toBe(1);
+			expect(batch[1]?.results).toEqual([{ id: 1, name: "Ada" }]);
+
+			const rows = await binding
+				.prepare("SELECT id, name FROM users ORDER BY id ASC")
+				.raw({ columnNames: true });
+			expect(rows).toEqual([
+				["id", "name"],
+				[1, "Ada"],
+			]);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("throws for missing columns in first(columnName)", async () => {
+		const { initializeDB } = await loadRuntimeModule();
+		const binding = initializeDB("DB", "https://mock/db");
+
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = async (input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			return await app.request(new URL(url).pathname, init);
+		};
+
+		try {
+			await binding
+				.prepare("INSERT INTO users (name) VALUES (?)")
+				.bind("Ada")
+				.run();
+
+			await expect(
+				binding
+					.prepare("SELECT id, name FROM users LIMIT 1")
+					.first("missing_column"),
+			).rejects.toThrow("D1_ERROR: no such column: missing_column");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("supports withSession prepare, batch, first, and bookmarks", async () => {
+		const { initializeDB } = await loadRuntimeModule();
+		const binding = initializeDB("DB", "https://mock/db");
+
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = async (input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			return await app.request(new URL(url).pathname, init);
+		};
+
+		try {
+			const session = binding.withSession("first-primary");
+			const insert = session
+				.prepare("INSERT INTO users (name) VALUES (?)")
+				.bind("Grace");
+
+			const batch = await session.batch([insert]);
+			expect(batch[0]?.meta.changes).toBe(1);
+
+			const user = await session
+				.prepare("SELECT id, name FROM users WHERE name = ?")
+				.bind("Grace")
+				.first<{ id: number; name: string }>();
+			expect(user).toEqual({ id: 1, name: "Grace" });
+			expect(session.getBookmark()).toBeNull();
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("keeps production runtime failure modes aligned with emulator runtime", async () => {
+		const { initializeDB } = await loadProductionRuntimeModule();
+		const binding = initializeDB("db_123", "org_123", "https://mock/db");
+
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = async (input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			return await app.request(new URL(url).pathname, init);
+		};
+
+		try {
+			await binding
+				.prepare("INSERT INTO users (name) VALUES (?)")
+				.bind("Ada")
+				.run();
+
+			await expect(
+				binding.batch([{ bind: () => ({}) } as RuntimePreparedStatement]),
+			).rejects.toThrow(
+				"DB batch failed: statement is missing bound query data",
+			);
+
+			await expect(
+				binding
+					.prepare("SELECT id, name FROM users LIMIT 1")
+					.first("missing_column"),
+			).rejects.toThrow("D1_ERROR: no such column: missing_column");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+});

@@ -73,29 +73,60 @@ async function processEntries(
 	}
 
 	const processedAt = new Date();
-	const values = freshEntries.map((entry) => ({
-		id: entry.id,
-		createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date(),
-		organizationId: entry.organizationId,
-		databaseId: entry.databaseId,
-		rowsRead: entry.rowsRead,
-		rowsWritten: entry.rowsWritten,
-		price: entry.price,
-		metadata: entry.metadata,
-		processedAt,
+
+	const toInsert = freshEntries.map((entry) => ({
+		entry,
+		value: {
+			id: entry.id,
+			createdAt: entry.createdAt ? new Date(entry.createdAt) : new Date(),
+			organizationId: entry.organizationId,
+			databaseId: entry.databaseId,
+			rowsRead: entry.rowsRead,
+			rowsWritten: entry.rowsWritten,
+			price: entry.price,
+			metadata: entry.metadata,
+			processedAt,
+		},
 	}));
 
 	try {
-		await db.insert(tables.dbUsageLog).values(values).onConflictDoNothing();
-	} catch (error) {
-		logger.error("Failed to insert DB usage log entries", {
-			err: error,
+		await db
+			.insert(tables.dbUsageLog)
+			.values(toInsert.map((v) => v.value))
+			.onConflictDoNothing();
+	} catch (batchError) {
+		// Batch insert failed (e.g. FK constraint violation on a deleted database).
+		// Fall back to one-by-one inserts so valid entries are not blocked.
+		logger.warn("Batch insert failed, falling back to individual inserts", {
+			err: batchError,
 			entryCount: freshEntries.length,
-			firstEntryId: freshEntries[0]?.id,
 		});
-		throw error;
+
+		for (const { entry, value } of toInsert) {
+			try {
+				await db.insert(tables.dbUsageLog).values(value).onConflictDoNothing();
+			} catch (individualError) {
+				logger.error("Dropping DB usage log entry after failed insert", {
+					err: individualError,
+					entry: {
+						id: entry.id,
+						organizationId: entry.organizationId,
+						databaseId: entry.databaseId,
+						rowsRead: entry.rowsRead,
+						rowsWritten: entry.rowsWritten,
+						price: entry.price,
+						createdAt: entry.createdAt,
+						streamId: entry.streamId,
+						deliveryCount: entry.deliveryCount,
+					},
+				});
+				// Acknowledge the failed entry so it's removed from the stream
+				await acknowledgeDbUsageLogEntries([entry.streamId]);
+			}
+		}
 	}
 
+	// Acknowledge all successfully processed entries
 	const streamIds = freshEntries.map((e) => e.streamId);
 	await acknowledgeDbUsageLogEntries(streamIds);
 

@@ -12,7 +12,7 @@ The Agent SDK uses Ploy's durable workflow system to run the agent loop. Each us
 
 ## The Tick Loop
 
-When `handleMessage()` triggers a workflow, the `agent_run` workflow executes these steps:
+When `handleMessage()` triggers a workflow, the `ploy_agent_run` workflow executes these steps:
 
 ### 1. Load Workspace
 
@@ -27,11 +27,14 @@ Resolves the system prompt (static string or async function) and appends the use
 The core loop runs up to `maxSteps` iterations (default: 30):
 
 1. Build the message array (system prompt + conversation history)
-2. Call the AI gateway at `env.PLOY_AI_URL/chat/completions`
-3. If the AI responds **without tool calls** -- the run is complete, the response is stored
-4. If the AI responds **with tool calls** -- execute each tool, append results to the conversation, and loop
+2. Call `env.AI.run(model, inputs, options?)`
+3. If `streaming.enabled` is on, the SDK parses OpenAI-compatible SSE chunks and emits throttled `onRunPartial` hook updates with the current accumulated assistant text
+4. If the AI responds **without tool calls** -- the run is complete, the response is stored
+5. If the AI responds **with tool calls** -- execute each tool, append results to the conversation, and loop
 
 Each iteration is a durable `step.run()`, so completed steps are skipped on retry.
+
+Only the final assistant message is written into workspace history. Streamed partials are transient and intended for hooks or transport adapters.
 
 ### 4. Check Queue
 
@@ -64,14 +67,14 @@ After the current run completes, the workflow dequeues and processes the next me
 
 ## Configuration
 
-The workflow is named `agent_run` and must be bound in `ploy.yaml`:
+The workflow is named `ploy_agent_run` and is automatically configured when you set `agentSDK: true` in `ploy.yaml`:
 
 ```yaml title="ploy.yaml"
-workflow:
-  AGENT_WORKFLOW: agent_run
+kind: worker
+agentSDK: true
 ```
 
-The SDK registers the workflow handler automatically. You do not need to implement it.
+This expands to `workflow: { PLOY_AGENT_WORKFLOW: ploy_agent_run }` along with all other required bindings. The SDK registers the workflow handler automatically. You do not need to implement it.
 
 ### maxSteps
 
@@ -92,19 +95,16 @@ Scheduled tasks use Ploy's timer binding. When a timer fires, the SDK's `timer` 
 
 1. Reads the task payload (userId, chatId, platform, description)
 2. Injects `[Scheduled task]: {description}` as a user message
-3. Triggers a new `agent_run` workflow
+3. Triggers a new `ploy_agent_run` workflow
 
 This means scheduled tasks are processed through the same durable loop as regular messages.
 
-```yaml title="ploy.yaml"
-timer:
-  SCHEDULER: default
-```
+The timer binding (`PLOY_AGENT_SCHEDULER`) is also automatically configured by `agentSDK: true`.
 
 <Callout type="info">
-	The workflow and timer handlers are owned by the SDK. You only need to
-	configure the bindings in `ploy.yaml` and implement the `handle` function for
-	incoming requests.
+	The workflow and timer handlers are owned by the SDK. With `agentSDK: true`,
+	all bindings are configured automatically -- you only need to implement the
+	`handle` function for incoming requests.
 </Callout>
 
 ## Next Steps

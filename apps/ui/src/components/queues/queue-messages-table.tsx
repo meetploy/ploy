@@ -2,7 +2,7 @@
 
 import { Loader2 } from "lucide-react";
 
-import { GlassContainer } from "@meetploy/storybook";
+import { GlassContainer, Time } from "@meetploy/storybook";
 
 import { QueueStatusBadge } from "./queue-status-badge";
 
@@ -83,7 +83,7 @@ export function QueueMessagesTable({
 										{message.attempt}
 									</td>
 									<td className="px-5 py-3.5 dark:text-gray-400 text-gray-500 whitespace-nowrap">
-										{new Date(message.createdAt).toLocaleString()}
+										<Time timestamp={message.createdAt} />
 									</td>
 								</tr>
 							))}

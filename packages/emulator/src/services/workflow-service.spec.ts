@@ -47,6 +47,7 @@ function createTestApp(db: SqliteDatabase) {
 	app.post("/workflow/trigger", handlers.triggerHandler);
 	app.post("/workflow/status", handlers.statusHandler);
 	app.post("/workflow/step/start", handlers.stepStartHandler);
+	app.post("/workflow/step/retry", handlers.stepRetryHandler);
 	app.post("/workflow/step/complete", handlers.stepCompleteHandler);
 	app.post("/workflow/step/fail", handlers.stepFailHandler);
 	app.post("/workflow/complete", handlers.completeHandler);
@@ -700,6 +701,22 @@ describe("workflow step retry tracking", () => {
 		};
 	}
 
+	function getStoredRetryAttempts(output: string | null) {
+		if (!output) {
+			return [];
+		}
+
+		const parsed = JSON.parse(output) as {
+			retryAttempts?: Array<{
+				attempt: number;
+				errorMessage: string;
+				durationMs?: number | null;
+			}>;
+		};
+
+		return parsed.retryAttempts ?? [];
+	}
+
 	test("stepCompleteHandler stores attempt and maxRetries", async () => {
 		const executionId = randomUUID();
 		insertExecution(executionId);
@@ -758,6 +775,52 @@ describe("workflow step retry tracking", () => {
 		expect(step.attempt).toBe(4);
 		expect(step.max_retries).toBe(3);
 		expect(step.error).toBe("SMTP connection refused");
+	});
+
+	test("stepRetryHandler preserves failed retry errors for later inspection", async () => {
+		const executionId = randomUUID();
+		insertExecution(executionId);
+
+		await post(app, "/workflow/step/start", {
+			executionId,
+			stepName: "send_email",
+			stepIndex: 0,
+			input: { email: "hello@example.com" },
+		});
+
+		await post(app, "/workflow/step/retry", {
+			executionId,
+			stepName: "send_email",
+			stepIndex: 0,
+			input: { email: "hello@example.com" },
+			error: "SMTP connection refused",
+			durationMs: 25,
+			attempt: 1,
+			maxRetries: 3,
+		});
+
+		await post(app, "/workflow/step/complete", {
+			executionId,
+			stepName: "send_email",
+			stepIndex: 0,
+			input: { email: "hello@example.com" },
+			output: { delivered: true },
+			durationMs: 80,
+			attempt: 2,
+			maxRetries: 3,
+		});
+
+		const step = getStep(executionId, "send_email");
+		expect(step.status).toBe("completed");
+		expect(step.error).toBeNull();
+		expect(step.attempt).toBe(2);
+		expect(getStoredRetryAttempts(step.output)).toEqual([
+			{
+				attempt: 1,
+				errorMessage: "SMTP connection refused",
+				durationMs: 25,
+			},
+		]);
 	});
 
 	test("stepCompleteHandler stores null attempt/maxRetries when not provided", async () => {

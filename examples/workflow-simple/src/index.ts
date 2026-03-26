@@ -3,11 +3,46 @@ export default {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/trigger") {
+			const orderInput = {
+				orderId:
+					url.searchParams.get("orderId") ?? `order-${String(Date.now())}`,
+				customerId: url.searchParams.get("customerId") ?? "cust_demo_42",
+				amount: Number(url.searchParams.get("amount") ?? "99.99"),
+				priority: url.searchParams.get("priority") ?? "expedited",
+			};
 			const { executionId } = await env.ORDER_FLOW.trigger({
-				orderId: "test-123",
-				amount: 99.99,
+				orderId: orderInput.orderId,
+				customerId: orderInput.customerId,
+				amount: orderInput.amount,
+				priority: orderInput.priority,
 			});
-			return Response.json({ executionId });
+			return Response.json({
+				executionId,
+				input: orderInput,
+				note: "Open the workflow execution in the emulator dashboard to inspect per-step input/output snapshots.",
+			});
+		}
+
+		if (url.pathname === "/trigger-failing") {
+			const orderInput = {
+				orderId:
+					url.searchParams.get("orderId") ??
+					`failed-order-${String(Date.now())}`,
+				customerId: url.searchParams.get("customerId") ?? "cust_demo_42",
+				amount: Number(url.searchParams.get("amount") ?? "99.99"),
+				priority: url.searchParams.get("priority") ?? "overnight",
+			};
+			const { executionId } = await env.FAILING_FLOW.trigger({
+				orderId: orderInput.orderId,
+				customerId: orderInput.customerId,
+				amount: orderInput.amount,
+				priority: orderInput.priority,
+			});
+			return Response.json({
+				executionId,
+				input: orderInput,
+				note: "This workflow always fails in the payment step after exhausting all retries, so you can inspect the final retry failure state in the workflow UI.",
+			});
 		}
 
 		if (url.pathname.startsWith("/status/")) {
@@ -16,9 +51,21 @@ export default {
 			return Response.json(execution);
 		}
 
+		if (url.pathname.startsWith("/status-failing/")) {
+			const executionId = url.pathname.split("/status-failing/")[1];
+			const execution = await env.FAILING_FLOW.getExecution(executionId);
+			return Response.json(execution);
+		}
+
 		if (url.pathname.startsWith("/cancel/")) {
 			const executionId = url.pathname.split("/cancel/")[1];
 			await env.ORDER_FLOW.cancel(executionId);
+			return Response.json({ cancelled: true });
+		}
+
+		if (url.pathname.startsWith("/cancel-failing/")) {
+			const executionId = url.pathname.split("/cancel-failing/")[1];
+			await env.FAILING_FLOW.cancel(executionId);
 			return Response.json({ cancelled: true });
 		}
 
@@ -34,6 +81,25 @@ Trigger a new order processing workflow.
 curl ${baseUrl}/trigger
 \`\`\`
 
+Override the trigger input to generate richer step snapshots:
+
+\`\`\`bash
+curl "${baseUrl}/trigger?orderId=demo-42&customerId=cust_vip&amount=149.5&priority=overnight"
+\`\`\`
+
+### GET /trigger-failing
+Trigger a workflow that always fails after all retries in the payment step.
+
+\`\`\`bash
+curl ${baseUrl}/trigger-failing
+\`\`\`
+
+Override the trigger input for the failing workflow:
+
+\`\`\`bash
+curl "${baseUrl}/trigger-failing?orderId=fail-demo-42&customerId=cust_vip&amount=149.5&priority=overnight"
+\`\`\`
+
 ### GET /status/:id
 Get the status of a workflow execution.
 
@@ -41,11 +107,25 @@ Get the status of a workflow execution.
 curl ${baseUrl}/status/<execution-id>
 \`\`\`
 
+### GET /status-failing/:id
+Get the status of a failing workflow execution.
+
+\`\`\`bash
+curl ${baseUrl}/status-failing/<execution-id>
+\`\`\`
+
 ### GET /cancel/:id
 Cancel a running workflow execution.
 
 \`\`\`bash
 curl ${baseUrl}/cancel/<execution-id>
+\`\`\`
+
+### GET /cancel-failing/:id
+Cancel a running failing workflow execution.
+
+\`\`\`bash
+curl ${baseUrl}/cancel-failing/<execution-id>
 \`\`\`
 `;
 		return new Response(doc, {
@@ -58,50 +138,189 @@ curl ${baseUrl}/cancel/<execution-id>
 			handler: async ({
 				input,
 				step,
-			}: WorkflowContext<PloyEnv, { orderId: string; amount: number }>) => {
+			}: WorkflowContext<
+				PloyEnv,
+				{
+					orderId: string;
+					customerId: string;
+					amount: number;
+					priority: string;
+				}
+			>) => {
 				const orderInput = input;
 
-				// Step 1: Validate order
-				const validation = await step.run("validate", async () => {
-					if (!orderInput.orderId) {
-						throw new Error("Missing orderId");
-					}
-					return { valid: true, orderId: orderInput.orderId };
-				});
-
-				// Step 2: Process payment with retry logic
-				let payment: { status: string; paymentId: string } | undefined;
-				for (let attempt = 0; attempt < 3; attempt++) {
-					payment = await step.run(`charge_attempt_${attempt}`, async () => {
-						// Simulate payment processing
+				const validation = await step.run(
+					"validate_order",
+					() => {
+						if (!orderInput.orderId) {
+							throw new Error("Missing orderId");
+						}
+						if (!orderInput.customerId) {
+							throw new Error("Missing customerId");
+						}
+						if (!Number.isFinite(orderInput.amount) || orderInput.amount <= 0) {
+							throw new Error("Amount must be greater than zero");
+						}
 						return {
-							status: attempt >= 1 ? "paid" : "retry",
-							paymentId: `pay_${Date.now()}`,
+							valid: true,
+							orderId: orderInput.orderId,
+							customerId: orderInput.customerId,
+							priority: orderInput.priority,
+							amountCents: Math.round(orderInput.amount * 100),
 						};
-					});
+					},
+					{
+						input: {
+							order: orderInput,
+							checks: ["orderId", "customerId", "amount", "priority"],
+						},
+					},
+				);
 
-					if (payment.status === "paid") {
-						break;
-					}
-					await step.sleep(100); // Short sleep for testing
-				}
+				const invoice = await step.run(
+					"build_invoice",
+					() => {
+						return {
+							invoiceId: `inv_${validation.orderId}`,
+							customerId: validation.customerId,
+							lineItems: [
+								{
+									sku: "demo-workflow",
+									description: "Workflow showcase order",
+									quantity: 1,
+									amountCents: validation.amountCents,
+								},
+							],
+							priority: validation.priority,
+							totalCents: validation.amountCents,
+						};
+					},
+					{
+						input: {
+							orderId: validation.orderId,
+							customerId: validation.customerId,
+							amountCents: validation.amountCents,
+							priority: validation.priority,
+						},
+					},
+				);
 
-				if (!payment || payment.status !== "paid") {
-					throw new Error("Payment failed after retries");
-				}
+				let paymentAttempt = 0;
+				const payment = await step.run(
+					"charge_payment",
+					() => {
+						paymentAttempt += 1;
+						if (paymentAttempt === 1) {
+							throw new Error("Gateway timeout while reserving funds");
+						}
+						return {
+							status: "paid",
+							paymentId: `pay_${invoice.invoiceId}`,
+							chargedCents: invoice.totalCents,
+							attempt: paymentAttempt,
+						};
+					},
+					{
+						retries: 2,
+						input: {
+							invoiceId: invoice.invoiceId,
+							customerId: invoice.customerId,
+							totalCents: invoice.totalCents,
+							priority: invoice.priority,
+						},
+					},
+				);
 
-				// Step 3: Fulfill order
-				const fulfillment = await step.run("fulfill", async () => {
-					return {
-						trackingNumber: `TRACK_${Date.now()}`,
-						shippedAt: new Date().toISOString(),
-					};
-				});
+				await step.sleep(150);
+
+				const fulfillment = await step.run(
+					"fulfill_order",
+					() => {
+						return {
+							trackingNumber: `TRACK_${validation.orderId}`,
+							carrier: validation.priority === "overnight" ? "DHL" : "UPS",
+							shippedAt: new Date().toISOString(),
+						};
+					},
+					{
+						input: {
+							orderId: validation.orderId,
+							paymentId: payment.paymentId,
+							priority: validation.priority,
+						},
+					},
+				);
 
 				return {
 					orderId: validation.orderId,
+					customerId: validation.customerId,
+					invoiceId: invoice.invoiceId,
 					paymentId: payment.paymentId,
 					trackingNumber: fulfillment.trackingNumber,
+					carrier: fulfillment.carrier,
+				};
+			},
+		},
+		order_processing_failure: {
+			handler: async ({
+				input,
+				step,
+			}: WorkflowContext<
+				PloyEnv,
+				{
+					orderId: string;
+					customerId: string;
+					amount: number;
+					priority: string;
+				}
+			>) => {
+				const orderInput = input;
+
+				const validation = await step.run(
+					"validate_order",
+					() => {
+						if (!orderInput.orderId) {
+							throw new Error("Missing orderId");
+						}
+						if (!orderInput.customerId) {
+							throw new Error("Missing customerId");
+						}
+						return {
+							orderId: orderInput.orderId,
+							customerId: orderInput.customerId,
+							amountCents: Math.round(orderInput.amount * 100),
+							priority: orderInput.priority,
+						};
+					},
+					{
+						input: {
+							order: orderInput,
+							checks: ["orderId", "customerId", "amount", "priority"],
+						},
+					},
+				);
+
+				await step.run(
+					"charge_payment",
+					() => {
+						throw new Error(
+							`Card processor rejected charge for ${validation.orderId}: gateway permanently unavailable`,
+						);
+					},
+					{
+						retries: 3,
+						input: {
+							orderId: validation.orderId,
+							customerId: validation.customerId,
+							totalCents: validation.amountCents,
+							priority: validation.priority,
+							scenario: "always-fail-after-retries",
+						},
+					},
+				);
+
+				return {
+					orderId: validation.orderId,
 				};
 			},
 		},

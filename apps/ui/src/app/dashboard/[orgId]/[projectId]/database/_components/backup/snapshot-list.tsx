@@ -22,6 +22,7 @@ import {
 	TableHead,
 	TableHeader,
 	TableRow,
+	Time,
 } from "@meetploy/storybook";
 
 import { PitrRestoreDialog } from "./pitr-restore-dialog";
@@ -205,7 +206,7 @@ export function SnapshotList({
 					{data.snapshots.map((snapshot) => (
 						<TableRow key={snapshot.id}>
 							<TableCell>
-								{new Date(snapshot.createdAt).toLocaleString()}
+								<Time timestamp={snapshot.createdAt} />
 							</TableCell>
 							<TableCell className="font-mono text-xs">
 								{snapshot.generation.substring(0, 8)}...

@@ -11,7 +11,6 @@ import {
 import { getDataDir } from "@/utils/paths.js";
 
 import { createAuthHandlers } from "./auth-service.js";
-import { createCacheHandlers } from "./cache-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
 import { createFsHandlers } from "./fs-service.js";
@@ -73,6 +72,7 @@ export async function startMockServer(
 		app.post("/workflow/status", workflowHandlers.statusHandler);
 		app.post("/workflow/cancel", workflowHandlers.cancelHandler);
 		app.post("/workflow/step/start", workflowHandlers.stepStartHandler);
+		app.post("/workflow/step/retry", workflowHandlers.stepRetryHandler);
 		app.post("/workflow/step/complete", workflowHandlers.stepCompleteHandler);
 		app.post("/workflow/step/fail", workflowHandlers.stepFailHandler);
 		app.post("/workflow/complete", workflowHandlers.completeHandler);
@@ -116,19 +116,14 @@ export async function startMockServer(
 		}
 	}
 
-	if (config.cache) {
-		const cacheHandlers = createCacheHandlers(dbManager.emulatorDb);
-		app.post("/cache/get", cacheHandlers.getHandler);
-		app.post("/cache/set", cacheHandlers.setHandler);
-		app.post("/cache/delete", cacheHandlers.deleteHandler);
-	}
-
 	if (config.state) {
 		const stateHandlers = createStateHandlers(dbManager.emulatorDb);
 		app.post("/state/get", stateHandlers.getHandler);
 		app.post("/state/set", stateHandlers.setHandler);
 		app.post("/state/delete", stateHandlers.deleteHandler);
 		app.post("/state/update", stateHandlers.updateHandler);
+		app.post("/state/list", stateHandlers.listHandler);
+		app.post("/state/get-with-metadata", stateHandlers.getWithMetadataHandler);
 	}
 
 	if (config.fs) {
