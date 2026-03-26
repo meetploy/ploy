@@ -37,9 +37,6 @@ export interface Env {
 ## Basic Example
 
 ```typescript title="src/index.ts"
-import type { Env } from "./env.js";
-import type { Ploy, QueueMessageEvent } from "@meetploy/types";
-
 export default {
 	async fetch(request, env) {
 		// Send a message to the queue
@@ -55,7 +52,7 @@ export default {
 	async message(event: QueueMessageEvent) {
 		console.log("Processing:", event.payload);
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy;
 ```
 
 ## Sending Messages

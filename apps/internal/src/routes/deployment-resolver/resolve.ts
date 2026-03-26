@@ -42,15 +42,6 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
-						cacheBindings: z
-							.array(
-								z.object({
-									bindingName: z.string(),
-									cacheId: z.string(),
-									cacheName: z.string(),
-								}),
-							)
-							.optional(),
 						stateBindings: z
 							.array(
 								z.object({
@@ -78,6 +69,15 @@ const resolveDeploymentRoute = createRoute({
 								}),
 							)
 							.optional(),
+						timerBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+									timerId: z.string(),
+									timerName: z.string(),
+								}),
+							)
+							.optional(),
 						authBinding: z
 							.object({
 								bindingName: z.string(),
@@ -86,6 +86,9 @@ const resolveDeploymentRoute = createRoute({
 							})
 							.optional(),
 						ai: z.boolean().optional(),
+						logLevel: z
+							.enum(["trace", "debug", "info", "warn", "error"])
+							.optional(),
 					}),
 				},
 			},
@@ -107,11 +110,12 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		environmentVariables: result.environmentVariables,
 		databaseBindings: result.databaseBindings,
 		queueBindings: result.queueBindings,
-		cacheBindings: result.cacheBindings,
 		stateBindings: result.stateBindings,
 		fsBindings: result.fsBindings,
 		workflowBindings: result.workflowBindings,
+		timerBindings: result.timerBindings,
 		authBinding: result.authBinding,
 		ai: result.ai,
+		logLevel: result.logLevel,
 	});
 });

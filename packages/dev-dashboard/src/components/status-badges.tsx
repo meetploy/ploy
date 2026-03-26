@@ -97,7 +97,7 @@ export function ExecutionStatusBadge({ status }: StatusBadgeProps) {
 	);
 }
 
-const alarmStatusConfigs: Record<string, StatusConfig> = {
+const timerStatusConfigs: Record<string, StatusConfig> = {
 	PENDING: {
 		variant: "default",
 		icon: <Clock className="h-3 w-3" />,
@@ -120,8 +120,8 @@ const alarmStatusConfigs: Record<string, StatusConfig> = {
 	},
 };
 
-export function AlarmStatusBadge({ status }: StatusBadgeProps) {
-	const config = alarmStatusConfigs[status];
+export function TimerStatusBadge({ status }: StatusBadgeProps) {
+	const config = timerStatusConfigs[status];
 	if (!config) {
 		return <Tag>{status}</Tag>;
 	}

@@ -131,10 +131,8 @@ export function CustomDomainsSettings({
 				setNewBranch(defaultBranch);
 				toast.success("Custom domain added successfully");
 			}
-		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : "Failed to add custom domain",
-			);
+		} catch {
+			// Error toast is handled by the global mutation error handler
 		}
 	};
 
@@ -158,12 +156,8 @@ export function CustomDomainsSettings({
 				setSelectedDomain(null);
 			}
 			toast.success("Custom domain deleted successfully");
-		} catch (error) {
-			toast.error(
-				error instanceof Error
-					? error.message
-					: "Failed to delete custom domain",
-			);
+		} catch {
+			// Error toast is handled by the global mutation error handler
 		}
 	};
 

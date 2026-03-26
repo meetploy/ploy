@@ -103,6 +103,141 @@ export function createS3Client(
 export interface LoadModulesResult {
 	modules: Record<string, { js?: string; cjs?: string; data?: ArrayBuffer }>;
 	hasHandlers: boolean;
+	entrypointKey: string;
+}
+
+export interface BuildManifest {
+	version: number;
+	mainModule?: string;
+	assets?: {
+		binding?: string;
+		notFoundHandling?: "none" | "404-page" | "single-page-application";
+		runWorkerFirst?: boolean | string[];
+	};
+}
+
+interface WorkerModuleKeyOptions {
+	prefix: string;
+	key: string;
+	workerKey: string;
+	handlersKey: string;
+	mainModule?: string;
+}
+
+function normalizeManifestModulePath(modulePath?: string): string | null {
+	if (!modulePath) {
+		return null;
+	}
+
+	const normalizedPath = modulePath.replace(/^\.\//, "");
+	return normalizedPath.length > 0 ? normalizedPath : null;
+}
+
+function getWorkerChunkDirectoryPrefix(
+	prefix: string,
+	mainModule?: string,
+): string | null {
+	const normalizedMainModule = normalizeManifestModulePath(mainModule);
+	if (!normalizedMainModule) {
+		return null;
+	}
+
+	const lastSlashIndex = normalizedMainModule.lastIndexOf("/");
+	if (lastSlashIndex < 0) {
+		return null;
+	}
+
+	return `${prefix}${normalizedMainModule.slice(0, lastSlashIndex + 1)}`;
+}
+
+function isStaticAssetKey(prefix: string, key: string): boolean {
+	return key.startsWith(`${prefix}assets/`);
+}
+
+function isRootMainModule(mainModule?: string): boolean {
+	const normalizedMainModule = normalizeManifestModulePath(mainModule);
+	if (!normalizedMainModule) {
+		return false;
+	}
+
+	return !normalizedMainModule.includes("/");
+}
+
+export function isWorkerModuleKey({
+	prefix,
+	key,
+	workerKey,
+	handlersKey,
+	mainModule,
+}: WorkerModuleKeyOptions): boolean {
+	const isJavaScriptModule =
+		(key.endsWith(".js") || key.endsWith(".mjs") || key.endsWith(".cjs")) &&
+		!key.endsWith(".js.map");
+	if (!isJavaScriptModule) {
+		return false;
+	}
+
+	if (key === workerKey || key === handlersKey) {
+		return false;
+	}
+
+	if (isStaticAssetKey(prefix, key) && !isRootMainModule(mainModule)) {
+		return false;
+	}
+
+	const workerChunkDirectoryPrefix = getWorkerChunkDirectoryPrefix(
+		prefix,
+		mainModule,
+	);
+	if (
+		workerChunkDirectoryPrefix &&
+		!key.startsWith(workerChunkDirectoryPrefix)
+	) {
+		return false;
+	}
+
+	return true;
+}
+
+async function loadBuildManifestFromS3(
+	s3Client: S3mini,
+	prefix: string,
+): Promise<BuildManifest | null> {
+	try {
+		const manifestContent = await s3Client.getObject(
+			`${prefix}ploy-manifest.json`,
+		);
+		if (!manifestContent) {
+			return null;
+		}
+
+		try {
+			return JSON.parse(manifestContent) as BuildManifest;
+		} catch (error) {
+			const formattedError = formatError(error);
+			// eslint-disable-next-line no-console
+			console.warn(
+				`[loader] Failed to parse ploy-manifest.json for prefix ${prefix}: ${String(formattedError.message)}`,
+			);
+			return null;
+		}
+	} catch {
+		return null;
+	}
+}
+
+export async function loadBuildManifest(
+	basePath: string,
+	env: S3EnvBindings,
+): Promise<BuildManifest | null> {
+	const s3Config = getS3Config(env);
+	if (!s3Config) {
+		throw new Error("S3 configuration is required");
+	}
+
+	const s3Client = createS3Client(s3Config, env.s3);
+	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
+	return await loadBuildManifestFromS3(s3Client, prefix);
 }
 
 async function loadModulesFromS3(
@@ -119,9 +254,12 @@ async function loadModulesFromS3(
 	const s3Client = createS3Client(s3Config, s3Service);
 
 	const prefix = basePath.endsWith("/") ? basePath : `${basePath}/`;
+	const manifest = await loadBuildManifestFromS3(s3Client, prefix);
 
 	// Load the bundled worker.js file directly, fallback to index.js for simple workers
-	let workerKey = `${prefix}worker.js`;
+	let workerKey = manifest?.mainModule
+		? `${prefix}${manifest.mainModule.replace(/^\.\//, "")}`
+		: `${prefix}worker.js`;
 	let content: string | null = null;
 
 	try {
@@ -138,7 +276,10 @@ async function loadModulesFromS3(
 		} catch (error) {
 			const formattedError = formatError(error);
 			// eslint-disable-next-line no-console
-			console.error("Failed to load worker.js and index.js:", formattedError);
+			console.error(
+				"[loader] Failed to load worker.js and index.js:",
+				formattedError,
+			);
 			throw new Error(
 				`Failed to load bundled worker (tried worker.js and index.js): ${String(formattedError.message)}`,
 			);
@@ -162,21 +303,51 @@ async function loadModulesFromS3(
 			modules[handlersKey] = { js: handlersContent };
 			hasHandlers = true;
 			// eslint-disable-next-line no-console
-			console.log(`Loaded handlers module: ${handlersKey}`);
+			console.log(`[loader] Loaded handlers module: ${handlersKey}`);
 		}
 	} catch {
 		// handlers.js not found, that's OK - not all projects have queue/workflow handlers
 	}
 
-	// Load all WASM files in the deployment directory
+	// Load all binary module files (WASM and .bin) in the deployment directory
 	try {
 		const objects = await s3Client.listObjects("/", prefix);
 
 		if (objects) {
 			for (const obj of objects) {
+				if (!obj.Key) {
+					continue;
+				}
+
+				const isWorkerChunk = isWorkerModuleKey({
+					prefix,
+					key: obj.Key,
+					workerKey,
+					handlersKey,
+					mainModule: manifest?.mainModule,
+				});
+
+				if (isWorkerChunk) {
+					try {
+						const chunkContent = await s3Client.getObject(obj.Key);
+						if (chunkContent) {
+							modules[obj.Key] = obj.Key.endsWith(".cjs")
+								? { cjs: chunkContent }
+								: { js: chunkContent };
+						}
+					} catch (error) {
+						const formattedError = formatError(error);
+						// eslint-disable-next-line no-console
+						console.error(
+							`[loader] Failed to load JS chunk ${obj.Key}:`,
+							formattedError,
+						);
+					}
+				}
+
 				// Match WASM files - must end with .wasm (not .wasm.map or other extensions)
 				// This includes both simple names (resvg.wasm) and hashed names (77d9f...-resvg.wasm)
-				if (obj.Key && obj.Key.endsWith(".wasm")) {
+				if (obj.Key.endsWith(".wasm")) {
 					try {
 						const response = await s3Client.getObjectResponse(obj.Key);
 						if (response) {
@@ -188,14 +359,37 @@ async function loadModulesFromS3(
 							modules[`${obj.Key}?module`] = { data: wasmContent };
 							// eslint-disable-next-line no-console
 							console.log(
-								`Loaded WASM module: ${obj.Key}, size: ${String(wasmContent.byteLength)}`,
+								`[loader] Loaded WASM module: ${obj.Key}, size: ${String(wasmContent.byteLength)}`,
 							);
 						}
 					} catch (error) {
 						const formattedError = formatError(error);
 						// eslint-disable-next-line no-console
 						console.error(
-							`Failed to load WASM file ${obj.Key}:`,
+							`[loader] Failed to load WASM file ${obj.Key}:`,
+							formattedError,
+						);
+					}
+				}
+
+				// Match .bin files (e.g. .ttf.bin font files used by @vercel/og's getFallbackFont)
+				// These are binary data modules imported by the worker at runtime
+				if (obj.Key.endsWith(".bin")) {
+					try {
+						const response = await s3Client.getObjectResponse(obj.Key);
+						if (response) {
+							const binContent = await response.arrayBuffer();
+							modules[obj.Key] = { data: binContent };
+							// eslint-disable-next-line no-console
+							console.log(
+								`[loader] Loaded binary module: ${obj.Key}, size: ${String(binContent.byteLength)}`,
+							);
+						}
+					} catch (error) {
+						const formattedError = formatError(error);
+						// eslint-disable-next-line no-console
+						console.error(
+							`[loader] Failed to load binary file ${obj.Key}:`,
 							formattedError,
 						);
 					}
@@ -205,10 +399,13 @@ async function loadModulesFromS3(
 	} catch (error) {
 		const formattedError = formatError(error);
 		// eslint-disable-next-line no-console
-		console.error("Failed to list WASM files:", formattedError);
+		console.error(
+			"[loader] Failed to list binary module files:",
+			formattedError,
+		);
 	}
 
-	return { modules, hasHandlers };
+	return { modules, hasHandlers, entrypointKey: workerKey };
 }
 
 export async function loadModulesFromFiles(

@@ -93,7 +93,8 @@ test.describe("Workflow Dashboard", () => {
 	}) => {
 		// Trigger a workflow via the API
 		const workflowResponse = await fetch(`${NEXT_URL}/api/workflow`);
-		const workflowData = (await workflowResponse.json()) as {
+		const rawWorkflowData: unknown = await workflowResponse.json();
+		const workflowData = rawWorkflowData as {
 			success: boolean;
 			executionId?: string;
 		};
@@ -107,5 +108,10 @@ test.describe("Workflow Dashboard", () => {
 		// Wait for the execution to appear in the table
 		const truncatedId = executionId.slice(0, 8);
 		await expect(page.getByText(truncatedId)).toBeVisible({ timeout: 10000 });
+
+		await page.getByRole("link", { name: truncatedId }).click();
+		await expect(page.getByText("Execution Details")).toBeVisible();
+		await expect(page.getByText("View execution input")).toBeVisible();
+		await expect(page.getByText("View input")).toBeVisible();
 	});
 });

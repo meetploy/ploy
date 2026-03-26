@@ -7,17 +7,17 @@ on:
     branches:
       - main
       - hotfix
-  pull_request: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   setup:
     runs-on: ubuntu-latest
     outputs:
       image_tag: ${{ steps.set-tag.outputs.IMAGE_TAG }}
+      short_sha: ${{ steps.set-tag.outputs.SHORT_SHA }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -28,10 +28,7 @@ jobs:
           if [[ "${{ github.event_name }}" == "push" ]]; then
             SHORT_SHA=$(git rev-parse --short HEAD)
             echo "IMAGE_TAG=v0.0.0-${SHORT_SHA}" >> $GITHUB_OUTPUT
-          elif [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            # For PRs, use a local tag that won't be pushed
-            SHORT_SHA=$(git rev-parse --short HEAD)
-            echo "IMAGE_TAG=pr-${SHORT_SHA}" >> $GITHUB_OUTPUT
+            echo "SHORT_SHA=${SHORT_SHA}" >> $GITHUB_OUTPUT
           else
             # Validate that the tag only contains allowed characters
             if [[ ! "${{ github.event.release.tag_name }}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9_-]+)*$ ]]; then
@@ -39,13 +36,11 @@ jobs:
               exit 1
             fi
             echo "IMAGE_TAG=${{ github.event.release.tag_name }}" >> $GITHUB_OUTPUT
+            echo "SHORT_SHA=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
           fi
 
   build-split:
     needs: setup
-    if: |
-      (github.event_name != 'pull_request' && needs.setup.result == 'success') ||
-      (github.event_name == 'pull_request')
     # ARM builds disabled - uncomment line below and update platform matrix to re-enable
     # runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     runs-on: ubuntu-latest
@@ -86,8 +81,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Login to GitHub Container Registry (main branch only)
-        if: github.event_name != 'pull_request'
+      - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -100,7 +94,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}-${{ matrix.app }}
 
-      - name: Build and conditionally push by digest
+      - name: Build and push by digest
         id: build
         uses: docker/build-push-action@v6
         with:
@@ -110,21 +104,19 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           tags: ghcr.io/${{ github.repository }}-${{ matrix.app }}
           target: ${{ matrix.app }}
-          outputs: ${{ github.event_name == 'pull_request' && 'type=image,push=false,load=true' || 'type=image,push-by-digest=true,name-canonical=true,push=true' }}
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.app }}-${{ env.PLATFORM_PAIR }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}-${{ env.PLATFORM_PAIR }}
           build-args: |
-            APP_VERSION=${{ github.event_name == 'pull_request' && 'pr-test' || needs.setup.outputs.image_tag }}
+            APP_VERSION=${{ needs.setup.outputs.image_tag }}
 
-      - name: Export digest (main branch only)
-        if: github.event_name != 'pull_request'
+      - name: Export digest
         run: |
           mkdir -p ${{ runner.temp }}/digests
           digest="${{ steps.build.outputs.digest }}"
           touch "${{ runner.temp }}/digests/${digest#sha256:}"
 
-      - name: Upload digest (main branch only)
-        if: github.event_name != 'pull_request'
+      - name: Upload digest
         uses: actions/upload-artifact@v4
         with:
           name: digests-${{ matrix.app }}-${{ env.PLATFORM_PAIR }}
@@ -137,7 +129,6 @@ jobs:
     needs:
       - setup
       - build-split
-    if: needs.setup.result == 'success' && github.event_name != 'pull_request'
     strategy:
       matrix:
         app: [api, ui, docs, builder, handler, internal, worker, db, broker, backup]
@@ -181,96 +172,8 @@ jobs:
         run: |
           docker buildx imagetools inspect ghcr.io/${{ github.repository }}-${{ matrix.app }}:${{ needs.setup.outputs.image_tag }}
 
-  test-split:
-    runs-on: ubuntu-latest
-    needs:
-      - setup
-      - merge-split
-      - build-split
-    if: |
-      always() &&
-      (
-        (github.event_name != 'pull_request' && needs.setup.result == 'success' && needs.merge-split.result == 'success') ||
-        (github.event_name == 'pull_request' && needs.setup.result == 'success' && needs.build-split.result == 'success')
-      )
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Free up disk space
-        run: |
-          echo "Disk space before cleanup:"
-          df -h
-
-          # Remove unnecessary tools and files
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /usr/local/lib/android
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /opt/hostedtoolcache/CodeQL
-          sudo rm -rf /opt/hostedtoolcache/go
-          sudo rm -rf /opt/hostedtoolcache/Python
-          sudo rm -rf /opt/hostedtoolcache/Ruby
-          sudo rm -rf /usr/local/share/boost
-          sudo rm -rf /usr/share/swift
-
-          # Clean up docker
-          docker system prune -af --volumes
-
-          echo "Disk space after cleanup:"
-          df -h
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Pull split Docker images (non-PR builds)
-        if: github.event_name != 'pull_request'
-        run: |
-          IMAGE_TAG="${{ needs.setup.outputs.image_tag }}"
-          for app in api ui docs builder handler internal worker db broker backup; do
-            echo "Pulling $app image..."
-            docker pull ghcr.io/${{ github.repository }}-$app:$IMAGE_TAG
-            echo "Disk space after pulling $app:"
-            df -h / | tail -1
-          done
-
-      - name: Build split Docker images for testing (PR builds)
-        if: github.event_name == 'pull_request'
-        run: |
-          for app in api ui docs builder handler internal worker db broker backup; do
-            echo "Building $app image with BuildKit cache..."
-            docker buildx build \
-              -f infra/split.dockerfile \
-              --target $app \
-              --build-arg APP_VERSION=pr-test \
-              --cache-from type=gha,scope=$app-linux-amd64 \
-              --load \
-              -t ghcr.io/${{ github.repository }}-$app:pr-test \
-              .
-
-            echo "Disk space after building $app:"
-            df -h / | tail -1
-          done
-
-      - name: Test split Docker images
-        run: |
-          chmod +x .github/test-split-docker.sh
-          .github/test-split-docker.sh ghcr.io/${{ github.repository }} ${{ github.event_name == 'pull_request' && 'pr-test' || needs.setup.outputs.image_tag }}
-
   build-unified:
     needs: setup
-    if: |
-      (github.event_name != 'pull_request' && needs.setup.result == 'success') ||
-      (github.event_name == 'pull_request')
     # ARM builds disabled - uncomment line below and update platform matrix to re-enable
     # runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     runs-on: ubuntu-latest
@@ -310,8 +213,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Login to GitHub Container Registry (main branch only)
-        if: github.event_name != 'pull_request'
+      - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -324,7 +226,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}-unified
 
-      - name: Build and conditionally push by digest
+      - name: Build and push by digest
         id: build
         uses: docker/build-push-action@v6
         with:
@@ -333,21 +235,19 @@ jobs:
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           tags: ghcr.io/${{ github.repository }}-unified
-          outputs: ${{ github.event_name == 'pull_request' && 'type=image,push=false,load=true' || 'type=image,push-by-digest=true,name-canonical=true,push=true' }}
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=unified-${{ env.PLATFORM_PAIR }}
           cache-to: type=gha,mode=max,scope=unified-${{ env.PLATFORM_PAIR }}
           build-args: |
-            APP_VERSION=${{ github.event_name == 'pull_request' && 'pr-test' || needs.setup.outputs.image_tag }}
+            APP_VERSION=${{ needs.setup.outputs.image_tag }}
 
-      - name: Export digest (main branch only)
-        if: github.event_name != 'pull_request'
+      - name: Export digest
         run: |
           mkdir -p ${{ runner.temp }}/digests
           digest="${{ steps.build.outputs.digest }}"
           touch "${{ runner.temp }}/digests/${digest#sha256:}"
 
-      - name: Upload digest (main branch only)
-        if: github.event_name != 'pull_request'
+      - name: Upload digest
         uses: actions/upload-artifact@v4
         with:
           name: digests-unified-${{ env.PLATFORM_PAIR }}
@@ -360,7 +260,6 @@ jobs:
     needs:
       - setup
       - build-unified
-    if: needs.setup.result == 'success' && github.event_name != 'pull_request'
     permissions:
       contents: read
       packages: write
@@ -401,79 +300,21 @@ jobs:
         run: |
           docker buildx imagetools inspect ghcr.io/${{ github.repository }}-unified:${{ needs.setup.outputs.image_tag }}
 
-  test-unified:
+  trigger-infra-update:
     runs-on: ubuntu-latest
     needs:
       - setup
-      - merge-unified
-      - build-unified
-    if: |
-      always() &&
-      (
-        (github.event_name != 'pull_request' && needs.setup.result == 'success' && needs.merge-unified.result == 'success') ||
-        (github.event_name == 'pull_request' && needs.setup.result == 'success' && needs.build-unified.result == 'success')
-      )
-    permissions:
-      contents: read
-      packages: read
+      - merge-split
+    if: github.event_name == 'push' && needs.merge-split.result == 'success'
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Free up disk space
+      - name: Trigger infra image update
+        env:
+          GH_TOKEN: ${{ secrets.GH_INFRA_TOKEN }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
-          echo "Disk space before cleanup:"
-          df -h
-
-          # Remove unnecessary tools and files
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /usr/local/lib/android
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /opt/hostedtoolcache/CodeQL
-          sudo rm -rf /opt/hostedtoolcache/go
-          sudo rm -rf /opt/hostedtoolcache/Python
-          sudo rm -rf /opt/hostedtoolcache/Ruby
-          sudo rm -rf /usr/local/share/boost
-          sudo rm -rf /usr/share/swift
-
-          # Clean up docker
-          docker system prune -af --volumes
-
-          echo "Disk space after cleanup:"
-          df -h
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Pull unified Docker image (non-PR builds)
-        if: github.event_name != 'pull_request'
-        run: |
-          IMAGE_TAG="${{ needs.setup.outputs.image_tag }}"
-          docker pull ghcr.io/${{ github.repository }}-unified:$IMAGE_TAG
-          docker tag ghcr.io/${{ github.repository }}-unified:$IMAGE_TAG test-unified-image:latest
-
-      - name: Build unified Docker image for testing (PR builds)
-        if: github.event_name == 'pull_request'
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: infra/unified.dockerfile
-          platforms: linux/amd64
-          tags: test-unified-image:latest
-          push: false
-          load: true
-          cache-from: type=gha,scope=unified-linux-amd64
-          build-args: |
-            APP_VERSION=pr-test
-
-      - name: Test unified Docker image
-        run: |
-          chmod +x .github/test-unified-docker.sh
-          .github/test-unified-docker.sh test-unified-image:latest
+          FIRST_LINE=$(echo "$COMMIT_MSG" | head -n1)
+          gh workflow run update-image.yml \
+            --repo polarlightsllc/infra \
+            -f repository="${{ github.repository }}" \
+            -f git_sha="${{ needs.setup.outputs.short_sha }}" \
+            -f commit_message="$FIRST_LINE"

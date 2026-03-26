@@ -2,8 +2,6 @@ import { ChatOpenAI } from "@langchain/openai";
 import { createAgent, tool } from "langchain";
 import * as z from "zod";
 
-import type { Ploy } from "@meetploy/types";
-
 const getWeather = (tool as any)(
 	(input: { city: string }) => `It's always sunny in ${input.city}!`,
 	{
@@ -29,9 +27,9 @@ export default {
 
 				const model = new ChatOpenAI({
 					model: "auto",
-					apiKey: env.AI_TOKEN,
+					apiKey: env.PLOY_AI_TOKEN,
 					configuration: {
-						baseURL: env.AI_URL,
+						baseURL: env.PLOY_AI_URL,
 					},
 				});
 
@@ -78,4 +76,4 @@ export default {
 
 		return new Response("LangChain agent example!");
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;

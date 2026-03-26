@@ -1,18 +1,18 @@
 /**
- * Drizzle ORM integration for D1.
+ * Drizzle ORM integration for the DB service.
  */
 
 import { drizzle } from "drizzle-orm/d1";
 
-import type { D1Database } from "@meetploy/types";
+import type { Database } from "@meetploy/types";
 import type { DrizzleD1Database } from "drizzle-orm/d1";
 
 /**
- * Create a Drizzle instance from a D1 database binding.
+ * Create a Drizzle instance from a database binding.
  *
- * @param d1 - The D1 database binding from env
+ * @param db - The database binding from env
  * @param schema - Optional Drizzle schema for typed queries
- * @returns A Drizzle D1 database instance
+ * @returns A Drizzle database instance
  *
  * @example
  * ```typescript
@@ -25,17 +25,17 @@ import type { DrizzleD1Database } from "drizzle-orm/d1";
  */
 export function createDrizzle<
 	TSchema extends Record<string, unknown> = Record<string, never>,
->(d1: D1Database, schema?: TSchema): DrizzleD1Database<TSchema> {
-	// Cast to any to bridge between Ploy's D1Database and Drizzle's expected type
+>(db: Database, schema?: TSchema): DrizzleD1Database<TSchema> {
+	// Cast to any to bridge between Ploy's Database and Drizzle's expected type
 
-	return drizzle(d1 as any, { schema }) as DrizzleD1Database<TSchema>;
+	return drizzle(db as any, { schema }) as DrizzleD1Database<TSchema>;
 }
 
 /**
- * State factory for Drizzle D1 integration.
+ * State factory for Drizzle integration.
  * Use with `.state()` to make Drizzle available in all handlers.
  *
- * @param binding - The name of the D1 binding in your env (e.g., "DB")
+ * @param binding - The name of the database binding in your env (e.g., "DB")
  * @param schema - Optional Drizzle schema for typed queries
  * @returns A state factory that provides `db` in handler context
  *
@@ -62,7 +62,7 @@ export function withDrizzle<
 	db: DrizzleD1Database<TSchema>;
 } {
 	return (ctx: { env: unknown }) => ({
-		db: createDrizzle((ctx.env as Record<string, D1Database>)[binding], schema),
+		db: createDrizzle((ctx.env as Record<string, Database>)[binding], schema),
 	});
 }
 

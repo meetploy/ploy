@@ -173,7 +173,7 @@ export default defineCloudflareConfig({});
 			);
 		}
 	} catch {
-		packagesToAdd.push("wrangler@4.59.2");
+		packagesToAdd.push("wrangler@4.77.0");
 	}
 
 	if (packagesToAdd.length > 0) {
@@ -414,20 +414,25 @@ export async function buildNextJsProject(
 
 	const outputDir = join(workingDir, "dist");
 
-	// Copy WASM files from .open-next to dist
-	// Wrangler doesn't automatically copy WASM files when bundling
+	// Copy WASM and binary module files from .open-next to dist
+	// Wrangler doesn't automatically copy these files when bundling.
+	// This includes .wasm files (e.g. resvg.wasm, yoga.wasm from @vercel/og)
+	// and .bin files (e.g. .ttf.bin font files used by @vercel/og's getFallbackFont)
 	const openNextDir = join(workingDir, ".open-next");
 	try {
-		const copyWasmFiles = async (sourceDir: string, targetDir: string) => {
+		const copyBinaryModules = async (sourceDir: string, targetDir: string) => {
 			const entries = await readdir(sourceDir, { withFileTypes: true });
 			for (const entry of entries) {
 				const sourcePath = join(sourceDir, entry.name);
 				if (entry.isDirectory()) {
-					await copyWasmFiles(sourcePath, targetDir);
-				} else if (entry.isFile() && entry.name.endsWith(".wasm")) {
+					await copyBinaryModules(sourcePath, targetDir);
+				} else if (
+					entry.isFile() &&
+					(entry.name.endsWith(".wasm") || entry.name.endsWith(".bin"))
+				) {
 					const targetPath = join(targetDir, entry.name);
 					await copyFile(sourcePath, targetPath);
-					logger.info("Copied WASM file", {
+					logger.info("Copied binary module file", {
 						from: sourcePath,
 						to: targetPath,
 					});
@@ -435,16 +440,16 @@ export async function buildNextJsProject(
 						await addLogEntry(
 							deploymentId,
 							BuildLogLevel.INFO,
-							`Copied WASM file: ${entry.name}`,
+							`Copied binary module: ${entry.name}`,
 						);
 					}
 				}
 			}
 		};
 
-		await copyWasmFiles(openNextDir, outputDir);
+		await copyBinaryModules(openNextDir, outputDir);
 	} catch (error) {
-		logger.warn("Failed to copy WASM files", {
+		logger.warn("Failed to copy binary module files", {
 			error: error instanceof Error ? error.message : String(error),
 		});
 	}

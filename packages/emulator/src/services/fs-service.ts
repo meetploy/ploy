@@ -9,10 +9,10 @@ import { join } from "node:path";
 
 import * as logger from "@/utils/logger.js";
 
-import type Database from "better-sqlite3";
+import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
-export function createFsHandlers(db: Database.Database, dataDir: string) {
+export function createFsHandlers(db: SqliteDatabase, dataDir: string) {
 	const fsBaseDir = join(dataDir, "fs");
 	mkdirSync(fsBaseDir, { recursive: true });
 

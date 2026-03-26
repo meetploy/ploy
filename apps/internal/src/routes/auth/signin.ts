@@ -9,7 +9,7 @@ import {
 	hashToken,
 	verifyPassword,
 } from "@/services/auth/index.js";
-import { d1Service } from "@/services/d1.js";
+import { dbService } from "@/services/db.js";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -82,7 +82,7 @@ signinRoutes.openapi(signinRoute, async (c) => {
 
 	// Find user
 	const typedD1Query = (
-		d1Service as {
+		dbService as {
 			query: (
 				databaseId: string,
 				sql: string,
@@ -91,7 +91,7 @@ signinRoutes.openapi(signinRoute, async (c) => {
 		}
 	).query;
 	const typedD1Execute = (
-		d1Service as {
+		dbService as {
 			execute: (
 				databaseId: string,
 				sql: string,

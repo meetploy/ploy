@@ -11,6 +11,13 @@ export const TRACE_ID_HEADER = "X-Trace-Id";
 export const TRACEPARENT_HEADER = "traceparent";
 
 /**
+ * Google Cloud Trace Context header name
+ * Format: TRACE_ID/SPAN_ID;o=TRACE_TRUE
+ * Example: 105445aa7843bc8bf206b12000100000/1;o=1
+ */
+export const CLOUD_TRACE_CONTEXT_HEADER = "X-Cloud-Trace-Context";
+
+/**
  * Extracts the trace ID from a traceparent header value.
  * Traceparent format: {version}-{trace-id}-{parent-id}-{trace-flags}
  *
@@ -29,8 +36,29 @@ export function extractTraceIdFromTraceparent(
 }
 
 /**
+ * Extracts the trace ID from an X-Cloud-Trace-Context header value.
+ * Format: TRACE_ID/SPAN_ID;o=TRACE_TRUE
+ *
+ * @param cloudTraceContext - The X-Cloud-Trace-Context header value
+ * @returns The trace ID or null if invalid format
+ */
+export function extractTraceIdFromCloudTraceContext(
+	cloudTraceContext: string,
+): string | null {
+	const slashIndex = cloudTraceContext.indexOf("/");
+	const traceId =
+		slashIndex !== -1
+			? cloudTraceContext.substring(0, slashIndex)
+			: cloudTraceContext;
+	if (traceId && traceId.length > 0) {
+		return traceId;
+	}
+	return null;
+}
+
+/**
  * Extracts the trace ID from request headers.
- * Checks X-Trace-Id first, then traceparent header.
+ * Checks X-Trace-Id first, then X-Cloud-Trace-Context, then traceparent header.
  *
  * @param headers - Object with header values, or a function to get headers
  * @returns The trace ID or null if not found
@@ -49,6 +77,12 @@ export function extractTraceId(
 	const traceIdHeader = getHeader(TRACE_ID_HEADER);
 	if (traceIdHeader) {
 		return traceIdHeader;
+	}
+
+	// Check X-Cloud-Trace-Context (GCP load balancer)
+	const cloudTraceContext = getHeader(CLOUD_TRACE_CONTEXT_HEADER);
+	if (cloudTraceContext) {
+		return extractTraceIdFromCloudTraceContext(cloudTraceContext);
 	}
 
 	// Check traceparent header (W3C Trace Context)

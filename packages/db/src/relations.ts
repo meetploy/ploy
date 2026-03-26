@@ -49,9 +49,9 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.externalSecret.organizationId,
 		}),
-		alarms: r.many.alarm({
+		timers: r.many.timer({
 			from: r.organization.id,
-			to: r.alarm.organizationId,
+			to: r.timer.organizationId,
 		}),
 		domains: r.many.organizationDomain({
 			from: r.organization.id,
@@ -121,9 +121,9 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.projectFileStorageBinding.projectId,
 		}),
-		alarmBindings: r.many.projectAlarmBinding({
+		timerBindings: r.many.projectTimerBinding({
 			from: r.project.id,
-			to: r.projectAlarmBinding.projectId,
+			to: r.projectTimerBinding.projectId,
 		}),
 		authBinding: r.one.projectAuthBinding({
 			from: r.project.id,
@@ -536,34 +536,34 @@ export const relations = defineRelations(schema, (r) => ({
 			to: r.deployment.id,
 		}),
 	},
-	alarm: {
+	timer: {
 		organization: r.one.organization({
-			from: r.alarm.organizationId,
+			from: r.timer.organizationId,
 			to: r.organization.id,
 		}),
-		bindings: r.many.projectAlarmBinding({
-			from: r.alarm.id,
-			to: r.projectAlarmBinding.alarmId,
+		bindings: r.many.projectTimerBinding({
+			from: r.timer.id,
+			to: r.projectTimerBinding.timerId,
 		}),
-		entries: r.many.alarmEntry({
-			from: r.alarm.id,
-			to: r.alarmEntry.alarmId,
+		entries: r.many.timerEntry({
+			from: r.timer.id,
+			to: r.timerEntry.timerId,
 		}),
 	},
-	projectAlarmBinding: {
+	projectTimerBinding: {
 		project: r.one.project({
-			from: r.projectAlarmBinding.projectId,
+			from: r.projectTimerBinding.projectId,
 			to: r.project.id,
 		}),
-		alarm: r.one.alarm({
-			from: r.projectAlarmBinding.alarmId,
-			to: r.alarm.id,
+		timer: r.one.timer({
+			from: r.projectTimerBinding.timerId,
+			to: r.timer.id,
 		}),
 	},
-	alarmEntry: {
-		alarm: r.one.alarm({
-			from: r.alarmEntry.alarmId,
-			to: r.alarm.id,
+	timerEntry: {
+		timer: r.one.timer({
+			from: r.timerEntry.timerId,
+			to: r.timer.id,
 		}),
 	},
 	externalSecret: {

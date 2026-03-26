@@ -5,7 +5,6 @@ import {
 	Database,
 	FolderOpen,
 	GitBranch,
-	HardDrive,
 	Inbox,
 	Info,
 	Loader2,
@@ -16,9 +15,8 @@ import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
 import { Button, cn } from "@meetploy/storybook";
 import { fetchConfig } from "@/lib/api";
-import { AlarmsPage } from "@/pages/AlarmsPage";
+import { TimersPage } from "@/pages/TimersPage";
 import { AuthDatabasePage } from "@/pages/AuthDatabasePage";
-import { CachePage } from "@/pages/CachePage";
 import { CronPage } from "@/pages/CronPage";
 import { FileStoragePage } from "@/pages/FileStoragePage";
 import { StatePage } from "@/pages/StatePage";
@@ -38,12 +36,11 @@ function Sidebar() {
 
 	const dbBindings = config?.db ? Object.keys(config.db) : [];
 	const queueBindings = config?.queue ? Object.keys(config.queue) : [];
-	const cacheBindings = config?.cache ? Object.keys(config.cache) : [];
 	const stateBindings = config?.state ? Object.keys(config.state) : [];
 	const fsBindings = config?.fs ? Object.keys(config.fs) : [];
 	const workflowBindings = config?.workflow ? Object.keys(config.workflow) : [];
 	const cronBindings = config?.cron ? Object.keys(config.cron) : [];
-	const alarmBindings = config?.alarm ? Object.keys(config.alarm) : [];
+	const timerBindings = config?.timer ? Object.keys(config.timer) : [];
 
 	return (
 		<aside className="fixed inset-y-0 left-0 z-10 w-64 flex flex-col border-r bg-background">
@@ -149,31 +146,6 @@ function Sidebar() {
 							</div>
 						)}
 
-						{/* Cache Section */}
-						{cacheBindings.length > 0 && (
-							<div>
-								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-									Cache
-								</h3>
-								<div className="space-y-1">
-									{cacheBindings.map((binding) => {
-										const isActive = location.pathname === `/cache/${binding}`;
-										return (
-											<Link key={binding} to={`/cache/${binding}`}>
-												<Button
-													variant={isActive ? "secondary" : "ghost"}
-													className={cn("w-full justify-start", isActive && "bg-muted")}
-												>
-													<HardDrive className="mr-2 h-4 w-4" />
-													{binding}
-												</Button>
-											</Link>
-										);
-									})}
-								</div>
-							</div>
-						)}
-
 						{/* State Section */}
 						{stateBindings.length > 0 && (
 							<div>
@@ -187,7 +159,10 @@ function Sidebar() {
 											<Link key={binding} to={`/state/${binding}`}>
 												<Button
 													variant={isActive ? "secondary" : "ghost"}
-													className={cn("w-full justify-start", isActive && "bg-muted")}
+													className={cn(
+														"w-full justify-start",
+														isActive && "bg-muted",
+													)}
 												>
 													<Archive className="mr-2 h-4 w-4" />
 													{binding}
@@ -212,7 +187,10 @@ function Sidebar() {
 											<Link key={binding} to={`/fs/${binding}`}>
 												<Button
 													variant={isActive ? "secondary" : "ghost"}
-													className={cn("w-full justify-start", isActive && "bg-muted")}
+													className={cn(
+														"w-full justify-start",
+														isActive && "bg-muted",
+													)}
 												>
 													<FolderOpen className="mr-2 h-4 w-4" />
 													{binding}
@@ -282,17 +260,17 @@ function Sidebar() {
 							</div>
 						)}
 
-						{/* Alarms Section */}
-						{alarmBindings.length > 0 && (
+						{/* Timers Section */}
+						{timerBindings.length > 0 && (
 							<div>
 								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-									Alarms
+									Timers
 								</h3>
 								<div className="space-y-1">
-									{alarmBindings.map((binding) => {
-										const isActive = location.pathname === `/alarms/${binding}`;
+									{timerBindings.map((binding) => {
+										const isActive = location.pathname === `/timers/${binding}`;
 										return (
-											<Link key={binding} to={`/alarms/${binding}`}>
+											<Link key={binding} to={`/timers/${binding}`}>
 												<Button
 													variant={isActive ? "secondary" : "ghost"}
 													className={cn(
@@ -312,12 +290,11 @@ function Sidebar() {
 
 						{dbBindings.length === 0 &&
 							queueBindings.length === 0 &&
-							cacheBindings.length === 0 &&
 							stateBindings.length === 0 &&
 							fsBindings.length === 0 &&
 							workflowBindings.length === 0 &&
 							cronBindings.length === 0 &&
-							alarmBindings.length === 0 &&
+							timerBindings.length === 0 &&
 							!config?.auth && (
 								<div className="px-2 py-4 text-center text-sm text-muted-foreground">
 									No bindings configured in ploy.yaml
@@ -341,7 +318,6 @@ function HomePage() {
 	if (!isLoading && config) {
 		const dbBindings = config.db ? Object.keys(config.db) : [];
 		const queueBindings = config.queue ? Object.keys(config.queue) : [];
-		const cacheBindings = config.cache ? Object.keys(config.cache) : [];
 		const stateBindings = config.state ? Object.keys(config.state) : [];
 		const fsBindings = config.fs ? Object.keys(config.fs) : [];
 		const workflowBindings = config.workflow
@@ -357,9 +333,6 @@ function HomePage() {
 		if (queueBindings.length > 0) {
 			return <Navigate to={`/queues/${queueBindings[0]}`} replace />;
 		}
-		if (cacheBindings.length > 0) {
-			return <Navigate to={`/cache/${cacheBindings[0]}`} replace />;
-		}
 		if (stateBindings.length > 0) {
 			return <Navigate to={`/state/${stateBindings[0]}`} replace />;
 		}
@@ -373,9 +346,9 @@ function HomePage() {
 		if (cronBindings.length > 0) {
 			return <Navigate to={`/cron/${cronBindings[0]}`} replace />;
 		}
-		const alarmBindings = config.alarm ? Object.keys(config.alarm) : [];
-		if (alarmBindings.length > 0) {
-			return <Navigate to={`/alarms/${alarmBindings[0]}`} replace />;
+		const timerBindings = config.timer ? Object.keys(config.timer) : [];
+		if (timerBindings.length > 0) {
+			return <Navigate to={`/timers/${timerBindings[0]}`} replace />;
 		}
 	}
 
@@ -405,11 +378,10 @@ export function App() {
 						<Route path="/db/:binding" element={<DatabasePage />} />
 						<Route path="/auth" element={<AuthDatabasePage />} />
 						<Route path="/queues/:binding" element={<QueuesPage />} />
-						<Route path="/cache/:binding" element={<CachePage />} />
 						<Route path="/state/:binding" element={<StatePage />} />
 						<Route path="/fs/:binding" element={<FileStoragePage />} />
 						<Route path="/cron/:binding" element={<CronPage />} />
-						<Route path="/alarms/:binding" element={<AlarmsPage />} />
+						<Route path="/timers/:binding" element={<TimersPage />} />
 						<Route path="/workflows/:binding" element={<WorkflowsPage />} />
 						<Route
 							path="/workflows/:binding/:executionId"

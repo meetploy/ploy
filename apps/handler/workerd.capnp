@@ -6,7 +6,7 @@ const config :Workerd.Config = (
     (name = "log", worker = .logWorker),
     (name = "ai", worker = .aiWorker),
     (name = "outbound", worker = .outboundWorker),
-    (name = "d1",
+    (name = "db",
       external = (
         http = ()
       )
@@ -67,7 +67,7 @@ const worker :Workerd.Worker = (
     (name = "outbound", service = "outbound"),
     (name = "s3", service = "s3"),
     (name = "internet", service = "internet"),
-    (name = "d1", service = "d1"),
+    (name = "db", service = "db"),
     (name = "primary", service = "primary"),
     (name = "broker", service = "broker"),
     (name = "tail", service = "log"),
@@ -84,9 +84,9 @@ const worker :Workerd.Worker = (
     (name = "S3_REGION", fromEnvironment = "S3_REGION"),
     (name = "S3_ACCESS_KEY_ID", fromEnvironment = "S3_ACCESS_KEY_ID"),
     (name = "S3_SECRET_ACCESS_KEY", fromEnvironment = "S3_SECRET_ACCESS_KEY"),
-    (name = "D1_STORAGE_DIR", fromEnvironment = "D1_STORAGE_DIR"),
+    (name = "DB_STORAGE_DIR", fromEnvironment = "DB_STORAGE_DIR"),
     (name = "REGION", fromEnvironment = "REGION"),
-    (name = "D1_PRIMARY_REGION", fromEnvironment = "D1_PRIMARY_REGION"),
+    (name = "DB_PRIMARY_REGION", fromEnvironment = "DB_PRIMARY_REGION"),
     (name = "DEPLOYMENT_CACHE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_TTL_MS"),
     (name = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS")
   ],
@@ -124,7 +124,7 @@ const outboundWorker :Workerd.Worker = (
   compatibilityDate = "2025-09-15",
   bindings = [
     (name = "ai", service = "ai"),
-    (name = "d1", service = "d1"),
+    (name = "db", service = "db"),
     (name = "broker", service = "broker"),
     (name = "internal", service = "internal"),
     (name = "internet", service = "internet")

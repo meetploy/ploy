@@ -80,6 +80,7 @@ export enum LiveLogLevel {
 	ERROR = "error",
 	INFO = "info",
 	DEBUG = "debug",
+	TRACE = "trace",
 }
 
 export enum LiveLogKind {
@@ -428,6 +429,10 @@ export const project = pgTable(
 		buildCommand: text(),
 		buildCommandInInstallBase: boolean().notNull().default(false),
 		ai: boolean().notNull().default(false),
+		logLevel: text("log_level").$type<
+			"trace" | "debug" | "info" | "warn" | "error"
+		>(),
+		ployYamlEnv: jsonb().$type<Record<string, string>>(),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -531,6 +536,7 @@ export const deployment = pgTable(
 		completedAt: timestamp(),
 		githubDeploymentId: bigint({ mode: "number" }),
 		uploadDirSize: bigint({ mode: "number" }),
+		clearCache: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("deployment_project_id_idx").on(table.projectId),
@@ -715,6 +721,7 @@ export const liveLog = pgTable(
 		timestamp: timestamp().notNull().defaultNow(),
 		processedAt: timestamp(),
 		price: text(),
+		traceId: text(),
 	},
 	(table) => [
 		index("live_log_deployment_id_idx").on(table.deploymentId),
@@ -722,6 +729,7 @@ export const liveLog = pgTable(
 		index("live_log_timestamp_idx").on(table.timestamp),
 		index("live_log_processed_at_idx").on(table.processedAt),
 		index("live_log_kind_idx").on(table.kind),
+		index("live_log_trace_id_idx").on(table.traceId),
 	],
 );
 
@@ -750,6 +758,7 @@ export const requestLog = pgTable(
 		requestSize: integer(),
 		responseSize: integer(),
 		visitorHash: text(),
+		traceId: text(),
 	},
 	(table) => [
 		index("request_log_deployment_id_idx").on(table.deploymentId),
@@ -762,6 +771,7 @@ export const requestLog = pgTable(
 			table.timestamp,
 			table.deploymentId,
 		),
+		index("request_log_trace_id_idx").on(table.traceId),
 	],
 );
 
@@ -1043,6 +1053,12 @@ export const workflow = pgTable(
 		organizationId: text()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
+		// User-configurable timeout for workflow execution (in seconds).
+		// NULL means use the platform default (600s / 10 minutes).
+		timeoutS: integer(),
+		// User-configurable timeout for each step (in seconds).
+		// NULL means use the platform default (120s / 2 minutes).
+		stepTimeoutS: integer(),
 	},
 	(table) => [
 		index("workflow_organization_id_idx").on(table.organizationId),
@@ -1356,6 +1372,7 @@ export const workflowExecution = pgTable(
 		workflowName: text().notNull(),
 		// Host where the workflow should be executed (e.g., "my-project.ploy.dev")
 		deploymentHost: text(),
+		traceId: text(),
 		status: workflowExecutionStatusEnum()
 			.notNull()
 			.default(WorkflowExecutionStatus.PENDING),
@@ -1388,6 +1405,8 @@ export const workflowStepExecution = pgTable(
 		output: jsonb(),
 		errorMessage: text(),
 		durationMs: integer(),
+		attempt: integer(),
+		maxRetries: integer(),
 		idempotencyKey: text().notNull().unique(),
 	},
 	(table) => [
@@ -1648,22 +1667,22 @@ export const projectAnalyticsHourly = pgTable(
 );
 
 // ============================================
-// Alarms
+// Timers
 // ============================================
 
-export enum AlarmEntryStatus {
+export enum TimerEntryStatus {
 	PENDING = "pending",
 	FIRED = "fired",
 	CANCELLED = "cancelled",
 }
 
-export const alarmEntryStatusEnum = pgEnum(
-	"alarm_entry_status",
-	enumToPgEnum(AlarmEntryStatus),
+export const timerEntryStatusEnum = pgEnum(
+	"timer_entry_status",
+	enumToPgEnum(TimerEntryStatus),
 );
 
-export const alarm = pgTable(
-	"alarm",
+export const timer = pgTable(
+	"timer",
 	{
 		id: text().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
@@ -1677,13 +1696,13 @@ export const alarm = pgTable(
 			.references(() => organization.id, { onDelete: "cascade" }),
 	},
 	(table) => [
-		index("alarm_organization_id_idx").on(table.organizationId),
-		index("alarm_org_name_idx").on(table.organizationId, table.name),
+		index("timer_organization_id_idx").on(table.organizationId),
+		index("timer_org_name_idx").on(table.organizationId, table.name),
 	],
 );
 
-export const projectAlarmBinding = pgTable(
-	"project_alarm_binding",
+export const projectTimerBinding = pgTable(
+	"project_timer_binding",
 	{
 		id: text().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
@@ -1694,28 +1713,28 @@ export const projectAlarmBinding = pgTable(
 		projectId: text()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		alarmId: text()
+		timerId: text()
 			.notNull()
-			.references(() => alarm.id, { onDelete: "cascade" }),
+			.references(() => timer.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
 	},
 	(table) => [
-		index("project_alarm_binding_project_id_idx").on(table.projectId),
-		index("project_alarm_binding_alarm_id_idx").on(table.alarmId),
-		index("project_alarm_binding_project_binding_idx").on(
+		index("project_timer_binding_project_id_idx").on(table.projectId),
+		index("project_timer_binding_timer_id_idx").on(table.timerId),
+		index("project_timer_binding_project_binding_idx").on(
 			table.projectId,
 			table.bindingName,
 		),
 	],
 );
 
-export const alarmEntry = pgTable(
-	"alarm_entry",
+export const timerEntry = pgTable(
+	"timer_entry",
 	{
 		id: text().notNull(),
-		alarmId: text()
+		timerId: text()
 			.notNull()
-			.references(() => alarm.id, { onDelete: "cascade" }),
+			.references(() => timer.id, { onDelete: "cascade" }),
 		organizationId: text()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
@@ -1723,13 +1742,13 @@ export const alarmEntry = pgTable(
 		scheduledTime: timestamp().notNull(),
 		payload: jsonb(),
 		intervalMs: integer(),
-		status: alarmEntryStatusEnum().notNull().default(AlarmEntryStatus.PENDING),
+		status: timerEntryStatusEnum().notNull().default(TimerEntryStatus.PENDING),
 		createdAt: timestamp().notNull().defaultNow(),
 	},
 	(table) => [
-		primaryKey({ columns: [table.alarmId, table.id] }),
-		index("alarm_entry_status_time_idx").on(table.status, table.scheduledTime),
-		index("alarm_entry_alarm_id_idx").on(table.alarmId),
+		primaryKey({ columns: [table.timerId, table.id] }),
+		index("timer_entry_status_time_idx").on(table.status, table.scheduledTime),
+		index("timer_entry_timer_id_idx").on(table.timerId),
 	],
 );
 

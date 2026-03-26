@@ -22,13 +22,13 @@ auth:
   binding: AUTH_DB
 ```
 
-The `binding` specifies which D1 database to use for storing users. Ploy automatically creates the necessary tables when you deploy.
+The `binding` specifies which database to use for storing users. Ploy automatically creates the necessary tables when you deploy.
 
 ## How It Works
 
 When you enable auth, Ploy:
 
-1. Creates or uses an existing D1 database based on the binding name
+1. Creates or uses an existing database based on the binding name
 2. Initializes `ploy_users` and `ploy_sessions` tables
 3. Exposes auth endpoints at `/_ploy/auth/*` for browser clients
 4. Provides an internal `http://auth/` URL for server-side access
@@ -207,5 +207,5 @@ See the [Next.js Auth Guide](/start/auth) for detailed integration instructions.
 ## Next Steps
 
 - [Next.js Auth Guide](/start/auth) - Integrate auth in Next.js with React components
-- [Databases](/features/db) - Learn about D1 database bindings
+- [Databases](/features/db) - Learn about database bindings
 - [Workers](/features/workers) - Understand Ploy workers

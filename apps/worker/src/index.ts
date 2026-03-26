@@ -47,6 +47,10 @@ process.on("unhandledRejection", (reason) => {
 	void gracefulShutdown();
 });
 
+process.on("warning", (warning) => {
+	logger.warn(warning.message, { name: warning.name, stack: warning.stack });
+});
+
 // Start the worker
 logger.info("Starting worker application...");
 startWorker().catch((error: unknown) => {

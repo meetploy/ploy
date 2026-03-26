@@ -64,6 +64,7 @@ const listEnvironmentVariablesRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						variables: z.array(publicEnvironmentVariableSchema.openapi({})),
+						ployYamlEnv: z.record(z.string(), z.string()).nullable().optional(),
 					}),
 				},
 			},
@@ -288,6 +289,7 @@ environmentVariables.openapi(listEnvironmentVariablesRoute, async (c) => {
 
 	return c.json({
 		variables: publicVariables,
+		ployYamlEnv: project.ployYamlEnv ?? null,
 	});
 });
 

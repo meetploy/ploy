@@ -205,7 +205,6 @@ export async function updateConsolidatedPrCommentForCommit(
 			.where(eq(tables.repository.id, repositoryId))
 			.limit(1);
 
-		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		if (!repository) {
 			logger.warn("Repository not found for PR comment update", {
 				repositoryId,

@@ -1,7 +1,7 @@
 /**
  * Development mode support for Ploy Next.js integration.
  *
- * Provides initPloyForDev() which sets up mock D1, Queue, and Workflow
+ * Provides initPloyForDev() which sets up mock DB, Queue, and Workflow
  * clients that proxy to the local Ploy API for development with `next dev`.
  */
 
@@ -9,11 +9,15 @@ import { registerHandlers } from "./handler.js";
 
 import type { PloyContext, PloyDevConfig, PloyEnv } from "./types.js";
 import type {
-	D1Database,
-	D1PreparedStatement,
-	D1Result,
+	Database,
+	D1DatabaseSession,
+	D1ExecResult,
+	DBPreparedStatement,
+	DBResult,
 	PloyAuth,
 	PloyUser,
+	StateBinding,
+	StateUpdateDoc,
 	QueueBinding,
 	QueueBatchMessage,
 	QueueSendOptions,
@@ -45,16 +49,21 @@ const PLOY_HANDLERS_PATHS = [
 /**
  * Find and import the user's ploy.ts handlers file.
  */
+interface WorkflowEntryDev {
+	handler: (context: {
+		input: unknown;
+		step: unknown;
+		env: unknown;
+	}) => Promise<unknown>;
+	onError?: (
+		error: Error,
+		context: { input: unknown; step: unknown; env: unknown },
+	) => Promise<void>;
+}
+
 async function findAndImportHandlers(): Promise<{
 	message?: (event: unknown, env: unknown, ctx: unknown) => Promise<void>;
-	workflows?: Record<
-		string,
-		(context: {
-			input: unknown;
-			step: unknown;
-			env: unknown;
-		}) => Promise<unknown>
-	>;
+	workflows?: Record<string, WorkflowEntryDev>;
 } | null> {
 	try {
 		const fs = await import("node:fs/promises");
@@ -76,14 +85,7 @@ async function findAndImportHandlers(): Promise<{
 						env: unknown,
 						ctx: unknown,
 					) => Promise<void>;
-					workflows?: Record<
-						string,
-						(context: {
-							input: unknown;
-							step: unknown;
-							env: unknown;
-						}) => Promise<unknown>
-					>;
+					workflows?: Record<string, WorkflowEntryDev>;
 				};
 
 				if (handlers.message ?? handlers.workflows) {
@@ -230,12 +232,364 @@ function stopQueueProcessor(): void {
 	}
 }
 
+function getFirstValueOrThrow<T>(
+	row: Record<string, unknown>,
+	colName: string,
+): T | null {
+	if (!(colName in row)) {
+		throw new Error(`D1_ERROR: no such column: ${colName}`);
+	}
+
+	return (row[colName] as T) ?? null;
+}
+
+function getStateErrorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function createStateRequestError(
+	action: string,
+	endpoint: string,
+	error: unknown,
+): Error {
+	const message = `State ${action} failed while calling ${endpoint}: ${getStateErrorMessage(error)}`;
+	if (error instanceof Error) {
+		return new Error(message, { cause: error });
+	}
+	return new Error(message);
+}
+
+async function requestState(
+	action: string,
+	apiUrl: string,
+	payload: Record<string, unknown>,
+): Promise<Response> {
+	const endpoint = `${apiUrl}/state/${action}`;
+	let response: Response;
+
+	try {
+		response = await fetch(endpoint, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(payload),
+		});
+	} catch (error) {
+		throw createStateRequestError(action, endpoint, error);
+	}
+
+	if (!response.ok) {
+		const errorText = await response.text();
+		throw new Error(
+			`State ${action} failed (status ${response.status} ${response.statusText}) from ${endpoint}: ${errorText || "empty response body"}`,
+		);
+	}
+
+	return response;
+}
+
+function createStreamFromArrayBuffer(buffer: ArrayBuffer): ReadableStream {
+	return new ReadableStream({
+		start(controller) {
+			controller.enqueue(new Uint8Array(buffer));
+			controller.close();
+		},
+	});
+}
+
+function base64Encode(bytes: Uint8Array): string {
+	let binary = "";
+	for (let index = 0; index < bytes.length; index += 0x8000) {
+		binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+	}
+	return btoa(binary);
+}
+
+function base64Decode(value: string): Uint8Array {
+	const binary = atob(value);
+	const bytes = new Uint8Array(binary.length);
+	for (let index = 0; index < binary.length; index++) {
+		bytes[index] = binary.charCodeAt(index);
+	}
+	return bytes;
+}
+
+async function encodeStateValue(
+	value: string | ArrayBuffer | ArrayBufferView | ReadableStream,
+): Promise<{ value: string; encoding: "text" | "base64" }> {
+	if (typeof value === "string") {
+		return { value, encoding: "text" };
+	}
+
+	if (value instanceof ArrayBuffer) {
+		return { value: base64Encode(new Uint8Array(value)), encoding: "base64" };
+	}
+
+	if (ArrayBuffer.isView(value)) {
+		return {
+			value: base64Encode(
+				new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
+			),
+			encoding: "base64",
+		};
+	}
+
+	const reader = value.getReader();
+	const chunks: Uint8Array[] = [];
+	let totalLength = 0;
+
+	while (true) {
+		const result = await reader.read();
+		if (result.done) {
+			break;
+		}
+
+		const chunk =
+			result.value instanceof Uint8Array
+				? result.value
+				: new Uint8Array(result.value);
+		chunks.push(chunk);
+		totalLength += chunk.byteLength;
+	}
+
+	const merged = new Uint8Array(totalLength);
+	let offset = 0;
+	for (const chunk of chunks) {
+		merged.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+
+	return { value: base64Encode(merged), encoding: "base64" };
+}
+
+function decodeStateValue(
+	storedValue: string | null,
+	encoding: string,
+	type: "text" | "json" | "arrayBuffer" | "stream",
+): unknown | null {
+	if (storedValue === null) {
+		return null;
+	}
+
+	const bytes =
+		encoding === "base64"
+			? base64Decode(storedValue)
+			: new TextEncoder().encode(storedValue);
+
+	if (type === "arrayBuffer") {
+		return bytes.buffer.slice(
+			bytes.byteOffset,
+			bytes.byteOffset + bytes.byteLength,
+		) as ArrayBuffer;
+	}
+
+	if (type === "stream") {
+		return createStreamFromArrayBuffer(
+			bytes.buffer.slice(
+				bytes.byteOffset,
+				bytes.byteOffset + bytes.byteLength,
+			) as ArrayBuffer,
+		);
+	}
+
+	const text =
+		encoding === "base64" ? new TextDecoder().decode(bytes) : storedValue;
+	if (type === "json") {
+		return JSON.parse(text);
+	}
+
+	return text;
+}
+
+function resolveStateExpiration(options?: {
+	expiration?: number;
+	expirationTtl?: number;
+}): number | null {
+	if (!options) {
+		return null;
+	}
+
+	if (options.expiration !== undefined && options.expirationTtl !== undefined) {
+		throw new Error(
+			"KV put failed: specify either expiration or expirationTtl, not both",
+		);
+	}
+
+	if (options.expiration !== undefined) {
+		return options.expiration;
+	}
+
+	if (options.expirationTtl !== undefined) {
+		return Math.floor(Date.now() / 1000) + options.expirationTtl;
+	}
+
+	return null;
+}
+
+function resolveStateGetType(
+	options?:
+		| "text"
+		| "json"
+		| "arrayBuffer"
+		| "stream"
+		| { type?: "text" | "json" | "arrayBuffer" | "stream"; cacheTtl?: number },
+): "text" | "json" | "arrayBuffer" | "stream" {
+	if (!options) {
+		return "text";
+	}
+
+	if (typeof options === "string") {
+		return options;
+	}
+
+	return options.type ?? "text";
+}
+
+function createDevState(stateName: string, apiUrl: string): StateBinding {
+	const getSingle = async (
+		key: string,
+		type: "text" | "json" | "arrayBuffer" | "stream",
+	): Promise<unknown> => {
+		const response = await requestState("get", apiUrl, { stateName, key });
+		const result = (await response.json()) as {
+			value?: string | null;
+			encoding?: string;
+		};
+		return decodeStateValue(
+			result.value ?? null,
+			result.encoding ?? "text",
+			type,
+		);
+	};
+
+	const getWithMetadataSingle = async (
+		key: string,
+		type: "text" | "json" | "arrayBuffer" | "stream",
+	): Promise<{ value: unknown | null; metadata: unknown | null }> => {
+		const response = await requestState("get-with-metadata", apiUrl, {
+			stateName,
+			key,
+		});
+		const result = (await response.json()) as {
+			value?: string | null;
+			encoding?: string;
+			metadata?: unknown;
+		};
+		return {
+			value: decodeStateValue(
+				result.value ?? null,
+				result.encoding ?? "text",
+				type,
+			),
+			metadata: result.metadata ?? null,
+		};
+	};
+
+	return {
+		async get(
+			keyOrKeys: string | string[],
+			options?:
+				| "text"
+				| "json"
+				| "arrayBuffer"
+				| "stream"
+				| {
+						type?: "text" | "json" | "arrayBuffer" | "stream";
+						cacheTtl?: number;
+				  },
+		): Promise<unknown> {
+			const type = resolveStateGetType(options);
+			if (Array.isArray(keyOrKeys)) {
+				const entries = await Promise.all(
+					keyOrKeys.map(
+						async (key) => [key, await getSingle(key, type)] as const,
+					),
+				);
+				return new Map(entries);
+			}
+
+			return await getSingle(keyOrKeys, type);
+		},
+		async getWithMetadata(
+			key: string,
+			options?:
+				| "text"
+				| "json"
+				| "arrayBuffer"
+				| "stream"
+				| {
+						type?: "text" | "json" | "arrayBuffer" | "stream";
+						cacheTtl?: number;
+				  },
+		): Promise<{ value: unknown | null; metadata: unknown | null }> {
+			return await getWithMetadataSingle(key, resolveStateGetType(options));
+		},
+		async put(
+			key: string,
+			value: string | ArrayBuffer | ArrayBufferView | ReadableStream,
+			options?: {
+				expiration?: number;
+				expirationTtl?: number;
+				metadata?: unknown;
+			},
+		): Promise<void> {
+			const encoded = await encodeStateValue(value);
+			await requestState("set", apiUrl, {
+				stateName,
+				key,
+				value: encoded.value,
+				encoding: encoded.encoding,
+				metadata: options?.metadata ?? null,
+				expiration: resolveStateExpiration(options),
+			});
+		},
+		async set(key: string, value: string): Promise<void> {
+			await this.put(key, value);
+		},
+		async delete(key: string): Promise<void> {
+			await requestState("delete", apiUrl, { stateName, key });
+		},
+		async list(options?: {
+			prefix?: string;
+			limit?: number;
+			cursor?: string;
+		}): Promise<{
+			keys: Array<{ name: string; expiration?: number; metadata?: unknown }>;
+			list_complete: boolean;
+			cursor?: string;
+		}> {
+			const response = await requestState("list", apiUrl, {
+				stateName,
+				...options,
+			});
+			const raw = (await response.json()) as {
+				keys: Array<{ name: string; expiration?: number; metadata?: unknown }>;
+				list_complete: boolean;
+				cursor?: string | null;
+			};
+
+			const normalizedCursor =
+				!raw.cursor || raw.list_complete ? undefined : raw.cursor;
+
+			return normalizedCursor
+				? { ...raw, cursor: normalizedCursor }
+				: { keys: raw.keys, list_complete: raw.list_complete };
+		},
+		async update(key: string, update: StateUpdateDoc): Promise<void> {
+			await requestState("update", apiUrl, {
+				stateName,
+				key,
+				update,
+			});
+		},
+	} as StateBinding;
+}
+
 /**
- * Create a mock D1Database for local development.
+ * Create a mock Database for local development.
  * Proxies requests to the emulator's mock server.
  */
-function createDevD1(databaseId: string, apiUrl: string): D1Database {
-	return {
+function createDevDB(databaseId: string, apiUrl: string): Database {
+	const db: Database = {
 		async dump(): Promise<ArrayBuffer> {
 			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
@@ -250,14 +604,16 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 			}
 			return await response.arrayBuffer();
 		},
-		prepare(query: string): D1PreparedStatement {
+		prepare(query: string): DBPreparedStatement {
 			let boundParams: unknown[] = [];
-			const stmt: D1PreparedStatement = {
+			const stmt: DBPreparedStatement = {
+				__db_data: { query, params: boundParams },
 				bind(...values: unknown[]) {
 					boundParams = values;
+					stmt.__db_data = { query, params: boundParams };
 					return stmt;
 				},
-				async run<T = unknown>(): Promise<D1Result<T>> {
+				async run<T = unknown>(): Promise<DBResult<T>> {
 					const response = await fetch(`${apiUrl}/db`, {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
@@ -271,9 +627,9 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 					if (!response.ok) {
 						throw new Error(`DB query failed: ${await response.text()}`);
 					}
-					return (await response.json()) as D1Result<T>;
+					return (await response.json()) as DBResult<T>;
 				},
-				async all<T = unknown>(): Promise<D1Result<T>> {
+				async all<T = unknown>(): Promise<DBResult<T>> {
 					return await stmt.run<T>();
 				},
 				async first<T = unknown>(colName?: string): Promise<T | null> {
@@ -283,22 +639,30 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 					}
 					const firstRow = result.results[0];
 					if (colName) {
-						return (firstRow[colName] as T) ?? null;
+						return getFirstValueOrThrow<T>(firstRow, colName);
 					}
 					return firstRow as T;
 				},
-				async raw<T = unknown>(): Promise<T[][]> {
+				async raw<T = unknown>(options?: {
+					columnNames?: boolean;
+				}): Promise<T[][]> {
 					const result = await stmt.run<Record<string, unknown>>();
 					if (result.results.length === 0) {
 						return [];
 					}
 					const keys = Object.keys(result.results[0]);
-					return result.results.map((row) => keys.map((k) => row[k]) as T[]);
+					const rows = result.results.map(
+						(row: Record<string, unknown>) => keys.map((k) => row[k]) as T[],
+					);
+					if (options?.columnNames) {
+						return [keys as T[], ...rows];
+					}
+					return rows;
 				},
 			};
 			return stmt;
 		},
-		async exec(query: string): Promise<D1Result> {
+		async exec(query: string): Promise<D1ExecResult> {
 			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -311,14 +675,19 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 			if (!response.ok) {
 				throw new Error(`DB exec failed: ${await response.text()}`);
 			}
-			return (await response.json()) as D1Result;
+			return (await response.json()) as D1ExecResult;
 		},
 		async batch<T = unknown>(
-			statements: D1PreparedStatement[],
-		): Promise<D1Result<T>[]> {
-			const stmts = statements.map((s) => {
-				const data = (s as { __db_data?: unknown }).__db_data;
-				return data ?? s;
+			statements: DBPreparedStatement[],
+		): Promise<DBResult<T>[]> {
+			const stmts = statements.map((statement) => {
+				const data = statement.__db_data;
+				if (!data) {
+					throw new Error(
+						"DB batch failed: statement is missing bound query data",
+					);
+				}
+				return data;
 			});
 			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
@@ -332,9 +701,26 @@ function createDevD1(databaseId: string, apiUrl: string): D1Database {
 			if (!response.ok) {
 				throw new Error(`DB batch failed: ${await response.text()}`);
 			}
-			return (await response.json()) as D1Result<T>[];
+			return (await response.json()) as DBResult<T>[];
+		},
+		withSession(): D1DatabaseSession {
+			return {
+				prepare(query: string): DBPreparedStatement {
+					return db.prepare(query);
+				},
+				async batch<T = unknown>(
+					statements: DBPreparedStatement[],
+				): Promise<DBResult<T>[]> {
+					return await db.batch(statements);
+				},
+				getBookmark(): string | null {
+					return null;
+				},
+			};
 		},
 	};
+
+	return db;
 }
 
 /**
@@ -545,21 +931,35 @@ function parseYamlSection(
 	content: string,
 	sectionName: string,
 ): Record<string, string> {
-	const regex = new RegExp(
-		`^${sectionName}:\\s*\\n((?:\\s+\\w+:\\s*.+\\n?)+)`,
-		"m",
-	);
+	const regex = new RegExp(`^${sectionName}:\\s*\\n((?:\\s+\\S.*\\n?)+)`, "m");
 	const match = content.match(regex);
 	if (!match) {
 		return {};
 	}
 
 	const bindings: Record<string, string> = {};
-	const bindingLines = match[1].matchAll(/^\s+(\w+):\s*(.+)$/gm);
-	for (const line of bindingLines) {
-		const bindingName = line[1].trim();
-		const value = line[2].trim();
-		bindings[bindingName] = value;
+	const lines = match[1].split("\n");
+
+	let currentBinding: string | null = null;
+	for (const line of lines) {
+		// Top-level binding line (2-space or 1-tab indent): "  MY_BINDING: value" or "  MY_BINDING:"
+		const topLevel = line.match(/^(?:\t| {2})(\w+):\s*(.*)$/);
+		if (topLevel) {
+			currentBinding = topLevel[1].trim();
+			const value = topLevel[2].trim();
+			if (value) {
+				// Simple string value: "MY_BINDING: my-name"
+				bindings[currentBinding] = value;
+			}
+			continue;
+		}
+		// Nested line (4+ spaces or 2+ tabs): "    name: my-name"
+		if (currentBinding && !bindings[currentBinding]) {
+			const nested = line.match(/^\s{4,}name:\s*(.+)$/);
+			if (nested) {
+				bindings[currentBinding] = nested[1].trim();
+			}
+		}
 	}
 
 	return bindings;
@@ -584,11 +984,13 @@ async function parseBindingsFromConfig(
 
 		// Parse all binding sections
 		const dbBindings = parseYamlSection(content, "db");
+		const stateBindings = parseYamlSection(content, "state");
 		const queueBindings = parseYamlSection(content, "queue");
 		const workflowBindings = parseYamlSection(content, "workflow");
 
 		return {
 			db: dbBindings,
+			state: stateBindings,
 			queue: queueBindings,
 			workflow: workflowBindings,
 			auth: hasAuth,
@@ -600,11 +1002,11 @@ async function parseBindingsFromConfig(
 			"code" in error &&
 			(error as NodeJS.ErrnoException).code === "ENOENT"
 		) {
-			return { db: {}, queue: {}, workflow: {} };
+			return { db: {}, state: {}, queue: {}, workflow: {} };
 		}
 		// eslint-disable-next-line no-console
 		console.warn("[Ploy] Failed to parse ploy.yaml:", error);
-		return { db: {}, queue: {}, workflow: {} };
+		return { db: {}, state: {}, queue: {}, workflow: {} };
 	}
 }
 
@@ -613,7 +1015,7 @@ async function parseBindingsFromConfig(
  *
  * Call this in your next.config.ts to enable DB bindings during development.
  * The function parses your ploy.yaml file to discover database bindings
- * and creates mock D1 clients that proxy to the local Ploy API.
+ * and creates mock DB clients that proxy to the local Ploy API.
  *
  * For queue and workflow handlers, it automatically imports your ploy.ts file
  * and registers the handlers. You just need to create a route file at
@@ -661,6 +1063,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	// Get bindings from config or ploy.yaml
 	let bindings: {
 		db?: Record<string, string>;
+		state?: Record<string, string>;
 		queue?: Record<string, string>;
 		workflow?: Record<string, string>;
 		auth?: boolean;
@@ -678,7 +1081,13 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 
 	if (bindings.db) {
 		for (const [bindingName, databaseId] of Object.entries(bindings.db)) {
-			env[bindingName] = createDevD1(databaseId, apiUrl);
+			env[bindingName] = createDevDB(databaseId, apiUrl);
+		}
+	}
+
+	if (bindings.state) {
+		for (const [bindingName, stateName] of Object.entries(bindings.state)) {
+			env[bindingName] = createDevState(stateName, apiUrl);
 		}
 	}
 

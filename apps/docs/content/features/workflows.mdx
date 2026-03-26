@@ -24,6 +24,32 @@ workflow:
 
 The key (`ORDER_FLOW`) is the binding name. The value (`order_processing`) must match the workflow function name in your code.
 
+### Configuring Retries
+
+By default, each step is retried up to **3 times** on failure with exponential backoff. You can customize the default retry count per workflow in `ploy.yaml`:
+
+```yaml title="ploy.yaml"
+workflow:
+  ORDER_FLOW:
+    name: order_processing
+    retries: 5 # Retry failed steps up to 5 times
+  FAST_FLOW:
+    name: quick_task
+    retries: 0 # No retries — fail immediately on error
+```
+
+You can also override retries per step using step options:
+
+```typescript
+const result = await step.run(
+	"call-external-api",
+	async () => {
+		return await callAPI();
+	},
+	{ retries: 10 }, // Override: retry this step up to 10 times
+);
+```
+
 Run `ploy types` to generate TypeScript types:
 
 ```typescript title="env.d.ts"
@@ -37,9 +63,6 @@ export interface Env {
 ## Basic Example
 
 ```typescript title="src/index.ts"
-import type { Env } from "./env.js";
-import type { Ploy, WorkflowContext } from "@meetploy/types";
-
 export default {
 	async fetch(request, env) {
 		// Trigger a workflow execution
@@ -52,30 +75,74 @@ export default {
 	},
 
 	workflows: {
-		async order_processing({
-			input,
-			step,
-		}: WorkflowContext<Env, { orderId: string; amount: number }>) {
-			// Step 1: Validate
-			const order = await step.run("validate", async () => {
-				return { valid: true, orderId: input.orderId };
-			});
+		order_processing: {
+			handler: async ({
+				input,
+				step,
+			}: WorkflowContext<PloyEnv, { orderId: string; amount: number }>) => {
+				// Step 1: Validate
+				const order = await step.run("validate", async () => {
+					return { valid: true, orderId: input.orderId };
+				});
 
-			// Step 2: Charge payment
-			const payment = await step.run("charge", async () => {
-				return { paymentId: `pay_${Date.now()}` };
-			});
+				// Step 2: Charge payment
+				const payment = await step.run("charge", async () => {
+					return { paymentId: `pay_${Date.now()}` };
+				});
 
-			// Step 3: Fulfill
-			const fulfillment = await step.run("fulfill", async () => {
-				return { trackingNumber: `TRACK_${Date.now()}` };
-			});
+				// Step 3: Fulfill
+				const fulfillment = await step.run("fulfill", async () => {
+					return { trackingNumber: `TRACK_${Date.now()}` };
+				});
 
-			return { orderId: order.orderId, paymentId: payment.paymentId };
+				return { orderId: order.orderId, paymentId: payment.paymentId };
+			},
 		},
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy;
 ```
+
+## Inputs and Outputs
+
+Each workflow execution stores two layers of data:
+
+- **Execution input**: the object you pass to `trigger()`
+- **Execution output**: the final value returned by the workflow handler
+
+Each step can also record its own snapshot data:
+
+- **Step input**: optional metadata you pass through `step.run(..., { input })`
+- **Step output**: the value returned from the step callback
+
+```typescript
+const validation = await step.run(
+	"validate",
+	async () => {
+		return {
+			valid: true,
+			orderId: input.orderId,
+			amountCents: Math.round(input.amount * 100),
+		};
+	},
+	{
+		input: {
+			orderId: input.orderId,
+			amount: input.amount,
+		},
+	},
+);
+
+return {
+	orderId: validation.orderId,
+	amountCents: validation.amountCents,
+};
+```
+
+<Callout type="info">
+	Use `input` in the step options when you want the dashboard to show the exact
+	payload that reached a specific step. The step return value becomes the step
+	output snapshot.
+</Callout>
 
 ## Workflow Binding API
 
@@ -125,9 +192,50 @@ await step.sleep(5000); // Wait 5 seconds
 ```
 
 <Callout type="info">
-	Steps that throw are automatically retried. Use unique step names to ensure
-	idempotency.
+	Steps that throw are automatically retried up to 3 times by default
+	(configurable in `ploy.yaml` or per-step via options). Use unique step names
+	to ensure idempotency.
 </Callout>
+
+## Error Handling
+
+Each workflow definition supports an optional `onError` callback that runs when the handler throws. Use it for cleanup, alerting, or releasing locks:
+
+```typescript
+workflows: {
+	order_processing: {
+		handler: async ({ input, step }) => {
+			// ... workflow steps
+		},
+		onError: async (error, { env }) => {
+			console.error("Workflow failed:", error.message);
+			// Release locks, send alerts, clean up resources
+		},
+	},
+},
+```
+
+The `onError` hook runs **before** the workflow is marked as failed. If `onError` itself throws, the error is ignored and the workflow still fails normally.
+
+## Workflow UI
+
+The local dashboard lets you inspect both execution-level state and per-step progress after you trigger a workflow.
+
+<ThemedImage
+	lightSrc="/guides/workflows/executions-list.png"
+	darkSrc="/guides/workflows/executions-list-dark.png"
+	alt="Workflow executions list in the local Ploy dashboard"
+/>
+
+The execution detail view is where execution input/output, step input/output, retry attempts, and timing become visible. This example was triggered from `examples/workflow-simple` with a custom order payload.
+
+That example now exposes both `/trigger` for a successful execution and `/trigger-failing` for a workflow that fails the `charge_payment` step after all retries, which is useful for inspecting the final failure state and retry history in the UI.
+
+<ThemedImage
+	lightSrc="/guides/workflows/execution-detail.png"
+	darkSrc="/guides/workflows/execution-detail-dark.png"
+	alt="Workflow execution detail view showing execution and step inputs and outputs"
+/>
 
 ## Next Steps
 

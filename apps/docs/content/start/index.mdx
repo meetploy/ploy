@@ -14,7 +14,7 @@ Ploy Start is a type-safe framework for building Cloudflare Workers with automat
 
 - **Type-Safe Routing** - Full TypeScript inference for params, query, body, and response
 - **Zod Validation** - Automatic request/response validation with Zod schemas
-- **Drizzle ORM** - Built-in D1 database integration with Drizzle
+- **Drizzle ORM** - Built-in database integration with Drizzle
 - **Queue Handlers** - Type-safe message queue processing
 - **Workflow Handlers** - Durable workflow execution with step functions
 - **OpenAPI Generation** - Auto-generated API documentation
@@ -62,7 +62,6 @@ my-worker/
 │   └── env.d.ts      # Environment types
 ├── package.json
 ├── tsconfig.json
-├── wrangler.json
 └── ploy.yaml
 ```
 
@@ -76,7 +75,8 @@ my-worker/
 	"type": "module",
 	"main": "src/index.ts",
 	"scripts": {
-		"build": "tsc --noEmit && wrangler build",
+		"build": "tsc --noEmit && ploy build",
+		"dev": "ploy dev",
 		"types": "ploy types"
 	},
 	"dependencies": {
@@ -84,8 +84,8 @@ my-worker/
 		"@meetploy/types": "latest"
 	},
 	"devDependencies": {
-		"typescript": "^5.9.0",
-		"wrangler": "^4.0.0"
+		"@meetploy/cli": "latest",
+		"typescript": "^5.9.0"
 	}
 }
 ```
@@ -108,16 +108,18 @@ pnpm types
 
 This creates `env.d.ts` with your bindings typed.
 
+If you are building with Vite or TanStack Start, use
+[`ploy vite`](/cli/vite) instead of managing `wrangler.json` yourself.
+
 ## Complete Example
 
 Here's a full example with all features:
 
 ```typescript title="src/index.ts"
 import { ploy, withDrizzle, cors, logger, z } from "@meetploy/start";
-import type { Env } from "./env.js";
 import * as schema from "./schema.js";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	// Middleware
 	.use(cors())
 	.use(logger())
@@ -170,7 +172,7 @@ export default worker;
 Ploy Start uses method chaining with TypeScript generics to accumulate types. Each method returns a new typed builder:
 
 ```typescript
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
   .state(withDrizzle("DB", schema))  // Adds db to state
   .use(cors())                        // Adds middleware
   .get("/users", {...}, handler)      // Adds GET /users route
@@ -180,7 +182,7 @@ const worker = ploy<Env>()
   .build();                           // Returns { fetch, message?, workflows? }
 ```
 
-The final `.build()` call returns a `Ploy<Env>` compatible object with:
+The final `.build()` call returns a `PloyHandler<PloyEnv>` compatible object with:
 
 - `fetch` - HTTP request handler
 - `message` - Queue message handler (if queues defined)
@@ -189,6 +191,6 @@ The final `.build()` call returns a `Ploy<Env>` compatible object with:
 ## What's Next
 
 - [Routes](/start/routes) - Define HTTP routes with validation
-- [Database](/start/database) - Integrate Drizzle ORM with D1
+- [Database](/start/database) - Integrate Drizzle ORM with databases
 - [Queues](/start/queues) - Handle queue messages
 - [Workflows](/start/workflows) - Build durable workflows

@@ -10,12 +10,12 @@ import type { ServerTypes } from "@/vars.js";
 
 const stateRoutes = new OpenAPIHono<ServerTypes>();
 
-const DB_SERVICE_URL = process.env.DB_SERVICE_URL ?? "http://localhost:4004";
+const DB_URL = process.env.DB_URL ?? "http://localhost:4004";
 
 const KV_TABLE_INIT = `CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`;
 
 async function ensureKVTable(stateId: string): Promise<void> {
-	const response = await httpClient(`${DB_SERVICE_URL}/`, {
+	const response = await httpClient(`${DB_URL}/`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
@@ -53,7 +53,7 @@ async function queryStateEntries(
 		? [`%${search}%`, fetchLimit, offset]
 		: [fetchLimit, offset];
 
-	const dataResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+	const dataResponse = await httpClient(`${DB_URL}/`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({

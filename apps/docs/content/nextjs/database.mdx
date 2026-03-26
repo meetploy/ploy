@@ -10,6 +10,9 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Add SQLite databases to your Next.js application with the Cloudflare D1-compatible API.
 
+Generated bindings are typed as `D1Database`, so code written for Cloudflare D1
+works the same way in `getPloyContext()`.
+
 ## Configuration
 
 Add a database binding in your `ploy.yaml`:
@@ -116,12 +119,24 @@ const result = await env.DB.prepare("INSERT INTO users (name) VALUES (?)")
 ### exec() - Run Raw SQL
 
 ```typescript
-await env.DB.exec(`
+const result = await env.DB.exec(`
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL
   )
 `);
+
+console.log(result.count);
+```
+
+### withSession() - D1 Session Compatibility
+
+```typescript
+const session = env.DB.withSession("first-primary");
+const user = await session
+	.prepare("SELECT * FROM users WHERE id = ?")
+	.bind(1)
+	.first<User>();
 ```
 
 <Callout type="info">

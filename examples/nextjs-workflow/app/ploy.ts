@@ -1,60 +1,128 @@
-import type { Ploy, WorkflowContext } from "@meetploy/types";
-
 export default {
 	workflows: {
-		async data_processing({
-			input,
-			step,
-		}: WorkflowContext<PloyEnv, { action: string; value: number }>): Promise<{
-			action: string;
-			originalValue: number;
-			processedValue: number;
-			steps: string[];
-		}> {
-			// eslint-disable-next-line no-console
-			console.log("[ploy.ts] Starting workflow with input:", input);
+		data_processing: {
+			handler: async ({
+				input,
+				step,
+			}: WorkflowContext<PloyEnv, { action: string; value: number }>): Promise<{
+				action: string;
+				originalValue: number;
+				processedValue: number;
+				steps: string[];
+			}> => {
+				// eslint-disable-next-line no-console
+				console.log("[ploy.ts] Starting workflow with input:", input);
 
-			const steps: string[] = [];
+				const steps: string[] = [];
 
-			// Step 1: Validate input
-			const validation = await step.run("validate", async () => {
-				if (!input.action) {
-					throw new Error("Missing action");
-				}
-				steps.push("validate");
-				return { valid: true, action: input.action, value: input.value };
-			});
+				const validation = await step.run(
+					"validate_request",
+					() => {
+						if (!input.action) {
+							throw new Error("Missing action");
+						}
+						if (!Number.isFinite(input.value)) {
+							throw new Error("Value must be a finite number");
+						}
+						steps.push("validate_request");
+						return {
+							valid: true,
+							action: input.action.trim().toLowerCase(),
+							value: input.value,
+						};
+					},
+					{
+						input: {
+							rawInput: input,
+							allowedActions: ["double", "square", "increment"],
+						},
+					},
+				);
 
-			// Step 2: Sleep to simulate processing time (3 seconds)
-			await step.sleep(3000);
-			steps.push("sleep");
+				const plan = await step.run(
+					"plan_transformation",
+					() => {
+						return {
+							operation: validation.action,
+							operand: validation.value,
+							note: `Apply ${validation.action} to ${String(validation.value)}`,
+						};
+					},
+					{
+						input: {
+							action: validation.action,
+							value: validation.value,
+						},
+					},
+				);
 
-			// Step 3: Process the value based on action
-			const processed = await step.run("process", async () => {
-				let result: number;
-				switch (validation.action) {
-					case "double":
-						result = validation.value * 2;
-						break;
-					case "square":
-						result = validation.value * validation.value;
-						break;
-					case "increment":
-						result = validation.value + 1;
-						break;
-					default:
-						result = validation.value;
-				}
-				steps.push("process");
-				return { processedValue: result };
-			});
+				// Step 3: Sleep to simulate processing time (3 seconds)
+				await step.sleep(3000);
+				steps.push("sleep");
 
-			return {
-				action: input.action,
-				originalValue: input.value,
-				processedValue: processed.processedValue,
-				steps,
-			};
+				let transformAttempt = 0;
+				const processed = await step.run(
+					"transform_value",
+					() => {
+						transformAttempt += 1;
+						if (plan.operation === "square" && transformAttempt === 1) {
+							throw new Error("Temporary math worker timeout");
+						}
+
+						let result: number;
+						switch (plan.operation) {
+							case "double":
+								result = plan.operand * 2;
+								break;
+							case "square":
+								result = plan.operand * plan.operand;
+								break;
+							case "increment":
+								result = plan.operand + 1;
+								break;
+							default:
+								result = plan.operand;
+						}
+						steps.push("transform_value");
+						return { processedValue: result, attempt: transformAttempt };
+					},
+					{
+						retries: 1,
+						input: {
+							operation: plan.operation,
+							operand: plan.operand,
+							note: plan.note,
+						},
+					},
+				);
+
+				const summary = await step.run(
+					"summarize_result",
+					() => {
+						steps.push("summarize_result");
+						return {
+							action: validation.action,
+							originalValue: validation.value,
+							processedValue: processed.processedValue,
+							attempts: processed.attempt,
+						};
+					},
+					{
+						input: {
+							validation,
+							plan,
+							processed,
+						},
+					},
+				);
+
+				return {
+					action: summary.action,
+					originalValue: summary.originalValue,
+					processedValue: summary.processedValue,
+					steps,
+				};
+			},
 		},
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;

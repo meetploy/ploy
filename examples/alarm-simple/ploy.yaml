@@ -1,5 +1,0 @@
-kind: worker
-build: pnpm build
-out: dist
-alarm:
-  REMINDERS: reminders

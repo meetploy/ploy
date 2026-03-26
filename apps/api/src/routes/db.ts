@@ -17,7 +17,7 @@ import type { ServerTypes } from "@/vars.js";
 
 const dbRoutes = new OpenAPIHono<ServerTypes>();
 
-const DB_SERVICE_URL = process.env.DB_SERVICE_URL ?? "http://localhost:4004";
+const DB_URL = process.env.DB_URL ?? "http://localhost:4004";
 
 // Helper to verify user has access to project and get binding info
 async function verifyBindingAccess(
@@ -162,7 +162,7 @@ interface TableSchema {
 // Fetch database schema (tables and columns)
 async function fetchDatabaseSchema(databaseId: string): Promise<TableSchema[]> {
 	// Get all tables
-	const tablesResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+	const tablesResponse = await httpClient(`${DB_URL}/`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
@@ -185,7 +185,7 @@ async function fetchDatabaseSchema(databaseId: string): Promise<TableSchema[]> {
 
 	for (const table of tablesResult.results) {
 		// Get column info for each table using PRAGMA
-		const columnsResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const columnsResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
@@ -377,7 +377,7 @@ dbRoutes.openapi(executeQueryRoute, async (c) => {
 	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
 
 	try {
-		const response = await httpClient(`${DB_SERVICE_URL}/`, {
+		const response = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -443,7 +443,7 @@ dbRoutes.openapi(getTablesRoute, async (c) => {
 	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
 
 	try {
-		const response = await httpClient(`${DB_SERVICE_URL}/`, {
+		const response = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -535,7 +535,7 @@ dbRoutes.openapi(getTableDataRoute, async (c) => {
 
 	try {
 		// Verify table exists
-		const tablesResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const tablesResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -557,7 +557,7 @@ dbRoutes.openapi(getTableDataRoute, async (c) => {
 		}
 
 		// Get total count
-		const countResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const countResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -575,7 +575,7 @@ dbRoutes.openapi(getTableDataRoute, async (c) => {
 			: 0;
 
 		// Get paginated data
-		const dataResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const dataResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -1106,7 +1106,7 @@ dbRoutes.openapi(executeOrgQueryRoute, async (c) => {
 	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
 
 	try {
-		const response = await httpClient(`${DB_SERVICE_URL}/`, {
+		const response = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -1173,7 +1173,7 @@ dbRoutes.openapi(getOrgTablesRoute, async (c) => {
 	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
 
 	try {
-		const response = await httpClient(`${DB_SERVICE_URL}/`, {
+		const response = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -1325,7 +1325,7 @@ dbRoutes.openapi(getOrgTableDataRoute, async (c) => {
 
 	try {
 		// Verify table exists
-		const tablesResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const tablesResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -1347,7 +1347,7 @@ dbRoutes.openapi(getOrgTableDataRoute, async (c) => {
 		}
 
 		// Get total count
-		const countResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const countResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -1365,7 +1365,7 @@ dbRoutes.openapi(getOrgTableDataRoute, async (c) => {
 			: 0;
 
 		// Get paginated data
-		const dataResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const dataResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",

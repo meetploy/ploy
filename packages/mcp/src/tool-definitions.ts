@@ -74,7 +74,7 @@ export const getLiveLogsInput = z.object({
 	projectId: z.string().describe("The project ID to get live logs for"),
 	deploymentId: z.string().optional().describe("Filter by specific deployment"),
 	level: z
-		.enum(["log", "warn", "error", "info", "debug"])
+		.enum(["log", "warn", "error", "info", "debug", "trace"])
 		.optional()
 		.describe(
 			"Filter by log level (recommended: filter by 'error' or 'warn' first)",

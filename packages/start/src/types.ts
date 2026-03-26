@@ -205,6 +205,15 @@ export interface WorkflowConfig<
 	output: TOutput;
 	/** Default retry count for steps */
 	defaultRetries?: number;
+	/**
+	 * Called when the workflow handler throws an unhandled error.
+	 * Use this to notify, log, or clean up after a workflow failure.
+	 * The error is re-thrown after this callback runs.
+	 */
+	onError?: (
+		error: Error,
+		ctx: EnhancedWorkflowContext<unknown, z.infer<TInput>>,
+	) => Promise<void>;
 }
 
 /**
@@ -243,6 +252,7 @@ export interface EnhancedWorkflowStep {
 		opts?: {
 			retries?: number;
 			timeout?: number;
+			input?: unknown;
 		},
 	) => Promise<T>;
 

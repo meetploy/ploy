@@ -2,7 +2,7 @@ import { randomBytes, pbkdf2Sync, createHmac, timingSafeEqual } from "crypto";
 
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
-import type Database from "better-sqlite3";
+import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
 // Types
@@ -165,7 +165,7 @@ function clearSessionCookie(c: Context): void {
 }
 
 // Auth handlers
-export function createAuthHandlers(db: Database.Database) {
+export function createAuthHandlers(db: SqliteDatabase) {
 	// Signup handler
 	const signupHandler = async (c: Context) => {
 		try {
