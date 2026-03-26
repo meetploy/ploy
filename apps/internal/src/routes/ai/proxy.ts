@@ -20,6 +20,45 @@ export const aiRoutes = new OpenAPIHono<ServerTypes>();
 const LLM_GATEWAY_BASE_URL =
 	process.env.LLM_GATEWAY_BASE_URL ?? "https://api.llmgateway.io";
 const LIVE_LOG_BASE_PRICE = new Decimal("0.00005");
+const AI_RUN_PATH = "/run";
+
+async function buildUpstreamRequest(params: {
+	method: string;
+	path: string;
+	requestText: () => Promise<string>;
+}): Promise<{ body: string | undefined; targetPath: string }> {
+	const { method, path, requestText } = params;
+	if (method === "GET" || method === "HEAD") {
+		return {
+			body: undefined,
+			targetPath: path,
+		};
+	}
+
+	if (path !== AI_RUN_PATH) {
+		return {
+			body: await requestText(),
+			targetPath: path,
+		};
+	}
+
+	const rawBody = await requestText();
+	const parsedBody = rawBody === "" ? {} : (JSON.parse(rawBody) as unknown);
+	if (
+		parsedBody === null ||
+		Array.isArray(parsedBody) ||
+		typeof parsedBody !== "object"
+	) {
+		throw new HTTPException(400, {
+			message: "AI.run() requests must use a JSON object body",
+		});
+	}
+
+	return {
+		body: JSON.stringify(parsedBody),
+		targetPath: "/v1/chat/completions",
+	};
+}
 
 aiRoutes.all("/*", async (c) => {
 	const apiKey = process.env.LLM_GATEWAY_API_KEY;
@@ -105,13 +144,16 @@ aiRoutes.all("/*", async (c) => {
 	}
 
 	const path = c.req.path.replace(/^\/ai/, "");
-	const targetUrl = `${LLM_GATEWAY_BASE_URL}${path}`;
+	const { body: requestBody, targetPath } = await buildUpstreamRequest({
+		method: c.req.method,
+		path,
+		requestText: async () => await c.req.text(),
+	});
+	const targetUrl = `${LLM_GATEWAY_BASE_URL}${targetPath}`;
 
 	const headers = new Headers();
 	headers.set("Authorization", `Bearer ${apiKey}`);
 	headers.set("Content-Type", "application/json");
-
-	const requestBody = c.req.method !== "GET" ? await c.req.text() : undefined;
 
 	console.log("AI proxy request", {
 		organizationId,
@@ -119,6 +161,7 @@ aiRoutes.all("/*", async (c) => {
 		deploymentId,
 		method: c.req.method,
 		path,
+		targetPath,
 		targetUrl,
 	});
 
@@ -128,14 +171,6 @@ aiRoutes.all("/*", async (c) => {
 			headers,
 			body: requestBody,
 		});
-
-		const responseHeaders = new Headers();
-		responseHeaders.set(
-			"Content-Type",
-			response.headers.get("Content-Type") ?? "application/json",
-		);
-
-		const responseBody = await response.text();
 
 		console.log("AI proxy response", {
 			organizationId,
@@ -147,7 +182,7 @@ aiRoutes.all("/*", async (c) => {
 		// Create live log entry with AI cost if deployment ID is available
 		if (deploymentId && response.ok) {
 			try {
-				const responseData = JSON.parse(responseBody) as Record<
+				const responseData = (await response.clone().json()) as Record<
 					string,
 					unknown
 				>;
@@ -204,9 +239,10 @@ aiRoutes.all("/*", async (c) => {
 			}
 		}
 
-		return new Response(responseBody, {
+		return new Response(response.body, {
 			status: response.status,
-			headers: responseHeaders,
+			statusText: response.statusText,
+			headers: response.headers,
 		});
 	} catch (error) {
 		logger.error("AI proxy request failed", {

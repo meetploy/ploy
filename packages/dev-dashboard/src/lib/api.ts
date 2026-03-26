@@ -11,7 +11,6 @@ export interface PloyConfig {
 		string,
 		{ name: string; maxAttempts?: number; visibilityTimeoutSeconds?: number }
 	>;
-	cache?: Record<string, string>;
 	state?: Record<string, string>;
 	fs?: Record<string, string>;
 	workflow?: Record<string, { name: string; className: string }>;
@@ -134,7 +133,9 @@ export async function executeQuery(
 export async function fetchTables(
 	bindingName: string,
 ): Promise<{ tables: TableInfo[] }> {
-	return await request<{ tables: TableInfo[] }>(`/api/db/${bindingName}/tables`);
+	return await request<{ tables: TableInfo[] }>(
+		`/api/db/${bindingName}/tables`,
+	);
 }
 
 export async function fetchTableData(
@@ -155,31 +156,8 @@ export async function fetchTableData(
 export async function fetchSchema(
 	bindingName: string,
 ): Promise<{ tables: TableSchema[] }> {
-	return await request<{ tables: TableSchema[] }>(`/api/db/${bindingName}/schema`);
-}
-
-export interface CacheEntry {
-	key: string;
-	value: string;
-	ttlSeconds: number;
-	expiresAt: string;
-}
-
-export interface CacheEntriesResult {
-	entries: CacheEntry[];
-	total: number;
-	limit: number;
-	offset: number;
-}
-
-// Cache APIs
-export async function fetchCacheEntries(
-	bindingName: string,
-	limit: number = 20,
-	offset: number = 0,
-): Promise<CacheEntriesResult> {
-	return await request<CacheEntriesResult>(
-		`/api/cache/${bindingName}/entries?limit=${limit}&offset=${offset}`,
+	return await request<{ tables: TableSchema[] }>(
+		`/api/db/${bindingName}/schema`,
 	);
 }
 
@@ -249,8 +227,12 @@ export async function fetchWorkflowExecutions(
 		limit: String(limit),
 		offset: String(offset),
 	});
-	if (status) {params.set("status", status);}
-	if (since) {params.set("since", since);}
+	if (status) {
+		params.set("status", status);
+	}
+	if (since) {
+		params.set("since", since);
+	}
 	return await request<{
 		executions: WorkflowExecution[];
 		total: number;
