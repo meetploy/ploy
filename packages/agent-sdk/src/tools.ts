@@ -17,6 +17,18 @@ import type {
 	Workspace,
 } from "@/types.js";
 
+const TAG = "[@meetploy/agent-sdk]";
+const MIN_VALID_DATE_MS = -8.64e15;
+const MAX_VALID_DATE_MS = 8.64e15;
+
+function isValidDateMs(value: number): boolean {
+	return (
+		Number.isFinite(value) &&
+		value >= MIN_VALID_DATE_MS &&
+		value <= MAX_VALID_DATE_MS
+	);
+}
+
 /**
  * Internal tool executor context.
  */
@@ -160,6 +172,94 @@ const scheduleTaskTool: OpenAITool = {
 	},
 };
 
+const listScheduledTasksTool: OpenAITool = {
+	type: "function",
+	function: {
+		name: "list_scheduled_tasks",
+		description:
+			"List all scheduled tasks for the current user. Returns task IDs, descriptions, and scheduled times.",
+		parameters: {
+			type: "object",
+			properties: {},
+		},
+	},
+};
+
+const getScheduledTaskTool: OpenAITool = {
+	type: "function",
+	function: {
+		name: "get_scheduled_task",
+		description:
+			"Get the current status and details of a scheduled task by its ID. Returns null if the task has already fired or was deleted.",
+		parameters: {
+			type: "object",
+			properties: {
+				id: {
+					type: "string",
+					description: "The task ID to look up",
+				},
+			},
+			required: ["id"],
+		},
+	},
+};
+
+const updateScheduledTaskTool: OpenAITool = {
+	type: "function",
+	function: {
+		name: "update_scheduled_task",
+		description:
+			"Update a scheduled task: change its description, reschedule it, or modify its recurrence. Provide only the fields you want to change.",
+		parameters: {
+			type: "object",
+			properties: {
+				id: {
+					type: "string",
+					description: "The task ID to update",
+				},
+				description: {
+					type: "string",
+					description:
+						"New task description (what the agent should do when it fires)",
+				},
+				delayMs: {
+					type: "number",
+					description: "Reschedule to this many milliseconds from now",
+				},
+				intervalMs: {
+					type: "number",
+					description:
+						"New recurring interval in ms. Omit to keep existing value",
+				},
+				recurring: {
+					type: "boolean",
+					description: "Set to false to make a recurring task one-shot",
+				},
+			},
+			required: ["id"],
+		},
+	},
+};
+
+const deleteScheduledTaskTool: OpenAITool = {
+	type: "function",
+	function: {
+		name: "delete_scheduled_task",
+		description:
+			"Cancel and delete a scheduled task so it will no longer fire. For recurring tasks, this stops all future executions.",
+		parameters: {
+			type: "object",
+			properties: {
+				id: {
+					type: "string",
+					description: "The task ID to cancel",
+				},
+			},
+			required: ["id"],
+		},
+	},
+};
+
 // ── MCP tools ──
 
 const mcpCallToolTool: OpenAITool = {
@@ -201,7 +301,13 @@ export function buildOpenAITools(
 	}
 
 	if (features.scheduling !== false) {
-		tools.push(scheduleTaskTool);
+		tools.push(
+			scheduleTaskTool,
+			listScheduledTasksTool,
+			getScheduledTaskTool,
+			updateScheduledTaskTool,
+			deleteScheduledTaskTool,
+		);
 	}
 
 	if (features.mcp !== false && mcpServers.length > 0) {
@@ -253,10 +359,18 @@ export async function executeTool(
 			const key = args.key as string;
 			const value = args.value as string;
 			const secret = (args.secret as boolean | undefined) ?? false;
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "memory_set", {
+				userId: workspace.userId,
+				key,
+				secret,
+			});
 			const entry: MemoryEntry = { value, secret, createdAt: Date.now() };
 			workspace.memory[key] = entry;
 			await saveWorkspace(ctx.state, workspace);
 			if (ctx.hooks?.onMemorySet) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "calling onMemorySet hook", { key });
 				await ctx.hooks.onMemorySet(buildHookContext(), key, secret);
 			}
 			return { output: `Stored memory: ${key}`, workspace };
@@ -264,7 +378,14 @@ export async function executeTool(
 
 		case "memory_get": {
 			const key = args.key as string;
-			if (!(key in workspace.memory)) {
+			const found = key in workspace.memory;
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "memory_get", {
+				userId: workspace.userId,
+				key,
+				found,
+			});
+			if (!found) {
 				return { output: `No memory found for key: ${key}`, workspace };
 			}
 			return { output: workspace.memory[key].value, workspace };
@@ -273,10 +394,18 @@ export async function executeTool(
 		case "memory_delete": {
 			const key = args.key as string;
 			const existed = key in workspace.memory;
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "memory_delete", {
+				userId: workspace.userId,
+				key,
+				existed,
+			});
 			// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
 			delete workspace.memory[key];
 			await saveWorkspace(ctx.state, workspace);
 			if (existed && ctx.hooks?.onMemoryDelete) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "calling onMemoryDelete hook", { key });
 				await ctx.hooks.onMemoryDelete(buildHookContext(), key);
 			}
 			return {
@@ -289,6 +418,11 @@ export async function executeTool(
 
 		case "memory_list": {
 			const keys = Object.keys(workspace.memory);
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "memory_list", {
+				userId: workspace.userId,
+				keyCount: keys.length,
+			});
 			if (keys.length === 0) {
 				return { output: "No memories stored.", workspace };
 			}
@@ -300,7 +434,13 @@ export async function executeTool(
 			const content = args.content as string;
 			const caption = args.caption as string | undefined;
 			const fileKey = `${workspace.userId}/${filename}`;
-			await ctx.env.FILES.put(fileKey, content, {
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "artifact_create", {
+				userId: workspace.userId,
+				filename,
+				contentLength: content.length,
+			});
+			await ctx.env.PLOY_AGENT_FILES.put(fileKey, content, {
 				contentType: "application/octet-stream",
 			});
 			await ctx.messenger.sendDocument(
@@ -310,6 +450,8 @@ export async function executeTool(
 				caption,
 			);
 			if (ctx.hooks?.onArtifactCreated) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "calling onArtifactCreated hook", { filename });
 				await ctx.hooks.onArtifactCreated(
 					buildHookContext(),
 					filename,
@@ -321,11 +463,44 @@ export async function executeTool(
 
 		case "schedule_task": {
 			const description = args.description as string;
-			const delayMs = args.delayMs as number;
+			const delayMs = Number(args.delayMs);
+			if (!Number.isFinite(delayMs) || delayMs < 0) {
+				return {
+					output: `Invalid delayMs: "${String(args.delayMs)}". Must be a non-negative number of milliseconds.`,
+					workspace,
+				};
+			}
 			const recurring = (args.recurring as boolean | undefined) ?? false;
-			const intervalMs = args.intervalMs as number | undefined;
+			const intervalMs =
+				args.intervalMs !== undefined ? Number(args.intervalMs) : undefined;
+			if (
+				intervalMs !== undefined &&
+				(!Number.isFinite(intervalMs) || intervalMs <= 0)
+			) {
+				return {
+					output: `Invalid intervalMs: "${String(args.intervalMs)}". Must be a positive number of milliseconds.`,
+					workspace,
+				};
+			}
 			const taskId = `task_${workspace.userId}_${String(Date.now())}`;
 			const scheduledTime = Date.now() + delayMs;
+			if (!isValidDateMs(scheduledTime)) {
+				return {
+					output: `Invalid delayMs: "${String(args.delayMs)}". Computed scheduled time is out of range.`,
+					workspace,
+				};
+			}
+			const scheduledTimeIso = new Date(scheduledTime).toISOString();
+
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "schedule_task", {
+				userId: workspace.userId,
+				taskId,
+				description,
+				delayMs,
+				recurring,
+				scheduledTime: scheduledTimeIso,
+			});
 
 			const task: ScheduledTask = {
 				id: taskId,
@@ -335,7 +510,7 @@ export async function executeTool(
 				intervalMs,
 			};
 
-			await ctx.env.SCHEDULER.set(taskId, scheduledTime, {
+			await ctx.env.PLOY_AGENT_SCHEDULER.set(taskId, scheduledTime, {
 				payload: {
 					userId: workspace.userId,
 					chatId: workspace.chatId,
@@ -345,11 +520,187 @@ export async function executeTool(
 				intervalMs: recurring ? intervalMs : undefined,
 			});
 
+			workspace.scheduledTasks = workspace.scheduledTasks ?? {};
+			workspace.scheduledTasks[taskId] = task;
+			await saveWorkspace(ctx.state, workspace);
+
 			if (ctx.hooks?.onTaskScheduled) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "calling onTaskScheduled hook", { taskId });
 				await ctx.hooks.onTaskScheduled(buildHookContext(), task);
 			}
 			return {
-				output: `Scheduled task "${description}" for ${new Date(scheduledTime).toISOString()}`,
+				output: `Scheduled task "${description}" for ${scheduledTimeIso} (id: ${taskId})`,
+				workspace,
+			};
+		}
+
+		case "list_scheduled_tasks": {
+			const tasks = Object.values(workspace.scheduledTasks ?? {});
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "list_scheduled_tasks", {
+				userId: workspace.userId,
+				taskCount: tasks.length,
+			});
+			if (tasks.length === 0) {
+				return { output: "No scheduled tasks.", workspace };
+			}
+			const lines = tasks.map((t) => {
+				const time = new Date(t.scheduledTime).toISOString();
+				const recurrence = t.recurring
+					? ` (recurring every ${String(t.intervalMs)}ms)`
+					: "";
+				return `- ${t.id}: "${t.description}" at ${time}${recurrence}`;
+			});
+			return { output: `Scheduled tasks:\n${lines.join("\n")}`, workspace };
+		}
+
+		case "get_scheduled_task": {
+			const id = args.id as string;
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "get_scheduled_task", {
+				userId: workspace.userId,
+				id,
+			});
+			const entry = await ctx.env.PLOY_AGENT_SCHEDULER.get(id);
+			if (!entry) {
+				return {
+					output: `Task "${id}" not found (may have already fired or been deleted).`,
+					workspace,
+				};
+			}
+			const localTask = (workspace.scheduledTasks ?? {})[id];
+			const taskDescription = localTask?.description ?? "(unknown)";
+			const scheduledAt = new Date(entry.scheduledTime).toISOString();
+			const recurrence = entry.intervalMs
+				? ` (recurring every ${String(entry.intervalMs)}ms)`
+				: "";
+			return {
+				output: `Task "${id}": "${taskDescription}" scheduled for ${scheduledAt}${recurrence}`,
+				workspace,
+			};
+		}
+
+		case "update_scheduled_task": {
+			const id = args.id as string;
+			const localTasks = workspace.scheduledTasks ?? {};
+			const existing = localTasks[id];
+
+			if (!existing) {
+				return {
+					output: `Task "${id}" not found. Use list_scheduled_tasks to see available tasks.`,
+					workspace,
+				};
+			}
+
+			const newDescription =
+				args.description !== undefined
+					? (args.description as string)
+					: existing.description;
+
+			const newRecurring =
+				args.recurring !== undefined
+					? (args.recurring as boolean)
+					: existing.recurring;
+
+			const newIntervalMs =
+				args.intervalMs !== undefined
+					? Number(args.intervalMs)
+					: existing.intervalMs;
+
+			if (
+				newIntervalMs !== undefined &&
+				(!Number.isFinite(newIntervalMs) || newIntervalMs <= 0)
+			) {
+				return {
+					output: `Invalid intervalMs: "${String(args.intervalMs)}". Must be a positive number of milliseconds.`,
+					workspace,
+				};
+			}
+
+			const newScheduledTime =
+				args.delayMs !== undefined
+					? Date.now() + Number(args.delayMs)
+					: existing.scheduledTime;
+
+			if (
+				args.delayMs !== undefined &&
+				(!Number.isFinite(newScheduledTime) || newScheduledTime < 0)
+			) {
+				return {
+					output: `Invalid delayMs: "${String(args.delayMs)}". Must be a non-negative number of milliseconds.`,
+					workspace,
+				};
+			}
+			if (!isValidDateMs(newScheduledTime)) {
+				return {
+					output: `Invalid delayMs: "${String(args.delayMs)}". Computed scheduled time is out of range.`,
+					workspace,
+				};
+			}
+			const newScheduledTimeIso = new Date(newScheduledTime).toISOString();
+
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "update_scheduled_task", {
+				userId: workspace.userId,
+				id,
+				newDescription,
+				newScheduledTime: newScheduledTimeIso,
+				newRecurring,
+				newIntervalMs,
+			});
+
+			const updatedTask: ScheduledTask = {
+				id,
+				description: newDescription,
+				scheduledTime: newScheduledTime,
+				recurring: newRecurring,
+				intervalMs: newIntervalMs,
+			};
+
+			await ctx.env.PLOY_AGENT_SCHEDULER.set(id, newScheduledTime, {
+				payload: {
+					userId: workspace.userId,
+					chatId: workspace.chatId,
+					platform: workspace.platform,
+					description: newDescription,
+				},
+				intervalMs: newRecurring ? newIntervalMs : undefined,
+			});
+
+			workspace.scheduledTasks[id] = updatedTask;
+			await saveWorkspace(ctx.state, workspace);
+
+			return {
+				output: `Updated task "${id}": "${newDescription}" rescheduled for ${newScheduledTimeIso}`,
+				workspace,
+			};
+		}
+
+		case "delete_scheduled_task": {
+			const id = args.id as string;
+			const localTasks = workspace.scheduledTasks ?? {};
+			const existed = id in localTasks;
+
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "delete_scheduled_task", {
+				userId: workspace.userId,
+				id,
+				existed,
+			});
+
+			await ctx.env.PLOY_AGENT_SCHEDULER.delete(id);
+
+			if (existed) {
+				// eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+				delete workspace.scheduledTasks[id];
+				await saveWorkspace(ctx.state, workspace);
+			}
+
+			return {
+				output: existed
+					? `Deleted scheduled task "${id}".`
+					: `Task "${id}" was not found locally but delete was sent to the scheduler.`,
 				workspace,
 			};
 		}
@@ -360,19 +711,38 @@ export async function executeTool(
 			const toolArgs =
 				(args.arguments as Record<string, unknown> | undefined) ?? {};
 
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "mcp_call_tool", {
+				userId: workspace.userId,
+				serverName,
+				toolName: toolNameArg,
+			});
+
 			const server = workspace.mcpServers.find((s) => s.name === serverName);
 			if (!server) {
+				// eslint-disable-next-line no-console
+				console.warn(TAG, "MCP server not found", { serverName });
 				return { output: `MCP server not found: ${serverName}`, workspace };
 			}
 
 			const tool = server.tools.find((t) => t.name === toolNameArg);
 			if (!tool) {
+				// eslint-disable-next-line no-console
+				console.warn(TAG, "MCP tool not found", {
+					serverName,
+					toolName: toolNameArg,
+				});
 				return {
 					output: `Tool "${toolNameArg}" not found on server "${serverName}"`,
 					workspace,
 				};
 			}
 
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "calling MCP server", {
+				url: server.url,
+				tool: toolNameArg,
+			});
 			const response = await fetch(`${server.url}/call`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -380,6 +750,12 @@ export async function executeTool(
 			});
 
 			if (!response.ok) {
+				// eslint-disable-next-line no-console
+				console.warn(TAG, "MCP call failed", {
+					serverName,
+					toolName: toolNameArg,
+					status: response.status,
+				});
 				return {
 					output: `MCP call failed: ${String(response.status)} ${response.statusText}`,
 					workspace,
@@ -387,6 +763,12 @@ export async function executeTool(
 			}
 
 			const result = await response.text();
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "MCP call succeeded", {
+				serverName,
+				toolName: toolNameArg,
+				resultLength: result.length,
+			});
 			return { output: result, workspace };
 		}
 
@@ -394,6 +776,11 @@ export async function executeTool(
 			// Try custom tools
 			const customTool = ctx.customTools.find((t) => t.name === toolName);
 			if (customTool) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "executing custom tool", {
+					userId: workspace.userId,
+					tool: toolName,
+				});
 				const toolCtx: ToolContext = {
 					userId: workspace.userId,
 					chatId: workspace.chatId,
@@ -402,8 +789,15 @@ export async function executeTool(
 					messenger: ctx.messenger,
 				};
 				const output = await customTool.execute(args, toolCtx);
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "custom tool completed", {
+					tool: toolName,
+					outputLength: output.length,
+				});
 				return { output, workspace };
 			}
+			// eslint-disable-next-line no-console
+			console.warn(TAG, "unknown tool requested", { toolName });
 			return { output: `Unknown tool: ${toolName}`, workspace };
 		}
 	}
@@ -426,7 +820,13 @@ export function listAllToolNames(
 		names.push("artifact_create");
 	}
 	if (features.scheduling !== false) {
-		names.push("schedule_task");
+		names.push(
+			"schedule_task",
+			"list_scheduled_tasks",
+			"get_scheduled_task",
+			"update_scheduled_task",
+			"delete_scheduled_task",
+		);
 	}
 	if (features.mcp !== false && mcpServers.length > 0) {
 		names.push("mcp_call_tool");

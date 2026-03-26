@@ -1,3 +1,4 @@
+import { clearActiveRunLock, createActiveRunLock } from "@/run-lock.js";
 import { createStateManager } from "@/state-manager.js";
 import { buildOpenAITools, executeTool } from "@/tools.js";
 import {
@@ -16,9 +17,65 @@ import type {
 	HookContext,
 	Messenger,
 	PloyEnv,
+	RunPartial,
+	StreamingConfig,
 	ToolCall,
 } from "@/types.js";
 import type { WorkflowContext } from "@meetploy/types";
+
+const TAG = "[@meetploy/agent-sdk]";
+
+interface AiResponse {
+	choices: Array<{
+		message: {
+			role: string;
+			content: string | null;
+			tool_calls?: ToolCall[];
+		};
+		finish_reason: string | null;
+	}>;
+}
+
+interface StreamingChunk {
+	choices?: Array<{
+		delta?: {
+			content?: string;
+			tool_calls?: Array<{
+				index: number;
+				id?: string;
+				type?: "function";
+				function?: {
+					name?: string;
+					arguments?: string;
+				};
+			}>;
+		};
+		finish_reason?: string | null;
+	}>;
+}
+
+interface ToolCallDelta {
+	index: number;
+	id?: string;
+	type?: "function";
+	function?: {
+		name?: string;
+		arguments?: string;
+	};
+}
+
+interface PartialEmitter {
+	push: (text: string, delta: string, force?: boolean) => Promise<void>;
+}
+
+const DEFAULT_STREAMING_CONFIG: Required<StreamingConfig> = {
+	enabled: false,
+	throttleMs: 400,
+	minCharsDelta: 24,
+	maxPartialLength: 4096,
+};
+
+const STREAMING_UNSUPPORTED_STATUSES = new Set([400, 404, 405, 415, 422, 501]);
 
 /**
  * Resolve the system prompt — it can be a string or an async function.
@@ -33,40 +90,458 @@ async function resolveSystemPrompt(
 	return config.systemPrompt;
 }
 
+function getStreamingConfig(
+	config?: StreamingConfig,
+): Required<StreamingConfig> {
+	return {
+		enabled: config?.enabled ?? DEFAULT_STREAMING_CONFIG.enabled,
+		throttleMs: config?.throttleMs ?? DEFAULT_STREAMING_CONFIG.throttleMs,
+		minCharsDelta:
+			config?.minCharsDelta ?? DEFAULT_STREAMING_CONFIG.minCharsDelta,
+		maxPartialLength:
+			config?.maxPartialLength ?? DEFAULT_STREAMING_CONFIG.maxPartialLength,
+	};
+}
+
+function buildAiInputs(params: {
+	messages: ChatMessage[];
+	tools: unknown[];
+	stream?: boolean;
+}): Record<string, unknown> {
+	const { messages, tools, stream = false } = params;
+	return {
+		messages,
+		tools: tools.length > 0 ? tools : undefined,
+		...(stream ? { stream: true } : {}),
+	};
+}
+
+export async function callAiNonStreaming(params: {
+	env: PloyEnv;
+	userId: string;
+	model: string;
+	messages: ChatMessage[];
+	tools: unknown[];
+}): Promise<AiResponse> {
+	const { env, userId, model, messages, tools } = params;
+	try {
+		const response = await env.AI.run<AiResponse>(
+			model,
+			buildAiInputs({ messages, tools }),
+		);
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "AI response received", {
+			userId,
+		});
+		return response;
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.error(TAG, "AI call failed", {
+			userId,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw error instanceof Error ? error : new Error(String(error));
+	}
+}
+
+export async function parseStreamingResponse(params: {
+	response: Response;
+	userId: string;
+	step: number;
+	emitter: PartialEmitter;
+}): Promise<AiResponse> {
+	const { response, userId, step, emitter } = params;
+	if (!response.body) {
+		throw new Error("Streaming AI response was missing a body");
+	}
+
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = "";
+	let content = "";
+	let finishReason: string | null = null;
+	const toolCalls: ToolCall[] = [];
+	let toolCallsStarted = false;
+	let sawDone = false;
+
+	async function processEvent(rawEvent: string): Promise<boolean> {
+		const lines = rawEvent
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.filter((line) => line.startsWith("data:"));
+		if (lines.length === 0) {
+			return false;
+		}
+
+		const payload = lines
+			.map((line) => line.slice("data:".length).trim())
+			.join("\n");
+		if (!payload) {
+			return false;
+		}
+		if (payload === "[DONE]") {
+			sawDone = true;
+			return true;
+		}
+
+		let parsed: StreamingChunk;
+		try {
+			parsed = JSON.parse(payload) as StreamingChunk;
+		} catch (error) {
+			throw new Error(
+				`Failed to parse streaming AI chunk: ${
+					error instanceof Error ? error.message : String(error)
+				}`,
+			);
+		}
+
+		for (const choice of parsed.choices ?? []) {
+			const delta = choice.delta;
+			if (!delta) {
+				if (choice.finish_reason !== undefined) {
+					finishReason = choice.finish_reason ?? finishReason;
+				}
+				continue;
+			}
+
+			if (delta.content) {
+				content += delta.content;
+				await emitter.push(content, delta.content);
+			}
+
+			if (delta.tool_calls && delta.tool_calls.length > 0) {
+				if (!toolCallsStarted && content.length > 0) {
+					await emitter.push(content, "", true);
+				}
+				toolCallsStarted = true;
+				for (const toolCallDelta of delta.tool_calls) {
+					mergeToolCallDelta(toolCalls, toolCallDelta);
+				}
+			}
+
+			if (choice.finish_reason !== undefined) {
+				finishReason = choice.finish_reason ?? finishReason;
+			}
+		}
+
+		return false;
+	}
+
+	try {
+		while (true) {
+			if (sawDone) {
+				await reader.cancel();
+				break;
+			}
+
+			const { done, value } = await reader.read();
+			if (done) {
+				break;
+			}
+
+			buffer += decoder.decode(value, { stream: true });
+			const events = buffer.split(/\r?\n\r?\n/);
+			buffer = events.pop() ?? "";
+
+			for (const event of events) {
+				if (await processEvent(event)) {
+					buffer = "";
+					break;
+				}
+			}
+		}
+
+		buffer += decoder.decode();
+		if (!sawDone && buffer.trim()) {
+			await processEvent(buffer);
+		}
+	} catch (error) {
+		// eslint-disable-next-line no-console
+		console.error(TAG, "streaming AI response parsing failed", {
+			userId,
+			step,
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw error;
+	}
+
+	if (content.length > 0) {
+		await emitter.push(content, "", true);
+	}
+
+	return {
+		choices: [
+			{
+				message: {
+					role: "assistant",
+					content: content.length > 0 ? content : null,
+					tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
+				},
+				finish_reason: finishReason,
+			},
+		],
+	};
+}
+
+export function mergeToolCallDelta(
+	toolCalls: ToolCall[],
+	delta: ToolCallDelta,
+): void {
+	const existing =
+		toolCalls[delta.index] ??
+		({
+			id: "",
+			type: "function",
+			function: {
+				name: "",
+				arguments: "",
+			},
+		} satisfies ToolCall);
+
+	if (delta.id) {
+		existing.id = delta.id;
+	}
+	if (delta.type) {
+		existing.type = delta.type;
+	}
+	if (delta.function?.name) {
+		existing.function.name += delta.function.name;
+	}
+	if (delta.function?.arguments) {
+		existing.function.arguments += delta.function.arguments;
+	}
+
+	toolCalls[delta.index] = existing;
+}
+
+export function createPartialEmitter(params: {
+	config: Required<StreamingConfig>;
+	messenger: Messenger;
+	hooks: AgentConfig["hooks"];
+	buildHookContext: () => HookContext;
+	chatId: string;
+	step: number;
+	key: string;
+}): PartialEmitter {
+	const { config, messenger, hooks, buildHookContext, chatId, step, key } =
+		params;
+
+	let transportEnabled = true;
+	let lastText = "";
+	let lastSentAt = 0;
+
+	return {
+		async push(text: string, delta: string, force = false): Promise<void> {
+			if (text.length === 0) {
+				return;
+			}
+
+			const partialText = text.slice(0, config.maxPartialLength);
+			const now = Date.now();
+			const charsDelta = partialText.length - lastText.length;
+			const derivedDelta = partialText.startsWith(lastText)
+				? partialText.slice(lastText.length)
+				: partialText;
+			const effectiveDelta = delta.length > 0 ? delta : derivedDelta;
+			const shouldEmit =
+				(force && effectiveDelta.length > 0) ||
+				(partialText !== lastText &&
+					(now - lastSentAt >= config.throttleMs ||
+						charsDelta >= config.minCharsDelta));
+
+			if (!shouldEmit) {
+				return;
+			}
+
+			if (transportEnabled && messenger.sendPartialMessage) {
+				try {
+					await messenger.sendPartialMessage(chatId, {
+						key,
+						text: partialText,
+						mode: "replace",
+						format: "plain",
+					});
+				} catch (error) {
+					transportEnabled = false;
+					// eslint-disable-next-line no-console
+					console.warn(TAG, "partial transport failed; disabling for run", {
+						chatId,
+						key,
+						step,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
+			}
+
+			if (hooks?.onRunPartial) {
+				const partial: RunPartial = {
+					key,
+					text: partialText,
+					delta: effectiveDelta,
+					step,
+					isFinal: force,
+				};
+				try {
+					await hooks.onRunPartial(buildHookContext(), partial);
+				} catch (error) {
+					// eslint-disable-next-line no-console
+					console.warn(TAG, "onRunPartial hook threw", {
+						chatId,
+						key,
+						step,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				}
+			}
+
+			lastText = partialText;
+			lastSentAt = now;
+		},
+	};
+}
+
+export async function callAiWithStreaming(params: {
+	env: PloyEnv;
+	userId: string;
+	model: string;
+	messages: ChatMessage[];
+	tools: unknown[];
+	emitter: PartialEmitter;
+	step: number;
+}): Promise<AiResponse> {
+	const { env, userId, model, messages, tools, emitter, step } = params;
+	const response = await env.AI.run(
+		model,
+		buildAiInputs({ messages, tools, stream: true }),
+		{ returnRawResponse: true },
+	);
+
+	if (!response.ok) {
+		const errorText = await response.text();
+		if (!STREAMING_UNSUPPORTED_STATUSES.has(response.status)) {
+			// eslint-disable-next-line no-console
+			console.error(TAG, "streaming AI request failed", {
+				userId,
+				status: response.status,
+				body: errorText.slice(0, 500),
+			});
+			throw new Error(
+				`AI call failed: ${String(response.status)} ${errorText}`,
+			);
+		}
+
+		// eslint-disable-next-line no-console
+		console.warn(
+			TAG,
+			"streaming AI request failed, retrying without streaming",
+			{
+				userId,
+				status: response.status,
+				body: errorText.slice(0, 500),
+			},
+		);
+		return await callAiNonStreaming({
+			env,
+			userId,
+			model,
+			messages,
+			tools,
+		});
+	}
+
+	const contentType = response.headers.get("content-type") ?? "";
+	// eslint-disable-next-line no-console
+	console.debug(TAG, "streaming AI response received", {
+		userId,
+		status: response.status,
+		contentType,
+	});
+
+	if (contentType.includes("text/event-stream")) {
+		return await parseStreamingResponse({
+			response,
+			userId,
+			step,
+			emitter,
+		});
+	}
+
+	return (await response.json()) as AiResponse;
+}
+
 /**
- * The agent_run workflow handler.
+ * The ploy_agent_run workflow handler.
  * This is the durable tick loop that processes a user message.
  */
 export function createAgentWorkflow(config: AgentConfig) {
 	return async function agentRun(
 		ctx: WorkflowContext<PloyEnv, AgentRunInput>,
 	): Promise<void> {
+		const state = createStateManager(ctx.env.PLOY_AGENT_STATE);
+		const clearRunLock = async (): Promise<void> => {
+			await updateWorkspace(state, ctx.input.userId, {
+				$set: clearActiveRunLock(),
+			});
+		};
+
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "workflow agentRun started", {
+			userId: ctx.input.userId,
+			chatId: ctx.input.chatId,
+			platform: ctx.input.platform,
+		});
+
 		// Wrap the entire workflow so onRunError fires on any unhandled failure
 		try {
 			await runAgentWorkflow(config, ctx);
 		} catch (err) {
 			const error = err instanceof Error ? err : new Error(String(err));
+			// eslint-disable-next-line no-console
+			console.error(TAG, "workflow failed with error", {
+				userId: ctx.input.userId,
+				error: error.message,
+			});
 			if (config.hooks?.onRunError) {
 				const { env } = ctx;
 				const { userId, chatId } = ctx.input;
-				const state = createStateManager(env.STATE);
+				const hookState = createStateManager(env.PLOY_AGENT_STATE);
 				const hookCtx: HookContext = {
 					userId,
 					chatId,
 					env,
-					state,
+					state: hookState,
 					execute: async () => {
 						throw new Error(
-							"[agent-sdk] ctx.execute is not available in onRunError — tool execution from error hooks is not supported.",
+							"[@meetploy/agent-sdk] ctx.execute is not available in onRunError — tool execution from error hooks is not supported.",
 						);
 					},
 				};
 				try {
+					// eslint-disable-next-line no-console
+					console.debug(TAG, "calling onRunError hook", { userId });
 					await config.hooks.onRunError(hookCtx, error);
 				} catch (hookErr) {
 					// eslint-disable-next-line no-console
-					console.error("[agent-sdk] onRunError hook threw:", hookErr);
+					console.error(
+						TAG,
+						"onRunError hook threw",
+						hookErr instanceof Error
+							? { error: hookErr.message }
+							: { error: String(hookErr) },
+					);
 				}
+			}
+			try {
+				await clearRunLock();
+			} catch (clearErr) {
+				// eslint-disable-next-line no-console
+				console.error(
+					TAG,
+					"failed to clear active run lock after workflow error",
+					clearErr instanceof Error
+						? { userId: ctx.input.userId, error: clearErr.message }
+						: { userId: ctx.input.userId, error: String(clearErr) },
+				);
 			}
 			throw error;
 		}
@@ -83,38 +558,107 @@ async function runAgentWorkflow(
 	const { input, env, step } = ctx;
 	const { userId, chatId, platform, text } = input;
 
-	const state = createStateManager(env.STATE);
+	const state = createStateManager(env.PLOY_AGENT_STATE);
 	const maxSteps = config.maxSteps ?? 30;
 	const model = config.model ?? "auto";
+	const streamingConfig = getStreamingConfig(config.streaming);
+
+	// eslint-disable-next-line no-console
+	console.debug(TAG, "runAgentWorkflow starting", {
+		userId,
+		chatId,
+		model,
+		maxSteps,
+		streamingEnabled: streamingConfig.enabled,
+	});
 
 	// Step 1: Load or create workspace, append user message
-	const workspace = await step.run("load_workspace", async () => {
-		const ws =
-			(await loadWorkspace(state, userId)) ??
-			createDefaultWorkspace(userId, chatId, platform);
-		ws.chatId = chatId;
-		ws.platform = platform;
+	const workspace = await step.run(
+		"load_workspace",
+		async () => {
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "step: load_workspace", { userId });
+			const ws =
+				(await loadWorkspace(state, userId)) ??
+				createDefaultWorkspace(userId, chatId, platform);
+			ws.chatId = chatId;
+			ws.platform = platform;
 
-		// Append user message
-		ws.messages.push({ role: "user", content: text });
+			ws.messages.push({ role: "user", content: text });
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "appended user message to workspace", {
+				userId,
+				messageCount: ws.messages.length,
+			});
 
-		// Trim conversation to last 50 messages to prevent unbounded growth
-		if (ws.messages.length > 50) {
-			ws.messages = ws.messages.slice(-50);
-		}
+			if (ws.messages.length > 50) {
+				// eslint-disable-next-line no-console
+				console.debug(
+					TAG,
+					"trimming conversation history from " +
+						String(ws.messages.length) +
+						" to 50 messages",
+					{ userId },
+				);
+				ws.messages = ws.messages.slice(-50);
+			}
 
-		await saveWorkspace(state, ws);
-		return ws;
-	});
+			await saveWorkspace(state, ws);
+			return ws;
+		},
+		{
+			input: { userId, chatId, platform, text },
+		},
+	);
 
-	// Step 2: Build system prompt with memory
-	const systemPrompt = await step.run("build_prompt", async () => {
-		const base = await resolveSystemPrompt(config, userId);
-		const memoryBlock = buildMemoryBlock(workspace);
-		return base + memoryBlock;
-	});
+	const activeRunId = workspace.activeRunId ?? `run_${String(Date.now())}`;
+	const activeRunStartedAt = workspace.activeRunStartedAt ?? Date.now();
+	await step.run(
+		"refresh_run_lock_initial",
+		async () => {
+			const lock = createActiveRunLock(
+				activeRunId,
+				Date.now(),
+				activeRunStartedAt,
+			);
+			await updateWorkspace(state, userId, {
+				$set: lock,
+			});
+		},
+		{
+			input: { activeRunId, activeRunStartedAt },
+		},
+	);
 
-	// Build a shared InternalToolContext (workspace is mutated in place)
+	const systemPrompt = await step.run(
+		"build_prompt",
+		async () => {
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "step: build_prompt", { userId });
+			const base = await resolveSystemPrompt(config, userId);
+			const memoryBlock = buildMemoryBlock(workspace);
+			const memoryKeyCount = Object.keys(workspace.memory).length;
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "system prompt built", {
+				userId,
+				basePromptLength: base.length,
+				memoryKeys: memoryKeyCount,
+				totalPromptLength: (base + memoryBlock).length,
+			});
+			return base + memoryBlock;
+		},
+		{
+			input: {
+				basePrompt:
+					typeof config.systemPrompt === "string"
+						? config.systemPrompt
+						: "[dynamic system prompt]",
+				memory: workspace.memory,
+				messageCount: workspace.messages.length,
+			},
+		},
+	);
+
 	let currentWorkspace = workspace;
 
 	function buildInternalCtx(): InternalToolContext {
@@ -142,11 +686,36 @@ async function runAgentWorkflow(
 		};
 	}
 
-	// Step 3: Tick loop — call AI, execute tools, repeat
 	let stepCount = 0;
 
 	while (stepCount < maxSteps) {
 		stepCount++;
+		await step.run(
+			`refresh_run_lock_${String(stepCount)}`,
+			async () => {
+				const lock = createActiveRunLock(
+					activeRunId,
+					Date.now(),
+					activeRunStartedAt,
+				);
+				await updateWorkspace(state, userId, {
+					$set: lock,
+				});
+			},
+			{
+				input: { activeRunId, activeRunStartedAt, iteration: stepCount },
+			},
+		);
+
+		// eslint-disable-next-line no-console
+		console.debug(
+			TAG,
+			"tick loop iteration " + String(stepCount) + "/" + String(maxSteps),
+			{
+				userId,
+				messageCount: currentWorkspace.messages.length,
+			},
+		);
 
 		const features = config.features ?? {};
 		const tools = buildOpenAITools(
@@ -154,62 +723,84 @@ async function runAgentWorkflow(
 			features,
 			currentWorkspace.mcpServers,
 		);
+		const aiMessages: ChatMessage[] = [
+			{ role: "system", content: systemPrompt },
+			...currentWorkspace.messages,
+		];
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "built OpenAI tools", {
+			userId,
+			toolCount: tools.length,
+			toolNames: tools.map((t) => t.function.name),
+		});
 
-		// Call the AI
 		const aiResponse = await step.run(
 			`ai_call_${String(stepCount)}`,
 			async () => {
-				const messages: ChatMessage[] = [
-					{ role: "system", content: systemPrompt },
-					...currentWorkspace.messages,
-				];
-
-				const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						Authorization: `Bearer ${env.PLOY_AI_TOKEN}`,
-					},
-					body: JSON.stringify({
-						model,
-						messages,
-						tools: tools.length > 0 ? tools : undefined,
-					}),
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "sending AI request", {
+					userId,
+					model,
+					messageCount: aiMessages.length,
+					toolCount: tools.length,
+					streamingEnabled: streamingConfig.enabled,
 				});
 
-				if (!response.ok) {
-					const errorText = await response.text();
-					throw new Error(
-						`AI call failed: ${String(response.status)} ${errorText}`,
-					);
+				if (!streamingConfig.enabled) {
+					return await callAiNonStreaming({
+						env,
+						userId,
+						model,
+						messages: aiMessages,
+						tools,
+					});
 				}
 
-				return (await response.json()) as {
-					choices: Array<{
-						message: {
-							role: string;
-							content: string | null;
-							tool_calls?: ToolCall[];
-						};
-						finish_reason: string;
-					}>;
-				};
+				const emitter = createPartialEmitter({
+					config: streamingConfig,
+					messenger: createNoopMessenger(),
+					hooks: config.hooks,
+					buildHookContext,
+					chatId: currentWorkspace.chatId,
+					step: stepCount,
+					key: `${activeRunId}_step_${String(stepCount)}`,
+				});
+
+				return await callAiWithStreaming({
+					env,
+					userId,
+					model,
+					messages: aiMessages,
+					tools,
+					emitter,
+					step: stepCount,
+				});
+			},
+			{
+				input: {
+					model,
+					streamingEnabled: streamingConfig.enabled,
+					messages: aiMessages,
+					tools: tools.map((tool) => tool.function),
+				},
 			},
 		);
 
-		const choice = aiResponse.choices[0] as
-			| {
-					message: {
-						role: string;
-						content: string | null;
-						tool_calls?: ToolCall[];
-					};
-					finish_reason: string;
-			  }
-			| undefined;
+		const choice = aiResponse.choices[0];
 		if (!choice) {
+			// eslint-disable-next-line no-console
+			console.error(TAG, "AI returned no choices", { userId });
 			throw new Error("No response from AI");
 		}
+
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "AI choice received", {
+			userId,
+			finishReason: choice.finish_reason,
+			hasContent: choice.message.content !== null,
+			contentLength: choice.message.content?.length ?? 0,
+			toolCallCount: choice.message.tool_calls?.length ?? 0,
+		});
 
 		const assistantMessage: ChatMessage = {
 			role: "assistant",
@@ -219,24 +810,62 @@ async function runAgentWorkflow(
 
 		currentWorkspace.messages.push(assistantMessage);
 
-		// If no tool calls, we're done — this is the final response
 		if (!choice.message.tool_calls || choice.message.tool_calls.length === 0) {
-			await step.run(`save_final_${String(stepCount)}`, async () => {
-				currentWorkspace.activeRunId = null;
-				await saveWorkspace(state, currentWorkspace);
+			// eslint-disable-next-line no-console
+			console.debug(TAG, "no tool calls, finalizing response", {
+				userId,
+				stepCount,
 			});
 
-			// Send the response to the user
+			await step.run(
+				`save_final_${String(stepCount)}`,
+				async () => {
+					const clearedLock = clearActiveRunLock();
+					currentWorkspace.activeRunId = clearedLock.activeRunId;
+					currentWorkspace.activeRunStartedAt = clearedLock.activeRunStartedAt;
+					currentWorkspace.activeRunLeaseExpiresAt =
+						clearedLock.activeRunLeaseExpiresAt;
+					await saveWorkspace(state, currentWorkspace);
+					// eslint-disable-next-line no-console
+					console.debug(TAG, "final workspace saved, activeRunId cleared", {
+						userId,
+					});
+				},
+				{
+					input: {
+						finalMessage: choice.message.content,
+						messageCount: currentWorkspace.messages.length,
+					},
+				},
+			);
+
 			if (choice.message.content) {
-				await step.run(`send_response_${String(stepCount)}`, async () => {
-					await state.set(
-						`agent:response:${userId}:${currentWorkspace.chatId}`,
-						choice.message.content ?? "",
-					);
-				});
+				await step.run(
+					`send_response_${String(stepCount)}`,
+					async () => {
+						// eslint-disable-next-line no-console
+						console.debug(TAG, "storing response in state", {
+							userId,
+							chatId: currentWorkspace.chatId,
+							responseLength: choice.message.content?.length ?? 0,
+						});
+						await state.set(
+							`agent:response:${userId}:${currentWorkspace.chatId}`,
+							choice.message.content ?? "",
+						);
+					},
+					{
+						input: {
+							chatId: currentWorkspace.chatId,
+							response: choice.message.content ?? "",
+						},
+					},
+				);
 			}
 
 			if (config.hooks?.onRunComplete && choice.message.content) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "calling onRunComplete hook", { userId });
 				await config.hooks.onRunComplete(
 					buildHookContext(),
 					choice.message.content,
@@ -246,31 +875,98 @@ async function runAgentWorkflow(
 			break;
 		}
 
-		// Execute tool calls
 		const toolCalls = choice.message.tool_calls;
+		const toolNames = toolCalls.map(
+			(tc) => tc.function?.name ?? "unknown_tool",
+		);
+		// eslint-disable-next-line no-console
+		console.debug(
+			TAG,
+			"executing " + String(toolCalls.length) + " tool call(s)",
+			{
+				userId,
+				tools: toolNames,
+			},
+		);
+
 		const toolResults = await step.run(
 			`tools_${String(stepCount)}`,
 			async () => {
 				const results: ChatMessage[] = [];
 
 				for (const toolCall of toolCalls) {
-					let parsedArgs: Record<string, unknown>;
+					let output: string;
 					try {
-						parsedArgs = JSON.parse(toolCall.function.arguments) as Record<
-							string,
-							unknown
-						>;
-					} catch {
-						parsedArgs = {};
+						let parsedArgs: Record<string, unknown>;
+						try {
+							const rawArgs = JSON.parse(
+								toolCall.function.arguments,
+							) as unknown;
+							if (
+								rawArgs === null ||
+								typeof rawArgs !== "object" ||
+								Array.isArray(rawArgs)
+							) {
+								// eslint-disable-next-line no-console
+								console.warn(
+									TAG,
+									"tool call arguments were not an object, using empty object",
+									{
+										userId,
+										tool: toolCall.function.name,
+										rawType: rawArgs === null ? "null" : typeof rawArgs,
+									},
+								);
+								parsedArgs = {};
+							} else {
+								parsedArgs = rawArgs as Record<string, unknown>;
+							}
+						} catch {
+							// eslint-disable-next-line no-console
+							console.warn(
+								TAG,
+								"failed to parse tool call arguments, using empty object",
+								{
+									userId,
+									tool: toolCall.function.name,
+									rawArgs: toolCall.function.arguments.slice(0, 200),
+								},
+							);
+							parsedArgs = {};
+						}
+
+						// eslint-disable-next-line no-console
+						console.debug(TAG, "executing tool", {
+							userId,
+							tool: toolCall.function.name,
+							toolCallId: toolCall.id,
+							argKeys: Object.keys(parsedArgs),
+						});
+
+						const result = await executeTool(
+							toolCall.function.name,
+							parsedArgs,
+							buildInternalCtx(),
+						);
+						output = result.output;
+						currentWorkspace = result.workspace;
+					} catch (error) {
+						// eslint-disable-next-line no-console
+						console.error(TAG, "tool execution threw unexpected error", {
+							userId,
+							tool: toolCall.function.name,
+							error: String(error),
+						});
+						output = `Tool execution failed: ${String(error)}. Please analyze the error and try again.`;
 					}
 
-					const { output, workspace: updatedWorkspace } = await executeTool(
-						toolCall.function.name,
-						parsedArgs,
-						buildInternalCtx(),
-					);
-
-					currentWorkspace = updatedWorkspace;
+					// eslint-disable-next-line no-console
+					console.debug(TAG, "tool execution completed", {
+						userId,
+						tool: toolCall.function.name,
+						outputLength: output.length,
+						outputPreview: output.slice(0, 200),
+					});
 
 					results.push({
 						role: "tool",
@@ -281,64 +977,115 @@ async function runAgentWorkflow(
 
 				return results;
 			},
+			{
+				input: toolCalls.map((toolCall) => ({
+					id: toolCall.id,
+					name: toolCall.function.name,
+					arguments: toolCall.function.arguments,
+				})),
+			},
 		);
 
-		// Append tool results to conversation
 		for (const result of toolResults) {
 			currentWorkspace.messages.push(result);
 		}
 
-		await step.run(`save_step_${String(stepCount)}`, async () => {
-			await saveWorkspace(state, currentWorkspace);
+		await step.run(
+			`save_step_${String(stepCount)}`,
+			async () => {
+				await saveWorkspace(state, currentWorkspace);
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "workspace saved after step " + String(stepCount), {
+					userId,
+					messageCount: currentWorkspace.messages.length,
+				});
+			},
+			{
+				input: {
+					messageCount: currentWorkspace.messages.length,
+					lastMessages: currentWorkspace.messages.slice(-3),
+				},
+			},
+		);
+	}
+
+	if (stepCount >= maxSteps) {
+		// eslint-disable-next-line no-console
+		console.warn(TAG, "agent hit max steps limit", {
+			userId,
+			maxSteps,
 		});
 	}
 
-	// Step 4: Check queue for pending messages
-	await step.run("check_queue", async () => {
-		const ws = await loadWorkspace(state, userId);
-		if (!ws) {
-			return;
-		}
-
-		if (ws.queue.length > 0) {
-			const queued = ws.queue[0];
-			// Persist activeRunId before triggering so concurrent messages
-			// observe the lock and queue instead of starting a new run.
-			await updateWorkspace(state, userId, {
-				$set: { activeRunId: `run_${String(Date.now())}` },
-			});
-
-			try {
-				await env.AGENT_WORKFLOW.trigger({
-					userId,
-					chatId: ws.chatId,
-					platform: ws.platform,
-					text: queued.text,
-				});
-			} catch {
-				// Trigger failed — clear the lock but keep the queued message
-				await updateWorkspace(state, userId, {
-					$set: { activeRunId: null },
-				});
+	await step.run(
+		"check_queue",
+		async () => {
+			const ws = await loadWorkspace(state, userId);
+			if (!ws) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "check_queue: no workspace found", { userId });
 				return;
 			}
 
-			// Trigger succeeded — now safe to dequeue the first message
-			await updateWorkspace(state, userId, {
-				$pop: { queue: -1 },
-			});
-		} else {
-			await updateWorkspace(state, userId, {
-				$set: { activeRunId: null },
-			});
-		}
-	});
+			if (ws.queue.length > 0) {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "found queued message(s), triggering next run", {
+					userId,
+					queueLength: ws.queue.length,
+				});
+				const queued = ws.queue[0];
+				await updateWorkspace(state, userId, {
+					$set: createActiveRunLock(`run_${String(Date.now())}`),
+				});
+
+				try {
+					await env.PLOY_AGENT_WORKFLOW.trigger({
+						userId,
+						chatId: ws.chatId,
+						platform: ws.platform,
+						text: queued.text,
+					});
+					// eslint-disable-next-line no-console
+					console.debug(TAG, "queued message workflow triggered", { userId });
+				} catch (err) {
+					// eslint-disable-next-line no-console
+					console.error(TAG, "failed to trigger workflow for queued message", {
+						userId,
+						error: err instanceof Error ? err.message : String(err),
+					});
+					await updateWorkspace(state, userId, {
+						$set: clearActiveRunLock(),
+					});
+					return;
+				}
+
+				await updateWorkspace(state, userId, {
+					$pop: { queue: -1 },
+				});
+			} else {
+				// eslint-disable-next-line no-console
+				console.debug(TAG, "no queued messages, clearing activeRunId", {
+					userId,
+				});
+				await updateWorkspace(state, userId, {
+					$set: clearActiveRunLock(),
+				});
+			}
+		},
+		{
+			input: {
+				queueLength: currentWorkspace.queue.length,
+			},
+		},
+	);
+
+	// eslint-disable-next-line no-console
+	console.debug(TAG, "workflow completed", { userId, totalSteps: stepCount });
 }
 
 /**
  * Creates a noop messenger for use inside workflow steps
- * where we can't actually send messages (the real sending happens
- * after the workflow step completes).
+ * where we can't actually send messages.
  */
 function createNoopMessenger(): Messenger {
 	return {

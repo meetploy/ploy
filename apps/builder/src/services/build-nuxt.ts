@@ -112,7 +112,7 @@ export async function setupNuxtProject(
 
 		const addCommand = getAddDevDependencyCommand(
 			packageManager.name as PackageManagerName,
-			["wrangler@4.53.0"],
+			["wrangler@4.77.0"],
 			isWorkspace,
 		);
 

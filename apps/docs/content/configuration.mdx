@@ -30,13 +30,15 @@ Commit and push the file to trigger a deployment with your custom configuration.
 
 ### `kind`
 
-**Type:** `"static" | "nextjs"`
+**Type:** `"static" | "nextjs" | "dynamic" | "worker"`
 **Required:** No (auto-detected if omitted)
 
 Specifies the project type:
 
 - **`static`**: Static site generation (React, Vue, Angular, HTML, etc.)
 - **`nextjs`**: Next.js applications with server-side rendering support
+- **`dynamic`**: Worker-based applications and full-stack runtimes
+- **`worker`**: Alias for `dynamic`
 
 ```yaml
 kind: static
@@ -62,12 +64,20 @@ build: npm run build
 out: .next
 ```
 
+**Example - Cloudflare Vite / TanStack Start App:**
+
+```yaml
+kind: dynamic
+build: pnpm build
+out: dist
+```
+
 ---
 
 ### `build`
 
 **Type:** `string`
-**Required:** Yes (when `kind: static`)
+**Required:** Yes (when your project needs a build step)
 
 The command to run to build your project. This is typically a script defined in your `package.json`.
 
@@ -92,9 +102,39 @@ build: npm run build:production
 ```
 
 <Callout type="warn">
-	The `build` command is **required** when using `kind: static`. Deployments
-	will fail if this is not specified for static projects.
+	The `build` command is required for static apps and most dynamic apps,
+	including Vite, TanStack Start, and worker bundles built during deployment.
 </Callout>
+
+---
+
+### `assets`
+
+**Type:** `object`
+**Required:** No
+
+Configures uploaded static assets for dynamic projects such as Cloudflare Vite
+apps. This replaces the need to commit `wrangler.json` just to wire static
+assets.
+
+```yaml
+assets:
+  binding: ASSETS
+  not_found_handling: single-page-application
+  run_worker_first:
+    - /api/*
+    - "!/api/docs/*"
+```
+
+**Fields:**
+
+- `binding`: Optional binding name exposed to your worker. Must be uppercase with underscores.
+- `not_found_handling`: One of `none`, `404-page`, or `single-page-application`.
+- `run_worker_first`: Either `true`, `false`, or an array of route patterns.
+
+Use `run_worker_first` when your worker should handle some requests before the
+asset layer. In the example above, `/api/*` stays worker-first, while
+`/api/docs/*` is served from static assets.
 
 ---
 
@@ -273,6 +313,34 @@ build: pnpm build --filter docs
 	The per-app `ploy.yaml` is a complete, self-contained configuration — it is
 	not merged with the root `ploy.yaml`. Make sure to include all required fields
 	in each app's config file.
+</Callout>
+
+---
+
+### `agentSDK`
+
+**Type:** `boolean`
+**Required:** No
+**Default:** `false`
+
+Enables the [Agent SDK](/agent-sdk) bindings. When set to `true`, Ploy automatically configures all bindings required by `@meetploy/agent-sdk`:
+
+- `ai: true` (AI gateway)
+- `state: { PLOY_AGENT_STATE: ploy_agent_state }` (durable key-value storage)
+- `fs: { PLOY_AGENT_FILES: ploy_agent_files }` (file storage)
+- `workflow: { PLOY_AGENT_WORKFLOW: ploy_agent_run }` (durable workflow)
+- `timer: { PLOY_AGENT_SCHEDULER: ploy_agent_scheduler }` (scheduled tasks)
+
+```yaml
+kind: worker
+agentSDK: true
+```
+
+You can still add extra bindings alongside `agentSDK: true` — they will be merged with the defaults.
+
+<Callout type="info">
+	Running `ploy dev` will warn you if `@meetploy/agent-sdk` is installed but
+	`agentSDK: true` is not set. Running `ploy types` will automatically add it.
 </Callout>
 
 ---

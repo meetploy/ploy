@@ -12,6 +12,7 @@ import {
 	DEFAULT_STEP_TIMEOUT_S,
 	DEFAULT_RETRIES,
 	hasBindings as sharedHasBindings,
+	resolveAgentSDKBindings,
 } from "@meetploy/tools/cli";
 
 export type { PloyConfig, WorkflowBindingConfig, WorkflowBindingValue };
@@ -29,21 +30,22 @@ export function readPloyConfig(
 	projectDir: string,
 	configPath?: string,
 ): PloyConfig {
-	const config = readPloyConfigSync(projectDir, configPath);
+	const raw = readPloyConfigSync(projectDir, configPath);
 
-	if (!config.kind) {
+	if (!raw.kind) {
 		throw new Error(
 			`Missing required field 'kind' in ${configPath ?? "ploy.yaml"}`,
 		);
 	}
 
-	if (config.kind !== "dynamic" && config.kind !== "worker") {
+	if (raw.kind !== "dynamic" && raw.kind !== "worker") {
 		throw new Error(
-			`Invalid kind '${config.kind}' in ${configPath ?? "ploy.yaml"}. Must be 'dynamic' or 'worker'`,
+			`Invalid kind '${raw.kind}' in ${configPath ?? "ploy.yaml"}. Must be 'dynamic' or 'worker'`,
 		);
 	}
 
-	return config;
+	// Expand agentSDK: true into concrete bindings
+	return resolveAgentSDKBindings(raw);
 }
 
 export function getWorkerEntryPoint(

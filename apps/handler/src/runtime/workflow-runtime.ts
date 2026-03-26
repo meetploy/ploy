@@ -1,6 +1,11 @@
 // Workflow Runtime Module - Gets bundled with user workers
 // This code runs inside the worker context and has access to fetch()
 
+// Timeout for workflow management API calls (trigger, status, cancel) in ms
+const WORKFLOW_API_TIMEOUT_MS = 10_000;
+// Timeout for step-level API calls (start, complete, fail, workflow complete/fail) in ms
+const WORKFLOW_STEP_API_TIMEOUT_MS = 15_000;
+
 export interface WorkflowTriggerResult {
 	success: boolean;
 	executionId?: string;
@@ -25,6 +30,13 @@ export interface WorkflowStatusResult {
 			output: unknown;
 			error: string | null;
 			durationMs: number | null;
+			attempt?: number | null;
+			maxRetries?: number | null;
+			retryAttempts?: Array<{
+				attempt: number;
+				errorMessage: string;
+				durationMs?: number | null;
+			}>;
 		}>;
 	};
 	error?: string;
@@ -40,7 +52,7 @@ export interface WorkflowStepContext {
 	run: <T>(
 		stepName: string,
 		fn: () => T | Promise<T>,
-		options?: { retries?: number },
+		options?: { retries?: number; input?: unknown },
 	) => Promise<T>;
 	sleep: (durationMs: number) => Promise<void>;
 }
@@ -85,6 +97,7 @@ export function initializeWorkflow<TInput = unknown>(
 					workflowName,
 					input,
 				}),
+				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
 			});
 
 			if (!response.ok) {
@@ -103,6 +116,7 @@ export function initializeWorkflow<TInput = unknown>(
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
+				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
 			});
 
 			if (!response.ok) {
@@ -121,6 +135,7 @@ export function initializeWorkflow<TInput = unknown>(
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
+				signal: AbortSignal.timeout(WORKFLOW_API_TIMEOUT_MS),
 			});
 
 			if (!response.ok) {
@@ -147,7 +162,7 @@ export function createStepContext(
 		async run<T>(
 			stepName: string,
 			fn: () => T | Promise<T>,
-			options?: { retries?: number },
+			options?: { retries?: number; input?: unknown },
 		): Promise<T> {
 			const currentStepIndex = stepIndex++;
 			const maxRetries = options?.retries ?? 0;
@@ -160,7 +175,9 @@ export function createStepContext(
 					executionId,
 					stepName,
 					stepIndex: currentStepIndex,
+					input: options?.input,
 				}),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 
 			if (!startResponse.ok) {
@@ -194,15 +211,43 @@ export function createStepContext(
 						body: JSON.stringify({
 							executionId,
 							stepName,
+							input: options?.input,
 							output: result,
 							durationMs,
+							attempt: attempt + 1,
+							maxRetries,
 						}),
+						signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 					});
 
 					return result;
 				} catch (error) {
 					lastError = error instanceof Error ? error : new Error(String(error));
 					if (attempt < maxRetries) {
+						const durationMs = Date.now() - startTime;
+						const retryResponse = await fetch(
+							`${serviceUrl}/workflow/step/retry`,
+							{
+								method: "POST",
+								headers: { "Content-Type": "application/json" },
+								body: JSON.stringify({
+									executionId,
+									stepName,
+									input: options?.input,
+									error: formatErrorForStorage(lastError),
+									durationMs,
+									attempt: attempt + 1,
+									maxRetries,
+								}),
+								signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
+							},
+						);
+
+						if (!retryResponse.ok) {
+							const errorText = await retryResponse.text();
+							throw new Error(`Failed to record step retry: ${errorText}`);
+						}
+
 						// Wait before retry with exponential backoff
 						await new Promise((resolve) => {
 							setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt), 30000));
@@ -219,11 +264,13 @@ export function createStepContext(
 				body: JSON.stringify({
 					executionId,
 					stepName,
+					input: options?.input,
 					error: formatErrorForStorage(
 						lastError ?? new Error("Step execution failed"),
 					),
 					durationMs,
 				}),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 
 			throw lastError ?? new Error("Step execution failed");
@@ -243,7 +290,9 @@ export function createStepContext(
 					executionId,
 					stepName,
 					stepIndex: stepIndex - 1,
+					input: { sleptMs: durationMs },
 				}),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 
 			// Actually sleep
@@ -257,9 +306,13 @@ export function createStepContext(
 				body: JSON.stringify({
 					executionId,
 					stepName,
+					input: { sleptMs: durationMs },
 					output: { sleptMs: durationMs },
 					durationMs,
+					attempt: 1,
+					maxRetries: 0,
 				}),
+				signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 			});
 		},
 	};
@@ -327,6 +380,7 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, output }),
+			signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 		});
 
 		return output;
@@ -350,6 +404,7 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
 				executionId,
 				error: formatErrorForStorage(error),
 			}),
+			signal: AbortSignal.timeout(WORKFLOW_STEP_API_TIMEOUT_MS),
 		});
 
 		throw error;

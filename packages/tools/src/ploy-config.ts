@@ -1,5 +1,10 @@
 import { readFile, readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import {
+	access,
+	unlink as unlinkFile,
+	writeFile as writeFileAsync,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 import { parse as parseYaml } from "yaml";
@@ -87,6 +92,41 @@ export function getWorkflowRetries(
 	return typeof value === "string" ? undefined : value.retries;
 }
 
+export type PloyLogLevel = "trace" | "debug" | "info" | "warn" | "error";
+
+export type AssetNotFoundHandling =
+	| "none"
+	| "404-page"
+	| "single-page-application";
+
+export interface PloyAssetsConfig {
+	binding?: string;
+	not_found_handling?: AssetNotFoundHandling;
+	run_worker_first?: boolean | string[];
+}
+
+export interface WranglerAssetsConfig extends PloyAssetsConfig {
+	directory?: string;
+}
+
+export interface WranglerD1DatabaseConfig {
+	binding: string;
+	database_name: string;
+	database_id?: string;
+	preview_database_id?: string;
+	remote?: boolean;
+}
+
+export interface WranglerConfig {
+	name?: string;
+	main?: string;
+	compatibility_date?: string;
+	compatibility_flags?: string[];
+	assets?: WranglerAssetsConfig;
+	d1_databases?: WranglerD1DatabaseConfig[];
+	[key: string]: unknown;
+}
+
 export interface PloyConfig {
 	kind?: PloyConfigKind;
 	build?: string;
@@ -95,16 +135,18 @@ export interface PloyConfig {
 	base?: string;
 	monorepo?: boolean;
 	ai?: boolean;
+	agentSDK?: boolean;
+	log_level?: PloyLogLevel;
 	env?: Record<string, string>;
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
-	cache?: Record<string, string>;
 	state?: Record<string, string>;
 	fs?: Record<string, string>;
 	workflow?: Record<string, WorkflowBindingValue>;
 	cron?: Record<string, string>;
 	timer?: Record<string, string>;
 	auth?: PloyAuthConfig;
+	assets?: PloyAssetsConfig;
 	compatibility_flags?: string[];
 	compatibility_date?: string;
 }
@@ -143,6 +185,180 @@ export function getCompatibilityDate(config: PloyConfig): string {
 	return config.compatibility_date ?? DEFAULT_COMPATIBILITY_DATE;
 }
 
+function hasPackageDependency(
+	projectDir: string,
+	packageName: string,
+): boolean {
+	const packageJsonPath = join(projectDir, "package.json");
+	if (!existsSync(packageJsonPath)) {
+		return false;
+	}
+
+	try {
+		const packageJson = JSON.parse(
+			readFileSync(packageJsonPath, "utf-8"),
+		) as Record<string, unknown>;
+		const dependencies = {
+			...((packageJson.dependencies ?? {}) as Record<string, string>),
+			...((packageJson.devDependencies ?? {}) as Record<string, string>),
+		};
+		return packageName in dependencies;
+	} catch {
+		return false;
+	}
+}
+
+export function hasPackageDependencyInAncestors(
+	projectDir: string,
+	packageName: string,
+): boolean {
+	let currentDir = projectDir;
+
+	while (true) {
+		if (hasPackageDependency(currentDir, packageName)) {
+			return true;
+		}
+
+		const parentDir = dirname(currentDir);
+		if (parentDir === currentDir) {
+			return false;
+		}
+
+		currentDir = parentDir;
+	}
+}
+
+export function inferCloudflareViteMain(projectDir: string): string | null {
+	if (hasPackageDependencyInAncestors(projectDir, "@tanstack/react-start")) {
+		return "@tanstack/react-start/server-entry";
+	}
+
+	const workerCandidates = [
+		"worker/index.ts",
+		"worker/index.js",
+		"worker/index.mts",
+		"worker/index.mjs",
+	];
+
+	for (const candidate of workerCandidates) {
+		if (existsSync(join(projectDir, candidate))) {
+			return `./${candidate}`;
+		}
+	}
+
+	return null;
+}
+
+export function getWranglerConfigFromPloy(
+	config: PloyConfig,
+	options: {
+		projectDir?: string;
+		name?: string;
+		main?: string;
+	} = {},
+): WranglerConfig {
+	const wranglerConfig: WranglerConfig = {};
+	const main =
+		options.main ??
+		config.main ??
+		(options.projectDir ? inferCloudflareViteMain(options.projectDir) : null);
+	const compatibilityFlags = getCompatibilityFlags(config);
+	const compatibilityDate = getCompatibilityDate(config);
+
+	if (options.name) {
+		wranglerConfig.name = options.name;
+	}
+
+	if (main) {
+		wranglerConfig.main = main;
+	}
+
+	wranglerConfig.compatibility_date = compatibilityDate;
+	wranglerConfig.compatibility_flags = compatibilityFlags;
+
+	if (config.assets) {
+		wranglerConfig.assets = { ...config.assets };
+	}
+
+	if (config.db) {
+		wranglerConfig.d1_databases = Object.entries(config.db).map(
+			([binding, databaseName]) => ({
+				binding,
+				database_name: databaseName,
+			}),
+		);
+	}
+
+	return wranglerConfig;
+}
+
+export interface TemporaryWranglerConfigHandle {
+	cleanup: () => Promise<void>;
+	created: boolean;
+	path?: string;
+}
+
+export async function ensureTemporaryWranglerConfig(
+	projectDir: string,
+	config: PloyConfig,
+	options: {
+		name?: string;
+		main?: string;
+	} = {},
+): Promise<TemporaryWranglerConfigHandle> {
+	const existingPaths = [
+		join(projectDir, "wrangler.json"),
+		join(projectDir, "wrangler.jsonc"),
+		join(projectDir, "wrangler.toml"),
+	];
+
+	for (const existingPath of existingPaths) {
+		try {
+			await access(existingPath);
+			return {
+				cleanup: async () => {},
+				created: false,
+				path: existingPath,
+			};
+		} catch {
+			// Continue checking.
+		}
+	}
+
+	const wranglerConfig = getWranglerConfigFromPloy(config, {
+		...options,
+		projectDir,
+	});
+	if (
+		wranglerConfig.main === undefined &&
+		wranglerConfig.assets === undefined
+	) {
+		return {
+			cleanup: async () => {},
+			created: false,
+		};
+	}
+
+	const tempConfigPath = join(projectDir, "wrangler.json");
+	await writeFileAsync(
+		tempConfigPath,
+		JSON.stringify(wranglerConfig, null, "\t"),
+		"utf-8",
+	);
+
+	return {
+		cleanup: async () => {
+			try {
+				await unlinkFile(tempConfigPath);
+			} catch {
+				// Ignore cleanup errors.
+			}
+		},
+		created: true,
+		path: tempConfigPath,
+	};
+}
+
 export interface PloyConfigValidationOptions {
 	/**
 	 * Whether to require the kind field. If false, kind is optional.
@@ -164,6 +380,21 @@ export interface PloyConfigValidationOptions {
 const BINDING_NAME_REGEX = /^[A-Z][A-Z0-9_]*$/;
 const RESOURCE_NAME_REGEX = /^[a-z][a-z0-9_]*$/;
 
+function validateReservedBindingName(
+	bindingName: string,
+	bindingType: string,
+	configFile: string,
+): void {
+	if (!bindingName.startsWith("PLOY_")) {
+		return;
+	}
+
+	throw new Error(
+		`Reserved ${bindingType} binding name '${bindingName}' in ${configFile}. ` +
+			`Bindings starting with 'PLOY_' are managed by Ploy and cannot be defined in ploy.yaml.`,
+	);
+}
+
 /**
  * Validates binding names and resource names in the config.
  */
@@ -183,6 +414,7 @@ function validateBindings(
 					`Binding names must be uppercase with underscores (e.g., DB, USERS_DB)`,
 			);
 		}
+		validateReservedBindingName(bindingName, bindingType, configFile);
 
 		if (typeof resourceName !== "string") {
 			throw new Error(
@@ -223,6 +455,7 @@ function validateCronBindings(
 					`Binding names must be uppercase with underscores (e.g., HOURLY_CLEANUP, DAILY_REPORT)`,
 			);
 		}
+		validateReservedBindingName(bindingName, "cron", configFile);
 
 		if (typeof cronExpression !== "string") {
 			throw new Error(
@@ -258,6 +491,7 @@ function validateWorkflowBindings(
 					`Binding names must be uppercase with underscores (e.g., ORDER_FLOW)`,
 			);
 		}
+		validateReservedBindingName(bindingName, "workflow", configFile);
 
 		if (typeof value === "string") {
 			if (!RESOURCE_NAME_REGEX.test(value)) {
@@ -444,7 +678,6 @@ export function validatePloyConfig(
 	// Validate binding configurations
 	validateBindings(config.db, "db", configFile);
 	validateBindings(config.queue, "queue", configFile);
-	validateBindings(config.cache, "cache", configFile);
 	validateBindings(config.state, "state", configFile);
 	validateBindings(config.fs, "fs", configFile);
 	validateWorkflowBindings(config.workflow, configFile);
@@ -456,8 +689,28 @@ export function validatePloyConfig(
 		throw new Error(`'ai' in ${configFile} must be a boolean`);
 	}
 
+	if (config.agentSDK !== undefined && typeof config.agentSDK !== "boolean") {
+		throw new Error(`'agentSDK' in ${configFile} must be a boolean`);
+	}
+
 	if (config.monorepo !== undefined && typeof config.monorepo !== "boolean") {
 		throw new Error(`'monorepo' in ${configFile} must be a boolean`);
+	}
+
+	// Validate log_level
+	if (config.log_level !== undefined) {
+		const validLevels: PloyLogLevel[] = [
+			"trace",
+			"debug",
+			"info",
+			"warn",
+			"error",
+		];
+		if (!validLevels.includes(config.log_level)) {
+			throw new Error(
+				`Invalid log_level '${String(config.log_level)}' in ${configFile}. Must be one of: ${validLevels.join(", ")}`,
+			);
+		}
 	}
 
 	// Validate compatibility_flags
@@ -488,6 +741,59 @@ export function validatePloyConfig(
 			throw new Error(
 				`'compatibility_date' in ${configFile} must be in YYYY-MM-DD format (e.g., 2025-04-02)`,
 			);
+		}
+	}
+
+	if (config.assets !== undefined) {
+		if (
+			typeof config.assets !== "object" ||
+			config.assets === null ||
+			Array.isArray(config.assets)
+		) {
+			throw new Error(`'assets' in ${configFile} must be an object`);
+		}
+
+		if (config.assets.binding !== undefined) {
+			if (typeof config.assets.binding !== "string") {
+				throw new Error(`'assets.binding' in ${configFile} must be a string`);
+			}
+
+			if (!BINDING_NAME_REGEX.test(config.assets.binding)) {
+				throw new Error(
+					`Invalid asset binding name '${config.assets.binding}' in ${configFile}. Binding names must be uppercase with underscores (e.g., ASSETS)`,
+				);
+			}
+
+			validateReservedBindingName(config.assets.binding, "asset", configFile);
+		}
+
+		if (
+			config.assets.not_found_handling !== undefined &&
+			config.assets.not_found_handling !== "none" &&
+			config.assets.not_found_handling !== "404-page" &&
+			config.assets.not_found_handling !== "single-page-application"
+		) {
+			throw new Error(
+				`Invalid assets.not_found_handling '${String(config.assets.not_found_handling)}' in ${configFile}. Must be one of: none, 404-page, single-page-application`,
+			);
+		}
+
+		if (config.assets.run_worker_first !== undefined) {
+			if (typeof config.assets.run_worker_first === "boolean") {
+				// Valid.
+			} else if (Array.isArray(config.assets.run_worker_first)) {
+				for (const pattern of config.assets.run_worker_first) {
+					if (typeof pattern !== "string") {
+						throw new Error(
+							`'assets.run_worker_first' in ${configFile} must contain only strings when provided as an array`,
+						);
+					}
+				}
+			} else {
+				throw new Error(
+					`'assets.run_worker_first' in ${configFile} must be a boolean or an array of strings`,
+				);
+			}
 		}
 	}
 
@@ -610,15 +916,60 @@ export function hasBindings(config: PloyConfig): boolean {
 		config.env ??
 		config.db ??
 		config.queue ??
-		config.cache ??
 		config.state ??
 		config.fs ??
 		config.workflow ??
 		config.cron ??
 		config.timer ??
 		config.ai ??
+		config.agentSDK ??
 		config.auth
 	);
+}
+
+/**
+ * Resolves Agent SDK bindings by expanding `agentSDK: true` into the
+ * individual bindings required by `@meetploy/agent-sdk`.
+ *
+ * When `agentSDK` is true the following defaults are injected (unless
+ * the user has already provided them):
+ *   - ai: true
+ *   - state.PLOY_AGENT_STATE = "ploy_agent_state"
+ *   - fs.PLOY_AGENT_FILES = "ploy_agent_files"
+ *   - workflow.PLOY_AGENT_WORKFLOW = "ploy_agent_run"
+ *   - timer.PLOY_AGENT_SCHEDULER = "ploy_agent_scheduler"
+ *
+ * Returns a **new** config object — the original is not mutated.
+ */
+export function resolveAgentSDKBindings(config: PloyConfig): PloyConfig {
+	if (!config.agentSDK) {
+		return config;
+	}
+
+	const resolved = { ...config };
+
+	// ai is always required for the agent SDK
+	resolved.ai = true;
+
+	// state: PLOY_AGENT_STATE = ploy_agent_state
+	resolved.state = { PLOY_AGENT_STATE: "ploy_agent_state", ...config.state };
+
+	// fs: PLOY_AGENT_FILES = ploy_agent_files
+	resolved.fs = { PLOY_AGENT_FILES: "ploy_agent_files", ...config.fs };
+
+	// workflow: PLOY_AGENT_WORKFLOW = ploy_agent_run
+	resolved.workflow = {
+		PLOY_AGENT_WORKFLOW: "ploy_agent_run" as WorkflowBindingValue,
+		...config.workflow,
+	};
+
+	// timer: PLOY_AGENT_SCHEDULER = ploy_agent_scheduler
+	resolved.timer = {
+		PLOY_AGENT_SCHEDULER: "ploy_agent_scheduler",
+		...config.timer,
+	};
+
+	return resolved;
 }
 
 /**

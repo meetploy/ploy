@@ -49,15 +49,21 @@ features: {
 } // default
 ```
 
-### Scheduling Tool
+### Scheduling Tools
 
-Schedule tasks for future execution.
+Schedule and manage tasks for future execution.
 
-| Tool            | Description                           |
-| --------------- | ------------------------------------- |
-| `schedule_task` | Schedule a one-time or recurring task |
+| Tool                    | Description                                         |
+| ----------------------- | --------------------------------------------------- |
+| `schedule_task`         | Schedule a one-time or recurring task               |
+| `list_scheduled_tasks`  | List all tasks the agent has scheduled              |
+| `get_scheduled_task`    | Get the current status of a specific scheduled task |
+| `update_scheduled_task` | Update a task's description, time, or recurrence    |
+| `delete_scheduled_task` | Cancel a scheduled task so it will no longer fire   |
 
-When the scheduled time arrives, the SDK triggers a new workflow run with the task description injected as a user message.
+When a scheduled time arrives, the SDK triggers a new workflow run with the task description injected as a user message.
+
+`list_scheduled_tasks` returns tasks tracked in the user's workspace. `get_scheduled_task` queries the scheduler binding directly, so it reflects real-time status (returns not-found for tasks that have already fired).
 
 ```typescript
 features: {

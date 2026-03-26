@@ -6,7 +6,10 @@ import { promisify } from "util";
 
 import { expect } from "vitest";
 
-import { readAndValidatePloyConfig } from "../../packages/tools/src/ploy-config.js";
+import {
+	readAndValidatePloyConfig,
+	resolveAgentSDKBindings,
+} from "../../packages/tools/src/ploy-config.js";
 import {
 	db,
 	EnvironmentVariableKind,
@@ -39,12 +42,6 @@ export interface WorkflowBinding {
 	bindingName: string;
 	workflowName: string;
 	workflowId?: string;
-}
-
-export interface CacheBinding {
-	bindingName: string;
-	cacheName: string;
-	cacheId?: string;
 }
 
 export interface StateBinding {
@@ -145,7 +142,6 @@ export interface TestDatabaseConfig {
 	dbBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
-	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	fileStorageBindings?: FileStorageBinding[];
 	timerBindings?: TimerBinding[];
@@ -389,37 +385,6 @@ export async function setupTestDatabase(
 		}
 	}
 
-	// Set up cache bindings if configured
-	if (config.cacheBindings && config.cacheBindings.length > 0) {
-		for (const binding of config.cacheBindings) {
-			// Create the cache resource if it doesn't exist
-			const cacheId = `${config.organizationId}-${binding.cacheName}`;
-			await db
-				.insert(tables.cache)
-				.values({
-					id: cacheId,
-					name: binding.cacheName,
-					organizationId: config.organizationId,
-				})
-				.onConflictDoNothing();
-
-			// Store cacheId for cleanup
-			binding.cacheId = cacheId;
-
-			// Create the project cache binding
-			const bindingId = `${config.projectId}-${binding.bindingName}`;
-			await db
-				.insert(tables.projectCacheBinding)
-				.values({
-					id: bindingId,
-					projectId: config.projectId,
-					cacheId: cacheId,
-					bindingName: binding.bindingName,
-				})
-				.onConflictDoNothing();
-		}
-	}
-
 	// Set up state bindings if configured
 	if (config.stateBindings && config.stateBindings.length > 0) {
 		for (const binding of config.stateBindings) {
@@ -427,6 +392,16 @@ export async function setupTestDatabase(
 			const stateId = `${config.organizationId}-${binding.stateName}`;
 			await db
 				.insert(tables.state)
+				.values({
+					id: stateId,
+					name: binding.stateName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Create backing database record for usage log FK integrity
+			await db
+				.insert(tables.database)
 				.values({
 					id: stateId,
 					name: binding.stateName,
@@ -666,22 +641,6 @@ export async function cleanupTestDatabase(
 			}
 		}
 
-		// Clean up cache bindings
-		if (config.cacheBindings && config.cacheBindings.length > 0) {
-			for (const binding of config.cacheBindings) {
-				const bindingId = `${config.projectId}-${binding.bindingName}`;
-				await db
-					.delete(tables.projectCacheBinding)
-					.where(eq(tables.projectCacheBinding.id, bindingId));
-
-				if (binding.cacheId) {
-					await db
-						.delete(tables.cache)
-						.where(eq(tables.cache.id, binding.cacheId));
-				}
-			}
-		}
-
 		// Clean up file storage bindings
 		if (config.fileStorageBindings && config.fileStorageBindings.length > 0) {
 			for (const binding of config.fileStorageBindings) {
@@ -879,7 +838,10 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	console.log("All ports are free, proceeding with service startup...");
 
 	// Parse ploy.yaml to get database and queue bindings automatically
-	const ployConfig = await readAndValidatePloyConfig(ctx.projectDir);
+	const rawPloyConfig = await readAndValidatePloyConfig(ctx.projectDir);
+	const ployConfig = rawPloyConfig
+		? resolveAgentSDKBindings(rawPloyConfig)
+		: null;
 	if (ployConfig?.db) {
 		ctx.testConfig.dbBindings = Object.entries(ployConfig.db).map(
 			([bindingName, databaseName]) => ({
@@ -913,18 +875,6 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 		console.log(
 			`Found workflow bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.workflowBindings)}`,
-		);
-	}
-
-	if (ployConfig?.cache) {
-		ctx.testConfig.cacheBindings = Object.entries(ployConfig.cache).map(
-			([bindingName, cacheName]) => ({
-				bindingName,
-				cacheName,
-			}),
-		);
-		console.log(
-			`Found cache bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.cacheBindings)}`,
 		);
 	}
 
@@ -1022,14 +972,12 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[handler]",
 	});
 
-	// Start broker service if queue, workflow, cache, state, file storage, or timer bindings are configured
+	// Start broker service if queue, workflow, state, file storage, or timer bindings are configured
 	const hasQueueBindings =
 		ctx.testConfig.queueBindings && ctx.testConfig.queueBindings.length > 0;
 	const hasWorkflowBindings =
 		ctx.testConfig.workflowBindings &&
 		ctx.testConfig.workflowBindings.length > 0;
-	const hasCacheBindings =
-		ctx.testConfig.cacheBindings && ctx.testConfig.cacheBindings.length > 0;
 	const hasStateBindings =
 		ctx.testConfig.stateBindings && ctx.testConfig.stateBindings.length > 0;
 	const hasFsBindings =
@@ -1037,7 +985,13 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		ctx.testConfig.fileStorageBindings.length > 0;
 	const hasTimerBindings =
 		ctx.testConfig.timerBindings && ctx.testConfig.timerBindings.length > 0;
-	if (hasQueueBindings || hasWorkflowBindings || hasCacheBindings || hasStateBindings || hasFsBindings || hasTimerBindings) {
+	if (
+		hasQueueBindings ||
+		hasWorkflowBindings ||
+		hasStateBindings ||
+		hasFsBindings ||
+		hasTimerBindings
+	) {
 		console.log("Starting broker service...");
 		ctx.queueProcess = startService({
 			filter: "broker",
