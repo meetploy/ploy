@@ -1,5 +1,5 @@
 import { Decimal } from "decimal.js";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { Hono } from "hono";
 
 import {
@@ -9,6 +9,7 @@ import {
 	WorkflowStepExecutionStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { extractTraceId } from "@meetploy/shared";
 
 // Workflow pricing constants
 const WORKFLOW_EXECUTION_RATE = new Decimal("0.00001"); // $10 / 1M executions
@@ -29,24 +30,131 @@ interface TriggerWorkflowRequest {
 	workflowName: string;
 	input: unknown;
 	deploymentHost?: string;
+	traceId?: string;
 }
 
 interface CompleteStepRequest {
 	executionId: string;
 	stepName: string;
+	input?: unknown;
 	output: unknown;
 	durationMs?: number;
+	attempt?: number;
+	maxRetries?: number;
 }
 
 interface FailStepRequest {
 	executionId: string;
 	stepName: string;
+	input?: unknown;
 	error: string;
 	durationMs?: number;
+	attempt?: number;
+	maxRetries?: number;
+}
+
+interface RetryStepRequest {
+	executionId: string;
+	stepName: string;
+	input?: unknown;
+	error: string;
+	durationMs?: number;
+	attempt: number;
+	maxRetries: number;
 }
 
 interface GetExecutionRequest {
 	executionId: string;
+}
+
+interface StoredStepRetryAttempt {
+	attempt: number;
+	errorMessage: string;
+	durationMs: number | null;
+}
+
+interface StoredStepIoPayload {
+	__ployStepIo: true;
+	input?: unknown;
+	output?: unknown;
+	retryAttempts?: StoredStepRetryAttempt[];
+}
+
+function buildStoredStepIoPayload({
+	input,
+	output,
+	retryAttempts,
+}: {
+	input: unknown;
+	output?: unknown;
+	retryAttempts?: StoredStepRetryAttempt[];
+}): StoredStepIoPayload | unknown {
+	if (
+		input === undefined &&
+		(retryAttempts === undefined || retryAttempts.length === 0)
+	) {
+		return output;
+	}
+
+	return {
+		__ployStepIo: true,
+		input,
+		output,
+		retryAttempts,
+	};
+}
+
+function isStoredStepIoPayload(value: unknown): value is StoredStepIoPayload {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"__ployStepIo" in value &&
+		(value as { __ployStepIo?: unknown }).__ployStepIo === true
+	);
+}
+
+function extractStepInput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return null;
+	}
+
+	return value.input ?? null;
+}
+
+function extractStepOutput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return value ?? null;
+	}
+
+	return value.output ?? null;
+}
+
+function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
+	if (!isStoredStepIoPayload(value) || !Array.isArray(value.retryAttempts)) {
+		return [];
+	}
+
+	const retryAttempts: StoredStepRetryAttempt[] = [];
+
+	for (const entry of value.retryAttempts) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			typeof entry.attempt !== "number" ||
+			typeof entry.errorMessage !== "string"
+		) {
+			continue;
+		}
+
+		retryAttempts.push({
+			attempt: entry.attempt,
+			errorMessage: entry.errorMessage,
+			durationMs:
+				typeof entry.durationMs === "number" ? entry.durationMs : null,
+		});
+	}
+
+	return retryAttempts;
 }
 
 async function logWorkflowUsage(
@@ -81,6 +189,10 @@ export const workflowRoutes = new Hono();
 workflowRoutes.post("/trigger", async (c) => {
 	try {
 		const req: TriggerWorkflowRequest = await c.req.json();
+		const traceId =
+			req.traceId ??
+			extractTraceId((name: string) => c.req.header(name) ?? null) ??
+			null;
 
 		const [execution] = await db
 			.insert(tables.workflowExecution)
@@ -89,6 +201,7 @@ workflowRoutes.post("/trigger", async (c) => {
 				sourceProjectId: req.sourceProjectId,
 				workflowName: req.workflowName,
 				deploymentHost: req.deploymentHost,
+				traceId,
 				input: req.input,
 				status: WorkflowExecutionStatus.PENDING,
 			})
@@ -150,9 +263,13 @@ workflowRoutes.post("/status", async (c) => {
 					stepName: s.stepName,
 					stepIndex: s.stepIndex,
 					status: s.status,
-					output: s.output,
+					input: extractStepInput(s.output),
+					output: extractStepOutput(s.output),
 					error: s.errorMessage,
 					durationMs: s.durationMs,
+					attempt: s.attempt,
+					maxRetries: s.maxRetries,
+					retryAttempts: extractStepRetryAttempts(s.output),
 				})),
 			},
 		});
@@ -173,8 +290,12 @@ workflowRoutes.post("/status", async (c) => {
 // Start a step (called by handler runtime)
 workflowRoutes.post("/step/start", async (c) => {
 	try {
-		const req: { executionId: string; stepName: string; stepIndex: number } =
-			await c.req.json();
+		const req: {
+			executionId: string;
+			stepName: string;
+			stepIndex: number;
+			input?: unknown;
+		} = await c.req.json();
 
 		const idempotencyKey = generateIdempotencyKey(
 			req.executionId,
@@ -189,25 +310,64 @@ workflowRoutes.post("/step/start", async (c) => {
 		});
 
 		if (existingStep) {
-			// Return existing step state for idempotency
+			if (existingStep.status === WorkflowStepExecutionStatus.COMPLETED) {
+				// Step already completed — return cached result (idempotency)
+				return c.json({
+					success: true,
+					stepId: existingStep.id,
+					status: existingStep.status,
+					output: extractStepOutput(existingStep.output),
+					alreadyCompleted: true,
+				});
+			}
+
+			// Step exists but was not completed (e.g. worker crashed mid-step).
+			// Reset it to RUNNING so the handler re-executes it.
+			// Guard against race: only reset if not yet COMPLETED.
+			await db
+				.update(tables.workflowStepExecution)
+				.set({
+					status: WorkflowStepExecutionStatus.RUNNING,
+					errorMessage: null,
+					output: buildStoredStepIoPayload({
+						input: req.input ?? extractStepInput(existingStep.output),
+						output: extractStepOutput(existingStep.output) ?? undefined,
+						retryAttempts: extractStepRetryAttempts(existingStep.output),
+					}),
+					// Bump timestamp so timeout enforcement treats resumed steps as freshly started
+					createdAt: new Date(),
+				})
+				.where(
+					and(
+						eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey),
+						ne(
+							tables.workflowStepExecution.status,
+							WorkflowStepExecutionStatus.COMPLETED,
+						),
+					),
+				);
+
 			return c.json({
 				success: true,
 				stepId: existingStep.id,
-				status: existingStep.status,
-				output: existingStep.output,
-				alreadyCompleted:
-					existingStep.status === WorkflowStepExecutionStatus.COMPLETED,
+				status: WorkflowStepExecutionStatus.RUNNING,
+				alreadyCompleted: false,
 			});
 		}
 
-		// Update execution to running if not already
+		// Update execution to running only if still pending
 		await db
 			.update(tables.workflowExecution)
 			.set({
 				status: WorkflowExecutionStatus.RUNNING,
 				startedAt: new Date(),
 			})
-			.where(eq(tables.workflowExecution.id, req.executionId));
+			.where(
+				and(
+					eq(tables.workflowExecution.id, req.executionId),
+					eq(tables.workflowExecution.status, WorkflowExecutionStatus.PENDING),
+				),
+			);
 
 		// Create step record
 		const [step] = await db
@@ -217,6 +377,7 @@ workflowRoutes.post("/step/start", async (c) => {
 				stepName: req.stepName,
 				stepIndex: req.stepIndex,
 				status: WorkflowStepExecutionStatus.RUNNING,
+				output: buildStoredStepIoPayload({ input: req.input }),
 				idempotencyKey,
 			})
 			.returning();
@@ -241,6 +402,60 @@ workflowRoutes.post("/step/start", async (c) => {
 	}
 });
 
+// Record a failed retry attempt while keeping the step in-progress
+workflowRoutes.post("/step/retry", async (c) => {
+	try {
+		const req: RetryStepRequest = await c.req.json();
+
+		const idempotencyKey = generateIdempotencyKey(
+			req.executionId,
+			req.stepName,
+		);
+
+		const existingStep = await db.query.workflowStepExecution.findFirst({
+			where: { idempotencyKey },
+		});
+
+		const retryAttempts = [
+			...extractStepRetryAttempts(existingStep?.output),
+			{
+				attempt: req.attempt,
+				errorMessage: req.error,
+				durationMs: req.durationMs ?? null,
+			},
+		];
+
+		await db
+			.update(tables.workflowStepExecution)
+			.set({
+				status: WorkflowStepExecutionStatus.RUNNING,
+				output: buildStoredStepIoPayload({
+					input: req.input ?? extractStepInput(existingStep?.output),
+					output: extractStepOutput(existingStep?.output) ?? undefined,
+					retryAttempts,
+				}),
+				errorMessage: null,
+				durationMs: req.durationMs,
+				attempt: req.attempt,
+				maxRetries: req.maxRetries,
+			})
+			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
+
+		return c.json({ success: true });
+	} catch (error) {
+		logger.error("Failed to record retry attempt", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json(
+			{
+				success: false,
+				error: error instanceof Error ? error.message : String(error),
+			},
+			500,
+		);
+	}
+});
+
 // Complete a step
 workflowRoutes.post("/step/complete", async (c) => {
 	try {
@@ -251,12 +466,23 @@ workflowRoutes.post("/step/complete", async (c) => {
 			req.stepName,
 		);
 
+		const existingStep = await db.query.workflowStepExecution.findFirst({
+			where: { idempotencyKey },
+		});
+
 		await db
 			.update(tables.workflowStepExecution)
 			.set({
 				status: WorkflowStepExecutionStatus.COMPLETED,
-				output: req.output,
+				output: buildStoredStepIoPayload({
+					input: req.input ?? extractStepInput(existingStep?.output),
+					output: req.output,
+					retryAttempts: extractStepRetryAttempts(existingStep?.output),
+				}),
+				errorMessage: null,
 				durationMs: req.durationMs,
+				attempt: req.attempt,
+				maxRetries: req.maxRetries,
 			})
 			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
 
@@ -285,12 +511,22 @@ workflowRoutes.post("/step/fail", async (c) => {
 			req.stepName,
 		);
 
+		const existingStep = await db.query.workflowStepExecution.findFirst({
+			where: { idempotencyKey },
+		});
+
 		await db
 			.update(tables.workflowStepExecution)
 			.set({
 				status: WorkflowStepExecutionStatus.FAILED,
+				output: buildStoredStepIoPayload({
+					input: req.input ?? extractStepInput(existingStep?.output),
+					retryAttempts: extractStepRetryAttempts(existingStep?.output),
+				}),
 				errorMessage: req.error,
 				durationMs: req.durationMs,
+				attempt: req.attempt,
+				maxRetries: req.maxRetries,
 			})
 			.where(eq(tables.workflowStepExecution.idempotencyKey, idempotencyKey));
 

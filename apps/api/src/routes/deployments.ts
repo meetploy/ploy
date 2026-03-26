@@ -22,7 +22,6 @@ import {
 } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
-import type { UnifiedLogMessage } from "@meetploy/shared";
 
 export const deployments = new OpenAPIHono<ServerTypes>();
 
@@ -168,6 +167,16 @@ const retryDeploymentRoute = createRoute({
 		params: z.object({
 			deploymentId: z.string(),
 		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						clearCache: z.boolean().optional().default(false),
+					}),
+				},
+			},
+			required: false,
+		},
 	},
 	responses: {
 		200: {
@@ -249,9 +258,11 @@ const liveLogSchema = z.object({
 	id: z.string(),
 	createdAt: z.string(),
 	requestUrl: z.string(),
-	level: z.enum(["log", "warn", "error", "info", "debug"]),
+	level: z.enum(["log", "warn", "error", "info", "debug", "trace"]),
 	message: z.string(),
 	timestamp: z.string(),
+	traceId: z.string().nullable().optional(),
+	metadata: z.unknown().nullable().optional(),
 });
 
 const getLiveLogsRoute = createRoute({
@@ -296,6 +307,7 @@ const requestLogSchema = z.object({
 	cpuTime: z.number().nullable(),
 	outcome: z.string().nullable(),
 	timestamp: z.string(),
+	traceId: z.string().nullable().optional(),
 });
 
 const getRequestLogsRoute = createRoute({
@@ -667,6 +679,8 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 deployments.openapi(retryDeploymentRoute, async (c) => {
 	const user = c.get("user");
 	const { deploymentId } = c.req.valid("param");
+	const body = c.req.valid("json");
+	const clearCache = body?.clearCache ?? false;
 
 	// Get the original deployment
 	const [deployment] = await db.query.deployment.findMany({
@@ -713,6 +727,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 			prNumber: deployment.prNumber,
 			status: DeploymentStatus.PENDING,
 			url: deploymentUrl,
+			clearCache,
 		})
 		.returning();
 
@@ -825,7 +840,7 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 			id: log.id,
 			createdAt: log.createdAt.toISOString(),
 			level: log.level,
-			message: formatUnifiedLogMessage(log.message as UnifiedLogMessage),
+			message: formatUnifiedLogMessage(log.message),
 			command: log.command,
 		})),
 		total: Number(countResult?.count ?? 0),
@@ -894,8 +909,10 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 			createdAt: log.createdAt.toISOString(),
 			requestUrl: log.requestUrl,
 			level: log.level,
-			message: formatUnifiedLogMessage(log.message as UnifiedLogMessage),
+			message: formatUnifiedLogMessage(log.message),
 			timestamp: log.timestamp.toISOString(),
+			traceId: log.traceId,
+			metadata: log.metadata,
 		})),
 		total: Number(countResult?.count ?? 0),
 		limit,
@@ -969,6 +986,7 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 			cpuTime: log.cpuTime,
 			outcome: log.outcome,
 			timestamp: log.timestamp.toISOString(),
+			traceId: log.traceId,
 		})),
 		total: Number(countResult?.count ?? 0),
 		limit,

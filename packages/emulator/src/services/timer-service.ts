@@ -1,4 +1,4 @@
-import type Database from "better-sqlite3";
+import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
 export interface TimerEntry {
@@ -11,7 +11,7 @@ export interface TimerEntry {
 	created_at: number;
 }
 
-export function createTimerHandlers(db: Database.Database) {
+export function createTimerHandlers(db: SqliteDatabase) {
 	const setHandler = async (c: Context) => {
 		try {
 			const body: {
@@ -111,7 +111,7 @@ export interface TimerProcessor {
 }
 
 export function createTimerProcessor(
-	db: Database.Database,
+	db: SqliteDatabase,
 	workerUrl: string,
 ): TimerProcessor {
 	let interval: ReturnType<typeof setInterval> | null = null;

@@ -3,7 +3,7 @@
 import { ChevronRight, Loader2 } from "lucide-react";
 import Link from "next/link";
 
-import { formatDuration, GlassContainer } from "@meetploy/storybook";
+import { formatDuration, GlassContainer, Time } from "@meetploy/storybook";
 
 import { ExecutionStatusBadge } from "./workflow-status-badge";
 
@@ -108,9 +108,11 @@ export function WorkflowExecutionsTable({
 											{formatDuration(execution.durationMs)}
 										</td>
 										<td className="py-4 px-4 text-sm dark:text-gray-300 text-gray-600">
-											{execution.startedAt
-												? new Date(execution.startedAt).toLocaleString()
-												: "-"}
+											{execution.startedAt ? (
+												<Time timestamp={execution.startedAt} />
+											) : (
+												"-"
+											)}
 										</td>
 										<td className="py-4 px-4 text-right">
 											{link ? (

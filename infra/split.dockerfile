@@ -176,7 +176,7 @@ EXPOSE 80
 ENV PORT=80
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
-CMD ["node", "--enable-source-maps", "dist/serve.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 
 # UI runtime stage
 FROM runtime AS ui
@@ -229,7 +229,7 @@ RUN grep -v '^#' /tmp/builder-tool-versions | grep -v '^$' | while read tool ver
     rm /tmp/builder-tool-versions
 
 ENV NODE_ENV=production
-CMD ["node", "--enable-source-maps", "dist/index.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/index.js"]
 
 # Docs runtime stage
 FROM runtime AS docs
@@ -255,15 +255,13 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=handle
 
 # Handler runtime stage
 FROM runtime AS handler
-RUN apt-get update && apt-get install -y --no-install-recommends dnsutils && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends dnsutils ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=handler-prep /app/handler-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
-ENV INTERNAL_HOST=ploy-internal.default.svc.cluster.local
-ENV INTERNAL_PORT=80
 EXPOSE 8080
-CMD sh -c 'RESOLVED_IP=$(getent ahostsv4 "$INTERNAL_HOST" | head -n1 | awk "{print \$1}") && echo "Resolved $INTERNAL_HOST to $RESOLVED_IP" && node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr internal=${RESOLVED_IP}:${INTERNAL_PORT} --external-addr s3=${S3_URL:-localhost:9000} --external-addr d1=${D1_URL:-http://localhost:4004} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080} --external-addr broker=${BROKER_URL:-localhost:4005}'
+CMD sh -c 'resolve() { u="${1#http://}"; u="${u#https://}"; h="${u%%:*}"; p="${u##*:}"; ip=$(getent ahostsv4 "$h" 2>/dev/null | head -n1 | awk "{print \$1}"); if [ -z "$ip" ]; then echo "ERROR: failed to resolve $h" >&2; exit 1; fi; echo "$ip:$p"; }; INTERNAL_ADDR=$(resolve "${INTERNAL_URL:-localhost:4003}") && S3_ADDR=$(resolve "${S3_URL:-localhost:9000}") && DB_ADDR=$(resolve "${DB_URL:-localhost:4004}") && PRIMARY_ADDR=$(resolve "${PRIMARY_HANDLER_URL:-localhost:8080}") && BROKER_ADDR=$(resolve "${BROKER_URL:-localhost:4005}") && echo "Resolved: internal=$INTERNAL_ADDR s3=$S3_ADDR db=$DB_ADDR primary=$PRIMARY_ADDR broker=$BROKER_ADDR" && exec node_modules/.bin/workerd serve --experimental workerd.capnp --external-addr "internal=$INTERNAL_ADDR" --external-addr "s3=$S3_ADDR" --external-addr "db=$DB_ADDR" --external-addr "primary=$PRIMARY_ADDR" --external-addr "broker=$BROKER_ADDR"'
 
 # Internal preparation stage
 FROM internal-builder AS internal-prep
@@ -279,7 +277,7 @@ EXPOSE 80
 ENV PORT=80
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
-CMD ["node", "--enable-source-maps", "dist/serve.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 
 # Worker preparation stage
 FROM worker-builder AS worker-prep
@@ -292,7 +290,7 @@ WORKDIR /app
 COPY --from=worker-prep /app/worker-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
-CMD ["node", "--enable-source-maps", "dist/index.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/index.js"]
 
 # DB Service preparation stage
 FROM db-builder AS db-prep
@@ -308,7 +306,7 @@ EXPOSE 80
 ENV PORT=80
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
-CMD ["node", "--enable-source-maps", "dist/serve.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 
 # Broker Service preparation stage
 FROM broker-builder AS broker-prep
@@ -324,7 +322,7 @@ EXPOSE 80
 ENV PORT=80
 ENV NODE_ENV=production
 ENV TELEMETRY_ACTIVE=true
-CMD ["node", "--enable-source-maps", "dist/serve.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]
 
 # Builder for Backup Service
 FROM base-builder AS backup-builder
@@ -358,4 +356,4 @@ COPY --from=backup-prep /app/backup-dist ./
 COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 ENV LITESTREAM_BINARY=litestream
-CMD ["node", "--enable-source-maps", "dist/index.js"]
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/index.js"]

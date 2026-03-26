@@ -54,6 +54,14 @@ const stderrInfoPatterns = [
 	/^WARN Skipping Next\.js build/,
 ];
 
+// Patterns for stderr messages that should be logged as WARNING (non-git commands)
+const stderrWarningPatterns = [
+	// Node.js deprecation warnings (e.g. punycode DEP0040)
+	/^\(node:\d+\)\s+\[DEP\d+\]\s+DeprecationWarning:/,
+	/^DeprecationWarning:/,
+	/^\(Use `node --trace-deprecation .*` to show where the warning was created\)$/,
+];
+
 function getStderrLogLevel(
 	message: string,
 	commandName?: string,
@@ -62,6 +70,12 @@ function getStderrLogLevel(
 	for (const pattern of stderrInfoPatterns) {
 		if (pattern.test(message)) {
 			return BuildLogLevel.INFO;
+		}
+	}
+
+	for (const pattern of stderrWarningPatterns) {
+		if (pattern.test(message)) {
+			return BuildLogLevel.WARNING;
 		}
 	}
 

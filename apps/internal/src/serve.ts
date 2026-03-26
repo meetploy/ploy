@@ -14,6 +14,10 @@ import {
 	stopAnalyticsAggregator,
 } from "./utils/analytics-aggregator.js";
 import {
+	startDbUsageLogQueueProcessor,
+	stopDbUsageLogQueueProcessor,
+} from "./utils/db-usage-log-queue-processor.js";
+import {
 	startLiveLogQueueProcessor,
 	stopLiveLogQueueProcessor,
 } from "./utils/live-log-queue-processor.js";
@@ -25,6 +29,20 @@ import {
 import type { NodeSDK } from "@opentelemetry/sdk-node";
 
 let sdk: NodeSDK | null = null;
+
+async function startOptionalBackgroundTask(
+	name: string,
+	start: () => Promise<void>,
+): Promise<void> {
+	try {
+		await start();
+	} catch (error) {
+		logger.error(
+			`Failed to start ${name}`,
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+}
 
 async function startServer() {
 	const port = Number(process.env.PORT) || 4003;
@@ -39,12 +57,22 @@ async function startServer() {
 		logger.error("Failed to initialize instrumentation", error as Error);
 	}
 
-	// Start log queue processors
-	await startLiveLogQueueProcessor();
-	await startRequestLogQueueProcessor();
-
-	// Start analytics aggregator
-	await startAnalyticsAggregator();
+	await startOptionalBackgroundTask(
+		"live log queue processor",
+		startLiveLogQueueProcessor,
+	);
+	await startOptionalBackgroundTask(
+		"request log queue processor",
+		startRequestLogQueueProcessor,
+	);
+	await startOptionalBackgroundTask(
+		"db usage log queue processor",
+		startDbUsageLogQueueProcessor,
+	);
+	await startOptionalBackgroundTask(
+		"analytics aggregator",
+		startAnalyticsAggregator,
+	);
 
 	logger.info("Server listening", { port });
 
@@ -86,6 +114,7 @@ const gracefulShutdown = async (signal: string, server: ServerType) => {
 		logger.info("Stopping log queue processors");
 		await stopLiveLogQueueProcessor();
 		await stopRequestLogQueueProcessor();
+		await stopDbUsageLogQueueProcessor();
 		logger.info("Log queue processors stopped");
 
 		// Stop analytics aggregator
@@ -133,6 +162,13 @@ startServer()
 		process.on("unhandledRejection", (reason, promise) => {
 			logger.error("Unhandled rejection", { promise, reason });
 			process.exit(1);
+		});
+
+		process.on("warning", (warning) => {
+			logger.warn(warning.message, {
+				name: warning.name,
+				stack: warning.stack,
+			});
 		});
 	})
 	.catch((error: unknown) => {

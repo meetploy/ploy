@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { getWorkflowName } from "@/config/ploy-config.js";
+
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
 import type { Hono } from "hono";
@@ -45,6 +47,72 @@ function getMimeType(filePath: string): string {
 	return MIME_TYPES[ext] || "application/octet-stream";
 }
 
+interface StoredStepIoPayload {
+	__ployStepIo: true;
+	input?: unknown;
+	output?: unknown;
+	retryAttempts?: StoredStepRetryAttempt[];
+}
+
+interface StoredStepRetryAttempt {
+	attempt: number;
+	errorMessage: string;
+	durationMs: number | null;
+}
+
+function isStoredStepIoPayload(value: unknown): value is StoredStepIoPayload {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"__ployStepIo" in value &&
+		(value as { __ployStepIo?: unknown }).__ployStepIo === true
+	);
+}
+
+function extractStepInput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return null;
+	}
+
+	return value.input ?? null;
+}
+
+function extractStepOutput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return value ?? null;
+	}
+
+	return value.output ?? null;
+}
+
+function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
+	if (!isStoredStepIoPayload(value) || !Array.isArray(value.retryAttempts)) {
+		return [];
+	}
+
+	const retryAttempts: StoredStepRetryAttempt[] = [];
+
+	for (const entry of value.retryAttempts) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			typeof entry.attempt !== "number" ||
+			typeof entry.errorMessage !== "string"
+		) {
+			continue;
+		}
+
+		retryAttempts.push({
+			attempt: entry.attempt,
+			errorMessage: entry.errorMessage,
+			durationMs:
+				typeof entry.durationMs === "number" ? entry.durationMs : null,
+		});
+	}
+
+	return retryAttempts;
+}
+
 export function createDashboardRoutes(
 	app: Hono,
 	dbManager: DatabaseManager,
@@ -64,7 +132,6 @@ export function createDashboardRoutes(
 		return c.json({
 			db: config.db,
 			queue: config.queue,
-			cache: config.cache,
 			state: config.state,
 			fs: config.fs,
 			workflow: config.workflow,
@@ -382,7 +449,7 @@ export function createDashboardRoutes(
 		}
 
 		try {
-			const db = dbManager.getD1Database(resourceName);
+			const db = dbManager.getDatabase(resourceName);
 			const startTime = Date.now();
 			const stmt = db.prepare(query);
 			const isSelect = query.trim().toUpperCase().startsWith("SELECT");
@@ -429,7 +496,7 @@ export function createDashboardRoutes(
 		}
 
 		try {
-			const db = dbManager.getD1Database(resourceName);
+			const db = dbManager.getDatabase(resourceName);
 			const tables = db
 				.prepare(
 					`SELECT name FROM sqlite_master
@@ -460,7 +527,7 @@ export function createDashboardRoutes(
 		const offset = parseInt(c.req.query("offset") ?? "0", 10);
 
 		try {
-			const db = dbManager.getD1Database(resourceName);
+			const db = dbManager.getDatabase(resourceName);
 
 			// Get columns
 			const columnsResult = db
@@ -499,7 +566,7 @@ export function createDashboardRoutes(
 		}
 
 		try {
-			const db = dbManager.getD1Database(resourceName);
+			const db = dbManager.getDatabase(resourceName);
 
 			// Get all tables
 			const tablesResult = db
@@ -637,63 +704,6 @@ export function createDashboardRoutes(
 		}
 	});
 
-	// Cache API routes
-	app.get("/api/cache/:binding/entries", (c) => {
-		const binding = c.req.param("binding");
-		const cacheName = config.cache?.[binding];
-		const limit = parseInt(c.req.query("limit") ?? "20", 10);
-		const offset = parseInt(c.req.query("offset") ?? "0", 10);
-		const now = Math.floor(Date.now() / 1000);
-
-		if (!cacheName) {
-			return c.json({ error: "Cache binding not found" }, 404);
-		}
-
-		try {
-			const db = dbManager.emulatorDb;
-
-			const total = (
-				db
-					.prepare(
-						`SELECT COUNT(*) as count FROM cache_entries
-						 WHERE cache_name = ? AND expires_at > ?`,
-					)
-					.get(cacheName, now) as { count: number }
-			).count;
-
-			const entries = db
-				.prepare(
-					`SELECT key, value, expires_at
-					 FROM cache_entries
-					 WHERE cache_name = ? AND expires_at > ?
-					 ORDER BY key ASC
-					 LIMIT ? OFFSET ?`,
-				)
-				.all(cacheName, now, limit, offset) as Array<{
-				key: string;
-				value: string;
-				expires_at: number;
-			}>;
-
-			return c.json({
-				entries: entries.map((e) => ({
-					key: e.key,
-					value: e.value,
-					ttlSeconds: Math.max(0, e.expires_at - now),
-					expiresAt: new Date(e.expires_at * 1000).toISOString(),
-				})),
-				total,
-				limit,
-				offset,
-			});
-		} catch (err) {
-			return c.json(
-				{ error: err instanceof Error ? err.message : String(err) },
-				500,
-			);
-		}
-	});
-
 	// State API routes
 	app.get("/api/state/:binding/entries", (c) => {
 		const binding = c.req.param("binding");
@@ -756,16 +766,70 @@ export function createDashboardRoutes(
 	app.get("/api/workflow/:binding/executions", (c) => {
 		const binding = c.req.param("binding");
 		const workflowConfig = config.workflow?.[binding];
-		const limit = parseInt(c.req.query("limit") ?? "20", 10);
+		const limit = Math.min(
+			Math.max(1, parseInt(c.req.query("limit") ?? "20", 10)),
+			100,
+		);
+		const offset = Math.max(0, parseInt(c.req.query("offset") ?? "0", 10));
+		const statusFilter = c.req.query("status")?.toLowerCase() ?? null;
+		// since: duration string "1h", "24h", "7d", "30m" etc. or raw seconds
+		const sinceRaw = c.req.query("since") ?? null;
 
 		if (!workflowConfig) {
 			return c.json({ error: "Workflow not found" }, 404);
 		}
 
+		const validStatuses = new Set([
+			"pending",
+			"running",
+			"completed",
+			"failed",
+			"cancelled",
+		]);
+
 		try {
 			const db = dbManager.emulatorDb;
-			// workflowConfig is the workflow name string directly (Record<string, string>)
-			const workflowName = workflowConfig;
+			const workflowName = getWorkflowName(workflowConfig);
+
+			// Resolve the `since` param to a unix timestamp (seconds)
+			let sinceTs: number | null = null;
+			if (sinceRaw) {
+				const match = sinceRaw.match(/^(\d+)(s|m|h|d)?$/);
+				if (match) {
+					const val = parseInt(match[1], 10);
+					const unit = match[2] ?? "s";
+					const multipliers: Record<string, number> = {
+						s: 1,
+						m: 60,
+						h: 3600,
+						d: 86400,
+					};
+					sinceTs =
+						Math.floor(Date.now() / 1000) - val * (multipliers[unit] ?? 1);
+				}
+			}
+
+			// Build WHERE clause dynamically
+			const conditions: string[] = ["e.workflow_name = ?"];
+			const queryArgs: (string | number)[] = [workflowName];
+
+			if (statusFilter && validStatuses.has(statusFilter)) {
+				conditions.push("e.status = ?");
+				queryArgs.push(statusFilter);
+			}
+
+			if (sinceTs !== null) {
+				conditions.push("e.created_at >= ?");
+				queryArgs.push(sinceTs);
+			}
+
+			const where = conditions.join(" AND ");
+
+			const countRow = db
+				.prepare(
+					`SELECT COUNT(*) as count FROM workflow_executions e WHERE ${where}`,
+				)
+				.get(...queryArgs) as { count: number };
 
 			const executions = db
 				.prepare(
@@ -780,11 +844,11 @@ export function createDashboardRoutes(
 						(SELECT COUNT(*) FROM workflow_steps WHERE execution_id = e.id) as steps_count,
 						(SELECT COUNT(*) FROM workflow_steps WHERE execution_id = e.id AND status = 'completed') as steps_completed
 					 FROM workflow_executions e
-					 WHERE e.workflow_name = ?
+					 WHERE ${where}
 					 ORDER BY e.created_at DESC
-					 LIMIT ?`,
+					 LIMIT ? OFFSET ?`,
 				)
-				.all(workflowName, limit) as Array<{
+				.all(...queryArgs, limit, offset) as Array<{
 				id: string;
 				workflow_name: string;
 				status: string;
@@ -815,6 +879,9 @@ export function createDashboardRoutes(
 					errorMessage: e.error,
 					createdAt: new Date(e.created_at * 1000).toISOString(),
 				})),
+				total: countRow.count,
+				limit,
+				offset,
 			});
 		} catch (err) {
 			return c.json(
@@ -862,7 +929,10 @@ export function createDashboardRoutes(
 
 			const steps = db
 				.prepare(
-					`SELECT id, step_name, step_index, status, output, error, duration_ms, created_at
+					`SELECT id, step_name, step_index, status, output, error, duration_ms,
+					 attempt,
+					 max_retries,
+					 created_at
 					 FROM workflow_steps
 					 WHERE execution_id = ?
 					 ORDER BY step_index`,
@@ -875,6 +945,8 @@ export function createDashboardRoutes(
 				output: string | null;
 				error: string | null;
 				duration_ms: number | null;
+				attempt: number | null;
+				max_retries: number | null;
 				created_at: number;
 			}>;
 
@@ -908,9 +980,19 @@ export function createDashboardRoutes(
 					stepName: s.step_name,
 					stepIndex: s.step_index,
 					status: s.status.toUpperCase(),
-					output: s.output ? (JSON.parse(s.output) as unknown) : null,
+					input: s.output
+						? extractStepInput(JSON.parse(s.output) as unknown)
+						: null,
+					output: s.output
+						? extractStepOutput(JSON.parse(s.output) as unknown)
+						: null,
 					errorMessage: s.error,
 					durationMs: s.duration_ms,
+					attempt: s.attempt,
+					maxRetries: s.max_retries,
+					retryAttempts: s.output
+						? extractStepRetryAttempts(JSON.parse(s.output) as unknown)
+						: [],
 					createdAt: new Date(s.created_at * 1000).toISOString(),
 				})),
 			});

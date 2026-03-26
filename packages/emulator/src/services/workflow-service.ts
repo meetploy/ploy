@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import type Database from "better-sqlite3";
+import * as logger from "@/utils/logger.js";
+
+import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
 export interface WorkflowExecution {
@@ -24,13 +26,112 @@ export interface WorkflowStep {
 	output: unknown;
 	error: string | null;
 	durationMs: number | null;
+	attempt: number | null;
+	maxRetries: number | null;
 	createdAt: number;
 }
 
-export function createWorkflowHandlers(
-	db: Database.Database,
-	workerUrl?: string,
-) {
+interface StoredStepIoPayload {
+	__ployStepIo: true;
+	input?: unknown;
+	output?: unknown;
+	retryAttempts?: StoredStepRetryAttempt[];
+}
+
+interface StoredStepRetryAttempt {
+	attempt: number;
+	errorMessage: string;
+	durationMs: number | null;
+}
+
+function buildStoredStepIoPayload({
+	input,
+	output,
+	retryAttempts,
+}: {
+	input: unknown;
+	output?: unknown;
+	retryAttempts?: StoredStepRetryAttempt[];
+}): StoredStepIoPayload | unknown {
+	if (
+		input === undefined &&
+		(retryAttempts === undefined || retryAttempts.length === 0)
+	) {
+		return output;
+	}
+
+	return {
+		__ployStepIo: true,
+		input,
+		output,
+		retryAttempts,
+	};
+}
+
+function serializeStepPayload(
+	value: StoredStepIoPayload | unknown,
+): string | null {
+	if (value === undefined) {
+		return null;
+	}
+
+	return JSON.stringify(value);
+}
+
+function isStoredStepIoPayload(value: unknown): value is StoredStepIoPayload {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"__ployStepIo" in value &&
+		(value as { __ployStepIo?: unknown }).__ployStepIo === true
+	);
+}
+
+function extractStepInput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return null;
+	}
+
+	return value.input ?? null;
+}
+
+function extractStepOutput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return value ?? null;
+	}
+
+	return value.output ?? null;
+}
+
+function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
+	if (!isStoredStepIoPayload(value) || !Array.isArray(value.retryAttempts)) {
+		return [];
+	}
+
+	const retryAttempts: StoredStepRetryAttempt[] = [];
+
+	for (const entry of value.retryAttempts) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			typeof entry.attempt !== "number" ||
+			typeof entry.errorMessage !== "string"
+		) {
+			continue;
+		}
+
+		retryAttempts.push({
+			attempt: entry.attempt,
+			errorMessage: entry.errorMessage,
+			durationMs:
+				typeof entry.durationMs === "number" ? entry.durationMs : null,
+		});
+	}
+
+	return retryAttempts;
+}
+
+export function createWorkflowHandlers(db: SqliteDatabase, workerUrl?: string) {
 	const triggerHandler = async (c: Context) => {
 		try {
 			const body: {
@@ -100,7 +201,7 @@ export function createWorkflowHandlers(
 
 			const steps = db
 				.prepare(
-					`SELECT step_name, step_index, status, output, error, duration_ms
+					`SELECT step_name, step_index, status, output, error, duration_ms, attempt, max_retries
 					 FROM workflow_steps WHERE execution_id = ? ORDER BY step_index`,
 				)
 				.all(executionId) as Array<{
@@ -110,6 +211,8 @@ export function createWorkflowHandlers(
 				output: string | null;
 				error: string | null;
 				duration_ms: number | null;
+				attempt: number | null;
+				max_retries: number | null;
 			}>;
 
 			return c.json({
@@ -135,9 +238,19 @@ export function createWorkflowHandlers(
 						stepName: s.step_name,
 						stepIndex: s.step_index,
 						status: s.status,
-						output: s.output ? (JSON.parse(s.output) as unknown) : null,
+						input: s.output
+							? extractStepInput(JSON.parse(s.output) as unknown)
+							: null,
+						output: s.output
+							? extractStepOutput(JSON.parse(s.output) as unknown)
+							: null,
 						error: s.error,
 						durationMs: s.duration_ms,
+						attempt: s.attempt,
+						maxRetries: s.max_retries,
+						retryAttempts: s.output
+							? extractStepRetryAttempts(JSON.parse(s.output) as unknown)
+							: [],
 					})),
 				},
 			});
@@ -181,8 +294,9 @@ export function createWorkflowHandlers(
 				executionId: string;
 				stepName: string;
 				stepIndex: number;
+				input?: unknown;
 			} = await c.req.json();
-			const { executionId, stepName, stepIndex } = body;
+			const { executionId, stepName, stepIndex, input } = body;
 
 			const existing = db
 				.prepare(
@@ -197,11 +311,12 @@ export function createWorkflowHandlers(
 				| undefined;
 
 			if (existing && existing.status === "completed") {
+				// Step already completed — return cached result (idempotency)
 				return c.json({
 					success: true,
 					alreadyCompleted: true,
 					output: existing.output
-						? (JSON.parse(existing.output) as unknown)
+						? extractStepOutput(JSON.parse(existing.output) as unknown)
 						: null,
 				});
 			}
@@ -209,17 +324,134 @@ export function createWorkflowHandlers(
 			const now = Math.floor(Date.now() / 1000);
 
 			if (existing) {
+				// Step exists but was not completed (e.g. worker crashed mid-step).
+				// Reset it to running so the handler re-executes it.
+				// Bump created_at so timeout enforcement treats resumed steps as freshly started.
 				db.prepare(
-					`UPDATE workflow_steps SET status = 'running' WHERE execution_id = ? AND step_name = ?`,
-				).run(executionId, stepName);
+					`UPDATE workflow_steps SET status = 'running', output = ?, error = NULL, created_at = ? WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
+				).run(
+					serializeStepPayload(
+						buildStoredStepIoPayload({
+							input:
+								input ??
+								(existing.output
+									? extractStepInput(JSON.parse(existing.output) as unknown)
+									: undefined),
+							output: existing.output
+								? (extractStepOutput(JSON.parse(existing.output) as unknown) ??
+									undefined)
+								: undefined,
+							retryAttempts: existing.output
+								? extractStepRetryAttempts(
+										JSON.parse(existing.output) as unknown,
+									)
+								: [],
+						}),
+					),
+					now,
+					executionId,
+					stepName,
+					stepIndex,
+				);
 			} else {
 				db.prepare(
-					`INSERT INTO workflow_steps (execution_id, step_name, step_index, status, created_at)
-					 VALUES (?, ?, ?, 'running', ?)`,
-				).run(executionId, stepName, stepIndex, now);
+					`INSERT INTO workflow_steps (execution_id, step_name, step_index, status, output, created_at)
+					 VALUES (?, ?, ?, 'running', ?, ?)`,
+				).run(
+					executionId,
+					stepName,
+					stepIndex,
+					serializeStepPayload(buildStoredStepIoPayload({ input })),
+					now,
+				);
 			}
 
 			return c.json({ success: true, alreadyCompleted: false });
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			return c.json({ success: false, error: message }, 500);
+		}
+	};
+
+	const stepRetryHandler = async (c: Context) => {
+		try {
+			const body: {
+				executionId: string;
+				stepName: string;
+				stepIndex?: number;
+				input?: unknown;
+				error: string;
+				durationMs: number;
+				attempt: number;
+				maxRetries: number;
+			} = await c.req.json();
+			const {
+				executionId,
+				stepName,
+				stepIndex,
+				input,
+				error,
+				durationMs,
+				attempt,
+				maxRetries,
+			} = body;
+
+			const existing = db
+				.prepare(
+					`SELECT output FROM workflow_steps
+					 WHERE execution_id = ? AND step_name = ?`,
+				)
+				.get(executionId, stepName) as
+				| {
+						output: string | null;
+				  }
+				| undefined;
+			const parsedOutput = existing?.output
+				? (JSON.parse(existing.output) as unknown)
+				: undefined;
+			const storedOutput = buildStoredStepIoPayload({
+				input: input ?? extractStepInput(parsedOutput),
+				output: extractStepOutput(parsedOutput) ?? undefined,
+				retryAttempts: [
+					...extractStepRetryAttempts(parsedOutput),
+					{
+						attempt,
+						errorMessage: error,
+						durationMs: durationMs ?? null,
+					},
+				],
+			});
+
+			if (stepIndex !== undefined) {
+				db.prepare(
+					`UPDATE workflow_steps
+					 SET status = 'running', output = ?, error = NULL, duration_ms = ?, attempt = ?, max_retries = ?
+					 WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
+				).run(
+					serializeStepPayload(storedOutput),
+					durationMs,
+					attempt,
+					maxRetries,
+					executionId,
+					stepName,
+					stepIndex,
+				);
+			} else {
+				db.prepare(
+					`UPDATE workflow_steps
+					 SET status = 'running', output = ?, error = NULL, duration_ms = ?, attempt = ?, max_retries = ?
+					 WHERE execution_id = ? AND step_name = ?`,
+				).run(
+					serializeStepPayload(storedOutput),
+					durationMs,
+					attempt,
+					maxRetries,
+					executionId,
+					stepName,
+				);
+			}
+
+			return c.json({ success: true });
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			return c.json({ success: false, error: message }, 500);
@@ -231,16 +463,74 @@ export function createWorkflowHandlers(
 			const body: {
 				executionId: string;
 				stepName: string;
+				stepIndex?: number;
+				input?: unknown;
 				output: unknown;
 				durationMs: number;
+				attempt?: number;
+				maxRetries?: number;
 			} = await c.req.json();
-			const { executionId, stepName, output, durationMs } = body;
+			const {
+				executionId,
+				stepName,
+				stepIndex,
+				input,
+				output,
+				durationMs,
+				attempt,
+				maxRetries,
+			} = body;
 
-			db.prepare(
-				`UPDATE workflow_steps
-				 SET status = 'completed', output = ?, duration_ms = ?
-				 WHERE execution_id = ? AND step_name = ?`,
-			).run(JSON.stringify(output), durationMs, executionId, stepName);
+			const existing = db
+				.prepare(
+					`SELECT output FROM workflow_steps
+					 WHERE execution_id = ? AND step_name = ?`,
+				)
+				.get(executionId, stepName) as
+				| {
+						output: string | null;
+				  }
+				| undefined;
+			const storedOutput = buildStoredStepIoPayload({
+				input:
+					input ??
+					(existing?.output
+						? extractStepInput(JSON.parse(existing.output) as unknown)
+						: undefined),
+				output,
+				retryAttempts: existing?.output
+					? extractStepRetryAttempts(JSON.parse(existing.output) as unknown)
+					: [],
+			});
+
+			if (stepIndex !== undefined) {
+				db.prepare(
+					`UPDATE workflow_steps
+					 SET status = 'completed', output = ?, error = NULL, duration_ms = ?, attempt = ?, max_retries = ?
+					 WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
+				).run(
+					serializeStepPayload(storedOutput),
+					durationMs,
+					attempt ?? null,
+					maxRetries ?? null,
+					executionId,
+					stepName,
+					stepIndex,
+				);
+			} else {
+				db.prepare(
+					`UPDATE workflow_steps
+					 SET status = 'completed', output = ?, error = NULL, duration_ms = ?, attempt = ?, max_retries = ?
+					 WHERE execution_id = ? AND step_name = ?`,
+				).run(
+					serializeStepPayload(storedOutput),
+					durationMs,
+					attempt ?? null,
+					maxRetries ?? null,
+					executionId,
+					stepName,
+				);
+			}
 
 			return c.json({ success: true });
 		} catch (err) {
@@ -254,16 +544,75 @@ export function createWorkflowHandlers(
 			const body: {
 				executionId: string;
 				stepName: string;
+				stepIndex?: number;
+				input?: unknown;
 				error: string;
 				durationMs: number;
+				attempt?: number;
+				maxRetries?: number;
 			} = await c.req.json();
-			const { executionId, stepName, error, durationMs } = body;
+			const {
+				executionId,
+				stepName,
+				stepIndex,
+				input,
+				error,
+				durationMs,
+				attempt,
+				maxRetries,
+			} = body;
 
-			db.prepare(
-				`UPDATE workflow_steps
-				 SET status = 'failed', error = ?, duration_ms = ?
-				 WHERE execution_id = ? AND step_name = ?`,
-			).run(error, durationMs, executionId, stepName);
+			const existing = db
+				.prepare(
+					`SELECT output FROM workflow_steps
+					 WHERE execution_id = ? AND step_name = ?`,
+				)
+				.get(executionId, stepName) as
+				| {
+						output: string | null;
+				  }
+				| undefined;
+			const storedOutput = buildStoredStepIoPayload({
+				input:
+					input ??
+					(existing?.output
+						? extractStepInput(JSON.parse(existing.output) as unknown)
+						: undefined),
+				retryAttempts: existing?.output
+					? extractStepRetryAttempts(JSON.parse(existing.output) as unknown)
+					: [],
+			});
+
+			if (stepIndex !== undefined) {
+				db.prepare(
+					`UPDATE workflow_steps
+					 SET status = 'failed', output = ?, error = ?, duration_ms = ?, attempt = ?, max_retries = ?
+					 WHERE execution_id = ? AND step_name = ? AND step_index = ?`,
+				).run(
+					serializeStepPayload(storedOutput),
+					error,
+					durationMs,
+					attempt ?? null,
+					maxRetries ?? null,
+					executionId,
+					stepName,
+					stepIndex,
+				);
+			} else {
+				db.prepare(
+					`UPDATE workflow_steps
+					 SET status = 'failed', output = ?, error = ?, duration_ms = ?, attempt = ?, max_retries = ?
+					 WHERE execution_id = ? AND step_name = ?`,
+				).run(
+					serializeStepPayload(storedOutput),
+					error,
+					durationMs,
+					attempt ?? null,
+					maxRetries ?? null,
+					executionId,
+					stepName,
+				);
+			}
 
 			return c.json({ success: true });
 		} catch (err) {
@@ -321,11 +670,238 @@ export function createWorkflowHandlers(
 		statusHandler,
 		cancelHandler,
 		stepStartHandler,
+		stepRetryHandler,
 		stepCompleteHandler,
 		stepFailHandler,
 		completeHandler,
 		failHandler,
 	};
+}
+
+/**
+ * Internal stall timeout — emergency fallback for when a worker is killed unexpectedly.
+ * This is NOT user-configurable; it is set via the WORKFLOW_STALL_TIMEOUT_S environment
+ * variable. It should be much higher than any user-configurable workflow timeout.
+ */
+export const DEFAULT_STALL_TIMEOUT_S = 100 * 60; // 100 minutes
+
+/** Per-workflow user-configurable timeouts. */
+export interface WorkflowTimeouts {
+	/** Per-workflow execution timeout in seconds, keyed by workflow resource name. */
+	perWorkflow: Record<string, number>;
+	/** Per-workflow step timeout in seconds, keyed by workflow resource name. */
+	perWorkflowStep: Record<string, number>;
+	/** Default workflow execution timeout. */
+	defaultTimeoutS: number;
+	/** Default step timeout. */
+	defaultStepTimeoutS: number;
+}
+
+export function startWorkflowTimeoutEnforcement(
+	db: SqliteDatabase,
+	intervalMs = 5000,
+	timeouts: WorkflowTimeouts,
+): NodeJS.Timeout {
+	let isRunning = false;
+	return setInterval(
+		() =>
+			void (async () => {
+				if (isRunning) {
+					return;
+				}
+				isRunning = true;
+				try {
+					const now = Math.floor(Date.now() / 1000);
+
+					// --- Enforce per-workflow execution timeouts ---
+					// Use the minimum configured timeout as the query threshold
+					const allTimeouts = [
+						timeouts.defaultTimeoutS,
+						...Object.values(timeouts.perWorkflow),
+					];
+					const minTimeoutS = Math.min(...allTimeouts);
+					const queryThreshold = now - minTimeoutS;
+
+					const timedOutCandidates = db
+						.prepare(
+							`SELECT id, workflow_name, started_at FROM workflow_executions
+							 WHERE status = 'running' AND started_at < ?`,
+						)
+						.all(queryThreshold) as Array<{
+						id: string;
+						workflow_name: string;
+						started_at: number;
+					}>;
+
+					for (const execution of timedOutCandidates) {
+						const timeoutS =
+							timeouts.perWorkflow[execution.workflow_name] ??
+							timeouts.defaultTimeoutS;
+						const threshold = now - timeoutS;
+						if (execution.started_at >= threshold) {
+							continue;
+						}
+
+						// Workflow exceeded its configured timeout — mark as failed
+						db.prepare(
+							`UPDATE workflow_executions
+							 SET status = 'failed', error = ?, completed_at = ?
+							 WHERE id = ? AND status = 'running'`,
+						).run(
+							`Workflow exceeded timeout of ${timeoutS}s`,
+							now,
+							execution.id,
+						);
+					}
+
+					// --- Enforce per-step timeouts ---
+					const allStepTimeouts = [
+						timeouts.defaultStepTimeoutS,
+						...Object.values(timeouts.perWorkflowStep),
+					];
+					const minStepTimeoutS = Math.min(...allStepTimeouts);
+					const stepQueryThreshold = now - minStepTimeoutS;
+
+					const timedOutSteps = db
+						.prepare(
+							`SELECT ws.id, ws.execution_id, ws.step_name, ws.step_index, ws.created_at, we.workflow_name
+							 FROM workflow_steps ws
+							 JOIN workflow_executions we ON we.id = ws.execution_id
+							 WHERE ws.status = 'running' AND ws.created_at < ?`,
+						)
+						.all(stepQueryThreshold) as Array<{
+						id: number;
+						execution_id: string;
+						step_name: string;
+						step_index: number;
+						created_at: number;
+						workflow_name: string;
+					}>;
+
+					for (const step of timedOutSteps) {
+						const stepTimeoutS =
+							timeouts.perWorkflowStep[step.workflow_name] ??
+							timeouts.defaultStepTimeoutS;
+						const stepThreshold = now - stepTimeoutS;
+						if (step.created_at >= stepThreshold) {
+							continue;
+						}
+
+						// Step exceeded its configured timeout — mark step and workflow as failed atomically
+						db.transaction(() => {
+							db.prepare(
+								`UPDATE workflow_steps
+								 SET status = 'failed', error = ?
+								 WHERE id = ? AND status = 'running'`,
+							).run(`Step exceeded timeout of ${stepTimeoutS}s`, step.id);
+
+							db.prepare(
+								`UPDATE workflow_executions
+								 SET status = 'failed', error = ?, completed_at = ?
+								 WHERE id = ? AND status = 'running'`,
+							).run(
+								`Step '${step.step_name}' exceeded timeout of ${stepTimeoutS}s`,
+								now,
+								step.execution_id,
+							);
+						})();
+					}
+				} catch (err) {
+					logger.warn(
+						`Failed to enforce workflow timeouts: ${err instanceof Error ? err.message : String(err)}`,
+					);
+				} finally {
+					isRunning = false;
+				}
+			})(),
+		intervalMs,
+	);
+}
+
+export function startStalledWorkflowRecovery(
+	db: SqliteDatabase,
+	workerUrl: string,
+	intervalMs = 5000,
+	stallTimeoutS: number = DEFAULT_STALL_TIMEOUT_S,
+): NodeJS.Timeout {
+	let isRunning = false;
+	return setInterval(
+		() =>
+			void (async () => {
+				if (isRunning) {
+					return;
+				}
+				isRunning = true;
+				try {
+					const now = Math.floor(Date.now() / 1000);
+					const queryThreshold = now - stallTimeoutS;
+
+					const stalledExecutions = db
+						.prepare(
+							`SELECT id, workflow_name, input, started_at FROM workflow_executions
+							 WHERE status = 'running' AND started_at < ?`,
+						)
+						.all(queryThreshold) as Array<{
+						id: string;
+						workflow_name: string;
+						input: string | null;
+						started_at: number;
+					}>;
+
+					for (const execution of stalledExecutions) {
+						// Parse input before resetting steps to avoid leaving
+						// the execution in an unrecoverable state on malformed payload
+						let input: unknown = null;
+						if (execution.input) {
+							try {
+								input = JSON.parse(execution.input);
+							} catch {
+								// Mark execution as failed to prevent infinite recovery loop
+								db.prepare(
+									`UPDATE workflow_executions SET status = 'failed', error = 'Malformed workflow input payload', completed_at = ? WHERE id = ?`,
+								).run(now, execution.id);
+								continue;
+							}
+						}
+
+						// Reset any RUNNING steps back to pending so they can re-execute
+						db.prepare(
+							`UPDATE workflow_steps SET status = 'pending', error = NULL
+							 WHERE execution_id = ? AND status = 'running'`,
+						).run(execution.id);
+
+						try {
+							const response = await fetch(workerUrl, {
+								method: "POST",
+								headers: {
+									"Content-Type": "application/json",
+									"X-Ploy-Workflow-Execution": "true",
+									"X-Ploy-Workflow-Name": execution.workflow_name,
+									"X-Ploy-Execution-Id": execution.id,
+								},
+								body: JSON.stringify(input),
+							});
+
+							if (response.ok) {
+								// Only update started_at after successful dispatch
+								db.prepare(
+									`UPDATE workflow_executions SET started_at = ? WHERE id = ?`,
+								).run(Math.floor(Date.now() / 1000), execution.id);
+							}
+						} catch {
+							// Dispatch failed - leave started_at unchanged so recovery retries sooner
+						}
+					}
+				} catch (err) {
+					logger.warn(
+						`Failed to recover stalled workflows: ${err instanceof Error ? err.message : String(err)}`,
+					);
+				} finally {
+					isRunning = false;
+				}
+			})(),
+		intervalMs,
+	);
 }
 
 export interface WorkflowExecutor {
@@ -336,9 +912,7 @@ export interface WorkflowExecutor {
 	) => Promise<string>;
 }
 
-export function createWorkflowExecutor(
-	db: Database.Database,
-): WorkflowExecutor {
+export function createWorkflowExecutor(db: SqliteDatabase): WorkflowExecutor {
 	return {
 		triggerWorkflow(
 			workflowName: string,

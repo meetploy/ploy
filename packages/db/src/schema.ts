@@ -80,6 +80,7 @@ export enum LiveLogLevel {
 	ERROR = "error",
 	INFO = "info",
 	DEBUG = "debug",
+	TRACE = "trace",
 }
 
 export enum LiveLogKind {
@@ -428,6 +429,10 @@ export const project = pgTable(
 		buildCommand: text(),
 		buildCommandInInstallBase: boolean().notNull().default(false),
 		ai: boolean().notNull().default(false),
+		logLevel: text("log_level").$type<
+			"trace" | "debug" | "info" | "warn" | "error"
+		>(),
+		ployYamlEnv: jsonb().$type<Record<string, string>>(),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -531,6 +536,7 @@ export const deployment = pgTable(
 		completedAt: timestamp(),
 		githubDeploymentId: bigint({ mode: "number" }),
 		uploadDirSize: bigint({ mode: "number" }),
+		clearCache: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("deployment_project_id_idx").on(table.projectId),
@@ -715,6 +721,7 @@ export const liveLog = pgTable(
 		timestamp: timestamp().notNull().defaultNow(),
 		processedAt: timestamp(),
 		price: text(),
+		traceId: text(),
 	},
 	(table) => [
 		index("live_log_deployment_id_idx").on(table.deploymentId),
@@ -722,6 +729,7 @@ export const liveLog = pgTable(
 		index("live_log_timestamp_idx").on(table.timestamp),
 		index("live_log_processed_at_idx").on(table.processedAt),
 		index("live_log_kind_idx").on(table.kind),
+		index("live_log_trace_id_idx").on(table.traceId),
 	],
 );
 
@@ -750,6 +758,7 @@ export const requestLog = pgTable(
 		requestSize: integer(),
 		responseSize: integer(),
 		visitorHash: text(),
+		traceId: text(),
 	},
 	(table) => [
 		index("request_log_deployment_id_idx").on(table.deploymentId),
@@ -762,6 +771,7 @@ export const requestLog = pgTable(
 			table.timestamp,
 			table.deploymentId,
 		),
+		index("request_log_trace_id_idx").on(table.traceId),
 	],
 );
 
@@ -1043,6 +1053,12 @@ export const workflow = pgTable(
 		organizationId: text()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
+		// User-configurable timeout for workflow execution (in seconds).
+		// NULL means use the platform default (600s / 10 minutes).
+		timeoutS: integer(),
+		// User-configurable timeout for each step (in seconds).
+		// NULL means use the platform default (120s / 2 minutes).
+		stepTimeoutS: integer(),
 	},
 	(table) => [
 		index("workflow_organization_id_idx").on(table.organizationId),
@@ -1356,6 +1372,7 @@ export const workflowExecution = pgTable(
 		workflowName: text().notNull(),
 		// Host where the workflow should be executed (e.g., "my-project.ploy.dev")
 		deploymentHost: text(),
+		traceId: text(),
 		status: workflowExecutionStatusEnum()
 			.notNull()
 			.default(WorkflowExecutionStatus.PENDING),
@@ -1388,6 +1405,8 @@ export const workflowStepExecution = pgTable(
 		output: jsonb(),
 		errorMessage: text(),
 		durationMs: integer(),
+		attempt: integer(),
+		maxRetries: integer(),
 		idempotencyKey: text().notNull().unique(),
 	},
 	(table) => [

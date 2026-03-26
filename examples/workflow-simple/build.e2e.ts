@@ -12,6 +12,45 @@ import {
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
 
+function extractStoredStepInput(value: unknown): unknown {
+	if (
+		typeof value === "object" &&
+		value !== null &&
+		"__ployStepIo" in value &&
+		(value as { __ployStepIo?: unknown }).__ployStepIo === true
+	) {
+		return (value as { input?: unknown }).input ?? null;
+	}
+
+	return null;
+}
+
+function extractStoredRetryAttempts(value: unknown): Array<{
+	attempt: number;
+	errorMessage: string;
+	durationMs?: number | null;
+}> {
+	if (
+		typeof value === "object" &&
+		value !== null &&
+		"__ployStepIo" in value &&
+		(value as { __ployStepIo?: unknown }).__ployStepIo === true &&
+		Array.isArray((value as { retryAttempts?: unknown }).retryAttempts)
+	) {
+		return (
+			value as {
+				retryAttempts: Array<{
+					attempt: number;
+					errorMessage: string;
+					durationMs?: number | null;
+				}>;
+			}
+		).retryAttempts;
+	}
+
+	return [];
+}
+
 // Helper to wait for workflow completion
 async function waitForWorkflowCompletion(
 	executionId: string,
@@ -95,6 +134,7 @@ describe("workflow-simple build", () => {
 		expect(response.status).toBe(200);
 		const text = await response.text();
 		expect(text).toContain("Workflow Simple Example");
+		expect(text).toContain("/trigger-failing");
 	}, 120000);
 
 	test("triggers workflow via /trigger endpoint", async () => {
@@ -104,16 +144,44 @@ describe("workflow-simple build", () => {
 		const data = await response.json();
 		expect(data.executionId).toBeDefined();
 		expect(typeof data.executionId).toBe("string");
+		expect(data.input).toMatchObject({
+			orderId: expect.stringMatching(/^order-/),
+			customerId: "cust_demo_42",
+			amount: 99.99,
+			priority: "expedited",
+		});
+		expect(data.note).toContain("per-step input/output snapshots");
 
 		// Verify execution was created in database
 		const execution = await db.query.workflowExecution.findFirst({
 			where: { id: data.executionId },
 		});
 		expect(execution).toBeDefined();
-		expect(execution?.input).toEqual({
-			orderId: "test-123",
+		expect(execution?.input).toEqual(data.input);
+	}, 30000);
+
+	test("triggers failing workflow via /trigger-failing endpoint", async () => {
+		const response = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/trigger-failing`,
+		);
+
+		expect(response.status).toBe(200);
+		const data = await response.json();
+		expect(data.executionId).toBeDefined();
+		expect(typeof data.executionId).toBe("string");
+		expect(data.input).toMatchObject({
+			orderId: expect.stringMatching(/^failed-order-/),
+			customerId: "cust_demo_42",
 			amount: 99.99,
+			priority: "overnight",
 		});
+		expect(data.note).toContain("always fails");
+
+		const execution = await db.query.workflowExecution.findFirst({
+			where: { id: data.executionId },
+		});
+		expect(execution).toBeDefined();
+		expect(execution?.input).toEqual(data.input);
 	}, 30000);
 
 	test("gets workflow status via /status/:id endpoint", async () => {
@@ -180,12 +248,18 @@ describe("workflow-simple build", () => {
 		expect(execution?.output).toBeDefined();
 		const output = execution?.output as {
 			orderId: string;
+			customerId: string;
+			invoiceId: string;
 			paymentId: string;
 			trackingNumber: string;
+			carrier: string;
 		};
-		expect(output.orderId).toBe("test-123");
+		expect(output.orderId).toMatch(/^order-/);
+		expect(output.customerId).toBe("cust_demo_42");
+		expect(output.invoiceId).toMatch(/^inv_/);
 		expect(output.paymentId).toMatch(/^pay_/);
 		expect(output.trackingNumber).toMatch(/^TRACK_/);
+		expect(output.carrier).toBe("UPS");
 
 		// Verify step executions were recorded
 		const steps = await db.query.workflowStepExecution.findMany({
@@ -194,14 +268,96 @@ describe("workflow-simple build", () => {
 		});
 		expect(steps.length).toBeGreaterThan(0);
 
-		// Check for validate step
-		const validateStep = steps.find((s) => s.stepName === "validate");
+		// Check for validation step
+		const validateStep = steps.find((s) => s.stepName === "validate_order");
 		expect(validateStep).toBeDefined();
 		expect(validateStep?.status).toBe("completed");
+		expect(extractStoredStepInput(validateStep?.output)).toEqual({
+			order: {
+				orderId: output.orderId,
+				customerId: "cust_demo_42",
+				amount: 99.99,
+				priority: "expedited",
+			},
+			checks: ["orderId", "customerId", "amount", "priority"],
+		});
 
-		// Check for fulfill step
-		const fulfillStep = steps.find((s) => s.stepName === "fulfill");
+		const invoiceStep = steps.find((s) => s.stepName === "build_invoice");
+		expect(invoiceStep).toBeDefined();
+		expect(invoiceStep?.status).toBe("completed");
+
+		const paymentStep = steps.find((s) => s.stepName === "charge_payment");
+		expect(paymentStep).toBeDefined();
+		expect(paymentStep?.status).toBe("completed");
+		expect(paymentStep?.attempt).toBe(2);
+		expect(paymentStep?.maxRetries).toBe(2);
+
+		// Check for fulfillment step
+		const fulfillStep = steps.find((s) => s.stepName === "fulfill_order");
 		expect(fulfillStep).toBeDefined();
 		expect(fulfillStep?.status).toBe("completed");
+	}, 60000);
+
+	test("failing workflow exhausts retries and stores final failure details", async () => {
+		const triggerResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/trigger-failing?orderId=fail-demo-42&customerId=cust_vip&amount=149.5&priority=overnight`,
+		);
+		expect(triggerResponse.status).toBe(200);
+		const { executionId, input } = (await triggerResponse.json()) as {
+			executionId: string;
+			input: {
+				orderId: string;
+				customerId: string;
+				amount: number;
+				priority: string;
+			};
+		};
+
+		const execution = await waitForWorkflowCompletion(executionId);
+		expect(execution).not.toBeNull();
+		expect(execution?.status).toBe(WorkflowExecutionStatus.FAILED);
+		expect(execution?.errorMessage).toContain(
+			"Card processor rejected charge for fail-demo-42: gateway permanently unavailable",
+		);
+		expect(execution?.output).toBeNull();
+
+		const steps = await db.query.workflowStepExecution.findMany({
+			where: { workflowExecutionId: executionId },
+			orderBy: (t, { asc }) => asc(t.stepIndex),
+		});
+		expect(steps).toHaveLength(2);
+
+		const validateStep = steps.find((s) => s.stepName === "validate_order");
+		expect(validateStep).toBeDefined();
+		expect(validateStep?.status).toBe("completed");
+		expect(extractStoredStepInput(validateStep?.output)).toEqual({
+			order: input,
+			checks: ["orderId", "customerId", "amount", "priority"],
+		});
+
+		const paymentStep = steps.find((s) => s.stepName === "charge_payment");
+		expect(paymentStep).toBeDefined();
+		expect(paymentStep?.status).toBe("failed");
+		expect(paymentStep?.attempt).toBe(4);
+		expect(paymentStep?.maxRetries).toBe(3);
+		expect(paymentStep?.errorMessage).toContain(
+			"Card processor rejected charge for fail-demo-42: gateway permanently unavailable",
+		);
+		expect(extractStoredStepInput(paymentStep?.output)).toEqual({
+			orderId: "fail-demo-42",
+			customerId: "cust_vip",
+			totalCents: 14950,
+			priority: "overnight",
+			scenario: "always-fail-after-retries",
+		});
+		const retryAttempts = extractStoredRetryAttempts(paymentStep?.output);
+		expect(retryAttempts).toHaveLength(3);
+		expect(retryAttempts.map((retry) => retry.attempt)).toEqual([1, 2, 3]);
+		for (const retry of retryAttempts) {
+			expect(retry.errorMessage).toContain(
+				"Card processor rejected charge for fail-demo-42: gateway permanently unavailable",
+			);
+			expect(retry.durationMs).toEqual(expect.any(Number));
+		}
 	}, 60000);
 });

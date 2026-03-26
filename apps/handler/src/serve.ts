@@ -4,12 +4,16 @@ import { handleImageProxy } from "@/image-proxy.js";
 import {
 	createS3Client,
 	getS3Config,
+	loadBuildManifest,
 	loadModulesFromFiles,
 	MIME_TYPES,
 } from "@/load.js";
 import { createToken } from "@/token.js";
 
-import { DB_RUNTIME_CODE_PRODUCTION } from "@meetploy/shared";
+import {
+	DB_RUNTIME_CODE_PRODUCTION,
+	SERVICE_UNAVAILABLE_RUNTIME_CODE,
+} from "@meetploy/shared";
 
 import type {
 	TimerBinding,
@@ -20,17 +24,51 @@ import type {
 	StateBinding,
 	WorkflowBinding,
 } from "@/api.js";
+import type { BuildManifest } from "@/load.js";
 import type { S3mini } from "@steebchen/s3mini";
+
+// Shared JS snippet for formatErrorForStorage - injected into both the workflow
+// runtime module and the generated worker wrapper to avoid duplication.
+const FORMAT_ERROR_JS = `
+var MAX_ERROR_CAUSE_DEPTH = 10;
+function formatErrorForStorage(error) {
+	if (!(error instanceof Error)) return String(error);
+	var result = error.stack || (error.name + ": " + error.message);
+	var cause = error.cause;
+	var seen = new Set();
+	var depth = 0;
+	while (cause != null && depth < MAX_ERROR_CAUSE_DEPTH) {
+		if (seen.has(cause)) {
+			result += "\\n\\nCaused by: [cycle detected in error causes]";
+			break;
+		}
+		seen.add(cause);
+		if (cause instanceof Error) {
+			result += "\\n\\nCaused by: " + (cause.stack || (cause.name + ": " + cause.message));
+			cause = cause.cause;
+		} else {
+			result += "\\n\\nCaused by: " + String(cause);
+			break;
+		}
+		depth++;
+	}
+	if (cause != null && depth >= MAX_ERROR_CAUSE_DEPTH) {
+		result += "\\n\\nCaused by: [additional error causes truncated]";
+	}
+	return result;
+}`;
 
 // Queue runtime code bundled as a constant
 const QUEUE_RUNTIME_CODE = `
+var QUEUE_FETCH_TIMEOUT_MS = 10000;
 let __queueDeploymentHost = null;
 export function __setQueueDeploymentHost(host) { __queueDeploymentHost = host; }
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 export function initializeQueue(queueId, organizationId, sourceProjectId, serviceUrl) {
 	return {
 		async send(payload, options) {
-			const response = await fetch(serviceUrl + "queue/send", {
+			const response = await fetchInternalService("broker", serviceUrl + "queue/send", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -41,7 +79,7 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 					payload,
 					delaySeconds: options?.delaySeconds,
 				}),
-			});
+			}, QUEUE_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				return { success: false, error: "Queue send failed: " + errorText };
@@ -49,7 +87,7 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 			return await response.json();
 		},
 		async sendBatch(messages) {
-			const response = await fetch(serviceUrl + "queue/batch-send", {
+			const response = await fetchInternalService("broker", serviceUrl + "queue/batch-send", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
@@ -59,7 +97,7 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 					deploymentHost: __queueDeploymentHost,
 					messages,
 				}),
-			});
+			}, QUEUE_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				return { success: false, error: "Queue batch send failed: " + errorText };
@@ -71,15 +109,40 @@ export function initializeQueue(queueId, organizationId, sourceProjectId, servic
 
 // Workflow runtime code bundled as a constant
 const WORKFLOW_RUNTIME_CODE = `
+import { runWithWorkflowLogContext } from "./context-runtime.js";
+
+var WORKFLOW_API_TIMEOUT_MS = 10000;
+var WORKFLOW_STEP_API_TIMEOUT_MS = 15000;
 let __currentDeploymentHost = null;
 export function __setDeploymentHost(host) { __currentDeploymentHost = host; }
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
+
+${FORMAT_ERROR_JS}
+
+function __getPloyContext() {
+	return globalThis[Symbol.for("__ploy-context__")];
+}
+
+function __extractTraceIdFromHeaders(headers) {
+	if (!headers?.get) return null;
+	const traceId = headers.get("X-Trace-Id") || headers.get("x-trace-id");
+	if (traceId) return traceId;
+	const traceparent = headers.get("traceparent");
+	if (!traceparent) return null;
+	const parts = traceparent.split("-");
+	return parts.length >= 2 && parts[1] && parts[1].length === 32 ? parts[1] : null;
+}
 
 export function initializeWorkflow(workflowId, workflowName, organizationId, sourceProjectId, serviceUrl) {
 	return {
 		async trigger(input) {
-			const response = await fetch(serviceUrl + "workflow/trigger", {
+			const traceId = __extractTraceIdFromHeaders(__getPloyContext()?.request?.headers);
+			const response = await fetchInternalService("broker", serviceUrl + "workflow/trigger", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
+				headers: {
+					"Content-Type": "application/json",
+					...(traceId ? { "X-Trace-Id": traceId } : {}),
+				},
 				body: JSON.stringify({
 					workflowId,
 					organizationId,
@@ -87,8 +150,9 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 					workflowName,
 					input,
 					deploymentHost: __currentDeploymentHost,
+					traceId,
 				}),
-			});
+			}, WORKFLOW_API_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				return { success: false, error: "Workflow trigger failed: " + errorText };
@@ -96,11 +160,11 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 			return await response.json();
 		},
 		async getExecution(executionId) {
-			const response = await fetch(serviceUrl + "workflow/status", {
+			const response = await fetchInternalService("broker", serviceUrl + "workflow/status", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
-			});
+			}, WORKFLOW_API_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Workflow status failed: " + errorText);
@@ -109,11 +173,11 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 			return data.execution;
 		},
 		async cancel(executionId) {
-			const response = await fetch(serviceUrl + "workflow/cancel", {
+			const response = await fetchInternalService("broker", serviceUrl + "workflow/cancel", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ executionId }),
-			});
+			}, WORKFLOW_API_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				return { success: false, error: "Workflow cancel failed: " + errorText };
@@ -123,91 +187,180 @@ export function initializeWorkflow(workflowId, workflowName, organizationId, sou
 	};
 }
 
-function createStepContext(executionId, serviceUrl) {
+function createStepContext(executionId, serviceUrl, defaultRetries) {
+	if (defaultRetries === undefined) defaultRetries = 3;
 	let stepIndex = 0;
+	const logWorkflowStep = (level, message, workflowLogContext, payload) => {
+		const args = payload === undefined ? [message] : [message, payload];
+		return runWithWorkflowLogContext(workflowLogContext, () => {
+			console[level](...args);
+		});
+	};
 	return {
 		async run(stepName, fn, options) {
 			const currentStepIndex = stepIndex++;
-			const maxRetries = options?.retries ?? 0;
-			const startResponse = await fetch(serviceUrl + "workflow/step/start", {
+			const maxRetries = options?.retries ?? defaultRetries;
+			const buildWorkflowLogContext = (attempt) => ({
+				workflowExecutionId: executionId,
+				stepName,
+				stepIndex: currentStepIndex,
+				attempt,
+				maxRetries,
+			});
+			const startResponse = await fetchInternalService("broker", serviceUrl + "workflow/step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex }),
-			});
+				body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex, input: options?.input }),
+			}, WORKFLOW_STEP_API_TIMEOUT_MS);
 			if (!startResponse.ok) {
 				throw new Error("Failed to start step: " + await startResponse.text());
 			}
 			const startResult = await startResponse.json();
 			if (startResult.alreadyCompleted) {
+				logWorkflowStep("info", "Workflow step reused cached result", buildWorkflowLogContext(0), {
+					stepName,
+					stepIndex: currentStepIndex,
+				});
 				return startResult.output;
 			}
+			logWorkflowStep("info", "Workflow step started", buildWorkflowLogContext(1), {
+				stepName,
+				stepIndex: currentStepIndex,
+				maxRetries,
+			});
 			const startTime = Date.now();
 			let lastError = null;
 			for (let attempt = 0; attempt <= maxRetries; attempt++) {
 				try {
-					const result = await fn();
+					const result = await runWithWorkflowLogContext(
+						buildWorkflowLogContext(attempt + 1),
+						() => fn(),
+					);
 					const durationMs = Date.now() - startTime;
-					await fetch(serviceUrl + "workflow/step/complete", {
+					await fetchInternalService("broker", serviceUrl + "workflow/step/complete", {
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({ executionId, stepName, output: result, durationMs }),
+						body: JSON.stringify({ executionId, stepName, input: options?.input, output: result, durationMs, attempt: attempt + 1, maxRetries }),
+					}, WORKFLOW_STEP_API_TIMEOUT_MS);
+					logWorkflowStep("info", "Workflow step finished", buildWorkflowLogContext(attempt + 1), {
+						stepName,
+						stepIndex: currentStepIndex,
+						durationMs,
+						attempt: attempt + 1,
+						maxRetries,
 					});
 					return result;
 				} catch (error) {
 					lastError = error instanceof Error ? error : new Error(String(error));
 					if (attempt < maxRetries) {
+						const durationMs = Date.now() - startTime;
+						const retryResponse = await fetchInternalService("broker", serviceUrl + "workflow/step/retry", {
+							method: "POST",
+							headers: { "Content-Type": "application/json" },
+							body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError), durationMs, attempt: attempt + 1, maxRetries }),
+						}, WORKFLOW_STEP_API_TIMEOUT_MS);
+						if (!retryResponse.ok) {
+							throw new Error("Failed to record step retry: " + await retryResponse.text());
+						}
+						logWorkflowStep("warn", "Workflow step retry scheduled", buildWorkflowLogContext(attempt + 1), {
+							stepName,
+							stepIndex: currentStepIndex,
+							error: formatErrorForStorage(lastError),
+							durationMs,
+							attempt: attempt + 1,
+							maxRetries,
+						});
 						await new Promise(resolve => setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt), 30000)));
 					}
 				}
 			}
 			const durationMs = Date.now() - startTime;
-			await fetch(serviceUrl + "workflow/step/fail", {
+			await fetchInternalService("broker", serviceUrl + "workflow/step/fail", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, error: lastError?.message || "Step execution failed", durationMs }),
+				body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs, attempt: maxRetries + 1, maxRetries }),
+			}, WORKFLOW_STEP_API_TIMEOUT_MS);
+			logWorkflowStep("error", "Workflow step failed", buildWorkflowLogContext(maxRetries + 1), {
+				stepName,
+				stepIndex: currentStepIndex,
+				error: formatErrorForStorage(lastError || new Error("Step execution failed")),
+				durationMs,
+				attempt: maxRetries + 1,
+				maxRetries,
 			});
-			throw lastError;
+			throw lastError || new Error("Step execution failed");
 		},
 		async sleep(durationMs) {
+			const sleepStepIndex = stepIndex;
 			const stepName = "__sleep_" + stepIndex++;
-			await fetch(serviceUrl + "workflow/step/start", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1 }),
+			const workflowLogContext = {
+				workflowExecutionId: executionId,
+				stepName,
+				stepIndex: sleepStepIndex,
+				attempt: 1,
+				maxRetries: 0,
+			};
+			logWorkflowStep("info", "Workflow step started", workflowLogContext, {
+				stepName,
+				stepIndex: sleepStepIndex,
+				maxRetries: 0,
 			});
-			await new Promise(resolve => setTimeout(resolve, durationMs));
-			await fetch(serviceUrl + "workflow/step/complete", {
+			await fetchInternalService("broker", serviceUrl + "workflow/step/start", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ executionId, stepName, output: { sleptMs: durationMs }, durationMs }),
+				body: JSON.stringify({ executionId, stepName, stepIndex: sleepStepIndex, input: { sleptMs: durationMs } }),
+			}, WORKFLOW_STEP_API_TIMEOUT_MS);
+			await runWithWorkflowLogContext(workflowLogContext, () => new Promise(resolve => setTimeout(resolve, durationMs)));
+			await fetchInternalService("broker", serviceUrl + "workflow/step/complete", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ executionId, stepName, input: { sleptMs: durationMs }, output: { sleptMs: durationMs }, durationMs, attempt: 1, maxRetries: 0 }),
+			}, WORKFLOW_STEP_API_TIMEOUT_MS);
+			logWorkflowStep("info", "Workflow step finished", workflowLogContext, {
+				stepName,
+				stepIndex: sleepStepIndex,
+				durationMs,
+				attempt: 1,
+				maxRetries: 0,
 			});
 		},
 	};
 }
 
-export async function executeWorkflow(executionId, workflowFn, input, env, serviceUrl) {
-	const step = createStepContext(executionId, serviceUrl);
+export async function executeWorkflow(executionId, workflowFn, input, env, serviceUrl, defaultRetries, onError) {
+	const step = createStepContext(executionId, serviceUrl, defaultRetries);
 	const context = { input, env, step };
 	try {
 		const output = await workflowFn(context);
-		await fetch(serviceUrl + "workflow/complete", {
+		await fetchInternalService("broker", serviceUrl + "workflow/complete", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ executionId, output }),
-		});
+		}, WORKFLOW_STEP_API_TIMEOUT_MS);
 		return output;
 	} catch (error) {
-		await fetch(serviceUrl + "workflow/fail", {
+		if (onError) {
+			try {
+				const err = error instanceof Error ? error : new Error(String(error));
+				await onError(err, context);
+			} catch (hookErr) {
+				console.error("[workflow] onError hook threw:", hookErr);
+			}
+		}
+		await fetchInternalService("broker", serviceUrl + "workflow/fail", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ executionId, error: error instanceof Error ? error.message : String(error) }),
-		});
+			body: JSON.stringify({ executionId, error: formatErrorForStorage(error) }),
+		}, WORKFLOW_STEP_API_TIMEOUT_MS);
 		throw error;
 	}
 }`;
 
 // Auth runtime code - provides auth methods for server-side use
 const AUTH_RUNTIME_CODE = `
+var AUTH_FETCH_TIMEOUT_MS = 10000;
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
+
 export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 	async function makeAuthRequest(path, method, body, authToken) {
 		const headers = {
@@ -218,11 +371,11 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 		if (authToken) {
 			headers["Authorization"] = "Bearer " + authToken;
 		}
-		const response = await fetch(internalUrl + "/auth" + path, {
+		const response = await fetchInternalService("internal", internalUrl + "/auth" + path, {
 			method,
 			headers,
 			body: body ? JSON.stringify(body) : undefined,
-		});
+		}, AUTH_FETCH_TIMEOUT_MS);
 		const data = await response.json();
 		if (!response.ok) {
 			const error = new Error(data.message || data.error || "Auth request failed");
@@ -260,98 +413,140 @@ export function initializeAuth(databaseId, jwtSecret, internalUrl) {
 }
 `;
 
-// State runtime code - provides get/set/delete via broker (durable KV, no TTL)
+// Shared retry helper for all broker-backed runtimes (state, cache, fs)
+const BROKER_RETRY_CODE = `
+var BROKER_FETCH_TIMEOUT_MS = 10000;
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
+
+export async function fetchWithRetry(url, options, maxRetries) {
+	let lastError;
+	for (let attempt = 0; attempt < maxRetries; attempt++) {
+		if (attempt > 0) {
+			await new Promise(r => setTimeout(r, Math.min(100 * Math.pow(2, attempt - 1), 1000)));
+		}
+		try {
+			var opts = Object.assign({}, options, { signal: AbortSignal.timeout(BROKER_FETCH_TIMEOUT_MS) });
+			var response = await fetch(url, opts);
+			return response;
+		} catch (error) {
+			lastError = error;
+			if (error?.name === "PloyServiceUnavailableError") throw error;
+			if (!error?.overloaded) throw createServiceUnavailableError("broker", error);
+		}
+	}
+	if (lastError?.name === "PloyServiceUnavailableError") throw lastError;
+	throw createServiceUnavailableError("broker", lastError);
+}`;
+
+// State runtime code - provides get/set/delete/update via broker (durable KV, no TTL)
 const STATE_RUNTIME_CODE = `
+import { fetchWithRetry } from "./broker-retry.js";
+
+function getErrorMessage(error) {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function createStateRequestError(action, endpoint, error) {
+	const message = "State " + action + " failed while calling " + endpoint + ": " + getErrorMessage(error);
+	if (error instanceof Error) {
+		return new Error(message, { cause: error });
+	}
+	return new Error(message);
+}
+
+async function requestState(action, serviceUrl, payload) {
+	const endpoint = serviceUrl + "state/" + action;
+	let response;
+
+	try {
+		response = await fetchWithRetry(endpoint, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(payload),
+		}, 3);
+	} catch (error) {
+		throw createStateRequestError(action, endpoint, error);
+	}
+
+	if (!response.ok) {
+		const errorText = await response.text();
+		throw new Error("State " + action + " failed (status " + response.status + " " + response.statusText + ") from " + endpoint + ": " + (errorText || "empty response body"));
+	}
+
+	return response;
+}
+
 export function initializeState(stateId, stateName, organizationId, serviceUrl) {
 	return {
 		async get(key) {
-			const response = await fetch(serviceUrl + "state/get", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ stateId, stateName, organizationId, key }),
-			});
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("State get failed: " + errorText);
-			}
+			const response = await requestState("get", serviceUrl, { stateId, stateName, organizationId, key });
 			const result = await response.json();
 			return result.value ?? null;
 		},
 		async set(key, value) {
-			const response = await fetch(serviceUrl + "state/set", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ stateId, stateName, organizationId, key, value }),
-			});
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("State set failed: " + errorText);
-			}
+			await requestState("set", serviceUrl, { stateId, stateName, organizationId, key, value });
 		},
 		async delete(key) {
-			const response = await fetch(serviceUrl + "state/delete", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ stateId, stateName, organizationId, key }),
-			});
-			if (!response.ok) {
-				const errorText = await response.text();
-				throw new Error("State delete failed: " + errorText);
-			}
+			await requestState("delete", serviceUrl, { stateId, stateName, organizationId, key });
+		},
+		async update(key, update) {
+			await requestState("update", serviceUrl, { stateId, stateName, organizationId, key, update });
 		},
 	};
 }`;
 
 // File storage runtime code - provides put/get/delete/list via broker
 const FS_RUNTIME_CODE = `
+import { fetchWithRetry } from "./broker-retry.js";
+
 export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) {
 	return {
 		async put(key, value, options) {
-			const response = await fetch(serviceUrl + "fs/put", {
+			const response = await fetchWithRetry(serviceUrl + "fs/put", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ fsId, fsName, organizationId, key, value, contentType: options?.contentType }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("File storage put failed: " + errorText);
+				throw new Error("File storage put failed (status " + response.status + "): " + errorText);
 			}
 			return await response.json();
 		},
 		async get(key) {
-			const response = await fetch(serviceUrl + "fs/get", {
+			const response = await fetchWithRetry(serviceUrl + "fs/get", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ fsId, fsName, organizationId, key }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("File storage get failed: " + errorText);
+				throw new Error("File storage get failed (status " + response.status + "): " + errorText);
 			}
 			const result = await response.json();
 			if (!result.found) return null;
 			return { body: result.body, contentType: result.metadata?.contentType ?? "application/octet-stream", size: result.metadata?.size ?? 0 };
 		},
 		async delete(key) {
-			const response = await fetch(serviceUrl + "fs/delete", {
+			const response = await fetchWithRetry(serviceUrl + "fs/delete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ fsId, fsName, organizationId, key }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("File storage delete failed: " + errorText);
+				throw new Error("File storage delete failed (status " + response.status + "): " + errorText);
 			}
 		},
 		async list(options) {
-			const response = await fetch(serviceUrl + "fs/list", {
+			const response = await fetchWithRetry(serviceUrl + "fs/list", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ fsId, fsName, organizationId, prefix: options?.prefix, limit: options?.limit }),
-			});
+			}, 3);
 			if (!response.ok) {
 				const errorText = await response.text();
-				throw new Error("File storage list failed: " + errorText);
+				throw new Error("File storage list failed (status " + response.status + "): " + errorText);
 			}
 			const result = await response.json();
 			return { keys: result.keys ?? [] };
@@ -361,8 +556,10 @@ export function initializeFileStorage(fsId, fsName, organizationId, serviceUrl) 
 
 // Timer runtime code - provides set/get/delete via broker
 const TIMER_RUNTIME_CODE = `
+var TIMER_FETCH_TIMEOUT_MS = 10000;
 let __timerDeploymentHost = null;
 export function __setTimerDeploymentHost(host) { __timerDeploymentHost = host; }
+${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
 function __parseTimerOptions(options) {
 	if (options === undefined || options === null) {
@@ -379,22 +576,22 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 		async set(id, scheduledTime, options) {
 			const time = scheduledTime instanceof Date ? scheduledTime.getTime() : scheduledTime;
 			const { payload, intervalMs } = __parseTimerOptions(options);
-			const response = await fetch(serviceUrl + "timer/set", {
+			const response = await fetchInternalService("broker", serviceUrl + "timer/set", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ timerId, timerName, organizationId, deploymentHost: __timerDeploymentHost, id, scheduledTime: time, payload, intervalMs }),
-			});
+			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Timer set failed: " + errorText);
 			}
 		},
 		async get(id) {
-			const response = await fetch(serviceUrl + "timer/get", {
+			const response = await fetchInternalService("broker", serviceUrl + "timer/get", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ timerId, id }),
-			});
+			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Timer get failed: " + errorText);
@@ -403,11 +600,11 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 			return result.timer ?? null;
 		},
 		async delete(id) {
-			const response = await fetch(serviceUrl + "timer/delete", {
+			const response = await fetchInternalService("broker", serviceUrl + "timer/delete", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ timerId, id }),
-			});
+			}, TIMER_FETCH_TIMEOUT_MS);
 			if (!response.ok) {
 				const errorText = await response.text();
 				throw new Error("Timer delete failed: " + errorText);
@@ -435,7 +632,316 @@ Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
 export function runWithPloyContext(context, handler) {
 	return ployContextALS.run(context, handler);
 }
+
+export function getPloyWorkflowLogContext() {
+	return ployContextALS.getStore()?.workflowLogContext ?? null;
+}
+
+export function runWithWorkflowLogContext(workflowLogContext, handler) {
+	const currentContext = ployContextALS.getStore() ?? {};
+	return ployContextALS.run({ ...currentContext, workflowLogContext }, handler);
+}
 `;
+
+const AI_RUNTIME_CODE = `
+function __ployCreateAiErrorMessage(_status, bodyText, fallback) {
+	if (!bodyText) {
+		return fallback;
+	}
+
+	try {
+		const parsed = JSON.parse(bodyText);
+		if (typeof parsed?.error === "string") {
+			return parsed.error;
+		}
+		if (typeof parsed?.error?.message === "string") {
+			return parsed.error.message;
+		}
+		if (typeof parsed?.message === "string") {
+			return parsed.message;
+		}
+	} catch {
+		// Fall back to the raw text below.
+	}
+
+	return bodyText;
+}
+
+function __ployNormalizeAiRunBody(model, inputs, options) {
+	const body = {
+		model,
+		...inputs,
+	};
+
+	if ("prompt" in body && !("messages" in body)) {
+		body.messages = [{ role: "user", content: body.prompt }];
+		delete body.prompt;
+	}
+
+	if (options?.prefix !== undefined) {
+		body.prefix = options.prefix;
+	}
+
+	return body;
+}
+
+function __ployGetAiRunUrl(baseUrl) {
+	const runBaseUrl = baseUrl.replace(/\\/?v1\\/?$/, "/");
+	return new URL(
+		"run",
+		runBaseUrl.endsWith("/") ? runBaseUrl : runBaseUrl + "/",
+	).toString();
+}
+
+function __ployGetAiExtraHeaders(options) {
+	return Object.fromEntries(
+		Object.entries(options?.extraHeaders ?? {}).filter(([key]) => {
+			const lowerKey = key.toLowerCase();
+			return lowerKey !== "authorization" && lowerKey !== "content-type";
+		}),
+	);
+}
+
+function __ployAssertSupportedAiRunOptions(options) {
+	if (options?.queueRequest === true) {
+		throw new Error("env.AI.run() does not support queueRequest in Ploy.");
+	}
+
+	if (options?.gateway !== undefined) {
+		throw new Error(
+			"env.AI.run() does not support gateway overrides in Ploy. Use env.AI.gateway() when available.",
+		);
+	}
+
+	if ((options?.tags?.length ?? 0) > 0) {
+		throw new Error("env.AI.run() does not support tags in Ploy.");
+	}
+}
+
+export function initializeAI(baseUrl, token) {
+	return {
+		aiGatewayLogId: null,
+		gateway(gatewayId) {
+			return {
+				async run() {
+					throw new Error(
+						"env.AI.gateway(" +
+							JSON.stringify(gatewayId) +
+							").run() is not implemented in Ploy.",
+					);
+				},
+			};
+		},
+		async run(model, inputs, options) {
+			__ployAssertSupportedAiRunOptions(options);
+			const response = await fetch(__ployGetAiRunUrl(baseUrl), {
+				method: "POST",
+				headers: {
+					...__ployGetAiExtraHeaders(options),
+					"Content-Type": "application/json",
+					Authorization: "Bearer " + token,
+				},
+				body: JSON.stringify(__ployNormalizeAiRunBody(model, inputs, options)),
+			});
+
+			if (options?.returnRawResponse || options?.websocket) {
+				return response;
+			}
+
+			if (inputs?.stream === true) {
+				if (!response.ok) {
+					const errorText = await response.text();
+					throw new Error(
+						__ployCreateAiErrorMessage(
+							response.status,
+							errorText,
+							"AI run failed with status " + String(response.status),
+						),
+					);
+				}
+				if (!response.body) {
+					throw new Error("AI stream response body was empty");
+				}
+				return response.body;
+			}
+
+			const responseText = await response.text();
+			if (!response.ok) {
+				throw new Error(
+					__ployCreateAiErrorMessage(
+						response.status,
+						responseText,
+						"AI run failed with status " + String(response.status),
+					),
+				);
+			}
+
+			return JSON.parse(responseText);
+		},
+	};
+}
+`;
+
+// Worker console override - prefixes all worker output with [__worker__] so it is visually
+// distinct from handler/loader infrastructure logs in the same raw log stream.
+//
+// Two interception points are needed:
+//   1. console.* methods  — the common case
+//   2. process.stdout/stderr.write — covers direct stream writes and any library that bypasses
+//      console (e.g. process.stderr.write, piped output). In workerd with nodejs_compat,
+//      console and process streams can be separate paths so both must be patched.
+//
+// __ployInConsole guards against double-prefixing: when a console.* call internally
+// flushes through process.stdout.write the stream interceptor skips adding the prefix
+// a second time.
+//
+// Unhandled promise rejections are caught and printed via console.error so they also
+// get the [__worker__] tag in raw logs (they are additionally captured by workerd's tail
+// mechanism as exceptions, arriving in tail.ts with source: "worker").
+//
+// This module is imported before the user worker module so the overrides are in place
+// before any user code — including module-level side effects — executes.
+function buildWorkerConsoleCode(logLevel?: string): string {
+	// Map level names to numeric thresholds for comparison.
+	// Methods at or above the threshold are kept; below are nooped.
+	// debug=0, info=1, log=1, warn=2, error=3
+	// Default threshold when no logLevel is set: 0 (trace) — all logs come through.
+	const levelMap: Record<string, number> = {
+		trace: 0,
+		debug: 1,
+		info: 2,
+		warn: 3,
+		error: 4,
+	};
+	const threshold = logLevel ? (levelMap[logLevel] ?? 0) : 0;
+
+	return `
+import { getPloyWorkflowLogContext } from "./context-runtime.js";
+
+const __ployTag = "[__worker__]";
+const __ployThreshold = ${String(threshold)};
+
+const __ployWorkflowLogMarker = "__ployInternalLogMeta";
+const __ployBuildWorkflowLogMarker = () => {
+  const workflowLogContext = getPloyWorkflowLogContext();
+  if (!workflowLogContext) {
+    return [];
+  }
+  return [{ [__ployWorkflowLogMarker]: { workflowStep: workflowLogContext } }];
+};
+
+// Prefix every non-empty line in a string chunk.
+const __ployPrefixLines = (s) =>
+  typeof s === "string" ? s.replace(/^(.+)$/mg, __ployTag + " $1") : s;
+
+// Guard: true while a console.* call is in flight so the stream interceptor
+// below does not add a second prefix for the same write.
+let __ployInConsole = false;
+
+const __ployLog   = console.log.bind(console);
+const __ployInfo  = console.info.bind(console);
+const __ployWarn  = console.warn.bind(console);
+const __ployError = console.error.bind(console);
+const __ployDebug = console.debug.bind(console);
+const __ployTrace = console.trace.bind(console);
+
+const __ployWithWorkflowMarker = (args) => [...args, ...__ployBuildWorkflowLogMarker()];
+
+// Level values: trace=0, debug=1, info/log=2, warn=3, error=4 (always on)
+const __ployNoop = () => {};
+console.trace = __ployThreshold <= 0 ? (...args) => { __ployInConsole = true; __ployTrace(__ployTag, ...__ployWithWorkflowMarker(args)); __ployInConsole = false; } : __ployNoop;
+console.debug = __ployThreshold <= 1 ? (...args) => { __ployInConsole = true; __ployDebug(__ployTag, ...__ployWithWorkflowMarker(args)); __ployInConsole = false; } : __ployNoop;
+console.log   = __ployThreshold <= 2 ? (...args) => { __ployInConsole = true; __ployLog(__ployTag,   ...__ployWithWorkflowMarker(args)); __ployInConsole = false; } : __ployNoop;
+console.info  = __ployThreshold <= 2 ? (...args) => { __ployInConsole = true; __ployInfo(__ployTag,  ...__ployWithWorkflowMarker(args)); __ployInConsole = false; } : __ployNoop;
+console.warn  = __ployThreshold <= 3 ? (...args) => { __ployInConsole = true; __ployWarn(__ployTag,  ...__ployWithWorkflowMarker(args)); __ployInConsole = false; } : __ployNoop;
+console.error = (...args) => { __ployInConsole = true; __ployError(__ployTag, ...__ployWithWorkflowMarker(args)); __ployInConsole = false; };
+
+// Intercept direct process.stdout / process.stderr writes.
+if (typeof process !== "undefined") {
+  if (process.stdout?.write) {
+    const __ployStdoutOrig = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (chunk, enc, cb) =>
+      __ployStdoutOrig(__ployInConsole ? chunk : __ployPrefixLines(chunk), enc, cb);
+  }
+  if (process.stderr?.write) {
+    const __ployStderrOrig = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (chunk, enc, cb) =>
+      __ployStderrOrig(__ployInConsole ? chunk : __ployPrefixLines(chunk), enc, cb);
+  }
+}
+
+// Tag unhandled promise rejections in raw logs.
+// (workerd also captures these as tail exceptions tagged source:"worker" via tail.ts)
+if (typeof addEventListener !== "undefined") {
+  addEventListener("unhandledrejection", (event) => {
+    console.error("Unhandled rejection:", event.reason);
+  });
+}
+`;
+}
+
+function isServiceUnavailableError(
+	error: unknown,
+): error is Error & { status: number; serviceName?: string } {
+	return (
+		error instanceof Error &&
+		error.name === "PloyServiceUnavailableError" &&
+		(error as { status?: unknown }).status === 503
+	);
+}
+
+function createServiceUnavailableError(
+	serviceName: string,
+	error?: unknown,
+): Error & { status: number; serviceName: string } {
+	const detail =
+		error instanceof Error
+			? error.message
+			: error !== undefined
+				? String(error)
+				: undefined;
+	const serviceError = new Error(
+		detail
+			? `${serviceName} service is temporarily unavailable: ${detail}`
+			: `${serviceName} service is temporarily unavailable`,
+		{ cause: error },
+	) as Error & { status: number; serviceName: string };
+	serviceError.name = "PloyServiceUnavailableError";
+	serviceError.status = 503;
+	serviceError.serviceName = serviceName;
+	return serviceError;
+}
+
+function createServiceUnavailableResponse(
+	error: Error & { serviceName?: string },
+	request?: Request,
+): Response {
+	const serviceName = error.serviceName ?? "internal";
+	const message =
+		error.message || `${serviceName} service is temporarily unavailable`;
+	const accept = request?.headers.get("Accept") ?? "";
+	const prefersJson =
+		accept.includes("application/json") ||
+		request?.headers.get("X-Requested-With") === "XMLHttpRequest";
+
+	if (prefersJson) {
+		return new Response(
+			JSON.stringify({
+				error: message,
+				service: serviceName,
+			}),
+			{
+				status: 503,
+				headers: { "Content-Type": "application/json" },
+			},
+		);
+	}
+
+	return new Response(message, {
+		status: 503,
+		headers: { "Content-Type": "text/plain; charset=utf-8" },
+	});
+}
 
 interface CachedValue<T> {
 	value: T;
@@ -482,6 +988,10 @@ interface CachedDeployment {
 	deployment: ResolvedDeployment | null;
 }
 
+interface CachedBuildManifest {
+	manifest: BuildManifest | null;
+}
+
 interface WorkerConfig {
 	compatibilityDate: string;
 	compatibilityFlags: string[];
@@ -525,15 +1035,169 @@ async function fetchAssetFromS3(
 	} catch (error) {
 		const formattedError = formatError(error);
 		// eslint-disable-next-line no-console
-		console.error("fetchAssetFromS3 error:", formattedError);
+		console.error("[handler] fetchAssetFromS3 error:", formattedError);
 		return null;
 	}
+}
+
+function buildAssetResponse(
+	asset: AssetResponse,
+	filePath: string,
+	status = 200,
+): Response {
+	const ext = filePath.substring(filePath.lastIndexOf("."));
+	const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
+	const headers: Record<string, string> = {
+		"Content-Type": contentType,
+	};
+
+	if (asset.contentEncoding) {
+		headers["Content-Encoding"] = asset.contentEncoding;
+	}
+
+	return new Response(asset.content, {
+		status,
+		headers,
+	});
+}
+
+function shouldTreatAsNavigationRequest(
+	request: Request,
+	pathname: string,
+): boolean {
+	if (!(request.method === "GET" || request.method === "HEAD")) {
+		return false;
+	}
+
+	if (pathname.includes(".") && !pathname.endsWith("/")) {
+		return false;
+	}
+
+	const accept = request.headers.get("Accept") ?? "";
+	const secFetchMode = request.headers.get("Sec-Fetch-Mode") ?? "";
+	const secFetchDest = request.headers.get("Sec-Fetch-Dest") ?? "";
+
+	return (
+		pathname === "/" ||
+		accept.includes("text/html") ||
+		secFetchMode === "navigate" ||
+		secFetchDest === "document"
+	);
+}
+
+function matchWorkerFirstPattern(pathname: string, pattern: string): boolean {
+	const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+	const regex = new RegExp(`^${escaped.replace(/\*/g, ".*")}$`);
+	return regex.test(pathname);
+}
+
+function shouldRunWorkerFirst(
+	pathname: string,
+	runWorkerFirst: boolean | string[] | undefined,
+): boolean {
+	if (runWorkerFirst === true) {
+		return true;
+	}
+
+	if (!Array.isArray(runWorkerFirst)) {
+		return false;
+	}
+
+	let shouldRunFirst = false;
+
+	for (const pattern of runWorkerFirst) {
+		const isExclusion = pattern.startsWith("!/");
+		const matcher = isExclusion ? pattern.slice(1) : pattern;
+		if (!matchWorkerFirstPattern(pathname, matcher)) {
+			continue;
+		}
+
+		shouldRunFirst = !isExclusion;
+	}
+
+	return shouldRunFirst;
+}
+
+function getNearestNotFoundCandidates(pathname: string): string[] {
+	const normalizedPath = pathname.replace(/\/+$/, "") || "/";
+	const rawSegments = normalizedPath.split("/").filter(Boolean);
+	const directorySegments =
+		normalizedPath === "/" || pathname.endsWith("/")
+			? rawSegments
+			: rawSegments.slice(0, -1);
+	const candidates: string[] = [];
+
+	for (let index = directorySegments.length; index >= 0; index -= 1) {
+		const currentSegments = directorySegments.slice(0, index);
+		candidates.push(
+			currentSegments.length > 0
+				? `/${currentSegments.join("/")}/404.html`
+				: "/404.html",
+		);
+	}
+
+	return [...new Set(candidates)];
+}
+
+async function tryServeDynamicAsset(
+	s3Client: S3mini,
+	fsDir: string,
+	pathname: string,
+	request: Request,
+	manifest: BuildManifest,
+): Promise<Response | null> {
+	const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
+
+	const assetCandidates = hasExtension
+		? [pathname]
+		: [
+				...(pathname.endsWith("/") ? [] : [`${pathname}.html`]),
+				pathname.endsWith("/")
+					? `${pathname}index.html`
+					: `${pathname}/index.html`,
+			];
+
+	for (const filePath of assetCandidates) {
+		const asset = await fetchAssetFromS3(s3Client, `${fsDir}assets${filePath}`);
+		if (asset) {
+			return buildAssetResponse(asset, filePath);
+		}
+	}
+
+	if (
+		manifest.assets?.notFoundHandling === "single-page-application" &&
+		shouldTreatAsNavigationRequest(request, pathname)
+	) {
+		const fallbackAsset = await fetchAssetFromS3(
+			s3Client,
+			`${fsDir}assets/index.html`,
+		);
+		if (fallbackAsset) {
+			return buildAssetResponse(fallbackAsset, "/index.html");
+		}
+	}
+
+	if (manifest.assets?.notFoundHandling === "404-page") {
+		for (const filePath of getNearestNotFoundCandidates(pathname)) {
+			const notFoundAsset = await fetchAssetFromS3(
+				s3Client,
+				`${fsDir}assets${filePath}`,
+			);
+			if (notFoundAsset) {
+				return buildAssetResponse(notFoundAsset, filePath, 404);
+			}
+		}
+	}
+
+	return null;
 }
 
 interface WrapperConfig {
 	workerKey: string;
 	projectId: string;
+	deploymentId: string;
 	organizationId: string;
+	hasAI: boolean;
 	databaseBindings: DatabaseBinding[];
 	queueBindings: QueueBinding[];
 	stateBindings: StateBinding[];
@@ -546,6 +1210,12 @@ interface WrapperConfig {
 	};
 	/** Key for the handlers.js module if present (for Next.js queue/workflow handlers) */
 	handlersKey?: string;
+	/** Binding name to expose Cloudflare static assets inside the worker */
+	assetsBinding?: string;
+	/** Environment variables to inject into process.env at module scope */
+	environmentVariables?: Record<string, string>;
+	/** Log level threshold — console calls below this level become noops */
+	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
 
 function generateWrapperCode(config: WrapperConfig): string {
@@ -555,7 +1225,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 
 	// Always import context runtime for getPloyContext() support
 	imports.push(
-		'import { runWithPloyContext } from "./__ploy_runtime/context-runtime.js";',
+		'import { runWithPloyContext, runWithWorkflowLogContext } from "./__ploy_runtime/context-runtime.js";',
 	);
 
 	// DB bindings
@@ -565,7 +1235,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 		);
 		for (const b of config.databaseBindings) {
 			initializations.push(
-				`const __PLOY_DB_${String(b.bindingName)} = initializeDB("${String(b.databaseId)}", "${String(config.organizationId)}", "http://d1/");`,
+				`const __PLOY_DB_${String(b.bindingName)} = initializeDB("${String(b.databaseId)}", "${String(config.organizationId)}", "http://db/");`,
 			);
 			envInjections.push(`env.${b.bindingName} = __PLOY_DB_${b.bindingName};`);
 		}
@@ -587,7 +1257,6 @@ function generateWrapperCode(config: WrapperConfig): string {
 	}
 
 	// Cache bindings are now handled natively via kvBindings (not JS injection)
-
 	// State bindings
 	if (config.stateBindings.length > 0) {
 		imports.push(
@@ -657,6 +1326,29 @@ function generateWrapperCode(config: WrapperConfig): string {
 		envInjections.push("env.PLOY_AUTH = __PLOY_AUTH;");
 	}
 
+	if (config.assetsBinding) {
+		envInjections.push(
+			`env.${config.assetsBinding} = { fetch: async (input, init) => {
+				const assetRequest = input instanceof Request
+					? new Request(input, init)
+					: new Request(new URL(input instanceof URL ? input.toString() : String(input), request.url), init);
+				const headers = new Headers(assetRequest.headers);
+				headers.set("X-Ploy-Asset-Fetch", ${JSON.stringify(config.deploymentId)});
+				headers.set("X-Ploy-Host", new URL(request.url).host);
+				return env.primary.fetch(new Request(assetRequest, { headers }));
+			} };`,
+		);
+	}
+
+	if (config.hasAI) {
+		imports.push(
+			'import { initializeAI } from "./__ploy_runtime/ai-runtime.js";',
+		);
+		envInjections.push(
+			"env.AI = initializeAI(env.PLOY_AI_URL, env.PLOY_AI_TOKEN);",
+		);
+	}
+
 	// Determine which module has queue/workflow handlers
 	// For Next.js apps with a separate handlers.js, use that; otherwise use the main worker module
 	const handlerSource = config.handlersKey
@@ -685,7 +1377,10 @@ function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
-				return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+				if (isServiceUnavailableError(error)) {
+					return createServiceUnavailableResponse(error, request);
+				}
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
@@ -701,22 +1396,29 @@ function generateWrapperCode(config: WrapperConfig): string {
 		const workflowExecutionId = request.headers.get("X-Ploy-Workflow-Execute");
 		const workflowName = request.headers.get("X-Ploy-Workflow-Name");
 		if (workflowExecutionId && workflowName && ${handlerSource}.workflows) {
-			const workflowFn = ${handlerSource}.workflows[workflowName];
-			if (!workflowFn) {
-				return new Response(JSON.stringify({ success: false, error: "Workflow not found: " + workflowName }), {
-					status: 404,
+			const workflowEntry = ${handlerSource}.workflows[workflowName];
+			const workflowFn = workflowEntry?.handler;
+			const onErrorFn = typeof workflowEntry?.onError === "function"
+				? workflowEntry.onError
+				: undefined;
+			if (typeof workflowFn !== "function") {
+				return new Response(JSON.stringify({ success: false, error: "Invalid workflow definition for: " + workflowName + ". Expected { handler: Function, onError?: Function }." }), {
+					status: 400,
 					headers: { "Content-Type": "application/json" },
 				});
 			}
 			try {
 				const body = await request.json();
 				const input = body.input;
-				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, env, "http://broker/");
+				const output = await executeWorkflow(workflowExecutionId, workflowFn, input, env, "http://broker/", undefined, onErrorFn);
 				return new Response(JSON.stringify({ success: true, output }), {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
-				return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+				if (isServiceUnavailableError(error)) {
+					return createServiceUnavailableResponse(error, request);
+				}
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
@@ -745,7 +1447,10 @@ function generateWrapperCode(config: WrapperConfig): string {
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
-				return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+				if (isServiceUnavailableError(error)) {
+					return createServiceUnavailableResponse(error, request);
+				}
+				return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 					status: 500,
 					headers: { "Content-Type": "application/json" },
 				});
@@ -753,18 +1458,23 @@ function generateWrapperCode(config: WrapperConfig): string {
 		}`
 			: "";
 
-	// Set deployment host for queue and workflow triggers (prefer Host header for internal routing)
+	// Set deployment host for queue, workflow, and timer triggers.
+	// Prefer X-Ploy-Host header (set by broker for internal routing) over Host header,
+	// because when the broker calls the handler, Host is the internal K8s service address
+	// (e.g. ploy-handler.default.svc.cluster.local) while X-Ploy-Host carries the actual
+	// deployment hostname needed to resolve the project on subsequent executions.
+	const deploymentHostExpr = `(request.headers.get("X-Ploy-Host")?.split(":")[0] || request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname)`;
 	const setQueueHostCall =
 		config.queueBindings.length > 0
-			? `__setQueueDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
+			? `__setQueueDeploymentHost(${deploymentHostExpr});`
 			: "";
 	const setWorkflowHostCall =
 		config.workflowBindings.length > 0
-			? `__setDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
+			? `__setDeploymentHost(${deploymentHostExpr});`
 			: "";
 	const setTimerHostCall =
 		config.timerBindings.length > 0
-			? `__setTimerDeploymentHost(request.headers.get("Host")?.split(":")[0] || new URL(request.url).hostname);`
+			? `__setTimerDeploymentHost(${deploymentHostExpr});`
 			: "";
 
 	// Import handlers module if present (for Next.js apps with separate queue/workflow handlers)
@@ -772,15 +1482,95 @@ function generateWrapperCode(config: WrapperConfig): string {
 		? `import ployHandlers from "./${config.handlersKey}";`
 		: "";
 
+	// Import env-inject module before user code so process.env.* reads
+	// in module scope see the injected values. ESM evaluates imports
+	// depth-first, so importing env-inject before the user module
+	// guarantees it runs first.
+	const hasEnvVarsToInject =
+		config.environmentVariables &&
+		Object.keys(config.environmentVariables).length > 0;
+	const envInjectImport = hasEnvVarsToInject
+		? 'import "./__ploy_runtime/env-inject.js";'
+		: "";
+
 	return `
+import "./__ploy_runtime/worker-console.js";
 ${imports.join("\n")}
+${envInjectImport}
 import userWorkerModule from "./${config.workerKey}";
 ${handlersImport}
 
 ${initializations.join("\n")}
 
+${FORMAT_ERROR_JS}
+
+function isServiceUnavailableError(error) {
+	return error instanceof Error && error.name === "PloyServiceUnavailableError" && error.status === 503;
+}
+
+function createServiceUnavailableResponse(error, request) {
+	const serviceName = error.serviceName || "internal";
+	const message = error.message || (serviceName + " service is temporarily unavailable");
+	const accept = request?.headers.get("Accept") || "";
+	const prefersJson = accept.includes("application/json") || request?.headers.get("X-Requested-With") === "XMLHttpRequest";
+	if (prefersJson) {
+		return new Response(JSON.stringify({
+			error: message,
+			service: serviceName,
+		}), {
+			status: 503,
+			headers: { "Content-Type": "application/json" },
+		});
+	}
+	return new Response(message, {
+		status: 503,
+		headers: { "Content-Type": "text/plain; charset=utf-8" },
+	});
+}
+
+function extractPloyTraceId(request) {
+	const existingTraceId =
+		request.headers.get("X-Trace-Id") ||
+		request.headers.get("x-trace-id");
+	if (existingTraceId) {
+		return existingTraceId;
+	}
+	const cloudTraceContext =
+		request.headers.get("X-Cloud-Trace-Context") ||
+		request.headers.get("x-cloud-trace-context");
+	if (cloudTraceContext) {
+		const slashIndex = cloudTraceContext.indexOf("/");
+		const traceId =
+			slashIndex === -1
+				? cloudTraceContext
+				: cloudTraceContext.slice(0, slashIndex);
+		if (traceId) {
+			return traceId;
+		}
+	}
+	const traceparent = request.headers.get("traceparent");
+	if (!traceparent) {
+		return crypto.randomUUID().replaceAll("-", "");
+	}
+	const parts = traceparent.split("-");
+	if (parts.length >= 2 && parts[1] && parts[1].length === 32) {
+		return parts[1];
+	}
+	return crypto.randomUUID().replaceAll("-", "");
+}
+
+function ensureTraceRequest(request) {
+	if (request.headers.get("X-Trace-Id") || request.headers.get("x-trace-id")) {
+		return request;
+	}
+	const headers = new Headers(request.headers);
+	headers.set("X-Trace-Id", extractPloyTraceId(request));
+	return new Request(request, { headers });
+}
+
 export default {
 	async fetch(request, env, ctx) {
+		request = ensureTraceRequest(request);
 		${setQueueHostCall}
 		${setWorkflowHostCall}
 		${setTimerHostCall}
@@ -806,7 +1596,10 @@ export default {
 						headers: { "Content-Type": "application/json" },
 					});
 				} catch (error) {
-					return new Response(JSON.stringify({ success: false, error: error instanceof Error ? error.message : String(error) }), {
+					if (isServiceUnavailableError(error)) {
+						return createServiceUnavailableResponse(error, request);
+					}
+					return new Response(JSON.stringify({ success: false, error: formatErrorForStorage(error) }), {
 						status: 500,
 						headers: { "Content-Type": "application/json" },
 					});
@@ -815,10 +1608,17 @@ export default {
 		}
 
 		// Wrap with Ploy context for getPloyContext() support in Next.js
-		const ployContext = { env, cf: request.cf, ctx };
-		return await runWithPloyContext(ployContext, async () => {
-			return await userWorkerModule.fetch(request, env, ctx);
-		});
+		const ployContext = { env, cf: request.cf, ctx, request };
+		try {
+			return await runWithPloyContext(ployContext, async () => {
+				return await userWorkerModule.fetch(request, env, ctx);
+			});
+		} catch (error) {
+			if (isServiceUnavailableError(error)) {
+				return createServiceUnavailableResponse(error, request);
+			}
+			throw error;
+		}
 	}
 };
 `.trim();
@@ -875,11 +1675,14 @@ export default {
 		} catch (error) {
 			const formattedError = formatError(error);
 			// eslint-disable-next-line no-console
-			console.error("Failed to resolve deployment", {
+			console.error("[handler] Failed to resolve deployment", {
 				hostname: host,
 				error: formattedError,
 			});
-			throw new Error("Failed to resolve deployment", { cause: error });
+			return createServiceUnavailableResponse(
+				createServiceUnavailableError("internal", error),
+				event,
+			);
 		}
 
 		if (!deployment) {
@@ -906,21 +1709,29 @@ export default {
 
 			// Forward to internal auth service
 			const authPath = pathname.replace("/_ploy/auth", "/auth");
-			const response = await env.internal.fetch(
-				`http://internal${authPath}${url.search}`,
-				{
-					method: event.method,
-					headers: {
-						"Content-Type":
-							event.headers.get("Content-Type") ?? "application/json",
-						Authorization: event.headers.get("Authorization") ?? "",
-						Cookie: event.headers.get("Cookie") ?? "",
-						"X-Ploy-Auth-DB": authBinding.databaseId,
-						"X-Ploy-Auth-Secret": authBinding.jwtSecret,
+			let response: Response;
+			try {
+				response = await env.internal.fetch(
+					`http://internal${authPath}${url.search}`,
+					{
+						method: event.method,
+						headers: {
+							"Content-Type":
+								event.headers.get("Content-Type") ?? "application/json",
+							Authorization: event.headers.get("Authorization") ?? "",
+							Cookie: event.headers.get("Cookie") ?? "",
+							"X-Ploy-Auth-DB": authBinding.databaseId,
+							"X-Ploy-Auth-Secret": authBinding.jwtSecret,
+						},
+						body: event.method !== "GET" ? event.body : undefined,
 					},
-					body: event.method !== "GET" ? event.body : undefined,
-				},
-			);
+				);
+			} catch (error) {
+				return createServiceUnavailableResponse(
+					createServiceUnavailableError("internal", error),
+					event,
+				);
+			}
 
 			// Return the response from auth service
 			return new Response(response.body, {
@@ -936,14 +1747,12 @@ export default {
 		// Check if this deployment uses bindings
 		const databaseBindings = deployment.databaseBindings ?? [];
 		const queueBindings = deployment.queueBindings ?? [];
-		const cacheBindings = deployment.cacheBindings ?? [];
 		const stateBindings = deployment.stateBindings ?? [];
 		const fsBindings = deployment.fsBindings ?? [];
 		const workflowBindings = deployment.workflowBindings ?? [];
 		const timerBindings = deployment.timerBindings ?? [];
 		const hasDBBindings = databaseBindings.length > 0;
 		const hasQueueBindings = queueBindings.length > 0;
-		const hasCacheBindings = cacheBindings.length > 0;
 		const hasStateBindings = stateBindings.length > 0;
 		const hasFsBindings = fsBindings.length > 0;
 		const hasWorkflowBindings = workflowBindings.length > 0;
@@ -952,7 +1761,6 @@ export default {
 		const _hasAnyBindings =
 			hasDBBindings ||
 			hasQueueBindings ||
-			hasCacheBindings ||
 			hasStateBindings ||
 			hasFsBindings ||
 			hasWorkflowBindings ||
@@ -961,11 +1769,54 @@ export default {
 		// Forward to primary region if deployment uses databases and we're not in primary region
 		if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
 			// Forward entire request to primary region
-			return await env.primary.fetch(event.url, {
-				method: event.method,
-				headers: event.headers,
-				body: event.body,
-			});
+			try {
+				return await env.primary.fetch(event.url, {
+					method: event.method,
+					headers: event.headers,
+					body: event.body,
+				});
+			} catch (error) {
+				return createServiceUnavailableResponse(
+					createServiceUnavailableError("primary handler", error),
+					event,
+				);
+			}
+		}
+
+		let dynamicBuildManifest: BuildManifest | null = null;
+		if (projectKind === "dynamic") {
+			const cachedBuildManifest =
+				await env.memoryCache.read<CachedBuildManifest>(
+					`build-manifest:${deploymentId}`,
+					async () => ({
+						value: {
+							manifest: await loadBuildManifest(fsDir, env),
+						},
+						expiration: Date.now() + 5000,
+					}),
+				);
+			dynamicBuildManifest = cachedBuildManifest.manifest;
+		}
+
+		if (
+			projectKind === "dynamic" &&
+			dynamicBuildManifest?.assets &&
+			event.headers.get("X-Ploy-Asset-Fetch") === deploymentId
+		) {
+			const s3Config = getS3Config(env);
+			if (!s3Config) {
+				throw new Error("S3 configuration is required");
+			}
+
+			const s3Client = createS3Client(s3Config, env.s3);
+			const assetResponse = await tryServeDynamicAsset(
+				s3Client,
+				fsDir,
+				pathname,
+				event,
+				dynamicBuildManifest,
+			);
+			return assetResponse ?? new Response("Not Found", { status: 404 });
 		}
 
 		// For static projects, serve files directly from the assets directory
@@ -1035,6 +1886,31 @@ export default {
 			return new Response("Not Found", { status: 404 });
 		}
 
+		if (
+			dynamicBuildManifest?.assets &&
+			!shouldRunWorkerFirst(
+				pathname,
+				dynamicBuildManifest.assets.runWorkerFirst,
+			)
+		) {
+			const s3Config = getS3Config(env);
+			if (!s3Config) {
+				throw new Error("S3 configuration is required");
+			}
+
+			const s3Client = createS3Client(s3Config, env.s3);
+			const assetResponse = await tryServeDynamicAsset(
+				s3Client,
+				fsDir,
+				pathname,
+				event,
+				dynamicBuildManifest,
+			);
+			if (assetResponse) {
+				return assetResponse;
+			}
+		}
+
 		// For dynamic projects, serve assets if they match specific patterns
 		const hasExtension = pathname.includes(".") && !pathname.endsWith("/");
 
@@ -1052,7 +1928,10 @@ export default {
 			});
 		}
 
-		if (pathname.startsWith("/_next/") || hasExtension) {
+		if (
+			!dynamicBuildManifest &&
+			(pathname.startsWith("/_next/") || hasExtension)
+		) {
 			const s3Config = getS3Config(env);
 			if (!s3Config) {
 				throw new Error("S3 configuration is required");
@@ -1082,16 +1961,13 @@ export default {
 		}
 
 		const worker = env.loader.get(id, async () => {
-			const { modules, hasHandlers } = await loadModulesFromFiles(fsDir, env);
+			const { modules, hasHandlers, entrypointKey } =
+				await loadModulesFromFiles(fsDir, env);
 
-			// The bundled worker.js is now loaded directly
-			// Find the worker.js module key, fallback to index.js for simple workers
-			const workerKey =
-				Object.keys(modules).find((key) => key.endsWith("worker.js")) ??
-				Object.keys(modules).find((key) => key.endsWith("index.js"));
+			const workerKey = entrypointKey;
 
 			if (!workerKey) {
-				throw new Error("Bundled worker.js or index.js not found in modules");
+				throw new Error("Bundled worker entrypoint not found in modules");
 			}
 
 			// Find handlers.js key if present (for Next.js queue/workflow handlers)
@@ -1102,6 +1978,8 @@ export default {
 			// Only inject runtimes if in primary region (for DB) or we have any bindings
 			const shouldInjectDB = currentRegion === dbPrimaryRegion && hasDBBindings;
 			const hasAuthBinding = !!deployment.authBinding;
+			const hasEnvVars =
+				!!environmentVariables && Object.keys(environmentVariables).length > 0;
 			const shouldInjectBindings =
 				shouldInjectDB ||
 				hasQueueBindings ||
@@ -1109,12 +1987,23 @@ export default {
 				hasFsBindings ||
 				hasWorkflowBindings ||
 				hasTimerBindings ||
-				hasAuthBinding;
+				hasAI ||
+				hasAuthBinding ||
+				hasEnvVars;
 
 			// eslint-disable-next-line no-console
 			console.log(
-				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, auth=${String(hasAuthBinding)}, hasHandlers=${String(hasHandlers)}`,
+				`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, ai=${String(hasAI)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
 			);
+
+			// Always inject worker-console and context-runtime for every worker,
+			// regardless of whether bindings are present (fixes coverage gap for binding-free workers)
+			modules["__ploy_runtime/worker-console.js"] = {
+				js: buildWorkerConsoleCode(deployment.logLevel),
+			};
+			modules["__ploy_runtime/context-runtime.js"] = {
+				js: PLOY_CONTEXT_RUNTIME_CODE,
+			};
 
 			if (shouldInjectBindings) {
 				// eslint-disable-next-line no-console
@@ -1122,12 +2011,7 @@ export default {
 					`[Bindings] Injecting runtimes for project ${projectId}${handlersKey ? `, using handlers from ${handlersKey}` : ""}`,
 				);
 
-				// Always add context runtime for getPloyContext() support
-				modules["__ploy_runtime/context-runtime.js"] = {
-					js: PLOY_CONTEXT_RUNTIME_CODE,
-				};
-
-				// Add runtime modules as needed
+				// Add runtime modules as needed (worker-console and context-runtime always injected above)
 				if (shouldInjectDB) {
 					modules["__ploy_runtime/db-runtime.js"] = {
 						js: DB_RUNTIME_CODE_PRODUCTION,
@@ -1136,6 +2020,11 @@ export default {
 				if (hasQueueBindings) {
 					modules["__ploy_runtime/queue-runtime.js"] = {
 						js: QUEUE_RUNTIME_CODE,
+					};
+				}
+				if (hasStateBindings || hasFsBindings) {
+					modules["__ploy_runtime/broker-retry.js"] = {
+						js: BROKER_RETRY_CODE,
 					};
 				}
 				if (hasStateBindings) {
@@ -1158,28 +2047,53 @@ export default {
 						js: TIMER_RUNTIME_CODE,
 					};
 				}
+				if (hasAI) {
+					modules["__ploy_runtime/ai-runtime.js"] = {
+						js: AI_RUNTIME_CODE,
+					};
+				}
 				if (hasAuthBinding) {
 					modules["__ploy_runtime/auth-runtime.js"] = {
 						js: AUTH_RUNTIME_CODE,
 					};
 				}
-
-				// Create wrapper module that initializes all bindings
-				const wrapperCode = generateWrapperCode({
-					workerKey,
-					projectId,
-					organizationId: deployment.organizationId,
-					databaseBindings: shouldInjectDB ? databaseBindings : [],
-					queueBindings,
-					stateBindings,
-					fsBindings,
-					workflowBindings,
-					timerBindings,
-					authBinding: deployment.authBinding,
-					handlersKey,
-				});
-				modules["__ploy_wrapper.js"] = { js: wrapperCode };
+				if (hasEnvVars && environmentVariables) {
+					// Generate env-inject module that sets process.env before user code.
+					// This is a separate module so ESM import ordering guarantees
+					// it runs before the user worker module is evaluated.
+					const envInjectCode = `if (typeof process !== "undefined" && process.env) {\n${Object.entries(
+						environmentVariables,
+					)
+						.map(
+							([key, value]) =>
+								`\tprocess.env[${JSON.stringify(key)}] = ${JSON.stringify(value)};`,
+						)
+						.join("\n")}\n}`;
+					modules["__ploy_runtime/env-inject.js"] = {
+						js: envInjectCode,
+					};
+				}
 			}
+
+			// Always create wrapper (even without bindings) so worker-console is applied to all workers
+			const wrapperCode = generateWrapperCode({
+				workerKey,
+				projectId,
+				deploymentId,
+				organizationId: deployment.organizationId,
+				hasAI,
+				databaseBindings: shouldInjectDB ? databaseBindings : [],
+				queueBindings,
+				stateBindings,
+				fsBindings,
+				workflowBindings,
+				timerBindings,
+				authBinding: deployment.authBinding,
+				handlersKey,
+				assetsBinding: dynamicBuildManifest?.assets?.binding,
+				environmentVariables,
+			});
+			modules["__ploy_wrapper.js"] = { js: wrapperCode };
 
 			return {
 				compatibilityDate: "2025-09-15",
@@ -1196,17 +2110,17 @@ export default {
 				],
 
 				allowExperimental: true,
-				// Use wrapper as main module if bindings are injected, otherwise use user's worker directly
-				mainModule: shouldInjectBindings ? "__ploy_wrapper.js" : workerKey,
+				mainModule: "__ploy_wrapper.js",
 
 				modules,
 
 				env: {
+					primary: env.primary,
 					// Inject AI bindings only if ai: true in ploy.yaml
 					...(hasAI
 						? {
-								AI_URL: "http://ai/v1",
-								AI_TOKEN: await createToken(projectId, deploymentId),
+								PLOY_AI_URL: "http://ai/v1",
+								PLOY_AI_TOKEN: await createToken(projectId, deploymentId),
 							}
 						: {}),
 					// Environment variables are injected under env.vars
@@ -1241,6 +2155,13 @@ export default {
 		});
 
 		const defaultEntrypoint = worker.getEntrypoint();
-		return await defaultEntrypoint.fetch(event);
+		try {
+			return await defaultEntrypoint.fetch(event);
+		} catch (error) {
+			if (isServiceUnavailableError(error)) {
+				return createServiceUnavailableResponse(error, event);
+			}
+			throw error;
+		}
 	},
 };

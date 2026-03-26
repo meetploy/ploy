@@ -27,15 +27,15 @@ app.route("/queue", queueRoutes);
 app.route("/workflow", workflowRoutes);
 app.route("/timer", timerRoutes);
 
-// Start background polling
-startWorkflowPolling();
-startQueuePolling();
+// Start background polling and capture cleanup functions
+const cleanupWorkflowPolling = startWorkflowPolling();
+const cleanupQueuePolling = startQueuePolling();
 startTimerPolling();
 
 const port = Number(process.env.PORT) || 4005;
 logger.info("Broker service starting", { port });
 
-serve({
+const server = serve({
 	port,
 	fetch: app.fetch,
 });
@@ -52,3 +52,23 @@ serve({
 	port: kvPort,
 	fetch: kvApp.fetch,
 });
+
+// Graceful shutdown handling
+async function gracefulShutdown(signal: string) {
+	logger.info(`${signal} received, starting graceful shutdown`);
+
+	// Stop accepting new requests
+	server.close();
+
+	// Stop polling and wait for in-flight work to complete
+	await Promise.all([
+		cleanupWorkflowPolling(),
+		cleanupQueuePolling(),
+	]);
+
+	logger.info("Graceful shutdown complete");
+	process.exit(0);
+}
+
+process.on("SIGTERM", () => void gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => void gracefulShutdown("SIGINT"));

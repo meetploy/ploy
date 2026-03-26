@@ -1,8 +1,7 @@
 import { join } from "node:path";
 
-import Database from "better-sqlite3";
-
 import { ensureDataDir } from "./paths.js";
+import { openDatabase, type SqliteDatabase } from "./sqlite-db.js";
 
 const EMULATOR_SCHEMA = `
 -- Queue messages table
@@ -47,6 +46,8 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
   output TEXT,
   error TEXT,
   duration_ms INTEGER,
+  attempt INTEGER,
+  max_retries INTEGER,
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
   FOREIGN KEY (execution_id) REFERENCES workflow_executions(id)
 );
@@ -111,6 +112,9 @@ CREATE TABLE IF NOT EXISTS state_entries (
   state_name TEXT NOT NULL,
   key TEXT NOT NULL,
   value TEXT NOT NULL,
+  metadata TEXT,
+  expiration INTEGER,
+  encoding TEXT NOT NULL DEFAULT 'text',
   PRIMARY KEY (state_name, key)
 );
 
@@ -172,40 +176,64 @@ CREATE INDEX IF NOT EXISTS idx_timer_executions_name
 `;
 
 export interface DatabaseManager {
-	emulatorDb: Database.Database;
-	getD1Database: (bindingName: string) => Database.Database;
+	emulatorDb: SqliteDatabase;
+	getDatabase: (bindingName: string) => SqliteDatabase;
 	close: () => void;
 }
 
 export function initializeDatabases(projectDir: string): DatabaseManager {
 	const dataDir = ensureDataDir(projectDir);
-	const d1Databases = new Map<string, Database.Database>();
+	const databases = new Map<string, SqliteDatabase>();
 
-	const emulatorDb = new Database(join(dataDir, "emulator.db"));
+	const emulatorDb = openDatabase(join(dataDir, "emulator.db"));
 	emulatorDb.pragma("journal_mode = WAL");
 	emulatorDb.exec(EMULATOR_SCHEMA);
+	ensureStateTableCompatibility(emulatorDb);
 
-	function getD1Database(bindingName: string): Database.Database {
-		let db = d1Databases.get(bindingName);
+	function getDatabase(bindingName: string): SqliteDatabase {
+		let db = databases.get(bindingName);
 		if (!db) {
-			db = new Database(join(dataDir, "db", `${bindingName}.db`));
+			db = openDatabase(join(dataDir, "db", `${bindingName}.db`));
 			db.pragma("journal_mode = WAL");
-			d1Databases.set(bindingName, db);
+			databases.set(bindingName, db);
 		}
 		return db;
 	}
 
 	function close(): void {
 		emulatorDb.close();
-		for (const db of d1Databases.values()) {
+		for (const db of databases.values()) {
 			db.close();
 		}
-		d1Databases.clear();
+		databases.clear();
 	}
 
 	return {
 		emulatorDb,
-		getD1Database,
+		getDatabase,
 		close,
 	};
+}
+
+function ensureStateTableCompatibility(db: SqliteDatabase): void {
+	const columns = db
+		.prepare(`PRAGMA table_info("state_entries")`)
+		.all() as Array<{
+		name: string;
+	}>;
+	const columnNames = new Set(columns.map((column) => column.name));
+
+	if (!columnNames.has("metadata")) {
+		db.exec(`ALTER TABLE state_entries ADD COLUMN metadata TEXT`);
+	}
+
+	if (!columnNames.has("expiration")) {
+		db.exec(`ALTER TABLE state_entries ADD COLUMN expiration INTEGER`);
+	}
+
+	if (!columnNames.has("encoding")) {
+		db.exec(
+			`ALTER TABLE state_entries ADD COLUMN encoding TEXT NOT NULL DEFAULT 'text'`,
+		);
+	}
 }

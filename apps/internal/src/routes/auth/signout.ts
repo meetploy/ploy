@@ -3,7 +3,7 @@ import { deleteCookie, getCookie } from "hono/cookie";
 import { z } from "zod";
 
 import { hashToken, verifySessionToken } from "@/services/auth/index.js";
-import { d1Service } from "@/services/d1.js";
+import { dbService } from "@/services/db.js";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -53,7 +53,7 @@ signoutRoutes.openapi(signoutRoute, async (c) => {
 		if (payload) {
 			// Revoke the session by marking it as revoked
 			const tokenHash = hashToken(sessionToken);
-			await d1Service.execute(
+			await dbService.execute(
 				databaseId,
 				"UPDATE ploy_sessions SET revoked = 1 WHERE token_hash = ?",
 				[tokenHash],

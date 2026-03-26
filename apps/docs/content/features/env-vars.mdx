@@ -56,8 +56,6 @@ declare global {
 ## Basic Example
 
 ```typescript title="src/index.ts"
-import type { Ploy } from "@meetploy/types";
-
 export default {
 	async fetch(request, env) {
 		return Response.json({
@@ -65,7 +63,7 @@ export default {
 			apiUrl: env.vars.API_URL,
 		});
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;
 ```
 
 ## Local Development with `.env`
@@ -165,7 +163,7 @@ export default {
 
 		return new Response(`${appName}: ${secretKey}`);
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;
 ```
 
 ## Full Example
@@ -205,8 +203,6 @@ API_URL=https://api.dev.example.com
 ### src/index.ts
 
 ```typescript title="src/index.ts"
-import type { Ploy } from "@meetploy/types";
-
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
@@ -227,7 +223,7 @@ export default {
 
 		return Response.json({ message: "Authenticated" });
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;
 ```
 
 ## Next Steps

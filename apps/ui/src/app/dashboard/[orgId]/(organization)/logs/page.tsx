@@ -43,7 +43,7 @@ type TimeRange =
 	| "24h"
 	| "7d"
 	| "30d";
-type LogLevel = "log" | "warn" | "error" | "info" | "debug";
+type LogLevel = "log" | "warn" | "error" | "info" | "debug" | "trace";
 type BuildLogLevel = "info" | "error" | "warning";
 
 interface Project {
@@ -439,6 +439,7 @@ export default function OrganizationLogsPage() {
 										<option value="warn">Warn</option>
 										<option value="error">Error</option>
 										<option value="debug">Debug</option>
+										<option value="trace">Trace</option>
 									</select>
 								</div>
 							)}

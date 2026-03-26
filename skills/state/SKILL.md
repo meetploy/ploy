@@ -57,23 +57,68 @@ export {};
 
 ## State API
 
-The `StateBinding` interface provides three methods:
+The `StateBinding` interface provides four methods:
 
 ```typescript
 interface StateBinding {
   get: (key: string) => Promise<string | null>;
   set: (key: string, value: string) => Promise<void>;
   delete: (key: string) => Promise<void>;
+  update: (key: string, update: StateUpdateDoc) => Promise<void>;
 }
 ```
 
 - **get(key)** - Returns the stored string value, or `null` if not found.
 - **set(key, value)** - Stores a string value. No TTL -- data persists until explicitly deleted.
 - **delete(key)** - Removes a key from the state store.
+- **update(key, update)** - Applies a MongoDB-style update document to a JSON value atomically using SQLite JSON functions. No read-modify-write cycle needed.
 
-All values are strings. Use `JSON.stringify()` / `JSON.parse()` to store structured data.
+All values are strings. Use `JSON.stringify()` / `JSON.parse()` to store structured data, or use `update()` for atomic partial updates to JSON values.
 
 State is backed by SQLite and is durable. Data will survive worker restarts and redeployments.
+
+### Update Operators
+
+The `update` method accepts a MongoDB-style update document with these operators:
+
+```typescript
+interface StateUpdateDoc {
+  $set?: Record<string, unknown>;     // Set one or more fields
+  $unset?: Record<string, unknown>;   // Remove one or more fields
+  $inc?: Record<string, number>;      // Increment numeric fields
+  $push?: Record<string, unknown>;    // Append to arrays
+  $pop?: Record<string, 1 | -1>;     // Remove first (-1) or last (1) array element
+}
+```
+
+Fields use dot notation for nested paths: `"nested.field"`, `"array.0"`.
+
+```typescript
+// Set specific fields without loading the entire object
+await env.STATE.update("user:123", {
+  $set: { role: "admin", updatedAt: Date.now() },
+});
+
+// Increment a counter atomically
+await env.STATE.update("user:123", {
+  $inc: { visits: 1 },
+});
+
+// Append to an array
+await env.STATE.update("user:123", {
+  $push: { tags: "verified" },
+});
+
+// Remove a field
+await env.STATE.update("user:123", {
+  $unset: { temporaryToken: "" },
+});
+
+// Remove first element from an array
+await env.STATE.update("user:123", {
+  $pop: { queue: -1 },
+});
+```
 
 ## Worker Implementation
 
@@ -147,12 +192,10 @@ const enabled = await isFeatureEnabled(env, "dark-mode");
 ### Persistent Counters
 
 ```typescript
-async function incrementCounter(env: PloyEnv, name: string): Promise<number> {
-  const current = await env.STATE.get(`counter:${name}`);
-  const newCount = current ? parseInt(current) + 1 : 1;
-  await env.STATE.set(`counter:${name}`, String(newCount));
-  return newCount;
-}
+// Atomic increment — no read-modify-write needed
+await env.STATE.update("counters", {
+  $inc: { pageViews: 1 },
+});
 ```
 
 ### User Preferences
@@ -166,6 +209,25 @@ async function getUserPreferences(env: PloyEnv, userId: string) {
 async function setUserPreferences(env: PloyEnv, userId: string, prefs: Record<string, string>) {
   await env.STATE.set(`prefs:${userId}`, JSON.stringify(prefs));
 }
+```
+
+### Atomic Partial Updates
+
+Use `update()` instead of read-modify-write when you only need to change a few fields:
+
+```typescript
+// Instead of this:
+const raw = await env.STATE.get("user:123");
+const user = JSON.parse(raw!);
+user.lastSeen = Date.now();
+user.visits += 1;
+await env.STATE.set("user:123", JSON.stringify(user));
+
+// Do this:
+await env.STATE.update("user:123", {
+  $set: { lastSeen: Date.now() },
+  $inc: { visits: 1 },
+});
 ```
 
 ## Key Differences from Cache

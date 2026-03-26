@@ -3,15 +3,19 @@ import { join } from "node:path";
 
 import { build, type BuildOptions, type Plugin } from "esbuild";
 
-import { CACHE_RUNTIME_CODE } from "@/runtime/cache-runtime.js";
+import {
+	getWorkflowName,
+	getWorkflowRetries,
+	DEFAULT_RETRIES,
+	type PloyConfig,
+} from "@/config/ploy-config.js";
+import { AI_RUNTIME_CODE } from "@/runtime/ai-runtime.js";
 import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
 import { FS_RUNTIME_CODE } from "@/runtime/fs-runtime.js";
 import { QUEUE_RUNTIME_CODE } from "@/runtime/queue-runtime.js";
 import { STATE_RUNTIME_CODE } from "@/runtime/state-runtime.js";
 import { TIMER_RUNTIME_CODE } from "@/runtime/timer-runtime.js";
 import { WORKFLOW_RUNTIME_CODE } from "@/runtime/workflow-runtime.js";
-
-import type { PloyConfig } from "@/config/ploy-config.js";
 
 /**
  * Node.js built-in modules that should be marked as external.
@@ -96,15 +100,6 @@ function generateWrapperCode(
 		}
 	}
 
-	if (config.cache) {
-		imports.push('import { initializeCache } from "__ploy_cache_runtime__";');
-		for (const [bindingName, cacheName] of Object.entries(config.cache)) {
-			bindings.push(
-				`  ${bindingName}: initializeCache("${cacheName}", "${mockServiceUrl}"),`,
-			);
-		}
-	}
-
 	if (config.state) {
 		imports.push('import { initializeState } from "__ploy_state_runtime__";');
 		for (const [bindingName, stateName] of Object.entries(config.state)) {
@@ -129,7 +124,8 @@ function generateWrapperCode(
 		imports.push(
 			'import { initializeWorkflow, createStepContext, executeWorkflow } from "__ploy_workflow_runtime__";',
 		);
-		for (const [bindingName, workflowName] of Object.entries(config.workflow)) {
+		for (const [bindingName, value] of Object.entries(config.workflow)) {
+			const workflowName = getWorkflowName(value);
 			bindings.push(
 				`  ${bindingName}: initializeWorkflow("${workflowName}", "${mockServiceUrl}"),`,
 			);
@@ -145,24 +141,62 @@ function generateWrapperCode(
 		}
 	}
 
+	if (config.ai && envVars?.PLOY_AI_URL && envVars?.PLOY_AI_TOKEN) {
+		imports.push('import { initializeAI } from "__ploy_ai_runtime__";');
+		bindings.push(
+			`  AI: initializeAI(${JSON.stringify(envVars.PLOY_AI_URL)}, ${JSON.stringify(envVars.PLOY_AI_TOKEN)}),`,
+		);
+		bindings.push(`  PLOY_AI_URL: ${JSON.stringify(envVars.PLOY_AI_URL)},`);
+		bindings.push(`  PLOY_AI_TOKEN: ${JSON.stringify(envVars.PLOY_AI_TOKEN)},`);
+	}
+
 	imports.push('import userWorker from "__ploy_user_worker__";');
+
+	// Build workflow retries lookup map
+	let workflowRetriesMap = "{}";
+	if (config.workflow) {
+		const retriesEntries: string[] = [];
+		for (const [, value] of Object.entries(config.workflow)) {
+			const workflowName = getWorkflowName(value);
+			const retries = getWorkflowRetries(value);
+			if (retries !== undefined) {
+				retriesEntries.push(`"${workflowName}": ${retries}`);
+			}
+		}
+		workflowRetriesMap = `{${retriesEntries.join(", ")}}`;
+	}
 
 	const workflowHandlerCode = config.workflow
 		? `
   // Handle workflow execution requests
-  if (request.headers.get("X-Ploy-Workflow-Execution") === "true") {
+	if (request.headers.get("X-Ploy-Workflow-Execution") === "true") {
     const workflowName = request.headers.get("X-Ploy-Workflow-Name");
     const executionId = request.headers.get("X-Ploy-Execution-Id");
 
     if (workflowName && executionId && userWorker.workflows && userWorker.workflows[workflowName]) {
       const input = await request.json();
+      const __workflowRetries = ${workflowRetriesMap};
+      const defaultRetries = __workflowRetries[workflowName] ?? ${DEFAULT_RETRIES};
+      const workflowEntry = userWorker.workflows[workflowName];
+      const workflowFn = workflowEntry?.handler;
+      const onErrorFn = typeof workflowEntry?.onError === "function"
+        ? workflowEntry.onError
+        : undefined;
+      if (typeof workflowFn !== "function") {
+        return new Response(JSON.stringify({ success: false, error: "Invalid workflow definition for: " + workflowName + ". Expected { handler: Function, onError?: Function }." }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
       try {
         await executeWorkflow(
           executionId,
-          userWorker.workflows[workflowName],
+          workflowFn,
           input,
           injectedEnv,
-          "${mockServiceUrl}"
+          "${mockServiceUrl}",
+          defaultRetries,
+          onErrorFn
         );
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json" }
@@ -286,7 +320,21 @@ function generateWrapperCode(
 		? `\n    injectedEnv.vars = {\n${envVarsEntries}\n    };`
 		: "";
 
-	return `${imports.join("\n")}
+	// Import env-inject module before user code so that module-scope
+	// process.env.* reads see the injected values. ESM evaluates imports
+	// depth-first, so importing env-inject before the user module
+	// guarantees it runs first.
+	const envInjectImport = envVarsEntries ? 'import "__ploy_env_inject__";' : "";
+
+	// Split imports: runtime imports first, then env inject, then user worker import last
+	const runtimeImports = imports.filter(
+		(i) => !i.includes("__ploy_user_worker__"),
+	);
+	const userImport = 'import userWorker from "__ploy_user_worker__";';
+
+	return `${runtimeImports.join("\n")}
+${envInjectImport}
+${userImport}
 
 const ployBindings = {
 ${bindings.join("\n")}
@@ -317,11 +365,20 @@ export default {
 `;
 }
 
-function createRuntimePlugin(_config: PloyConfig): Plugin {
+function createRuntimePlugin(
+	_config: PloyConfig,
+	envVars?: Record<string, string>,
+): Plugin {
 	return {
 		name: "ploy-runtime",
 		setup(build) {
 			// Resolve runtime modules to virtual namespace
+			build.onResolve({ filter: /^__ploy_env_inject__$/ }, () => ({
+				path: "__ploy_env_inject__",
+				namespace: "ploy-runtime",
+				sideEffects: true,
+			}));
+
 			build.onResolve({ filter: /^__ploy_db_runtime__$/ }, () => ({
 				path: "__ploy_db_runtime__",
 				namespace: "ploy-runtime",
@@ -329,11 +386,6 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 
 			build.onResolve({ filter: /^__ploy_queue_runtime__$/ }, () => ({
 				path: "__ploy_queue_runtime__",
-				namespace: "ploy-runtime",
-			}));
-
-			build.onResolve({ filter: /^__ploy_cache_runtime__$/ }, () => ({
-				path: "__ploy_cache_runtime__",
 				namespace: "ploy-runtime",
 			}));
 
@@ -357,6 +409,11 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 				namespace: "ploy-runtime",
 			}));
 
+			build.onResolve({ filter: /^__ploy_ai_runtime__$/ }, () => ({
+				path: "__ploy_ai_runtime__",
+				namespace: "ploy-runtime",
+			}));
+
 			// Load runtime code from strings
 			build.onLoad(
 				{ filter: /^__ploy_db_runtime__$/, namespace: "ploy-runtime" },
@@ -370,14 +427,6 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 				{ filter: /^__ploy_queue_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
 					contents: QUEUE_RUNTIME_CODE,
-					loader: "ts",
-				}),
-			);
-
-			build.onLoad(
-				{ filter: /^__ploy_cache_runtime__$/, namespace: "ploy-runtime" },
-				() => ({
-					contents: CACHE_RUNTIME_CODE,
 					loader: "ts",
 				}),
 			);
@@ -413,6 +462,32 @@ function createRuntimePlugin(_config: PloyConfig): Plugin {
 					loader: "ts",
 				}),
 			);
+
+			build.onLoad(
+				{ filter: /^__ploy_ai_runtime__$/, namespace: "ploy-runtime" },
+				() => ({
+					contents: AI_RUNTIME_CODE,
+					loader: "ts",
+				}),
+			);
+
+			// Load env-inject module that sets process.env before user code
+			build.onLoad(
+				{ filter: /^__ploy_env_inject__$/, namespace: "ploy-runtime" },
+				() => {
+					const entries = Object.entries(envVars ?? {});
+					if (entries.length === 0) {
+						return { contents: "", loader: "js" };
+					}
+					const code = `if (typeof process !== "undefined" && process.env) {\n${entries
+						.map(
+							([key, value]) =>
+								`  process.env[${JSON.stringify(key)}] = ${JSON.stringify(value)};`,
+						)
+						.join("\n")}\n}`;
+					return { contents: code, loader: "js" };
+				},
+			);
 		},
 	};
 }
@@ -447,7 +522,7 @@ export async function bundleWorker(options: BundlerOptions): Promise<string> {
 		alias: {
 			__ploy_user_worker__: entryPoint,
 		},
-		plugins: [createRuntimePlugin(config)],
+		plugins: [createRuntimePlugin(config, envVars)],
 		absWorkingDir: projectDir,
 		logLevel: "warning",
 	};

@@ -26,20 +26,65 @@ import type {
 // Global storage for handlers imported from ploy.ts
 const PLOY_HANDLERS_SYMBOL = Symbol.for("__ploy-handlers__");
 
+interface WorkflowHandlerContext {
+	input: unknown;
+	step: WorkflowStep;
+	env: PloyEnv;
+}
+
+interface StructuredWorkflowEntry {
+	handler: (context: WorkflowHandlerContext) => Promise<unknown>;
+	onError?: (error: Error, context: WorkflowHandlerContext) => Promise<void>;
+}
+
 interface PloyHandlers {
 	message?: (
 		event: QueueMessageEvent,
 		env: PloyEnv,
 		ctx: ExecutionContext,
 	) => Promise<void>;
-	workflows?: Record<
-		string,
-		(context: {
-			input: unknown;
-			step: WorkflowStep;
-			env: PloyEnv;
-		}) => Promise<unknown>
-	>;
+	workflows?: Record<string, StructuredWorkflowEntry>;
+}
+
+const MAX_ERROR_CAUSE_DEPTH = 5;
+
+function formatErrorForStorage(error: unknown): string {
+	if (!(error instanceof Error)) {
+		return String(error);
+	}
+
+	let result = error.stack ?? `${error.name}: ${error.message}`;
+	const seen = new Set<unknown>();
+	let cause: unknown = error.cause;
+	let depth = 0;
+
+	while (
+		cause !== null &&
+		cause !== undefined &&
+		depth < MAX_ERROR_CAUSE_DEPTH
+	) {
+		if (seen.has(cause)) {
+			result += "\n\nCaused by: [cycle detected in error causes]";
+			break;
+		}
+		seen.add(cause);
+
+		if (cause instanceof Error) {
+			result += `\n\nCaused by: ${cause.stack ?? `${cause.name}: ${cause.message}`}`;
+			cause = cause.cause;
+		} else {
+			result += `\n\nCaused by: ${typeof cause === "string" ? cause : JSON.stringify(cause)}`;
+			break;
+		}
+
+		depth++;
+	}
+
+	if (cause !== null && cause !== undefined && depth >= MAX_ERROR_CAUSE_DEPTH) {
+		result += "\n\nCaused by: [additional error causes truncated]";
+	}
+
+	return result;
 }
 
 /**
@@ -183,6 +228,9 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 async function handleWorkflowExecution(request: Request): Promise<Response> {
 	const apiUrl = process.env.PLOY_MOCK_SERVER_URL ?? "http://localhost:4003";
 	let executionId: string | null = null;
+	let workflowName: string | null = null;
+	let input: unknown = {};
+	let step: WorkflowStep | null = null;
 
 	const handlers = await getHandlers();
 	if (!handlers?.workflows) {
@@ -193,7 +241,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 	}
 
 	try {
-		const workflowName = request.headers.get("X-Ploy-Workflow-Name");
+		workflowName = request.headers.get("X-Ploy-Workflow-Name");
 		executionId = request.headers.get("X-Ploy-Execution-Id");
 
 		if (!workflowName || !executionId) {
@@ -203,7 +251,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 			);
 		}
 
-		const input: unknown = await request.json();
+		input = await request.json();
 
 		// eslint-disable-next-line no-console
 		console.log("[Ploy Handler] Starting workflow:", {
@@ -230,11 +278,11 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 		const execId = executionId;
 		let stepIndex = 0;
 
-		const step: WorkflowStep = {
+		step = {
 			async run<T>(
 				stepName: string,
 				fn: () => T | Promise<T>,
-				options?: { retries?: number },
+				options?: { retries?: number; input?: unknown },
 			): Promise<T> {
 				const currentStepIndex = stepIndex++;
 				const maxRetries = options?.retries ?? 0;
@@ -246,6 +294,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 						executionId: execId,
 						stepName,
 						stepIndex: currentStepIndex,
+						input: options?.input,
 					}),
 				});
 
@@ -279,8 +328,11 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 							body: JSON.stringify({
 								executionId: execId,
 								stepName,
+								input: options?.input,
 								output: result,
 								durationMs,
+								attempt: attempt + 1,
+								maxRetries,
 							}),
 						});
 
@@ -289,6 +341,30 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 						lastError =
 							error instanceof Error ? error : new Error(String(error));
 						if (attempt < maxRetries) {
+							const durationMs = Date.now() - startTime;
+							const retryResponse = await fetch(
+								`${apiUrl}/workflow/step/retry`,
+								{
+									method: "POST",
+									headers: { "Content-Type": "application/json" },
+									body: JSON.stringify({
+										executionId: execId,
+										stepName,
+										input: options?.input,
+										error: formatErrorForStorage(lastError),
+										durationMs,
+										attempt: attempt + 1,
+										maxRetries,
+									}),
+								},
+							);
+
+							if (!retryResponse.ok) {
+								throw new Error(
+									`Failed to record step retry: ${await retryResponse.text()}`,
+								);
+							}
+
 							await new Promise<void>((resolve) => {
 								setTimeout(
 									resolve,
@@ -306,8 +382,13 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 					body: JSON.stringify({
 						executionId: execId,
 						stepName,
-						error: lastError?.message ?? "Step execution failed",
+						input: options?.input,
+						error: formatErrorForStorage(
+							lastError ?? new Error("Step execution failed"),
+						),
 						durationMs,
+						attempt: maxRetries + 1,
+						maxRetries,
 					}),
 				});
 
@@ -324,6 +405,7 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 						executionId: execId,
 						stepName: sleepStepName,
 						stepIndex: stepIndex - 1,
+						input: { sleptMs: durationMs },
 					}),
 				});
 
@@ -337,19 +419,25 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 					body: JSON.stringify({
 						executionId: execId,
 						stepName: sleepStepName,
+						input: { sleptMs: durationMs },
 						output: { sleptMs: durationMs },
 						durationMs,
+						attempt: 1,
+						maxRetries: 0,
 					}),
 				});
 			},
 		};
 
-		const workflowFn = handlers.workflows[workflowName];
-		const output = await workflowFn({
-			input,
-			step,
-			env: env,
-		});
+		const workflowEntry = handlers.workflows[workflowName];
+		const workflowFn = workflowEntry?.handler;
+		if (typeof workflowFn !== "function") {
+			throw new Error(
+				`Invalid workflow definition for: ${workflowName}. Expected { handler: Function, onError?: Function }.`,
+			);
+		}
+		const context = { input, step, env };
+		const output = await workflowFn(context);
 
 		// Mark workflow as complete
 		await fetch(`${apiUrl}/workflow/complete`, {
@@ -365,6 +453,33 @@ async function handleWorkflowExecution(request: Request): Promise<Response> {
 	} catch (error) {
 		// eslint-disable-next-line no-console
 		console.error("[Ploy Handler] Workflow error:", error);
+
+		// Call onError hook if defined
+		if (workflowName && workflowName in handlers.workflows) {
+			const catchOnError = handlers.workflows[workflowName]?.onError;
+			if (catchOnError) {
+				try {
+					const err = error instanceof Error ? error : new Error(String(error));
+					const { env: catchEnv } = getPloyContext();
+					const errorStep: WorkflowStep = step ?? {
+						run: () => {
+							throw new Error("Cannot run steps in onError handler");
+						},
+						sleep: () => {
+							throw new Error("Cannot sleep in onError handler");
+						},
+					};
+					await catchOnError(err, {
+						input,
+						step: errorStep,
+						env: catchEnv,
+					});
+				} catch (onErrorError) {
+					// eslint-disable-next-line no-console
+					console.error("[Ploy Handler] onError handler failed:", onErrorError);
+				}
+			}
+		}
 
 		if (executionId) {
 			await fetch(`${apiUrl}/workflow/fail`, {

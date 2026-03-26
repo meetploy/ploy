@@ -1,5 +1,3 @@
-import type { Ploy } from "@meetploy/types";
-
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
@@ -53,4 +51,4 @@ export default {
 			{ headers: { "Content-Type": "text/plain" } },
 		);
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;

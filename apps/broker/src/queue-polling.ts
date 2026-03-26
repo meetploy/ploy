@@ -6,6 +6,8 @@ import { logger } from "@meetploy/logger";
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
 const QUEUE_POLL_INTERVAL = Number(process.env.QUEUE_POLL_INTERVAL) || 1000;
 
+let isShuttingDown = false;
+
 async function processQueueMessage(
 	message: typeof tables.queueMessage.$inferSelect & {
 		queue: typeof tables.queue.$inferSelect | null;
@@ -116,6 +118,11 @@ async function processQueueMessage(
 }
 
 async function pollQueueMessages(): Promise<void> {
+	// Stop polling during shutdown
+	if (isShuttingDown) {
+		return;
+	}
+
 	try {
 		// Find pending queue messages that are visible
 		const pendingMessages = await db.query.queueMessage.findMany({
@@ -131,6 +138,11 @@ async function pollQueueMessages(): Promise<void> {
 		});
 
 		for (const message of pendingMessages) {
+			// Don't start new messages during shutdown
+			if (isShuttingDown) {
+				break;
+			}
+
 			// Process each message (don't await to allow parallel processing)
 			processQueueMessage(message).catch((error) => {
 				logger.error("Unexpected error processing queue message", {
@@ -146,9 +158,16 @@ async function pollQueueMessages(): Promise<void> {
 	}
 }
 
-export function startQueuePolling(): void {
-	setInterval(pollQueueMessages, QUEUE_POLL_INTERVAL);
+export function startQueuePolling(): () => Promise<void> {
+	const intervalId = setInterval(pollQueueMessages, QUEUE_POLL_INTERVAL);
 	logger.info("Queue message polling started", {
 		intervalMs: QUEUE_POLL_INTERVAL,
 	});
+
+	// Return cleanup function for graceful shutdown
+	return async () => {
+		isShuttingDown = true;
+		clearInterval(intervalId);
+		logger.info("Queue polling stopped");
+	};
 }

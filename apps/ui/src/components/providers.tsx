@@ -1,13 +1,18 @@
 "use client";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+	MutationCache,
+	QueryClient,
+	QueryClientProvider,
+} from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { ThemeProvider } from "next-themes";
 import { PostHogProvider } from "posthog-js/react";
 import { useMemo, useEffect } from "react";
+import { toast } from "sonner";
 
+import { Toaster as SonnerToaster } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
-import { toast } from "@/components/ui/use-toast";
 import { AppConfigProvider } from "@/lib/config";
 
 import type { AppConfig } from "@/lib/config-server";
@@ -17,6 +22,17 @@ import type { ReactNode } from "react";
 interface ProvidersProps {
 	children: ReactNode;
 	config: AppConfig;
+}
+
+function extractErrorMessage(error: unknown): string {
+	// openapi-fetch throws the parsed JSON response body directly
+	// (not an Error instance) for non-OK responses.
+	// API error shape: { error: true, status: number, message: string }
+	const err = error as Record<string, unknown> | undefined;
+	return (
+		(typeof err?.message === "string" && err.message) ||
+		(error instanceof Error ? error.message : "An unknown error occurred.")
+	);
 }
 
 export function Providers({ children, config }: ProvidersProps) {
@@ -29,23 +45,12 @@ export function Providers({ children, config }: ProvidersProps) {
 						staleTime: 5 * 60 * 1000, // 5 minutes
 						retry: false,
 					},
-					mutations: {
-						onError: (error: unknown) => {
-							const err = error as Record<string, unknown> | undefined;
-							const nestedError = err?.error as
-								| Record<string, unknown>
-								| undefined;
-							const errorMessage =
-								(typeof nestedError?.message === "string" &&
-									nestedError.message) ||
-								(typeof err?.message === "string" && err.message) ||
-								(error instanceof Error
-									? error.message
-									: "An unknown error occurred.");
-							toast({ title: errorMessage, variant: "destructive" });
-						},
-					},
 				},
+				mutationCache: new MutationCache({
+					onError: (error) => {
+						toast.error(extractErrorMessage(error));
+					},
+				}),
 			}),
 		[],
 	);
@@ -91,6 +96,7 @@ export function Providers({ children, config }: ProvidersProps) {
 					)}
 				</QueryClientProvider>
 				<Toaster />
+				<SonnerToaster />
 			</ThemeProvider>
 		</AppConfigProvider>
 	);

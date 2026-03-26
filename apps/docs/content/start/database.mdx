@@ -1,6 +1,6 @@
 ---
 title: Database
-description: Integrate Drizzle ORM with D1 databases in Ploy Start.
+description: Integrate Drizzle ORM with databases in Ploy Start.
 icon: Database
 ---
 
@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Database
 
-Ploy Start provides built-in Drizzle ORM integration for D1 databases, giving you type-safe database queries with automatic schema inference.
+Ploy Start provides built-in Drizzle ORM integration for databases, giving you type-safe database queries with automatic schema inference.
 
 ## Setup
 
@@ -18,9 +18,9 @@ Ploy Start provides built-in Drizzle ORM integration for D1 databases, giving yo
 pnpm add drizzle-orm
 ```
 
-### 2. Configure D1 Binding
+### 2. Configure DB Binding
 
-Add a D1 database binding to your `ploy.yaml`:
+Add a database binding to your `ploy.yaml`:
 
 ```yaml title="ploy.yaml"
 kind: worker
@@ -38,7 +38,7 @@ Run the Ploy CLI to generate environment types:
 pnpm types
 ```
 
-This creates `env.d.ts` with your D1 binding typed.
+This creates `env.d.ts` with your DB binding typed.
 
 ## Schema Definition
 
@@ -74,11 +74,10 @@ The `withDrizzle` state factory adds a typed `db` instance to your handler conte
 ```typescript title="src/index.ts"
 import { ploy, withDrizzle, z } from "@meetploy/start";
 import { eq } from "drizzle-orm";
-import type { Env } from "./env.js";
 import * as schema from "./schema.js";
 import { users } from "./schema.js";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.state(withDrizzle("DB", schema))
 	.get(
 		"/users",
@@ -160,9 +159,9 @@ await ctx.state.db
 await ctx.state.db.delete(users).where(eq(users.id, 1));
 ```
 
-## Raw D1 Access
+## Raw DB Access
 
-For operations not supported by Drizzle, access D1 directly via `ctx.env`:
+For operations not supported by Drizzle, access the DB directly via `ctx.env`:
 
 ```typescript
 .get("/init", {
@@ -203,15 +202,15 @@ const results = await ctx.env.DB.batch([
 ]);
 ```
 
-## Using withRawD1
+## Using withRawDB
 
-For raw D1 access as state, use `withRawD1`:
+For raw DB access as state, use `withRawDB`:
 
 ```typescript
-import { ploy, withRawD1 } from "@meetploy/start";
+import { ploy, withRawDB } from "@meetploy/start";
 
-const worker = ploy<Env>()
-  .state(withRawD1("DB"))
+const worker = ploy<PloyEnv>()
+  .state(withRawDB("DB"))
   .get("/users", {...}, async (ctx) => {
     // ctx.state.d1.query, ctx.state.d1.first, ctx.state.d1.execute
     const users = await ctx.state.d1.query("SELECT * FROM users");
@@ -220,10 +219,10 @@ const worker = ploy<Env>()
   .build();
 ```
 
-### Raw D1 Interface
+### Raw DB Interface
 
 ```typescript
-interface RawD1 {
+interface RawDB {
 	query<T>(sql: string, ...params: unknown[]): Promise<T[]>;
 	first<T>(sql: string, ...params: unknown[]): Promise<T | null>;
 	execute(sql: string, ...params: unknown[]): Promise<void>;
@@ -238,7 +237,7 @@ interface RawD1 {
 ```typescript
 import { ploy, withDrizzle, z } from "@meetploy/start";
 import { eq } from "drizzle-orm";
-import type { Env } from "./env.js";
+
 import * as schema from "./schema.js";
 import { users } from "./schema.js";
 
@@ -248,7 +247,7 @@ const userSchema = z.object({
 	email: z.string(),
 });
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.state(withDrizzle("DB", schema))
 
 	// Initialize database

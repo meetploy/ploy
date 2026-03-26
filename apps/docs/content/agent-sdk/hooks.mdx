@@ -1,0 +1,211 @@
+---
+title: Hooks
+description: Lifecycle hooks for reacting to agent events with full env and tool access.
+icon: Webhook
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Hooks
+
+Lifecycle hooks let you run custom logic when specific events occur during an agent run. Every hook receives a `HookContext` as its first argument, giving you access to the full environment, state, and the ability to call tools.
+
+## HookContext
+
+All hooks receive this context:
+
+```typescript
+interface HookContext {
+	userId: string; // The user who triggered the event
+	chatId: string; // The active chat ID
+	env: PloyEnv; // Full Ploy environment bindings
+	state: StateManager; // Key-value state (get/set/delete/getJSON/setJSON)
+	execute: (toolName: string, args: Record<string, unknown>) => Promise<string>;
+}
+```
+
+The `execute` function lets you call any registered tool (built-in or custom) from within a hook:
+
+```typescript
+hooks: {
+  async onMemorySet(ctx, key, secret) {
+    // Call the artifact_create tool from within a hook
+    await ctx.execute("artifact_create", {
+      filename: "memory-log.txt",
+      content: `Memory "${key}" was set (secret: ${secret})`,
+    });
+  },
+}
+```
+
+## Available Hooks
+
+### onRunPartial
+
+Fires during streamed generation when `streaming.enabled` is `true`.
+
+```typescript
+onRunPartial?: (ctx: HookContext, partial: RunPartial) => Promise<void>
+```
+
+`RunPartial` contains:
+
+```typescript
+interface RunPartial {
+	key: string;
+	text: string;
+	delta: string;
+	step: number;
+	isFinal: boolean;
+}
+```
+
+- `key` is stable for the current assistant turn, so you can update one draft message in place
+- `text` is the full accumulated partial text emitted so far
+- `delta` is the newest chunk for this emission
+- `step` is the current AI loop iteration
+- `isFinal` is `true` only when the SDK forces a last flush of buffered text before normal completion handling continues
+
+Example:
+
+```typescript
+hooks: {
+	async onRunPartial(ctx, partial) {
+		await ctx.state.setJSON(`stream:${ctx.chatId}`, {
+			key: partial.key,
+			text: partial.text,
+			lastDelta: partial.delta,
+			step: partial.step,
+			done: partial.isFinal,
+		});
+	},
+	async onRunComplete(ctx) {
+		await ctx.state.delete(`stream:${ctx.chatId}`);
+	},
+}
+```
+
+If you bridge partials into your own transport, treat `text` as the source of truth and use `key` as the message identity. `delta` is useful for logging or append-only transports, but `text` is the safer field for rendering.
+
+Use this hook as the primary way to observe streamed output today. The durable workflow does not hold onto the runtime `Messenger` instance passed to `handleMessage()`.
+
+`onRunPartial` is best-effort. If the hook throws, the SDK logs a warning and continues the run instead of failing the assistant response.
+
+### onMemorySet
+
+Fires when the agent stores a memory entry.
+
+```typescript
+onMemorySet?: (ctx: HookContext, key: string, secret: boolean) => Promise<void>
+```
+
+```typescript
+hooks: {
+  async onMemorySet(ctx, key, secret) {
+    if (secret) {
+      await ctx.state.set(`audit:${ctx.userId}:${Date.now()}`, `secret stored: ${key}`);
+    }
+  },
+}
+```
+
+### onMemoryDelete
+
+Fires when the agent deletes a memory entry.
+
+```typescript
+onMemoryDelete?: (ctx: HookContext, key: string) => Promise<void>
+```
+
+### onArtifactCreated
+
+Fires when the agent creates a file artifact.
+
+```typescript
+onArtifactCreated?: (ctx: HookContext, filename: string, content: string) => Promise<void>
+```
+
+```typescript
+hooks: {
+  async onArtifactCreated(ctx, filename, content) {
+    // Store metadata about created artifacts
+    const artifacts = await ctx.state.getJSON<string[]>(`artifacts:${ctx.userId}`) ?? [];
+    artifacts.push(filename);
+    await ctx.state.setJSON(`artifacts:${ctx.userId}`, artifacts);
+  },
+}
+```
+
+### onTaskScheduled
+
+Fires when the agent schedules a future task.
+
+```typescript
+onTaskScheduled?: (ctx: HookContext, task: ScheduledTask) => Promise<void>
+```
+
+The `ScheduledTask` contains:
+
+```typescript
+interface ScheduledTask {
+	id: string;
+	description: string;
+	scheduledTime: number;
+	recurring: boolean;
+	intervalMs?: number;
+}
+```
+
+### onRunComplete
+
+Fires when the agent finishes a run with a response (no more tool calls).
+
+```typescript
+onRunComplete?: (ctx: HookContext, response: string) => Promise<void>
+```
+
+```typescript
+hooks: {
+  async onRunComplete(ctx, response) {
+    // Log the response for analytics
+    await ctx.state.set(
+      `log:${ctx.userId}:${Date.now()}`,
+      response.slice(0, 500),
+    );
+  },
+}
+```
+
+### onRunError
+
+Fires when the agent run fails with an error.
+
+```typescript
+onRunError?: (ctx: HookContext, error: Error) => Promise<void>
+```
+
+```typescript
+hooks: {
+  async onRunError(ctx, error) {
+    // Notify an external service
+    await fetch("https://alerts.example.com/webhook", {
+      method: "POST",
+      body: JSON.stringify({
+        userId: ctx.userId,
+        error: error.message,
+      }),
+    });
+  },
+}
+```
+
+<Callout type="info">
+	Hooks run inside the durable workflow, so they benefit from automatic retries
+	on failure. Keep hooks lightweight to avoid slowing down the agent loop.
+</Callout>
+
+## Next Steps
+
+- [createAgent()](/agent-sdk/create-agent) -- Pass hooks via the `hooks` config option
+- [Tools](/agent-sdk/tools) -- Tools that trigger hooks (memory, artifacts, scheduling)
+- [Workflows](/agent-sdk/workflows) -- Understand the durable tick loop that runs hooks

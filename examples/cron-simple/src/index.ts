@@ -1,5 +1,3 @@
-import type { Ploy } from "@meetploy/types";
-
 let lastCronRun: { cron: string; time: string } | null = null;
 let cronRunCount = 0;
 

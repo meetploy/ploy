@@ -6,7 +6,7 @@
 import type { QueueMessageEvent } from "./queue.js";
 import type { ScheduledHandler } from "./scheduled.js";
 import type { TimerEvent } from "./timer.js";
-import type { WorkflowHandler } from "./workflow.js";
+import type { WorkflowHandlerConfig } from "./workflow.js";
 
 /**
  * The fetch handler function signature.
@@ -53,33 +53,29 @@ export interface ExecutionContext {
 }
 
 /**
- * A map of workflow names to their handler functions.
+ * A map of workflow names to their handler configurations.
+ * Each workflow must be defined as a `{ handler, onError? }` object.
  */
 
 export type WorkflowHandlers<TEnv = unknown> = Record<
 	string,
-	WorkflowHandler<TEnv, any, any>
+	WorkflowHandlerConfig<TEnv, any, any>
 >;
 
 /**
- * The main Ploy export interface.
+ * The main Ploy handler interface.
  * Use this type with `satisfies` to type-check your worker exports.
  *
  * @example
  * ```typescript
- * interface Env {
- *   DB: D1Database;
- *   TASKS: QueueBinding;
- * }
- *
  * export default {
  *   fetch(request, env) {
  *     return new Response("Hello!");
  *   },
- * } satisfies Ploy<Env>;
+ * } satisfies Ploy;
  * ```
  */
-export interface Ploy<TEnv = unknown> {
+export interface PloyHandler<TEnv = unknown> {
 	/**
 	 * Handle incoming HTTP requests.
 	 * @param request - The incoming request.
@@ -119,3 +115,9 @@ export interface Ploy<TEnv = unknown> {
 	 */
 	scheduled?: ScheduledHandler<TEnv>;
 }
+
+/**
+ * Backward-compatible alias for PloyHandler.
+ * @deprecated Use PloyHandler instead.
+ */
+export type Ploy<TEnv = unknown> = PloyHandler<TEnv>;

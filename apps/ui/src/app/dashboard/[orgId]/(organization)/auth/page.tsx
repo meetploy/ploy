@@ -510,7 +510,7 @@ export default function OrganizationAuth() {
 										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
 											ploy_users
 										</code>{" "}
-										table in your D1 database.
+										table in your database.
 									</CardDescription>
 								</CardHeader>
 								<CardContent>

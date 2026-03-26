@@ -4,7 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { hashToken, verifySessionToken } from "@/services/auth/index.js";
-import { d1Service } from "@/services/d1.js";
+import { dbService } from "@/services/db.js";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -97,7 +97,7 @@ meRoutes.openapi(meRoute, async (c) => {
 	const typedHashToken = hashToken as (token: string) => string;
 	const tokenHash: string = typedHashToken(token);
 	const typedD1Query = (
-		d1Service as {
+		dbService as {
 			query: (
 				databaseId: string,
 				sql: string,
