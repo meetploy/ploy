@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, AlertTriangle, Info } from "lucide-react";
+import { AlertCircle, AlertTriangle, Bug, Info, ListTree } from "lucide-react";
 import { useMemo, useEffect, useRef, useCallback } from "react";
 
 import { cn, formatLogTime } from "@/lib/utils";
@@ -9,7 +9,14 @@ import { cn, formatLogTime } from "@/lib/utils";
 // Types
 // ============================================================================
 
-export type LogLevel = "info" | "error" | "warning" | "log" | "warn" | "debug";
+export type LogLevel =
+	| "info"
+	| "error"
+	| "warning"
+	| "log"
+	| "warn"
+	| "debug"
+	| "trace";
 
 export interface HttpLogData {
 	method: string;
@@ -44,6 +51,8 @@ export interface LogEntry {
 	command?: string | null;
 	/** Request URL (for live logs) */
 	requestUrl?: string;
+	/** Trace ID for correlating live logs with request logs */
+	traceId?: string | null;
 }
 
 /**
@@ -63,6 +72,8 @@ export interface SummaryField {
 	getColor?: (value: string | number | null | undefined) => string;
 	/** Optional format function */
 	format?: (value: string | number | null | undefined) => string;
+	/** Optional click handler - receives the full log entry */
+	onClick?: (log: LogEntry) => void;
 }
 
 export interface LogsViewerProps {
@@ -138,6 +149,7 @@ interface AnsiSegment {
 
 function parseAnsiText(text: string): AnsiSegment[] {
 	const segments: AnsiSegment[] = [];
+	// eslint-disable-next-line no-control-regex
 	const regex = /\x1b\[([0-9;]+)m/g;
 	let lastIndex = 0;
 	let currentClasses: string[] = [];
@@ -206,13 +218,11 @@ function AnsiText({ children }: { children: string }) {
 // Message Formatting
 // ============================================================================
 
-const MAX_PAYLOAD_PREVIEW_LENGTH = 80;
-
 /**
  * Formats a unified log message for display.
- * Priority: .message -> .payload?.message -> first chars of stringified .payload
- * For HTTP logs: generates "METHOD STATUS PATH" message
- * Also handles pre-formatted string messages from the API.
+ * Shows both message and payload when both are present so all console.log
+ * arguments are visible. Handles HTTP logs, pre-formatted strings, and
+ * legacy data shapes.
  */
 function formatMessage(logMessage?: UnifiedLogMessage | string): string {
 	if (!logMessage) {
@@ -228,33 +238,25 @@ function formatMessage(logMessage?: UnifiedLogMessage | string): string {
 	if (logMessage.http) {
 		const { method, statusCode, path } = logMessage.http;
 		const status = statusCode ?? "---";
-		return `${method} ${status} ${path}`;
+		return `${method} ${String(status)} ${path}`;
 	}
 
-	// Primary: use .message if available
-	if (logMessage.message !== undefined && logMessage.message !== null) {
-		return logMessage.message;
+	const parts: string[] = [];
+
+	if (logMessage.message !== undefined) {
+		parts.push(logMessage.message);
 	}
 
-	// Fallback: check for .payload?.message
-	if (
-		logMessage.payload !== undefined &&
-		logMessage.payload !== null &&
-		typeof logMessage.payload === "object"
-	) {
-		const payload = logMessage.payload as Record<string, unknown>;
-		if (typeof payload.message === "string") {
-			return payload.message;
-		}
-	}
-
-	// Final fallback: stringify payload with truncation
 	if (logMessage.payload !== undefined && logMessage.payload !== null) {
-		const stringified = JSON.stringify(logMessage.payload);
-		if (stringified.length > MAX_PAYLOAD_PREVIEW_LENGTH) {
-			return stringified.substring(0, MAX_PAYLOAD_PREVIEW_LENGTH) + "...";
-		}
-		return stringified;
+		const payloadStr =
+			typeof logMessage.payload === "string"
+				? logMessage.payload
+				: JSON.stringify(logMessage.payload);
+		parts.push(payloadStr);
+	}
+
+	if (parts.length > 0) {
+		return parts.join(" ");
 	}
 
 	return "";
@@ -271,9 +273,12 @@ function getLevelColor(level: LogLevel): string {
 		case "warning":
 		case "warn":
 			return "text-yellow-600 dark:text-yellow-400";
+		case "debug":
+			return "text-cyan-600 dark:text-cyan-400";
+		case "trace":
+			return "text-purple-500 dark:text-purple-400";
 		case "info":
 		case "log":
-		case "debug":
 		default:
 			return "text-gray-600 dark:text-gray-300";
 	}
@@ -290,9 +295,14 @@ function getLevelIcon(level: LogLevel) {
 			return (
 				<AlertTriangle className="size-3.5 text-orange-500 dark:text-orange-400" />
 			);
+		case "debug":
+			return <Bug className="size-3.5 text-cyan-600 dark:text-cyan-400" />;
+		case "trace":
+			return (
+				<ListTree className="size-3.5 text-purple-500 dark:text-purple-400" />
+			);
 		case "info":
 		case "log":
-		case "debug":
 		default:
 			return <Info className="size-3.5 text-gray-400 dark:text-gray-500" />;
 	}
@@ -355,7 +365,7 @@ export const buildCommandField: SummaryField = {
 	width: "w-40",
 	color: "text-blue-600 dark:text-blue-400",
 	getValue: (log) => log.command,
-	format: (value) => (value ? `[${value}]` : ""),
+	format: (value) => (value ? `[${String(value)}]` : ""),
 };
 
 /** Summary field for request URL (live logs) */
@@ -365,6 +375,26 @@ export const requestUrlField: SummaryField = {
 	color: "text-blue-600 dark:text-blue-400",
 	getValue: (log) => log.requestUrl,
 };
+
+/**
+ * Creates a summary field for trace ID that shows a truncated version
+ * and fires an onClick callback when clicked.
+ */
+export function makeTraceIdField(
+	onTraceIdClick: (traceId: string) => void,
+): SummaryField {
+	return {
+		key: "trace-id",
+		width: "w-20",
+		color: "text-purple-600 dark:text-purple-400",
+		getValue: (log) => (log.traceId ? log.traceId.substring(0, 8) : undefined),
+		onClick: (log) => {
+			if (log.traceId) {
+				onTraceIdClick(log.traceId);
+			}
+		},
+	};
+}
 
 // ============================================================================
 // Glass Container Styles
@@ -400,7 +430,7 @@ export function LogsViewer({
 	}, [logs, autoScroll]);
 
 	const formatTimestamp = useCallback((log: LogEntry): string => {
-		const timestamp = log.timestamp || log.createdAt;
+		const timestamp = log.timestamp ?? log.createdAt;
 		return formatLogTime(timestamp);
 	}, []);
 
@@ -418,7 +448,27 @@ export function LogsViewer({
 
 			const colorClass = field.getColor
 				? field.getColor(value)
-				: field.color || "text-gray-600 dark:text-gray-300";
+				: (field.color ?? "text-gray-600 dark:text-gray-300");
+
+			if (field.onClick) {
+				return (
+					<button
+						key={field.key}
+						type="button"
+						className={cn(
+							"shrink-0 truncate text-left",
+							field.width,
+							colorClass,
+							"hover:underline cursor-pointer",
+						)}
+						onClick={() => {
+							field.onClick!(log);
+						}}
+					>
+						{displayValue}
+					</button>
+				);
+			}
 
 			return (
 				<span

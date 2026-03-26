@@ -80,7 +80,9 @@ export function BuildCommandSettings({
 					id="build-command"
 					type="text"
 					value={buildCommand}
-					onChange={(e) => setBuildCommand(e.target.value)}
+					onChange={(e) => {
+						setBuildCommand(e.target.value);
+					}}
 					placeholder="e.g., pnpm turbo build"
 					className="max-w-md"
 				/>
@@ -90,9 +92,9 @@ export function BuildCommandSettings({
 				<Checkbox
 					id="build-command-in-install-base"
 					checked={buildCommandInInstallBase}
-					onCheckedChange={(checked) =>
-						setBuildCommandInInstallBase(checked as boolean)
-					}
+					onCheckedChange={(checked) => {
+						setBuildCommandInInstallBase(checked as boolean);
+					}}
 				/>
 				<label
 					htmlFor="build-command-in-install-base"

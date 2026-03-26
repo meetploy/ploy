@@ -77,7 +77,9 @@ export function DeploymentUrlSettings({
 						<Input
 							id="deploymentUrl"
 							value={deploymentUrl}
-							onChange={(e) => setDeploymentUrl(e.target.value.toLowerCase())}
+							onChange={(e) => {
+								setDeploymentUrl(e.target.value.toLowerCase());
+							}}
 							placeholder="my-project-123"
 							className="flex-1 font-mono"
 							disabled={updateProjectMutation.isPending}

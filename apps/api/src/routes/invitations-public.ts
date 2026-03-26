@@ -27,7 +27,7 @@ invitationsPublic.use("/*", async (c, next) => {
 		c.set("session", session.session);
 	}
 
-	return await next();
+	await next();
 });
 
 const invitationDetailsSchema = z.object({

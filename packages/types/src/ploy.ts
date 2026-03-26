@@ -4,7 +4,9 @@
  */
 
 import type { QueueMessageEvent } from "./queue.js";
-import type { WorkflowHandler } from "./workflow.js";
+import type { ScheduledHandler } from "./scheduled.js";
+import type { TimerEvent } from "./timer.js";
+import type { WorkflowHandlerConfig } from "./workflow.js";
 
 /**
  * The fetch handler function signature.
@@ -20,6 +22,15 @@ export type FetchHandler<TEnv = unknown> = (
  */
 export type MessageHandler<TEnv = unknown> = (
 	event: QueueMessageEvent,
+	env: TEnv,
+	ctx: ExecutionContext,
+) => void | Promise<void>;
+
+/**
+ * The timer handler function signature for durable timers.
+ */
+export type TimerHandler<TEnv = unknown> = (
+	event: TimerEvent,
 	env: TEnv,
 	ctx: ExecutionContext,
 ) => void | Promise<void>;
@@ -42,33 +53,29 @@ export interface ExecutionContext {
 }
 
 /**
- * A map of workflow names to their handler functions.
+ * A map of workflow names to their handler configurations.
+ * Each workflow must be defined as a `{ handler, onError? }` object.
  */
 
 export type WorkflowHandlers<TEnv = unknown> = Record<
 	string,
-	WorkflowHandler<TEnv, any, any>
+	WorkflowHandlerConfig<TEnv, any, any>
 >;
 
 /**
- * The main Ploy export interface.
+ * The main Ploy handler interface.
  * Use this type with `satisfies` to type-check your worker exports.
  *
  * @example
  * ```typescript
- * interface Env {
- *   DB: D1Database;
- *   TASKS: QueueBinding;
- * }
- *
  * export default {
  *   fetch(request, env) {
  *     return new Response("Hello!");
  *   },
- * } satisfies Ploy<Env>;
+ * } satisfies Ploy;
  * ```
  */
-export interface Ploy<TEnv = unknown> {
+export interface PloyHandler<TEnv = unknown> {
 	/**
 	 * Handle incoming HTTP requests.
 	 * @param request - The incoming request.
@@ -87,8 +94,30 @@ export interface Ploy<TEnv = unknown> {
 	message?: MessageHandler<TEnv>;
 
 	/**
+	 * Handle durable timer events.
+	 * @param event - The timer event.
+	 * @param env - Environment bindings.
+	 * @param ctx - Execution context.
+	 */
+	timer?: TimerHandler<TEnv>;
+
+	/**
 	 * Workflow handlers defined by this worker.
 	 * Keys are workflow names, values are workflow handler functions.
 	 */
 	workflows?: WorkflowHandlers<TEnv>;
+
+	/**
+	 * Handle scheduled cron triggers.
+	 * @param event - The scheduled event containing the cron pattern and timestamp.
+	 * @param env - Environment bindings.
+	 * @param ctx - Execution context.
+	 */
+	scheduled?: ScheduledHandler<TEnv>;
 }
+
+/**
+ * Backward-compatible alias for PloyHandler.
+ * @deprecated Use PloyHandler instead.
+ */
+export type Ploy<TEnv = unknown> = PloyHandler<TEnv>;

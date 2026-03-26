@@ -26,7 +26,7 @@ export function ProPlanRequiredCard({
 			<Crown className="h-4 w-4" />
 			<AlertTitle>Pro Plan Required</AlertTitle>
 			<AlertDescription className="space-y-3">
-				<p>{description || defaultDescription}</p>
+				<p>{description ?? defaultDescription}</p>
 				<Button asChild size="sm" variant="default">
 					<Link href={`/dashboard/${orgId}/settings/billing`}>
 						Upgrade to Pro

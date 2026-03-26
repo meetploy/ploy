@@ -4,10 +4,10 @@ import { db } from "@meetploy/db";
 
 import { generateUniqueProjectName } from "./deployment.js";
 
-import type * as PloyDb from "@meetploy/db";
+import type * as MeetployDb from "@meetploy/db";
 
 vi.mock("@meetploy/db", async (importOriginal) => {
-	const actual = (await importOriginal()) as typeof PloyDb;
+	const actual = await importOriginal<typeof MeetployDb>();
 	return {
 		...actual,
 		db: {

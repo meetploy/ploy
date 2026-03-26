@@ -13,6 +13,72 @@ import type { ServerTypes } from "@/vars.js";
 
 const workflowRoutes = new OpenAPIHono<ServerTypes>();
 
+interface StoredStepIoPayload {
+	__ployStepIo: true;
+	input?: unknown;
+	output?: unknown;
+	retryAttempts?: StoredStepRetryAttempt[];
+}
+
+interface StoredStepRetryAttempt {
+	attempt: number;
+	errorMessage: string;
+	durationMs: number | null;
+}
+
+function isStoredStepIoPayload(value: unknown): value is StoredStepIoPayload {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		"__ployStepIo" in value &&
+		(value as { __ployStepIo?: unknown }).__ployStepIo === true
+	);
+}
+
+function extractStepInput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return null;
+	}
+
+	return value.input ?? null;
+}
+
+function extractStepOutput(value: unknown): unknown {
+	if (!isStoredStepIoPayload(value)) {
+		return value ?? null;
+	}
+
+	return value.output ?? null;
+}
+
+function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
+	if (!isStoredStepIoPayload(value) || !Array.isArray(value.retryAttempts)) {
+		return [];
+	}
+
+	const retryAttempts: StoredStepRetryAttempt[] = [];
+
+	for (const entry of value.retryAttempts) {
+		if (
+			typeof entry !== "object" ||
+			entry === null ||
+			typeof entry.attempt !== "number" ||
+			typeof entry.errorMessage !== "string"
+		) {
+			continue;
+		}
+
+		retryAttempts.push({
+			attempt: entry.attempt,
+			errorMessage: entry.errorMessage,
+			durationMs:
+				typeof entry.durationMs === "number" ? entry.durationMs : null,
+		});
+	}
+
+	return retryAttempts;
+}
+
 // Helper to verify user has access to project
 async function verifyProjectAccess(
 	userId: string,
@@ -120,7 +186,7 @@ workflowRoutes.openapi(listWorkflowBindingsRoute, async (c) => {
 				id: b.id,
 				bindingName: b.bindingName,
 				workflowId: b.workflowId,
-				workflowName: b.workflow?.name || "unknown",
+				workflowName: b.workflow?.name ?? "unknown",
 			})),
 		},
 		200,
@@ -142,6 +208,11 @@ const listWorkflowExecutionsRoute = createRoute({
 				.optional(),
 			limit: z.string().optional(),
 			offset: z.string().optional(),
+			/** Duration string: "1h", "24h", "7d", "30d", "30m", or raw seconds */
+			since: z
+				.string()
+				.regex(/^\d+(s|m|h|d)?$/)
+				.optional(),
 		}),
 	},
 	responses: {
@@ -201,10 +272,32 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 	}
 
 	const { id, workflowId } = c.req.param();
-	const { status, limit: limitStr, offset: offsetStr } = c.req.valid("query");
+	const {
+		status,
+		limit: limitStr,
+		offset: offsetStr,
+		since,
+	} = c.req.valid("query");
 
-	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 100);
-	const offset = Math.max(0, parseInt(offsetStr || "0", 10));
+	const limit = Math.min(Math.max(1, parseInt(limitStr ?? "50", 10)), 100);
+	const offset = Math.max(0, parseInt(offsetStr ?? "0", 10));
+
+	// Resolve `since` to a Date threshold
+	let sinceDate: Date | null = null;
+	if (since) {
+		const match = since.match(/^(\d+)(s|m|h|d)?$/);
+		if (match) {
+			const val = parseInt(match[1], 10);
+			const unit = match[2] ?? "s";
+			const multipliers: Record<string, number> = {
+				s: 1000,
+				m: 60_000,
+				h: 3_600_000,
+				d: 86_400_000,
+			};
+			sinceDate = new Date(Date.now() - val * (multipliers[unit] ?? 1000));
+		}
+	}
 
 	await verifyProjectAccess(user.id, id);
 
@@ -234,12 +327,17 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 	const whereClause: {
 		workflowId: string;
 		status?: { eq: WorkflowExecutionStatus };
+		createdAt?: { gte: Date };
 	} = {
 		workflowId,
 	};
 
 	if (status && statusMap[status]) {
 		whereClause.status = { eq: statusMap[status] };
+	}
+
+	if (sinceDate) {
+		whereClause.createdAt = { gte: sinceDate };
 	}
 
 	// Get executions with step counts
@@ -263,11 +361,11 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 	return c.json(
 		{
 			executions: executions.map((e) => {
-				const stepsCount = e.stepExecutions?.length || 0;
+				const stepsCount = e.stepExecutions?.length ?? 0;
 				const stepsCompleted =
 					e.stepExecutions?.filter(
 						(s) => s.status === WorkflowStepExecutionStatus.COMPLETED,
-					).length || 0;
+					).length ?? 0;
 
 				let durationMs: number | null = null;
 				if (e.startedAt && e.completedAt) {
@@ -278,8 +376,8 @@ workflowRoutes.openapi(listWorkflowExecutionsRoute, async (c) => {
 					id: e.id,
 					workflowName: e.workflowName,
 					status: e.status,
-					startedAt: e.startedAt?.toISOString() || null,
-					completedAt: e.completedAt?.toISOString() || null,
+					startedAt: e.startedAt?.toISOString() ?? null,
+					completedAt: e.completedAt?.toISOString() ?? null,
 					durationMs,
 					stepsCount,
 					stepsCompleted,
@@ -331,8 +429,18 @@ const getExecutionDetailsRoute = createRoute({
 								stepIndex: z.number(),
 								status: z.string(),
 								durationMs: z.number().nullable(),
+								input: z.any().nullable(),
 								output: z.any().nullable(),
 								errorMessage: z.string().nullable(),
+								attempt: z.number().nullable(),
+								maxRetries: z.number().nullable(),
+								retryAttempts: z.array(
+									z.object({
+										attempt: z.number(),
+										errorMessage: z.string(),
+										durationMs: z.number().nullable(),
+									}),
+								),
 								createdAt: z.string(),
 							}),
 						),
@@ -423,19 +531,23 @@ workflowRoutes.openapi(getExecutionDetailsRoute, async (c) => {
 				input: execution.input,
 				output: execution.output,
 				errorMessage: execution.errorMessage,
-				startedAt: execution.startedAt?.toISOString() || null,
-				completedAt: execution.completedAt?.toISOString() || null,
+				startedAt: execution.startedAt?.toISOString() ?? null,
+				completedAt: execution.completedAt?.toISOString() ?? null,
 				durationMs,
 				createdAt: execution.createdAt.toISOString(),
 			},
-			steps: (execution.stepExecutions || []).map((s) => ({
+			steps: (execution.stepExecutions ?? []).map((s) => ({
 				id: s.id,
 				stepName: s.stepName,
 				stepIndex: s.stepIndex,
 				status: s.status,
 				durationMs: s.durationMs,
-				output: s.output,
+				input: extractStepInput(s.output),
+				output: extractStepOutput(s.output),
 				errorMessage: s.errorMessage,
+				attempt: s.attempt ?? null,
+				maxRetries: s.maxRetries ?? null,
+				retryAttempts: extractStepRetryAttempts(s.output),
 				createdAt: s.createdAt.toISOString(),
 			})),
 		},

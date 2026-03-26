@@ -15,7 +15,11 @@ import {
 	type BuildLogLevel,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { getMaxBranchLength, sanitizeBranchForUrl } from "@meetploy/shared";
+import {
+	getMaxBranchLength,
+	normalizeLogMessage,
+	sanitizeBranchForUrl,
+} from "@meetploy/shared";
 
 import type {
 	ListProjectsInput,
@@ -192,14 +196,13 @@ export function createMcpTools(context: McpToolContext) {
 					}
 				: null,
 			stats: {
-				totalDeployments: deploymentStats?.total || 0,
-				successfulDeployments: deploymentStats?.successful || 0,
-				failedDeployments: deploymentStats?.failed || 0,
+				totalDeployments: deploymentStats.total,
+				successfulDeployments: deploymentStats.successful,
+				failedDeployments: deploymentStats.failed,
 				successRate:
-					deploymentStats?.total > 0
+					deploymentStats.total > 0
 						? Math.round(
-								((deploymentStats.successful || 0) / deploymentStats.total) *
-									100,
+								(deploymentStats.successful / deploymentStats.total) * 100,
 							)
 						: 0,
 			},
@@ -350,7 +353,7 @@ export function createMcpTools(context: McpToolContext) {
 			logs: logs.map((l) => ({
 				id: l.id,
 				level: l.level,
-				message: l.message,
+				message: normalizeLogMessage(l.message),
 				command: l.command,
 				createdAt: l.createdAt.toISOString(),
 			})),
@@ -429,7 +432,7 @@ export function createMcpTools(context: McpToolContext) {
 						gte(tables.requestLog.timestamp, timeThreshold),
 					),
 				);
-			requestStats = reqStats || requestStats;
+			requestStats = reqStats;
 
 			// Live log stats
 			const [lStats] = await database
@@ -445,33 +448,30 @@ export function createMcpTools(context: McpToolContext) {
 						gte(tables.liveLog.timestamp, timeThreshold),
 					),
 				);
-			logStats = lStats || logStats;
+			logStats = lStats;
 		}
 
 		return {
 			timeRange: input.timeRange,
 			projects: projects.map((p) => ({ id: p.id, name: p.name })),
 			deployments: {
-				total: deploymentStats?.total || 0,
-				successful: deploymentStats?.successful || 0,
-				failed: deploymentStats?.failed || 0,
-				pending: deploymentStats?.pending || 0,
+				total: deploymentStats.total,
+				successful: deploymentStats.successful,
+				failed: deploymentStats.failed,
+				pending: deploymentStats.pending,
 			},
 			requests: {
-				total: requestStats?.total || 0,
-				averageLatency:
-					Math.round((requestStats?.avgWallTime || 0) * 100) / 100,
+				total: requestStats.total,
+				averageLatency: Math.round(requestStats.avgWallTime * 100) / 100,
 				errorRate:
-					requestStats?.total > 0
-						? Math.round(
-								((requestStats?.errorCount || 0) / requestStats.total) * 100,
-							)
+					requestStats.total > 0
+						? Math.round((requestStats.errorCount / requestStats.total) * 100)
 						: 0,
 			},
 			logs: {
-				total: logStats?.total || 0,
-				errors: logStats?.errors || 0,
-				warnings: logStats?.warnings || 0,
+				total: logStats.total,
+				errors: logStats.errors,
+				warnings: logStats.warnings,
 			},
 		};
 	}
@@ -530,7 +530,7 @@ export function createMcpTools(context: McpToolContext) {
 				id: l.id,
 				deploymentId: l.deploymentId,
 				level: l.level,
-				message: l.message,
+				message: normalizeLogMessage(l.message),
 				requestUrl: l.requestUrl,
 				timestamp: l.timestamp.toISOString(),
 			})),
@@ -865,7 +865,7 @@ export function createMcpTools(context: McpToolContext) {
 					.values({
 						projectId: input.projectId,
 						commitSha: resolvedRef.sha,
-						commitMessage: resolvedRef.message || null,
+						commitMessage: resolvedRef.message ?? null,
 						branch: resolvedRef.branch,
 						sanitizedBranch,
 						status: DeploymentStatus.PENDING,
@@ -901,7 +901,7 @@ export function createMcpTools(context: McpToolContext) {
 				.values({
 					projectId: input.projectId,
 					commitSha: resolvedRef.sha,
-					commitMessage: resolvedRef.message || null,
+					commitMessage: resolvedRef.message ?? null,
 					branch: resolvedRef.branch,
 					sanitizedBranch,
 					status: DeploymentStatus.PENDING,

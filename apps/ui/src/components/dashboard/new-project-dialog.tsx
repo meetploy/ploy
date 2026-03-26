@@ -115,7 +115,7 @@ export function NewProjectDialog({
 					name: repository.name,
 					organizationId: selectedOrganization.id,
 					repositoryId: repository.id.toString(),
-					description: repository.description || repository.full_name,
+					description: repository.description ?? repository.full_name,
 					visibility: repository.private ? "private" : "public",
 					kind: kind,
 				},
@@ -150,7 +150,7 @@ export function NewProjectDialog({
 					name: newRepoData.name,
 					description: newRepoData.description,
 					private: newRepoData.private,
-					template: selectedTemplate || undefined,
+					template: selectedTemplate ?? undefined,
 				},
 			});
 
@@ -165,7 +165,7 @@ export function NewProjectDialog({
 						name: repoResult.name,
 						organizationId: selectedOrganization.id,
 						repositoryId: repoResult.githubId.toString(),
-						description: repoResult.description || repoResult.fullName,
+						description: repoResult.description ?? repoResult.fullName,
 						visibility: repoResult.private ? "private" : "public",
 						kind: "dynamic",
 					},
@@ -202,7 +202,7 @@ export function NewProjectDialog({
 			});
 		} catch (error: unknown) {
 			toast({
-				title: (error as Error)?.message || "Failed to connect to GitHub",
+				title: (error as Error)?.message ?? "Failed to connect to GitHub",
 				variant: "destructive",
 			});
 		} finally {
@@ -254,7 +254,7 @@ export function NewProjectDialog({
 								</div>
 								<div className="flex justify-center">
 									<Button
-										onClick={handleConnectGitHub}
+										onClick={() => void handleConnectGitHub()}
 										disabled={isConnectingGitHub}
 										size="lg"
 									>
@@ -297,7 +297,9 @@ export function NewProjectDialog({
 								<div className="flex justify-center">
 									<Button
 										variant="outline"
-										onClick={() => setIsCreatingNewRepo(true)}
+										onClick={() => {
+											setIsCreatingNewRepo(true);
+										}}
 										disabled={createProjectMutation.isPending}
 									>
 										<Plus className="h-4 w-4 mr-2" />
@@ -313,9 +315,9 @@ export function NewProjectDialog({
 										id="repo-name"
 										placeholder="my-awesome-project"
 										value={newRepoData.name}
-										onChange={(e) =>
-											setNewRepoData({ ...newRepoData, name: e.target.value })
-										}
+										onChange={(e) => {
+											setNewRepoData({ ...newRepoData, name: e.target.value });
+										}}
 										disabled={
 											createRepoMutation.isPending ||
 											createProjectMutation.isPending
@@ -330,12 +332,12 @@ export function NewProjectDialog({
 										id="repo-description"
 										placeholder="A brief description of your project"
 										value={newRepoData.description}
-										onChange={(e) =>
+										onChange={(e) => {
 											setNewRepoData({
 												...newRepoData,
 												description: e.target.value,
-											})
-										}
+											});
+										}}
 										disabled={
 											createRepoMutation.isPending ||
 											createProjectMutation.isPending
@@ -346,9 +348,9 @@ export function NewProjectDialog({
 									<Label className="mb-3 block">Template</Label>
 									<RadioGroup
 										value={selectedTemplate || ""}
-										onValueChange={(value) =>
-											setSelectedTemplate(value as TemplateType)
-										}
+										onValueChange={(value) => {
+											setSelectedTemplate(value as TemplateType);
+										}}
 										className="flex flex-col space-y-2"
 										disabled={
 											createRepoMutation.isPending ||
@@ -397,12 +399,12 @@ export function NewProjectDialog({
 										type="checkbox"
 										id="private-repo"
 										checked={newRepoData.private}
-										onChange={(e) =>
+										onChange={(e) => {
 											setNewRepoData({
 												...newRepoData,
 												private: e.target.checked,
-											})
-										}
+											});
+										}}
 										disabled={
 											createRepoMutation.isPending ||
 											createProjectMutation.isPending
@@ -464,7 +466,7 @@ export function NewProjectDialog({
 											Back
 										</Button>
 										<Button
-											onClick={handleCreateNewRepo}
+											onClick={() => void handleCreateNewRepo()}
 											disabled={
 												createRepoMutation.isPending ||
 												createProjectMutation.isPending ||

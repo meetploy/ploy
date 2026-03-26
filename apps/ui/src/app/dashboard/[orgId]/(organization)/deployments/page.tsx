@@ -22,9 +22,9 @@ export default function OrgDeploymentsPage() {
 	const router = useRouter();
 
 	const orgId = params.orgId as string;
-	const commitSha = searchParams.get("commitSha") || undefined;
-	const branch = searchParams.get("branch") || undefined;
-	const projectIdFilter = searchParams.get("projectId") || undefined;
+	const commitSha = searchParams.get("commitSha") ?? undefined;
+	const branch = searchParams.get("branch") ?? undefined;
+	const projectIdFilter = searchParams.get("projectId") ?? undefined;
 
 	const [retryingDeployments, setRetryingDeployments] = useState<Set<string>>(
 		new Set(),
@@ -86,11 +86,11 @@ export default function OrgDeploymentsPage() {
 	);
 
 	const handleProjectFilterChange = (projectId: string) => {
-		updateQueryParam("projectId", projectId || undefined);
+		updateQueryParam("projectId", projectId ?? undefined);
 	};
 
 	// Get sorted projects for the filter dropdown
-	const projects = (projectsData?.projects || [])
+	const projects = (projectsData?.projects ?? [])
 		.map((p) => ({ id: p.id, name: p.name }))
 		.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -216,8 +216,10 @@ export default function OrgDeploymentsPage() {
 							</label>
 							<select
 								id="project-filter"
-								value={projectIdFilter || ""}
-								onChange={(e) => handleProjectFilterChange(e.target.value)}
+								value={projectIdFilter ?? ""}
+								onChange={(e) => {
+									handleProjectFilterChange(e.target.value);
+								}}
 								className="rounded-md border border-input bg-background px-3 py-2 text-sm"
 							>
 								<option value="">All projects</option>

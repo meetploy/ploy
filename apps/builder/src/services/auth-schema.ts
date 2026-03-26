@@ -1,7 +1,7 @@
 import { logger } from "@meetploy/logger";
 
 /**
- * SQL schema for Ploy Auth tables in D1 database.
+ * SQL schema for Ploy Auth tables in the database.
  * These tables store user authentication data for deployed applications.
  */
 export const AUTH_SCHEMA_SQL = `
@@ -34,17 +34,17 @@ CREATE INDEX IF NOT EXISTS idx_ploy_sessions_expires ON ploy_sessions(expires_at
 `;
 
 /**
- * Initializes the auth schema in a D1 database.
+ * Initializes the auth schema in a database.
  * This creates the ploy_users and ploy_sessions tables if they don't exist.
  *
- * @param databaseId The ID of the D1 database to initialize
- * @param dbServiceUrl The URL of the D1 service (from environment)
+ * @param databaseId The ID of the database to initialize
+ * @param dbServiceUrl The URL of the DB service (from environment)
  */
 export async function initializeAuthSchema(
 	databaseId: string,
 	dbServiceUrl: string,
 ): Promise<void> {
-	logger.info("Initializing auth schema in D1 database", { databaseId });
+	logger.info("Initializing auth schema in DB database", { databaseId });
 
 	try {
 		const response = await fetch(`${dbServiceUrl}/`, {
@@ -62,10 +62,10 @@ export async function initializeAuthSchema(
 			throw new Error(`Failed to initialize auth schema: ${errorText}`);
 		}
 
-		const result = await response.json();
+		const result: unknown = await response.json();
 		logger.info("Auth schema initialized successfully", {
 			databaseId,
-			result,
+			result: result as Record<string, unknown>,
 		});
 	} catch (error) {
 		logger.error(

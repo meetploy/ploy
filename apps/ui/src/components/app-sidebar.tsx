@@ -102,7 +102,7 @@ export function AppSidebar() {
 						<DropdownMenu>
 							<DropdownMenuTrigger asChild>
 								<SidebarMenuButton>
-									<User2 /> {isLoading ? "..." : user?.name || "User"}
+									<User2 /> {isLoading ? "..." : (user?.name ?? "User")}
 									<ChevronUp className="ml-auto" />
 								</SidebarMenuButton>
 							</DropdownMenuTrigger>
@@ -110,7 +110,7 @@ export function AppSidebar() {
 								side="top"
 								className="w-[--radix-popper-anchor-width]"
 							>
-								<DropdownMenuItem onClick={logout}>
+								<DropdownMenuItem onClick={() => void logout()}>
 									<span>Sign out</span>
 								</DropdownMenuItem>
 							</DropdownMenuContent>

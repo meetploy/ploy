@@ -73,12 +73,6 @@ const { messageIds } = await env.TASKS.sendBatch([
 Create a `ploy.ts` file in your app directory to handle incoming messages:
 
 ```typescript title="app/ploy.ts"
-import type {
-	Ploy,
-	QueueMessageEvent,
-	ExecutionContext,
-} from "@meetploy/types";
-
 export default {
 	async message(
 		event: QueueMessageEvent,
@@ -105,7 +99,7 @@ export default {
 				console.log("Unknown action:", payload.action);
 		}
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;
 ```
 
 <Callout type="info">
@@ -118,12 +112,6 @@ export default {
 Here's a complete example with database integration:
 
 ```typescript title="app/ploy.ts"
-import type {
-	Ploy,
-	QueueMessageEvent,
-	ExecutionContext,
-} from "@meetploy/types";
-
 export default {
 	async message(
 		event: QueueMessageEvent,
@@ -141,7 +129,7 @@ export default {
 
 		console.log("Message processed:", event.id);
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;
 ```
 
 ## Local Development

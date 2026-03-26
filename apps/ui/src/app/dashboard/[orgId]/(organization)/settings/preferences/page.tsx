@@ -24,7 +24,7 @@ export default function PreferencesPage() {
 	const api = useApi();
 	const queryClient = useQueryClient();
 	const [organizationName, setOrganizationName] = useState(
-		selectedOrganization?.name || "",
+		selectedOrganization?.name ?? "",
 	);
 
 	const updateOrgMutation = api.useMutation("patch", "/orgs/{id}", {
@@ -92,13 +92,15 @@ export default function PreferencesPage() {
 									<Input
 										id="org-name"
 										value={organizationName}
-										onChange={(e) => setOrganizationName(e.target.value)}
+										onChange={(e) => {
+											setOrganizationName(e.target.value);
+										}}
 										placeholder="Enter organization name"
 										maxLength={255}
 									/>
 								</div>
 								<Button
-									onClick={handleSave}
+									onClick={() => void handleSave()}
 									disabled={updateOrgMutation.isPending || !hasChanges}
 								>
 									{updateOrgMutation.isPending && (

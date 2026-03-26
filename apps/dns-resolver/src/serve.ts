@@ -64,10 +64,20 @@ async function main(): Promise<void> {
 }
 
 // Handle shutdown signals
-process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
-process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+process.on("SIGTERM", () => {
+	void gracefulShutdown("SIGTERM");
+});
+process.on("SIGINT", () => {
+	void gracefulShutdown("SIGINT");
+});
 
-main().catch((error) => {
-	logger.error("Failed to start DNS Resolver service", { error });
+process.on("warning", (warning) => {
+	logger.warn(warning.message, { name: warning.name, stack: warning.stack });
+});
+
+main().catch((error: unknown) => {
+	logger.error("Failed to start DNS Resolver service", {
+		error: String(error),
+	});
 	process.exit(1);
 });

@@ -19,32 +19,32 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-const apiUrl = process.env.API_URL || "http://localhost:4002";
-const cookieDomain = process.env.COOKIE_DOMAIN || "localhost";
-const uiUrl = process.env.UI_URL || "http://localhost:3002";
+const apiUrl = process.env.API_URL ?? "http://localhost:4002";
+const cookieDomain = process.env.COOKIE_DOMAIN ?? "localhost";
+const uiUrl = process.env.UI_URL ?? "http://localhost:3002";
 const originUrls =
-	process.env.ORIGIN_URLS || "http://localhost:3002,http://localhost:4002";
+	process.env.ORIGIN_URLS ?? "http://localhost:3002,http://localhost:4002";
 const smtpHost = process.env.SMTP_HOST;
-const smtpPort = parseInt(process.env.SMTP_PORT || "587", 10);
+const smtpPort = parseInt(process.env.SMTP_PORT ?? "587", 10);
 const smtpUser = process.env.SMTP_USER;
 const smtpPass = process.env.SMTP_PASS;
 const smtpFromEmail =
-	process.env.SMTP_FROM_EMAIL || "contact@email.meetploy.com";
-const replyToEmail = process.env.SMTP_REPLY_TO_EMAIL || "contact@meetploy.com";
+	process.env.SMTP_FROM_EMAIL ?? "contact@email.meetploy.com";
+const replyToEmail = process.env.SMTP_REPLY_TO_EMAIL ?? "contact@meetploy.com";
 const isHosted = process.env.HOSTED === "true";
 
 export const redisClient = new Redis({
-	host: process.env.REDIS_HOST || "localhost",
+	host: process.env.REDIS_HOST ?? "localhost",
 	port: Number(process.env.REDIS_PORT) || 6380,
 	password: process.env.REDIS_PASSWORD,
 });
 
-redisClient.on("error", (err: unknown) =>
+redisClient.on("error", (err: unknown) => {
 	logger.error(
 		"Redis Client Error for auth",
 		err instanceof Error ? err : new Error(String(err)),
-	),
-);
+	);
+});
 
 export interface RateLimitConfig {
 	keyPrefix: string;
@@ -80,7 +80,7 @@ export async function checkAndRecordSignupAttempt(
 		}
 
 		const lastAttemptTime = results[0][1] as string | null;
-		const attemptCount = parseInt((results[1][1] as string) || "0", 10);
+		const attemptCount = parseInt((results[1][1] as string) ?? "0", 10);
 
 		// Check if we're currently in a rate limit period
 		if (lastAttemptTime && attemptCount > 0) {
@@ -173,7 +173,7 @@ export async function checkExponentialRateLimit(
 		}
 
 		const lastAttemptTime = results[0][1] as string | null;
-		const attemptCount = parseInt((results[1][1] as string) || "0", 10);
+		const attemptCount = parseInt((results[1][1] as string) ?? "0", 10);
 
 		if (lastAttemptTime) {
 			const lastTime = parseInt(lastAttemptTime, 10);
@@ -299,7 +299,7 @@ export async function checkRateLimit(
 		}
 
 		// Get the count after removing expired entries
-		const currentCount = (cleanupResults[1][1] as number) || 0;
+		const currentCount = (cleanupResults[1][1] as number) ?? 0;
 		const allowed = currentCount < config.maxRequests;
 		const remaining = Math.max(
 			0,
@@ -367,8 +367,8 @@ async function createBrevoContact(email: string, name?: string): Promise<void> {
 				}),
 				...(name && {
 					attributes: {
-						FIRSTNAME: name.split(" ")[0] || undefined,
-						LASTNAME: name.split(" ")[1] || undefined,
+						FIRSTNAME: name.split(" ")[0] ?? undefined,
+						LASTNAME: name.split(" ")[1] ?? undefined,
 					},
 				}),
 			}),
@@ -376,7 +376,7 @@ async function createBrevoContact(email: string, name?: string): Promise<void> {
 
 		if (!response.ok) {
 			const error = await response.text();
-			throw new Error(`Brevo API error: ${response.status} - ${error}`);
+			throw new Error(`Brevo API error: ${String(response.status)} - ${error}`);
 		}
 
 		logger.info("Successfully created Brevo contact", { email });
@@ -389,7 +389,7 @@ async function createBrevoContact(email: string, name?: string): Promise<void> {
 }
 
 // Ensure baseURL doesn't have trailing slash for OAuth compatibility
-const normalizedApiUrl = (apiUrl || "http://localhost:4002").replace(/\/$/, "");
+const normalizedApiUrl = (apiUrl ?? "http://localhost:4002").replace(/\/$/, "");
 
 // Base auth configuration (previously from @meetploy/auth)
 const authConfig = {
@@ -414,15 +414,15 @@ const authConfig = {
 	trustedOrigins: originUrls.split(","),
 	plugins: [
 		passkey({
-			rpID: process.env.PASSKEY_RP_ID || "localhost",
-			rpName: process.env.PASSKEY_RP_NAME || "Ploy",
+			rpID: process.env.PASSKEY_RP_ID ?? "localhost",
+			rpName: process.env.PASSKEY_RP_NAME ?? "Ploy",
 			origin: uiUrl,
 		}),
 	],
 	socialProviders: {
 		github: {
-			clientId: process.env.GITHUB_CLIENT_ID || "",
-			clientSecret: process.env.GITHUB_CLIENT_SECRET || "",
+			clientId: process.env.GITHUB_CLIENT_ID ?? "",
+			clientSecret: process.env.GITHUB_CLIENT_SECRET ?? "",
 			scope: ["repo", "user:email", "read:user"],
 			redirectURI: `${normalizedApiUrl}/auth/callback/github`,
 		},
@@ -447,7 +447,7 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 	...authConfig,
 
 	// Add API-specific configurations
-	secret: process.env.AUTH_SECRET || "your-secret-key",
+	secret: process.env.AUTH_SECRET ?? "your-secret-key",
 	database: drizzleAdapter(db, {
 		provider: "pg",
 		schema: {
@@ -469,7 +469,7 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 					name?: string | null;
 				}) => {
 					// Add verified email to Brevo CRM
-					await createBrevoContact(user.email, user.name || undefined);
+					await createBrevoContact(user.email, user.name ?? undefined);
 				},
 				sendVerificationEmail: async ({ user, token }) => {
 					const url = `${apiUrl}/auth/verify-email?token=${token}&callbackURL=${uiUrl}/dashboard?emailVerified=true`;
@@ -542,11 +542,11 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 					ipAddress = ctx.headers?.get("x-forwarded-for");
 					if (ipAddress) {
 						// x-forwarded-for can be a comma-separated list, take the first IP
-						ipAddress = ipAddress.split(",")[0]?.trim();
+						ipAddress = ipAddress.split(",")[0]?.trim() ?? "unknown";
 					} else {
 						ipAddress =
-							ctx.headers?.get("x-real-ip") ||
-							ctx.headers?.get("x-client-ip") ||
+							ctx.headers?.get("x-real-ip") ??
+							ctx.headers?.get("x-client-ip") ??
 							"unknown";
 					}
 				}
@@ -700,6 +700,7 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 					);
 				}
 			}
+			// eslint-disable-next-line no-useless-return
 			return;
 		}),
 		after: createAuthMiddleware(async (ctx) => {

@@ -1,5 +1,5 @@
 import { closeRedisClient } from "@meetploy/cache";
-import { closeCachedDatabase, closeDatabase } from "@meetploy/db";
+import { closeDatabase } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { executeJob, JOBS } from "./jobs/registry.js";
@@ -13,7 +13,7 @@ let isShuttingDown = false;
 let activeJobCount = 0;
 
 const MAX_CONCURRENT_JOBS = parseInt(
-	process.env.MAX_CONCURRENT_JOBS || "3",
+	process.env.MAX_CONCURRENT_JOBS ?? "3",
 	10,
 );
 
@@ -35,7 +35,7 @@ class Semaphore {
 			return;
 		}
 
-		return await new Promise<void>((resolve) => {
+		await new Promise<void>((resolve) => {
 			this.waiting.push(resolve);
 		});
 	}
@@ -56,6 +56,10 @@ class Semaphore {
 
 let jobSemaphore: Semaphore | null = null;
 
+function getShouldStop(): boolean {
+	return shouldStop;
+}
+
 async function runJobLoop(job: WorkerJob): Promise<void> {
 	logger.info(`Starting job loop: ${job.name}`, {
 		intervalMs: job.intervalMs,
@@ -64,8 +68,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 
 	activeJobCount++;
 
-	// eslint-disable-next-line no-unmodified-loop-condition
-	while (!shouldStop) {
+	while (!getShouldStop()) {
 		try {
 			const lockAcquired = await acquireLock(job.lockKey);
 
@@ -91,7 +94,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 				await releaseLock(job.lockKey);
 			}
 
-			if (!shouldStop) {
+			if (!getShouldStop()) {
 				await sleep(job.intervalMs);
 			}
 		} catch (error) {
@@ -100,7 +103,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 				error instanceof Error ? error : new Error(String(error)),
 			);
 
-			if (!shouldStop) {
+			if (!getShouldStop()) {
 				await sleep(job.intervalMs);
 			}
 		}
@@ -111,7 +114,7 @@ async function runJobLoop(job: WorkerJob): Promise<void> {
 }
 
 async function sleep(ms: number): Promise<void> {
-	return await new Promise<void>((resolve) => {
+	await new Promise<void>((resolve) => {
 		setTimeout(resolve, ms);
 	});
 }
@@ -154,8 +157,7 @@ export async function stopWorker(): Promise<void> {
 	const maxWaitTime = 15000;
 	const startTime = Date.now();
 
-	// eslint-disable-next-line no-unmodified-loop-condition
-	while (activeJobCount > 0 && isWorkerRunning) {
+	while (activeJobCount > 0) {
 		if (Date.now() - startTime > maxWaitTime) {
 			logger.warn("Worker stop timeout exceeded, forcing shutdown", {
 				activeJobCount,
@@ -168,11 +170,7 @@ export async function stopWorker(): Promise<void> {
 	jobSemaphore = null;
 
 	try {
-		await Promise.all([
-			closeDatabase(),
-			closeCachedDatabase(),
-			closeRedisClient(),
-		]);
+		await Promise.all([closeDatabase(), closeRedisClient()]);
 		logger.info("All connections closed successfully");
 	} catch (error) {
 		logger.error(

@@ -125,7 +125,7 @@ async function aggregateDeploymentHour(
 	const pageviews = requests.filter((r) => {
 		const is2xx = r.statusCode && r.statusCode >= 200 && r.statusCode < 300;
 		const isHtml = r.responseContentType?.includes("text/html");
-		const ua = r.headers?.["user-agent"] || r.headers?.["User-Agent"];
+		const ua = r.headers?.["user-agent"] ?? r.headers?.["User-Agent"];
 		const isBrowser = isBrowserUserAgent(ua);
 		return is2xx && isHtml && isBrowser;
 	}).length;
@@ -139,11 +139,11 @@ async function aggregateDeploymentHour(
 
 	// Bandwidth
 	const totalRequestSize = requests.reduce(
-		(sum, r) => sum + (r.requestSize || 0),
+		(sum, r) => sum + (r.requestSize ?? 0),
 		0,
 	);
 	const totalResponseSize = requests.reduce(
-		(sum, r) => sum + (r.responseSize || 0),
+		(sum, r) => sum + (r.responseSize ?? 0),
 		0,
 	);
 
@@ -304,7 +304,7 @@ function scheduleNextAggregation(): void {
 		delayMs: AGGREGATION_INTERVAL_MS,
 	});
 
-	aggregatorTimeoutId = setTimeout(async () => {
+	aggregatorTimeoutId = setTimeout(() => {
 		if (isAggregating) {
 			logger.warn("Previous aggregation still running, skipping this run");
 			scheduleNextAggregation();
@@ -313,23 +313,25 @@ function scheduleNextAggregation(): void {
 
 		isAggregating = true;
 
-		try {
-			// Aggregate the current hour's data (partial/ongoing)
-			const now = new Date();
-			const currentHourStart = new Date(now);
-			currentHourStart.setMinutes(0, 0, 0);
+		void (async () => {
+			try {
+				// Aggregate the current hour's data (partial/ongoing)
+				const now = new Date();
+				const currentHourStart = new Date(now);
+				currentHourStart.setMinutes(0, 0, 0);
 
-			await aggregateHourlyData(currentHourStart);
-		} catch (error) {
-			logger.error("Error in scheduled analytics aggregation", {
-				error: error instanceof Error ? error : new Error(String(error)),
-			});
-		} finally {
-			isAggregating = false;
-		}
+				await aggregateHourlyData(currentHourStart);
+			} catch (error) {
+				logger.error("Error in scheduled analytics aggregation", {
+					error: error instanceof Error ? error : new Error(String(error)),
+				});
+			} finally {
+				isAggregating = false;
+			}
 
-		// Schedule the next run
-		scheduleNextAggregation();
+			// Schedule the next run
+			scheduleNextAggregation();
+		})();
 	}, AGGREGATION_INTERVAL_MS);
 }
 
@@ -388,7 +390,7 @@ export async function stopAnalyticsAggregator(): Promise<void> {
 		await new Promise<void>((resolve) => {
 			setTimeout(resolve, 1000);
 		});
-		return await waitForAggregation();
+		await waitForAggregation();
 	};
 	await waitForAggregation();
 

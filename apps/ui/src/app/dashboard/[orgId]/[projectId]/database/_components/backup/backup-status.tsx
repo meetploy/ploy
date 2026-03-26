@@ -5,7 +5,13 @@ import Link from "next/link";
 
 import { useApi } from "@/lib/fetch-client";
 
-import { Button, GlassContainer, Skeleton, Tag } from "@meetploy/storybook";
+import {
+	Button,
+	GlassContainer,
+	Skeleton,
+	Tag,
+	Time,
+} from "@meetploy/storybook";
 
 interface BackupStatusProps {
 	orgId: string;
@@ -104,8 +110,8 @@ export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 		);
 	}
 
-	const status = (data?.status as keyof typeof statusConfig) || "inactive";
-	const config = statusConfig[status] || statusConfig.inactive;
+	const status = (data?.status as keyof typeof statusConfig) ?? "inactive";
+	const config = statusConfig[status] ?? statusConfig.inactive;
 	const StatusIcon = config.icon;
 	const isSpinning = status === "starting" || status === "stopping";
 
@@ -143,7 +149,7 @@ export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 						Databases Backed Up
 					</span>
 					<span className="text-2xl font-bold dark:text-white text-gray-900">
-						{data?.databaseCount || 0}
+						{data?.databaseCount ?? 0}
 					</span>
 				</div>
 
@@ -153,9 +159,11 @@ export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 							Last Check
 						</span>
 						<span className="text-base font-medium dark:text-white text-gray-900 font-mono">
-							{data?.lastHeartbeat
-								? new Date(data.lastHeartbeat).toLocaleString()
-								: "Never"}
+							{data?.lastHeartbeat ? (
+								<Time timestamp={data.lastHeartbeat} />
+							) : (
+								"Never"
+							)}
 						</span>
 					</div>
 

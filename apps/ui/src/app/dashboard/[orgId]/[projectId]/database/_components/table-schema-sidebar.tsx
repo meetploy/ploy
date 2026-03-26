@@ -196,7 +196,7 @@ export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
 
 	// Track which table is expanded (for single expand mode)
 	const [expandedTable, setExpandedTable] = useState<string | null>(
-		selectedTable || null,
+		selectedTable ?? null,
 	);
 
 	// Keep expanded table in sync with selected table in single expand mode
@@ -244,7 +244,7 @@ export function TableSchemaSidebar(props: TableSchemaSidebarProps) {
 		props.mode === "project" ? projectSchemaQuery : orgSchemaQuery;
 
 	const allTables =
-		(schemaQuery.data?.tables as TableSchema[] | undefined) || [];
+		(schemaQuery.data?.tables as TableSchema[] | undefined) ?? [];
 	// Filter out internal litestream tables
 	const tables = allTables.filter(
 		(table) => !table.name.startsWith("_litestream_"),

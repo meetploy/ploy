@@ -31,13 +31,14 @@ export async function syncProOrgsJob(): Promise<void> {
 	});
 
 	for (const org of proOrgs) {
-		const databaseCount = org.databases?.length || 0;
+		const databaseCount = org.databases.length;
 
 		if (databaseCount === 0) {
 			if (isProcessRunning(org.id)) {
 				logger.info("Stopping backup for org with no databases", {
 					organizationId: org.id,
 				});
+
 				await stopBackupProcess(org.id);
 			}
 			continue;
@@ -51,6 +52,7 @@ export async function syncProOrgsJob(): Promise<void> {
 				organizationId: org.id,
 				databaseCount,
 			});
+
 			await startBackupProcess(org.id);
 			databaseCountCache.set(org.id, databaseCount);
 		} else if (previousCount !== undefined && previousCount !== databaseCount) {
@@ -59,6 +61,7 @@ export async function syncProOrgsJob(): Promise<void> {
 				previousCount,
 				newCount: databaseCount,
 			});
+
 			await restartBackupProcess(org.id);
 			databaseCountCache.set(org.id, databaseCount);
 		} else {
@@ -67,6 +70,7 @@ export async function syncProOrgsJob(): Promise<void> {
 	}
 
 	const proOrgIds = new Set(proOrgs.map((o) => o.id));
+
 	const runningOrgIds = getRunningProcessIds();
 
 	for (const orgId of runningOrgIds) {
@@ -74,6 +78,7 @@ export async function syncProOrgsJob(): Promise<void> {
 			logger.info("Stopping backup for non-Pro organization", {
 				organizationId: orgId,
 			});
+
 			await stopBackupProcess(orgId);
 			databaseCountCache.delete(orgId);
 		}
@@ -100,6 +105,7 @@ export async function syncProOrgsJob(): Promise<void> {
 				logger.info("Marking backup as inactive for non-Pro org", {
 					organizationId: backup.organizationId,
 				});
+
 				await stopBackupProcess(backup.organizationId);
 			}
 		}

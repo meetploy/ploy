@@ -80,7 +80,9 @@ export function InsightsSummary({ orgId, databaseId }: InsightsSummaryProps) {
 				<div className="flex items-center gap-2">
 					<Select
 						value={timeRange}
-						onValueChange={(v) => setTimeRange(v as TimeRange)}
+						onValueChange={(v) => {
+							setTimeRange(v as TimeRange);
+						}}
 					>
 						<SelectTrigger className="w-[140px]">
 							<SelectValue />
@@ -107,27 +109,27 @@ export function InsightsSummary({ orgId, databaseId }: InsightsSummaryProps) {
 			<div className="grid grid-cols-2 md:grid-cols-5 gap-8">
 				<MetricCard
 					label="Total Queries"
-					value={formatNumber(summary?.totalQueries || 0)}
+					value={formatNumber(summary?.totalQueries ?? 0)}
 					icon={Database}
 				/>
 				<MetricCard
 					label="Unique Queries"
-					value={formatNumber(summary?.uniqueQueries || 0)}
+					value={formatNumber(summary?.uniqueQueries ?? 0)}
 					icon={Hash}
 				/>
 				<MetricCard
 					label="Total Time"
-					value={formatDuration(summary?.totalDurationMs || 0)}
+					value={formatDuration(summary?.totalDurationMs ?? 0)}
 					icon={Clock}
 				/>
 				<MetricCard
 					label="Rows Read"
-					value={formatNumber(summary?.totalRowsRead || 0)}
+					value={formatNumber(summary?.totalRowsRead ?? 0)}
 					icon={LayoutList}
 				/>
 				<MetricCard
 					label="Rows Written"
-					value={formatNumber(summary?.totalRowsWritten || 0)}
+					value={formatNumber(summary?.totalRowsWritten ?? 0)}
 					icon={Edit}
 				/>
 			</div>

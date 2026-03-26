@@ -26,10 +26,7 @@ interface AuthProviderProps {
 
 function getDefaultApiUrl(): string {
 	// Check for dev environment variable set by initPloyForDev()
-	if (
-		typeof process !== "undefined" &&
-		process.env?.NEXT_PUBLIC_PLOY_AUTH_URL
-	) {
+	if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_PLOY_AUTH_URL) {
 		return process.env.NEXT_PUBLIC_PLOY_AUTH_URL;
 	}
 	// Default to the deployed Ploy auth route
@@ -62,7 +59,7 @@ export function AuthProvider({
 
 	useEffect(() => {
 		// Check if we have a valid session via cookies
-		fetchUser()
+		void fetchUser()
 			.then((fetchedUser) => {
 				setUser(fetchedUser);
 			})
@@ -87,11 +84,12 @@ export function AuthProvider({
 			});
 
 			if (!response.ok) {
-				const errorData = await response.json();
+				const errorData = (await response.json()) as {
+					error?: string;
+					message?: string;
+				};
 				throw new Error(
-					(errorData as { error?: string; message?: string }).error ||
-						(errorData as { message?: string }).message ||
-						"Sign up failed",
+					errorData.error ?? errorData.message ?? "Sign up failed",
 				);
 			}
 
@@ -115,11 +113,12 @@ export function AuthProvider({
 			});
 
 			if (!response.ok) {
-				const errorData = await response.json();
+				const errorData = (await response.json()) as {
+					error?: string;
+					message?: string;
+				};
 				throw new Error(
-					(errorData as { error?: string; message?: string }).error ||
-						(errorData as { message?: string }).message ||
-						"Sign in failed",
+					errorData.error ?? errorData.message ?? "Sign in failed",
 				);
 			}
 

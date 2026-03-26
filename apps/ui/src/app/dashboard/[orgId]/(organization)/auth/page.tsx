@@ -115,7 +115,9 @@ function AuthSettingsPanel({
 						min={60}
 						max={86400}
 						value={accessTokenExpiry}
-						onChange={(e) => setAccessTokenExpiry(e.target.value)}
+						onChange={(e) => {
+							setAccessTokenExpiry(e.target.value);
+						}}
 					/>
 					<p className="text-xs text-muted-foreground">
 						Current: {formatDuration(parseInt(accessTokenExpiry, 10) || 0)}{" "}
@@ -133,7 +135,9 @@ function AuthSettingsPanel({
 						min={3600}
 						max={7776000}
 						value={refreshTokenExpiry}
-						onChange={(e) => setRefreshTokenExpiry(e.target.value)}
+						onChange={(e) => {
+							setRefreshTokenExpiry(e.target.value);
+						}}
 					/>
 					<p className="text-xs text-muted-foreground">
 						Current: {formatDuration(parseInt(refreshTokenExpiry, 10) || 0)}{" "}
@@ -220,7 +224,7 @@ export default function OrganizationAuth() {
 	);
 
 	const projects = useMemo(
-		() => (projectsData?.projects as Project[]) || [],
+		() => (projectsData?.projects as Project[]) ?? [],
 		[projectsData?.projects],
 	);
 
@@ -256,7 +260,7 @@ export default function OrganizationAuth() {
 	);
 
 	const authBindings = useMemo(
-		() => (data?.authBindings as AuthBinding[]) || [],
+		() => (data?.authBindings as AuthBinding[]) ?? [],
 		[data?.authBindings],
 	);
 
@@ -293,7 +297,7 @@ export default function OrganizationAuth() {
 			body: settings,
 		});
 
-		refetch();
+		await refetch();
 	};
 
 	if (isLoadingProjects || isLoading) {
@@ -339,7 +343,7 @@ export default function OrganizationAuth() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || "all"}
+								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -401,7 +405,7 @@ export default function OrganizationAuth() {
 						<div className="flex items-center gap-2">
 							<span className="text-sm text-muted-foreground">Project:</span>
 							<Select
-								value={selectedProjectId || "all"}
+								value={selectedProjectId ?? "all"}
 								onValueChange={updateProjectQueryParam}
 							>
 								<SelectTrigger className="w-[200px]">
@@ -423,7 +427,7 @@ export default function OrganizationAuth() {
 									Auth Config:
 								</span>
 								<Select
-									value={currentAuthBinding?.id || ""}
+									value={currentAuthBinding?.id ?? ""}
 									onValueChange={setSelectedAuthBindingId}
 								>
 									<SelectTrigger className="w-[200px]">
@@ -506,7 +510,7 @@ export default function OrganizationAuth() {
 										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
 											ploy_users
 										</code>{" "}
-										table in your D1 database.
+										table in your database.
 									</CardDescription>
 								</CardHeader>
 								<CardContent>

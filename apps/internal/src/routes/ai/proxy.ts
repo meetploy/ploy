@@ -9,71 +9,52 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { verifyAIToken } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
 export const aiRoutes = new OpenAPIHono<ServerTypes>();
 
 const LLM_GATEWAY_BASE_URL =
-	process.env.LLM_GATEWAY_BASE_URL || "https://api.llmgateway.io";
+	process.env.LLM_GATEWAY_BASE_URL ?? "https://api.llmgateway.io";
+const AI_RUN_PATH = "/run";
 
-const SECRET_KEY = "ploy-ai-token-secret-key-change-in-production";
-
-interface TokenPayload {
-	projectId: string;
-	deploymentId: string;
-	exp: number;
-}
-
-// URL-safe base64 decode
-function base64UrlDecode(str: string): string {
-	// Add back padding
-	const padded = str + "=".repeat((4 - (str.length % 4)) % 4);
-	return atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
-}
-
-async function verifyToken(token: string): Promise<TokenPayload | null> {
-	try {
-		const [payloadB64, signatureB64] = token.split(".");
-		if (!payloadB64 || !signatureB64) {
-			return null;
-		}
-
-		const encoder = new TextEncoder();
-		const key = await crypto.subtle.importKey(
-			"raw",
-			encoder.encode(SECRET_KEY),
-			{ name: "HMAC", hash: "SHA-256" },
-			false,
-			["verify"],
-		);
-
-		const signatureBytes = Uint8Array.from(base64UrlDecode(signatureB64), (c) =>
-			c.charCodeAt(0),
-		);
-
-		const isValid = await crypto.subtle.verify(
-			"HMAC",
-			key,
-			signatureBytes,
-			encoder.encode(payloadB64),
-		);
-
-		if (!isValid) {
-			return null;
-		}
-
-		const payloadStr = base64UrlDecode(payloadB64);
-		const payload: TokenPayload = JSON.parse(payloadStr);
-
-		if (payload.exp < Date.now()) {
-			return null;
-		}
-
-		return payload;
-	} catch {
-		return null;
+async function buildUpstreamRequest(params: {
+	method: string;
+	path: string;
+	requestText: () => Promise<string>;
+}): Promise<{ body: string | undefined; targetPath: string }> {
+	const { method, path, requestText } = params;
+	if (method === "GET" || method === "HEAD") {
+		return {
+			body: undefined,
+			targetPath: path,
+		};
 	}
+
+	if (path !== AI_RUN_PATH) {
+		return {
+			body: await requestText(),
+			targetPath: path,
+		};
+	}
+
+	const rawBody = await requestText();
+	const parsedBody = rawBody === "" ? {} : (JSON.parse(rawBody) as unknown);
+	if (
+		parsedBody === null ||
+		Array.isArray(parsedBody) ||
+		typeof parsedBody !== "object"
+	) {
+		throw new HTTPException(400, {
+			message: "AI.run() requests must use a JSON object body",
+		});
+	}
+
+	return {
+		body: JSON.stringify(parsedBody),
+		targetPath: "/v1/chat/completions",
+	};
 }
 
 aiRoutes.all("/*", async (c) => {
@@ -86,21 +67,34 @@ aiRoutes.all("/*", async (c) => {
 
 	const url = new URL(c.req.url);
 	const token =
-		url.searchParams.get("token") ||
+		url.searchParams.get("token") ??
 		c.req.header("Authorization")?.replace("Bearer ", "");
 
 	let projectId: string | undefined;
 	let deploymentId: string | undefined;
 
 	if (token) {
-		const payload = await verifyToken(token);
-		if (!payload) {
-			throw new HTTPException(401, {
-				message: "Invalid or expired token",
-			});
+		try {
+			const payload = await verifyAIToken(token);
+			if (!payload) {
+				throw new HTTPException(401, {
+					message: "Invalid or expired token",
+				});
+			}
+			projectId = payload.projectId;
+			deploymentId = payload.deploymentId;
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				error.message === "PLOY_AI_TOKEN_SECRET must be set in production"
+			) {
+				throw new HTTPException(503, {
+					message: "AI token verification is not configured",
+				});
+			}
+
+			throw error;
 		}
-		projectId = payload.projectId;
-		deploymentId = payload.deploymentId;
 	}
 
 	let organizationId: string | null = null;
@@ -141,20 +135,22 @@ aiRoutes.all("/*", async (c) => {
 				error: "Pro plan required",
 				message:
 					"AI service requires a Pro plan. Please upgrade to use this feature.",
-				upgrade_url: "http://upgrade-to-ploy-pro-to-use",
 			},
 			403,
 		);
 	}
 
 	const path = c.req.path.replace(/^\/ai/, "");
-	const targetUrl = `${LLM_GATEWAY_BASE_URL}${path}`;
+	const { body: requestBody, targetPath } = await buildUpstreamRequest({
+		method: c.req.method,
+		path,
+		requestText: async () => await c.req.text(),
+	});
+	const targetUrl = `${LLM_GATEWAY_BASE_URL}${targetPath}`;
 
 	const headers = new Headers();
 	headers.set("Authorization", `Bearer ${apiKey}`);
 	headers.set("Content-Type", "application/json");
-
-	const requestBody = c.req.method !== "GET" ? await c.req.text() : undefined;
 
 	console.log("AI proxy request", {
 		organizationId,
@@ -162,6 +158,7 @@ aiRoutes.all("/*", async (c) => {
 		deploymentId,
 		method: c.req.method,
 		path,
+		targetPath,
 		targetUrl,
 	});
 
@@ -171,14 +168,6 @@ aiRoutes.all("/*", async (c) => {
 			headers,
 			body: requestBody,
 		});
-
-		const responseHeaders = new Headers();
-		responseHeaders.set(
-			"Content-Type",
-			response.headers.get("Content-Type") || "application/json",
-		);
-
-		const responseBody = await response.text();
 
 		console.log("AI proxy response", {
 			organizationId,
@@ -190,8 +179,12 @@ aiRoutes.all("/*", async (c) => {
 		// Create live log entry with AI cost if deployment ID is available
 		if (deploymentId && response.ok) {
 			try {
-				const responseData = JSON.parse(responseBody);
-				const aiCost = responseData?.usage?.cost_usd_total;
+				const responseData = (await response.clone().json()) as Record<
+					string,
+					unknown
+				>;
+				const usage = responseData.usage as Record<string, unknown> | undefined;
+				const aiCost = usage?.cost_usd_total as number | undefined;
 
 				// Extract response metadata without the choices field for privacy
 				const { choices: _choices, ...responseMetadata } = responseData;
@@ -210,17 +203,16 @@ aiRoutes.all("/*", async (c) => {
 					metadata: {
 						organizationId,
 						projectId,
-						hasUsageData: aiCost !== undefined && aiCost !== null,
+						hasUsageData: aiCost !== undefined,
 						response: responseMetadata,
 					},
-					price:
-						aiCost !== undefined && aiCost !== null ? String(aiCost) : null,
+					price: aiCost !== undefined ? String(aiCost) : null,
 				});
 
 				logger.info("Created AI live log", {
 					deploymentId,
 					projectId,
-					aiCost: aiCost || "none",
+					aiCost: aiCost ?? "none",
 				});
 			} catch (error) {
 				logger.warn("Failed to create AI live log", {
@@ -231,9 +223,10 @@ aiRoutes.all("/*", async (c) => {
 			}
 		}
 
-		return new Response(responseBody, {
+		return new Response(response.body, {
 			status: response.status,
-			headers: responseHeaders,
+			statusText: response.statusText,
+			headers: response.headers,
 		});
 	} catch (error) {
 		logger.error("AI proxy request failed", {

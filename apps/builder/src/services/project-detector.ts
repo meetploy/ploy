@@ -1,10 +1,57 @@
 import { access, readFile, writeFile } from "fs/promises";
-import { join } from "path";
+import { dirname, join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+
+function hasPackageDependency(
+	packageJsonContent: string,
+	packageName: string,
+): boolean {
+	try {
+		const packageJson = JSON.parse(packageJsonContent) as Record<
+			string,
+			unknown
+		>;
+		const dependencies = {
+			...((packageJson.dependencies ?? {}) as Record<string, string>),
+			...((packageJson.devDependencies ?? {}) as Record<string, string>),
+		};
+		return packageName in dependencies;
+	} catch {
+		return false;
+	}
+}
+
+async function hasPackageDependencyInAncestors(
+	projectDir: string,
+	packageName: string,
+): Promise<boolean> {
+	let currentDir = projectDir;
+
+	while (true) {
+		try {
+			const packageJsonContent = await readFile(
+				join(currentDir, "package.json"),
+				"utf-8",
+			);
+			if (hasPackageDependency(packageJsonContent, packageName)) {
+				return true;
+			}
+		} catch {
+			// Keep walking upward.
+		}
+
+		const parentDir = dirname(currentDir);
+		if (parentDir === currentDir) {
+			return false;
+		}
+
+		currentDir = parentDir;
+	}
+}
 
 export async function detectNextJsProject(
 	projectDir: string,
@@ -63,6 +110,53 @@ export async function detectNuxtProject(
 	return null;
 }
 
+export async function detectViteCloudflareProject(
+	projectDir: string,
+): Promise<string | null> {
+	const configFiles = [
+		"vite.config.ts",
+		"vite.config.mts",
+		"vite.config.js",
+		"vite.config.mjs",
+	];
+
+	let viteConfigFile: string | null = null;
+	for (const configFile of configFiles) {
+		try {
+			await access(join(projectDir, configFile));
+			viteConfigFile = configFile;
+			break;
+		} catch {
+			// Continue searching
+		}
+	}
+
+	if (!viteConfigFile) {
+		logger.info("No Vite configuration found");
+		return null;
+	}
+
+	try {
+		await readFile(join(projectDir, "package.json"), "utf-8");
+		if (
+			await hasPackageDependencyInAncestors(
+				projectDir,
+				"@cloudflare/vite-plugin",
+			)
+		) {
+			logger.info("Detected Cloudflare Vite project", { viteConfigFile });
+			return viteConfigFile;
+		}
+	} catch {
+		// Missing package.json or unreadable package.json means this is not the adapter we want.
+	}
+
+	logger.info(
+		"Vite configuration found, but Cloudflare Vite plugin not detected",
+	);
+	return null;
+}
+
 export async function modifyNextConfigForStandalone(
 	projectDir: string,
 	configFileName: string,
@@ -107,7 +201,7 @@ export async function modifyNextConfigForStandalone(
 			// - defineNextConfig({
 			const modifiedConfig = originalConfig.replace(
 				/((?:const\s+\w+(?:\s*:\s*[^=]+)?\s*=|export\s+default|defineNextConfig\()\s*\{)(\s*)/,
-				(match, p1, p2) => {
+				(_match: string, p1: string, p2: string) => {
 					// If there's whitespace after {, preserve it and add output
 					if (p2.includes("\n")) {
 						return `${p1}\n  output: 'standalone',${p2}`;
@@ -137,6 +231,6 @@ export async function modifyNextConfigForStandalone(
 			"Failed to modify next.config",
 			error instanceof Error ? error : new Error(String(error)),
 		);
-		throw new Error(`Failed to modify next.config: ${error}`);
+		throw new Error(`Failed to modify next.config: ${String(error)}`);
 	}
 }

@@ -9,9 +9,6 @@ import { toast } from "@/components/ui/use-toast";
 
 import { Button, cn } from "@meetploy/storybook";
 
-import type { Language } from "prism-react-renderer";
-import type { CSSProperties } from "react";
-
 const codeExamples = {
 	config: {
 		label: "ploy.yaml",
@@ -127,7 +124,9 @@ export function CodeExample() {
 							{Object.entries(codeExamples).map(([key, example]) => (
 								<button
 									key={key}
-									onClick={() => setActiveTab(key as keyof typeof codeExamples)}
+									onClick={() => {
+										setActiveTab(key as keyof typeof codeExamples);
+									}}
 									className={`px-3 py-2 text-sm font-medium rounded-md transition-colors ${
 										activeTab === key
 											? "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900"
@@ -152,7 +151,10 @@ export function CodeExample() {
 								size="sm"
 								className="h-8 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
 								onClick={() =>
-									copyToClipboard(currentExample.code, currentExample.label)
+									void copyToClipboard(
+										currentExample.code,
+										currentExample.label,
+									)
 								}
 							>
 								<Copy className="h-4 w-4 mr-1" />
@@ -163,7 +165,7 @@ export function CodeExample() {
 						<div className="relative bg-white dark:bg-zinc-950">
 							<Highlight
 								code={currentExample.code}
-								language={currentExample.language as Language}
+								language={currentExample.language}
 								theme={
 									mounted && resolvedTheme === "dark"
 										? themes.dracula
@@ -176,12 +178,6 @@ export function CodeExample() {
 									tokens,
 									getLineProps,
 									getTokenProps,
-								}: {
-									className: string;
-									style: CSSProperties;
-									tokens: any[];
-									getLineProps: (props: any) => any;
-									getTokenProps: (props: any) => any;
 								}) => (
 									<pre
 										className={cn(
@@ -195,11 +191,11 @@ export function CodeExample() {
 											overflowX: "auto",
 										}}
 									>
-										{tokens.map((line: any, i: number) => {
+										{tokens.map((line, i) => {
 											const lineProps = getLineProps({ line });
 											return (
 												<div key={i} {...lineProps}>
-													{line.map((token: any, key: number) => {
+													{line.map((token, key) => {
 														const tokenProps = getTokenProps({ token });
 														return <span key={key} {...tokenProps} />;
 													})}

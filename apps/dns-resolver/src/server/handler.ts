@@ -51,22 +51,24 @@ export async function startDnsServers(port: number): Promise<void> {
 	});
 
 	// Start both servers
+	const udp = udpServer;
+	const tcp = tcpServer;
 	await Promise.all([
 		new Promise<void>((resolve, reject) => {
-			udpServer!.on("listening", () => {
+			udp.on("listening", () => {
 				logger.info("UDP DNS server listening", { port });
 				resolve();
 			});
-			udpServer!.on("error", reject);
-			udpServer!.listen({ udp: port });
+			udp.on("error", reject);
+			udp.listen({ udp: port });
 		}),
 		new Promise<void>((resolve, reject) => {
-			tcpServer!.on("listening", () => {
+			tcp.on("listening", () => {
 				logger.info("TCP DNS server listening", { port });
 				resolve();
 			});
-			tcpServer!.on("error", reject);
-			tcpServer!.listen({ tcp: port });
+			tcp.on("error", reject);
+			tcp.listen({ tcp: port });
 		}),
 	]);
 }
@@ -75,9 +77,10 @@ export async function stopDnsServers(): Promise<void> {
 	const stopPromises: Promise<void>[] = [];
 
 	if (udpServer) {
+		const udp = udpServer;
 		stopPromises.push(
 			new Promise((resolve) => {
-				udpServer!.close(() => {
+				udp.close(() => {
 					logger.info("UDP DNS server stopped");
 					resolve();
 				});
@@ -86,9 +89,10 @@ export async function stopDnsServers(): Promise<void> {
 	}
 
 	if (tcpServer) {
+		const tcp = tcpServer;
 		stopPromises.push(
 			new Promise((resolve) => {
-				tcpServer!.close(() => {
+				tcp.close(() => {
 					logger.info("TCP DNS server stopped");
 					resolve();
 				});

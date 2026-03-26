@@ -346,10 +346,12 @@ export const featureData: Record<string, FeatureInfo> = {
   },
 
   workflows: {
-    async onboarding({ input, step }) {
-      await step.run("welcome", async () => {
-        return { sent: true };
-      });
+    onboarding: {
+      handler: async ({ input, step }) => {
+        await step.run("welcome", async () => {
+          return { sent: true };
+        });
+      },
     },
   },
 };`,

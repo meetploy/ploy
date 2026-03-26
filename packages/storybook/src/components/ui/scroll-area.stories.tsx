@@ -14,7 +14,7 @@ const meta: Meta<typeof ScrollArea> = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const tags = Array.from({ length: 50 }).map((_, i) => `Tag ${i + 1}`);
+const tags = Array.from({ length: 50 }).map((_, i) => `Tag ${String(i + 1)}`);
 
 export const Vertical: Story = {
 	render: () => (

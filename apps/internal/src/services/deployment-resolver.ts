@@ -1,6 +1,5 @@
 import { HTTPException } from "hono/http-exception";
 
-import { getSWRCache } from "@meetploy/cache";
 import {
 	db,
 	DeploymentStatus,
@@ -9,7 +8,11 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { constructPloyUrls } from "@meetploy/shared";
+import {
+	constructPloyUrls,
+	MemorySWRCache,
+	substituteEnvVars,
+} from "@meetploy/shared";
 
 interface DatabaseBinding {
 	bindingName: string;
@@ -28,110 +31,280 @@ interface WorkflowBinding {
 	workflowName: string;
 }
 
+interface StateBinding {
+	bindingName: string;
+	stateId: string;
+	stateName: string;
+}
+
+interface FsBinding {
+	bindingName: string;
+	fsId: string;
+	fsName: string;
+}
+
+interface TimerBinding {
+	bindingName: string;
+	timerId: string;
+	timerName: string;
+}
+
 interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
 	jwtSecret: string;
 }
 
-async function getEnvironmentVariables(
-	projectId: string,
-): Promise<Record<string, string>> {
-	const variables = await db.query.environmentVariable.findMany({
-		where: {
-			projectId,
-		},
-	});
-
-	return variables.reduce(
-		(acc, variable) => {
-			acc[variable.key] = variable.value;
-			return acc;
-		},
-		{} as Record<string, string>,
-	);
-}
-
-async function getDatabaseBindings(
-	projectId: string,
-): Promise<DatabaseBinding[]> {
-	const bindings = await db.query.projectDatabaseBinding.findMany({
-		where: {
-			projectId,
-		},
-	});
-
-	return bindings.map((b) => ({
-		bindingName: b.bindingName,
-		databaseId: b.databaseId,
-	}));
-}
-
-async function getQueueBindings(projectId: string): Promise<QueueBinding[]> {
-	const bindings = await db.query.projectQueueBinding.findMany({
-		where: {
-			projectId,
-		},
-		with: {
-			queue: true,
-		},
-	});
-
-	return bindings.map((b) => ({
-		bindingName: b.bindingName,
-		queueId: b.queueId,
-		queueName: b.queue?.name || "",
-	}));
-}
-
-async function getWorkflowBindings(
-	projectId: string,
-): Promise<WorkflowBinding[]> {
-	const bindings = await db.query.projectWorkflowBinding.findMany({
-		where: {
-			projectId,
-		},
-		with: {
-			workflow: true,
-		},
-	});
-
-	return bindings.map((b) => ({
-		bindingName: b.bindingName,
-		workflowId: b.workflowId,
-		workflowName: b.workflow?.name || "",
-	}));
-}
-
-async function getAuthBinding(projectId: string): Promise<AuthBinding | null> {
-	const binding = await db.query.projectAuthBinding.findFirst({
-		where: {
-			projectId,
-		},
-	});
-
-	if (!binding) {
-		return null;
-	}
-
-	return {
-		bindingName: binding.bindingName,
-		databaseId: binding.databaseId,
-		jwtSecret: binding.jwtSecret,
-	};
-}
-
-async function resolveViaOrganizationDomain(url: string): Promise<{
+interface ResolvedResult {
 	projectId: string;
 	deploymentId: string;
 	projectKind: "static" | "dynamic";
 	organizationId: string;
+	customDomainId?: string;
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
+	stateBindings?: StateBinding[];
+	fsBindings?: FsBinding[];
 	workflowBindings?: WorkflowBinding[];
+	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
-} | null> {
+	ai?: boolean;
+	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
+}
+
+interface ResolvedTarget {
+	project: {
+		id: string;
+		kind: "static" | "dynamic";
+		organizationId: string;
+		deploymentUrl: string;
+		ployYamlEnv: Record<string, string> | null;
+		ai: boolean | null;
+		logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
+	};
+	deploymentId: string;
+	customDomainId?: string;
+	customDomain?: string;
+	logContext: Record<string, unknown>;
+}
+
+const deploymentResolverCache = new MemorySWRCache<ResolvedResult>();
+
+/**
+ * Fetch all project bindings and env vars using a single drizzle findFirst
+ * with relational includes. Returns null if the project is not found.
+ */
+async function getProjectWithBindings(projectId: string) {
+	return await db.query.project.findFirst({
+		where: { id: { eq: projectId } },
+		with: {
+			environmentVariables: true,
+			databaseBindings: true,
+			queueBindings: { with: { queue: true } },
+			workflowBindings: { with: { workflow: true } },
+			stateBindings: { with: { state: true } },
+			fileStorageBindings: { with: { fileStorage: true } },
+			timerBindings: { with: { timer: true } },
+			authBinding: true,
+		},
+	});
+}
+
+/**
+ * Build enriched environment variables from raw env vars, project metadata,
+ * and deployment info. Pure function - no DB access.
+ */
+function buildEnvVars(
+	rawEnvVars: Record<string, string>,
+	project: {
+		deploymentUrl: string;
+		ployYamlEnv: Record<string, string> | null;
+	},
+	deployment: { commitSha: string; branch: string },
+	customDomain?: string,
+): Record<string, string> {
+	// Merge ploy.yaml env vars into the environment.
+	// Resolve $VAR references against project settings env vars,
+	// then merge with project settings (project settings take precedence).
+	let mergedEnvVars = rawEnvVars;
+	if (project.ployYamlEnv) {
+		const resolvedPloyEnv: Record<string, string> = {};
+		for (const [key, value] of Object.entries(project.ployYamlEnv)) {
+			if (value.startsWith("$")) {
+				const refName = value.slice(1);
+				const resolved =
+					(refName in rawEnvVars ? rawEnvVars[refName] : undefined) ??
+					process.env[refName];
+				if (resolved !== undefined) {
+					resolvedPloyEnv[key] = resolved;
+				}
+			} else {
+				resolvedPloyEnv[key] = value;
+			}
+		}
+		mergedEnvVars = {
+			...resolvedPloyEnv,
+			...rawEnvVars,
+		};
+	}
+
+	const customDomainSuffix = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
+	const ployUrls = constructPloyUrls(
+		project.deploymentUrl,
+		deployment.commitSha,
+		deployment.branch,
+		customDomainSuffix,
+		customDomain,
+	);
+
+	const substitutedEnvVars = substituteEnvVars(mergedEnvVars, ployUrls);
+	return {
+		...substitutedEnvVars,
+		PLOY_URL: ployUrls.url,
+		PLOY_SHA_URL: ployUrls.shaUrl,
+		PLOY_BRANCH_URL: ployUrls.branchUrl,
+		PLOY_LIVE_URL: ployUrls.liveUrl,
+		PLOY_BRANCH: ployUrls.branch,
+		PLOY_COMMIT: ployUrls.commit,
+	};
+}
+
+/**
+ * Fetch project with all bindings via a single findFirst, build enriched env
+ * vars, and assemble the resolved result. Used by all resolution paths.
+ */
+async function resolveProjectBindings(
+	project: {
+		id: string;
+		kind: "static" | "dynamic";
+		organizationId: string;
+		deploymentUrl: string;
+		ployYamlEnv: Record<string, string> | null;
+		ai: boolean | null;
+		logLevel: "trace" | "debug" | "info" | "warn" | "error" | null;
+	},
+	deploymentId: string,
+	opts: {
+		customDomainId?: string;
+		customDomain?: string;
+		logContext: Record<string, unknown>;
+	},
+): Promise<ResolvedResult> {
+	const [projectWithBindings, deployment] = await Promise.all([
+		getProjectWithBindings(project.id),
+		db.query.deployment.findFirst({
+			where: { id: { eq: deploymentId } },
+		}),
+	]);
+
+	const rawEnvVars = (projectWithBindings?.environmentVariables ?? []).reduce<
+		Record<string, string>
+	>((acc, v) => {
+		acc[v.key] = v.value;
+		return acc;
+	}, {});
+
+	const databaseBindings: DatabaseBinding[] = (
+		projectWithBindings?.databaseBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		databaseId: b.databaseId,
+	}));
+	const queueBindings: QueueBinding[] = (
+		projectWithBindings?.queueBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		queueId: b.queueId,
+		queueName: b.queue?.name ?? "",
+	}));
+	const workflowBindings: WorkflowBinding[] = (
+		projectWithBindings?.workflowBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		workflowId: b.workflowId,
+		workflowName: b.workflow?.name ?? "",
+	}));
+	const stateBindings: StateBinding[] = (
+		projectWithBindings?.stateBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		stateId: b.stateId,
+		stateName: b.state?.name ?? "",
+	}));
+	const fsBindings: FsBinding[] = (
+		projectWithBindings?.fileStorageBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		fsId: b.fileStorageId,
+		fsName: b.fileStorage?.name ?? "",
+	}));
+	const timerBindings: TimerBinding[] = (
+		projectWithBindings?.timerBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+		timerId: b.timerId,
+		timerName: b.timer?.name ?? "",
+	}));
+	const authBindingRow = projectWithBindings?.authBinding;
+	const authBinding: AuthBinding | null = authBindingRow
+		? {
+				bindingName: authBindingRow.bindingName,
+				databaseId: authBindingRow.databaseId,
+				jwtSecret: authBindingRow.jwtSecret,
+			}
+		: null;
+
+	const enrichedEnvVars =
+		deployment?.commitSha && deployment?.branch
+			? buildEnvVars(
+					rawEnvVars,
+					project,
+					{ commitSha: deployment.commitSha, branch: deployment.branch },
+					opts.customDomain,
+				)
+			: rawEnvVars;
+
+	logger.info("Resolved deployment", {
+		...opts.logContext,
+		projectId: project.id,
+		deploymentId,
+		bindingCounts: {
+			db: databaseBindings.length,
+			queue: queueBindings.length,
+			workflow: workflowBindings.length,
+			state: stateBindings.length,
+			fs: fsBindings.length,
+			timer: timerBindings.length,
+			auth: authBinding !== null,
+		},
+	});
+
+	return {
+		projectId: project.id,
+		deploymentId,
+		projectKind: project.kind,
+		organizationId: project.organizationId,
+		customDomainId: opts.customDomainId,
+		environmentVariables:
+			Object.keys(enrichedEnvVars).length > 0 ? enrichedEnvVars : undefined,
+		databaseBindings:
+			databaseBindings.length > 0 ? databaseBindings : undefined,
+		queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
+		stateBindings: stateBindings.length > 0 ? stateBindings : undefined,
+		fsBindings: fsBindings.length > 0 ? fsBindings : undefined,
+		workflowBindings:
+			workflowBindings.length > 0 ? workflowBindings : undefined,
+		timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
+		authBinding: authBinding ?? undefined,
+		ai: project.ai ?? undefined,
+		logLevel: project.logLevel ?? undefined,
+	};
+}
+
+async function resolveViaOrganizationDomain(
+	url: string,
+): Promise<ResolvedTarget | null> {
 	// Parse the hostname to find the org domain and subdomain
 	const parts = url.toLowerCase().split(".");
 
@@ -198,9 +371,7 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 		}
 
 		// Fall back to latest deployment if no branch specified or branch deployment not found
-		if (!deploymentId) {
-			deploymentId = project.latestDeploymentId;
-		}
+		deploymentId ??= project.latestDeploymentId;
 
 		if (!deploymentId) {
 			throw new HTTPException(404, {
@@ -208,92 +379,25 @@ async function resolveViaOrganizationDomain(url: string): Promise<{
 			});
 		}
 
-		const environmentVariables = await getEnvironmentVariables(project.id);
-		const enrichedEnvVars = await enrichWithPloyUrls(
-			environmentVariables,
-			project.id,
-			deploymentId,
-			url,
-		);
-		const databaseBindings = await getDatabaseBindings(project.id);
-		const queueBindings = await getQueueBindings(project.id);
-		const workflowBindings = await getWorkflowBindings(project.id);
-		const authBinding = await getAuthBinding(project.id);
-
-		logger.debug("Resolved via organization domain", {
-			domain: url,
-			orgDomain: testApex,
-			subdomain,
-			projectId: project.id,
-			deploymentId,
-		});
-
 		return {
-			projectId: project.id,
+			project,
 			deploymentId,
-			projectKind: project.kind,
-			organizationId: project.organizationId,
-			environmentVariables: enrichedEnvVars,
-			databaseBindings:
-				databaseBindings.length > 0 ? databaseBindings : undefined,
-			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
-			workflowBindings:
-				workflowBindings.length > 0 ? workflowBindings : undefined,
-			authBinding: authBinding ?? undefined,
+			customDomain: url,
+			logContext: {
+				via: "organization domain",
+				domain: url,
+				orgDomain: testApex,
+				subdomain,
+			},
 		};
 	}
 
 	return null;
 }
 
-async function enrichWithPloyUrls(
-	environmentVariables: Record<string, string>,
-	projectId: string,
-	deploymentId: string,
-	customDomain?: string,
-): Promise<Record<string, string>> {
-	const project = await db.query.project.findFirst({
-		where: { id: projectId },
-	});
-
-	const deployment = await db.query.deployment.findFirst({
-		where: { id: deploymentId },
-	});
-
-	if (!project || !deployment) {
-		return environmentVariables;
-	}
-
-	const customDomainSuffix = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
-	const { shaUrl, branchUrl, previewUrl } = constructPloyUrls(
-		project.deploymentUrl,
-		deployment.commitSha,
-		deployment.branch,
-		customDomainSuffix,
-		customDomain,
-	);
-
-	return {
-		...environmentVariables,
-		PLOY_URL_SHA_URL: shaUrl,
-		PLOY_BRANCH_URL: branchUrl,
-		PLOY_PREVIEW_URL: previewUrl,
-	};
-}
-
-async function resolveDeploymentUncached(url: string): Promise<{
-	projectId: string;
-	deploymentId: string;
-	projectKind: "static" | "dynamic";
-	organizationId: string;
-	customDomainId?: string;
-	environmentVariables?: Record<string, string>;
-	databaseBindings?: DatabaseBinding[];
-	queueBindings?: QueueBinding[];
-	workflowBindings?: WorkflowBinding[];
-	authBinding?: AuthBinding;
-	ai?: boolean;
-}> {
+async function resolveDeploymentTargetUncached(
+	url: string,
+): Promise<ResolvedTarget> {
 	// First, try to resolve via organization domain DNS records (for Ploy-managed DNS)
 	const orgDomainResult = await resolveViaOrganizationDomain(url);
 	if (orgDomainResult) {
@@ -302,7 +406,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 
 	// Check if this is a custom domain first (before stripping the platform domain)
 	const customDomainRecord = await db.query.customDomain.findFirst({
-		where: { domain: url.toLowerCase() },
+		where: { domain: { eq: url.toLowerCase() } },
 	});
 
 	if (customDomainRecord) {
@@ -332,7 +436,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 
 		// Get the project for this custom domain
 		const project = await db.query.project.findFirst({
-			where: { id: customDomainRecord.projectId },
+			where: { id: { eq: customDomainRecord.projectId } },
 		});
 
 		if (!project) {
@@ -350,39 +454,18 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			});
 		}
 
-		const environmentVariables = await getEnvironmentVariables(project.id);
-		const enrichedEnvVars = await enrichWithPloyUrls(
-			environmentVariables,
-			project.id,
-			project.latestDeploymentId,
-			customDomainRecord.domain,
-		);
-		const databaseBindings = await getDatabaseBindings(project.id);
-		const queueBindings = await getQueueBindings(project.id);
-		const workflowBindings = await getWorkflowBindings(project.id);
-		const authBinding = await getAuthBinding(project.id);
-
 		return {
-			projectId: project.id,
+			project,
 			deploymentId: project.latestDeploymentId,
-			projectKind: project.kind,
-			organizationId: project.organizationId,
 			customDomainId: customDomainRecord.id,
-			environmentVariables: enrichedEnvVars,
-			databaseBindings:
-				databaseBindings.length > 0 ? databaseBindings : undefined,
-			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
-			workflowBindings:
-				workflowBindings.length > 0 ? workflowBindings : undefined,
-			authBinding: authBinding ?? undefined,
-			ai: project.ai || undefined,
+			customDomain: customDomainRecord.domain,
+			logContext: { via: "custom domain", domain: url },
 		};
 	}
 
 	// Strip custom domain suffix if present
-	const customDomain = process.env.CUSTOM_DOMAIN || "ploy.localtest.me";
+	const customDomain = process.env.CUSTOM_DOMAIN ?? "ploy.localtest.me";
 	if (customDomain && url.endsWith(`.${customDomain}`)) {
-		// eslint-disable-next-line no-param-reassign
 		url = url.slice(0, -customDomain.length - 1);
 	}
 
@@ -390,11 +473,11 @@ async function resolveDeploymentUncached(url: string): Promise<{
 	if (url.includes("---")) {
 		// Branch-based lookup: baseurl---sanitizedBranch
 		const parts = url.split("---");
-		const baseUrl = parts[0]!;
-		const sanitizedBranchFromUrl = parts[1]!;
+		const baseUrl = parts[0];
+		const sanitizedBranchFromUrl = parts[1];
 
 		const project = await db.query.project.findFirst({
-			where: { deploymentUrl: baseUrl },
+			where: { deploymentUrl: { eq: baseUrl } },
 		});
 
 		if (!project) {
@@ -407,9 +490,9 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		// Get the latest successful deployment on this sanitized branch
 		const deployment = await db.query.deployment.findFirst({
 			where: {
-				projectId: project.id,
-				sanitizedBranch: sanitizedBranchFromUrl,
-				status: DeploymentStatus.SUCCESS,
+				projectId: { eq: project.id },
+				sanitizedBranch: { eq: sanitizedBranchFromUrl },
+				status: { eq: DeploymentStatus.SUCCESS },
 			},
 			orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
 		});
@@ -420,44 +503,24 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			});
 		}
 
-		const customDomainRecord = await db.query.customDomain.findFirst({
+		const branchCustomDomain = await db.query.customDomain.findFirst({
 			where: {
-				projectId: project.id,
-				branch: deployment.branch,
+				projectId: { eq: project.id },
+				branch: { eq: deployment.branch },
 				verified: true,
 			},
 		});
 
-		const environmentVariables = await getEnvironmentVariables(project.id);
-		const enrichedEnvVars = await enrichWithPloyUrls(
-			environmentVariables,
-			project.id,
-			deployment.id,
-			customDomainRecord?.domain,
-		);
-		const databaseBindings = await getDatabaseBindings(project.id);
-		const queueBindings = await getQueueBindings(project.id);
-		const workflowBindings = await getWorkflowBindings(project.id);
-		const authBinding = await getAuthBinding(project.id);
-
 		return {
-			projectId: project.id,
+			project,
 			deploymentId: deployment.id,
-			projectKind: project.kind,
-			organizationId: project.organizationId,
-			environmentVariables: enrichedEnvVars,
-			databaseBindings:
-				databaseBindings.length > 0 ? databaseBindings : undefined,
-			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
-			workflowBindings:
-				workflowBindings.length > 0 ? workflowBindings : undefined,
-			authBinding: authBinding ?? undefined,
-			ai: project.ai || undefined,
+			customDomain: branchCustomDomain?.domain,
+			logContext: { via: "branch URL" },
 		};
 	} else if (url.includes("--")) {
 		// SHA-based lookup: baseurl--sha (exact URL match, SUCCESS status only)
 		const deployment = await db.query.deployment.findFirst({
-			where: { url: url, status: DeploymentStatus.SUCCESS },
+			where: { url: { eq: url }, status: { eq: DeploymentStatus.SUCCESS } },
 		});
 
 		if (!deployment) {
@@ -467,7 +530,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		}
 
 		const project = await db.query.project.findFirst({
-			where: { id: deployment.projectId },
+			where: { id: { eq: deployment.projectId } },
 		});
 
 		if (!project) {
@@ -476,46 +539,24 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			});
 		}
 
-		const customDomainRecord = await db.query.customDomain.findFirst({
+		const shaCustomDomain = await db.query.customDomain.findFirst({
 			where: {
-				projectId: project.id,
-				branch: deployment.branch,
+				projectId: { eq: project.id },
+				branch: { eq: deployment.branch },
 				verified: true,
 			},
 		});
 
-		const environmentVariables = await getEnvironmentVariables(
-			deployment.projectId,
-		);
-		const enrichedEnvVars = await enrichWithPloyUrls(
-			environmentVariables,
-			deployment.projectId,
-			deployment.id,
-			customDomainRecord?.domain,
-		);
-		const databaseBindings = await getDatabaseBindings(project.id);
-		const queueBindings = await getQueueBindings(project.id);
-		const workflowBindings = await getWorkflowBindings(project.id);
-		const authBinding = await getAuthBinding(project.id);
-
 		return {
-			projectId: deployment.projectId,
+			project,
 			deploymentId: deployment.id,
-			projectKind: project.kind,
-			organizationId: project.organizationId,
-			environmentVariables: enrichedEnvVars,
-			databaseBindings:
-				databaseBindings.length > 0 ? databaseBindings : undefined,
-			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
-			workflowBindings:
-				workflowBindings.length > 0 ? workflowBindings : undefined,
-			authBinding: authBinding ?? undefined,
-			ai: project.ai || undefined,
+			customDomain: shaCustomDomain?.domain,
+			logContext: { via: "SHA URL" },
 		};
 	} else {
 		// exact format; production deployment - use latestDeploymentId
 		const project = await db.query.project.findFirst({
-			where: { deploymentUrl: url },
+			where: { deploymentUrl: { eq: url } },
 		});
 
 		if (!project) {
@@ -532,7 +573,7 @@ async function resolveDeploymentUncached(url: string): Promise<{
 		}
 
 		const deployment = await db.query.deployment.findFirst({
-			where: { id: project.latestDeploymentId },
+			where: { id: { eq: project.latestDeploymentId } },
 		});
 
 		if (!deployment) {
@@ -541,56 +582,24 @@ async function resolveDeploymentUncached(url: string): Promise<{
 			});
 		}
 
-		const customDomainRecord = await db.query.customDomain.findFirst({
+		const prodCustomDomain = await db.query.customDomain.findFirst({
 			where: {
-				projectId: project.id,
-				branch: deployment.branch,
+				projectId: { eq: project.id },
+				branch: { eq: deployment.branch },
 				verified: true,
 			},
 		});
 
-		const environmentVariables = await getEnvironmentVariables(project.id);
-		const enrichedEnvVars = await enrichWithPloyUrls(
-			environmentVariables,
-			project.id,
-			project.latestDeploymentId,
-			customDomainRecord?.domain,
-		);
-		const databaseBindings = await getDatabaseBindings(project.id);
-		const queueBindings = await getQueueBindings(project.id);
-		const workflowBindings = await getWorkflowBindings(project.id);
-		const authBinding = await getAuthBinding(project.id);
-
 		return {
-			projectId: project.id,
+			project,
 			deploymentId: project.latestDeploymentId,
-			projectKind: project.kind,
-			organizationId: project.organizationId,
-			environmentVariables: enrichedEnvVars,
-			databaseBindings:
-				databaseBindings.length > 0 ? databaseBindings : undefined,
-			queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
-			workflowBindings:
-				workflowBindings.length > 0 ? workflowBindings : undefined,
-			authBinding: authBinding ?? undefined,
-			ai: project.ai || undefined,
+			customDomain: prodCustomDomain?.domain,
+			logContext: { via: "production URL", hostname: url },
 		};
 	}
 }
 
-export async function resolveDeployment(url: string): Promise<{
-	projectId: string;
-	deploymentId: string;
-	projectKind: "static" | "dynamic";
-	organizationId: string;
-	customDomainId?: string;
-	environmentVariables?: Record<string, string>;
-	databaseBindings?: DatabaseBinding[];
-	queueBindings?: QueueBinding[];
-	workflowBindings?: WorkflowBinding[];
-	authBinding?: AuthBinding;
-	ai?: boolean;
-}> {
+export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 	try {
 		const _ = new URL("https://" + url);
 	} catch {
@@ -601,7 +610,12 @@ export async function resolveDeployment(url: string): Promise<{
 
 	// Disable caching in E2E tests to ensure fresh data
 	if (process.env.E2E_TEST === "true") {
-		return await resolveDeploymentUncached(url);
+		const target = await resolveDeploymentTargetUncached(url);
+		return await resolveProjectBindings(target.project, target.deploymentId, {
+			customDomainId: target.customDomainId,
+			customDomain: target.customDomain,
+			logContext: target.logContext,
+		});
 	}
 
 	// Cache durations are configurable via environment variables
@@ -611,13 +625,21 @@ export async function resolveDeployment(url: string): Promise<{
 	const staleSeconds = process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS
 		? Number(process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS)
 		: 20;
+	const target = await resolveDeploymentTargetUncached(url);
+	const cacheKey = `deployment-resolver:${url.toLowerCase()}:${target.deploymentId}`;
 
-	return await getSWRCache(
-		`deployment-resolver:${url.toLowerCase()}`,
-		() => resolveDeploymentUncached(url),
+	return await deploymentResolverCache.get(
+		cacheKey,
+		async () => {
+			return await resolveProjectBindings(target.project, target.deploymentId, {
+				customDomainId: target.customDomainId,
+				customDomain: target.customDomain,
+				logContext: target.logContext,
+			});
+		},
 		{
-			freshSeconds,
-			staleSeconds,
+			freshMs: freshSeconds * 1000,
+			staleMs: staleSeconds * 1000,
 		},
 	);
 }

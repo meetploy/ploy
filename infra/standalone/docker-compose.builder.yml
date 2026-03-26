@@ -1,0 +1,49 @@
+name: ploy-builder-standalone
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: ploy-builder-redis
+    restart: unless-stopped
+    networks:
+      - ploy-builder-network
+    volumes:
+      - ploy_builder_redis:/data
+
+  ploy-builder:
+    image: ghcr.io/meetploy/ploy-builder:latest
+    container_name: ploy-builder
+    restart: unless-stopped
+    env_file:
+      - ploy.env
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ""
+    depends_on:
+      - redis
+    networks:
+      - ploy-builder-network
+
+  watchtower:
+    image: containrrr/watchtower:latest
+    container_name: ploy-builder-watchtower
+    restart: unless-stopped
+    environment:
+      DOCKER_HOST: unix:///var/run/docker.sock
+      DOCKER_API_VERSION: "1.44"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: --interval 300 --cleanup ploy-builder
+    depends_on:
+      - ploy-builder
+    networks:
+      - ploy-builder-network
+
+networks:
+  ploy-builder-network:
+    driver: bridge
+
+volumes:
+  ploy_builder_redis:
+    driver: local

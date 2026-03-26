@@ -17,7 +17,7 @@ import type { ServerTypes } from "@/vars.js";
 
 const dbRoutes = new OpenAPIHono<ServerTypes>();
 
-const DB_SERVICE_URL = process.env.DB_SERVICE_URL || "http://localhost:4004";
+const DB_URL = process.env.DB_URL ?? "http://localhost:4004";
 
 // Helper to verify user has access to project and get binding info
 async function verifyBindingAccess(
@@ -34,7 +34,15 @@ async function verifyBindingAccess(
 		},
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 
 	const project = await db.query.project.findFirst({
 		where: {
@@ -88,7 +96,15 @@ async function verifyBindingAccessWithOrg(
 		},
 	});
 
-	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+	const orgIds = userOrgs
+		.filter(
+			(
+				uo,
+			): uo is typeof uo & {
+				organization: NonNullable<typeof uo.organization>;
+			} => uo.organization !== null,
+		)
+		.map((uo) => uo.organization.id);
 
 	const project = await db.query.project.findFirst({
 		where: {
@@ -126,7 +142,7 @@ async function verifyBindingAccessWithOrg(
 		databaseId: binding.databaseId,
 		projectId: project.id,
 		organizationId: project.organizationId,
-		organizationPlan: project.organization?.plan || OrganizationPlan.FREE,
+		organizationPlan: project.organization?.plan ?? OrganizationPlan.FREE,
 	};
 }
 
@@ -146,7 +162,7 @@ interface TableSchema {
 // Fetch database schema (tables and columns)
 async function fetchDatabaseSchema(databaseId: string): Promise<TableSchema[]> {
 	// Get all tables
-	const tablesResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+	const tablesResponse = await httpClient(`${DB_URL}/`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
 		body: JSON.stringify({
@@ -156,7 +172,10 @@ async function fetchDatabaseSchema(databaseId: string): Promise<TableSchema[]> {
 				"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
 		}),
 	});
-	const tablesResult = await tablesResponse.json();
+	const tablesResult = (await tablesResponse.json()) as {
+		success: boolean;
+		results: { name: string }[];
+	};
 
 	if (!tablesResult.success) {
 		return [];
@@ -164,9 +183,9 @@ async function fetchDatabaseSchema(databaseId: string): Promise<TableSchema[]> {
 
 	const schemas: TableSchema[] = [];
 
-	for (const table of tablesResult.results as { name: string }[]) {
+	for (const table of tablesResult.results) {
 		// Get column info for each table using PRAGMA
-		const columnsResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const columnsResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({
@@ -175,21 +194,17 @@ async function fetchDatabaseSchema(databaseId: string): Promise<TableSchema[]> {
 				query: `PRAGMA table_info("${table.name}")`,
 			}),
 		});
-		const columnsResult = await columnsResponse.json();
+		const columnsResult = (await columnsResponse.json()) as {
+			success: boolean;
+			results: { name: string; type: string; notnull: number; pk: number }[];
+		};
 
 		if (columnsResult.success) {
 			schemas.push({
 				name: table.name,
-				columns: (
-					columnsResult.results as {
-						name: string;
-						type: string;
-						notnull: number;
-						pk: number;
-					}[]
-				).map((col) => ({
+				columns: columnsResult.results.map((col) => ({
 					name: col.name,
-					type: col.type || "TEXT",
+					type: col.type ?? "TEXT",
 					notNull: col.notnull === 1,
 					primaryKey: col.pk === 1,
 				})),
@@ -362,7 +377,7 @@ dbRoutes.openapi(executeQueryRoute, async (c) => {
 	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
 
 	try {
-		const response = await httpClient(`${DB_SERVICE_URL}/`, {
+		const response = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -428,7 +443,7 @@ dbRoutes.openapi(getTablesRoute, async (c) => {
 	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
 
 	try {
-		const response = await httpClient(`${DB_SERVICE_URL}/`, {
+		const response = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -445,7 +460,7 @@ dbRoutes.openapi(getTablesRoute, async (c) => {
 
 		if (!result.success) {
 			throw new HTTPException(500, {
-				message: result.error || "Failed to fetch tables",
+				message: result.error ?? "Failed to fetch tables",
 			});
 		}
 
@@ -513,14 +528,14 @@ dbRoutes.openapi(getTableDataRoute, async (c) => {
 		});
 	}
 
-	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 500);
-	const offset = Math.max(0, parseInt(offsetStr || "0", 10));
+	const limit = Math.min(Math.max(1, parseInt(limitStr ?? "50", 10)), 500);
+	const offset = Math.max(0, parseInt(offsetStr ?? "0", 10));
 
 	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
 
 	try {
 		// Verify table exists
-		const tablesResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const tablesResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -542,7 +557,7 @@ dbRoutes.openapi(getTableDataRoute, async (c) => {
 		}
 
 		// Get total count
-		const countResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const countResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -555,10 +570,12 @@ dbRoutes.openapi(getTableDataRoute, async (c) => {
 		});
 
 		const countResult = await countResponse.json();
-		const total = countResult.success ? countResult.results[0]?.total || 0 : 0;
+		const total = countResult.success
+			? (countResult.results[0]?.total ?? 0)
+			: 0;
 
 		// Get paginated data
-		const dataResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const dataResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -575,7 +592,7 @@ dbRoutes.openapi(getTableDataRoute, async (c) => {
 
 		if (!dataResult.success) {
 			throw new HTTPException(500, {
-				message: dataResult.error || "Failed to fetch table data",
+				message: dataResult.error ?? "Failed to fetch table data",
 			});
 		}
 
@@ -663,8 +680,8 @@ dbRoutes.openapi(getSchemaRoute, async (c) => {
 
 // AI SQL Query Generation
 const LLM_GATEWAY_BASE_URL =
-	process.env.LLM_GATEWAY_BASE_URL || "https://api.llmgateway.io";
-const LLM_DEFAULT_MODEL = process.env.LLM_DEFAULT_MODEL || "gpt-5.2";
+	process.env.LLM_GATEWAY_BASE_URL ?? "https://api.llmgateway.io";
+const LLM_DEFAULT_MODEL = process.env.LLM_DEFAULT_MODEL ?? "gpt-5.2";
 
 const generateQueryRoute = createRoute({
 	method: "post",
@@ -847,7 +864,7 @@ dbRoutes.openapi(generateQueryRoute, async (c) => {
 				projectId,
 				userId: user.id,
 				kind: InternalUsageKind.AI_SQL,
-				model: responseData?.model || LLM_DEFAULT_MODEL,
+				model: responseData?.model ?? LLM_DEFAULT_MODEL,
 				inputTokens: responseData?.usage?.prompt_tokens,
 				outputTokens: responseData?.usage?.completion_tokens,
 				price: aiCost !== undefined && aiCost !== null ? String(aiCost) : null,
@@ -865,7 +882,7 @@ dbRoutes.openapi(generateQueryRoute, async (c) => {
 		}
 
 		// Extract and parse the generated SQL
-		const generatedContent = responseData.choices?.[0]?.message?.content || "";
+		const generatedContent = responseData.choices?.[0]?.message?.content ?? "";
 		const { query, explanation } = parseSqlResponse(generatedContent);
 
 		return c.json({ query, explanation: explanation ?? null }, 200);
@@ -962,8 +979,8 @@ dbRoutes.openapi(listBindingsRoute, async (c) => {
 			id: b.id,
 			bindingName: b.bindingName,
 			databaseId: b.databaseId,
-			databaseName: b.database?.name || "unknown",
-			region: b.database?.region || "us-central1",
+			databaseName: b.database?.name ?? "unknown",
+			region: b.database?.region ?? "us-central1",
 		})),
 	});
 });
@@ -1089,7 +1106,7 @@ dbRoutes.openapi(executeOrgQueryRoute, async (c) => {
 	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
 
 	try {
-		const response = await httpClient(`${DB_SERVICE_URL}/`, {
+		const response = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -1156,7 +1173,7 @@ dbRoutes.openapi(getOrgTablesRoute, async (c) => {
 	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
 
 	try {
-		const response = await httpClient(`${DB_SERVICE_URL}/`, {
+		const response = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -1173,7 +1190,7 @@ dbRoutes.openapi(getOrgTablesRoute, async (c) => {
 
 		if (!result.success) {
 			throw new HTTPException(500, {
-				message: result.error || "Failed to fetch tables",
+				message: result.error ?? "Failed to fetch tables",
 			});
 		}
 
@@ -1301,14 +1318,14 @@ dbRoutes.openapi(getOrgTableDataRoute, async (c) => {
 		});
 	}
 
-	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 500);
-	const offset = Math.max(0, parseInt(offsetStr || "0", 10));
+	const limit = Math.min(Math.max(1, parseInt(limitStr ?? "50", 10)), 500);
+	const offset = Math.max(0, parseInt(offsetStr ?? "0", 10));
 
 	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
 
 	try {
 		// Verify table exists
-		const tablesResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const tablesResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -1330,7 +1347,7 @@ dbRoutes.openapi(getOrgTableDataRoute, async (c) => {
 		}
 
 		// Get total count
-		const countResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const countResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -1343,10 +1360,12 @@ dbRoutes.openapi(getOrgTableDataRoute, async (c) => {
 		});
 
 		const countResult = await countResponse.json();
-		const total = countResult.success ? countResult.results[0]?.total || 0 : 0;
+		const total = countResult.success
+			? (countResult.results[0]?.total ?? 0)
+			: 0;
 
 		// Get paginated data
-		const dataResponse = await httpClient(`${DB_SERVICE_URL}/`, {
+		const dataResponse = await httpClient(`${DB_URL}/`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
@@ -1363,7 +1382,7 @@ dbRoutes.openapi(getOrgTableDataRoute, async (c) => {
 
 		if (!dataResult.success) {
 			throw new HTTPException(500, {
-				message: dataResult.error || "Failed to fetch table data",
+				message: dataResult.error ?? "Failed to fetch table data",
 			});
 		}
 
@@ -1553,7 +1572,7 @@ dbRoutes.openapi(generateOrgQueryRoute, async (c) => {
 				projectId: null,
 				userId: user.id,
 				kind: InternalUsageKind.AI_SQL,
-				model: responseData?.model || LLM_DEFAULT_MODEL,
+				model: responseData?.model ?? LLM_DEFAULT_MODEL,
 				inputTokens: responseData?.usage?.prompt_tokens,
 				outputTokens: responseData?.usage?.completion_tokens,
 				price: aiCost !== undefined && aiCost !== null ? String(aiCost) : null,
@@ -1570,7 +1589,7 @@ dbRoutes.openapi(generateOrgQueryRoute, async (c) => {
 		}
 
 		// Extract and parse the generated SQL
-		const generatedContent = responseData.choices?.[0]?.message?.content || "";
+		const generatedContent = responseData.choices?.[0]?.message?.content ?? "";
 		const { query, explanation } = parseSqlResponse(generatedContent);
 
 		return c.json({ query, explanation: explanation ?? null }, 200);
@@ -1682,7 +1701,7 @@ dbRoutes.openapi(getInsightsRoute, async (c) => {
 		);
 	}
 
-	const limit = Math.min(Math.max(1, parseInt(limitStr || "50", 10)), 100);
+	const limit = Math.min(Math.max(1, parseInt(limitStr ?? "50", 10)), 100);
 
 	// Calculate the time cutoff based on timeRange
 	const now = new Date();

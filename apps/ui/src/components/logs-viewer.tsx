@@ -6,6 +6,7 @@ export {
 	httpMethodField,
 	buildCommandField,
 	requestUrlField,
+	makeTraceIdField,
 	type LogsViewerProps,
 	type LogEntry,
 	type LogLevel,

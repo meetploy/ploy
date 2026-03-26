@@ -15,6 +15,24 @@ export interface WorkflowBinding {
 	workflowName: string;
 }
 
+export interface StateBinding {
+	bindingName: string;
+	stateId: string;
+	stateName: string;
+}
+
+export interface FsBinding {
+	bindingName: string;
+	fsId: string;
+	fsName: string;
+}
+
+export interface TimerBinding {
+	bindingName: string;
+	timerId: string;
+	timerName: string;
+}
+
 export interface AuthBinding {
 	bindingName: string;
 	databaseId: string;
@@ -29,9 +47,63 @@ export interface ResolvedDeployment {
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
+	stateBindings?: StateBinding[];
 	workflowBindings?: WorkflowBinding[];
+	fsBindings?: FsBinding[];
+	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
+	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
+}
+
+// Timeout for internal deployment resolution calls (ms)
+const RESOLVE_DEPLOYMENT_TIMEOUT_MS = 5_000;
+
+function getErrorDetail(error: unknown): string | undefined {
+	if (error instanceof Error) {
+		return error.message;
+	}
+
+	if (
+		typeof error === "string" ||
+		typeof error === "number" ||
+		typeof error === "boolean" ||
+		typeof error === "bigint"
+	) {
+		return String(error);
+	}
+
+	return undefined;
+}
+
+function createServiceUnavailableError(
+	serviceName: string,
+	error?: unknown,
+): Error & { status: number; serviceName: string } {
+	const detail = getErrorDetail(error);
+	const serviceError = new Error(
+		detail
+			? `${serviceName} service is temporarily unavailable: ${detail}`
+			: `${serviceName} service is temporarily unavailable`,
+		{ cause: error },
+	) as Error & { status: number; serviceName: string };
+	serviceError.name = "PloyServiceUnavailableError";
+	serviceError.status = 503;
+	serviceError.serviceName = serviceName;
+	return serviceError;
+}
+
+function createResolveDeploymentError(
+	hostname: string,
+	internalUrl: string,
+	timeoutMs: number,
+	error: unknown,
+): Error {
+	const detail = getErrorDetail(error) ?? "Unknown error";
+	return new Error(
+		`Failed to resolve deployment for hostname ${hostname} via ${internalUrl} within ${String(timeoutMs)}ms: ${detail}`,
+		{ cause: error },
+	);
 }
 
 export async function resolveDeployment(
@@ -41,9 +113,24 @@ export async function resolveDeployment(
 	},
 ): Promise<ResolvedDeployment | null> {
 	// Send the full hostname to support both platform domains and custom domains
-	const resolveResponse = await ployInternalService.fetch(
-		`http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}`,
-	);
+	const internalUrl = `http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}`;
+	let resolveResponse: Response;
+	try {
+		resolveResponse = await ployInternalService.fetch(internalUrl, {
+			signal: AbortSignal.timeout(RESOLVE_DEPLOYMENT_TIMEOUT_MS),
+		});
+	} catch (error) {
+		throw createResolveDeploymentError(
+			hostname,
+			internalUrl,
+			RESOLVE_DEPLOYMENT_TIMEOUT_MS,
+			error,
+		);
+	}
+
+	if (resolveResponse.status === 503) {
+		throw createServiceUnavailableError("internal");
+	}
 
 	if (!resolveResponse.ok) {
 		// eslint-disable-next-line no-console
@@ -51,6 +138,6 @@ export async function resolveDeployment(
 		return null;
 	}
 
-	const resp = await resolveResponse.json();
+	const resp: unknown = await resolveResponse.json();
 	return resp as ResolvedDeployment;
 }

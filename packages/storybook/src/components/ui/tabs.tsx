@@ -3,8 +3,9 @@
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import * as React from "react";
 
-import { TabButton } from "./button";
 import { cn } from "@/lib/utils";
+
+import { TabButton } from "./button";
 
 function Tabs({
 	className,

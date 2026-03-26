@@ -173,7 +173,7 @@ export default defineCloudflareConfig({});
 			);
 		}
 	} catch {
-		packagesToAdd.push("wrangler@4.59.2");
+		packagesToAdd.push("wrangler@4.77.0");
 	}
 
 	if (packagesToAdd.length > 0) {
@@ -209,6 +209,8 @@ export default defineCloudflareConfig({});
 			cwd: projectDir,
 			deploymentId,
 			command: addCommand,
+			// Use NODE_ENV=development to ensure devDependencies are not pruned
+			env: { NODE_ENV: "development" },
 		});
 
 		if (addResult.exitCode !== 0) {
@@ -270,7 +272,7 @@ export async function buildNextJsProject(
 		const customBuildResult = await execStream(customBuildCommand, {
 			cwd: buildCommandDir,
 			env: {
-				...(environmentVariables || {}),
+				...(environmentVariables ?? {}),
 				NODE_ENV: "production",
 			},
 			deploymentId,
@@ -278,7 +280,9 @@ export async function buildNextJsProject(
 		});
 
 		if (customBuildResult.exitCode !== 0) {
-			throw new Error(`Custom build failed: ${customBuildResult.stderr}`);
+			throw new Error(
+				`Custom build failed: ${String(customBuildResult.stderr)}`,
+			);
 		}
 
 		const customBuildDuration = Date.now() - customBuildStartTime;
@@ -288,7 +292,7 @@ export async function buildNextJsProject(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`Custom build completed in ${customBuildDuration}ms`,
+				`Custom build completed in ${String(customBuildDuration)}ms`,
 				customBuildCommand,
 			);
 		}
@@ -302,14 +306,14 @@ export async function buildNextJsProject(
 		});
 
 		if (duResult.exitCode === 0) {
-			const sizeOutput = duResult.stdout.trim();
+			const sizeOutput = String(duResult.stdout).trim();
 			logger.info(".next directory size", { size: sizeOutput });
 
 			if (deploymentId) {
 				await addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
-					`.next directory size: ${sizeOutput}`,
+					`.next directory size: ${String(sizeOutput)}`,
 					duCommand,
 				);
 			}
@@ -339,7 +343,7 @@ export async function buildNextJsProject(
 	const buildResult = await execStream(buildCommand, {
 		cwd: workingDir,
 		env: {
-			...(environmentVariables || {}),
+			...(environmentVariables ?? {}),
 			NODE_ENV: "production",
 		},
 		deploymentId,
@@ -347,7 +351,7 @@ export async function buildNextJsProject(
 	});
 
 	if (buildResult.exitCode !== 0) {
-		throw new Error(`Build failed: ${buildResult.stderr}`);
+		throw new Error(`Build failed: ${String(buildResult.stderr)}`);
 	}
 
 	const buildDuration = Date.now() - buildStartTime;
@@ -357,7 +361,7 @@ export async function buildNextJsProject(
 		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
-			`Build completed in ${buildDuration}ms`,
+			`Build completed in ${String(buildDuration)}ms`,
 			buildCommand,
 		);
 	}
@@ -383,7 +387,7 @@ export async function buildNextJsProject(
 	const wranglerBuildResult = await execStream(wranglerBuildCommand, {
 		cwd: workingDir,
 		env: {
-			...(environmentVariables || {}),
+			...(environmentVariables ?? {}),
 			NODE_ENV: "production",
 		},
 		deploymentId,
@@ -391,7 +395,9 @@ export async function buildNextJsProject(
 	});
 
 	if (wranglerBuildResult.exitCode !== 0) {
-		throw new Error(`Wrangler build failed: ${wranglerBuildResult.stderr}`);
+		throw new Error(
+			`Wrangler build failed: ${String(wranglerBuildResult.stderr)}`,
+		);
 	}
 
 	const wranglerBuildDuration = Date.now() - wranglerBuildStartTime;
@@ -401,27 +407,32 @@ export async function buildNextJsProject(
 		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
-			`Wrangler build completed in ${wranglerBuildDuration}ms`,
+			`Wrangler build completed in ${String(wranglerBuildDuration)}ms`,
 			wranglerBuildCommand,
 		);
 	}
 
 	const outputDir = join(workingDir, "dist");
 
-	// Copy WASM files from .open-next to dist
-	// Wrangler doesn't automatically copy WASM files when bundling
+	// Copy WASM and binary module files from .open-next to dist
+	// Wrangler doesn't automatically copy these files when bundling.
+	// This includes .wasm files (e.g. resvg.wasm, yoga.wasm from @vercel/og)
+	// and .bin files (e.g. .ttf.bin font files used by @vercel/og's getFallbackFont)
 	const openNextDir = join(workingDir, ".open-next");
 	try {
-		const copyWasmFiles = async (sourceDir: string, targetDir: string) => {
+		const copyBinaryModules = async (sourceDir: string, targetDir: string) => {
 			const entries = await readdir(sourceDir, { withFileTypes: true });
 			for (const entry of entries) {
 				const sourcePath = join(sourceDir, entry.name);
 				if (entry.isDirectory()) {
-					await copyWasmFiles(sourcePath, targetDir);
-				} else if (entry.isFile() && entry.name.endsWith(".wasm")) {
+					await copyBinaryModules(sourcePath, targetDir);
+				} else if (
+					entry.isFile() &&
+					(entry.name.endsWith(".wasm") || entry.name.endsWith(".bin"))
+				) {
 					const targetPath = join(targetDir, entry.name);
 					await copyFile(sourcePath, targetPath);
-					logger.info("Copied WASM file", {
+					logger.info("Copied binary module file", {
 						from: sourcePath,
 						to: targetPath,
 					});
@@ -429,16 +440,16 @@ export async function buildNextJsProject(
 						await addLogEntry(
 							deploymentId,
 							BuildLogLevel.INFO,
-							`Copied WASM file: ${entry.name}`,
+							`Copied binary module: ${entry.name}`,
 						);
 					}
 				}
 			}
 		};
 
-		await copyWasmFiles(openNextDir, outputDir);
+		await copyBinaryModules(openNextDir, outputDir);
 	} catch (error) {
-		logger.warn("Failed to copy WASM files", {
+		logger.warn("Failed to copy binary module files", {
 			error: error instanceof Error ? error.message : String(error),
 		});
 	}
@@ -452,14 +463,14 @@ export async function buildNextJsProject(
 	});
 
 	if (distDuResult.exitCode === 0) {
-		const distSizeOutput = distDuResult.stdout.trim();
+		const distSizeOutput = String(distDuResult.stdout).trim();
 		logger.info("dist directory size", { size: distSizeOutput });
 
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`dist directory size: ${distSizeOutput}`,
+				`dist directory size: ${String(distSizeOutput)}`,
 				distDuCommand,
 			);
 		}
@@ -478,7 +489,7 @@ export async function buildNextJsProject(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
+				`dist directory contains ${String(distContents.length)} items: ${distContents.join(", ")}`,
 			);
 		}
 
@@ -497,7 +508,7 @@ export async function buildNextJsProject(
 				await addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
-					`dist/assets directory contains ${assetsContents.length} items`,
+					`dist/assets directory contains ${String(assetsContents.length)} items`,
 				);
 			}
 		} catch {
@@ -516,7 +527,7 @@ export async function buildNextJsProject(
 			error instanceof Error ? error : new Error(String(error)),
 		);
 		throw new Error(
-			`dist output directory not found at ${outputDir}: ${error}`,
+			`dist output directory not found at ${outputDir}: ${String(error)}`,
 		);
 	}
 
@@ -558,7 +569,7 @@ export async function buildNextJsProject(
 			const handlersResult = await execStream(esbuildCommand, {
 				cwd: workingDir,
 				env: {
-					...(environmentVariables || {}),
+					...(environmentVariables ?? {}),
 					NODE_ENV: "production",
 				},
 				deploymentId,
@@ -573,7 +584,7 @@ export async function buildNextJsProject(
 					await addLogEntry(
 						deploymentId,
 						BuildLogLevel.WARNING,
-						`Failed to bundle Ploy handlers: ${handlersResult.stderr}`,
+						`Failed to bundle Ploy handlers: ${String(handlersResult.stderr)}`,
 					);
 				}
 			} else {
@@ -587,7 +598,7 @@ export async function buildNextJsProject(
 					await addLogEntry(
 						deploymentId,
 						BuildLogLevel.INFO,
-						`Ploy handlers bundled in ${handlersDuration}ms`,
+						`Ploy handlers bundled in ${String(handlersDuration)}ms`,
 					);
 				}
 			}

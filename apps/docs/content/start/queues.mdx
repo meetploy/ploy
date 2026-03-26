@@ -38,9 +38,8 @@ Use `.queue()` to define a type-safe message handler:
 
 ```typescript title="src/index.ts"
 import { ploy, z } from "@meetploy/start";
-import type { Env } from "./env.js";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.queue(
 		"TASKS",
 		{
@@ -185,7 +184,7 @@ Send messages to queues via the binding in your HTTP routes:
 Handle multiple queues by calling `.queue()` multiple times:
 
 ```typescript
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.queue(
 		"EMAILS",
 		{
@@ -225,7 +224,7 @@ Access state from `.state()` calls in queue handlers:
 ```typescript
 import { withDrizzle } from "@meetploy/start";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.state(withDrizzle("DB", schema))
 
 	.queue(
@@ -256,10 +255,9 @@ const worker = ploy<Env>()
 ```typescript
 import { ploy, withDrizzle, z } from "@meetploy/start";
 import { eq } from "drizzle-orm";
-import type { Env } from "./env.js";
 import * as schema from "./schema.js";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.state(withDrizzle("DB", schema))
 
 	// Send message endpoint

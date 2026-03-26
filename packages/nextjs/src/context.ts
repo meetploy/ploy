@@ -26,11 +26,11 @@ const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
  * @example
  * ```typescript
  * // env.d.ts
- * import type { D1Database } from "@meetploy/types";
+ * import type { Database } from "@meetploy/types";
  *
  * declare module "@meetploy/nextjs" {
  *   interface PloyEnv {
- *     DB: D1Database;
+ *     DB: Database;
  *   }
  * }
  * ```
@@ -59,9 +59,9 @@ export function getPloyContext(
 	options?: GetPloyContextOptions,
 ): PloyContext | Promise<PloyContext> {
 	// Try AsyncLocalStorage first (production runtime)
-	const alsContext = (globalThis as unknown as Record<symbol, PloyContext>)[
-		PLOY_CONTEXT_SYMBOL
-	];
+	const alsContext = (
+		globalThis as unknown as Record<symbol, PloyContext | undefined>
+	)[PLOY_CONTEXT_SYMBOL];
 	if (alsContext) {
 		return options?.async ? Promise.resolve(alsContext) : alsContext;
 	}

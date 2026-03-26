@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # AI Integration
 
-Ploy provides built-in AI integration for workers, allowing you to easily build AI-powered applications using OpenAI-compatible APIs.
+Ploy provides built-in AI integration for workers, allowing you to build AI-powered applications with `env.AI.run()` and with direct OpenAI-compatible SDK calls when needed.
 
 ## Enabling AI
 
@@ -19,10 +19,25 @@ kind: dynamic
 ai: true
 ```
 
-This injects two environment variables into your worker:
+This injects an `env.AI` binding plus the raw escape-hatch environment variables:
 
-- `AI_URL` - Base URL for AI API requests
-- `AI_TOKEN` - Authentication token (automatically managed per deployment)
+- `AI` - AI binding with `env.AI.run(model, inputs, options?)`
+- `PLOY_AI_URL` - OpenAI-compatible base URL for direct SDK or HTTP requests
+- `PLOY_AI_TOKEN` - Authentication token (automatically managed per deployment)
+
+## Local Development
+
+When you run `ploy dev`, remote AI bindings are attributed to an organization-scoped local development AI sandbox in Ploy.
+
+- If your checkout matches a deployed project, Ploy uses that project to choose the organization, then routes local AI usage through the organization's sandbox.
+- If your checkout does not match a deployed project and you belong to multiple organizations, set `PLOY_DEV_AI_PROJECT_ID` to any project in the target organization to choose the correct sandbox.
+- For full manual control, set both `PLOY_DEV_AI_URL` and `PLOY_DEV_AI_TOKEN`.
+
+Example:
+
+```bash
+PLOY_DEV_AI_PROJECT_ID=proj_123 pnpm exec ploy dev
+```
 
 ## Basic AI Example
 
@@ -30,8 +45,9 @@ Here's a simple worker that calls an AI model:
 
 ```typescript title="src/index.ts"
 interface Env {
-	AI_URL: string;
-	AI_TOKEN: string;
+	AI: Ai;
+	PLOY_AI_URL: string;
+	PLOY_AI_TOKEN: string;
 }
 
 export default {
@@ -50,22 +66,9 @@ export default {
 				const model = url.searchParams.get("model") || "glm-4.6v-flash";
 				const prompt = url.searchParams.get("prompt") || "just reply 'OK'";
 
-				// Call AI API
-				const response = await fetch(`${env.AI_URL}/chat/completions`, {
-					method: "POST",
-					headers: {
-						"Content-Type": "application/json",
-						Authorization: `Bearer ${env.AI_TOKEN}`,
-					},
-					body: JSON.stringify({
-						model: model,
-						messages: [{ role: "user", content: prompt }],
-					}),
-				});
-
-				const data = await response.json();
+				const data = await env.AI.run(model, { prompt });
 				return new Response(JSON.stringify(data), {
-					status: response.status,
+					status: 200,
 					headers: { "Content-Type": "application/json" },
 				});
 			} catch (error) {
@@ -98,6 +101,24 @@ curl "https://your-deployment.ploy.app/ai?prompt=What is TypeScript?"
 # Different model
 curl "https://your-deployment.ploy.app/ai?model=gpt-4&prompt=Hello"
 ```
+
+## `env.AI.run()`
+
+Ploy exposes `env.AI.run(model, inputs, options?)`:
+
+```typescript
+const response = await env.AI.run("auto", {
+	prompt: "Hello, World",
+});
+```
+
+`env.AI.run()` is the primary worker API. The raw `PLOY_AI_URL` and `PLOY_AI_TOKEN` variables remain available when you want to call the OpenAI-compatible gateway directly with your own client.
+
+## Examples
+
+- `examples/ai-simple` uses `env.AI.run()` for the basic request path.
+- `examples/ai-streaming` uses `env.AI.run()` with `stream: true` and returns SSE.
+- `examples/ai-openai` uses the OpenAI SDK with `PLOY_AI_URL` and `PLOY_AI_TOKEN`.
 
 ## OpenAI-Compatible API
 
@@ -171,19 +192,9 @@ export default {
 				...messages,
 			];
 
-			const response = await fetch(`${env.AI_URL}/chat/completions`, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					Authorization: `Bearer ${env.AI_TOKEN}`,
-				},
-				body: JSON.stringify({
-					model,
-					messages: fullMessages,
-				}),
+			const data = await env.AI.run(model, {
+				messages: fullMessages,
 			});
-
-			const data = await response.json();
 			return new Response(JSON.stringify(data), {
 				headers: { "Content-Type": "application/json" },
 			});
@@ -200,6 +211,41 @@ export default {
 		}
 	},
 };
+```
+
+## Direct SDK Usage
+
+If you need a library that expects an OpenAI-compatible `baseURL` and `apiKey`, use the injected raw variables:
+
+```typescript
+import OpenAI from "openai";
+
+const client = new OpenAI({
+	apiKey: env.PLOY_AI_TOKEN,
+	baseURL: env.PLOY_AI_URL,
+});
+
+const response = await client.chat.completions.create({
+	model: "auto",
+	messages: [{ role: "user", content: "Hello" }],
+});
+```
+
+## Streaming
+
+`env.AI.run()` also supports streaming:
+
+```typescript
+const stream = await env.AI.run("auto", {
+	prompt: "Write one short sentence.",
+	stream: true,
+});
+
+return new Response(stream, {
+	headers: {
+		"Content-Type": "text/event-stream; charset=utf-8",
+	},
+});
 ```
 
 ### Usage
@@ -243,8 +289,8 @@ import { createAgent, tool } from "langchain";
 import * as z from "zod";
 
 interface Env {
-	AI_URL: string;
-	AI_TOKEN: string;
+	PLOY_AI_URL: string;
+	PLOY_AI_TOKEN: string;
 }
 
 // Define a tool for getting weather information
@@ -271,9 +317,9 @@ export default {
 				// Initialize OpenAI-compatible model
 				const model = new ChatOpenAI({
 					model: "glm-4.6v-flash",
-					apiKey: env.AI_TOKEN,
+					apiKey: env.PLOY_AI_TOKEN,
 					configuration: {
-						baseURL: env.AI_URL,
+						baseURL: env.PLOY_AI_URL,
 					},
 				});
 
@@ -369,11 +415,11 @@ export default {
 
 		const { text } = await request.json();
 
-		const response = await fetch(`${env.AI_URL}/chat/completions`, {
+		const response = await fetch(`${env.PLOY_AI_URL}/chat/completions`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
-				Authorization: `Bearer ${env.AI_TOKEN}`,
+				Authorization: `Bearer ${env.PLOY_AI_TOKEN}`,
 			},
 			body: JSON.stringify({
 				model: "glm-4.6v-flash",

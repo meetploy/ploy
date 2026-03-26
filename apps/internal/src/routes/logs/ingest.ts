@@ -5,12 +5,11 @@ import { z } from "zod";
 import { resolveDeployment } from "@/services/deployment-resolver.js";
 
 import { publishLiveLogEntry } from "@meetploy/cache";
-import { LiveLogLevel, shortid } from "@meetploy/db";
+import { LiveLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { formatToUnifiedLog } from "@meetploy/shared";
 
 import type { QueuedLiveLogEntry } from "@meetploy/cache";
-import type { TraceEvent } from "@meetploy/shared";
 
 export const logsRoutes = new OpenAPIHono();
 
@@ -18,8 +17,11 @@ const traceEventSchema = z.object({
 	logs: z
 		.array(
 			z.object({
+				id: z.string(),
+				createdAt: z.string(),
 				level: z.string(),
 				message: z.array(z.unknown()),
+				metadata: z.record(z.string(), z.unknown()).optional(),
 				timestamp: z.number(),
 			}),
 		)
@@ -74,6 +76,14 @@ const ingestRoute = createRoute({
 					schema: z.object({
 						url: z.string(),
 						traceId: z.string().optional(),
+						workflow: z
+							.object({
+								workflowId: z.string().optional(),
+								workflowExecutionId: z.string().optional(),
+								workflowName: z.string().optional(),
+							})
+							.nullable()
+							.optional(),
 						event: traceEventSchema,
 					}),
 				},
@@ -94,58 +104,125 @@ const ingestRoute = createRoute({
 	},
 });
 
+interface IngestLog {
+	id: string;
+	createdAt: string;
+	level: string;
+	message: unknown[];
+	metadata?: Record<string, unknown>;
+	timestamp: number;
+}
+
+interface IngestEvent {
+	logs?: IngestLog[];
+	event?: {
+		request?: {
+			headers?: Record<string, string>;
+		};
+	};
+}
+
+interface IngestWorkflowContext {
+	workflowId?: string;
+	workflowExecutionId?: string;
+	workflowName?: string;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null;
+}
+
+function mergeLogMetadata(
+	baseMetadata: Record<string, unknown> | null,
+	logMetadata?: Record<string, unknown>,
+): Record<string, unknown> | null {
+	if (!baseMetadata && !logMetadata) {
+		return null;
+	}
+
+	const combinedMetadata = {
+		...(baseMetadata ?? {}),
+		...(logMetadata ?? {}),
+	};
+
+	if (
+		isObjectRecord(baseMetadata?.workflow) &&
+		isObjectRecord(logMetadata?.workflow)
+	) {
+		combinedMetadata.workflow = {
+			...baseMetadata.workflow,
+			...logMetadata.workflow,
+		};
+	}
+
+	return Object.keys(combinedMetadata).length > 0 ? combinedMetadata : null;
+}
+
 logsRoutes.openapi(ingestRoute, async (c) => {
-	const { url, traceId, event } = c.req.valid("json") as {
+	const { url, traceId, workflow, event } = c.req.valid("json") as {
 		url: string;
 		traceId?: string;
-		event: TraceEvent;
+		workflow?: IngestWorkflowContext | null;
+		event: IngestEvent;
 	};
 
 	try {
 		// Resolve deployment from URL
 		const host = new URL(url).hostname;
-		const { deploymentId } = await resolveDeployment(host);
+		const typedResolveDeployment = resolveDeployment as (
+			url: string,
+		) => Promise<{ deploymentId: string }>;
+		const { deploymentId } = await typedResolveDeployment(host);
 
 		// Extract user-agent from request headers
-		const userAgent = event.event?.request?.headers?.["user-agent"];
-		const metadata = userAgent
-			? { headers: { "user-agent": userAgent } }
-			: null;
+		const userAgent =
+			event.event?.request?.headers?.["user-agent"] ??
+			event.event?.request?.headers?.["User-Agent"];
+		const metadata =
+			userAgent || workflow
+				? {
+						...(userAgent ? { headers: { "user-agent": userAgent } } : {}),
+						...(workflow ? { workflow } : {}),
+					}
+				: null;
 
 		// Publish logs to Redis stream for async processing
-		if (event.logs && Array.isArray(event.logs) && event.logs.length > 0) {
+		if (event.logs && event.logs.length > 0) {
 			const levelMap: Record<string, LiveLogLevel> = {
 				log: LiveLogLevel.LOG,
 				warn: LiveLogLevel.WARN,
 				error: LiveLogLevel.ERROR,
 				info: LiveLogLevel.INFO,
 				debug: LiveLogLevel.DEBUG,
+				trace: LiveLogLevel.TRACE,
 			};
 
 			// Publish each log entry to Redis stream (fire-and-forget)
+			// Use pre-generated id and createdAt from handler to ensure accurate timing
 			for (const log of event.logs) {
+				const combinedMetadata = mergeLogMetadata(metadata, log.metadata);
 				const entry: QueuedLiveLogEntry = {
-					id: shortid(),
-					createdAt: new Date().toISOString(),
+					id: log.id,
+					createdAt: log.createdAt,
 					deploymentId,
 					requestUrl: url,
-					level: levelMap[log.level] || LiveLogLevel.LOG,
+					level: levelMap[log.level] ?? LiveLogLevel.LOG,
 					message: formatToUnifiedLog(log.message),
-					metadata,
+					metadata: combinedMetadata,
 					timestamp: log.timestamp
 						? new Date(log.timestamp).toISOString()
-						: new Date().toISOString(),
+						: log.createdAt,
 					traceId,
 				};
 				// Fire-and-forget: don't await to avoid blocking the response
-				publishLiveLogEntry(entry);
+				void publishLiveLogEntry(entry);
 			}
 		}
 
 		return c.json({ success: true });
 	} catch (error) {
 		if (error instanceof HTTPException) {
-			if (error.message?.includes("not found")) {
+			if (error.message.includes("not found")) {
 				logger.warn("Deployment not found during log ingestion", { url });
 				throw new HTTPException(404, {
 					message: "Deployment not found",

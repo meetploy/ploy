@@ -15,6 +15,7 @@ interface EnvironmentVariable {
 
 interface EnvironmentVariablesData {
 	variables: EnvironmentVariable[];
+	ployYamlEnv: Record<string, string> | null;
 }
 
 export const EnvironmentVariablesSettingsRsc = async ({
@@ -35,11 +36,13 @@ export const EnvironmentVariablesSettingsRsc = async ({
 	);
 
 	const variables = variablesData?.variables || [];
+	const ployYamlEnv = variablesData?.ployYamlEnv ?? null;
 
 	return (
 		<EnvironmentVariablesSettings
 			projectId={projectId}
 			initialVariables={variables}
+			ployYamlEnv={ployYamlEnv}
 		/>
 	);
 };

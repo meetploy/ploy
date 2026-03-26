@@ -39,8 +39,8 @@ class WorkerdLogger {
 	private levelValue: number;
 
 	public constructor(options: LoggerOptions = {}) {
-		this.name = options.name || "ploy";
-		this.level = options.level || this.getDefaultLevel();
+		this.name = options.name ?? "ploy";
+		this.level = options.level ?? this.getDefaultLevel();
 		this.levelValue = LOG_LEVELS[this.level];
 	}
 
@@ -66,7 +66,7 @@ class WorkerdLogger {
 		}
 
 		const spanContext = span.spanContext();
-		if (!spanContext || !isSpanContextValid(spanContext)) {
+		if (!isSpanContextValid(spanContext)) {
 			return {};
 		}
 
@@ -175,8 +175,10 @@ class WorkerdLogger {
 			level: this.level,
 		});
 		// Store bindings for later use
-		(childLogger as any).bindings = {
-			...(this as any).bindings,
+		(childLogger as unknown as Record<string, unknown>).bindings = {
+			...((this as unknown as Record<string, unknown>).bindings as
+				| Record<string, unknown>
+				| undefined),
 			...bindings,
 		};
 		return childLogger;

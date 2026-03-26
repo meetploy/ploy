@@ -34,7 +34,8 @@ export default function HomePage() {
 		async function fetchStatus() {
 			try {
 				const res = await fetch("/api/queue?list=true");
-				const data = await res.json();
+				const rawData: unknown = await res.json();
+				const data = rawData as QueueStatus;
 				setQueueStatus(data);
 			} catch {
 				// Ignore errors during polling
@@ -43,14 +44,17 @@ export default function HomePage() {
 
 		fetchStatus();
 		const interval = setInterval(fetchStatus, 1000);
-		return () => clearInterval(interval);
+		return () => {
+			clearInterval(interval);
+		};
 	}, []);
 
 	async function sendTestMessage() {
 		setLoading(true);
 		try {
 			const res = await fetch("/api/queue");
-			const data = await res.json();
+			const rawData: unknown = await res.json();
+			const data = rawData as QueueResult;
 			setResults((prev) => [data, ...prev].slice(0, 10));
 		} catch (err) {
 			setResults((prev) =>
@@ -74,7 +78,8 @@ export default function HomePage() {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ action: customAction, data: parsedData }),
 			});
-			const data = await res.json();
+			const rawData: unknown = await res.json();
+			const data = rawData as QueueResult;
 			setResults((prev) => [data, ...prev].slice(0, 10));
 		} catch (err) {
 			setResults((prev) =>
@@ -215,7 +220,9 @@ export default function HomePage() {
 					<input
 						type="text"
 						value={customAction}
-						onChange={(e) => setCustomAction(e.target.value)}
+						onChange={(e) => {
+							setCustomAction(e.target.value);
+						}}
 						className="input"
 						style={{ width: "200px" }}
 					/>
@@ -224,7 +231,9 @@ export default function HomePage() {
 					<label>Data (JSON):</label>
 					<textarea
 						value={customData}
-						onChange={(e) => setCustomData(e.target.value)}
+						onChange={(e) => {
+							setCustomData(e.target.value);
+						}}
 						className="input"
 						style={{ width: "300px", height: "60px" }}
 					/>

@@ -37,10 +37,13 @@ export interface UnifiedLogMessage {
  * Converts console.log arguments to the unified log format.
  *
  * Rules:
+ * - No arguments: {}
  * - Single string argument: { message: "string" }
  * - Single non-string argument: { payload: value }
- * - Multiple arguments with first being string: { message: "string", payload: [rest...] }
- * - Multiple arguments with first not being string: { payload: [all...] }
+ * - Multiple arguments with string first: { message: "string", payload: rest }
+ * - Multiple arguments with non-string first: { payload: [all...] }
+ *
+ * The result is always a {} object, never a raw array or primitive.
  *
  * @param args - Array of console.log arguments
  * @returns UnifiedLogMessage in the standardized format
@@ -70,50 +73,73 @@ export function formatToUnifiedLog(args: unknown[]): UnifiedLogMessage {
 	return { payload: args };
 }
 
-const MAX_PAYLOAD_PREVIEW_LENGTH = 80;
+/**
+ * Normalize a log message to ensure it is a UnifiedLogMessage object.
+ * Handles all possible shapes from the database: raw arrays, bare strings,
+ * primitives, or already-formatted objects. Always returns a {} object.
+ *
+ * @param message - The raw message value from the database (may be array, string, object, or primitive)
+ * @returns A properly structured UnifiedLogMessage (always a {} object)
+ */
+export function normalizeLogMessage(message: unknown): UnifiedLogMessage {
+	if (message === null || message === undefined) {
+		return {};
+	}
+	// Raw arrays from old data or direct console.log capture
+	if (Array.isArray(message)) {
+		return formatToUnifiedLog(message);
+	}
+	// Bare strings
+	if (typeof message === "string") {
+		return { message };
+	}
+	// Objects - check if already a valid UnifiedLogMessage shape
+	if (typeof message === "object") {
+		const obj = message as Record<string, unknown>;
+		if ("message" in obj || "payload" in obj || "http" in obj) {
+			return message as UnifiedLogMessage;
+		}
+		// Unknown object shape (e.g. legacy data) - store as payload
+		return { payload: message };
+	}
+	// Bare primitives (number, boolean, etc.)
+	return { message: String(message) };
+}
 
 /**
  * Extracts a displayable string message from a UnifiedLogMessage.
+ * Also handles raw array messages that haven't been normalized yet.
  *
- * Priority:
- * - .message if available
- * - .payload?.message if payload is an object with message property
- * - Stringified .payload (truncated)
+ * Shows both message and payload when both are present, so all
+ * console.log arguments are visible.
  *
- * @param logMessage - The unified log message object
+ * @param logMessage - The unified log message object (or raw array/string from DB)
  * @returns A string suitable for display
  */
-export function formatUnifiedLogMessage(
-	logMessage: UnifiedLogMessage | null | undefined,
-): string {
+export function formatUnifiedLogMessage(logMessage: unknown): string {
 	if (!logMessage) {
 		return "";
 	}
 
-	// Primary: use .message if available
-	if (logMessage.message !== undefined && logMessage.message !== null) {
-		return logMessage.message;
+	// Normalize any raw value (array, string, etc.) to UnifiedLogMessage
+	const normalized = normalizeLogMessage(logMessage);
+
+	const parts: string[] = [];
+
+	if (normalized.message !== undefined) {
+		parts.push(normalized.message);
 	}
 
-	// Fallback: check for .payload?.message
-	if (
-		logMessage.payload !== undefined &&
-		logMessage.payload !== null &&
-		typeof logMessage.payload === "object"
-	) {
-		const payload = logMessage.payload as Record<string, unknown>;
-		if (typeof payload.message === "string") {
-			return payload.message;
-		}
+	if (normalized.payload !== undefined && normalized.payload !== null) {
+		const payloadStr =
+			typeof normalized.payload === "string"
+				? normalized.payload
+				: JSON.stringify(normalized.payload);
+		parts.push(payloadStr);
 	}
 
-	// Final fallback: stringify payload with truncation
-	if (logMessage.payload !== undefined && logMessage.payload !== null) {
-		const stringified = JSON.stringify(logMessage.payload);
-		if (stringified.length > MAX_PAYLOAD_PREVIEW_LENGTH) {
-			return stringified.substring(0, MAX_PAYLOAD_PREVIEW_LENGTH) + "...";
-		}
-		return stringified;
+	if (parts.length > 0) {
+		return parts.join(" ");
 	}
 
 	return "";

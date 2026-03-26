@@ -4,7 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { hashToken, verifySessionToken } from "@/services/auth/index.js";
-import { d1Service } from "@/services/d1.js";
+import { dbService } from "@/services/db.js";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -82,7 +82,11 @@ meRoutes.openapi(meRoute, async (c) => {
 		});
 	}
 
-	const payload = verifySessionToken(token, jwtSecret);
+	const typedVerifySessionToken = verifySessionToken as (
+		token: string,
+		secret: string,
+	) => { sub: string; email: string; jti: string } | null;
+	const payload = typedVerifySessionToken(token, jwtSecret);
 	if (!payload) {
 		throw new HTTPException(401, {
 			message: "Invalid or expired session",
@@ -90,13 +94,23 @@ meRoutes.openapi(meRoute, async (c) => {
 	}
 
 	// Check if session is revoked
-	const tokenHash = hashToken(token);
-	const sessions = await d1Service.query<{ revoked: number }>(
+	const typedHashToken = hashToken as (token: string) => string;
+	const tokenHash: string = typedHashToken(token);
+	const typedD1Query = (
+		dbService as {
+			query: (
+				databaseId: string,
+				sql: string,
+				params?: unknown[],
+			) => Promise<unknown[]>;
+		}
+	).query;
+	const sessions = (await typedD1Query(
 		databaseId,
 		"SELECT revoked FROM ploy_sessions WHERE token_hash = ?",
 		[tokenHash],
-	);
-	const session = sessions[0];
+	)) as { revoked: number }[];
+	const session = sessions[0] as { revoked: number } | undefined;
 	if (!session || session.revoked === 1) {
 		throw new HTTPException(401, {
 			message: "Session has been revoked",
@@ -104,13 +118,12 @@ meRoutes.openapi(meRoute, async (c) => {
 	}
 
 	// Get user from database
-	const users = await d1Service.query<StoredUser>(
+	const users = (await typedD1Query(
 		databaseId,
 		"SELECT id, email, email_verified, created_at, updated_at, metadata FROM ploy_users WHERE id = ?",
 		[payload.sub],
-	);
-
-	const user = users[0];
+	)) as StoredUser[];
+	const user = users[0] as StoredUser | undefined;
 	if (!user) {
 		throw new HTTPException(401, { message: "User not found" });
 	}

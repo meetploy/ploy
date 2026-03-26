@@ -150,8 +150,8 @@ function AnimatedGroup({
 	const selectedVariants = preset
 		? presetVariants[preset]
 		: { container: defaultContainerVariants, item: defaultItemVariants };
-	const containerVariants = variants?.container || selectedVariants.container;
-	const itemVariants = variants?.item || selectedVariants.item;
+	const containerVariants = variants?.container ?? selectedVariants.container;
+	const itemVariants = variants?.item ?? selectedVariants.item;
 
 	return (
 		<motion.div

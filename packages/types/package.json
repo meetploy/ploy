@@ -13,12 +13,16 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
+		},
+		"./globals": {
+			"types": "./globals.d.ts"
 		}
 	},
 	"module": "./dist/index.js",
 	"types": "./dist/index.d.ts",
 	"files": [
-		"dist/"
+		"dist/",
+		"globals.d.ts"
 	],
 	"scripts": {
 		"build": "tsc && resolve-tspaths",

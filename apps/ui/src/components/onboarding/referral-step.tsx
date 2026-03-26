@@ -85,7 +85,9 @@ export function ReferralStep({ onComplete }: ReferralStepProps) {
 								id="other-details"
 								placeholder="Where did you hear about us?"
 								value={otherDetails}
-								onChange={(e) => setOtherDetails(e.target.value)}
+								onChange={(e) => {
+									setOtherDetails(e.target.value);
+								}}
 								className="w-full"
 							/>
 						</div>

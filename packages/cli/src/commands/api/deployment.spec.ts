@@ -11,9 +11,9 @@ const mockClient = {
 vi.mock("@/lib/api-client.js", () => ({
 	getApiClient: vi.fn(() => Promise.resolve(mockClient)),
 	ApiClientError: class ApiClientError extends Error {
-		status: number;
-		code?: string;
-		constructor(message: string, status: number, code?: string) {
+		public status: number;
+		public code?: string;
+		public constructor(message: string, status: number, code?: string) {
 			super(message);
 			this.status = status;
 			this.code = code;
@@ -26,7 +26,7 @@ describe("deployment command", () => {
 	let consoleErrorOutput: string[];
 	const originalLog = console.log;
 	const originalError = console.error;
-	const originalExit = process.exit;
+	const originalExit = process.exit.bind(process);
 
 	beforeEach(() => {
 		consoleOutput = [];
@@ -39,7 +39,7 @@ describe("deployment command", () => {
 		};
 		// Mock process.exit to throw instead of exiting
 		process.exit = vi.fn((code?: number) => {
-			throw new Error(`process.exit(${code})`);
+			throw new Error(`process.exit(${String(code)})`);
 		}) as never;
 		vi.clearAllMocks();
 	});

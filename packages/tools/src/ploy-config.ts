@@ -1,5 +1,10 @@
 import { readFile, readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import {
+	access,
+	unlink as unlinkFile,
+	writeFile as writeFileAsync,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
 import { parse as parseYaml } from "yaml";
@@ -13,10 +18,113 @@ export type PloyConfigKind = "nextjs" | "static" | "dynamic" | "worker";
  */
 export interface PloyAuthConfig {
 	/**
-	 * The D1 database binding name for storing auth data (e.g., "AUTH_DB").
+	 * The database binding name for storing auth data (e.g., "AUTH_DB").
 	 * Must be uppercase with underscores.
 	 */
 	binding: string;
+}
+
+/** Maximum user-configurable workflow timeout: 60 minutes. */
+export const MAX_WORKFLOW_TIMEOUT_S = 60 * 60;
+
+/** Default user-configurable workflow timeout: 10 minutes. */
+export const DEFAULT_WORKFLOW_TIMEOUT_S = 10 * 60;
+
+/** Default user-configurable step timeout: 2 minutes. */
+export const DEFAULT_STEP_TIMEOUT_S = 2 * 60;
+
+/** Default number of retries per step on error. */
+export const DEFAULT_RETRIES = 3;
+
+/**
+ * Extended workflow binding config that supports per-workflow options.
+ * A workflow binding value can be either a simple resource name string
+ * or an object with name and options.
+ */
+export interface WorkflowBindingConfig {
+	/** The workflow resource name (lowercase with underscores). */
+	name: string;
+	/** Maximum execution time for this workflow in seconds (default: 600, max: 3600). */
+	timeout?: number;
+	/** Maximum execution time for each step in seconds (default: 120). */
+	step_timeout?: number;
+	/** Number of retries per step on error (default: 3). Set to 0 to disable retries. */
+	retries?: number;
+}
+
+/** A workflow binding value: either a simple name or a config object. */
+export type WorkflowBindingValue = string | WorkflowBindingConfig;
+
+/**
+ * Returns the resource name for a workflow binding value.
+ */
+export function getWorkflowName(value: WorkflowBindingValue): string {
+	return typeof value === "string" ? value : value.name;
+}
+
+/**
+ * Returns the workflow timeout (in seconds) for a workflow binding value,
+ * or undefined to use the default.
+ */
+export function getWorkflowTimeout(
+	value: WorkflowBindingValue,
+): number | undefined {
+	return typeof value === "string" ? undefined : value.timeout;
+}
+
+/**
+ * Returns the step timeout (in seconds) for a workflow binding value,
+ * or undefined to use the default.
+ */
+export function getWorkflowStepTimeout(
+	value: WorkflowBindingValue,
+): number | undefined {
+	return typeof value === "string" ? undefined : value.step_timeout;
+}
+
+/**
+ * Returns the number of retries for a workflow binding value,
+ * or undefined to use the default.
+ */
+export function getWorkflowRetries(
+	value: WorkflowBindingValue,
+): number | undefined {
+	return typeof value === "string" ? undefined : value.retries;
+}
+
+export type PloyLogLevel = "trace" | "debug" | "info" | "warn" | "error";
+
+export type AssetNotFoundHandling =
+	| "none"
+	| "404-page"
+	| "single-page-application";
+
+export interface PloyAssetsConfig {
+	binding?: string;
+	not_found_handling?: AssetNotFoundHandling;
+	run_worker_first?: boolean | string[];
+}
+
+export interface WranglerAssetsConfig extends PloyAssetsConfig {
+	directory?: string;
+}
+
+export interface WranglerD1DatabaseConfig {
+	binding: string;
+	database_name: string;
+	database_id?: string;
+	preview_database_id?: string;
+	remote?: boolean;
+}
+
+export interface WranglerConfig {
+	name?: string;
+	main?: string;
+	compatibility_date?: string;
+	compatibility_flags?: string[];
+	assets?: WranglerAssetsConfig;
+	d1_databases?: WranglerD1DatabaseConfig[];
+	[key: string]: unknown;
 }
 
 export interface PloyConfig {
@@ -27,10 +135,18 @@ export interface PloyConfig {
 	base?: string;
 	monorepo?: boolean;
 	ai?: boolean;
+	agentSDK?: boolean;
+	log_level?: PloyLogLevel;
+	env?: Record<string, string>;
 	db?: Record<string, string>;
 	queue?: Record<string, string>;
-	workflow?: Record<string, string>;
+	state?: Record<string, string>;
+	fs?: Record<string, string>;
+	workflow?: Record<string, WorkflowBindingValue>;
+	cron?: Record<string, string>;
+	timer?: Record<string, string>;
 	auth?: PloyAuthConfig;
+	assets?: PloyAssetsConfig;
 	compatibility_flags?: string[];
 	compatibility_date?: string;
 }
@@ -66,7 +182,181 @@ export function getCompatibilityFlags(config: PloyConfig): string[] {
  * Uses config-specified date if provided, otherwise returns the default.
  */
 export function getCompatibilityDate(config: PloyConfig): string {
-	return config.compatibility_date || DEFAULT_COMPATIBILITY_DATE;
+	return config.compatibility_date ?? DEFAULT_COMPATIBILITY_DATE;
+}
+
+function hasPackageDependency(
+	projectDir: string,
+	packageName: string,
+): boolean {
+	const packageJsonPath = join(projectDir, "package.json");
+	if (!existsSync(packageJsonPath)) {
+		return false;
+	}
+
+	try {
+		const packageJson = JSON.parse(
+			readFileSync(packageJsonPath, "utf-8"),
+		) as Record<string, unknown>;
+		const dependencies = {
+			...((packageJson.dependencies ?? {}) as Record<string, string>),
+			...((packageJson.devDependencies ?? {}) as Record<string, string>),
+		};
+		return packageName in dependencies;
+	} catch {
+		return false;
+	}
+}
+
+export function hasPackageDependencyInAncestors(
+	projectDir: string,
+	packageName: string,
+): boolean {
+	let currentDir = projectDir;
+
+	while (true) {
+		if (hasPackageDependency(currentDir, packageName)) {
+			return true;
+		}
+
+		const parentDir = dirname(currentDir);
+		if (parentDir === currentDir) {
+			return false;
+		}
+
+		currentDir = parentDir;
+	}
+}
+
+export function inferCloudflareViteMain(projectDir: string): string | null {
+	if (hasPackageDependencyInAncestors(projectDir, "@tanstack/react-start")) {
+		return "@tanstack/react-start/server-entry";
+	}
+
+	const workerCandidates = [
+		"worker/index.ts",
+		"worker/index.js",
+		"worker/index.mts",
+		"worker/index.mjs",
+	];
+
+	for (const candidate of workerCandidates) {
+		if (existsSync(join(projectDir, candidate))) {
+			return `./${candidate}`;
+		}
+	}
+
+	return null;
+}
+
+export function getWranglerConfigFromPloy(
+	config: PloyConfig,
+	options: {
+		projectDir?: string;
+		name?: string;
+		main?: string;
+	} = {},
+): WranglerConfig {
+	const wranglerConfig: WranglerConfig = {};
+	const main =
+		options.main ??
+		config.main ??
+		(options.projectDir ? inferCloudflareViteMain(options.projectDir) : null);
+	const compatibilityFlags = getCompatibilityFlags(config);
+	const compatibilityDate = getCompatibilityDate(config);
+
+	if (options.name) {
+		wranglerConfig.name = options.name;
+	}
+
+	if (main) {
+		wranglerConfig.main = main;
+	}
+
+	wranglerConfig.compatibility_date = compatibilityDate;
+	wranglerConfig.compatibility_flags = compatibilityFlags;
+
+	if (config.assets) {
+		wranglerConfig.assets = { ...config.assets };
+	}
+
+	if (config.db) {
+		wranglerConfig.d1_databases = Object.entries(config.db).map(
+			([binding, databaseName]) => ({
+				binding,
+				database_name: databaseName,
+			}),
+		);
+	}
+
+	return wranglerConfig;
+}
+
+export interface TemporaryWranglerConfigHandle {
+	cleanup: () => Promise<void>;
+	created: boolean;
+	path?: string;
+}
+
+export async function ensureTemporaryWranglerConfig(
+	projectDir: string,
+	config: PloyConfig,
+	options: {
+		name?: string;
+		main?: string;
+	} = {},
+): Promise<TemporaryWranglerConfigHandle> {
+	const existingPaths = [
+		join(projectDir, "wrangler.json"),
+		join(projectDir, "wrangler.jsonc"),
+		join(projectDir, "wrangler.toml"),
+	];
+
+	for (const existingPath of existingPaths) {
+		try {
+			await access(existingPath);
+			return {
+				cleanup: async () => {},
+				created: false,
+				path: existingPath,
+			};
+		} catch {
+			// Continue checking.
+		}
+	}
+
+	const wranglerConfig = getWranglerConfigFromPloy(config, {
+		...options,
+		projectDir,
+	});
+	if (
+		wranglerConfig.main === undefined &&
+		wranglerConfig.assets === undefined
+	) {
+		return {
+			cleanup: async () => {},
+			created: false,
+		};
+	}
+
+	const tempConfigPath = join(projectDir, "wrangler.json");
+	await writeFileAsync(
+		tempConfigPath,
+		JSON.stringify(wranglerConfig, null, "\t"),
+		"utf-8",
+	);
+
+	return {
+		cleanup: async () => {
+			try {
+				await unlinkFile(tempConfigPath);
+			} catch {
+				// Ignore cleanup errors.
+			}
+		},
+		created: true,
+		path: tempConfigPath,
+	};
 }
 
 export interface PloyConfigValidationOptions {
@@ -90,6 +380,21 @@ export interface PloyConfigValidationOptions {
 const BINDING_NAME_REGEX = /^[A-Z][A-Z0-9_]*$/;
 const RESOURCE_NAME_REGEX = /^[a-z][a-z0-9_]*$/;
 
+function validateReservedBindingName(
+	bindingName: string,
+	bindingType: string,
+	configFile: string,
+): void {
+	if (!bindingName.startsWith("PLOY_")) {
+		return;
+	}
+
+	throw new Error(
+		`Reserved ${bindingType} binding name '${bindingName}' in ${configFile}. ` +
+			`Bindings starting with 'PLOY_' are managed by Ploy and cannot be defined in ploy.yaml.`,
+	);
+}
+
 /**
  * Validates binding names and resource names in the config.
  */
@@ -102,10 +407,6 @@ function validateBindings(
 		return;
 	}
 
-	if (typeof bindings !== "object" || bindings === null) {
-		throw new Error(`'${bindingType}' in ${configFile} must be an object`);
-	}
-
 	for (const [bindingName, resourceName] of Object.entries(bindings)) {
 		if (!BINDING_NAME_REGEX.test(bindingName)) {
 			throw new Error(
@@ -113,6 +414,7 @@ function validateBindings(
 					`Binding names must be uppercase with underscores (e.g., DB, USERS_DB)`,
 			);
 		}
+		validateReservedBindingName(bindingName, bindingType, configFile);
 
 		if (typeof resourceName !== "string") {
 			throw new Error(
@@ -124,6 +426,145 @@ function validateBindings(
 			throw new Error(
 				`Invalid ${bindingType} resource name '${resourceName}' for binding '${bindingName}' in ${configFile}. ` +
 					`Resource names must be lowercase with underscores (e.g., default, users_db)`,
+			);
+		}
+	}
+}
+
+// Basic cron expression regex: 5 fields (minute hour day-of-month month day-of-week).
+// Supports numbers, wildcards (*), ranges (1-5), steps (star/5), and lists (1,3,5).
+const CRON_EXPRESSION_REGEX =
+	/^(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)$/;
+
+/**
+ * Validates cron bindings in the config.
+ * Unlike other bindings, the value is a cron expression (not a resource name).
+ */
+function validateCronBindings(
+	bindings: Record<string, string> | undefined,
+	configFile: string,
+): void {
+	if (bindings === undefined) {
+		return;
+	}
+
+	for (const [bindingName, cronExpression] of Object.entries(bindings)) {
+		if (!BINDING_NAME_REGEX.test(bindingName)) {
+			throw new Error(
+				`Invalid cron binding name '${bindingName}' in ${configFile}. ` +
+					`Binding names must be uppercase with underscores (e.g., HOURLY_CLEANUP, DAILY_REPORT)`,
+			);
+		}
+		validateReservedBindingName(bindingName, "cron", configFile);
+
+		if (typeof cronExpression !== "string") {
+			throw new Error(
+				`Cron binding '${bindingName}' in ${configFile} must have a string value (cron expression)`,
+			);
+		}
+
+		if (!CRON_EXPRESSION_REGEX.test(cronExpression.trim())) {
+			throw new Error(
+				`Invalid cron expression '${cronExpression}' for binding '${bindingName}' in ${configFile}. ` +
+					`Must be a valid cron expression with 5 fields (e.g., "0 * * * *", "*/5 * * * *")`,
+			);
+		}
+	}
+}
+
+/**
+ * Validates workflow bindings in the config.
+ * Supports both simple string values (resource name) and object values with options.
+ */
+function validateWorkflowBindings(
+	bindings: Record<string, WorkflowBindingValue> | undefined,
+	configFile: string,
+): void {
+	if (bindings === undefined) {
+		return;
+	}
+
+	for (const [bindingName, value] of Object.entries(bindings)) {
+		if (!BINDING_NAME_REGEX.test(bindingName)) {
+			throw new Error(
+				`Invalid workflow binding name '${bindingName}' in ${configFile}. ` +
+					`Binding names must be uppercase with underscores (e.g., ORDER_FLOW)`,
+			);
+		}
+		validateReservedBindingName(bindingName, "workflow", configFile);
+
+		if (typeof value === "string") {
+			if (!RESOURCE_NAME_REGEX.test(value)) {
+				throw new Error(
+					`Invalid workflow resource name '${value}' for binding '${bindingName}' in ${configFile}. ` +
+						`Resource names must be lowercase with underscores (e.g., order_processing)`,
+				);
+			}
+		} else if (typeof value === "object" && value !== null) {
+			if (typeof value.name !== "string") {
+				throw new Error(
+					`Workflow binding '${bindingName}' in ${configFile} must have a 'name' field`,
+				);
+			}
+			if (!RESOURCE_NAME_REGEX.test(value.name)) {
+				throw new Error(
+					`Invalid workflow resource name '${value.name}' for binding '${bindingName}' in ${configFile}. ` +
+						`Resource names must be lowercase with underscores (e.g., order_processing)`,
+				);
+			}
+			if (
+				value.timeout !== undefined &&
+				(typeof value.timeout !== "number" ||
+					!Number.isFinite(value.timeout) ||
+					value.timeout <= 0)
+			) {
+				throw new Error(
+					`'timeout' for workflow binding '${bindingName}' in ${configFile} must be a positive number (seconds)`,
+				);
+			}
+			if (
+				value.timeout !== undefined &&
+				value.timeout > MAX_WORKFLOW_TIMEOUT_S
+			) {
+				throw new Error(
+					`'timeout' for workflow binding '${bindingName}' in ${configFile} exceeds maximum of ${MAX_WORKFLOW_TIMEOUT_S} seconds (60 minutes)`,
+				);
+			}
+			if (value.step_timeout !== undefined) {
+				if (
+					typeof value.step_timeout !== "number" ||
+					!Number.isFinite(value.step_timeout) ||
+					value.step_timeout <= 0
+				) {
+					throw new Error(
+						`'step_timeout' for workflow binding '${bindingName}' in ${configFile} must be a positive number (seconds)`,
+					);
+				}
+				if (value.step_timeout > MAX_WORKFLOW_TIMEOUT_S) {
+					throw new Error(
+						`'step_timeout' for workflow binding '${bindingName}' in ${configFile} exceeds maximum of ${MAX_WORKFLOW_TIMEOUT_S} seconds (60 minutes)`,
+					);
+				}
+				if (value.timeout !== undefined && value.step_timeout > value.timeout) {
+					throw new Error(
+						`'step_timeout' for workflow binding '${bindingName}' in ${configFile} cannot exceed its 'timeout' of ${value.timeout} seconds`,
+					);
+				}
+			}
+			if (value.retries !== undefined) {
+				if (
+					typeof value.retries !== "number" ||
+					!Number.isInteger(value.retries) ||
+					value.retries < 0
+				) {
+					throw new Error(
+						`'retries' for workflow binding '${bindingName}' in ${configFile} must be a non-negative integer`,
+					);
+				}
+			}
+		} else {
+			throw new Error(
+				`Workflow binding '${bindingName}' in ${configFile} must be a string or object with 'name'`,
 			);
 		}
 	}
@@ -214,18 +655,62 @@ export function validatePloyConfig(
 	validatedConfig.base = validateRelativePath(config.base, "base", configFile);
 	validatedConfig.main = validateRelativePath(config.main, "main", configFile);
 
+	// Validate env configuration
+	if (config.env !== undefined) {
+		if (typeof config.env !== "object" || config.env === null) {
+			throw new Error(`'env' in ${configFile} must be a map of KEY: value`);
+		}
+		for (const [key, value] of Object.entries(config.env)) {
+			if (!BINDING_NAME_REGEX.test(key)) {
+				throw new Error(
+					`Invalid env key '${key}' in ${configFile}. ` +
+						`Env keys must be uppercase with underscores (e.g., FOO, MY_VAR)`,
+				);
+			}
+			if (typeof value !== "string") {
+				throw new Error(
+					`Env key '${key}' in ${configFile} must have a string value`,
+				);
+			}
+		}
+	}
+
 	// Validate binding configurations
 	validateBindings(config.db, "db", configFile);
 	validateBindings(config.queue, "queue", configFile);
-	validateBindings(config.workflow, "workflow", configFile);
+	validateBindings(config.state, "state", configFile);
+	validateBindings(config.fs, "fs", configFile);
+	validateWorkflowBindings(config.workflow, configFile);
+	validateCronBindings(config.cron, configFile);
+	validateBindings(config.timer, "timer", configFile);
 
 	// Validate boolean fields
 	if (config.ai !== undefined && typeof config.ai !== "boolean") {
 		throw new Error(`'ai' in ${configFile} must be a boolean`);
 	}
 
+	if (config.agentSDK !== undefined && typeof config.agentSDK !== "boolean") {
+		throw new Error(`'agentSDK' in ${configFile} must be a boolean`);
+	}
+
 	if (config.monorepo !== undefined && typeof config.monorepo !== "boolean") {
 		throw new Error(`'monorepo' in ${configFile} must be a boolean`);
+	}
+
+	// Validate log_level
+	if (config.log_level !== undefined) {
+		const validLevels: PloyLogLevel[] = [
+			"trace",
+			"debug",
+			"info",
+			"warn",
+			"error",
+		];
+		if (!validLevels.includes(config.log_level)) {
+			throw new Error(
+				`Invalid log_level '${String(config.log_level)}' in ${configFile}. Must be one of: ${validLevels.join(", ")}`,
+			);
+		}
 	}
 
 	// Validate compatibility_flags
@@ -259,12 +744,61 @@ export function validatePloyConfig(
 		}
 	}
 
-	// Validate auth configuration
-	if (config.auth !== undefined) {
-		if (typeof config.auth !== "object" || config.auth === null) {
-			throw new Error(`'auth' in ${configFile} must be an object`);
+	if (config.assets !== undefined) {
+		if (
+			typeof config.assets !== "object" ||
+			config.assets === null ||
+			Array.isArray(config.assets)
+		) {
+			throw new Error(`'assets' in ${configFile} must be an object`);
 		}
 
+		if (config.assets.binding !== undefined) {
+			if (typeof config.assets.binding !== "string") {
+				throw new Error(`'assets.binding' in ${configFile} must be a string`);
+			}
+
+			if (!BINDING_NAME_REGEX.test(config.assets.binding)) {
+				throw new Error(
+					`Invalid asset binding name '${config.assets.binding}' in ${configFile}. Binding names must be uppercase with underscores (e.g., ASSETS)`,
+				);
+			}
+
+			validateReservedBindingName(config.assets.binding, "asset", configFile);
+		}
+
+		if (
+			config.assets.not_found_handling !== undefined &&
+			config.assets.not_found_handling !== "none" &&
+			config.assets.not_found_handling !== "404-page" &&
+			config.assets.not_found_handling !== "single-page-application"
+		) {
+			throw new Error(
+				`Invalid assets.not_found_handling '${String(config.assets.not_found_handling)}' in ${configFile}. Must be one of: none, 404-page, single-page-application`,
+			);
+		}
+
+		if (config.assets.run_worker_first !== undefined) {
+			if (typeof config.assets.run_worker_first === "boolean") {
+				// Valid.
+			} else if (Array.isArray(config.assets.run_worker_first)) {
+				for (const pattern of config.assets.run_worker_first) {
+					if (typeof pattern !== "string") {
+						throw new Error(
+							`'assets.run_worker_first' in ${configFile} must contain only strings when provided as an array`,
+						);
+					}
+				}
+			} else {
+				throw new Error(
+					`'assets.run_worker_first' in ${configFile} must be a boolean or an array of strings`,
+				);
+			}
+		}
+	}
+
+	// Validate auth configuration
+	if (config.auth !== undefined) {
 		if (!config.auth.binding) {
 			throw new Error(
 				`'auth.binding' is required in ${configFile} when auth is configured`,
@@ -296,7 +830,7 @@ export async function readPloyConfig(
 	projectDir: string,
 	configPath?: string,
 ): Promise<PloyConfig | null> {
-	const configFile = configPath || "ploy.yaml";
+	const configFile = configPath ?? "ploy.yaml";
 	const fullPath = join(projectDir, configFile);
 
 	try {
@@ -323,7 +857,7 @@ export function readPloyConfigSync(
 	projectDir: string,
 	configPath?: string,
 ): PloyConfig {
-	const configFile = configPath || "ploy.yaml";
+	const configFile = configPath ?? "ploy.yaml";
 	const fullPath = join(projectDir, configFile);
 
 	if (!existsSync(fullPath)) {
@@ -346,7 +880,7 @@ export async function readAndValidatePloyConfig(
 	configPath?: string,
 	validationOptions?: PloyConfigValidationOptions,
 ): Promise<PloyConfig | null> {
-	const configFile = configPath || "ploy.yaml";
+	const configFile = configPath ?? "ploy.yaml";
 	const config = await readPloyConfig(projectDir, configPath);
 
 	if (!config) {
@@ -369,7 +903,7 @@ export function readAndValidatePloyConfigSync(
 	configPath?: string,
 	validationOptions?: PloyConfigValidationOptions,
 ): PloyConfig {
-	const configFile = configPath || "ploy.yaml";
+	const configFile = configPath ?? "ploy.yaml";
 	const config = readPloyConfigSync(projectDir, configPath);
 	return validatePloyConfig(config, configFile, validationOptions);
 }
@@ -379,12 +913,139 @@ export function readAndValidatePloyConfigSync(
  */
 export function hasBindings(config: PloyConfig): boolean {
 	return !!(
-		config.db ||
-		config.queue ||
-		config.workflow ||
-		config.ai ||
+		config.env ??
+		config.db ??
+		config.queue ??
+		config.state ??
+		config.fs ??
+		config.workflow ??
+		config.cron ??
+		config.timer ??
+		config.ai ??
+		config.agentSDK ??
 		config.auth
 	);
+}
+
+/**
+ * Resolves Agent SDK bindings by expanding `agentSDK: true` into the
+ * individual bindings required by `@meetploy/agent-sdk`.
+ *
+ * When `agentSDK` is true the following defaults are injected (unless
+ * the user has already provided them):
+ *   - ai: true
+ *   - state.PLOY_AGENT_STATE = "ploy_agent_state"
+ *   - fs.PLOY_AGENT_FILES = "ploy_agent_files"
+ *   - workflow.PLOY_AGENT_WORKFLOW = "ploy_agent_run"
+ *   - timer.PLOY_AGENT_SCHEDULER = "ploy_agent_scheduler"
+ *
+ * Returns a **new** config object — the original is not mutated.
+ */
+export function resolveAgentSDKBindings(config: PloyConfig): PloyConfig {
+	if (!config.agentSDK) {
+		return config;
+	}
+
+	const resolved = { ...config };
+
+	// ai is always required for the agent SDK
+	resolved.ai = true;
+
+	// state: PLOY_AGENT_STATE = ploy_agent_state
+	resolved.state = { PLOY_AGENT_STATE: "ploy_agent_state", ...config.state };
+
+	// fs: PLOY_AGENT_FILES = ploy_agent_files
+	resolved.fs = { PLOY_AGENT_FILES: "ploy_agent_files", ...config.fs };
+
+	// workflow: PLOY_AGENT_WORKFLOW = ploy_agent_run
+	resolved.workflow = {
+		PLOY_AGENT_WORKFLOW: "ploy_agent_run" as WorkflowBindingValue,
+		...config.workflow,
+	};
+
+	// timer: PLOY_AGENT_SCHEDULER = ploy_agent_scheduler
+	resolved.timer = {
+		PLOY_AGENT_SCHEDULER: "ploy_agent_scheduler",
+		...config.timer,
+	};
+
+	return resolved;
+}
+
+/**
+ * Parses a .env file and returns a map of key-value pairs.
+ * Supports basic KEY=value format, quoted values, and comments.
+ */
+export function parseDotEnv(content: string): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const line of content.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed || trimmed.startsWith("#")) {
+			continue;
+		}
+		const eqIndex = trimmed.indexOf("=");
+		if (eqIndex === -1) {
+			continue;
+		}
+		const key = trimmed.slice(0, eqIndex).trim();
+		let value = trimmed.slice(eqIndex + 1).trim();
+		// Strip surrounding quotes
+		if (
+			(value.startsWith('"') && value.endsWith('"')) ||
+			(value.startsWith("'") && value.endsWith("'"))
+		) {
+			value = value.slice(1, -1);
+		}
+		result[key] = value;
+	}
+	return result;
+}
+
+/**
+ * Loads a .env file from the given directory.
+ * Returns an empty record if the file doesn't exist.
+ */
+export function loadDotEnvSync(projectDir: string): Record<string, string> {
+	const envPath = join(projectDir, ".env");
+	if (!existsSync(envPath)) {
+		return {};
+	}
+	const content = readFileSync(envPath, "utf-8");
+	return parseDotEnv(content);
+}
+
+/**
+ * Resolves env vars from ploy.yaml config.
+ *
+ * For each entry in config.env:
+ * - If the value starts with '$', it's a reference to the parent environment
+ *   or .env file. The variable name after '$' is looked up in the .env file
+ *   first, then in process.env.
+ * - Otherwise, the value is used as-is (hardcoded).
+ *
+ * @param configEnv The env section from ploy.yaml
+ * @param dotEnv Variables loaded from .env file
+ * @param processEnv Variables from the parent process environment
+ * @returns Resolved key-value pairs for env.vars
+ */
+export function resolveEnvVars(
+	configEnv: Record<string, string>,
+	dotEnv: Record<string, string>,
+	processEnv: Record<string, string | undefined>,
+): Record<string, string> {
+	const result: Record<string, string> = {};
+	for (const [key, value] of Object.entries(configEnv)) {
+		if (value.startsWith("$")) {
+			const refName = value.slice(1);
+			const resolved = dotEnv[refName] ?? processEnv[refName];
+			if (resolved !== undefined) {
+				result[key] = resolved;
+			}
+		} else {
+			result[key] = value;
+		}
+	}
+	return result;
 }
 
 /**

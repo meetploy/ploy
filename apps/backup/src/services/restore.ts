@@ -17,11 +17,14 @@ import { logger } from "@meetploy/logger";
 
 import { restartBackupProcess, stopBackupProcess } from "./process-manager.js";
 
-const LITESTREAM_BINARY = process.env.LITESTREAM_BINARY || "litestream";
-const DB_STORAGE_DIR = process.env.DB_STORAGE_DIR || "/tmp/ploy-db-storage";
-const BACKUP_BUCKET = process.env.S3_BACKUP_BUCKET || "ploy-backups";
+const LITESTREAM_BINARY = process.env.LITESTREAM_BINARY ?? "litestream";
+const DB_STORAGE_DIR = process.env.DB_STORAGE_DIR;
+if (!DB_STORAGE_DIR) {
+	throw new Error("DB_STORAGE_DIR environment variable is required");
+}
+const BACKUP_BUCKET = process.env.S3_BACKUP_BUCKET ?? "ploy-backups";
 const S3_ENDPOINT = process.env.S3_ENDPOINT;
-const S3_REGION = process.env.S3_REGION || "us-east-1";
+const S3_REGION = process.env.S3_REGION ?? "us-east-1";
 
 export interface RestoreOptions {
 	restoreId: string;
@@ -32,7 +35,7 @@ export interface RestoreOptions {
 }
 
 function getDatabasePath(databaseId: string): string {
-	return join(DB_STORAGE_DIR, "databases", databaseId, "default.db");
+	return join(DB_STORAGE_DIR!, "databases", databaseId, "default.db");
 }
 
 /**
@@ -154,11 +157,11 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 				let stdout = "";
 				let stderr = "";
 
-				proc.stdout?.on("data", (data: Buffer) => {
+				proc.stdout.on("data", (data: Buffer) => {
 					stdout += data.toString();
 				});
 
-				proc.stderr?.on("data", (data: Buffer) => {
+				proc.stderr.on("data", (data: Buffer) => {
 					stderr += data.toString();
 				});
 
@@ -166,7 +169,7 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 					if (code === 0) {
 						resolve();
 					} else {
-						const output = stderr || stdout || `Exit code: ${code}`;
+						const output = stderr || stdout || `Exit code: ${String(code)}`;
 						logger.error("Litestream restore command failed", {
 							restoreId,
 							exitCode: code,
@@ -208,8 +211,7 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 			}
 
 			// Invalidate DB service cache so it reopens the restored database
-			const dbServiceUrl =
-				process.env.DB_SERVICE_URL || "http://localhost:4004";
+			const dbServiceUrl = process.env.DB_URL ?? "http://localhost:4004";
 			try {
 				const invalidateResponse = await fetch(
 					`${dbServiceUrl}/invalidate/${databaseId}`,

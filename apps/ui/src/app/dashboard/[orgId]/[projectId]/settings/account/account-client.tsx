@@ -26,8 +26,8 @@ export function AccountClient() {
 	const { signIn } = useAuth();
 	const config = useAppConfig();
 
-	const [name, setName] = useState(user?.name || "");
-	const [email, setEmail] = useState(user?.email || "");
+	const [name, setName] = useState(user?.name ?? "");
+	const [email, setEmail] = useState(user?.email ?? "");
 	const [isConnectingGitHub, setIsConnectingGitHub] = useState(false);
 
 	const updateUserMutation = useUpdateUser();
@@ -95,7 +95,7 @@ export function AccountClient() {
 			});
 		} catch (error: unknown) {
 			toast({
-				title: (error as Error)?.message || "Failed to connect to GitHub",
+				title: (error as Error)?.message ?? "Failed to connect to GitHub",
 				variant: "destructive",
 			});
 		} finally {
@@ -121,7 +121,9 @@ export function AccountClient() {
 								<Input
 									id="name"
 									value={name}
-									onChange={(e) => setName(e.target.value)}
+									onChange={(e) => {
+										setName(e.target.value);
+									}}
 								/>
 							</div>
 							<div className="space-y-2">
@@ -129,14 +131,16 @@ export function AccountClient() {
 								<Input
 									id="email"
 									value={email}
-									onChange={(e) => setEmail(e.target.value)}
+									onChange={(e) => {
+										setEmail(e.target.value);
+									}}
 								/>
 							</div>
 						</CardContent>
 						<CardFooter className="flex justify-between">
 							<Button variant="outline">Cancel</Button>
 							<Button
-								onClick={handleUpdateUser}
+								onClick={() => void handleUpdateUser()}
 								disabled={updateUserMutation.isPending}
 							>
 								{updateUserMutation.isPending ? "Saving..." : "Save Changes"}
@@ -200,7 +204,7 @@ export function AccountClient() {
 								</p>
 							) : (
 								<Button
-									onClick={handleConnectGitHub}
+									onClick={() => void handleConnectGitHub()}
 									disabled={isConnectingGitHub}
 								>
 									{isConnectingGitHub ? (

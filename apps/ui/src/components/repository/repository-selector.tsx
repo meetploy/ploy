@@ -87,6 +87,7 @@ export function RepositorySelector({
 		refetch: refetchRepos,
 	} = api.useQuery(
 		"get",
+
 		"/github/repositories" as any,
 		{
 			params: {
@@ -101,11 +102,12 @@ export function RepositorySelector({
 
 	const createRepoMutation = api.useMutation(
 		"post",
+
 		"/github/repositories" as any,
 	);
 
 	const filteredRepos = useMemo(() => {
-		const repositories = reposData?.repositories || [];
+		const repositories = reposData?.repositories ?? [];
 		let filtered = repositories;
 
 		if (searchQuery) {
@@ -149,7 +151,7 @@ export function RepositorySelector({
 					name: newRepoData.name,
 					description: newRepoData.description,
 					private: newRepoData.private,
-					template: selectedTemplate || undefined,
+					template: selectedTemplate ?? undefined,
 				},
 			});
 
@@ -178,15 +180,15 @@ export function RepositorySelector({
 					id: result.githubId,
 					name: result.name,
 					full_name: result.fullName,
-					description: result.description || undefined,
+					description: result.description ?? undefined,
 					private: result.private,
 					html_url: result.url,
 					default_branch: result.defaultBranch,
-					language: result.language || undefined,
+					language: result.language ?? undefined,
 					stargazers_count: result.stargazersCount,
 					forks_count: result.forksCount,
 					updated_at: result.updatedAt,
-					pushed_at: result.pushedAt || "",
+					pushed_at: result.pushedAt ?? "",
 					connected: false,
 				};
 				onRepositoryCreate(repository, selectedTemplate);
@@ -217,7 +219,9 @@ export function RepositorySelector({
 					<Input
 						placeholder="Search repositories..."
 						value={searchQuery}
-						onChange={(e) => setSearchQuery(e.target.value)}
+						onChange={(e) => {
+							setSearchQuery(e.target.value);
+						}}
 						className="pl-10"
 					/>
 				</div>
@@ -225,7 +229,7 @@ export function RepositorySelector({
 					<Button
 						variant="outline"
 						size="icon"
-						onClick={handleRefresh}
+						onClick={() => void handleRefresh()}
 						disabled={isLoadingRepos}
 						className="shrink-0"
 					>
@@ -258,9 +262,12 @@ export function RepositorySelector({
 											id="repo-name"
 											placeholder="my-awesome-project"
 											value={newRepoData.name}
-											onChange={(e) =>
-												setNewRepoData({ ...newRepoData, name: e.target.value })
-											}
+											onChange={(e) => {
+												setNewRepoData({
+													...newRepoData,
+													name: e.target.value,
+												});
+											}}
 										/>
 									</div>
 									<div>
@@ -271,21 +278,21 @@ export function RepositorySelector({
 											id="repo-description"
 											placeholder="A brief description of your project"
 											value={newRepoData.description}
-											onChange={(e) =>
+											onChange={(e) => {
 												setNewRepoData({
 													...newRepoData,
 													description: e.target.value,
-												})
-											}
+												});
+											}}
 										/>
 									</div>
 									<div>
 										<Label className="mb-3 block">Template</Label>
 										<RadioGroup
-											value={selectedTemplate || ""}
-											onValueChange={(value) =>
-												setSelectedTemplate(value as TemplateType)
-											}
+											value={selectedTemplate ?? ""}
+											onValueChange={(value) => {
+												setSelectedTemplate(value as TemplateType);
+											}}
 											className="flex flex-col space-y-2"
 										>
 											<div className="flex items-start space-x-3 space-y-0">
@@ -324,12 +331,12 @@ export function RepositorySelector({
 											type="checkbox"
 											id="private-repo"
 											checked={newRepoData.private}
-											onChange={(e) =>
+											onChange={(e) => {
 												setNewRepoData({
 													...newRepoData,
 													private: e.target.checked,
-												})
-											}
+												});
+											}}
 											className="rounded"
 										/>
 										<Label htmlFor="private-repo">
@@ -340,12 +347,14 @@ export function RepositorySelector({
 								<DialogFooter>
 									<Button
 										variant="outline"
-										onClick={() => setIsCreateDialogOpen(false)}
+										onClick={() => {
+											setIsCreateDialogOpen(false);
+										}}
 									>
 										Cancel
 									</Button>
 									<Button
-										onClick={handleCreateRepository}
+										onClick={() => void handleCreateRepository()}
 										disabled={createRepoMutation.isPending}
 									>
 										{createRepoMutation.isPending ? (
@@ -417,7 +426,9 @@ export function RepositorySelector({
 								</Button>
 								<Button
 									size="sm"
-									onClick={() => onRepositorySelect(repo)}
+									onClick={() => {
+										onRepositorySelect(repo);
+									}}
 									disabled={externalIsLoading}
 									variant={
 										selectedRepositoryId === repo.id ? "default" : "outline"

@@ -1,5 +1,5 @@
 import { mkdir, readdir, rm } from "fs/promises";
-import { join } from "path";
+import { join, relative } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
@@ -9,22 +9,83 @@ import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
 import { db, BuildLogLevel, eq, getGitHubToken, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { detectMonorepo } from "@meetploy/tools";
+import { detectMonorepo, resolveEnvVars } from "@meetploy/tools";
 
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
 import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
 import { buildStaticProject } from "./build-static.js";
+import { buildViteCloudflareProject } from "./build-vite-cloudflare.js";
 import { buildSimpleWorker, setupSimpleWorkerProject } from "./build-worker.js";
 import { cloneOrUpdateRepository } from "./git-operations.js";
-import { readPloyConfigFromDirectory } from "./ploy-config.js";
+import {
+	normalizePloyConfig,
+	readPloyConfigFromDirectory,
+} from "./ploy-config.js";
 import {
 	detectNextJsProject,
 	detectNuxtProject,
 	detectSimpleWorker,
+	detectViteCloudflareProject,
 } from "./project-detector.js";
 
 import type { PloyConfig } from "./ploy-config.js";
 import type { PackageManagerConfig } from "@/utils/lockfile-detector.js";
+
+/**
+ * Extracts a meaningful error message from command output.
+ * Package managers like pnpm often output error messages to stdout, not stderr,
+ * while stderr may contain unrelated warnings (like Node.js deprecation warnings).
+ * This function looks for error patterns and extracts the last meaningful lines.
+ */
+function extractErrorMessage(stdout: string, stderr: string): string {
+	// Patterns that indicate actual error lines (case-insensitive)
+	const errorPatterns = [
+		/ERR_PNPM/i,
+		/ELIFECYCLE/i,
+		/Command failed/i,
+		/Error:/i,
+		/npm ERR!/i,
+		/error\[/i, // e.g., error[E0432]
+		/failed with exit code/i,
+		/cannot find module/i,
+		/not found/i,
+	];
+
+	// Combine stdout and stderr for analysis
+	const combined = `${stdout}\n${stderr}`;
+	const lines = combined.split("\n").filter((line) => line.trim());
+
+	// Find lines that match error patterns
+	const errorLines: string[] = [];
+	for (const line of lines) {
+		for (const pattern of errorPatterns) {
+			if (pattern.test(line)) {
+				errorLines.push(line.trim());
+				break;
+			}
+		}
+	}
+
+	// If we found error lines, return the last few (most relevant)
+	if (errorLines.length > 0) {
+		// Return the last 3 error lines, or all if fewer
+		const relevantErrors = errorLines.slice(-3);
+		return relevantErrors.join("\n");
+	}
+
+	// Fall back to the last few non-empty lines if no patterns matched
+	const lastLines = lines.slice(-5).filter((line) => {
+		// Filter out noise like deprecation warnings
+		return !line.includes("DeprecationWarning") && !line.includes("--trace-");
+	});
+
+	if (lastLines.length > 0) {
+		return lastLines.join("\n");
+	}
+
+	// Last resort: return stderr or a generic message
+	return stderr.trim() || "Unknown error";
+}
 
 // Re-export for backward compatibility
 export { modifyNextConfigForStandalone } from "./project-detector.js";
@@ -36,6 +97,12 @@ export interface BuildResult {
 	ployConfig?: PloyConfig | null;
 	/** Whether the project has Ploy handlers (queue/workflow) bundled as handlers.js */
 	hasHandlers?: boolean;
+	assetsDir?: string;
+	assetConfig?: {
+		binding?: string;
+		notFoundHandling?: "none" | "404-page" | "single-page-application";
+		runWorkerFirst?: boolean | string[];
+	};
 }
 
 export interface BuildFromDirectoryOptions {
@@ -76,17 +143,34 @@ export async function buildFromDirectory(
 		deploymentId,
 		installDir: customInstallDir,
 		buildCommandDir: customBuildCommandDir,
-		ployConfig,
+		ployConfig: providedPloyConfig,
 	} = options;
 
 	const isDynamic = projectKind === "dynamic";
 
 	// Default install and build directories to projectDir
-	const installDir = customInstallDir || projectDir;
+	const installDir = customInstallDir ?? projectDir;
 	const workingDir = projectDir;
-	const buildCommandDir = customBuildCommandDir || workingDir;
+	const buildCommandDir = customBuildCommandDir ?? workingDir;
 
 	try {
+		let ployConfig = normalizePloyConfig(providedPloyConfig);
+
+		if (!ployConfig) {
+			ployConfig = normalizePloyConfig(
+				await readPloyConfigFromDirectory(projectDir),
+			);
+
+			if (buildCommandDir !== projectDir) {
+				const buildCommandDirConfig = normalizePloyConfig(
+					await readPloyConfigFromDirectory(buildCommandDir),
+				);
+				if (buildCommandDirConfig) {
+					ployConfig = buildCommandDirConfig;
+				}
+			}
+		}
+
 		logger.info(`Starting ${isDynamic ? "dynamic" : "static"} build`, {
 			projectDir,
 			projectKind,
@@ -107,7 +191,7 @@ export async function buildFromDirectory(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`Installing dependencies with ${packageManager.name}...`,
+				`Installing dependencies with ${String(packageManager.name)}...`,
 			);
 		}
 
@@ -121,12 +205,17 @@ export async function buildFromDirectory(
 			cwd: installDir,
 			deploymentId,
 			command: packageManager.installCommand,
+			// Use NODE_ENV=development to ensure devDependencies are installed
+			// (needed for build tools like TypeScript, bundlers, etc.)
+			env: { NODE_ENV: "development" },
 		});
 
 		if (installResult.exitCode !== 0) {
-			throw new Error(
-				`Failed to install dependencies: ${installResult.stderr}`,
+			const errorMessage = extractErrorMessage(
+				installResult.stdout,
+				installResult.stderr,
 			);
+			throw new Error(`Failed to install dependencies: ${errorMessage}`);
 		}
 
 		const installDuration = Date.now() - installStartTime;
@@ -134,7 +223,7 @@ export async function buildFromDirectory(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`Dependencies installed in ${installDuration}ms`,
+				`Dependencies installed in ${String(installDuration)}ms`,
 				packageManager.installCommand,
 			);
 		}
@@ -203,9 +292,11 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 	let isNextJsProject = false;
 	let isNuxtProject = false;
 	let isSimpleWorker = false;
+	let isViteCloudflareProject = false;
 	let simpleWorkerEntrypoint: string | null = null;
 	let nextConfigFile: string | null = null;
 	let nuxtConfigFile: string | null = null;
+	let viteConfigFile: string | null = null;
 
 	if (isDynamic) {
 		nextConfigFile = await detectNextJsProject(workingDir);
@@ -242,28 +333,35 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 					nuxtConfigFile,
 				);
 			} else {
-				// Not a Nuxt project, check for simple worker
-				simpleWorkerEntrypoint = await detectSimpleWorker(workingDir);
+				// Not a Nuxt project, check for Cloudflare Vite
+				viteConfigFile = await detectViteCloudflareProject(workingDir);
 
-				if (simpleWorkerEntrypoint) {
-					isSimpleWorker = true;
-					await setupSimpleWorkerProject(
-						{
-							workingDir,
-							buildCommandDir,
-							projectDir,
-							packageManager,
-							customBuildCommand,
-							environmentVariables,
-							deploymentId,
-							ployConfig,
-						},
-						simpleWorkerEntrypoint,
-					);
+				if (viteConfigFile) {
+					isViteCloudflareProject = true;
 				} else {
-					throw new Error(
-						"Repository is not a Next.js, Nuxt, or simple worker project (no next.config.*, nuxt.config.*, index.ts, or src/index.ts found)",
-					);
+					// Not a Cloudflare Vite project, check for simple worker
+					simpleWorkerEntrypoint = await detectSimpleWorker(workingDir);
+
+					if (simpleWorkerEntrypoint) {
+						isSimpleWorker = true;
+						await setupSimpleWorkerProject(
+							{
+								workingDir,
+								buildCommandDir,
+								projectDir,
+								packageManager,
+								customBuildCommand,
+								environmentVariables,
+								deploymentId,
+								ployConfig,
+							},
+							simpleWorkerEntrypoint,
+						);
+					} else {
+						throw new Error(
+							"Repository is not a Next.js, Nuxt, Cloudflare Vite, or simple worker project (no next.config.*, nuxt.config.*, Cloudflare Vite plugin, index.ts, or src/index.ts found)",
+						);
+					}
 				}
 			}
 		}
@@ -271,6 +369,14 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 
 	let outputDir: string;
 	let hasHandlers = false;
+	let assetsDir: string | undefined;
+	let assetConfig:
+		| {
+				binding?: string;
+				notFoundHandling?: "none" | "404-page" | "single-page-application";
+				runWorkerFirst?: boolean | string[];
+		  }
+		| undefined;
 
 	if (isDynamic && isNextJsProject && nextConfigFile) {
 		const nextJsResult = await buildNextJsProject(
@@ -299,6 +405,20 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 			deploymentId,
 			ployConfig,
 		});
+	} else if (isDynamic && isViteCloudflareProject) {
+		const viteCloudflareResult = await buildViteCloudflareProject({
+			workingDir,
+			buildCommandDir,
+			packageManager,
+			ployConfig,
+			customBuildCommand,
+			customOutDir,
+			environmentVariables,
+			deploymentId,
+		});
+		outputDir = viteCloudflareResult.outputDir;
+		assetsDir = viteCloudflareResult.assetsDir;
+		assetConfig = viteCloudflareResult.assetConfig;
 	} else if (isDynamic && isSimpleWorker) {
 		outputDir = await buildSimpleWorker({
 			workingDir,
@@ -332,7 +452,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
-			`Working directory contains ${workingDirContents.length} items: ${workingDirContents.join(", ")}`,
+			`Working directory contains ${String(workingDirContents.length)} items: ${workingDirContents.join(", ")}`,
 		);
 	}
 
@@ -348,6 +468,8 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 		outputDir,
 		success: true,
 		hasHandlers,
+		assetsDir,
+		assetConfig,
 	};
 }
 
@@ -370,7 +492,7 @@ export async function buildProject(
 	buildCommandInInstallBase?: boolean,
 	projectId?: string,
 ): Promise<BuildResult> {
-	const buildDir = process.env.BUILD_DIR || "/tmp/build";
+	const buildDir = process.env.BUILD_DIR ?? "/tmp/build";
 	const isDynamic = projectKind === "dynamic";
 
 	// Get projectId from deployment if not provided
@@ -389,13 +511,13 @@ export async function buildProject(
 	// Use projectId for directory if available, otherwise fall back to repositoryId with timestamp
 	const dirName = effectiveProjectId
 		? `ploy-${isDynamic ? "dynamic" : "static"}-${effectiveProjectId}`
-		: `ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${Date.now()}`;
+		: `ploy-${isDynamic ? "dynamic" : "static"}-${repositoryId}-${String(Date.now())}`;
 
 	const tempDir = join(buildDir, dirName);
 	const projectDir = join(tempDir, "project");
 
 	// Use baseDirectory for the build working directory, fallback to basePath for backward compatibility
-	const effectiveBaseDir = baseDirectory || basePath;
+	const effectiveBaseDir = baseDirectory ?? basePath;
 	const workingDir = effectiveBaseDir
 		? join(projectDir, effectiveBaseDir)
 		: projectDir;
@@ -481,8 +603,113 @@ export async function buildProject(
 			deploymentId,
 		);
 
-		// Read ploy.yaml from the cloned repository
-		const ployConfig = await readPloyConfigFromDirectory(projectDir);
+		// Read ploy.yaml from the cloned repository root
+		let ployConfig = normalizePloyConfig(
+			await readPloyConfigFromDirectory(projectDir),
+		);
+		let ployConfigDir = projectDir;
+
+		// If there's a working directory different from the project root,
+		// try reading ploy.yaml from there — it takes precedence over root
+		if (workingDir !== projectDir) {
+			const workingDirConfig = normalizePloyConfig(
+				await readPloyConfigFromDirectory(workingDir),
+			);
+			if (workingDirConfig) {
+				logger.info(
+					"Using ploy.yaml from working directory (takes precedence over root)",
+					{ workingDir },
+				);
+				ployConfig = workingDirConfig;
+				ployConfigDir = workingDir;
+			}
+		}
+
+		// Log ploy.yaml details to build logs
+		if (deploymentId) {
+			const relConfigDir = relative(projectDir, ployConfigDir) || ".";
+			const relConfigPath = join(relConfigDir, "ploy.yaml");
+
+			if (ployConfig) {
+				// Redact env values from the config before logging
+				const safeConfig = { ...ployConfig };
+				if (safeConfig.env) {
+					safeConfig.env = Object.fromEntries(
+						Object.keys(safeConfig.env).map((k) => [k, "***"]),
+					);
+				}
+
+				await addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`Read ploy.yaml from ${relConfigPath} (directory: ${relConfigDir})\n${JSON.stringify(safeConfig)}`,
+				);
+			} else {
+				const relWorkingDir = relative(projectDir, workingDir) || ".";
+				const searchedPaths =
+					workingDir !== projectDir
+						? `./ploy.yaml and ${join(relWorkingDir, "ploy.yaml")}`
+						: "./ploy.yaml";
+				await addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					`No ploy.yaml found (searched: ${searchedPaths})`,
+				);
+			}
+
+			// Log environment variable names (never values)
+			const ployEnvNames = ployConfig?.env ? Object.keys(ployConfig.env) : [];
+			const settingsEnvNames = environmentVariables
+				? Object.keys(environmentVariables)
+				: [];
+			const overriddenBySettings = ployEnvNames.filter((name) =>
+				settingsEnvNames.includes(name),
+			);
+
+			const envLines: string[] = [];
+			if (settingsEnvNames.length > 0) {
+				envLines.push(
+					`Environment variables from project settings: ${settingsEnvNames.join(", ")}`,
+				);
+			}
+			if (ployEnvNames.length > 0) {
+				envLines.push(
+					`Environment variables from ploy.yaml: ${ployEnvNames.join(", ")}`,
+				);
+			}
+			if (overriddenBySettings.length > 0) {
+				envLines.push(
+					`Overridden by project settings: ${overriddenBySettings.join(", ")}`,
+				);
+			}
+
+			if (envLines.length > 0) {
+				await addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					envLines.join("\n"),
+				);
+			}
+		}
+
+		// Merge ploy.yaml env vars into the build environment.
+		// Resolve $VAR references in ploy.yaml against project settings env vars,
+		// then merge with project settings (project settings take precedence).
+		let mergedEnvironmentVariables = environmentVariables;
+		if (ployConfig?.env) {
+			const resolvedPloyEnv = resolveEnvVars(
+				ployConfig.env,
+				environmentVariables ?? {},
+				environmentVariables ?? {},
+			);
+			mergedEnvironmentVariables = {
+				...resolvedPloyEnv,
+				...(environmentVariables ?? {}),
+			};
+			logger.info("Merged ploy.yaml env vars into build environment", {
+				resolvedKeys: Object.keys(resolvedPloyEnv),
+			});
+		}
 
 		// Detect if this is a monorepo before trying to detect project type
 		const monorepoInfo = await detectMonorepo(projectDir);
@@ -494,7 +721,7 @@ export async function buildProject(
 			});
 
 			// Check if a base directory is configured (from project settings or ploy.yaml)
-			const hasBaseConfigured = baseDirectory || basePath || ployConfig?.base;
+			const hasBaseConfigured = baseDirectory ?? basePath ?? ployConfig?.base;
 
 			if (!hasBaseConfigured) {
 				const indicatorsList = monorepoInfo.indicators.join(", ");
@@ -520,7 +747,7 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 		}
 
 		// Apply ploy.yaml settings (override passed parameters)
-		let effectiveProjectKind = projectKind || "static";
+		let effectiveProjectKind = projectKind ?? "static";
 		let effectiveBuildCommand = customBuildCommand;
 		let effectiveOutDir = customOutDir;
 		let effectiveWorkingDir = workingDir;
@@ -577,7 +804,7 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 			projectKind: effectiveProjectKind,
 			customBuildCommand: effectiveBuildCommand,
 			customOutDir: effectiveOutDir,
-			environmentVariables,
+			environmentVariables: mergedEnvironmentVariables,
 			deploymentId,
 			installDir: effectiveInstallDir,
 			buildCommandDir: effectiveBuildCommandDir,
@@ -585,7 +812,7 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 		});
 
 		if (!result.success) {
-			throw new Error(result.error || "Build failed");
+			throw new Error(result.error ?? "Build failed");
 		}
 
 		logger.info(
@@ -643,7 +870,7 @@ export async function cleanupDynamicBuildDirectory(
 
 		// Check if this is a projectId-based directory (doesn't have timestamp)
 		// Format: ploy-{dynamic|static}-{projectId} vs ploy-{dynamic|static}-{repositoryId}-{timestamp}
-		const dirName = tempDir.split("/").pop() || "";
+		const dirName = tempDir.split("/").pop() ?? "";
 		const parts = dirName.split("-");
 
 		// If directory name has exactly 3 parts (ploy-{type}-{id}), it's projectId-based

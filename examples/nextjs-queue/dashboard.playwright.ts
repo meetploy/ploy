@@ -10,7 +10,7 @@ const DASHBOARD_URL = `http://localhost:${DASHBOARD_PORT}`;
 let devProcess: ChildProcess | null = null;
 
 async function startPloyDev(): Promise<void> {
-	return await new Promise((resolve, reject) => {
+	await new Promise<void>((resolve, reject) => {
 		const projectDir = import.meta.dirname;
 
 		devProcess = spawn(
@@ -42,7 +42,9 @@ async function startPloyDev(): Promise<void> {
 			process.stdout.write(`[ploy dev] ${output}`);
 			if (!started && output.includes("Ready")) {
 				started = true;
-				setTimeout(() => resolve(), 3000);
+				setTimeout(() => {
+					resolve();
+				}, 3000);
 			}
 		});
 
@@ -89,10 +91,8 @@ test.describe("Queue Dashboard", () => {
 	test("shows queue message in dashboard after sending", async ({ page }) => {
 		// Send a queue message via the API
 		const queueResponse = await fetch(`${NEXT_URL}/api/queue`);
-		const queueData = (await queueResponse.json()) as {
-			success: boolean;
-			messageId?: string;
-		};
+		const rawQueueData: unknown = await queueResponse.json();
+		const queueData = rawQueueData as { success: boolean; messageId?: string };
 		expect(queueData.success).toBe(true);
 		expect(queueData.messageId).toBeDefined();
 		const messageId = queueData.messageId!;

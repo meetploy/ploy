@@ -35,14 +35,14 @@ describe("beacon endpoint", () => {
 		});
 
 		// Verify PostHog was called with correct data including new tracking fields
-		expect(posthog.capture).toHaveBeenCalledWith({
+		expect(posthog!.capture).toHaveBeenCalledWith({
 			distinctId: beaconData.uuid,
 			event: "self_hosted_installation_beacon",
 			properties: {
 				installation: beaconData.type,
 				timestamp: beaconData.timestamp,
 				source: "self_hosted_api",
-				version: process.env.APP_VERSION || "v0.0.0-unknown",
+				version: process.env.APP_VERSION ?? "v0.0.0-unknown",
 				client_ip: null, // No IP headers provided
 				country: undefined,
 				region: undefined,
@@ -73,14 +73,14 @@ describe("beacon endpoint", () => {
 		expect(response.status).toBe(200);
 
 		// Verify PostHog was called with Cloudflare data
-		expect(posthog.capture).toHaveBeenCalledWith({
+		expect(posthog!.capture).toHaveBeenCalledWith({
 			distinctId: beaconData.uuid,
 			event: "self_hosted_installation_beacon",
 			properties: {
 				installation: beaconData.type,
 				timestamp: beaconData.timestamp,
 				source: "self_hosted_api",
-				version: process.env.APP_VERSION || "v0.0.0-unknown",
+				version: process.env.APP_VERSION ?? "v0.0.0-unknown",
 				client_ip: "203.0.113.42",
 				country: "US",
 				region: "California",
@@ -110,14 +110,14 @@ describe("beacon endpoint", () => {
 		expect(response.status).toBe(200);
 
 		// Verify PostHog was called with GCP data
-		expect(posthog.capture).toHaveBeenCalledWith({
+		expect(posthog!.capture).toHaveBeenCalledWith({
 			distinctId: beaconData.uuid,
 			event: "self_hosted_installation_beacon",
 			properties: {
 				installation: beaconData.type,
 				timestamp: beaconData.timestamp,
 				source: "self_hosted_api",
-				version: process.env.APP_VERSION || "v0.0.0-unknown",
+				version: process.env.APP_VERSION ?? "v0.0.0-unknown",
 				client_ip: "198.51.100.25", // First IP from X-Forwarded-For
 				country: undefined, // GCP doesn't provide country in standard headers
 				region: "us-central1",
@@ -145,14 +145,14 @@ describe("beacon endpoint", () => {
 		expect(response.status).toBe(200);
 
 		// Verify PostHog was called with X-Real-IP data
-		expect(posthog.capture).toHaveBeenCalledWith({
+		expect(posthog!.capture).toHaveBeenCalledWith({
 			distinctId: beaconData.uuid,
 			event: "self_hosted_installation_beacon",
 			properties: {
 				installation: beaconData.type,
 				timestamp: beaconData.timestamp,
 				source: "self_hosted_api",
-				version: process.env.APP_VERSION || "v0.0.0-unknown",
+				version: process.env.APP_VERSION ?? "v0.0.0-unknown",
 				client_ip: "192.0.2.123",
 				country: undefined,
 				region: undefined,

@@ -133,7 +133,7 @@ export function DeploymentCard({
 		process.env.NEXT_PUBLIC_USE_LOCAL === "true" ? "http" : "https";
 
 	const effectiveDeploymentUrl =
-		deploymentUrl || deployment.project?.deploymentUrl;
+		deploymentUrl ?? deployment.project?.deploymentUrl;
 
 	return (
 		<GlassContainer
@@ -153,18 +153,18 @@ export function DeploymentCard({
 									href={`/dashboard/${orgId}/${deployment.projectId}`}
 									className="font-medium hover:underline"
 								>
-									{deployment.project?.name || "Unknown Project"}
+									{deployment.project?.name ?? "Unknown Project"}
 								</Link>
 							</div>
 						)}
 						<Tag
 							icon={statusConfig[deployment.status as StatusType]?.icon}
 							variant={
-								statusConfig[deployment.status as StatusType]?.variant ||
+								statusConfig[deployment.status as StatusType]?.variant ??
 								"default"
 							}
 						>
-							{statusConfig[deployment.status as StatusType]?.label ||
+							{statusConfig[deployment.status as StatusType]?.label ??
 								deployment.status}
 						</Tag>
 						{isCurrent && (
@@ -185,7 +185,9 @@ export function DeploymentCard({
 										rel="noopener noreferrer"
 										className="hover:text-foreground transition-colors"
 										title="View SHA preview deployment"
-										onClick={(e) => e.stopPropagation()}
+										onClick={(e) => {
+											e.stopPropagation();
+										}}
 									>
 										<ExternalLink className="w-3 h-3" />
 									</a>
@@ -204,7 +206,9 @@ export function DeploymentCard({
 										rel="noopener noreferrer"
 										className="hover:text-foreground transition-colors"
 										title="View branch deployment"
-										onClick={(e) => e.stopPropagation()}
+										onClick={(e) => {
+											e.stopPropagation();
+										}}
 									>
 										<ExternalLink className="w-3 h-3" />
 									</a>
@@ -218,7 +222,9 @@ export function DeploymentCard({
 								target="_blank"
 								rel="noopener noreferrer"
 								className="inline-flex"
-								onClick={(e) => e.stopPropagation()}
+								onClick={(e) => {
+									e.stopPropagation();
+								}}
 							>
 								<Tag
 									variant="purple"
@@ -289,7 +295,9 @@ export function DeploymentCard({
 								variant="outline"
 								size="sm"
 								disabled={isRetrying}
-								onClick={(e) => onRetry(deployment.id, e)}
+								onClick={(e) => {
+									onRetry(deployment.id, e);
+								}}
 								className="h-8 text-xs"
 							>
 								<RotateCw

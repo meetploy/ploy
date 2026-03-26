@@ -39,7 +39,7 @@ export function PasskeyList() {
 				description: "Your passkey has been removed.",
 			});
 
-			void refetch();
+			refetch();
 		},
 	});
 
@@ -84,7 +84,7 @@ export function PasskeyList() {
 				{passkeys.map((passkey) => (
 					<TableRow key={passkey.id}>
 						<TableCell className="font-medium">
-							{passkey.name || passkey.deviceType || "Unknown device"}
+							{passkey.name ?? passkey.deviceType ?? "Unknown device"}
 						</TableCell>
 						<TableCell>
 							{formatDistanceToNow(new Date(passkey.createdAt), {
@@ -98,11 +98,11 @@ export function PasskeyList() {
 								disabled={
 									isDeleting && deletingId?.params?.path.id === passkey.id
 								}
-								onClick={() =>
+								onClick={() => {
 									deletePasskey({
 										params: { path: { id: passkey.id } },
-									})
-								}
+									});
+								}}
 							>
 								{isDeleting && deletingId?.params?.path.id === passkey.id ? (
 									<Loader2 className="h-4 w-4 animate-spin" />

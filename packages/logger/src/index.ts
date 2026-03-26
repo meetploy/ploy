@@ -100,7 +100,7 @@ class LLMGatewayLogger {
 		}
 
 		const spanContext = span.spanContext();
-		if (!spanContext || !isSpanContextValid(spanContext)) {
+		if (!isSpanContextValid(spanContext)) {
 			return {};
 		}
 
@@ -198,8 +198,10 @@ class LLMGatewayLogger {
 	// Create child logger with additional context
 	public child(bindings: object): LLMGatewayLogger {
 		const childPino = this.logger.child(bindings);
-		const childLogger = Object.create(LLMGatewayLogger.prototype);
-		childLogger.logger = childPino;
+		const childLogger = Object.create(
+			LLMGatewayLogger.prototype,
+		) as LLMGatewayLogger;
+		(childLogger as unknown as { logger: Logger }).logger = childPino;
 		return childLogger;
 	}
 }

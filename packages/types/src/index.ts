@@ -6,10 +6,17 @@
 
 // Database types
 export type {
+	Database,
 	D1Database,
+	D1DatabaseSession,
+	D1ExecResult,
 	D1PreparedStatement,
 	D1Result,
-	D1ResultMeta,
+	D1SessionBookmark,
+	D1SessionConstraint,
+	DBPreparedStatement,
+	DBResult,
+	DBResultMeta,
 } from "./db.js";
 
 // Queue types
@@ -29,6 +36,7 @@ export type {
 	WorkflowExecution,
 	WorkflowExecutionStatus,
 	WorkflowHandler,
+	WorkflowHandlerConfig,
 	WorkflowStep,
 	WorkflowStepOptions,
 	WorkflowTriggerResult,
@@ -36,12 +44,53 @@ export type {
 
 // Ploy core types
 export type {
+	TimerHandler,
 	ExecutionContext,
 	FetchHandler,
 	MessageHandler,
 	Ploy,
+	PloyHandler,
 	WorkflowHandlers,
 } from "./ploy.js";
 
+// Timer types
+export type { TimerBinding, TimerEvent, TimerOptions } from "./timer.js";
+
+// State types
+export type {
+	KVNamespace,
+	KVNamespaceGetOptions,
+	KVNamespaceGetMethodOptions,
+	KVNamespaceGetWithMetadataResult,
+	KVNamespaceListKey,
+	KVNamespaceListOptions,
+	KVNamespaceListResult,
+	KVNamespacePutOptions,
+	StateBinding,
+	StateUpdateDoc,
+} from "./state.js";
+
+// File Storage types
+export type {
+	FileStorageBinding,
+	FileStorageObject,
+	FileStorageKey,
+	FileStorageListResult,
+	FileStoragePutOptions,
+	FileStorageListOptions,
+} from "./fs.js";
+
+// Scheduled/Cron types
+export type { ScheduledEvent, ScheduledHandler } from "./scheduled.js";
+
 // Auth types
 export type { PloyAuth, PloyUser } from "./auth.js";
+
+// AI binding types
+export type {
+	Ai,
+	AiGateway,
+	AiGatewayOptions,
+	AiGatewayRetries,
+	AiRunOptions,
+} from "./ai.js";

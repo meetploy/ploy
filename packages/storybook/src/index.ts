@@ -211,6 +211,7 @@ export {
 	httpMethodField,
 	buildCommandField,
 	requestUrlField,
+	makeTraceIdField,
 } from "./components/logs-viewer";
 export type {
 	LogsViewerProps,

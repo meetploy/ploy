@@ -285,7 +285,9 @@ function PaletteView({
 						type="text"
 						placeholder="Search or ask AI..."
 						value={query}
-						onChange={(e) => setQuery(e.target.value)}
+						onChange={(e) => {
+							setQuery(e.target.value);
+						}}
 						onKeyDown={onKeyDown}
 						className="flex-1 bg-transparent border-none outline-none text-lg text-foreground placeholder-muted-foreground h-10"
 						autoFocus
@@ -311,7 +313,9 @@ function PaletteView({
 									icon={action.icon}
 									label={action.label}
 									sublabel={action.sublabel}
-									onClick={() => onNavigate(action.href)}
+									onClick={() => {
+										onNavigate(action.href);
+									}}
 									active={index === selectedIndex}
 								/>
 							))}
@@ -343,7 +347,9 @@ function PaletteView({
 								<QueryBadge
 									key={suggestion}
 									label={suggestion}
-									onClick={() => onSelectSuggestion(suggestion)}
+									onClick={() => {
+										onSelectSuggestion(suggestion);
+									}}
 								/>
 							))}
 						</div>
@@ -413,7 +419,7 @@ function ChatView({
 					<div className="space-y-4 py-4">
 						{messages.map((message, index) => (
 							<div
-								key={index}
+								key={`${message.role}-${index}`}
 								className={cn(
 									"flex gap-3",
 									message.role === "user" ? "justify-end" : "justify-start",
@@ -443,7 +449,10 @@ function ChatView({
 											)}
 											{/* Rich tool result renderers for specific tools */}
 											{message.toolCalls?.map((tc, i) => (
-												<AIToolResultRenderer key={i} toolCall={tc} />
+												<AIToolResultRenderer
+													key={`${tc.name}-${i}`}
+													toolCall={tc}
+												/>
 											))}
 											{/* Then the response text */}
 											<Markdown options={chatMarkdownOptions}>
@@ -504,7 +513,9 @@ function ChatView({
 					<div className="flex-1">
 						<Input
 							value={query}
-							onChange={(e) => setQuery(e.target.value)}
+							onChange={(e) => {
+								setQuery(e.target.value);
+							}}
 							placeholder={
 								selectedOrganization
 									? "Ask about your deployments, logs, analytics..."
@@ -586,7 +597,9 @@ export function AISearchBar() {
 		};
 
 		document.addEventListener("keydown", handleKeyDown);
-		return () => document.removeEventListener("keydown", handleKeyDown);
+		return () => {
+			document.removeEventListener("keydown", handleKeyDown);
+		};
 	}, [isOpen]);
 
 	// Reset view when dialog closes
@@ -638,7 +651,7 @@ export function AISearchBar() {
 				selectedIndex < filteredActions.length
 			) {
 				const selectedAction = filteredActions[selectedIndex];
-				if (orgId) {
+				if (orgId && selectedAction) {
 					router.push(`/dashboard/${orgId}/${selectedAction.href}`);
 					setIsOpen(false);
 					return;
@@ -702,7 +715,7 @@ export function AISearchBar() {
 
 					// Parse SSE events from buffer
 					const lines = buffer.split("\n");
-					buffer = lines.pop() || ""; // Keep incomplete line in buffer
+					buffer = lines.pop() ?? ""; // Keep incomplete line in buffer
 
 					for (const line of lines) {
 						if (line.startsWith("event: ")) {
@@ -771,7 +784,7 @@ export function AISearchBar() {
 				};
 				setMessages((prev) => [...prev, assistantMessage]);
 				setStreamingToolCalls([]);
-			} catch (error) {
+			} catch (error: unknown) {
 				if (error instanceof Error && error.name === "AbortError") {
 					// Request was aborted, don't show error
 					return;
@@ -859,7 +872,7 @@ export function AISearchBar() {
 
 								// Parse SSE events from buffer
 								const lines = buffer.split("\n");
-								buffer = lines.pop() || "";
+								buffer = lines.pop() ?? "";
 
 								for (const line of lines) {
 									if (line.startsWith("event: ")) {
@@ -978,7 +991,12 @@ export function AISearchBar() {
 	return (
 		<>
 			{/* Search trigger */}
-			<div className="w-full max-w-[280px]" onClick={() => setIsOpen(true)}>
+			<div
+				className="w-full max-w-[280px]"
+				onClick={() => {
+					setIsOpen(true);
+				}}
+			>
 				<Input
 					readOnly
 					placeholder="Ask AI anything..."

@@ -16,11 +16,14 @@ const LOG_BATCH_SIZE = 100;
 const LOG_PROCESS_INTERVAL_MS = 1000;
 const PENDING_CLAIM_INTERVAL_MS = 30000; // Check for abandoned messages every 30s
 const PENDING_IDLE_THRESHOLD_MS = 60000; // Claim messages idle for 1 minute
+const MAX_BACKOFF_MS = 30000;
 
 let processorIntervalId: ReturnType<typeof setInterval> | null = null;
 let pendingClaimIntervalId: ReturnType<typeof setInterval> | null = null;
 let isProcessing = false;
 let isClaimingPending = false;
+let consecutiveErrors = 0;
+let nextRetryAt = 0;
 
 /**
  * Process a batch of log entries - insert into DB and acknowledge on success.
@@ -57,6 +60,10 @@ export async function processLogQueue(): Promise<number> {
 		return 0;
 	}
 
+	if (Date.now() < nextRetryAt) {
+		return 0;
+	}
+
 	isProcessing = true;
 	let totalProcessed = 0;
 
@@ -68,17 +75,23 @@ export async function processLogQueue(): Promise<number> {
 		}
 
 		totalProcessed = await processEntries(entries);
+		consecutiveErrors = 0;
+		nextRetryAt = 0;
 
 		logger.debug("Processed log entries from stream", {
 			count: totalProcessed,
 		});
 	} catch (error) {
-		// If processing fails, the messages remain unacknowledged in the stream
-		// They will be reclaimed and retried by claimPendingLogEntries with exponential backoff
-		// After MAX_LOG_RETRY_COUNT attempts, they will be moved to the dead letter queue
+		consecutiveErrors++;
+		const backoff = Math.min(
+			1000 * Math.pow(2, consecutiveErrors),
+			MAX_BACKOFF_MS,
+		);
+		nextRetryAt = Date.now() + backoff;
 		logger.error("Error processing log queue", {
 			err: error instanceof Error ? error : new Error(String(error)),
-			maxRetries: MAX_LOG_RETRY_COUNT,
+			consecutiveErrors,
+			nextRetryInMs: backoff,
 		});
 	} finally {
 		isProcessing = false;

@@ -112,7 +112,7 @@ export async function setupNuxtProject(
 
 		const addCommand = getAddDevDependencyCommand(
 			packageManager.name as PackageManagerName,
-			["wrangler@4.53.0"],
+			["wrangler@4.77.0"],
 			isWorkspace,
 		);
 
@@ -133,7 +133,7 @@ export async function setupNuxtProject(
 		});
 
 		if (addResult.exitCode !== 0) {
-			throw new Error(`Failed to add wrangler: ${addResult.stderr}`);
+			throw new Error(`Failed to add wrangler: ${String(addResult.stderr)}`);
 		}
 
 		const addDuration = Date.now() - addStartTime;
@@ -141,7 +141,7 @@ export async function setupNuxtProject(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`wrangler added in ${addDuration}ms`,
+				`wrangler added in ${String(addDuration)}ms`,
 				addCommand,
 			);
 		}
@@ -162,7 +162,7 @@ export async function buildNuxtProject(
 
 	// Run nuxt build (or custom build command if provided)
 	const nuxtBuildCommand =
-		customBuildCommand ||
+		customBuildCommand ??
 		getRunCommand(packageManager.name as PackageManagerName, "nuxt build");
 
 	if (deploymentId) {
@@ -188,7 +188,7 @@ export async function buildNuxtProject(
 	const nuxtBuildResult = await execStream(nuxtBuildCommand, {
 		cwd: buildCommandDir,
 		env: {
-			...(environmentVariables || {}),
+			...(environmentVariables ?? {}),
 			NODE_ENV: "production",
 		},
 		deploymentId,
@@ -197,7 +197,7 @@ export async function buildNuxtProject(
 
 	if (nuxtBuildResult.exitCode !== 0) {
 		throw new Error(
-			`${customBuildCommand ? "Custom build" : "Nuxt build"} failed: ${nuxtBuildResult.stderr}`,
+			`${customBuildCommand ? "Custom build" : "Nuxt build"} failed: ${String(nuxtBuildResult.stderr)}`,
 		);
 	}
 
@@ -210,7 +210,7 @@ export async function buildNuxtProject(
 		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
-			`${customBuildCommand ? "Custom build" : "Nuxt build"} completed in ${nuxtBuildDuration}ms`,
+			`${customBuildCommand ? "Custom build" : "Nuxt build"} completed in ${String(nuxtBuildDuration)}ms`,
 			nuxtBuildCommand,
 		);
 	}
@@ -224,14 +224,14 @@ export async function buildNuxtProject(
 	});
 
 	if (duResult.exitCode === 0) {
-		const sizeOutput = duResult.stdout.trim();
+		const sizeOutput = String(duResult.stdout).trim();
 		logger.info(".output directory size", { size: sizeOutput });
 
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`.output directory size: ${sizeOutput}`,
+				`.output directory size: ${String(sizeOutput)}`,
 				duCommand,
 			);
 		}
@@ -258,7 +258,7 @@ export async function buildNuxtProject(
 	const wranglerBuildResult = await execStream(wranglerBuildCommand, {
 		cwd: workingDir,
 		env: {
-			...(environmentVariables || {}),
+			...(environmentVariables ?? {}),
 			NODE_ENV: "production",
 		},
 		deploymentId,
@@ -266,7 +266,9 @@ export async function buildNuxtProject(
 	});
 
 	if (wranglerBuildResult.exitCode !== 0) {
-		throw new Error(`Wrangler build failed: ${wranglerBuildResult.stderr}`);
+		throw new Error(
+			`Wrangler build failed: ${String(wranglerBuildResult.stderr)}`,
+		);
 	}
 
 	const wranglerBuildDuration = Date.now() - wranglerBuildStartTime;
@@ -276,7 +278,7 @@ export async function buildNuxtProject(
 		await addLogEntry(
 			deploymentId,
 			BuildLogLevel.INFO,
-			`Wrangler build completed in ${wranglerBuildDuration}ms`,
+			`Wrangler build completed in ${String(wranglerBuildDuration)}ms`,
 			wranglerBuildCommand,
 		);
 	}
@@ -292,14 +294,14 @@ export async function buildNuxtProject(
 	});
 
 	if (distDuResult.exitCode === 0) {
-		const distSizeOutput = distDuResult.stdout.trim();
+		const distSizeOutput = String(distDuResult.stdout).trim();
 		logger.info("dist directory size", { size: distSizeOutput });
 
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`dist directory size: ${distSizeOutput}`,
+				`dist directory size: ${String(distSizeOutput)}`,
 				distDuCommand,
 			);
 		}
@@ -318,7 +320,7 @@ export async function buildNuxtProject(
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				`dist directory contains ${distContents.length} items: ${distContents.join(", ")}`,
+				`dist directory contains ${String(distContents.length)} items: ${distContents.join(", ")}`,
 			);
 		}
 
@@ -337,7 +339,7 @@ export async function buildNuxtProject(
 				await addLogEntry(
 					deploymentId,
 					BuildLogLevel.INFO,
-					`dist/assets directory contains ${assetsContents.length} items`,
+					`dist/assets directory contains ${String(assetsContents.length)} items`,
 				);
 			}
 		} catch {
@@ -350,7 +352,7 @@ export async function buildNuxtProject(
 			error instanceof Error ? error : new Error(String(error)),
 		);
 		throw new Error(
-			`dist output directory not found at ${outputDir}: ${error}`,
+			`dist output directory not found at ${outputDir}: ${String(error)}`,
 		);
 	}
 

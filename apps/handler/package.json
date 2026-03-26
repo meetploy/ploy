@@ -11,19 +11,19 @@
 	"scripts": {
 		"build": "tsc && resolve-tspaths && pnpm run build:bundle",
 		"build:bundle": "esbuild dist/serve.js --bundle --format=esm --platform=node --external:node:* --outfile=dist/serve.bundle.js && esbuild dist/tail.js --bundle --format=esm --platform=node --outfile=dist/tail.bundle.js && esbuild dist/ai.js --bundle --format=esm --platform=node --outfile=dist/ai.bundle.js && esbuild dist/outbound.js --bundle --format=esm --platform=node --outfile=dist/outbound.bundle.js",
-		"dev": "concurrently \"tsc-watch --onSuccess 'npm run trigger'\" \"S3_BUCKET=${S3_BUCKET:-ploy} S3_ENDPOINT=${S3_ENDPOINT:-localhost:9000} S3_REGION=${S3_REGION:-us-east-1} S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:-minioadmin} S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:-minioadmin} workerd serve --experimental --watch --external-addr internal=${INTERNAL_URL:-localhost:4003} --external-addr s3=${S3_URL:-localhost:9000} --external-addr d1=${D1_URL:-localhost:4004} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080} --external-addr broker=${BROKER_URL:-localhost:4005} workerd.capnp\"",
+		"dev": "concurrently \"tsc-watch --onSuccess 'npm run trigger'\" \"S3_BUCKET=${S3_BUCKET:-ploy} S3_ENDPOINT=${S3_ENDPOINT:-localhost:9000} S3_REGION=${S3_REGION:-us-east-1} S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:-minioadmin} S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:-minioadmin} workerd serve --experimental --watch --external-addr internal=${INTERNAL_URL:-localhost:4003} --external-addr s3=${S3_URL:-localhost:9000} --external-addr db=${DB_URL:-localhost:4004} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080} --external-addr broker=${BROKER_URL:-localhost:4005} workerd.capnp\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
-		"start": "workerd serve --experimental --external-addr internal=${INTERNAL_URL:-localhost:4003} --external-addr s3=${S3_URL:-localhost:9000} --external-addr d1=${D1_URL:-localhost:4004} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080} --external-addr broker=${BROKER_URL:-localhost:4005} workerd.capnp",
+		"start": "workerd serve --experimental --external-addr internal=${INTERNAL_URL:-localhost:4003} --external-addr s3=${S3_URL:-localhost:9000} --external-addr db=${DB_URL:-localhost:4004} --external-addr primary=${PRIMARY_HANDLER_URL:-localhost:8080} --external-addr broker=${BROKER_URL:-localhost:4005} workerd.capnp",
 		"trigger": "resolve-tspaths && npm run build:bundle"
 	},
 	"dependencies": {
 		"@meetploy/logger": "workspace:*",
 		"@meetploy/shared": "workspace:*",
 		"@meetploy/types": "workspace:*",
-		"@steebchen/id": "1.4.0",
+		"@steebchen/id": "1.5.0",
 		"@steebchen/s3mini": "0.7.0",
-		"workerd": "catalog:"
+		"workerd": "1.20260317.1"
 	},
 	"devDependencies": {
 		"esbuild": "0.24.2"

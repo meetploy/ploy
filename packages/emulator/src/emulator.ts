@@ -5,17 +5,27 @@ import { fileURLToPath } from "node:url";
 
 import { bundleWorker } from "./bundler/bundler.js";
 import { createFileWatcher, type FileWatcher } from "./bundler/watcher.js";
+import { resolveEnvVars } from "./config/env.js";
 import {
 	readPloyConfig,
 	getWorkerEntryPoint,
 	type PloyConfig,
 } from "./config/ploy-config.js";
 import { writeWorkerdConfig } from "./config/workerd-config.js";
+import { resolveDevAiBindings } from "./dev-ai.js";
+import {
+	createCronScheduler,
+	type CronScheduler,
+} from "./services/cron-service.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
 import {
 	createQueueProcessor,
 	type QueueProcessor,
 } from "./services/queue-service.js";
+import {
+	createTimerProcessor,
+	type TimerProcessor,
+} from "./services/timer-service.js";
 import * as logger from "./utils/logger.js";
 import { ensureTempDir, ensureDataDir } from "./utils/paths.js";
 import { initializeDatabases, type DatabaseManager } from "./utils/sqlite.js";
@@ -39,8 +49,11 @@ export class EmulatorServer {
 	private workerdProcess: ChildProcess | null = null;
 	private fileWatcher: FileWatcher | null = null;
 	private queueProcessor: QueueProcessor | null = null;
+	private cronScheduler: CronScheduler | null = null;
+	private timerProcessor: TimerProcessor | null = null;
+	private resolvedEnvVars: Record<string, string> = {};
 
-	constructor(options: EmulatorOptions = {}) {
+	public constructor(options: EmulatorOptions = {}) {
 		// Default dashboard port is emulator port + 1000 (e.g., 9787 for 8787)
 		const port = options.port ?? 8787;
 		this.options = {
@@ -54,7 +67,7 @@ export class EmulatorServer {
 		this.projectDir = process.cwd();
 	}
 
-	async start(): Promise<void> {
+	public async start(): Promise<void> {
 		logger.log("Starting Ploy emulator...");
 
 		try {
@@ -64,6 +77,23 @@ export class EmulatorServer {
 				this.options.verbose,
 			);
 
+			// Resolve env vars from config + .env file + process.env
+			this.resolvedEnvVars = resolveEnvVars(this.projectDir, this.config);
+			const devAiEnvVars = await resolveDevAiBindings(
+				this.projectDir,
+				this.config,
+			);
+			this.resolvedEnvVars = {
+				...this.resolvedEnvVars,
+				...devAiEnvVars,
+			};
+			if (Object.keys(this.resolvedEnvVars).length > 0) {
+				logger.debug(
+					`Resolved env vars: ${Object.keys(this.resolvedEnvVars).join(", ")}`,
+					this.options.verbose,
+				);
+			}
+
 			this.tempDir = ensureTempDir(this.projectDir);
 			ensureDataDir(this.projectDir);
 			logger.debug(`Temp dir: ${this.tempDir}`, this.options.verbose);
@@ -71,7 +101,7 @@ export class EmulatorServer {
 			this.dbManager = initializeDatabases(this.projectDir);
 			logger.debug("Initialized databases", this.options.verbose);
 
-			const workerUrl = `http://${this.options.host}:${this.options.port}`;
+			const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
 			// Use configured dashboard port (also serves as mock server)
 			const dashboardPort = this.options.dashboardPort;
 			this.mockServer = await startMockServer(this.dbManager, this.config, {
@@ -80,11 +110,11 @@ export class EmulatorServer {
 				dashboardEnabled: true,
 			});
 			logger.debug(
-				`Mock server started on port ${this.mockServer.port}`,
+				`Mock server started on port ${String(this.mockServer.port)}`,
 				this.options.verbose,
 			);
 
-			const mockServiceUrl = `http://localhost:${this.mockServer.port}`;
+			const mockServiceUrl = `http://localhost:${String(this.mockServer.port)}`;
 
 			const entryPoint = getWorkerEntryPoint(this.projectDir, this.config);
 			logger.debug(`Entry point: ${entryPoint}`, this.options.verbose);
@@ -119,7 +149,7 @@ export class EmulatorServer {
 			}
 
 			if (this.config.queue) {
-				const workerUrl = `http://${this.options.host}:${this.options.port}`;
+				const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
 				this.queueProcessor = createQueueProcessor(
 					this.dbManager.emulatorDb,
 					this.config.queue,
@@ -129,13 +159,39 @@ export class EmulatorServer {
 				logger.debug("Queue processor started", this.options.verbose);
 			}
 
+			if (this.config.cron) {
+				const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
+				this.cronScheduler = createCronScheduler(
+					this.dbManager.emulatorDb,
+					this.config.cron,
+					workerUrl,
+				);
+				this.cronScheduler.start();
+				logger.debug("Cron scheduler started", this.options.verbose);
+			}
+
+			if (this.config.timer) {
+				const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
+				this.timerProcessor = createTimerProcessor(
+					this.dbManager.emulatorDb,
+					workerUrl,
+				);
+				this.timerProcessor.start();
+				logger.debug("Timer processor started", this.options.verbose);
+			}
+
 			logger.success(
-				`Emulator running at http://${this.options.host}:${this.options.port}`,
+				`Emulator running at http://${this.options.host}:${String(this.options.port)}`,
 			);
 			logger.log(
-				`  Dashboard: http://${this.options.host}:${this.mockServer.port}`,
+				`  Dashboard: http://${this.options.host}:${String(this.mockServer.port)}`,
 			);
 
+			if (Object.keys(this.resolvedEnvVars).length > 0) {
+				logger.log(
+					`  Env vars: ${Object.keys(this.resolvedEnvVars).join(", ")}`,
+				);
+			}
 			if (this.config.db) {
 				logger.log(`  DB bindings: ${Object.keys(this.config.db).join(", ")}`);
 			}
@@ -144,10 +200,28 @@ export class EmulatorServer {
 					`  Queue bindings: ${Object.keys(this.config.queue).join(", ")}`,
 				);
 			}
+			if (this.config.fs) {
+				logger.log(
+					`  File Storage bindings: ${Object.keys(this.config.fs).join(", ")}`,
+				);
+			}
 			if (this.config.workflow) {
 				logger.log(
 					`  Workflow bindings: ${Object.keys(this.config.workflow).join(", ")}`,
 				);
+			}
+			if (this.config.cron) {
+				for (const [name, expr] of Object.entries(this.config.cron)) {
+					logger.log(`  Cron: ${name} = ${expr}`);
+				}
+			}
+			if (this.config.timer) {
+				logger.log(
+					`  Timer bindings: ${Object.keys(this.config.timer).join(", ")}`,
+				);
+			}
+			if (this.config.ai) {
+				logger.log(`  AI binding: ${this.resolvedEnvVars.PLOY_AI_URL}`);
 			}
 
 			this.setupSignalHandlers();
@@ -174,6 +248,7 @@ export class EmulatorServer {
 			entryPoint,
 			config: this.config,
 			mockServiceUrl,
+			envVars: this.resolvedEnvVars,
 		});
 	}
 
@@ -196,7 +271,7 @@ export class EmulatorServer {
 			this.options.verbose,
 		);
 
-		return await new Promise((resolve, reject) => {
+		await new Promise((resolve, reject) => {
 			// Get the directory of the workerd binary for PATH
 			const workerdBinDir = dirname(workerdBin);
 
@@ -208,7 +283,7 @@ export class EmulatorServer {
 				shell: true,
 				env: {
 					...process.env,
-					PATH: `${workerdBinDir}:${process.env.PATH || ""}`,
+					PATH: `${workerdBinDir}:${process.env.PATH ?? ""}`,
 				},
 			});
 
@@ -217,16 +292,15 @@ export class EmulatorServer {
 
 			this.workerdProcess.stdout?.on("data", (data: Buffer) => {
 				const output = data.toString();
-				if (this.options.verbose) {
-					process.stdout.write(output);
-				}
+				// Always forward stdout (includes worker console.log output)
+				logger.log(`[workerd stdout] ${output.trim()}`);
 
 				if (
 					!started &&
 					(output.includes("Listening") || output.includes("running"))
 				) {
 					started = true;
-					resolve();
+					resolve(undefined);
 				}
 			});
 
@@ -243,7 +317,7 @@ export class EmulatorServer {
 
 				if (!started && output.includes("Listening")) {
 					started = true;
-					resolve();
+					resolve(undefined);
 				}
 			});
 
@@ -256,20 +330,20 @@ export class EmulatorServer {
 
 			this.workerdProcess.on("exit", (code) => {
 				if (code !== 0 && code !== null) {
-					logger.error(`workerd exited with code ${code}`);
+					logger.error(`workerd exited with code ${String(code)}`);
 					if (stderrOutput) {
 						logger.error(`workerd stderr: ${stderrOutput.trim()}`);
 					}
 				}
 				if (!started) {
-					reject(new Error(`workerd exited with code ${code}`));
+					reject(new Error(`workerd exited with code ${String(code)}`));
 				}
 			});
 
 			setTimeout(() => {
 				if (!started) {
 					started = true;
-					resolve();
+					resolve(undefined);
 				}
 			}, 2000);
 		});
@@ -313,17 +387,28 @@ export class EmulatorServer {
 	}
 
 	private setupSignalHandlers(): void {
-		const handler = async () => {
+		const handler = () => {
 			logger.log("\nShutting down...");
-			await this.stop();
-			process.exit(0);
+			void this.stop().then(() => {
+				process.exit(0);
+			});
 		};
 
 		process.on("SIGINT", handler);
 		process.on("SIGTERM", handler);
 	}
 
-	async stop(): Promise<void> {
+	public async stop(): Promise<void> {
+		if (this.cronScheduler) {
+			this.cronScheduler.stop();
+			this.cronScheduler = null;
+		}
+
+		if (this.timerProcessor) {
+			this.timerProcessor.stop();
+			this.timerProcessor = null;
+		}
+
 		if (this.queueProcessor) {
 			this.queueProcessor.stop();
 			this.queueProcessor = null;

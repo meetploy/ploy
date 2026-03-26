@@ -16,12 +16,14 @@ services:
     volumes:
       - ploy_postgres:/var/lib/postgresql/data
       - ploy_redis:/var/lib/redis
+      - ploy_db_storage:/data/db-storage
     environment:
       # CI environment
       - CI=${CI}
 
       # Database and Redis
       - DATABASE_URL=postgres://postgres:ploy@localhost:5432/ploy
+      - DB_STORAGE_DIR=/data/db-storage
       - REDIS_HOST=localhost
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
@@ -32,7 +34,7 @@ services:
       - API_URL=${API_URL:-http://localhost:4002}
       - API_BACKEND_URL=${API_BACKEND_URL:-http://localhost:4002}
       - INTERNAL_URL=${INTERNAL_URL:-http://localhost:4003}
-      - D1_URL=${D1_URL:-http://localhost:4004}
+      - DB_URL=${DB_URL:-http://localhost:4004}
       - ORIGIN_URLS=${ORIGIN_URLS:-http://localhost:3002,http://localhost:3003,http://localhost:4002}
       - COOKIE_DOMAIN=${COOKIE_DOMAIN:-localhost}
 
@@ -57,4 +59,6 @@ volumes:
   ploy_postgres:
     driver: local
   ploy_redis:
+    driver: local
+  ploy_db_storage:
     driver: local

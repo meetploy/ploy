@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type Database from "better-sqlite3";
+import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
 export interface QueueMessage {
@@ -14,10 +14,14 @@ export interface QueueMessage {
 	createdAt: number;
 }
 
-export function createQueueHandlers(db: Database.Database) {
+export function createQueueHandlers(db: SqliteDatabase) {
 	const sendHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
+			const body: {
+				queueName: string;
+				payload: unknown;
+				delaySeconds?: number;
+			} = await c.req.json();
 			const { queueName, payload, delaySeconds = 0 } = body;
 
 			const id = randomUUID();
@@ -38,11 +42,11 @@ export function createQueueHandlers(db: Database.Database) {
 
 	const batchSendHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
-			const { queueName, messages } = body as {
+			const body: {
 				queueName: string;
 				messages: Array<{ payload: unknown; delaySeconds?: number }>;
-			};
+			} = await c.req.json();
+			const { queueName, messages } = body;
 
 			const now = Math.floor(Date.now() / 1000);
 			const messageIds: string[] = [];
@@ -55,7 +59,7 @@ export function createQueueHandlers(db: Database.Database) {
 			const transaction = db.transaction(() => {
 				for (const msg of messages) {
 					const id = randomUUID();
-					const visibleAt = now + (msg.delaySeconds || 0);
+					const visibleAt = now + (msg.delaySeconds ?? 0);
 					insert.run(id, queueName, JSON.stringify(msg.payload), visibleAt);
 					messageIds.push(id);
 				}
@@ -71,7 +75,11 @@ export function createQueueHandlers(db: Database.Database) {
 
 	const receiveHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
+			const body: {
+				queueName: string;
+				maxMessages?: number;
+				visibilityTimeoutSeconds?: number;
+			} = await c.req.json();
 			const {
 				queueName,
 				maxMessages = 10,
@@ -112,7 +120,7 @@ export function createQueueHandlers(db: Database.Database) {
 
 			const messages = rows.map((row) => ({
 				id: row.id,
-				payload: JSON.parse(row.payload),
+				payload: JSON.parse(row.payload) as unknown,
 				attempt: row.attempt + 1,
 				deliveryId,
 			}));
@@ -126,7 +134,10 @@ export function createQueueHandlers(db: Database.Database) {
 
 	const ackHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
+			const body: {
+				messageId: string;
+				deliveryId: string;
+			} = await c.req.json();
 			const { messageId, deliveryId } = body;
 
 			const now = Math.floor(Date.now() / 1000);
@@ -154,7 +165,10 @@ export function createQueueHandlers(db: Database.Database) {
 
 	const retryHandler = async (c: Context) => {
 		try {
-			const body = await c.req.json();
+			const body: {
+				messageId: string;
+				deliveryId: string;
+			} = await c.req.json();
 			const { messageId, deliveryId } = body;
 
 			const now = Math.floor(Date.now() / 1000);
@@ -197,7 +211,7 @@ export interface QueueProcessor {
 }
 
 export function createQueueProcessor(
-	db: Database.Database,
+	db: SqliteDatabase,
 	queueBindings: Record<string, string>,
 	workerUrl: string,
 ): QueueProcessor {

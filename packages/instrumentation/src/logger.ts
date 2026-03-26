@@ -13,10 +13,12 @@ export function createHonoRequestLogger(
 ): MiddlewareHandler {
 	// Only enable hono-logger in development
 	if (process.env.NODE_ENV === "production") {
-		return async (c, next) => await next();
+		return async (c, next) => {
+			await next();
+		};
 	}
 
 	return honoLogger((message: string) => {
-		logger.info(message, undefined);
+		logger.info(message);
 	});
 }

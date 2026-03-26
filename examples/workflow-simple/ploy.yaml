@@ -3,3 +3,4 @@ build: pnpm build
 out: dist
 workflow:
   ORDER_FLOW: order_processing
+  FAILING_FLOW: order_processing_failure

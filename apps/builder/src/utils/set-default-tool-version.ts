@@ -47,6 +47,18 @@ function parsePackageManager(
 }
 
 /**
+ * Checks if asdf is available on the system.
+ */
+async function isAsdfAvailable(): Promise<boolean> {
+	try {
+		await execAsync("which asdf");
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Ensures a .tool-versions file exists in the project directory with a package manager version.
  * If .tool-versions already exists, it is not modified.
  * If packageManager is defined in package.json, that package manager and version is used.
@@ -70,17 +82,29 @@ export async function setDefaultToolVersion(
 		// File doesn't exist, continue to create it
 	}
 
-	// If .tool-versions exists, just run asdf install and return
+	// If .tool-versions exists, run asdf install (if asdf is available) and return
 	if (toolVersionsExists) {
-		try {
-			await execAsync("asdf install", { cwd: projectDir });
-			logger.info("Successfully ran asdf install for existing .tool-versions", {
+		if (await isAsdfAvailable()) {
+			try {
+				await execAsync("asdf install", { cwd: projectDir });
+				logger.info(
+					"Successfully ran asdf install for existing .tool-versions",
+					{ path: projectDir },
+				);
+			} catch (error) {
+				const errorMessage =
+					error instanceof Error ? error.message : String(error);
+				logger.warn(
+					"Failed to run asdf install for existing .tool-versions; continuing build",
+					{
+						path: projectDir,
+						error: errorMessage,
+					},
+				);
+			}
+		} else {
+			logger.debug("asdf not available, skipping asdf install", {
 				path: projectDir,
-			});
-		} catch (error) {
-			logger.warn("Failed to run asdf install for existing .tool-versions", {
-				path: projectDir,
-				error: error instanceof Error ? error.message : String(error),
 			});
 		}
 		return false;
@@ -125,18 +149,28 @@ export async function setDefaultToolVersion(
 		version: packageManagerVersion,
 	});
 
-	// Run asdf install to ensure the version is available
-	try {
-		await execAsync("asdf install", { cwd: projectDir });
-		logger.info("Successfully ran asdf install", {
+	// Run asdf install to ensure the version is available (if asdf is available)
+	if (await isAsdfAvailable()) {
+		try {
+			await execAsync("asdf install", { cwd: projectDir });
+			logger.info("Successfully ran asdf install", {
+				path: projectDir,
+				name: packageManagerName,
+				version: packageManagerVersion,
+			});
+		} catch (error) {
+			const errorMessage =
+				error instanceof Error ? error.message : String(error);
+			logger.warn("Failed to run asdf install; continuing build", {
+				path: projectDir,
+				name: packageManagerName,
+				version: packageManagerVersion,
+				error: errorMessage,
+			});
+		}
+	} else {
+		logger.debug("asdf not available, skipping asdf install", {
 			path: projectDir,
-			name: packageManagerName,
-			version: packageManagerVersion,
-		});
-	} catch (error) {
-		logger.warn("Failed to run asdf install", {
-			path: projectDir,
-			error: error instanceof Error ? error.message : String(error),
 		});
 	}
 

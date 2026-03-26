@@ -1,5 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, Clock, Loader2, MailWarning, XCircle } from "lucide-react";
+import {
+	CheckCircle2,
+	Clock,
+	Loader2,
+	MailWarning,
+	XCircle,
+} from "lucide-react";
 import { useParams } from "react-router-dom";
 
 import {
@@ -154,9 +160,15 @@ export function QueuesPage() {
 			<div className="flex-1 space-y-4 pt-6">
 				<PageHeader title={`Queue: ${bindingName}`} />
 
-				<QueueMetricsCards metrics={metricsData?.metrics} isLoading={metricsLoading} />
+				<QueueMetricsCards
+					metrics={metricsData?.metrics}
+					isLoading={metricsLoading}
+				/>
 
-				<QueueMessagesTable messages={messagesData?.messages} isLoading={messagesLoading} />
+				<QueueMessagesTable
+					messages={messagesData?.messages}
+					isLoading={messagesLoading}
+				/>
 			</div>
 		</div>
 	);

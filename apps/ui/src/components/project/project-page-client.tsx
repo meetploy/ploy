@@ -208,13 +208,11 @@ export function ProjectPageClient({
 				<CardContent>
 					<div className="text-center py-12">
 						<BookOpen className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-						<h3 className="text-lg font-medium mb-2">
-							No documentation files yet
-						</h3>
+						<h3 className="text-lg font-medium mb-2">No files yet</h3>
 						<p className="text-muted-foreground max-w-md mx-auto">
 							{repository
 								? "Files will appear here once they're synced from your repository. Make sure you have .mdx files in your repository."
-								: "Connect a repository to start syncing documentation files."}
+								: "Connect a repository to start syncing files."}
 						</p>
 					</div>
 				</CardContent>

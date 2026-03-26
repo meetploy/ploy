@@ -54,6 +54,14 @@ const stderrInfoPatterns = [
 	/^WARN Skipping Next\.js build/,
 ];
 
+// Patterns for stderr messages that should be logged as WARNING (non-git commands)
+const stderrWarningPatterns = [
+	// Node.js deprecation warnings (e.g. punycode DEP0040)
+	/^\(node:\d+\)\s+\[DEP\d+\]\s+DeprecationWarning:/,
+	/^DeprecationWarning:/,
+	/^\(Use `node --trace-deprecation .*` to show where the warning was created\)$/,
+];
+
 function getStderrLogLevel(
 	message: string,
 	commandName?: string,
@@ -62,6 +70,12 @@ function getStderrLogLevel(
 	for (const pattern of stderrInfoPatterns) {
 		if (pattern.test(message)) {
 			return BuildLogLevel.INFO;
+		}
+	}
+
+	for (const pattern of stderrWarningPatterns) {
+		if (pattern.test(message)) {
+			return BuildLogLevel.WARNING;
 		}
 	}
 
@@ -77,14 +91,14 @@ function getStderrLogLevel(
 	return BuildLogLevel.ERROR;
 }
 
-interface ExecStreamOptions {
+export interface ExecStreamOptions {
 	cwd?: string;
 	env?: NodeJS.ProcessEnv;
 	deploymentId?: string;
 	command?: string;
 }
 
-interface ExecStreamResult {
+export interface ExecStreamResult {
 	stdout: string;
 	stderr: string;
 	exitCode: number;
@@ -137,6 +151,7 @@ export async function execStream(
 		let stdout = "";
 		let stderr = "";
 
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		child.stdout?.on("data", (data: Buffer) => {
 			const text = data.toString();
 			stdout += text;
@@ -153,6 +168,7 @@ export async function execStream(
 			}
 		});
 
+		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		child.stderr?.on("data", (data: Buffer) => {
 			const text = data.toString();
 			stderr += text;
@@ -187,7 +203,7 @@ export async function execStream(
 			resolve({
 				stdout,
 				stderr,
-				exitCode: code || 0,
+				exitCode: code ?? 0,
 				isShutdown,
 			});
 		});

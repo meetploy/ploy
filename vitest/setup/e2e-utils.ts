@@ -6,9 +6,13 @@ import { promisify } from "util";
 
 import { expect } from "vitest";
 
-import { readAndValidatePloyConfig } from "../../packages/tools/src/ploy-config.js";
+import {
+	readAndValidatePloyConfig,
+	resolveAgentSDKBindings,
+} from "../../packages/tools/src/ploy-config.js";
 import {
 	db,
+	EnvironmentVariableKind,
 	eq,
 	OrganizationPlan,
 	tables,
@@ -40,13 +44,31 @@ export interface WorkflowBinding {
 	workflowId?: string;
 }
 
+export interface StateBinding {
+	bindingName: string;
+	stateName: string;
+	stateId?: string;
+}
+
+export interface FileStorageBinding {
+	bindingName: string;
+	fsName: string;
+	fsId?: string;
+}
+
+export interface TimerBinding {
+	bindingName: string;
+	timerName: string;
+	timerId?: string;
+}
+
 export interface AuthBinding {
 	bindingName: string;
 	databaseId?: string;
 }
 
 /**
- * SQL schema for Ploy Auth tables in D1 database.
+ * SQL schema for Ploy Auth tables in DB database.
  */
 const AUTH_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS ploy_users (
@@ -75,13 +97,13 @@ CREATE INDEX IF NOT EXISTS idx_ploy_sessions_expires ON ploy_sessions(expires_at
 `;
 
 /**
- * Initializes the auth schema in a D1 database via the D1 service.
+ * Initializes the auth schema in a DB database via the DB service.
  */
 async function initializeAuthSchema(
 	databaseId: string,
 	dbServiceUrl: string,
 ): Promise<void> {
-	console.log(`Initializing auth schema in D1 database: ${databaseId}`);
+	console.log(`Initializing auth schema in DB database: ${databaseId}`);
 
 	const response = await fetch(`${dbServiceUrl}/`, {
 		method: "POST",
@@ -101,6 +123,11 @@ async function initializeAuthSchema(
 	console.log("Auth schema initialized successfully");
 }
 
+export interface EnvironmentVariable {
+	key: string;
+	value: string;
+}
+
 export interface TestDatabaseConfig {
 	organizationId: string;
 	projectId: string;
@@ -115,8 +142,12 @@ export interface TestDatabaseConfig {
 	dbBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
+	stateBindings?: StateBinding[];
+	fileStorageBindings?: FileStorageBinding[];
+	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
 	ai?: boolean;
+	environmentVariables?: EnvironmentVariable[];
 }
 
 export interface E2ETestContext {
@@ -124,7 +155,7 @@ export interface E2ETestContext {
 	distDir: string;
 	repoRoot: string;
 	internalProcess: ReturnType<typeof spawn> | null;
-	d1Process: ReturnType<typeof spawn> | null;
+	dbProcess: ReturnType<typeof spawn> | null;
 	handlerProcess: ReturnType<typeof spawn> | null;
 	queueProcess: ReturnType<typeof spawn> | null;
 	testConfig: TestDatabaseConfig;
@@ -210,6 +241,18 @@ export async function setupTestDatabase(
 		})
 		.onConflictDoNothing();
 
+	// Build ployYamlEnv from environment variables for the deployment resolver
+	const ployYamlEnv =
+		config.environmentVariables && config.environmentVariables.length > 0
+			? config.environmentVariables.reduce<Record<string, string>>(
+					(acc, envVar) => {
+						acc[envVar.key] = envVar.value;
+						return acc;
+					},
+					{},
+				)
+			: undefined;
+
 	await db
 		.insert(tables.project)
 		.values({
@@ -220,12 +263,14 @@ export async function setupTestDatabase(
 			deploymentUrl: config.deploymentUrl,
 			latestDeploymentId: config.deploymentId,
 			ai: config.ai || false,
+			ployYamlEnv: ployYamlEnv ?? null,
 		})
 		.onConflictDoUpdate({
 			target: tables.project.id,
 			set: {
 				latestDeploymentId: config.deploymentId,
 				ai: config.ai || false,
+				ployYamlEnv: ployYamlEnv ?? null,
 			},
 		});
 
@@ -337,6 +382,132 @@ export async function setupTestDatabase(
 					bindingName: binding.bindingName,
 				})
 				.onConflictDoNothing();
+		}
+	}
+
+	// Set up state bindings if configured
+	if (config.stateBindings && config.stateBindings.length > 0) {
+		for (const binding of config.stateBindings) {
+			// Create the state resource if it doesn't exist
+			const stateId = `${config.organizationId}-${binding.stateName}`;
+			await db
+				.insert(tables.state)
+				.values({
+					id: stateId,
+					name: binding.stateName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Create backing database record for usage log FK integrity
+			await db
+				.insert(tables.database)
+				.values({
+					id: stateId,
+					name: binding.stateName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store stateId for cleanup
+			binding.stateId = stateId;
+
+			// Create the project state binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectStateBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					stateId: stateId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
+	// Set up file storage bindings if configured
+	if (config.fileStorageBindings && config.fileStorageBindings.length > 0) {
+		for (const binding of config.fileStorageBindings) {
+			// Create the fileStorage resource if it doesn't exist
+			const fsId = `${config.organizationId}-${binding.fsName}`;
+			await db
+				.insert(tables.fileStorage)
+				.values({
+					id: fsId,
+					name: binding.fsName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store fsId for cleanup
+			binding.fsId = fsId;
+
+			// Create the project file storage binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectFileStorageBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					fileStorageId: fsId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
+	// Set up timer bindings if configured
+	if (config.timerBindings && config.timerBindings.length > 0) {
+		for (const binding of config.timerBindings) {
+			// Create the timer resource if it doesn't exist
+			const timerId = `${config.organizationId}-${binding.timerName}`;
+			await db
+				.insert(tables.timer)
+				.values({
+					id: timerId,
+					name: binding.timerName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store timerId for cleanup
+			binding.timerId = timerId;
+
+			// Create the project timer binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectTimerBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					timerId: timerId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
+	// Set up environment variables if configured
+	if (config.environmentVariables && config.environmentVariables.length > 0) {
+		for (const envVar of config.environmentVariables) {
+			const envVarId = `${config.projectId}-${envVar.key}`;
+			await db
+				.insert(tables.environmentVariable)
+				.values({
+					id: envVarId,
+					projectId: config.projectId,
+					key: envVar.key,
+					value: envVar.value,
+					kind: EnvironmentVariableKind.PLAINTEXT,
+				})
+				.onConflictDoUpdate({
+					target: tables.environmentVariable.id,
+					set: {
+						value: envVar.value,
+						kind: EnvironmentVariableKind.PLAINTEXT,
+					},
+				});
 		}
 	}
 
@@ -470,6 +641,69 @@ export async function cleanupTestDatabase(
 			}
 		}
 
+		// Clean up file storage bindings
+		if (config.fileStorageBindings && config.fileStorageBindings.length > 0) {
+			for (const binding of config.fileStorageBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectFileStorageBinding)
+					.where(eq(tables.projectFileStorageBinding.id, bindingId));
+
+				if (binding.fsId) {
+					await db
+						.delete(tables.fileStorage)
+						.where(eq(tables.fileStorage.id, binding.fsId));
+				}
+			}
+		}
+
+		// Clean up state bindings
+		if (config.stateBindings && config.stateBindings.length > 0) {
+			for (const binding of config.stateBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectStateBinding)
+					.where(eq(tables.projectStateBinding.id, bindingId));
+
+				if (binding.stateId) {
+					await db
+						.delete(tables.state)
+						.where(eq(tables.state.id, binding.stateId));
+				}
+			}
+		}
+
+		// Clean up timer bindings
+		if (config.timerBindings && config.timerBindings.length > 0) {
+			for (const binding of config.timerBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectTimerBinding)
+					.where(eq(tables.projectTimerBinding.id, bindingId));
+
+				if (binding.timerId) {
+					// Clean up timer entries first
+					await db
+						.delete(tables.timerEntry)
+						.where(eq(tables.timerEntry.timerId, binding.timerId));
+
+					await db
+						.delete(tables.timer)
+						.where(eq(tables.timer.id, binding.timerId));
+				}
+			}
+		}
+
+		// Clean up environment variables
+		if (config.environmentVariables && config.environmentVariables.length > 0) {
+			for (const envVar of config.environmentVariables) {
+				const envVarId = `${config.projectId}-${envVar.key}`;
+				await db
+					.delete(tables.environmentVariable)
+					.where(eq(tables.environmentVariable.id, envVarId));
+			}
+		}
+
 		// Clean up auth binding
 		if (config.authBinding) {
 			const authBindingId = `${config.projectId}-auth`;
@@ -579,7 +813,7 @@ export function createE2EContext(options: {
 		distDir,
 		repoRoot,
 		internalProcess: null,
-		d1Process: null,
+		dbProcess: null,
 		handlerProcess: null,
 		queueProcess: null,
 		testConfig,
@@ -604,7 +838,10 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	console.log("All ports are free, proceeding with service startup...");
 
 	// Parse ploy.yaml to get database and queue bindings automatically
-	const ployConfig = await readAndValidatePloyConfig(ctx.projectDir);
+	const rawPloyConfig = await readAndValidatePloyConfig(ctx.projectDir);
+	const ployConfig = rawPloyConfig
+		? resolveAgentSDKBindings(rawPloyConfig)
+		: null;
 	if (ployConfig?.db) {
 		ctx.testConfig.dbBindings = Object.entries(ployConfig.db).map(
 			([bindingName, databaseName]) => ({
@@ -641,6 +878,55 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
+	if (ployConfig?.state) {
+		ctx.testConfig.stateBindings = Object.entries(ployConfig.state).map(
+			([bindingName, stateName]) => ({
+				bindingName,
+				stateName,
+			}),
+		);
+		console.log(
+			`Found state bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.stateBindings)}`,
+		);
+	}
+
+	if (ployConfig?.fs) {
+		ctx.testConfig.fileStorageBindings = Object.entries(ployConfig.fs).map(
+			([bindingName, fsName]) => ({ bindingName, fsName: fsName as string }),
+		);
+		console.log(
+			`Found file storage bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.fileStorageBindings)}`,
+		);
+	}
+
+	if (ployConfig?.timer) {
+		ctx.testConfig.timerBindings = Object.entries(ployConfig.timer).map(
+			([bindingName, timerName]) => ({
+				bindingName,
+				timerName: timerName as string,
+			}),
+		);
+		console.log(
+			`Found timer bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.timerBindings)}`,
+		);
+	}
+
+	if (ployConfig?.env) {
+		ctx.testConfig.environmentVariables = Object.entries(ployConfig.env).map(
+			([key, value]) => ({
+				key,
+				// For e2e tests, resolve $VAR references based on the referenced
+				// variable name (e.g. FOO: $BAR resolves to test-bar, not test-foo)
+				value: String(value).startsWith("$")
+					? `test-${String(value).slice(1).toLowerCase()}`
+					: String(value),
+			}),
+		);
+		console.log(
+			`Found env vars in ploy.yaml: ${JSON.stringify(ctx.testConfig.environmentVariables.map((v) => v.key))}`,
+		);
+	}
+
 	if (ployConfig?.auth) {
 		ctx.testConfig.authBinding = {
 			bindingName: ployConfig.auth.binding,
@@ -663,12 +949,12 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[internal]",
 	});
 
-	console.log("Starting D1 service...");
-	ctx.d1Process = startService({
+	console.log("Starting DB service...");
+	ctx.dbProcess = startService({
 		filter: "db",
 		cwd: ctx.repoRoot,
-		env: { NODE_ENV: "test" },
-		logPrefix: "[d1]",
+		env: { NODE_ENV: "test", DB_STORAGE_DIR: "/tmp/ploy-db-storage" },
+		logPrefix: "[db]",
 	});
 
 	console.log("Starting handler service...");
@@ -686,18 +972,38 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		logPrefix: "[handler]",
 	});
 
-	// Start queue service if queue or workflow bindings are configured
+	// Start broker service if queue, workflow, state, file storage, or timer bindings are configured
 	const hasQueueBindings =
 		ctx.testConfig.queueBindings && ctx.testConfig.queueBindings.length > 0;
 	const hasWorkflowBindings =
 		ctx.testConfig.workflowBindings &&
 		ctx.testConfig.workflowBindings.length > 0;
-	if (hasQueueBindings || hasWorkflowBindings) {
+	const hasStateBindings =
+		ctx.testConfig.stateBindings && ctx.testConfig.stateBindings.length > 0;
+	const hasFsBindings =
+		ctx.testConfig.fileStorageBindings &&
+		ctx.testConfig.fileStorageBindings.length > 0;
+	const hasTimerBindings =
+		ctx.testConfig.timerBindings && ctx.testConfig.timerBindings.length > 0;
+	if (
+		hasQueueBindings ||
+		hasWorkflowBindings ||
+		hasStateBindings ||
+		hasFsBindings ||
+		hasTimerBindings
+	) {
 		console.log("Starting broker service...");
 		ctx.queueProcess = startService({
 			filter: "broker",
 			cwd: ctx.repoRoot,
-			env: { NODE_ENV: "test" },
+			env: {
+				NODE_ENV: "test",
+				S3_BUCKET: "ploy",
+				S3_ENDPOINT: "http://localhost:9000",
+				S3_REGION: "us-east-1",
+				S3_ACCESS_KEY_ID: "minioadmin",
+				S3_SECRET_ACCESS_KEY: "minioadmin",
+			},
 			logPrefix: "[broker]",
 		});
 	}
@@ -706,9 +1012,9 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	const internalReady = await waitForService("http://localhost:4003/");
 	expect(internalReady).toBe(true);
 
-	console.log("Waiting for D1 service...");
-	const d1Ready = await waitForService("http://localhost:4004/");
-	expect(d1Ready).toBe(true);
+	console.log("Waiting for DB service...");
+	const dbReady = await waitForService("http://localhost:4004/");
+	expect(dbReady).toBe(true);
 
 	console.log("Waiting for handler service...");
 	const handlerReady = await waitForService("http://localhost:8080/");
@@ -726,7 +1032,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 	setupS3Environment();
 	await setupTestDatabase(ctx.testConfig);
 
-	// Initialize auth schema in D1 if auth binding is configured
+	// Initialize auth schema in DB if auth binding is configured
 	if (ctx.testConfig.authBinding?.databaseId) {
 		await initializeAuthSchema(
 			ctx.testConfig.authBinding.databaseId,
@@ -746,9 +1052,9 @@ export async function teardownE2EServices(ctx: E2ETestContext): Promise<void> {
 		await stopService(ctx.queueProcess);
 	}
 
-	if (ctx.d1Process) {
-		console.log("Stopping D1 service...");
-		await stopService(ctx.d1Process);
+	if (ctx.dbProcess) {
+		console.log("Stopping DB service...");
+		await stopService(ctx.dbProcess);
 	}
 
 	if (ctx.internalProcess) {

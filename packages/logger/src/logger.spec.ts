@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-import { logger, createLogger } from "@/index.js";
+import { logger, createLogger } from "./index.js";
 
 describe("Ploy Logger", () => {
 	beforeEach(() => {

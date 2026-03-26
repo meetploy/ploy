@@ -140,7 +140,7 @@ function Button({
 		<Comp
 			data-slot="button"
 			className={cn(buttonVariants({ variant, size, className }))}
-			disabled={disabled || isLoading}
+			disabled={disabled === true || isLoading}
 			{...props}
 		>
 			{/* Gradient overlay for glass morphism effect */}
@@ -178,46 +178,42 @@ interface TabButtonProps extends React.ComponentProps<"button"> {
 	"data-state"?: string;
 }
 
-const TabButton = React.forwardRef<HTMLButtonElement, TabButtonProps>(
-	(
-		{
-			className,
-			active = false,
-			icon: Icon,
-			children,
-			"data-state": dataState,
-			...props
-		},
-		ref,
-	) => {
-		const isActive = active || dataState === "active";
-		return (
-			<button
-				ref={ref}
-				data-slot="tab-button"
-				data-state={dataState}
+const TabButton = ({
+	ref,
+	className,
+	active = false,
+	icon: Icon,
+	children,
+	"data-state": dataState,
+	...props
+}: TabButtonProps & { ref?: React.RefObject<HTMLButtonElement | null> }) => {
+	const isActive = active || dataState === "active";
+	return (
+		<button
+			ref={ref}
+			data-slot="tab-button"
+			data-state={dataState}
+			className={cn(
+				"group relative flex items-center gap-2 px-4 py-2 text-sm font-medium transition-colors duration-200 cursor-pointer",
+				"dark:text-gray-400 text-gray-600 dark:hover:text-white hover:text-gray-900",
+				isActive && "dark:text-white text-gray-900",
+				className,
+			)}
+			{...props}
+		>
+			{Icon && <Icon className="size-4" />}
+			{children}
+			<span
 				className={cn(
-					"group relative flex items-center gap-2 px-4 py-2 text-sm font-medium transition-colors duration-200 cursor-pointer",
-					"dark:text-gray-400 text-gray-600 dark:hover:text-white hover:text-gray-900",
-					isActive && "dark:text-white text-gray-900",
-					className,
+					"absolute bottom-0 left-0 right-0 h-[2px]",
+					"bg-gradient-to-r from-transparent dark:via-white/60 via-black/60 to-transparent",
+					"transition-transform duration-300",
+					isActive ? "scale-x-100" : "scale-x-0",
 				)}
-				{...props}
-			>
-				{Icon && <Icon className="size-4" />}
-				{children}
-				<span
-					className={cn(
-						"absolute bottom-0 left-0 right-0 h-[2px]",
-						"bg-gradient-to-r from-transparent dark:via-white/60 via-black/60 to-transparent",
-						"transition-transform duration-300",
-						isActive ? "scale-x-100" : "scale-x-0",
-					)}
-				/>
-			</button>
-		);
-	},
-);
+			/>
+		</button>
+	);
+};
 TabButton.displayName = "TabButton";
 
 export { Button, buttonVariants, TabButton };

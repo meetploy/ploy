@@ -58,6 +58,7 @@ interface Segment {
 
 function parseAnsi(text: string): Segment[] {
 	const segments: Segment[] = [];
+	// eslint-disable-next-line no-control-regex
 	const regex = /\x1b\[([0-9;]+)m/g;
 	let lastIndex = 0;
 	let currentClasses: string[] = [];
@@ -77,7 +78,7 @@ function parseAnsi(text: string): Segment[] {
 		}
 
 		// Parse the ANSI codes
-		const codes = match[1].split(";");
+		const codes = match[1]?.split(";") ?? [];
 		for (const code of codes) {
 			if (code === "0" || code === "") {
 				// Reset
