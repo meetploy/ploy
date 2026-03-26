@@ -136,19 +136,11 @@ export async function detectViteCloudflareProject(
 		return null;
 	}
 
-	try {
-		await readFile(join(projectDir, "package.json"), "utf-8");
-		if (
-			await hasPackageDependencyInAncestors(
-				projectDir,
-				"@cloudflare/vite-plugin",
-			)
-		) {
-			logger.info("Detected Cloudflare Vite project", { viteConfigFile });
-			return viteConfigFile;
-		}
-	} catch {
-		// Missing package.json or unreadable package.json means this is not the adapter we want.
+	if (
+		await hasPackageDependencyInAncestors(projectDir, "@cloudflare/vite-plugin")
+	) {
+		logger.info("Detected Cloudflare Vite project", { viteConfigFile });
+		return viteConfigFile;
 	}
 
 	logger.info(
