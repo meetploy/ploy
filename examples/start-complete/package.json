@@ -18,7 +18,6 @@
 		"drizzle-orm": "1.0.0-beta.1-57a367f"
 	},
 	"devDependencies": {
-		"typescript": "5.9.2",
-		"wrangler": "4.53.0"
+		"typescript": "5.9.2"
 	}
 }

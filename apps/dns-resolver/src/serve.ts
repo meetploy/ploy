@@ -71,6 +71,10 @@ process.on("SIGINT", () => {
 	void gracefulShutdown("SIGINT");
 });
 
+process.on("warning", (warning) => {
+	logger.warn(warning.message, { name: warning.name, stack: warning.stack });
+});
+
 main().catch((error: unknown) => {
 	logger.error("Failed to start DNS Resolver service", {
 		error: String(error),

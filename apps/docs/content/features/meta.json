@@ -7,11 +7,12 @@
 		"env-vars",
 		"db",
 		"auth",
-		"cache",
 		"state",
 		"file-storage",
 		"queues",
 		"workflows",
+		"cron",
+		"timers",
 		"ai"
 	]
 }

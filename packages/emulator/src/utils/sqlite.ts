@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import initSqlJs from "sql.js";
-
 import { ensureDataDir } from "./paths.js";
 
 import type {
@@ -19,7 +18,7 @@ function getSqlJs(): Promise<SqlJsStatic> {
 	if (!sqlJsPromise) {
 		sqlJsPromise = initSqlJs();
 	}
-	return sqlJsPromise;
+	return sqlJsPromise!;
 }
 
 // --- Compatibility wrapper ---
@@ -42,7 +41,8 @@ export interface WrappedDatabase {
 	exec: (sql: string) => void;
 	pragma: (pragma: string) => unknown;
 	transaction: <T>(fn: () => T) => () => T;
-	serialize: () => Uint8Array;
+	serialize?: () => Uint8Array;
+	dumpToBuffer: () => Promise<Buffer>;
 	close: () => void;
 }
 
@@ -166,12 +166,16 @@ function createWrappedDatabase(
 		return db.export();
 	}
 
+	async function dumpToBuffer(): Promise<Buffer> {
+		return Buffer.from(db.export());
+	}
+
 	function close(): void {
 		persist();
 		db.close();
 	}
 
-	return { prepare, exec, pragma, transaction, serialize, close };
+	return { prepare, exec, pragma, transaction, serialize, dumpToBuffer, close };
 }
 
 // --- Public API ---
@@ -219,6 +223,8 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
   output TEXT,
   error TEXT,
   duration_ms INTEGER,
+  attempt INTEGER,
+  max_retries INTEGER,
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
   FOREIGN KEY (execution_id) REFERENCES workflow_executions(id)
 );
@@ -283,6 +289,9 @@ CREATE TABLE IF NOT EXISTS state_entries (
   state_name TEXT NOT NULL,
   key TEXT NOT NULL,
   value TEXT NOT NULL,
+  metadata TEXT,
+  expiration INTEGER,
+  encoding TEXT NOT NULL DEFAULT 'text',
   PRIMARY KEY (state_name, key)
 );
 
@@ -295,15 +304,64 @@ CREATE TABLE IF NOT EXISTS fs_entries (
   created_at INTEGER DEFAULT (strftime('%s', 'now')),
   PRIMARY KEY (fs_name, key)
 );
+
+-- Cron executions table
+CREATE TABLE IF NOT EXISTS cron_executions (
+  id TEXT PRIMARY KEY,
+  cron_name TEXT NOT NULL,
+  cron_expression TEXT NOT NULL,
+  status TEXT DEFAULT 'running',
+  error TEXT,
+  duration_ms INTEGER,
+  triggered_at INTEGER NOT NULL,
+  completed_at INTEGER,
+  created_at INTEGER DEFAULT (strftime('%s', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_cron_executions_name
+  ON cron_executions(cron_name, triggered_at);
+
+-- Timer entries table (durable timers, optionally recurring)
+CREATE TABLE IF NOT EXISTS timer_entries (
+  id TEXT NOT NULL,
+  timer_name TEXT NOT NULL,
+  scheduled_time INTEGER NOT NULL,
+  payload TEXT,
+  interval_ms INTEGER,
+  status TEXT DEFAULT 'pending',
+  created_at INTEGER DEFAULT (strftime('%s', 'now')),
+  PRIMARY KEY (timer_name, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_timer_entries_status_time
+  ON timer_entries(status, scheduled_time);
+
+-- Timer execution log
+CREATE TABLE IF NOT EXISTS timer_executions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  timer_id TEXT NOT NULL,
+  timer_name TEXT NOT NULL,
+  scheduled_time INTEGER NOT NULL,
+  status TEXT DEFAULT 'pending',
+  error TEXT,
+  duration_ms INTEGER,
+  created_at INTEGER DEFAULT (strftime('%s', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_timer_executions_name
+  ON timer_executions(timer_name, created_at);
 `;
 
 export interface DatabaseManager {
 	emulatorDb: WrappedDatabase;
-	getD1Database: (bindingName: string) => WrappedDatabase;
+	getDatabase: (bindingName: string) => WrappedDatabase;
 	close: () => void;
 }
 
-function openDatabase(SQL: SqlJsStatic, filePath: string): WrappedDatabase {
+function openWrappedDatabase(
+	SQL: SqlJsStatic,
+	filePath: string,
+): WrappedDatabase {
 	let db: SqlJsDatabase;
 	if (existsSync(filePath)) {
 		const buffer = readFileSync(filePath);
@@ -322,34 +380,58 @@ export async function initializeDatabases(
 	projectDir: string,
 ): Promise<DatabaseManager> {
 	const dataDir = ensureDataDir(projectDir);
-	const d1Databases = new Map<string, WrappedDatabase>();
+	const databases = new Map<string, WrappedDatabase>();
 	const SQL = await getSqlJs();
 
-	const emulatorDb = openDatabase(SQL, join(dataDir, "emulator.db"));
+	const emulatorDb = openWrappedDatabase(SQL, join(dataDir, "emulator.db"));
 	emulatorDb.pragma("journal_mode = WAL");
 	emulatorDb.exec(EMULATOR_SCHEMA);
+	ensureStateTableCompatibility(emulatorDb);
 
-	function getD1Database(bindingName: string): WrappedDatabase {
-		let db = d1Databases.get(bindingName);
+	function getDatabase(bindingName: string): WrappedDatabase {
+		let db = databases.get(bindingName);
 		if (!db) {
-			db = openDatabase(SQL, join(dataDir, "db", `${bindingName}.db`));
+			db = openWrappedDatabase(SQL, join(dataDir, "db", `${bindingName}.db`));
 			db.pragma("journal_mode = WAL");
-			d1Databases.set(bindingName, db);
+			databases.set(bindingName, db);
 		}
 		return db;
 	}
 
 	function close(): void {
 		emulatorDb.close();
-		for (const db of d1Databases.values()) {
+		for (const db of databases.values()) {
 			db.close();
 		}
-		d1Databases.clear();
+		databases.clear();
 	}
 
 	return {
 		emulatorDb,
-		getD1Database,
+		getDatabase,
 		close,
 	};
+}
+
+function ensureStateTableCompatibility(db: WrappedDatabase): void {
+	const columns = db
+		.prepare(`PRAGMA table_info("state_entries")`)
+		.all() as Array<{
+		name: string;
+	}>;
+	const columnNames = new Set(columns.map((column) => column.name));
+
+	if (!columnNames.has("metadata")) {
+		db.exec(`ALTER TABLE state_entries ADD COLUMN metadata TEXT`);
+	}
+
+	if (!columnNames.has("expiration")) {
+		db.exec(`ALTER TABLE state_entries ADD COLUMN expiration INTEGER`);
+	}
+
+	if (!columnNames.has("encoding")) {
+		db.exec(
+			`ALTER TABLE state_entries ADD COLUMN encoding TEXT NOT NULL DEFAULT 'text'`,
+		);
+	}
 }

@@ -34,7 +34,8 @@ export default function HomePage() {
 		async function fetchStatus() {
 			try {
 				const res = await fetch("/api/queue?list=true");
-				const data = await res.json();
+				const rawData: unknown = await res.json();
+				const data = rawData as QueueStatus;
 				setQueueStatus(data);
 			} catch {
 				// Ignore errors during polling
@@ -52,7 +53,8 @@ export default function HomePage() {
 		setLoading(true);
 		try {
 			const res = await fetch("/api/queue");
-			const data = await res.json();
+			const rawData: unknown = await res.json();
+			const data = rawData as QueueResult;
 			setResults((prev) => [data, ...prev].slice(0, 10));
 		} catch (err) {
 			setResults((prev) =>
@@ -76,7 +78,8 @@ export default function HomePage() {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ action: customAction, data: parsedData }),
 			});
-			const data = await res.json();
+			const rawData: unknown = await res.json();
+			const data = rawData as QueueResult;
 			setResults((prev) => [data, ...prev].slice(0, 10));
 		} catch (err) {
 			setResults((prev) =>

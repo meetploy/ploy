@@ -2,12 +2,11 @@
 	"compilerOptions": {
 		"target": "ES2022",
 		"module": "ES2022",
-		"lib": ["ES2022", "DOM"],
+		"lib": ["ES2022"],
 		"moduleResolution": "bundler",
 		"strict": true,
 		"skipLibCheck": true,
-		"esModuleInterop": true,
-		"types": ["@meetploy/types"]
+		"esModuleInterop": true
 	},
 	"include": ["*.ts", "env.d.ts"],
 	"exclude": ["build.e2e.ts"]

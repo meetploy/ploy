@@ -15,7 +15,7 @@ export default defineConfig({
 		dev: "src/dev.ts",
 	},
 	format: ["esm"],
-	target: "node20",
+	target: "node22",
 	platform: "node",
 	dts: true,
 	clean: true,
@@ -29,9 +29,10 @@ export default defineConfig({
 		"@meetploy/shared",
 		"@meetploy/types",
 	],
-	// Keep external: large dependencies that should remain as npm dependencies
+	// Keep external: native modules and large dependencies
 	external: [
 		"sql.js",
+		// Native modules
 		"workerd",
 		"hono",
 		"@hono/node-server",
@@ -40,13 +41,37 @@ export default defineConfig({
 		"yaml",
 	],
 	treeshake: true,
-	// Add shebang to index.js and copy dashboard-dist after build
+	// Add createRequire for native modules
+	banner: {
+		js: 'import { createRequire } from "module"; const require = createRequire(import.meta.url);',
+	},
+	// Post-build fixups and copy dashboard-dist
 	async onSuccess() {
-		// Add shebang to index.js
+		// Add shebang to index.js (suppress ExperimentalWarning for node:sqlite)
 		const indexPath = join("dist", "index.js");
 		const content = readFileSync(indexPath, "utf-8");
-		if (!content.startsWith("#!/usr/bin/env node")) {
-			writeFileSync(indexPath, "#!/usr/bin/env node\n" + content);
+		const shebang =
+			"#!/usr/bin/env -S node --disable-warning=ExperimentalWarning";
+		if (!content.startsWith("#!")) {
+			writeFileSync(indexPath, shebang + "\n" + content);
+		}
+
+		// Fix node:sqlite imports — esbuild strips the node: prefix from
+		// built-in modules, but node:sqlite only works with the prefix
+		for (const file of ["dev.js", "index.js"]) {
+			const filePath = join("dist", file);
+			if (existsSync(filePath)) {
+				const fileContent = readFileSync(filePath, "utf-8");
+				if (
+					fileContent.includes("from 'sqlite'") ||
+					fileContent.includes('from "sqlite"')
+				) {
+					writeFileSync(
+						filePath,
+						fileContent.replace(/from ['"]sqlite['"]/g, "from 'node:sqlite'"),
+					);
+				}
+			}
 		}
 
 		// Copy dashboard-dist from emulator package

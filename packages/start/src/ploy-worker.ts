@@ -25,7 +25,13 @@ import type {
 	QueueContext,
 	EnhancedWorkflowContext,
 } from "./types.js";
-import type { Ploy, FetchHandler, ExecutionContext } from "@meetploy/types";
+import type {
+	PloyHandler,
+	FetchHandler,
+	ExecutionContext,
+	ScheduledEvent,
+	ScheduledHandler,
+} from "@meetploy/types";
 import type { z } from "zod";
 
 /**
@@ -52,6 +58,7 @@ export class PloyWorker<
 	private _routes: RouteDefinition[] = [];
 	private _queues: Map<string, QueueDefinition> = new Map();
 	private _workflows: Map<string, WorkflowDefinition> = new Map();
+	private _scheduledHandler: ScheduledHandler<TEnv> | null = null;
 	private _middleware: Middleware<TEnv, TState>[] = [];
 	private _stateFactories: Array<StateFactory<TEnv, object>> = [];
 	private _openapi: OpenAPIConfig | null = null;
@@ -462,11 +469,25 @@ export class PloyWorker<
 	}
 
 	/**
-	 * Build the final worker export.
-	 * Returns `{ fetch, message?, workflows? }` compatible with Ploy<TEnv>.
+	 * Register a scheduled (cron) handler.
 	 */
-	public build(): Ploy<TEnv> {
-		const result: Ploy<TEnv> = {
+	public scheduled(
+		handler: (
+			event: ScheduledEvent,
+			env: TEnv,
+			ctx: ExecutionContext,
+		) => void | Promise<void>,
+	): this {
+		this._scheduledHandler = handler as ScheduledHandler<TEnv>;
+		return this;
+	}
+
+	/**
+	 * Build the final worker export.
+	 * Returns `{ fetch, message?, workflows?, scheduled? }` compatible with PloyHandler<TEnv>.
+	 */
+	public build(): PloyHandler<TEnv> {
+		const result: PloyHandler<TEnv> = {
 			fetch: this._buildFetchHandler(),
 		};
 
@@ -476,6 +497,10 @@ export class PloyWorker<
 
 		if (this._workflows.size > 0) {
 			result.workflows = this._buildWorkflowHandlers();
+		}
+
+		if (this._scheduledHandler) {
+			result.scheduled = this._scheduledHandler;
 		}
 
 		return result;

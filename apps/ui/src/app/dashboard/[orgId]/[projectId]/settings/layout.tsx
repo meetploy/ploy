@@ -1,5 +1,3 @@
-"use client";
-
 import type { ReactNode } from "react";
 
 interface SettingsLayoutProps {
@@ -7,5 +5,5 @@ interface SettingsLayoutProps {
 }
 
 export default function SettingsLayout({ children }: SettingsLayoutProps) {
-	return children;
+	return <>{children}</>;
 }

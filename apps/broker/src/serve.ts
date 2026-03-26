@@ -3,7 +3,9 @@ import { Hono } from "hono";
 
 import { logger } from "@meetploy/logger";
 
+import { startTimerPolling } from "./timer-polling.js";
 import { startQueuePolling } from "./queue-polling.js";
+import { timerRoutes } from "./routes/timer.js";
 import { cacheRoutes } from "./routes/cache.js";
 import { stateRoutes } from "./routes/state.js";
 import { fsRoutes } from "./routes/fs.js";
@@ -22,15 +24,37 @@ app.route("/state", stateRoutes);
 app.route("/fs", fsRoutes);
 app.route("/queue", queueRoutes);
 app.route("/workflow", workflowRoutes);
+app.route("/timer", timerRoutes);
 
-// Start background polling
-startWorkflowPolling();
-startQueuePolling();
+// Start background polling and capture cleanup functions
+const cleanupWorkflowPolling = startWorkflowPolling();
+const cleanupQueuePolling = startQueuePolling();
+startTimerPolling();
 
 const port = Number(process.env.PORT) || 4005;
 logger.info("Broker service starting", { port });
 
-serve({
+const server = serve({
 	port,
 	fetch: app.fetch,
 });
+
+// Graceful shutdown handling
+async function gracefulShutdown(signal: string) {
+	logger.info(`${signal} received, starting graceful shutdown`);
+
+	// Stop accepting new requests
+	server.close();
+
+	// Stop polling and wait for in-flight work to complete
+	await Promise.all([
+		cleanupWorkflowPolling(),
+		cleanupQueuePolling(),
+	]);
+
+	logger.info("Graceful shutdown complete");
+	process.exit(0);
+}
+
+process.on("SIGTERM", () => void gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => void gracefulShutdown("SIGINT"));

@@ -177,6 +177,8 @@ for app in "${APPS[@]}"; do
   # dns-resolver uses HTTP_PORT instead of PORT, and DNS_PORT for the DNS server
   if [ "$app" == "dns-resolver" ]; then
     HTTP_PORT="${APP_PORTS[$app]}" DNS_PORT=5353 pnpm start &
+  elif [ "$app" == "db" ]; then
+    PORT="${APP_PORTS[$app]}" DB_STORAGE_DIR=/tmp/ploy-db-storage pnpm start &
   else
     PORT="${APP_PORTS[$app]}" pnpm start &
   fi

@@ -12,15 +12,15 @@ Ploy provides agent skills that give AI coding assistants the knowledge to scaff
 
 ## Available Skills
 
-| Skill             | Description              | Use When                                      |
-| ----------------- | ------------------------ | --------------------------------------------- |
-| `worker-basic`    | Basic Cloudflare Worker  | Building APIs, webhooks, serverless functions |
-| `nextjs-app`      | Next.js application      | Full-stack web apps with SSR                  |
-| `db-drizzle`      | D1 database with Drizzle | Adding persistence to workers                 |
-| `nextjs-db`       | Next.js with database    | Full-stack apps with data                     |
-| `queue-handler`   | Message queues           | Background jobs, async processing             |
-| `workflow`        | Durable workflows        | Multi-step processes, sagas                   |
-| `start-framework` | Ploy Start framework     | Type-safe REST APIs                           |
+| Skill             | Description             | Use When                                      |
+| ----------------- | ----------------------- | --------------------------------------------- |
+| `worker-basic`    | Basic Cloudflare Worker | Building APIs, webhooks, serverless functions |
+| `nextjs-app`      | Next.js application     | Full-stack web apps with SSR                  |
+| `db-drizzle`      | Database with Drizzle   | Adding persistence to workers                 |
+| `nextjs-db`       | Next.js with database   | Full-stack apps with data                     |
+| `queue-handler`   | Message queues          | Background jobs, async processing             |
+| `workflow`        | Durable workflows       | Multi-step processes, sagas                   |
+| `start-framework` | Ploy Start framework    | Type-safe REST APIs                           |
 
 ## Quick Install
 
@@ -103,10 +103,8 @@ Once skills are installed, ask your AI assistant:
 The AI will use the `worker-basic` skill to scaffold:
 
 ```typescript
-import type { Ploy } from "@meetploy/types";
-
 export default {
-	async fetch(request: Request, env: Env): Promise<Response> {
+	async fetch(request: Request, env: PloyEnv): Promise<Response> {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/health") {
@@ -119,7 +117,7 @@ export default {
 
 		return new Response("Not Found", { status: 404 });
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy;
 ```
 
 ### Add Database
@@ -152,7 +150,7 @@ The AI will use the `start-framework` skill:
 ```typescript
 import { ploy, withDrizzle, z } from "@meetploy/start";
 
-const worker = ploy<Env>()
+const worker = ploy<PloyEnv>()
 	.state(withDrizzle("DB", schema))
 	.openapi({ path: "/docs", info: { title: "Products API", version: "1.0.0" } })
 
@@ -210,7 +208,7 @@ export default {
 	async message(event) {
 		await processImage(event.payload);
 	},
-} satisfies Ploy<Env>;
+} satisfies Ploy;
 ```
 
 ### Create a Workflow
@@ -221,24 +219,26 @@ The AI will use the `workflow` skill:
 
 ```typescript
 workflows: {
-  async order_processing({ input, step, log }) {
-    log("Processing order", { orderId: input.orderId });
+  order_processing: {
+    handler: async ({ input, step, log }) => {
+      log("Processing order", { orderId: input.orderId });
 
-    const payment = await step.run("charge", async () => {
-      return await chargeCustomer(input.amount);
-    });
+      const payment = await step.run("charge", async () => {
+        return await chargeCustomer(input.amount);
+      });
 
-    const shipment = await step.run("ship", async () => {
-      return await createShipment(input.address);
-    });
+      const shipment = await step.run("ship", async () => {
+        return await createShipment(input.address);
+      });
 
-    await step.sleep(24 * 60 * 60 * 1000); // 24 hours
+      await step.sleep(24 * 60 * 60 * 1000); // 24 hours
 
-    await step.run("followup", async () => {
-      await sendFollowupEmail(input.email);
-    });
+      await step.run("followup", async () => {
+        await sendFollowupEmail(input.email);
+      });
 
-    return { paymentId: payment.id, trackingNumber: shipment.tracking };
+      return { paymentId: payment.id, trackingNumber: shipment.tracking };
+    },
   },
 }
 ```

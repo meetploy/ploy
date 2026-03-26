@@ -9,6 +9,7 @@ import {
 	jsonb,
 	pgEnum,
 	pgTable,
+	primaryKey,
 	real,
 	text,
 	timestamp,
@@ -79,6 +80,7 @@ export enum LiveLogLevel {
 	ERROR = "error",
 	INFO = "info",
 	DEBUG = "debug",
+	TRACE = "trace",
 }
 
 export enum LiveLogKind {
@@ -427,6 +429,10 @@ export const project = pgTable(
 		buildCommand: text(),
 		buildCommandInInstallBase: boolean().notNull().default(false),
 		ai: boolean().notNull().default(false),
+		logLevel: text("log_level").$type<
+			"trace" | "debug" | "info" | "warn" | "error"
+		>(),
+		ployYamlEnv: jsonb().$type<Record<string, string>>(),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -530,6 +536,7 @@ export const deployment = pgTable(
 		completedAt: timestamp(),
 		githubDeploymentId: bigint({ mode: "number" }),
 		uploadDirSize: bigint({ mode: "number" }),
+		clearCache: boolean().notNull().default(false),
 	},
 	(table) => [
 		index("deployment_project_id_idx").on(table.projectId),
@@ -714,6 +721,7 @@ export const liveLog = pgTable(
 		timestamp: timestamp().notNull().defaultNow(),
 		processedAt: timestamp(),
 		price: text(),
+		traceId: text(),
 	},
 	(table) => [
 		index("live_log_deployment_id_idx").on(table.deploymentId),
@@ -721,6 +729,7 @@ export const liveLog = pgTable(
 		index("live_log_timestamp_idx").on(table.timestamp),
 		index("live_log_processed_at_idx").on(table.processedAt),
 		index("live_log_kind_idx").on(table.kind),
+		index("live_log_trace_id_idx").on(table.traceId),
 	],
 );
 
@@ -749,6 +758,7 @@ export const requestLog = pgTable(
 		requestSize: integer(),
 		responseSize: integer(),
 		visitorHash: text(),
+		traceId: text(),
 	},
 	(table) => [
 		index("request_log_deployment_id_idx").on(table.deploymentId),
@@ -761,6 +771,7 @@ export const requestLog = pgTable(
 			table.timestamp,
 			table.deploymentId,
 		),
+		index("request_log_trace_id_idx").on(table.traceId),
 	],
 );
 
@@ -1042,6 +1053,12 @@ export const workflow = pgTable(
 		organizationId: text()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
+		// User-configurable timeout for workflow execution (in seconds).
+		// NULL means use the platform default (600s / 10 minutes).
+		timeoutS: integer(),
+		// User-configurable timeout for each step (in seconds).
+		// NULL means use the platform default (120s / 2 minutes).
+		stepTimeoutS: integer(),
 	},
 	(table) => [
 		index("workflow_organization_id_idx").on(table.organizationId),
@@ -1355,6 +1372,7 @@ export const workflowExecution = pgTable(
 		workflowName: text().notNull(),
 		// Host where the workflow should be executed (e.g., "my-project.ploy.dev")
 		deploymentHost: text(),
+		traceId: text(),
 		status: workflowExecutionStatusEnum()
 			.notNull()
 			.default(WorkflowExecutionStatus.PENDING),
@@ -1387,6 +1405,8 @@ export const workflowStepExecution = pgTable(
 		output: jsonb(),
 		errorMessage: text(),
 		durationMs: integer(),
+		attempt: integer(),
+		maxRetries: integer(),
 		idempotencyKey: text().notNull().unique(),
 	},
 	(table) => [
@@ -1643,5 +1663,91 @@ export const projectAnalyticsHourly = pgTable(
 			table.projectId,
 			table.periodStart,
 		),
+	],
+);
+
+// ============================================
+// Timers
+// ============================================
+
+export enum TimerEntryStatus {
+	PENDING = "pending",
+	FIRED = "fired",
+	CANCELLED = "cancelled",
+}
+
+export const timerEntryStatusEnum = pgEnum(
+	"timer_entry_status",
+	enumToPgEnum(TimerEntryStatus),
+);
+
+export const timer = pgTable(
+	"timer",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		name: text().notNull(),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+	},
+	(table) => [
+		index("timer_organization_id_idx").on(table.organizationId),
+		index("timer_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+export const projectTimerBinding = pgTable(
+	"project_timer_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		timerId: text()
+			.notNull()
+			.references(() => timer.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_timer_binding_project_id_idx").on(table.projectId),
+		index("project_timer_binding_timer_id_idx").on(table.timerId),
+		index("project_timer_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+export const timerEntry = pgTable(
+	"timer_entry",
+	{
+		id: text().notNull(),
+		timerId: text()
+			.notNull()
+			.references(() => timer.id, { onDelete: "cascade" }),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		deploymentHost: text(),
+		scheduledTime: timestamp().notNull(),
+		payload: jsonb(),
+		intervalMs: integer(),
+		status: timerEntryStatusEnum().notNull().default(TimerEntryStatus.PENDING),
+		createdAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		primaryKey({ columns: [table.timerId, table.id] }),
+		index("timer_entry_status_time_idx").on(table.status, table.scheduledTime),
+		index("timer_entry_timer_id_idx").on(table.timerId),
 	],
 );

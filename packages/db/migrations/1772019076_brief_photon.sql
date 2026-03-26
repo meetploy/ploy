@@ -1,0 +1,1 @@
+ALTER TABLE "project" ADD COLUMN "ploy_yaml_env" jsonb;

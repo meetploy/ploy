@@ -84,7 +84,7 @@ export function initializeWorkflow<TInput = unknown>(
 }
 
 interface WorkflowStepContext {
-  run: <T>(stepName: string, fn: () => T | Promise<T>, options?: { retries?: number }) => Promise<T>;
+  run: <T>(stepName: string, fn: () => T | Promise<T>, options?: { retries?: number; input?: unknown }) => Promise<T>;
   sleep: (durationMs: number) => Promise<void>;
 }
 
@@ -94,18 +94,56 @@ interface WorkflowContext<TInput = unknown, TEnv = unknown> {
   step: WorkflowStepContext;
 }
 
-export function createStepContext(executionId: string, serviceUrl: string): WorkflowStepContext {
+const MAX_ERROR_CAUSE_DEPTH = 5;
+
+function formatErrorForStorage(error: unknown): string {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+
+  let result = error.stack || error.name + ": " + error.message;
+  const seen = new Set<unknown>();
+  let cause: unknown = error.cause;
+  let depth = 0;
+
+  while (cause !== null && cause !== undefined && depth < MAX_ERROR_CAUSE_DEPTH) {
+    if (seen.has(cause)) {
+      result += "\\n\\nCaused by: [cycle detected in error causes]";
+      break;
+    }
+
+    seen.add(cause);
+
+    if (cause instanceof Error) {
+      result += "\\n\\nCaused by: " + (cause.stack || cause.name + ": " + cause.message);
+      cause = cause.cause;
+    } else {
+      result += "\\n\\nCaused by: " + (typeof cause === "string" ? cause : JSON.stringify(cause));
+      break;
+    }
+
+    depth++;
+  }
+
+  if (cause !== null && cause !== undefined && depth >= MAX_ERROR_CAUSE_DEPTH) {
+    result += "\\n\\nCaused by: [additional error causes truncated]";
+  }
+
+  return result;
+}
+
+export function createStepContext(executionId: string, serviceUrl: string, defaultRetries: number = 3): WorkflowStepContext {
   let stepIndex = 0;
 
   return {
-    async run<T>(stepName: string, fn: () => T | Promise<T>, options?: { retries?: number }): Promise<T> {
+    async run<T>(stepName: string, fn: () => T | Promise<T>, options?: { retries?: number; input?: unknown }): Promise<T> {
       const currentStepIndex = stepIndex++;
-      const maxRetries = options?.retries ?? 0;
+      const maxRetries = options?.retries ?? defaultRetries;
 
       const startResponse = await fetch(serviceUrl + "/workflow/step/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex }),
+        body: JSON.stringify({ executionId, stepName, stepIndex: currentStepIndex, input: options?.input }),
       });
 
       if (!startResponse.ok) {
@@ -130,13 +168,25 @@ export function createStepContext(executionId: string, serviceUrl: string): Work
           await fetch(serviceUrl + "/workflow/step/complete", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ executionId, stepName, output: result, durationMs }),
+            body: JSON.stringify({ executionId, stepName, input: options?.input, output: result, durationMs, attempt: attempt + 1, maxRetries }),
           });
 
           return result;
         } catch (error) {
           lastError = error instanceof Error ? error : new Error(String(error));
           if (attempt < maxRetries) {
+            const durationMs = Date.now() - startTime;
+            const retryResponse = await fetch(serviceUrl + "/workflow/step/retry", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError), durationMs, attempt: attempt + 1, maxRetries }),
+            });
+
+            if (!retryResponse.ok) {
+              const errorText = await retryResponse.text();
+              throw new Error("Failed to record step retry: " + errorText);
+            }
+
             await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt), 30000)));
           }
         }
@@ -146,7 +196,7 @@ export function createStepContext(executionId: string, serviceUrl: string): Work
       await fetch(serviceUrl + "/workflow/step/fail", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, error: lastError?.message || "Step execution failed", durationMs }),
+        body: JSON.stringify({ executionId, stepName, input: options?.input, error: formatErrorForStorage(lastError || new Error("Step execution failed")), durationMs, attempt: maxRetries + 1, maxRetries }),
       });
 
       throw lastError;
@@ -158,7 +208,7 @@ export function createStepContext(executionId: string, serviceUrl: string): Work
       await fetch(serviceUrl + "/workflow/step/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1 }),
+        body: JSON.stringify({ executionId, stepName, stepIndex: stepIndex - 1, input: { sleptMs: durationMs } }),
       });
 
       await new Promise((resolve) => setTimeout(resolve, durationMs));
@@ -166,7 +216,7 @@ export function createStepContext(executionId: string, serviceUrl: string): Work
       await fetch(serviceUrl + "/workflow/step/complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ executionId, stepName, output: { sleptMs: durationMs }, durationMs }),
+        body: JSON.stringify({ executionId, stepName, input: { sleptMs: durationMs }, output: { sleptMs: durationMs }, durationMs, attempt: 1, maxRetries: 0 }),
       });
     },
   };
@@ -177,9 +227,11 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
   workflowFn: (context: WorkflowContext<TInput, TEnv>) => Promise<TOutput>,
   input: TInput,
   env: TEnv,
-  serviceUrl: string
+  serviceUrl: string,
+  defaultRetries: number = 3,
+  onError?: (error: Error, context: WorkflowContext<TInput, TEnv>) => Promise<void>
 ): Promise<TOutput> {
-  const step = createStepContext(executionId, serviceUrl);
+  const step = createStepContext(executionId, serviceUrl, defaultRetries);
   const context: WorkflowContext<TInput, TEnv> = { input, env, step };
 
   try {
@@ -193,6 +245,15 @@ export async function executeWorkflow<TInput, TOutput, TEnv>(
 
     return output;
   } catch (error) {
+    if (onError) {
+      try {
+        const err = error instanceof Error ? error : new Error(String(error));
+        await onError(err, context);
+      } catch (onErrorError) {
+        console.error("Workflow onError handler threw:", onErrorError);
+      }
+    }
+
     await fetch(serviceUrl + "/workflow/fail", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

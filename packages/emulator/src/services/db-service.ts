@@ -10,6 +10,11 @@ export interface DBRequest {
 	statements?: Array<{ query: string; params?: unknown[] }>;
 }
 
+export interface D1ExecResult {
+	count: number;
+	duration: number;
+}
+
 export interface DBResult<T = unknown> {
 	results: T[];
 	success: boolean;
@@ -17,6 +22,11 @@ export interface DBResult<T = unknown> {
 		duration: number;
 		rows_read: number;
 		rows_written: number;
+		changes?: number;
+		last_row_id?: number;
+		changed_db?: boolean;
+		size_after?: number;
+		served_by?: string;
 	};
 }
 
@@ -45,12 +55,14 @@ export function createDbHandler(
 
 				let results: unknown[];
 				let changes = 0;
+				let lastInsertRowid = 0;
 
 				if (isSelect) {
 					results = params?.length ? stmt.all(...params) : stmt.all();
 				} else {
 					const info = params?.length ? stmt.run(...params) : stmt.run();
 					changes = info.changes;
+					lastInsertRowid = Number(info.lastInsertRowid);
 					results = [];
 				}
 
@@ -62,6 +74,11 @@ export function createDbHandler(
 						duration,
 						rows_read: results.length,
 						rows_written: changes,
+						changes,
+						last_row_id: lastInsertRowid,
+						changed_db: !isSelect && changes > 0,
+						size_after: 0,
+						served_by: "ploy-emulator",
 					},
 				} satisfies DBResult);
 			}
@@ -69,15 +86,14 @@ export function createDbHandler(
 			if (method === "exec" && query) {
 				db.exec(query);
 				const duration = Date.now() - startTime;
+				const count = query
+					.split(";")
+					.map((statement) => statement.trim())
+					.filter(Boolean).length;
 				return c.json({
-					results: [],
-					success: true,
-					meta: {
-						duration,
-						rows_read: 0,
-						rows_written: 0,
-					},
-				} satisfies DBResult);
+					count,
+					duration,
+				} satisfies D1ExecResult);
 			}
 
 			if (method === "batch" && statements) {
@@ -102,6 +118,11 @@ export function createDbHandler(
 									duration: 0,
 									rows_read: rows.length,
 									rows_written: 0,
+									changes: 0,
+									last_row_id: 0,
+									changed_db: false,
+									size_after: 0,
+									served_by: "ploy-emulator",
 								},
 							});
 						} else {
@@ -115,6 +136,11 @@ export function createDbHandler(
 									duration: 0,
 									rows_read: 0,
 									rows_written: info.changes,
+									changes: info.changes,
+									last_row_id: Number(info.lastInsertRowid),
+									changed_db: info.changes > 0,
+									size_after: 0,
+									served_by: "ploy-emulator",
 								},
 							});
 						}
@@ -126,7 +152,7 @@ export function createDbHandler(
 			}
 
 			if (method === "dump") {
-				const buffer = db.serialize();
+				const buffer = await db.dumpToBuffer();
 				return new Response(new Uint8Array(buffer), {
 					headers: {
 						"Content-Type": "application/octet-stream",

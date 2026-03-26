@@ -1,7 +1,5 @@
 import { id } from "@steebchen/id";
 
-import type { Ploy } from "@meetploy/types";
-
 export default {
 	fetch() {
 		// eslint-disable-next-line no-console
@@ -11,4 +9,4 @@ export default {
 			id: id(),
 		});
 	},
-} satisfies Ploy<PloyEnv>;
+} satisfies Ploy;

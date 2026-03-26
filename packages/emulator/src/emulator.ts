@@ -12,11 +12,20 @@ import {
 	type PloyConfig,
 } from "./config/ploy-config.js";
 import { writeWorkerdConfig } from "./config/workerd-config.js";
+import { resolveDevAiBindings } from "./dev-ai.js";
+import {
+	createCronScheduler,
+	type CronScheduler,
+} from "./services/cron-service.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
 import {
 	createQueueProcessor,
 	type QueueProcessor,
 } from "./services/queue-service.js";
+import {
+	createTimerProcessor,
+	type TimerProcessor,
+} from "./services/timer-service.js";
 import * as logger from "./utils/logger.js";
 import { ensureTempDir, ensureDataDir } from "./utils/paths.js";
 import { initializeDatabases, type DatabaseManager } from "./utils/sqlite.js";
@@ -40,6 +49,8 @@ export class EmulatorServer {
 	private workerdProcess: ChildProcess | null = null;
 	private fileWatcher: FileWatcher | null = null;
 	private queueProcessor: QueueProcessor | null = null;
+	private cronScheduler: CronScheduler | null = null;
+	private timerProcessor: TimerProcessor | null = null;
 	private resolvedEnvVars: Record<string, string> = {};
 
 	public constructor(options: EmulatorOptions = {}) {
@@ -68,6 +79,14 @@ export class EmulatorServer {
 
 			// Resolve env vars from config + .env file + process.env
 			this.resolvedEnvVars = resolveEnvVars(this.projectDir, this.config);
+			const devAiEnvVars = await resolveDevAiBindings(
+				this.projectDir,
+				this.config,
+			);
+			this.resolvedEnvVars = {
+				...this.resolvedEnvVars,
+				...devAiEnvVars,
+			};
 			if (Object.keys(this.resolvedEnvVars).length > 0) {
 				logger.debug(
 					`Resolved env vars: ${Object.keys(this.resolvedEnvVars).join(", ")}`,
@@ -140,6 +159,27 @@ export class EmulatorServer {
 				logger.debug("Queue processor started", this.options.verbose);
 			}
 
+			if (this.config.cron) {
+				const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
+				this.cronScheduler = createCronScheduler(
+					this.dbManager.emulatorDb,
+					this.config.cron,
+					workerUrl,
+				);
+				this.cronScheduler.start();
+				logger.debug("Cron scheduler started", this.options.verbose);
+			}
+
+			if (this.config.timer) {
+				const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
+				this.timerProcessor = createTimerProcessor(
+					this.dbManager.emulatorDb,
+					workerUrl,
+				);
+				this.timerProcessor.start();
+				logger.debug("Timer processor started", this.options.verbose);
+			}
+
 			logger.success(
 				`Emulator running at http://${this.options.host}:${String(this.options.port)}`,
 			);
@@ -160,11 +200,6 @@ export class EmulatorServer {
 					`  Queue bindings: ${Object.keys(this.config.queue).join(", ")}`,
 				);
 			}
-			if (this.config.cache) {
-				logger.log(
-					`  Cache bindings: ${Object.keys(this.config.cache).join(", ")}`,
-				);
-			}
 			if (this.config.fs) {
 				logger.log(
 					`  File Storage bindings: ${Object.keys(this.config.fs).join(", ")}`,
@@ -174,6 +209,19 @@ export class EmulatorServer {
 				logger.log(
 					`  Workflow bindings: ${Object.keys(this.config.workflow).join(", ")}`,
 				);
+			}
+			if (this.config.cron) {
+				for (const [name, expr] of Object.entries(this.config.cron)) {
+					logger.log(`  Cron: ${name} = ${expr}`);
+				}
+			}
+			if (this.config.timer) {
+				logger.log(
+					`  Timer bindings: ${Object.keys(this.config.timer).join(", ")}`,
+				);
+			}
+			if (this.config.ai) {
+				logger.log(`  AI binding: ${this.resolvedEnvVars.PLOY_AI_URL}`);
 			}
 
 			this.setupSignalHandlers();
@@ -351,6 +399,16 @@ export class EmulatorServer {
 	}
 
 	public async stop(): Promise<void> {
+		if (this.cronScheduler) {
+			this.cronScheduler.stop();
+			this.cronScheduler = null;
+		}
+
+		if (this.timerProcessor) {
+			this.timerProcessor.stop();
+			this.timerProcessor = null;
+		}
+
 		if (this.queueProcessor) {
 			this.queueProcessor.stop();
 			this.queueProcessor = null;

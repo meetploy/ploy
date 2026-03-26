@@ -3,3 +3,6 @@ build: pnpm build
 out: dist
 db:
   DB: default
+env:
+  APP_NAME: nextjs-db-test
+  CUSTOM_GREETING: hello-from-ploy

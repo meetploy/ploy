@@ -17,10 +17,10 @@
 	],
 	"scripts": {
 		"build": "tsc && resolve-tspaths",
-		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --enable-source-maps --env-file=../../.env dist/index.js\"",
+		"dev": "concurrently \"tsc-watch --onSuccess 'resolve-tspaths'\" \"nodemon --exec node --no-warnings --enable-source-maps --env-file=../../.env dist/index.js\"",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
-		"start": "node --enable-source-maps dist/index.js"
+		"start": "node --no-warnings --enable-source-maps dist/index.js"
 	},
 	"dependencies": {
 		"@meetploy/cache": "workspace:*",

@@ -11,7 +11,7 @@
  * import * as schema from "./schema.js";
  *
  * interface Env {
- *   DB: D1Database;
+ *   DB: Database;
  *   TASKS: QueueBinding;
  * }
  *
@@ -45,10 +45,10 @@ export { Router } from "./router.js";
 export {
 	createDrizzle,
 	withDrizzle,
-	createRawD1,
-	withRawD1,
+	createRawDB,
+	withRawDB,
 } from "./db/index.js";
-export type { DrizzleD1Database, RawD1Helpers } from "./db/index.js";
+export type { DrizzleD1Database, RawDBHelpers } from "./db/index.js";
 
 // Middleware exports
 export { cors, logger, auth, rateLimit } from "./middleware.js";

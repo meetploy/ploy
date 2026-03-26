@@ -131,6 +131,31 @@ describe("nextjs-db build", () => {
 		expect(testUser?.name).toBe("Test User");
 	}, 60000);
 
+	test("environment variables are accessible via process.env and env.vars", async () => {
+		// Test the /api/env endpoint which reads from both process.env and env.vars
+		const envResponse = await fetch(
+			`${ctx.testConfig.deploymentBaseUrl}/api/env`,
+		);
+		expect(envResponse.status).toBe(200);
+
+		const envData = (await envResponse.json()) as {
+			processEnv: {
+				APP_NAME: string | null;
+				CUSTOM_GREETING: string | null;
+			};
+			envVars: Record<string, string> | null;
+		};
+
+		// Verify env vars are available via process.env (for frameworks like Next.js)
+		expect(envData.processEnv.APP_NAME).toBe("nextjs-db-test");
+		expect(envData.processEnv.CUSTOM_GREETING).toBe("hello-from-ploy");
+
+		// Verify env vars are also available via env.vars (Ploy bindings)
+		expect(envData.envVars).not.toBeNull();
+		expect(envData.envVars?.APP_NAME).toBe("nextjs-db-test");
+		expect(envData.envVars?.CUSTOM_GREETING).toBe("hello-from-ploy");
+	}, 60000);
+
 	test("getPloyContext works in Server Components", async () => {
 		// Use unique email to avoid conflicts with previous test runs
 		const uniqueEmail = `pageuser-${Date.now()}@example.com`;

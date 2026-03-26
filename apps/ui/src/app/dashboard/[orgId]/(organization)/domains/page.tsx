@@ -100,10 +100,6 @@ export default function DomainsPage() {
 			setDnsMode("third_party");
 			toast.success("Domain added successfully");
 		},
-		onError: (error: unknown) => {
-			const err = error as { message?: string };
-			toast.error(err.message ?? "Failed to add domain");
-		},
 	});
 
 	const deleteDomainMutation = api.useMutation(
@@ -116,9 +112,6 @@ export default function DomainsPage() {
 				}).queryKey;
 				void queryClient.invalidateQueries({ queryKey });
 				toast.success("Domain deleted successfully");
-			},
-			onError: () => {
-				toast.error("Failed to delete domain");
 			},
 		},
 	);
@@ -140,7 +133,6 @@ export default function DomainsPage() {
 				setVerifyingDomainId(null);
 			},
 			onError: () => {
-				toast.error("Verification check failed");
 				setVerifyingDomainId(null);
 			},
 		},
@@ -163,7 +155,6 @@ export default function DomainsPage() {
 				setVerifyingNsDomainId(null);
 			},
 			onError: () => {
-				toast.error("NS verification check failed");
 				setVerifyingNsDomainId(null);
 			},
 		},

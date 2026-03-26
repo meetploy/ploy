@@ -135,7 +135,7 @@ services:
       - NODE_ENV=production
       - PORT=80
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
-      - DB_SERVICE_URL=${DB_SERVICE_URL:-http://db:80}
+      - DB_URL=${DB_URL:-http://db:80}
 
   # Handler Service
   handler:
@@ -154,13 +154,12 @@ services:
       - NODE_ENV=production
       - INTERNAL_URL=${INTERNAL_URL:-http://internal:80}
       - S3_URL=${S3_URL:-localhost:9000}
-      - DB_SERVICE_URL=${DB_SERVICE_URL:-http://db:80}
-      - D1_URL=${D1_URL:-http://db:80}
+      - DB_URL=${DB_URL:-http://db:80}
       - PRIMARY_HANDLER_URL=${PRIMARY_HANDLER_URL:-localhost:8080}
       - BROKER_URL=${BROKER_URL:-http://broker:80}
-      - D1_STORAGE_DIR=${D1_STORAGE_DIR:-/data/d1-storage}
+      - DB_STORAGE_DIR=${DB_STORAGE_DIR:-/data/db-storage}
       - REGION=${REGION:-us-central1}
-      - D1_PRIMARY_REGION=${D1_PRIMARY_REGION:-us-central1}
+      - DB_PRIMARY_REGION=${DB_PRIMARY_REGION:-us-central1}
 
   # Broker Service
   broker:
@@ -172,6 +171,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db:
+        condition: service_started
     healthcheck:
       test:
         [
@@ -192,6 +193,7 @@ services:
       - NODE_ENV=production
       - PORT=80
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
+      - DB_URL=${DB_URL:-http://db:80}
       - HANDLER_URL=${HANDLER_URL:-http://handler:8080}
 
   # DB Service
@@ -201,8 +203,13 @@ services:
     restart: unless-stopped
     ports:
       - "${DB_SERVICE_PORT:-8083}:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
-      - d1_storage:/data/d1-storage
+      - db_storage:/data/db-storage
     healthcheck:
       test:
         [
@@ -222,7 +229,11 @@ services:
       - CI=${CI}
       - NODE_ENV=production
       - PORT=80
-      - D1_STORAGE_DIR=/data/d1-storage
+      - DB_STORAGE_DIR=/data/db-storage
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
 
   # Worker Service
   worker:
@@ -317,7 +328,7 @@ volumes:
     driver: local
   redis_data:
     driver: local
-  d1_storage:
+  db_storage:
     driver: local
   litestream_configs:
     driver: local

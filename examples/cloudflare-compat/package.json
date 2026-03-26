@@ -1,0 +1,20 @@
+{
+	"name": "cloudflare-compat",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"main": "index.ts",
+	"scripts": {
+		"build": "tsc --noEmit && node ../../packages/cli/dist/index.js build",
+		"dev:test": "node ../../packages/cli/dist/index.js dev",
+		"format": "eslint --fix . && prettier --write .",
+		"lint-all": "eslint . && prettier --check ."
+	},
+	"dependencies": {
+		"@meetploy/cli": "workspace:*",
+		"@meetploy/types": "workspace:*"
+	},
+	"devDependencies": {
+		"typescript": "5.9.2"
+	}
+}

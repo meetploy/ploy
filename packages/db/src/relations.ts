@@ -45,6 +45,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.fileStorage.organizationId,
 		}),
+		timers: r.many.timer({
+			from: r.organization.id,
+			to: r.timer.organizationId,
+		}),
 		domains: r.many.organizationDomain({
 			from: r.organization.id,
 			to: r.organizationDomain.organizationId,
@@ -112,6 +116,10 @@ export const relations = defineRelations(schema, (r) => ({
 		fileStorageBindings: r.many.projectFileStorageBinding({
 			from: r.project.id,
 			to: r.projectFileStorageBinding.projectId,
+		}),
+		timerBindings: r.many.projectTimerBinding({
+			from: r.project.id,
+			to: r.projectTimerBinding.projectId,
 		}),
 		authBinding: r.one.projectAuthBinding({
 			from: r.project.id,
@@ -518,6 +526,36 @@ export const relations = defineRelations(schema, (r) => ({
 		deployment: r.one.deployment({
 			from: r.projectAnalyticsHourly.deploymentId,
 			to: r.deployment.id,
+		}),
+	},
+	timer: {
+		organization: r.one.organization({
+			from: r.timer.organizationId,
+			to: r.organization.id,
+		}),
+		bindings: r.many.projectTimerBinding({
+			from: r.timer.id,
+			to: r.projectTimerBinding.timerId,
+		}),
+		entries: r.many.timerEntry({
+			from: r.timer.id,
+			to: r.timerEntry.timerId,
+		}),
+	},
+	projectTimerBinding: {
+		project: r.one.project({
+			from: r.projectTimerBinding.projectId,
+			to: r.project.id,
+		}),
+		timer: r.one.timer({
+			from: r.projectTimerBinding.timerId,
+			to: r.timer.id,
+		}),
+	},
+	timerEntry: {
+		timer: r.one.timer({
+			from: r.timerEntry.timerId,
+			to: r.timer.id,
 		}),
 	},
 }));
