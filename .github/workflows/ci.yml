@@ -8,25 +8,35 @@ on:
     branches:
       - main
 jobs:
+  prime-cache:
+    uses: ./.github/workflows/run.yml
+    secrets: inherit
+    with:
+      cmd: pnpm build
+
   lint:
+    needs: prime-cache
     uses: ./.github/workflows/run.yml
     secrets: inherit
     with:
       cmd: pnpm build && pnpm lint
 
   generate:
+    needs: prime-cache
     uses: ./.github/workflows/run.yml
     secrets: inherit
     with:
       cmd: pnpm build && git diff --exit-code
 
   build:
+    needs: prime-cache
     uses: ./.github/workflows/run.yml
     secrets: inherit
     with:
       cmd: pnpm build && pnpm run setup && bash .github/start.sh
 
   test:
+    needs: prime-cache
     uses: ./.github/workflows/run.yml
     secrets: inherit
     with:
