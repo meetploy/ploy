@@ -31,12 +31,6 @@ interface WorkflowBinding {
 	workflowName: string;
 }
 
-interface CacheBinding {
-	bindingName: string;
-	cacheId: string;
-	cacheName: string;
-}
-
 interface StateBinding {
 	bindingName: string;
 	stateId: string;
@@ -70,7 +64,6 @@ interface ResolvedResult {
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
-	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	fsBindings?: FsBinding[];
 	workflowBindings?: WorkflowBinding[];
@@ -110,7 +103,6 @@ async function getProjectWithBindings(projectId: string) {
 			databaseBindings: true,
 			queueBindings: { with: { queue: true } },
 			workflowBindings: { with: { workflow: true } },
-			cacheBindings: { with: { cache: true } },
 			stateBindings: { with: { state: true } },
 			fileStorageBindings: { with: { fileStorage: true } },
 			timerBindings: { with: { timer: true } },
@@ -233,13 +225,6 @@ async function resolveProjectBindings(
 		workflowId: b.workflowId,
 		workflowName: b.workflow?.name ?? "",
 	}));
-	const cacheBindings: CacheBinding[] = (
-		projectWithBindings?.cacheBindings ?? []
-	).map((b) => ({
-		bindingName: b.bindingName,
-		cacheId: b.cacheId,
-		cacheName: b.cache?.name ?? "",
-	}));
 	const stateBindings: StateBinding[] = (
 		projectWithBindings?.stateBindings ?? []
 	).map((b) => ({
@@ -288,7 +273,6 @@ async function resolveProjectBindings(
 			db: databaseBindings.length,
 			queue: queueBindings.length,
 			workflow: workflowBindings.length,
-			cache: cacheBindings.length,
 			state: stateBindings.length,
 			fs: fsBindings.length,
 			timer: timerBindings.length,
@@ -307,7 +291,6 @@ async function resolveProjectBindings(
 		databaseBindings:
 			databaseBindings.length > 0 ? databaseBindings : undefined,
 		queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
-		cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
 		stateBindings: stateBindings.length > 0 ? stateBindings : undefined,
 		fsBindings: fsBindings.length > 0 ? fsBindings : undefined,
 		workflowBindings:

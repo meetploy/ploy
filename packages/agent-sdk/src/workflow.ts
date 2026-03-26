@@ -103,18 +103,17 @@ function getStreamingConfig(
 	};
 }
 
-function buildAiRequest(
-	env: PloyEnv,
-	body: Record<string, unknown>,
-): Promise<Response> {
-	return fetch(`${env.PLOY_AI_URL}/chat/completions`, {
-		method: "POST",
-		headers: {
-			"Content-Type": "application/json",
-			Authorization: `Bearer ${env.PLOY_AI_TOKEN}`,
-		},
-		body: JSON.stringify(body),
-	});
+function buildAiInputs(params: {
+	messages: ChatMessage[];
+	tools: unknown[];
+	stream?: boolean;
+}): Record<string, unknown> {
+	const { messages, tools, stream = false } = params;
+	return {
+		messages,
+		tools: tools.length > 0 ? tools : undefined,
+		...(stream ? { stream: true } : {}),
+	};
 }
 
 export async function callAiNonStreaming(params: {
@@ -125,30 +124,24 @@ export async function callAiNonStreaming(params: {
 	tools: unknown[];
 }): Promise<AiResponse> {
 	const { env, userId, model, messages, tools } = params;
-	const response = await buildAiRequest(env, {
-		model,
-		messages,
-		tools: tools.length > 0 ? tools : undefined,
-	});
-
-	if (!response.ok) {
-		const errorText = await response.text();
+	try {
+		const response = await env.AI.run<AiResponse>(
+			model,
+			buildAiInputs({ messages, tools }),
+		);
+		// eslint-disable-next-line no-console
+		console.debug(TAG, "AI response received", {
+			userId,
+		});
+		return response;
+	} catch (error) {
 		// eslint-disable-next-line no-console
 		console.error(TAG, "AI call failed", {
 			userId,
-			status: response.status,
-			body: errorText.slice(0, 500),
+			error: error instanceof Error ? error.message : String(error),
 		});
-		throw new Error(`AI call failed: ${String(response.status)} ${errorText}`);
+		throw error instanceof Error ? error : new Error(String(error));
 	}
-
-	// eslint-disable-next-line no-console
-	console.debug(TAG, "AI response received", {
-		userId,
-		status: response.status,
-	});
-
-	return (await response.json()) as AiResponse;
 }
 
 export async function parseStreamingResponse(params: {
@@ -417,12 +410,11 @@ export async function callAiWithStreaming(params: {
 	step: number;
 }): Promise<AiResponse> {
 	const { env, userId, model, messages, tools, emitter, step } = params;
-	const response = await buildAiRequest(env, {
+	const response = await env.AI.run(
 		model,
-		messages,
-		tools: tools.length > 0 ? tools : undefined,
-		stream: true,
-	});
+		buildAiInputs({ messages, tools, stream: true }),
+		{ returnRawResponse: true },
+	);
 
 	if (!response.ok) {
 		const errorText = await response.text();

@@ -5,12 +5,13 @@ import { fileURLToPath } from "node:url";
 
 import {
 	getWorkerEntryPoint,
+	inferCloudflareViteMain,
+	getWranglerConfigFromPloy,
 	readPloyConfigSync,
 	validatePloyConfig,
 	resolveAgentSDKBindings,
-	getCompatibilityFlags,
-	getCompatibilityDate,
 	type PloyConfig,
+	type WranglerConfig,
 } from "@meetploy/tools/cli";
 
 /**
@@ -30,16 +31,8 @@ interface BuildCommandOptions {
 	config?: string;
 }
 
-interface WranglerConfig {
-	name?: string;
-	main?: string;
-	compatibility_date?: string;
-	compatibility_flags?: string[];
-	[key: string]: unknown;
-}
-
 /**
- * Reads an existing wrangler.json or wrangler.toml if present.
+ * Reads an existing wrangler.json or wrangler.jsonc if present.
  * Returns the parsed config or an empty object.
  */
 function readExistingWranglerConfig(cwd: string): WranglerConfig {
@@ -65,31 +58,36 @@ function readExistingWranglerConfig(cwd: string): WranglerConfig {
 }
 
 function runWranglerBuild(
-	entrypoint: string,
+	wranglerMain: string,
 	ployConfig: PloyConfig,
 ): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const cwd = process.cwd();
 
-		// Read existing wrangler config and merge with detected entrypoint
 		const existingConfig = readExistingWranglerConfig(cwd);
-		const relativeEntrypoint = relative(cwd, entrypoint);
-
-		// Get compatibility flags and date from ploy config or use defaults
-		const compatibilityFlags = getCompatibilityFlags(ployConfig);
-		const compatibilityDate = getCompatibilityDate(ployConfig);
+		const generatedConfig = getWranglerConfigFromPloy(ployConfig, {
+			name: existingConfig.name || "ploy-build",
+			main: wranglerMain,
+		});
 
 		const wranglerConfig: WranglerConfig = {
 			...existingConfig,
-			// Wrangler requires a name, use placeholder since ploy build doesn't deploy
-			name: existingConfig.name || "ploy-build",
-			main: relativeEntrypoint,
-			// Use compatibility date from config, or from existing wrangler config, or default
+			...generatedConfig,
 			compatibility_date:
-				existingConfig.compatibility_date || compatibilityDate,
-			// Use compatibility flags from config, or defaults if not set in existing config
-			compatibility_flags:
-				existingConfig.compatibility_flags || compatibilityFlags,
+				ployConfig.compatibility_date ??
+				existingConfig.compatibility_date ??
+				generatedConfig.compatibility_date,
+			compatibility_flags: ployConfig.compatibility_flags
+				? generatedConfig.compatibility_flags
+				: (existingConfig.compatibility_flags ??
+					generatedConfig.compatibility_flags),
+			assets:
+				existingConfig.assets || generatedConfig.assets
+					? {
+							...(existingConfig.assets ?? {}),
+							...(generatedConfig.assets ?? {}),
+						}
+					: undefined,
 		};
 
 		// Write temporary wrangler config
@@ -150,13 +148,15 @@ export async function buildCommand(options: BuildCommandOptions = {}) {
 	console.log("Configuration valid.");
 	console.log("");
 
-	// Detect worker entrypoint
-	const entrypoint = getWorkerEntryPoint(cwd, config);
-	console.log(`Using entrypoint: ${relative(cwd, entrypoint)}`);
+	const wranglerMain =
+		config.main ??
+		inferCloudflareViteMain(cwd) ??
+		relative(cwd, getWorkerEntryPoint(cwd, config));
+	console.log(`Using Wrangler main: ${wranglerMain}`);
 	console.log("");
 
 	// Run wrangler build with entrypoint and config
-	await runWranglerBuild(entrypoint, config);
+	await runWranglerBuild(wranglerMain, config);
 }
 
 export function parseBuildArgs(args: string[]): BuildCommandOptions {

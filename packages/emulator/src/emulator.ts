@@ -200,11 +200,6 @@ export class EmulatorServer {
 					`  Queue bindings: ${Object.keys(this.config.queue).join(", ")}`,
 				);
 			}
-			if (this.config.cache) {
-				logger.log(
-					`  Cache bindings: ${Object.keys(this.config.cache).join(", ")}`,
-				);
-			}
 			if (this.config.fs) {
 				logger.log(
 					`  File Storage bindings: ${Object.keys(this.config.fs).join(", ")}`,

@@ -18,6 +18,17 @@
 import { SERVICE_UNAVAILABLE_RUNTIME_CODE } from "./service-unavailable-runtime.js";
 
 export const DB_RUNTIME_CODE = `
+function getFirstValueOrThrow(
+  row: Record<string, unknown>,
+  colName: string,
+): unknown {
+  if (!(colName in row)) {
+    throw new Error(\`D1_ERROR: no such column: \${colName}\`);
+  }
+
+  return row[colName] ?? null;
+}
+
 interface DBResult {
   results: unknown[];
   success: boolean;
@@ -26,6 +37,17 @@ interface DBResult {
     rows_read: number;
     rows_written: number;
   };
+}
+
+interface D1ExecResult {
+  count: number;
+  duration: number;
+}
+
+interface D1DatabaseSession {
+  prepare: (query: string) => DBPreparedStatement;
+  batch: (statements: DBPreparedStatement[]) => Promise<DBResult[]>;
+  getBookmark: () => string | null;
 }
 
 interface DBPreparedStatement {
@@ -40,17 +62,20 @@ interface Database {
   prepare: (query: string) => DBPreparedStatement;
   dump: () => Promise<ArrayBuffer>;
   batch: (statements: DBPreparedStatement[]) => Promise<DBResult[]>;
-  exec: (query: string) => Promise<DBResult>;
+  exec: (query: string) => Promise<D1ExecResult>;
+  withSession: (constraintOrBookmark?: string) => D1DatabaseSession;
 }
 
 export function initializeDB(bindingName: string, serviceUrl: string): Database {
-  return {
+  const db: Database = {
     prepare(query: string): DBPreparedStatement {
       let boundParams: unknown[] = [];
 
       const stmt: DBPreparedStatement = {
+        __db_data: { query, params: boundParams },
         bind(...values: unknown[]) {
           boundParams = values;
+          stmt.__db_data = { query, params: boundParams };
           return this;
         },
 
@@ -86,7 +111,7 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
 
           const firstRow = result.results[0] as Record<string, unknown>;
           if (colName) {
-            return firstRow[colName] ?? null;
+            return getFirstValueOrThrow(firstRow, colName);
           }
           return firstRow;
         },
@@ -131,14 +156,32 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
     },
 
     async batch(statements: DBPreparedStatement[]): Promise<DBResult[]> {
-      const results: DBResult[] = [];
-      for (const stmt of statements) {
-        results.push(await stmt.run());
+      const stmts = statements.map((stmt) => {
+        const stmtData = stmt.__db_data;
+        if (!stmtData) {
+          throw new Error("DB batch failed: statement is missing bound query data");
+        }
+        return stmtData;
+      });
+
+      const response = await fetch(serviceUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bindingName,
+          method: "batch",
+          statements: stmts,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("DB batch failed: " + response.statusText);
       }
-      return results;
+
+      return await response.json();
     },
 
-    async exec(query: string): Promise<DBResult> {
+    async exec(query: string): Promise<D1ExecResult> {
       const response = await fetch(serviceUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -155,7 +198,22 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
 
       return await response.json();
     },
+    withSession(): D1DatabaseSession {
+      return {
+        prepare(query: string): DBPreparedStatement {
+          return db.prepare(query);
+        },
+        async batch(statements: DBPreparedStatement[]): Promise<DBResult[]> {
+          return await db.batch(statements);
+        },
+        getBookmark(): string | null {
+          return null;
+        },
+      };
+    },
   };
+
+  return db;
 }
 `;
 
@@ -167,8 +225,16 @@ export function initializeDB(bindingName: string, serviceUrl: string): Database 
  */
 export const DB_RUNTIME_CODE_PRODUCTION = `${SERVICE_UNAVAILABLE_RUNTIME_CODE}
 
+function getFirstValueOrThrow(row, colName) {
+	if (!(colName in row)) {
+		throw new Error(\`D1_ERROR: no such column: \${colName}\`);
+	}
+
+	return row[colName] ?? null;
+}
+
 export function initializeDB(databaseId, organizationId, serviceUrl) {
-	return {
+	const db = {
 		prepare(query) {
 			let boundParams = [];
 			const stmt = {
@@ -206,7 +272,7 @@ export function initializeDB(databaseId, organizationId, serviceUrl) {
 					}
 					const firstRow = result.results[0];
 					if (colName) {
-						return firstRow[colName] ?? null;
+						return getFirstValueOrThrow(firstRow, colName);
 					}
 					return firstRow;
 				},
@@ -245,9 +311,10 @@ export function initializeDB(databaseId, organizationId, serviceUrl) {
 			const stmts = [];
 			for (const stmt of statements) {
 				const stmtData = stmt.__db_data;
-				if (stmtData) {
-					stmts.push(stmtData);
+				if (!stmtData) {
+					throw new Error("DB batch failed: statement is missing bound query data");
 				}
+				stmts.push(stmtData);
 			}
 			const response = await fetchInternalService("database", serviceUrl, {
 				method: "POST",
@@ -280,5 +347,20 @@ export function initializeDB(databaseId, organizationId, serviceUrl) {
 			}
 			return await response.json();
 		},
+		withSession() {
+			return {
+				prepare(query) {
+					return db.prepare(query);
+				},
+				async batch(statements) {
+					return await db.batch(statements);
+				},
+				getBookmark() {
+					return null;
+				},
+			};
+		},
 	};
+
+	return db;
 }`;

@@ -28,6 +28,7 @@ const HOP_BY_HOP_HEADERS = new Set([
 	"transfer-encoding",
 	"upgrade",
 ]);
+const AI_RUN_PATH = "/run";
 
 function getAIToken(request: Request): string | null {
 	const authHeader = request.headers.get("Authorization");
@@ -64,6 +65,44 @@ function buildProxyHeaders(
 	headers.set("authorization", `Bearer ${apiKey}`);
 	headers.set("host", targetUrl.host);
 	return headers;
+}
+
+async function buildUpstreamRequest(params: {
+	request: Request;
+	path: string;
+}): Promise<{ body: BodyInit | undefined; targetPath: string }> {
+	const { request, path } = params;
+	const method = request.method;
+	if (method === "GET" || method === "HEAD") {
+		return {
+			body: undefined,
+			targetPath: path,
+		};
+	}
+
+	if (path !== AI_RUN_PATH) {
+		return {
+			body: request.body ?? undefined,
+			targetPath: path,
+		};
+	}
+
+	const rawBody = await request.text();
+	const parsedBody = rawBody === "" ? {} : (JSON.parse(rawBody) as unknown);
+	if (
+		parsedBody === null ||
+		Array.isArray(parsedBody) ||
+		typeof parsedBody !== "object"
+	) {
+		throw new HTTPException(400, {
+			message: "AI.run() requests must use a JSON object body",
+		});
+	}
+
+	return {
+		body: JSON.stringify(parsedBody),
+		targetPath: "/v1/chat/completions",
+	};
 }
 
 async function createAILog(
@@ -178,22 +217,26 @@ aiRoutes.all("/*", async (c) => {
 	}
 
 	const path = c.req.path.replace(/^\/ai/, "");
-	const targetUrl = new URL(`${LLM_GATEWAY_BASE_URL}${path}`);
+	const { body: requestBody, targetPath } = await buildUpstreamRequest({
+		request: c.req.raw,
+		path,
+	});
+	const targetUrl = new URL(`${LLM_GATEWAY_BASE_URL}${targetPath}`);
 	targetUrl.search = new URL(c.req.url).search;
 	if (process.env.NODE_ENV === "development") {
 		targetUrl.searchParams.delete("token");
 	}
 	const headers = buildProxyHeaders(c.req.raw.headers, targetUrl, apiKey);
-	const requestBody =
-		c.req.method === "GET" || c.req.method === "HEAD"
-			? undefined
-			: c.req.raw.body;
+	if (targetPath !== path) {
+		headers.set("content-type", "application/json");
+		headers.delete("content-length");
+	}
 	const requestInit: RequestInit & { duplex?: "half" } = {
 		method: c.req.method,
 		headers,
 		body: requestBody,
 	};
-	if (requestBody) {
+	if (requestBody instanceof ReadableStream) {
 		requestInit.duplex = "half";
 	}
 

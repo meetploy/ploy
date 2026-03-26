@@ -4,9 +4,15 @@
 
 import type {
 	Database as DatabaseType,
+	D1Database as D1DatabaseType,
+	D1DatabaseSession as D1DatabaseSessionType,
+	D1ExecResult as D1ExecResultType,
 	DBPreparedStatement as DBPreparedStatementType,
+	D1PreparedStatement as D1PreparedStatementType,
 	DBResult as DBResultType,
+	D1Result as D1ResultType,
 	DBResultMeta as DBResultMetaType,
+	KVNamespace as KVNamespaceType,
 	QueueBinding as QueueBindingType,
 	QueueSendOptions as QueueSendOptionsType,
 	QueueSendResult as QueueSendResultType,
@@ -19,9 +25,15 @@ import type {
 
 // Re-export DB types for convenience
 export type Database = DatabaseType;
+export type D1Database = D1DatabaseType;
+export type D1DatabaseSession = D1DatabaseSessionType;
+export type D1ExecResult = D1ExecResultType;
 export type DBPreparedStatement = DBPreparedStatementType;
+export type D1PreparedStatement = D1PreparedStatementType;
 export type DBResult<T = unknown> = DBResultType<T>;
+export type D1Result<T = unknown> = D1ResultType<T>;
 export type DBResultMeta = DBResultMetaType;
+export type KVNamespace<Metadata = unknown> = KVNamespaceType<Metadata>;
 
 // Re-export Queue types for convenience
 export type QueueBinding = QueueBindingType;
@@ -128,6 +140,8 @@ export interface PloyDevConfig {
 	bindings?: {
 		/** Map of binding name to database ID */
 		db?: Record<string, string>;
+		/** Map of binding name to state store ID */
+		state?: Record<string, string>;
 		/** Map of binding name to queue name */
 		queue?: Record<string, string>;
 		/** Map of binding name to workflow name */

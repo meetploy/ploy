@@ -132,7 +132,6 @@ export function createDashboardRoutes(
 		return c.json({
 			db: config.db,
 			queue: config.queue,
-			cache: config.cache,
 			state: config.state,
 			fs: config.fs,
 			workflow: config.workflow,
@@ -696,63 +695,6 @@ export function createDashboardRoutes(
 					attempt: m.attempt,
 					createdAt: new Date(m.created_at * 1000).toISOString(),
 				})),
-			});
-		} catch (err) {
-			return c.json(
-				{ error: err instanceof Error ? err.message : String(err) },
-				500,
-			);
-		}
-	});
-
-	// Cache API routes
-	app.get("/api/cache/:binding/entries", (c) => {
-		const binding = c.req.param("binding");
-		const cacheName = config.cache?.[binding];
-		const limit = parseInt(c.req.query("limit") ?? "20", 10);
-		const offset = parseInt(c.req.query("offset") ?? "0", 10);
-		const now = Math.floor(Date.now() / 1000);
-
-		if (!cacheName) {
-			return c.json({ error: "Cache binding not found" }, 404);
-		}
-
-		try {
-			const db = dbManager.emulatorDb;
-
-			const total = (
-				db
-					.prepare(
-						`SELECT COUNT(*) as count FROM cache_entries
-						 WHERE cache_name = ? AND expires_at > ?`,
-					)
-					.get(cacheName, now) as { count: number }
-			).count;
-
-			const entries = db
-				.prepare(
-					`SELECT key, value, expires_at
-					 FROM cache_entries
-					 WHERE cache_name = ? AND expires_at > ?
-					 ORDER BY key ASC
-					 LIMIT ? OFFSET ?`,
-				)
-				.all(cacheName, now, limit, offset) as Array<{
-				key: string;
-				value: string;
-				expires_at: number;
-			}>;
-
-			return c.json({
-				entries: entries.map((e) => ({
-					key: e.key,
-					value: e.value,
-					ttlSeconds: Math.max(0, e.expires_at - now),
-					expiresAt: new Date(e.expires_at * 1000).toISOString(),
-				})),
-				total,
-				limit,
-				offset,
 			});
 		} catch (err) {
 			return c.json(

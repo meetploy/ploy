@@ -2,6 +2,7 @@ import { ProjectKind } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	type PloyConfig,
+	type PloyAssetsConfig,
 	type PloyConfigKind,
 	readAndValidatePloyConfig,
 	getCompatibilityFlags,
@@ -9,18 +10,24 @@ import {
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
+	inferCloudflareViteMain,
+	getWranglerConfigFromPloy,
+	ensureTemporaryWranglerConfig,
 	resolveAgentSDKBindings,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,
 } from "@meetploy/tools";
 
-export type { PloyConfig, PloyConfigKind };
+export type { PloyConfig, PloyAssetsConfig, PloyConfigKind };
 export {
 	getCompatibilityFlags,
 	getCompatibilityDate,
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
+	inferCloudflareViteMain,
+	getWranglerConfigFromPloy,
+	ensureTemporaryWranglerConfig,
 	resolveAgentSDKBindings,
 	DEFAULT_COMPATIBILITY_FLAGS,
 	DEFAULT_COMPATIBILITY_DATE,

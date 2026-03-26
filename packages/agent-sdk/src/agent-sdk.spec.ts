@@ -35,6 +35,7 @@ import type {
 	Workspace,
 } from "@/types.js";
 import type {
+	Ai,
 	FileStorageBinding,
 	FileStorageKey,
 	StateBinding,
@@ -52,10 +53,54 @@ function createMockStateBinding(): {
 	store: Map<string, string>;
 } {
 	const store = new Map<string, string>();
+	const getImpl = async (
+		keyOrKeys: string | string[],
+		type?: string | { type?: string },
+	) => {
+		const resolvedType =
+			typeof type === "string" ? type : (type?.type ?? "text");
+		const readValue = (key: string) => {
+			const value = store.get(key) ?? null;
+			if (value === null) {
+				return null;
+			}
+			if (resolvedType === "json") {
+				return JSON.parse(value) as unknown;
+			}
+			return value;
+		};
+
+		if (Array.isArray(keyOrKeys)) {
+			return new Map(keyOrKeys.map((key) => [key, readValue(key)]));
+		}
+
+		return readValue(keyOrKeys);
+	};
+
+	const getWithMetadataImpl = async (
+		key: string,
+		type?: string | { type?: string },
+	) => ({
+		value: await getImpl(key, type),
+		metadata: null,
+	});
+
+	const get = getImpl as unknown as StateBinding["get"];
+	const getWithMetadata =
+		getWithMetadataImpl as unknown as StateBinding["getWithMetadata"];
+
 	return {
 		store,
 		binding: {
-			get: (key: string) => Promise.resolve(store.get(key) ?? null),
+			get,
+			getWithMetadata,
+			put: (key, value) => {
+				if (typeof value !== "string") {
+					throw new Error("Mock state binding only supports string values");
+				}
+				store.set(key, value);
+				return Promise.resolve();
+			},
 			set: (key: string, value: string) => {
 				store.set(key, value);
 				return Promise.resolve();
@@ -63,6 +108,16 @@ function createMockStateBinding(): {
 			delete: (key: string) => {
 				store.delete(key);
 				return Promise.resolve();
+			},
+			list: (options) => {
+				const keys = Array.from(store.keys())
+					.filter((key) => !options?.prefix || key.startsWith(options.prefix))
+					.slice(0, options?.limit)
+					.map((name) => ({ name }));
+				return Promise.resolve({
+					keys,
+					list_complete: true,
+				});
 			},
 			update: (key: string, update) => {
 				const raw = store.get(key);
@@ -225,8 +280,61 @@ function createWorkflowStep() {
 	};
 }
 
+function createMockAi(baseUrl: string, token: string): Ai {
+	return {
+		aiGatewayLogId: null,
+		gateway: () => ({
+			run: () =>
+				Promise.reject(new Error("AI gateway is not implemented in tests")),
+		}),
+		run: (async (
+			model: string,
+			inputs: Record<string, unknown>,
+			options?: {
+				returnRawResponse?: boolean;
+				websocket?: boolean;
+			},
+		) => {
+			const response = await fetch(`${baseUrl}/chat/completions`, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({
+					...inputs,
+					model,
+				}),
+			});
+
+			if (options?.returnRawResponse || options?.websocket) {
+				return response;
+			}
+
+			if (inputs.stream === true) {
+				if (!response.ok) {
+					throw new Error(
+						`AI run failed with status ${String(response.status)}`,
+					);
+				}
+				if (!response.body) {
+					throw new Error("AI stream response body was empty");
+				}
+				return response.body;
+			}
+
+			if (!response.ok) {
+				throw new Error(`AI run failed with status ${String(response.status)}`);
+			}
+
+			return await response.json();
+		}) as Ai["run"],
+	};
+}
+
 function createWorkflowEnv(binding: StateBinding): PloyEnv {
 	return {
+		AI: createMockAi("http://localhost", "test-token"),
 		PLOY_AI_URL: "http://localhost",
 		PLOY_AI_TOKEN: "test-token",
 		PLOY_AGENT_STATE: binding,
@@ -340,6 +448,7 @@ describe("Workspace", () => {
 		const state = createStateManager(binding);
 		const fileStorage = createMockFileStorage();
 		const env: PloyEnv = {
+			AI: createMockAi("http://localhost", "test-token"),
 			PLOY_AI_URL: "http://localhost",
 			PLOY_AI_TOKEN: "test-token",
 			PLOY_AGENT_STATE: binding,
@@ -544,6 +653,7 @@ describe("createAgentWorkflow", () => {
 		await expect(
 			workflow({
 				env: {
+					AI: createMockAi("http://localhost:3000", "token"),
 					PLOY_AGENT_FILES: createMockFileStorage(),
 					PLOY_AGENT_SCHEDULER: {} as PloyEnv["PLOY_AGENT_SCHEDULER"],
 					PLOY_AGENT_STATE: binding,
@@ -1176,6 +1286,7 @@ describe("executeTool", () => {
 	function createMockEnv(): PloyEnv {
 		const { binding } = createMockStateBinding();
 		return {
+			AI: createMockAi("http://localhost", "test-token"),
 			PLOY_AI_URL: "http://localhost",
 			PLOY_AI_TOKEN: "test-token",
 			PLOY_AGENT_STATE: binding,
@@ -1383,6 +1494,7 @@ describe("deleteWorkspace with env", () => {
 		const { binding } = createMockStateBinding();
 		const fileStorage = createMockFileStorage();
 		const env: PloyEnv = {
+			AI: createMockAi("http://localhost", "test-token"),
 			PLOY_AI_URL: "http://localhost",
 			PLOY_AI_TOKEN: "test-token",
 			PLOY_AGENT_STATE: binding,
