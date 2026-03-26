@@ -154,6 +154,15 @@ function isStaticAssetKey(prefix: string, key: string): boolean {
 	return key.startsWith(`${prefix}assets/`);
 }
 
+function isRootMainModule(mainModule?: string): boolean {
+	const normalizedMainModule = normalizeManifestModulePath(mainModule);
+	if (!normalizedMainModule) {
+		return false;
+	}
+
+	return !normalizedMainModule.includes("/");
+}
+
 export function isWorkerModuleKey({
 	prefix,
 	key,
@@ -172,7 +181,7 @@ export function isWorkerModuleKey({
 		return false;
 	}
 
-	if (isStaticAssetKey(prefix, key)) {
+	if (isStaticAssetKey(prefix, key) && !isRootMainModule(mainModule)) {
 		return false;
 	}
 
