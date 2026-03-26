@@ -5,7 +5,6 @@ import {
 	Database,
 	FolderOpen,
 	GitBranch,
-	HardDrive,
 	Inbox,
 	Info,
 	Loader2,
@@ -18,7 +17,6 @@ import { Button, cn } from "@meetploy/storybook";
 import { fetchConfig } from "@/lib/api";
 import { TimersPage } from "@/pages/TimersPage";
 import { AuthDatabasePage } from "@/pages/AuthDatabasePage";
-import { CachePage } from "@/pages/CachePage";
 import { CronPage } from "@/pages/CronPage";
 import { FileStoragePage } from "@/pages/FileStoragePage";
 import { StatePage } from "@/pages/StatePage";
@@ -38,7 +36,6 @@ function Sidebar() {
 
 	const dbBindings = config?.db ? Object.keys(config.db) : [];
 	const queueBindings = config?.queue ? Object.keys(config.queue) : [];
-	const cacheBindings = config?.cache ? Object.keys(config.cache) : [];
 	const stateBindings = config?.state ? Object.keys(config.state) : [];
 	const fsBindings = config?.fs ? Object.keys(config.fs) : [];
 	const workflowBindings = config?.workflow ? Object.keys(config.workflow) : [];
@@ -149,31 +146,6 @@ function Sidebar() {
 							</div>
 						)}
 
-						{/* Cache Section */}
-						{cacheBindings.length > 0 && (
-							<div>
-								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-									Cache
-								</h3>
-								<div className="space-y-1">
-									{cacheBindings.map((binding) => {
-										const isActive = location.pathname === `/cache/${binding}`;
-										return (
-											<Link key={binding} to={`/cache/${binding}`}>
-												<Button
-													variant={isActive ? "secondary" : "ghost"}
-													className={cn("w-full justify-start", isActive && "bg-muted")}
-												>
-													<HardDrive className="mr-2 h-4 w-4" />
-													{binding}
-												</Button>
-											</Link>
-										);
-									})}
-								</div>
-							</div>
-						)}
-
 						{/* State Section */}
 						{stateBindings.length > 0 && (
 							<div>
@@ -187,7 +159,10 @@ function Sidebar() {
 											<Link key={binding} to={`/state/${binding}`}>
 												<Button
 													variant={isActive ? "secondary" : "ghost"}
-													className={cn("w-full justify-start", isActive && "bg-muted")}
+													className={cn(
+														"w-full justify-start",
+														isActive && "bg-muted",
+													)}
 												>
 													<Archive className="mr-2 h-4 w-4" />
 													{binding}
@@ -212,7 +187,10 @@ function Sidebar() {
 											<Link key={binding} to={`/fs/${binding}`}>
 												<Button
 													variant={isActive ? "secondary" : "ghost"}
-													className={cn("w-full justify-start", isActive && "bg-muted")}
+													className={cn(
+														"w-full justify-start",
+														isActive && "bg-muted",
+													)}
 												>
 													<FolderOpen className="mr-2 h-4 w-4" />
 													{binding}
@@ -312,7 +290,6 @@ function Sidebar() {
 
 						{dbBindings.length === 0 &&
 							queueBindings.length === 0 &&
-							cacheBindings.length === 0 &&
 							stateBindings.length === 0 &&
 							fsBindings.length === 0 &&
 							workflowBindings.length === 0 &&
@@ -341,7 +318,6 @@ function HomePage() {
 	if (!isLoading && config) {
 		const dbBindings = config.db ? Object.keys(config.db) : [];
 		const queueBindings = config.queue ? Object.keys(config.queue) : [];
-		const cacheBindings = config.cache ? Object.keys(config.cache) : [];
 		const stateBindings = config.state ? Object.keys(config.state) : [];
 		const fsBindings = config.fs ? Object.keys(config.fs) : [];
 		const workflowBindings = config.workflow
@@ -356,9 +332,6 @@ function HomePage() {
 		}
 		if (queueBindings.length > 0) {
 			return <Navigate to={`/queues/${queueBindings[0]}`} replace />;
-		}
-		if (cacheBindings.length > 0) {
-			return <Navigate to={`/cache/${cacheBindings[0]}`} replace />;
 		}
 		if (stateBindings.length > 0) {
 			return <Navigate to={`/state/${stateBindings[0]}`} replace />;
@@ -405,7 +378,6 @@ export function App() {
 						<Route path="/db/:binding" element={<DatabasePage />} />
 						<Route path="/auth" element={<AuthDatabasePage />} />
 						<Route path="/queues/:binding" element={<QueuesPage />} />
-						<Route path="/cache/:binding" element={<CachePage />} />
 						<Route path="/state/:binding" element={<StatePage />} />
 						<Route path="/fs/:binding" element={<FileStoragePage />} />
 						<Route path="/cron/:binding" element={<CronPage />} />

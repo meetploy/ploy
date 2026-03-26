@@ -10,6 +10,7 @@ import {
 	generateProjectDeploymentUrl,
 	generateUniqueProjectName,
 } from "@/services/deployment.js";
+import { isDevAiSandboxProject } from "@/utils/dev-ai-sandbox.js";
 
 import {
 	and,
@@ -894,7 +895,9 @@ projects.openapi(createProject, async (c) => {
 		},
 	});
 
-	const projectCount = existingProjects.length;
+	const projectCount = existingProjects.filter(
+		(project) => !isDevAiSandboxProject(project),
+	).length;
 	const plan = userOrganization.organization?.plan || "free";
 	const projectLimit = PROJECT_LIMITS[plan];
 
@@ -1574,6 +1577,7 @@ const liveLogSchema = z.object({
 	timestamp: z.string(),
 	deploymentId: z.string(),
 	traceId: z.string().nullable().optional(),
+	metadata: z.unknown().nullable().optional(),
 });
 
 const requestLogSchema = z.object({
@@ -1809,6 +1813,7 @@ projects.openapi(getProjectLiveLogsRoute, async (c) => {
 			timestamp: log.timestamp.toISOString(),
 			deploymentId: log.deploymentId,
 			traceId: log.traceId,
+			metadata: log.metadata,
 		})),
 		total: Number(countResult?.count || 0),
 		limit,

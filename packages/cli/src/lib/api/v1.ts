@@ -1635,6 +1635,7 @@ export interface paths {
 								timestamp: string;
 								deploymentId: string;
 								traceId?: string | null;
+								metadata?: unknown;
 							}[];
 							total: number;
 							limit: number;
@@ -1804,6 +1805,56 @@ export interface paths {
 		};
 		put?: never;
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/projects/resolve-ai-binding": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post: {
+			parameters: {
+				query?: never;
+				header?: never;
+				path?: never;
+				cookie?: never;
+			};
+			requestBody?: {
+				content: {
+					"application/json": {
+						projectId?: string;
+						repositoryFullName?: string;
+						baseDirectory?: string | null;
+					};
+				};
+			};
+			responses: {
+				/** @description Resolved development AI binding for the local checkout */
+				200: {
+					headers: {
+						[name: string]: unknown;
+					};
+					content: {
+						"application/json": {
+							projectId: string;
+							/** Format: uri */
+							baseUrl: string;
+							token: string;
+							/** Format: date-time */
+							expiresAt: string;
+						};
+					};
+				};
+			};
+		};
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -2500,6 +2551,7 @@ export interface paths {
 								message: string;
 								timestamp: string;
 								traceId?: string | null;
+								metadata?: unknown;
 							}[];
 							total: number;
 							limit: number;
