@@ -41,7 +41,7 @@
 		"hono": "^4.7.0",
 		"openapi-fetch": "0.14.0",
 		"workerd": "1.20260117.0",
-		"wrangler": "4.59.2",
+		"wrangler": "4.77.0",
 		"yaml": "2.8.1"
 	},
 	"devDependencies": {
