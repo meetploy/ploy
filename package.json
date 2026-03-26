@@ -46,6 +46,7 @@
 	},
 	"devDependencies": {
 		"@abinnovision/eslint-config-react": "3.0.2",
+		"@vitest/ui": "3.2.3",
 		"@semantic-release/exec": "7.0.3",
 		"@steebchen/commitlint-config": "1.6.1",
 		"@steebchen/eslint-config": "1.11.1",
