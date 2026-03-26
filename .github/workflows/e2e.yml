@@ -92,9 +92,26 @@ jobs:
           pattern: e2e-results-*
 
       - name: Merge reports and show final results
+        id: merge-reports
         run: |
-          # Create .vitest-reports directory and move blob files there
+          set +e
+          rm -rf .vitest-reports e2e-report
           mkdir -p .vitest-reports
           find ./e2e-results -name "*.blob" -exec mv {} .vitest-reports/ \;
-          # Merge reports - this will fail if tests failed, providing the final status
-          pnpm vitest run -c vitest/vitest.e2e.config.mts --merge-reports
+          pnpm run test:e2e:merge-reports
+          exit_code=$?
+          echo "exit_code=$exit_code" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-html-report
+          path: e2e-report
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Fail if merged e2e report contains failures
+        if: steps.merge-reports.outputs.exit_code != '0'
+        run: exit 1
