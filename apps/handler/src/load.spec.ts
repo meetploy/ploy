@@ -47,4 +47,16 @@ describe("isWorkerModuleKey", () => {
 			}),
 		).toBe(true);
 	});
+
+	it("allows root-level assets chunks when the worker main module is at the prefix root", () => {
+		expect(
+			isWorkerModuleKey({
+				prefix: "sites/project/deployment/",
+				key: "sites/project/deployment/assets/jsx-runtime-abc123.js",
+				workerKey: "sites/project/deployment/index.js",
+				handlersKey: "sites/project/deployment/handlers.js",
+				mainModule: "index.js",
+			}),
+		).toBe(true);
+	});
 });
