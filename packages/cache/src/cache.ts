@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { HTTPException } from "hono/http-exception";
 
 import { logger } from "@meetploy/logger";
+import { ExpiringMemoryCache } from "@meetploy/shared";
 
 import { redisClient } from "./redis.js";
 
@@ -106,8 +107,9 @@ interface SWRCacheEntry<T> {
 	cachedAt: number;
 }
 
-const inflightRequests = new Map<string, Promise<unknown>>();
-const localSWRCache = new Map<string, SWRCacheEntry<unknown>>();
+const inflightLoads = new Map<string, Promise<unknown>>();
+const inflightRefreshes = new Map<string, Promise<void>>();
+const localSWRCache = new ExpiringMemoryCache<SWRCacheEntry<unknown>>();
 
 interface SWRCacheOptions {
 	freshSeconds: number;
@@ -123,22 +125,8 @@ function getEntryMaxAgeSeconds(options: SWRCacheOptions): number {
 	);
 }
 
-function getLocalSWRCache<T>(
-	key: string,
-	maxAgeSeconds: number,
-): SWRCacheEntry<T> | null {
-	const entry = localSWRCache.get(key) as SWRCacheEntry<T> | undefined;
-	if (!entry) {
-		return null;
-	}
-
-	const ageSeconds = (Date.now() - entry.cachedAt) / 1000;
-	if (ageSeconds >= maxAgeSeconds) {
-		localSWRCache.delete(key);
-		return null;
-	}
-
-	return entry;
+function getLocalSWRCache<T>(key: string): SWRCacheEntry<T> | null {
+	return (localSWRCache.get(key) as SWRCacheEntry<T> | null) ?? null;
 }
 
 async function getSWRCacheEntry<T>(
@@ -149,7 +137,7 @@ async function getSWRCacheEntry<T>(
 		const cachedValue = await redisClient.get(key);
 		if (cachedValue) {
 			const entry = JSON.parse(cachedValue) as SWRCacheEntry<T>;
-			localSWRCache.set(key, entry);
+			localSWRCache.set(key, entry, maxAgeSeconds * 1000);
 			return entry;
 		}
 	} catch (error) {
@@ -159,7 +147,7 @@ async function getSWRCacheEntry<T>(
 		});
 	}
 
-	return getLocalSWRCache<T>(key, maxAgeSeconds);
+	return getLocalSWRCache<T>(key);
 }
 
 export async function getSWRCache<T>(
@@ -183,9 +171,9 @@ export async function getSWRCache<T>(
 		}
 
 		if (age < options.freshSeconds + options.staleSeconds) {
-			if (!inflightRequests.has(key)) {
+			if (!inflightRefreshes.has(key)) {
 				const refreshPromise = refreshSWRCache(key, factory, maxAgeSeconds);
-				inflightRequests.set(key, refreshPromise);
+				inflightRefreshes.set(key, refreshPromise);
 			}
 			return entry.data;
 		}
@@ -217,7 +205,7 @@ async function setSWRCache(
 		data,
 		cachedAt: Date.now(),
 	};
-	localSWRCache.set(key, entry);
+	localSWRCache.set(key, entry, expirationSeconds * 1000);
 
 	try {
 		await redisClient.set(key, JSON.stringify(entry), "EX", expirationSeconds);
@@ -231,19 +219,19 @@ async function getOrCreateInflight<T>(
 	factory: () => Promise<T>,
 	expirationSeconds: number,
 ): Promise<T> {
-	if (inflightRequests.has(key)) {
-		return (await inflightRequests.get(key)) as T;
+	if (inflightLoads.has(key)) {
+		return (await inflightLoads.get(key)) as T;
 	}
 
 	const promise = factory();
-	inflightRequests.set(key, promise);
+	inflightLoads.set(key, promise);
 
 	try {
 		const freshData = await promise;
 		await setSWRCache(key, freshData, expirationSeconds);
 		return freshData;
 	} finally {
-		inflightRequests.delete(key);
+		inflightLoads.delete(key);
 	}
 }
 
@@ -251,18 +239,16 @@ async function refreshSWRCache<T>(
 	key: string,
 	factory: () => Promise<T>,
 	expirationSeconds: number,
-): Promise<T | undefined> {
+): Promise<void> {
 	try {
 		const freshData = await factory();
 		await setSWRCache(key, freshData, expirationSeconds);
-		return freshData;
 	} catch (error) {
 		if (error instanceof HTTPException && error.status === 404) {
-			return undefined;
+			return;
 		}
 		logger.error("Error refreshing SWR cache:", error as Error);
-		return undefined;
 	} finally {
-		inflightRequests.delete(key);
+		inflightRefreshes.delete(key);
 	}
 }

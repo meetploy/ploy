@@ -27,6 +27,39 @@ vi.mock("@meetploy/logger", () => ({
 	},
 }));
 
+vi.mock("@meetploy/shared", () => ({
+	ExpiringMemoryCache: class ExpiringMemoryCache<T> {
+		private readonly entries = new Map<
+			string,
+			{ value: T; expiresAt: number }
+		>();
+
+		public get(key: string): T | null {
+			const now = Date.now();
+			const entry = this.entries.get(key);
+			if (!entry) {
+				return null;
+			}
+			if (entry.expiresAt <= now) {
+				this.entries.delete(key);
+				return null;
+			}
+			this.entries.delete(key);
+			this.entries.set(key, entry);
+			return entry.value;
+		}
+
+		public set(key: string, value: T, ttlMs: number): void {
+			const now = Date.now();
+			this.entries.delete(key);
+			this.entries.set(key, {
+				value,
+				expiresAt: now + ttlMs,
+			});
+		}
+	},
+}));
+
 describe("getSWRCache", () => {
 	beforeEach(() => {
 		redisStorage.clear();
@@ -88,5 +121,74 @@ describe("getSWRCache", () => {
 		);
 
 		expect(second).toEqual({ domain: "example.com" });
+	});
+
+	it("does not let a background refresh satisfy a foreground load", async () => {
+		vi.useFakeTimers();
+		const key = "deployment-resolver:must-refresh.example";
+		const options = {
+			freshSeconds: 10,
+			staleSeconds: 10,
+			staleIfErrorSeconds: 120,
+		};
+
+		const initial = await getSWRCache(
+			key,
+			() => Promise.resolve({ version: 1 }),
+			options,
+		);
+		expect(initial).toEqual({ version: 1 });
+
+		vi.advanceTimersByTime(15_000);
+
+		let rejectRefresh: ((error: Error) => void) | undefined;
+		const refreshPromise = new Promise<{ version: number }>(
+			(_resolve, reject) => {
+				rejectRefresh = reject;
+			},
+		);
+
+		const stale = await getSWRCache(key, () => refreshPromise, options);
+		expect(stale).toEqual({ version: 1 });
+
+		vi.advanceTimersByTime(10_000);
+
+		const foregroundLoad = getSWRCache(
+			key,
+			() => Promise.resolve({ version: 2 }),
+			options,
+		);
+
+		rejectRefresh?.(new Error("background refresh failed"));
+
+		await expect(foregroundLoad).resolves.toEqual({ version: 2 });
+	});
+
+	it("drops expired local fallback entries instead of serving them forever", async () => {
+		vi.useFakeTimers();
+		const key = "deployment-resolver:expires.example";
+		const options = {
+			freshSeconds: 1,
+			staleSeconds: 1,
+			staleIfErrorSeconds: 1,
+		};
+
+		const initial = await getSWRCache(
+			key,
+			() => Promise.resolve({ version: 1 }),
+			options,
+		);
+		expect(initial).toEqual({ version: 1 });
+
+		redisClient.get.mockRejectedValue(new Error("redis down"));
+		vi.advanceTimersByTime(3_100);
+
+		const refreshed = await getSWRCache(
+			key,
+			() => Promise.resolve({ version: 2 }),
+			options,
+		);
+
+		expect(refreshed).toEqual({ version: 2 });
 	});
 });
