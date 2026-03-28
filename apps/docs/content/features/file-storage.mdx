@@ -222,19 +222,18 @@ await env.MEDIA.put("images/hero.jpg", imageData, {
 });
 ```
 
-## Differences from State and Cache
+## Differences from State
 
-|                  | File Storage                        | State                         | Cache                            |
-| ---------------- | ----------------------------------- | ----------------------------- | -------------------------------- |
-| **Designed for** | File content (binary/text)          | Simple key-value strings      | Temporary key-value strings      |
-| **Content type** | Supports `contentType` metadata     | Strings only                  | Strings only                     |
-| **Listing**      | `list()` with prefix filtering      | No listing                    | No listing                       |
-| **TTL**          | None (persists until deleted)       | None (persists until deleted) | Required on every `set()`        |
-| **Use case**     | Uploads, documents, images, exports | Preferences, flags, counters  | Sessions, rate limiting, caching |
+|                  | File Storage                        | State                         |
+| ---------------- | ----------------------------------- | ----------------------------- |
+| **Designed for** | File content (binary/text)          | Durable key-value data        |
+| **Content type** | Supports `contentType` metadata     | Text, JSON, binary, streams   |
+| **Listing**      | `list()` with prefix filtering      | `list()` with KV-style cursor |
+| **TTL**          | None (persists until deleted)       | Optional expiration TTL       |
+| **Use case**     | Uploads, documents, images, exports | Preferences, flags, counters  |
 
 ## Next Steps
 
 - [State](/features/state) - Add durable key-value storage
-- [Cache](/features/cache) - Add temporary key-value caching with TTL
 - [Databases](/features/db) - Add persistent SQLite databases
 - [Workers](/features/workers) - Learn about Ploy workers

@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { httpClient } from "@/lib/http-client.js";
+import { postToDbService } from "@/lib/db-service-client.js";
 
 import {
 	db,
@@ -16,8 +16,6 @@ import { logger } from "@meetploy/logger";
 import type { ServerTypes } from "@/vars.js";
 
 const dbRoutes = new OpenAPIHono<ServerTypes>();
-
-const DB_URL = process.env.DB_URL ?? "http://localhost:4004";
 
 // Helper to verify user has access to project and get binding info
 async function verifyBindingAccess(
@@ -162,16 +160,19 @@ interface TableSchema {
 // Fetch database schema (tables and columns)
 async function fetchDatabaseSchema(databaseId: string): Promise<TableSchema[]> {
 	// Get all tables
-	const tablesResponse = await httpClient(`${DB_URL}/`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({
+	const tablesResponse = await postToDbService(
+		{
 			databaseId,
 			method: "prepare",
 			query:
 				"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-		}),
-	});
+		},
+		{
+			databaseId,
+			operation: "fetch database schema tables",
+			method: "prepare",
+		},
+	);
 	const tablesResult = (await tablesResponse.json()) as {
 		success: boolean;
 		results: { name: string }[];
@@ -185,15 +186,19 @@ async function fetchDatabaseSchema(databaseId: string): Promise<TableSchema[]> {
 
 	for (const table of tablesResult.results) {
 		// Get column info for each table using PRAGMA
-		const columnsResponse = await httpClient(`${DB_URL}/`, {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
+		const columnsResponse = await postToDbService(
+			{
 				databaseId,
 				method: "prepare",
 				query: `PRAGMA table_info("${table.name}")`,
-			}),
-		});
+			},
+			{
+				databaseId,
+				operation: "fetch database schema columns",
+				method: "prepare",
+				query: `PRAGMA table_info("${table.name}")`,
+			},
+		);
 		const columnsResult = (await columnsResponse.json()) as {
 			success: boolean;
 			results: { name: string; type: string; notnull: number; pk: number }[];
@@ -377,17 +382,19 @@ dbRoutes.openapi(executeQueryRoute, async (c) => {
 	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
 
 	try {
-		const response = await httpClient(`${DB_URL}/`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
+		const response = await postToDbService(
+			{
 				databaseId,
 				method: "prepare",
 				query,
-			}),
-		});
+			},
+			{
+				databaseId,
+				operation: "execute project sql query",
+				method: "prepare",
+				query,
+			},
+		);
 
 		const result = await response.json();
 		return c.json(result);
@@ -443,18 +450,19 @@ dbRoutes.openapi(getTablesRoute, async (c) => {
 	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
 
 	try {
-		const response = await httpClient(`${DB_URL}/`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
+		const response = await postToDbService(
+			{
 				databaseId,
 				method: "prepare",
 				query:
 					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream_%' ORDER BY name",
-			}),
-		});
+			},
+			{
+				databaseId,
+				operation: "list project database tables",
+				method: "prepare",
+			},
+		);
 
 		const result = await response.json();
 
@@ -535,18 +543,20 @@ dbRoutes.openapi(getTableDataRoute, async (c) => {
 
 	try {
 		// Verify table exists
-		const tablesResponse = await httpClient(`${DB_URL}/`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
+		const tablesResponse = await postToDbService(
+			{
 				databaseId,
 				method: "prepare",
 				query: "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
 				params: [tableName],
-			}),
-		});
+			},
+			{
+				databaseId,
+				operation: "verify project database table",
+				method: "prepare",
+				query: "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+			},
+		);
 
 		const tablesResult = await tablesResponse.json();
 
@@ -557,17 +567,19 @@ dbRoutes.openapi(getTableDataRoute, async (c) => {
 		}
 
 		// Get total count
-		const countResponse = await httpClient(`${DB_URL}/`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
+		const countResponse = await postToDbService(
+			{
 				databaseId,
 				method: "prepare",
 				query: `SELECT COUNT(*) as total FROM "${tableName}"`,
-			}),
-		});
+			},
+			{
+				databaseId,
+				operation: "count project database table rows",
+				method: "prepare",
+				query: `SELECT COUNT(*) as total FROM "${tableName}"`,
+			},
+		);
 
 		const countResult = await countResponse.json();
 		const total = countResult.success
@@ -575,18 +587,20 @@ dbRoutes.openapi(getTableDataRoute, async (c) => {
 			: 0;
 
 		// Get paginated data
-		const dataResponse = await httpClient(`${DB_URL}/`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
+		const dataResponse = await postToDbService(
+			{
 				databaseId,
 				method: "prepare",
 				query: `SELECT * FROM "${tableName}" LIMIT ? OFFSET ?`,
 				params: [limit, offset],
-			}),
-		});
+			},
+			{
+				databaseId,
+				operation: "fetch project database table rows",
+				method: "prepare",
+				query: `SELECT * FROM "${tableName}" LIMIT ? OFFSET ?`,
+			},
+		);
 
 		const dataResult = await dataResponse.json();
 
@@ -1106,17 +1120,19 @@ dbRoutes.openapi(executeOrgQueryRoute, async (c) => {
 	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
 
 	try {
-		const response = await httpClient(`${DB_URL}/`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
+		const response = await postToDbService(
+			{
 				databaseId,
 				method: "prepare",
 				query,
-			}),
-		});
+			},
+			{
+				databaseId,
+				operation: "execute organization sql query",
+				method: "prepare",
+				query,
+			},
+		);
 
 		const result = await response.json();
 		return c.json(result);
@@ -1173,18 +1189,19 @@ dbRoutes.openapi(getOrgTablesRoute, async (c) => {
 	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
 
 	try {
-		const response = await httpClient(`${DB_URL}/`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
+		const response = await postToDbService(
+			{
 				databaseId,
 				method: "prepare",
 				query:
 					"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream_%' ORDER BY name",
-			}),
-		});
+			},
+			{
+				databaseId,
+				operation: "list organization database tables",
+				method: "prepare",
+			},
+		);
 
 		const result = await response.json();
 
@@ -1325,18 +1342,20 @@ dbRoutes.openapi(getOrgTableDataRoute, async (c) => {
 
 	try {
 		// Verify table exists
-		const tablesResponse = await httpClient(`${DB_URL}/`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
+		const tablesResponse = await postToDbService(
+			{
 				databaseId,
 				method: "prepare",
 				query: "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
 				params: [tableName],
-			}),
-		});
+			},
+			{
+				databaseId,
+				operation: "verify organization database table",
+				method: "prepare",
+				query: "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
+			},
+		);
 
 		const tablesResult = await tablesResponse.json();
 
@@ -1347,17 +1366,19 @@ dbRoutes.openapi(getOrgTableDataRoute, async (c) => {
 		}
 
 		// Get total count
-		const countResponse = await httpClient(`${DB_URL}/`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
+		const countResponse = await postToDbService(
+			{
 				databaseId,
 				method: "prepare",
 				query: `SELECT COUNT(*) as total FROM "${tableName}"`,
-			}),
-		});
+			},
+			{
+				databaseId,
+				operation: "count organization database table rows",
+				method: "prepare",
+				query: `SELECT COUNT(*) as total FROM "${tableName}"`,
+			},
+		);
 
 		const countResult = await countResponse.json();
 		const total = countResult.success
@@ -1365,18 +1386,20 @@ dbRoutes.openapi(getOrgTableDataRoute, async (c) => {
 			: 0;
 
 		// Get paginated data
-		const dataResponse = await httpClient(`${DB_URL}/`, {
-			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
+		const dataResponse = await postToDbService(
+			{
 				databaseId,
 				method: "prepare",
 				query: `SELECT * FROM "${tableName}" LIMIT ? OFFSET ?`,
 				params: [limit, offset],
-			}),
-		});
+			},
+			{
+				databaseId,
+				operation: "fetch organization database table rows",
+				method: "prepare",
+				query: `SELECT * FROM "${tableName}" LIMIT ? OFFSET ?`,
+			},
+		);
 
 		const dataResult = await dataResponse.json();
 

@@ -9,7 +9,11 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { constructPloyUrls, substituteEnvVars } from "@meetploy/shared";
+import {
+	constructPloyUrls,
+	MemorySWRCache,
+	substituteEnvVars,
+} from "@meetploy/shared";
 
 interface DatabaseBinding {
 	bindingName: string;
@@ -26,12 +30,6 @@ interface WorkflowBinding {
 	bindingName: string;
 	workflowId: string;
 	workflowName: string;
-}
-
-interface CacheBinding {
-	bindingName: string;
-	cacheId: string;
-	cacheName: string;
 }
 
 interface StateBinding {
@@ -67,7 +65,6 @@ interface ResolvedResult {
 	environmentVariables?: Record<string, string>;
 	databaseBindings?: DatabaseBinding[];
 	queueBindings?: QueueBinding[];
-	cacheBindings?: CacheBinding[];
 	stateBindings?: StateBinding[];
 	fsBindings?: FsBinding[];
 	workflowBindings?: WorkflowBinding[];
@@ -107,6 +104,8 @@ function getResolverCacheSeconds() {
 	};
 }
 
+const deploymentResolverCache = new MemorySWRCache<ResolvedResult>();
+
 /**
  * Fetch all project bindings and env vars using a single drizzle findFirst
  * with relational includes. Returns null if the project is not found.
@@ -119,7 +118,6 @@ async function getProjectWithBindings(projectId: string) {
 			databaseBindings: true,
 			queueBindings: { with: { queue: true } },
 			workflowBindings: { with: { workflow: true } },
-			cacheBindings: { with: { cache: true } },
 			stateBindings: { with: { state: true } },
 			fileStorageBindings: { with: { fileStorage: true } },
 			timerBindings: { with: { timer: true } },
@@ -242,13 +240,6 @@ async function resolveProjectBindings(
 		workflowId: b.workflowId,
 		workflowName: b.workflow?.name ?? "",
 	}));
-	const cacheBindings: CacheBinding[] = (
-		projectWithBindings?.cacheBindings ?? []
-	).map((b) => ({
-		bindingName: b.bindingName,
-		cacheId: b.cacheId,
-		cacheName: b.cache?.name ?? "",
-	}));
 	const stateBindings: StateBinding[] = (
 		projectWithBindings?.stateBindings ?? []
 	).map((b) => ({
@@ -297,7 +288,6 @@ async function resolveProjectBindings(
 			db: databaseBindings.length,
 			queue: queueBindings.length,
 			workflow: workflowBindings.length,
-			cache: cacheBindings.length,
 			state: stateBindings.length,
 			fs: fsBindings.length,
 			timer: timerBindings.length,
@@ -316,7 +306,6 @@ async function resolveProjectBindings(
 		databaseBindings:
 			databaseBindings.length > 0 ? databaseBindings : undefined,
 		queueBindings: queueBindings.length > 0 ? queueBindings : undefined,
-		cacheBindings: cacheBindings.length > 0 ? cacheBindings : undefined,
 		stateBindings: stateBindings.length > 0 ? stateBindings : undefined,
 		fsBindings: fsBindings.length > 0 ? fsBindings : undefined,
 		workflowBindings:
@@ -652,14 +641,24 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 		cacheOptions,
 	);
 
-	return await getSWRCache(
+	return await deploymentResolverCache.get(
 		`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
-		() =>
-			resolveProjectBindings(target.project, target.deploymentId, {
-				customDomainId: target.customDomainId,
-				customDomain: target.customDomain,
-				logContext: target.logContext,
-			}),
-		cacheOptions,
+		async () => {
+			return await getSWRCache(
+				`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
+				() =>
+					resolveProjectBindings(target.project, target.deploymentId, {
+						customDomainId: target.customDomainId,
+						customDomain: target.customDomain,
+						logContext: target.logContext,
+					}),
+				cacheOptions,
+			);
+		},
+		{
+			freshMs: cacheOptions.freshSeconds * 1000,
+			staleMs:
+				(cacheOptions.staleSeconds + cacheOptions.staleIfErrorSeconds) * 1000,
+		},
 	);
 }

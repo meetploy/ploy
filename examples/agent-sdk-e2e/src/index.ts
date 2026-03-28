@@ -1,6 +1,11 @@
 import { createAgent, defineTool } from "@meetploy/agent-sdk";
 
-import type { AgentContext, Messenger, PloyEnv } from "@meetploy/agent-sdk";
+import type {
+	AgentContext,
+	Messenger,
+	PartialMessage,
+	PloyEnv,
+} from "@meetploy/agent-sdk";
 
 // ── Custom tool example ──
 
@@ -44,6 +49,17 @@ class HttpMessenger implements Messenger {
 
 	public sendTypingIndicator(chatId: string): Promise<void> {
 		this.responses.push({ type: "typing", data: { chatId } });
+		return Promise.resolve();
+	}
+
+	public sendPartialMessage(
+		chatId: string,
+		partial: PartialMessage,
+	): Promise<void> {
+		this.responses.push({
+			type: "partial",
+			data: { chatId, key: partial.key, text: partial.text },
+		});
 		return Promise.resolve();
 	}
 
@@ -165,6 +181,9 @@ async function httpHandler(
 
 export default createAgent({
 	model: "auto",
+	streaming: {
+		enabled: true,
+	},
 	systemPrompt:
 		"You are a helpful test assistant. Keep responses short and concise.",
 	features: {
@@ -176,6 +195,9 @@ export default createAgent({
 	tools: [echoTool],
 	handle: httpHandler,
 	hooks: {
+		onRunPartial(_ctx, _partial) {
+			return Promise.resolve();
+		},
 		onRunComplete(_ctx, _response) {
 			return Promise.resolve();
 		},

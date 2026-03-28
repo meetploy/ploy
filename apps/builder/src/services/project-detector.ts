@@ -1,10 +1,57 @@
 import { access, readFile, writeFile } from "fs/promises";
-import { join } from "path";
+import { dirname, join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+
+function hasPackageDependency(
+	packageJsonContent: string,
+	packageName: string,
+): boolean {
+	try {
+		const packageJson = JSON.parse(packageJsonContent) as Record<
+			string,
+			unknown
+		>;
+		const dependencies = {
+			...((packageJson.dependencies ?? {}) as Record<string, string>),
+			...((packageJson.devDependencies ?? {}) as Record<string, string>),
+		};
+		return packageName in dependencies;
+	} catch {
+		return false;
+	}
+}
+
+async function hasPackageDependencyInAncestors(
+	projectDir: string,
+	packageName: string,
+): Promise<boolean> {
+	let currentDir = projectDir;
+
+	while (true) {
+		try {
+			const packageJsonContent = await readFile(
+				join(currentDir, "package.json"),
+				"utf-8",
+			);
+			if (hasPackageDependency(packageJsonContent, packageName)) {
+				return true;
+			}
+		} catch {
+			// Keep walking upward.
+		}
+
+		const parentDir = dirname(currentDir);
+		if (parentDir === currentDir) {
+			return false;
+		}
+
+		currentDir = parentDir;
+	}
+}
 
 export async function detectNextJsProject(
 	projectDir: string,
@@ -60,6 +107,45 @@ export async function detectNuxtProject(
 	}
 
 	logger.info("No Nuxt configuration found");
+	return null;
+}
+
+export async function detectViteCloudflareProject(
+	projectDir: string,
+): Promise<string | null> {
+	const configFiles = [
+		"vite.config.ts",
+		"vite.config.mts",
+		"vite.config.js",
+		"vite.config.mjs",
+	];
+
+	let viteConfigFile: string | null = null;
+	for (const configFile of configFiles) {
+		try {
+			await access(join(projectDir, configFile));
+			viteConfigFile = configFile;
+			break;
+		} catch {
+			// Continue searching
+		}
+	}
+
+	if (!viteConfigFile) {
+		logger.info("No Vite configuration found");
+		return null;
+	}
+
+	if (
+		await hasPackageDependencyInAncestors(projectDir, "@cloudflare/vite-plugin")
+	) {
+		logger.info("Detected Cloudflare Vite project", { viteConfigFile });
+		return viteConfigFile;
+	}
+
+	logger.info(
+		"Vite configuration found, but Cloudflare Vite plugin not detected",
+	);
 	return null;
 }
 

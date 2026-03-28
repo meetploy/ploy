@@ -50,7 +50,8 @@ describe("simple-ai build", () => {
 
 		const content = await readFile(indexPath, "utf-8");
 		expect(content).toContain("fetch");
-		expect(content).toContain("hi!");
+		expect(content).toContain("# ai-simple");
+		expect(content).toContain("Write a haiku about local dev");
 	}, 120000);
 
 	test("runs worker via handler", async () => {
@@ -75,7 +76,9 @@ describe("simple-ai build", () => {
 
 		expect(response.status).toBe(200);
 		const text = await response.text();
-		expect(text).toBe("hi!");
+		expect(response.headers.get("content-type")).toContain("text/markdown");
+		expect(text).toContain("# ai-simple");
+		expect(text).toContain("/ai?prompt=Write+a+haiku+about+local+dev");
 	}, 120000);
 
 	test("routes AI requests through proxy", async () => {
@@ -172,10 +175,7 @@ describe("simple-ai build", () => {
 				"message",
 				"AI service requires a Pro plan. Please upgrade to use this feature.",
 			);
-			expect(data).toHaveProperty(
-				"upgrade_url",
-				"http://upgrade-to-ploy-pro-to-use",
-			);
+			expect(data).not.toHaveProperty("upgrade_url");
 		} finally {
 			// Restore Pro plan for other tests
 			await updateOrganizationPlan(

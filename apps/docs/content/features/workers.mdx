@@ -10,6 +10,10 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 Ploy supports deploying serverless workers using [Cloudflare's workerd runtime](https://github.com/cloudflare/workerd). Workers are lightweight, fast, and scale automatically to handle incoming requests.
 
+If you're migrating an existing Cloudflare Worker, Ploy is designed to let you
+keep the same D1 and KV calling patterns. Match the binding names in
+`ploy.yaml`, run `ploy types`, and most worker code can move over unchanged.
+
 ## What are Workers?
 
 Workers are JavaScript/TypeScript functions that run in response to HTTP requests. They execute in a V8 isolate environment, providing:
@@ -157,6 +161,40 @@ export default {
 	Set environment variables in your Ploy project settings. They'll be securely
 	injected at runtime.
 </Callout>
+
+## Cloudflare Compatibility
+
+Ploy workers run on `workerd`, and Ploy's storage bindings now follow the
+Cloudflare shapes for the most common migration targets:
+
+- `db` bindings generate `Database` types, which stay compatible with the
+  Cloudflare `D1Database` API and support `prepare`, `batch`, `exec`, and
+  `withSession`.
+- `state` bindings keep the same Ploy names but expose the Cloudflare KV API
+  (`get`, `put`, `delete`, `getWithMetadata`, `list`) in addition to Ploy's
+  `set()` and `update()`.
+
+That means code like this generally ports directly:
+
+```typescript title="src/index.ts"
+export default {
+	async fetch(_request: Request, env: PloyEnv): Promise<Response> {
+		await env.DB.exec(
+			"CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT)",
+		);
+
+		await env.STATE.put("settings", JSON.stringify({ theme: "dark" }));
+		const settings = await env.STATE.get("settings", "json");
+
+		const user = await env.DB.prepare("SELECT 1 AS id, 'Ada' AS name").first<{
+			id: number;
+			name: string;
+		}>();
+
+		return Response.json({ user, settings });
+	},
+};
+```
 
 ## Routing
 

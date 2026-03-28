@@ -171,6 +171,20 @@ app.openapi(root, async (c) => {
 		timeoutMs: TIMEOUT_MS,
 	});
 
+	if (health.database.connected && !health.redis.connected) {
+		return c.json(
+			{
+				message: "OK - Redis degraded",
+				version: process.env.APP_VERSION ?? "v0.0.0-unknown",
+				health: {
+					...health,
+					status: "ok" as const,
+				},
+			},
+			200,
+		);
+	}
+
 	const { response, statusCode } = healthChecker.createHealthResponse(health);
 
 	return c.json(response, statusCode as 200 | 503);

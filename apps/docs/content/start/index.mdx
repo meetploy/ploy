@@ -62,7 +62,6 @@ my-worker/
 │   └── env.d.ts      # Environment types
 ├── package.json
 ├── tsconfig.json
-├── wrangler.json
 └── ploy.yaml
 ```
 
@@ -76,7 +75,8 @@ my-worker/
 	"type": "module",
 	"main": "src/index.ts",
 	"scripts": {
-		"build": "tsc --noEmit && wrangler build",
+		"build": "tsc --noEmit && ploy build",
+		"dev": "ploy dev",
 		"types": "ploy types"
 	},
 	"dependencies": {
@@ -84,8 +84,8 @@ my-worker/
 		"@meetploy/types": "latest"
 	},
 	"devDependencies": {
-		"typescript": "^5.9.0",
-		"wrangler": "^4.0.0"
+		"@meetploy/cli": "latest",
+		"typescript": "^5.9.0"
 	}
 }
 ```
@@ -107,6 +107,9 @@ pnpm types
 ```
 
 This creates `env.d.ts` with your bindings typed.
+
+If you are building with Vite or TanStack Start, use
+[`ploy vite`](/cli/vite) instead of managing `wrangler.json` yourself.
 
 ## Complete Example
 

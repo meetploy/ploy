@@ -18,6 +18,7 @@ import { HealthChecker } from "@meetploy/shared";
 import { redisClient } from "./auth/config.js";
 import { authHandler } from "./auth/handler.js";
 import { tracingMiddleware } from "./middleware/tracing.js";
+import { aiRoutes } from "./routes/ai.js";
 import { beacon } from "./routes/beacon.js";
 import { githubWebhook } from "./routes/github-webhook.js";
 import { routes } from "./routes/index.js";
@@ -185,6 +186,7 @@ app.route("/invitations", invitationsPublic);
 app.route("/whitelist", whitelistPublic);
 
 app.route("/oauth", oauth);
+app.route("/ai", aiRoutes);
 
 app.doc("/json", config);
 

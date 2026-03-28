@@ -55,6 +55,7 @@ function createTestApp(db: SqliteDatabase) {
 	app.post("/workflow/trigger", handlers.triggerHandler);
 	app.post("/workflow/status", handlers.statusHandler);
 	app.post("/workflow/step/start", handlers.stepStartHandler);
+	app.post("/workflow/step/retry", handlers.stepRetryHandler);
 	app.post("/workflow/step/complete", handlers.stepCompleteHandler);
 	app.post("/workflow/step/fail", handlers.stepFailHandler);
 	app.post("/workflow/complete", handlers.completeHandler);
@@ -160,7 +161,18 @@ describe("workflow runtime retry integration", () => {
 				});
 				return { succeeded: true, attempts: attemptNum };
 			}
-			// Step fails on this attempt — if more retries, the runtime would backoff and retry
+
+			if (attempt < maxRetries) {
+				await post(app, "/workflow/step/retry", {
+					executionId,
+					stepName,
+					stepIndex,
+					error: `Retry ${attemptNum} failed`,
+					durationMs: 100 * attemptNum,
+					attempt: attemptNum,
+					maxRetries,
+				});
+			}
 		}
 
 		// 3. All retries exhausted — report failure
@@ -208,6 +220,12 @@ describe("workflow runtime retry integration", () => {
 		expect(step.status).toBe("completed");
 		expect(step.attempt).toBe(3);
 		expect(step.max_retries).toBe(3);
+		expect(JSON.parse(step.output ?? "{}")).toMatchObject({
+			retryAttempts: [
+				{ attempt: 1, errorMessage: "Retry 1 failed", durationMs: 100 },
+				{ attempt: 2, errorMessage: "Retry 2 failed", durationMs: 200 },
+			],
+		});
 	});
 
 	test("step fails after exhausting all retries — attempt = maxRetries + 1", async () => {

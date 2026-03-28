@@ -9,7 +9,7 @@ import {
 	DEFAULT_RETRIES,
 	type PloyConfig,
 } from "@/config/ploy-config.js";
-import { CACHE_RUNTIME_CODE } from "@/runtime/cache-runtime.js";
+import { AI_RUNTIME_CODE } from "@/runtime/ai-runtime.js";
 import { DB_RUNTIME_CODE } from "@/runtime/db-runtime.js";
 import { FS_RUNTIME_CODE } from "@/runtime/fs-runtime.js";
 import { QUEUE_RUNTIME_CODE } from "@/runtime/queue-runtime.js";
@@ -100,15 +100,6 @@ function generateWrapperCode(
 		}
 	}
 
-	if (config.cache) {
-		imports.push('import { initializeCache } from "__ploy_cache_runtime__";');
-		for (const [bindingName, cacheName] of Object.entries(config.cache)) {
-			bindings.push(
-				`  ${bindingName}: initializeCache("${cacheName}", "${mockServiceUrl}"),`,
-			);
-		}
-	}
-
 	if (config.state) {
 		imports.push('import { initializeState } from "__ploy_state_runtime__";');
 		for (const [bindingName, stateName] of Object.entries(config.state)) {
@@ -150,6 +141,15 @@ function generateWrapperCode(
 		}
 	}
 
+	if (config.ai && envVars?.PLOY_AI_URL && envVars?.PLOY_AI_TOKEN) {
+		imports.push('import { initializeAI } from "__ploy_ai_runtime__";');
+		bindings.push(
+			`  AI: initializeAI(${JSON.stringify(envVars.PLOY_AI_URL)}, ${JSON.stringify(envVars.PLOY_AI_TOKEN)}),`,
+		);
+		bindings.push(`  PLOY_AI_URL: ${JSON.stringify(envVars.PLOY_AI_URL)},`);
+		bindings.push(`  PLOY_AI_TOKEN: ${JSON.stringify(envVars.PLOY_AI_TOKEN)},`);
+	}
+
 	imports.push('import userWorker from "__ploy_user_worker__";');
 
 	// Build workflow retries lookup map
@@ -169,7 +169,7 @@ function generateWrapperCode(
 	const workflowHandlerCode = config.workflow
 		? `
   // Handle workflow execution requests
-  if (request.headers.get("X-Ploy-Workflow-Execution") === "true") {
+	if (request.headers.get("X-Ploy-Workflow-Execution") === "true") {
     const workflowName = request.headers.get("X-Ploy-Workflow-Name");
     const executionId = request.headers.get("X-Ploy-Execution-Id");
 
@@ -179,7 +179,9 @@ function generateWrapperCode(
       const defaultRetries = __workflowRetries[workflowName] ?? ${DEFAULT_RETRIES};
       const workflowEntry = userWorker.workflows[workflowName];
       const workflowFn = workflowEntry?.handler;
-      const onErrorFn = typeof workflowEntry?.onError === "function" ? workflowEntry.onError : undefined;
+      const onErrorFn = typeof workflowEntry?.onError === "function"
+        ? workflowEntry.onError
+        : undefined;
       if (typeof workflowFn !== "function") {
         return new Response(JSON.stringify({ success: false, error: "Invalid workflow definition for: " + workflowName + ". Expected { handler: Function, onError?: Function }." }), {
           status: 400,
@@ -387,11 +389,6 @@ function createRuntimePlugin(
 				namespace: "ploy-runtime",
 			}));
 
-			build.onResolve({ filter: /^__ploy_cache_runtime__$/ }, () => ({
-				path: "__ploy_cache_runtime__",
-				namespace: "ploy-runtime",
-			}));
-
 			build.onResolve({ filter: /^__ploy_state_runtime__$/ }, () => ({
 				path: "__ploy_state_runtime__",
 				namespace: "ploy-runtime",
@@ -412,6 +409,11 @@ function createRuntimePlugin(
 				namespace: "ploy-runtime",
 			}));
 
+			build.onResolve({ filter: /^__ploy_ai_runtime__$/ }, () => ({
+				path: "__ploy_ai_runtime__",
+				namespace: "ploy-runtime",
+			}));
+
 			// Load runtime code from strings
 			build.onLoad(
 				{ filter: /^__ploy_db_runtime__$/, namespace: "ploy-runtime" },
@@ -425,14 +427,6 @@ function createRuntimePlugin(
 				{ filter: /^__ploy_queue_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
 					contents: QUEUE_RUNTIME_CODE,
-					loader: "ts",
-				}),
-			);
-
-			build.onLoad(
-				{ filter: /^__ploy_cache_runtime__$/, namespace: "ploy-runtime" },
-				() => ({
-					contents: CACHE_RUNTIME_CODE,
 					loader: "ts",
 				}),
 			);
@@ -465,6 +459,14 @@ function createRuntimePlugin(
 				{ filter: /^__ploy_timer_runtime__$/, namespace: "ploy-runtime" },
 				() => ({
 					contents: TIMER_RUNTIME_CODE,
+					loader: "ts",
+				}),
+			);
+
+			build.onLoad(
+				{ filter: /^__ploy_ai_runtime__$/, namespace: "ploy-runtime" },
+				() => ({
+					contents: AI_RUNTIME_CODE,
 					loader: "ts",
 				}),
 			);

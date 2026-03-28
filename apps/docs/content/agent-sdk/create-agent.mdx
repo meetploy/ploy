@@ -22,9 +22,19 @@ export default createAgent({
 
 	// Optional
 	model: "auto",
+	contextCompression: {
+		enabled: true,
+		maxTokens: 2000,
+		summaryModel: "gpt-4o-mini",
+		preserveRecentMessages: 12,
+	},
+	streaming: { enabled: false },
 	features: { memory: true, artifacts: true, scheduling: true, mcp: true },
 	tools: [myTool],
 	hooks: {
+		onRunPartial(ctx, partial) {
+			/* ... */
+		},
 		onRunComplete(ctx, response) {
 			/* ... */
 		},
@@ -48,7 +58,7 @@ systemPrompt: async (userId) => {
 };
 ```
 
-The SDK automatically appends the user's stored memories to the system prompt.
+The SDK automatically appends the user's stored memories to the system prompt. When context compression is enabled, it also appends the running conversation summary.
 
 ### handle
 
@@ -93,6 +103,37 @@ The model name passed to the AI gateway. Defaults to `"auto"`.
 model: "gpt-4o";
 ```
 
+### contextCompression
+
+Enable summary-based context compression for long-running conversations:
+
+```typescript
+contextCompression: {
+	enabled: true,
+	maxTokens: 2000,
+	summaryModel: "gpt-4o-mini",
+	preserveRecentMessages: 12,
+}
+```
+
+Options:
+
+| Property                 | Type      | Description                                                                                      |
+| ------------------------ | --------- | ------------------------------------------------------------------------------------------------ |
+| `enabled`                | `boolean` | Enables summary-based compression. Disabled by default.                                          |
+| `maxTokens`              | `number`  | Estimated prompt budget before older history is summarized.                                      |
+| `summaryModel`           | `string`  | Optional model used for summary generation. Defaults to the main `model`.                        |
+| `preserveRecentMessages` | `number`  | Number of most recent chat messages to keep verbatim. Defaults to `12`.                          |
+| `summaryPrompt`          | `string`  | Optional prompt template for the summarizer. Supports `{summary}` and `{messages}` placeholders. |
+
+When the estimated prompt size exceeds `maxTokens`, the SDK summarizes older history, stores the result in the user's workspace, and keeps only the most recent messages verbatim. That summary is then injected into future system prompts.
+
+<Callout type="info">
+	This is currently based on estimated prompt size, not exact tokenizer counts.
+	The API is stable, but the threshold is approximate until the SDK grows native
+	tokenizer support.
+</Callout>
+
 ### features
 
 Toggle built-in tool categories. All default to `true`:
@@ -105,6 +146,55 @@ features: {
   mcp: true,         // mcp_call_tool (when MCP servers are installed)
 }
 ```
+
+### streaming
+
+Enable first-class partial generation inside the SDK workflow:
+
+```typescript
+streaming: {
+	enabled: true,
+	throttleMs: 400,
+	minCharsDelta: 24,
+	maxPartialLength: 4096,
+}
+```
+
+When enabled, the SDK requests `stream: true` from the AI gateway, emits throttled partial updates to `hooks.onRunPartial` during generation, and still persists only the final assistant message into workspace history.
+
+Because the durable workflow does not carry a live runtime messenger instance today, streamed partials are currently consumed through hooks. The `Messenger.sendPartialMessage` method is available for transports or adapters that can bridge partial delivery themselves.
+
+Example:
+
+```typescript
+import { createAgent } from "@meetploy/agent-sdk";
+
+export default createAgent({
+	systemPrompt: "You are a helpful assistant.",
+	handle: myHandler,
+	streaming: {
+		enabled: true,
+		throttleMs: 250,
+		minCharsDelta: 12,
+	},
+	hooks: {
+		async onRunPartial(ctx, partial) {
+			await ctx.state.setJSON(`draft:${ctx.chatId}`, {
+				key: partial.key,
+				text: partial.text,
+				step: partial.step,
+				isFinal: partial.isFinal,
+			});
+		},
+		async onRunComplete(ctx, response) {
+			await ctx.state.delete(`draft:${ctx.chatId}`);
+			await ctx.state.set(`last_response:${ctx.chatId}`, response);
+		},
+	},
+});
+```
+
+In that flow, `onRunPartial` receives the current accumulated assistant text as it grows. `partial.key` stays stable for the in-progress assistant turn, so your UI or adapter can replace the same draft message instead of appending a new one on every update.
 
 ### tools
 
@@ -180,6 +270,13 @@ class TelegramMessenger implements Messenger {
 			method: "POST",
 			body: JSON.stringify({ chat_id: chatId, action: "typing" }),
 		}).then(() => undefined);
+	}
+
+	// Optional for transports that can bridge partial delivery outside
+	// the durable workflow. The SDK's built-in streaming flow currently
+	// emits partials through hooks.onRunPartial.
+	sendPartialMessage?(chatId: string, partial: PartialMessage) {
+		return updateDraft(chatId, partial.key, partial.text);
 	}
 }
 ```

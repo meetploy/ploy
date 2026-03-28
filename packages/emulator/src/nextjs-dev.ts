@@ -5,17 +5,23 @@
  * and sets up DB clients that proxy to it for development with `next dev`.
  */
 
+import { createAiBinding } from "./ai-binding.js";
 import { readPloyConfig, type PloyConfig } from "./config/ploy-config.js";
+import { resolveDevAiBindings } from "./dev-ai.js";
 import { startMockServer, type MockServer } from "./services/mock-server.js";
 import { ensureDataDir } from "./utils/paths.js";
 import { initializeDatabases, type DatabaseManager } from "./utils/sqlite.js";
 
 import type {
 	Database,
+	D1DatabaseSession,
+	D1ExecResult,
 	DBPreparedStatement,
 	DBResult,
 	PloyAuth,
 	PloyUser,
+	StateBinding,
+	StateUpdateDoc,
 } from "@meetploy/types";
 
 const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
@@ -36,6 +42,8 @@ export interface PloyDevConfig {
 	bindings?: {
 		/** Map of binding name to database ID */
 		db?: Record<string, string>;
+		/** Map of binding name to state store ID */
+		state?: Record<string, string>;
 	};
 }
 
@@ -49,12 +57,364 @@ interface PloyContext {
 	ctx?: undefined;
 }
 
+function getFirstValueOrThrow<T>(
+	row: Record<string, unknown>,
+	colName: string,
+): T | null {
+	if (!(colName in row)) {
+		throw new Error(`D1_ERROR: no such column: ${colName}`);
+	}
+
+	return (row[colName] as T) ?? null;
+}
+
+function getStateErrorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+function createStateRequestError(
+	action: string,
+	endpoint: string,
+	error: unknown,
+): Error {
+	const message = `State ${action} failed while calling ${endpoint}: ${getStateErrorMessage(error)}`;
+	if (error instanceof Error) {
+		return new Error(message, { cause: error });
+	}
+	return new Error(message);
+}
+
+async function requestState(
+	action: string,
+	apiUrl: string,
+	payload: Record<string, unknown>,
+): Promise<Response> {
+	const endpoint = `${apiUrl}/state/${action}`;
+	let response: Response;
+
+	try {
+		response = await fetch(endpoint, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(payload),
+		});
+	} catch (error) {
+		throw createStateRequestError(action, endpoint, error);
+	}
+
+	if (!response.ok) {
+		const errorText = await response.text();
+		throw new Error(
+			`State ${action} failed (status ${response.status} ${response.statusText}) from ${endpoint}: ${errorText || "empty response body"}`,
+		);
+	}
+
+	return response;
+}
+
+function createStreamFromArrayBuffer(buffer: ArrayBuffer): ReadableStream {
+	return new ReadableStream({
+		start(controller) {
+			controller.enqueue(new Uint8Array(buffer));
+			controller.close();
+		},
+	});
+}
+
+function base64Encode(bytes: Uint8Array): string {
+	let binary = "";
+	for (let index = 0; index < bytes.length; index += 0x8000) {
+		binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+	}
+	return btoa(binary);
+}
+
+function base64Decode(value: string): Uint8Array {
+	const binary = atob(value);
+	const bytes = new Uint8Array(binary.length);
+	for (let index = 0; index < binary.length; index++) {
+		bytes[index] = binary.charCodeAt(index);
+	}
+	return bytes;
+}
+
+async function encodeStateValue(
+	value: string | ArrayBuffer | ArrayBufferView | ReadableStream,
+): Promise<{ value: string; encoding: "text" | "base64" }> {
+	if (typeof value === "string") {
+		return { value, encoding: "text" };
+	}
+
+	if (value instanceof ArrayBuffer) {
+		return { value: base64Encode(new Uint8Array(value)), encoding: "base64" };
+	}
+
+	if (ArrayBuffer.isView(value)) {
+		return {
+			value: base64Encode(
+				new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
+			),
+			encoding: "base64",
+		};
+	}
+
+	const reader = value.getReader();
+	const chunks: Uint8Array[] = [];
+	let totalLength = 0;
+
+	while (true) {
+		const result = await reader.read();
+		if (result.done) {
+			break;
+		}
+
+		const chunk =
+			result.value instanceof Uint8Array
+				? result.value
+				: new Uint8Array(result.value);
+		chunks.push(chunk);
+		totalLength += chunk.byteLength;
+	}
+
+	const merged = new Uint8Array(totalLength);
+	let offset = 0;
+	for (const chunk of chunks) {
+		merged.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+
+	return { value: base64Encode(merged), encoding: "base64" };
+}
+
+function decodeStateValue(
+	storedValue: string | null,
+	encoding: string,
+	type: "text" | "json" | "arrayBuffer" | "stream",
+): unknown | null {
+	if (storedValue === null) {
+		return null;
+	}
+
+	const bytes =
+		encoding === "base64"
+			? base64Decode(storedValue)
+			: new TextEncoder().encode(storedValue);
+
+	if (type === "arrayBuffer") {
+		return bytes.buffer.slice(
+			bytes.byteOffset,
+			bytes.byteOffset + bytes.byteLength,
+		) as ArrayBuffer;
+	}
+
+	if (type === "stream") {
+		return createStreamFromArrayBuffer(
+			bytes.buffer.slice(
+				bytes.byteOffset,
+				bytes.byteOffset + bytes.byteLength,
+			) as ArrayBuffer,
+		);
+	}
+
+	const text =
+		encoding === "base64" ? new TextDecoder().decode(bytes) : storedValue;
+	if (type === "json") {
+		return JSON.parse(text);
+	}
+
+	return text;
+}
+
+function resolveStateExpiration(options?: {
+	expiration?: number;
+	expirationTtl?: number;
+}): number | null {
+	if (!options) {
+		return null;
+	}
+
+	if (options.expiration !== undefined && options.expirationTtl !== undefined) {
+		throw new Error(
+			"KV put failed: specify either expiration or expirationTtl, not both",
+		);
+	}
+
+	if (options.expiration !== undefined) {
+		return options.expiration;
+	}
+
+	if (options.expirationTtl !== undefined) {
+		return Math.floor(Date.now() / 1000) + options.expirationTtl;
+	}
+
+	return null;
+}
+
+function resolveStateGetType(
+	options?:
+		| "text"
+		| "json"
+		| "arrayBuffer"
+		| "stream"
+		| { type?: "text" | "json" | "arrayBuffer" | "stream"; cacheTtl?: number },
+): "text" | "json" | "arrayBuffer" | "stream" {
+	if (!options) {
+		return "text";
+	}
+
+	if (typeof options === "string") {
+		return options;
+	}
+
+	return options.type ?? "text";
+}
+
+function createDevState(stateName: string, apiUrl: string): StateBinding {
+	const getSingle = async (
+		key: string,
+		type: "text" | "json" | "arrayBuffer" | "stream",
+	): Promise<unknown> => {
+		const response = await requestState("get", apiUrl, { stateName, key });
+		const result = (await response.json()) as {
+			value?: string | null;
+			encoding?: string;
+		};
+		return decodeStateValue(
+			result.value ?? null,
+			result.encoding ?? "text",
+			type,
+		);
+	};
+
+	const getWithMetadataSingle = async (
+		key: string,
+		type: "text" | "json" | "arrayBuffer" | "stream",
+	): Promise<{ value: unknown | null; metadata: unknown | null }> => {
+		const response = await requestState("get-with-metadata", apiUrl, {
+			stateName,
+			key,
+		});
+		const result = (await response.json()) as {
+			value?: string | null;
+			encoding?: string;
+			metadata?: unknown;
+		};
+		return {
+			value: decodeStateValue(
+				result.value ?? null,
+				result.encoding ?? "text",
+				type,
+			),
+			metadata: result.metadata ?? null,
+		};
+	};
+
+	return {
+		async get(
+			keyOrKeys: string | string[],
+			options?:
+				| "text"
+				| "json"
+				| "arrayBuffer"
+				| "stream"
+				| {
+						type?: "text" | "json" | "arrayBuffer" | "stream";
+						cacheTtl?: number;
+				  },
+		): Promise<unknown> {
+			const type = resolveStateGetType(options);
+			if (Array.isArray(keyOrKeys)) {
+				const entries = await Promise.all(
+					keyOrKeys.map(
+						async (key) => [key, await getSingle(key, type)] as const,
+					),
+				);
+				return new Map(entries);
+			}
+
+			return await getSingle(keyOrKeys, type);
+		},
+		async getWithMetadata(
+			key: string,
+			options?:
+				| "text"
+				| "json"
+				| "arrayBuffer"
+				| "stream"
+				| {
+						type?: "text" | "json" | "arrayBuffer" | "stream";
+						cacheTtl?: number;
+				  },
+		): Promise<{ value: unknown | null; metadata: unknown | null }> {
+			return await getWithMetadataSingle(key, resolveStateGetType(options));
+		},
+		async put(
+			key: string,
+			value: string | ArrayBuffer | ArrayBufferView | ReadableStream,
+			options?: {
+				expiration?: number;
+				expirationTtl?: number;
+				metadata?: unknown;
+			},
+		): Promise<void> {
+			const encoded = await encodeStateValue(value);
+			await requestState("set", apiUrl, {
+				stateName,
+				key,
+				value: encoded.value,
+				encoding: encoded.encoding,
+				metadata: options?.metadata ?? null,
+				expiration: resolveStateExpiration(options),
+			});
+		},
+		async set(key: string, value: string): Promise<void> {
+			await this.put(key, value);
+		},
+		async delete(key: string): Promise<void> {
+			await requestState("delete", apiUrl, { stateName, key });
+		},
+		async list(options?: {
+			prefix?: string;
+			limit?: number;
+			cursor?: string;
+		}): Promise<{
+			keys: Array<{ name: string; expiration?: number; metadata?: unknown }>;
+			list_complete: boolean;
+			cursor?: string;
+		}> {
+			const response = await requestState("list", apiUrl, {
+				stateName,
+				...options,
+			});
+			const raw = (await response.json()) as {
+				keys: Array<{ name: string; expiration?: number; metadata?: unknown }>;
+				list_complete: boolean;
+				cursor?: string | null;
+			};
+
+			const normalizedCursor =
+				!raw.cursor || raw.list_complete ? undefined : raw.cursor;
+
+			return normalizedCursor
+				? { ...raw, cursor: normalizedCursor }
+				: { keys: raw.keys, list_complete: raw.list_complete };
+		},
+		async update(key: string, update: StateUpdateDoc): Promise<void> {
+			await requestState("update", apiUrl, {
+				stateName,
+				key,
+				update,
+			});
+		},
+	} as StateBinding;
+}
+
 /**
  * Create a mock Database for local development.
  * Proxies requests to the emulator's mock server.
  */
 function createDevDB(databaseId: string, apiUrl: string): Database {
-	return {
+	const db: Database = {
 		async dump(): Promise<ArrayBuffer> {
 			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
@@ -72,8 +432,10 @@ function createDevDB(databaseId: string, apiUrl: string): Database {
 		prepare(query: string): DBPreparedStatement {
 			let boundParams: unknown[] = [];
 			const stmt: DBPreparedStatement = {
+				__db_data: { query, params: boundParams },
 				bind(...values: unknown[]) {
 					boundParams = values;
+					stmt.__db_data = { query, params: boundParams };
 					return stmt;
 				},
 				async run<T = unknown>(): Promise<DBResult<T>> {
@@ -102,24 +464,30 @@ function createDevDB(databaseId: string, apiUrl: string): Database {
 					}
 					const firstRow = result.results[0];
 					if (colName) {
-						return (firstRow[colName] as T) ?? null;
+						return getFirstValueOrThrow<T>(firstRow, colName);
 					}
 					return firstRow as T;
 				},
-				async raw<T = unknown>(): Promise<T[][]> {
+				async raw<T = unknown>(options?: {
+					columnNames?: boolean;
+				}): Promise<T[][]> {
 					const result = await stmt.run<Record<string, unknown>>();
 					if (result.results.length === 0) {
 						return [];
 					}
 					const keys = Object.keys(result.results[0]);
-					return result.results.map((row: Record<string, unknown>) =>
+					const rows = result.results.map((row: Record<string, unknown>) =>
 						keys.map((k) => row[k]),
 					) as T[][];
+					if (options?.columnNames) {
+						return [keys as T[], ...rows];
+					}
+					return rows;
 				},
 			};
 			return stmt;
 		},
-		async exec(query: string): Promise<DBResult> {
+		async exec(query: string): Promise<D1ExecResult> {
 			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -132,14 +500,19 @@ function createDevDB(databaseId: string, apiUrl: string): Database {
 			if (!response.ok) {
 				throw new Error(`DB exec failed: ${await response.text()}`);
 			}
-			return (await response.json()) as DBResult;
+			return (await response.json()) as D1ExecResult;
 		},
 		async batch<T = unknown>(
 			statements: DBPreparedStatement[],
 		): Promise<DBResult<T>[]> {
-			const stmts = statements.map((s) => {
-				const data = (s as { __db_data?: unknown }).__db_data;
-				return data ?? s;
+			const stmts = statements.map((statement) => {
+				const data = statement.__db_data;
+				if (!data) {
+					throw new Error(
+						"DB batch failed: statement is missing bound query data",
+					);
+				}
+				return data;
 			});
 			const response = await fetch(`${apiUrl}/db`, {
 				method: "POST",
@@ -155,7 +528,24 @@ function createDevDB(databaseId: string, apiUrl: string): Database {
 			}
 			return (await response.json()) as DBResult<T>[];
 		},
+		withSession(): D1DatabaseSession {
+			return {
+				prepare(query: string): DBPreparedStatement {
+					return db.prepare(query);
+				},
+				async batch<T = unknown>(
+					statements: DBPreparedStatement[],
+				): Promise<DBResult<T>[]> {
+					return await db.batch(statements);
+				},
+				getBookmark(): string | null {
+					return null;
+				},
+			};
+		},
 	};
+
+	return db;
 }
 
 /**
@@ -235,54 +625,200 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		return;
 	}
 	(globalThis as Record<string, unknown>).__PLOY_DEV_INITIALIZED__ = true;
+	try {
+		// Check if running under `pnpm ploy dev` which manages its own mock server
+		const cliMockServerUrl = process.env.PLOY_MOCK_SERVER_URL;
+		if (cliMockServerUrl) {
+			// When running under `ploy dev`, the CLI already started the mock server.
+			// We just need to set up the DB clients to point to it.
+			const configPath = config?.configPath ?? "./ploy.yaml";
+			const projectDir = process.cwd();
 
-	// Check if running under `pnpm ploy dev` which manages its own mock server
-	const cliMockServerUrl = process.env.PLOY_MOCK_SERVER_URL;
-	if (cliMockServerUrl) {
-		// When running under `ploy dev`, the CLI already started the mock server.
-		// We just need to set up the DB clients to point to it.
+			let ployConfig: PloyConfig;
+			try {
+				ployConfig = readPloyConfig(projectDir, configPath);
+			} catch {
+				if (config?.bindings?.db || config?.bindings?.state) {
+					ployConfig = {
+						db: config.bindings.db,
+						state: config.bindings.state,
+					};
+				} else {
+					return;
+				}
+			}
+
+			if (config?.bindings?.db) {
+				ployConfig = { ...ployConfig, db: config.bindings.db };
+			}
+			if (config?.bindings?.state) {
+				ployConfig = { ...ployConfig, state: config.bindings.state };
+			}
+
+			const hasDbBindings =
+				ployConfig.db && Object.keys(ployConfig.db).length > 0;
+			const hasStateBindings =
+				ployConfig.state && Object.keys(ployConfig.state).length > 0;
+			const hasAuthConfig = !!ployConfig.auth;
+			const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
+			const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
+
+			if (
+				!hasDbBindings &&
+				!hasStateBindings &&
+				!hasAuthConfig &&
+				!hasAiConfig
+			) {
+				return;
+			}
+
+			// Build env object with mock bindings pointing to CLI's mock server
+			const env: PloyEnv = {};
+			if (hasDbBindings && ployConfig.db) {
+				for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
+					env[bindingName] = createDevDB(String(databaseId), cliMockServerUrl);
+				}
+			}
+			if (hasStateBindings && ployConfig.state) {
+				for (const [bindingName, stateName] of Object.entries(
+					ployConfig.state,
+				)) {
+					env[bindingName] = createDevState(stateName, cliMockServerUrl);
+				}
+			}
+
+			// Add PLOY_AUTH binding if auth is configured
+			if (hasAuthConfig) {
+				env.PLOY_AUTH = createDevPloyAuth(cliMockServerUrl);
+			}
+			if (hasAiConfig) {
+				env.AI = createAiBinding(
+					devAiEnvVars.PLOY_AI_URL,
+					devAiEnvVars.PLOY_AI_TOKEN,
+				);
+				env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
+				env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
+				process.env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
+				process.env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
+			}
+
+			// Store context globally
+			const context: PloyContext = { env, cf: undefined, ctx: undefined };
+			(globalThis as Record<string, unknown>).__PLOY_DEV_CONTEXT__ = context;
+			Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
+				get() {
+					return context;
+				},
+				configurable: true,
+			});
+
+			const bindingNames = Object.keys(env);
+			const features: string[] = [];
+			if (bindingNames.length > 0) {
+				features.push(`bindings: ${bindingNames.join(", ")}`);
+			}
+			if (hasAuthConfig) {
+				features.push("auth");
+			}
+			// eslint-disable-next-line no-console
+			console.log(
+				`[Ploy] Using CLI mock server at ${cliMockServerUrl} (${features.join(", ")})`,
+			);
+			return;
+		}
+
 		const configPath = config?.configPath ?? "./ploy.yaml";
 		const projectDir = process.cwd();
 
+		// Read ploy.yaml config or use manual bindings
 		let ployConfig: PloyConfig;
 		try {
 			ployConfig = readPloyConfig(projectDir, configPath);
 		} catch {
-			if (config?.bindings?.db) {
-				ployConfig = { db: config.bindings.db };
+			if (config?.bindings?.db || config?.bindings?.state) {
+				ployConfig = {
+					db: config.bindings.db,
+					state: config.bindings.state,
+				};
 			} else {
+				// No config found, nothing to set up
 				return;
 			}
 		}
 
+		// Override with manual bindings if provided
 		if (config?.bindings?.db) {
 			ployConfig = { ...ployConfig, db: config.bindings.db };
 		}
+		if (config?.bindings?.state) {
+			ployConfig = { ...ployConfig, state: config.bindings.state };
+		}
 
+		// Check if we have any bindings that need the mock server
 		const hasDbBindings =
 			ployConfig.db && Object.keys(ployConfig.db).length > 0;
+		const hasStateBindings =
+			ployConfig.state && Object.keys(ployConfig.state).length > 0;
 		const hasAuthConfig = !!ployConfig.auth;
+		const devAiEnvVars = await resolveDevAiBindings(projectDir, ployConfig);
+		const hasAiConfig = Object.keys(devAiEnvVars).length > 0;
 
-		if (!hasDbBindings && !hasAuthConfig) {
+		if (!hasDbBindings && !hasStateBindings && !hasAuthConfig && !hasAiConfig) {
 			return;
 		}
 
-		// Build env object with mock bindings pointing to CLI's mock server
+		// Ensure data directory exists for SQLite databases
+		ensureDataDir(projectDir);
+
+		// Initialize SQLite databases
+		dbManager = initializeDatabases(projectDir);
+
+		// Start mock server
+		mockServer = await startMockServer(dbManager, ployConfig, {});
+
+		const apiUrl = `http://localhost:${String(mockServer.port)}`;
+
+		// Build env object with mock bindings
 		const env: PloyEnv = {};
+
 		if (hasDbBindings && ployConfig.db) {
 			for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
-				env[bindingName] = createDevDB(databaseId, cliMockServerUrl);
+				env[bindingName] = createDevDB(String(databaseId), apiUrl);
+			}
+		}
+		if (hasStateBindings && ployConfig.state) {
+			for (const [bindingName, stateName] of Object.entries(ployConfig.state)) {
+				env[bindingName] = createDevState(stateName, apiUrl);
 			}
 		}
 
 		// Add PLOY_AUTH binding if auth is configured
 		if (hasAuthConfig) {
-			env.PLOY_AUTH = createDevPloyAuth(cliMockServerUrl);
+			env.PLOY_AUTH = createDevPloyAuth(apiUrl);
+			// Also set auth URL for client-side auth provider in development
+			process.env.NEXT_PUBLIC_PLOY_AUTH_URL = `${apiUrl}/auth`;
+		}
+		if (hasAiConfig) {
+			env.AI = createAiBinding(
+				devAiEnvVars.PLOY_AI_URL,
+				devAiEnvVars.PLOY_AI_TOKEN,
+			);
+			env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
+			env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
+			process.env.PLOY_AI_URL = devAiEnvVars.PLOY_AI_URL;
+			process.env.PLOY_AI_TOKEN = devAiEnvVars.PLOY_AI_TOKEN;
 		}
 
-		// Store context globally
-		const context: PloyContext = { env, cf: undefined, ctx: undefined };
+		// Store context globally for sync access
+		const context: PloyContext = {
+			env,
+			cf: undefined,
+			ctx: undefined,
+		};
+
 		(globalThis as Record<string, unknown>).__PLOY_DEV_CONTEXT__ = context;
+
+		// Also set up the symbol for consistency with production
 		Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
 			get() {
 				return context;
@@ -300,128 +836,43 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 		}
 		// eslint-disable-next-line no-console
 		console.log(
-			`[Ploy] Using CLI mock server at ${cliMockServerUrl} (${features.join(", ")})`,
+			`[Ploy] Development context initialized with ${features.join(", ")}`,
 		);
-		return;
-	}
+		// eslint-disable-next-line no-console
+		console.log(`[Ploy] Mock server running at ${apiUrl}`);
 
-	const configPath = config?.configPath ?? "./ploy.yaml";
-	const projectDir = process.cwd();
+		// Set up cleanup on process exit
+		const cleanup = async () => {
+			if (mockServer) {
+				await mockServer.close();
+				mockServer = null;
+			}
+			if (dbManager) {
+				dbManager.close();
+				dbManager = null;
+			}
+		};
 
-	// Read ploy.yaml config or use manual bindings
-	let ployConfig: PloyConfig;
-	try {
-		ployConfig = readPloyConfig(projectDir, configPath);
-	} catch {
-		// If no config file, check for manual bindings
-		if (config?.bindings?.db) {
-			ployConfig = { db: config.bindings.db };
-		} else {
-			// No config found, nothing to set up
-			return;
-		}
-	}
-
-	// Override with manual bindings if provided
-	if (config?.bindings?.db) {
-		ployConfig = { ...ployConfig, db: config.bindings.db };
-	}
-
-	// Check if we have any bindings that need the mock server
-	const hasDbBindings = ployConfig.db && Object.keys(ployConfig.db).length > 0;
-	const hasAuthConfig = !!ployConfig.auth;
-
-	if (!hasDbBindings && !hasAuthConfig) {
-		return;
-	}
-
-	// Ensure data directory exists for SQLite databases
-	ensureDataDir(projectDir);
-
-	// Initialize SQLite databases
-	dbManager = initializeDatabases(projectDir);
-
-	// Start mock server
-	mockServer = await startMockServer(dbManager, ployConfig, {});
-
-	const apiUrl = `http://localhost:${String(mockServer.port)}`;
-
-	// Build env object with mock bindings
-	const env: PloyEnv = {};
-
-	if (hasDbBindings && ployConfig.db) {
-		for (const [bindingName, databaseId] of Object.entries(ployConfig.db)) {
-			env[bindingName] = createDevDB(databaseId, apiUrl);
-		}
-	}
-
-	// Add PLOY_AUTH binding if auth is configured
-	if (hasAuthConfig) {
-		env.PLOY_AUTH = createDevPloyAuth(apiUrl);
-		// Also set auth URL for client-side auth provider in development
-		process.env.NEXT_PUBLIC_PLOY_AUTH_URL = `${apiUrl}/auth`;
-	}
-
-	// Store context globally for sync access
-	const context: PloyContext = {
-		env,
-		cf: undefined,
-		ctx: undefined,
-	};
-
-	(globalThis as Record<string, unknown>).__PLOY_DEV_CONTEXT__ = context;
-
-	// Also set up the symbol for consistency with production
-	Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
-		get() {
-			return context;
-		},
-		configurable: true,
-	});
-
-	const bindingNames = Object.keys(env);
-	const features: string[] = [];
-	if (bindingNames.length > 0) {
-		features.push(`bindings: ${bindingNames.join(", ")}`);
-	}
-	if (hasAuthConfig) {
-		features.push("auth");
-	}
-	// eslint-disable-next-line no-console
-	console.log(
-		`[Ploy] Development context initialized with ${features.join(", ")}`,
-	);
-	// eslint-disable-next-line no-console
-	console.log(`[Ploy] Mock server running at ${apiUrl}`);
-
-	// Set up cleanup on process exit
-	const cleanup = async () => {
-		if (mockServer) {
-			await mockServer.close();
-			mockServer = null;
-		}
-		if (dbManager) {
-			dbManager.close();
-			dbManager = null;
-		}
-	};
-
-	process.on("exit", () => {
-		// Sync cleanup on exit
-		if (dbManager) {
-			dbManager.close();
-		}
-	});
-
-	process.on("SIGINT", () => {
-		void cleanup().then(() => {
-			process.exit(0);
+		process.on("exit", () => {
+			// Sync cleanup on exit
+			if (dbManager) {
+				dbManager.close();
+			}
 		});
-	});
 
-	process.on("SIGTERM", () => {
-		void cleanup().then(() => {
-			process.exit(0);
+		process.on("SIGINT", () => {
+			void cleanup().then(() => {
+				process.exit(0);
+			});
 		});
-	});
+
+		process.on("SIGTERM", () => {
+			void cleanup().then(() => {
+				process.exit(0);
+			});
+		});
+	} catch (error) {
+		(globalThis as Record<string, unknown>).__PLOY_DEV_INITIALIZED__ = false;
+		throw error;
+	}
 }

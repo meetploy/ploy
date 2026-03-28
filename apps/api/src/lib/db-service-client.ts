@@ -1,0 +1,199 @@
+import { logger } from "@meetploy/logger";
+
+import { httpClient, type HttpClientOptions } from "./http-client.js";
+
+const DEFAULT_DB_SERVICE_URLS = ["http://localhost:4004", "http://db:80"];
+const MAX_QUERY_PREVIEW_LENGTH = 200;
+
+interface DbServicePayload {
+	databaseId: string;
+	organizationId?: string;
+	method: "prepare" | "exec" | "dump" | "batch";
+	query?: string;
+	params?: unknown[];
+	statements?: Array<{ query: string; params?: unknown[] }>;
+}
+
+interface DbServiceContext {
+	databaseId: string;
+	operation: string;
+	query?: string;
+	method: DbServicePayload["method"];
+}
+
+interface DbServiceAttemptError {
+	url: string;
+	message: string;
+	cause?: string;
+	code?: string;
+}
+
+export function getDbServiceBaseUrls(
+	configuredDbUrl = process.env.DB_URL,
+): string[] {
+	if (configuredDbUrl && configuredDbUrl.trim().length > 0) {
+		return [configuredDbUrl.trim().replace(/\/$/, "")];
+	}
+
+	return DEFAULT_DB_SERVICE_URLS;
+}
+
+export function getDbTransportErrorDetails(error: unknown): {
+	message: string;
+	cause?: string;
+	code?: string;
+} {
+	if (!(error instanceof Error)) {
+		return {
+			message: String(error),
+		};
+	}
+
+	const causeMessages: string[] = [];
+	let causeCode: string | undefined;
+	let currentCause: unknown = error.cause;
+	const seen = new Set<unknown>();
+
+	while (
+		currentCause !== null &&
+		currentCause !== undefined &&
+		!seen.has(currentCause)
+	) {
+		seen.add(currentCause);
+
+		if (currentCause instanceof Error) {
+			causeMessages.push(currentCause.message);
+			const errorWithCode = currentCause as Error & { code?: unknown };
+			if (
+				causeCode === undefined &&
+				typeof errorWithCode.code === "string" &&
+				errorWithCode.code.length > 0
+			) {
+				causeCode = errorWithCode.code;
+			}
+			currentCause = currentCause.cause;
+			continue;
+		}
+
+		if (typeof currentCause === "object") {
+			const causeRecord = currentCause as {
+				message?: unknown;
+				code?: unknown;
+				cause?: unknown;
+			};
+			if (typeof causeRecord.message === "string") {
+				causeMessages.push(causeRecord.message);
+			}
+			if (
+				causeCode === undefined &&
+				typeof causeRecord.code === "string" &&
+				causeRecord.code.length > 0
+			) {
+				causeCode = causeRecord.code;
+			}
+			currentCause = causeRecord.cause;
+			continue;
+		}
+
+		if (
+			typeof currentCause === "string" ||
+			typeof currentCause === "number" ||
+			typeof currentCause === "boolean" ||
+			typeof currentCause === "bigint" ||
+			typeof currentCause === "symbol"
+		) {
+			causeMessages.push(String(currentCause));
+		} else {
+			causeMessages.push("unknown transport error cause");
+		}
+		break;
+	}
+
+	return {
+		message: error.message,
+		cause: causeMessages.length > 0 ? causeMessages.join(" | ") : undefined,
+		code: causeCode,
+	};
+}
+
+function getQueryPreview(query?: string): string | undefined {
+	if (!query) {
+		return undefined;
+	}
+
+	const normalizedQuery = query.replace(/\s+/g, " ").trim();
+	if (normalizedQuery.length <= MAX_QUERY_PREVIEW_LENGTH) {
+		return normalizedQuery;
+	}
+
+	return `${normalizedQuery.slice(0, MAX_QUERY_PREVIEW_LENGTH)}...`;
+}
+
+function buildDbServiceUrl(baseUrl: string): string {
+	return `${baseUrl.replace(/\/$/, "")}/`;
+}
+
+function formatAttemptSummary(attempts: DbServiceAttemptError[]): string {
+	return attempts
+		.map((attempt) =>
+			[
+				attempt.url,
+				attempt.code ? `code=${attempt.code}` : null,
+				`message=${attempt.message}`,
+				attempt.cause ? `cause=${attempt.cause}` : null,
+			]
+				.filter(Boolean)
+				.join(" "),
+		)
+		.join("; ");
+}
+
+export async function postToDbService(
+	payload: DbServicePayload,
+	context: DbServiceContext,
+	options: Pick<HttpClientOptions, "timeout"> = {},
+): Promise<Response> {
+	const dbServiceBaseUrls = getDbServiceBaseUrls();
+	const attempts: DbServiceAttemptError[] = [];
+	let lastError: unknown;
+
+	for (const baseUrl of dbServiceBaseUrls) {
+		const requestUrl = buildDbServiceUrl(baseUrl);
+
+		try {
+			return await httpClient(requestUrl, {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify(payload),
+				timeout: options.timeout,
+			});
+		} catch (error) {
+			lastError = error;
+			const details = getDbTransportErrorDetails(error);
+			attempts.push({
+				url: requestUrl,
+				message: details.message,
+				cause: details.cause,
+				code: details.code,
+			});
+		}
+	}
+
+	logger.error("DB service request failed", {
+		databaseId: context.databaseId,
+		operation: context.operation,
+		method: context.method,
+		queryPreview: getQueryPreview(context.query),
+		configuredDbUrl: process.env.DB_URL ?? null,
+		attempts,
+	});
+
+	throw new Error(
+		`DB service request failed for ${context.operation}: ${formatAttemptSummary(attempts)}`,
+		{
+			cause: lastError instanceof Error ? lastError : undefined,
+		},
+	);
+}
