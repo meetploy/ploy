@@ -981,10 +981,66 @@ interface Env {
 	DB_PRIMARY_REGION?: string;
 	DEPLOYMENT_CACHE_TTL_MS?: string;
 	DEPLOYMENT_CACHE_NEGATIVE_TTL_MS?: string;
+	DEPLOYMENT_CACHE_STALE_IF_ERROR_MS?: string;
 }
 
 interface CachedDeployment {
 	deployment: ResolvedDeployment | null;
+}
+
+interface DeploymentFallbackEntry {
+	deployment: ResolvedDeployment | null;
+	expiresAt: number;
+}
+
+const MAX_DEPLOYMENT_FALLBACK_ENTRIES = 10_000;
+const deploymentFallbackCache = new Map<string, DeploymentFallbackEntry>();
+
+function getDeploymentFallback(host: string): {
+	hit: boolean;
+	deployment: ResolvedDeployment | null;
+} {
+	const now = Date.now();
+	const cached = deploymentFallbackCache.get(host);
+	if (!cached) {
+		return { hit: false, deployment: null };
+	}
+	if (cached.expiresAt <= now) {
+		deploymentFallbackCache.delete(host);
+		return { hit: false, deployment: null };
+	}
+	deploymentFallbackCache.delete(host);
+	deploymentFallbackCache.set(host, cached);
+
+	return { hit: true, deployment: cached.deployment };
+}
+
+function setDeploymentFallback(
+	host: string,
+	deployment: ResolvedDeployment | null,
+	maxAgeMs: number,
+): void {
+	const now = Date.now();
+	for (const [key, entry] of deploymentFallbackCache) {
+		if (entry.expiresAt > now) {
+			continue;
+		}
+		deploymentFallbackCache.delete(key);
+	}
+
+	deploymentFallbackCache.delete(host);
+	deploymentFallbackCache.set(host, {
+		deployment,
+		expiresAt: now + maxAgeMs,
+	});
+
+	while (deploymentFallbackCache.size > MAX_DEPLOYMENT_FALLBACK_ENTRIES) {
+		const oldestKey = deploymentFallbackCache.keys().next().value;
+		if (!oldestKey) {
+			return;
+		}
+		deploymentFallbackCache.delete(oldestKey);
+	}
 }
 
 interface CachedBuildManifest {
@@ -1641,6 +1697,9 @@ export default {
 		}
 
 		let deployment: ResolvedDeployment | null;
+		const staleIfErrorMs = env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS
+			? Number(env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS)
+			: 60 * 60 * 1000;
 		try {
 			// Cache TTL configuration (in milliseconds)
 			// Positive cache (found deployments): default 5 seconds
@@ -1665,17 +1724,29 @@ export default {
 				},
 			);
 			deployment = cached.deployment;
+			setDeploymentFallback(host, deployment, staleIfErrorMs);
 		} catch (error) {
-			const formattedError = formatError(error);
-			// eslint-disable-next-line no-console
-			console.error("[handler] Failed to resolve deployment", {
-				hostname: host,
-				error: formattedError,
-			});
-			return createServiceUnavailableResponse(
-				createServiceUnavailableError("internal", error),
-				event,
-			);
+			const fallback = getDeploymentFallback(host);
+			if (fallback.hit) {
+				// eslint-disable-next-line no-console
+				console.warn("[handler] Serving stale deployment fallback", {
+					hostname: host,
+					hasDeployment: fallback.deployment !== null,
+					error: formatError(error),
+				});
+				deployment = fallback.deployment;
+			} else {
+				const formattedError = formatError(error);
+				// eslint-disable-next-line no-console
+				console.error("[handler] Failed to resolve deployment", {
+					hostname: host,
+					error: formattedError,
+				});
+				return createServiceUnavailableResponse(
+					createServiceUnavailableError("internal", error),
+					event,
+				);
+			}
 		}
 
 		if (!deployment) {

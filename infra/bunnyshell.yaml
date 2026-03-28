@@ -179,6 +179,9 @@ components:
         PORT: "80"
         POSTHOG_HOST: ""
         POSTHOG_KEY: ""
+        EDGE_REDIS_HOST: redis
+        EDGE_REDIS_PORT: "6379"
+        EDGE_REDIS_PASSWORD: redis_dev_password
         REDIS_HOST: redis
         REDIS_PORT: "6379"
         REDIS_PASSWORD: redis_dev_password

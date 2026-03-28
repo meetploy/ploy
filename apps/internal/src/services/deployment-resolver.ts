@@ -1,5 +1,6 @@
 import { HTTPException } from "hono/http-exception";
 
+import { getSWRCache } from "@meetploy/cache";
 import {
 	db,
 	DeploymentStatus,
@@ -87,6 +88,20 @@ interface ResolvedTarget {
 	customDomainId?: string;
 	customDomain?: string;
 	logContext: Record<string, unknown>;
+}
+
+function getResolverCacheSeconds() {
+	return {
+		freshSeconds: process.env.DEPLOYMENT_RESOLVER_FRESH_SECONDS
+			? Number(process.env.DEPLOYMENT_RESOLVER_FRESH_SECONDS)
+			: 10,
+		staleSeconds: process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS
+			? Number(process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS)
+			: 20,
+		staleIfErrorSeconds: process.env.DEPLOYMENT_RESOLVER_STALE_IF_ERROR_SECONDS
+			? Number(process.env.DEPLOYMENT_RESOLVER_STALE_IF_ERROR_SECONDS)
+			: 3600,
+	};
 }
 
 const deploymentResolverCache = new MemorySWRCache<ResolvedResult>();
@@ -618,28 +633,32 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 		});
 	}
 
-	// Cache durations are configurable via environment variables
-	const freshSeconds = process.env.DEPLOYMENT_RESOLVER_FRESH_SECONDS
-		? Number(process.env.DEPLOYMENT_RESOLVER_FRESH_SECONDS)
-		: 10;
-	const staleSeconds = process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS
-		? Number(process.env.DEPLOYMENT_RESOLVER_STALE_SECONDS)
-		: 20;
-	const target = await resolveDeploymentTargetUncached(url);
-	const cacheKey = `deployment-resolver:${url.toLowerCase()}:${target.deploymentId}`;
+	const cacheOptions = getResolverCacheSeconds();
+	const normalizedUrl = url.toLowerCase();
+	const target = await getSWRCache(
+		`deployment-resolver-target:${normalizedUrl}`,
+		() => resolveDeploymentTargetUncached(normalizedUrl),
+		cacheOptions,
+	);
 
 	return await deploymentResolverCache.get(
-		cacheKey,
+		`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
 		async () => {
-			return await resolveProjectBindings(target.project, target.deploymentId, {
-				customDomainId: target.customDomainId,
-				customDomain: target.customDomain,
-				logContext: target.logContext,
-			});
+			return await getSWRCache(
+				`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,
+				() =>
+					resolveProjectBindings(target.project, target.deploymentId, {
+						customDomainId: target.customDomainId,
+						customDomain: target.customDomain,
+						logContext: target.logContext,
+					}),
+				cacheOptions,
+			);
 		},
 		{
-			freshMs: freshSeconds * 1000,
-			staleMs: staleSeconds * 1000,
+			freshMs: cacheOptions.freshSeconds * 1000,
+			staleMs:
+				(cacheOptions.staleSeconds + cacheOptions.staleIfErrorSeconds) * 1000,
 		},
 	);
 }
