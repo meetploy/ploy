@@ -820,9 +820,6 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 4.77.0
-        version: 4.77.0
 
   examples/ai-streaming:
     dependencies:
@@ -891,9 +888,6 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 4.77.0
-        version: 4.77.0
 
   examples/env-vars:
     dependencies:
@@ -920,9 +914,6 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 4.77.0
-        version: 4.77.0
 
   examples/next-fumadocs:
     dependencies:
@@ -1018,9 +1009,6 @@ importers:
       typescript:
         specifier: 5.8.3
         version: 5.8.3
-      wrangler:
-        specifier: 4.77.0
-        version: 4.77.0
 
   examples/nextjs-db:
     dependencies:
@@ -1067,9 +1055,6 @@ importers:
       typescript:
         specifier: 5.8.3
         version: 5.8.3
-      wrangler:
-        specifier: 4.77.0
-        version: 4.77.0
 
   examples/nextjs-queue:
     dependencies:
@@ -1243,9 +1228,6 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 4.77.0
-        version: 4.77.0
 
   examples/state-simple:
     dependencies:
@@ -1477,9 +1459,6 @@ importers:
       typescript:
         specifier: 5.9.2
         version: 5.9.2
-      wrangler:
-        specifier: 4.77.0
-        version: 4.77.0
 
   packages/agent-sdk:
     dependencies:
