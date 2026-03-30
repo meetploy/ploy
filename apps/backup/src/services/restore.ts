@@ -1,16 +1,9 @@
 import { execSync, spawn } from "node:child_process";
-import {
-	existsSync,
-	mkdtempSync,
-	renameSync,
-	rmSync,
-	unlinkSync,
-	writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, renameSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
-import { stringify } from "yaml";
+import { getLitestreamEnvironment } from "@/config/env.js";
+import { getBackupPath } from "@/config/generator.js";
 
 import { db, eq, RestoreStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -22,9 +15,6 @@ const DB_STORAGE_DIR = process.env.DB_STORAGE_DIR;
 if (!DB_STORAGE_DIR) {
 	throw new Error("DB_STORAGE_DIR environment variable is required");
 }
-const BACKUP_BUCKET = process.env.S3_BACKUP_BUCKET ?? "ploy-backups";
-const S3_ENDPOINT = process.env.S3_ENDPOINT;
-const S3_REGION = process.env.S3_REGION ?? "us-east-1";
 
 export interface RestoreOptions {
 	restoreId: string;
@@ -36,52 +26,6 @@ export interface RestoreOptions {
 
 function getDatabasePath(databaseId: string): string {
 	return join(DB_STORAGE_DIR!, "databases", databaseId, "default.db");
-}
-
-/**
- * Generate a temporary litestream config file for restore/ltx operations.
- * This is required because litestream CLI doesn't support S3 endpoint via environment variables.
- */
-function generateTempConfig(
-	organizationId: string,
-	databaseId: string,
-): { configPath: string; dbPath: string; cleanup: () => void } {
-	const tempDir = mkdtempSync(join(tmpdir(), "litestream-"));
-	const configPath = join(tempDir, "config.yml");
-	const dbPath = join(tempDir, "db.sqlite");
-
-	const config = {
-		dbs: [
-			{
-				path: dbPath,
-				replicas: [
-					{
-						type: "s3",
-						bucket: BACKUP_BUCKET,
-						path: `backups/${organizationId}/${databaseId}`,
-						...(S3_ENDPOINT && { endpoint: S3_ENDPOINT }),
-						region: S3_REGION,
-						"access-key-id": "$LITESTREAM_ACCESS_KEY_ID",
-						"secret-access-key": "$LITESTREAM_SECRET_ACCESS_KEY",
-					},
-				],
-			},
-		],
-	};
-
-	writeFileSync(configPath, stringify(config));
-
-	return {
-		configPath,
-		dbPath,
-		cleanup: () => {
-			try {
-				rmSync(tempDir, { recursive: true, force: true });
-			} catch {
-				// Ignore cleanup errors
-			}
-		},
-	};
 }
 
 export async function executeRestore(options: RestoreOptions): Promise<void> {
@@ -108,6 +52,7 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 		const restoreTempPath = `${dbPath}.restore`;
 		const walPath = `${dbPath}-wal`;
 		const shmPath = `${dbPath}-shm`;
+		const backupPath = getBackupPath(organizationId, databaseId);
 
 		// Backup existing database and WAL files
 		if (existsSync(dbPath)) {
@@ -122,35 +67,24 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 			unlinkSync(shmPath);
 		}
 
-		// Generate temp config for S3 endpoint support (required for MinIO)
-		const {
-			configPath,
-			dbPath: configDbPath,
-			cleanup,
-		} = generateTempConfig(organizationId, databaseId);
-
 		try {
-			const args = ["restore", "-config", configPath, "-o", restoreTempPath];
+			const args = ["restore", "-o", restoreTempPath];
 
 			if (targetTimestamp) {
 				args.push("-timestamp", targetTimestamp.toISOString());
 			}
 
-			args.push(configDbPath);
+			args.push(backupPath);
 
 			logger.info("Executing litestream restore", {
 				restoreId,
 				args: args.join(" "),
-				configPath,
+				backupPath,
 			});
 
 			await new Promise<void>((resolve, reject) => {
 				const proc = spawn(LITESTREAM_BINARY, args, {
-					env: {
-						...process.env,
-						LITESTREAM_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID,
-						LITESTREAM_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY,
-					},
+					env: getLitestreamEnvironment(),
 					stdio: ["ignore", "pipe", "pipe"],
 				});
 
@@ -182,8 +116,6 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 
 				proc.on("error", reject);
 			});
-
-			cleanup();
 
 			if (existsSync(restoreTempPath)) {
 				renameSync(restoreTempPath, dbPath);
@@ -245,8 +177,6 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 
 			logger.info("Database restore completed", { restoreId, databaseId });
 		} catch (restoreError) {
-			cleanup();
-
 			if (existsSync(backupDbPath)) {
 				if (existsSync(dbPath)) {
 					unlinkSync(dbPath);
@@ -304,25 +234,13 @@ export function listLtxFiles(
 	size: number;
 	created: Date;
 }> {
-	const { configPath, dbPath, cleanup } = generateTempConfig(
-		organizationId,
-		databaseId,
-	);
+	const backupPath = getBackupPath(organizationId, databaseId);
 
 	try {
-		const output = execSync(
-			`${LITESTREAM_BINARY} ltx -config ${configPath} ${dbPath}`,
-			{
-				env: {
-					...process.env,
-					LITESTREAM_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID,
-					LITESTREAM_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY,
-				},
-				encoding: "utf-8",
-			},
-		);
-
-		cleanup();
+		const output = execSync(`${LITESTREAM_BINARY} ltx "${backupPath}"`, {
+			env: getLitestreamEnvironment(),
+			encoding: "utf-8",
+		});
 
 		// Output format: min_txid  max_txid  size  created
 		const lines = output.trim().split("\n").slice(1); // Skip header
@@ -341,7 +259,6 @@ export function listLtxFiles(
 			})
 			.filter((item): item is NonNullable<typeof item> => item !== null);
 	} catch (error) {
-		cleanup();
 		logger.error("Failed to list LTX files", {
 			organizationId,
 			databaseId,

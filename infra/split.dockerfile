@@ -344,8 +344,8 @@ FROM runtime AS backup
 RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certificates && \
     ARCH=$(uname -m) && \
     if [ "$ARCH" = "aarch64" ]; then ARCH="arm64"; fi && \
-    if [ "$ARCH" = "x86_64" ]; then ARCH="amd64"; fi && \
-    wget -q https://github.com/benbjohnson/litestream/releases/download/v0.3.13/litestream-v0.3.13-linux-${ARCH}.deb -O /tmp/litestream.deb && \
+    if [ "$ARCH" = "x86_64" ]; then ARCH="x86_64"; fi && \
+    wget -q https://github.com/benbjohnson/litestream/releases/download/v0.5.10/litestream-0.5.10-linux-${ARCH}.deb -O /tmp/litestream.deb && \
     dpkg -i /tmp/litestream.deb && \
     rm /tmp/litestream.deb && \
     apt-get remove -y wget && \

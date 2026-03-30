@@ -14,7 +14,7 @@ import {
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
-const databaseCountCache = new Map<string, number>();
+const databaseSignatureCache = new Map<string, string>();
 
 export async function syncProOrgsJob(): Promise<void> {
 	const proOrgs = await db.query.organization.findMany({
@@ -32,6 +32,10 @@ export async function syncProOrgsJob(): Promise<void> {
 
 	for (const org of proOrgs) {
 		const databaseCount = org.databases.length;
+		const databaseSignature = org.databases
+			.map((database) => database.id)
+			.sort()
+			.join(",");
 
 		if (databaseCount === 0) {
 			if (isProcessRunning(org.id)) {
@@ -41,11 +45,12 @@ export async function syncProOrgsJob(): Promise<void> {
 
 				await stopBackupProcess(org.id);
 			}
+			databaseSignatureCache.delete(org.id);
 			continue;
 		}
 
 		const hasRunningProcess = isProcessRunning(org.id);
-		const previousCount = databaseCountCache.get(org.id);
+		const previousSignature = databaseSignatureCache.get(org.id);
 
 		if (!hasRunningProcess) {
 			logger.info("Starting backup for Pro organization", {
@@ -54,18 +59,21 @@ export async function syncProOrgsJob(): Promise<void> {
 			});
 
 			await startBackupProcess(org.id);
-			databaseCountCache.set(org.id, databaseCount);
-		} else if (previousCount !== undefined && previousCount !== databaseCount) {
-			logger.info("Database count changed, restarting backup", {
+			databaseSignatureCache.set(org.id, databaseSignature);
+		} else if (
+			previousSignature !== undefined &&
+			previousSignature !== databaseSignature
+		) {
+			logger.info("Database set changed, restarting backup", {
 				organizationId: org.id,
-				previousCount,
-				newCount: databaseCount,
+				previousSignature,
+				databaseSignature,
 			});
 
 			await restartBackupProcess(org.id);
-			databaseCountCache.set(org.id, databaseCount);
+			databaseSignatureCache.set(org.id, databaseSignature);
 		} else {
-			databaseCountCache.set(org.id, databaseCount);
+			databaseSignatureCache.set(org.id, databaseSignature);
 		}
 	}
 
@@ -80,7 +88,7 @@ export async function syncProOrgsJob(): Promise<void> {
 			});
 
 			await stopBackupProcess(orgId);
-			databaseCountCache.delete(orgId);
+			databaseSignatureCache.delete(orgId);
 		}
 	}
 

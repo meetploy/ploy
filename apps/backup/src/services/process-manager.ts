@@ -2,7 +2,12 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { getLitestreamEnvironment } from "@/config/env.js";
 import { generateLitestreamConfig } from "@/config/generator.js";
+import {
+	cleanupOrganizationDatabaseView,
+	syncOrganizationDatabaseView,
+} from "@/services/database-view.js";
 
 import { BackupStatus, db, eq, sql, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -32,6 +37,7 @@ export async function startBackupProcess(
 
 	const databases = await db.query.database.findMany({
 		where: { organizationId },
+		columns: { id: true },
 	});
 
 	if (databases.length === 0) {
@@ -41,9 +47,13 @@ export async function startBackupProcess(
 		return;
 	}
 
+	const databaseViewDir = syncOrganizationDatabaseView(
+		organizationId,
+		databases.map((database) => database.id),
+	);
 	const configContent = generateLitestreamConfig(
 		organizationId,
-		databases.map((d) => ({ id: d.id, region: d.region })),
+		databaseViewDir,
 	);
 	const configPath = getConfigPath(organizationId);
 
@@ -71,11 +81,7 @@ export async function startBackupProcess(
 		LITESTREAM_BINARY,
 		["replicate", "-config", configPath],
 		{
-			env: {
-				...process.env,
-				LITESTREAM_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID,
-				LITESTREAM_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY,
-			},
+			env: getLitestreamEnvironment(),
 			stdio: ["ignore", "pipe", "pipe"],
 		},
 	);
@@ -204,6 +210,8 @@ export async function stopBackupProcess(organizationId: string): Promise<void> {
 			processId: null,
 		})
 		.where(eq(tables.organizationBackup.organizationId, organizationId));
+
+	cleanupOrganizationDatabaseView(organizationId);
 
 	logger.info("Stopped backup process", { organizationId });
 }
