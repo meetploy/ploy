@@ -28,6 +28,17 @@ describe("Ploy Logger", () => {
 		delete process.env.GOOGLE_CLOUD_LOGGING_PROJECT_ID;
 		delete process.env.GOOGLE_CLOUD_LOGGING_RESOURCE_TYPE;
 		delete process.env.GOOGLE_CLOUD_PROJECT;
+		delete process.env.K_SERVICE;
+		delete process.env.K_REVISION;
+		delete process.env.K_CONFIGURATION;
+		delete process.env.GAE_SERVICE;
+		delete process.env.GAE_VERSION;
+		delete process.env.FUNCTION_TARGET;
+		delete process.env.FUNCTION_SIGNATURE_TYPE;
+		delete process.env.FUNCTION_NAME;
+		delete process.env.X_GOOGLE_FUNCTION_NAME;
+		delete process.env.CLOUD_RUN_JOB;
+		delete process.env.CLOUD_RUN_EXECUTION;
 
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -119,6 +130,7 @@ describe("Ploy Logger", () => {
 	it("should write structured entries to Google Cloud Logging when enabled", async () => {
 		process.env.GOOGLE_CLOUD_LOGGING_ENABLED = "true";
 		process.env.GOOGLE_CLOUD_PROJECT = "test-project";
+		process.env.K_SERVICE = "api";
 		process.env.GOOGLE_CLOUD_LOGGING_LABELS = JSON.stringify({
 			environment: "test",
 		});
@@ -162,6 +174,7 @@ describe("Ploy Logger", () => {
 	it("should reuse Google Cloud Logging transport for child loggers", async () => {
 		process.env.GOOGLE_CLOUD_LOGGING_ENABLED = "true";
 		process.env.GOOGLE_CLOUD_PROJECT = "test-project";
+		process.env.K_SERVICE = "worker";
 
 		const { createLogger } = await import("./index.js");
 		const logger = createLogger({
@@ -190,5 +203,21 @@ describe("Ploy Logger", () => {
 				msg: "Processed job",
 			}),
 		);
+	});
+
+	it("should keep using stdout outside Google Cloud runtimes", async () => {
+		process.env.GOOGLE_CLOUD_LOGGING_ENABLED = "true";
+		process.env.GOOGLE_CLOUD_PROJECT = "test-project";
+
+		const { createLogger } = await import("./index.js");
+		const logger = createLogger({
+			name: "api",
+			prettyPrint: false,
+		});
+
+		logger.info("Hello stdout");
+
+		expect(loggingConstructorMock).not.toHaveBeenCalled();
+		expect(logWriteMock).not.toHaveBeenCalled();
 	});
 });

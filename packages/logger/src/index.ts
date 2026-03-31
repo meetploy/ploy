@@ -51,6 +51,20 @@ const PinoLevelToSeverityLookup: Record<LogLevel, string> = {
 	fatal: "CRITICAL",
 };
 
+const GoogleCloudRuntimeEnvironmentVariables = [
+	"K_SERVICE",
+	"K_REVISION",
+	"K_CONFIGURATION",
+	"GAE_SERVICE",
+	"GAE_VERSION",
+	"FUNCTION_TARGET",
+	"FUNCTION_SIGNATURE_TYPE",
+	"FUNCTION_NAME",
+	"X_GOOGLE_FUNCTION_NAME",
+	"CLOUD_RUN_JOB",
+	"CLOUD_RUN_EXECUTION",
+] as const;
+
 function parseBooleanEnvValue(value?: string): boolean | undefined {
 	if (!value) {
 		return undefined;
@@ -93,6 +107,12 @@ function parseGoogleCloudLabels(
 	}
 }
 
+function isGoogleCloudRuntime(): boolean {
+	return GoogleCloudRuntimeEnvironmentVariables.some((variableName) =>
+		Boolean(process.env[variableName]),
+	);
+}
+
 function resolveGoogleCloudLoggingOptions(
 	name: string,
 	cloudLogging?: boolean | GoogleCloudLoggingOptions,
@@ -107,6 +127,10 @@ function resolveGoogleCloudLoggingOptions(
 		false;
 
 	if (!enabled) {
+		return undefined;
+	}
+
+	if (!isGoogleCloudRuntime()) {
 		return undefined;
 	}
 
