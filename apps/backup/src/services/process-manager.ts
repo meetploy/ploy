@@ -4,10 +4,6 @@ import { join } from "node:path";
 
 import { getLitestreamEnvironment } from "@/config/env.js";
 import { generateLitestreamConfig } from "@/config/generator.js";
-import {
-	cleanupOrganizationDatabaseView,
-	syncOrganizationDatabaseView,
-} from "@/services/database-view.js";
 
 import { BackupStatus, db, eq, sql, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -16,66 +12,124 @@ const CONFIG_DIR =
 	process.env.LITESTREAM_CONFIG_DIR ?? "/tmp/litestream-configs";
 const LITESTREAM_BINARY = process.env.LITESTREAM_BINARY ?? "litestream";
 
-const runningProcesses = new Map<string, ChildProcess>();
+let runningProcess: ChildProcess | null = null;
+let stopRequested = false;
 
-export function getConfigPath(organizationId: string): string {
-	return join(CONFIG_DIR, `${organizationId}.yml`);
+function getConfigPath(): string {
+	return join(CONFIG_DIR, "global.yml");
 }
 
-export function isProcessRunning(organizationId: string): boolean {
-	const proc = runningProcesses.get(organizationId);
-	return proc !== undefined && proc.exitCode === null;
-}
-
-export async function startBackupProcess(
-	organizationId: string,
-): Promise<void> {
-	if (isProcessRunning(organizationId)) {
-		logger.debug("Backup process already running", { organizationId });
-		return;
-	}
-
+async function listOrganizationIdsWithDatabases(): Promise<string[]> {
 	const databases = await db.query.database.findMany({
-		where: { organizationId },
-		columns: { id: true },
+		columns: { organizationId: true },
 	});
 
-	if (databases.length === 0) {
-		logger.info("No databases for organization, skipping backup", {
-			organizationId,
-		});
+	return Array.from(
+		new Set(databases.map((database) => database.organizationId)),
+	);
+}
+
+async function upsertBackupRows(
+	organizationIds: string[],
+	update: {
+		status: BackupStatus;
+		processId?: number | null;
+		lastHeartbeat?: Date;
+		lastError?: string | null;
+		lastErrorAt?: Date | null;
+		configVersion?: ReturnType<typeof sql>;
+	},
+): Promise<void> {
+	if (organizationIds.length === 0) {
 		return;
 	}
 
-	const databaseViewDir = syncOrganizationDatabaseView(
-		organizationId,
-		databases.map((database) => database.id),
-	);
-	const configContent = generateLitestreamConfig(
-		organizationId,
-		databaseViewDir,
-	);
-	const configPath = getConfigPath(organizationId);
+	await db
+		.insert(tables.organizationBackup)
+		.values(
+			organizationIds.map((organizationId) => ({
+				organizationId,
+				status: update.status,
+				processId: update.processId ?? null,
+				lastHeartbeat: update.lastHeartbeat,
+				lastError: update.lastError ?? null,
+				lastErrorAt: update.lastErrorAt ?? null,
+			})),
+		)
+		.onConflictDoUpdate({
+			target: tables.organizationBackup.organizationId,
+			set: {
+				status: update.status,
+				processId: update.processId ?? null,
+				lastHeartbeat: update.lastHeartbeat,
+				lastError: update.lastError ?? null,
+				lastErrorAt: update.lastErrorAt ?? null,
+				...(update.configVersion
+					? { configVersion: update.configVersion }
+					: {}),
+				updatedAt: new Date(),
+			},
+		});
+}
+
+async function markMissingOrganizationsInactive(
+	activeOrganizationIds: string[],
+): Promise<void> {
+	const activeSet = new Set(activeOrganizationIds);
+	const trackedRows = await db.query.organizationBackup.findMany({
+		columns: { organizationId: true },
+	});
+
+	for (const row of trackedRows) {
+		if (!activeSet.has(row.organizationId)) {
+			await db
+				.update(tables.organizationBackup)
+				.set({
+					status: BackupStatus.INACTIVE,
+					processId: null,
+					lastError: null,
+					lastErrorAt: null,
+				})
+				.where(
+					eq(tables.organizationBackup.organizationId, row.organizationId),
+				);
+		}
+	}
+}
+
+export function isProcessRunning(): boolean {
+	return runningProcess !== null && runningProcess.exitCode === null;
+}
+
+export async function startBackupProcess(): Promise<void> {
+	if (isProcessRunning()) {
+		logger.debug("Backup process already running");
+		return;
+	}
+
+	const organizationIds = await listOrganizationIdsWithDatabases();
+
+	if (organizationIds.length === 0) {
+		logger.info("No databases found, skipping backup startup");
+		return;
+	}
+
+	const configContent = generateLitestreamConfig();
+	const configPath = getConfigPath();
 
 	if (!existsSync(CONFIG_DIR)) {
 		mkdirSync(CONFIG_DIR, { recursive: true });
 	}
 
 	writeFileSync(configPath, configContent);
+	stopRequested = false;
 
-	await db
-		.insert(tables.organizationBackup)
-		.values({
-			organizationId,
-			status: BackupStatus.STARTING,
-		})
-		.onConflictDoUpdate({
-			target: tables.organizationBackup.organizationId,
-			set: {
-				status: BackupStatus.STARTING,
-				updatedAt: new Date(),
-			},
-		});
+	await upsertBackupRows(organizationIds, {
+		status: BackupStatus.STARTING,
+		lastError: null,
+		lastErrorAt: null,
+	});
+	await markMissingOrganizationsInactive(organizationIds);
 
 	const litestreamProcess = spawn(
 		LITESTREAM_BINARY,
@@ -88,7 +142,6 @@ export async function startBackupProcess(
 
 	litestreamProcess.stdout.on("data", (data: Buffer) => {
 		logger.debug("Litestream stdout", {
-			organizationId,
 			data: data.toString().trim(),
 		});
 	});
@@ -96,93 +149,96 @@ export async function startBackupProcess(
 	litestreamProcess.stderr.on("data", (data: Buffer) => {
 		const message = data.toString().trim();
 		if (message.includes("error") || message.includes("Error")) {
-			logger.warn("Litestream stderr", { organizationId, data: message });
+			logger.warn("Litestream stderr", { data: message });
 		} else {
-			logger.debug("Litestream stderr", { organizationId, data: message });
+			logger.debug("Litestream stderr", { data: message });
 		}
 	});
 
 	litestreamProcess.on("exit", (code) => {
 		void (async () => {
-			logger.info("Litestream process exited", { organizationId, code });
-			runningProcesses.delete(organizationId);
+			runningProcess = null;
+			const organizationIds = await listOrganizationIdsWithDatabases();
+			const shouldMarkInactive = stopRequested || code === 0;
+			const status = shouldMarkInactive
+				? BackupStatus.INACTIVE
+				: BackupStatus.ERROR;
+			const lastError = shouldMarkInactive
+				? null
+				: `Process exited with code ${String(code)}`;
+
+			logger.info("Litestream process exited", { code, status });
 
 			try {
-				await db
-					.update(tables.organizationBackup)
-					.set({
-						status: code === 0 ? BackupStatus.INACTIVE : BackupStatus.ERROR,
-						processId: null,
-						lastError:
-							code !== 0 ? `Process exited with code ${String(code)}` : null,
-						lastErrorAt: code !== 0 ? new Date() : undefined,
-					})
-					.where(eq(tables.organizationBackup.organizationId, organizationId));
+				await upsertBackupRows(organizationIds, {
+					status,
+					processId: null,
+					lastError,
+					lastErrorAt: lastError ? new Date() : null,
+				});
+				await markMissingOrganizationsInactive(organizationIds);
 			} catch (error) {
 				logger.error("Failed to update backup status on exit", {
-					organizationId,
 					error: error instanceof Error ? error.message : String(error),
 				});
 			}
+
+			stopRequested = false;
 		})();
 	});
 
 	litestreamProcess.on("error", (error) => {
 		void (async () => {
+			runningProcess = null;
+			const organizationIds = await listOrganizationIdsWithDatabases();
+
 			logger.error("Litestream process error", {
-				organizationId,
 				error: error.message,
 			});
-			runningProcesses.delete(organizationId);
 
 			try {
-				await db
-					.update(tables.organizationBackup)
-					.set({
-						status: BackupStatus.ERROR,
-						processId: null,
-						lastError: error.message,
-						lastErrorAt: new Date(),
-					})
-					.where(eq(tables.organizationBackup.organizationId, organizationId));
+				await upsertBackupRows(organizationIds, {
+					status: BackupStatus.ERROR,
+					processId: null,
+					lastError: error.message,
+					lastErrorAt: new Date(),
+				});
+				await markMissingOrganizationsInactive(organizationIds);
 			} catch (dbError) {
 				logger.error("Failed to update backup status on error", {
-					organizationId,
 					error: dbError instanceof Error ? dbError.message : String(dbError),
 				});
 			}
 		})();
 	});
 
-	runningProcesses.set(organizationId, litestreamProcess);
+	runningProcess = litestreamProcess;
 
-	await db
-		.update(tables.organizationBackup)
-		.set({
-			status: BackupStatus.ACTIVE,
-			processId: litestreamProcess.pid ?? null,
-			lastHeartbeat: new Date(),
-			configVersion: sql`config_version + 1`,
-		})
-		.where(eq(tables.organizationBackup.organizationId, organizationId));
+	await upsertBackupRows(organizationIds, {
+		status: BackupStatus.ACTIVE,
+		processId: litestreamProcess.pid ?? null,
+		lastHeartbeat: new Date(),
+		lastError: null,
+		lastErrorAt: null,
+		configVersion: sql`config_version + 1`,
+	});
 
 	logger.info("Started litestream backup process", {
-		organizationId,
 		pid: litestreamProcess.pid,
-		databaseCount: databases.length,
+		organizationCount: organizationIds.length,
 	});
 }
 
-export async function stopBackupProcess(organizationId: string): Promise<void> {
-	const proc = runningProcesses.get(organizationId);
+export async function stopBackupProcess(): Promise<void> {
+	const proc = runningProcess;
+	const organizationIds = await listOrganizationIdsWithDatabases();
 
 	if (proc && proc.exitCode === null) {
-		await db
-			.update(tables.organizationBackup)
-			.set({
-				status: BackupStatus.STOPPING,
-			})
-			.where(eq(tables.organizationBackup.organizationId, organizationId));
+		stopRequested = true;
+		await upsertBackupRows(organizationIds, {
+			status: BackupStatus.STOPPING,
+			processId: proc.pid ?? null,
+		});
 
 		proc.kill("SIGTERM");
 
@@ -200,54 +256,43 @@ export async function stopBackupProcess(organizationId: string): Promise<void> {
 			});
 		});
 
-		runningProcesses.delete(organizationId);
+		runningProcess = null;
 	}
 
-	await db
-		.update(tables.organizationBackup)
-		.set({
-			status: BackupStatus.INACTIVE,
-			processId: null,
-		})
-		.where(eq(tables.organizationBackup.organizationId, organizationId));
+	await upsertBackupRows(organizationIds, {
+		status: BackupStatus.INACTIVE,
+		processId: null,
+		lastError: null,
+		lastErrorAt: null,
+	});
+	await markMissingOrganizationsInactive(organizationIds);
+	stopRequested = false;
 
-	cleanupOrganizationDatabaseView(organizationId);
-
-	logger.info("Stopped backup process", { organizationId });
+	logger.info("Stopped backup process");
 }
 
-export async function restartBackupProcess(
-	organizationId: string,
-): Promise<void> {
-	await stopBackupProcess(organizationId);
-	await startBackupProcess(organizationId);
+export async function restartBackupProcess(): Promise<void> {
+	await stopBackupProcess();
+	await startBackupProcess();
 }
 
-export async function updateHeartbeat(organizationId: string): Promise<void> {
-	if (!isProcessRunning(organizationId)) {
+export async function updateHeartbeat(): Promise<void> {
+	if (!isProcessRunning()) {
 		return;
 	}
 
-	await db
-		.update(tables.organizationBackup)
-		.set({
-			lastHeartbeat: new Date(),
-		})
-		.where(eq(tables.organizationBackup.organizationId, organizationId));
+	const organizationIds = await listOrganizationIdsWithDatabases();
+	await upsertBackupRows(organizationIds, {
+		status: BackupStatus.ACTIVE,
+		processId: runningProcess?.pid ?? null,
+		lastHeartbeat: new Date(),
+	});
+	await markMissingOrganizationsInactive(organizationIds);
 }
 
 export async function stopAllProcesses(): Promise<void> {
-	const stopPromises: Promise<void>[] = [];
-
-	for (const [orgId] of runningProcesses) {
-		logger.info("Stopping backup process", { organizationId: orgId });
-		stopPromises.push(stopBackupProcess(orgId));
+	if (runningProcess) {
+		logger.info("Stopping backup process");
+		await stopBackupProcess();
 	}
-
-	await Promise.all(stopPromises);
-	runningProcesses.clear();
-}
-
-export function getRunningProcessIds(): string[] {
-	return Array.from(runningProcesses.keys());
 }

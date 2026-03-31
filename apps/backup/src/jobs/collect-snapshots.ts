@@ -1,78 +1,65 @@
 import { listLtxFiles } from "@/services/restore.js";
 
-import { BackupStatus, db, tables } from "@meetploy/db";
+import { db, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 export async function collectSnapshotsJob(): Promise<void> {
-	const activeBackups = await db.query.organizationBackup.findMany({
-		where: {
-			status: BackupStatus.ACTIVE,
-		},
-		with: {
-			organization: {
-				with: {
-					databases: true,
-				},
-			},
-		},
+	const databases = await db.query.database.findMany({
+		columns: { id: true, organizationId: true },
 	});
 
-	for (const backup of activeBackups) {
-		const databases = backup.organization?.databases ?? [];
+	for (const database of databases) {
+		try {
+			const ltxFiles: Array<{
+				minTxId: number;
+				maxTxId: number;
+				size: number;
+				created: Date;
+			}> = listLtxFiles(database.id);
 
-		for (const database of databases) {
-			try {
-				const ltxFiles: Array<{
-					minTxId: number;
-					maxTxId: number;
-					size: number;
-					created: Date;
-				}> = listLtxFiles(backup.organizationId, database.id);
+			if (ltxFiles.length === 0) {
+				continue;
+			}
 
-				if (ltxFiles.length === 0) {
-					continue;
-				}
+			const existingSnapshots = await db.query.databaseBackupSnapshot.findMany({
+				where: { databaseId: database.id },
+				columns: { generation: true, walIndex: true },
+			});
 
-				const existingSnapshots =
-					await db.query.databaseBackupSnapshot.findMany({
-						where: { databaseId: database.id },
-						columns: { generation: true, walIndex: true },
-					});
+			const existingSet = new Set(
+				existingSnapshots.map((snapshot) => {
+					return `${snapshot.generation}:${String(snapshot.walIndex)}`;
+				}),
+			);
 
-				// Use minTxId:maxTxId as unique identifier (stored as generation:walIndex)
-				const existingSet = new Set(
-					existingSnapshots.map((s) => `${s.generation}:${String(s.walIndex)}`),
+			const newSnapshots = ltxFiles.filter((snapshot) => {
+				return !existingSet.has(
+					`${String(snapshot.minTxId)}:${String(snapshot.maxTxId)}`,
 				);
+			});
 
-				const newSnapshots = ltxFiles.filter(
-					(s) => !existingSet.has(`${String(s.minTxId)}:${String(s.maxTxId)}`),
-				);
-
-				if (newSnapshots.length > 0) {
-					await db.insert(tables.databaseBackupSnapshot).values(
-						newSnapshots.map((s) => ({
-							databaseId: database.id,
-							// Store minTxId as generation and maxTxId as walIndex
-							// This repurposes the v0.3.x schema for v0.5.x LTX format
-							generation: String(s.minTxId),
-							walIndex: s.maxTxId,
-							sizeBytes: s.size,
-							createdAt: s.created,
-						})),
-					);
-
-					logger.debug("Collected new LTX snapshots", {
+			if (newSnapshots.length > 0) {
+				await db.insert(tables.databaseBackupSnapshot).values(
+					newSnapshots.map((snapshot) => ({
 						databaseId: database.id,
-						count: newSnapshots.length,
-					});
-				}
-			} catch (error) {
-				logger.error("Failed to collect snapshots for database", {
+						generation: String(snapshot.minTxId),
+						walIndex: snapshot.maxTxId,
+						sizeBytes: snapshot.size,
+						createdAt: snapshot.created,
+					})),
+				);
+
+				logger.debug("Collected new LTX snapshots", {
 					databaseId: database.id,
-					organizationId: backup.organizationId,
-					error: error instanceof Error ? error.message : String(error),
+					count: newSnapshots.length,
 				});
 			}
+		} catch (error) {
+			logger.error("Failed to collect snapshots for database", {
+				databaseId: database.id,
+				organizationId: database.organizationId,
+				error: error instanceof Error ? error.message : String(error),
+			});
 		}
 	}
 }

@@ -139,7 +139,6 @@ export function DatabasePageClient({
 								orgId={orgId}
 								databaseId={currentBinding.databaseId}
 								databaseName={currentBinding.databaseName}
-								organizationPlan={organizationPlan}
 							/>
 						)}
 					</TabsContent>

@@ -355,7 +355,6 @@ export default function OrganizationDatabases() {
 									orgId={selectedOrganization.id}
 									databaseId={selectedDatabaseId}
 									databaseName={currentDatabase.name}
-									organizationPlan={selectedOrganization.plan ?? "free"}
 								/>
 							)}
 						</TabsContent>

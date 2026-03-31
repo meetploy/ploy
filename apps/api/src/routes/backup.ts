@@ -2,13 +2,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import {
-	BackupStatus,
-	db,
-	OrganizationPlan,
-	RestoreStatus,
-	tables,
-} from "@meetploy/db";
+import { BackupStatus, db, RestoreStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { ServerTypes } from "@/vars.js";
@@ -18,7 +12,7 @@ const backupRoutes = new OpenAPIHono<ServerTypes>();
 async function verifyOrgAccess(
 	userId: string,
 	orgId: string,
-): Promise<{ organizationId: string; plan: string }> {
+): Promise<{ organizationId: string }> {
 	const userOrg = await db.query.userOrganization.findFirst({
 		where: {
 			userId,
@@ -35,7 +29,6 @@ async function verifyOrgAccess(
 
 	return {
 		organizationId: userOrg.organization.id,
-		plan: userOrg.organization.plan,
 	};
 }
 
@@ -43,8 +36,8 @@ async function verifyDatabaseAccess(
 	userId: string,
 	orgId: string,
 	databaseId: string,
-): Promise<{ databaseId: string; organizationId: string; plan: string }> {
-	const { organizationId, plan } = await verifyOrgAccess(userId, orgId);
+): Promise<{ databaseId: string; organizationId: string }> {
+	const { organizationId } = await verifyOrgAccess(userId, orgId);
 
 	const database = await db.query.database.findFirst({
 		where: {
@@ -57,7 +50,7 @@ async function verifyDatabaseAccess(
 		throw new HTTPException(404, { message: "Database not found" });
 	}
 
-	return { databaseId: database.id, organizationId, plan };
+	return { databaseId: database.id, organizationId };
 }
 
 const getBackupStatusRoute = createRoute({
@@ -97,9 +90,7 @@ backupRoutes.openapi(getBackupStatusRoute, async (c) => {
 	}
 
 	const { orgId } = c.req.param();
-	const { plan } = await verifyOrgAccess(user.id, orgId);
-
-	const isPro = plan === OrganizationPlan.PRO;
+	await verifyOrgAccess(user.id, orgId);
 
 	const backup = await db.query.organizationBackup.findFirst({
 		where: { organizationId: orgId },
@@ -111,7 +102,7 @@ backupRoutes.openapi(getBackupStatusRoute, async (c) => {
 	});
 
 	return c.json({
-		enabled: isPro,
+		enabled: true,
 		status: backup?.status ?? BackupStatus.INACTIVE,
 		lastHeartbeat: backup?.lastHeartbeat?.toISOString() ?? null,
 		lastError: backup?.lastError ?? null,
@@ -237,11 +228,7 @@ backupRoutes.openapi(requestRestoreRoute, async (c) => {
 	const { orgId, databaseId } = c.req.param();
 	const { snapshotId, targetTimestamp } = c.req.valid("json");
 
-	const { plan } = await verifyDatabaseAccess(user.id, orgId, databaseId);
-
-	if (plan !== OrganizationPlan.PRO) {
-		throw new HTTPException(403, { message: "Pro plan required for restore" });
-	}
+	await verifyDatabaseAccess(user.id, orgId, databaseId);
 
 	const pendingRestore = await db.query.databaseRestore.findFirst({
 		where: {

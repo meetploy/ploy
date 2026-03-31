@@ -4,19 +4,21 @@ import { buildReplicaUrl } from "./env.js";
 
 import type { LitestreamConfig } from "./types.js";
 
-export function generateLitestreamConfig(
-	organizationId: string,
-	databaseViewDir: string,
-): string {
+const DB_STORAGE_DIR = process.env.DB_STORAGE_DIR;
+if (!DB_STORAGE_DIR) {
+	throw new Error("DB_STORAGE_DIR environment variable is required");
+}
+
+export function generateLitestreamConfig(): string {
 	const config: LitestreamConfig = {
 		dbs: [
 			{
-				dir: databaseViewDir,
+				dir: `${DB_STORAGE_DIR}/databases`,
 				pattern: "default.db",
 				recursive: true,
 				watch: true,
 				replica: {
-					url: buildReplicaUrl(`backups/${organizationId}`),
+					url: buildReplicaUrl("backups"),
 					"sync-interval": "10s",
 					"snapshot-interval": "1h",
 					retention: "168h",
@@ -29,9 +31,6 @@ export function generateLitestreamConfig(
 	return stringify(config);
 }
 
-export function getBackupPath(
-	organizationId: string,
-	databaseId: string,
-): string {
-	return buildReplicaUrl(`backups/${organizationId}/${databaseId}/default.db`);
+export function getBackupPath(databaseId: string): string {
+	return buildReplicaUrl(`backups/${databaseId}/default.db`);
 }

@@ -1,7 +1,6 @@
 "use client";
 
 import { AlertCircle, CheckCircle, RefreshCw, Shield } from "lucide-react";
-import Link from "next/link";
 
 import { useApi } from "@/lib/fetch-client";
 
@@ -15,7 +14,6 @@ import {
 
 interface BackupStatusProps {
 	orgId: string;
-	organizationPlan: string;
 }
 
 const statusConfig = {
@@ -51,9 +49,8 @@ const statusConfig = {
 	},
 };
 
-export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
+export function BackupStatus({ orgId }: BackupStatusProps) {
 	const api = useApi();
-	const isPro = organizationPlan === "pro";
 
 	const { data, isLoading, refetch, isFetching } = api.useQuery(
 		"get",
@@ -61,36 +58,7 @@ export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 		{
 			params: { path: { orgId } },
 		},
-		{
-			enabled: isPro,
-		},
 	);
-
-	if (!isPro) {
-		return (
-			<GlassContainer rounded="2xl" shadow="lg" className="p-6">
-				<div className="flex items-start gap-4">
-					<div className="p-3 rounded-xl bg-blue-500/10 dark:bg-blue-500/20 text-blue-600 dark:text-blue-400">
-						<Shield className="w-6 h-6" />
-					</div>
-					<div className="flex-1">
-						<h2 className="text-lg font-semibold dark:text-white text-gray-900 mb-1">
-							Database Backups
-						</h2>
-						<p className="text-sm dark:text-gray-400 text-gray-500 mb-4">
-							Automatic backups require a Pro plan. Upgrade to enable continuous
-							SQLite backups with point-in-time recovery.
-						</p>
-						<Button variant="outline" asChild>
-							<Link href={`/dashboard/${orgId}/settings/billing`}>
-								Upgrade to Pro
-							</Link>
-						</Button>
-					</div>
-				</div>
-			</GlassContainer>
-		);
-	}
 
 	if (isLoading) {
 		return (

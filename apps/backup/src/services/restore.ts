@@ -45,14 +45,14 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 			})
 			.where(eq(tables.databaseRestore.id, restoreId));
 
-		await stopBackupProcess(organizationId);
+		await stopBackupProcess();
 
 		const dbPath = getDatabasePath(databaseId);
 		const backupDbPath = `${dbPath}.backup`;
 		const restoreTempPath = `${dbPath}.restore`;
 		const walPath = `${dbPath}-wal`;
 		const shmPath = `${dbPath}-shm`;
-		const backupPath = getBackupPath(organizationId, databaseId);
+		const backupPath = getBackupPath(databaseId);
 
 		// Backup existing database and WAL files
 		if (existsSync(dbPath)) {
@@ -187,7 +187,7 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 			throw restoreError;
 		}
 
-		await restartBackupProcess(organizationId);
+		await restartBackupProcess();
 	} catch (error) {
 		const errorMessage = error instanceof Error ? error.message : String(error);
 
@@ -206,7 +206,7 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 			.where(eq(tables.databaseRestore.id, restoreId));
 
 		try {
-			await restartBackupProcess(organizationId);
+			await restartBackupProcess();
 		} catch (restartError) {
 			logger.error("Failed to restart backup after failed restore", {
 				organizationId,
@@ -225,16 +225,13 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
  * List LTX files (backup segments) for a database using litestream v0.5.x ltx command.
  * Returns transaction ranges with their sizes and creation times.
  */
-export function listLtxFiles(
-	organizationId: string,
-	databaseId: string,
-): Array<{
+export function listLtxFiles(databaseId: string): Array<{
 	minTxId: number;
 	maxTxId: number;
 	size: number;
 	created: Date;
 }> {
-	const backupPath = getBackupPath(organizationId, databaseId);
+	const backupPath = getBackupPath(databaseId);
 
 	try {
 		const output = execSync(`${LITESTREAM_BINARY} ltx "${backupPath}"`, {
@@ -260,7 +257,6 @@ export function listLtxFiles(
 			.filter((item): item is NonNullable<typeof item> => item !== null);
 	} catch (error) {
 		logger.error("Failed to list LTX files", {
-			organizationId,
 			databaseId,
 			error: error instanceof Error ? error.message : String(error),
 		});
