@@ -151,7 +151,7 @@ With a plain worker:
 
 ```typescript title="src/index.ts"
 export default {
-	async fetch(request: Request, env: PloyEnv): Promise<Response> {
+	async fetch(request, env) {
 		const result = await env.DB.prepare("SELECT * FROM users").all();
 		return Response.json(result.results);
 	},

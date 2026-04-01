@@ -27,7 +27,7 @@ function createTestIdentity() {
 }
 
 export default {
-	async fetch(request: Request, env: PloyEnv): Promise<Response> {
+	async fetch(request, env) {
 		const url = new URL(request.url);
 
 		if (url.pathname === "/api/hello") {

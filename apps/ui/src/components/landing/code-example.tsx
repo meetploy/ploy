@@ -40,7 +40,7 @@ export default function Home() {
 		language: "typescript",
 		code: `// index.ts - Cloudflare Workers syntax
 export default {
-  async fetch(request: Request) {
+  async fetch(request) {
     return new Response("Hello from Ploy!");
   }
 }`,
