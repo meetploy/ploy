@@ -38,12 +38,12 @@ async function claimPendingQueueMessages(): Promise<ClaimedQueueMessage[]> {
 			)
 			UPDATE ${tables.queueMessage}
 			SET
-				${sql.raw(`"status"`)} = ${MessageStatus.PROCESSING},
-				${sql.raw(`"attempt"`)} = ${tables.queueMessage.attempt} + 1,
-				${sql.raw(`"visible_at"`)} = NOW() + MAKE_INTERVAL(
+				status = ${MessageStatus.PROCESSING},
+				attempt = ${tables.queueMessage.attempt} + 1,
+				visible_at = NOW() + MAKE_INTERVAL(
 					secs => COALESCE(${tables.queue.visibilityTimeoutSeconds}, 30)
 				),
-				${sql.raw(`"updated_at"`)} = NOW()
+				updated_at = NOW()
 			FROM claimed, ${tables.queue}
 			WHERE ${tables.queueMessage.id} = claimed.id
 				AND ${tables.queue.id} = ${tables.queueMessage.queueId}
