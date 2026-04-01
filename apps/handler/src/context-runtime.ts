@@ -4,10 +4,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
 const NEXT_REQUEST_CONTEXT_SYMBOL = Symbol.for("@next/request-context");
 const ployContextALS = new AsyncLocalStorage();
-const existingRequestContextDescriptor = Object.getOwnPropertyDescriptor(
-	globalThis,
-	NEXT_REQUEST_CONTEXT_SYMBOL,
-);
 
 function getBoundWaitUntil() {
 	const executionContext = ployContextALS.getStore()?.ctx;
@@ -27,6 +23,31 @@ function getMergedRequestContext(originalGet) {
 		: existingContext;
 }
 
+function wrapRequestContext(requestContext) {
+	if (
+		!requestContext ||
+		typeof requestContext !== "object" ||
+		typeof requestContext.get !== "function"
+	) {
+		return requestContext;
+	}
+
+	const originalGet = requestContext.get.bind(requestContext);
+	const getRequestContext = function getRequestContext() {
+		return getMergedRequestContext(originalGet);
+	};
+
+	if (!Object.isFrozen(requestContext)) {
+		requestContext.get = getRequestContext;
+		return requestContext;
+	}
+
+	return {
+		...requestContext,
+		get: getRequestContext,
+	};
+}
+
 // Expose via global symbol for cross-module access (used by @meetploy/nextjs)
 Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
 	get() {
@@ -37,33 +58,21 @@ Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
 
 const existingRequestContext = globalThis[NEXT_REQUEST_CONTEXT_SYMBOL];
 
-if (
-	existingRequestContext &&
-	typeof existingRequestContext === "object" &&
-	typeof existingRequestContext.get === "function"
-) {
-	const originalGet = existingRequestContext.get.bind(existingRequestContext);
-	const getRequestContext = function getRequestContext() {
-		return getMergedRequestContext(originalGet);
-	};
-
-	if (!Object.isFrozen(existingRequestContext)) {
-		existingRequestContext.get = getRequestContext;
-	} else if (existingRequestContextDescriptor?.configurable) {
-		Object.defineProperty(globalThis, NEXT_REQUEST_CONTEXT_SYMBOL, {
-			value: {
-				...existingRequestContext,
-				get: getRequestContext,
-			},
-			configurable: true,
-		});
-	}
-} else if (!(NEXT_REQUEST_CONTEXT_SYMBOL in globalThis)) {
+if (existingRequestContext) {
 	Object.defineProperty(globalThis, NEXT_REQUEST_CONTEXT_SYMBOL, {
-		value: {
-			get() {
-				return getMergedRequestContext();
-			},
+		value: wrapRequestContext(existingRequestContext),
+		configurable: true,
+		writable: true,
+	});
+} else if (!(NEXT_REQUEST_CONTEXT_SYMBOL in globalThis)) {
+	let requestContextValue;
+
+	Object.defineProperty(globalThis, NEXT_REQUEST_CONTEXT_SYMBOL, {
+		get() {
+			return requestContextValue;
+		},
+		set(value) {
+			requestContextValue = wrapRequestContext(value);
 		},
 		configurable: true,
 	});

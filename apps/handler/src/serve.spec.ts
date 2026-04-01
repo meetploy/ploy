@@ -101,23 +101,39 @@ afterEach(() => {
 });
 
 describe("PLOY_CONTEXT_RUNTIME_CODE", () => {
-	it("exposes Next.js request context backed by workerd waitUntil", () => {
+	it("lets Next.js initialize request context later and binds waitUntil", () => {
 		const { runWithPloyContext, globalThis: runtimeGlobal } =
 			loadPloyContextRuntime();
 		const waitUntil = vi.fn();
+		const requestContext = {
+			marker: "next",
+			storage: { ready: true },
+			get: () => ({ existing: true }),
+		};
+
+		expect(runtimeGlobal[nextRequestContextSymbol]).toBeUndefined();
+		runtimeGlobal[nextRequestContextSymbol] = requestContext;
 
 		runWithPloyContext({ ctx: { waitUntil } }, () => {
-			const requestContext = runtimeGlobal[nextRequestContextSymbol] as
+			const nextRequestContext = runtimeGlobal[nextRequestContextSymbol] as
 				| {
+						marker?: string;
+						storage?: { ready: boolean };
 						get: () => {
+							existing?: boolean;
 							waitUntil?: (promise: Promise<unknown>) => void;
 						};
 				  }
 				| undefined;
 
-			expect(requestContext).toBeDefined();
+			expect(nextRequestContext).toBe(requestContext);
+			expect(nextRequestContext?.marker).toBe("next");
+			expect(nextRequestContext?.storage).toEqual({ ready: true });
+
 			const promise = Promise.resolve();
-			requestContext?.get().waitUntil?.(promise);
+			const context = nextRequestContext?.get();
+			expect(context?.existing).toBe(true);
+			context?.waitUntil?.(promise);
 			expect(waitUntil).toHaveBeenCalledWith(promise);
 		});
 	});
