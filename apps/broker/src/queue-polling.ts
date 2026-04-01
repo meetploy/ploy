@@ -1,18 +1,69 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import { db, MessageStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
 const QUEUE_POLL_INTERVAL = Number(process.env.QUEUE_POLL_INTERVAL) || 1000;
+const QUEUE_POLL_BATCH_SIZE = Math.max(
+	1,
+	Number(process.env.QUEUE_POLL_BATCH_SIZE) || 100,
+);
 
 let isShuttingDown = false;
 
-async function processQueueMessage(
-	message: typeof tables.queueMessage.$inferSelect & {
-		queue: typeof tables.queue.$inferSelect | null;
-	},
-): Promise<void> {
+interface ClaimedQueueMessage {
+	id: string;
+	createdAt: Date;
+	attempt: number;
+	payload: unknown;
+	deploymentHost: string | null;
+	queueId: string;
+	queueName: string;
+	maxAttempts: number;
+	visibilityTimeoutSeconds: number;
+}
+
+async function claimPendingQueueMessages(): Promise<ClaimedQueueMessage[]> {
+	return await db.transaction(async (tx) => {
+		const result = await tx.execute(sql`
+			WITH claimed AS (
+				SELECT ${tables.queueMessage.id} AS id
+				FROM ${tables.queueMessage}
+				WHERE ${tables.queueMessage.status} = ${MessageStatus.PENDING}
+					AND ${tables.queueMessage.visibleAt} <= NOW()
+				ORDER BY ${tables.queueMessage.visibleAt}
+				FOR UPDATE SKIP LOCKED
+				LIMIT ${QUEUE_POLL_BATCH_SIZE}
+			)
+			UPDATE ${tables.queueMessage}
+			SET
+				${tables.queueMessage.status} = ${MessageStatus.PROCESSING},
+				${tables.queueMessage.attempt} = ${tables.queueMessage.attempt} + 1,
+				${tables.queueMessage.visibleAt} = NOW() + MAKE_INTERVAL(
+					secs => COALESCE(${tables.queue.visibilityTimeoutSeconds}, 30)
+				),
+				${tables.queueMessage.updatedAt} = NOW()
+			FROM claimed, ${tables.queue}
+			WHERE ${tables.queueMessage.id} = claimed.id
+				AND ${tables.queue.id} = ${tables.queueMessage.queueId}
+			RETURNING
+				${tables.queueMessage.id} AS "id",
+				${tables.queueMessage.createdAt} AS "createdAt",
+				${tables.queueMessage.attempt} AS "attempt",
+				${tables.queueMessage.payload} AS "payload",
+				${tables.queueMessage.deploymentHost} AS "deploymentHost",
+				${tables.queueMessage.queueId} AS "queueId",
+				${tables.queue.name} AS "queueName",
+				${tables.queue.maxAttempts} AS "maxAttempts",
+				${tables.queue.visibilityTimeoutSeconds} AS "visibilityTimeoutSeconds"
+		`);
+
+		return result.rows as unknown as ClaimedQueueMessage[];
+	});
+}
+
+async function processQueueMessage(message: ClaimedQueueMessage): Promise<void> {
 	if (!message.deploymentHost) {
 		logger.warn("Queue message missing deploymentHost, skipping", {
 			messageId: message.id,
@@ -29,33 +80,21 @@ async function processQueueMessage(
 		return;
 	}
 
-	const maxAttempts = message.queue?.maxAttempts ?? 3;
+	const maxAttempts = message.maxAttempts;
 
 	try {
-		// Mark as processing by incrementing attempt and setting visibility in future
-		const newAttempt = message.attempt + 1;
-		const visibilityTimeout = 30000; // 30 seconds
-		await db
-			.update(tables.queueMessage)
-			.set({
-				status: MessageStatus.PROCESSING,
-				attempt: newAttempt,
-				visibleAt: new Date(Date.now() + visibilityTimeout),
-			})
-			.where(eq(tables.queueMessage.id, message.id));
-
 		// Call the handler to deliver the message
 		const response = await fetch(`${HANDLER_URL}/_ploy/queue/message`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 				"X-Ploy-Queue-Message": message.id,
-				"X-Ploy-Queue-Name": message.queue?.name || "",
+				"X-Ploy-Queue-Name": message.queueName,
 				"X-Ploy-Host": message.deploymentHost,
 			},
 			body: JSON.stringify({
 				payload: message.payload,
-				attempt: newAttempt,
+				attempt: message.attempt,
 				timestamp: message.createdAt.toISOString(),
 			}),
 		});
@@ -81,7 +120,7 @@ async function processQueueMessage(
 
 		logger.info("Queue message processed", {
 			messageId: message.id,
-			queueName: message.queue?.name,
+			queueName: message.queueName,
 		});
 	} catch (error) {
 		const errorMessage = error instanceof Error ? error.message : String(error);
@@ -91,7 +130,7 @@ async function processQueueMessage(
 		});
 
 		// Check if we should retry or dead-letter
-		const currentAttempt = message.attempt + 1;
+		const currentAttempt = message.attempt;
 		if (currentAttempt >= maxAttempts) {
 			// Max attempts reached - dead letter
 			await db
@@ -124,18 +163,7 @@ async function pollQueueMessages(): Promise<void> {
 	}
 
 	try {
-		// Find pending queue messages that are visible
-		const pendingMessages = await db.query.queueMessage.findMany({
-			where: {
-				status: MessageStatus.PENDING,
-				visibleAt: { lte: new Date() },
-			},
-			with: {
-				queue: true,
-			},
-			limit: 10,
-			orderBy: (t, { asc }) => asc(t.visibleAt),
-		});
+		const pendingMessages = await claimPendingQueueMessages();
 
 		for (const message of pendingMessages) {
 			// Don't start new messages during shutdown
@@ -162,6 +190,7 @@ export function startQueuePolling(): () => Promise<void> {
 	const intervalId = setInterval(pollQueueMessages, QUEUE_POLL_INTERVAL);
 	logger.info("Queue message polling started", {
 		intervalMs: QUEUE_POLL_INTERVAL,
+		batchSize: QUEUE_POLL_BATCH_SIZE,
 	});
 
 	// Return cleanup function for graceful shutdown
