@@ -14,7 +14,7 @@ let isShuttingDown = false;
 
 interface ClaimedQueueMessage {
 	id: string;
-	createdAt: Date;
+	createdAt: Date | string;
 	attempt: number;
 	payload: unknown;
 	deploymentHost: string | null;
@@ -38,12 +38,12 @@ async function claimPendingQueueMessages(): Promise<ClaimedQueueMessage[]> {
 			)
 			UPDATE ${tables.queueMessage}
 			SET
-				${tables.queueMessage.status} = ${MessageStatus.PROCESSING},
-				${tables.queueMessage.attempt} = ${tables.queueMessage.attempt} + 1,
-				${tables.queueMessage.visibleAt} = NOW() + MAKE_INTERVAL(
+				${sql.raw(`"status"`)} = ${MessageStatus.PROCESSING},
+				${sql.raw(`"attempt"`)} = ${tables.queueMessage.attempt} + 1,
+				${sql.raw(`"visible_at"`)} = NOW() + MAKE_INTERVAL(
 					secs => COALESCE(${tables.queue.visibilityTimeoutSeconds}, 30)
 				),
-				${tables.queueMessage.updatedAt} = NOW()
+				${sql.raw(`"updated_at"`)} = NOW()
 			FROM claimed, ${tables.queue}
 			WHERE ${tables.queueMessage.id} = claimed.id
 				AND ${tables.queue.id} = ${tables.queueMessage.queueId}
@@ -63,7 +63,14 @@ async function claimPendingQueueMessages(): Promise<ClaimedQueueMessage[]> {
 	});
 }
 
-async function processQueueMessage(message: ClaimedQueueMessage): Promise<void> {
+async function processQueueMessage(
+	message: ClaimedQueueMessage,
+): Promise<void> {
+	const createdAt =
+		message.createdAt instanceof Date
+			? message.createdAt
+			: new Date(message.createdAt);
+
 	if (!message.deploymentHost) {
 		logger.warn("Queue message missing deploymentHost, skipping", {
 			messageId: message.id,
@@ -95,7 +102,7 @@ async function processQueueMessage(message: ClaimedQueueMessage): Promise<void> 
 			body: JSON.stringify({
 				payload: message.payload,
 				attempt: message.attempt,
-				timestamp: message.createdAt.toISOString(),
+				timestamp: createdAt.toISOString(),
 			}),
 		});
 

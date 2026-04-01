@@ -12,6 +12,29 @@ import {
 	teardownE2EServices,
 } from "../../vitest/setup/e2e-utils.js";
 
+async function waitForQueueMessageProcessing(
+	messageId: string,
+	timeoutMs = 30000,
+): Promise<typeof db.query.queueMessage.$inferSelect | null> {
+	const startTime = Date.now();
+
+	while (Date.now() - startTime < timeoutMs) {
+		const message = await db.query.queueMessage.findFirst({
+			where: { id: messageId },
+		});
+
+		if (message?.status === "acknowledged") {
+			return message;
+		}
+
+		await new Promise((resolve) => {
+			setTimeout(resolve, 500);
+		});
+	}
+
+	return null;
+}
+
 describe("queue-simple build", () => {
 	const ctx = createE2EContext({
 		testSuiteName: "queue-simple",
@@ -91,6 +114,20 @@ describe("queue-simple build", () => {
 			timestamp: expect.any(Number),
 		});
 	}, 30000);
+
+	test("processes queued messages through the broker and acknowledges them", async () => {
+		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/send`);
+
+		expect(response.status).toBe(200);
+		const data = (await response.json()) as { messageId: string };
+		expect(data.messageId).toBeDefined();
+
+		const message = await waitForQueueMessageProcessing(data.messageId);
+
+		expect(message).not.toBeNull();
+		expect(message?.status).toBe("acknowledged");
+		expect(message?.acknowledgedAt).toBeTruthy();
+	}, 45000);
 
 	test("sends delayed message to queue via /send-delayed endpoint", async () => {
 		const beforeSend = new Date();
