@@ -1,4 +1,5 @@
 import { resolveDeployment } from "@/api.js";
+import { PLOY_CONTEXT_RUNTIME_CODE } from "@/context-runtime.js";
 import { formatError } from "@/error.js";
 import { handleImageProxy } from "@/image-proxy.js";
 import {
@@ -614,35 +615,6 @@ export function initializeTimer(timerId, timerName, organizationId, serviceUrl) 
 }`;
 
 // Ploy context runtime code - provides AsyncLocalStorage-based context for Next.js apps
-// This enables getPloyContext() to work from any Server Component or API route
-const PLOY_CONTEXT_RUNTIME_CODE = `
-import { AsyncLocalStorage } from "node:async_hooks";
-
-const PLOY_CONTEXT_SYMBOL = Symbol.for("__ploy-context__");
-const ployContextALS = new AsyncLocalStorage();
-
-// Expose via global symbol for cross-module access (used by @meetploy/nextjs)
-Object.defineProperty(globalThis, PLOY_CONTEXT_SYMBOL, {
-	get() {
-		return ployContextALS.getStore();
-	},
-	configurable: true,
-});
-
-export function runWithPloyContext(context, handler) {
-	return ployContextALS.run(context, handler);
-}
-
-export function getPloyWorkflowLogContext() {
-	return ployContextALS.getStore()?.workflowLogContext ?? null;
-}
-
-export function runWithWorkflowLogContext(workflowLogContext, handler) {
-	const currentContext = ployContextALS.getStore() ?? {};
-	return ployContextALS.run({ ...currentContext, workflowLogContext }, handler);
-}
-`;
-
 const AI_RUNTIME_CODE = `
 function __ployCreateAiErrorMessage(_status, bodyText, fallback) {
 	if (!bodyText) {

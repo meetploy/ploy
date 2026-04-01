@@ -49,7 +49,7 @@ export default {
 	},
 
 	// Handle incoming messages
-	async message(event: QueueMessageEvent) {
+	async message(event) {
 		console.log("Processing:", event.payload);
 	},
 } satisfies Ploy;
@@ -87,7 +87,7 @@ const { messageIds } = await env.TASKS.sendBatch([
 The `message` handler receives a `QueueMessageEvent`:
 
 ```typescript
-async message(event: QueueMessageEvent) {
+async message(event) {
   console.log({
     id: event.id,
     queue: event.queueName,

@@ -74,11 +74,7 @@ Create a `ploy.ts` file in your app directory to handle incoming messages:
 
 ```typescript title="app/ploy.ts"
 export default {
-	async message(
-		event: QueueMessageEvent,
-		env: PloyEnv,
-		ctx: ExecutionContext,
-	): Promise<void> {
+	async message(event, env, ctx) {
 		console.log("Processing message:", {
 			id: event.id,
 			queue: event.queueName,
@@ -113,11 +109,7 @@ Here's a complete example with database integration:
 
 ```typescript title="app/ploy.ts"
 export default {
-	async message(
-		event: QueueMessageEvent,
-		env: PloyEnv,
-		ctx: ExecutionContext,
-	): Promise<void> {
+	async message(event, env, ctx) {
 		const payload = event.payload as { action: string; data: unknown };
 
 		// Store processed message in database

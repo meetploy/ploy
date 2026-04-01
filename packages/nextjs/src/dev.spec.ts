@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getPloyContext } from "./context.js";
 import { initPloyForDev } from "./dev.js";
@@ -9,6 +9,7 @@ describe("initPloyForDev state bindings", () => {
 	const ployContextKey = "__PLOY_DEV_CONTEXT__";
 	const ployInitializedKey = "__PLOY_DEV_INITIALIZED__";
 	const ployContextSymbol = Symbol.for("__ploy-context__");
+	const nextRequestContextSymbol = Symbol.for("@next/request-context");
 	const originalFetch = globalThis.fetch;
 	const originalNodeEnv = process.env.NODE_ENV;
 	const originalMockServerUrl = process.env.PLOY_MOCK_SERVER_URL;
@@ -17,6 +18,9 @@ describe("initPloyForDev state bindings", () => {
 	];
 	const originalInitialized = (globalThis as Record<string, unknown>)[
 		ployInitializedKey
+	];
+	const originalNextRequestContext = (globalThis as Record<symbol, unknown>)[
+		nextRequestContextSymbol
 	];
 
 	beforeEach(() => {
@@ -31,6 +35,10 @@ describe("initPloyForDev state bindings", () => {
 		Reflect.deleteProperty(
 			globalThis as Record<symbol, unknown>,
 			ployContextSymbol,
+		);
+		Reflect.deleteProperty(
+			globalThis as Record<symbol, unknown>,
+			nextRequestContextSymbol,
 		);
 		process.env.NODE_ENV = "development";
 		process.env.PLOY_MOCK_SERVER_URL = "https://mock";
@@ -71,6 +79,15 @@ describe("initPloyForDev state bindings", () => {
 			globalThis as Record<symbol, unknown>,
 			ployContextSymbol,
 		);
+		if (originalNextRequestContext === undefined) {
+			Reflect.deleteProperty(
+				globalThis as Record<symbol, unknown>,
+				nextRequestContextSymbol,
+			);
+		} else {
+			(globalThis as Record<symbol, unknown>)[nextRequestContextSymbol] =
+				originalNextRequestContext;
+		}
 	});
 
 	it("injects KV-compatible state bindings in local Next.js dev", async () => {
@@ -177,5 +194,29 @@ describe("initPloyForDev state bindings", () => {
 
 		const listed = await env.STATE.list();
 		expect(listed.keys).toEqual([{ name: "settings" }]);
+	});
+
+	it("reuses the active Next.js request context waitUntil hook", async () => {
+		const waitUntil = vi.fn();
+		(globalThis as Record<symbol, unknown>)[nextRequestContextSymbol] = {
+			get: () => ({ waitUntil }),
+		};
+
+		globalThis.fetch = () => {
+			throw new Error("Unexpected fetch");
+		};
+
+		await initPloyForDev({
+			bindings: {},
+		});
+
+		const { ctx } = getPloyContext();
+		expect(ctx).toBeDefined();
+
+		const promise = Promise.resolve();
+		ctx?.waitUntil(promise);
+
+		expect(waitUntil).toHaveBeenCalledOnce();
+		expect(waitUntil).toHaveBeenCalledWith(promise);
 	});
 });

@@ -187,7 +187,7 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 		}
 
 		const payload: unknown = await request.json();
-		const { env } = getPloyContext();
+		const { env, ctx: requestCtx } = getPloyContext();
 
 		const event: QueueMessageEvent = {
 			id: messageId,
@@ -197,7 +197,7 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 			timestamp: new Date(),
 		};
 
-		const ctx: ExecutionContext = {
+		const ctx: ExecutionContext = requestCtx ?? {
 			waitUntil: () => {},
 			passThroughOnException: () => {},
 		};

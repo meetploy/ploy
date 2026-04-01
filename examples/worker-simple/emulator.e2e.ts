@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
+import { createWaitUntilReceiver } from "./test-utils.js";
+
 const EMULATOR_PORT = 18790;
 const EMULATOR_URL = `http://localhost:${EMULATOR_PORT}`;
 
@@ -127,5 +129,34 @@ describe("worker-simple emulator", () => {
 		// The emulator should forward this via [workerd stdout] in its output.
 		const allOutput = stdoutData + stderrData;
 		expect(allOutput).toContain("PLOY_CONSOLE_TEST");
+	});
+
+	test("runs ctx.waitUntil work after the response returns", async () => {
+		const receiver = await createWaitUntilReceiver();
+		const delayMs = 400;
+
+		try {
+			const startedAt = Date.now();
+			const response = await fetch(
+				`${EMULATOR_URL}/wait-until?url=${encodeURIComponent(receiver.url)}&delayMs=${String(delayMs)}`,
+			);
+			const elapsedMs = Date.now() - startedAt;
+
+			expect(response.status).toBe(200);
+			expect(elapsedMs).toBeLessThan(delayMs);
+			await expect(response.json()).resolves.toMatchObject({
+				delayMs,
+				scheduled: true,
+			});
+
+			const hit = await receiver.waitForHit();
+			expect(hit.method).toBe("POST");
+			expect(JSON.parse(hit.body)).toMatchObject({
+				delayMs,
+				source: "worker-simple",
+			});
+		} finally {
+			await receiver.close();
+		}
 	});
 });
