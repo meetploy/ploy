@@ -1,7 +1,12 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { ensureDataDir } from "./paths.js";
 import { openDatabase, type SqliteDatabase } from "./sqlite-db.js";
+
+import type { PloyConfig } from "@/config/ploy-config.js";
+
+const PLOY_DB_MIGRATIONS_TABLE = "ploy_internal_db_migrations";
 
 const EMULATOR_SCHEMA = `
 -- Queue messages table
@@ -181,6 +186,13 @@ export interface DatabaseManager {
 	close: () => void;
 }
 
+interface MigrationTarget {
+	bindingName: string;
+	databaseName: string;
+	migrationsDir: string;
+	files: string[];
+}
+
 export function initializeDatabases(projectDir: string): DatabaseManager {
 	const dataDir = ensureDataDir(projectDir);
 	const databases = new Map<string, SqliteDatabase>();
@@ -215,6 +227,61 @@ export function initializeDatabases(projectDir: string): DatabaseManager {
 	};
 }
 
+export function applyProjectDbMigrations(
+	projectDir: string,
+	config: PloyConfig,
+	dbManager: DatabaseManager,
+): void {
+	const targets = resolveMigrationTargets(projectDir, config);
+
+	for (const target of targets) {
+		const db = dbManager.getDatabase(target.databaseName);
+		db.exec(`
+CREATE TABLE IF NOT EXISTS ${PLOY_DB_MIGRATIONS_TABLE} (
+  filename TEXT PRIMARY KEY,
+  executed_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`);
+
+		const appliedRows = db
+			.prepare(
+				`SELECT filename FROM ${PLOY_DB_MIGRATIONS_TABLE} ORDER BY filename ASC`,
+			)
+			.all() as Array<{ filename: string }>;
+		const appliedFilenames = new Set(
+			appliedRows.map((row) => String(row.filename)),
+		);
+
+		for (const filename of target.files) {
+			if (appliedFilenames.has(filename)) {
+				continue;
+			}
+
+			const rawSql = readFileSync(
+				join(target.migrationsDir, filename),
+				"utf-8",
+			);
+			const sql = rawSql.trim();
+			if (sql.length === 0) {
+				continue;
+			}
+
+			const migrationSql = sql.endsWith(";") ? sql : `${sql};`;
+			const escapedFilename = escapeSqlString(filename);
+
+			db.transaction(() => {
+				db.exec(migrationSql);
+				db.exec(`
+INSERT INTO ${PLOY_DB_MIGRATIONS_TABLE} (filename)
+VALUES ('${escapedFilename}');
+`);
+			})();
+
+			appliedFilenames.add(filename);
+		}
+	}
+}
+
 function ensureStateTableCompatibility(db: SqliteDatabase): void {
 	const columns = db
 		.prepare(`PRAGMA table_info("state_entries")`)
@@ -236,4 +303,132 @@ function ensureStateTableCompatibility(db: SqliteDatabase): void {
 			`ALTER TABLE state_entries ADD COLUMN encoding TEXT NOT NULL DEFAULT 'text'`,
 		);
 	}
+}
+
+function resolveMigrationTargets(
+	projectDir: string,
+	config: PloyConfig,
+): MigrationTarget[] {
+	const migrationsDir = join(projectDir, "migrations");
+	if (!directoryExists(migrationsDir)) {
+		return [];
+	}
+
+	const authBindingName = config.auth?.binding;
+	const databaseBindings = Object.entries(config.db ?? {}).filter(
+		([bindingName]) => bindingName !== authBindingName,
+	);
+	const reservedBindingDirectoryNames = new Set(
+		databaseBindings.map(([bindingName]) => bindingName),
+	);
+
+	const rootSqlFiles = getOrderedMigrationFiles(
+		migrationsDir,
+		reservedBindingDirectoryNames,
+	);
+	const bindingTargets: MigrationTarget[] = [];
+
+	for (const [bindingName, databaseName] of databaseBindings) {
+		const bindingMigrationsDir = join(migrationsDir, bindingName);
+		if (!directoryExists(bindingMigrationsDir)) {
+			continue;
+		}
+
+		const files = getOrderedMigrationFiles(bindingMigrationsDir);
+		if (files.length === 0) {
+			continue;
+		}
+
+		bindingTargets.push({
+			bindingName,
+			databaseName,
+			migrationsDir: bindingMigrationsDir,
+			files,
+		});
+	}
+
+	if (rootSqlFiles.length > 0 && bindingTargets.length > 0) {
+		throw new Error(
+			"Found both root migrations entries and binding-specific migrations directories. Use only one layout.",
+		);
+	}
+
+	if (rootSqlFiles.length === 0) {
+		return bindingTargets;
+	}
+
+	if (databaseBindings.length === 0) {
+		throw new Error(
+			"Found migrations entries but no non-auth database bindings are configured for this project.",
+		);
+	}
+
+	if (databaseBindings.length > 1) {
+		throw new Error(
+			`Found root migrations entries but ${String(databaseBindings.length)} database bindings are configured. Move migrations into binding-specific directories under migrations/<bindingName>/.`,
+		);
+	}
+
+	const [bindingName, databaseName] = databaseBindings[0];
+
+	return [
+		{
+			bindingName,
+			databaseName,
+			migrationsDir,
+			files: rootSqlFiles,
+		},
+	];
+}
+
+function getOrderedMigrationFiles(
+	path: string,
+	reservedDirectoryNames = new Set<string>(),
+): string[] {
+	const entries = readdirSync(path, { withFileTypes: true }).sort((a, b) =>
+		a.name.localeCompare(b.name),
+	);
+	const files: string[] = [];
+
+	for (const entry of entries) {
+		if (entry.isFile() && entry.name.endsWith(".sql")) {
+			files.push(entry.name);
+			continue;
+		}
+
+		if (!entry.isDirectory() || reservedDirectoryNames.has(entry.name)) {
+			continue;
+		}
+
+		const nestedPath = join(path, entry.name);
+		const nestedSqlFiles = readdirSync(nestedPath, {
+			withFileTypes: true,
+		})
+			.filter(
+				(nestedEntry) =>
+					nestedEntry.isFile() && nestedEntry.name.endsWith(".sql"),
+			)
+			.map((nestedEntry) => `${entry.name}/${nestedEntry.name}`)
+			.sort((a, b) => a.localeCompare(b));
+
+		files.push(...nestedSqlFiles);
+	}
+
+	return files;
+}
+
+function directoryExists(path: string): boolean {
+	if (!existsSync(path)) {
+		return false;
+	}
+
+	try {
+		return statSync(path).isDirectory();
+	} catch {
+		return false;
+	}
+}
+
+function escapeSqlString(value: string): string {
+	return value.replaceAll("'", "''");
 }

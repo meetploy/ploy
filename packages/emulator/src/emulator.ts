@@ -28,7 +28,11 @@ import {
 } from "./services/timer-service.js";
 import * as logger from "./utils/logger.js";
 import { ensureTempDir, ensureDataDir } from "./utils/paths.js";
-import { initializeDatabases, type DatabaseManager } from "./utils/sqlite.js";
+import {
+	applyProjectDbMigrations,
+	initializeDatabases,
+	type DatabaseManager,
+} from "./utils/sqlite.js";
 
 export interface EmulatorOptions {
 	port?: number;
@@ -99,6 +103,7 @@ export class EmulatorServer {
 			logger.debug(`Temp dir: ${this.tempDir}`, this.options.verbose);
 
 			this.dbManager = initializeDatabases(this.projectDir);
+			applyProjectDbMigrations(this.projectDir, this.config, this.dbManager);
 			logger.debug("Initialized databases", this.options.verbose);
 
 			const workerUrl = `http://${this.options.host}:${String(this.options.port)}`;
