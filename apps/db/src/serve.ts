@@ -178,6 +178,80 @@ function getQueryPlan(
 
 const dbCache = new Map<string, Database.Database>();
 
+function stripSqlCommentsAndStrings(sql: string): string {
+	let result = "";
+	let index = 0;
+
+	while (index < sql.length) {
+		const char = sql[index];
+		const next = sql[index + 1];
+
+		if (char === "'" || char === '"' || char === "`") {
+			const quote = char;
+			result += " ";
+			index += 1;
+
+			while (index < sql.length) {
+				const current = sql[index];
+				const following = sql[index + 1];
+
+				if (current === quote) {
+					if (following === quote && quote !== "`") {
+						index += 2;
+						continue;
+					}
+
+					index += 1;
+					break;
+				}
+
+				index += 1;
+			}
+
+			continue;
+		}
+
+		if (char === "-" && next === "-") {
+			result += "  ";
+			index += 2;
+
+			while (index < sql.length && sql[index] !== "\n") {
+				index += 1;
+			}
+
+			continue;
+		}
+
+		if (char === "/" && next === "*") {
+			result += "  ";
+			index += 2;
+
+			while (index < sql.length) {
+				if (sql[index] === "*" && sql[index + 1] === "/") {
+					index += 2;
+					break;
+				}
+
+				index += 1;
+			}
+
+			continue;
+		}
+
+		result += char;
+		index += 1;
+	}
+
+	return result;
+}
+
+function hasExplicitTransactionControl(sql: string): boolean {
+	const strippedSql = stripSqlCommentsAndStrings(sql);
+	return /(^|;)\s*(BEGIN(?:\s+(?:DEFERRED|IMMEDIATE|EXCLUSIVE))?(?:\s+TRANSACTION)?|COMMIT(?:\s+TRANSACTION)?|ROLLBACK(?:\s+TRANSACTION)?|SAVEPOINT\b|RELEASE(?:\s+SAVEPOINT)?\b)/im.test(
+		strippedSql,
+	);
+}
+
 function getStorageDir(): string {
 	const dir = process.env.DB_STORAGE_DIR;
 	if (!dir) {
@@ -214,6 +288,18 @@ function getDatabase(databaseId: string): Database.Database {
 	}
 
 	return dbCache.get(databaseId)!;
+}
+
+export function clearDatabaseCache(): void {
+	for (const cachedDb of dbCache.values()) {
+		try {
+			cachedDb.close();
+		} catch {
+			// Ignore close errors while clearing cache
+		}
+	}
+
+	dbCache.clear();
 }
 
 function executeQuery(
@@ -267,7 +353,7 @@ function executeQuery(
 	};
 }
 
-const app = new Hono();
+export const app = new Hono();
 
 app.post("/", async (c) => {
 	try {
@@ -307,12 +393,16 @@ app.post("/", async (c) => {
 			}
 
 			case "exec": {
-				// Wrap exec in a transaction so multi-statement schema changes are atomic.
 				const startTime = performance.now();
-				const executeInTransaction = sqliteDb.transaction((query: string) => {
-					sqliteDb.exec(query);
-				});
-				executeInTransaction(req.query!);
+				if (hasExplicitTransactionControl(req.query!)) {
+					sqliteDb.exec(req.query!);
+				} else {
+					// Keep multi-statement exec atomic unless the caller manages the transaction.
+					const executeInTransaction = sqliteDb.transaction((query: string) => {
+						sqliteDb.exec(query);
+					});
+					executeInTransaction(req.query!);
+				}
 				const duration = performance.now() - startTime;
 
 				// Note: exec doesn't return accurate row counts
@@ -419,10 +509,12 @@ app.post("/invalidate/:databaseId", (c) => {
 });
 
 const port = Number(process.env.PORT) || 4004;
-// eslint-disable-next-line no-console
-console.log(`DB service starting on port ${port}`);
+if (process.env.NODE_ENV !== "test") {
+	// eslint-disable-next-line no-console
+	console.log(`DB service starting on port ${port}`);
 
-serve({
-	port,
-	fetch: app.fetch,
-});
+	serve({
+		port,
+		fetch: app.fetch,
+	});
+}
