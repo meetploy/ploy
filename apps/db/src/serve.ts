@@ -307,9 +307,12 @@ app.post("/", async (c) => {
 			}
 
 			case "exec": {
-				// Use db.exec() which supports multiple statements and handles whitespace better
+				// Wrap exec in a transaction so multi-statement schema changes are atomic.
 				const startTime = performance.now();
-				sqliteDb.exec(req.query!);
+				const executeInTransaction = sqliteDb.transaction((query: string) => {
+					sqliteDb.exec(query);
+				});
+				executeInTransaction(req.query!);
 				const duration = performance.now() - startTime;
 
 				// Note: exec doesn't return accurate row counts
