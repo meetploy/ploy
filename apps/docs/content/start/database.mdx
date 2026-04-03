@@ -40,6 +40,34 @@ pnpm types
 
 This creates `env.d.ts` with your DB binding typed.
 
+### 4. Add Migrations
+
+Create SQL migrations in `migrations/`. Ploy runs them in filename order and tracks applied files in `ploy_internal_db_migrations` inside the same database.
+
+For a single DB binding:
+
+```text title="migrations/"
+migrations/
+└── 20260403171410_init/
+    ├── migration.sql
+    └── snapshot.json
+```
+
+Only `.sql` files are executed, so sibling files such as `snapshot.json` are ignored.
+
+For multiple DB bindings, scope migrations by binding name:
+
+```text title="migrations/"
+migrations/
+├── DB/
+│   └── 001_create_users.sql
+└── ANALYTICS_DB/
+    └── 20260403171410_init/
+        └── migration.sql
+```
+
+Production deploys on the default branch apply pending migrations before upload and log them in the build output. During local development, `ploy dev` applies project migrations on startup.
+
 ## Schema Definition
 
 Define your database schema using Drizzle:
@@ -164,19 +192,10 @@ await ctx.state.db.delete(users).where(eq(users.id, 1));
 For operations not supported by Drizzle, access the DB directly via `ctx.env`:
 
 ```typescript
-.get("/init", {
-  response: z.object({ success: z.boolean() })
-}, async (ctx) => {
-  // Raw SQL execution
-  await ctx.env.DB.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL,
-      email TEXT UNIQUE NOT NULL
-    )
-  `);
-  return { success: true };
-})
+const result = await ctx.env.DB.exec(`
+  CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+  PRAGMA optimize;
+`);
 ```
 
 ### Prepared Statements
@@ -212,8 +231,7 @@ import { ploy, withRawDB } from "@meetploy/start";
 const worker = ploy<PloyEnv>()
   .state(withRawDB("DB"))
   .get("/users", {...}, async (ctx) => {
-    // ctx.state.d1.query, ctx.state.d1.first, ctx.state.d1.execute
-    const users = await ctx.state.d1.query("SELECT * FROM users");
+    const users = await ctx.state.rawDb.query("SELECT * FROM users");
     return { users };
   })
   .build();
@@ -222,7 +240,7 @@ const worker = ploy<PloyEnv>()
 ### Raw DB Interface
 
 ```typescript
-interface RawDB {
+interface RawDBHelpers {
 	query<T>(sql: string, ...params: unknown[]): Promise<T[]>;
 	first<T>(sql: string, ...params: unknown[]): Promise<T | null>;
 	execute(sql: string, ...params: unknown[]): Promise<void>;
@@ -233,6 +251,8 @@ interface RawDB {
 ```
 
 ## Full CRUD Example
+
+This example assumes your `users` table already exists from a migration in `migrations/`.
 
 ```typescript
 import { ploy, withDrizzle, z } from "@meetploy/start";
@@ -249,25 +269,6 @@ const userSchema = z.object({
 
 const worker = ploy<PloyEnv>()
 	.state(withDrizzle("DB", schema))
-
-	// Initialize database
-	.get(
-		"/init",
-		{
-			response: z.object({ success: z.boolean() }),
-		},
-		async (ctx) => {
-			await ctx.env.DB.exec(`
-      CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        email TEXT UNIQUE NOT NULL,
-        created_at INTEGER
-      )
-    `);
-			return { success: true };
-		},
-	)
 
 	// List users
 	.get(
@@ -360,7 +361,7 @@ export default worker;
 
 ## Best Practices
 
-- **Use migrations** - Track schema changes with Drizzle migrations
+- **Use migrations** - Keep schema changes in `migrations/` instead of request handlers
 - **Index frequently queried columns** - Add indexes for better performance
 - **Validate input** - Use Zod schemas to validate data before inserting
 - **Handle errors** - Wrap database operations in try/catch

@@ -2,25 +2,6 @@ export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 
-		// Initialize database with a users table
-		if (url.pathname === "/init") {
-			await env.DB.exec(`
-				CREATE TABLE IF NOT EXISTS users (
-					id INTEGER PRIMARY KEY AUTOINCREMENT,
-					name TEXT NOT NULL,
-					email TEXT UNIQUE NOT NULL,
-					created_at INTEGER DEFAULT (strftime('%s', 'now'))
-				)
-			`);
-
-			return new Response(
-				JSON.stringify({ success: true, message: "Database initialized" }),
-				{
-					headers: { "Content-Type": "application/json" },
-				},
-			);
-		}
-
 		// Insert a user
 		if (url.pathname === "/insert" && request.method === "POST") {
 			const body = await request.json();
@@ -137,7 +118,7 @@ export default {
 		}
 
 		return new Response(
-			"DB Test Worker - Available endpoints: /init, /insert, /users, /first, /user/:email, /raw, /batch",
+			"DB Test Worker - Available endpoints: /insert, /users, /first, /user/:email, /raw, /batch",
 			{
 				headers: { "Content-Type": "text/plain" },
 			},

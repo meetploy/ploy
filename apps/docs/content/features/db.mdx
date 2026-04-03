@@ -1,6 +1,6 @@
 ---
 title: Databases
-description: Add SQLite databases to your workers with Cloudflare D1-compatible API.
+description: Add SQLite databases to your workers with Ploy.
 icon: Database
 ---
 
@@ -8,7 +8,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Databases
 
-Ploy supports SQLite databases using a Cloudflare D1-compatible API. Each project gets its own isolated database that persists across deployments.
+Ploy supports SQLite databases for workers and applies project migrations automatically. Each project gets its own isolated database that persists across deployments.
 
 ## Configuration
 
@@ -39,12 +39,7 @@ export interface Env {
 ```typescript title="src/index.ts"
 export default {
 	async fetch(request, env) {
-		// Create table
-		await env.DB.exec(
-			`CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT)`,
-		);
-
-		// Insert
+		// Assumes the users table exists from your migrations
 		await env.DB.prepare("INSERT INTO users (name) VALUES (?)")
 			.bind("Alice")
 			.run();
@@ -56,6 +51,40 @@ export default {
 	},
 } satisfies Ploy;
 ```
+
+## Migrations
+
+Create project migrations in `migrations/`. Ploy runs them in filename order and tracks applied files in `ploy_internal_db_migrations` inside the same database.
+
+For a single DB binding, you can keep migrations at the root:
+
+```text title="migrations/"
+migrations/
+├── 001_create_users.sql
+└── 20260403171410_add_posts.sql
+```
+
+Nested migration folders are also supported. Any `.sql` file in the folder is executed, and sibling files like `snapshot.json` are ignored:
+
+```text title="migrations/"
+migrations/
+└── 20260403171410_init/
+    ├── migration.sql
+    └── snapshot.json
+```
+
+If your project uses multiple DB bindings, scope migrations by binding name:
+
+```text title="migrations/"
+migrations/
+├── DB/
+│   └── 20260403171410_init/
+│       └── migration.sql
+└── ANALYTICS_DB/
+    └── 001_create_events.sql
+```
+
+Production deploys on the default branch apply pending migrations before the deployment is uploaded, and the applied files are logged in the build output. During local development, `ploy dev` applies project migrations on startup.
 
 ## Query Methods
 
@@ -94,10 +123,9 @@ const result = await env.DB.exec(`
 console.log(result.count); // number of statements executed
 ```
 
-### withSession() - D1 Session Compatibility
+### withSession() - Session Compatibility
 
-Ploy exposes `withSession()` so existing Cloudflare Workers code that expects a
-D1 session object can keep using `prepare()` and `batch()` unchanged.
+Ploy exposes `withSession()` so code that expects a session object can keep using `prepare()` and `batch()` unchanged.
 
 ```typescript
 const session = env.DB.withSession("first-primary");
