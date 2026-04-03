@@ -13,6 +13,7 @@ import type {
 } from "./types.js";
 import type {
 	QueueMessageEvent,
+	QueueMessageBatch,
 	ExecutionContext,
 	MessageHandler,
 } from "@meetploy/types";
@@ -25,10 +26,25 @@ export function buildMessageHandler<TEnv, TState>(
 	stateFactory: StateFactory<TEnv, TState> | null,
 ): MessageHandler<TEnv> {
 	return async (
-		event: QueueMessageEvent,
+		event: QueueMessageEvent | QueueMessageBatch,
 		env: TEnv,
 		ctx: ExecutionContext,
 	): Promise<void> => {
+		if ("messages" in event) {
+			for (const message of event.messages) {
+				await processQueueMessage(message, env, ctx);
+			}
+			return;
+		}
+
+		await processQueueMessage(event, env, ctx);
+	};
+
+	async function processQueueMessage(
+		event: QueueMessageEvent,
+		env: TEnv,
+		ctx: ExecutionContext,
+	): Promise<void> {
 		const registration = queues.get(event.queueName);
 
 		if (!registration) {
@@ -126,7 +142,7 @@ export function buildMessageHandler<TEnv, TState>(
 				);
 			}
 		}
-	};
+	}
 }
 
 /**

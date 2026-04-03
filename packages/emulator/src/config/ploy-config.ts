@@ -1,7 +1,11 @@
 import {
 	type PloyConfig,
+	type QueueBindingValue,
 	type WorkflowBindingConfig,
 	type WorkflowBindingValue,
+	getQueueBatchMaxItems,
+	getQueueBatchMaxWaitMs,
+	getQueueName,
 	readPloyConfigSync,
 	getWorkerEntryPoint as sharedGetWorkerEntryPoint,
 	getWorkflowName,
@@ -15,8 +19,16 @@ import {
 	resolveAgentSDKBindings,
 } from "@meetploy/tools/cli";
 
-export type { PloyConfig, WorkflowBindingConfig, WorkflowBindingValue };
+export type {
+	PloyConfig,
+	QueueBindingValue,
+	WorkflowBindingConfig,
+	WorkflowBindingValue,
+};
 export {
+	getQueueBatchMaxItems,
+	getQueueBatchMaxWaitMs,
+	getQueueName,
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,

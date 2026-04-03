@@ -35,6 +35,17 @@ async function waitForQueueMessageProcessing(
 	return null;
 }
 
+async function waitForQueueMessagesProcessing(
+	messageIds: string[],
+	timeoutMs = 30000,
+): Promise<Array<typeof db.query.queueMessage.$inferSelect | null>> {
+	return await Promise.all(
+		messageIds.map((messageId) =>
+			waitForQueueMessageProcessing(messageId, timeoutMs),
+		),
+	);
+}
+
 describe("queue-simple build", () => {
 	const ctx = createE2EContext({
 		testSuiteName: "queue-simple",
@@ -172,4 +183,22 @@ describe("queue-simple build", () => {
 			expect(message?.payload).toEqual({ task: `batch-${i + 1}` });
 		}
 	}, 30000);
+
+	test("processes a full queue batch immediately when max_items is reached", async () => {
+		const response = await fetch(`${ctx.testConfig.deploymentBaseUrl}/batch`);
+
+		expect(response.status).toBe(200);
+		const data = (await response.json()) as { messageIds: string[] };
+
+		const messages = await waitForQueueMessagesProcessing(
+			data.messageIds,
+			30000,
+		);
+
+		expect(messages).toHaveLength(3);
+		for (const message of messages) {
+			expect(message).not.toBeNull();
+			expect(message?.status).toBe("acknowledged");
+		}
+	}, 45000);
 });

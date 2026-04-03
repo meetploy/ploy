@@ -42,6 +42,18 @@ export type QueueSendResult = QueueSendResultType;
 export type QueueBatchMessage = QueueBatchMessageType;
 export type QueueSendBatchResult = QueueSendBatchResultType;
 
+export interface DevQueueBatchConfig {
+	max_items?: number;
+	max_wait_ms?: number;
+}
+
+export interface DevQueueBindingConfig {
+	name: string;
+	batch?: DevQueueBatchConfig;
+}
+
+export type DevQueueBindingValue = string | DevQueueBindingConfig;
+
 // Re-export Workflow types for convenience
 export type WorkflowBinding = WorkflowBindingType;
 export type WorkflowExecution = WorkflowExecutionType;
@@ -143,7 +155,7 @@ export interface PloyDevConfig {
 		/** Map of binding name to state store ID */
 		state?: Record<string, string>;
 		/** Map of binding name to queue name */
-		queue?: Record<string, string>;
+		queue?: Record<string, DevQueueBindingValue>;
 		/** Map of binding name to workflow name */
 		workflow?: Record<string, string>;
 	};

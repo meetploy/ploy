@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { build, type BuildOptions, type Plugin } from "esbuild";
 
 import {
+	getQueueName,
 	getWorkflowName,
 	getWorkflowRetries,
 	DEFAULT_RETRIES,
@@ -93,7 +94,8 @@ function generateWrapperCode(
 
 	if (config.queue) {
 		imports.push('import { initializeQueue } from "__ploy_queue_runtime__";');
-		for (const [bindingName, queueName] of Object.entries(config.queue)) {
+		for (const [bindingName, value] of Object.entries(config.queue)) {
+			const queueName = getQueueName(value);
 			bindings.push(
 				`  ${bindingName}: initializeQueue("${queueName}", "${mockServiceUrl}"),`,
 			);
@@ -280,19 +282,37 @@ function generateWrapperCode(
   if (request.headers.get("X-Ploy-Queue-Delivery") === "true") {
     const queueName = request.headers.get("X-Ploy-Queue-Name");
     const messageId = request.headers.get("X-Ploy-Message-Id");
-    const deliveryId = request.headers.get("X-Ploy-Delivery-Id");
     const attempt = parseInt(request.headers.get("X-Ploy-Message-Attempt") || "1", 10);
 
-    if (queueName && messageId && userWorker.message) {
+    if (queueName && userWorker.message) {
       const payload = await request.json();
       try {
-        await userWorker.message({
-          id: messageId,
-          queueName,
-          payload,
-          attempt,
-          timestamp: Date.now()
-        }, injectedEnv, ctx);
+        const event = payload && typeof payload === "object" && Array.isArray(payload.messages)
+          ? {
+              queue: queueName,
+              queueName,
+              messages: payload.messages.map((message) => ({
+                id: String(message.id),
+                queueName,
+                payload: message.payload,
+                attempt: Number(message.attempt || 1),
+                timestamp: new Date(message.timestamp || Date.now())
+              }))
+            }
+          : {
+              id: messageId,
+              queueName,
+              payload,
+              attempt,
+              timestamp: new Date()
+            };
+        if (!("messages" in event) && !event.id) {
+          return new Response(JSON.stringify({ success: false, error: "Missing queue message id" }), {
+            status: 400,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+        await userWorker.message(event, injectedEnv, ctx);
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json" }
         });

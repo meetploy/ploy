@@ -58,6 +58,7 @@ export async function startMockServer(
 		app.post("/queue/batch-send", queueHandlers.batchSendHandler);
 		app.post("/queue/receive", queueHandlers.receiveHandler);
 		app.post("/queue/ack", queueHandlers.ackHandler);
+		app.post("/queue/release", queueHandlers.releaseHandler);
 		app.post("/queue/retry", queueHandlers.retryHandler);
 	}
 

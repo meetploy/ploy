@@ -7,7 +7,12 @@
 
 import { registerHandlers } from "./handler.js";
 
-import type { PloyContext, PloyDevConfig, PloyEnv } from "./types.js";
+import type {
+	DevQueueBindingValue,
+	PloyContext,
+	PloyDevConfig,
+	PloyEnv,
+} from "./types.js";
 import type {
 	Database,
 	D1DatabaseSession,
@@ -45,6 +50,78 @@ const PLOY_HANDLERS_PATHS = [
 	"app/ploy.ts",
 	"app/ploy.js",
 ];
+
+interface DevReceivedQueueMessage {
+	id: string;
+	payload: unknown;
+	attempt: number;
+	deliveryId: string;
+	availableAt: number;
+}
+
+interface DevQueueDeliveryPlan {
+	deliveries: DevReceivedQueueMessage[][];
+	release: DevReceivedQueueMessage[];
+}
+
+function getDevQueueName(value: DevQueueBindingValue): string {
+	return typeof value === "string" ? value : value.name;
+}
+
+function getDevQueueBatchMaxItems(
+	value: DevQueueBindingValue,
+): number | undefined {
+	return typeof value === "string" ? undefined : value.batch?.max_items;
+}
+
+function getDevQueueBatchMaxWaitMs(
+	value: DevQueueBindingValue,
+): number | undefined {
+	return typeof value === "string" ? undefined : value.batch?.max_wait_ms;
+}
+
+function buildQueueDeliveryPlan(
+	messages: DevReceivedQueueMessage[],
+	options: { maxItems?: number; maxWaitMs?: number },
+	nowMs = Date.now(),
+): DevQueueDeliveryPlan {
+	const deliveries: DevReceivedQueueMessage[][] = [];
+	const release: DevReceivedQueueMessage[] = [];
+	const isBatchingEnabled =
+		options.maxItems !== undefined || options.maxWaitMs !== undefined;
+
+	if (!isBatchingEnabled) {
+		for (const message of messages) {
+			deliveries.push([message]);
+		}
+		return { deliveries, release };
+	}
+
+	let nextIndex = 0;
+	if (options.maxItems !== undefined) {
+		while (messages.length - nextIndex >= options.maxItems) {
+			deliveries.push(messages.slice(nextIndex, nextIndex + options.maxItems));
+			nextIndex += options.maxItems;
+		}
+	}
+
+	const remainingMessages = messages.slice(nextIndex);
+	if (remainingMessages.length === 0) {
+		return { deliveries, release };
+	}
+
+	const oldestAvailableAt =
+		remainingMessages[0]?.availableAt ?? Math.floor(nowMs / 1000);
+	const waitedMs = nowMs - oldestAvailableAt * 1000;
+
+	if (options.maxWaitMs !== undefined && waitedMs >= options.maxWaitMs) {
+		deliveries.push(remainingMessages);
+	} else {
+		release.push(...remainingMessages);
+	}
+
+	return { deliveries, release };
+}
 
 /**
  * Find and import the user's ploy.ts handlers file.
@@ -108,7 +185,7 @@ async function findAndImportHandlers(): Promise<{
  * Create a queue processor that polls for messages and delivers them to the handler URL.
  */
 function startQueueProcessor(
-	queueBindings: Record<string, string>,
+	queueBindings: Record<string, DevQueueBindingValue>,
 	apiUrl: string,
 	handlerUrl: string,
 ): void {
@@ -117,16 +194,20 @@ function startQueueProcessor(
 	}
 
 	async function processQueues(): Promise<void> {
-		for (const [bindingName, queueName] of Object.entries(queueBindings)) {
-			await processQueue(bindingName, queueName);
+		for (const [bindingName, value] of Object.entries(queueBindings)) {
+			await processQueue(bindingName, value);
 		}
 	}
 
 	async function processQueue(
 		bindingName: string,
-		queueName: string,
+		value: DevQueueBindingValue,
 	): Promise<void> {
 		try {
+			const queueName = getDevQueueName(value);
+			const maxItems = getDevQueueBatchMaxItems(value);
+			const maxWaitMs = getDevQueueBatchMaxWaitMs(value);
+
 			// Receive messages from the queue via mock server
 			const receiveResponse = await fetch(`${apiUrl}/queue/receive`, {
 				method: "POST",
@@ -144,12 +225,7 @@ function startQueueProcessor(
 
 			const receiveResult = (await receiveResponse.json()) as {
 				success: boolean;
-				messages?: Array<{
-					id: string;
-					payload: unknown;
-					attempt: number;
-					deliveryId: string;
-				}>;
+				messages?: DevReceivedQueueMessage[];
 				error?: string;
 			};
 
@@ -157,8 +233,24 @@ function startQueueProcessor(
 				return;
 			}
 
-			// Process each message by calling the handler URL
-			for (const message of receiveResult.messages) {
+			const deliveryPlan = buildQueueDeliveryPlan(receiveResult.messages, {
+				maxItems,
+				maxWaitMs,
+			});
+
+			for (const message of deliveryPlan.release) {
+				await fetch(`${apiUrl}/queue/release`, {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						messageId: message.id,
+						deliveryId: message.deliveryId,
+						availableAt: message.availableAt,
+					}),
+				}).catch(() => {});
+			}
+
+			for (const batch of deliveryPlan.deliveries) {
 				try {
 					const handlerResponse = await fetch(handlerUrl, {
 						method: "POST",
@@ -167,25 +259,53 @@ function startQueueProcessor(
 							"X-Ploy-Queue-Delivery": "true",
 							"X-Ploy-Queue-Name": queueName,
 							"X-Ploy-Queue-Binding": bindingName,
-							"X-Ploy-Message-Id": message.id,
-							"X-Ploy-Delivery-Id": message.deliveryId,
-							"X-Ploy-Message-Attempt": String(message.attempt),
+							"X-Ploy-Message-Id":
+								batch.length === 1 ? (batch[0]?.id ?? "") : "",
+							"X-Ploy-Delivery-Id":
+								batch.length === 1 ? (batch[0]?.deliveryId ?? "") : "",
+							"X-Ploy-Message-Attempt":
+								batch.length === 1 ? String(batch[0]?.attempt ?? 1) : "1",
 						},
-						body: JSON.stringify(message.payload),
+						body: JSON.stringify(
+							batch.length === 1
+								? batch[0]?.payload
+								: {
+										queueName,
+										messages: batch.map((message) => ({
+											id: message.id,
+											payload: message.payload,
+											attempt: message.attempt,
+											timestamp: Date.now(),
+										})),
+									},
+						),
 					});
 
 					if (handlerResponse.ok) {
-						// Acknowledge successful processing
-						await fetch(`${apiUrl}/queue/ack`, {
-							method: "POST",
-							headers: { "Content-Type": "application/json" },
-							body: JSON.stringify({
-								messageId: message.id,
-								deliveryId: message.deliveryId,
-							}),
-						});
+						for (const message of batch) {
+							await fetch(`${apiUrl}/queue/ack`, {
+								method: "POST",
+								headers: { "Content-Type": "application/json" },
+								body: JSON.stringify({
+									messageId: message.id,
+									deliveryId: message.deliveryId,
+								}),
+							});
+						}
 					} else {
-						// Retry on failure
+						for (const message of batch) {
+							await fetch(`${apiUrl}/queue/retry`, {
+								method: "POST",
+								headers: { "Content-Type": "application/json" },
+								body: JSON.stringify({
+									messageId: message.id,
+									deliveryId: message.deliveryId,
+								}),
+							});
+						}
+					}
+				} catch {
+					for (const message of batch) {
 						await fetch(`${apiUrl}/queue/retry`, {
 							method: "POST",
 							headers: { "Content-Type": "application/json" },
@@ -193,18 +313,8 @@ function startQueueProcessor(
 								messageId: message.id,
 								deliveryId: message.deliveryId,
 							}),
-						});
+						}).catch(() => {});
 					}
-				} catch {
-					// Retry on error
-					await fetch(`${apiUrl}/queue/retry`, {
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({
-							messageId: message.id,
-							deliveryId: message.deliveryId,
-						}),
-					}).catch(() => {});
 				}
 			}
 		} catch {
@@ -965,6 +1075,80 @@ function parseYamlSection(
 	return bindings;
 }
 
+function parseYamlQueueSection(
+	content: string,
+): Record<string, DevQueueBindingValue> {
+	const regex = new RegExp(`^queue:\\s*\\n((?:\\s+\\S.*\\n?)+)`, "m");
+	const match = content.match(regex);
+	if (!match) {
+		return {};
+	}
+
+	const bindings: Record<string, DevQueueBindingValue> = {};
+	const lines = match[1].split("\n");
+
+	let currentBinding: string | null = null;
+	let currentBatch: { max_items?: number; max_wait_ms?: number } | undefined;
+
+	for (const line of lines) {
+		const topLevel = line.match(/^(?:\t| {2})(\w+):\s*(.*)$/);
+		if (topLevel) {
+			currentBinding = topLevel[1].trim();
+			currentBatch = undefined;
+			const value = topLevel[2].trim();
+			if (value) {
+				bindings[currentBinding] = value;
+			} else {
+				bindings[currentBinding] = { name: "" };
+			}
+			continue;
+		}
+
+		if (!currentBinding || typeof bindings[currentBinding] === "string") {
+			continue;
+		}
+
+		const nested = line.match(/^\s{4,}(\w+):\s*(.+)?$/);
+		if (!nested) {
+			continue;
+		}
+
+		const key = nested[1]?.trim();
+		const value = nested[2]?.trim() ?? "";
+
+		if (key === "name") {
+			bindings[currentBinding] = {
+				...(bindings[currentBinding] as Exclude<DevQueueBindingValue, string>),
+				name: value,
+			};
+			continue;
+		}
+
+		if (key === "batch") {
+			currentBatch = {};
+			bindings[currentBinding] = {
+				...(bindings[currentBinding] as Exclude<DevQueueBindingValue, string>),
+				batch: currentBatch,
+			};
+			continue;
+		}
+
+		const batchNested = line.match(
+			/^\s{6,}(max_items|max_wait_ms):\s*(\d+)\s*$/,
+		);
+		if (batchNested && currentBatch) {
+			const batchKey = batchNested[1] as "max_items" | "max_wait_ms";
+			currentBatch[batchKey] = Number(batchNested[2]);
+		}
+	}
+
+	return Object.fromEntries(
+		Object.entries(bindings).filter(
+			([, value]) => typeof value === "string" || Boolean(value.name),
+		),
+	);
+}
+
 /**
  * Parse ploy.yaml to extract binding configuration.
  */
@@ -985,7 +1169,7 @@ async function parseBindingsFromConfig(
 		// Parse all binding sections
 		const dbBindings = parseYamlSection(content, "db");
 		const stateBindings = parseYamlSection(content, "state");
-		const queueBindings = parseYamlSection(content, "queue");
+		const queueBindings = parseYamlQueueSection(content);
 		const workflowBindings = parseYamlSection(content, "workflow");
 
 		return {
@@ -1064,7 +1248,7 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	let bindings: {
 		db?: Record<string, string>;
 		state?: Record<string, string>;
-		queue?: Record<string, string>;
+		queue?: Record<string, DevQueueBindingValue>;
 		workflow?: Record<string, string>;
 		auth?: boolean;
 	} = config?.bindings ?? {};
@@ -1092,7 +1276,8 @@ export async function initPloyForDev(config?: PloyDevConfig): Promise<void> {
 	}
 
 	if (bindings.queue) {
-		for (const [bindingName, queueName] of Object.entries(bindings.queue)) {
+		for (const [bindingName, value] of Object.entries(bindings.queue)) {
+			const queueName = getDevQueueName(value);
 			env[bindingName] = createDevQueue(queueName, apiUrl);
 		}
 	}

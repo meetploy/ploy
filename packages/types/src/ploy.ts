@@ -3,7 +3,7 @@
  * Core types for defining Ploy handlers and exports.
  */
 
-import type { QueueMessageEvent } from "./queue.js";
+import type { QueueMessageBatch, QueueMessageEvent } from "./queue.js";
 import type { ScheduledHandler } from "./scheduled.js";
 import type { TimerEvent } from "./timer.js";
 import type { WorkflowHandlerConfig } from "./workflow.js";
@@ -21,7 +21,7 @@ export type FetchHandler<TEnv = unknown> = (
  * The message handler function signature for queue consumers.
  */
 export type MessageHandler<TEnv = unknown> = (
-	event: QueueMessageEvent,
+	event: QueueMessageEvent | QueueMessageBatch,
 	env: TEnv,
 	ctx: ExecutionContext,
 ) => void | Promise<void>;

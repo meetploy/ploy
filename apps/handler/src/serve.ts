@@ -1381,18 +1381,35 @@ function generateWrapperCode(config: WrapperConfig): string {
 		config.queueBindings.length > 0
 			? `
 		// Handle internal queue message delivery requests
-		const queueMessageId = request.headers.get("X-Ploy-Queue-Message");
 		const queueName = request.headers.get("X-Ploy-Queue-Name");
-		if (queueMessageId && queueName && ${handlerSource}.message) {
+		if (queueName && ${handlerSource}.message) {
 			try {
 				const body = await request.json();
-				const event = {
-					id: queueMessageId,
-					queueName: queueName,
-					payload: body.payload,
-					attempt: body.attempt || 1,
-					timestamp: new Date(body.timestamp || Date.now()),
-				};
+				const event = Array.isArray(body.messages)
+					? {
+							queue: queueName,
+							queueName: queueName,
+							messages: body.messages.map((message) => ({
+								id: message.id,
+								queueName: queueName,
+								payload: message.payload,
+								attempt: message.attempt || 1,
+								timestamp: new Date(message.timestamp || Date.now()),
+							})),
+					  }
+					: {
+							id: request.headers.get("X-Ploy-Queue-Message"),
+							queueName: queueName,
+							payload: body.payload,
+							attempt: body.attempt || 1,
+							timestamp: new Date(body.timestamp || Date.now()),
+					  };
+				if (!("messages" in event) && !event.id) {
+					return new Response(JSON.stringify({ success: false, error: "Missing queue message id" }), {
+						status: 400,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
 				await ${handlerSource}.message(event, env, ctx);
 				return new Response(JSON.stringify({ success: true }), {
 					headers: { "Content-Type": "application/json" },

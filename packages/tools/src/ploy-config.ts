@@ -36,6 +36,60 @@ export const DEFAULT_STEP_TIMEOUT_S = 2 * 60;
 /** Default number of retries per step on error. */
 export const DEFAULT_RETRIES = 3;
 
+/** Default maximum number of messages the broker will deliver per poll iteration. */
+export const DEFAULT_QUEUE_BATCH_SIZE = 100;
+
+/**
+ * Queue batch configuration.
+ * Allows batch delivery to trigger by size, wait time, or both.
+ */
+export interface QueueBatchConfig {
+	/** Deliver once this many messages are ready. */
+	max_items?: number;
+	/** Deliver after the oldest ready message waited this long (milliseconds). */
+	max_wait_ms?: number;
+}
+
+/**
+ * Extended queue binding config that supports per-binding batch options.
+ * A queue binding value can be either a simple resource name string
+ * or an object with name and options.
+ */
+export interface QueueBindingConfig {
+	/** The queue resource name (lowercase with underscores). */
+	name: string;
+	/** Optional batch delivery configuration. */
+	batch?: QueueBatchConfig;
+}
+
+/** A queue binding value: either a simple name or a config object. */
+export type QueueBindingValue = string | QueueBindingConfig;
+
+/**
+ * Returns the resource name for a queue binding value.
+ */
+export function getQueueName(value: QueueBindingValue): string {
+	return typeof value === "string" ? value : value.name;
+}
+
+/**
+ * Returns the configured batch size for a queue binding value.
+ */
+export function getQueueBatchMaxItems(
+	value: QueueBindingValue,
+): number | undefined {
+	return typeof value === "string" ? undefined : value.batch?.max_items;
+}
+
+/**
+ * Returns the configured batch wait time for a queue binding value.
+ */
+export function getQueueBatchMaxWaitMs(
+	value: QueueBindingValue,
+): number | undefined {
+	return typeof value === "string" ? undefined : value.batch?.max_wait_ms;
+}
+
 /**
  * Extended workflow binding config that supports per-workflow options.
  * A workflow binding value can be either a simple resource name string
@@ -139,7 +193,7 @@ export interface PloyConfig {
 	log_level?: PloyLogLevel;
 	env?: Record<string, string>;
 	db?: Record<string, string>;
-	queue?: Record<string, string>;
+	queue?: Record<string, QueueBindingValue>;
 	state?: Record<string, string>;
 	fs?: Record<string, string>;
 	workflow?: Record<string, WorkflowBindingValue>;
@@ -431,6 +485,108 @@ function validateBindings(
 	}
 }
 
+/**
+ * Validates queue bindings in the config.
+ * Supports both simple string values (resource name) and object values with options.
+ */
+function validateQueueBindings(
+	bindings: Record<string, QueueBindingValue> | undefined,
+	configFile: string,
+): void {
+	if (bindings === undefined) {
+		return;
+	}
+
+	for (const [bindingName, value] of Object.entries(bindings)) {
+		if (!BINDING_NAME_REGEX.test(bindingName)) {
+			throw new Error(
+				`Invalid queue binding name '${bindingName}' in ${configFile}. ` +
+					`Binding names must be uppercase with underscores (e.g., TASKS, EMAILS)`,
+			);
+		}
+		validateReservedBindingName(bindingName, "queue", configFile);
+
+		if (typeof value === "string") {
+			if (!RESOURCE_NAME_REGEX.test(value)) {
+				throw new Error(
+					`Invalid queue resource name '${value}' for binding '${bindingName}' in ${configFile}. ` +
+						`Resource names must be lowercase with underscores (e.g., default, order_queue)`,
+				);
+			}
+			continue;
+		}
+
+		if (typeof value !== "object" || value === null || Array.isArray(value)) {
+			throw new Error(
+				`Queue binding '${bindingName}' in ${configFile} must be a string or object with 'name'`,
+			);
+		}
+
+		if (typeof value.name !== "string") {
+			throw new Error(
+				`Queue binding '${bindingName}' in ${configFile} must have a 'name' field`,
+			);
+		}
+
+		if (!RESOURCE_NAME_REGEX.test(value.name)) {
+			throw new Error(
+				`Invalid queue resource name '${value.name}' for binding '${bindingName}' in ${configFile}. ` +
+					`Resource names must be lowercase with underscores (e.g., default, order_queue)`,
+			);
+		}
+
+		if (value.batch !== undefined) {
+			if (
+				typeof value.batch !== "object" ||
+				value.batch === null ||
+				Array.isArray(value.batch)
+			) {
+				throw new Error(
+					`'batch' for queue binding '${bindingName}' in ${configFile} must be an object`,
+				);
+			}
+
+			if (
+				value.batch.max_items === undefined &&
+				value.batch.max_wait_ms === undefined
+			) {
+				throw new Error(
+					`'batch' for queue binding '${bindingName}' in ${configFile} must set 'max_items' or 'max_wait_ms'`,
+				);
+			}
+
+			if (value.batch.max_items !== undefined) {
+				if (
+					typeof value.batch.max_items !== "number" ||
+					!Number.isInteger(value.batch.max_items) ||
+					value.batch.max_items <= 0
+				) {
+					throw new Error(
+						`'batch.max_items' for queue binding '${bindingName}' in ${configFile} must be a positive integer`,
+					);
+				}
+				if (value.batch.max_items > DEFAULT_QUEUE_BATCH_SIZE) {
+					throw new Error(
+						`'batch.max_items' for queue binding '${bindingName}' in ${configFile} cannot exceed ${DEFAULT_QUEUE_BATCH_SIZE}`,
+					);
+				}
+			}
+
+			if (value.batch.max_wait_ms !== undefined) {
+				if (
+					typeof value.batch.max_wait_ms !== "number" ||
+					!Number.isInteger(value.batch.max_wait_ms) ||
+					value.batch.max_wait_ms <= 0
+				) {
+					throw new Error(
+						`'batch.max_wait_ms' for queue binding '${bindingName}' in ${configFile} must be a positive integer`,
+					);
+				}
+			}
+		}
+	}
+}
+
 // Basic cron expression regex: 5 fields (minute hour day-of-month month day-of-week).
 // Supports numbers, wildcards (*), ranges (1-5), steps (star/5), and lists (1,3,5).
 const CRON_EXPRESSION_REGEX =
@@ -677,7 +833,7 @@ export function validatePloyConfig(
 
 	// Validate binding configurations
 	validateBindings(config.db, "db", configFile);
-	validateBindings(config.queue, "queue", configFile);
+	validateQueueBindings(config.queue, configFile);
 	validateBindings(config.state, "state", configFile);
 	validateBindings(config.fs, "fs", configFile);
 	validateWorkflowBindings(config.workflow, configFile);

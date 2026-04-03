@@ -59,6 +59,16 @@ curl ${baseUrl}/batch
 	},
 
 	async message(event) {
+		if ("messages" in event) {
+			// eslint-disable-next-line no-console
+			console.log("Received batch:", {
+				queue: event.queueName,
+				size: event.messages.length,
+				ids: event.messages.map((message) => message.id),
+			});
+			return;
+		}
+
 		// eslint-disable-next-line no-console
 		console.log("Received message:", {
 			id: event.id,

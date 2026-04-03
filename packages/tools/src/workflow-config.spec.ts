@@ -2,6 +2,9 @@ import { describe, expect, test } from "vitest";
 
 import {
 	DEFAULT_RETRIES,
+	getQueueBatchMaxItems,
+	getQueueBatchMaxWaitMs,
+	getQueueName,
 	getWorkflowRetries,
 	getWorkflowName,
 	validatePloyConfig,
@@ -122,6 +125,90 @@ describe("validatePloyConfig workflow retries", () => {
 		expect(binding.timeout).toBe(600);
 		expect(binding.step_timeout).toBe(120);
 		expect(binding.retries).toBe(5);
+	});
+});
+
+describe("queue batch bindings", () => {
+	test("accepts queue bindings with batch settings", () => {
+		const config: PloyConfig = {
+			kind: "worker",
+			queue: {
+				TASKS: {
+					name: "tasks",
+					batch: {
+						max_items: 10,
+						max_wait_ms: 5000,
+					},
+				},
+			},
+		};
+
+		const result = validatePloyConfig(config);
+		expect(getQueueName(result.queue!.TASKS)).toBe("tasks");
+		expect(getQueueBatchMaxItems(result.queue!.TASKS)).toBe(10);
+		expect(getQueueBatchMaxWaitMs(result.queue!.TASKS)).toBe(5000);
+	});
+
+	test("accepts queue bindings with only a batch size", () => {
+		const config: PloyConfig = {
+			kind: "worker",
+			queue: {
+				TASKS: {
+					name: "tasks",
+					batch: {
+						max_items: 5,
+					},
+				},
+			},
+		};
+
+		expect(() => validatePloyConfig(config)).not.toThrow();
+	});
+
+	test("accepts queue bindings with only a batch timeout", () => {
+		const config: PloyConfig = {
+			kind: "worker",
+			queue: {
+				TASKS: {
+					name: "tasks",
+					batch: {
+						max_wait_ms: 2500,
+					},
+				},
+			},
+		};
+
+		expect(() => validatePloyConfig(config)).not.toThrow();
+	});
+
+	test("rejects queue batch config without triggers", () => {
+		expect(() =>
+			validatePloyConfig({
+				kind: "worker",
+				queue: {
+					TASKS: {
+						name: "tasks",
+						batch: {},
+					},
+				},
+			}),
+		).toThrow("must set 'max_items' or 'max_wait_ms'");
+	});
+
+	test("rejects queue batch size above the poll limit", () => {
+		expect(() =>
+			validatePloyConfig({
+				kind: "worker",
+				queue: {
+					TASKS: {
+						name: "tasks",
+						batch: {
+							max_items: 101,
+						},
+					},
+				},
+			}),
+		).toThrow("cannot exceed 100");
 	});
 });
 

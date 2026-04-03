@@ -1083,6 +1083,8 @@ export const projectQueueBinding = pgTable(
 			.notNull()
 			.references(() => queue.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
+		batchMaxItems: integer(),
+		batchMaxWaitMs: integer(),
 	},
 	(table) => [
 		index("project_queue_binding_project_id_idx").on(table.projectId),

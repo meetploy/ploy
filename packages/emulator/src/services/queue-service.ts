@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
 
+import {
+	getQueueBatchMaxItems,
+	getQueueBatchMaxWaitMs,
+	getQueueName,
+	type QueueBindingValue,
+} from "@/config/ploy-config.js";
+
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 import type { Context } from "hono";
 
@@ -12,6 +19,62 @@ export interface QueueMessage {
 	deliveryId: string | null;
 	visibleAt: number;
 	createdAt: number;
+}
+
+interface ReceivedQueueMessage {
+	id: string;
+	payload: unknown;
+	attempt: number;
+	deliveryId: string;
+	availableAt: number;
+}
+
+interface QueueDeliveryPlan {
+	deliveries: ReceivedQueueMessage[][];
+	release: ReceivedQueueMessage[];
+}
+
+function buildQueueDeliveryPlan(
+	messages: ReceivedQueueMessage[],
+	options: { maxItems?: number; maxWaitMs?: number },
+	nowMs = Date.now(),
+): QueueDeliveryPlan {
+	const deliveries: ReceivedQueueMessage[][] = [];
+	const release: ReceivedQueueMessage[] = [];
+	const isBatchingEnabled =
+		options.maxItems !== undefined || options.maxWaitMs !== undefined;
+
+	if (!isBatchingEnabled) {
+		for (const message of messages) {
+			deliveries.push([message]);
+		}
+		return { deliveries, release };
+	}
+
+	let nextIndex = 0;
+	if (options.maxItems !== undefined) {
+		while (messages.length - nextIndex >= options.maxItems) {
+			deliveries.push(messages.slice(nextIndex, nextIndex + options.maxItems));
+			nextIndex += options.maxItems;
+		}
+	}
+
+	const remainingMessages = messages.slice(nextIndex);
+	if (remainingMessages.length === 0) {
+		return { deliveries, release };
+	}
+
+	const oldestAvailableAt =
+		remainingMessages[0]?.availableAt ?? Math.floor(nowMs / 1000);
+	const waitedMs = nowMs - oldestAvailableAt * 1000;
+
+	if (options.maxWaitMs !== undefined && waitedMs >= options.maxWaitMs) {
+		deliveries.push(remainingMessages);
+	} else {
+		release.push(...remainingMessages);
+	}
+
+	return { deliveries, release };
 }
 
 export function createQueueHandlers(db: SqliteDatabase) {
@@ -92,7 +155,7 @@ export function createQueueHandlers(db: SqliteDatabase) {
 
 			const rows = db
 				.prepare(
-					`SELECT id, queue_name, payload, attempt
+					`SELECT id, queue_name, payload, attempt, visible_at
 					 FROM queue_messages
 					 WHERE queue_name = ? AND status = 'pending' AND visible_at <= ?
 					 ORDER BY visible_at ASC
@@ -103,6 +166,7 @@ export function createQueueHandlers(db: SqliteDatabase) {
 				queue_name: string;
 				payload: string;
 				attempt: number;
+				visible_at: number;
 			}>;
 
 			if (rows.length === 0) {
@@ -123,6 +187,7 @@ export function createQueueHandlers(db: SqliteDatabase) {
 				payload: JSON.parse(row.payload) as unknown,
 				attempt: row.attempt + 1,
 				deliveryId,
+				availableAt: row.visible_at,
 			}));
 
 			return c.json({ success: true, messages });
@@ -196,11 +261,45 @@ export function createQueueHandlers(db: SqliteDatabase) {
 		}
 	};
 
+	const releaseHandler = async (c: Context) => {
+		try {
+			const body: {
+				messageId: string;
+				deliveryId: string;
+				availableAt: number;
+			} = await c.req.json();
+			const { messageId, deliveryId, availableAt } = body;
+
+			const now = Math.floor(Date.now() / 1000);
+
+			const result = db
+				.prepare(
+					`UPDATE queue_messages
+					 SET status = 'pending', delivery_id = NULL, visible_at = ?, attempt = MAX(attempt - 1, 0), updated_at = ?
+					 WHERE id = ? AND delivery_id = ?`,
+				)
+				.run(availableAt, now, messageId, deliveryId);
+
+			if (result.changes === 0) {
+				return c.json(
+					{ success: false, error: "Message not found or already processed" },
+					404,
+				);
+			}
+
+			return c.json({ success: true });
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			return c.json({ success: false, error: message }, 500);
+		}
+	};
+
 	return {
 		sendHandler,
 		batchSendHandler,
 		receiveHandler,
 		ackHandler,
+		releaseHandler,
 		retryHandler,
 	};
 }
@@ -212,36 +311,41 @@ export interface QueueProcessor {
 
 export function createQueueProcessor(
 	db: SqliteDatabase,
-	queueBindings: Record<string, string>,
+	queueBindings: Record<string, QueueBindingValue>,
 	workerUrl: string,
 ): QueueProcessor {
 	let interval: ReturnType<typeof setInterval> | null = null;
 
 	async function processQueues(): Promise<void> {
-		for (const [bindingName, queueName] of Object.entries(queueBindings)) {
-			await processQueue(bindingName, queueName);
+		for (const [bindingName, value] of Object.entries(queueBindings)) {
+			await processQueue(bindingName, value);
 		}
 	}
 
 	async function processQueue(
 		bindingName: string,
-		queueName: string,
+		value: QueueBindingValue,
 	): Promise<void> {
+		const queueName = getQueueName(value);
+		const maxItems = getQueueBatchMaxItems(value);
+		const maxWaitMs = getQueueBatchMaxWaitMs(value);
 		const now = Math.floor(Date.now() / 1000);
 		const deliveryId = randomUUID();
 		const visibilityTimeout = 30;
 
 		const rows = db
 			.prepare(
-				`SELECT id, payload, attempt
+				`SELECT id, payload, attempt, visible_at
 				 FROM queue_messages
 				 WHERE queue_name = ? AND status = 'pending' AND visible_at <= ?
+				 ORDER BY visible_at ASC
 				 LIMIT 10`,
 			)
 			.all(queueName, now) as Array<{
 			id: string;
 			payload: string;
 			attempt: number;
+			visible_at: number;
 		}>;
 
 		if (rows.length === 0) {
@@ -257,7 +361,24 @@ export function createQueueProcessor(
 			 WHERE id IN (${placeholders})`,
 		).run(deliveryId, now + visibilityTimeout, now, ...ids);
 
-		for (const row of rows) {
+		const messages: ReceivedQueueMessage[] = rows.map((row) => ({
+			id: row.id,
+			payload: JSON.parse(row.payload) as unknown,
+			attempt: row.attempt + 1,
+			deliveryId,
+			availableAt: row.visible_at,
+		}));
+		const plan = buildQueueDeliveryPlan(messages, { maxItems, maxWaitMs });
+
+		for (const message of plan.release) {
+			db.prepare(
+				`UPDATE queue_messages
+				 SET status = 'pending', delivery_id = NULL, visible_at = ?, attempt = MAX(attempt - 1, 0), updated_at = ?
+				 WHERE id = ? AND delivery_id = ?`,
+			).run(message.availableAt, now, message.id, deliveryId);
+		}
+
+		for (const batch of plan.deliveries) {
 			try {
 				const response = await fetch(workerUrl, {
 					method: "POST",
@@ -266,30 +387,49 @@ export function createQueueProcessor(
 						"X-Ploy-Queue-Delivery": "true",
 						"X-Ploy-Queue-Name": queueName,
 						"X-Ploy-Queue-Binding": bindingName,
-						"X-Ploy-Message-Id": row.id,
+						"X-Ploy-Message-Id": batch.length === 1 ? (batch[0]?.id ?? "") : "",
 						"X-Ploy-Delivery-Id": deliveryId,
-						"X-Ploy-Message-Attempt": String(row.attempt + 1),
+						"X-Ploy-Message-Attempt":
+							batch.length === 1 ? String(batch[0]?.attempt ?? 1) : "1",
 					},
-					body: row.payload,
+					body: JSON.stringify(
+						batch.length === 1
+							? batch[0]?.payload
+							: {
+									queueName,
+									messages: batch.map((message) => ({
+										id: message.id,
+										payload: message.payload,
+										attempt: message.attempt,
+										timestamp: Date.now(),
+									})),
+								},
+					),
 				});
 
 				if (response.ok) {
-					db.prepare(
-						`UPDATE queue_messages SET status = 'acknowledged', updated_at = ? WHERE id = ?`,
-					).run(now, row.id);
+					for (const message of batch) {
+						db.prepare(
+							`UPDATE queue_messages SET status = 'acknowledged', updated_at = ? WHERE id = ?`,
+						).run(now, message.id);
+					}
 				} else {
+					for (const message of batch) {
+						db.prepare(
+							`UPDATE queue_messages
+							 SET status = 'pending', delivery_id = NULL, visible_at = ?, updated_at = ?
+							 WHERE id = ?`,
+						).run(now + 5, now, message.id);
+					}
+				}
+			} catch {
+				for (const message of batch) {
 					db.prepare(
 						`UPDATE queue_messages
 						 SET status = 'pending', delivery_id = NULL, visible_at = ?, updated_at = ?
 						 WHERE id = ?`,
-					).run(now + 5, now, row.id);
+					).run(now + 5, now, message.id);
 				}
-			} catch {
-				db.prepare(
-					`UPDATE queue_messages
-					 SET status = 'pending', delivery_id = NULL, visible_at = ?, updated_at = ?
-					 WHERE id = ?`,
-				).run(now + 5, now, row.id);
 			}
 		}
 	}

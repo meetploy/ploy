@@ -19,6 +19,7 @@ import { getPloyContext } from "./context.js";
 import type { PloyEnv } from "./types.js";
 import type {
 	ExecutionContext,
+	QueueMessageBatch,
 	QueueMessageEvent,
 	WorkflowStep,
 } from "@meetploy/types";
@@ -39,7 +40,7 @@ interface StructuredWorkflowEntry {
 
 interface PloyHandlers {
 	message?: (
-		event: QueueMessageEvent,
+		event: QueueMessageEvent | QueueMessageBatch,
 		env: PloyEnv,
 		ctx: ExecutionContext,
 	) => Promise<void>;
@@ -179,7 +180,7 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 		const messageId = request.headers.get("X-Ploy-Message-Id");
 		const attempt = request.headers.get("X-Ploy-Message-Attempt");
 
-		if (!queueName || !messageId) {
+		if (!queueName) {
 			return createResponse(
 				{ success: false, error: "Missing queue headers" },
 				{ status: 400 },
@@ -189,20 +190,70 @@ async function handleQueueMessage(request: Request): Promise<Response> {
 		const payload: unknown = await request.json();
 		const { env, ctx: requestCtx } = getPloyContext();
 
-		const event: QueueMessageEvent = {
-			id: messageId,
-			queueName,
-			payload,
-			attempt: parseInt(attempt ?? "1", 10),
-			timestamp: new Date(),
-		};
+		const isBatchPayload =
+			payload &&
+			typeof payload === "object" &&
+			"messages" in payload &&
+			Array.isArray(payload.messages);
+
+		if (!isBatchPayload && !messageId) {
+			return createResponse(
+				{ success: false, error: "Missing queue headers" },
+				{ status: 400 },
+			);
+		}
 
 		const ctx: ExecutionContext = requestCtx ?? {
 			waitUntil: () => {},
 			passThroughOnException: () => {},
 		};
 
-		await handlers.message(event, env, ctx);
+		if (isBatchPayload) {
+			const batchPayload = payload as {
+				messages: Array<{
+					id: unknown;
+					payload: unknown;
+					attempt?: unknown;
+					timestamp?: unknown;
+				}>;
+			};
+			const event: QueueMessageBatch = {
+				queue: queueName,
+				queueName,
+				messages: batchPayload.messages.map((message) => ({
+					id: String(message.id),
+					queueName,
+					payload: message.payload,
+					attempt: Number(message.attempt ?? 1),
+					timestamp: new Date(
+						typeof message.timestamp === "string" ||
+						typeof message.timestamp === "number" ||
+						message.timestamp instanceof Date
+							? message.timestamp
+							: Date.now(),
+					),
+				})),
+			};
+
+			await handlers.message(event, env, ctx);
+		} else {
+			if (!messageId) {
+				return createResponse(
+					{ success: false, error: "Missing queue headers" },
+					{ status: 400 },
+				);
+			}
+
+			const event: QueueMessageEvent = {
+				id: messageId,
+				queueName,
+				payload,
+				attempt: parseInt(attempt ?? "1", 10),
+				timestamp: new Date(),
+			};
+
+			await handlers.message(event, env, ctx);
+		}
 
 		return createResponse({
 			success: true,

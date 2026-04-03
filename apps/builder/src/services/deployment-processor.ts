@@ -35,6 +35,9 @@ import {
 	runningDeployments,
 } from "./lock-manager.js";
 import {
+	getQueueBatchMaxItems,
+	getQueueBatchMaxWaitMs,
+	getQueueName,
 	getWorkflowName,
 	getWorkflowStepTimeout,
 	getWorkflowTimeout,
@@ -506,20 +509,26 @@ async function performDeployment(
 		}
 
 		// Process queue bindings from ploy.yaml
-		const desiredQueueBindings: DesiredBinding[] = [];
+		const desiredQueueBindings: Array<
+			DesiredBinding & {
+				batchMaxItems?: number;
+				batchMaxWaitMs?: number;
+			}
+		> = [];
 		if (ployConfig.queue) {
 			addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
 				`Creating queue bindings: ${Object.entries(ployConfig.queue)
-					.map(([k, v]) => `${k} -> ${v}`)
+					.map(([k, v]) => `${k} -> ${getQueueName(v)}`)
 					.join(", ")}`,
 			);
 			logger.info("Processing queue bindings from ploy.yaml", {
 				bindings: Object.keys(ployConfig.queue),
 			});
 
-			for (const [bindingName, queueName] of Object.entries(ployConfig.queue)) {
+			for (const [bindingName, value] of Object.entries(ployConfig.queue)) {
+				const queueName = getQueueName(value);
 				// Find or create the queue in the organization
 				let queue = await db.query.queue.findFirst({
 					where: {
@@ -549,41 +558,87 @@ async function performDeployment(
 				desiredQueueBindings.push({
 					bindingName,
 					targetId: queue.id,
+					batchMaxItems: getQueueBatchMaxItems(value),
+					batchMaxWaitMs: getQueueBatchMaxWaitMs(value),
 				});
 			}
 		}
 
-		await syncBindings(
-			deploymentId,
-			projectId,
-			"queue binding",
-			await db.query.projectQueueBinding.findMany({
-				where: {
-					projectId: { eq: projectId },
-				},
-			}),
-			desiredQueueBindings,
-			(binding) =>
-				(binding as typeof tables.projectQueueBinding.$inferSelect).queueId,
-			async (bindingName, targetId) => {
+		const existingQueueBindings = await db.query.projectQueueBinding.findMany({
+			where: {
+				projectId: { eq: projectId },
+			},
+		});
+		const desiredQueueBindingsByName = new Map(
+			desiredQueueBindings.map((binding) => [binding.bindingName, binding]),
+		);
+
+		for (const desiredBinding of desiredQueueBindings) {
+			const existingBinding = existingQueueBindings.find(
+				(binding) => binding.bindingName === desiredBinding.bindingName,
+			);
+
+			if (!existingBinding) {
 				await db.insert(tables.projectQueueBinding).values({
 					projectId,
-					queueId: targetId,
-					bindingName,
+					queueId: desiredBinding.targetId,
+					bindingName: desiredBinding.bindingName,
+					batchMaxItems: desiredBinding.batchMaxItems,
+					batchMaxWaitMs: desiredBinding.batchMaxWaitMs,
 				});
-			},
-			async (bindingId, _bindingName, targetId) => {
+				logger.info("Created queue binding from ploy.yaml", {
+					projectId,
+					bindingName: desiredBinding.bindingName,
+					targetId: desiredBinding.targetId,
+					batchMaxItems: desiredBinding.batchMaxItems,
+					batchMaxWaitMs: desiredBinding.batchMaxWaitMs,
+				});
+				continue;
+			}
+
+			if (
+				existingBinding.queueId !== desiredBinding.targetId ||
+				existingBinding.batchMaxItems !== desiredBinding.batchMaxItems ||
+				existingBinding.batchMaxWaitMs !== desiredBinding.batchMaxWaitMs
+			) {
 				await db
 					.update(tables.projectQueueBinding)
-					.set({ queueId: targetId })
-					.where(eq(tables.projectQueueBinding.id, bindingId));
-			},
-			async (bindingId) => {
-				await db
-					.delete(tables.projectQueueBinding)
-					.where(eq(tables.projectQueueBinding.id, bindingId));
-			},
-		);
+					.set({
+						queueId: desiredBinding.targetId,
+						batchMaxItems: desiredBinding.batchMaxItems,
+						batchMaxWaitMs: desiredBinding.batchMaxWaitMs,
+					})
+					.where(eq(tables.projectQueueBinding.id, existingBinding.id));
+				logger.info("Updated queue binding from ploy.yaml", {
+					projectId,
+					bindingName: desiredBinding.bindingName,
+					targetId: desiredBinding.targetId,
+					batchMaxItems: desiredBinding.batchMaxItems,
+					batchMaxWaitMs: desiredBinding.batchMaxWaitMs,
+				});
+			}
+		}
+
+		for (const existingBinding of existingQueueBindings) {
+			if (desiredQueueBindingsByName.has(existingBinding.bindingName)) {
+				continue;
+			}
+
+			await db
+				.delete(tables.projectQueueBinding)
+				.where(eq(tables.projectQueueBinding.id, existingBinding.id));
+
+			logger.info("Deleted queue binding removed from ploy.yaml", {
+				projectId,
+				bindingName: existingBinding.bindingName,
+			});
+
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Deleted queue binding removed from ploy.yaml: ${existingBinding.bindingName}`,
+			);
+		}
 
 		// Process workflow bindings from ploy.yaml
 		const desiredWorkflowBindings: DesiredBinding[] = [];

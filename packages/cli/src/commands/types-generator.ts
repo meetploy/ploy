@@ -5,7 +5,7 @@ interface EnvTypeConfig {
 	assets?: {
 		binding?: string;
 	};
-	queue?: Record<string, string>;
+	queue?: Record<string, unknown>;
 	cache?: Record<string, string>;
 	state?: Record<string, string>;
 	workflow?: Record<string, unknown>;

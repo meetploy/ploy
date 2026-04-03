@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { getWorkflowName } from "@/config/ploy-config.js";
+import { getQueueName, getWorkflowName } from "@/config/ploy-config.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
@@ -610,7 +610,8 @@ export function createDashboardRoutes(
 	// Queue API routes
 	app.get("/api/queue/:binding/metrics", (c) => {
 		const binding = c.req.param("binding");
-		const queueName = config.queue?.[binding];
+		const queueBinding = config.queue?.[binding];
+		const queueName = queueBinding ? getQueueName(queueBinding) : undefined;
 
 		if (!queueName) {
 			return c.json({ error: "Queue not found" }, 404);
@@ -661,7 +662,8 @@ export function createDashboardRoutes(
 
 	app.get("/api/queue/:binding/messages", (c) => {
 		const binding = c.req.param("binding");
-		const queueName = config.queue?.[binding];
+		const queueBinding = config.queue?.[binding];
+		const queueName = queueBinding ? getQueueName(queueBinding) : undefined;
 		const limit = parseInt(c.req.query("limit") ?? "10", 10);
 
 		if (!queueName) {

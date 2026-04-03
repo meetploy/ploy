@@ -4,9 +4,14 @@ import {
 	type PloyConfig,
 	type PloyAssetsConfig,
 	type PloyConfigKind,
+	type QueueBindingConfig,
+	type QueueBindingValue,
 	readAndValidatePloyConfig,
 	getCompatibilityFlags,
 	getCompatibilityDate,
+	getQueueBatchMaxItems,
+	getQueueBatchMaxWaitMs,
+	getQueueName,
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,
@@ -18,10 +23,19 @@ import {
 	DEFAULT_COMPATIBILITY_DATE,
 } from "@meetploy/tools";
 
-export type { PloyConfig, PloyAssetsConfig, PloyConfigKind };
+export type {
+	PloyConfig,
+	PloyAssetsConfig,
+	PloyConfigKind,
+	QueueBindingConfig,
+	QueueBindingValue,
+};
 export {
 	getCompatibilityFlags,
 	getCompatibilityDate,
+	getQueueBatchMaxItems,
+	getQueueBatchMaxWaitMs,
+	getQueueName,
 	getWorkflowName,
 	getWorkflowTimeout,
 	getWorkflowStepTimeout,

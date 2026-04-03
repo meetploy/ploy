@@ -71,7 +71,7 @@ export interface QueueBinding {
 /**
  * Event received when processing a queue message.
  */
-export interface QueueMessageEvent {
+export interface QueueMessageEvent<T = unknown> {
 	/**
 	 * The unique identifier of the message.
 	 */
@@ -85,7 +85,7 @@ export interface QueueMessageEvent {
 	/**
 	 * The message payload.
 	 */
-	payload: unknown;
+	payload: T;
 
 	/**
 	 * The current delivery attempt number (1-based).
@@ -96,4 +96,24 @@ export interface QueueMessageEvent {
 	 * The timestamp when the message was originally sent.
 	 */
 	timestamp: Date;
+}
+
+/**
+ * Batch received when processing queued messages together.
+ */
+export interface QueueMessageBatch<T = unknown> {
+	/**
+	 * The queue name for this batch.
+	 */
+	queueName: string;
+
+	/**
+	 * Backward-compatible alias for queueName.
+	 */
+	queue: string;
+
+	/**
+	 * Messages included in the batch.
+	 */
+	messages: QueueMessageEvent<T>[];
 }

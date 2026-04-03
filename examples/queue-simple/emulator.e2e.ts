@@ -219,6 +219,8 @@ describe("queue-simple emulator", () => {
 	});
 
 	test("batch messages are all queued successfully", async () => {
+		processedMessages.length = 0;
+
 		// Send batch
 		const response = await fetch(`${EMULATOR_URL}/batch`);
 		expect(response.status).toBe(200);
@@ -231,7 +233,10 @@ describe("queue-simple emulator", () => {
 		// Wait for processing
 		await new Promise((resolve) => setTimeout(resolve, 2000));
 
-		// Batch operation completed successfully
+		expect(
+			processedMessages.some((entry) => entry.includes("Received batch:")),
+		).toBe(true);
+
 		expect(response.ok).toBe(true);
 	});
 

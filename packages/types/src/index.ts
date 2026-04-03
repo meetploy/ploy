@@ -23,6 +23,7 @@ export type {
 export type {
 	QueueBinding,
 	QueueBatchMessage,
+	QueueMessageBatch,
 	QueueMessageEvent,
 	QueueSendOptions,
 	QueueSendResult,
