@@ -21,6 +21,7 @@ import { constructPloyUrls, substituteEnvVars } from "@meetploy/shared";
 
 import { initializeAuthSchema } from "./auth-schema.js";
 import { buildProject, cleanupDynamicBuildDirectory } from "./build.js";
+import { runProjectDbMigrations } from "./db-migrations.js";
 import {
 	createGitHubDeployment,
 	createOctokit,
@@ -1142,6 +1143,33 @@ async function performDeployment(
 			BuildLogLevel.WARNING,
 			"No ploy.yaml found - skipping binding processing (state, fs, workflow, timer, etc.)",
 		);
+	}
+
+	if (isProduction && buildResult.sourceDir) {
+		const [databaseBindings, authBindings] = await Promise.all([
+			db.query.projectDatabaseBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			db.query.projectAuthBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+		]);
+
+		await runProjectDbMigrations({
+			deploymentId,
+			sourceDir: buildResult.sourceDir,
+			organizationId: project.organizationId,
+			databaseBindings: databaseBindings.map((binding) => ({
+				bindingName: binding.bindingName,
+				databaseId: binding.databaseId,
+			})),
+			authBindingNames: authBindings.map((binding) => binding.bindingName),
+			dbServiceUrl: process.env.DB_URL,
+		});
 	}
 
 	logger.info("Build successful, starting upload", {

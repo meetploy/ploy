@@ -95,6 +95,7 @@ export interface BuildResult {
 	success: boolean;
 	error?: string;
 	ployConfig?: PloyConfig | null;
+	sourceDir?: string;
 	/** Whether the project has Ploy handlers (queue/workflow) bundled as handlers.js */
 	hasHandlers?: boolean;
 	assetsDir?: string;
@@ -467,6 +468,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 	return {
 		outputDir,
 		success: true,
+		sourceDir: workingDir,
 		hasHandlers,
 		assetsDir,
 		assetConfig,
@@ -826,6 +828,7 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 		return {
 			...result,
 			ployConfig,
+			sourceDir: effectiveWorkingDir,
 		};
 	} catch (error) {
 		logger.error(
