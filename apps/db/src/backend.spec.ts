@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import {
 	createDbBackend,
 	resolveDbSource,
-	resolveTursoDatabaseConfig,
+	resolveStoredTursoDatabaseConfig,
 } from "./backend.js";
 
 const tempDirs: string[] = [];
@@ -47,16 +47,12 @@ describe("db backend", () => {
 		expect(result.results).toEqual([{ id: 1, name: "Ada" }]);
 	});
 
-	test("resolves Turso configuration from maps before falling back to templates", () => {
-		const config = resolveTursoDatabaseConfig("db_123", {
-			TURSO_DATABASE_URLS: JSON.stringify({
-				db_123: "libsql://db_123-org.turso.io",
-			}),
-			TURSO_DATABASE_URL_TEMPLATE: "libsql://{databaseId}-fallback.turso.io",
-			TURSO_AUTH_TOKENS: JSON.stringify({
-				db_123: "token-123",
-			}),
-			TURSO_AUTH_TOKEN: "fallback-token",
+	test("resolves Turso configuration from the stored database record", () => {
+		const config = resolveStoredTursoDatabaseConfig({
+			id: "db_123",
+			provider: "turso",
+			tursoUrl: "libsql://db_123-org.turso.io",
+			tursoAuthToken: "token-123",
 		});
 
 		expect(config).toEqual({
@@ -67,9 +63,12 @@ describe("db backend", () => {
 
 	test("fails loudly when Turso mode is selected without credentials", () => {
 		expect(() =>
-			resolveTursoDatabaseConfig("db_missing", {
-				TURSO_DATABASE_URL_TEMPLATE: "libsql://{databaseId}.turso.io",
+			resolveStoredTursoDatabaseConfig({
+				id: "db_missing",
+				provider: "turso",
+				tursoUrl: "libsql://db_missing.turso.io",
+				tursoAuthToken: null,
 			}),
-		).toThrow(/Missing Turso auth token/);
+		).toThrow(/missing tursoAuthToken/i);
 	});
 });

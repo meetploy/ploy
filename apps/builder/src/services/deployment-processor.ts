@@ -14,6 +14,7 @@ import {
 	getGitHubToken,
 	inArray,
 	ProjectKind,
+	shortid,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -66,6 +67,80 @@ interface BindingRecord {
 interface DesiredBinding {
 	bindingName: string;
 	targetId: string;
+}
+
+type DatabaseProvider = "local" | "turso";
+interface DatabaseRecordValues {
+	id: string;
+	name: string;
+	organizationId: string;
+	region: string;
+	provider: DatabaseProvider;
+	tursoUrl?: string | null;
+	tursoAuthToken?: string | null;
+}
+
+function resolveDatabaseProvider(env = process.env): DatabaseProvider {
+	return env.DB_SOURCE?.trim().toLowerCase() === "turso" ? "turso" : "local";
+}
+
+function resolveTursoUrlTemplate(
+	template: string,
+	databaseId: string,
+	databaseName: string,
+): string {
+	if (
+		!template.includes("{databaseId}") &&
+		!template.includes("{databaseName}")
+	) {
+		throw new Error(
+			'TURSO_DATABASE_URL_TEMPLATE must include "{databaseId}" or "{databaseName}"',
+		);
+	}
+
+	return template
+		.replaceAll("{databaseId}", databaseId)
+		.replaceAll("{databaseName}", databaseName);
+}
+
+function buildDatabaseRecordValues(
+	databaseId: string,
+	databaseName: string,
+	organizationId: string,
+	region = "us-central1",
+	env = process.env,
+): DatabaseRecordValues {
+	if (resolveDatabaseProvider(env) === "local") {
+		return {
+			id: databaseId,
+			name: databaseName,
+			organizationId,
+			region,
+			provider: "local",
+		};
+	}
+
+	const urlTemplate = env.TURSO_DATABASE_URL_TEMPLATE?.trim();
+	if (!urlTemplate) {
+		throw new Error(
+			"TURSO_DATABASE_URL_TEMPLATE is required when DB_SOURCE=turso",
+		);
+	}
+
+	const authToken = env.TURSO_AUTH_TOKEN?.trim();
+	if (!authToken) {
+		throw new Error("TURSO_AUTH_TOKEN is required when DB_SOURCE=turso");
+	}
+
+	return {
+		id: databaseId,
+		name: databaseName,
+		organizationId,
+		region,
+		provider: "turso",
+		tursoUrl: resolveTursoUrlTemplate(urlTemplate, databaseId, databaseName),
+		tursoAuthToken: authToken,
+	};
 }
 
 async function syncBindings(
@@ -482,13 +557,16 @@ async function performDeployment(
 
 				if (!database) {
 					// Auto-create the database
+					const databaseId = shortid();
 					const [newDatabase] = await db
 						.insert(tables.database)
-						.values({
-							name: dbName,
-							organizationId: project.organizationId,
-							region: "us-central1",
-						})
+						.values(
+							buildDatabaseRecordValues(
+								databaseId,
+								dbName,
+								project.organizationId,
+							),
+						)
 						.returning();
 
 					database = newDatabase;
@@ -805,13 +883,16 @@ async function performDeployment(
 				}
 
 				// Ensure a backing database record exists for usage log FK integrity
+				const stateDatabaseId = stateRecord.id;
 				await db
 					.insert(tables.database)
-					.values({
-						id: stateRecord.id,
-						name: stateName,
-						organizationId: project.organizationId,
-					})
+					.values(
+						buildDatabaseRecordValues(
+							stateDatabaseId,
+							stateName,
+							project.organizationId,
+						),
+					)
 					.onConflictDoNothing();
 
 				desiredStateBindings.push({
@@ -961,13 +1042,16 @@ async function performDeployment(
 
 			if (!database) {
 				// Auto-create the database
+				const databaseId = shortid();
 				const [newDatabase] = await db
 					.insert(tables.database)
-					.values({
-						name: authDbName,
-						organizationId: project.organizationId,
-						region: "us-central1",
-					})
+					.values(
+						buildDatabaseRecordValues(
+							databaseId,
+							authDbName,
+							project.organizationId,
+						),
+					)
 					.returning();
 
 				database = newDatabase;

@@ -7,6 +7,7 @@ import {
 	type InArgs,
 	type InValue,
 } from "@libsql/client";
+import { db } from "@meetploy/db";
 import Database from "better-sqlite3";
 
 export type DbSource = "local" | "turso";
@@ -53,6 +54,13 @@ interface DbBackend {
 interface TursoDatabaseConfig {
 	url: string;
 	authToken: string;
+}
+
+interface DatabaseConnectionRecord {
+	id: string;
+	provider: string;
+	tursoUrl: string | null;
+	tursoAuthToken: string | null;
 }
 
 const localDbCache = new Map<string, Database.Database>();
@@ -111,87 +119,25 @@ export function resolveDbSource(env = process.env): DbSource {
 	);
 }
 
-function parseJsonMapEnv(
-	name: string,
-	rawValue: string | undefined,
-): Record<string, string> {
-	if (!rawValue?.trim()) {
-		return {};
-	}
-
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(rawValue);
-	} catch (error) {
-		throw new Error(
-			`${name} must be valid JSON mapping database IDs to strings: ${
-				error instanceof Error ? error.message : String(error)
-			}`,
-		);
-	}
-
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-		throw new Error(`${name} must be a JSON object mapping database IDs to strings`);
-	}
-
-	const entries = Object.entries(parsed);
-	for (const [key, value] of entries) {
-		if (typeof value !== "string" || value.length === 0) {
-			throw new Error(`${name}.${key} must be a non-empty string`);
-		}
-	}
-
-	return parsed as Record<string, string>;
-}
-
-function resolveTemplateValue(
-	template: string | undefined,
-	databaseId: string,
-): string | undefined {
-	if (!template?.trim()) {
-		return undefined;
-	}
-
-	if (!template.includes("{databaseId}")) {
-		throw new Error(
-			'TURSO_DATABASE_URL_TEMPLATE must include the "{databaseId}" placeholder',
-		);
-	}
-
-	return template.replaceAll("{databaseId}", databaseId);
-}
-
-export function resolveTursoDatabaseConfig(
-	databaseId: string,
-	env = process.env,
+export function resolveStoredTursoDatabaseConfig(
+	database: DatabaseConnectionRecord,
 ): TursoDatabaseConfig {
-	const urls = parseJsonMapEnv("TURSO_DATABASE_URLS", env.TURSO_DATABASE_URLS);
-	const authTokens = parseJsonMapEnv(
-		"TURSO_AUTH_TOKENS",
-		env.TURSO_AUTH_TOKENS,
-	);
-
-	const url =
-		urls[databaseId] ??
-		resolveTemplateValue(env.TURSO_DATABASE_URL_TEMPLATE, databaseId) ??
-		env.TURSO_DATABASE_URL?.trim();
-
-	if (!url) {
+	if (!database.tursoUrl) {
 		throw new Error(
-			`Missing Turso URL for database "${databaseId}". Configure TURSO_DATABASE_URLS, TURSO_DATABASE_URL_TEMPLATE, or TURSO_DATABASE_URL.`,
+			`Database "${database.id}" is configured for Turso but is missing tursoUrl`,
 		);
 	}
 
-	const authToken =
-		authTokens[databaseId] ?? env.TURSO_AUTH_TOKEN?.trim() ?? "";
-
-	if (!authToken) {
+	if (!database.tursoAuthToken) {
 		throw new Error(
-			`Missing Turso auth token for database "${databaseId}". Configure TURSO_AUTH_TOKENS or TURSO_AUTH_TOKEN.`,
+			`Database "${database.id}" is configured for Turso but is missing tursoAuthToken`,
 		);
 	}
 
-	return { url, authToken };
+	return {
+		url: database.tursoUrl,
+		authToken: database.tursoAuthToken,
+	};
 }
 
 function normalizeLibsqlValue(value: unknown): unknown {
@@ -380,12 +326,31 @@ function createLocalBackend(env = process.env): DbBackend {
 	};
 }
 
-function getTursoClient(
+async function getDatabaseConnectionRecord(
 	databaseId: string,
-	env = process.env,
-): Client {
+): Promise<DatabaseConnectionRecord> {
+	const database = await db.query.database.findFirst({
+		where: {
+			id: { eq: databaseId },
+		},
+	});
+
+	if (!database) {
+		throw new Error(`Database "${databaseId}" was not found`);
+	}
+
+	return {
+		id: database.id,
+		provider: database.provider,
+		tursoUrl: database.tursoUrl,
+		tursoAuthToken: database.tursoAuthToken,
+	};
+}
+
+async function getTursoClient(databaseId: string): Promise<Client> {
 	if (!tursoClientCache.has(databaseId)) {
-		const { url, authToken } = resolveTursoDatabaseConfig(databaseId, env);
+		const database = await getDatabaseConnectionRecord(databaseId);
+		const { url, authToken } = resolveStoredTursoDatabaseConfig(database);
 		tursoClientCache.set(
 			databaseId,
 			createClient({
@@ -459,14 +424,14 @@ function createTursoBackend(env = process.env): DbBackend {
 		source: "turso",
 		async prepare(databaseId, query, params, captureQueryPlan) {
 			return await executeTursoQuery(
-				getTursoClient(databaseId, env),
+				await getTursoClient(databaseId),
 				query,
 				params,
 				captureQueryPlan,
 			);
 		},
 		async exec(databaseId, query) {
-			const client = getTursoClient(databaseId, env);
+			const client = await getTursoClient(databaseId);
 			const startTime = performance.now();
 			const executeMultiple = (
 				client as Client & { executeMultiple?: (sql: string) => Promise<void> }
@@ -489,7 +454,7 @@ function createTursoBackend(env = process.env): DbBackend {
 			};
 		},
 		async batch(databaseId, statements) {
-			const client = getTursoClient(databaseId, env);
+			const client = await getTursoClient(databaseId);
 			const startTime = performance.now();
 			const results = await client.batch(
 				statements.map((statement) => ({
@@ -538,7 +503,48 @@ function createTursoBackend(env = process.env): DbBackend {
 }
 
 export function createDbBackend(env = process.env): DbBackend {
-	return resolveDbSource(env) === "turso"
-		? createTursoBackend(env)
-		: createLocalBackend(env);
+	const localBackend = createLocalBackend(env);
+	const tursoBackend = createTursoBackend(env);
+	const defaultSource = resolveDbSource(env);
+
+	async function resolveRuntimeBackend(databaseId: string): Promise<DbBackend> {
+		if (defaultSource === "local") {
+			return localBackend;
+		}
+
+		const database = await getDatabaseConnectionRecord(databaseId);
+		return database.provider === "turso" ? tursoBackend : localBackend;
+	}
+
+	return {
+		source: defaultSource,
+		async prepare(databaseId, query, params, captureQueryPlan) {
+			return await (await resolveRuntimeBackend(databaseId)).prepare(
+				databaseId,
+				query,
+				params,
+				captureQueryPlan,
+			);
+		},
+		async exec(databaseId, query) {
+			return await (await resolveRuntimeBackend(databaseId)).exec(
+				databaseId,
+				query,
+			);
+		},
+		async batch(databaseId, statements) {
+			return await (await resolveRuntimeBackend(databaseId)).batch(
+				databaseId,
+				statements,
+			);
+		},
+		async dump(databaseId) {
+			return await (await resolveRuntimeBackend(databaseId)).dump(databaseId);
+		},
+		async invalidate(databaseId) {
+			const localInvalidated = await localBackend.invalidate(databaseId);
+			const tursoInvalidated = await tursoBackend.invalidate(databaseId);
+			return localInvalidated || tursoInvalidated;
+		},
+	};
 }

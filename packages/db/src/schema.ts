@@ -888,10 +888,14 @@ export const database = pgTable(
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		region: text().notNull().default("us-central1"),
+		provider: text().notNull().default("local"),
+		tursoUrl: text(),
+		tursoAuthToken: text(),
 	},
 	(table) => [
 		index("database_organization_id_idx").on(table.organizationId),
 		index("database_org_name_idx").on(table.organizationId, table.name),
+		index("database_provider_idx").on(table.provider),
 	],
 );
 

@@ -187,10 +187,10 @@ If you want deployed app databases to live in Turso instead of local SQLite file
 ```bash
 DB_SOURCE=turso
 TURSO_DATABASE_URL_TEMPLATE=libsql://{databaseId}-your-org.turso.io
-TURSO_AUTH_TOKENS={"db_123":"token-for-db-123","db_456":"token-for-db-456"}
+TURSO_AUTH_TOKEN=your-turso-auth-token
 ```
 
-`TURSO_DATABASE_URLS` can be used instead of `TURSO_DATABASE_URL_TEMPLATE` when URLs do not follow a single pattern. `TURSO_AUTH_TOKEN` is also supported if every request will use the same Turso database/token pair.
+Newly auto-created database records will persist `provider`, `tursoUrl`, and `tursoAuthToken`, and the DB service resolves Turso connection info from that database record at query time instead of from env maps. `TURSO_DATABASE_URL_TEMPLATE` must include `{databaseId}` or `{databaseName}`.
 
 ### 4. Generate Secrets
 

@@ -322,6 +322,9 @@ importers:
       '@meetploy/cache':
         specifier: workspace:*
         version: link:../../packages/cache
+      '@meetploy/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@meetploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
