@@ -237,7 +237,13 @@ services:
       - CI=${CI}
       - NODE_ENV=production
       - PORT=80
+      - DB_SOURCE=${DB_SOURCE:-local}
       - DB_STORAGE_DIR=/data/db-storage
+      - TURSO_DATABASE_URL=${TURSO_DATABASE_URL:-}
+      - TURSO_DATABASE_URL_TEMPLATE=${TURSO_DATABASE_URL_TEMPLATE:-}
+      - TURSO_DATABASE_URLS=${TURSO_DATABASE_URLS:-}
+      - TURSO_AUTH_TOKEN=${TURSO_AUTH_TOKEN:-}
+      - TURSO_AUTH_TOKENS=${TURSO_AUTH_TOKENS:-}
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - REDIS_HOST=redis
       - REDIS_PORT=6379

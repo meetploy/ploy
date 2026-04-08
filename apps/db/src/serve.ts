@@ -1,14 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
-
 import { serve } from "@hono/node-server";
-import Database from "better-sqlite3";
 import { Decimal } from "decimal.js";
 import { Hono } from "hono";
 
 import { publishDbUsageLogEntry } from "@meetploy/cache";
 import { logger } from "@meetploy/logger";
+
+import { createDbBackend, type DBRequest, type DBResult } from "./backend.js";
 
 // DB pricing constants (inline to avoid circular deps with worker)
 const DB_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M
@@ -126,26 +124,6 @@ function getQueryType(query: string): string {
 	return "OTHER";
 }
 
-interface DBRequest {
-	databaseId: string;
-	organizationId?: string; // Optional: only present for production queries
-	method: "prepare" | "exec" | "dump" | "batch";
-	query?: string;
-	params?: unknown[];
-	statements?: Array<{ query: string; params?: unknown[] }>;
-}
-
-interface DBResult<T = unknown> {
-	results: T[];
-	success: boolean;
-	meta: {
-		duration: number;
-		rows_read: number;
-		rows_written: number;
-		query_plan?: string;
-	};
-}
-
 // Query plan sampling rate (separate from insights sampling, lower rate for plans)
 const QUERY_PLAN_SAMPLE_RATE = parseFloat(
 	process.env.QUERY_PLAN_SAMPLE_RATE || "0.1",
@@ -155,124 +133,13 @@ function shouldSampleQueryPlan(): boolean {
 	return Math.random() < QUERY_PLAN_SAMPLE_RATE;
 }
 
-function getQueryPlan(
-	sqliteDb: Database.Database,
-	query: string,
-	params?: unknown[],
-): string | undefined {
-	try {
-		const explainQuery = `EXPLAIN QUERY PLAN ${query}`;
-		const stmt = sqliteDb.prepare(explainQuery);
-		const planRows = stmt.all(...(params || [])) as Array<{
-			id: number;
-			parent: number;
-			notused: number;
-			detail: string;
-		}>;
-		return planRows.map((row) => row.detail).join("\n");
-	} catch {
-		// If EXPLAIN fails (e.g., for DDL statements), return undefined
-		return undefined;
-	}
-}
-
-const dbCache = new Map<string, Database.Database>();
-
-function getStorageDir(): string {
-	const dir = process.env.DB_STORAGE_DIR;
-	if (!dir) {
-		throw new Error("DB_STORAGE_DIR environment variable is required");
-	}
-	return dir;
-}
-
-function getDatabasePath(databaseId: string): string {
-	if (!databaseId || databaseId.includes("..") || databaseId.includes("/")) {
-		throw new Error("Invalid databaseId format");
-	}
-
-	const baseDir = getStorageDir();
-	const databaseDir = join(baseDir, "databases", databaseId);
-
-	if (!existsSync(databaseDir)) {
-		mkdirSync(databaseDir, { recursive: true });
-	}
-
-	return join(databaseDir, "default.db");
-}
-
-function getDatabase(databaseId: string): Database.Database {
-	if (!dbCache.has(databaseId)) {
-		const dbPath = getDatabasePath(databaseId);
-		const sqliteDb = new Database(dbPath);
-
-		sqliteDb.pragma("journal_mode = WAL");
-		sqliteDb.pragma("synchronous = NORMAL");
-		sqliteDb.pragma("foreign_keys = ON");
-
-		dbCache.set(databaseId, sqliteDb);
-	}
-
-	return dbCache.get(databaseId)!;
-}
-
-function executeQuery(
-	sqliteDb: Database.Database,
-	query: string,
-	params?: unknown[],
-	captureQueryPlan = false,
-): DBResult {
-	const startTime = performance.now();
-	const stmt = sqliteDb.prepare(query);
-
-	let result: unknown[];
-	let rowsRead = 0;
-	let rowsWritten = 0;
-
-	const trimmedQuery = query.trim().toUpperCase();
-	if (
-		trimmedQuery.startsWith("SELECT") ||
-		trimmedQuery.startsWith("PRAGMA") ||
-		trimmedQuery.startsWith("EXPLAIN")
-	) {
-		result = stmt.all(...(params || []));
-		rowsRead = result.length;
-	} else {
-		const info = stmt.run(...(params || []));
-		rowsWritten = info.changes;
-		result = [];
-	}
-
-	const duration = performance.now() - startTime;
-
-	// Capture query plan if requested (for SELECT queries only, skip PRAGMA and EXPLAIN)
-	let queryPlan: string | undefined;
-	if (
-		captureQueryPlan &&
-		trimmedQuery.startsWith("SELECT") &&
-		!trimmedQuery.startsWith("EXPLAIN")
-	) {
-		queryPlan = getQueryPlan(sqliteDb, query, params);
-	}
-
-	return {
-		results: result,
-		success: true,
-		meta: {
-			duration,
-			rows_read: rowsRead,
-			rows_written: rowsWritten,
-			query_plan: queryPlan,
-		},
-	};
-}
+const dbBackend = createDbBackend();
 
 const app = new Hono();
 
 app.post("/", async (c) => {
 	try {
 		const req: DBRequest = await c.req.json();
-		const sqliteDb = getDatabase(req.databaseId);
 
 		switch (req.method) {
 			case "prepare": {
@@ -280,8 +147,8 @@ app.post("/", async (c) => {
 				const captureQueryPlan = Boolean(
 					req.organizationId && shouldSampleQueryPlan(),
 				);
-				const result = executeQuery(
-					sqliteDb,
+				const result = await dbBackend.prepare(
+					req.databaseId,
 					req.query!,
 					req.params,
 					captureQueryPlan,
@@ -307,41 +174,11 @@ app.post("/", async (c) => {
 			}
 
 			case "exec": {
-				// Wrap exec in a transaction so multi-statement schema changes are atomic.
-				const startTime = performance.now();
-				const executeInTransaction = sqliteDb.transaction((query: string) => {
-					sqliteDb.exec(query);
-				});
-				executeInTransaction(req.query!);
-				const duration = performance.now() - startTime;
-
-				// Note: exec doesn't return accurate row counts
-				// We don't bill for exec calls as they're typically DDL operations
-
-				return c.json({
-					results: [],
-					success: true,
-					meta: {
-						duration,
-						rows_read: 0,
-						rows_written: 0,
-					},
-				});
+				return c.json(await dbBackend.exec(req.databaseId, req.query!));
 			}
 
 			case "batch": {
-				// Execute batch statements in a transaction for atomicity
-				// This matches Cloudflare D1's batch semantics where all statements
-				// succeed or all are rolled back
-				const executeBatch = sqliteDb.transaction(
-					(statements: Array<{ query: string; params?: unknown[] }>) => {
-						return statements.map((stmt) =>
-							executeQuery(sqliteDb, stmt.query, stmt.params),
-						);
-					},
-				);
-
-				const results = executeBatch(req.statements!);
+				const results = await dbBackend.batch(req.databaseId, req.statements!);
 
 				// Log aggregated usage for batch if organizationId is provided
 				if (req.organizationId) {
@@ -368,10 +205,8 @@ app.post("/", async (c) => {
 			}
 
 			case "dump": {
-				// dump is not billed
-				const buffer = sqliteDb.serialize();
-				return c.body(new Uint8Array(buffer), {
-					headers: { "Content-Type": "application/octet-stream" },
+				return c.newResponse(await dbBackend.dump(req.databaseId), 200, {
+					"Content-Type": "application/octet-stream",
 				});
 			}
 
@@ -379,10 +214,18 @@ app.post("/", async (c) => {
 				return c.text("Unknown method", 400);
 		}
 	} catch (error) {
-		if (error instanceof Database.SqliteError) {
+		if (
+			typeof error === "object" &&
+			error !== null &&
+			"name" in error &&
+			error.name === "SqliteError"
+		) {
 			// User-caused SQLite errors (bad queries, missing tables, etc.) — not a system issue
 			// eslint-disable-next-line no-console
-			console.log("[__worker__] DB error", error.message);
+			console.log(
+				"[__worker__] DB error",
+				error instanceof Error ? error.message : String(error),
+			);
 		} else {
 			// eslint-disable-next-line no-console
 			console.error("DB error:", error);
@@ -399,23 +242,18 @@ app.post("/", async (c) => {
 
 app.get("/", (c) => c.text("DB Service OK"));
 
-// Endpoint to invalidate cached database connection (used after restore)
-app.post("/invalidate/:databaseId", (c) => {
+app.post("/invalidate/:databaseId", async (c) => {
 	const databaseId = c.req.param("databaseId");
-
-	if (dbCache.has(databaseId)) {
-		const cachedDb = dbCache.get(databaseId);
-		try {
-			cachedDb?.close();
-		} catch {
-			// Ignore close errors
-		}
-		dbCache.delete(databaseId);
-		logger.info("Invalidated database cache", { databaseId });
-		return c.json({ success: true, message: "Cache invalidated" });
-	}
-
-	return c.json({ success: true, message: "No cache entry found" });
+	const invalidated = await dbBackend.invalidate(databaseId);
+	logger.info("Invalidated database cache", {
+		databaseId,
+		source: dbBackend.source,
+		invalidated,
+	});
+	return c.json({
+		success: true,
+		message: invalidated ? "Cache invalidated" : "No cache entry found",
+	});
 });
 
 const port = Number(process.env.PORT) || 4004;

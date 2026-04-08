@@ -155,6 +155,8 @@ Edit your `.env` file with the following required variables:
 # Database
 POSTGRES_PASSWORD=your_secure_password_here
 DATABASE_URL=postgresql://postgres:your_secure_password_here@postgres:5432/ploy
+DB_SOURCE=local
+DB_STORAGE_DIR=/data/db-storage
 
 # Redis
 REDIS_URL=redis://redis:6379
@@ -179,6 +181,16 @@ API_HANDLER_URL=http://handler:4001
 # Deployment Storage
 FS_PATH=/app/fs
 ```
+
+If you want deployed app databases to live in Turso instead of local SQLite files, switch the DB service backend:
+
+```bash
+DB_SOURCE=turso
+TURSO_DATABASE_URL_TEMPLATE=libsql://{databaseId}-your-org.turso.io
+TURSO_AUTH_TOKENS={"db_123":"token-for-db-123","db_456":"token-for-db-456"}
+```
+
+`TURSO_DATABASE_URLS` can be used instead of `TURSO_DATABASE_URL_TEMPLATE` when URLs do not follow a single pattern. `TURSO_AUTH_TOKEN` is also supported if every request will use the same Turso database/token pair.
 
 ### 4. Generate Secrets
 
