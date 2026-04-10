@@ -49,3 +49,11 @@ export type Organization = InferSelectModel<typeof tables.organization>;
 export type Project = InferSelectModel<typeof tables.project>;
 export type Repository = InferSelectModel<typeof tables.repository>;
 export type Account = InferSelectModel<typeof tables.account>;
+export type Database = InferSelectModel<typeof tables.database>;
+export type StorageGroup = InferSelectModel<typeof tables.storageGroup>;
+export type StorageGroupReplica = InferSelectModel<
+	typeof tables.storageGroupReplica
+>;
+export type DatabasePlacement = InferSelectModel<
+	typeof tables.databasePlacement
+>;

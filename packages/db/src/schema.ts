@@ -168,6 +168,15 @@ export enum RestoreStatus {
 	FAILED = "failed",
 }
 
+export enum StorageBackend {
+	LIBSQL = "libsql",
+}
+
+export enum StorageGroupReplicaRole {
+	PRIMARY = "primary",
+	REPLICA = "replica",
+}
+
 export const InternalUsageKind = {
 	AI_SQL: "ai_sql",
 	AGENT_CHAT: "agent_chat",
@@ -258,6 +267,14 @@ export const backupStatusEnum = pgEnum(
 export const restoreStatusEnum = pgEnum(
 	"restore_status",
 	enumToPgEnum(RestoreStatus),
+);
+export const storageBackendEnum = pgEnum(
+	"storage_backend",
+	enumToPgEnum(StorageBackend),
+);
+export const storageGroupReplicaRoleEnum = pgEnum(
+	"storage_group_replica_role",
+	enumToPgEnum(StorageGroupReplicaRole),
 );
 
 export const lock = pgTable("lock", {
@@ -892,6 +909,81 @@ export const database = pgTable(
 	(table) => [
 		index("database_organization_id_idx").on(table.organizationId),
 		index("database_org_name_idx").on(table.organizationId, table.name),
+	],
+);
+
+export const storageGroup = pgTable(
+	"storage_group",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		backend: storageBackendEnum().notNull(),
+		name: text().notNull(),
+		region: text().notNull().default("us-central1"),
+	},
+	(table) => [
+		unique("storage_group_name_unique").on(table.name),
+		index("storage_group_backend_idx").on(table.backend),
+		index("storage_group_region_idx").on(table.region),
+	],
+);
+
+export const storageGroupReplica = pgTable(
+	"storage_group_replica",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		storageGroupId: text()
+			.notNull()
+			.references(() => storageGroup.id, { onDelete: "cascade" }),
+		role: storageGroupReplicaRoleEnum().notNull(),
+		httpUrl: text(),
+		adminUrl: text(),
+		grpcUrl: text(),
+	},
+	(table) => [
+		index("storage_group_replica_group_id_idx").on(table.storageGroupId),
+		index("storage_group_replica_role_idx").on(table.role),
+		unique("storage_group_replica_group_role_unique").on(
+			table.storageGroupId,
+			table.role,
+		),
+	],
+);
+
+export const databasePlacement = pgTable(
+	"database_placement",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		databaseId: text()
+			.notNull()
+			.references(() => database.id, { onDelete: "cascade" }),
+		storageGroupId: text()
+			.notNull()
+			.references(() => storageGroup.id, { onDelete: "cascade" }),
+		namespace: text().notNull(),
+	},
+	(table) => [
+		unique("database_placement_database_id_unique").on(table.databaseId),
+		unique("database_placement_group_namespace_unique").on(
+			table.storageGroupId,
+			table.namespace,
+		),
+		index("database_placement_storage_group_id_idx").on(table.storageGroupId),
+		index("database_placement_namespace_idx").on(table.namespace),
 	],
 );
 

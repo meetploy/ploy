@@ -263,6 +263,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.database.organizationId,
 			to: r.organization.id,
 		}),
+		placement: r.one.databasePlacement({
+			from: r.database.id,
+			to: r.databasePlacement.databaseId,
+		}),
 		bindings: r.many.projectDatabaseBinding({
 			from: r.database.id,
 			to: r.projectDatabaseBinding.databaseId,
@@ -286,6 +290,32 @@ export const relations = defineRelations(schema, (r) => ({
 		queryPlanSamples: r.many.queryPlanSample({
 			from: r.database.id,
 			to: r.queryPlanSample.databaseId,
+		}),
+	},
+	storageGroup: {
+		replicas: r.many.storageGroupReplica({
+			from: r.storageGroup.id,
+			to: r.storageGroupReplica.storageGroupId,
+		}),
+		databasePlacements: r.many.databasePlacement({
+			from: r.storageGroup.id,
+			to: r.databasePlacement.storageGroupId,
+		}),
+	},
+	storageGroupReplica: {
+		storageGroup: r.one.storageGroup({
+			from: r.storageGroupReplica.storageGroupId,
+			to: r.storageGroup.id,
+		}),
+	},
+	databasePlacement: {
+		database: r.one.database({
+			from: r.databasePlacement.databaseId,
+			to: r.database.id,
+		}),
+		storageGroup: r.one.storageGroup({
+			from: r.databasePlacement.storageGroupId,
+			to: r.storageGroup.id,
 		}),
 	},
 	queryInsightsAggregate: {

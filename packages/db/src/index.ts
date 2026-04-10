@@ -8,6 +8,8 @@ export * from "./migrate.js";
 export * from "./relations.js";
 export * from "./github.js";
 export * from "./lock.js";
+export * from "./storage.js";
+export * from "./libsql-admin.js";
 
 export * from "drizzle-orm";
 
