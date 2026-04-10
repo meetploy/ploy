@@ -133,7 +133,7 @@ function decodeValue(value: LibsqlValue): unknown {
 		if (Number.isSafeInteger(parsed)) {
 			return parsed;
 		}
-		return BigInt(rawValue);
+		return rawValue;
 	}
 
 	if (value.type === "float") {

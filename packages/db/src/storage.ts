@@ -24,14 +24,12 @@ function getConfiguredReplicaDefinitions(): Array<{
 	httpUrl?: string;
 	adminUrl?: string;
 	grpcUrl?: string;
-}> {
+}> | null {
 	if (
 		DEFAULT_LIBSQL_PRIMARY_HTTP_URL === undefined ||
 		DEFAULT_LIBSQL_PRIMARY_ADMIN_URL === undefined
 	) {
-		throw new Error(
-			"LIBSQL_PRIMARY_HTTP_URL and LIBSQL_PRIMARY_ADMIN_URL are required",
-		);
+		return null;
 	}
 
 	const replicas: Array<{
@@ -68,6 +66,9 @@ async function ensureDefaultLibsqlReplicas(
 	storageGroupId: string,
 ): Promise<void> {
 	const replicas = getConfiguredReplicaDefinitions();
+	if (replicas === null) {
+		return;
+	}
 
 	for (const replica of replicas) {
 		await db
@@ -210,9 +211,7 @@ export async function ensureDatabasePlacement(options: {
 		) ?? null;
 
 	if (!primaryReplica?.adminUrl) {
-		throw new Error(
-			`No primary libSQL admin URL configured for database ${options.databaseId}`,
-		);
+		return placement;
 	}
 
 	await ensureLibsqlNamespace({
