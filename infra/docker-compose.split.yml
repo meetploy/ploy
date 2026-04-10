@@ -216,6 +216,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      libsql-primary:
+        condition: service_started
     volumes:
       - db_storage:/data/db-storage
     healthcheck:
@@ -242,6 +244,13 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
+      - LIBSQL_DEFAULT_STORAGE_GROUP_NAME=${LIBSQL_DEFAULT_STORAGE_GROUP_NAME:-libsql-default}
+      - LIBSQL_DEFAULT_STORAGE_GROUP_REGION=${LIBSQL_DEFAULT_STORAGE_GROUP_REGION:-us-central1}
+      - LIBSQL_PRIMARY_HTTP_URL=${LIBSQL_PRIMARY_HTTP_URL:-http://libsql-primary:8080}
+      - LIBSQL_PRIMARY_ADMIN_URL=${LIBSQL_PRIMARY_ADMIN_URL:-http://libsql-primary:8082}
+      - LIBSQL_PRIMARY_GRPC_URL=${LIBSQL_PRIMARY_GRPC_URL:-http://libsql-primary:5001}
+      - LIBSQL_REPLICA_HTTP_URL=${LIBSQL_REPLICA_HTTP_URL:-http://libsql-replica:8080}
+      - LIBSQL_REPLICA_ADMIN_URL=${LIBSQL_REPLICA_ADMIN_URL:-http://libsql-replica:8082}
 
   # Worker Service
   worker:
@@ -331,6 +340,52 @@ services:
     networks:
       - ploy-network
 
+  libsql-primary:
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    container_name: ploy-libsql-primary
+    restart: unless-stopped
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --grpc-listen-addr
+      - 0.0.0.0:5001
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    volumes:
+      - libsql_primary_data:/var/lib/sqld
+    networks:
+      - ploy-network
+
+  libsql-replica:
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    container_name: ploy-libsql-replica
+    restart: unless-stopped
+    depends_on:
+      - libsql-primary
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --primary-grpc-url
+      - http://libsql-primary:5001
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    volumes:
+      - libsql_replica_data:/var/lib/sqld
+    networks:
+      - ploy-network
+
 volumes:
   postgres_data:
     driver: local
@@ -339,6 +394,10 @@ volumes:
   db_storage:
     driver: local
   litestream_configs:
+    driver: local
+  libsql_primary_data:
+    driver: local
+  libsql_replica_data:
     driver: local
 
 networks:

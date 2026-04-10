@@ -6,7 +6,7 @@
 	"type": "module",
 	"scripts": {
 		"build": "tsc && resolve-tspaths",
-		"dev": "tsc-watch --onSuccess 'npm run start'",
+		"dev": "tsc-watch --onSuccess 'node --no-warnings --enable-source-maps --env-file=../../.env dist/serve.js'",
 		"start": "node --no-warnings --enable-source-maps dist/serve.js",
 		"validate:libsql": "tsx scripts/validate-libsql.ts"
 	},

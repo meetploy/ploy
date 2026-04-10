@@ -12,11 +12,37 @@ const DEFAULT_LIBSQL_STORAGE_GROUP_NAME =
 	process.env.LIBSQL_DEFAULT_STORAGE_GROUP_NAME ?? "libsql-default";
 const DEFAULT_LIBSQL_STORAGE_GROUP_REGION =
 	process.env.LIBSQL_DEFAULT_STORAGE_GROUP_REGION ?? "us-central1";
-const DEFAULT_LIBSQL_PRIMARY_HTTP_URL = process.env.LIBSQL_PRIMARY_HTTP_URL;
-const DEFAULT_LIBSQL_PRIMARY_ADMIN_URL = process.env.LIBSQL_PRIMARY_ADMIN_URL;
-const DEFAULT_LIBSQL_PRIMARY_GRPC_URL = process.env.LIBSQL_PRIMARY_GRPC_URL;
-const DEFAULT_LIBSQL_REPLICA_HTTP_URL = process.env.LIBSQL_REPLICA_HTTP_URL;
-const DEFAULT_LIBSQL_REPLICA_ADMIN_URL = process.env.LIBSQL_REPLICA_ADMIN_URL;
+const USE_LOCAL_LIBSQL_DEFAULTS = process.env.NODE_ENV !== "production";
+
+function getLibsqlDefault(
+	environmentValue: string | undefined,
+	localDefault: string,
+): string | undefined {
+	return (
+		environmentValue ?? (USE_LOCAL_LIBSQL_DEFAULTS ? localDefault : undefined)
+	);
+}
+
+const DEFAULT_LIBSQL_PRIMARY_HTTP_URL = getLibsqlDefault(
+	process.env.LIBSQL_PRIMARY_HTTP_URL,
+	"http://127.0.0.1:18180",
+);
+const DEFAULT_LIBSQL_PRIMARY_ADMIN_URL = getLibsqlDefault(
+	process.env.LIBSQL_PRIMARY_ADMIN_URL,
+	"http://127.0.0.1:18182",
+);
+const DEFAULT_LIBSQL_PRIMARY_GRPC_URL = getLibsqlDefault(
+	process.env.LIBSQL_PRIMARY_GRPC_URL,
+	"http://127.0.0.1:15101",
+);
+const DEFAULT_LIBSQL_REPLICA_HTTP_URL = getLibsqlDefault(
+	process.env.LIBSQL_REPLICA_HTTP_URL,
+	"http://127.0.0.1:28180",
+);
+const DEFAULT_LIBSQL_REPLICA_ADMIN_URL = getLibsqlDefault(
+	process.env.LIBSQL_REPLICA_ADMIN_URL,
+	"http://127.0.0.1:28182",
+);
 const DEFAULT_LIBSQL_REPLICA_GRPC_URL = process.env.LIBSQL_REPLICA_GRPC_URL;
 
 function getConfiguredReplicaDefinitions(): Array<{

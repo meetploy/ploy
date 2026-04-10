@@ -168,8 +168,14 @@ async function resolvePlacement(databaseId: string): Promise<LibsqlPlacement> {
 		placement = await getDatabasePlacementWithPrimary(databaseId);
 	}
 
-	if (!placement?.primaryReplica?.httpUrl) {
+	if (!placement) {
 		throw new Error(`No libSQL placement found for database ${databaseId}`);
+	}
+
+	if (!placement.primaryReplica?.httpUrl) {
+		throw new Error(
+			`libSQL primary replica is not configured for database ${databaseId}. Set LIBSQL_PRIMARY_HTTP_URL and LIBSQL_PRIMARY_ADMIN_URL, or start the local libSQL services.`,
+		);
 	}
 
 	const resolvedPlacement: LibsqlPlacement = {
