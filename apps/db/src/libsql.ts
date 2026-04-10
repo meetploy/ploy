@@ -162,14 +162,14 @@ function decodeRows(statementResult: LibsqlStatementResult): Record<string, unkn
 	});
 }
 
-function toDbResult(statementResult: LibsqlStatementResult): DbResult {
+export function toDbResult(statementResult: LibsqlStatementResult): DbResult {
 	return {
 		results: decodeRows(statementResult),
 		success: true,
 		meta: {
 			duration: statementResult.query_duration_ms,
 			rows_read: statementResult.rows_read,
-			rows_written: statementResult.rows_written,
+			rows_written: statementResult.affected_row_count,
 		},
 	};
 }
