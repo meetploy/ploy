@@ -403,9 +403,10 @@ app.get("/", (c) => c.text("DB Service OK"));
 
 app.post("/invalidate/:databaseId", (c) => {
 	const databaseId = c.req.param("databaseId");
-	const deleted = placementCache.delete(databaseId);
+	const deletedPlacement = placementCache.delete(databaseId);
+	const deletedReadPreference = primaryReadUntil.delete(databaseId);
 
-	if (deleted) {
+	if (deletedPlacement || deletedReadPreference) {
 		logger.info("Invalidated database cache", { databaseId });
 		return c.json({ success: true, message: "Cache invalidated" });
 	}

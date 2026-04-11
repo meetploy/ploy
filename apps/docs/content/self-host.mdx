@@ -192,6 +192,124 @@ openssl rand -hex 32
 openssl rand -hex 32
 ```
 
+## libSQL Replica Topology
+
+Ploy stores project databases in a libSQL cluster. The supported production
+topology is:
+
+- `1` writer endpoint
+- `2+` read replica endpoints
+- `1` logical storage group in Ploy
+
+For a three-node cluster, run one writable node and two read-only replicas.
+Ploy sends writes only to the configured primary endpoint and uses the replica
+endpoints for reads, with fallback to the primary if the replicas are
+unavailable or behind.
+
+### What Ploy Expects
+
+Ploy does **not** elect a new primary itself. Your infrastructure must expose a
+stable writer address that always points at the current writable node.
+
+That means:
+
+- `LIBSQL_PRIMARY_*` should point at a VIP, load balancer, or service-discovery
+  address for the current writer.
+- `LIBSQL_REPLICA_*_URLS` should list the read-only nodes directly.
+- When failover happens, your infra should promote a node and move the primary
+  address to it.
+- The remaining nodes should stay in the replica list and continue serving
+  reads.
+
+This avoids duplicate writes and keeps replica nodes read-only from Ploy’s
+perspective.
+
+### Required Environment Variables
+
+Add these to your `.env`:
+
+```bash
+LIBSQL_DEFAULT_STORAGE_GROUP_NAME=libsql-default
+LIBSQL_DEFAULT_STORAGE_GROUP_REGION=us-central1
+
+# Stable writer endpoint managed by your infra
+LIBSQL_PRIMARY_HTTP_URL=http://libsql-writer.internal:8080
+LIBSQL_PRIMARY_ADMIN_URL=http://libsql-writer.internal:8082
+LIBSQL_PRIMARY_GRPC_URL=http://libsql-writer.internal:5001
+
+# Read replicas
+LIBSQL_REPLICA_HTTP_URLS=http://libsql-replica-1.internal:8080,http://libsql-replica-2.internal:8080
+LIBSQL_REPLICA_ADMIN_URLS=http://libsql-replica-1.internal:8082,http://libsql-replica-2.internal:8082
+LIBSQL_REPLICA_GRPC_URLS=
+```
+
+### Three-Node Example
+
+Example cluster layout:
+
+- `libsql-node-a`: current writer
+- `libsql-node-b`: read replica
+- `libsql-node-c`: read replica
+
+Example routing:
+
+- `libsql-writer.internal` -> `libsql-node-a`
+- `libsql-replica-1.internal` -> `libsql-node-b`
+- `libsql-replica-2.internal` -> `libsql-node-c`
+
+If `libsql-node-a` fails:
+
+1. Promote either `libsql-node-b` or `libsql-node-c` in your HA layer.
+2. Move `libsql-writer.internal` to the promoted node.
+3. Keep the non-writer nodes in the replica lists.
+4. Restart Ploy only if your environment injection layer requires it.
+
+Ploy will continue writing to `LIBSQL_PRIMARY_HTTP_URL`, which now resolves to
+the promoted writer, and reads will keep using the replica list first.
+
+### Local Development Defaults
+
+The local compose files in this repository already provision the same pattern:
+
+- primary: `18180`, `18182`, `15101`
+- replica 1: `28180`, `28182`
+- replica 2: `38180`, `38182`
+
+These values are wired in:
+
+- `.env.example`
+- `.env.unified.example`
+- `docker-compose.yml`
+- `infra/docker-compose.split.local.yml`
+- `infra/docker-compose.unified.local.yml`
+
+### Runtime Behavior
+
+Ploy currently uses the cluster like this:
+
+- `prepare` read queries (`SELECT`, `EXPLAIN`) prefer replicas
+- read queries fall back to the primary if replicas fail
+- writes stay pinned to the primary endpoint
+- after a write, reads temporarily prefer the primary to preserve read-your-writes
+  behavior during replica lag
+- namespace creation happens on the primary admin endpoint
+
+### Health Checks and Operations
+
+For each node, expose:
+
+- HTTP API on `:8080`
+- admin API on `:8082`
+- gRPC on `:5001` for the current writer
+
+Operational recommendations:
+
+- monitor `/v1/namespaces/:namespace/stats` on the admin API
+- alert on replica lag and namespace creation failures
+- keep the writer endpoint stable even when the underlying writer changes
+- do not point `LIBSQL_PRIMARY_HTTP_URL` at a round-robin load balancer unless
+  it only routes to the single writable node
+
 ## Production Configuration
 
 For production deployments, consider these additional settings:

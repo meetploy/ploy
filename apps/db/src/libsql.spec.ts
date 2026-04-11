@@ -140,10 +140,9 @@ describe("executeStatement", () => {
 		]);
 	});
 
-	test("fails over writes from the primary to a promoted replica endpoint", async () => {
+	test("keeps writes pinned to the primary endpoint", async () => {
 		const fetchMock = vi
 			.fn()
-			.mockResolvedValueOnce(new Response("primary down", { status: 500 }))
 			.mockResolvedValueOnce(
 				new Response(
 					JSON.stringify({
@@ -165,9 +164,9 @@ describe("executeStatement", () => {
 
 		await executeStatement(
 			{
-				databaseId: "db-write-failover",
-				namespace: "db-write-failover",
-				storageGroupId: "group-write-failover",
+				databaseId: "db-write-primary",
+				namespace: "db-write-primary",
+				storageGroupId: "group-write-primary",
 				primaryReplica: { httpUrl: "http://primary" },
 				replicas: [{ httpUrl: "http://replica-1" }, { httpUrl: "http://replica-2" }],
 			},
@@ -176,7 +175,33 @@ describe("executeStatement", () => {
 
 		expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
 			"http://primary/v1/execute",
-			"http://replica-1/v1/execute",
+		]);
+	});
+
+	test("does not retry writes against replica endpoints", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(new Response("primary down", { status: 500 }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		await expect(
+			executeStatement(
+				{
+					databaseId: "db-write-no-failover",
+					namespace: "db-write-no-failover",
+					storageGroupId: "group-write-no-failover",
+					primaryReplica: { httpUrl: "http://primary" },
+					replicas: [
+						{ httpUrl: "http://replica-1" },
+						{ httpUrl: "http://replica-2" },
+					],
+				},
+				"INSERT INTO users (name) VALUES ('A')",
+			),
+		).rejects.toThrow(/libSQL execute failed across http:\/\/primary/);
+
+		expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+			"http://primary/v1/execute",
 		]);
 	});
 });

@@ -266,11 +266,10 @@ function getCandidates(
 	placement: LibsqlPlacement,
 	preference: LibsqlRequestPreference,
 ): LibsqlReplica[] {
-	const rotatedReplicas = rotateReplicas(placement);
 	const candidates =
 		preference === "read"
-			? [...rotatedReplicas, placement.primaryReplica]
-			: [placement.primaryReplica, ...rotatedReplicas];
+			? [...rotateReplicas(placement), placement.primaryReplica]
+			: [placement.primaryReplica];
 
 	return dedupeReplicas(candidates);
 }
