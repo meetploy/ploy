@@ -136,6 +136,11 @@ function getQueryType(query: string): string {
 	return "OTHER";
 }
 
+function isReadOnlyQuery(query: string): boolean {
+	const trimmed = query.trim().toUpperCase();
+	return trimmed.startsWith("SELECT") || trimmed.startsWith("EXPLAIN");
+}
+
 interface DBRequest {
 	databaseId: string;
 	organizationId?: string; // Optional: only present for production queries
@@ -149,12 +154,35 @@ interface DBRequest {
 const QUERY_PLAN_SAMPLE_RATE = parseFloat(
 	process.env.QUERY_PLAN_SAMPLE_RATE || "0.1",
 );
+const LIBSQL_READ_YOUR_WRITES_MS = Number.parseInt(
+	process.env.LIBSQL_READ_YOUR_WRITES_MS || "1000",
+	10,
+);
 
 function shouldSampleQueryPlan(): boolean {
 	return Math.random() < QUERY_PLAN_SAMPLE_RATE;
 }
 
 const placementCache = new Map<string, LibsqlPlacement>();
+const primaryReadUntil = new Map<string, number>();
+
+function markRecentWrite(databaseId: string): void {
+	primaryReadUntil.set(databaseId, Date.now() + LIBSQL_READ_YOUR_WRITES_MS);
+}
+
+function shouldPreferPrimaryRead(databaseId: string): boolean {
+	const until = primaryReadUntil.get(databaseId);
+	if (until === undefined) {
+		return false;
+	}
+
+	if (until <= Date.now()) {
+		primaryReadUntil.delete(databaseId);
+		return false;
+	}
+
+	return true;
+}
 
 async function resolvePlacement(databaseId: string): Promise<LibsqlPlacement> {
 	const cachedPlacement = placementCache.get(databaseId);
@@ -183,6 +211,10 @@ async function resolvePlacement(databaseId: string): Promise<LibsqlPlacement> {
 			httpUrl: placement.primaryReplica.httpUrl,
 			adminUrl: placement.primaryReplica.adminUrl,
 		},
+		replicas: placement.replicas.map((replica) => ({
+			httpUrl: replica.httpUrl ?? "",
+			adminUrl: replica.adminUrl,
+		})).filter((replica) => replica.httpUrl.length > 0),
 	};
 
 	placementCache.set(databaseId, resolvedPlacement);
@@ -199,6 +231,7 @@ async function getQueryPlan(
 			placement,
 			`EXPLAIN QUERY PLAN ${query}`,
 			params,
+			{ preference: "read" },
 		);
 		return result.results
 			.map((row) =>
@@ -218,12 +251,19 @@ async function getQueryPlan(
 }
 
 async function executePreparedQuery(
+	databaseId: string,
 	placement: LibsqlPlacement,
 	query: string,
 	params?: unknown[],
 	captureQueryPlan = false,
 ): Promise<DbResult> {
-	const result = await executeStatement(placement, query, params);
+	const preference =
+		isReadOnlyQuery(query) && !shouldPreferPrimaryRead(databaseId)
+			? "read"
+			: "write";
+	const result = await executeStatement(placement, query, params, {
+		preference,
+	});
 	const trimmedQuery = query.trim().toUpperCase();
 
 	if (
@@ -250,11 +290,16 @@ app.post("/", async (c) => {
 					req.organizationId && shouldSampleQueryPlan(),
 				);
 				const result = await executePreparedQuery(
+					req.databaseId,
 					placement,
 					req.query!,
 					req.params,
 					captureQueryPlan,
 				);
+
+				if (!isReadOnlyQuery(req.query!)) {
+					markRecentWrite(req.databaseId);
+				}
 
 				if (req.organizationId && result.success) {
 					enqueueDBUsage(
@@ -283,6 +328,7 @@ app.post("/", async (c) => {
 						placement,
 						statements.map((query) => ({ query, params: [] })),
 					);
+					markRecentWrite(req.databaseId);
 				}
 
 				const duration = performance.now() - startTime;
@@ -300,6 +346,7 @@ app.post("/", async (c) => {
 
 			case "batch": {
 				const results = await executeBatch(placement, req.statements ?? []);
+				markRecentWrite(req.databaseId);
 
 				if (req.organizationId) {
 					let totalRowsRead = 0;

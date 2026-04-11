@@ -952,10 +952,6 @@ export const storageGroupReplica = pgTable(
 	(table) => [
 		index("storage_group_replica_group_id_idx").on(table.storageGroupId),
 		index("storage_group_replica_role_idx").on(table.role),
-		unique("storage_group_replica_group_role_unique").on(
-			table.storageGroupId,
-			table.role,
-		),
 	],
 );
 

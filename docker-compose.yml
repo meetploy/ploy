@@ -44,7 +44,7 @@ services:
     volumes:
       - libsql-primary-data:/var/lib/sqld
 
-  libsql-replica:
+  libsql-replica-1:
     image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
     depends_on:
       - libsql-primary
@@ -66,7 +66,31 @@ services:
       - "28180:8080"
       - "28182:8082"
     volumes:
-      - libsql-replica-data:/var/lib/sqld
+      - libsql-replica-1-data:/var/lib/sqld
+
+  libsql-replica-2:
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    depends_on:
+      - libsql-primary
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --primary-grpc-url
+      - http://libsql-primary:5001
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    restart: always
+    ports:
+      - "38180:8080"
+      - "38182:8082"
+    volumes:
+      - libsql-replica-2-data:/var/lib/sqld
 
   minio:
     image: minio/minio:latest
@@ -98,4 +122,5 @@ services:
 volumes:
   minio-data:
   libsql-primary-data:
-  libsql-replica-data:
+  libsql-replica-1-data:
+  libsql-replica-2-data:

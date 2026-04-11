@@ -1,3 +1,5 @@
+import { eq } from "drizzle-orm";
+
 import { db } from "./db.js";
 import { ensureLibsqlNamespace } from "./libsql-admin.js";
 import {
@@ -23,6 +25,30 @@ function getLibsqlDefault(
 	);
 }
 
+function parseLibsqlEnvList(value: string | undefined): string[] {
+	return (value ?? "")
+		.split(",")
+		.map((entry) => entry.trim())
+		.filter((entry) => entry.length > 0);
+}
+
+function getLibsqlListDefault(options: {
+	multiValue?: string;
+	singleValue?: string;
+	localDefaults: string[];
+}): string[] {
+	const multiValues = parseLibsqlEnvList(options.multiValue);
+	if (multiValues.length > 0) {
+		return multiValues;
+	}
+
+	if (options.singleValue !== undefined) {
+		return [options.singleValue];
+	}
+
+	return USE_LOCAL_LIBSQL_DEFAULTS ? options.localDefaults : [];
+}
+
 const DEFAULT_LIBSQL_PRIMARY_HTTP_URL = getLibsqlDefault(
 	process.env.LIBSQL_PRIMARY_HTTP_URL,
 	"http://127.0.0.1:18180",
@@ -35,15 +61,28 @@ const DEFAULT_LIBSQL_PRIMARY_GRPC_URL = getLibsqlDefault(
 	process.env.LIBSQL_PRIMARY_GRPC_URL,
 	"http://127.0.0.1:15101",
 );
-const DEFAULT_LIBSQL_REPLICA_HTTP_URL = getLibsqlDefault(
-	process.env.LIBSQL_REPLICA_HTTP_URL,
-	"http://127.0.0.1:28180",
-);
-const DEFAULT_LIBSQL_REPLICA_ADMIN_URL = getLibsqlDefault(
-	process.env.LIBSQL_REPLICA_ADMIN_URL,
-	"http://127.0.0.1:28182",
-);
-const DEFAULT_LIBSQL_REPLICA_GRPC_URL = process.env.LIBSQL_REPLICA_GRPC_URL;
+const LEGACY_DEFAULT_LIBSQL_REPLICA_HTTP_URL =
+	process.env.LIBSQL_REPLICA_HTTP_URL;
+const LEGACY_DEFAULT_LIBSQL_REPLICA_ADMIN_URL =
+	process.env.LIBSQL_REPLICA_ADMIN_URL;
+const LEGACY_DEFAULT_LIBSQL_REPLICA_GRPC_URL =
+	process.env.LIBSQL_REPLICA_GRPC_URL;
+
+const DEFAULT_LIBSQL_REPLICA_HTTP_URLS = getLibsqlListDefault({
+	multiValue: process.env.LIBSQL_REPLICA_HTTP_URLS,
+	singleValue: LEGACY_DEFAULT_LIBSQL_REPLICA_HTTP_URL,
+	localDefaults: ["http://127.0.0.1:28180", "http://127.0.0.1:38180"],
+});
+const DEFAULT_LIBSQL_REPLICA_ADMIN_URLS = getLibsqlListDefault({
+	multiValue: process.env.LIBSQL_REPLICA_ADMIN_URLS,
+	singleValue: LEGACY_DEFAULT_LIBSQL_REPLICA_ADMIN_URL,
+	localDefaults: ["http://127.0.0.1:28182", "http://127.0.0.1:38182"],
+});
+const DEFAULT_LIBSQL_REPLICA_GRPC_URLS = getLibsqlListDefault({
+	multiValue: process.env.LIBSQL_REPLICA_GRPC_URLS,
+	singleValue: LEGACY_DEFAULT_LIBSQL_REPLICA_GRPC_URL,
+	localDefaults: [],
+});
 
 function getConfiguredReplicaDefinitions(): Array<{
 	role: StorageGroupReplicaRole;
@@ -72,16 +111,30 @@ function getConfiguredReplicaDefinitions(): Array<{
 		},
 	];
 
-	if (
-		DEFAULT_LIBSQL_REPLICA_HTTP_URL !== undefined ||
-		DEFAULT_LIBSQL_REPLICA_ADMIN_URL !== undefined ||
-		DEFAULT_LIBSQL_REPLICA_GRPC_URL !== undefined
-	) {
+	const replicaCount = Math.max(
+		DEFAULT_LIBSQL_REPLICA_HTTP_URLS.length,
+		DEFAULT_LIBSQL_REPLICA_ADMIN_URLS.length,
+		DEFAULT_LIBSQL_REPLICA_GRPC_URLS.length,
+	);
+
+	for (let index = 0; index < replicaCount; index += 1) {
+		const httpUrl = DEFAULT_LIBSQL_REPLICA_HTTP_URLS[index];
+		const adminUrl = DEFAULT_LIBSQL_REPLICA_ADMIN_URLS[index];
+		const grpcUrl = DEFAULT_LIBSQL_REPLICA_GRPC_URLS[index];
+
+		if (
+			httpUrl === undefined &&
+			adminUrl === undefined &&
+			grpcUrl === undefined
+		) {
+			continue;
+		}
+
 		replicas.push({
 			role: StorageGroupReplicaRole.REPLICA,
-			httpUrl: DEFAULT_LIBSQL_REPLICA_HTTP_URL,
-			adminUrl: DEFAULT_LIBSQL_REPLICA_ADMIN_URL,
-			grpcUrl: DEFAULT_LIBSQL_REPLICA_GRPC_URL,
+			httpUrl,
+			adminUrl,
+			grpcUrl,
 		});
 	}
 
@@ -96,26 +149,25 @@ async function ensureDefaultLibsqlReplicas(
 		return;
 	}
 
-	for (const replica of replicas) {
-		await db
-			.insert(storageGroupReplica)
-			.values({
+	await db.transaction(async (tx) => {
+		await tx
+			.delete(storageGroupReplica)
+			.where(eq(storageGroupReplica.storageGroupId, storageGroupId));
+
+		if (replicas.length === 0) {
+			return;
+		}
+
+		await tx.insert(storageGroupReplica).values(
+			replicas.map((replica) => ({
 				storageGroupId,
 				role: replica.role,
 				httpUrl: replica.httpUrl,
 				adminUrl: replica.adminUrl,
 				grpcUrl: replica.grpcUrl,
-			})
-			.onConflictDoUpdate({
-				target: [storageGroupReplica.storageGroupId, storageGroupReplica.role],
-				set: {
-					httpUrl: replica.httpUrl,
-					adminUrl: replica.adminUrl,
-					grpcUrl: replica.grpcUrl,
-					updatedAt: new Date(),
-				},
-			});
-	}
+			})),
+		);
+	});
 }
 
 export async function getDatabasePlacement(databaseId: string) {
@@ -258,9 +310,18 @@ export async function getDatabasePlacementWithPrimary(databaseId: string) {
 		placement.storageGroup?.replicas.find(
 			(replica) => replica.role === StorageGroupReplicaRole.PRIMARY,
 		) ?? null;
+	const replicas = (placement.storageGroup?.replicas ?? [])
+		.filter((replica) => replica.role === StorageGroupReplicaRole.REPLICA)
+		.sort((left, right) => {
+			const leftKey = left.httpUrl ?? left.adminUrl ?? left.grpcUrl ?? left.id;
+			const rightKey =
+				right.httpUrl ?? right.adminUrl ?? right.grpcUrl ?? right.id;
+			return leftKey.localeCompare(rightKey);
+		});
 
 	return {
 		...placement,
 		primaryReplica,
+		replicas,
 	};
 }

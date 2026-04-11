@@ -1,6 +1,11 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { splitSqlStatements, toDbResult } from "./libsql.js";
+import { executeStatement, splitSqlStatements, toDbResult } from "./libsql.js";
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
 
 describe("splitSqlStatements", () => {
 	test("splits multiple statements", () => {
@@ -51,5 +56,127 @@ describe("toDbResult", () => {
 				rows_written: 1,
 			},
 		});
+	});
+});
+
+describe("executeStatement", () => {
+	test("prefers replicas for read traffic", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					result: {
+						cols: [{ name: "value", decltype: "INTEGER" }],
+						rows: [[{ type: "integer", value: "1" }]],
+						affected_row_count: 0,
+						last_insert_rowid: null,
+						replication_index: null,
+						rows_read: 1,
+						rows_written: 0,
+						query_duration_ms: 1,
+					},
+				}),
+				{ status: 200 },
+			),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		await executeStatement(
+			{
+				databaseId: "db-read",
+				namespace: "db-read",
+				storageGroupId: "group-read",
+				primaryReplica: { httpUrl: "http://primary" },
+				replicas: [{ httpUrl: "http://replica-1" }, { httpUrl: "http://replica-2" }],
+			},
+			"SELECT 1 AS value",
+			[],
+			{ preference: "read" },
+		);
+
+		expect(fetchMock.mock.calls[0]?.[0]).toBe("http://replica-1/v1/execute");
+	});
+
+	test("fails over read traffic across replicas and then primary", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(new Response("replica-1 down", { status: 500 }))
+			.mockResolvedValueOnce(new Response("replica-2 down", { status: 500 }))
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						result: {
+							cols: [{ name: "value", decltype: "INTEGER" }],
+							rows: [[{ type: "integer", value: "1" }]],
+							affected_row_count: 0,
+							last_insert_rowid: null,
+							replication_index: null,
+							rows_read: 1,
+							rows_written: 0,
+							query_duration_ms: 1,
+						},
+					}),
+					{ status: 200 },
+				),
+			);
+		vi.stubGlobal("fetch", fetchMock);
+
+		await executeStatement(
+			{
+				databaseId: "db-read-failover",
+				namespace: "db-read-failover",
+				storageGroupId: "group-read-failover",
+				primaryReplica: { httpUrl: "http://primary" },
+				replicas: [{ httpUrl: "http://replica-1" }, { httpUrl: "http://replica-2" }],
+			},
+			"SELECT 1 AS value",
+			[],
+			{ preference: "read" },
+		);
+
+		expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+			"http://replica-1/v1/execute",
+			"http://replica-2/v1/execute",
+			"http://primary/v1/execute",
+		]);
+	});
+
+	test("fails over writes from the primary to a promoted replica endpoint", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(new Response("primary down", { status: 500 }))
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						result: {
+							cols: [],
+							rows: [],
+							affected_row_count: 1,
+							last_insert_rowid: "1",
+							replication_index: null,
+							rows_read: 0,
+							rows_written: 1,
+							query_duration_ms: 1,
+						},
+					}),
+					{ status: 200 },
+				),
+			);
+		vi.stubGlobal("fetch", fetchMock);
+
+		await executeStatement(
+			{
+				databaseId: "db-write-failover",
+				namespace: "db-write-failover",
+				storageGroupId: "group-write-failover",
+				primaryReplica: { httpUrl: "http://primary" },
+				replicas: [{ httpUrl: "http://replica-1" }, { httpUrl: "http://replica-2" }],
+			},
+			"INSERT INTO users (name) VALUES ('A')",
+		);
+
+		expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+			"http://primary/v1/execute",
+			"http://replica-1/v1/execute",
+		]);
 	});
 });

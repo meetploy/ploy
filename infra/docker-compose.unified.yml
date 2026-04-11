@@ -34,8 +34,9 @@ services:
       - LIBSQL_PRIMARY_HTTP_URL=${LIBSQL_PRIMARY_HTTP_URL:-http://libsql-primary:8080}
       - LIBSQL_PRIMARY_ADMIN_URL=${LIBSQL_PRIMARY_ADMIN_URL:-http://libsql-primary:8082}
       - LIBSQL_PRIMARY_GRPC_URL=${LIBSQL_PRIMARY_GRPC_URL:-http://libsql-primary:5001}
-      - LIBSQL_REPLICA_HTTP_URL=${LIBSQL_REPLICA_HTTP_URL:-http://libsql-replica:8080}
-      - LIBSQL_REPLICA_ADMIN_URL=${LIBSQL_REPLICA_ADMIN_URL:-http://libsql-replica:8082}
+      - LIBSQL_REPLICA_HTTP_URLS=${LIBSQL_REPLICA_HTTP_URLS:-http://libsql-replica-1:8080,http://libsql-replica-2:8080}
+      - LIBSQL_REPLICA_ADMIN_URLS=${LIBSQL_REPLICA_ADMIN_URLS:-http://libsql-replica-1:8082,http://libsql-replica-2:8082}
+      - LIBSQL_REPLICA_GRPC_URLS=${LIBSQL_REPLICA_GRPC_URLS:-}
 
       # URLs (update for your domain in production)
       - UI_URL=${UI_URL:-http://localhost:3002}
@@ -84,9 +85,9 @@ services:
     volumes:
       - ploy_libsql_primary:/var/lib/sqld
 
-  libsql-replica:
+  libsql-replica-1:
     image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
-    container_name: ploy-libsql-replica
+    container_name: ploy-libsql-replica-1
     restart: unless-stopped
     depends_on:
       - libsql-primary
@@ -104,7 +105,29 @@ services:
       - --disable-default-namespace
       - --no-welcome
     volumes:
-      - ploy_libsql_replica:/var/lib/sqld
+      - ploy_libsql_replica_1:/var/lib/sqld
+
+  libsql-replica-2:
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    container_name: ploy-libsql-replica-2
+    restart: unless-stopped
+    depends_on:
+      - libsql-primary
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --primary-grpc-url
+      - http://libsql-primary:5001
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    volumes:
+      - ploy_libsql_replica_2:/var/lib/sqld
 
 volumes:
   ploy_postgres:
@@ -115,5 +138,7 @@ volumes:
     driver: local
   ploy_libsql_primary:
     driver: local
-  ploy_libsql_replica:
+  ploy_libsql_replica_1:
+    driver: local
+  ploy_libsql_replica_2:
     driver: local
