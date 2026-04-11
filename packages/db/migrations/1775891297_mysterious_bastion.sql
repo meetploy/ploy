@@ -1,1 +1,0 @@
-ALTER TABLE "storage_group_replica" DROP CONSTRAINT "storage_group_replica_group_role_unique";
