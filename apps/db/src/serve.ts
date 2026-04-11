@@ -162,11 +162,8 @@ async function resolvePlacement(databaseId: string): Promise<LibsqlPlacement> {
 		return cachedPlacement;
 	}
 
-	let placement = await getDatabasePlacementWithPrimary(databaseId);
-	if (!placement?.primaryReplica?.httpUrl) {
-		await ensureDatabasePlacement({ databaseId });
-		placement = await getDatabasePlacementWithPrimary(databaseId);
-	}
+	await ensureDatabasePlacement({ databaseId });
+	const placement = await getDatabasePlacementWithPrimary(databaseId);
 
 	if (!placement) {
 		throw new Error(`No libSQL placement found for database ${databaseId}`);
