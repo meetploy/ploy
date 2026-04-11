@@ -5,18 +5,24 @@ import type { DatabaseInfo, LitestreamConfig } from "./types.js";
 const BACKUP_BUCKET = process.env.S3_BACKUP_BUCKET ?? "ploy-backups";
 const S3_ENDPOINT = process.env.S3_ENDPOINT;
 const S3_REGION = process.env.S3_REGION ?? "us-east-1";
-const DB_STORAGE_DIR = process.env.DB_STORAGE_DIR;
-if (!DB_STORAGE_DIR) {
-	throw new Error("DB_STORAGE_DIR environment variable is required");
+
+function getStorageDir(): string {
+	const storageDir = process.env.DB_STORAGE_DIR;
+	if (!storageDir) {
+		throw new Error("DB_STORAGE_DIR environment variable is required");
+	}
+
+	return storageDir;
 }
 
 export function generateLitestreamConfig(
 	organizationId: string,
 	databases: DatabaseInfo[],
 ): string {
+	const storageDir = getStorageDir();
 	const config: LitestreamConfig = {
 		dbs: databases.map((database) => ({
-			path: `${DB_STORAGE_DIR!}/databases/${database.id}/default.db`,
+			path: `${storageDir}/databases/${database.id}/default.db`,
 			replicas: [
 				{
 					type: "s3",

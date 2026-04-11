@@ -243,8 +243,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      libsql-primary:
-        condition: service_started
     volumes:
       - db_storage:/data/db-storage
     healthcheck:
@@ -266,19 +264,19 @@ services:
       - CI=${CI}
       - NODE_ENV=production
       - PORT=80
+      - DB_STORAGE_MODE=${DB_STORAGE_MODE:-basic}
       - DB_STORAGE_DIR=/data/db-storage
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
-      - LIBSQL_DEFAULT_STORAGE_GROUP_NAME=${LIBSQL_DEFAULT_STORAGE_GROUP_NAME:-libsql-default}
-      - LIBSQL_DEFAULT_STORAGE_GROUP_REGION=${LIBSQL_DEFAULT_STORAGE_GROUP_REGION:-us-central1}
-      - LIBSQL_PRIMARY_HTTP_URL=${LIBSQL_PRIMARY_HTTP_URL:-http://libsql-primary:8080}
-      - LIBSQL_PRIMARY_ADMIN_URL=${LIBSQL_PRIMARY_ADMIN_URL:-http://libsql-primary:8082}
-      - LIBSQL_PRIMARY_GRPC_URL=${LIBSQL_PRIMARY_GRPC_URL:-http://libsql-primary:5001}
-      - LIBSQL_REPLICA_HTTP_URLS=${LIBSQL_REPLICA_HTTP_URLS:-http://libsql-replica-1:8080,http://libsql-replica-2:8080}
-      - LIBSQL_REPLICA_ADMIN_URLS=${LIBSQL_REPLICA_ADMIN_URLS:-http://libsql-replica-1:8082,http://libsql-replica-2:8082}
-      - LIBSQL_REPLICA_GRPC_URLS=${LIBSQL_REPLICA_GRPC_URLS:-}
+      - TURSO_ORGANIZATION=${TURSO_ORGANIZATION:-}
+      - TURSO_GROUP_NAME=${TURSO_GROUP_NAME:-default}
+      - TURSO_PRIMARY_LOCATION=${TURSO_PRIMARY_LOCATION:-}
+      - TURSO_DATABASE_PREFIX=${TURSO_DATABASE_PREFIX:-ploy}
+      - TURSO_API_TOKEN=${TURSO_API_TOKEN:-}
+      - TURSO_GROUP_AUTH_TOKEN=${TURSO_GROUP_AUTH_TOKEN:-}
+      - TURSO_API_URL=${TURSO_API_URL:-}
 
   # Worker Service
   worker:
@@ -317,21 +315,32 @@ services:
       redis:
         condition: service_healthy
     volumes:
+      - db_storage:/data/db-storage
       - litestream_configs:/tmp/litestream-configs
     networks:
       - ploy-network
     environment:
       - CI=${CI}
       - NODE_ENV=production
+      - DB_STORAGE_MODE=${DB_STORAGE_MODE:-basic}
+      - DB_STORAGE_DIR=/data/db-storage
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
       - LITESTREAM_CONFIG_DIR=/tmp/litestream-configs
       - LITESTREAM_BINARY=litestream
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - S3_BUCKET=${S3_BUCKET}
+      - TURSO_ORGANIZATION=${TURSO_ORGANIZATION:-}
+      - TURSO_GROUP_NAME=${TURSO_GROUP_NAME:-default}
+      - TURSO_PRIMARY_LOCATION=${TURSO_PRIMARY_LOCATION:-}
+      - TURSO_DATABASE_PREFIX=${TURSO_DATABASE_PREFIX:-ploy}
+      - TURSO_API_TOKEN=${TURSO_API_TOKEN:-}
+      - TURSO_GROUP_AUTH_TOKEN=${TURSO_GROUP_AUTH_TOKEN:-}
+      - TURSO_API_URL=${TURSO_API_URL:-}
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY}
+      - S3_BACKUP_BUCKET=${S3_BACKUP_BUCKET}
+      - S3_ENDPOINT=${S3_ENDPOINT}
       - S3_REGION=${S3_REGION}
 
   # PostgreSQL Database
@@ -384,6 +393,7 @@ services:
       - ploy-network
 
   libsql-primary:
+    profiles: ["legacy-libsql"]
     image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
     container_name: ploy-libsql-primary
     restart: unless-stopped
@@ -410,6 +420,7 @@ services:
       - ploy-network
 
   libsql-replica-1:
+    profiles: ["legacy-libsql"]
     image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
     container_name: ploy-libsql-replica-1
     restart: unless-stopped
@@ -437,6 +448,7 @@ services:
       - ploy-network
 
   libsql-replica-2:
+    profiles: ["legacy-libsql"]
     image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
     container_name: ploy-libsql-replica-2
     restart: unless-stopped

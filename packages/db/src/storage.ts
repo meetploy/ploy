@@ -1,11 +1,8 @@
-import { sql } from "drizzle-orm";
-
 import { db } from "./db.js";
 import {
 	databasePlacement,
 	StorageBackend,
 	storageGroup,
-	storageGroupReplica,
 	StorageGroupReplicaRole,
 } from "./schema.js";
 import {
@@ -21,18 +18,9 @@ import {
 	getTursoDatabaseName,
 	getTursoGroupAuthToken,
 	getTursoGroupName,
+	getTursoPrimaryLocation,
 	tursoDatabaseExists,
 } from "./turso.js";
-
-const DEFAULT_STORAGE_GROUP_REGION = "us-central1";
-
-async function clearStorageGroupReplicas(
-	storageGroupId: string,
-): Promise<void> {
-	await db
-		.delete(storageGroupReplica)
-		.where(sql`${storageGroupReplica.storageGroupId} = ${storageGroupId}`);
-}
 
 export async function getDatabasePlacement(databaseId: string) {
 	return await db.query.databasePlacement.findFirst({
@@ -64,20 +52,7 @@ export async function ensureDefaultTursoStorageGroup() {
 	});
 
 	if (group) {
-		if (group.replicas.length > 0) {
-			await clearStorageGroupReplicas(group.id);
-		}
-		return (
-			(await db.query.storageGroup.findFirst({
-				where: {
-					name: getTursoGroupName(),
-					backend: StorageBackend.LIBSQL,
-				},
-				with: {
-					replicas: true,
-				},
-			})) ?? group
-		);
+		return group;
 	}
 
 	await db
@@ -85,7 +60,7 @@ export async function ensureDefaultTursoStorageGroup() {
 		.values({
 			name: getTursoGroupName(),
 			backend: StorageBackend.LIBSQL,
-			region: DEFAULT_STORAGE_GROUP_REGION,
+			region: getTursoPrimaryLocation(),
 		})
 		.onConflictDoNothing();
 

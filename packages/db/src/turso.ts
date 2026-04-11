@@ -98,7 +98,7 @@ export function getTursoGroupName(): string {
 	});
 }
 
-function getTursoPrimaryLocation(): string {
+export function getTursoPrimaryLocation(): string {
 	return readEnvironmentValue("TURSO_PRIMARY_LOCATION", { required: true });
 }
 

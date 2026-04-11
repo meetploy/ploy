@@ -113,6 +113,7 @@ async function executeTursoRestore(options: RestoreOptions): Promise<void> {
 	const sourceDatabaseName = placement.namespace;
 	const restoredDatabaseName = getTursoRestoreDatabaseName(options.databaseId);
 	let restoredDatabaseCreated = false;
+	let placementSwapped = false;
 
 	try {
 		await createTursoDatabase({
@@ -132,6 +133,7 @@ async function executeTursoRestore(options: RestoreOptions): Promise<void> {
 				updatedAt: new Date(),
 			})
 			.where(eq(tables.databasePlacement.databaseId, options.databaseId));
+		placementSwapped = true;
 
 		await invalidateDatabaseCache(options.databaseId);
 
@@ -153,6 +155,18 @@ async function executeTursoRestore(options: RestoreOptions): Promise<void> {
 			});
 		}
 	} catch (error) {
+		if (placementSwapped) {
+			await db
+				.update(tables.databasePlacement)
+				.set({
+					namespace: sourceDatabaseName,
+					updatedAt: new Date(),
+				})
+				.where(eq(tables.databasePlacement.databaseId, options.databaseId));
+
+			await invalidateDatabaseCache(options.databaseId);
+		}
+
 		if (restoredDatabaseCreated) {
 			await deleteTursoDatabase(restoredDatabaseName).catch(() => undefined);
 		}

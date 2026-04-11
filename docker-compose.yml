@@ -22,6 +22,7 @@ services:
       - "6380:6379"
 
   libsql-primary:
+    profiles: ["legacy-libsql"]
     image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
     command:
       - sqld
@@ -45,6 +46,7 @@ services:
       - libsql-primary-data:/var/lib/sqld
 
   libsql-replica-1:
+    profiles: ["legacy-libsql"]
     image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
     depends_on:
       - libsql-primary
@@ -69,6 +71,7 @@ services:
       - libsql-replica-1-data:/var/lib/sqld
 
   libsql-replica-2:
+    profiles: ["legacy-libsql"]
     image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
     depends_on:
       - libsql-primary
