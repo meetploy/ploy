@@ -60,12 +60,7 @@ export const WithSchema: Story = {
 
 export const WithExecuteHandler: Story = {
 	render: () => (
-		<SqlCodeMirrorWithState
-			schema={sampleSchema}
-			onExecute={() => {
-				console.log("Execute query!");
-			}}
-		/>
+		<SqlCodeMirrorWithState schema={sampleSchema} onExecute={() => {}} />
 	),
 };
 
