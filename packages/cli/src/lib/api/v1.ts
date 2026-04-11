@@ -9167,10 +9167,13 @@ export interface paths {
 						"application/json": {
 							enabled: boolean;
 							/** @enum {string} */
+							storageMode: "basic" | "turso-cloud";
+							/** @enum {string} */
 							status: "active" | "inactive" | "starting" | "stopping" | "error";
 							lastHeartbeat: string | null;
 							lastError: string | null;
 							databaseCount: number;
+							oldestRestorePoint: string | null;
 						};
 					};
 				};
@@ -9221,6 +9224,7 @@ export interface paths {
 								sizeBytes: number | null;
 							}[];
 							total: number;
+							oldestRestorePoint: string | null;
 						};
 					};
 				};
