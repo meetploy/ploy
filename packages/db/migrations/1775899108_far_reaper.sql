@@ -29,8 +29,7 @@ CREATE TABLE "storage_group_replica" (
 	"role" "storage_group_replica_role" NOT NULL,
 	"http_url" text,
 	"admin_url" text,
-	"grpc_url" text,
-	CONSTRAINT "storage_group_replica_group_role_unique" UNIQUE("storage_group_id","role")
+	"grpc_url" text
 );
 --> statement-breakpoint
 ALTER TABLE "database_placement" ADD CONSTRAINT "database_placement_database_id_database_id_fk" FOREIGN KEY ("database_id") REFERENCES "public"."database"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
