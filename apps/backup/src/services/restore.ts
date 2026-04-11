@@ -12,14 +12,26 @@ import { join } from "node:path";
 
 import { stringify } from "yaml";
 
-import { db, eq, RestoreStatus, tables } from "@meetploy/db";
+import {
+	createTursoDatabase,
+	db,
+	deleteTursoDatabase,
+	eq,
+	getDatabasePlacement,
+	getStorageMode,
+	getTursoRestoreDatabaseName,
+	RestoreStatus,
+	StorageMode,
+	tables,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { restartBackupProcess, stopBackupProcess } from "./process-manager.js";
 
 const LITESTREAM_BINARY = process.env.LITESTREAM_BINARY ?? "litestream";
+const STORAGE_MODE = getStorageMode();
 const DB_STORAGE_DIR = process.env.DB_STORAGE_DIR;
-if (!DB_STORAGE_DIR) {
+if (STORAGE_MODE === StorageMode.BASIC && !DB_STORAGE_DIR) {
 	throw new Error("DB_STORAGE_DIR environment variable is required");
 }
 const BACKUP_BUCKET = process.env.S3_BACKUP_BUCKET ?? "ploy-backups";
@@ -36,6 +48,117 @@ export interface RestoreOptions {
 
 function getDatabasePath(databaseId: string): string {
 	return join(DB_STORAGE_DIR!, "databases", databaseId, "default.db");
+}
+
+async function invalidateDatabaseCache(databaseId: string): Promise<void> {
+	const dbServiceUrl = process.env.DB_URL ?? "http://localhost:4004";
+
+	try {
+		const invalidateResponse = await fetch(
+			`${dbServiceUrl}/invalidate/${databaseId}`,
+			{ method: "POST" },
+		);
+
+		if (invalidateResponse.ok) {
+			logger.info("Invalidated DB service cache", { databaseId });
+			return;
+		}
+
+		logger.warn("Failed to invalidate DB service cache", {
+			databaseId,
+			status: invalidateResponse.status,
+		});
+	} catch (invalidateError) {
+		logger.warn("Could not reach DB service to invalidate cache", {
+			databaseId,
+			error:
+				invalidateError instanceof Error
+					? invalidateError.message
+					: String(invalidateError),
+		});
+	}
+}
+
+async function resolveRestoreTimestamp(options: RestoreOptions): Promise<Date> {
+	if (options.targetTimestamp) {
+		return options.targetTimestamp;
+	}
+
+	if (!options.snapshotId) {
+		throw new Error("Restore requires a target timestamp or snapshot");
+	}
+
+	const snapshot = await db.query.databaseBackupSnapshot.findFirst({
+		where: {
+			id: options.snapshotId,
+			databaseId: options.databaseId,
+		},
+	});
+
+	if (!snapshot) {
+		throw new Error("Snapshot not found");
+	}
+
+	return snapshot.createdAt;
+}
+
+async function executeTursoRestore(options: RestoreOptions): Promise<void> {
+	const targetTimestamp = await resolveRestoreTimestamp(options);
+	const placement = await getDatabasePlacement(options.databaseId);
+
+	if (!placement) {
+		throw new Error(`No placement found for database ${options.databaseId}`);
+	}
+
+	const sourceDatabaseName = placement.namespace;
+	const restoredDatabaseName = getTursoRestoreDatabaseName(options.databaseId);
+	let restoredDatabaseCreated = false;
+
+	try {
+		await createTursoDatabase({
+			name: restoredDatabaseName,
+			seed: {
+				type: "database",
+				name: sourceDatabaseName,
+				timestamp: targetTimestamp.toISOString(),
+			},
+		});
+		restoredDatabaseCreated = true;
+
+		await db
+			.update(tables.databasePlacement)
+			.set({
+				namespace: restoredDatabaseName,
+				updatedAt: new Date(),
+			})
+			.where(eq(tables.databasePlacement.databaseId, options.databaseId));
+
+		await invalidateDatabaseCache(options.databaseId);
+
+		await db
+			.update(tables.databaseRestore)
+			.set({
+				status: RestoreStatus.COMPLETED,
+				completedAt: new Date(),
+			})
+			.where(eq(tables.databaseRestore.id, options.restoreId));
+
+		if (sourceDatabaseName !== restoredDatabaseName) {
+			await deleteTursoDatabase(sourceDatabaseName).catch((error: unknown) => {
+				logger.warn("Failed to delete replaced Turso database after restore", {
+					databaseId: options.databaseId,
+					sourceDatabaseName,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			});
+		}
+	} catch (error) {
+		if (restoredDatabaseCreated) {
+			await deleteTursoDatabase(restoredDatabaseName).catch(() => undefined);
+		}
+
+		throw error;
+	}
 }
 
 /**
@@ -102,6 +225,12 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 			.where(eq(tables.databaseRestore.id, restoreId));
 
 		await stopBackupProcess(organizationId);
+
+		if (STORAGE_MODE === StorageMode.TURSO_CLOUD) {
+			await executeTursoRestore(options);
+			await restartBackupProcess(organizationId);
+			return;
+		}
 
 		const dbPath = getDatabasePath(databaseId);
 		const backupDbPath = `${dbPath}.backup`;
@@ -210,30 +339,7 @@ export async function executeRestore(options: RestoreOptions): Promise<void> {
 				unlinkSync(backupDbPath);
 			}
 
-			// Invalidate DB service cache so it reopens the restored database
-			const dbServiceUrl = process.env.DB_URL ?? "http://localhost:4004";
-			try {
-				const invalidateResponse = await fetch(
-					`${dbServiceUrl}/invalidate/${databaseId}`,
-					{ method: "POST" },
-				);
-				if (invalidateResponse.ok) {
-					logger.info("Invalidated DB service cache", { databaseId });
-				} else {
-					logger.warn("Failed to invalidate DB service cache", {
-						databaseId,
-						status: invalidateResponse.status,
-					});
-				}
-			} catch (invalidateError) {
-				logger.warn("Could not reach DB service to invalidate cache", {
-					databaseId,
-					error:
-						invalidateError instanceof Error
-							? invalidateError.message
-							: String(invalidateError),
-				});
-			}
+			await invalidateDatabaseCache(databaseId);
 
 			await db
 				.update(tables.databaseRestore)
@@ -304,6 +410,10 @@ export function listLtxFiles(
 	size: number;
 	created: Date;
 }> {
+	if (STORAGE_MODE === StorageMode.TURSO_CLOUD) {
+		return [];
+	}
+
 	const { configPath, dbPath, cleanup } = generateTempConfig(
 		organizationId,
 		databaseId,

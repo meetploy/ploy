@@ -53,11 +53,12 @@ export interface DbResult<T = unknown> {
 export interface LibsqlReplica {
 	httpUrl: string;
 	adminUrl?: string | null;
+	authToken?: string | null;
 }
 
 export interface LibsqlPlacement {
 	databaseId: string;
-	namespace: string;
+	namespace?: string;
 	storageGroupId: string;
 	primaryReplica: LibsqlReplica;
 	replicas: LibsqlReplica[];
@@ -192,19 +193,28 @@ export function toDbResult(statementResult: LibsqlStatementResult): DbResult {
 async function fetchLibsqlJson<T>(
 	replica: LibsqlReplica,
 	path: string,
-	namespace: string,
+	namespace: string | undefined,
 	body: unknown,
 ): Promise<T> {
 	const url = `${trimTrailingSlash(replica.httpUrl)}${path}`;
+	const headers: Record<string, string> = {
+		"Content-Type": "application/json",
+	};
+
+	if (namespace) {
+		headers["x-namespace"] = namespace;
+	}
+
+	if (replica.authToken) {
+		headers.Authorization = `Bearer ${replica.authToken}`;
+	}
+
 	let response: Response;
 
 	try {
 		response = await fetch(url, {
 			method: "POST",
-			headers: {
-				"Content-Type": "application/json",
-				"x-namespace": namespace,
-			},
+			headers,
 			body: JSON.stringify(body),
 		});
 	} catch (error) {
@@ -396,7 +406,12 @@ export async function dumpNamespace(placement: LibsqlPlacement): Promise<Uint8Ar
 		async (replica) => {
 			const response = await fetch(`${trimTrailingSlash(replica.httpUrl)}/dump`, {
 				headers: {
-					"x-namespace": placement.namespace,
+					...(placement.namespace
+						? { "x-namespace": placement.namespace }
+						: {}),
+					...(replica.authToken
+						? { Authorization: `Bearer ${replica.authToken}` }
+						: {}),
 				},
 			});
 

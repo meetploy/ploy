@@ -175,7 +175,7 @@ export function SnapshotList({
 					<Clock className="h-8 w-8 mx-auto mb-2" />
 					<p>No snapshots available yet</p>
 					<p className="text-sm">
-						Snapshots are created automatically every hour
+						Managed backups are still available for point-in-time restore
 					</p>
 				</div>
 			</div>

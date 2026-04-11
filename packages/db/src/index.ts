@@ -10,6 +10,8 @@ export * from "./github.js";
 export * from "./lock.js";
 export * from "./storage.js";
 export * from "./libsql-admin.js";
+export * from "./storage-mode.js";
+export * from "./turso.js";
 
 export * from "drizzle-orm";
 

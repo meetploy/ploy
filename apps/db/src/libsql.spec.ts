@@ -204,4 +204,53 @@ describe("executeStatement", () => {
 			"http://primary/v1/execute",
 		]);
 	});
+
+	test("sends bearer auth without a namespace for Turso requests", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					result: {
+						cols: [{ name: "value", decltype: "INTEGER" }],
+						rows: [[{ type: "integer", value: "1" }]],
+						affected_row_count: 0,
+						last_insert_rowid: null,
+						replication_index: null,
+						rows_read: 1,
+						rows_written: 0,
+						query_duration_ms: 1,
+					},
+				}),
+				{ status: 200 },
+			),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		await executeStatement(
+			{
+				databaseId: "db-turso",
+				storageGroupId: "group-turso",
+				primaryReplica: {
+					httpUrl: "https://db-turso.turso.io",
+					authToken: "group-token",
+				},
+				replicas: [],
+			},
+			"SELECT 1 AS value",
+			[],
+			{ preference: "write" },
+		);
+
+		expect(fetchMock).toHaveBeenCalledWith(
+			"https://db-turso.turso.io/v1/execute",
+			expect.objectContaining({
+				headers: expect.objectContaining({
+					Authorization: "Bearer group-token",
+				}),
+			}),
+		);
+		expect(
+			(fetchMock.mock.calls[0]?.[1] as { headers?: Record<string, string> })
+				.headers,
+		).not.toHaveProperty("x-namespace");
+	});
 });

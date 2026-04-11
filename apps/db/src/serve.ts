@@ -1,11 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 
 import { serve } from "@hono/node-server";
+import Database from "better-sqlite3";
 import { Decimal } from "decimal.js";
 import { Hono } from "hono";
 
 import {
+	StorageMode,
 	ensureDatabasePlacement,
+	getStorageMode,
 	getDatabasePlacementWithPrimary,
 } from "@meetploy/db";
 import { publishDbUsageLogEntry } from "@meetploy/cache";
@@ -154,6 +159,7 @@ interface DBRequest {
 const QUERY_PLAN_SAMPLE_RATE = parseFloat(
 	process.env.QUERY_PLAN_SAMPLE_RATE || "0.1",
 );
+const STORAGE_MODE = getStorageMode();
 const LIBSQL_READ_YOUR_WRITES_MS = Number.parseInt(
 	process.env.LIBSQL_READ_YOUR_WRITES_MS || "1000",
 	10,
@@ -165,6 +171,44 @@ function shouldSampleQueryPlan(): boolean {
 
 const placementCache = new Map<string, LibsqlPlacement>();
 const primaryReadUntil = new Map<string, number>();
+const dbCache = new Map<string, Database.Database>();
+
+function getStorageDir(): string {
+	const dir = process.env.DB_STORAGE_DIR;
+	if (!dir) {
+		throw new Error("DB_STORAGE_DIR environment variable is required");
+	}
+
+	return dir;
+}
+
+function getDatabasePath(databaseId: string): string {
+	if (!databaseId || databaseId.includes("..") || databaseId.includes("/")) {
+		throw new Error("Invalid databaseId format");
+	}
+
+	const databaseDir = join(getStorageDir(), "databases", databaseId);
+	if (!existsSync(databaseDir)) {
+		mkdirSync(databaseDir, { recursive: true });
+	}
+
+	return join(databaseDir, "default.db");
+}
+
+function getDatabase(databaseId: string): Database.Database {
+	const cachedDatabase = dbCache.get(databaseId);
+	if (cachedDatabase) {
+		return cachedDatabase;
+	}
+
+	const sqliteDb = new Database(getDatabasePath(databaseId));
+	sqliteDb.pragma("journal_mode = WAL");
+	sqliteDb.pragma("synchronous = NORMAL");
+	sqliteDb.pragma("foreign_keys = ON");
+
+	dbCache.set(databaseId, sqliteDb);
+	return sqliteDb;
+}
 
 function markRecentWrite(databaseId: string): void {
 	primaryReadUntil.set(databaseId, Date.now() + LIBSQL_READ_YOUR_WRITES_MS);
@@ -184,6 +228,68 @@ function shouldPreferPrimaryRead(databaseId: string): boolean {
 	return true;
 }
 
+function getBasicQueryPlan(
+	sqliteDb: Database.Database,
+	query: string,
+	params?: unknown[],
+): string | undefined {
+	try {
+		const stmt = sqliteDb.prepare(`EXPLAIN QUERY PLAN ${query}`);
+		const rows = stmt.all(...(params ?? [])) as Array<{ detail: string }>;
+		return rows.map((row) => row.detail).join("\n");
+	} catch {
+		return undefined;
+	}
+}
+
+function executeBasicPreparedQuery(
+	sqliteDb: Database.Database,
+	query: string,
+	params?: unknown[],
+	captureQueryPlan = false,
+): DbResult {
+	const startTime = performance.now();
+	const stmt = sqliteDb.prepare(query);
+
+	let result: unknown[];
+	let rowsRead = 0;
+	let rowsWritten = 0;
+
+	const trimmedQuery = query.trim().toUpperCase();
+	if (
+		trimmedQuery.startsWith("SELECT") ||
+		trimmedQuery.startsWith("PRAGMA") ||
+		trimmedQuery.startsWith("EXPLAIN")
+	) {
+		result = stmt.all(...(params ?? []));
+		rowsRead = result.length;
+	} else {
+		const info = stmt.run(...(params ?? []));
+		rowsWritten = info.changes;
+		result = [];
+	}
+
+	const response: DbResult = {
+		results: result,
+		success: true,
+		meta: {
+			duration: performance.now() - startTime,
+			rows_read: rowsRead,
+			rows_written: rowsWritten,
+		},
+	};
+
+	if (
+		captureQueryPlan &&
+		trimmedQuery.startsWith("SELECT") &&
+		!trimmedQuery.startsWith("EXPLAIN")
+	) {
+		response.meta.query_plan = getBasicQueryPlan(sqliteDb, query, params);
+	}
+
+	return response;
+}
+
 async function resolvePlacement(databaseId: string): Promise<LibsqlPlacement> {
 	const cachedPlacement = placementCache.get(databaseId);
 	if (cachedPlacement) {
@@ -199,22 +305,37 @@ async function resolvePlacement(databaseId: string): Promise<LibsqlPlacement> {
 
 	if (!placement.primaryReplica?.httpUrl) {
 		throw new Error(
-			`libSQL primary replica is not configured for database ${databaseId}. Set LIBSQL_PRIMARY_HTTP_URL and LIBSQL_PRIMARY_ADMIN_URL, or start the local libSQL services.`,
+			`Turso is not configured for database ${databaseId}. Set DB_STORAGE_MODE=turso-cloud together with TURSO_ORGANIZATION, TURSO_API_TOKEN, and TURSO_GROUP_AUTH_TOKEN.`,
 		);
 	}
+
+	const primaryReplica = placement.primaryReplica as {
+		httpUrl: string;
+		adminUrl?: string | null;
+		authToken?: string | null;
+	};
+	const replicas = (placement.replicas ?? []) as Array<{
+		httpUrl?: string | null;
+		adminUrl?: string | null;
+		authToken?: string | null;
+	}>;
 
 	const resolvedPlacement: LibsqlPlacement = {
 		databaseId,
 		namespace: placement.namespace,
 		storageGroupId: placement.storageGroupId,
 		primaryReplica: {
-			httpUrl: placement.primaryReplica.httpUrl,
-			adminUrl: placement.primaryReplica.adminUrl,
+			httpUrl: primaryReplica.httpUrl,
+			adminUrl: primaryReplica.adminUrl ?? undefined,
+			authToken: primaryReplica.authToken ?? undefined,
 		},
-		replicas: placement.replicas.map((replica) => ({
-			httpUrl: replica.httpUrl ?? "",
-			adminUrl: replica.adminUrl,
-		})).filter((replica) => replica.httpUrl.length > 0),
+		replicas: replicas
+			.map((replica) => ({
+				httpUrl: replica.httpUrl ?? "",
+				adminUrl: replica.adminUrl ?? undefined,
+				authToken: replica.authToken ?? undefined,
+			}))
+			.filter((replica) => replica.httpUrl.length > 0),
 	};
 
 	placementCache.set(databaseId, resolvedPlacement);
@@ -282,13 +403,106 @@ const app = new Hono();
 app.post("/", async (c) => {
 	try {
 		const req: DBRequest = await c.req.json();
+		const captureQueryPlan = Boolean(
+			req.organizationId && shouldSampleQueryPlan(),
+		);
+
+		if (STORAGE_MODE === StorageMode.BASIC) {
+			const sqliteDb = getDatabase(req.databaseId);
+
+			switch (req.method) {
+				case "prepare": {
+					const result = executeBasicPreparedQuery(
+						sqliteDb,
+						req.query!,
+						req.params,
+						captureQueryPlan,
+					);
+
+					if (req.organizationId && result.success) {
+						enqueueDBUsage(
+							req.organizationId,
+							req.databaseId,
+							result.meta.rows_read,
+							result.meta.rows_written,
+							{ method: "prepare", queryType: getQueryType(req.query!) },
+							{
+								query: req.query!,
+								durationMs: result.meta.duration,
+								queryPlan: result.meta.query_plan,
+							},
+						);
+					}
+
+					return c.json(result);
+				}
+
+				case "exec": {
+					const startTime = performance.now();
+					sqliteDb.transaction((query: string) => {
+						sqliteDb.exec(query);
+					})(req.query ?? "");
+
+					return c.json({
+						results: [],
+						success: true,
+						meta: {
+							duration: performance.now() - startTime,
+							rows_read: 0,
+							rows_written: 0,
+						},
+					});
+				}
+
+				case "batch": {
+					const results = sqliteDb.transaction(
+						(statements: Array<{ query: string; params?: unknown[] }>) =>
+							statements.map((statement) =>
+								executeBasicPreparedQuery(
+									sqliteDb,
+									statement.query,
+									statement.params,
+								),
+							),
+					)(req.statements ?? []);
+
+					if (req.organizationId) {
+						let totalRowsRead = 0;
+						let totalRowsWritten = 0;
+
+						for (const result of results) {
+							totalRowsRead += result.meta.rows_read;
+							totalRowsWritten += result.meta.rows_written;
+						}
+
+						enqueueDBUsage(
+							req.organizationId,
+							req.databaseId,
+							totalRowsRead,
+							totalRowsWritten,
+							{ method: "batch", statementCount: req.statements?.length ?? 0 },
+						);
+					}
+
+					return c.json(results);
+				}
+
+				case "dump": {
+					const buffer = sqliteDb.serialize();
+					return c.body(new Uint8Array(buffer), {
+						headers: { "Content-Type": "application/octet-stream" },
+					});
+				}
+
+				default:
+					return c.text("Unknown method", 400);
+			}
+		}
+
 		const placement = await resolvePlacement(req.databaseId);
 
 		switch (req.method) {
 			case "prepare": {
-				const captureQueryPlan = Boolean(
-					req.organizationId && shouldSampleQueryPlan(),
-				);
 				const result = await executePreparedQuery(
 					req.databaseId,
 					placement,
@@ -403,10 +617,23 @@ app.get("/", (c) => c.text("DB Service OK"));
 
 app.post("/invalidate/:databaseId", (c) => {
 	const databaseId = c.req.param("databaseId");
+	let invalidated = false;
+
+	if (dbCache.has(databaseId)) {
+		const cachedDb = dbCache.get(databaseId);
+		try {
+			cachedDb?.close();
+		} catch {
+			// Ignore close errors
+		}
+		dbCache.delete(databaseId);
+		invalidated = true;
+	}
+
 	const deletedPlacement = placementCache.delete(databaseId);
 	const deletedReadPreference = primaryReadUntil.delete(databaseId);
 
-	if (deletedPlacement || deletedReadPreference) {
+	if (invalidated || deletedPlacement || deletedReadPreference) {
 		logger.info("Invalidated database cache", { databaseId });
 		return c.json({ success: true, message: "Cache invalidated" });
 	}

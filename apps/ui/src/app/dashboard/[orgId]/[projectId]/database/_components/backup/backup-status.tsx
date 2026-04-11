@@ -78,8 +78,8 @@ export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 							Database Backups
 						</h2>
 						<p className="text-sm dark:text-gray-400 text-gray-500 mb-4">
-							Automatic backups require a Pro plan. Upgrade to enable continuous
-							SQLite backups with point-in-time recovery.
+							Automatic backups require a Pro plan. Upgrade to enable managed
+							backups with point-in-time recovery.
 						</p>
 						<Button variant="outline" asChild>
 							<Link href={`/dashboard/${orgId}/settings/billing`}>
@@ -137,7 +137,7 @@ export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 							</Tag>
 						</div>
 						<p className="text-sm dark:text-gray-400 text-gray-500">
-							Continuous replication with 7-day retention
+							Managed backups with point-in-time recovery
 						</p>
 					</div>
 				</div>

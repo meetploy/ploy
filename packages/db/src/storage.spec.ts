@@ -2,19 +2,26 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const databasePlacementFindFirst = vi.fn();
 const storageGroupFindFirst = vi.fn();
-const insert = vi.fn();
+const insertValues = vi.fn();
+const insertOnConflictDoNothing = vi.fn();
+const insert = vi.fn(() => ({
+	values: insertValues,
+}));
 const deleteWhere = vi.fn();
 const deleteMock = vi.fn(() => ({ where: deleteWhere }));
-const insertValues = vi.fn();
-const txInsert = vi.fn(() => ({ values: insertValues }));
-const transaction = vi.fn(
-	async (callback: (tx: unknown) => Promise<unknown>) =>
-		await callback({
-			delete: deleteMock,
-			insert: txInsert,
-		}),
+
+const ensureTursoGroup = vi.fn();
+const ensureTursoDatabase = vi.fn();
+const tursoDatabaseExists = vi.fn();
+const deleteTursoDatabase = vi.fn();
+const getTursoGroupAuthToken = vi.fn(() => "group-token");
+const getTursoDatabaseHttpUrl = vi.fn(
+	(namespace: string) => `https://${namespace}.turso.test`,
 );
-const ensureLibsqlNamespace = vi.fn();
+const getTursoDatabaseName = vi.fn(
+	(databaseId: string) => `ploy-${databaseId}`,
+);
+const getTursoGroupName = vi.fn(() => "default");
 
 vi.mock("./db.js", () => ({
 	db: {
@@ -27,12 +34,19 @@ vi.mock("./db.js", () => ({
 			},
 		},
 		insert,
-		transaction,
+		delete: deleteMock,
 	},
 }));
 
-vi.mock("./libsql-admin.js", () => ({
-	ensureLibsqlNamespace,
+vi.mock("./turso.js", () => ({
+	deleteTursoDatabase,
+	ensureTursoDatabase,
+	ensureTursoGroup,
+	getTursoDatabaseHttpUrl,
+	getTursoDatabaseName,
+	getTursoGroupAuthToken,
+	getTursoGroupName,
+	tursoDatabaseExists,
 }));
 
 async function loadStorageModule() {
@@ -40,40 +54,52 @@ async function loadStorageModule() {
 	return await import("./storage.js");
 }
 
-describe("ensureDatabasePlacement", () => {
+describe("storage mode aware placement", () => {
 	const originalEnv = { ...process.env };
 
 	beforeEach(() => {
 		process.env = { ...originalEnv };
 		databasePlacementFindFirst.mockReset();
 		storageGroupFindFirst.mockReset();
-		insert.mockReset();
-		deleteWhere.mockReset();
-		deleteMock.mockReset();
 		insertValues.mockReset();
-		txInsert.mockReset();
-		transaction.mockReset();
-		transaction.mockImplementation(
-			async (callback: (tx: unknown) => Promise<unknown>) =>
-				await callback({
-					delete: deleteMock,
-					insert: txInsert,
-				}),
-		);
-		ensureLibsqlNamespace.mockReset();
+		insertOnConflictDoNothing.mockReset();
+		insertValues.mockReturnValue({
+			onConflictDoNothing: insertOnConflictDoNothing,
+		});
+		insert.mockClear();
+		deleteWhere.mockReset();
+		deleteMock.mockClear();
+		ensureTursoGroup.mockReset();
+		ensureTursoDatabase.mockReset();
+		tursoDatabaseExists.mockReset();
+		deleteTursoDatabase.mockReset();
+		getTursoGroupAuthToken.mockClear();
+		getTursoDatabaseHttpUrl.mockClear();
+		getTursoDatabaseName.mockClear();
+		getTursoGroupName.mockClear();
 	});
 
-	it("reconciles the namespace for existing placements", async () => {
+	it("returns null in basic mode", async () => {
+		process.env.DB_STORAGE_MODE = "basic";
+
+		const { ensureDatabasePlacement } = await loadStorageModule();
+
+		await expect(
+			ensureDatabasePlacement({ databaseId: "db-basic" }),
+		).resolves.toBeNull();
+		expect(databasePlacementFindFirst).not.toHaveBeenCalled();
+		expect(ensureTursoDatabase).not.toHaveBeenCalled();
+	});
+
+	it("reconciles existing placements in turso mode", async () => {
+		process.env.DB_STORAGE_MODE = "turso-cloud";
+
 		databasePlacementFindFirst.mockResolvedValue({
 			databaseId: "db-existing",
-			namespace: "db-existing",
+			namespace: "ploy-db-existing",
+			storageGroupId: "group-1",
 			storageGroup: {
-				replicas: [
-					{
-						role: "primary",
-						adminUrl: "http://127.0.0.1:18182",
-					},
-				],
+				replicas: [],
 			},
 		});
 
@@ -81,119 +107,70 @@ describe("ensureDatabasePlacement", () => {
 
 		await ensureDatabasePlacement({ databaseId: "db-existing" });
 
-		expect(ensureLibsqlNamespace).toHaveBeenCalledWith({
-			adminUrl: "http://127.0.0.1:18182",
-			namespace: "db-existing",
+		expect(ensureTursoDatabase).toHaveBeenCalledWith({
+			name: "ploy-db-existing",
 		});
 		expect(insert).not.toHaveBeenCalled();
 	});
 
-	it("skips namespace reconciliation without a primary admin url", async () => {
-		databasePlacementFindFirst.mockResolvedValue({
-			databaseId: "db-existing",
-			namespace: "db-existing",
-			storageGroup: {
-				replicas: [
-					{
-						role: "primary",
-						httpUrl: "http://127.0.0.1:18180",
-					},
-				],
-			},
+	it("creates a placement and backing Turso database when missing", async () => {
+		process.env.DB_STORAGE_MODE = "turso-cloud";
+
+		databasePlacementFindFirst
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce({
+				databaseId: "db-new",
+				namespace: "ploy-db-new",
+				storageGroupId: "group-1",
+				storageGroup: {
+					replicas: [],
+				},
+			});
+
+		storageGroupFindFirst.mockResolvedValue({
+			id: "group-1",
+			name: "default",
+			replicas: [],
 		});
+		tursoDatabaseExists.mockResolvedValue(false);
 
 		const { ensureDatabasePlacement } = await loadStorageModule();
 
-		await ensureDatabasePlacement({ databaseId: "db-existing" });
+		await ensureDatabasePlacement({ databaseId: "db-new" });
 
-		expect(ensureLibsqlNamespace).not.toHaveBeenCalled();
-		expect(insert).not.toHaveBeenCalled();
+		expect(ensureTursoGroup).toHaveBeenCalledTimes(1);
+		expect(ensureTursoDatabase).toHaveBeenCalledWith({
+			name: "ploy-db-new",
+		});
+		expect(insertValues).toHaveBeenCalledWith({
+			databaseId: "db-new",
+			storageGroupId: "group-1",
+			namespace: "ploy-db-new",
+		});
 	});
 
-	it("syncs multiple replicas from plural env vars", async () => {
-		process.env.LIBSQL_PRIMARY_HTTP_URL = "http://libsql-primary:8080";
-		process.env.LIBSQL_PRIMARY_ADMIN_URL = "http://libsql-primary:8082";
-		process.env.LIBSQL_PRIMARY_GRPC_URL = "http://libsql-primary:5001";
-		process.env.LIBSQL_REPLICA_HTTP_URLS =
-			"http://libsql-replica-1:8080,http://libsql-replica-2:8080";
-		process.env.LIBSQL_REPLICA_ADMIN_URLS =
-			"http://libsql-replica-1:8082,http://libsql-replica-2:8082";
+	it("resolves Turso placements into authenticated primary endpoints", async () => {
+		process.env.DB_STORAGE_MODE = "turso-cloud";
 
-		storageGroupFindFirst
-			.mockResolvedValueOnce({
-				id: "group-1",
+		databasePlacementFindFirst.mockResolvedValue({
+			databaseId: "db-read",
+			namespace: "ploy-db-read",
+			storageGroupId: "group-1",
+			storageGroup: {
 				replicas: [],
-			})
-			.mockResolvedValueOnce({
-				id: "group-1",
-				replicas: [],
-			});
+			},
+		});
 
-		const { ensureDefaultLibsqlStorageGroup } = await loadStorageModule();
+		const { getDatabasePlacementWithPrimary } = await loadStorageModule();
+		const placement = await getDatabasePlacementWithPrimary("db-read");
 
-		await ensureDefaultLibsqlStorageGroup();
-
-		expect(transaction).toHaveBeenCalledTimes(1);
-		expect(deleteMock).toHaveBeenCalledTimes(1);
-		expect(txInsert).toHaveBeenCalledWith(expect.anything());
-		expect(insertValues).toHaveBeenCalledWith(
-			expect.arrayContaining([
-				expect.objectContaining({
-					role: "primary",
-					httpUrl: "http://libsql-primary:8080",
-				}),
-				expect.objectContaining({
-					role: "replica",
-					httpUrl: "http://libsql-replica-1:8080",
-				}),
-				expect.objectContaining({
-					role: "replica",
-					httpUrl: "http://libsql-replica-2:8080",
-				}),
-			]),
-		);
-	});
-
-	it("uses both local replica defaults when replica env vars are unset", async () => {
-		delete process.env.LIBSQL_PRIMARY_HTTP_URL;
-		delete process.env.LIBSQL_PRIMARY_ADMIN_URL;
-		delete process.env.LIBSQL_PRIMARY_GRPC_URL;
-		delete process.env.LIBSQL_REPLICA_HTTP_URL;
-		delete process.env.LIBSQL_REPLICA_ADMIN_URL;
-		delete process.env.LIBSQL_REPLICA_GRPC_URL;
-		delete process.env.LIBSQL_REPLICA_HTTP_URLS;
-		delete process.env.LIBSQL_REPLICA_ADMIN_URLS;
-		delete process.env.LIBSQL_REPLICA_GRPC_URLS;
-
-		storageGroupFindFirst
-			.mockResolvedValueOnce({
-				id: "group-1",
-				replicas: [],
-			})
-			.mockResolvedValueOnce({
-				id: "group-1",
-				replicas: [],
-			});
-
-		const { ensureDefaultLibsqlStorageGroup } = await loadStorageModule();
-
-		await ensureDefaultLibsqlStorageGroup();
-
-		expect(insertValues).toHaveBeenCalledWith(
-			expect.arrayContaining([
-				expect.objectContaining({
-					role: "primary",
-					httpUrl: "http://127.0.0.1:18180",
-				}),
-				expect.objectContaining({
-					role: "replica",
-					httpUrl: "http://127.0.0.1:28180",
-				}),
-				expect.objectContaining({
-					role: "replica",
-					httpUrl: "http://127.0.0.1:38180",
-				}),
-			]),
-		);
+		expect(placement).toMatchObject({
+			namespace: "ploy-db-read",
+			primaryReplica: {
+				httpUrl: "https://ploy-db-read.turso.test",
+				authToken: "group-token",
+			},
+			replicas: [],
+		});
 	});
 });
