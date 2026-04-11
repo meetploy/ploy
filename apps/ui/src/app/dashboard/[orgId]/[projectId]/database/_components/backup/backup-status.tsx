@@ -114,6 +114,7 @@ export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 	const config = statusConfig[status] ?? statusConfig.inactive;
 	const StatusIcon = config.icon;
 	const isSpinning = status === "starting" || status === "stopping";
+	const usesTursoCloud = data?.storageMode === "turso-cloud";
 
 	return (
 		<GlassContainer rounded="2xl" shadow="lg" className="p-6">
@@ -137,7 +138,9 @@ export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 							</Tag>
 						</div>
 						<p className="text-sm dark:text-gray-400 text-gray-500">
-							Managed backups with point-in-time recovery
+							{usesTursoCloud
+								? "Turso Cloud point-in-time recovery"
+								: "Managed backups with point-in-time recovery"}
 						</p>
 					</div>
 				</div>
@@ -180,6 +183,13 @@ export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 					</Button>
 				</div>
 			</div>
+
+			{data?.oldestRestorePoint && (
+				<div className="mt-6 text-sm dark:text-gray-400 text-gray-500">
+					Point-in-time restore available from{" "}
+					<Time timestamp={data.oldestRestorePoint} /> onward
+				</div>
+			)}
 
 			{data?.lastError && (
 				<div className="mt-6 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-sm text-red-600 dark:text-red-400">

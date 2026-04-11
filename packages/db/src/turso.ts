@@ -2,12 +2,34 @@ const DEFAULT_TURSO_API_URL = "https://api.turso.tech";
 const DEFAULT_TURSO_GROUP_NAME = "default";
 const DEFAULT_TURSO_DATABASE_PREFIX = "ploy";
 const MAX_TURSO_DATABASE_NAME_LENGTH = 64;
+const PITR_RETENTION_OVERRIDE_ENV = "TURSO_PITR_RETENTION_DAYS";
+const TURSO_PLAN_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface TursoDatabaseSeed {
 	type: "database";
 	name: string;
 	timestamp?: string;
 }
+
+interface TursoSubscriptionResponse {
+	subscription?: {
+		name?: string;
+		plan?: string;
+	};
+}
+
+interface TursoOrganizationResponse {
+	organization?: {
+		plan_id?: string;
+	};
+}
+
+let tursoPlanCache:
+	| {
+			expiresAt: number;
+			plan: string | null;
+	  }
+	| undefined;
 
 function trimTrailingSlash(url: string): string {
 	return url.replace(/\/+$/, "");
@@ -156,6 +178,94 @@ export function getTursoRestoreDatabaseName(databaseId: string): string {
 export function getTursoDatabaseHttpUrl(databaseName: string): string {
 	const organizationSlug = getTursoOrganizationSlug();
 	return `https://${databaseName}-${organizationSlug}.turso.io`;
+}
+
+function parsePositiveInteger(value: string | undefined): number | null {
+	if (!value) {
+		return null;
+	}
+
+	const parsed = Number.parseInt(value, 10);
+	if (!Number.isFinite(parsed) || parsed <= 0) {
+		return null;
+	}
+
+	return parsed;
+}
+
+export function getTursoPitrRetentionDaysForPlan(
+	plan: string | null | undefined,
+): number | null {
+	switch (plan?.trim().toLowerCase()) {
+		case "free":
+		case "starter":
+			return 1;
+		case "developer":
+			return 10;
+		case "scaler":
+			return 30;
+		case "pro":
+		case "enterprise":
+			return 90;
+		default:
+			return null;
+	}
+}
+
+function getConfiguredTursoPitrRetentionDays(): number | null {
+	return parsePositiveInteger(process.env[PITR_RETENTION_OVERRIDE_ENV]);
+}
+
+export async function getTursoCurrentPlan(): Promise<string | null> {
+	if (tursoPlanCache && tursoPlanCache.expiresAt > Date.now()) {
+		return tursoPlanCache.plan;
+	}
+
+	const organizationSlug = encodeURIComponent(getTursoOrganizationSlug());
+	const subscription = await fetchTurso<TursoSubscriptionResponse>(
+		`/v1/organizations/${organizationSlug}/subscription`,
+		{
+			allowNotFound: true,
+		},
+	);
+	const plan =
+		subscription?.subscription?.plan ??
+		subscription?.subscription?.name ??
+		(
+			await fetchTurso<TursoOrganizationResponse>(
+				`/v1/organizations/${organizationSlug}`,
+			)
+		)?.organization?.plan_id ??
+		null;
+
+	tursoPlanCache = {
+		expiresAt: Date.now() + TURSO_PLAN_CACHE_TTL_MS,
+		plan,
+	};
+
+	return plan;
+}
+
+export async function getTursoPitrRetentionDays(): Promise<number | null> {
+	const configuredRetentionDays = getConfiguredTursoPitrRetentionDays();
+	if (configuredRetentionDays !== null) {
+		return configuredRetentionDays;
+	}
+
+	return getTursoPitrRetentionDaysForPlan(await getTursoCurrentPlan());
+}
+
+export async function getTursoPitrOldestTimestamp(
+	referenceDate: Date = new Date(),
+): Promise<Date | null> {
+	const retentionDays = await getTursoPitrRetentionDays();
+	if (retentionDays === null) {
+		return null;
+	}
+
+	return new Date(
+		referenceDate.getTime() - retentionDays * 24 * 60 * 60 * 1000,
+	);
 }
 
 async function getTursoGroup(): Promise<unknown | null> {

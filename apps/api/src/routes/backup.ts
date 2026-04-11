@@ -5,8 +5,11 @@ import { z } from "zod";
 import {
 	BackupStatus,
 	db,
+	getStorageMode,
+	getTursoPitrOldestTimestamp,
 	OrganizationPlan,
 	RestoreStatus,
+	StorageMode,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -14,6 +17,24 @@ import { logger } from "@meetploy/logger";
 import type { ServerTypes } from "@/vars.js";
 
 const backupRoutes = new OpenAPIHono<ServerTypes>();
+const STORAGE_MODE = getStorageMode();
+
+async function getOldestRestorePointForCurrentStorageMode(): Promise<
+	string | null
+> {
+	if (STORAGE_MODE !== StorageMode.TURSO_CLOUD) {
+		return null;
+	}
+
+	try {
+		return (await getTursoPitrOldestTimestamp())?.toISOString() ?? null;
+	} catch (error) {
+		logger.warn("Failed to determine Turso PITR retention window", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return null;
+	}
+}
 
 async function verifyOrgAccess(
 	userId: string,
@@ -72,6 +93,7 @@ const getBackupStatusRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						enabled: z.boolean(),
+						storageMode: z.enum(["basic", "turso-cloud"]),
 						status: z.enum([
 							"active",
 							"inactive",
@@ -82,6 +104,7 @@ const getBackupStatusRoute = createRoute({
 						lastHeartbeat: z.string().nullable(),
 						lastError: z.string().nullable(),
 						databaseCount: z.number(),
+						oldestRestorePoint: z.string().nullable(),
 					}),
 				},
 			},
@@ -109,13 +132,16 @@ backupRoutes.openapi(getBackupStatusRoute, async (c) => {
 		where: { organizationId: orgId },
 		columns: { id: true },
 	});
+	const oldestRestorePoint = await getOldestRestorePointForCurrentStorageMode();
 
 	return c.json({
 		enabled: isPro,
+		storageMode: STORAGE_MODE,
 		status: backup?.status ?? BackupStatus.INACTIVE,
 		lastHeartbeat: backup?.lastHeartbeat?.toISOString() ?? null,
 		lastError: backup?.lastError ?? null,
 		databaseCount: databases.length,
+		oldestRestorePoint,
 	});
 });
 
@@ -144,6 +170,7 @@ const listSnapshotsRoute = createRoute({
 							}),
 						),
 						total: z.number(),
+						oldestRestorePoint: z.string().nullable(),
 					}),
 				},
 			},
@@ -166,6 +193,14 @@ backupRoutes.openapi(listSnapshotsRoute, async (c) => {
 
 	await verifyDatabaseAccess(user.id, orgId, databaseId);
 
+	if (STORAGE_MODE === StorageMode.TURSO_CLOUD) {
+		return c.json({
+			snapshots: [],
+			total: 0,
+			oldestRestorePoint: await getOldestRestorePointForCurrentStorageMode(),
+		});
+	}
+
 	const snapshots = await db.query.databaseBackupSnapshot.findMany({
 		where: { databaseId },
 		orderBy: (s, { desc }) => [desc(s.createdAt)],
@@ -187,6 +222,7 @@ backupRoutes.openapi(listSnapshotsRoute, async (c) => {
 			sizeBytes: s.sizeBytes,
 		})),
 		total: countResult.length,
+		oldestRestorePoint: null,
 	});
 });
 

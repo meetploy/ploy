@@ -156,9 +156,10 @@ export function SnapshotList({
 
 	// Get oldest snapshot date for PITR range
 	const oldestSnapshotDate =
-		data?.snapshots && data.snapshots.length > 0
+		data?.oldestRestorePoint ??
+		(data?.snapshots && data.snapshots.length > 0
 			? data.snapshots[data.snapshots.length - 1]?.createdAt
-			: undefined;
+			: undefined);
 
 	if (!data?.snapshots?.length) {
 		return (
@@ -173,10 +174,21 @@ export function SnapshotList({
 				</div>
 				<div className="text-center py-8 text-muted-foreground">
 					<Clock className="h-8 w-8 mx-auto mb-2" />
-					<p>No snapshots available yet</p>
-					<p className="text-sm">
-						Managed backups are still available for point-in-time restore
+					<p>
+						{data?.oldestRestorePoint
+							? "Snapshot history is managed by Turso Cloud"
+							: "No snapshots available yet"}
 					</p>
+					{data?.oldestRestorePoint ? (
+						<p className="text-sm">
+							Turso Cloud point-in-time restore is available from{" "}
+							<Time timestamp={data.oldestRestorePoint} />
+						</p>
+					) : (
+						<p className="text-sm">
+							Managed backups are still available for point-in-time restore
+						</p>
+					)}
 				</div>
 			</div>
 		);
