@@ -25,8 +25,7 @@ export default [
 		rules: {
 			"@typescript-eslint/consistent-type-assertions": "off",
 			"@typescript-eslint/triple-slash-reference": "off",
-			// Strict type-checked rules - set to warn for gradual adoption
-			"@typescript-eslint/prefer-nullish-coalescing": "warn",
+			"@typescript-eslint/prefer-nullish-coalescing": "off",
 			"@typescript-eslint/no-unnecessary-condition": "warn",
 			"@typescript-eslint/no-unsafe-assignment": "warn",
 			"@typescript-eslint/no-unsafe-member-access": "warn",
