@@ -6,7 +6,11 @@ export default [
 	...react,
 	{
 		rules: {
-			"no-console": "warn",
+			"@eslint-react/no-array-index-key": "off",
+			"@eslint-react/no-unnecessary-use-callback": "off",
+			"@eslint-react/prefer-use-state-lazy-initialization": "off",
+			"react-hooks/exhaustive-deps": "off",
+			"no-console": "off",
 		},
 	},
 	{
