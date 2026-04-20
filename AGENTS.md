@@ -71,6 +71,8 @@ NOTE: these commands can only be run in the root directory of the repository, no
 
 ### Guidelines
 
+#### DB
+
 - Always prefer drizzle findMany/findFirst with the inline object syntax for reads.
   NEVER use imported helpers like `eq()`, `and()`, `or()` from `drizzle-orm` or `@meetploy/db`.
 
@@ -84,6 +86,10 @@ const installation = await db.query.githubInstallation.findFirst({
   },
 });
 ```
+
+#### General
+
+Ploy depends on wrangler today, but we NEVER want to directly reference wrangler or CloudFlare dependencies. Examples and templates can only depend on ploy packages.
 
 ### Core tools
 
