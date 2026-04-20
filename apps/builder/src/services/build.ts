@@ -9,7 +9,11 @@ import { setDefaultToolVersion } from "@/utils/set-default-tool-version.js";
 
 import { db, BuildLogLevel, eq, getGitHubToken, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { detectMonorepo, resolveEnvVars } from "@meetploy/tools";
+import {
+	getPloyYamlReferencedEnvironmentVariables,
+	resolvePloyYamlEnvironmentVariables,
+} from "@meetploy/shared";
+import { detectMonorepo } from "@meetploy/tools";
 
 import { buildNextJsProject, setupNextJsProject } from "./build-nextjs.js";
 import { buildNuxtProject, setupNuxtProject } from "./build-nuxt.js";
@@ -661,11 +665,17 @@ export async function buildProject(
 
 			// Log environment variable names (never values)
 			const ployEnvNames = ployConfig?.env ? Object.keys(ployConfig.env) : [];
+			const referencedSettingNames: string[] = Object.values(
+				getPloyYamlReferencedEnvironmentVariables(ployConfig?.env),
+			);
 			const settingsEnvNames = environmentVariables
 				? Object.keys(environmentVariables)
 				: [];
-			const overriddenBySettings = ployEnvNames.filter((name) =>
+			const resolvedFromSettings = referencedSettingNames.filter((name) =>
 				settingsEnvNames.includes(name),
+			);
+			const ignoredSettingsEnvNames = settingsEnvNames.filter(
+				(name) => !referencedSettingNames.includes(name),
 			);
 
 			const envLines: string[] = [];
@@ -679,9 +689,14 @@ export async function buildProject(
 					`Environment variables from ploy.yaml: ${ployEnvNames.join(", ")}`,
 				);
 			}
-			if (overriddenBySettings.length > 0) {
+			if (resolvedFromSettings.length > 0) {
 				envLines.push(
-					`Overridden by project settings: ${overriddenBySettings.join(", ")}`,
+					`Resolved from project settings: ${resolvedFromSettings.join(", ")}`,
+				);
+			}
+			if (ignoredSettingsEnvNames.length > 0) {
+				envLines.push(
+					`Ignored because not referenced in ploy.yaml: ${ignoredSettingsEnvNames.join(", ")}`,
 				);
 			}
 
@@ -694,22 +709,18 @@ export async function buildProject(
 			}
 		}
 
-		// Merge ploy.yaml env vars into the build environment.
-		// Resolve $VAR references in ploy.yaml against project settings env vars,
-		// then merge with project settings (project settings take precedence).
-		let mergedEnvironmentVariables = environmentVariables;
+		// Build commands only receive values declared in ploy.yaml.
+		// $VAR entries are resolved from project settings; hardcoded ploy.yaml
+		// values stay fixed and cannot be overridden by project settings.
+		let mergedEnvironmentVariables: Record<string, string> = {};
 		if (ployConfig?.env) {
-			const resolvedPloyEnv = resolveEnvVars(
+			mergedEnvironmentVariables = resolvePloyYamlEnvironmentVariables(
 				ployConfig.env,
 				environmentVariables ?? {},
 				environmentVariables ?? {},
 			);
-			mergedEnvironmentVariables = {
-				...resolvedPloyEnv,
-				...(environmentVariables ?? {}),
-			};
 			logger.info("Merged ploy.yaml env vars into build environment", {
-				resolvedKeys: Object.keys(resolvedPloyEnv),
+				resolvedKeys: Object.keys(mergedEnvironmentVariables),
 			});
 		}
 
