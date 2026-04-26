@@ -130,7 +130,7 @@ async function getProjectWithBindings(projectId: string) {
  * Build enriched environment variables from raw env vars, project metadata,
  * and deployment info. Pure function - no DB access.
  */
-function buildEnvVars(
+export function buildEnvVars(
 	rawEnvVars: Record<string, string>,
 	project: {
 		deploymentUrl: string;
@@ -139,20 +139,17 @@ function buildEnvVars(
 	deployment: { commitSha: string; branch: string },
 	customDomain?: string,
 ): Record<string, string> {
-	// Merge ploy.yaml env vars into the environment.
-	// Resolve $VAR references against project settings env vars,
-	// then merge with project settings (project settings take precedence).
+	// Resolve $VAR references strictly against the project's own settings env vars.
+	// NEVER fall back to the platform's process.env — ploy.yaml is user-controlled,
+	// and resolving against process.env would let users exfiltrate Ploy infra secrets.
 	let mergedEnvVars = rawEnvVars;
 	if (project.ployYamlEnv) {
 		const resolvedPloyEnv: Record<string, string> = {};
 		for (const [key, value] of Object.entries(project.ployYamlEnv)) {
 			if (value.startsWith("$")) {
 				const refName = value.slice(1);
-				const resolved =
-					(refName in rawEnvVars ? rawEnvVars[refName] : undefined) ??
-					process.env[refName];
-				if (resolved !== undefined) {
-					resolvedPloyEnv[key] = resolved;
+				if (refName in rawEnvVars) {
+					resolvedPloyEnv[key] = rawEnvVars[refName];
 				}
 			} else {
 				resolvedPloyEnv[key] = value;
