@@ -2,11 +2,12 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
+import { fetchOldestRestorePoint } from "@/lib/db-service-client.js";
+
 import {
 	BackupStatus,
 	db,
 	getStorageMode,
-	getTursoPitrOldestTimestamp,
 	OrganizationPlan,
 	RestoreStatus,
 	StorageMode,
@@ -18,23 +19,6 @@ import type { ServerTypes } from "@/vars.js";
 
 const backupRoutes = new OpenAPIHono<ServerTypes>();
 const STORAGE_MODE = getStorageMode();
-
-async function getOldestRestorePointForCurrentStorageMode(): Promise<
-	string | null
-> {
-	if (STORAGE_MODE !== StorageMode.TURSO_CLOUD) {
-		return null;
-	}
-
-	try {
-		return (await getTursoPitrOldestTimestamp())?.toISOString() ?? null;
-	} catch (error) {
-		logger.warn("Failed to determine Turso PITR retention window", {
-			error: error instanceof Error ? error.message : String(error),
-		});
-		return null;
-	}
-}
 
 async function verifyOrgAccess(
 	userId: string,
@@ -132,7 +116,7 @@ backupRoutes.openapi(getBackupStatusRoute, async (c) => {
 		where: { organizationId: orgId },
 		columns: { id: true },
 	});
-	const oldestRestorePoint = await getOldestRestorePointForCurrentStorageMode();
+	const oldestRestorePoint = await fetchOldestRestorePoint();
 
 	return c.json({
 		enabled: isPro,
@@ -197,7 +181,7 @@ backupRoutes.openapi(listSnapshotsRoute, async (c) => {
 		return c.json({
 			snapshots: [],
 			total: 0,
-			oldestRestorePoint: await getOldestRestorePointForCurrentStorageMode(),
+			oldestRestorePoint: await fetchOldestRestorePoint(),
 		});
 	}
 

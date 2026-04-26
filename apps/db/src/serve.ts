@@ -12,6 +12,7 @@ import {
 	ensureDatabasePlacement,
 	getStorageMode,
 	getDatabasePlacementWithPrimary,
+	getTursoPitrOldestTimestamp,
 } from "@meetploy/db";
 import { publishDbUsageLogEntry } from "@meetploy/cache";
 import { logger } from "@meetploy/logger";
@@ -549,6 +550,24 @@ app.post("/", async (c) => {
 });
 
 app.get("/", (c) => c.text("DB Service OK"));
+
+app.get("/backup/oldest-restore-point", async (c) => {
+	if (STORAGE_MODE !== StorageMode.TURSO_CLOUD) {
+		return c.json({ oldestRestorePoint: null });
+	}
+
+	try {
+		const timestamp = await getTursoPitrOldestTimestamp();
+		return c.json({
+			oldestRestorePoint: timestamp?.toISOString() ?? null,
+		});
+	} catch (error) {
+		logger.warn("Failed to determine Turso PITR retention window", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		return c.json({ oldestRestorePoint: null });
+	}
+});
 
 app.post("/invalidate/:databaseId", (c) => {
 	const databaseId = c.req.param("databaseId");
