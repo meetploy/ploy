@@ -10,11 +10,11 @@ async function gracefulShutdown(): Promise<void> {
 	}
 
 	isShuttingDown = true;
-	logger.info("Received shutdown signal, stopping litestream service...");
+	logger.info("Received shutdown signal, stopping backup service...");
 
 	try {
 		await stopWorker();
-		logger.info("Litestream service stopped gracefully");
+		logger.info("Backup service stopped gracefully");
 		process.exit(0);
 	} catch (error) {
 		logger.error(
@@ -45,7 +45,7 @@ process.on("warning", (warning) => {
 	logger.warn(warning.message, { name: warning.name, stack: warning.stack });
 });
 
-logger.info("Starting litestream service...");
+logger.info("Starting backup service...");
 startWorker().catch((error: unknown) => {
 	logger.error(
 		"Failed to start litestream service",

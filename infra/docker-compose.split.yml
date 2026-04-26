@@ -237,11 +237,19 @@ services:
       - CI=${CI}
       - NODE_ENV=production
       - PORT=80
+      - DB_STORAGE_MODE=${DB_STORAGE_MODE:-basic}
       - DB_STORAGE_DIR=/data/db-storage
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
+      - TURSO_ORGANIZATION=${TURSO_ORGANIZATION:-}
+      - TURSO_GROUP_NAME=${TURSO_GROUP_NAME:-default}
+      - TURSO_PRIMARY_LOCATION=${TURSO_PRIMARY_LOCATION:-}
+      - TURSO_DATABASE_PREFIX=${TURSO_DATABASE_PREFIX:-ploy}
+      - TURSO_API_TOKEN=${TURSO_API_TOKEN:-}
+      - TURSO_GROUP_AUTH_TOKEN=${TURSO_GROUP_AUTH_TOKEN:-}
+      - TURSO_API_URL=${TURSO_API_URL:-}
 
   # Worker Service
   worker:
@@ -269,21 +277,32 @@ services:
       redis:
         condition: service_healthy
     volumes:
+      - db_storage:/data/db-storage
       - litestream_configs:/tmp/litestream-configs
     networks:
       - ploy-network
     environment:
       - CI=${CI}
       - NODE_ENV=production
+      - DB_STORAGE_MODE=${DB_STORAGE_MODE:-basic}
+      - DB_STORAGE_DIR=/data/db-storage
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
       - LITESTREAM_CONFIG_DIR=/tmp/litestream-configs
       - LITESTREAM_BINARY=litestream
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-      - S3_BUCKET=${S3_BUCKET}
+      - TURSO_ORGANIZATION=${TURSO_ORGANIZATION:-}
+      - TURSO_GROUP_NAME=${TURSO_GROUP_NAME:-default}
+      - TURSO_PRIMARY_LOCATION=${TURSO_PRIMARY_LOCATION:-}
+      - TURSO_DATABASE_PREFIX=${TURSO_DATABASE_PREFIX:-ploy}
+      - TURSO_API_TOKEN=${TURSO_API_TOKEN:-}
+      - TURSO_GROUP_AUTH_TOKEN=${TURSO_GROUP_AUTH_TOKEN:-}
+      - TURSO_API_URL=${TURSO_API_URL:-}
+      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID}
+      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY}
+      - S3_BACKUP_BUCKET=${S3_BACKUP_BUCKET}
+      - S3_ENDPOINT=${S3_ENDPOINT}
       - S3_REGION=${S3_REGION}
 
   # PostgreSQL Database
@@ -331,6 +350,79 @@ services:
     networks:
       - ploy-network
 
+  libsql-primary:
+    profiles: ["legacy-libsql"]
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    container_name: ploy-libsql-primary
+    restart: unless-stopped
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --grpc-listen-addr
+      - 0.0.0.0:5001
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    volumes:
+      - libsql_primary_data:/var/lib/sqld
+    networks:
+      - ploy-network
+
+  libsql-replica-1:
+    profiles: ["legacy-libsql"]
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    container_name: ploy-libsql-replica-1
+    restart: unless-stopped
+    depends_on:
+      - libsql-primary
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --primary-grpc-url
+      - http://libsql-primary:5001
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    volumes:
+      - libsql_replica_1_data:/var/lib/sqld
+    networks:
+      - ploy-network
+
+  libsql-replica-2:
+    profiles: ["legacy-libsql"]
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    container_name: ploy-libsql-replica-2
+    restart: unless-stopped
+    depends_on:
+      - libsql-primary
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --primary-grpc-url
+      - http://libsql-primary:5001
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    volumes:
+      - libsql_replica_2_data:/var/lib/sqld
+    networks:
+      - ploy-network
+
 volumes:
   postgres_data:
     driver: local
@@ -339,6 +431,12 @@ volumes:
   db_storage:
     driver: local
   litestream_configs:
+    driver: local
+  libsql_primary_data:
+    driver: local
+  libsql_replica_1_data:
+    driver: local
+  libsql_replica_2_data:
     driver: local
 
 networks:

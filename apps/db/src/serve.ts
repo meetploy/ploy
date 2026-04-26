@@ -7,8 +7,23 @@ import Database from "better-sqlite3";
 import { Decimal } from "decimal.js";
 import { Hono } from "hono";
 
+import {
+	StorageMode,
+	ensureDatabasePlacement,
+	getStorageMode,
+	getDatabasePlacementWithPrimary,
+} from "@meetploy/db";
 import { publishDbUsageLogEntry } from "@meetploy/cache";
 import { logger } from "@meetploy/logger";
+
+import {
+	type DbResult,
+	dumpNamespace,
+	executeBatch,
+	executeStatement,
+	type LibsqlPlacement,
+	splitSqlStatements,
+} from "./libsql.js";
 
 // DB pricing constants (inline to avoid circular deps with worker)
 const DB_ROWS_READ_RATE = new Decimal("0.000000001"); // $0.001 / 1M
@@ -135,47 +150,17 @@ interface DBRequest {
 	statements?: Array<{ query: string; params?: unknown[] }>;
 }
 
-interface DBResult<T = unknown> {
-	results: T[];
-	success: boolean;
-	meta: {
-		duration: number;
-		rows_read: number;
-		rows_written: number;
-		query_plan?: string;
-	};
-}
-
 // Query plan sampling rate (separate from insights sampling, lower rate for plans)
 const QUERY_PLAN_SAMPLE_RATE = parseFloat(
 	process.env.QUERY_PLAN_SAMPLE_RATE || "0.1",
 );
+const STORAGE_MODE = getStorageMode();
 
 function shouldSampleQueryPlan(): boolean {
 	return Math.random() < QUERY_PLAN_SAMPLE_RATE;
 }
 
-function getQueryPlan(
-	sqliteDb: Database.Database,
-	query: string,
-	params?: unknown[],
-): string | undefined {
-	try {
-		const explainQuery = `EXPLAIN QUERY PLAN ${query}`;
-		const stmt = sqliteDb.prepare(explainQuery);
-		const planRows = stmt.all(...(params || [])) as Array<{
-			id: number;
-			parent: number;
-			notused: number;
-			detail: string;
-		}>;
-		return planRows.map((row) => row.detail).join("\n");
-	} catch {
-		// If EXPLAIN fails (e.g., for DDL statements), return undefined
-		return undefined;
-	}
-}
-
+const placementCache = new Map<string, LibsqlPlacement>();
 const dbCache = new Map<string, Database.Database>();
 
 function getStorageDir(): string {
@@ -183,6 +168,7 @@ function getStorageDir(): string {
 	if (!dir) {
 		throw new Error("DB_STORAGE_DIR environment variable is required");
 	}
+
 	return dir;
 }
 
@@ -191,9 +177,7 @@ function getDatabasePath(databaseId: string): string {
 		throw new Error("Invalid databaseId format");
 	}
 
-	const baseDir = getStorageDir();
-	const databaseDir = join(baseDir, "databases", databaseId);
-
+	const databaseDir = join(getStorageDir(), "databases", databaseId);
 	if (!existsSync(databaseDir)) {
 		mkdirSync(databaseDir, { recursive: true });
 	}
@@ -202,26 +186,40 @@ function getDatabasePath(databaseId: string): string {
 }
 
 function getDatabase(databaseId: string): Database.Database {
-	if (!dbCache.has(databaseId)) {
-		const dbPath = getDatabasePath(databaseId);
-		const sqliteDb = new Database(dbPath);
-
-		sqliteDb.pragma("journal_mode = WAL");
-		sqliteDb.pragma("synchronous = NORMAL");
-		sqliteDb.pragma("foreign_keys = ON");
-
-		dbCache.set(databaseId, sqliteDb);
+	const cachedDatabase = dbCache.get(databaseId);
+	if (cachedDatabase) {
+		return cachedDatabase;
 	}
 
-	return dbCache.get(databaseId)!;
+	const sqliteDb = new Database(getDatabasePath(databaseId));
+	sqliteDb.pragma("journal_mode = WAL");
+	sqliteDb.pragma("synchronous = NORMAL");
+	sqliteDb.pragma("foreign_keys = ON");
+
+	dbCache.set(databaseId, sqliteDb);
+	return sqliteDb;
 }
 
-function executeQuery(
+function getBasicQueryPlan(
+	sqliteDb: Database.Database,
+	query: string,
+	params?: unknown[],
+): string | undefined {
+	try {
+		const stmt = sqliteDb.prepare(`EXPLAIN QUERY PLAN ${query}`);
+		const rows = stmt.all(...(params ?? [])) as Array<{ detail: string }>;
+		return rows.map((row) => row.detail).join("\n");
+	} catch {
+		return undefined;
+	}
+}
+
+function executeBasicPreparedQuery(
 	sqliteDb: Database.Database,
 	query: string,
 	params?: unknown[],
 	captureQueryPlan = false,
-): DBResult {
+): DbResult {
 	const startTime = performance.now();
 	const stmt = sqliteDb.prepare(query);
 
@@ -235,36 +233,111 @@ function executeQuery(
 		trimmedQuery.startsWith("PRAGMA") ||
 		trimmedQuery.startsWith("EXPLAIN")
 	) {
-		result = stmt.all(...(params || []));
+		result = stmt.all(...(params ?? []));
 		rowsRead = result.length;
 	} else {
-		const info = stmt.run(...(params || []));
+		const info = stmt.run(...(params ?? []));
 		rowsWritten = info.changes;
 		result = [];
 	}
 
-	const duration = performance.now() - startTime;
+	const response: DbResult = {
+		results: result,
+		success: true,
+		meta: {
+			duration: performance.now() - startTime,
+			rows_read: rowsRead,
+			rows_written: rowsWritten,
+		},
+	};
 
-	// Capture query plan if requested (for SELECT queries only, skip PRAGMA and EXPLAIN)
-	let queryPlan: string | undefined;
 	if (
 		captureQueryPlan &&
 		trimmedQuery.startsWith("SELECT") &&
 		!trimmedQuery.startsWith("EXPLAIN")
 	) {
-		queryPlan = getQueryPlan(sqliteDb, query, params);
+		response.meta.query_plan = getBasicQueryPlan(sqliteDb, query, params);
 	}
 
-	return {
-		results: result,
-		success: true,
-		meta: {
-			duration,
-			rows_read: rowsRead,
-			rows_written: rowsWritten,
-			query_plan: queryPlan,
-		},
+	return response;
+}
+
+async function resolvePlacement(databaseId: string): Promise<LibsqlPlacement> {
+	const cachedPlacement = placementCache.get(databaseId);
+	if (cachedPlacement) {
+		return cachedPlacement;
+	}
+
+	await ensureDatabasePlacement({ databaseId });
+	const placement = await getDatabasePlacementWithPrimary(databaseId);
+
+	if (!placement) {
+		throw new Error(`No libSQL placement found for database ${databaseId}`);
+	}
+
+	if (!placement.url) {
+		throw new Error(
+			`Turso is not configured for database ${databaseId}. Set DB_STORAGE_MODE=turso-cloud together with TURSO_ORGANIZATION, TURSO_API_TOKEN, and TURSO_GROUP_AUTH_TOKEN.`,
+		);
+	}
+
+	const resolvedPlacement: LibsqlPlacement = {
+		databaseId,
+		namespace: placement.namespace,
+		storageGroupId: placement.storageGroupId,
+		url: placement.url,
+		authToken: placement.authToken ?? undefined,
 	};
+
+	placementCache.set(databaseId, resolvedPlacement);
+	return resolvedPlacement;
+}
+
+async function getQueryPlan(
+	placement: LibsqlPlacement,
+	query: string,
+	params?: unknown[],
+): Promise<string | undefined> {
+	try {
+		const result = await executeStatement(
+			placement,
+			`EXPLAIN QUERY PLAN ${query}`,
+			params,
+		);
+		return result.results
+			.map((row) =>
+				typeof row === "object" &&
+				row !== null &&
+				"detail" in row &&
+				typeof row.detail === "string"
+					? row.detail
+					: null,
+			)
+			.filter((detail): detail is string => detail !== null)
+			.join("\n");
+	} catch {
+		return undefined;
+	}
+}
+
+async function executePreparedQuery(
+	placement: LibsqlPlacement,
+	query: string,
+	params?: unknown[],
+	captureQueryPlan = false,
+): Promise<DbResult> {
+	const result = await executeStatement(placement, query, params);
+	const trimmedQuery = query.trim().toUpperCase();
+
+	if (
+		captureQueryPlan &&
+		trimmedQuery.startsWith("SELECT") &&
+		!trimmedQuery.startsWith("EXPLAIN")
+	) {
+		result.meta.query_plan = await getQueryPlan(placement, query, params);
+	}
+
+	return result;
 }
 
 const app = new Hono();
@@ -272,22 +345,113 @@ const app = new Hono();
 app.post("/", async (c) => {
 	try {
 		const req: DBRequest = await c.req.json();
-		const sqliteDb = getDatabase(req.databaseId);
+		const captureQueryPlan = Boolean(
+			req.organizationId && shouldSampleQueryPlan(),
+		);
+
+		if (STORAGE_MODE === StorageMode.BASIC) {
+			const sqliteDb = getDatabase(req.databaseId);
+
+			switch (req.method) {
+				case "prepare": {
+					const result = executeBasicPreparedQuery(
+						sqliteDb,
+						req.query!,
+						req.params,
+						captureQueryPlan,
+					);
+
+					if (req.organizationId && result.success) {
+						enqueueDBUsage(
+							req.organizationId,
+							req.databaseId,
+							result.meta.rows_read,
+							result.meta.rows_written,
+							{ method: "prepare", queryType: getQueryType(req.query!) },
+							{
+								query: req.query!,
+								durationMs: result.meta.duration,
+								queryPlan: result.meta.query_plan,
+							},
+						);
+					}
+
+					return c.json(result);
+				}
+
+				case "exec": {
+					const startTime = performance.now();
+					sqliteDb.transaction((query: string) => {
+						sqliteDb.exec(query);
+					})(req.query ?? "");
+
+					return c.json({
+						results: [],
+						success: true,
+						meta: {
+							duration: performance.now() - startTime,
+							rows_read: 0,
+							rows_written: 0,
+						},
+					});
+				}
+
+				case "batch": {
+					const results = sqliteDb.transaction(
+						(statements: Array<{ query: string; params?: unknown[] }>) =>
+							statements.map((statement) =>
+								executeBasicPreparedQuery(
+									sqliteDb,
+									statement.query,
+									statement.params,
+								),
+							),
+					)(req.statements ?? []);
+
+					if (req.organizationId) {
+						let totalRowsRead = 0;
+						let totalRowsWritten = 0;
+
+						for (const result of results) {
+							totalRowsRead += result.meta.rows_read;
+							totalRowsWritten += result.meta.rows_written;
+						}
+
+						enqueueDBUsage(
+							req.organizationId,
+							req.databaseId,
+							totalRowsRead,
+							totalRowsWritten,
+							{ method: "batch", statementCount: req.statements?.length ?? 0 },
+						);
+					}
+
+					return c.json(results);
+				}
+
+				case "dump": {
+					const buffer = sqliteDb.serialize();
+					return c.body(new Uint8Array(buffer), {
+						headers: { "Content-Type": "application/octet-stream" },
+					});
+				}
+
+				default:
+					return c.text("Unknown method", 400);
+			}
+		}
+
+		const placement = await resolvePlacement(req.databaseId);
 
 		switch (req.method) {
 			case "prepare": {
-				// Decide whether to capture query plan for this request
-				const captureQueryPlan = Boolean(
-					req.organizationId && shouldSampleQueryPlan(),
-				);
-				const result = executeQuery(
-					sqliteDb,
+				const result = await executePreparedQuery(
+					placement,
 					req.query!,
 					req.params,
 					captureQueryPlan,
 				);
 
-				// Log usage if organizationId is provided (production queries)
 				if (req.organizationId && result.success) {
 					enqueueDBUsage(
 						req.organizationId,
@@ -307,16 +471,17 @@ app.post("/", async (c) => {
 			}
 
 			case "exec": {
-				// Wrap exec in a transaction so multi-statement schema changes are atomic.
+				const statements = splitSqlStatements(req.query ?? "");
 				const startTime = performance.now();
-				const executeInTransaction = sqliteDb.transaction((query: string) => {
-					sqliteDb.exec(query);
-				});
-				executeInTransaction(req.query!);
-				const duration = performance.now() - startTime;
 
-				// Note: exec doesn't return accurate row counts
-				// We don't bill for exec calls as they're typically DDL operations
+				if (statements.length > 0) {
+					await executeBatch(
+						placement,
+						statements.map((query) => ({ query, params: [] })),
+					);
+				}
+
+				const duration = performance.now() - startTime;
 
 				return c.json({
 					results: [],
@@ -330,20 +495,8 @@ app.post("/", async (c) => {
 			}
 
 			case "batch": {
-				// Execute batch statements in a transaction for atomicity
-				// This matches Cloudflare D1's batch semantics where all statements
-				// succeed or all are rolled back
-				const executeBatch = sqliteDb.transaction(
-					(statements: Array<{ query: string; params?: unknown[] }>) => {
-						return statements.map((stmt) =>
-							executeQuery(sqliteDb, stmt.query, stmt.params),
-						);
-					},
-				);
+				const results = await executeBatch(placement, req.statements ?? []);
 
-				const results = executeBatch(req.statements!);
-
-				// Log aggregated usage for batch if organizationId is provided
 				if (req.organizationId) {
 					let totalRowsRead = 0;
 					let totalRowsWritten = 0;
@@ -360,7 +513,7 @@ app.post("/", async (c) => {
 						req.databaseId,
 						totalRowsRead,
 						totalRowsWritten,
-						{ method: "batch", statementCount: req.statements!.length },
+						{ method: "batch", statementCount: req.statements?.length ?? 0 },
 					);
 				}
 
@@ -368,9 +521,8 @@ app.post("/", async (c) => {
 			}
 
 			case "dump": {
-				// dump is not billed
-				const buffer = sqliteDb.serialize();
-				return c.body(new Uint8Array(buffer), {
+				const buffer = await dumpNamespace(placement);
+				return new Response(Buffer.from(buffer), {
 					headers: { "Content-Type": "application/octet-stream" },
 				});
 			}
@@ -379,8 +531,7 @@ app.post("/", async (c) => {
 				return c.text("Unknown method", 400);
 		}
 	} catch (error) {
-		if (error instanceof Database.SqliteError) {
-			// User-caused SQLite errors (bad queries, missing tables, etc.) — not a system issue
+		if (error instanceof Error) {
 			// eslint-disable-next-line no-console
 			console.log("[__worker__] DB error", error.message);
 		} else {
@@ -399,9 +550,9 @@ app.post("/", async (c) => {
 
 app.get("/", (c) => c.text("DB Service OK"));
 
-// Endpoint to invalidate cached database connection (used after restore)
 app.post("/invalidate/:databaseId", (c) => {
 	const databaseId = c.req.param("databaseId");
+	let invalidated = false;
 
 	if (dbCache.has(databaseId)) {
 		const cachedDb = dbCache.get(databaseId);
@@ -411,6 +562,12 @@ app.post("/invalidate/:databaseId", (c) => {
 			// Ignore close errors
 		}
 		dbCache.delete(databaseId);
+		invalidated = true;
+	}
+
+	const deletedPlacement = placementCache.delete(databaseId);
+
+	if (invalidated || deletedPlacement) {
 		logger.info("Invalidated database cache", { databaseId });
 		return c.json({ success: true, message: "Cache invalidated" });
 	}

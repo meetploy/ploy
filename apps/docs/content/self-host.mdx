@@ -192,6 +192,76 @@ openssl rand -hex 32
 openssl rand -hex 32
 ```
 
+## Database Storage Modes
+
+Ploy supports two storage modes for project databases:
+
+- `basic` is the default. It keeps each project database as a local SQLite file
+  inside `DB_STORAGE_DIR` and uses the existing backup service for durability.
+- `turso-cloud` is opt-in. It provisions databases in Turso Cloud and uses
+  Turso-managed replication and point-in-time restore.
+
+### Basic Mode
+
+`basic` matches the simplest self-hosted setup and is what the bundled compose
+files use by default.
+
+Required environment variables:
+
+```bash
+DB_STORAGE_MODE=basic
+DB_STORAGE_DIR=/data/db-storage
+```
+
+Use this mode when:
+
+- you are running Ploy on a single machine
+- you want the fewest moving pieces
+- you are okay with local SQLite files plus the existing backup process
+
+### Turso Cloud Mode
+
+Set `DB_STORAGE_MODE=turso-cloud` to place worker databases in Turso Cloud.
+When enabled, Ploy creates Turso databases on demand and routes all worker
+database traffic there.
+
+Required environment variables:
+
+```bash
+DB_STORAGE_MODE=turso-cloud
+TURSO_ORGANIZATION=your-turso-organization
+TURSO_GROUP_NAME=default
+TURSO_PRIMARY_LOCATION=ord
+TURSO_DATABASE_PREFIX=ploy
+TURSO_API_TOKEN=your_turso_platform_api_token
+TURSO_GROUP_AUTH_TOKEN=your_turso_group_auth_token
+```
+
+Optional:
+
+```bash
+TURSO_API_URL=https://api.turso.tech
+TURSO_PITR_RETENTION_DAYS=30
+```
+
+Use this mode when:
+
+- you want managed replicas and failover from Turso
+- you want Turso-backed point-in-time recovery
+- you do not want to run your own libSQL cluster
+
+### Compose Defaults
+
+The compose files in this repository default to:
+
+```bash
+DB_STORAGE_MODE=basic
+DB_STORAGE_DIR=/data/db-storage
+```
+
+The older libSQL containers remain available only behind an optional
+`legacy-libsql` compose profile and are no longer started by default.
+
 ## Production Configuration
 
 For production deployments, consider these additional settings:

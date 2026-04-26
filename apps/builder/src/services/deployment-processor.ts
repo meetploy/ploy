@@ -9,6 +9,7 @@ import {
 	BuildLogLevel,
 	db,
 	DeploymentStatus,
+	ensureDatabasePlacement,
 	eq,
 	getGitHubAppInstallationToken,
 	getGitHubToken,
@@ -499,6 +500,10 @@ async function performDeployment(
 					});
 				}
 
+				await ensureDatabasePlacement({
+					databaseId: database.id,
+				});
+
 				desiredDatabaseBindings.push({
 					bindingName,
 					targetId: database.id,
@@ -814,6 +819,10 @@ async function performDeployment(
 					})
 					.onConflictDoNothing();
 
+				await ensureDatabasePlacement({
+					databaseId: stateRecord.id,
+				});
+
 				desiredStateBindings.push({
 					bindingName,
 					targetId: stateRecord.id,
@@ -977,6 +986,10 @@ async function performDeployment(
 					organizationId: project.organizationId,
 				});
 			}
+
+			await ensureDatabasePlacement({
+				databaseId: database.id,
+			});
 
 			desiredDatabaseBindings.push({
 				bindingName: authBindingName,

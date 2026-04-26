@@ -130,7 +130,7 @@ export async function startWorker(): Promise<void> {
 	workerState.shouldStop = false;
 	jobSemaphore = new Semaphore(MAX_CONCURRENT_JOBS);
 
-	logger.info("Starting litestream worker...", {
+	logger.info("Starting backup worker...", {
 		maxConcurrentJobs: MAX_CONCURRENT_JOBS,
 		jobCount: JOBS.length,
 		jobs: JOBS.map((j) => j.name),
@@ -154,7 +154,7 @@ export async function stopWorker(): Promise<void> {
 	workerState.shouldStop = true;
 	workerState.isShuttingDown = true;
 
-	logger.info("Stopping all litestream processes...");
+	logger.info("Stopping all backup processes...");
 	await stopAllProcesses();
 
 	const pollInterval = 100;

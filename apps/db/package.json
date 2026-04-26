@@ -6,12 +6,15 @@
 	"type": "module",
 	"scripts": {
 		"build": "tsc && resolve-tspaths",
-		"dev": "DB_STORAGE_DIR=/tmp/ploy-db-storage tsc-watch --onSuccess 'npm run start'",
-		"start": "node --no-warnings --enable-source-maps dist/serve.js"
+		"dev": "tsc-watch --onSuccess 'node --no-warnings --enable-source-maps --env-file-if-exists=../../.env dist/serve.js'",
+		"start": "node --no-warnings --enable-source-maps dist/serve.js",
+		"validate:libsql": "tsx scripts/validate-libsql.ts"
 	},
 	"dependencies": {
 		"@hono/node-server": "^1.14.4",
+		"@libsql/client": "^0.17.3",
 		"@meetploy/cache": "workspace:*",
+		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
 		"better-sqlite3": "^12.6.2",
 		"decimal.js": "^10.5.0",

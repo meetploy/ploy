@@ -4,20 +4,34 @@ import { join } from "node:path";
 
 import { generateLitestreamConfig } from "@/config/generator.js";
 
-import { BackupStatus, db, eq, sql, tables } from "@meetploy/db";
+import {
+	BackupStatus,
+	db,
+	eq,
+	getStorageMode,
+	sql,
+	StorageMode,
+	tables,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 const CONFIG_DIR =
 	process.env.LITESTREAM_CONFIG_DIR ?? "/tmp/litestream-configs";
 const LITESTREAM_BINARY = process.env.LITESTREAM_BINARY ?? "litestream";
+const STORAGE_MODE = getStorageMode();
 
 const runningProcesses = new Map<string, ChildProcess>();
+const managedBackups = new Set<string>();
 
 export function getConfigPath(organizationId: string): string {
 	return join(CONFIG_DIR, `${organizationId}.yml`);
 }
 
 export function isProcessRunning(organizationId: string): boolean {
+	if (STORAGE_MODE === StorageMode.TURSO_CLOUD) {
+		return managedBackups.has(organizationId);
+	}
+
 	const proc = runningProcesses.get(organizationId);
 	return proc !== undefined && proc.exitCode === null;
 }
@@ -37,6 +51,35 @@ export async function startBackupProcess(
 	if (databases.length === 0) {
 		logger.info("No databases for organization, skipping backup", {
 			organizationId,
+		});
+		return;
+	}
+
+	if (STORAGE_MODE === StorageMode.TURSO_CLOUD) {
+		managedBackups.add(organizationId);
+
+		await db
+			.insert(tables.organizationBackup)
+			.values({
+				organizationId,
+				status: BackupStatus.ACTIVE,
+				lastHeartbeat: new Date(),
+			})
+			.onConflictDoUpdate({
+				target: tables.organizationBackup.organizationId,
+				set: {
+					status: BackupStatus.ACTIVE,
+					lastHeartbeat: new Date(),
+					lastError: null,
+					lastErrorAt: null,
+					updatedAt: new Date(),
+				},
+			});
+
+		logger.info("Marked managed backup as active", {
+			organizationId,
+			databaseCount: databases.length,
+			storageMode: STORAGE_MODE,
 		});
 		return;
 	}
@@ -168,6 +211,10 @@ export async function startBackupProcess(
 }
 
 export async function stopBackupProcess(organizationId: string): Promise<void> {
+	if (STORAGE_MODE === StorageMode.TURSO_CLOUD) {
+		managedBackups.delete(organizationId);
+	}
+
 	const proc = runningProcesses.get(organizationId);
 
 	if (proc && proc.exitCode === null) {
@@ -229,6 +276,13 @@ export async function updateHeartbeat(organizationId: string): Promise<void> {
 }
 
 export async function stopAllProcesses(): Promise<void> {
+	if (STORAGE_MODE === StorageMode.TURSO_CLOUD) {
+		const organizationIds = Array.from(managedBackups);
+		await Promise.all(organizationIds.map((orgId) => stopBackupProcess(orgId)));
+		managedBackups.clear();
+		return;
+	}
+
 	const stopPromises: Promise<void>[] = [];
 
 	for (const [orgId] of runningProcesses) {
@@ -241,5 +295,9 @@ export async function stopAllProcesses(): Promise<void> {
 }
 
 export function getRunningProcessIds(): string[] {
+	if (STORAGE_MODE === StorageMode.TURSO_CLOUD) {
+		return Array.from(managedBackups);
+	}
+
 	return Array.from(runningProcesses.keys());
 }

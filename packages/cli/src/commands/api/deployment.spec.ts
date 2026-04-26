@@ -111,6 +111,8 @@ describe("deployment command", () => {
 
 	describe("deploymentCommand - view", () => {
 		it("displays deployment details", async () => {
+			const createdAt = "2024-01-15T10:30:00Z";
+			const updatedAt = "2024-01-15T10:35:00Z";
 			mockClient.GET.mockResolvedValueOnce({
 				data: {
 					deployment: {
@@ -121,8 +123,8 @@ describe("deployment command", () => {
 						commitSha: "abc12345678",
 						commitMessage: "feat: add new feature",
 						url: "https://example.ploy.app",
-						createdAt: "2024-01-15T10:30:00Z",
-						updatedAt: "2024-01-15T10:35:00Z",
+						createdAt,
+						updatedAt,
 						project: {
 							id: "proj456",
 							name: "my-project",
@@ -141,23 +143,25 @@ describe("deployment command", () => {
 
 			await deploymentCommand({ action: "view", deploymentId: "deploy123" });
 
-			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
-				"
-				Deployment Details
-				==================
-
-				  ID:          deploy123
-				  Status:      success
-				  Project:     my-project
-				  Repository:  user/my-repo
-				  Branch:      main
-				  Commit:      abc12345
-				  Message:     feat: add new feature
-				  URL:         https://example.ploy.app
-				  Created:     1/15/2024, 10:30:00 AM
-				  Updated:     1/15/2024, 10:35:00 AM
-				"
-			`);
+			expect(consoleOutput.join("\n")).toBe(
+				[
+					"",
+					"Deployment Details",
+					"==================",
+					"",
+					"  ID:          deploy123",
+					"  Status:      success",
+					"  Project:     my-project",
+					"  Repository:  user/my-repo",
+					"  Branch:      main",
+					"  Commit:      abc12345",
+					"  Message:     feat: add new feature",
+					"  URL:         https://example.ploy.app",
+					`  Created:     ${new Date(createdAt).toLocaleString()}`,
+					`  Updated:     ${new Date(updatedAt).toLocaleString()}`,
+					"",
+				].join("\n"),
+			);
 		});
 
 		it("handles deployment not found error", async () => {
@@ -192,6 +196,9 @@ describe("deployment command", () => {
 
 	describe("deploymentCommand - logs", () => {
 		it("displays deployment logs", async () => {
+			const firstLogTimestamp = "2024-01-15T10:30:00Z";
+			const secondLogTimestamp = "2024-01-15T10:30:05Z";
+			const thirdLogTimestamp = "2024-01-15T10:30:10Z";
 			mockClient.GET.mockResolvedValueOnce({
 				data: {
 					logs: [
@@ -200,21 +207,21 @@ describe("deployment command", () => {
 							level: "info",
 							message: "Starting build...",
 							command: "build",
-							createdAt: "2024-01-15T10:30:00Z",
+							createdAt: firstLogTimestamp,
 						},
 						{
 							id: "log2",
 							level: "info",
 							message: "Installing dependencies",
 							command: "npm",
-							createdAt: "2024-01-15T10:30:05Z",
+							createdAt: secondLogTimestamp,
 						},
 						{
 							id: "log3",
 							level: "error",
 							message: "Build failed",
 							command: null,
-							createdAt: "2024-01-15T10:30:10Z",
+							createdAt: thirdLogTimestamp,
 						},
 					],
 				},
@@ -224,13 +231,15 @@ describe("deployment command", () => {
 
 			await deploymentCommand({ action: "logs", deploymentId: "deploy123" });
 
-			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
-				"Fetching logs for deployment deploy123...
-
-				10:30:00 AM INFO  [build] Starting build...
-				10:30:05 AM INFO  [npm] Installing dependencies
-				10:30:10 AM ERROR Build failed"
-			`);
+			expect(consoleOutput.join("\n")).toBe(
+				[
+					"Fetching logs for deployment deploy123...",
+					"",
+					`${new Date(firstLogTimestamp).toLocaleTimeString()} INFO  [build] Starting build...`,
+					`${new Date(secondLogTimestamp).toLocaleTimeString()} INFO  [npm] Installing dependencies`,
+					`${new Date(thirdLogTimestamp).toLocaleTimeString()} ERROR Build failed`,
+				].join("\n"),
+			);
 		});
 
 		it("handles empty logs", async () => {

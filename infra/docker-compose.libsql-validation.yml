@@ -1,0 +1,50 @@
+services:
+  libsql-primary:
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --grpc-listen-addr
+      - 0.0.0.0:5001
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    ports:
+      - "18080:8080"
+      - "15001:5001"
+      - "18082:8082"
+    volumes:
+      - libsql_validation_primary:/var/lib/sqld
+      - ../.context/tmp/libsql-validation-dumps:/validation
+
+  libsql-replica:
+    image: ghcr.io/tursodatabase/libsql-server:latest@sha256:05328338f61d8c6f8f8b224457eb65f429360c62b7bedc13c999c140ec9cfca9
+    depends_on:
+      - libsql-primary
+    command:
+      - sqld
+      - --db-path
+      - /var/lib/sqld/data.sqld
+      - --http-listen-addr
+      - 0.0.0.0:8080
+      - --admin-listen-addr
+      - 0.0.0.0:8082
+      - --primary-grpc-url
+      - http://libsql-primary:5001
+      - --enable-namespaces
+      - --disable-default-namespace
+      - --no-welcome
+    ports:
+      - "28080:8080"
+      - "28082:8082"
+    volumes:
+      - libsql_validation_replica:/var/lib/sqld
+
+volumes:
+  libsql_validation_primary:
+  libsql_validation_replica:
