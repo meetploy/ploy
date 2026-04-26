@@ -141,11 +141,6 @@ function getQueryType(query: string): string {
 	return "OTHER";
 }
 
-function isReadOnlyQuery(query: string): boolean {
-	const trimmed = query.trim().toUpperCase();
-	return trimmed.startsWith("SELECT") || trimmed.startsWith("EXPLAIN");
-}
-
 interface DBRequest {
 	databaseId: string;
 	organizationId?: string; // Optional: only present for production queries
@@ -160,17 +155,12 @@ const QUERY_PLAN_SAMPLE_RATE = parseFloat(
 	process.env.QUERY_PLAN_SAMPLE_RATE || "0.1",
 );
 const STORAGE_MODE = getStorageMode();
-const LIBSQL_READ_YOUR_WRITES_MS = Number.parseInt(
-	process.env.LIBSQL_READ_YOUR_WRITES_MS || "1000",
-	10,
-);
 
 function shouldSampleQueryPlan(): boolean {
 	return Math.random() < QUERY_PLAN_SAMPLE_RATE;
 }
 
 const placementCache = new Map<string, LibsqlPlacement>();
-const primaryReadUntil = new Map<string, number>();
 const dbCache = new Map<string, Database.Database>();
 
 function getStorageDir(): string {
@@ -208,24 +198,6 @@ function getDatabase(databaseId: string): Database.Database {
 
 	dbCache.set(databaseId, sqliteDb);
 	return sqliteDb;
-}
-
-function markRecentWrite(databaseId: string): void {
-	primaryReadUntil.set(databaseId, Date.now() + LIBSQL_READ_YOUR_WRITES_MS);
-}
-
-function shouldPreferPrimaryRead(databaseId: string): boolean {
-	const until = primaryReadUntil.get(databaseId);
-	if (until === undefined) {
-		return false;
-	}
-
-	if (until <= Date.now()) {
-		primaryReadUntil.delete(databaseId);
-		return false;
-	}
-
-	return true;
 }
 
 function getBasicQueryPlan(
@@ -303,39 +275,18 @@ async function resolvePlacement(databaseId: string): Promise<LibsqlPlacement> {
 		throw new Error(`No libSQL placement found for database ${databaseId}`);
 	}
 
-	if (!placement.primaryReplica?.httpUrl) {
+	if (!placement.url) {
 		throw new Error(
 			`Turso is not configured for database ${databaseId}. Set DB_STORAGE_MODE=turso-cloud together with TURSO_ORGANIZATION, TURSO_API_TOKEN, and TURSO_GROUP_AUTH_TOKEN.`,
 		);
 	}
 
-	const primaryReplica = placement.primaryReplica as {
-		httpUrl: string;
-		adminUrl?: string | null;
-		authToken?: string | null;
-	};
-	const replicas = (placement.replicas ?? []) as Array<{
-		httpUrl?: string | null;
-		adminUrl?: string | null;
-		authToken?: string | null;
-	}>;
-
 	const resolvedPlacement: LibsqlPlacement = {
 		databaseId,
 		namespace: placement.namespace,
 		storageGroupId: placement.storageGroupId,
-		primaryReplica: {
-			httpUrl: primaryReplica.httpUrl,
-			adminUrl: primaryReplica.adminUrl ?? undefined,
-			authToken: primaryReplica.authToken ?? undefined,
-		},
-		replicas: replicas
-			.map((replica) => ({
-				httpUrl: replica.httpUrl ?? "",
-				adminUrl: replica.adminUrl ?? undefined,
-				authToken: replica.authToken ?? undefined,
-			}))
-			.filter((replica) => replica.httpUrl.length > 0),
+		url: placement.url,
+		authToken: placement.authToken ?? undefined,
 	};
 
 	placementCache.set(databaseId, resolvedPlacement);
@@ -352,7 +303,6 @@ async function getQueryPlan(
 			placement,
 			`EXPLAIN QUERY PLAN ${query}`,
 			params,
-			{ preference: "read" },
 		);
 		return result.results
 			.map((row) =>
@@ -366,25 +316,17 @@ async function getQueryPlan(
 			.filter((detail): detail is string => detail !== null)
 			.join("\n");
 	} catch {
-		// If EXPLAIN fails (e.g., for DDL statements), return undefined
 		return undefined;
 	}
 }
 
 async function executePreparedQuery(
-	databaseId: string,
 	placement: LibsqlPlacement,
 	query: string,
 	params?: unknown[],
 	captureQueryPlan = false,
 ): Promise<DbResult> {
-	const preference =
-		isReadOnlyQuery(query) && !shouldPreferPrimaryRead(databaseId)
-			? "read"
-			: "write";
-	const result = await executeStatement(placement, query, params, {
-		preference,
-	});
+	const result = await executeStatement(placement, query, params);
 	const trimmedQuery = query.trim().toUpperCase();
 
 	if (
@@ -504,16 +446,11 @@ app.post("/", async (c) => {
 		switch (req.method) {
 			case "prepare": {
 				const result = await executePreparedQuery(
-					req.databaseId,
 					placement,
 					req.query!,
 					req.params,
 					captureQueryPlan,
 				);
-
-				if (!isReadOnlyQuery(req.query!)) {
-					markRecentWrite(req.databaseId);
-				}
 
 				if (req.organizationId && result.success) {
 					enqueueDBUsage(
@@ -542,7 +479,6 @@ app.post("/", async (c) => {
 						placement,
 						statements.map((query) => ({ query, params: [] })),
 					);
-					markRecentWrite(req.databaseId);
 				}
 
 				const duration = performance.now() - startTime;
@@ -560,7 +496,6 @@ app.post("/", async (c) => {
 
 			case "batch": {
 				const results = await executeBatch(placement, req.statements ?? []);
-				markRecentWrite(req.databaseId);
 
 				if (req.organizationId) {
 					let totalRowsRead = 0;
@@ -631,9 +566,8 @@ app.post("/invalidate/:databaseId", (c) => {
 	}
 
 	const deletedPlacement = placementCache.delete(databaseId);
-	const deletedReadPreference = primaryReadUntil.delete(databaseId);
 
-	if (invalidated || deletedPlacement || deletedReadPreference) {
+	if (invalidated || deletedPlacement) {
 		logger.info("Invalidated database cache", { databaseId });
 		return c.json({ success: true, message: "Cache invalidated" });
 	}

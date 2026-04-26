@@ -166,11 +166,8 @@ describe("storage mode aware placement", () => {
 
 		expect(placement).toMatchObject({
 			namespace: "ploy-db-read",
-			primaryReplica: {
-				httpUrl: "https://ploy-db-read.turso.test",
-				authToken: "group-token",
-			},
-			replicas: [],
+			url: "https://ploy-db-read.turso.test",
+			authToken: "group-token",
 		});
 	});
 });

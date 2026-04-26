@@ -12,6 +12,7 @@
 	},
 	"dependencies": {
 		"@hono/node-server": "^1.14.4",
+		"@libsql/client": "^0.17.3",
 		"@meetploy/cache": "workspace:*",
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",

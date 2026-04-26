@@ -1,10 +1,5 @@
 import { db } from "./db.js";
-import {
-	databasePlacement,
-	StorageBackend,
-	storageGroup,
-	StorageGroupReplicaRole,
-} from "./schema.js";
+import { databasePlacement, StorageBackend, storageGroup } from "./schema.js";
 import {
 	StorageMode,
 	getStorageMode,
@@ -146,17 +141,8 @@ export async function getDatabasePlacementWithPrimary(databaseId: string) {
 	if (isTursoCloudStorageMode()) {
 		return {
 			...placement,
-			primaryReplica: {
-				role: StorageGroupReplicaRole.PRIMARY,
-				httpUrl: getTursoDatabaseHttpUrl(placement.namespace),
-				adminUrl: undefined,
-				authToken: getTursoGroupAuthToken(),
-			},
-			replicas: [] as Array<{
-				httpUrl?: string;
-				adminUrl?: string;
-				authToken?: string;
-			}>,
+			url: getTursoDatabaseHttpUrl(placement.namespace),
+			authToken: getTursoGroupAuthToken(),
 		};
 	}
 
