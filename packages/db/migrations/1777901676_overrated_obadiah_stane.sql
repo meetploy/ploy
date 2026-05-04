@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "repo_pending_project_repo_config_unq" ON "repository_pending_project" USING btree ("repository_id","ploy_config_path");

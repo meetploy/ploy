@@ -24,7 +24,7 @@ import {
 	startWorkflowTimeoutEnforcement,
 } from "./workflow-service.js";
 
-import type { PloyConfig } from "@/config/ploy-config.js";
+import type { PloyConfig, WorkflowBindingValue } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
 
 export interface MockServer {
@@ -58,34 +58,44 @@ export interface MockServerOptions {
 	dataDir?: string;
 }
 
+/**
+ * Builds a single `PloyConfig` covering all workspace projects. When two
+ * projects map the same binding name to different resource names the
+ * **first** project's mapping wins, so the dashboard's unprefixed routes
+ * stay deterministic. Per-project unambiguous access is via
+ * `/api/projects/:project/...`.
+ */
 function unionConfigs(projects: MockServerProject[]): PloyConfig {
 	const merged: PloyConfig = {};
+
+	function mergeFirstWins<V>(
+		current: Record<string, V> | undefined,
+		incoming: Record<string, V> | undefined,
+	): Record<string, V> | undefined {
+		if (!incoming) {
+			return current;
+		}
+		const target = current ?? ({} as Record<string, V>);
+		for (const [key, value] of Object.entries(incoming)) {
+			if (target[key] === undefined) {
+				target[key] = value;
+			}
+		}
+		return target;
+	}
+
 	for (const project of projects) {
 		const c = project.config;
-		if (c.db) {
-			merged.db = { ...(merged.db ?? {}), ...c.db };
-		}
-		if (c.queue) {
-			merged.queue = { ...(merged.queue ?? {}), ...c.queue };
-		}
-		if (c.state) {
-			merged.state = { ...(merged.state ?? {}), ...c.state };
-		}
-		if (c.fs) {
-			merged.fs = { ...(merged.fs ?? {}), ...c.fs };
-		}
-		if (c.workflow) {
-			merged.workflow = {
-				...(merged.workflow ?? {}),
-				...c.workflow,
-			};
-		}
-		if (c.cron) {
-			merged.cron = { ...(merged.cron ?? {}), ...c.cron };
-		}
-		if (c.timer) {
-			merged.timer = { ...(merged.timer ?? {}), ...c.timer };
-		}
+		merged.db = mergeFirstWins(merged.db, c.db);
+		merged.queue = mergeFirstWins(merged.queue, c.queue);
+		merged.state = mergeFirstWins(merged.state, c.state);
+		merged.fs = mergeFirstWins(merged.fs, c.fs);
+		merged.cron = mergeFirstWins(merged.cron, c.cron);
+		merged.timer = mergeFirstWins(merged.timer, c.timer);
+		merged.workflow = mergeFirstWins<WorkflowBindingValue>(
+			merged.workflow,
+			c.workflow,
+		);
 		if (c.auth && !merged.auth) {
 			merged.auth = c.auth;
 		}

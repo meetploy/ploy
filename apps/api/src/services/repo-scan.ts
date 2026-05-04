@@ -55,13 +55,11 @@ async function fetchTreeFiles(
 		recursive: "true",
 	});
 	if (tree.truncated) {
-		logger.warn(
-			"GitHub tree response was truncated; ploy.yaml detection may be incomplete",
-			{
-				owner,
-				repo,
-				ref,
-			},
+		// We need a complete file list to know which ploy.yamls exist; a
+		// partial list would silently miss projects. Surface this so the
+		// caller can decide (e.g., fall back to a clone-based scan).
+		throw new Error(
+			`GitHub tree response was truncated for ${owner}/${repo}@${ref}; cannot reliably detect ploy.yaml files.`,
 		);
 	}
 	return (tree.tree as OctokitTreeFile[])

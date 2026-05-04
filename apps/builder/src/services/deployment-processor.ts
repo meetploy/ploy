@@ -185,7 +185,11 @@ async function performDeployment(
 		: undefined;
 
 	const basePath = project.base ?? ployConfigDir ?? undefined;
-	const isMonorepo = project.monorepo;
+	// A project with `ployConfigPath` was discovered as one of N ploy.yaml
+	// files in a monorepo. Force monorepo install behavior (install at the
+	// repo root so workspace dependencies resolve), regardless of the legacy
+	// DB column value or the workspace-indicator detection.
+	const isMonorepo = project.monorepo || Boolean(project.ployConfigPath);
 	const baseDirectory = project.baseDirectory ?? ployConfigDir ?? undefined;
 	const installBase = project.installBase ?? undefined;
 	const buildCommandInInstallBase = project.buildCommandInInstallBase ?? false;

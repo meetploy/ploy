@@ -5,6 +5,7 @@ import {
 	applyWorkspaceMigrations,
 	initializeDatabases,
 	startMockServer,
+	type DatabaseManager,
 	type MockServer,
 	type MockServerProject,
 } from "@meetploy/emulator";
@@ -32,6 +33,7 @@ const RUNNABLE_KINDS = new Set(["worker", "dynamic"]);
 interface AllocatedProject {
 	project: DiscoveredProject;
 	port: number;
+	host: string;
 }
 
 async function isPortAvailable(port: number, host: string): Promise<boolean> {
@@ -61,7 +63,7 @@ async function findFreePort(start: number, host: string): Promise<number> {
 
 async function allocatePorts(
 	projects: DiscoveredProject[],
-	host: string,
+	defaultHost: string,
 	startPort: number,
 ): Promise<AllocatedProject[]> {
 	const used = new Set<number>();
@@ -70,6 +72,7 @@ async function allocatePorts(
 
 	for (const project of projects) {
 		const explicit = project.config.dev?.port;
+		const projectHost = project.config.dev?.host ?? defaultHost;
 		let port: number;
 		if (explicit !== undefined) {
 			if (used.has(explicit)) {
@@ -80,25 +83,22 @@ async function allocatePorts(
 			port = explicit;
 		} else {
 			// eslint-disable-next-line no-await-in-loop
-			let candidate = await findFreePort(cursor, host);
+			let candidate = await findFreePort(cursor, projectHost);
 			while (used.has(candidate)) {
-				candidate = await findFreePort(candidate + 1, host);
+				// eslint-disable-next-line no-await-in-loop
+				candidate = await findFreePort(candidate + 1, projectHost);
 			}
 			port = candidate;
 			cursor = port + 1;
 		}
 		used.add(port);
-		result.push({ project, port });
+		result.push({ project, port, host: projectHost });
 	}
 
 	return result;
 }
 
-function logTable(
-	dashboardUrl: string,
-	allocations: AllocatedProject[],
-	host: string,
-): void {
+function logTable(dashboardUrl: string, allocations: AllocatedProject[]): void {
 	console.log(`\nPloy workspace dev`);
 	console.log(`  Dashboard: ${dashboardUrl}`);
 	const namePad = Math.max(4, ...allocations.map((a) => a.project.name.length));
@@ -106,11 +106,11 @@ function logTable(
 		4,
 		...allocations.map((a) => (a.project.config.kind ?? "worker").length),
 	);
-	for (const { project, port } of allocations) {
-		const kind = project.config.kind ?? "worker";
-		const url = `http://${host}:${String(port)}`;
+	for (const allocation of allocations) {
+		const kind = allocation.project.config.kind ?? "worker";
+		const url = `http://${allocation.host}:${String(allocation.port)}`;
 		console.log(
-			`  ${project.name.padEnd(namePad)}  ${kind.padEnd(kindPad)}  ${url}`,
+			`  ${allocation.project.name.padEnd(namePad)}  ${kind.padEnd(kindPad)}  ${url}`,
 		);
 	}
 	console.log("");
@@ -120,12 +120,16 @@ export async function startWorkspaceDev(
 	options: WorkspaceDevOptions,
 ): Promise<void> {
 	const host = options.host ?? DEFAULT_HOST;
-	const dashboardPort =
-		options.dashboardPort ?? options.dashboardPort ?? DEFAULT_DASHBOARD_PORT;
 
 	const { workspace, projects } = await loadWorkspaceConfig(
 		options.workspaceRoot,
 	);
+
+	// Workspace yaml dashboard port < CLI flag, but the CLI flag still wins.
+	const dashboardPort =
+		options.dashboardPort ??
+		workspace?.dashboard?.port ??
+		DEFAULT_DASHBOARD_PORT;
 
 	const filtered = projects.filter((p) => {
 		const kind = p.config.kind ?? "worker";
@@ -176,62 +180,105 @@ export async function startWorkspaceDev(
 		workspace?.ports?.worker?.from ?? DEFAULT_WORKER_PORT_START;
 	const allocations = await allocatePorts(runnable, host, workerStart);
 
-	const dbManager = initializeDatabases(
-		options.workspaceRoot,
-		options.workspaceRoot,
-	);
+	let dbManager: DatabaseManager | null = null;
+	let mockServer: MockServer | null = null;
+	const startedEmulators: EmulatorServer[] = [];
 
-	applyWorkspaceMigrations(
-		runnable.map((p) => ({
-			name: p.name,
-			dir: p.dir,
-			config: p.config,
-		})),
-		dbManager,
-	);
+	const cleanup = async (): Promise<void> => {
+		for (const emulator of startedEmulators) {
+			try {
+				await emulator.stop();
+			} catch (err) {
+				console.error(
+					`[workspace] error stopping emulator: ${err instanceof Error ? err.message : String(err)}`,
+				);
+			}
+		}
+		startedEmulators.length = 0;
+		if (mockServer) {
+			try {
+				await mockServer.close();
+			} catch (err) {
+				console.error(
+					`[workspace] error stopping mock server: ${err instanceof Error ? err.message : String(err)}`,
+				);
+			}
+			mockServer = null;
+		}
+		if (dbManager) {
+			try {
+				dbManager.close();
+			} catch (err) {
+				console.error(
+					`[workspace] error closing databases: ${err instanceof Error ? err.message : String(err)}`,
+				);
+			}
+			dbManager = null;
+		}
+	};
 
-	const mockProjects: MockServerProject[] = allocations.map(
-		({ project, port }) => ({
-			name: project.name,
-			dir: project.dir,
-			config: project.config,
-			workerUrl: `http://${host}:${String(port)}`,
-		}),
-	);
+	try {
+		dbManager = initializeDatabases(
+			options.workspaceRoot,
+			options.workspaceRoot,
+		);
 
-	const mockServer: MockServer = await startMockServer(
-		dbManager,
-		{},
-		{
-			port: effectiveDashboardPort,
-			workspace: mockProjects,
-			dashboardEnabled: true,
-			dataDir: `${options.workspaceRoot}/.ploy`,
-		},
-	);
+		applyWorkspaceMigrations(
+			runnable.map((p) => ({
+				name: p.name,
+				dir: p.dir,
+				config: p.config,
+			})),
+			dbManager,
+		);
 
-	const dashboardUrl = `http://${host}:${String(mockServer.port)}`;
-	const sharedMockServerUrl = dashboardUrl;
+		const mockProjects: MockServerProject[] = allocations.map((allocation) => ({
+			name: allocation.project.name,
+			dir: allocation.project.dir,
+			config: allocation.project.config,
+			workerUrl: `http://${allocation.host}:${String(allocation.port)}`,
+		}));
 
-	logTable(dashboardUrl, allocations, host);
+		// Pass the first project's worker URL as the default dispatch target
+		// so workflow handlers triggered from the dashboard route somewhere
+		// useful (each project's queue/cron/timer processor still routes
+		// queue/cron/timer events to its own worker).
+		mockServer = await startMockServer(
+			dbManager,
+			{},
+			{
+				port: effectiveDashboardPort,
+				workerUrl: mockProjects[0]?.workerUrl,
+				workspace: mockProjects,
+				dashboardEnabled: true,
+				dataDir: `${options.workspaceRoot}/.ploy`,
+			},
+		);
 
-	const emulators: EmulatorServer[] = [];
+		const dashboardUrl = `http://${host}:${String(mockServer.port)}`;
+		const sharedMockServerUrl = dashboardUrl;
 
-	for (const { project, port } of allocations) {
-		const emulator = new EmulatorServer({
-			port,
-			host,
-			projectDir: project.dir,
-			workspaceRoot: options.workspaceRoot,
-			sharedMockServerUrl,
-			projectName: project.name,
-			watch: options.watch ?? true,
-			verbose: options.verbose ?? false,
-			configPath: "ploy.yaml",
-		});
-		// eslint-disable-next-line no-await-in-loop
-		await emulator.start();
-		emulators.push(emulator);
+		logTable(dashboardUrl, allocations);
+
+		for (const allocation of allocations) {
+			const emulator = new EmulatorServer({
+				port: allocation.port,
+				host: allocation.host,
+				projectDir: allocation.project.dir,
+				workspaceRoot: options.workspaceRoot,
+				sharedMockServerUrl,
+				projectName: allocation.project.name,
+				watch: options.watch ?? true,
+				verbose: options.verbose ?? false,
+				configPath: "ploy.yaml",
+			});
+			// eslint-disable-next-line no-await-in-loop
+			await emulator.start();
+			startedEmulators.push(emulator);
+		}
+	} catch (err) {
+		await cleanup();
+		throw err;
 	}
 
 	let stopping = false;
@@ -241,23 +288,7 @@ export async function startWorkspaceDev(
 		}
 		stopping = true;
 		console.log("\n[workspace] Shutting down...");
-		for (const emulator of emulators) {
-			try {
-				await emulator.stop();
-			} catch (err) {
-				console.error(
-					`[workspace] error stopping emulator: ${err instanceof Error ? err.message : String(err)}`,
-				);
-			}
-		}
-		try {
-			await mockServer.close();
-			dbManager.close();
-		} catch (err) {
-			console.error(
-				`[workspace] error stopping shared services: ${err instanceof Error ? err.message : String(err)}`,
-			);
-		}
+		await cleanup();
 		process.exit(0);
 	};
 

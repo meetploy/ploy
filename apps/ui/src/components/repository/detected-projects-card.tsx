@@ -162,9 +162,11 @@ export function DetectedProjectsCard({
 					>
 						<input
 							type="checkbox"
+							id={`detected-toggle-${String(idx)}`}
 							className="mt-2"
 							disabled={row.enabled || submitting}
 							checked={row.selected}
+							aria-label={`Enable project '${row.name}' (${row.configPath})`}
 							onChange={(e) => {
 								setRows((current) =>
 									current.map((r, i) =>

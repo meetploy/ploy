@@ -600,7 +600,14 @@ async function main(): Promise<void> {
 			return;
 		}
 
-		const projectDir = cwd;
+		// When findPloyRoot resolved a project at an ancestor (e.g., the user
+		// ran `ploy dev` from a subdirectory), anchor everything to that
+		// ancestor so the config, .ploy/ data dir, and bundler resolve
+		// against the actual project root.
+		const projectDir = ploy.kind === "project" ? ploy.root : cwd;
+		if (projectDir !== cwd) {
+			process.chdir(projectDir);
+		}
 
 		// Warn if @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml
 		if (hasAgentSDKInPackageJson(projectDir)) {
@@ -641,11 +648,22 @@ async function main(): Promise<void> {
 			return;
 		}
 
-		// Run the standard emulator for worker projects
+		// Run the standard emulator for worker projects.
+		// Per-project `dev: { port, host }` in ploy.yaml provides defaults
+		// when CLI flags aren't supplied.
+		const { readPloyConfig } = await import("@meetploy/tools/cli");
+		let perProjectDev: { port?: number; host?: string } | undefined;
+		try {
+			const cfg = await readPloyConfig(projectDir, options.config);
+			perProjectDev = cfg?.dev;
+		} catch {
+			// readPloyConfig already logs/handles errors at call sites; the
+			// emulator will surface a real error itself.
+		}
 		const { startEmulator } = await import("@meetploy/emulator");
 		await startEmulator({
-			port: options.port,
-			host: options.host,
+			port: options.port ?? perProjectDev?.port,
+			host: options.host ?? perProjectDev?.host,
 			configPath: options.config,
 			watch: options.watch,
 			verbose: options.verbose,

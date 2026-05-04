@@ -14,6 +14,7 @@ import {
 	text,
 	timestamp,
 	unique,
+	uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export const shortid = () => id();
@@ -556,6 +557,10 @@ export const repositoryPendingProject = pgTable(
 	},
 	(table) => [
 		index("repo_pending_project_repository_id_idx").on(table.repositoryId),
+		uniqueIndex("repo_pending_project_repo_config_unq").on(
+			table.repositoryId,
+			table.ployConfigPath,
+		),
 	],
 );
 

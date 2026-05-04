@@ -161,11 +161,10 @@ monorepo: true
 build: pnpm build --filter web
 ```
 
-Update to:
+Update to (drop both `monorepo` and `base` — the latter is inferred from the file's location):
 
 ```yaml title="apps/web/ploy.yaml (new)"
 kind: nextjs
-base: apps/web
 build: pnpm build --filter web
 ```
 

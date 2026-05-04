@@ -33,6 +33,7 @@ import {
 	normalizeLogMessage,
 	sanitizeBranchForUrl,
 } from "@meetploy/shared";
+import { isSafePloyConfigPath } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
 import type {
@@ -783,6 +784,13 @@ projects.openapi(createProject, async (c) => {
 		});
 	}
 
+	if (ployConfigPath !== undefined && !isSafePloyConfigPath(ployConfigPath)) {
+		throw new HTTPException(400, {
+			message:
+				"ployConfigPath must be a repo-relative path ending in 'ploy.yaml' (no '..' or absolute paths)",
+		});
+	}
+
 	// `repositoryId` may be either our internal short id (non-numeric, used by
 	// the cloud detected-projects flow) or the GitHub numeric repo id (used by
 	// the legacy connect flow). Try the internal id first, then fall back to
@@ -932,6 +940,30 @@ projects.openapi(createProject, async (c) => {
 		throw new HTTPException(403, {
 			message: `You have reached the limit of ${projectLimit} projects for the ${plan} plan`,
 		});
+	}
+
+	// Idempotency: if a non-deleted project already exists for this
+	// repository + ployConfigPath, return it instead of creating a duplicate.
+	// Concurrent retries from the multi-project picker are safe.
+	if (ployConfigPath) {
+		const existing = await db.query.project.findFirst({
+			where: {
+				repositoryId: { eq: repository.id },
+				ployConfigPath: { eq: ployConfigPath },
+				status: { ne: ProjectStatus.DELETED },
+			},
+		});
+		if (existing) {
+			await db
+				.delete(tables.repositoryPendingProject)
+				.where(
+					and(
+						eq(tables.repositoryPendingProject.repositoryId, repository.id),
+						eq(tables.repositoryPendingProject.ployConfigPath, ployConfigPath),
+					),
+				);
+			return c.json({ project: existing }, 201);
+		}
 	}
 
 	// Generate deployment URL from repository name

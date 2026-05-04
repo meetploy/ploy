@@ -1,4 +1,3 @@
-import { execSync } from "node:child_process";
 import { readdirSync, existsSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join, relative, sep } from "node:path";
@@ -12,6 +11,36 @@ export const WORKSPACE_CONFIG_FILE = "ploy-workspace.yaml";
 export const DEFAULT_EXCLUDES = ["node_modules/**"];
 
 const PROJECT_NAME_REGEX = /^[a-z0-9][a-z0-9-]*$/;
+
+/**
+ * Validates that a string is a safe, repo-relative POSIX path ending in
+ * `ploy.yaml`. Rejects absolute paths, `..` segments, backslashes, and
+ * leading/trailing slashes. Used everywhere `ployConfigPath` crosses a
+ * trust boundary (API request bodies, persisted DB rows).
+ */
+export function isSafePloyConfigPath(value: unknown): value is string {
+	if (typeof value !== "string" || value.length === 0) {
+		return false;
+	}
+	if (value.includes("\\")) {
+		return false;
+	}
+	if (value.startsWith("/") || value.endsWith("/")) {
+		return false;
+	}
+	if (
+		value !== PROJECT_CONFIG_FILE &&
+		!value.endsWith(`/${PROJECT_CONFIG_FILE}`)
+	) {
+		return false;
+	}
+	for (const segment of value.split("/")) {
+		if (segment === "" || segment === "." || segment === "..") {
+			return false;
+		}
+	}
+	return true;
+}
 
 const ALWAYS_SKIP_DIRS = new Set([
 	"node_modules",
@@ -116,20 +145,6 @@ function toPosix(path: string): string {
 	return sep === "/" ? path : path.split(sep).join("/");
 }
 
-function listFilesViaGit(repoRoot: string): string[] | null {
-	try {
-		const output = execSync("git ls-files -z", {
-			cwd: repoRoot,
-			encoding: "utf-8",
-			stdio: ["ignore", "pipe", "ignore"],
-			maxBuffer: 64 * 1024 * 1024,
-		});
-		return output.split("\0").filter(Boolean);
-	} catch {
-		return null;
-	}
-}
-
 function listFilesViaWalk(repoRoot: string): string[] {
 	const out: string[] = [];
 	const stack: string[] = [repoRoot];
@@ -185,8 +200,10 @@ export async function discoverProjects(
 	repoRoot: string,
 	opts: DiscoverProjectsOptions = {},
 ): Promise<DiscoveredProject[]> {
-	const sourceFiles =
-		opts.files ?? listFilesViaGit(repoRoot) ?? listFilesViaWalk(repoRoot);
+	// Local discovery walks the working tree so freshly-added (untracked)
+	// `ploy.yaml` files are picked up immediately. Cloud discovery passes
+	// `opts.files` from the GitHub tree API and skips the walk.
+	const sourceFiles = opts.files ?? listFilesViaWalk(repoRoot);
 	const candidates = filterPloyYamlPaths(sourceFiles, opts.exclude ?? []);
 
 	const projects: DiscoveredProject[] = [];
@@ -296,12 +313,40 @@ export function validateWorkspaceConfig(config: unknown, path: string): void {
 	}
 	if (workspace.dashboard !== undefined) {
 		const dashboard = workspace.dashboard as Record<string, unknown>;
+		validatePortNumber(dashboard.port, "dashboard.port", path);
+	}
+	if (workspace.ports !== undefined) {
 		if (
-			dashboard.port !== undefined &&
-			(typeof dashboard.port !== "number" || !Number.isInteger(dashboard.port))
+			typeof workspace.ports !== "object" ||
+			workspace.ports === null ||
+			Array.isArray(workspace.ports)
 		) {
-			throw new Error(`'dashboard.port' in ${path} must be an integer`);
+			throw new Error(`'ports' in ${path} must be an object`);
 		}
+		const ports = workspace.ports as Record<string, unknown>;
+		for (const [key, value] of Object.entries(ports)) {
+			if (typeof value !== "object" || value === null || Array.isArray(value)) {
+				throw new Error(`'ports.${key}' in ${path} must be an object`);
+			}
+			const entry = value as Record<string, unknown>;
+			validatePortNumber(entry.from, `ports.${key}.from`, path);
+		}
+	}
+}
+
+function validatePortNumber(value: unknown, field: string, path: string): void {
+	if (value === undefined) {
+		return;
+	}
+	if (
+		typeof value !== "number" ||
+		!Number.isInteger(value) ||
+		value < 1 ||
+		value > 65535
+	) {
+		throw new Error(
+			`'${field}' in ${path} must be an integer between 1 and 65535`,
+		);
 	}
 }
 
@@ -335,11 +380,18 @@ export async function loadWorkspaceConfig(repoRoot: string): Promise<{
 export function findPloyRoot(cwd: string): PloyRoot {
 	let current = cwd;
 	while (true) {
-		if (existsSync(join(current, PROJECT_CONFIG_FILE))) {
-			return { kind: "project", root: current };
-		}
 		if (existsSync(join(current, WORKSPACE_CONFIG_FILE))) {
 			return { kind: "workspace", root: current };
+		}
+		if (existsSync(join(current, PROJECT_CONFIG_FILE))) {
+			// A `ploy.yaml` here makes this the closest project. If there are
+			// nested `ploy.yaml`s under `current`, treat it as a workspace
+			// rooted at the same dir (the root config is one of the projects).
+			const nested = listFilesViaWalk(current);
+			if (nested.length > 1) {
+				return { kind: "workspace", root: current };
+			}
+			return { kind: "project", root: current };
 		}
 		const parent = dirname(current);
 		if (parent === current) {
