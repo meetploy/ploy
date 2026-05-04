@@ -1839,3 +1839,79 @@ export const timerEntry = pgTable(
 		index("timer_entry_timer_id_idx").on(table.timerId),
 	],
 );
+
+// ============================================
+// Crons
+// ============================================
+
+export enum CronExecutionStatus {
+	PENDING = "pending",
+	RUNNING = "running",
+	COMPLETED = "completed",
+	FAILED = "failed",
+}
+
+export const cronExecutionStatusEnum = pgEnum(
+	"cron_execution_status",
+	enumToPgEnum(CronExecutionStatus),
+);
+
+export const projectCronBinding = pgTable(
+	"project_cron_binding",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: text()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+		cronExpression: text().notNull(),
+		deploymentHost: text(),
+		lastTriggeredMinute: bigint({ mode: "number" }),
+	},
+	(table) => [
+		index("project_cron_binding_project_id_idx").on(table.projectId),
+		unique("project_cron_binding_project_binding_unique").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+export const cronExecution = pgTable(
+	"cron_execution",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		projectCronBindingId: text().references(() => projectCronBinding.id, {
+			onDelete: "set null",
+		}),
+		projectId: text().references(() => project.id, { onDelete: "set null" }),
+		organizationId: text()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+		cronExpression: text().notNull(),
+		deploymentHost: text(),
+		traceId: text(),
+		status: cronExecutionStatusEnum()
+			.notNull()
+			.default(CronExecutionStatus.RUNNING),
+		errorMessage: text(),
+		durationMs: integer(),
+		scheduledTime: timestamp().notNull(),
+		triggeredAt: timestamp().notNull().defaultNow(),
+		completedAt: timestamp(),
+	},
+	(table) => [
+		index("cron_execution_project_id_idx").on(table.projectId),
+		index("cron_execution_binding_id_idx").on(table.projectCronBindingId),
+		index("cron_execution_organization_id_idx").on(table.organizationId),
+		index("cron_execution_status_idx").on(table.status),
+		index("cron_execution_triggered_at_idx").on(table.triggeredAt),
+	],
+);

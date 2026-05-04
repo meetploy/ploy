@@ -335,6 +335,9 @@ async function performDeployment(
 			ployConfig.timer
 				? `timer(${Object.keys(ployConfig.timer).join(",")})`
 				: null,
+			ployConfig.cron
+				? `cron(${Object.keys(ployConfig.cron).join(",")})`
+				: null,
 			ployConfig.state
 				? `state(${Object.keys(ployConfig.state).join(",")})`
 				: null,
@@ -350,6 +353,7 @@ async function performDeployment(
 			hasQueue: !!ployConfig.queue,
 			hasWorkflow: !!ployConfig.workflow,
 			hasTimer: !!ployConfig.timer,
+			hasCron: !!ployConfig.cron,
 			hasState: !!ployConfig.state,
 			hasFs: !!ployConfig.fs,
 			hasAuth: !!ployConfig.auth,
@@ -767,6 +771,73 @@ async function performDeployment(
 					.where(eq(tables.projectTimerBinding.id, bindingId));
 			},
 		);
+
+		// Process cron bindings from ploy.yaml
+		const desiredCronBindings: Array<{
+			bindingName: string;
+			cronExpression: string;
+		}> = [];
+		if (ployConfig.cron) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating cron bindings: ${Object.entries(ployConfig.cron)
+					.map(([k, v]) => `${k} -> ${v}`)
+					.join(", ")}`,
+			);
+			logger.info("Processing cron bindings from ploy.yaml", {
+				bindings: Object.keys(ployConfig.cron),
+			});
+
+			for (const [bindingName, cronExpression] of Object.entries(
+				ployConfig.cron,
+			)) {
+				desiredCronBindings.push({
+					bindingName,
+					cronExpression,
+				});
+			}
+		}
+
+		const existingCronBindings = await db.query.projectCronBinding.findMany({
+			where: {
+				projectId: { eq: projectId },
+			},
+		});
+
+		const desiredCronByName = new Map(
+			desiredCronBindings.map((b) => [b.bindingName, b]),
+		);
+
+		for (const existing of existingCronBindings) {
+			const desired = desiredCronByName.get(existing.bindingName);
+			if (!desired) {
+				await db
+					.delete(tables.projectCronBinding)
+					.where(eq(tables.projectCronBinding.id, existing.id));
+			} else if (
+				existing.cronExpression !== desired.cronExpression ||
+				existing.deploymentHost !== project.deploymentUrl
+			) {
+				await db
+					.update(tables.projectCronBinding)
+					.set({
+						cronExpression: desired.cronExpression,
+						deploymentHost: project.deploymentUrl,
+					})
+					.where(eq(tables.projectCronBinding.id, existing.id));
+			}
+			desiredCronByName.delete(existing.bindingName);
+		}
+
+		for (const [bindingName, desired] of desiredCronByName) {
+			await db.insert(tables.projectCronBinding).values({
+				projectId,
+				bindingName,
+				cronExpression: desired.cronExpression,
+				deploymentHost: project.deploymentUrl,
+			});
+		}
 
 		// Process state bindings from ploy.yaml
 		const desiredStateBindings: DesiredBinding[] = [];
