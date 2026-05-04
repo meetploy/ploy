@@ -332,6 +332,12 @@ export async function fetchCronExecutions(
 	);
 }
 
+export async function triggerCron(bindingName: string): Promise<{ ok: true }> {
+	return await request<{ ok: true }>(`/api/cron/${bindingName}/trigger`, {
+		method: "POST",
+	});
+}
+
 // Auth Database APIs
 export async function fetchAuthTables(): Promise<{ tables: TableInfo[] }> {
 	return await request<{ tables: TableInfo[] }>("/api/auth/tables");

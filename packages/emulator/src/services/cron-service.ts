@@ -98,7 +98,7 @@ export function createCronScheduler(
 	};
 }
 
-async function triggerScheduledHandler(
+export async function triggerScheduledHandler(
 	db: SqliteDatabase,
 	cronName: string,
 	cronExpression: string,

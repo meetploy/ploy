@@ -219,7 +219,10 @@ export async function startMockServer(
 
 	// Add dashboard routes (API + static files)
 	if (options.dashboardEnabled !== false) {
-		createDashboardRoutes(app, dbManager, effectiveConfig, { workspace });
+		createDashboardRoutes(app, dbManager, effectiveConfig, {
+			workspace,
+			workerUrl: options.workerUrl,
+		});
 	}
 
 	const serverPort = options.port ?? DEFAULT_MOCK_SERVER_PORT;
