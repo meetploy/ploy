@@ -14,6 +14,7 @@ import {
 	text,
 	timestamp,
 	unique,
+	uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export const shortid = () => id();
@@ -450,6 +451,10 @@ export const project = pgTable(
 			"trace" | "debug" | "info" | "warn" | "error"
 		>(),
 		ployYamlEnv: jsonb().$type<Record<string, string>>(),
+		// Path of this project's ploy.yaml relative to the repository root
+		// (e.g., "apps/api/ploy.yaml"). Null for legacy projects that use the
+		// repo-root ploy.yaml plus the project's `base` setting.
+		ployConfigPath: text("ploy_config_path"),
 	},
 	(table) => [
 		index("project_organization_id_idx").on(table.organizationId),
@@ -514,6 +519,9 @@ export const repository = pgTable(
 		status: repositoryStatusEnum().notNull().default(RepositoryStatus.ACTIVE),
 		syncEnabled: boolean().notNull().default(true),
 		lastSyncAt: timestamp(), // Last successful sync
+		// Path of an optional ploy-workspace.yaml relative to the repo root
+		// (e.g., "ploy-workspace.yaml"). Null means none was found.
+		ployWorkspacePath: text("ploy_workspace_path"),
 	},
 	(table) => [
 		index("repository_user_id_idx").on(table.userId),
@@ -521,6 +529,37 @@ export const repository = pgTable(
 		index("repository_full_name_idx").on(table.fullName),
 		index("repository_github_installation_id_idx").on(
 			table.githubInstallationId,
+		),
+	],
+);
+
+/**
+ * A `ploy.yaml` file detected in a connected repository that has not yet
+ * been turned into a deployable project. Created by the GitHub webhook
+ * handler on push when a new ploy.yaml appears, and surfaced in the UI as
+ * a "new project detected" banner. Dismissed entries do not re-appear.
+ */
+export const repositoryPendingProject = pgTable(
+	"repository_pending_project",
+	{
+		id: text().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		repositoryId: text()
+			.notNull()
+			.references(() => repository.id, { onDelete: "cascade" }),
+		ployConfigPath: text("ploy_config_path").notNull(),
+		defaultName: text("default_name").notNull(),
+		dismissed: boolean().notNull().default(false),
+	},
+	(table) => [
+		index("repo_pending_project_repository_id_idx").on(table.repositoryId),
+		uniqueIndex("repo_pending_project_repo_config_unq").on(
+			table.repositoryId,
+			table.ployConfigPath,
 		),
 	],
 );

@@ -33,6 +33,7 @@ import {
 	normalizeLogMessage,
 	sanitizeBranchForUrl,
 } from "@meetploy/shared";
+import { isSafePloyConfigPath } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
 import type {
@@ -68,6 +69,7 @@ const projectSchema = z.object({
 	ai: z.boolean(),
 	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
 	ployYamlEnv: z.record(z.string(), z.string()).nullable(),
+	ployConfigPath: z.string().nullable(),
 });
 
 const createProjectSchema = z.object({
@@ -77,6 +79,13 @@ const createProjectSchema = z.object({
 	description: z.string().optional(),
 	visibility: z.enum(["public", "private"]).optional(),
 	kind: z.enum(["static", "dynamic"]).optional(),
+	/**
+	 * Repo-relative POSIX path of the project's ploy.yaml (e.g.,
+	 * "apps/api/ploy.yaml"). Set when the user picks a specific ploy.yaml
+	 * from the multi-project detection UI; null/omitted falls back to the
+	 * repo-root + base settings.
+	 */
+	ployConfigPath: z.string().optional(),
 });
 
 const updateProjectSchema = z.object({
@@ -748,6 +757,7 @@ projects.openapi(createProject, async (c) => {
 		description,
 		visibility = "public",
 		kind = "static",
+		ployConfigPath,
 	} = body;
 	let name = bodyName;
 
@@ -774,18 +784,43 @@ projects.openapi(createProject, async (c) => {
 		});
 	}
 
-	// Find or create the repository in our system
-	// Note: repositoryId is actually the GitHub repo ID, not our internal repo ID
+	if (ployConfigPath !== undefined && !isSafePloyConfigPath(ployConfigPath)) {
+		throw new HTTPException(400, {
+			message:
+				"ployConfigPath must be a repo-relative path ending in 'ploy.yaml' (no '..' or absolute paths)",
+		});
+	}
+
+	// `repositoryId` may be either our internal short id (non-numeric, used by
+	// the cloud detected-projects flow) or the GitHub numeric repo id (used by
+	// the legacy connect flow). Try the internal id first, then fall back to
+	// looking up by GitHub id.
 	let repository = await db.query.repository.findFirst({
 		where: {
-			githubId: {
-				eq: parseInt(repositoryId, 10),
+			id: {
+				eq: repositoryId,
 			},
 			userId: {
 				eq: user.id,
 			},
 		},
 	});
+
+	if (!repository) {
+		const githubIdNumeric = Number.parseInt(repositoryId, 10);
+		if (Number.isFinite(githubIdNumeric)) {
+			repository = await db.query.repository.findFirst({
+				where: {
+					githubId: {
+						eq: githubIdNumeric,
+					},
+					userId: {
+						eq: user.id,
+					},
+				},
+			});
+		}
+	}
 
 	if (!repository) {
 		// If repository doesn't exist in our system, fetch it from GitHub and create it
@@ -907,6 +942,30 @@ projects.openapi(createProject, async (c) => {
 		});
 	}
 
+	// Idempotency: if a non-deleted project already exists for this
+	// repository + ployConfigPath, return it instead of creating a duplicate.
+	// Concurrent retries from the multi-project picker are safe.
+	if (ployConfigPath) {
+		const existing = await db.query.project.findFirst({
+			where: {
+				repositoryId: { eq: repository.id },
+				ployConfigPath: { eq: ployConfigPath },
+				status: { ne: ProjectStatus.DELETED },
+			},
+		});
+		if (existing) {
+			await db
+				.delete(tables.repositoryPendingProject)
+				.where(
+					and(
+						eq(tables.repositoryPendingProject.repositoryId, repository.id),
+						eq(tables.repositoryPendingProject.ployConfigPath, ployConfigPath),
+					),
+				);
+			return c.json({ project: existing }, 201);
+		}
+	}
+
 	// Generate deployment URL from repository name
 	const deploymentUrl = await generateProjectDeploymentUrl(repository.name);
 
@@ -923,8 +982,20 @@ projects.openapi(createProject, async (c) => {
 			visibility: visibility as ProjectVisibility,
 			kind: kind as ProjectKind,
 			deploymentUrl,
+			ployConfigPath: ployConfigPath ?? null,
 		})
 		.returning();
+
+	if (ployConfigPath) {
+		await db
+			.delete(tables.repositoryPendingProject)
+			.where(
+				and(
+					eq(tables.repositoryPendingProject.repositoryId, repository.id),
+					eq(tables.repositoryPendingProject.ployConfigPath, ployConfigPath),
+				),
+			);
+	}
 
 	// Trigger initial deployment
 	try {

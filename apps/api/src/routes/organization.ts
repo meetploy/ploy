@@ -72,6 +72,7 @@ const projectSchema = z.object({
 	ai: z.boolean(),
 	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
 	ployYamlEnv: z.record(z.string(), z.string()).nullable(),
+	ployConfigPath: z.string().nullable(),
 	latestDeployment: z
 		.object({
 			id: z.string(),

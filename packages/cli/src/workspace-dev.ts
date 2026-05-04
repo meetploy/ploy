@@ -1,0 +1,301 @@
+import { createServer } from "node:net";
+
+import {
+	EmulatorServer,
+	applyWorkspaceMigrations,
+	initializeDatabases,
+	startMockServer,
+	type DatabaseManager,
+	type MockServer,
+	type MockServerProject,
+} from "@meetploy/emulator";
+import {
+	loadWorkspaceConfig,
+	type DiscoveredProject,
+} from "@meetploy/tools/cli";
+
+interface WorkspaceDevOptions {
+	workspaceRoot: string;
+	host?: string;
+	dashboardPort?: number;
+	verbose?: boolean;
+	watch?: boolean;
+	/** Optional subset of project names to start. */
+	only?: string[];
+}
+
+const DEFAULT_DASHBOARD_PORT = 9787;
+const DEFAULT_WORKER_PORT_START = 8787;
+const DEFAULT_HOST = "localhost";
+
+const RUNNABLE_KINDS = new Set(["worker", "dynamic"]);
+
+interface AllocatedProject {
+	project: DiscoveredProject;
+	port: number;
+	host: string;
+}
+
+async function isPortAvailable(port: number, host: string): Promise<boolean> {
+	return await new Promise((resolve) => {
+		const server = createServer();
+		server.once("error", () => {
+			resolve(false);
+		});
+		server.once("listening", () => {
+			server.close(() => {
+				resolve(true);
+			});
+		});
+		server.listen(port, host);
+	});
+}
+
+async function findFreePort(start: number, host: string): Promise<number> {
+	for (let candidate = start; candidate < start + 200; candidate++) {
+		// eslint-disable-next-line no-await-in-loop
+		if (await isPortAvailable(candidate, host)) {
+			return candidate;
+		}
+	}
+	throw new Error(`Could not find a free port near ${String(start)}`);
+}
+
+async function allocatePorts(
+	projects: DiscoveredProject[],
+	defaultHost: string,
+	startPort: number,
+): Promise<AllocatedProject[]> {
+	const used = new Set<number>();
+	const result: AllocatedProject[] = [];
+	let cursor = startPort;
+
+	for (const project of projects) {
+		const explicit = project.config.dev?.port;
+		const projectHost = project.config.dev?.host ?? defaultHost;
+		let port: number;
+		if (explicit !== undefined) {
+			if (used.has(explicit)) {
+				throw new Error(
+					`Port ${String(explicit)} requested by project '${project.name}' is already used by another project in this workspace.`,
+				);
+			}
+			port = explicit;
+		} else {
+			// eslint-disable-next-line no-await-in-loop
+			let candidate = await findFreePort(cursor, projectHost);
+			while (used.has(candidate)) {
+				// eslint-disable-next-line no-await-in-loop
+				candidate = await findFreePort(candidate + 1, projectHost);
+			}
+			port = candidate;
+			cursor = port + 1;
+		}
+		used.add(port);
+		result.push({ project, port, host: projectHost });
+	}
+
+	return result;
+}
+
+function logTable(dashboardUrl: string, allocations: AllocatedProject[]): void {
+	console.log(`\nPloy workspace dev`);
+	console.log(`  Dashboard: ${dashboardUrl}`);
+	const namePad = Math.max(4, ...allocations.map((a) => a.project.name.length));
+	const kindPad = Math.max(
+		4,
+		...allocations.map((a) => (a.project.config.kind ?? "worker").length),
+	);
+	for (const allocation of allocations) {
+		const kind = allocation.project.config.kind ?? "worker";
+		const url = `http://${allocation.host}:${String(allocation.port)}`;
+		console.log(
+			`  ${allocation.project.name.padEnd(namePad)}  ${kind.padEnd(kindPad)}  ${url}`,
+		);
+	}
+	console.log("");
+}
+
+export async function startWorkspaceDev(
+	options: WorkspaceDevOptions,
+): Promise<void> {
+	const host = options.host ?? DEFAULT_HOST;
+
+	const { workspace, projects } = await loadWorkspaceConfig(
+		options.workspaceRoot,
+	);
+
+	// Workspace yaml dashboard port < CLI flag, but the CLI flag still wins.
+	const dashboardPort =
+		options.dashboardPort ??
+		workspace?.dashboard?.port ??
+		DEFAULT_DASHBOARD_PORT;
+
+	const filtered = projects.filter((p) => {
+		const kind = p.config.kind ?? "worker";
+		return RUNNABLE_KINDS.has(kind);
+	});
+
+	const skipped = projects.filter((p) => !filtered.includes(p));
+	for (const p of skipped) {
+		const kind = p.config.kind ?? "?";
+		console.warn(
+			`[workspace] Skipping project '${p.name}' (kind: ${kind}). Workspace mode currently runs worker/dynamic projects only.`,
+		);
+	}
+
+	let runnable = filtered;
+	if (options.only && options.only.length > 0) {
+		const names = new Set(options.only);
+		runnable = runnable.filter((p) => names.has(p.name));
+		const missing = [...names].filter(
+			(name) => !filtered.some((p) => p.name === name),
+		);
+		if (missing.length > 0) {
+			throw new Error(
+				`Unknown project(s): ${missing.join(", ")}. Available: ${filtered
+					.map((p) => p.name)
+					.join(", ")}`,
+			);
+		}
+	}
+
+	if (runnable.length === 0) {
+		throw new Error(
+			`No runnable Ploy projects found under ${options.workspaceRoot}.`,
+		);
+	}
+
+	const dashboardPortFree = await isPortAvailable(dashboardPort, host);
+	const effectiveDashboardPort = dashboardPortFree
+		? dashboardPort
+		: await findFreePort(dashboardPort, host);
+	if (!dashboardPortFree) {
+		console.warn(
+			`[workspace] Port ${String(dashboardPort)} taken; using ${String(effectiveDashboardPort)} for the shared dashboard.`,
+		);
+	}
+
+	const workerStart =
+		workspace?.ports?.worker?.from ?? DEFAULT_WORKER_PORT_START;
+	const allocations = await allocatePorts(runnable, host, workerStart);
+
+	let dbManager: DatabaseManager | null = null;
+	let mockServer: MockServer | null = null;
+	const startedEmulators: EmulatorServer[] = [];
+
+	const cleanup = async (): Promise<void> => {
+		for (const emulator of startedEmulators) {
+			try {
+				await emulator.stop();
+			} catch (err) {
+				console.error(
+					`[workspace] error stopping emulator: ${err instanceof Error ? err.message : String(err)}`,
+				);
+			}
+		}
+		startedEmulators.length = 0;
+		if (mockServer) {
+			try {
+				await mockServer.close();
+			} catch (err) {
+				console.error(
+					`[workspace] error stopping mock server: ${err instanceof Error ? err.message : String(err)}`,
+				);
+			}
+			mockServer = null;
+		}
+		if (dbManager) {
+			try {
+				dbManager.close();
+			} catch (err) {
+				console.error(
+					`[workspace] error closing databases: ${err instanceof Error ? err.message : String(err)}`,
+				);
+			}
+			dbManager = null;
+		}
+	};
+
+	try {
+		dbManager = initializeDatabases(
+			options.workspaceRoot,
+			options.workspaceRoot,
+		);
+
+		applyWorkspaceMigrations(
+			runnable.map((p) => ({
+				name: p.name,
+				dir: p.dir,
+				config: p.config,
+			})),
+			dbManager,
+		);
+
+		const mockProjects: MockServerProject[] = allocations.map((allocation) => ({
+			name: allocation.project.name,
+			dir: allocation.project.dir,
+			config: allocation.project.config,
+			workerUrl: `http://${allocation.host}:${String(allocation.port)}`,
+		}));
+
+		// Pass the first project's worker URL as the default dispatch target
+		// so workflow handlers triggered from the dashboard route somewhere
+		// useful (each project's queue/cron/timer processor still routes
+		// queue/cron/timer events to its own worker).
+		mockServer = await startMockServer(
+			dbManager,
+			{},
+			{
+				port: effectiveDashboardPort,
+				workerUrl: mockProjects[0]?.workerUrl,
+				workspace: mockProjects,
+				dashboardEnabled: true,
+				dataDir: `${options.workspaceRoot}/.ploy`,
+			},
+		);
+
+		const dashboardUrl = `http://${host}:${String(mockServer.port)}`;
+		const sharedMockServerUrl = dashboardUrl;
+
+		logTable(dashboardUrl, allocations);
+
+		for (const allocation of allocations) {
+			const emulator = new EmulatorServer({
+				port: allocation.port,
+				host: allocation.host,
+				projectDir: allocation.project.dir,
+				workspaceRoot: options.workspaceRoot,
+				sharedMockServerUrl,
+				projectName: allocation.project.name,
+				watch: options.watch ?? true,
+				verbose: options.verbose ?? false,
+				configPath: "ploy.yaml",
+			});
+			// eslint-disable-next-line no-await-in-loop
+			await emulator.start();
+			startedEmulators.push(emulator);
+		}
+	} catch (err) {
+		await cleanup();
+		throw err;
+	}
+
+	let stopping = false;
+	const shutdown = async () => {
+		if (stopping) {
+			return;
+		}
+		stopping = true;
+		console.log("\n[workspace] Shutting down...");
+		await cleanup();
+		process.exit(0);
+	};
+
+	process.on("SIGINT", () => {
+		void shutdown();
+	});
+	process.on("SIGTERM", () => {
+		void shutdown();
+	});
+}

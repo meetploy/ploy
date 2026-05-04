@@ -8,6 +8,17 @@ import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
 import type { Hono } from "hono";
 
+export interface DashboardWorkspaceProject {
+	name: string;
+	dir: string;
+	config: PloyConfig;
+	workerUrl?: string;
+}
+
+export interface DashboardRoutesOptions {
+	workspace?: DashboardWorkspaceProject[];
+}
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
@@ -113,13 +124,28 @@ function extractStepRetryAttempts(value: unknown): StoredStepRetryAttempt[] {
 	return retryAttempts;
 }
 
+function projectBindings(p: DashboardWorkspaceProject) {
+	return {
+		db: p.config.db,
+		queue: p.config.queue,
+		state: p.config.state,
+		fs: p.config.fs,
+		workflow: p.config.workflow,
+		cron: p.config.cron,
+		timer: p.config.timer,
+		auth: p.config.auth,
+	};
+}
+
 export function createDashboardRoutes(
 	app: Hono,
 	dbManager: DatabaseManager,
 	config: PloyConfig,
+	options: DashboardRoutesOptions = {},
 ): void {
 	const dashboardDistPath = findDashboardDistPath();
 	const hasDashboard = dashboardDistPath !== null;
+	const workspace = options.workspace;
 
 	// Helper to get the resource name (database ID) from a binding name
 	// The config maps binding names (e.g., "DB") to resource names (e.g., "default")
@@ -127,7 +153,9 @@ export function createDashboardRoutes(
 		return config.db?.[bindingName] ?? null;
 	}
 
-	// API: Get config (bindings)
+	// API: Get config (bindings) — back-compat single-project view.
+	// In workspace mode this returns the merged binding union; per-project
+	// detail is available at /api/projects.
 	app.get("/api/config", (c) => {
 		return c.json({
 			db: config.db,
@@ -139,6 +167,27 @@ export function createDashboardRoutes(
 			timer: config.timer,
 			auth: config.auth,
 		});
+	});
+
+	// API: List workspace projects (empty list when running in single-project mode).
+	app.get("/api/projects", (c) => {
+		return c.json({
+			projects: (workspace ?? []).map((p) => ({
+				name: p.name,
+				dir: p.dir,
+				workerUrl: p.workerUrl ?? null,
+				bindings: projectBindings(p),
+			})),
+		});
+	});
+
+	app.get("/api/projects/:project/config", (c) => {
+		const projectName = c.req.param("project");
+		const project = workspace?.find((p) => p.name === projectName);
+		if (!project) {
+			return c.json({ error: `Project '${projectName}' not found` }, 404);
+		}
+		return c.json(projectBindings(project));
 	});
 
 	// Auth Database API routes (uses emulatorDb for auth tables)

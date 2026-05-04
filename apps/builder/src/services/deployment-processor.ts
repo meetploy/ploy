@@ -177,9 +177,20 @@ async function performDeployment(
 		throw new Error(`Project not found: ${projectId}`);
 	}
 
-	const basePath = project.base ?? undefined;
-	const isMonorepo = project.monorepo;
-	const baseDirectory = project.baseDirectory ?? undefined;
+	// Derive the project's base from `ployConfigPath` when it's set and no
+	// explicit base/baseDirectory was configured. Multi-project repos (one
+	// per ploy.yaml) rely on this to point the build at the right subdir.
+	const ployConfigDir = project.ployConfigPath
+		? project.ployConfigPath.replace(/\/?ploy\.yaml$/, "") || undefined
+		: undefined;
+
+	const basePath = project.base ?? ployConfigDir ?? undefined;
+	// A project with `ployConfigPath` was discovered as one of N ploy.yaml
+	// files in a monorepo. Force monorepo install behavior (install at the
+	// repo root so workspace dependencies resolve), regardless of the legacy
+	// DB column value or the workspace-indicator detection.
+	const isMonorepo = project.monorepo || Boolean(project.ployConfigPath);
+	const baseDirectory = project.baseDirectory ?? ployConfigDir ?? undefined;
 	const installBase = project.installBase ?? undefined;
 	const buildCommandInInstallBase = project.buildCommandInInstallBase ?? false;
 
@@ -399,16 +410,6 @@ async function performDeployment(
 				.set({
 					base: ployConfig.base,
 					baseDirectory: ployConfig.base,
-				})
-				.where(eq(tables.project.id, projectId));
-		}
-
-		// Update monorepo flag in database if specified in ploy.yaml
-		if (ployConfig.monorepo !== undefined) {
-			await db
-				.update(tables.project)
-				.set({
-					monorepo: ployConfig.monorepo,
 				})
 				.where(eq(tables.project.id, projectId));
 		}

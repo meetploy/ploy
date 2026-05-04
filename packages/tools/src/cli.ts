@@ -4,3 +4,4 @@
  */
 export * from "./package-manager.js";
 export * from "./ploy-config.js";
+export * from "./ploy-workspace.js";
