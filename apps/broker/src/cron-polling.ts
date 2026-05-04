@@ -45,10 +45,13 @@ async function triggerCron(
 	const startedAt = Date.now();
 
 	try {
+		// All trigger metadata is carried in headers — sending no body keeps
+		// the worker handler from leaving an unread request stream open after
+		// it returns its response (workerd: "Can't read from request stream
+		// after response has been sent.").
 		const response = await fetch(`${HANDLER_URL}/_ploy/cron/trigger`, {
 			method: "POST",
 			headers: {
-				"Content-Type": "application/json",
 				"X-Ploy-Cron-Trigger": "true",
 				"X-Ploy-Cron-Name": binding.bindingName,
 				"X-Ploy-Cron-Expression": binding.cronExpression,
@@ -57,10 +60,6 @@ async function triggerCron(
 				"X-Ploy-Host": deploymentHost,
 				"X-Trace-Id": execution.id,
 			},
-			body: JSON.stringify({
-				cron: binding.cronExpression,
-				scheduledTime: scheduledTime.getTime(),
-			}),
 		});
 
 		const durationMs = Date.now() - startedAt;

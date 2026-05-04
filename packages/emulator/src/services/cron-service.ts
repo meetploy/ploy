@@ -119,20 +119,19 @@ async function triggerScheduledHandler(
 	);
 
 	try {
+		// All trigger metadata is carried in headers; omit the body so the
+		// worker handler doesn't leave an unread request stream open
+		// after responding (workerd: "Can't read from request stream after
+		// response has been sent.").
 		const response = await fetch(workerUrl, {
 			method: "POST",
 			headers: {
-				"Content-Type": "application/json",
 				"X-Ploy-Cron-Trigger": "true",
 				"X-Ploy-Cron-Name": cronName,
 				"X-Ploy-Cron-Expression": cronExpression,
 				"X-Ploy-Cron-Execution-Id": executionId,
 				"X-Ploy-Cron-Scheduled-Time": String(triggerTime.getTime()),
 			},
-			body: JSON.stringify({
-				cron: cronExpression,
-				scheduledTime: triggerTime.getTime(),
-			}),
 		});
 
 		const completedAt = Math.floor(Date.now() / 1000);
