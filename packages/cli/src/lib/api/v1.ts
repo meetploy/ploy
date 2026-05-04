@@ -909,6 +909,7 @@ export interface paths {
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
+								ployConfigPath: string | null;
 							};
 						};
 					};
@@ -1025,6 +1026,7 @@ export interface paths {
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
+								ployConfigPath: string | null;
 							};
 						};
 					};
@@ -1126,6 +1128,7 @@ export interface paths {
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
+								ployConfigPath: string | null;
 							};
 						};
 					};
@@ -1226,6 +1229,7 @@ export interface paths {
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
+								ployConfigPath: string | null;
 							};
 						};
 					};
@@ -1326,6 +1330,7 @@ export interface paths {
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
+								ployConfigPath: string | null;
 							};
 						};
 					};
@@ -1383,6 +1388,7 @@ export interface paths {
 						visibility?: "public" | "private";
 						/** @enum {string} */
 						kind?: "static" | "dynamic";
+						ployConfigPath?: string;
 					};
 				};
 			};
@@ -1425,6 +1431,7 @@ export interface paths {
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
+								ployConfigPath: string | null;
 							};
 						};
 					};
@@ -2080,6 +2087,80 @@ export interface paths {
 					content: {
 						"application/json": {
 							error: string;
+						};
+					};
+				};
+				/** @description Repository not found. */
+				404: {
+					headers: {
+						[name: string]: unknown;
+					};
+					content: {
+						"application/json": {
+							error: string;
+						};
+					};
+				};
+				/** @description Internal server error. */
+				500: {
+					headers: {
+						[name: string]: unknown;
+					};
+					content: {
+						"application/json": {
+							error: string;
+						};
+					};
+				};
+			};
+		};
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/repositories/{repositoryId}/detected-projects": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get: {
+			parameters: {
+				query?: never;
+				header?: never;
+				path: {
+					repositoryId: string;
+				};
+				cookie?: never;
+			};
+			requestBody?: never;
+			responses: {
+				/** @description Returns ploy.yaml files detected in the repo with their resolved name and whether they are already enabled or pending. */
+				200: {
+					headers: {
+						[name: string]: unknown;
+					};
+					content: {
+						"application/json": {
+							workspacePath: string | null;
+							projects: {
+								configPath: string;
+								dir: string;
+								name: string;
+								/** @enum {string|null} */
+								kind: "nextjs" | "static" | "dynamic" | "worker" | null;
+								enabled: boolean;
+								pendingId: string | null;
+							}[];
+							invalid: {
+								path: string;
+								reason: string;
+							}[];
 						};
 					};
 				};
@@ -3034,6 +3115,7 @@ export interface paths {
 								ployYamlEnv: {
 									[key: string]: string;
 								} | null;
+								ployConfigPath: string | null;
 								latestDeployment?: {
 									id: string;
 									/** @enum {string} */
