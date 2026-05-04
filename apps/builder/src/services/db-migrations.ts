@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 
-import { BuildLogLevel } from "@meetploy/db";
+import { BuildLogLevel, ensureDatabasePlacement } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { execDatabaseQuery, prepareDatabaseQuery } from "./db-service.js";
@@ -262,6 +262,25 @@ export async function runProjectDbMigrations(
 			BuildLogLevel.INFO,
 			`Checking DB migrations for ${target.bindingName} (${target.files.length} file${target.files.length === 1 ? "" : "s"})`,
 		);
+
+		try {
+			await ensureDatabasePlacement({ databaseId: target.databaseId });
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			logger.error("Failed to ensure database placement before migrations", {
+				err: error instanceof Error ? error : new Error(message),
+				bindingName: target.bindingName,
+				databaseId: target.databaseId,
+			});
+			addLogEntry(
+				options.deploymentId,
+				BuildLogLevel.ERROR,
+				`Failed to ensure database for ${target.bindingName}: ${message}`,
+			);
+			throw new Error(
+				`Failed to ensure database placement for ${target.bindingName} (${target.databaseId}): ${message}`,
+			);
+		}
 
 		await ensureMigrationTable(
 			target.databaseId,

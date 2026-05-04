@@ -9,12 +9,17 @@ import {
 	runProjectDbMigrations,
 } from "./db-migrations.js";
 
-const { prepareDatabaseQueryMock, execDatabaseQueryMock, addLogEntryMock } =
-	vi.hoisted(() => ({
-		prepareDatabaseQueryMock: vi.fn(),
-		execDatabaseQueryMock: vi.fn(),
-		addLogEntryMock: vi.fn(),
-	}));
+const {
+	prepareDatabaseQueryMock,
+	execDatabaseQueryMock,
+	addLogEntryMock,
+	ensureDatabasePlacementMock,
+} = vi.hoisted(() => ({
+	prepareDatabaseQueryMock: vi.fn(),
+	execDatabaseQueryMock: vi.fn(),
+	addLogEntryMock: vi.fn(),
+	ensureDatabasePlacementMock: vi.fn(),
+}));
 
 vi.mock("./db-service.js", () => ({
 	prepareDatabaseQuery: prepareDatabaseQueryMock,
@@ -23,6 +28,15 @@ vi.mock("./db-service.js", () => ({
 
 vi.mock("@/utils/add-log-entry.js", () => ({
 	addLogEntry: addLogEntryMock,
+}));
+
+vi.mock("@meetploy/db", () => ({
+	BuildLogLevel: {
+		INFO: "info",
+		WARNING: "warning",
+		ERROR: "error",
+	},
+	ensureDatabasePlacement: ensureDatabasePlacementMock,
 }));
 
 describe("runProjectDbMigrations", () => {
@@ -34,6 +48,8 @@ describe("runProjectDbMigrations", () => {
 		prepareDatabaseQueryMock.mockReset();
 		execDatabaseQueryMock.mockReset();
 		addLogEntryMock.mockReset();
+		ensureDatabasePlacementMock.mockReset();
+		ensureDatabasePlacementMock.mockResolvedValue(null);
 	});
 
 	afterEach(async () => {

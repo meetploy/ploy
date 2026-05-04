@@ -32,16 +32,49 @@ async function postToDbService<T>(
 	payload: DbServicePayload,
 	dbServiceUrl = getDbServiceUrl(),
 ): Promise<T> {
-	const response = await fetch(`${dbServiceUrl}/`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(payload),
-	});
+	const url = `${dbServiceUrl}/`;
+	let response: Response;
+	try {
+		response = await fetch(url, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(payload),
+		});
+	} catch (error) {
+		const cause = error instanceof Error ? error : new Error(String(error));
+		const causeChain: string[] = [];
+		let current: unknown = cause;
+		while (current instanceof Error) {
+			causeChain.push(current.message);
+			current = (current as { cause?: unknown }).cause;
+		}
+		logger.error("DB service request failed to send", {
+			err: cause,
+			url,
+			method: payload.method,
+			databaseId: payload.databaseId,
+			organizationId: payload.organizationId ?? null,
+			causeChain,
+		});
+		throw new Error(
+			`DB service unreachable at ${url} (${payload.method} for ${payload.databaseId}): ${causeChain.join(" -> ")}`,
+			{ cause },
+		);
+	}
 
 	if (!response.ok) {
 		const errorText = await response.text();
+		logger.error("DB service request returned error response", {
+			url,
+			method: payload.method,
+			databaseId: payload.databaseId,
+			organizationId: payload.organizationId ?? null,
+			status: response.status,
+			statusText: response.statusText,
+			body: errorText.slice(0, 2000),
+		});
 		throw new Error(
-			`DB service request failed (${payload.method}) for ${payload.databaseId}: ${errorText}`,
+			`DB service request failed (${payload.method}) for ${payload.databaseId}: HTTP ${String(response.status)} ${response.statusText}: ${errorText}`,
 		);
 	}
 
