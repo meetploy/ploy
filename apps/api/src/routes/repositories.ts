@@ -535,17 +535,22 @@ repositories.openapi(getDetectedProjects, async (c) => {
 
 		const scan = await scanRepositoryForPloyProjects(octokit, owner, repo, ref);
 
-		const enabledProjects = await db.query.project.findMany({
+		const allRepoProjects = await db.query.project.findMany({
 			where: {
 				repositoryId: { eq: repositoryId },
-				ployConfigPath: { isNotNull: true },
 			},
 		});
-		const enabledByPath = new Set(
-			enabledProjects
-				.map((p) => p.ployConfigPath)
-				.filter((p): p is string => Boolean(p)),
-		);
+		const enabledByPath = new Set<string>();
+		for (const project of allRepoProjects) {
+			if (project.ployConfigPath) {
+				enabledByPath.add(project.ployConfigPath);
+			} else {
+				// Legacy projects (pre-multi-project) implicitly own the
+				// repo-root ploy.yaml. Treat the root path as enabled so we
+				// don't show duplicate detections.
+				enabledByPath.add("ploy.yaml");
+			}
+		}
 
 		const pending = await db.query.repositoryPendingProject.findMany({
 			where: {

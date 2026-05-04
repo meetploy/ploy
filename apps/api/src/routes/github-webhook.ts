@@ -816,17 +816,21 @@ githubWebhook.post("/webhook", async (c) => {
 								commitSha,
 							);
 
-							const enabledProjects = await db.query.project.findMany({
+							const allRepoProjects = await db.query.project.findMany({
 								where: {
 									repositoryId: { eq: repositoryId },
-									ployConfigPath: { isNotNull: true },
 								},
 							});
-							const enabledByPath = new Set(
-								enabledProjects
-									.map((p) => p.ployConfigPath)
-									.filter((p): p is string => Boolean(p)),
-							);
+							const enabledByPath = new Set<string>();
+							for (const project of allRepoProjects) {
+								if (project.ployConfigPath) {
+									enabledByPath.add(project.ployConfigPath);
+								} else {
+									// Legacy projects predate ployConfigPath; they implicitly
+									// own the repo-root ploy.yaml. Don't surface it as new.
+									enabledByPath.add("ploy.yaml");
+								}
+							}
 
 							const existingPending =
 								await db.query.repositoryPendingProject.findMany({

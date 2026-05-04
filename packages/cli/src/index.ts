@@ -66,8 +66,9 @@ function parseDevArgs(args: string[]): {
 			if (value) {
 				options.dashboardPort = parseInt(value, 10);
 			}
-		} else if (arg === "--project") {
-			const value = args[++i];
+		} else if (arg === "--project" || arg.startsWith("--project=")) {
+			const value =
+				arg === "--project" ? args[++i] : arg.slice("--project=".length);
 			if (value) {
 				options.project = value
 					.split(",")

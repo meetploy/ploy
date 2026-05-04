@@ -783,18 +783,36 @@ projects.openapi(createProject, async (c) => {
 		});
 	}
 
-	// Find or create the repository in our system
-	// Note: repositoryId is actually the GitHub repo ID, not our internal repo ID
+	// `repositoryId` may be either our internal short id (non-numeric, used by
+	// the cloud detected-projects flow) or the GitHub numeric repo id (used by
+	// the legacy connect flow). Try the internal id first, then fall back to
+	// looking up by GitHub id.
 	let repository = await db.query.repository.findFirst({
 		where: {
-			githubId: {
-				eq: parseInt(repositoryId, 10),
+			id: {
+				eq: repositoryId,
 			},
 			userId: {
 				eq: user.id,
 			},
 		},
 	});
+
+	if (!repository) {
+		const githubIdNumeric = Number.parseInt(repositoryId, 10);
+		if (Number.isFinite(githubIdNumeric)) {
+			repository = await db.query.repository.findFirst({
+				where: {
+					githubId: {
+						eq: githubIdNumeric,
+					},
+					userId: {
+						eq: user.id,
+					},
+				},
+			});
+		}
+	}
 
 	if (!repository) {
 		// If repository doesn't exist in our system, fetch it from GitHub and create it
