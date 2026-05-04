@@ -6243,7 +6243,7 @@ export interface paths {
 								completedAt: string | null;
 								createdAt: string;
 							}[];
-							total: number;
+							hasMore: boolean;
 							limit: number;
 							offset: number;
 						};
