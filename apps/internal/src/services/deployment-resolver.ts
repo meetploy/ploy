@@ -407,6 +407,104 @@ async function resolveViaOrganizationDomain(
 	return null;
 }
 
+/**
+ * Resolve the deployment to serve for a project's "production" surface
+ * (custom domain or platform production URL).
+ *
+ * Why: custom domains and the platform production URL must only ever serve
+ * the project's default branch. Trusting `project.latestDeploymentId` alone
+ * is not enough — past bugs and the rollback endpoint have been able to point
+ * it at non-default-branch deployments. We enforce the invariant here at the
+ * read boundary: prefer `latestDeploymentId` when it points at a default-
+ * branch deployment (preserves rollback to older default-branch deployments),
+ * otherwise fall back to the latest successful default-branch deployment.
+ */
+async function resolveDefaultBranchDeploymentId(project: {
+	id: string;
+	repositoryId: string | null;
+	latestDeploymentId: string | null;
+}): Promise<string | null> {
+	if (!project.repositoryId) {
+		return project.latestDeploymentId;
+	}
+
+	const repository = await db.query.repository.findFirst({
+		where: { id: { eq: project.repositoryId } },
+	});
+
+	if (!repository) {
+		return project.latestDeploymentId;
+	}
+
+	const defaultBranch = repository.defaultBranch;
+
+	if (project.latestDeploymentId) {
+		const latestDeployment = await db.query.deployment.findFirst({
+			where: { id: { eq: project.latestDeploymentId } },
+		});
+
+		if (latestDeployment && latestDeployment.branch === defaultBranch) {
+			return latestDeployment.id;
+		}
+
+		if (latestDeployment) {
+			logger.warn(
+				"project.latestDeploymentId points at a non-default-branch deployment; falling back to latest successful default-branch deployment",
+				{
+					projectId: project.id,
+					latestDeploymentId: latestDeployment.id,
+					latestDeploymentBranch: latestDeployment.branch,
+					defaultBranch,
+				},
+			);
+		}
+	}
+
+	const fallback = await db.query.deployment.findFirst({
+		where: {
+			projectId: { eq: project.id },
+			branch: { eq: defaultBranch },
+			status: { eq: DeploymentStatus.SUCCESS },
+		},
+		orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
+	});
+
+	return fallback?.id ?? null;
+}
+
+/**
+ * Look up the verified custom domain (if any) configured for a project's
+ * default branch. Used to surface the production custom domain via env vars
+ * (PLOY_LIVE_URL / PLOY_URL) — including from feature-branch preview
+ * deployments, which need to know the production URL but never serve on it.
+ */
+async function getDefaultBranchCustomDomain(project: {
+	id: string;
+	repositoryId: string | null;
+}): Promise<{ domain: string } | null> {
+	if (!project.repositoryId) {
+		return null;
+	}
+
+	const repository = await db.query.repository.findFirst({
+		where: { id: { eq: project.repositoryId } },
+	});
+
+	if (!repository) {
+		return null;
+	}
+
+	const customDomain = await db.query.customDomain.findFirst({
+		where: {
+			projectId: { eq: project.id },
+			branch: { eq: repository.defaultBranch },
+			verified: true,
+		},
+	});
+
+	return customDomain ? { domain: customDomain.domain } : null;
+}
+
 async function resolveDeploymentTargetUncached(
 	url: string,
 ): Promise<ResolvedTarget> {
@@ -460,7 +558,8 @@ async function resolveDeploymentTargetUncached(
 			});
 		}
 
-		if (!project.latestDeploymentId) {
+		const deploymentId = await resolveDefaultBranchDeploymentId(project);
+		if (!deploymentId) {
 			throw new HTTPException(404, {
 				message: "No deployment found for this custom domain",
 			});
@@ -468,7 +567,7 @@ async function resolveDeploymentTargetUncached(
 
 		return {
 			project,
-			deploymentId: project.latestDeploymentId,
+			deploymentId,
 			customDomainId: customDomainRecord.id,
 			customDomain: customDomainRecord.domain,
 			logContext: { via: "custom domain", domain: url },
@@ -515,13 +614,7 @@ async function resolveDeploymentTargetUncached(
 			});
 		}
 
-		const branchCustomDomain = await db.query.customDomain.findFirst({
-			where: {
-				projectId: { eq: project.id },
-				branch: { eq: deployment.branch },
-				verified: true,
-			},
-		});
+		const branchCustomDomain = await getDefaultBranchCustomDomain(project);
 
 		return {
 			project,
@@ -551,13 +644,7 @@ async function resolveDeploymentTargetUncached(
 			});
 		}
 
-		const shaCustomDomain = await db.query.customDomain.findFirst({
-			where: {
-				projectId: { eq: project.id },
-				branch: { eq: deployment.branch },
-				verified: true,
-			},
-		});
+		const shaCustomDomain = await getDefaultBranchCustomDomain(project);
 
 		return {
 			project,
@@ -566,7 +653,8 @@ async function resolveDeploymentTargetUncached(
 			logContext: { via: "SHA URL" },
 		};
 	} else {
-		// exact format; production deployment - use latestDeploymentId
+		// exact format; production deployment - serve the latest default-branch
+		// deployment (preferring `latestDeploymentId` when it points at one)
 		const project = await db.query.project.findFirst({
 			where: { deploymentUrl: { eq: url } },
 		});
@@ -578,33 +666,18 @@ async function resolveDeploymentTargetUncached(
 			});
 		}
 
-		if (!project.latestDeploymentId) {
+		const deploymentId = await resolveDefaultBranchDeploymentId(project);
+		if (!deploymentId) {
 			throw new HTTPException(404, {
 				message: "No deployment found for this project",
 			});
 		}
 
-		const deployment = await db.query.deployment.findFirst({
-			where: { id: { eq: project.latestDeploymentId } },
-		});
-
-		if (!deployment) {
-			throw new HTTPException(404, {
-				message: "Deployment not found",
-			});
-		}
-
-		const prodCustomDomain = await db.query.customDomain.findFirst({
-			where: {
-				projectId: { eq: project.id },
-				branch: { eq: deployment.branch },
-				verified: true,
-			},
-		});
+		const prodCustomDomain = await getDefaultBranchCustomDomain(project);
 
 		return {
 			project,
-			deploymentId: project.latestDeploymentId,
+			deploymentId,
 			customDomain: prodCustomDomain?.domain,
 			logContext: { via: "production URL", hostname: url },
 		};

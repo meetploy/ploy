@@ -774,6 +774,24 @@ deployments.openapi(rollbackDeploymentRoute, async (c) => {
 		});
 	}
 
+	// Only default-branch deployments may serve as the project's production
+	// deployment. Allowing a feature-branch deployment to be promoted via
+	// rollback would surface it on the project's production URL and any
+	// configured custom domain — which violates the invariant enforced by the
+	// deployment resolver.
+	if (!deployment.project.repository) {
+		throw new HTTPException(400, {
+			message: "Cannot rollback projects without a connected repository",
+		});
+	}
+
+	if (deployment.branch !== deployment.project.repository.defaultBranch) {
+		throw new HTTPException(400, {
+			message:
+				"Can only rollback to deployments on the repository's default branch",
+		});
+	}
+
 	// Update project's latestDeploymentId to this deployment
 	await db
 		.update(tables.project)
