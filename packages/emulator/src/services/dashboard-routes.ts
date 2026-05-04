@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 import { getWorkflowName } from "@/config/ploy-config.js";
 
+import { triggerScheduledHandler } from "./cron-service.js";
+
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
 import type { Hono } from "hono";
@@ -17,6 +19,7 @@ export interface DashboardWorkspaceProject {
 
 export interface DashboardRoutesOptions {
 	workspace?: DashboardWorkspaceProject[];
+	workerUrl?: string;
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -146,6 +149,18 @@ export function createDashboardRoutes(
 	const dashboardDistPath = findDashboardDistPath();
 	const hasDashboard = dashboardDistPath !== null;
 	const workspace = options.workspace;
+
+	function resolveWorkerUrl(bindingName: string): string | null {
+		if (workspace) {
+			const project = workspace.find(
+				(p) => p.config.cron && bindingName in p.config.cron,
+			);
+			if (project?.workerUrl) {
+				return project.workerUrl;
+			}
+		}
+		return options.workerUrl ?? null;
+	}
 
 	// Helper to get the resource name (database ID) from a binding name
 	// The config maps binding names (e.g., "DB") to resource names (e.g., "default")
@@ -1154,6 +1169,39 @@ export function createDashboardRoutes(
 					createdAt: new Date(e.created_at * 1000).toISOString(),
 				})),
 			});
+		} catch (err) {
+			return c.json(
+				{ error: err instanceof Error ? err.message : String(err) },
+				500,
+			);
+		}
+	});
+
+	app.post("/api/cron/:binding/trigger", async (c) => {
+		const binding = c.req.param("binding");
+		const cronExpression = config.cron?.[binding];
+
+		if (!cronExpression) {
+			return c.json({ error: "Cron binding not found" }, 404);
+		}
+
+		const workerUrl = resolveWorkerUrl(binding);
+		if (!workerUrl) {
+			return c.json(
+				{ error: "Worker URL not configured; cannot trigger cron" },
+				500,
+			);
+		}
+
+		try {
+			await triggerScheduledHandler(
+				dbManager.emulatorDb,
+				binding,
+				cronExpression,
+				new Date(),
+				workerUrl,
+			);
+			return c.json({ ok: true });
 		} catch (err) {
 			return c.json(
 				{ error: err instanceof Error ? err.message : String(err) },

@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
 import { CronExecutionStatus, db, ProjectStatus } from "@meetploy/db";
+import { triggerCronBinding } from "@meetploy/tools";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -389,6 +390,89 @@ cronRoutes.openapi(getCronExecutionRoute, async (c) => {
 				bindingName: binding.bindingName,
 				cronExpression: binding.cronExpression,
 				deploymentHost: binding.deploymentHost,
+			},
+		},
+		200,
+	);
+});
+
+const triggerCronRoute = createRoute({
+	method: "post",
+	path: "/{id}/crons/{bindingId}/trigger",
+	request: {
+		params: z.object({
+			id: z.string(),
+			bindingId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						execution: cronExecutionSchema,
+					}),
+				},
+			},
+			description: "Cron execution triggered manually",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({ message: z.string() }),
+				},
+			},
+			description: "Unauthorized",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({ message: z.string() }),
+				},
+			},
+			description: "Project or binding not found",
+		},
+	},
+});
+
+cronRoutes.openapi(triggerCronRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { id, bindingId } = c.req.param();
+
+	await verifyProjectAccess(user.id, id);
+
+	const binding = await db.query.projectCronBinding.findFirst({
+		where: {
+			id: bindingId,
+			projectId: id,
+		},
+	});
+
+	if (!binding) {
+		throw new HTTPException(404, {
+			message: "Cron binding not found for this project",
+		});
+	}
+
+	const execution = await triggerCronBinding(binding);
+
+	return c.json(
+		{
+			execution: {
+				id: execution.id,
+				bindingName: execution.bindingName,
+				cronExpression: execution.cronExpression,
+				status: execution.status,
+				durationMs: execution.durationMs,
+				errorMessage: execution.errorMessage,
+				scheduledTime: execution.scheduledTime.toISOString(),
+				triggeredAt: execution.triggeredAt.toISOString(),
+				completedAt: execution.completedAt?.toISOString() ?? null,
+				createdAt: execution.createdAt.toISOString(),
 			},
 		},
 		200,

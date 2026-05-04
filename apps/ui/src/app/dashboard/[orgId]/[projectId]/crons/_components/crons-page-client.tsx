@@ -1,12 +1,16 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
+import { Play } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { CronExecutionsTable, type CronExecution } from "@/components/crons";
 import { useApi } from "@/lib/fetch-client";
 
 import {
+	Button,
 	Select,
 	SelectContent,
 	SelectItem,
@@ -44,6 +48,7 @@ const SINCE_OPTIONS = [
 
 export function CronsPageClient({ projectId, bindings }: CronsPageClientProps) {
 	const api = useApi();
+	const queryClient = useQueryClient();
 	const params = useParams();
 	const orgId = params.orgId as string;
 	const [selectedBindingId, setSelectedBindingId] = useState<string>(
@@ -59,23 +64,48 @@ export function CronsPageClient({ projectId, bindings }: CronsPageClientProps) {
 
 	const currentBinding = bindings.find((b) => b.id === selectedBindingId);
 
+	const executionsQueryParams = {
+		params: {
+			path: { id: projectId, bindingId: selectedBindingId },
+			query: {
+				limit: String(PAGE_SIZE),
+				offset: String(offset),
+				...(statusFilter !== "all" ? { status: statusFilter } : {}),
+				...(sinceFilter !== "all" ? { since: sinceFilter } : {}),
+			},
+		},
+	};
+
 	const { data: executionsData, isLoading: executionsLoading } = api.useQuery(
 		"get",
 		"/projects/{id}/crons/{bindingId}/executions",
-		{
-			params: {
-				path: { id: projectId, bindingId: selectedBindingId },
-				query: {
-					limit: String(PAGE_SIZE),
-					offset: String(offset),
-					...(statusFilter !== "all" ? { status: statusFilter } : {}),
-					...(sinceFilter !== "all" ? { since: sinceFilter } : {}),
-				},
-			},
-		},
+		executionsQueryParams,
 		{
 			enabled: !!selectedBindingId,
 			refetchInterval: 5000,
+		},
+	);
+
+	const triggerMutation = api.useMutation(
+		"post",
+		"/projects/{id}/crons/{bindingId}/trigger",
+		{
+			onSuccess: (data) => {
+				const queryKey = api.queryOptions(
+					"get",
+					"/projects/{id}/crons/{bindingId}/executions",
+					executionsQueryParams,
+				).queryKey;
+				void queryClient.invalidateQueries({ queryKey });
+				if (data.execution.status === "failed") {
+					toast.error(data.execution.errorMessage ?? "Cron execution failed");
+				} else {
+					toast.success("Cron triggered");
+				}
+			},
+			onError: (err: { message?: string }) => {
+				toast.error(err.message ?? "Failed to trigger cron");
+			},
 		},
 	);
 
@@ -103,41 +133,60 @@ export function CronsPageClient({ projectId, bindings }: CronsPageClientProps) {
 						)}
 					</div>
 
-					{bindings.length >= 1 && (
-						<div className="flex items-center gap-3">
-							<span className="text-sm dark:text-gray-400 text-gray-500">
-								Cron:
-							</span>
-							<Select
-								value={selectedBindingId}
-								onValueChange={(v) => {
-									setSelectedBindingId(v);
-									resetPage();
-								}}
-							>
-								<SelectTrigger className="w-auto min-w-[240px] dark:bg-[#1a1a1a] bg-white dark:border-white/[0.08] border-gray-200 dark:hover:bg-white/[0.02] hover:bg-black/[0.02]">
-									<div className="flex items-center gap-2">
-										<span className="text-sm font-medium dark:text-white text-gray-900">
-											{currentBinding?.bindingName || "Select cron"}
-										</span>
-										<span className="text-xs dark:text-gray-600 text-gray-400 uppercase tracking-wider font-mono">
-											{currentBinding?.cronExpression || ""}
-										</span>
-									</div>
-								</SelectTrigger>
-								<SelectContent>
-									{bindings.map((binding) => (
-										<SelectItem key={binding.id} value={binding.id}>
-											{binding.bindingName}
-											<span className="ml-2 text-xs text-muted-foreground font-mono">
-												{binding.cronExpression}
+					<div className="flex items-center gap-3">
+						{bindings.length >= 1 && (
+							<>
+								<span className="text-sm dark:text-gray-400 text-gray-500">
+									Cron:
+								</span>
+								<Select
+									value={selectedBindingId}
+									onValueChange={(v) => {
+										setSelectedBindingId(v);
+										resetPage();
+									}}
+								>
+									<SelectTrigger className="w-auto min-w-[240px] dark:bg-[#1a1a1a] bg-white dark:border-white/[0.08] border-gray-200 dark:hover:bg-white/[0.02] hover:bg-black/[0.02]">
+										<div className="flex items-center gap-2">
+											<span className="text-sm font-medium dark:text-white text-gray-900">
+												{currentBinding?.bindingName || "Select cron"}
 											</span>
-										</SelectItem>
-									))}
-								</SelectContent>
-							</Select>
-						</div>
-					)}
+											<span className="text-xs dark:text-gray-600 text-gray-400 uppercase tracking-wider font-mono">
+												{currentBinding?.cronExpression || ""}
+											</span>
+										</div>
+									</SelectTrigger>
+									<SelectContent>
+										{bindings.map((binding) => (
+											<SelectItem key={binding.id} value={binding.id}>
+												{binding.bindingName}
+												<span className="ml-2 text-xs text-muted-foreground font-mono">
+													{binding.cronExpression}
+												</span>
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</>
+						)}
+						<Button
+							size="sm"
+							disabled={!selectedBindingId || triggerMutation.isPending}
+							onClick={() => {
+								if (!selectedBindingId) {
+									return;
+								}
+								triggerMutation.mutate({
+									params: {
+										path: { id: projectId, bindingId: selectedBindingId },
+									},
+								});
+							}}
+						>
+							<Play className="w-4 h-4 mr-1" />
+							{triggerMutation.isPending ? "Running..." : "Run now"}
+						</Button>
+					</div>
 				</div>
 
 				<div className="flex items-center gap-3 flex-wrap">
