@@ -5,6 +5,7 @@ import {
 	Archive,
 	BarChart3,
 	ChevronUp,
+	Clock,
 	ComputerIcon,
 	CreditCard,
 	Database,
@@ -125,6 +126,11 @@ const PROJECT_NAVIGATION = [
 		href: "workflows",
 		label: "Workflows",
 		icon: GitBranchPlus,
+	},
+	{
+		href: "crons",
+		label: "Crons",
+		icon: Clock,
 	},
 ] as const;
 

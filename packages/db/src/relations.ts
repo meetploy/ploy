@@ -121,6 +121,14 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.project.id,
 			to: r.projectTimerBinding.projectId,
 		}),
+		cronBindings: r.many.projectCronBinding({
+			from: r.project.id,
+			to: r.projectCronBinding.projectId,
+		}),
+		cronExecutions: r.many.cronExecution({
+			from: r.project.id,
+			to: r.cronExecution.projectId,
+		}),
 		authBinding: r.one.projectAuthBinding({
 			from: r.project.id,
 			to: r.projectAuthBinding.projectId,
@@ -586,6 +594,26 @@ export const relations = defineRelations(schema, (r) => ({
 		timer: r.one.timer({
 			from: r.timerEntry.timerId,
 			to: r.timer.id,
+		}),
+	},
+	projectCronBinding: {
+		project: r.one.project({
+			from: r.projectCronBinding.projectId,
+			to: r.project.id,
+		}),
+		executions: r.many.cronExecution({
+			from: r.projectCronBinding.id,
+			to: r.cronExecution.projectCronBindingId,
+		}),
+	},
+	cronExecution: {
+		binding: r.one.projectCronBinding({
+			from: r.cronExecution.projectCronBindingId,
+			to: r.projectCronBinding.id,
+		}),
+		project: r.one.project({
+			from: r.cronExecution.projectId,
+			to: r.project.id,
 		}),
 	},
 }));

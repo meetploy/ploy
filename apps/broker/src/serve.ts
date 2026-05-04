@@ -3,6 +3,7 @@ import { Hono } from "hono";
 
 import { logger } from "@meetploy/logger";
 
+import { startCronPolling } from "./cron-polling.js";
 import { startTimerPolling } from "./timer-polling.js";
 import { startQueuePolling } from "./queue-polling.js";
 import { timerRoutes } from "./routes/timer.js";
@@ -29,6 +30,7 @@ app.route("/timer", timerRoutes);
 // Start background polling and capture cleanup functions
 const cleanupWorkflowPolling = startWorkflowPolling();
 const cleanupQueuePolling = startQueuePolling();
+const cleanupCronPolling = startCronPolling();
 startTimerPolling();
 
 const port = Number(process.env.PORT) || 4005;
@@ -50,6 +52,7 @@ async function gracefulShutdown(signal: string) {
 	await Promise.all([
 		cleanupWorkflowPolling(),
 		cleanupQueuePolling(),
+		cleanupCronPolling(),
 	]);
 
 	logger.info("Graceful shutdown complete");
