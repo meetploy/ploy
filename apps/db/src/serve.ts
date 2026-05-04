@@ -541,7 +541,9 @@ app.post("/", async (c) => {
 		}
 		return c.json(
 			{
+				results: [],
 				success: false,
+				meta: { duration: 0, rows_read: 0, rows_written: 0 },
 				error: error instanceof Error ? error.message : String(error),
 			},
 			500,

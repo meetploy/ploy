@@ -126,7 +126,7 @@ function inferColumnType(
 }
 
 export function SqlResultsTable({
-	results,
+	results: rawResults,
 	meta,
 	columns: providedColumns,
 	error,
@@ -136,6 +136,7 @@ export function SqlResultsTable({
 	onExportJson,
 	serverPagination,
 }: SqlResultsTableProps) {
+	const results = rawResults ?? [];
 	const [searchQuery, setSearchQuery] = useState("");
 	const [sortConfig, setSortConfig] = useState<SortConfig>(null);
 	const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
