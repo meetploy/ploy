@@ -1,5 +1,5 @@
 {
-  "id": "bf9fe0ee-33e2-4a79-b4b5-26026d1b8588",
+  "id": "aaa63c86-c9f7-4ce6-89c9-817e81e7162e",
   "prevId": "a4cbb105-ebaf-4f49-af87-92579cb092d8",
   "version": "7",
   "dialect": "postgresql",
@@ -6429,6 +6429,27 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "repo_pending_project_repo_config_unq": {
+          "name": "repo_pending_project_repo_config_unq",
+          "columns": [
+            {
+              "expression": "repository_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "ploy_config_path",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
           "concurrently": false,
           "method": "btree",
           "with": {}
