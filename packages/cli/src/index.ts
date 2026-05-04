@@ -33,6 +33,7 @@ function parseDevArgs(args: string[]): {
 	watch: boolean;
 	verbose: boolean;
 	dashboardPort?: number;
+	project?: string[];
 } {
 	const options = {
 		port: undefined as number | undefined,
@@ -41,6 +42,7 @@ function parseDevArgs(args: string[]): {
 		watch: true,
 		verbose: false,
 		dashboardPort: undefined as number | undefined,
+		project: undefined as string[] | undefined,
 	};
 
 	for (let i = 0; i < args.length; i++) {
@@ -63,6 +65,14 @@ function parseDevArgs(args: string[]): {
 			const value = args[++i];
 			if (value) {
 				options.dashboardPort = parseInt(value, 10);
+			}
+		} else if (arg === "--project") {
+			const value = args[++i];
+			if (value) {
+				options.project = value
+					.split(",")
+					.map((s) => s.trim())
+					.filter(Boolean);
 			}
 		}
 	}
@@ -571,7 +581,25 @@ function hasAgentSDKInConfig(projectDir: string, configPath?: string): boolean {
 async function main(): Promise<void> {
 	if (command === "dev") {
 		const options = parseDevArgs(args.slice(1));
-		const projectDir = process.cwd();
+		const cwd = process.cwd();
+
+		const { findPloyRoot } = await import("@meetploy/tools/cli");
+		const ploy = findPloyRoot(cwd);
+
+		if (ploy.kind === "workspace") {
+			const { startWorkspaceDev } = await import("./workspace-dev.js");
+			await startWorkspaceDev({
+				workspaceRoot: ploy.root,
+				host: options.host,
+				dashboardPort: options.dashboardPort,
+				verbose: options.verbose,
+				watch: options.watch,
+				only: options.project,
+			});
+			return;
+		}
+
+		const projectDir = cwd;
 
 		// Warn if @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml
 		if (hasAgentSDKInPackageJson(projectDir)) {

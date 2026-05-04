@@ -68,6 +68,7 @@ const projectSchema = z.object({
 	ai: z.boolean(),
 	logLevel: z.enum(["trace", "debug", "info", "warn", "error"]).nullable(),
 	ployYamlEnv: z.record(z.string(), z.string()).nullable(),
+	ployConfigPath: z.string().nullable(),
 });
 
 const createProjectSchema = z.object({
@@ -77,6 +78,13 @@ const createProjectSchema = z.object({
 	description: z.string().optional(),
 	visibility: z.enum(["public", "private"]).optional(),
 	kind: z.enum(["static", "dynamic"]).optional(),
+	/**
+	 * Repo-relative POSIX path of the project's ploy.yaml (e.g.,
+	 * "apps/api/ploy.yaml"). Set when the user picks a specific ploy.yaml
+	 * from the multi-project detection UI; null/omitted falls back to the
+	 * repo-root + base settings.
+	 */
+	ployConfigPath: z.string().optional(),
 });
 
 const updateProjectSchema = z.object({
@@ -748,6 +756,7 @@ projects.openapi(createProject, async (c) => {
 		description,
 		visibility = "public",
 		kind = "static",
+		ployConfigPath,
 	} = body;
 	let name = bodyName;
 
@@ -923,8 +932,20 @@ projects.openapi(createProject, async (c) => {
 			visibility: visibility as ProjectVisibility,
 			kind: kind as ProjectKind,
 			deploymentUrl,
+			ployConfigPath: ployConfigPath ?? null,
 		})
 		.returning();
+
+	if (ployConfigPath) {
+		await db
+			.delete(tables.repositoryPendingProject)
+			.where(
+				and(
+					eq(tables.repositoryPendingProject.repositoryId, repository.id),
+					eq(tables.repositoryPendingProject.ployConfigPath, ployConfigPath),
+				),
+			);
+	}
 
 	// Trigger initial deployment
 	try {

@@ -127,13 +127,19 @@ export interface WranglerConfig {
 	[key: string]: unknown;
 }
 
+export interface PloyDevOptions {
+	port?: number;
+	host?: string;
+}
+
 export interface PloyConfig {
 	kind?: PloyConfigKind;
+	name?: string;
 	build?: string;
 	out?: string;
 	main?: string;
 	base?: string;
-	monorepo?: boolean;
+	dev?: PloyDevOptions;
 	ai?: boolean;
 	agentSDK?: boolean;
 	log_level?: PloyLogLevel;
@@ -693,8 +699,49 @@ export function validatePloyConfig(
 		throw new Error(`'agentSDK' in ${configFile} must be a boolean`);
 	}
 
-	if (config.monorepo !== undefined && typeof config.monorepo !== "boolean") {
-		throw new Error(`'monorepo' in ${configFile} must be a boolean`);
+	if ("monorepo" in (config as Record<string, unknown>)) {
+		throw new Error(
+			`'monorepo' in ${configFile} is no longer supported. ` +
+				`Ploy auto-detects monorepos from the presence of multiple ploy.yaml files. ` +
+				`Remove this field. See https://docs.meetploy.com/configuration#monorepos.`,
+		);
+	}
+
+	if (config.name !== undefined) {
+		if (typeof config.name !== "string") {
+			throw new Error(`'name' in ${configFile} must be a string`);
+		}
+		if (!/^[a-z0-9][a-z0-9-]*$/.test(config.name)) {
+			throw new Error(
+				`Invalid project name '${config.name}' in ${configFile}. ` +
+					`Project names must contain only lowercase letters, digits, and hyphens (e.g., 'api', 'web-app').`,
+			);
+		}
+	}
+
+	if (config.dev !== undefined) {
+		if (
+			typeof config.dev !== "object" ||
+			config.dev === null ||
+			Array.isArray(config.dev)
+		) {
+			throw new Error(`'dev' in ${configFile} must be an object`);
+		}
+		if (config.dev.port !== undefined) {
+			if (
+				typeof config.dev.port !== "number" ||
+				!Number.isInteger(config.dev.port) ||
+				config.dev.port < 1 ||
+				config.dev.port > 65535
+			) {
+				throw new Error(
+					`'dev.port' in ${configFile} must be an integer between 1 and 65535`,
+				);
+			}
+		}
+		if (config.dev.host !== undefined && typeof config.dev.host !== "string") {
+			throw new Error(`'dev.host' in ${configFile} must be a string`);
+		}
 	}
 
 	// Validate log_level

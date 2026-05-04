@@ -785,8 +785,9 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 			// Apply base directory from ploy.yaml (affects working directory)
 			if (ployConfig.base) {
 				effectiveWorkingDir = join(projectDir, ployConfig.base);
-				// For monorepo, installDir stays at projectDir, otherwise use workingDir
-				effectiveInstallDir = ployConfig.monorepo
+				// In a monorepo (detected from workspace indicators), the install
+				// runs at the repo root so workspace dependencies resolve.
+				effectiveInstallDir = monorepoInfo.isMonorepo
 					? projectDir
 					: effectiveWorkingDir;
 				effectiveBuildCommandDir =
@@ -796,6 +797,7 @@ For more information, see: https://docs.meetploy.com/configuration#monorepo`;
 				logger.info("Using base directory from ploy.yaml", {
 					base: ployConfig.base,
 					workingDir: effectiveWorkingDir,
+					monorepo: monorepoInfo.isMonorepo,
 				});
 			}
 		}

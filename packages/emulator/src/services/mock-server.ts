@@ -34,10 +34,63 @@ export interface MockServer {
 
 export const DEFAULT_MOCK_SERVER_PORT = 4003;
 
+export interface MockServerProject {
+	name: string;
+	dir: string;
+	config: PloyConfig;
+	workerUrl?: string;
+}
+
 export interface MockServerOptions {
 	workerUrl?: string;
 	port?: number;
 	dashboardEnabled?: boolean;
+	/**
+	 * Workspace projects served by this mock server. When provided, the
+	 * server enables handler groups based on the union of all project
+	 * configs and the dashboard exposes a per-project view.
+	 */
+	workspace?: MockServerProject[];
+	/**
+	 * Override the data directory used for resource-level storage (e.g., fs
+	 * files). Defaults to `<cwd>/.ploy`.
+	 */
+	dataDir?: string;
+}
+
+function unionConfigs(projects: MockServerProject[]): PloyConfig {
+	const merged: PloyConfig = {};
+	for (const project of projects) {
+		const c = project.config;
+		if (c.db) {
+			merged.db = { ...(merged.db ?? {}), ...c.db };
+		}
+		if (c.queue) {
+			merged.queue = { ...(merged.queue ?? {}), ...c.queue };
+		}
+		if (c.state) {
+			merged.state = { ...(merged.state ?? {}), ...c.state };
+		}
+		if (c.fs) {
+			merged.fs = { ...(merged.fs ?? {}), ...c.fs };
+		}
+		if (c.workflow) {
+			merged.workflow = {
+				...(merged.workflow ?? {}),
+				...c.workflow,
+			};
+		}
+		if (c.cron) {
+			merged.cron = { ...(merged.cron ?? {}), ...c.cron };
+		}
+		if (c.timer) {
+			merged.timer = { ...(merged.timer ?? {}), ...c.timer };
+		}
+		if (c.auth && !merged.auth) {
+			merged.auth = c.auth;
+		}
+	}
+	return merged;
 }
 
 export async function startMockServer(
@@ -45,14 +98,16 @@ export async function startMockServer(
 	config: PloyConfig,
 	options: MockServerOptions = {},
 ): Promise<MockServer> {
+	const workspace = options.workspace;
+	const effectiveConfig = workspace ? unionConfigs(workspace) : config;
 	const app = new Hono();
 
-	if (config.db) {
+	if (effectiveConfig.db) {
 		const dbHandler = createDbHandler(dbManager.getDatabase);
 		app.post("/db", dbHandler);
 	}
 
-	if (config.queue) {
+	if (effectiveConfig.queue) {
 		const queueHandlers = createQueueHandlers(dbManager.emulatorDb);
 		app.post("/queue/send", queueHandlers.sendHandler);
 		app.post("/queue/batch-send", queueHandlers.batchSendHandler);
@@ -63,7 +118,7 @@ export async function startMockServer(
 
 	let stalledRecoveryInterval: NodeJS.Timeout | undefined;
 	let timeoutEnforcementInterval: NodeJS.Timeout | undefined;
-	if (config.workflow) {
+	if (effectiveConfig.workflow) {
 		const workflowHandlers = createWorkflowHandlers(
 			dbManager.emulatorDb,
 			options.workerUrl,
@@ -81,7 +136,7 @@ export async function startMockServer(
 		// Build per-workflow user-configurable timeouts from config
 		const perWorkflow: Record<string, number> = {};
 		const perWorkflowStep: Record<string, number> = {};
-		for (const [, value] of Object.entries(config.workflow)) {
+		for (const [, value] of Object.entries(effectiveConfig.workflow)) {
 			const workflowName = getWorkflowName(value);
 			const timeout = getWorkflowTimeout(value);
 			const stepTimeout = getWorkflowStepTimeout(value);
@@ -116,7 +171,7 @@ export async function startMockServer(
 		}
 	}
 
-	if (config.state) {
+	if (effectiveConfig.state) {
 		const stateHandlers = createStateHandlers(dbManager.emulatorDb);
 		app.post("/state/get", stateHandlers.getHandler);
 		app.post("/state/set", stateHandlers.setHandler);
@@ -126,8 +181,8 @@ export async function startMockServer(
 		app.post("/state/get-with-metadata", stateHandlers.getWithMetadataHandler);
 	}
 
-	if (config.fs) {
-		const dataDir = getDataDir(process.cwd());
+	if (effectiveConfig.fs) {
+		const dataDir = options.dataDir ?? getDataDir(process.cwd());
 		const fsHandlers = createFsHandlers(dbManager.emulatorDb, dataDir);
 		app.post("/fs/put", fsHandlers.putHandler);
 		app.post("/fs/get", fsHandlers.getHandler);
@@ -135,14 +190,14 @@ export async function startMockServer(
 		app.post("/fs/list", fsHandlers.listHandler);
 	}
 
-	if (config.timer) {
+	if (effectiveConfig.timer) {
 		const timerHandlers = createTimerHandlers(dbManager.emulatorDb);
 		app.post("/timer/set", timerHandlers.setHandler);
 		app.post("/timer/get", timerHandlers.getHandler);
 		app.post("/timer/delete", timerHandlers.deleteHandler);
 	}
 
-	if (config.auth) {
+	if (effectiveConfig.auth) {
 		const authHandlers = createAuthHandlers(dbManager.emulatorDb);
 		app.post("/auth/signup", authHandlers.signupHandler);
 		app.post("/auth/signin", authHandlers.signinHandler);
@@ -154,7 +209,7 @@ export async function startMockServer(
 
 	// Add dashboard routes (API + static files)
 	if (options.dashboardEnabled !== false) {
-		createDashboardRoutes(app, dbManager, config);
+		createDashboardRoutes(app, dbManager, effectiveConfig, { workspace });
 	}
 
 	const serverPort = options.port ?? DEFAULT_MOCK_SERVER_PORT;
