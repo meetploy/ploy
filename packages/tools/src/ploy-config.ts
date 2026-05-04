@@ -432,9 +432,8 @@ function validateBindings(
 }
 
 // Basic cron expression regex: 5 fields (minute hour day-of-month month day-of-week).
-// Supports numbers, wildcards (*), ranges (1-5), steps (star/5), and lists (1,3,5).
-const CRON_EXPRESSION_REGEX =
-	/^(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)\s+(\*|[0-9,\-/]+)$/;
+// Supports numbers, wildcards (*), ranges (1-5), steps (*/5, 1-30/5), and lists (1,3,5).
+const CRON_EXPRESSION_REGEX = /^([*0-9,\-/]+)(\s+[*0-9,\-/]+){4}$/;
 
 /**
  * Validates cron bindings in the config.
