@@ -228,56 +228,11 @@ out: .next
 
 ---
 
-### `monorepo`
+### Monorepos
 
-**Type:** `boolean`
-**Required:** No
-**Default:** `false`
+Ploy detects monorepos automatically — there is no `monorepo` field. A repository is treated as a monorepo when it contains workspace indicators (`pnpm-workspace.yaml`, `package.json` with `workspaces`, `turbo.json`, etc.) **or** when more than one `ploy.yaml` is present in the repository.
 
-Enables monorepo mode. When enabled, Ploy will:
-
-- Look for `package.json` in the repository root
-- Install dependencies from the root
-- Execute build commands from the base directory
-
-```yaml
-monorepo: true
-base: apps/web
-```
-
-**Typical monorepo configuration:**
-
-```yaml
-kind: static
-monorepo: true
-base: apps/frontend
-build: npm run build
-out: dist
-```
-
-**How it works:**
-
-1. Ploy installs dependencies from the **repository root** (where the main `package.json` is)
-2. Changes directory to the `base` path
-3. Runs the `build` command from the base directory
-4. Looks for output in `{base}/{out}`
-
-<Callout type="info">
-	**When to use `monorepo: true`:** - You have a monorepo with shared packages -
-	Your root `package.json` contains workspace configuration - Dependencies are
-	managed at the repository root
-</Callout>
-
----
-
-### Per-App Configuration in Monorepos
-
-In a monorepo, you can place `ploy.yaml` directly in each app's subdirectory (the base directory) instead of — or in addition to — the repository root. During builds, Ploy automatically discovers and uses the `ploy.yaml` closest to your app:
-
-1. If a `ploy.yaml` exists in the **base directory** (e.g., `apps/web/ploy.yaml`), it is used
-2. Otherwise, Ploy falls back to the **root** `ploy.yaml`
-
-This lets each app in a monorepo define its own build configuration independently:
+When a monorepo is detected and a project has a `base` field, Ploy installs dependencies from the repository root (so workspace dependencies resolve) and runs the build command from `base`.
 
 ```
 my-monorepo/
@@ -296,7 +251,6 @@ my-monorepo/
 ```yaml
 kind: nextjs
 base: apps/web
-monorepo: true
 build: pnpm build --filter web
 ```
 
@@ -305,15 +259,24 @@ build: pnpm build --filter web
 ```yaml
 kind: nextjs
 base: apps/docs
-monorepo: true
 build: pnpm build --filter docs
 ```
 
 <Callout type="info">
-	The per-app `ploy.yaml` is a complete, self-contained configuration — it is
-	not merged with the root `ploy.yaml`. Make sure to include all required fields
-	in each app's config file.
+	Each app's `ploy.yaml` is a complete, self-contained configuration — it is not
+	merged with any root config. Include all required fields in each file.
 </Callout>
+
+To exclude directories that happen to contain a `ploy.yaml` (e.g., `examples/`, `templates/`, fixtures) from monorepo detection, add a `ploy-workspace.yaml` at the repository root:
+
+```yaml
+# ploy-workspace.yaml
+exclude:
+  - examples/**
+  - templates/**
+```
+
+`node_modules/` is always excluded.
 
 ---
 
@@ -383,7 +346,6 @@ my-app/
 
 ```yaml
 kind: nextjs
-monorepo: true
 base: apps/web
 build: npm run build
 out: .next
@@ -489,9 +451,8 @@ build: npm run build
 
 1. **Commit `ploy.yaml` to version control** - Keep configuration in sync with code
 2. **Use `kind: static` for most frameworks** - Only use `nextjs` for Next.js apps requiring SSR
-3. **Set `monorepo: true` for monorepos** - Ensures proper dependency installation
-4. **Use relative paths** - Never use absolute paths or `..` for security
-5. **Match your framework's output directory** - Check your framework's documentation for the correct `out` path
+3. **Use relative paths** - Never use absolute paths or `..` for security
+4. **Match your framework's output directory** - Check your framework's documentation for the correct `out` path
 
 ---
 
@@ -505,10 +466,10 @@ build: npm run build
 
 ### My monorepo isn't building correctly
 
-1. Ensure `monorepo: true` is set in `ploy.yaml`
-2. Verify your root `package.json` has workspace configuration
-3. Check that the `base` path points to the correct app directory
-4. Ensure build commands are run from the base directory
+1. Verify your root `package.json` has workspace configuration (or a `pnpm-workspace.yaml` exists)
+2. Check that the `base` path points to the correct app directory
+3. Ensure build commands are run from the base directory
+4. To exclude unrelated `ploy.yaml` files (e.g., in `examples/`), add a `ploy-workspace.yaml` with an `exclude:` list at the repo root
 
 ### Configuration changes aren't taking effect
 

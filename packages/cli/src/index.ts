@@ -33,6 +33,7 @@ function parseDevArgs(args: string[]): {
 	watch: boolean;
 	verbose: boolean;
 	dashboardPort?: number;
+	project?: string[];
 } {
 	const options = {
 		port: undefined as number | undefined,
@@ -41,6 +42,7 @@ function parseDevArgs(args: string[]): {
 		watch: true,
 		verbose: false,
 		dashboardPort: undefined as number | undefined,
+		project: undefined as string[] | undefined,
 	};
 
 	for (let i = 0; i < args.length; i++) {
@@ -63,6 +65,15 @@ function parseDevArgs(args: string[]): {
 			const value = args[++i];
 			if (value) {
 				options.dashboardPort = parseInt(value, 10);
+			}
+		} else if (arg === "--project" || arg.startsWith("--project=")) {
+			const value =
+				arg === "--project" ? args[++i] : arg.slice("--project=".length);
+			if (value) {
+				options.project = value
+					.split(",")
+					.map((s) => s.trim())
+					.filter(Boolean);
 			}
 		}
 	}
@@ -571,7 +582,32 @@ function hasAgentSDKInConfig(projectDir: string, configPath?: string): boolean {
 async function main(): Promise<void> {
 	if (command === "dev") {
 		const options = parseDevArgs(args.slice(1));
-		const projectDir = process.cwd();
+		const cwd = process.cwd();
+
+		const { findPloyRoot } = await import("@meetploy/tools/cli");
+		const ploy = findPloyRoot(cwd);
+
+		if (ploy.kind === "workspace") {
+			const { startWorkspaceDev } = await import("./workspace-dev.js");
+			await startWorkspaceDev({
+				workspaceRoot: ploy.root,
+				host: options.host,
+				dashboardPort: options.dashboardPort,
+				verbose: options.verbose,
+				watch: options.watch,
+				only: options.project,
+			});
+			return;
+		}
+
+		// When findPloyRoot resolved a project at an ancestor (e.g., the user
+		// ran `ploy dev` from a subdirectory), anchor everything to that
+		// ancestor so the config, .ploy/ data dir, and bundler resolve
+		// against the actual project root.
+		const projectDir = ploy.kind === "project" ? ploy.root : cwd;
+		if (projectDir !== cwd) {
+			process.chdir(projectDir);
+		}
 
 		// Warn if @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml
 		if (hasAgentSDKInPackageJson(projectDir)) {
@@ -612,11 +648,22 @@ async function main(): Promise<void> {
 			return;
 		}
 
-		// Run the standard emulator for worker projects
+		// Run the standard emulator for worker projects.
+		// Per-project `dev: { port, host }` in ploy.yaml provides defaults
+		// when CLI flags aren't supplied.
+		const { readPloyConfig } = await import("@meetploy/tools/cli");
+		let perProjectDev: { port?: number; host?: string } | undefined;
+		try {
+			const cfg = await readPloyConfig(projectDir, options.config);
+			perProjectDev = cfg?.dev;
+		} catch {
+			// readPloyConfig already logs/handles errors at call sites; the
+			// emulator will surface a real error itself.
+		}
 		const { startEmulator } = await import("@meetploy/emulator");
 		await startEmulator({
-			port: options.port,
-			host: options.host,
+			port: options.port ?? perProjectDev?.port,
+			host: options.host ?? perProjectDev?.host,
 			configPath: options.config,
 			watch: options.watch,
 			verbose: options.verbose,

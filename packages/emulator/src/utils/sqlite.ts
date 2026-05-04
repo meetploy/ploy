@@ -6,6 +6,12 @@ import { openDatabase, type SqliteDatabase } from "./sqlite-db.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
 
+export interface WorkspaceProject {
+	name: string;
+	dir: string;
+	config: PloyConfig;
+}
+
 const PLOY_DB_MIGRATIONS_TABLE = "ploy_internal_db_migrations";
 
 const EMULATOR_SCHEMA = `
@@ -193,8 +199,11 @@ interface MigrationTarget {
 	files: string[];
 }
 
-export function initializeDatabases(projectDir: string): DatabaseManager {
-	const dataDir = ensureDataDir(projectDir);
+export function initializeDatabases(
+	projectDir: string,
+	workspaceRoot?: string,
+): DatabaseManager {
+	const dataDir = ensureDataDir(projectDir, workspaceRoot);
 	const databases = new Map<string, SqliteDatabase>();
 
 	const emulatorDb = openDatabase(join(dataDir, "emulator.db"));
@@ -227,6 +236,46 @@ export function initializeDatabases(projectDir: string): DatabaseManager {
 	};
 }
 
+/**
+ * Applies migrations across an entire workspace. Throws when two projects
+ * own non-empty migrations targeting the same resource (database name) so
+ * that a single project owns each shared resource's schema.
+ */
+export function applyWorkspaceMigrations(
+	projects: WorkspaceProject[],
+	dbManager: DatabaseManager,
+): void {
+	const ownerByDatabase = new Map<string, WorkspaceProject>();
+
+	const allTargets: Array<{
+		owner: WorkspaceProject;
+		target: MigrationTarget;
+	}> = [];
+
+	for (const project of projects) {
+		const targets = resolveMigrationTargets(project.dir, project.config);
+		for (const target of targets) {
+			if (target.files.length === 0) {
+				continue;
+			}
+			const existing = ownerByDatabase.get(target.databaseName);
+			if (existing) {
+				throw new Error(
+					`Migrations conflict: both '${existing.name}' (${existing.dir}) and '${project.name}' (${project.dir}) ` +
+						`define migrations for resource '${target.databaseName}' (binding '${target.bindingName}'). ` +
+						`Only one project may own migrations for a shared resource.`,
+				);
+			}
+			ownerByDatabase.set(target.databaseName, project);
+			allTargets.push({ owner: project, target });
+		}
+	}
+
+	for (const { target } of allTargets) {
+		applyMigrationTarget(target, dbManager);
+	}
+}
+
 export function applyProjectDbMigrations(
 	projectDir: string,
 	config: PloyConfig,
@@ -235,50 +284,54 @@ export function applyProjectDbMigrations(
 	const targets = resolveMigrationTargets(projectDir, config);
 
 	for (const target of targets) {
-		const db = dbManager.getDatabase(target.databaseName);
-		db.exec(`
+		applyMigrationTarget(target, dbManager);
+	}
+}
+
+function applyMigrationTarget(
+	target: MigrationTarget,
+	dbManager: DatabaseManager,
+): void {
+	const db = dbManager.getDatabase(target.databaseName);
+	db.exec(`
 CREATE TABLE IF NOT EXISTS ${PLOY_DB_MIGRATIONS_TABLE} (
   filename TEXT PRIMARY KEY,
   executed_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 `);
 
-		const appliedRows = db
-			.prepare(
-				`SELECT filename FROM ${PLOY_DB_MIGRATIONS_TABLE} ORDER BY filename ASC`,
-			)
-			.all() as Array<{ filename: string }>;
-		const appliedFilenames = new Set(
-			appliedRows.map((row) => String(row.filename)),
-		);
+	const appliedRows = db
+		.prepare(
+			`SELECT filename FROM ${PLOY_DB_MIGRATIONS_TABLE} ORDER BY filename ASC`,
+		)
+		.all() as Array<{ filename: string }>;
+	const appliedFilenames = new Set(
+		appliedRows.map((row) => String(row.filename)),
+	);
 
-		for (const filename of target.files) {
-			if (appliedFilenames.has(filename)) {
-				continue;
-			}
+	for (const filename of target.files) {
+		if (appliedFilenames.has(filename)) {
+			continue;
+		}
 
-			const rawSql = readFileSync(
-				join(target.migrationsDir, filename),
-				"utf-8",
-			);
-			const sql = rawSql.trim();
-			if (sql.length === 0) {
-				continue;
-			}
+		const rawSql = readFileSync(join(target.migrationsDir, filename), "utf-8");
+		const sql = rawSql.trim();
+		if (sql.length === 0) {
+			continue;
+		}
 
-			const migrationSql = sql.endsWith(";") ? sql : `${sql};`;
-			const escapedFilename = escapeSqlString(filename);
+		const migrationSql = sql.endsWith(";") ? sql : `${sql};`;
+		const escapedFilename = escapeSqlString(filename);
 
-			db.transaction(() => {
-				db.exec(migrationSql);
-				db.exec(`
+		db.transaction(() => {
+			db.exec(migrationSql);
+			db.exec(`
 INSERT INTO ${PLOY_DB_MIGRATIONS_TABLE} (filename)
 VALUES ('${escapedFilename}');
 `);
-			})();
+		})();
 
-			appliedFilenames.add(filename);
-		}
+		appliedFilenames.add(filename);
 	}
 }
 

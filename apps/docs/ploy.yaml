@@ -1,6 +1,5 @@
 kind: nextjs
 base: apps/docs
-monorepo: true
 build: pnpm build --filter docs
 env:
   GOOGLE_CLOUD_PROJECT: $GOOGLE_CLOUD_PROJECT

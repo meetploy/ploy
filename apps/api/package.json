@@ -47,6 +47,7 @@
 		"posthog-node": "5.8.2",
 		"stripe": "18.1.1",
 		"unique-names-generator": "4.7.1",
+		"yaml": "2.8.1",
 		"zod": "4.3.5",
 		"zod-openapi": "^5.4.6"
 	},
