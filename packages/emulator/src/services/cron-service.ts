@@ -2,135 +2,17 @@ import { randomUUID } from "node:crypto";
 
 import * as logger from "@/utils/logger.js";
 
+import {
+	cronMatchesDate,
+	parseCronExpression,
+	type CronField,
+} from "@meetploy/shared";
+
 import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 
 export interface CronScheduler {
 	start: () => void;
 	stop: () => void;
-}
-
-interface CronField {
-	values: Set<number>;
-}
-
-// Parse a single cron field into a set of matching values.
-// Supports: *, specific numbers, ranges (1-5), steps (star/5, 1-10/2), and lists (1,3,5).
-function parseCronField(field: string, min: number, max: number): CronField {
-	const values = new Set<number>();
-
-	for (const part of field.split(",")) {
-		const trimmed = part.trim();
-
-		if (trimmed === "*") {
-			for (let i = min; i <= max; i++) {
-				values.add(i);
-			}
-			continue;
-		}
-
-		// Handle step values: */5 or 1-10/2
-		const stepMatch = trimmed.match(/^(.+)\/(\d+)$/);
-		if (stepMatch) {
-			const step = parseInt(stepMatch[2], 10);
-			const base = stepMatch[1];
-
-			let start = min;
-			let end = max;
-
-			if (base !== "*") {
-				const rangeMatch = base.match(/^(\d+)-(\d+)$/);
-				if (rangeMatch) {
-					start = parseInt(rangeMatch[1], 10);
-					end = parseInt(rangeMatch[2], 10);
-				} else {
-					start = parseInt(base, 10);
-				}
-			}
-
-			if (start < min || start > max || end < min || end > max) {
-				throw new Error(
-					`Cron field range ${start}-${end} is out of bounds (${min}-${max})`,
-				);
-			}
-
-			for (let i = start; i <= end; i += step) {
-				values.add(i);
-			}
-			continue;
-		}
-
-		// Handle ranges: 1-5
-		const rangeMatch = trimmed.match(/^(\d+)-(\d+)$/);
-		if (rangeMatch) {
-			const start = parseInt(rangeMatch[1], 10);
-			const end = parseInt(rangeMatch[2], 10);
-			if (start < min || start > max || end < min || end > max) {
-				throw new Error(
-					`Cron field range ${start}-${end} is out of bounds (${min}-${max})`,
-				);
-			}
-			for (let i = start; i <= end; i++) {
-				values.add(i);
-			}
-			continue;
-		}
-
-		// Handle single values
-		const num = parseInt(trimmed, 10);
-		if (isNaN(num)) {
-			throw new Error(
-				`Invalid cron field value: '${trimmed}' (expected number, range, step, or wildcard)`,
-			);
-		}
-		if (num < min || num > max) {
-			throw new Error(
-				`Cron field value ${num} is out of range (${min}-${max})`,
-			);
-		}
-		values.add(num);
-	}
-
-	return { values };
-}
-
-/**
- * Parse a cron expression (5 fields) into an array of CronField objects.
- * Fields: minute hour day-of-month month day-of-week
- */
-function parseCronExpression(expression: string): CronField[] {
-	const parts = expression.trim().split(/\s+/);
-	if (parts.length !== 5) {
-		throw new Error(
-			`Invalid cron expression: ${expression} (expected 5 fields)`,
-		);
-	}
-
-	return [
-		parseCronField(parts[0], 0, 59), // minute
-		parseCronField(parts[1], 0, 23), // hour
-		parseCronField(parts[2], 1, 31), // day of month
-		parseCronField(parts[3], 1, 12), // month
-		parseCronField(parts[4], 0, 6), // day of week (0=Sunday)
-	];
-}
-
-/**
- * Check if a cron expression matches the given date.
- */
-function cronMatchesDate(fields: CronField[], date: Date): boolean {
-	const minute = date.getMinutes();
-	const hour = date.getHours();
-	const dayOfMonth = date.getDate();
-	const month = date.getMonth() + 1; // JS months are 0-indexed
-	const dayOfWeek = date.getDay(); // 0=Sunday
-
-	return (
-		fields[0].values.has(minute) &&
-		fields[1].values.has(hour) &&
-		fields[2].values.has(dayOfMonth) &&
-		fields[3].values.has(month) &&
-		fields[4].values.has(dayOfWeek)
-	);
 }
 
 /**

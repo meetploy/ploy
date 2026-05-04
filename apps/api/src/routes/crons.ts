@@ -151,7 +151,7 @@ const listCronExecutionsRoute = createRoute({
 					schema: z.object({
 						binding: cronBindingSchema,
 						executions: z.array(cronExecutionSchema),
-						total: z.number(),
+						hasMore: z.boolean(),
 						limit: z.number(),
 						offset: z.number(),
 					}),
@@ -192,8 +192,12 @@ cronRoutes.openapi(listCronExecutionsRoute, async (c) => {
 		since,
 	} = c.req.valid("query");
 
-	const limit = Math.min(Math.max(1, parseInt(limitStr ?? "50", 10)), 100);
-	const offset = Math.max(0, parseInt(offsetStr ?? "0", 10));
+	const parsedLimit = parseInt(limitStr ?? "", 10);
+	const parsedOffset = parseInt(offsetStr ?? "", 10);
+	const limit = Number.isFinite(parsedLimit)
+		? Math.min(Math.max(1, parsedLimit), 100)
+		: 50;
+	const offset = Number.isFinite(parsedOffset) ? Math.max(0, parsedOffset) : 0;
 
 	let sinceDate: Date | null = null;
 	if (since) {
@@ -249,16 +253,17 @@ cronRoutes.openapi(listCronExecutionsRoute, async (c) => {
 		whereClause.triggeredAt = { gte: sinceDate };
 	}
 
-	const executions = await db.query.cronExecution.findMany({
+	// Fetch one extra row to determine `hasMore` without a separate COUNT(*)
+	// query — keeps the indexed range scan cheap on large tables.
+	const rows = await db.query.cronExecution.findMany({
 		where: whereClause,
-		limit,
+		limit: limit + 1,
 		offset,
 		orderBy: (e, { desc }) => [desc(e.triggeredAt)],
 	});
 
-	const allExecutions = await db.query.cronExecution.findMany({
-		where: whereClause,
-	});
+	const hasMore = rows.length > limit;
+	const executions = hasMore ? rows.slice(0, limit) : rows;
 
 	return c.json(
 		{
@@ -280,7 +285,7 @@ cronRoutes.openapi(listCronExecutionsRoute, async (c) => {
 				completedAt: e.completedAt?.toISOString() ?? null,
 				createdAt: e.createdAt.toISOString(),
 			})),
-			total: allExecutions.length,
+			hasMore,
 			limit,
 			offset,
 		},

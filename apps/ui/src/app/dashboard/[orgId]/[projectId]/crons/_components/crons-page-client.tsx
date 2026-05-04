@@ -79,8 +79,7 @@ export function CronsPageClient({ projectId, bindings }: CronsPageClientProps) {
 		},
 	);
 
-	const total = executionsData?.total ?? 0;
-	const totalPages = Math.ceil(total / PAGE_SIZE);
+	const hasMore = executionsData?.hasMore ?? false;
 
 	const resetPage = () => {
 		setPage(0);
@@ -185,12 +184,6 @@ export function CronsPageClient({ projectId, bindings }: CronsPageClientProps) {
 							))}
 						</SelectContent>
 					</Select>
-
-					{total > 0 && (
-						<span className="text-sm dark:text-gray-500 text-gray-500">
-							{total} result{total !== 1 ? "s" : ""}
-						</span>
-					)}
 				</div>
 
 				<CronExecutionsTable
@@ -201,7 +194,7 @@ export function CronsPageClient({ projectId, bindings }: CronsPageClientProps) {
 					bindingId={selectedBindingId}
 				/>
 
-				{totalPages > 1 && (
+				{(page > 0 || hasMore) && (
 					<div className="flex items-center justify-between pt-2">
 						<button
 							className="text-sm px-4 py-2 rounded-lg dark:bg-white/[0.06] bg-gray-100 dark:hover:bg-white/[0.1] hover:bg-gray-200 disabled:opacity-40 transition-colors"
@@ -213,11 +206,11 @@ export function CronsPageClient({ projectId, bindings }: CronsPageClientProps) {
 							Previous
 						</button>
 						<span className="text-sm dark:text-gray-500 text-gray-500">
-							Page {page + 1} of {totalPages}
+							Page {page + 1}
 						</span>
 						<button
 							className="text-sm px-4 py-2 rounded-lg dark:bg-white/[0.06] bg-gray-100 dark:hover:bg-white/[0.1] hover:bg-gray-200 disabled:opacity-40 transition-colors"
-							disabled={page >= totalPages - 1}
+							disabled={!hasMore}
 							onClick={() => {
 								setPage((p) => p + 1);
 							}}
