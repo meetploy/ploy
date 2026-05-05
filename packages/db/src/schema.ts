@@ -1,5 +1,7 @@
 /* eslint-disable no-unused-vars */
 
+import { randomBytes } from "node:crypto";
+
 import { id } from "@steebchen/id";
 import {
 	bigint,
@@ -19,6 +21,10 @@ import {
 } from "drizzle-orm/pg-core";
 
 export const shortid = () => id();
+
+// Lowercase 20-char hex id used for resources (e.g. Turso cloud databases)
+// whose external naming requirements forbid the case-mixed Base62 shortid.
+export const lowercaseId = () => randomBytes(10).toString("hex");
 
 // Byte-sortable text column for ids. Uses C collation so that case-mixed
 // Base62 ids (from @steebchen/id) sort chronologically regardless of the
@@ -952,6 +958,7 @@ export const database = pgTable(
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		region: text().notNull().default("us-central1"),
+		tursoCloudId: text().notNull().unique().$defaultFn(lowercaseId),
 	},
 	(table) => [
 		index("database_organization_id_idx").on(table.organizationId),
