@@ -34,6 +34,17 @@ interface InternalLogMetadataMarker {
 
 const WORKER_LOG_TAG = "[__worker__]";
 const WORKER_LOG_SOURCE = "worker";
+// Per-line prefix written by buildWorkerConsoleCode's __ployPrefixLines into
+// process.stdout/stderr chunks. Strip it from any captured string fragments
+// so the dashboard never shows the raw tag.
+const WORKER_LINE_PREFIX_REGEX = /^\[__worker__\] /gm;
+
+function stripWorkerLinePrefix(value: unknown): unknown {
+	if (typeof value !== "string") {
+		return value;
+	}
+	return value.replace(WORKER_LINE_PREFIX_REGEX, "");
+}
 
 function getHeader(
 	headers: Record<string, string>,
@@ -75,24 +86,24 @@ function extractInternalLogMetadata(message: unknown[]): {
 		result = result.slice(1);
 	}
 
-	if (result.length === 0) {
-		return { message: result, workflowStep: null };
+	let workflowStep: WorkflowStepLogContext | null = null;
+	if (result.length > 0) {
+		const lastEntry = result.at(-1);
+		if (
+			typeof lastEntry === "object" &&
+			lastEntry !== null &&
+			"__ployInternalLogMeta" in (lastEntry as InternalLogMetadataMarker)
+		) {
+			const internalMetadata = (lastEntry as InternalLogMetadataMarker)
+				.__ployInternalLogMeta;
+			workflowStep = internalMetadata?.workflowStep ?? null;
+			result = result.slice(0, -1);
+		}
 	}
 
-	const lastEntry = result.at(-1);
-	if (
-		typeof lastEntry !== "object" ||
-		lastEntry === null ||
-		!("__ployInternalLogMeta" in (lastEntry as InternalLogMetadataMarker))
-	) {
-		return { message: result, workflowStep: null };
-	}
-
-	const internalMetadata = (lastEntry as InternalLogMetadataMarker)
-		.__ployInternalLogMeta;
 	return {
-		message: result.slice(0, -1),
-		workflowStep: internalMetadata?.workflowStep ?? null,
+		message: result.map(stripWorkerLinePrefix),
+		workflowStep,
 	};
 }
 
