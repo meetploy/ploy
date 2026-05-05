@@ -95,8 +95,17 @@ export async function ensureDatabasePlacement(options: {
 	if (!placement) {
 		const groupId =
 			options.storageGroupId ?? (await ensureDefaultTursoStorageGroup()).id;
+		const databaseRow = await db.query.database.findFirst({
+			where: { id: options.databaseId },
+			columns: { tursoCloudId: true },
+		});
+		if (!databaseRow) {
+			throw new Error(
+				`Database ${options.databaseId} not found when creating placement`,
+			);
+		}
 		const namespace =
-			options.namespace ?? getTursoDatabaseName(options.databaseId);
+			options.namespace ?? getTursoDatabaseName(databaseRow.tursoCloudId);
 		const databaseAlreadyExists = await tursoDatabaseExists(namespace);
 		await ensureTursoDatabase({ name: namespace });
 

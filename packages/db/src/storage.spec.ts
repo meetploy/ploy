@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const databasePlacementFindFirst = vi.fn();
+const databaseFindFirst = vi.fn();
 const storageGroupFindFirst = vi.fn();
 const insertValues = vi.fn();
 const insertOnConflictDoNothing = vi.fn();
@@ -19,13 +20,16 @@ const getTursoDatabaseHttpUrl = vi.fn(
 	(namespace: string) => `https://${namespace}.turso.test`,
 );
 const getTursoDatabaseName = vi.fn(
-	(databaseId: string) => `ploy-${databaseId}`,
+	(tursoCloudId: string) => `ploy-${tursoCloudId}`,
 );
 const getTursoGroupName = vi.fn(() => "default");
 
 vi.mock("./db.js", () => ({
 	db: {
 		query: {
+			database: {
+				findFirst: databaseFindFirst,
+			},
 			databasePlacement: {
 				findFirst: databasePlacementFindFirst,
 			},
@@ -60,6 +64,7 @@ describe("storage mode aware placement", () => {
 	beforeEach(() => {
 		process.env = { ...originalEnv };
 		databasePlacementFindFirst.mockReset();
+		databaseFindFirst.mockReset();
 		storageGroupFindFirst.mockReset();
 		insertValues.mockReset();
 		insertOnConflictDoNothing.mockReset();
@@ -120,12 +125,16 @@ describe("storage mode aware placement", () => {
 			.mockResolvedValueOnce(null)
 			.mockResolvedValueOnce({
 				databaseId: "db-new",
-				namespace: "ploy-db-new",
+				namespace: "ploy-cloudid",
 				storageGroupId: "group-1",
 				storageGroup: {
 					replicas: [],
 				},
 			});
+
+		databaseFindFirst.mockResolvedValue({
+			tursoCloudId: "cloudid",
+		});
 
 		storageGroupFindFirst.mockResolvedValue({
 			id: "group-1",
@@ -139,13 +148,14 @@ describe("storage mode aware placement", () => {
 		await ensureDatabasePlacement({ databaseId: "db-new" });
 
 		expect(ensureTursoGroup).toHaveBeenCalledTimes(1);
+		expect(getTursoDatabaseName).toHaveBeenCalledWith("cloudid");
 		expect(ensureTursoDatabase).toHaveBeenCalledWith({
-			name: "ploy-db-new",
+			name: "ploy-cloudid",
 		});
 		expect(insertValues).toHaveBeenCalledWith({
 			databaseId: "db-new",
 			storageGroupId: "group-1",
-			namespace: "ploy-db-new",
+			namespace: "ploy-cloudid",
 		});
 	});
 

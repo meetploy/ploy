@@ -110,8 +110,19 @@ async function executeTursoRestore(options: RestoreOptions): Promise<void> {
 		throw new Error(`No placement found for database ${options.databaseId}`);
 	}
 
+	const databaseRow = await db.query.database.findFirst({
+		where: { id: options.databaseId },
+		columns: { tursoCloudId: true },
+	});
+
+	if (!databaseRow) {
+		throw new Error(`Database ${options.databaseId} not found`);
+	}
+
 	const sourceDatabaseName = placement.namespace;
-	const restoredDatabaseName = getTursoRestoreDatabaseName(options.databaseId);
+	const restoredDatabaseName = getTursoRestoreDatabaseName(
+		databaseRow.tursoCloudId,
+	);
 	let restoredDatabaseCreated = false;
 	let placementSwapped = false;
 
