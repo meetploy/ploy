@@ -4,6 +4,7 @@ import { id } from "@steebchen/id";
 import {
 	bigint,
 	boolean,
+	customType,
 	index,
 	integer,
 	jsonb,
@@ -18,6 +19,13 @@ import {
 } from "drizzle-orm/pg-core";
 
 export const shortid = () => id();
+
+// Byte-sortable text column for ids. Uses C collation so that case-mixed
+// Base62 ids (from @steebchen/id) sort chronologically regardless of the
+// database's default collation.
+const cText = customType<{ data: string; driverData: string }>({
+	dataType: () => 'text COLLATE "C"',
+});
 
 export function enumToPgEnum<T extends Record<string, string>>(
 	myEnum: T,
@@ -279,7 +287,7 @@ export const storageGroupReplicaRoleEnum = pgEnum(
 );
 
 export const lock = pgTable("lock", {
-	id: text().primaryKey().$defaultFn(shortid),
+	id: cText().primaryKey().$defaultFn(shortid),
 	createdAt: timestamp().notNull().defaultNow(),
 	updatedAt: timestamp()
 		.notNull()
@@ -289,7 +297,7 @@ export const lock = pgTable("lock", {
 });
 
 export const user = pgTable("user", {
-	id: text().primaryKey().$defaultFn(shortid),
+	id: cText().primaryKey().$defaultFn(shortid),
 	createdAt: timestamp().notNull().defaultNow(),
 	updatedAt: timestamp()
 		.notNull()
@@ -305,7 +313,7 @@ export const user = pgTable("user", {
 export const session = pgTable(
 	"session",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		expiresAt: timestamp().notNull().defaultNow(),
 		token: text().notNull().unique(),
 		createdAt: timestamp().notNull().defaultNow(),
@@ -315,7 +323,7 @@ export const session = pgTable(
 			.$onUpdate(() => new Date()),
 		ipAddress: text(),
 		userAgent: text(),
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 	},
@@ -325,10 +333,10 @@ export const session = pgTable(
 export const account = pgTable(
 	"account",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		accountId: text().notNull(),
 		providerId: text().notNull(),
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		accessToken: text(),
@@ -348,7 +356,7 @@ export const account = pgTable(
 );
 
 export const verification = pgTable("verification", {
-	id: text().primaryKey().$defaultFn(shortid),
+	id: cText().primaryKey().$defaultFn(shortid),
 	identifier: text().notNull(),
 	value: text().notNull(),
 	expiresAt: timestamp().notNull().defaultNow(),
@@ -359,10 +367,10 @@ export const verification = pgTable("verification", {
 export const oauthAuthorizationCode = pgTable(
 	"oauth_authorization_code",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		code: text().notNull().unique(),
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		clientId: text().notNull(),
@@ -378,7 +386,7 @@ export const oauthAuthorizationCode = pgTable(
 );
 
 export const organization = pgTable("organization", {
-	id: text().primaryKey().notNull().$defaultFn(shortid),
+	id: cText().primaryKey().notNull().$defaultFn(shortid),
 	createdAt: timestamp().notNull().defaultNow(),
 	updatedAt: timestamp()
 		.notNull()
@@ -395,16 +403,16 @@ export const organization = pgTable("organization", {
 export const userOrganization = pgTable(
 	"user_organization",
 	{
-		id: text().primaryKey().notNull().$defaultFn(shortid),
+		id: cText().primaryKey().notNull().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		role: organizationRoleEnum().notNull().default(OrganizationRole.OWNER),
@@ -418,17 +426,17 @@ export const userOrganization = pgTable(
 export const project = pgTable(
 	"project",
 	{
-		id: text().primaryKey().notNull().$defaultFn(shortid),
+		id: cText().primaryKey().notNull().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
-		repositoryId: text().references(() => repository.id, {
+		repositoryId: cText().references(() => repository.id, {
 			onDelete: "cascade",
 		}),
 		description: text(),
@@ -438,7 +446,7 @@ export const project = pgTable(
 		status: projectStatusEnum().notNull().default(ProjectStatus.ACTIVE),
 		kind: projectKindEnum().notNull().default(ProjectKind.STATIC),
 		deploymentUrl: text().unique().notNull(),
-		latestDeploymentId: text(),
+		latestDeploymentId: cText(),
 		base: text(),
 		monorepo: boolean().notNull().default(false),
 		baseDirectory: text(),
@@ -467,7 +475,7 @@ export const project = pgTable(
 export const passkey = pgTable(
 	"passkey",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
@@ -475,7 +483,7 @@ export const passkey = pgTable(
 			.$onUpdate(() => new Date()),
 		name: text(),
 		publicKey: text().notNull(),
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		credentialID: text().notNull(),
@@ -490,7 +498,7 @@ export const passkey = pgTable(
 export const repository = pgTable(
 	"repository",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
@@ -510,10 +518,10 @@ export const repository = pgTable(
 		cloneUrl: text().notNull(), // Git clone URL
 		sshUrl: text().notNull(), // SSH clone URL
 		pushedAt: timestamp(), // Last push time
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		githubInstallationId: text().references(() => githubInstallation.id, {
+		githubInstallationId: cText().references(() => githubInstallation.id, {
 			onDelete: "set null",
 		}),
 		status: repositoryStatusEnum().notNull().default(RepositoryStatus.ACTIVE),
@@ -542,13 +550,13 @@ export const repository = pgTable(
 export const repositoryPendingProject = pgTable(
 	"repository_pending_project",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		repositoryId: text()
+		repositoryId: cText()
 			.notNull()
 			.references(() => repository.id, { onDelete: "cascade" }),
 		ployConfigPath: text("ploy_config_path").notNull(),
@@ -567,13 +575,13 @@ export const repositoryPendingProject = pgTable(
 export const deployment = pgTable(
 	"deployment",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
 		commitSha: text().notNull(),
@@ -609,14 +617,14 @@ export const deployment = pgTable(
 export const githubWebhook = pgTable(
 	"github_webhook",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		githubId: text().notNull(), // GitHub webhook ID
-		repositoryId: text()
+		repositoryId: cText()
 			.notNull()
 			.references(() => repository.id, { onDelete: "cascade" }),
 		eventType: text().notNull(), // GitHub event type (push, pull_request, etc.)
@@ -637,7 +645,7 @@ export const githubWebhook = pgTable(
 );
 
 export const installation = pgTable("installation", {
-	id: text().primaryKey().$defaultFn(shortid),
+	id: cText().primaryKey().$defaultFn(shortid),
 	createdAt: timestamp().notNull().defaultNow(),
 	updatedAt: timestamp()
 		.notNull()
@@ -650,14 +658,14 @@ export const installation = pgTable("installation", {
 export const githubInstallation = pgTable(
 	"github_installation",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		githubInstallationId: integer().notNull().unique(),
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		githubAccountId: text().notNull(),
@@ -679,9 +687,9 @@ export const githubInstallation = pgTable(
 export const buildLog = pgTable(
 	"build_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		deploymentId: text()
+		deploymentId: cText()
 			.notNull()
 			.references(() => deployment.id, { onDelete: "cascade" }),
 		level: buildLogLevelEnum().notNull().default(BuildLogLevel.INFO),
@@ -697,7 +705,7 @@ export const buildLog = pgTable(
 export const inviteCode = pgTable(
 	"invite_code",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
@@ -712,12 +720,12 @@ export const inviteCode = pgTable(
 export const inviteCodeUsage = pgTable(
 	"invite_code_usage",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		inviteCodeId: text()
+		inviteCodeId: cText()
 			.notNull()
 			.references(() => inviteCode.id, { onDelete: "cascade" }),
-		userId: text()
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		usedAt: timestamp().notNull().defaultNow(),
@@ -731,25 +739,25 @@ export const inviteCodeUsage = pgTable(
 export const organizationInvitation = pgTable(
 	"organization_invitation",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		email: text().notNull(),
 		role: organizationRoleEnum().notNull().default(OrganizationRole.DEVELOPER),
 		token: text().notNull().unique(),
-		invitedById: text()
+		invitedById: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		status: invitationStatusEnum().notNull().default(InvitationStatus.PENDING),
 		expiresAt: timestamp().notNull(),
 		acceptedAt: timestamp(),
-		acceptedByUserId: text().references(() => user.id, {
+		acceptedByUserId: cText().references(() => user.id, {
 			onDelete: "set null",
 		}),
 	},
@@ -764,9 +772,9 @@ export const organizationInvitation = pgTable(
 export const liveLog = pgTable(
 	"live_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		deploymentId: text()
+		deploymentId: cText()
 			.notNull()
 			.references(() => deployment.id, { onDelete: "cascade" }),
 		requestUrl: text().notNull(),
@@ -792,9 +800,9 @@ export const liveLog = pgTable(
 export const requestLog = pgTable(
 	"request_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		deploymentId: text()
+		deploymentId: cText()
 			.notNull()
 			.references(() => deployment.id, { onDelete: "cascade" }),
 		method: text().notNull(),
@@ -834,13 +842,13 @@ export const requestLog = pgTable(
 export const internalUsageLog = pgTable(
 	"internal_usage_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
-		projectId: text().references(() => project.id, { onDelete: "set null" }),
-		userId: text()
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		userId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		kind: text().notNull(),
@@ -861,13 +869,13 @@ export const internalUsageLog = pgTable(
 export const customDomain = pgTable(
 	"custom_domain",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
 		domain: text().notNull().unique(),
@@ -884,16 +892,16 @@ export const customDomain = pgTable(
 export const githubPrComment = pgTable(
 	"github_pr_comment",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		deploymentId: text()
+		deploymentId: cText()
 			.notNull()
 			.references(() => deployment.id, { onDelete: "cascade" }),
-		repositoryId: text()
+		repositoryId: cText()
 			.notNull()
 			.references(() => repository.id, { onDelete: "cascade" }),
 		prNumber: integer().notNull(),
@@ -912,13 +920,13 @@ export const githubPrComment = pgTable(
 export const environmentVariable = pgTable(
 	"environment_variable",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
 		key: text().notNull(),
@@ -933,14 +941,14 @@ export const environmentVariable = pgTable(
 export const database = pgTable(
 	"database",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		region: text().notNull().default("us-central1"),
@@ -954,7 +962,7 @@ export const database = pgTable(
 export const storageGroup = pgTable(
 	"storage_group",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
@@ -974,13 +982,13 @@ export const storageGroup = pgTable(
 export const storageGroupReplica = pgTable(
 	"storage_group_replica",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		storageGroupId: text()
+		storageGroupId: cText()
 			.notNull()
 			.references(() => storageGroup.id, { onDelete: "cascade" }),
 		role: storageGroupReplicaRoleEnum().notNull(),
@@ -997,16 +1005,16 @@ export const storageGroupReplica = pgTable(
 export const databasePlacement = pgTable(
 	"database_placement",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		databaseId: text()
+		databaseId: cText()
 			.notNull()
 			.references(() => database.id, { onDelete: "cascade" }),
-		storageGroupId: text()
+		storageGroupId: cText()
 			.notNull()
 			.references(() => storageGroup.id, { onDelete: "cascade" }),
 		namespace: text().notNull(),
@@ -1025,16 +1033,16 @@ export const databasePlacement = pgTable(
 export const projectDatabaseBinding = pgTable(
 	"project_database_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		databaseId: text()
+		databaseId: cText()
 			.notNull()
 			.references(() => database.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1052,12 +1060,12 @@ export const projectDatabaseBinding = pgTable(
 export const dbUsageLog = pgTable(
 	"db_usage_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
-		databaseId: text()
+		databaseId: cText()
 			.notNull()
 			.references(() => database.id, { onDelete: "cascade" }),
 		rowsRead: integer().notNull().default(0),
@@ -1082,9 +1090,9 @@ export const dbUsageLog = pgTable(
 export const queryInsightsAggregate = pgTable(
 	"query_insights_aggregate",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		databaseId: text()
+		databaseId: cText()
 			.notNull()
 			.references(() => database.id, { onDelete: "cascade" }),
 		queryHash: text().notNull(),
@@ -1120,9 +1128,9 @@ export const queryInsightsAggregate = pgTable(
 export const queryPlanSample = pgTable(
 	"query_plan_sample",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		databaseId: text()
+		databaseId: cText()
 			.notNull()
 			.references(() => database.id, { onDelete: "cascade" }),
 		queryHash: text().notNull(),
@@ -1147,14 +1155,14 @@ export const queryPlanSample = pgTable(
 export const queue = pgTable(
 	"queue",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		maxAttempts: integer().notNull().default(3),
@@ -1170,14 +1178,14 @@ export const queue = pgTable(
 export const workflow = pgTable(
 	"workflow",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		// User-configurable timeout for workflow execution (in seconds).
@@ -1197,16 +1205,16 @@ export const workflow = pgTable(
 export const projectQueueBinding = pgTable(
 	"project_queue_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		queueId: text()
+		queueId: cText()
 			.notNull()
 			.references(() => queue.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1225,16 +1233,16 @@ export const projectQueueBinding = pgTable(
 export const projectWorkflowBinding = pgTable(
 	"project_workflow_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		workflowId: text()
+		workflowId: cText()
 			.notNull()
 			.references(() => workflow.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1253,14 +1261,14 @@ export const projectWorkflowBinding = pgTable(
 export const cache = pgTable(
 	"cache",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 	},
@@ -1274,16 +1282,16 @@ export const cache = pgTable(
 export const projectCacheBinding = pgTable(
 	"project_cache_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		cacheId: text()
+		cacheId: cText()
 			.notNull()
 			.references(() => cache.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1302,14 +1310,14 @@ export const projectCacheBinding = pgTable(
 export const state = pgTable(
 	"state",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 	},
@@ -1323,16 +1331,16 @@ export const state = pgTable(
 export const projectStateBinding = pgTable(
 	"project_state_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		stateId: text()
+		stateId: cText()
 			.notNull()
 			.references(() => state.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1351,14 +1359,14 @@ export const projectStateBinding = pgTable(
 export const fileStorage = pgTable(
 	"file_storage",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 	},
@@ -1372,16 +1380,16 @@ export const fileStorage = pgTable(
 export const projectFileStorageBinding = pgTable(
 	"project_file_storage_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		fileStorageId: text()
+		fileStorageId: cText()
 			.notNull()
 			.references(() => fileStorage.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1400,16 +1408,16 @@ export const projectFileStorageBinding = pgTable(
 export const projectAuthBinding = pgTable(
 	"project_auth_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		databaseId: text()
+		databaseId: cText()
 			.notNull()
 			.references(() => database.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1432,16 +1440,16 @@ export const projectAuthBinding = pgTable(
 export const queueMessage = pgTable(
 	"queue_message",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		queueId: text()
+		queueId: cText()
 			.notNull()
 			.references(() => queue.id, { onDelete: "cascade" }),
-		sourceProjectId: text().references(() => project.id, {
+		sourceProjectId: cText().references(() => project.id, {
 			onDelete: "set null",
 		}),
 		// Host where the message consumer should run (e.g., "my-project.ploy.dev")
@@ -1464,12 +1472,12 @@ export const queueMessage = pgTable(
 export const queueMessageDelivery = pgTable(
 	"queue_message_delivery",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		messageId: text()
+		messageId: cText()
 			.notNull()
 			.references(() => queueMessage.id, { onDelete: "cascade" }),
-		deploymentId: text().references(() => deployment.id, {
+		deploymentId: cText().references(() => deployment.id, {
 			onDelete: "set null",
 		}),
 		attempt: integer().notNull(),
@@ -1484,16 +1492,16 @@ export const queueMessageDelivery = pgTable(
 export const workflowExecution = pgTable(
 	"workflow_execution",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		workflowId: text()
+		workflowId: cText()
 			.notNull()
 			.references(() => workflow.id, { onDelete: "cascade" }),
-		sourceProjectId: text().references(() => project.id, {
+		sourceProjectId: cText().references(() => project.id, {
 			onDelete: "set null",
 		}),
 		workflowName: text().notNull(),
@@ -1519,9 +1527,9 @@ export const workflowExecution = pgTable(
 export const workflowStepExecution = pgTable(
 	"workflow_step_execution",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		workflowExecutionId: text()
+		workflowExecutionId: cText()
 			.notNull()
 			.references(() => workflowExecution.id, { onDelete: "cascade" }),
 		stepName: text().notNull(),
@@ -1545,12 +1553,12 @@ export const workflowStepExecution = pgTable(
 export const queueUsageLog = pgTable(
 	"queue_usage_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
-		queueId: text()
+		queueId: cText()
 			.notNull()
 			.references(() => queue.id, { onDelete: "cascade" }),
 		messageCount: integer().notNull().default(0),
@@ -1570,12 +1578,12 @@ export const queueUsageLog = pgTable(
 export const workflowUsageLog = pgTable(
 	"workflow_usage_log",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
-		workflowId: text()
+		workflowId: cText()
 			.notNull()
 			.references(() => workflow.id, { onDelete: "cascade" }),
 		executionCount: integer().notNull().default(0),
@@ -1596,13 +1604,13 @@ export const workflowUsageLog = pgTable(
 export const organizationDomain = pgTable(
 	"organization_domain",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		domain: text().notNull().unique(),
@@ -1632,13 +1640,13 @@ export const organizationDomain = pgTable(
 export const dnsRecord = pgTable(
 	"dns_record",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		organizationDomainId: text()
+		organizationDomainId: cText()
 			.notNull()
 			.references(() => organizationDomain.id, { onDelete: "cascade" }),
 		name: text().notNull(),
@@ -1648,7 +1656,7 @@ export const dnsRecord = pgTable(
 		priority: integer(),
 		flattenCname: boolean().notNull().default(false),
 		ployRouting: boolean().notNull().default(false),
-		projectId: text().references(() => project.id, { onDelete: "set null" }),
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
 		branch: text(),
 		proxied: boolean().notNull().default(false),
 	},
@@ -1663,13 +1671,13 @@ export const dnsRecord = pgTable(
 export const organizationBackup = pgTable(
 	"organization_backup",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.unique()
 			.references(() => organization.id, { onDelete: "cascade" }),
@@ -1689,9 +1697,9 @@ export const organizationBackup = pgTable(
 export const databaseBackupSnapshot = pgTable(
 	"database_backup_snapshot",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		databaseId: text()
+		databaseId: cText()
 			.notNull()
 			.references(() => database.id, { onDelete: "cascade" }),
 		generation: text().notNull(),
@@ -1708,21 +1716,21 @@ export const databaseBackupSnapshot = pgTable(
 export const databaseRestore = pgTable(
 	"database_restore",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		databaseId: text()
+		databaseId: cText()
 			.notNull()
 			.references(() => database.id, { onDelete: "cascade" }),
-		snapshotId: text().references(() => databaseBackupSnapshot.id, {
+		snapshotId: cText().references(() => databaseBackupSnapshot.id, {
 			onDelete: "set null",
 		}),
 		status: restoreStatusEnum().notNull().default(RestoreStatus.PENDING),
 		targetTimestamp: timestamp(),
-		requestedByUserId: text()
+		requestedByUserId: cText()
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		completedAt: timestamp(),
@@ -1738,7 +1746,7 @@ export const databaseRestore = pgTable(
 export const whitelist = pgTable(
 	"whitelist",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		email: text().notNull().unique(),
 	},
@@ -1749,17 +1757,17 @@ export const whitelist = pgTable(
 export const projectAnalyticsHourly = pgTable(
 	"project_analytics_hourly",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		periodStart: timestamp().notNull(),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		deploymentId: text()
+		deploymentId: cText()
 			.notNull()
 			.references(() => deployment.id, { onDelete: "cascade" }),
 		// Core metrics
@@ -1811,14 +1819,14 @@ export const timerEntryStatusEnum = pgEnum(
 export const timer = pgTable(
 	"timer",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
 		name: text().notNull(),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 	},
@@ -1831,16 +1839,16 @@ export const timer = pgTable(
 export const projectTimerBinding = pgTable(
 	"project_timer_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		timerId: text()
+		timerId: cText()
 			.notNull()
 			.references(() => timer.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1858,11 +1866,11 @@ export const projectTimerBinding = pgTable(
 export const timerEntry = pgTable(
 	"timer_entry",
 	{
-		id: text().notNull(),
-		timerId: text()
+		id: cText().notNull(),
+		timerId: cText()
 			.notNull()
 			.references(() => timer.id, { onDelete: "cascade" }),
-		organizationId: text()
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		deploymentHost: text(),
@@ -1898,13 +1906,13 @@ export const cronExecutionStatusEnum = pgEnum(
 export const projectCronBinding = pgTable(
 	"project_cron_binding",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
 		updatedAt: timestamp()
 			.notNull()
 			.defaultNow()
 			.$onUpdate(() => new Date()),
-		projectId: text()
+		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
@@ -1924,13 +1932,13 @@ export const projectCronBinding = pgTable(
 export const cronExecution = pgTable(
 	"cron_execution",
 	{
-		id: text().primaryKey().$defaultFn(shortid),
+		id: cText().primaryKey().$defaultFn(shortid),
 		createdAt: timestamp().notNull().defaultNow(),
-		projectCronBindingId: text().references(() => projectCronBinding.id, {
+		projectCronBindingId: cText().references(() => projectCronBinding.id, {
 			onDelete: "set null",
 		}),
-		projectId: text().references(() => project.id, { onDelete: "set null" }),
-		organizationId: text()
+		projectId: cText().references(() => project.id, { onDelete: "set null" }),
+		organizationId: cText()
 			.notNull()
 			.references(() => organization.id, { onDelete: "cascade" }),
 		bindingName: text().notNull(),
