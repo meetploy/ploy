@@ -32,6 +32,9 @@ interface InternalLogMetadataMarker {
 	};
 }
 
+const WORKER_LOG_TAG = "[__worker__]";
+const WORKER_LOG_SOURCE = "worker";
+
 function getHeader(
 	headers: Record<string, string>,
 	name: string,
@@ -66,23 +69,29 @@ function extractInternalLogMetadata(message: unknown[]): {
 	message: unknown[];
 	workflowStep: WorkflowStepLogContext | null;
 } {
-	if (message.length === 0) {
-		return { message, workflowStep: null };
+	let result = message;
+
+	if (result.length > 0 && result[0] === WORKER_LOG_TAG) {
+		result = result.slice(1);
 	}
 
-	const lastEntry = message.at(-1);
+	if (result.length === 0) {
+		return { message: result, workflowStep: null };
+	}
+
+	const lastEntry = result.at(-1);
 	if (
 		typeof lastEntry !== "object" ||
 		lastEntry === null ||
 		!("__ployInternalLogMeta" in (lastEntry as InternalLogMetadataMarker))
 	) {
-		return { message, workflowStep: null };
+		return { message: result, workflowStep: null };
 	}
 
 	const internalMetadata = (lastEntry as InternalLogMetadataMarker)
 		.__ployInternalLogMeta;
 	return {
-		message: message.slice(0, -1),
+		message: result.slice(0, -1),
 		workflowStep: internalMetadata?.workflowStep ?? null,
 	};
 }
@@ -138,14 +147,18 @@ export default {
 				const now = new Date().toISOString();
 				const logsWithIds = logs.map((log) => {
 					const extractedMetadata = extractInternalLogMetadata(log.message);
+					const metadata: Record<string, unknown> = {
+						source: WORKER_LOG_SOURCE,
+					};
+					if (extractedMetadata.workflowStep) {
+						metadata.workflowStep = extractedMetadata.workflowStep;
+					}
 					return {
 						...log,
 						id: id(),
 						createdAt: now,
 						message: extractedMetadata.message,
-						metadata: extractedMetadata.workflowStep
-							? { workflowStep: extractedMetadata.workflowStep }
-							: undefined,
+						metadata,
 					};
 				});
 

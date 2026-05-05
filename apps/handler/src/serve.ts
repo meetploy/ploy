@@ -755,7 +755,9 @@ export function initializeAI(baseUrl, token) {
 `;
 
 // Worker console override - prefixes all worker output with [__worker__] so it is visually
-// distinct from handler/loader infrastructure logs in the same raw log stream.
+// distinct from handler/loader infrastructure logs in the same raw log stream. The prefix
+// is stripped by tail.ts before logs are persisted, and replaced with `source: "worker"`
+// metadata on the stored log entry, so it is never user-visible in the dashboard.
 //
 // Two interception points are needed:
 //   1. console.* methods  — the common case

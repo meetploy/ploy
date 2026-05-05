@@ -40,8 +40,8 @@ export interface UnifiedLogMessage {
  * - No arguments: {}
  * - Single string argument: { message: "string" }
  * - Single non-string argument: { payload: value }
- * - Multiple arguments with string first: { message: "string", payload: rest }
- * - Multiple arguments with non-string first: { payload: [all...] }
+ * - Multiple arguments: flattened into a single space-separated `message`
+ *   string, matching console.log's formatting. Non-strings are JSON-stringified.
  *
  * The result is always a {} object, never a raw array or primitive.
  *
@@ -53,24 +53,30 @@ export function formatToUnifiedLog(args: unknown[]): UnifiedLogMessage {
 		return {};
 	}
 
-	const firstArg = args[0];
-
 	if (args.length === 1) {
+		const firstArg = args[0];
 		if (typeof firstArg === "string") {
 			return { message: firstArg };
 		}
 		return { payload: firstArg };
 	}
 
-	// Multiple arguments
-	if (typeof firstArg === "string") {
-		return {
-			message: firstArg,
-			payload: args.length === 2 ? args[1] : args.slice(1),
-		};
-	}
+	return { message: args.map(formatLogArg).join(" ") };
+}
 
-	return { payload: args };
+function formatLogArg(arg: unknown): string {
+	if (typeof arg === "string") {
+		return arg;
+	}
+	if (arg === undefined) {
+		return "undefined";
+	}
+	try {
+		const serialized = JSON.stringify(arg);
+		return serialized === undefined ? String(arg) : serialized;
+	} catch {
+		return String(arg);
+	}
 }
 
 /**
