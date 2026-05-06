@@ -55,22 +55,48 @@ export function spawnNextDev(options: SpawnNextDevOptions): ChildProcess {
 
 	if (options.logPrefix) {
 		const prefix = options.logPrefix;
-		child.stdout?.on("data", (chunk: Buffer) => {
-			process.stdout.write(prefixLines(chunk.toString(), prefix));
-		});
-		child.stderr?.on("data", (chunk: Buffer) => {
-			process.stderr.write(prefixLines(chunk.toString(), prefix));
-		});
+		pipeWithPrefix(child.stdout, process.stdout, prefix);
+		pipeWithPrefix(child.stderr, process.stderr, prefix);
 	}
 
 	return child;
 }
 
-function prefixLines(text: string, prefix: string): string {
-	const lines = text.split("\n");
-	return lines
-		.map((line, i) =>
-			i === lines.length - 1 && line === "" ? line : `${prefix} ${line}`,
-		)
-		.join("\n");
+/**
+ * Pipes data from `source` to `sink`, prefixing each complete line with
+ * `prefix`. Buffers any trailing partial line across chunks so that a line
+ * split across two chunks still receives a single prefix at its start.
+ */
+function pipeWithPrefix(
+	source: NodeJS.ReadableStream | null,
+	sink: NodeJS.WritableStream,
+	prefix: string,
+): void {
+	if (!source) {
+		return;
+	}
+	let buffer = "";
+	source.on("data", (chunk: Buffer | string) => {
+		buffer +=
+			typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+		const newlineIdx = buffer.lastIndexOf("\n");
+		if (newlineIdx === -1) {
+			return;
+		}
+		const complete = buffer.slice(0, newlineIdx + 1);
+		buffer = buffer.slice(newlineIdx + 1);
+		const lines = complete.split("\n");
+		// Trailing element after final \n is empty; drop it so we don't
+		// prefix an empty line.
+		lines.pop();
+		for (const line of lines) {
+			sink.write(`${prefix} ${line}\n`);
+		}
+	});
+	source.on("end", () => {
+		if (buffer.length > 0) {
+			sink.write(`${prefix} ${buffer}\n`);
+			buffer = "";
+		}
+	});
 }
