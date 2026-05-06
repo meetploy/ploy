@@ -40,8 +40,11 @@ export interface UnifiedLogMessage {
  * - No arguments: {}
  * - Single string argument: { message: "string" }
  * - Single non-string argument: { payload: value }
- * - Multiple arguments with string first: { message: "string", payload: rest }
- * - Multiple arguments with non-string first: { payload: [all...] }
+ * - Multiple arguments: flattened into a single space-separated `message`
+ *   string. Strings are kept verbatim, Errors render as their stack (or
+ *   name+message), and other values are JSON-stringified with a fallback to
+ *   `String(arg)` when serialization yields nothing useful. Note: this does
+ *   not implement console-style placeholder substitution (e.g. `%s`, `%d`).
  *
  * The result is always a {} object, never a raw array or primitive.
  *
@@ -53,24 +56,44 @@ export function formatToUnifiedLog(args: unknown[]): UnifiedLogMessage {
 		return {};
 	}
 
-	const firstArg = args[0];
-
 	if (args.length === 1) {
+		const firstArg = args[0];
 		if (typeof firstArg === "string") {
 			return { message: firstArg };
 		}
 		return { payload: firstArg };
 	}
 
-	// Multiple arguments
-	if (typeof firstArg === "string") {
-		return {
-			message: firstArg,
-			payload: args.length === 2 ? args[1] : args.slice(1),
-		};
-	}
+	return { message: args.map(formatLogArg).join(" ") };
+}
 
-	return { payload: args };
+function formatLogArg(arg: unknown): string {
+	if (typeof arg === "string") {
+		return arg;
+	}
+	if (arg === undefined) {
+		return "undefined";
+	}
+	if (arg === null) {
+		return "null";
+	}
+	if (arg instanceof Error) {
+		return arg.stack ?? `${arg.name}: ${arg.message}`;
+	}
+	try {
+		const serialized = JSON.stringify(arg);
+		// JSON.stringify returns undefined for unsupported values (functions,
+		// symbols) and "{}" for objects with no enumerable own properties
+		// (e.g. Map, Set, class instances). Fall back to String(arg) so the
+		// log carries something useful instead of a bare "{}".
+		if (serialized === undefined || serialized === "{}") {
+			const stringified = String(arg);
+			return stringified === "[object Object]" ? "{}" : stringified;
+		}
+		return serialized;
+	} catch {
+		return String(arg);
+	}
 }
 
 /**
