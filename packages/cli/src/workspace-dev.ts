@@ -14,6 +14,10 @@ import {
 	type DiscoveredProject,
 } from "@meetploy/tools/cli";
 
+import { spawnNextDev } from "./lib/next-dev.js";
+
+import type { ChildProcess } from "node:child_process";
+
 interface WorkspaceDevOptions {
 	workspaceRoot: string;
 	host?: string;
@@ -27,8 +31,53 @@ interface WorkspaceDevOptions {
 const DEFAULT_DASHBOARD_PORT = 9787;
 const DEFAULT_WORKER_PORT_START = 8787;
 const DEFAULT_HOST = "localhost";
+/** Time to wait for a `next dev` child to exit after SIGTERM before SIGKILL. */
+const NEXT_SHUTDOWN_TIMEOUT_MS = 5000;
 
-const RUNNABLE_KINDS = new Set(["worker", "dynamic"]);
+const RUNNABLE_KINDS = new Set(["worker", "dynamic", "nextjs"]);
+
+async function stopChild(
+	name: string,
+	child: ChildProcess,
+	timeoutMs: number,
+): Promise<void> {
+	if (child.exitCode !== null || child.signalCode !== null) {
+		return;
+	}
+	const exited = new Promise<void>((resolve) => {
+		child.once("exit", () => {
+			resolve();
+		});
+	});
+	try {
+		child.kill("SIGTERM");
+	} catch (err) {
+		console.error(
+			`[workspace] error sending SIGTERM to '${name}': ${err instanceof Error ? err.message : String(err)}`,
+		);
+	}
+	let timer: NodeJS.Timeout | undefined;
+	const timedOut = new Promise<"timeout">((resolve) => {
+		timer = setTimeout(() => {
+			resolve("timeout");
+		}, timeoutMs);
+	});
+	const result = await Promise.race([exited.then(() => "exited"), timedOut]);
+	if (timer) {
+		clearTimeout(timer);
+	}
+	if (result === "timeout") {
+		console.warn(
+			`[workspace] '${name}' did not exit within ${String(timeoutMs)}ms; sending SIGKILL`,
+		);
+		try {
+			child.kill("SIGKILL");
+		} catch {
+			// child may have exited between timeout and now
+		}
+		await exited;
+	}
+}
 
 interface AllocatedProject {
 	project: DiscoveredProject;
@@ -140,7 +189,7 @@ export async function startWorkspaceDev(
 	for (const p of skipped) {
 		const kind = p.config.kind ?? "?";
 		console.warn(
-			`[workspace] Skipping project '${p.name}' (kind: ${kind}). Workspace mode currently runs worker/dynamic projects only.`,
+			`[workspace] Skipping project '${p.name}' (kind: ${kind}). Workspace mode currently runs worker, dynamic, and nextjs projects only.`,
 		);
 	}
 
@@ -183,8 +232,20 @@ export async function startWorkspaceDev(
 	let dbManager: DatabaseManager | null = null;
 	let mockServer: MockServer | null = null;
 	const startedEmulators: EmulatorServer[] = [];
+	const startedNextProcesses: { name: string; child: ChildProcess }[] = [];
+	// Forward reference — assigned once `shutdown` is defined below, but the
+	// child error handlers are wired earlier and need to call it.
+	const shutdownRef: { fn: (() => Promise<void>) | null } = { fn: null };
 
 	const cleanup = async (): Promise<void> => {
+		// Send SIGTERM and wait for each next dev to exit, with a SIGKILL
+		// fallback so we never leave orphan processes when the parent exits.
+		await Promise.all(
+			startedNextProcesses.map(({ name, child }) =>
+				stopChild(name, child, NEXT_SHUTDOWN_TIMEOUT_MS),
+			),
+		);
+		startedNextProcesses.length = 0;
 		for (const emulator of startedEmulators) {
 			try {
 				await emulator.stop();
@@ -232,23 +293,43 @@ export async function startWorkspaceDev(
 			dbManager,
 		);
 
-		const mockProjects: MockServerProject[] = allocations.map((allocation) => ({
-			name: allocation.project.name,
-			dir: allocation.project.dir,
-			config: allocation.project.config,
-			workerUrl: `http://${allocation.host}:${String(allocation.port)}`,
-		}));
+		const mockProjects: MockServerProject[] = allocations.map((allocation) => {
+			const kind = allocation.project.config.kind ?? "worker";
+			// Next.js apps don't expose Ploy handler routes (queue/cron/timer/workflow);
+			// they consume bindings via the dashboard but cannot be dispatched to.
+			const workerUrl =
+				kind === "nextjs"
+					? undefined
+					: `http://${allocation.host}:${String(allocation.port)}`;
+			return {
+				name: allocation.project.name,
+				dir: allocation.project.dir,
+				config: allocation.project.config,
+				workerUrl,
+			};
+		});
 
-		// Pass the first project's worker URL as the default dispatch target
+		// Pass the first worker-style project's URL as the default dispatch target
 		// so workflow handlers triggered from the dashboard route somewhere
 		// useful (each project's queue/cron/timer processor still routes
 		// queue/cron/timer events to its own worker).
+		const defaultWorkerUrl = mockProjects.find((p) => p.workerUrl)?.workerUrl;
+		if (
+			!defaultWorkerUrl &&
+			mockProjects.some(
+				(p) => p.config.workflow ?? p.config.cron ?? p.config.timer,
+			)
+		) {
+			console.warn(
+				"[workspace] No worker/dynamic project in this workspace; dashboard-triggered workflows, crons, and timers will have no dispatch target.",
+			);
+		}
 		mockServer = await startMockServer(
 			dbManager,
 			{},
 			{
 				port: effectiveDashboardPort,
-				workerUrl: mockProjects[0]?.workerUrl,
+				workerUrl: defaultWorkerUrl,
 				workspace: mockProjects,
 				dashboardEnabled: true,
 				dataDir: `${options.workspaceRoot}/.ploy`,
@@ -261,6 +342,35 @@ export async function startWorkspaceDev(
 		logTable(dashboardUrl, allocations);
 
 		for (const allocation of allocations) {
+			const kind = allocation.project.config.kind ?? "worker";
+
+			if (kind === "nextjs") {
+				const child = spawnNextDev({
+					projectDir: allocation.project.dir,
+					port: allocation.port,
+					host: allocation.host,
+					dashboardUrl: sharedMockServerUrl,
+					logPrefix: `[${allocation.project.name}]`,
+				});
+				const projectName = allocation.project.name;
+				child.on("error", (err) => {
+					console.error(
+						`[workspace] failed to spawn next dev for '${projectName}': ${err.message}`,
+					);
+					process.exitCode = 1;
+					void shutdownRef.fn?.();
+				});
+				child.on("exit", (code) => {
+					if (code !== 0 && code !== null) {
+						console.error(
+							`[workspace] next dev for '${projectName}' exited with code ${String(code)}`,
+						);
+					}
+				});
+				startedNextProcesses.push({ name: projectName, child });
+				continue;
+			}
+
 			const emulator = new EmulatorServer({
 				port: allocation.port,
 				host: allocation.host,
@@ -289,8 +399,9 @@ export async function startWorkspaceDev(
 		stopping = true;
 		console.log("\n[workspace] Shutting down...");
 		await cleanup();
-		process.exit(0);
+		process.exit(process.exitCode ?? 0);
 	};
+	shutdownRef.fn = shutdown;
 
 	process.on("SIGINT", () => {
 		void shutdown();
