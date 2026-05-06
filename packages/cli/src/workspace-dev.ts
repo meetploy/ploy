@@ -14,6 +14,10 @@ import {
 	type DiscoveredProject,
 } from "@meetploy/tools/cli";
 
+import { spawnNextDev } from "./lib/next-dev.js";
+
+import type { ChildProcess } from "node:child_process";
+
 interface WorkspaceDevOptions {
 	workspaceRoot: string;
 	host?: string;
@@ -28,7 +32,7 @@ const DEFAULT_DASHBOARD_PORT = 9787;
 const DEFAULT_WORKER_PORT_START = 8787;
 const DEFAULT_HOST = "localhost";
 
-const RUNNABLE_KINDS = new Set(["worker", "dynamic"]);
+const RUNNABLE_KINDS = new Set(["worker", "dynamic", "nextjs"]);
 
 interface AllocatedProject {
 	project: DiscoveredProject;
@@ -140,7 +144,7 @@ export async function startWorkspaceDev(
 	for (const p of skipped) {
 		const kind = p.config.kind ?? "?";
 		console.warn(
-			`[workspace] Skipping project '${p.name}' (kind: ${kind}). Workspace mode currently runs worker/dynamic projects only.`,
+			`[workspace] Skipping project '${p.name}' (kind: ${kind}). Workspace mode currently runs worker, dynamic, and nextjs projects only.`,
 		);
 	}
 
@@ -183,8 +187,19 @@ export async function startWorkspaceDev(
 	let dbManager: DatabaseManager | null = null;
 	let mockServer: MockServer | null = null;
 	const startedEmulators: EmulatorServer[] = [];
+	const startedNextProcesses: { name: string; child: ChildProcess }[] = [];
 
 	const cleanup = async (): Promise<void> => {
+		for (const { child } of startedNextProcesses) {
+			try {
+				child.kill("SIGTERM");
+			} catch (err) {
+				console.error(
+					`[workspace] error stopping next dev: ${err instanceof Error ? err.message : String(err)}`,
+				);
+			}
+		}
+		startedNextProcesses.length = 0;
 		for (const emulator of startedEmulators) {
 			try {
 				await emulator.stop();
@@ -232,23 +247,33 @@ export async function startWorkspaceDev(
 			dbManager,
 		);
 
-		const mockProjects: MockServerProject[] = allocations.map((allocation) => ({
-			name: allocation.project.name,
-			dir: allocation.project.dir,
-			config: allocation.project.config,
-			workerUrl: `http://${allocation.host}:${String(allocation.port)}`,
-		}));
+		const mockProjects: MockServerProject[] = allocations.map((allocation) => {
+			const kind = allocation.project.config.kind ?? "worker";
+			// Next.js apps don't expose Ploy handler routes (queue/cron/timer/workflow);
+			// they consume bindings via the dashboard but cannot be dispatched to.
+			const workerUrl =
+				kind === "nextjs"
+					? undefined
+					: `http://${allocation.host}:${String(allocation.port)}`;
+			return {
+				name: allocation.project.name,
+				dir: allocation.project.dir,
+				config: allocation.project.config,
+				workerUrl,
+			};
+		});
 
-		// Pass the first project's worker URL as the default dispatch target
+		// Pass the first worker-style project's URL as the default dispatch target
 		// so workflow handlers triggered from the dashboard route somewhere
 		// useful (each project's queue/cron/timer processor still routes
 		// queue/cron/timer events to its own worker).
+		const defaultWorkerUrl = mockProjects.find((p) => p.workerUrl)?.workerUrl;
 		mockServer = await startMockServer(
 			dbManager,
 			{},
 			{
 				port: effectiveDashboardPort,
-				workerUrl: mockProjects[0]?.workerUrl,
+				workerUrl: defaultWorkerUrl,
 				workspace: mockProjects,
 				dashboardEnabled: true,
 				dataDir: `${options.workspaceRoot}/.ploy`,
@@ -261,6 +286,28 @@ export async function startWorkspaceDev(
 		logTable(dashboardUrl, allocations);
 
 		for (const allocation of allocations) {
+			const kind = allocation.project.config.kind ?? "worker";
+
+			if (kind === "nextjs") {
+				const child = spawnNextDev({
+					projectDir: allocation.project.dir,
+					port: allocation.port,
+					host: allocation.host,
+					dashboardUrl: sharedMockServerUrl,
+					logPrefix: `[${allocation.project.name}]`,
+				});
+				const projectName = allocation.project.name;
+				child.on("exit", (code) => {
+					if (code !== 0 && code !== null) {
+						console.error(
+							`[workspace] next dev for '${projectName}' exited with code ${String(code)}`,
+						);
+					}
+				});
+				startedNextProcesses.push({ name: projectName, child });
+				continue;
+			}
+
 			const emulator = new EmulatorServer({
 				port: allocation.port,
 				host: allocation.host,

@@ -10,6 +10,7 @@ import { apiCommand, parseApiArgs } from "./commands/api/index.js";
 import { authCommand, parseAuthArgs } from "./commands/auth/index.js";
 import { buildCommand, parseBuildArgs } from "./commands/build.js";
 import { typesCommand, parseTypesArgs } from "./commands/types.js";
+import { spawnNextDev } from "./lib/next-dev.js";
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -225,24 +226,6 @@ async function isCloudflareViteProject(projectDir: string): Promise<boolean> {
 	}
 }
 
-/**
- * Find the next binary in node_modules/.bin
- */
-function findNextBinary(projectDir: string): string {
-	const possiblePaths = [
-		join(projectDir, "node_modules", ".bin", "next"),
-		"npx next",
-	];
-
-	for (const p of possiblePaths) {
-		if (p.includes("npx") || existsSync(p)) {
-			return p;
-		}
-	}
-
-	return "npx next";
-}
-
 function findViteBinary(projectDir: string): string {
 	const possiblePaths = [
 		join(projectDir, "node_modules", ".bin", "vite"),
@@ -377,48 +360,14 @@ async function startNextJsDev(options: {
 		`\n  Ploy Dashboard: http://${options.host ?? "localhost"}:${dashboard.port}`,
 	);
 
-	// Start next dev
-	const nextBin = findNextBinary(projectDir);
-	const nextArgs = ["dev", "-p", String(nextPort)];
-
-	if (options.host) {
-		nextArgs.push("-H", options.host);
-	}
-
 	console.log(`  Starting Next.js dev server...`);
 
-	// Suppress ExperimentalWarning in the child Next.js process (node:sqlite)
-	const suppressWarning = "--disable-warning=ExperimentalWarning";
-	const nodeOptions = process.env.NODE_OPTIONS
-		? `${process.env.NODE_OPTIONS} ${suppressWarning}`
-		: suppressWarning;
-
-	const childEnv = {
-		...process.env,
-		NODE_OPTIONS: nodeOptions,
-		// Set environment variable so initPloyForDev knows the mock server URL
-		PLOY_MOCK_SERVER_URL: `http://localhost:${dashboard.port}`,
-		// Set PORT so initPloyForDev can construct the correct handler URL
-		PORT: String(nextPort),
-	};
-
-	let nextProcess: ChildProcess;
-
-	if (nextBin.includes("npx")) {
-		nextProcess = spawn("npx", ["next", ...nextArgs], {
-			cwd: projectDir,
-			stdio: "inherit",
-			shell: true,
-			env: childEnv,
-		});
-	} else {
-		nextProcess = spawn(nextBin, nextArgs, {
-			cwd: projectDir,
-			stdio: "inherit",
-			shell: true,
-			env: childEnv,
-		});
-	}
+	const nextProcess = spawnNextDev({
+		projectDir,
+		port: nextPort,
+		host: options.host,
+		dashboardUrl: `http://localhost:${dashboard.port}`,
+	});
 
 	// Handle process lifecycle
 	const cleanup = async () => {
