@@ -162,14 +162,14 @@ function buildDatabaseName(parts: string[]): string {
 	return clamped;
 }
 
-export function getTursoDatabaseName(databaseId: string): string {
-	return buildDatabaseName([getTursoDatabasePrefix(), databaseId]);
+export function getTursoDatabaseName(tursoCloudId: string): string {
+	return buildDatabaseName([getTursoDatabasePrefix(), tursoCloudId]);
 }
 
-export function getTursoRestoreDatabaseName(databaseId: string): string {
+export function getTursoRestoreDatabaseName(tursoCloudId: string): string {
 	return buildDatabaseName([
 		getTursoDatabasePrefix(),
-		databaseId,
+		tursoCloudId,
 		"restore",
 		Date.now().toString(36),
 	]);
