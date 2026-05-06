@@ -570,36 +570,9 @@ async function main(): Promise<void> {
 			}
 		}
 
-		// Check if this is a Next.js project
-		const isNextJs = await isNextJsProject(projectDir, options.config);
-		const isCloudflareVite = await isCloudflareViteProject(projectDir);
-
-		if (isNextJs) {
-			// Run next dev with dashboard
-			await startNextJsDev({
-				port: options.port,
-				host: options.host,
-				config: options.config,
-				verbose: options.verbose,
-				dashboardPort: options.dashboardPort,
-			});
-			return;
-		}
-
-		if (isCloudflareVite) {
-			await startCloudflareViteDev({
-				port: options.port,
-				host: options.host,
-				config: options.config,
-				verbose: options.verbose,
-				dashboardPort: options.dashboardPort,
-			});
-			return;
-		}
-
-		// Run the standard emulator for worker projects.
 		// Per-project `dev: { port, host }` in ploy.yaml provides defaults
-		// when CLI flags aren't supplied.
+		// when CLI flags aren't supplied. Applies to all dev modes
+		// (nextjs, cloudflare-vite, worker).
 		const { readPloyConfig } = await import("@meetploy/tools/cli");
 		let perProjectDev: { port?: number; host?: string } | undefined;
 		try {
@@ -609,6 +582,34 @@ async function main(): Promise<void> {
 			// readPloyConfig already logs/handles errors at call sites; the
 			// emulator will surface a real error itself.
 		}
+
+		// Check if this is a Next.js project
+		const isNextJs = await isNextJsProject(projectDir, options.config);
+		const isCloudflareVite = await isCloudflareViteProject(projectDir);
+
+		if (isNextJs) {
+			// Run next dev with dashboard
+			await startNextJsDev({
+				port: options.port ?? perProjectDev?.port,
+				host: options.host ?? perProjectDev?.host,
+				config: options.config,
+				verbose: options.verbose,
+				dashboardPort: options.dashboardPort,
+			});
+			return;
+		}
+
+		if (isCloudflareVite) {
+			await startCloudflareViteDev({
+				port: options.port ?? perProjectDev?.port,
+				host: options.host ?? perProjectDev?.host,
+				config: options.config,
+				verbose: options.verbose,
+				dashboardPort: options.dashboardPort,
+			});
+			return;
+		}
+
 		const { startEmulator } = await import("@meetploy/emulator");
 		await startEmulator({
 			port: options.port ?? perProjectDev?.port,
