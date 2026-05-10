@@ -65,13 +65,13 @@ async function pollCronBindings(): Promise<void> {
 			triggerCronBinding(binding, { scheduledTime: now }).catch((err) => {
 				logger.error("Unexpected cron trigger error", {
 					bindingId: binding.id,
-					error: err instanceof Error ? err.message : String(err),
+					err: err instanceof Error ? err : new Error(String(err)),
 				});
 			});
 		}
 	} catch (err) {
 		logger.error("Error polling cron bindings", {
-			error: err instanceof Error ? err.message : String(err),
+			err: err instanceof Error ? err : new Error(String(err)),
 		});
 	}
 }
