@@ -1,7 +1,22 @@
 "use client";
 
-import { AlertCircle, AlertTriangle, Bug, Info, ListTree } from "lucide-react";
-import { useMemo, useEffect, useRef, useCallback } from "react";
+import {
+	AlertCircle,
+	AlertTriangle,
+	Bug,
+	Check,
+	Copy,
+	Info,
+	ListTree,
+} from "lucide-react";
+import {
+	useMemo,
+	useEffect,
+	useRef,
+	useCallback,
+	useState,
+	type MouseEvent,
+} from "react";
 
 import { cn, formatLogTime } from "@/lib/utils";
 
@@ -74,6 +89,8 @@ export interface SummaryField {
 	format?: (value: string | number | null | undefined) => string;
 	/** Optional click handler - receives the full log entry */
 	onClick?: (log: LogEntry) => void;
+	/** If set, renders a copy icon next to the value that copies the returned string */
+	copyValue?: (log: LogEntry) => string | null | undefined;
 }
 
 export interface LogsViewerProps {
@@ -393,7 +410,61 @@ export function makeTraceIdField(
 				onTraceIdClick(log.traceId);
 			}
 		},
+		copyValue: (log) => log.traceId,
 	};
+}
+
+function CopyButton({ value }: { value: string }) {
+	const [copied, setCopied] = useState(false);
+	const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	useEffect(() => {
+		return () => {
+			if (timeoutRef.current) {
+				clearTimeout(timeoutRef.current);
+			}
+		};
+	}, []);
+
+	const handleCopy = useCallback(
+		async (e: MouseEvent) => {
+			e.stopPropagation();
+			try {
+				await navigator.clipboard.writeText(value);
+				setCopied(true);
+				if (timeoutRef.current) {
+					clearTimeout(timeoutRef.current);
+				}
+				timeoutRef.current = setTimeout(() => {
+					setCopied(false);
+				}, 1500);
+			} catch {
+				// noop — clipboard write can fail in non-secure contexts
+			}
+		},
+		[value],
+	);
+
+	return (
+		<button
+			type="button"
+			onClick={handleCopy}
+			aria-label={copied ? "Copied" : "Copy"}
+			title={copied ? "Copied" : "Copy"}
+			className={cn(
+				"shrink-0 p-0.5 rounded text-gray-400 dark:text-gray-500",
+				"hover:text-gray-700 dark:hover:text-gray-200",
+				"hover:bg-gray-100 dark:hover:bg-white/[0.08]",
+				"transition-colors cursor-pointer",
+			)}
+		>
+			{copied ? (
+				<Check className="size-3 text-green-600 dark:text-green-400" />
+			) : (
+				<Copy className="size-3" />
+			)}
+		</button>
+	);
 }
 
 // ============================================================================
@@ -450,34 +521,39 @@ export function LogsViewer({
 				? field.getColor(value)
 				: (field.color ?? "text-gray-600 dark:text-gray-300");
 
-			if (field.onClick) {
-				return (
-					<button
-						key={field.key}
-						type="button"
-						className={cn(
-							"shrink-0 truncate text-left",
-							field.width,
-							colorClass,
-							"hover:underline cursor-pointer",
-						)}
-						onClick={() => {
-							field.onClick!(log);
-						}}
-					>
-						{displayValue}
-					</button>
-				);
-			}
+			const copyText = field.copyValue?.(log);
 
-			return (
-				<span
-					key={field.key}
-					className={cn("shrink-0 truncate", field.width, colorClass)}
+			const valueElement = field.onClick ? (
+				<button
+					type="button"
+					className={cn(
+						"shrink-0 truncate text-left",
+						field.width,
+						colorClass,
+						"hover:underline cursor-pointer",
+					)}
+					onClick={() => {
+						field.onClick!(log);
+					}}
 				>
+					{displayValue}
+				</button>
+			) : (
+				<span className={cn("shrink-0 truncate", field.width, colorClass)}>
 					{displayValue}
 				</span>
 			);
+
+			if (copyText) {
+				return (
+					<span key={field.key} className="flex items-center gap-1 shrink-0">
+						{valueElement}
+						<CopyButton value={copyText} />
+					</span>
+				);
+			}
+
+			return <span key={field.key}>{valueElement}</span>;
 		},
 		[],
 	);
