@@ -44,26 +44,6 @@ function formatErrorChain(error: unknown): string {
 	return result;
 }
 
-// Worker wrappers return `{ success: false, error: "<formatted stack + causes>" }`
-// for failed cron triggers. Unwrap the `error` field so the persisted
-// errorMessage is the human-readable error chain rather than the JSON envelope
-// (where newlines and quotes render as literal `\n` / `\"` in the dashboard).
-function extractWorkerErrorMessage(errorText: string): string {
-	const trimmed = errorText.trim();
-	if (!trimmed.startsWith("{")) {
-		return errorText;
-	}
-	try {
-		const parsed = JSON.parse(trimmed) as { error?: unknown };
-		if (typeof parsed.error === "string" && parsed.error.length > 0) {
-			return parsed.error;
-		}
-	} catch {
-		// fall through
-	}
-	return errorText;
-}
-
 export interface TriggerCronOptions {
 	scheduledTime?: Date;
 }
@@ -139,14 +119,13 @@ export async function triggerCronBinding(
 		}
 
 		const errorText = await response.text();
-		const errorMessage = extractWorkerErrorMessage(errorText);
 		const [updated] = await db
 			.update(tables.cronExecution)
 			.set({
 				status: CronExecutionStatus.FAILED,
 				completedAt: new Date(),
 				durationMs,
-				errorMessage: errorMessage.slice(0, 4000),
+				errorMessage: errorText.slice(0, 4000),
 			})
 			.where(eq(tables.cronExecution.id, execution.id))
 			.returning();
@@ -154,7 +133,7 @@ export async function triggerCronBinding(
 		logger.error("Cron execution failed", {
 			bindingName: binding.bindingName,
 			status: response.status,
-			error: errorMessage,
+			error: errorText,
 		});
 
 		return updated;
