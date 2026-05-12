@@ -13,7 +13,12 @@ import {
 } from "@/components/logs-viewer";
 import { useApi } from "@/lib/fetch-client";
 
-import { formatDuration, GlassContainer, Time } from "@meetploy/storybook";
+import {
+	formatDuration,
+	GlassContainer,
+	prettyPrintEmbeddedJson,
+	Time,
+} from "@meetploy/storybook";
 
 import type { ReactNode } from "react";
 
@@ -182,8 +187,8 @@ export default function CronExecutionDetailPage() {
 						<h3 className="text-sm font-medium text-red-600 dark:text-red-400 mb-2">
 							Error
 						</h3>
-						<pre className="text-sm font-mono text-red-600 dark:text-red-400 whitespace-pre-wrap">
-							{execution.errorMessage}
+						<pre className="text-sm font-mono text-red-600 dark:text-red-400 whitespace-pre-wrap break-all">
+							{prettyPrintEmbeddedJson(execution.errorMessage)}
 						</pre>
 					</GlassContainer>
 				)}

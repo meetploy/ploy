@@ -3,6 +3,7 @@
 import { AlertCircle, AlertTriangle, Bug, Info, ListTree } from "lucide-react";
 import { useMemo, useEffect, useRef, useCallback } from "react";
 
+import { prettyPrintEmbeddedJson } from "@/components/json-aware-text";
 import { cn, formatLogTime } from "@/lib/utils";
 
 // ============================================================================
@@ -484,7 +485,7 @@ export function LogsViewer({
 
 	const renderLogEntry = useCallback(
 		(log: LogEntry) => {
-			const messageText = formatMessage(log.message);
+			const messageText = prettyPrintEmbeddedJson(formatMessage(log.message));
 			const httpData = getHttpData(log.message);
 			const isHttpLog = !!httpData;
 			const wallTime = httpData?.wallTime;
