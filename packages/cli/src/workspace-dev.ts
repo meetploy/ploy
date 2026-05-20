@@ -15,6 +15,10 @@ import {
 } from "@meetploy/tools/cli";
 
 import { spawnNextDev } from "./lib/next-dev.js";
+import {
+	isCloudflareViteProject,
+	startCloudflareViteDev,
+} from "./lib/vite-dev.js";
 
 import type { ChildProcess } from "node:child_process";
 
@@ -31,8 +35,8 @@ interface WorkspaceDevOptions {
 const DEFAULT_DASHBOARD_PORT = 9787;
 const DEFAULT_WORKER_PORT_START = 8787;
 const DEFAULT_HOST = "localhost";
-/** Time to wait for a `next dev` child to exit after SIGTERM before SIGKILL. */
-const NEXT_SHUTDOWN_TIMEOUT_MS = 5000;
+/** Time to wait for a `next dev` / `vite` child to exit after SIGTERM before SIGKILL. */
+const CHILD_SHUTDOWN_TIMEOUT_MS = 5000;
 
 const RUNNABLE_KINDS = new Set(["worker", "dynamic", "nextjs"]);
 
@@ -232,20 +236,41 @@ export async function startWorkspaceDev(
 	let dbManager: DatabaseManager | null = null;
 	let mockServer: MockServer | null = null;
 	const startedEmulators: EmulatorServer[] = [];
-	const startedNextProcesses: { name: string; child: ChildProcess }[] = [];
+	interface StartedChild {
+		name: string;
+		child: ChildProcess;
+		cleanup?: () => Promise<void>;
+	}
+	const startedChildren: StartedChild[] = [];
 	// Forward reference — assigned once `shutdown` is defined below, but the
 	// child error handlers are wired earlier and need to call it.
 	const shutdownRef: { fn: (() => Promise<void>) | null } = { fn: null };
 
 	const cleanup = async (): Promise<void> => {
-		// Send SIGTERM and wait for each next dev to exit, with a SIGKILL
+		// Send SIGTERM and wait for each child to exit, with a SIGKILL
 		// fallback so we never leave orphan processes when the parent exits.
 		await Promise.all(
-			startedNextProcesses.map(({ name, child }) =>
-				stopChild(name, child, NEXT_SHUTDOWN_TIMEOUT_MS),
+			startedChildren.map(({ name, child }) =>
+				stopChild(name, child, CHILD_SHUTDOWN_TIMEOUT_MS),
 			),
 		);
-		startedNextProcesses.length = 0;
+		// After processes are gone, run their per-child cleanup (e.g. delete
+		// the synthesized wrangler.json and miniflare registry dir for Vite).
+		await Promise.all(
+			startedChildren.map(async ({ name, cleanup: childCleanup }) => {
+				if (!childCleanup) {
+					return;
+				}
+				try {
+					await childCleanup();
+				} catch (err) {
+					console.error(
+						`[workspace] error cleaning up '${name}': ${err instanceof Error ? err.message : String(err)}`,
+					);
+				}
+			}),
+		);
+		startedChildren.length = 0;
 		for (const emulator of startedEmulators) {
 			try {
 				await emulator.stop();
@@ -295,10 +320,13 @@ export async function startWorkspaceDev(
 
 		const mockProjects: MockServerProject[] = allocations.map((allocation) => {
 			const kind = allocation.project.config.kind ?? "worker";
-			// Next.js apps don't expose Ploy handler routes (queue/cron/timer/workflow);
-			// they consume bindings via the dashboard but cannot be dispatched to.
+			const isViteProject =
+				kind === "dynamic" && isCloudflareViteProject(allocation.project.dir);
+			// Next.js and Cloudflare-Vite apps don't expose Ploy handler routes
+			// (queue/cron/timer/workflow) over their dev-server port — they consume
+			// bindings via the dashboard but cannot be dispatched to.
 			const workerUrl =
-				kind === "nextjs"
+				kind === "nextjs" || isViteProject
 					? undefined
 					: `http://${allocation.host}:${String(allocation.port)}`;
 			return {
@@ -343,6 +371,7 @@ export async function startWorkspaceDev(
 
 		for (const allocation of allocations) {
 			const kind = allocation.project.config.kind ?? "worker";
+			const projectName = allocation.project.name;
 
 			if (kind === "nextjs") {
 				const child = spawnNextDev({
@@ -350,9 +379,8 @@ export async function startWorkspaceDev(
 					port: allocation.port,
 					host: allocation.host,
 					dashboardUrl: sharedMockServerUrl,
-					logPrefix: `[${allocation.project.name}]`,
+					logPrefix: `[${projectName}]`,
 				});
-				const projectName = allocation.project.name;
 				child.on("error", (err) => {
 					console.error(
 						`[workspace] failed to spawn next dev for '${projectName}': ${err.message}`,
@@ -367,7 +395,41 @@ export async function startWorkspaceDev(
 						);
 					}
 				});
-				startedNextProcesses.push({ name: projectName, child });
+				startedChildren.push({ name: projectName, child });
+				continue;
+			}
+
+			if (
+				kind === "dynamic" &&
+				isCloudflareViteProject(allocation.project.dir)
+			) {
+				// eslint-disable-next-line no-await-in-loop
+				const { child, cleanup: viteCleanup } = await startCloudflareViteDev({
+					projectDir: allocation.project.dir,
+					port: allocation.port,
+					host: allocation.host,
+					dashboardUrl: sharedMockServerUrl,
+					logPrefix: `[${projectName}]`,
+				});
+				child.on("error", (err) => {
+					console.error(
+						`[workspace] failed to spawn vite for '${projectName}': ${err.message}`,
+					);
+					process.exitCode = 1;
+					void shutdownRef.fn?.();
+				});
+				child.on("exit", (code) => {
+					if (code !== 0 && code !== null) {
+						console.error(
+							`[workspace] vite for '${projectName}' exited with code ${String(code)}`,
+						);
+					}
+				});
+				startedChildren.push({
+					name: projectName,
+					child,
+					cleanup: viteCleanup,
+				});
 				continue;
 			}
 
