@@ -222,5 +222,7 @@ export type {
 	SummaryField,
 } from "./components/logs-viewer";
 
+export { prettyPrintEmbeddedJson } from "./components/json-aware-text";
+
 // Utils
 export { cn, formatLogTime, formatDuration } from "./lib/utils";
