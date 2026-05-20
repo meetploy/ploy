@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useApi } from "@/lib/fetch-client";
 
@@ -31,6 +31,12 @@ export function MonorepoProjectPicker({
 }: MonorepoProjectPickerProps) {
 	const api = useApi();
 
+	// Keep onSkip stable so effects don't re-fire when the parent re-renders
+	const onSkipRef = useRef(onSkip);
+	useEffect(() => {
+		onSkipRef.current = onSkip;
+	});
+
 	const { data, isLoading, error } = api.useQuery(
 		"get",
 		"/repositories/{repositoryId}/detected-projects",
@@ -39,33 +45,39 @@ export function MonorepoProjectPicker({
 
 	const createProject = api.useMutation("post", "/projects");
 
-	const [rows, setRows] = useState<PickerRow[]>([]);
-	const [submitting, setSubmitting] = useState(false);
-	const [skipped, setSkipped] = useState(false);
+	// Derived rows (read-only source of truth from API)
+	const baseRows = useMemo<PickerRow[] | null>(() => {
+		if (!data?.projects || data.projects.length <= 1) {
+			return null;
+		}
+		return data.projects.map((p) => ({
+			configPath: p.configPath,
+			dir: p.dir,
+			name: p.dir ? `${repositoryName}/${p.dir}` : repositoryName,
+			enabled: p.enabled,
+			selected: !p.enabled,
+		}));
+	}, [data, repositoryName]);
 
+	// Auto-skip when data confirms this is not a monorepo (0 or 1 ploy.yaml)
 	useEffect(() => {
-		if (!data?.projects) {
-			return;
+		if (!isLoading && !error && data && baseRows === null) {
+			onSkipRef.current();
 		}
+	}, [isLoading, error, data, baseRows]);
 
-		if (data.projects.length <= 1) {
-			setSkipped(true);
-			onSkip();
-			return;
+	// Editable state synced from baseRows
+	const [rows, setRows] = useState<PickerRow[]>([]);
+	useEffect(() => {
+		if (baseRows) {
+			setRows(baseRows);
 		}
+	}, [baseRows]);
 
-		setRows(
-			data.projects.map((p) => ({
-				configPath: p.configPath,
-				dir: p.dir,
-				name: p.dir ? `${repositoryName}/${p.dir}` : repositoryName,
-				enabled: p.enabled,
-				selected: !p.enabled,
-			})),
-		);
-	}, [data, repositoryName, onSkip]);
+	const [submitting, setSubmitting] = useState(false);
 
-	if (isLoading || skipped) {
+	// Show loading/scanning until we have confirmed monorepo data and rows are ready
+	if (isLoading || !data || baseRows === null) {
 		return (
 			<div className="text-sm text-muted-foreground py-4">
 				Scanning repository for ploy.yaml files…
@@ -82,6 +94,15 @@ export function MonorepoProjectPicker({
 				<Button variant="outline" size="sm" onClick={onSkip}>
 					Create as single project
 				</Button>
+			</div>
+		);
+	}
+
+	// Guard: rows might still be empty on the first render cycle after baseRows appears
+	if (rows.length === 0) {
+		return (
+			<div className="text-sm text-muted-foreground py-4">
+				Scanning repository for ploy.yaml files…
 			</div>
 		);
 	}
