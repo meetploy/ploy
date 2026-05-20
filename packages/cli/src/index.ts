@@ -1,16 +1,21 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
 // Release 2026-05b
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 
 import { apiCommand, parseApiArgs } from "./commands/api/index.js";
 import { authCommand, parseAuthArgs } from "./commands/auth/index.js";
 import { buildCommand, parseBuildArgs } from "./commands/build.js";
 import { typesCommand, parseTypesArgs } from "./commands/types.js";
 import { spawnNextDev } from "./lib/next-dev.js";
+import {
+	findViteBinary,
+	isCloudflareViteProject,
+	startCloudflareViteDev as startCloudflareViteDevHelper,
+} from "./lib/vite-dev.js";
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -116,49 +121,6 @@ function parseViteArgs(args: string[]): {
 	return options;
 }
 
-function hasPackageDependency(
-	projectDir: string,
-	packageName: string,
-): boolean {
-	const packageJsonPath = join(projectDir, "package.json");
-	if (!existsSync(packageJsonPath)) {
-		return false;
-	}
-
-	try {
-		const packageJson = JSON.parse(
-			readFileSync(packageJsonPath, "utf-8"),
-		) as Record<string, unknown>;
-		const deps = {
-			...((packageJson.dependencies ?? {}) as Record<string, string>),
-			...((packageJson.devDependencies ?? {}) as Record<string, string>),
-		};
-		return packageName in deps;
-	} catch {
-		return false;
-	}
-}
-
-function hasPackageDependencyInAncestors(
-	projectDir: string,
-	packageName: string,
-): boolean {
-	let currentDir = projectDir;
-
-	while (true) {
-		if (hasPackageDependency(currentDir, packageName)) {
-			return true;
-		}
-
-		const parentDir = dirname(currentDir);
-		if (parentDir === currentDir) {
-			return false;
-		}
-
-		currentDir = parentDir;
-	}
-}
-
 /**
  * Detect if the project is a Next.js project by checking:
  * 1. ploy.yaml has kind: nextjs
@@ -194,51 +156,6 @@ async function isNextJsProject(
 	}
 
 	return false;
-}
-
-async function isCloudflareViteProject(projectDir: string): Promise<boolean> {
-	const viteConfigFiles = [
-		"vite.config.ts",
-		"vite.config.mts",
-		"vite.config.js",
-		"vite.config.mjs",
-	];
-
-	const hasViteConfig = viteConfigFiles.some((file) =>
-		existsSync(join(projectDir, file)),
-	);
-	if (!hasViteConfig) {
-		return false;
-	}
-
-	const packageJsonPath = join(projectDir, "package.json");
-	if (!existsSync(packageJsonPath)) {
-		return false;
-	}
-
-	try {
-		return hasPackageDependencyInAncestors(
-			projectDir,
-			"@cloudflare/vite-plugin",
-		);
-	} catch {
-		return false;
-	}
-}
-
-function findViteBinary(projectDir: string): string {
-	const possiblePaths = [
-		join(projectDir, "node_modules", ".bin", "vite"),
-		"npx vite",
-	];
-
-	for (const p of possiblePaths) {
-		if (p.includes("npx") || existsSync(p)) {
-			return p;
-		}
-	}
-
-	return "npx vite";
 }
 
 interface TemporaryDirectoryHandle {
@@ -396,15 +313,6 @@ async function startCloudflareViteDev(options: {
 	const projectDir = process.cwd();
 	const vitePort = options.port ?? 3000;
 	const dashboardPort = options.dashboardPort ?? vitePort + 1000;
-	const {
-		readPloyConfigSync,
-		validatePloyConfig,
-		resolveAgentSDKBindings,
-		ensureTemporaryWranglerConfig,
-	} = await import("@meetploy/tools/cli");
-	const rawConfig = readPloyConfigSync(projectDir, options.config);
-	validatePloyConfig(rawConfig, options.config ?? "ploy.yaml");
-	const config = resolveAgentSDKBindings(rawConfig);
 
 	const { startDevDashboard } = await import("@meetploy/emulator");
 	const dashboard = await startDevDashboard({
@@ -412,61 +320,25 @@ async function startCloudflareViteDev(options: {
 		port: dashboardPort,
 		verbose: options.verbose,
 	});
-	const temporaryWranglerConfig = await ensureTemporaryWranglerConfig(
-		projectDir,
-		config,
-		{
-			name: basename(projectDir),
-		},
-	);
-	const temporaryRegistryDir = await createTemporaryDirectory(
-		`ploy-miniflare-${basename(projectDir)}-dev-`,
-	);
 
 	console.log(
 		`\n  Ploy Dashboard: http://${options.host ?? "localhost"}:${dashboard.port}`,
 	);
 	console.log("  Starting Cloudflare Vite dev server...");
 
-	const viteBin = findViteBinary(projectDir);
-	const viteArgs = ["--port", String(vitePort), "--strictPort"];
-
-	if (options.host) {
-		viteArgs.push("--host", options.host);
-	}
-
-	const childEnv = {
-		...process.env,
-		MINIFLARE_REGISTRY_PATH: temporaryRegistryDir.path,
-		PLOY_MOCK_SERVER_URL: `http://localhost:${dashboard.port}`,
-		PLOY_DASHBOARD_URL: `http://localhost:${dashboard.port}`,
-		PORT: String(vitePort),
-		WRANGLER_REGISTRY_PATH: temporaryRegistryDir.path,
-	};
-
-	let viteProcess: ChildProcess;
-
-	if (viteBin.includes("npx")) {
-		viteProcess = spawn("npx", ["vite", ...viteArgs], {
-			cwd: projectDir,
-			stdio: "inherit",
-			shell: true,
-			env: childEnv,
+	const { child: viteProcess, cleanup: viteCleanup } =
+		await startCloudflareViteDevHelper({
+			projectDir,
+			port: vitePort,
+			host: options.host,
+			dashboardUrl: `http://localhost:${dashboard.port}`,
+			configPath: options.config,
 		});
-	} else {
-		viteProcess = spawn(viteBin, viteArgs, {
-			cwd: projectDir,
-			stdio: "inherit",
-			shell: true,
-			env: childEnv,
-		});
-	}
 
 	const cleanup = async () => {
 		console.log("\nShutting down...");
 		viteProcess.kill("SIGTERM");
-		await temporaryWranglerConfig.cleanup();
-		await temporaryRegistryDir.cleanup();
+		await viteCleanup();
 		await dashboard.close();
 		process.exit(0);
 	};
@@ -475,14 +347,12 @@ async function startCloudflareViteDev(options: {
 	process.on("SIGTERM", cleanup);
 
 	viteProcess.on("error", async () => {
-		await temporaryWranglerConfig.cleanup();
-		await temporaryRegistryDir.cleanup();
+		await viteCleanup();
 		await dashboard.close();
 	});
 
 	viteProcess.on("exit", async (code) => {
-		await temporaryWranglerConfig.cleanup();
-		await temporaryRegistryDir.cleanup();
+		await viteCleanup();
 		await dashboard.close();
 		process.exit(code ?? 0);
 	});
@@ -585,7 +455,7 @@ async function main(): Promise<void> {
 
 		// Check if this is a Next.js project
 		const isNextJs = await isNextJsProject(projectDir, options.config);
-		const isCloudflareVite = await isCloudflareViteProject(projectDir);
+		const isCloudflareVite = isCloudflareViteProject(projectDir);
 
 		if (isNextJs) {
 			// Run next dev with dashboard
