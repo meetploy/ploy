@@ -24,3 +24,4 @@ packages/emulator/dist/dashboard-dist/
 .playwright-mcp
 .claude/ralph-loop.local.md
 .wrangler-ploy-build.json
+.claude/scheduled_tasks.lock

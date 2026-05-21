@@ -1,5 +1,6 @@
 "use client";
 
+import { useParams } from "next/navigation";
 import { usePostHog } from "posthog-js/react";
 import { type ReactNode, useEffect } from "react";
 
@@ -14,18 +15,20 @@ interface DashboardLayoutClientProps {
 	children: ReactNode;
 	initialOrganizationsData?: unknown;
 	initialProjectsData?: unknown;
-	selectedOrgId?: string;
-	selectedProjectId?: string;
 }
 
 export function DashboardLayoutClient({
 	children,
 	initialOrganizationsData,
 	initialProjectsData,
-	selectedOrgId,
-	selectedProjectId,
 }: DashboardLayoutClientProps) {
 	const posthog = usePostHog();
+	const params = useParams();
+
+	const selectedOrgId =
+		typeof params.orgId === "string" ? params.orgId : undefined;
+	const selectedProjectId =
+		typeof params.projectId === "string" ? params.projectId : undefined;
 
 	const {
 		organizations,
