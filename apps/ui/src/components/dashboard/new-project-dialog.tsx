@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Loader2, Settings, Github } from "lucide-react";
 import { useState } from "react";
 
+import { MonorepoProjectPicker } from "@/components/repository/monorepo-project-picker";
 import { RepositoryProjectCreator } from "@/components/repository/repository-project-creator";
 import { toast } from "@/components/ui/use-toast";
 import { useUser } from "@/hooks/useUser";
@@ -56,6 +57,11 @@ export function NewProjectDialog({
 }: NewProjectDialogProps) {
 	const [selectedRepository, setSelectedRepository] =
 		useState<Repository | null>(null);
+	const [monorepoRepository, setMonorepoRepository] =
+		useState<Repository | null>(null);
+	const [monorepoKind, setMonorepoKind] = useState<"static" | "dynamic">(
+		"dynamic",
+	);
 	const [isCreatingNewRepo, setIsCreatingNewRepo] = useState(false);
 	const [newRepoData, setNewRepoData] = useState({
 		name: "",
@@ -101,7 +107,7 @@ export function NewProjectDialog({
 		},
 	});
 
-	const handleRepositorySelect = async (
+	const createSingleProject = async (
 		repository: Repository,
 		kind: "static" | "dynamic",
 	) => {
@@ -129,6 +135,14 @@ export function NewProjectDialog({
 		} catch (error) {
 			console.error("Failed to create project:", error);
 		}
+	};
+
+	const handleRepositorySelect = (
+		repository: Repository,
+		kind: "static" | "dynamic",
+	) => {
+		setMonorepoRepository(repository);
+		setMonorepoKind(kind);
 	};
 
 	const handleCreateNewRepo = async () => {
@@ -220,6 +234,7 @@ export function NewProjectDialog({
 					setNewRepoData({ name: "", description: "", private: false });
 					setSelectedTemplate("nextjs");
 					setSelectedRepository(null);
+					setMonorepoRepository(null);
 				}
 			}}
 		>
@@ -229,11 +244,13 @@ export function NewProjectDialog({
 					<DialogDescription>
 						{!user?.hasGitHubAccount
 							? "Connect your GitHub account to create projects."
-							: `Projects are connected to GitHub repositories. ${
-									isCreatingNewRepo
-										? "Create a new repository to get started."
-										: "Select an existing repository or create a new one."
-								}`}
+							: monorepoRepository
+								? `Scanning ${monorepoRepository.name} for ploy.yaml files…`
+								: `Projects are connected to GitHub repositories. ${
+										isCreatingNewRepo
+											? "Create a new repository to get started."
+											: "Select an existing repository or create a new one."
+									}`}
 					</DialogDescription>
 				</DialogHeader>
 
@@ -272,6 +289,40 @@ export function NewProjectDialog({
 									</Button>
 								</div>
 							</div>
+						) : monorepoRepository ? (
+							<MonorepoProjectPicker
+								repositoryId={monorepoRepository.id.toString()}
+								repositoryName={monorepoRepository.name}
+								organizationId={selectedOrganization?.id ?? ""}
+								onProjectsCreated={(count) => {
+									if (selectedOrganization) {
+										const queryKey = api.queryOptions(
+											"get",
+											"/orgs/{id}/projects",
+											{
+												params: {
+													path: { id: selectedOrganization.id },
+												},
+											},
+										).queryKey;
+										queryClient.invalidateQueries({ queryKey });
+									}
+									toast({
+										title:
+											count === 1
+												? "Project created successfully"
+												: `${String(count)} projects created successfully`,
+									});
+									setMonorepoRepository(null);
+									setIsOpen(false);
+								}}
+								onSkip={() => {
+									const repo = monorepoRepository;
+									const kind = monorepoKind;
+									setMonorepoRepository(null);
+									void createSingleProject(repo, kind);
+								}}
+							/>
 						) : !isCreatingNewRepo ? (
 							<>
 								<RepositoryProjectCreator
@@ -419,7 +470,7 @@ export function NewProjectDialog({
 
 					<DialogFooter className="pt-4 border-t mt-4">
 						<div className="flex items-center justify-between w-full">
-							{user?.hasGitHubAccount && (
+							{user?.hasGitHubAccount && !monorepoRepository && (
 								<Button
 									type="button"
 									variant="ghost"
@@ -444,7 +495,7 @@ export function NewProjectDialog({
 									>
 										Cancel
 									</Button>
-								) : isCreatingNewRepo ? (
+								) : monorepoRepository ? null : isCreatingNewRepo ? (
 									<>
 										<Button
 											type="button"
