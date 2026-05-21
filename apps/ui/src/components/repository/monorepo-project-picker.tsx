@@ -50,13 +50,16 @@ export function MonorepoProjectPicker({
 		if (!data?.projects || data.projects.length <= 1) {
 			return null;
 		}
-		return data.projects.map((p) => ({
-			configPath: p.configPath,
-			dir: p.dir,
-			name: p.dir ? `${repositoryName}/${p.dir}` : repositoryName,
-			enabled: p.enabled,
-			selected: !p.enabled,
-		}));
+		return data.projects.map((p) => {
+			const leaf = p.dir ? p.dir.split("/").at(-1) : null;
+			return {
+				configPath: p.configPath,
+				dir: p.dir,
+				name: leaf ? `${repositoryName}-${leaf}` : repositoryName,
+				enabled: p.enabled,
+				selected: !p.enabled,
+			};
+		});
 	}, [data, repositoryName]);
 
 	// Auto-skip when data confirms this is not a monorepo (0 or 1 ploy.yaml)
