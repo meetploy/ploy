@@ -113,6 +113,41 @@ function enqueueDBUsage(
 	});
 }
 
+/**
+ * Builds a detailed error message by walking the `cause` chain.
+ *
+ * Node's fetch throws a generic `TypeError: fetch failed` whose real reason
+ * (ECONNREFUSED, ENOTFOUND, timeouts, TLS failures, etc.) lives in `cause`.
+ * Without unwrapping it we only ever surface "fetch failed", which is useless
+ * for diagnosing whether the DB service can't reach libSQL/Turso.
+ */
+function formatErrorChain(error: unknown): string {
+	if (!(error instanceof Error)) {
+		return String(error);
+	}
+
+	const parts: string[] = [];
+	const seen = new Set<Error>();
+	let current: unknown = error;
+
+	while (current instanceof Error && !seen.has(current)) {
+		seen.add(current);
+		const code = (current as { code?: unknown }).code;
+		parts.push(
+			typeof code === "string"
+				? `${current.message} (${code})`
+				: current.message,
+		);
+		current = (current as { cause?: unknown }).cause;
+	}
+
+	if (typeof current === "string" && current.length > 0) {
+		parts.push(current);
+	}
+
+	return parts.join(": ");
+}
+
 function getQueryType(query: string): string {
 	const trimmed = query.trim().toUpperCase();
 	if (trimmed.startsWith("SELECT")) {
@@ -344,8 +379,9 @@ async function executePreparedQuery(
 const app = new Hono();
 
 app.post("/", async (c) => {
+	let req: DBRequest | undefined;
 	try {
-		const req: DBRequest = await c.req.json();
+		req = (await c.req.json()) as DBRequest;
 		const captureQueryPlan = Boolean(
 			req.organizationId && shouldSampleQueryPlan(),
 		);
@@ -532,19 +568,30 @@ app.post("/", async (c) => {
 				return c.text("Unknown method", 400);
 		}
 	} catch (error) {
-		if (error instanceof Error) {
-			// eslint-disable-next-line no-console
-			console.log("[__worker__] DB error", error.message);
-		} else {
-			// eslint-disable-next-line no-console
-			console.error("DB error:", error);
-		}
+		const message = formatErrorChain(error);
+
+		// User-facing line surfaced in the worker's dashboard logs (the
+		// [__worker__] prefix routes it there and is stripped before display).
+		// eslint-disable-next-line no-console
+		console.log("[__worker__] DB error", message);
+
+		// Server-side log with full context for operators diagnosing the DB
+		// service itself (e.g. it cannot reach libSQL/Turso).
+		logger.error("DB request failed", {
+			databaseId: req?.databaseId,
+			organizationId: req?.organizationId,
+			method: req?.method,
+			storageMode: STORAGE_MODE,
+			error: message,
+			stack: error instanceof Error ? error.stack : undefined,
+		});
+
 		return c.json(
 			{
 				results: [],
 				success: false,
 				meta: { duration: 0, rows_read: 0, rows_written: 0 },
-				error: error instanceof Error ? error.message : String(error),
+				error: message,
 			},
 			500,
 		);
