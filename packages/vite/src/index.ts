@@ -4,7 +4,6 @@ import { join, resolve } from "node:path";
 import { transform } from "esbuild";
 
 import {
-	DEFAULT_COMPATIBILITY_FLAGS,
 	generateEnvInjectCode,
 	generateWorkerWrapperCode,
 	getCompatibilityDate,
@@ -98,11 +97,28 @@ export function ploy(options: PloyPluginOptions = {}): any[] {
 	const compatibilityDate = getCompatibilityDate(config);
 	const compatibilityFlags = getCompatibilityFlags(config);
 
+	// The underlying plugin merges a `config` customizer's result onto the base
+	// worker config with `defu`, which CONCATENATES arrays. The base already
+	// carries `compatibility_flags` (from the wrangler config the Ploy CLI
+	// synthesizes from `ploy.yaml`, or the plugin's defaults when running `vite`
+	// directly), so returning the full list here would duplicate flags and crash
+	// workerd ("Compatibility flag specified multiple times"). Contribute only the
+	// flags missing from the base; the concatenation then yields the deduped set.
+	const compatOverride = (
+		workerConfig: WorkerConfig,
+	): Partial<WorkerConfig> => {
+		const existing = workerConfig.compatibility_flags ?? [];
+		const missing = compatibilityFlags.filter(
+			(flag) => !existing.includes(flag),
+		);
+		return {
+			compatibility_date: compatibilityDate,
+			...(missing.length > 0 ? { compatibility_flags: missing } : {}),
+		};
+	};
+
 	// Merges the resolved compatibility settings with any worker config the caller
-	// passed via `ploy({ config })`. Caller values win for everything except the
-	// platform baseline (`nodejs_compat_v2`), which is always re-applied on top so
-	// Node built-ins like `node:async_hooks` are guaranteed available even when a
-	// caller supplies their own `compatibility_flags`.
+	// passed via `ploy({ config })`. Caller values win.
 	const resolveUserWorkerConfig = (
 		workerConfig: WorkerConfig,
 	): Partial<WorkerConfig> => {
@@ -110,18 +126,10 @@ export function ploy(options: PloyPluginOptions = {}): any[] {
 			typeof pluginConfig.config === "function"
 				? pluginConfig.config(workerConfig)
 				: pluginConfig.config;
-		const merged: Partial<WorkerConfig> = {
-			compatibility_date: compatibilityDate,
-			compatibility_flags: compatibilityFlags,
+		return {
+			...compatOverride(workerConfig),
 			...(userConfig ?? {}),
 		};
-		merged.compatibility_flags = [
-			...new Set([
-				...DEFAULT_COMPATIBILITY_FLAGS,
-				...(merged.compatibility_flags ?? []),
-			]),
-		];
-		return merged;
 	};
 
 	// When there are no Ploy bindings to inject, there is nothing to wrap — defer
@@ -213,8 +221,7 @@ export function ploy(options: PloyPluginOptions = {}): any[] {
 				return resolveUserWorkerConfig(workerConfig);
 			}
 			return {
-				compatibility_date: compatibilityDate,
-				compatibility_flags: compatibilityFlags,
+				...compatOverride(workerConfig),
 				main: wrapperPath,
 				d1_databases: [],
 			};
