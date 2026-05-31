@@ -6,6 +6,8 @@ import { transform } from "esbuild";
 import {
 	generateEnvInjectCode,
 	generateWorkerWrapperCode,
+	getCompatibilityDate,
+	getCompatibilityFlags,
 	hasBindings,
 	inferCloudflareViteMain,
 	PLOY_ENV_INJECT_SPECIFIER,
@@ -16,7 +18,11 @@ import {
 	validatePloyConfig,
 	type PloyConfig,
 } from "@meetploy/tools/cli";
-import { cloudflare, type PluginConfig } from "@meetploy/vite-plugin";
+import {
+	cloudflare,
+	type PluginConfig,
+	type WorkerConfig,
+} from "@meetploy/vite-plugin";
 
 import type { Plugin } from "vite";
 
@@ -81,10 +87,40 @@ export function ploy(options: PloyPluginOptions = {}): any[] {
 	validatePloyConfig(rawConfig, ployConfigPath ?? "ploy.yaml");
 	const config = resolveAgentSDKBindings(rawConfig);
 
-	// When there are no Ploy bindings to inject, there is nothing to wrap — use
-	// the underlying plugin directly so behaviour is unchanged.
+	// Apply the same compatibility settings the Ploy CLI writes into its
+	// synthesized wrangler config (see `getWranglerConfigFromPloy`). Without this
+	// the underlying toolchain defaults to an empty flag list when running `vite`
+	// directly, so the platform baseline `nodejs_compat_v2` — which Node built-ins
+	// like `node:async_hooks` rely on — would be missing. Keeping it here makes
+	// `ploy.yaml` the single source of truth for compatibility across both the
+	// `ploy` CLI and plain `vite` dev paths.
+	const compatibilityDate = getCompatibilityDate(config);
+	const compatibilityFlags = getCompatibilityFlags(config);
+
+	// Merges the resolved compatibility settings with any worker config the caller
+	// passed via `ploy({ config })`. Caller values win so an explicit override
+	// stays possible.
+	const resolveUserWorkerConfig = (
+		workerConfig: WorkerConfig,
+	): Partial<WorkerConfig> => {
+		const userConfig =
+			typeof pluginConfig.config === "function"
+				? pluginConfig.config(workerConfig)
+				: pluginConfig.config;
+		return {
+			compatibility_date: compatibilityDate,
+			compatibility_flags: compatibilityFlags,
+			...(userConfig ?? {}),
+		};
+	};
+
+	// When there are no Ploy bindings to inject, there is nothing to wrap — defer
+	// to the underlying plugin, still applying `ploy.yaml` compatibility settings.
 	if (!hasBindings(config)) {
-		return cloudflare(pluginConfig);
+		return cloudflare({
+			...pluginConfig,
+			config: (workerConfig) => resolveUserWorkerConfig(workerConfig),
+		});
 	}
 
 	const wrapperPath = join(projectDir, PLOY_DEV_DIR, WRAPPER_FILENAME);
@@ -161,13 +197,14 @@ export function ploy(options: PloyPluginOptions = {}): any[] {
 		// Point the worker entry at the generated wrapper (dev only) and drop the
 		// D1 bindings so the underlying runtime does not provision a local
 		// database we never use — `env.DB` is provided by the injected runtime.
+		// Compatibility settings from `ploy.yaml` are applied in both modes.
 		config: (workerConfig) => {
 			if (!isServe) {
-				return typeof pluginConfig.config === "function"
-					? pluginConfig.config(workerConfig)
-					: (pluginConfig.config ?? {});
+				return resolveUserWorkerConfig(workerConfig);
 			}
 			return {
+				compatibility_date: compatibilityDate,
+				compatibility_flags: compatibilityFlags,
 				main: wrapperPath,
 				d1_databases: [],
 			};
