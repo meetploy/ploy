@@ -22,8 +22,8 @@ export function findViteBinary(projectDir: string): string {
 
 /**
  * Detects whether `projectDir` is a Cloudflare-Vite project: it has a
- * `vite.config.*` file AND `@cloudflare/vite-plugin` is in its deps
- * (or in an ancestor's, to support monorepos).
+ * `vite.config.*` file AND `@meetploy/vite` (or `@cloudflare/vite-plugin`) is in
+ * its deps (or in an ancestor's, to support monorepos).
  */
 export function isCloudflareViteProject(projectDir: string): boolean {
 	const viteConfigFiles = [
@@ -45,9 +45,9 @@ export function isCloudflareViteProject(projectDir: string): boolean {
 	}
 
 	try {
-		return hasPackageDependencyInAncestors(
-			projectDir,
-			"@cloudflare/vite-plugin",
+		return (
+			hasPackageDependencyInAncestors(projectDir, "@meetploy/vite") ||
+			hasPackageDependencyInAncestors(projectDir, "@cloudflare/vite-plugin")
 		);
 	} catch {
 		return false;

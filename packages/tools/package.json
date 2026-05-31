@@ -28,6 +28,7 @@
 	"dependencies": {
 		"@meetploy/db": "workspace:*",
 		"@meetploy/logger": "workspace:*",
+		"@meetploy/shared": "workspace:*",
 		"@octokit/rest": "22.0.0",
 		"yaml": "2.8.1"
 	},

@@ -137,7 +137,11 @@ export async function detectViteCloudflareProject(
 	}
 
 	if (
-		await hasPackageDependencyInAncestors(projectDir, "@cloudflare/vite-plugin")
+		(await hasPackageDependencyInAncestors(projectDir, "@meetploy/vite")) ||
+		(await hasPackageDependencyInAncestors(
+			projectDir,
+			"@cloudflare/vite-plugin",
+		))
 	) {
 		logger.info("Detected Cloudflare Vite project", { viteConfigFile });
 		return viteConfigFile;
