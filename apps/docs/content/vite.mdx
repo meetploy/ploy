@@ -1,0 +1,235 @@
+---
+title: Vite
+description: How the Ploy Vite integration works and how to configure it for Cloudflare Vite apps.
+icon: Zap
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Vite
+
+Ploy runs Cloudflare Vite apps — React SPAs that ship a worker, TanStack Start
+apps, and other [`@cloudflare/vite-plugin`](https://developers.cloudflare.com/workers/vite-plugin/)
+projects — directly from your `ploy.yaml`. You keep a single source of truth for
+bindings, assets, and compatibility settings, and Ploy generates the Cloudflare
+toolchain config for you at dev and build time.
+
+There is no separate Ploy Vite plugin to install. You use the standard
+`@cloudflare/vite-plugin` in your `vite.config.ts`; Ploy wraps the Vite CLI and
+feeds it a config synthesized from `ploy.yaml`.
+
+## How it works
+
+When you run `ploy dev` or `ploy vite`, Ploy:
+
+1. **Detects a Cloudflare Vite project** — the project has a `vite.config.*`
+   file **and** `@cloudflare/vite-plugin` in its dependencies (or an ancestor's
+   `package.json`, so monorepos work).
+2. **Reads and validates `ploy.yaml`** and resolves any Agent SDK bindings.
+3. **Synthesizes a temporary Wrangler config** from `ploy.yaml` (bindings,
+   assets, compatibility date/flags) when you don't commit a `wrangler.json` /
+   `wrangler.jsonc`. The temporary file is cleaned up on exit.
+4. **Isolates the Miniflare registry** under a fresh temp directory per project,
+   so multiple projects don't collide locally.
+5. **Spawns Vite** (your local `node_modules/.bin/vite`, falling back to
+   `npx vite`) with the generated config and Ploy environment variables wired in.
+
+For `ploy dev`, a local Ploy dashboard / mock server is also started on
+`port + 1000` and its URL is exposed to the worker via `PLOY_DASHBOARD_URL` and
+`PLOY_MOCK_SERVER_URL`.
+
+<Callout type="info">
+	Because Ploy generates the Wrangler config, keep your bindings and
+	compatibility settings in `ploy.yaml` — not in a committed `wrangler.json`.
+</Callout>
+
+## Project setup
+
+A Cloudflare Vite project needs three pieces: a `package.json` that calls Ploy,
+a `vite.config.ts` using `@cloudflare/vite-plugin`, and a `ploy.yaml`.
+
+```json title="package.json"
+{
+	"scripts": {
+		"dev": "ploy vite dev",
+		"build": "tsc --noEmit && ploy vite build",
+		"types": "ploy types -o env.d.ts"
+	}
+}
+```
+
+```typescript title="vite.config.ts"
+import { cloudflare } from "@cloudflare/vite-plugin";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+	plugins: [react(), cloudflare()],
+});
+```
+
+```yaml title="ploy.yaml"
+kind: dynamic
+build: pnpm build
+out: dist
+compatibility_date: "2026-03-23"
+assets:
+  binding: ASSETS
+  not_found_handling: single-page-application
+  run_worker_first:
+    - /api/*
+    - "!/api/docs/*"
+db:
+  DB: default
+```
+
+For non-TanStack projects, Ploy looks for a worker entry at `worker/index.ts`
+(or the `.js` / `.mjs` variants).
+
+## Configuration
+
+Everything the Vite toolchain needs is configured through `ploy.yaml`.
+
+### Project kind
+
+Use `kind: dynamic` for Vite apps that ship a worker alongside static assets.
+
+```yaml title="ploy.yaml"
+kind: dynamic
+build: pnpm build
+out: dist
+```
+
+| Field   | Description                               |
+| ------- | ----------------------------------------- |
+| `kind`  | `dynamic` for Vite worker + assets apps   |
+| `build` | Build command Ploy runs to produce `out`  |
+| `out`   | Output directory the Vite build writes to |
+
+### Compatibility
+
+Set the Workers runtime compatibility date and flags here instead of in a
+Wrangler file.
+
+```yaml title="ploy.yaml"
+compatibility_date: "2026-03-23"
+compatibility_flags:
+  - nodejs_compat
+```
+
+### Assets
+
+The top-level `assets` key controls static asset behavior for dynamic Vite
+deployments.
+
+```yaml title="ploy.yaml"
+assets:
+  binding: ASSETS
+  not_found_handling: single-page-application
+  run_worker_first:
+    - /api/*
+    - "!/api/docs/*"
+```
+
+- `binding` exposes the asset fetcher to your worker as `env.ASSETS`
+- `not_found_handling: single-page-application` enables SPA fallback so client
+  routes resolve to `index.html`
+- `run_worker_first` lets API routes (or other patterns) bypass the asset layer
+  and hit your worker first; prefix a pattern with `!` to exclude it
+
+### Bindings
+
+Add Ploy resources — databases, queues, auth, and more — with the same binding
+maps used by workers. They're injected into the synthesized Wrangler config and
+available on `env` in your worker.
+
+```yaml title="ploy.yaml"
+db:
+  DB: default
+queue:
+  TASKS: tasks
+```
+
+After changing bindings, regenerate types so `env.d.ts` stays current:
+
+```bash
+ploy types -o env.d.ts
+```
+
+### Dev server port and host
+
+You can pin the local dev port and host per project. CLI flags
+(`-p` / `--port`, `-h` / `--host`) take precedence.
+
+```yaml title="ploy.yaml"
+dev:
+  port: 3000
+  host: localhost
+```
+
+## Running it
+
+There are two ways to drive the Vite integration:
+
+- **`ploy dev`** — auto-detects the project type and, for Cloudflare Vite
+  projects, starts the Vite dev server plus the local Ploy dashboard. This is
+  the usual command during development. See [ploy dev](/cli/dev).
+- **`ploy vite <build|dev>`** — runs the underlying Vite command directly with
+  the `ploy.yaml`-managed config. Use this in `package.json` scripts and CI. See
+  [ploy vite](/cli/vite).
+
+```bash
+# Auto-detected dev server + dashboard
+ploy dev
+
+# Explicit Vite dev / build with ploy.yaml config
+ploy vite dev
+ploy vite build
+```
+
+Any extra arguments after `ploy vite <mode>` are forwarded to Vite. To pass
+Vite's own `--config`, forward it explicitly:
+
+```bash
+ploy vite build -- --config vite.config.custom.ts
+```
+
+## TanStack Start
+
+TanStack Start apps using the Cloudflare adapter work the same way.
+
+```typescript title="vite.config.ts"
+import { cloudflare } from "@cloudflare/vite-plugin";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import viteReact from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+	plugins: [
+		cloudflare({ viteEnvironment: { name: "ssr" } }),
+		tanstackStart({
+			prerender: {
+				enabled: true,
+				autoSubfolderIndex: true,
+				crawlLinks: false,
+				failOnError: true,
+			},
+		}),
+		viteReact(),
+	],
+});
+```
+
+<Callout type="info">
+	When `@tanstack/react-start` is installed, Ploy automatically maps the
+	Cloudflare worker entry to `@tanstack/react-start/server-entry`.
+</Callout>
+
+## Notes
+
+- There is no Ploy-specific Vite plugin — use `@cloudflare/vite-plugin` and let
+  Ploy manage the Wrangler config from `ploy.yaml`.
+- Keep compatibility settings and bindings in `ploy.yaml`, not in a committed
+  `wrangler.json`.
+- For plain workers use [`ploy dev`](/cli/dev) / [`ploy build`](/cli); for
+  Next.js use `ploy dev` with [`@meetploy/nextjs`](/nextjs).

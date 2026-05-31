@@ -325,6 +325,7 @@ async function startCloudflareViteDev(options: {
 		`\n  Ploy Dashboard: http://${options.host ?? "localhost"}:${dashboard.port}`,
 	);
 	console.log("  Starting Cloudflare Vite dev server...");
+	console.log("  Vite integration docs: https://docs.meetploy.com/vite");
 
 	const { child: viteProcess, cleanup: viteCleanup } =
 		await startCloudflareViteDevHelper({
@@ -521,6 +522,7 @@ async function main(): Promise<void> {
 
 		if (viteCommand !== "build" && viteCommand !== "dev") {
 			console.error("Usage: ploy vite <build|dev> [options]");
+			console.error("Docs: https://docs.meetploy.com/vite");
 			process.exit(1);
 		}
 
