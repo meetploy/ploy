@@ -1,4 +1,4 @@
-import { cloudflare } from "@cloudflare/vite-plugin";
+import { ploy } from "@meetploy/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
@@ -8,7 +8,7 @@ export default defineConfig({
 		tsconfigPaths: true,
 	},
 	plugins: [
-		cloudflare({ viteEnvironment: { name: "ssr" } }),
+		...ploy({ viteEnvironment: { name: "ssr" } }),
 		tanstackStart({
 			prerender: {
 				enabled: true,
