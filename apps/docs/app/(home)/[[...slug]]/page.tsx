@@ -8,7 +8,7 @@ import {
 import { notFound } from "next/navigation";
 import posthog from "posthog-js";
 
-import { ViewOptions } from "@/components/ai/page-actions";
+import { LLMCopyButton, ViewOptions } from "@/components/ai/page-actions";
 import { Feedback } from "@/components/feedback";
 import { source } from "@/lib/source";
 import { getMDXComponents } from "@/mdx-components";
@@ -59,6 +59,8 @@ export default async function Page(props: {
 	// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
 	const MDXContent = page.data.body;
 
+	const mdUrl = page.url === "/" ? "/llms.mdx/index" : `/llms.mdx${page.url}`;
+
 	return (
 		<DocsPage
 			// eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
@@ -71,12 +73,16 @@ export default async function Page(props: {
 			// eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
 			lastUpdate={new Date(page.data.lastModified ?? 0)}
 		>
-			<div className="flex flex-row gap-2 items-center border-b pt-2 pb-6">
+			<nav
+				aria-label="Page actions"
+				className="flex flex-row gap-2 items-center border-b pt-2 pb-6"
+			>
+				<LLMCopyButton markdownUrl={mdUrl} />
 				<ViewOptions
-					markdownUrl={`https://raw.githubusercontent.com/theopenco/ploy/refs/heads/main/apps/docs/content/${String(page.path)}`}
+					markdownUrl={mdUrl}
 					githubUrl={`https://github.com/theopenco/llmgateway/blob/main/apps/docs/content/${String(page.path)}`}
 				/>
-			</div>
+			</nav>
 			{/* eslint-disable-next-line @typescript-eslint/no-unsafe-member-access */}
 			<DocsTitle>{page.data.title}</DocsTitle>
 			{/* eslint-disable-next-line @typescript-eslint/no-unsafe-member-access */}
