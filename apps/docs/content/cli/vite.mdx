@@ -17,9 +17,8 @@ adapter.
 	the [Vite](/vite) guide. This page is the command reference.
 </Callout>
 
-Ploy reads `ploy.yaml`, generates the temporary Wrangler config internally, and
-passes it to the Cloudflare Vite toolchain. You do not need to commit
-`wrangler.json` or `wrangler.jsonc` for these setups.
+Ploy reads `ploy.yaml` and drives the Cloudflare Vite toolchain from it, so all
+of your bindings, assets, and compatibility settings live in one place.
 
 ## Commands
 
@@ -179,7 +178,7 @@ compatibility settings and asset config.
 
 ## Notes
 
-- Keep compatibility settings in `ploy.yaml`, not in `wrangler.json`.
-- Use `assets` for static file behavior instead of Cloudflare-only config files.
+- Keep compatibility settings in `ploy.yaml`.
+- Use `assets` in `ploy.yaml` to control static file behavior.
 - If you need a custom Ploy config path, run `ploy vite build --ploy-config path/to/ploy.yaml`.
 - If you need to pass Vite's own `--config`, forward it directly: `ploy vite build -- --config vite.config.custom.ts`.

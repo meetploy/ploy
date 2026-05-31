@@ -11,8 +11,8 @@ import { Callout } from "fumadocs-ui/components/callout";
 Ploy runs Cloudflare Vite apps — React SPAs that ship a worker, TanStack Start
 apps, and other [`@cloudflare/vite-plugin`](https://developers.cloudflare.com/workers/vite-plugin/)
 projects — directly from your `ploy.yaml`. You keep a single source of truth for
-bindings, assets, and compatibility settings, and Ploy generates the Cloudflare
-toolchain config for you at dev and build time.
+bindings, assets, and compatibility settings, and Ploy handles the dev and build
+toolchain for you.
 
 There is no separate Ploy Vite plugin to install. You use the standard
 `@cloudflare/vite-plugin` in your `vite.config.ts`; Ploy wraps the Vite CLI and
@@ -26,9 +26,8 @@ When you run `ploy dev` or `ploy vite`, Ploy:
    file **and** `@cloudflare/vite-plugin` in its dependencies (or an ancestor's
    `package.json`, so monorepos work).
 2. **Reads and validates `ploy.yaml`** and resolves any Agent SDK bindings.
-3. **Synthesizes a temporary Wrangler config** from `ploy.yaml` (bindings,
-   assets, compatibility date/flags) when you don't commit a `wrangler.json` /
-   `wrangler.jsonc`. The temporary file is cleaned up on exit.
+3. **Builds the runtime configuration** from `ploy.yaml` — bindings, assets,
+   and compatibility date/flags.
 4. **Isolates the Miniflare registry** under a fresh temp directory per project,
    so multiple projects don't collide locally.
 5. **Spawns Vite** (your local `node_modules/.bin/vite`, falling back to
@@ -39,8 +38,8 @@ For `ploy dev`, a local Ploy dashboard / mock server is also started on
 `PLOY_MOCK_SERVER_URL`.
 
 <Callout type="info">
-	Because Ploy generates the Wrangler config, keep your bindings and
-	compatibility settings in `ploy.yaml` — not in a committed `wrangler.json`.
+	Keep your bindings and compatibility settings in `ploy.yaml` — it's the single
+	source of truth for your project's configuration.
 </Callout>
 
 ## Project setup
@@ -108,8 +107,7 @@ out: dist
 
 ### Compatibility
 
-Set the Workers runtime compatibility date and flags here instead of in a
-Wrangler file.
+Set the Workers runtime compatibility date and flags here in `ploy.yaml`.
 
 ```yaml title="ploy.yaml"
 compatibility_date: "2026-03-23"
@@ -140,8 +138,7 @@ assets:
 ### Bindings
 
 Add Ploy resources — databases, queues, auth, and more — with the same binding
-maps used by workers. They're injected into the synthesized Wrangler config and
-available on `env` in your worker.
+maps used by workers. They're available on `env` in your worker.
 
 ```yaml title="ploy.yaml"
 db:
@@ -228,8 +225,7 @@ export default defineConfig({
 ## Notes
 
 - There is no Ploy-specific Vite plugin — use `@cloudflare/vite-plugin` and let
-  Ploy manage the Wrangler config from `ploy.yaml`.
-- Keep compatibility settings and bindings in `ploy.yaml`, not in a committed
-  `wrangler.json`.
+  Ploy manage your configuration from `ploy.yaml`.
+- Keep compatibility settings and bindings in `ploy.yaml`.
 - For plain workers use [`ploy dev`](/cli/dev) / [`ploy build`](/cli); for
   Next.js use `ploy dev` with [`@meetploy/nextjs`](/nextjs).
