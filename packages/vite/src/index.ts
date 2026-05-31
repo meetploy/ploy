@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { transform } from "esbuild";
 
 import {
+	DEFAULT_COMPATIBILITY_FLAGS,
 	generateEnvInjectCode,
 	generateWorkerWrapperCode,
 	getCompatibilityDate,
@@ -98,8 +99,10 @@ export function ploy(options: PloyPluginOptions = {}): any[] {
 	const compatibilityFlags = getCompatibilityFlags(config);
 
 	// Merges the resolved compatibility settings with any worker config the caller
-	// passed via `ploy({ config })`. Caller values win so an explicit override
-	// stays possible.
+	// passed via `ploy({ config })`. Caller values win for everything except the
+	// platform baseline (`nodejs_compat_v2`), which is always re-applied on top so
+	// Node built-ins like `node:async_hooks` are guaranteed available even when a
+	// caller supplies their own `compatibility_flags`.
 	const resolveUserWorkerConfig = (
 		workerConfig: WorkerConfig,
 	): Partial<WorkerConfig> => {
@@ -107,11 +110,18 @@ export function ploy(options: PloyPluginOptions = {}): any[] {
 			typeof pluginConfig.config === "function"
 				? pluginConfig.config(workerConfig)
 				: pluginConfig.config;
-		return {
+		const merged: Partial<WorkerConfig> = {
 			compatibility_date: compatibilityDate,
 			compatibility_flags: compatibilityFlags,
 			...(userConfig ?? {}),
 		};
+		merged.compatibility_flags = [
+			...new Set([
+				...DEFAULT_COMPATIBILITY_FLAGS,
+				...(merged.compatibility_flags ?? []),
+			]),
+		];
+		return merged;
 	};
 
 	// When there are no Ploy bindings to inject, there is nothing to wrap — defer
