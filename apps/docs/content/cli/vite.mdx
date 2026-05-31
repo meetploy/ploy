@@ -1,6 +1,6 @@
 ---
 title: ploy vite
-description: Run Cloudflare Vite apps with ploy.yaml-managed config.
+description: Run Vite apps with ploy.yaml-managed config.
 icon: Zap
 ---
 
@@ -8,17 +8,16 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # ploy vite
 
-Use `ploy vite` for Cloudflare Vite projects, including React apps that ship a
-worker from `worker/index.ts` and TanStack Start apps that use the Cloudflare
-adapter.
+Use `ploy vite` for Ploy Vite projects, including React apps that ship a worker
+from `worker/index.ts` and TanStack Start apps.
 
 <Callout type="info">
 	For an overview of how the Vite integration works and how it's configured, see
 	the [Vite](/vite) guide. This page is the command reference.
 </Callout>
 
-Ploy reads `ploy.yaml` and drives the Cloudflare Vite toolchain from it, so all
-of your bindings, assets, and compatibility settings live in one place.
+Ploy reads `ploy.yaml` and drives the Vite toolchain from it, so all of your
+bindings, assets, and compatibility settings live in one place.
 
 ## Commands
 
@@ -41,7 +40,7 @@ Any extra arguments are forwarded to the underlying Vite command.
 Use `ploy vite` when your project has both:
 
 - a Vite config
-- `@cloudflare/vite-plugin` installed
+- `@meetploy/vite` installed
 
 For plain workers, use `ploy dev` / `ploy build`. For Next.js, use
 `ploy dev` with `@meetploy/nextjs`.
@@ -77,12 +76,12 @@ db:
 ```
 
 ```typescript title="vite.config.ts"
-import { cloudflare } from "@cloudflare/vite-plugin";
+import { ploy } from "@meetploy/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-	plugins: [react(), cloudflare()],
+	plugins: [react(), ...ploy()],
 });
 ```
 
@@ -113,14 +112,14 @@ compatibility_flags:
 ```
 
 ```typescript title="vite.config.ts"
-import { cloudflare } from "@cloudflare/vite-plugin";
+import { ploy } from "@meetploy/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
 	plugins: [
-		cloudflare({ viteEnvironment: { name: "ssr" } }),
+		...ploy({ viteEnvironment: { name: "ssr" } }),
 		tanstackStart({
 			prerender: {
 				enabled: true,
@@ -135,8 +134,8 @@ export default defineConfig({
 ```
 
 <Callout type="info">
-	When `@tanstack/react-start` is installed, Ploy automatically maps the
-	Cloudflare worker entry to `@tanstack/react-start/server-entry`.
+	When `@tanstack/react-start` is installed, Ploy automatically maps the worker
+	entry to `@tanstack/react-start/server-entry`.
 </Callout>
 
 ## Assets
@@ -163,7 +162,7 @@ assets:
 pnpm ploy vite dev
 ```
 
-This starts Cloudflare Vite dev mode with the config synthesized from
+This starts Vite dev mode with the config synthesized from
 `ploy.yaml`. If your app also uses Ploy bindings like `db`, generate types with
 `ploy types` first so `env.d.ts` stays current.
 
@@ -173,7 +172,7 @@ This starts Cloudflare Vite dev mode with the config synthesized from
 pnpm ploy vite build
 ```
 
-This runs the production Cloudflare Vite build using your `ploy.yaml`
+This runs the production Vite build using your `ploy.yaml`
 compatibility settings and asset config.
 
 ## Notes

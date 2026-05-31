@@ -1,6 +1,6 @@
 ---
 title: Vite
-description: How the Ploy Vite integration works and how to configure it for Cloudflare Vite apps.
+description: How the Ploy Vite integration works and how to configure it for Vite apps.
 icon: Zap
 ---
 
@@ -8,22 +8,22 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 # Vite
 
-Ploy runs Cloudflare Vite apps — React SPAs that ship a worker, TanStack Start
-apps, and other [`@cloudflare/vite-plugin`](https://developers.cloudflare.com/workers/vite-plugin/)
-projects — directly from your `ploy.yaml`. You keep a single source of truth for
-bindings, assets, and compatibility settings, and Ploy handles the dev and build
-toolchain for you.
+Ploy runs Vite apps — React SPAs that ship a worker, TanStack Start apps, and
+other worker + assets projects — directly from your `ploy.yaml`. You keep a
+single source of truth for bindings, assets, and compatibility settings, and
+Ploy handles the dev and build toolchain for you.
 
-There is no separate Ploy Vite plugin to install. You use the standard
-`@cloudflare/vite-plugin` in your `vite.config.ts`; Ploy wraps the Vite CLI and
-feeds it a config synthesized from `ploy.yaml`.
+Ploy ships the [`@meetploy/vite`](https://www.npmjs.com/package/@meetploy/vite)
+package. Add its `ploy()` plugin to your `vite.config.ts` and it wires bindings,
+assets, and compatibility settings from `ploy.yaml` into the Vite toolchain for
+both dev and build.
 
 ## How it works
 
 When you run `ploy dev` or `ploy vite`, Ploy:
 
-1. **Detects a Cloudflare Vite project** — the project has a `vite.config.*`
-   file **and** `@cloudflare/vite-plugin` in its dependencies (or an ancestor's
+1. **Detects a Ploy Vite project** — the project has a `vite.config.*` file
+   **and** `@meetploy/vite` in its dependencies (or an ancestor's
    `package.json`, so monorepos work).
 2. **Reads and validates `ploy.yaml`** and resolves any Agent SDK bindings.
 3. **Builds the runtime configuration** from `ploy.yaml` — bindings, assets,
@@ -44,8 +44,15 @@ For `ploy dev`, a local Ploy dashboard / mock server is also started on
 
 ## Project setup
 
-A Cloudflare Vite project needs three pieces: a `package.json` that calls Ploy,
-a `vite.config.ts` using `@cloudflare/vite-plugin`, and a `ploy.yaml`.
+A Ploy Vite project needs three pieces: a `package.json` that calls Ploy, a
+`vite.config.ts` using the `ploy()` plugin from `@meetploy/vite`, and a
+`ploy.yaml`.
+
+Install the plugin as a dev dependency:
+
+```bash
+pnpm add -D @meetploy/vite
+```
 
 ```json title="package.json"
 {
@@ -58,14 +65,16 @@ a `vite.config.ts` using `@cloudflare/vite-plugin`, and a `ploy.yaml`.
 ```
 
 ```typescript title="vite.config.ts"
-import { cloudflare } from "@cloudflare/vite-plugin";
+import { ploy } from "@meetploy/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-	plugins: [react(), cloudflare()],
+	plugins: [react(), ...ploy()],
 });
 ```
+
+`ploy()` returns an array of plugins, so spread it into the `plugins` list.
 
 ```yaml title="ploy.yaml"
 kind: dynamic
@@ -168,8 +177,8 @@ dev:
 
 There are two ways to drive the Vite integration:
 
-- **`ploy dev`** — auto-detects the project type and, for Cloudflare Vite
-  projects, starts the Vite dev server plus the local Ploy dashboard. This is
+- **`ploy dev`** — auto-detects the project type and, for Ploy Vite projects,
+  starts the Vite dev server plus the local Ploy dashboard. This is
   the usual command during development. See [ploy dev](/cli/dev).
 - **`ploy vite <build|dev>`** — runs the underlying Vite command directly with
   the `ploy.yaml`-managed config. Use this in `package.json` scripts and CI. See
@@ -193,17 +202,17 @@ ploy vite build -- --config vite.config.custom.ts
 
 ## TanStack Start
 
-TanStack Start apps using the Cloudflare adapter work the same way.
+TanStack Start apps work the same way — pass plugin options to `ploy()`.
 
 ```typescript title="vite.config.ts"
-import { cloudflare } from "@cloudflare/vite-plugin";
+import { ploy } from "@meetploy/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
 export default defineConfig({
 	plugins: [
-		cloudflare({ viteEnvironment: { name: "ssr" } }),
+		...ploy({ viteEnvironment: { name: "ssr" } }),
 		tanstackStart({
 			prerender: {
 				enabled: true,
@@ -218,14 +227,14 @@ export default defineConfig({
 ```
 
 <Callout type="info">
-	When `@tanstack/react-start` is installed, Ploy automatically maps the
-	Cloudflare worker entry to `@tanstack/react-start/server-entry`.
+	When `@tanstack/react-start` is installed, Ploy automatically maps the worker
+	entry to `@tanstack/react-start/server-entry`.
 </Callout>
 
 ## Notes
 
-- There is no Ploy-specific Vite plugin — use `@cloudflare/vite-plugin` and let
-  Ploy manage your configuration from `ploy.yaml`.
+- Use the `ploy()` plugin from `@meetploy/vite` and let Ploy manage your
+  configuration from `ploy.yaml`.
 - Keep compatibility settings and bindings in `ploy.yaml`.
 - For plain workers use [`ploy dev`](/cli/dev) / [`ploy build`](/cli); for
   Next.js use `ploy dev` with [`@meetploy/nextjs`](/nextjs).
