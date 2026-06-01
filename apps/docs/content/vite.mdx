@@ -202,34 +202,9 @@ ploy vite build -- --config vite.config.custom.ts
 
 ## TanStack Start
 
-TanStack Start apps work the same way — pass plugin options to `ploy()`.
-
-```typescript title="vite.config.ts"
-import { ploy } from "@meetploy/vite";
-import { tanstackStart } from "@tanstack/react-start/plugin/vite";
-import viteReact from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
-
-export default defineConfig({
-	plugins: [
-		...ploy({ viteEnvironment: { name: "ssr" } }),
-		tanstackStart({
-			prerender: {
-				enabled: true,
-				autoSubfolderIndex: true,
-				crawlLinks: false,
-				failOnError: true,
-			},
-		}),
-		viteReact(),
-	],
-});
-```
-
-<Callout type="info">
-	When `@tanstack/react-start` is installed, Ploy automatically maps the worker
-	entry to `@tanstack/react-start/server-entry`.
-</Callout>
+TanStack Start apps work the same way — spread `ploy()` alongside the TanStack
+Start plugin. See the dedicated [TanStack Start](/tanstack-start) guide for
+routing, server routes, and prerendering.
 
 ## Notes
 
