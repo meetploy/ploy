@@ -148,6 +148,40 @@ function formatErrorChain(error: unknown): string {
 	return parts.join(": ");
 }
 
+// Network failures from undici (e.g. a fetch to libSQL/Turso) bury the useful,
+// filterable code (UND_ERR_CONNECT_TIMEOUT, ECONNREFUSED, ENOTFOUND, ...)
+// several `cause` levels deep. Walk the chain and surface the most specific one.
+function extractErrorCode(error: unknown): string | undefined {
+	let current: unknown = error;
+	const seen = new Set<unknown>();
+	let code: string | undefined;
+
+	while (current instanceof Error && !seen.has(current)) {
+		seen.add(current);
+		const candidate = (current as { code?: unknown }).code;
+		if (typeof candidate === "string") {
+			code = candidate;
+		}
+		current = (current as { cause?: unknown }).cause;
+	}
+
+	return code;
+}
+
+// Extracts the host:port being reached so operators can tell at a glance which
+// Turso endpoint is unreachable without parsing the free-text error message.
+function extractHost(url: string | undefined): string | undefined {
+	if (!url) {
+		return undefined;
+	}
+
+	try {
+		return new URL(url.replace(/^libsql:/, "https:")).host;
+	} catch {
+		return undefined;
+	}
+}
+
 function getQueryType(query: string): string {
 	const trimmed = query.trim().toUpperCase();
 	if (trimmed.startsWith("SELECT")) {
@@ -380,6 +414,8 @@ const app = new Hono();
 
 app.post("/", async (c) => {
 	let req: DBRequest | undefined;
+	let placement: LibsqlPlacement | undefined;
+	const requestStart = performance.now();
 	try {
 		req = (await c.req.json()) as DBRequest;
 		const captureQueryPlan = Boolean(
@@ -478,7 +514,7 @@ app.post("/", async (c) => {
 			}
 		}
 
-		const placement = await resolvePlacement(req.databaseId);
+		placement = await resolvePlacement(req.databaseId);
 
 		switch (req.method) {
 			case "prepare": {
@@ -569,6 +605,8 @@ app.post("/", async (c) => {
 		}
 	} catch (error) {
 		const message = formatErrorChain(error);
+		const durationMs = Math.round(performance.now() - requestStart);
+		const errorCode = extractErrorCode(error);
 
 		// User-facing line surfaced in the worker's dashboard logs (the
 		// [__worker__] prefix routes it there and is stripped before display).
@@ -576,12 +614,21 @@ app.post("/", async (c) => {
 		console.log("[__worker__] DB error", message);
 
 		// Server-side log with full context for operators diagnosing the DB
-		// service itself (e.g. it cannot reach libSQL/Turso).
+		// service itself (e.g. it cannot reach libSQL/Turso). `errorCode`,
+		// `host`, and `durationMs` make connection failures filterable without
+		// parsing the free-text message — a timeout shows the unreachable host
+		// and a `durationMs` close to the client's connect timeout.
 		logger.error("DB request failed", {
 			databaseId: req?.databaseId,
 			organizationId: req?.organizationId,
 			method: req?.method,
+			queryType: req?.query ? getQueryType(req.query) : undefined,
+			statementCount: req?.statements?.length,
 			storageMode: STORAGE_MODE,
+			host: extractHost(placement?.url),
+			namespace: placement?.namespace,
+			durationMs,
+			errorCode,
 			error: message,
 			stack: error instanceof Error ? error.stack : undefined,
 		});
