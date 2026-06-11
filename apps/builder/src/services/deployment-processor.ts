@@ -1811,6 +1811,35 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			`Deployment failed: ${errorMessage}${errorStack ? `\n\nStack trace:\n${errorStack}` : ""}`,
 		);
 
+		// Always mark the deployment as failed first, so it never gets stuck
+		// in a non-terminal status (pending/syncing/building/uploading) even if
+		// the GitHub status update below fails or is skipped.
+		try {
+			await db
+				.update(tables.deployment)
+				.set({
+					status: DeploymentStatus.FAILURE,
+					errorMessage,
+					completedAt: new Date(),
+				})
+				.where(
+					and(
+						eq(tables.deployment.id, deploymentId),
+						inArray(tables.deployment.status, [
+							DeploymentStatus.PENDING,
+							DeploymentStatus.SYNCING,
+							DeploymentStatus.BUILDING,
+							DeploymentStatus.UPLOADING,
+						]),
+					),
+				);
+		} catch (dbError) {
+			logger.error(
+				"Failed to mark deployment as failure",
+				dbError instanceof Error ? dbError : new Error(String(dbError)),
+			);
+		}
+
 		// Try to mark status check as failed
 		try {
 			const [repository] = await db
@@ -1902,41 +1931,6 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 					? statusError
 					: new Error(String(statusError)),
 			);
-
-			// Ensure deployment is marked as failure when commit status update fails
-			try {
-				await db
-					.update(tables.deployment)
-					.set({
-						status: DeploymentStatus.FAILURE,
-						errorMessage,
-						completedAt: new Date(),
-					})
-					.where(
-						and(
-							eq(tables.deployment.id, deploymentId),
-							inArray(tables.deployment.status, [
-								DeploymentStatus.PENDING,
-								DeploymentStatus.SYNCING,
-								DeploymentStatus.BUILDING,
-								DeploymentStatus.UPLOADING,
-							]),
-						),
-					);
-
-				logger.info(
-					"Deployment marked as failure after commit status update failure",
-					{
-						deploymentId,
-						repositoryId,
-					},
-				);
-			} catch (dbError) {
-				logger.error(
-					"Failed to mark deployment as failure",
-					dbError instanceof Error ? dbError : new Error(String(dbError)),
-				);
-			}
 		}
 
 		throw error;
