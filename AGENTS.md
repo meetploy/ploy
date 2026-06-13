@@ -37,6 +37,13 @@ Always run `pnpm format` before committing code. Run `pnpm generate` (in apps/ui
 - `pnpm lint` - Check linting and formatting (without fixing)
 - `cd apps/ui && pnpm generate` - Regenerate OpenAPI TypeScript types from API schemas
 
+### Writing code
+
+This is a pure TypeScript project. Never use `any` or `as any` unless absolutely necessary.
+This repository uses tabs for indentation.
+
+When you are done writing code features or bug fixes, always commit your changes. If in doubt, commit any changes.
+
 ### Testing
 
 NOTE: these commands can only be run in the root directory of the repository, not in individual app directories.
@@ -184,7 +191,9 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 
 ### Database Operations
 
+- Use the local `migrations` skill for migration generation, review, edits, and merge conflicts.
 - Use Drizzle ORM with latest object syntax
+- The schema uses camelCase in TypeScript but the actual database columns are snake_case (configured via Drizzle's `casing: "snake_case"`). When writing raw SQL, always use snake_case column names (e.g. `user_id`, not `userId`).
 - For reads: Use `db().query.<table>.findMany()` or `db().query.<table>.findFirst()`
 - For schema changes: Use `pnpm run setup` which will push schema and regenerate migrations
 - Always sync schema with `pnpm run setup` after table/column changes
@@ -202,10 +211,14 @@ TypeScript code which gets compiled to .js files. Do not look or edit files in `
 - Always use top-level `import`, never use require or dynamic imports
 - Use conventional commit message format and limit the commit message title to max 50 characters
 - When writing pull request titles, use the conventional commit message format and limit to max 50 characters
+- When creating a pull request, always write/update both the PR title and description; if the PR's scope changes in later commits, update the title and description to reflect the final scope before handing it off
 - Do not --amend commits after pushing to remote
 - **Never force push on main/master**: Force pushing is only allowed on feature branches, never on the default branch
 - **Lock file conflicts**: When resolving conflicts involving `pnpm-lock.yaml`, just run `pnpm install` to automatically resolve them
 - Always use pnpm for package management
+- In the UI, do not use `useEffect` for data fetching; instead, use TanStack Query for all data fetching and state management
+- Do not use broad try/catch in API handlers unless to check for specific errors; instead, let errors propagate and be handled by the global error handler
+- Do not add explicit caching or memoization around `process.env` reads or parsed env-var values unless there is a measured hot-path need
 - Use cookies for user-settings which are not saved in the database to ensure SSR works
 - Apply DRY principles for code reuse
 - No unnecessary code comments
