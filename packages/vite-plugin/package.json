@@ -24,7 +24,8 @@
 		"build": "tsc && resolve-tspaths",
 		"dev": "tsc-watch --onSuccess 'resolve-tspaths'",
 		"format": "eslint --fix . && prettier --write .",
-		"lint": "eslint . && prettier --check ."
+		"lint": "eslint . && prettier --check .",
+		"prepare": "pnpm build"
 	},
 	"dependencies": {
 		"@cloudflare/vite-plugin": "1.30.0"
