@@ -386,12 +386,31 @@ export const buildCommandField: SummaryField = {
 	format: (value) => (value ? `[${String(value)}]` : ""),
 };
 
+/**
+ * Strips the protocol and host from a request URL so only the path (and query)
+ * is shown. Keeps the value identical across entries from the same host, which
+ * makes the fixed-width column align and shows the part that actually varies.
+ */
+function formatRequestUrl(value: string | number | null | undefined): string {
+	if (value === null || value === undefined) {
+		return "";
+	}
+	const str = String(value);
+	try {
+		const url = new URL(str);
+		return `${url.pathname}${url.search}` || str;
+	} catch {
+		return str;
+	}
+}
+
 /** Summary field for request URL (live logs) */
 export const requestUrlField: SummaryField = {
 	key: "request-url",
-	width: "w-48",
+	width: "w-64",
 	color: "text-blue-600 dark:text-blue-400",
 	getValue: (log) => log.requestUrl,
+	format: formatRequestUrl,
 };
 
 /**
@@ -527,6 +546,7 @@ export function LogsViewer({
 			const valueElement = field.onClick ? (
 				<button
 					type="button"
+					title={displayValue}
 					className={cn(
 						"shrink-0 truncate text-left",
 						field.width,
@@ -540,21 +560,33 @@ export function LogsViewer({
 					{displayValue}
 				</button>
 			) : (
-				<span className={cn("shrink-0 truncate", field.width, colorClass)}>
+				<span
+					title={displayValue}
+					className={cn("shrink-0 truncate", field.width, colorClass)}
+				>
 					{displayValue}
 				</span>
 			);
 
 			if (copyText) {
 				return (
-					<span key={field.key} className="flex items-center gap-1 shrink-0">
+					<span
+						key={field.key}
+						className="flex items-center gap-1 shrink-0 min-w-0"
+					>
 						{valueElement}
 						<CopyButton value={copyText} />
 					</span>
 				);
 			}
 
-			return <span key={field.key}>{valueElement}</span>;
+			// The value element must be a direct flex item for its width/truncate
+			// to apply, so wrap it in a flex container rather than a plain span.
+			return (
+				<span key={field.key} className="flex shrink-0 min-w-0">
+					{valueElement}
+				</span>
+			);
 		},
 		[],
 	);
