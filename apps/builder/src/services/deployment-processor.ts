@@ -59,6 +59,43 @@ export interface DeploymentJob {
 	commits?: any[];
 }
 
+// In-progress statuses. Once a deployment leaves this set (e.g. a user
+// cancels it via the API, setting CANCELED) the build must stop and must not
+// resurrect the status back to an in-progress/terminal state.
+const IN_PROGRESS_STATUSES = [
+	DeploymentStatus.PENDING,
+	DeploymentStatus.SYNCING,
+	DeploymentStatus.BUILDING,
+	DeploymentStatus.UPLOADING,
+];
+
+// Thrown to abort a deployment job when the deployment has been canceled.
+export class DeploymentCancelledError extends Error {
+	public constructor(deploymentId: string) {
+		super(`Deployment ${deploymentId} was canceled`);
+		this.name = "DeploymentCancelledError";
+	}
+}
+
+export async function isDeploymentCancelled(
+	deploymentId: string,
+): Promise<boolean> {
+	const [deployment] = await db
+		.select({ status: tables.deployment.status })
+		.from(tables.deployment)
+		.where(eq(tables.deployment.id, deploymentId))
+		.limit(1);
+
+	return deployment?.status === DeploymentStatus.CANCELED;
+}
+
+// Cancellation checkpoint: aborts the job if the deployment was canceled.
+async function throwIfCancelled(deploymentId: string): Promise<void> {
+	if (await isDeploymentCancelled(deploymentId)) {
+		throw new DeploymentCancelledError(deploymentId);
+	}
+}
+
 interface BindingRecord {
 	id: string;
 	bindingName: string;
@@ -322,6 +359,10 @@ async function performDeployment(
 
 		throw new Error(`Build failed: ${String(buildResult.error)}`);
 	}
+
+	// Abort before any post-build side effects (binding sync, DB migrations,
+	// upload) if the deployment was canceled during the build.
+	await throwIfCancelled(deploymentId);
 
 	// Process ploy.yaml config after successful build
 	const ployConfig = normalizePloyConfig(buildResult.ployConfig);
@@ -1212,12 +1253,20 @@ async function performDeployment(
 		outputDir: buildResult.outputDir,
 	});
 
+	// Abort before uploading if the deployment was canceled during the build.
+	await throwIfCancelled(deploymentId);
+
 	await db
 		.update(tables.deployment)
 		.set({
 			status: DeploymentStatus.UPLOADING,
 		})
-		.where(eq(tables.deployment.id, deploymentId));
+		.where(
+			and(
+				eq(tables.deployment.id, deploymentId),
+				inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
+			),
+		);
 
 	const uploadResult = await uploadToS3(
 		buildResult.outputDir,
@@ -1378,7 +1427,12 @@ async function countRepositoryFiles(
 				filesProcessed: mdxFiles.length,
 				status: DeploymentStatus.BUILDING,
 			})
-			.where(eq(tables.deployment.id, deploymentId));
+			.where(
+				and(
+					eq(tables.deployment.id, deploymentId),
+					inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
+				),
+			);
 
 		return mdxFiles.length;
 	} catch (error) {
@@ -1521,6 +1575,9 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		const startWaitTime = Date.now();
 		let retryDelay = BRANCH_LOCK_INITIAL_RETRY_DELAY_MS;
 		while (!branchLockAcquired) {
+			// Bail out if the deployment was canceled while waiting for the lock.
+			await throwIfCancelled(deploymentId);
+
 			branchLockAcquired = await acquireLock(branchLockKey);
 			if (branchLockAcquired) {
 				logger.info("Branch lock acquired", {
@@ -1685,7 +1742,12 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 				status: DeploymentStatus.SYNCING,
 				...(githubDeploymentId && { githubDeploymentId }),
 			})
-			.where(eq(tables.deployment.id, deploymentId));
+			.where(
+				and(
+					eq(tables.deployment.id, deploymentId),
+					inArray(tables.deployment.status, IN_PROGRESS_STATUSES),
+				),
+			);
 
 		// Get the deployment environment URL (custom domain or preview URL)
 		const environmentUrl = await getDeploymentEnvironmentUrl(
@@ -1725,8 +1787,14 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			`Starting deployment for ${repository.fullName}@${commitSha.substring(0, 7)} on branch ${deployment.branch}`,
 		);
 
+		// Abort if the deployment was canceled before the build started.
+		await throwIfCancelled(deploymentId);
+
 		// Count files
 		await countRepositoryFiles(repositoryId, deploymentId, commitSha);
+
+		// Abort if the deployment was canceled during file counting.
+		await throwIfCancelled(deploymentId);
 
 		// Perform deployment
 		await performDeployment(
@@ -1796,6 +1864,23 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			environmentUrl,
 		});
 	} catch (error) {
+		// If the deployment was canceled, don't mark it as failed. The status is
+		// already CANCELED in the DB (set by the API), and the guarded status
+		// writes above are no-ops for a canceled deployment. The finally block
+		// still releases the locks.
+		if (
+			error instanceof DeploymentCancelledError ||
+			(await isDeploymentCancelled(deploymentId))
+		) {
+			logger.info("Deployment was canceled, stopping build", { deploymentId });
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				"Deployment canceled by user. Build stopped.",
+			);
+			return;
+		}
+
 		const errorMessage = error instanceof Error ? error.message : String(error);
 		const errorStack = error instanceof Error ? error.stack : undefined;
 

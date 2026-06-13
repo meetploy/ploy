@@ -2,6 +2,7 @@ import { closeRedisClient } from "@meetploy/cache";
 import { closeDatabase, db, DeploymentStatus, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
+import { checkCancelledDeployments } from "./services/cancel-manager.js";
 import { processPendingDeployments } from "./services/deployment-processor.js";
 import {
 	releaseLock,
@@ -144,6 +145,9 @@ export async function startWorker() {
 	while (!shouldStop) {
 		try {
 			await processPendingDeployments(deploymentSemaphore);
+
+			// Stop any in-progress builds that were canceled via the API.
+			await checkCancelledDeployments();
 
 			if (!shouldStop) {
 				await new Promise((resolve) => {

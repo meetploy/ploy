@@ -81,6 +81,7 @@ export enum DeploymentStatus {
 	SUCCESS = "success",
 	FAILURE = "failure",
 	TIMEOUT = "timeout",
+	CANCELED = "canceled",
 }
 
 export enum BuildLogLevel {
