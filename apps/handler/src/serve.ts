@@ -439,7 +439,10 @@ export async function fetchWithRetry(url, options, maxRetries) {
 	throw createServiceUnavailableError("broker", lastError);
 }`;
 
-// State runtime code - provides get/set/delete/update via broker (durable KV, no TTL)
+// State runtime code - Cloudflare KV-compatible durable store via broker.
+// Mirrors the documented/emulator API (packages/shared/src/state-runtime.ts):
+// get/getWithMetadata/put/set/delete/list/update with metadata, expiration,
+// and binary encoding.
 const STATE_RUNTIME_CODE = `
 import { fetchWithRetry } from "./broker-retry.js";
 
@@ -477,21 +480,196 @@ async function requestState(action, serviceUrl, payload) {
 	return response;
 }
 
+function createStreamFromArrayBuffer(buffer) {
+	return new ReadableStream({
+		start(controller) {
+			controller.enqueue(new Uint8Array(buffer));
+			controller.close();
+		},
+	});
+}
+
+function base64Encode(bytes) {
+	let binary = "";
+	for (let index = 0; index < bytes.length; index += 0x8000) {
+		binary += String.fromCharCode.apply(null, bytes.subarray(index, index + 0x8000));
+	}
+	return btoa(binary);
+}
+
+function base64Decode(value) {
+	const binary = atob(value);
+	const bytes = new Uint8Array(binary.length);
+	for (let index = 0; index < binary.length; index++) {
+		bytes[index] = binary.charCodeAt(index);
+	}
+	return bytes;
+}
+
+async function encodeStateValue(value) {
+	if (typeof value === "string") {
+		return { value, encoding: "text" };
+	}
+
+	if (value instanceof ArrayBuffer) {
+		return { value: base64Encode(new Uint8Array(value)), encoding: "base64" };
+	}
+
+	if (ArrayBuffer.isView(value)) {
+		return {
+			value: base64Encode(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)),
+			encoding: "base64",
+		};
+	}
+
+	const reader = value.getReader();
+	const chunks = [];
+	let totalLength = 0;
+
+	while (true) {
+		const result = await reader.read();
+		if (result.done) {
+			break;
+		}
+
+		const chunk = result.value instanceof Uint8Array ? result.value : new Uint8Array(result.value);
+		chunks.push(chunk);
+		totalLength += chunk.byteLength;
+	}
+
+	const merged = new Uint8Array(totalLength);
+	let offset = 0;
+	for (const chunk of chunks) {
+		merged.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+
+	return { value: base64Encode(merged), encoding: "base64" };
+}
+
+function decodeStateValue(storedValue, encoding, type) {
+	if (storedValue === null) {
+		return null;
+	}
+
+	const bytes = encoding === "base64" ? base64Decode(storedValue) : new TextEncoder().encode(storedValue);
+
+	if (type === "arrayBuffer") {
+		return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+	}
+
+	if (type === "stream") {
+		return createStreamFromArrayBuffer(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+	}
+
+	const text = encoding === "base64" ? new TextDecoder().decode(bytes) : storedValue;
+	if (type === "json") {
+		return JSON.parse(text);
+	}
+
+	return text;
+}
+
+function resolveExpiration(options) {
+	if (!options) {
+		return null;
+	}
+
+	if (options.expiration !== undefined && options.expirationTtl !== undefined) {
+		throw new Error("KV put failed: specify either expiration or expirationTtl, not both");
+	}
+
+	if (options.expiration !== undefined) {
+		return options.expiration;
+	}
+
+	if (options.expirationTtl !== undefined) {
+		return Math.floor(Date.now() / 1000) + options.expirationTtl;
+	}
+
+	return null;
+}
+
+function resolveGetType(options) {
+	if (!options) {
+		return "text";
+	}
+
+	if (typeof options === "string") {
+		return options;
+	}
+
+	return options.type ?? "text";
+}
+
 export function initializeState(stateId, stateName, organizationId, serviceUrl) {
+	const base = { stateId, stateName, organizationId };
+
 	return {
-		async get(key) {
-			const response = await requestState("get", serviceUrl, { stateId, stateName, organizationId, key });
+		async get(keyOrKeys, options) {
+			const type = resolveGetType(options);
+			if (Array.isArray(keyOrKeys)) {
+				const entries = await Promise.all(
+					keyOrKeys.map(async (key) => {
+						const value = await this.get(key, type);
+						return [key, value];
+					}),
+				);
+				return new Map(entries);
+			}
+
+			const response = await requestState("get", serviceUrl, { ...base, key: keyOrKeys });
 			const result = await response.json();
-			return result.value ?? null;
+			return decodeStateValue(result.value ?? null, result.encoding ?? "text", type);
 		},
+
+		async getWithMetadata(key, options) {
+			const type = resolveGetType(options);
+			const response = await requestState("get-with-metadata", serviceUrl, { ...base, key });
+			const result = await response.json();
+			return {
+				value: decodeStateValue(result.value ?? null, result.encoding ?? "text", type),
+				metadata: result.metadata ?? null,
+			};
+		},
+
+		async put(key, value, options) {
+			const encoded = await encodeStateValue(value);
+			await requestState("set", serviceUrl, {
+				...base,
+				key,
+				value: encoded.value,
+				encoding: encoded.encoding,
+				metadata: options?.metadata ?? null,
+				expiration: resolveExpiration(options),
+			});
+		},
+
 		async set(key, value) {
-			await requestState("set", serviceUrl, { stateId, stateName, organizationId, key, value });
+			await this.put(key, value);
 		},
+
 		async delete(key) {
-			await requestState("delete", serviceUrl, { stateId, stateName, organizationId, key });
+			await requestState("delete", serviceUrl, { ...base, key });
 		},
+
+		async list(options) {
+			const response = await requestState("list", serviceUrl, {
+				...base,
+				prefix: options?.prefix,
+				limit: options?.limit,
+				cursor: options?.cursor,
+			});
+			const result = await response.json();
+			return {
+				keys: result.keys,
+				list_complete: result.list_complete,
+				cursor: result.cursor || undefined,
+			};
+		},
+
 		async update(key, update) {
-			await requestState("update", serviceUrl, { stateId, stateName, organizationId, key, update });
+			await requestState("update", serviceUrl, { ...base, key, update });
 		},
 	};
 }`;
