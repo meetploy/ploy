@@ -2237,7 +2237,8 @@ export interface paths {
 									| "uploading"
 									| "success"
 									| "failure"
-									| "timeout";
+									| "timeout"
+									| "canceled";
 								errorMessage: string | null;
 								filesProcessed: number;
 								uploadedFiles: number;
@@ -2323,7 +2324,8 @@ export interface paths {
 									| "uploading"
 									| "success"
 									| "failure"
-									| "timeout";
+									| "timeout"
+									| "canceled";
 								errorMessage: string | null;
 								filesProcessed: number;
 								uploadedFiles: number;
@@ -2413,7 +2415,8 @@ export interface paths {
 									| "uploading"
 									| "success"
 									| "failure"
-									| "timeout";
+									| "timeout"
+									| "canceled";
 								errorMessage: string | null;
 								filesProcessed: number;
 								uploadedFiles: number;
@@ -2524,6 +2527,46 @@ export interface paths {
 			requestBody?: never;
 			responses: {
 				/** @description Deployment rollback successful */
+				200: {
+					headers: {
+						[name: string]: unknown;
+					};
+					content: {
+						"application/json": {
+							success: boolean;
+							message: string;
+						};
+					};
+				};
+			};
+		};
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/deployments/{deploymentId}/cancel": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post: {
+			parameters: {
+				query?: never;
+				header?: never;
+				path: {
+					deploymentId: string;
+				};
+				cookie?: never;
+			};
+			requestBody?: never;
+			responses: {
+				/** @description Deployment cancellation initiated */
 				200: {
 					headers: {
 						[name: string]: unknown;
@@ -3126,7 +3169,8 @@ export interface paths {
 										| "uploading"
 										| "success"
 										| "failure"
-										| "timeout";
+										| "timeout"
+										| "canceled";
 									url: string;
 									/** Format: date-time */
 									createdAt: string;
