@@ -4,7 +4,8 @@
 		"baseUrl": ".",
 		"outDir": "./dist/",
 		"paths": {
-			"@/*": ["./src/*"]
+			"@/*": ["./src/*"],
+			"@meetploy/vite-plugin": ["../vite-plugin/src/index.ts"]
 		}
 	},
 	"include": ["./src/**/*.ts", "./tsup.config.ts"]
