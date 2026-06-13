@@ -12,6 +12,7 @@ import {
 	desc,
 	eq,
 	gte,
+	inArray,
 	sql,
 	tables,
 } from "@meetploy/db";
@@ -34,6 +35,7 @@ const deploymentStatusSchema = z.enum([
 	"success",
 	"failure",
 	"timeout",
+	"canceled",
 ]);
 
 const deploymentRepositorySchema = z.object({
@@ -213,6 +215,29 @@ const rollbackDeploymentRoute = createRoute({
 				},
 			},
 			description: "Deployment rollback successful",
+		},
+	},
+});
+
+const cancelDeploymentRoute = createRoute({
+	method: "post",
+	path: "/{deploymentId}/cancel",
+	request: {
+		params: z.object({
+			deploymentId: z.string(),
+		}),
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						success: z.boolean(),
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Deployment cancellation initiated",
 		},
 	},
 });
@@ -803,6 +828,79 @@ deployments.openapi(rollbackDeploymentRoute, async (c) => {
 	return c.json({
 		success: true,
 		message: "Production deployment rolled back successfully",
+	});
+});
+
+deployments.openapi(cancelDeploymentRoute, async (c) => {
+	const user = c.get("user");
+	const { deploymentId } = c.req.valid("param");
+
+	// Get the deployment to cancel
+	const [deployment] = await db.query.deployment.findMany({
+		where: { id: { eq: deploymentId } },
+		with: {
+			project: {
+				with: {
+					repository: true,
+				},
+			},
+		},
+		limit: 1,
+	});
+
+	if (!deployment || !deployment.project) {
+		throw new HTTPException(404, { message: "Deployment not found" });
+	}
+
+	// Verify user has access to this deployment's project repository
+	if (
+		deployment.project.repository &&
+		deployment.project.repository.userId !== user!.id
+	) {
+		throw new HTTPException(403, { message: "Unauthorized" });
+	}
+
+	// Only in-progress deployments can be canceled
+	const inProgressStatuses = [
+		DeploymentStatus.PENDING,
+		DeploymentStatus.SYNCING,
+		DeploymentStatus.BUILDING,
+		DeploymentStatus.UPLOADING,
+	];
+
+	if (!inProgressStatuses.includes(deployment.status)) {
+		throw new HTTPException(400, {
+			message: "Only in-progress deployments can be canceled",
+		});
+	}
+
+	// Mark the deployment as canceled immediately. The guard on the current
+	// status prevents a race where the builder finishes (success/failure) just
+	// before this update lands. The builder polls for the canceled status and
+	// stops the in-progress build (killing any running build process).
+	const canceled = await db
+		.update(tables.deployment)
+		.set({
+			status: DeploymentStatus.CANCELED,
+			completedAt: new Date(),
+		})
+		.where(
+			and(
+				eq(tables.deployment.id, deploymentId),
+				inArray(tables.deployment.status, inProgressStatuses),
+			),
+		)
+		.returning();
+
+	if (canceled.length === 0) {
+		throw new HTTPException(400, {
+			message: "Deployment is no longer in progress",
+		});
+	}
+
+	return c.json({
+		success: true,
+		message: "Deployment canceled",
 	});
 });
 

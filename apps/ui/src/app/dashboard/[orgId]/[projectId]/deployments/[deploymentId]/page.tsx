@@ -3,6 +3,7 @@
 import { formatDuration, intervalToDuration } from "date-fns";
 import {
 	ArrowLeft,
+	Ban,
 	ExternalLink,
 	RotateCw,
 	Undo2,
@@ -13,6 +14,7 @@ import {
 	CheckCircle,
 	Clock,
 	Activity,
+	Loader2,
 	Server,
 	Wrench,
 	ChevronRight,
@@ -177,6 +179,8 @@ export default function DeploymentDetailPage() {
 	const [isRetrying, setIsRetrying] = useState(false);
 	const [isRollingBack, setIsRollingBack] = useState(false);
 	const [showRollbackConfirm, setShowRollbackConfirm] = useState(false);
+	const [isCancelling, setIsCancelling] = useState(false);
+	const [showCancelConfirm, setShowCancelConfirm] = useState(false);
 	const [liveLogsTimeRange, setLiveLogsTimeRange] = useState<
 		TimeRange | undefined
 	>(undefined);
@@ -301,6 +305,11 @@ export default function DeploymentDetailPage() {
 		"/deployments/{deploymentId}/rollback",
 	);
 
+	const cancelMutation = api.useMutation(
+		"post",
+		"/deployments/{deploymentId}/cancel",
+	);
+
 	// Transform request logs to unified format with http field
 	const requestLogs = useMemo((): LogEntry[] => {
 		if (!requestLogsData?.logs) {
@@ -363,6 +372,25 @@ export default function DeploymentDetailPage() {
 		}
 	};
 
+	const handleCancel = async () => {
+		setIsCancelling(true);
+		setShowCancelConfirm(false);
+
+		try {
+			await cancelMutation.mutateAsync({
+				params: {
+					path: {
+						deploymentId,
+					},
+				},
+			});
+		} catch (error) {
+			console.error("Failed to cancel deployment:", error);
+		} finally {
+			setIsCancelling(false);
+		}
+	};
+
 	if (isLoading) {
 		return (
 			<div className="space-y-8 py-8">
@@ -416,6 +444,44 @@ export default function DeploymentDetailPage() {
 
 	return (
 		<div className="space-y-8 py-8">
+			{/* Cancel Confirmation Modal */}
+			{showCancelConfirm && (
+				<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+					<Card className="max-w-md mx-4">
+						<div className="p-6">
+							<h2 className="text-lg font-bold mb-2">Cancel Deployment</h2>
+							<p className="text-sm text-muted-foreground mb-4">
+								Are you sure you want to cancel this deployment? The build will
+								be stopped and the deployment marked as canceled.
+							</p>
+							<div className="flex gap-3 justify-end">
+								<Button
+									variant="outline"
+									size="sm"
+									onClick={() => {
+										setShowCancelConfirm(false);
+									}}
+									disabled={isCancelling}
+								>
+									Keep building
+								</Button>
+								<Button
+									variant="destructive"
+									size="sm"
+									onClick={() => void handleCancel()}
+									disabled={isCancelling}
+								>
+									<Ban
+										className={`mr-2 h-4 w-4 ${isCancelling ? "animate-spin" : ""}`}
+									/>
+									{isCancelling ? "Canceling..." : "Cancel deployment"}
+								</Button>
+							</div>
+						</div>
+					</Card>
+				</div>
+			)}
+
 			{/* Rollback Confirmation Modal */}
 			{showRollbackConfirm && (
 				<div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
@@ -493,6 +559,23 @@ export default function DeploymentDetailPage() {
 					)}
 					{isCurrent && <Tag>Production</Tag>}
 
+					{isInProgress && (
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={isCancelling}
+							onClick={() => {
+								setShowCancelConfirm(true);
+							}}
+						>
+							{isCancelling ? (
+								<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+							) : (
+								<Ban className="mr-2 h-4 w-4" />
+							)}
+							Cancel
+						</Button>
+					)}
 					{canRollback && (
 						<Button
 							variant="outline"

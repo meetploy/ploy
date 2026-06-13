@@ -107,6 +107,26 @@ export interface ExecStreamResult {
 
 const activeProcesses = new Map<string, ChildProcess>();
 
+export function killActiveProcess(deploymentId: string): boolean {
+	const process = activeProcesses.get(deploymentId);
+	if (!process) {
+		return false;
+	}
+
+	try {
+		logger.info("Killing active process for deployment", { deploymentId });
+		process.kill("SIGTERM");
+	} catch (error) {
+		logger.error(
+			"Failed to kill active process",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
+
+	activeProcesses.delete(deploymentId);
+	return true;
+}
+
 export function killAllActiveProcesses(): void {
 	logger.info("Killing all active processes", {
 		count: activeProcesses.size,

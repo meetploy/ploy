@@ -1,6 +1,7 @@
 "use client";
 
 import {
+	Ban,
 	Check,
 	Clock,
 	Eye,
@@ -26,7 +27,8 @@ type StatusType =
 	| "uploading"
 	| "success"
 	| "failure"
-	| "timeout";
+	| "timeout"
+	| "canceled";
 
 const statusConfig: Record<
 	StatusType,
@@ -79,6 +81,11 @@ const statusConfig: Record<
 		label: "Timeout",
 		variant: "orange",
 	},
+	canceled: {
+		icon: <Ban />,
+		label: "Canceled",
+		variant: "default",
+	},
 };
 
 interface Deployment {
@@ -107,12 +114,15 @@ interface DeploymentCardProps {
 	deploymentUrl?: string | null;
 	isRetrying?: boolean;
 	isRollingBack?: boolean;
+	isCancelling?: boolean;
 	isCurrent?: boolean;
 	canRetry?: boolean;
 	canRollback?: boolean;
+	canCancel?: boolean;
 	showProjectName?: boolean;
 	onRetry?: (deploymentId: string, e: React.MouseEvent) => void;
 	onRollback?: (deploymentId: string) => void;
+	onCancel?: (deploymentId: string) => void;
 }
 
 export function DeploymentCard({
@@ -121,12 +131,15 @@ export function DeploymentCard({
 	deploymentUrl,
 	isRetrying = false,
 	isRollingBack = false,
+	isCancelling = false,
 	isCurrent = false,
 	canRetry = false,
 	canRollback = false,
+	canCancel = false,
 	showProjectName = false,
 	onRetry,
 	onRollback,
+	onCancel,
 }: DeploymentCardProps) {
 	const config = useAppConfig();
 	const protocol =
@@ -288,6 +301,26 @@ export function DeploymentCard({
 									className={`h-3 w-3 mr-1.5 ${isRollingBack ? "animate-spin" : ""}`}
 								/>
 								Rollback
+							</Button>
+						)}
+						{canCancel && onCancel && (
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={isCancelling}
+								onClick={(e) => {
+									e.preventDefault();
+									e.stopPropagation();
+									onCancel(deployment.id);
+								}}
+								className="h-8 text-xs"
+							>
+								{isCancelling ? (
+									<Loader2 className="h-3 w-3 mr-1.5 animate-spin" />
+								) : (
+									<Ban className="h-3 w-3 mr-1.5" />
+								)}
+								Cancel
 							</Button>
 						)}
 						{canRetry && onRetry && (

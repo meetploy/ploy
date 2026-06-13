@@ -84,6 +84,7 @@ const projectSchema = z.object({
 				"success",
 				"failure",
 				"timeout",
+				"canceled",
 			]),
 			url: z.string(),
 			createdAt: z.date(),
