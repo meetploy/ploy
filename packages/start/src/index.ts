@@ -99,7 +99,6 @@ export type {
 } from "./types.js";
 
 // Sandbox exports
-export { getSandbox } from "./sandbox.js";
 export type {
 	SandboxClient,
 	SandboxSession,

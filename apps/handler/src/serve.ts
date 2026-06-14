@@ -13,6 +13,7 @@ import { createToken } from "@/token.js";
 
 import {
 	DB_RUNTIME_CODE_PRODUCTION,
+	SANDBOX_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 } from "@meetploy/shared";
 
@@ -1567,9 +1568,12 @@ function generateWrapperCode(config: WrapperConfig): string {
 		);
 	}
 
-	// Sandbox namespace bindings: getSandbox(env.<binding>, id) reads scope off
-	// the injected namespace object and calls http://sandbox/ via globalOutbound.
+	// Sandbox namespace bindings: env.<binding>.get(id) returns a client that
+	// calls http://sandbox/ via globalOutbound, carrying the scope below.
 	if (config.sandboxBindings.length > 0) {
+		imports.push(
+			'import { initializeSandbox } from "./__ploy_runtime/sandbox-runtime.js";',
+		);
 		const scopeLiteral = JSON.stringify({
 			organizationId: config.organizationId,
 			projectId: config.projectId,
@@ -1577,9 +1581,9 @@ function generateWrapperCode(config: WrapperConfig): string {
 		});
 		for (const b of config.sandboxBindings) {
 			envInjections.push(
-				`env.${b.bindingName} = { __ploySandboxBinding: ${JSON.stringify(
+				`env.${b.bindingName} = initializeSandbox(${JSON.stringify(
 					b.bindingName,
-				)}, __ployServiceUrl: "http://sandbox/", __ployScope: ${scopeLiteral} };`,
+				)}, "http://sandbox/", ${scopeLiteral});`,
 			);
 		}
 	}
@@ -2309,6 +2313,11 @@ export default {
 					if (hasAI) {
 						modules["__ploy_runtime/ai-runtime.js"] = {
 							js: AI_RUNTIME_CODE,
+						};
+					}
+					if (hasSandboxBindings) {
+						modules["__ploy_runtime/sandbox-runtime.js"] = {
+							js: SANDBOX_RUNTIME_CODE,
 						};
 					}
 					if (hasAuthBinding) {

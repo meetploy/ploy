@@ -37,7 +37,7 @@ export interface GitCheckoutOptions {
 }
 
 /**
- * Client handle for a single sandbox instance. Returned by getSandbox().
+ * Client handle for a single sandbox instance. Returned by env.<binding>.get(id).
  */
 export interface SandboxClient {
 	/** The user-supplied sandbox identifier. */
@@ -86,16 +86,6 @@ export interface SandboxSession {
 	setEnvVars: (vars: Record<string, string>) => Promise<void>;
 }
 
-/**
- * Opaque namespace handle injected as env.<bindingName>. Carries the binding
- * name so getSandbox() can scope requests; the worker resolves project/org from
- * its own request context server-side.
- */
-export interface SandboxNamespace {
-	readonly __ploySandboxBinding: string;
-	readonly __ployServiceUrl: string;
-}
-
 // ---------------------------------------------------------------------------
 // Control-plane wire protocol (runtime <-> apps/sandbox)
 // ---------------------------------------------------------------------------
@@ -113,7 +103,7 @@ export interface SandboxScope {
 	projectId: string;
 	deploymentId?: string;
 	bindingName: string;
-	/** The getSandbox() id. */
+	/** The env.<binding>.get(id) id. */
 	externalId: string;
 }
 

@@ -1,16 +1,15 @@
-import { getSandbox, type SandboxNamespace } from "@meetploy/start";
-
+import type { SandboxNamespace } from "@meetploy/start";
 import type { Ploy } from "@meetploy/types";
 
 interface Env {
-	Sandbox: SandboxNamespace;
+	SANDBOX: SandboxNamespace;
 }
 
 export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 		const id = url.searchParams.get("id") ?? "default";
-		const sandbox = getSandbox(env.Sandbox, id);
+		const sandbox = env.SANDBOX.get(id);
 
 		// Run an arbitrary command: GET /exec?id=...&cmd=...
 		if (url.pathname === "/exec") {

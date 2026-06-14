@@ -1,0 +1,98 @@
+/**
+ * Runtime injected as env.<binding> for sandbox namespace bindings. The binding
+ * is a namespace handle exposing `.get(id)`, which returns a client for that
+ * specific sandbox: `env.Sandbox.get("agent-1").exec(...)`. Shared verbatim by
+ * the emulator (virtual module) and the production handler (workerd module) so
+ * the behavior is identical regardless of how the worker is bundled.
+ */
+export const SANDBOX_RUNTIME_CODE = `
+function __ploySandboxEndpoint(serviceUrl, id, action) {
+	const base = serviceUrl.endsWith("/") ? serviceUrl : serviceUrl + "/";
+	return base + "v1/sandboxes/" + encodeURIComponent(id) + "/" + action;
+}
+
+async function __ploySandboxCall(serviceUrl, id, action, body, scope) {
+	const response = await fetch(__ploySandboxEndpoint(serviceUrl, id, action), {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ scope: scope, ...body }),
+	});
+	if (!response.ok) {
+		const text = await response.text();
+		throw new Error(
+			"Sandbox " + action + " failed (status " + String(response.status) + "): " + (text || "no body"),
+		);
+	}
+	return response;
+}
+
+function __ploySandboxMethods(serviceUrl, id, scope, sessionId) {
+	const withSession = (body) => (sessionId ? { ...body, sessionId: sessionId } : body);
+	return {
+		async exec(command, options) {
+			const r = await __ploySandboxCall(serviceUrl, id, "exec", withSession({ command: command, options: options }), scope);
+			return await r.json();
+		},
+		async execStream(command, options) {
+			const r = await __ploySandboxCall(serviceUrl, id, "exec-stream", withSession({ command: command, options: options }), scope);
+			if (!r.body) {
+				throw new Error("Sandbox exec-stream response body was empty");
+			}
+			return r.body;
+		},
+		async writeFile(path, content) {
+			await __ploySandboxCall(serviceUrl, id, "files/write", withSession({ path: path, content: content }), scope);
+		},
+		async readFile(path) {
+			const r = await __ploySandboxCall(serviceUrl, id, "files/read", withSession({ path: path }), scope);
+			return await r.json();
+		},
+		async deleteFile(path) {
+			await __ploySandboxCall(serviceUrl, id, "files/delete", withSession({ path: path }), scope);
+		},
+		async mkdir(path, options) {
+			await __ploySandboxCall(serviceUrl, id, "files/mkdir", withSession({ path: path, recursive: options && options.recursive }), scope);
+		},
+		async listFiles(path) {
+			const r = await __ploySandboxCall(serviceUrl, id, "files/list", withSession({ path: path }), scope);
+			const data = await r.json();
+			return data.entries;
+		},
+		async gitCheckout(repoUrl, options) {
+			await __ploySandboxCall(serviceUrl, id, "git-checkout", withSession({ repoUrl: repoUrl, options: options }), scope);
+		},
+		async setEnvVars(vars) {
+			await __ploySandboxCall(serviceUrl, id, "env", withSession({ vars: vars }), scope);
+		},
+	};
+}
+
+export function initializeSandbox(bindingName, serviceUrl, scopeBase) {
+	return {
+		get(id) {
+			const scope = {
+				organizationId: scopeBase.organizationId,
+				projectId: scopeBase.projectId,
+				deploymentId: scopeBase.deploymentId,
+				bindingName: bindingName,
+				externalId: id,
+			};
+			return {
+				id: id,
+				...__ploySandboxMethods(serviceUrl, id, scope),
+				async createSession(options) {
+					const r = await __ploySandboxCall(serviceUrl, id, "sessions", { options: options }, scope);
+					const data = await r.json();
+					return {
+						sessionId: data.sessionId,
+						...__ploySandboxMethods(serviceUrl, id, scope, data.sessionId),
+					};
+				},
+				async destroy() {
+					await __ploySandboxCall(serviceUrl, id, "destroy", {}, scope);
+				},
+			};
+		},
+	};
+}
+`;

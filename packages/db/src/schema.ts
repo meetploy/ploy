@@ -1376,7 +1376,7 @@ export const projectStateBinding = pgTable(
 );
 
 // Sandbox instance (organization-scoped) - a long-lived container managed by
-// apps/sandbox. Created on demand by getSandbox(env.<binding>, externalId).
+// apps/sandbox. Created on demand by env.<binding>.get(externalId).
 export const sandbox = pgTable(
 	"sandbox",
 	{
@@ -1392,7 +1392,7 @@ export const sandbox = pgTable(
 		projectId: cText()
 			.notNull()
 			.references(() => project.id, { onDelete: "cascade" }),
-		// User-supplied identifier passed to getSandbox(ns, externalId)
+		// User-supplied identifier passed to env.<binding>.get(externalId)
 		externalId: text().notNull(),
 		status: sandboxStatusEnum().notNull().default(SandboxStatus.PROVISIONING),
 		// Runtime container handle (null while stopped/sleeping)
@@ -1414,7 +1414,7 @@ export const sandbox = pgTable(
 	],
 );
 
-// Project sandbox binding - exposes a getSandbox namespace as env.<bindingName>
+// Project sandbox binding - exposes a sandbox namespace as env.<bindingName>
 export const projectSandboxBinding = pgTable(
 	"project_sandbox_binding",
 	{
