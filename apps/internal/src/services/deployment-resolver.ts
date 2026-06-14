@@ -56,6 +56,10 @@ interface AuthBinding {
 	jwtSecret: string;
 }
 
+interface SandboxBinding {
+	bindingName: string;
+}
+
 interface ResolvedResult {
 	projectId: string;
 	deploymentId: string;
@@ -70,6 +74,7 @@ interface ResolvedResult {
 	workflowBindings?: WorkflowBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
+	sandboxBindings?: SandboxBinding[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }
@@ -121,6 +126,7 @@ async function getProjectWithBindings(projectId: string) {
 			stateBindings: { with: { state: true } },
 			fileStorageBindings: { with: { fileStorage: true } },
 			timerBindings: { with: { timer: true } },
+			sandboxBindings: true,
 			authBinding: true,
 		},
 	});
@@ -258,6 +264,11 @@ async function resolveProjectBindings(
 		timerId: b.timerId,
 		timerName: b.timer?.name ?? "",
 	}));
+	const sandboxBindings: SandboxBinding[] = (
+		projectWithBindings?.sandboxBindings ?? []
+	).map((b) => ({
+		bindingName: b.bindingName,
+	}));
 	const authBindingRow = projectWithBindings?.authBinding;
 	const authBinding: AuthBinding | null = authBindingRow
 		? {
@@ -288,6 +299,7 @@ async function resolveProjectBindings(
 			state: stateBindings.length,
 			fs: fsBindings.length,
 			timer: timerBindings.length,
+			sandbox: sandboxBindings.length,
 			auth: authBinding !== null,
 		},
 	});
@@ -308,6 +320,7 @@ async function resolveProjectBindings(
 		workflowBindings:
 			workflowBindings.length > 0 ? workflowBindings : undefined,
 		timerBindings: timerBindings.length > 0 ? timerBindings : undefined,
+		sandboxBindings: sandboxBindings.length > 0 ? sandboxBindings : undefined,
 		authBinding: authBinding ?? undefined,
 		ai: project.ai ?? undefined,
 		logLevel: project.logLevel ?? undefined,

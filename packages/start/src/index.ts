@@ -98,5 +98,16 @@ export type {
 	Ploy,
 } from "./types.js";
 
+// Sandbox exports
+export { getSandbox } from "./sandbox.js";
+export type {
+	SandboxClient,
+	SandboxNamespace,
+	ExecResult,
+	ExecOptions,
+	FileEntry,
+	GitCheckoutOptions,
+} from "./sandbox.js";
+
 // Re-export zod for convenience
 export { z } from "zod";

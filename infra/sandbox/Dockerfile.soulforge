@@ -1,0 +1,28 @@
+# Soulforge sandbox image for Ploy Sandboxes.
+#
+# A long-lived container that the Ploy sandbox control plane (apps/sandbox)
+# launches per sandbox instance. The agent reaches the Ploy AI gateway via the
+# PLOY_AI_URL / PLOY_AI_TOKEN (and ANTHROPIC_* / OPENAI_*) environment variables
+# injected at launch — it never needs its own model credentials.
+#
+# Build:
+#   docker build -f infra/sandbox/Dockerfile.soulforge -t ploy-soulforge:latest .
+FROM node:22-bookworm-slim
+
+# git is required for sandbox.gitCheckout(); ca-certificates for HTTPS clones.
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends git ca-certificates \
+	&& rm -rf /var/lib/apt/lists/*
+
+# Install soulforge (Claude-Code-equivalent coding agent CLI).
+# Pin via SOULFORGE_VERSION at build time once a published version is chosen.
+ARG SOULFORGE_VERSION=latest
+RUN npm install -g "soulforge@${SOULFORGE_VERSION}" || \
+	echo "WARNING: soulforge install skipped — provide a valid package/registry"
+
+# Sandbox working directory is mounted as a named volume by the control plane.
+WORKDIR /sandbox
+
+# The control plane runs the container detached with `sleep infinity` and drives
+# it via `docker exec`, so no long-running entrypoint is required here.
+CMD ["sleep", "infinity"]

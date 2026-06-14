@@ -148,6 +148,9 @@ export interface PloyConfig {
 	queue?: Record<string, string>;
 	state?: Record<string, string>;
 	fs?: Record<string, string>;
+	// Sandbox namespace bindings: bindingName -> container image (image is
+	// reserved for future use; the control plane currently uses its default).
+	sandbox?: Record<string, string>;
 	workflow?: Record<string, WorkflowBindingValue>;
 	cron?: Record<string, string>;
 	timer?: Record<string, string>;
@@ -685,6 +688,7 @@ export function validatePloyConfig(
 	validateBindings(config.queue, "queue", configFile);
 	validateBindings(config.state, "state", configFile);
 	validateBindings(config.fs, "fs", configFile);
+	validateBindings(config.sandbox, "sandbox", configFile);
 	validateWorkflowBindings(config.workflow, configFile);
 	validateCronBindings(config.cron, configFile);
 	validateBindings(config.timer, "timer", configFile);
@@ -964,6 +968,7 @@ export function hasBindings(config: PloyConfig): boolean {
 		config.queue ??
 		config.state ??
 		config.fs ??
+		config.sandbox ??
 		config.workflow ??
 		config.cron ??
 		config.timer ??

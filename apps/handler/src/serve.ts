@@ -22,6 +22,7 @@ import type {
 	FsBinding,
 	QueueBinding,
 	ResolvedDeployment,
+	SandboxBinding,
 	StateBinding,
 	WorkflowBinding,
 } from "@/api.js";
@@ -1421,6 +1422,7 @@ interface WrapperConfig {
 	fsBindings: FsBinding[];
 	workflowBindings: WorkflowBinding[];
 	timerBindings: TimerBinding[];
+	sandboxBindings: SandboxBinding[];
 	authBinding?: {
 		databaseId: string;
 		jwtSecret: string;
@@ -1563,6 +1565,23 @@ function generateWrapperCode(config: WrapperConfig): string {
 		envInjections.push(
 			"env.AI = initializeAI(env.PLOY_AI_URL, env.PLOY_AI_TOKEN);",
 		);
+	}
+
+	// Sandbox namespace bindings: getSandbox(env.<binding>, id) reads scope off
+	// the injected namespace object and calls http://sandbox/ via globalOutbound.
+	if (config.sandboxBindings.length > 0) {
+		const scopeLiteral = JSON.stringify({
+			organizationId: config.organizationId,
+			projectId: config.projectId,
+			deploymentId: config.deploymentId,
+		});
+		for (const b of config.sandboxBindings) {
+			envInjections.push(
+				`env.${b.bindingName} = { __ploySandboxBinding: ${JSON.stringify(
+					b.bindingName,
+				)}, __ployServiceUrl: "http://sandbox/", __ployScope: ${scopeLiteral} };`,
+			);
+		}
 	}
 
 	// Determine which module has queue/workflow handlers
@@ -1985,12 +2004,14 @@ export default {
 			const fsBindings = deployment.fsBindings ?? [];
 			const workflowBindings = deployment.workflowBindings ?? [];
 			const timerBindings = deployment.timerBindings ?? [];
+			const sandboxBindings = deployment.sandboxBindings ?? [];
 			const hasDBBindings = databaseBindings.length > 0;
 			const hasQueueBindings = queueBindings.length > 0;
 			const hasStateBindings = stateBindings.length > 0;
 			const hasFsBindings = fsBindings.length > 0;
 			const hasWorkflowBindings = workflowBindings.length > 0;
 			const hasTimerBindings = timerBindings.length > 0;
+			const hasSandboxBindings = sandboxBindings.length > 0;
 			const hasAI = ai === true;
 			const _hasAnyBindings =
 				hasDBBindings ||
@@ -1998,7 +2019,8 @@ export default {
 				hasStateBindings ||
 				hasFsBindings ||
 				hasWorkflowBindings ||
-				hasTimerBindings;
+				hasTimerBindings ||
+				hasSandboxBindings;
 
 			// Forward to primary region if deployment uses databases and we're not in primary region
 			if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
@@ -2223,13 +2245,14 @@ export default {
 					hasFsBindings ||
 					hasWorkflowBindings ||
 					hasTimerBindings ||
+					hasSandboxBindings ||
 					hasAI ||
 					hasAuthBinding ||
 					hasEnvVars;
 
 				// eslint-disable-next-line no-console
 				console.log(
-					`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, ai=${String(hasAI)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
+					`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, sandbox=${String(hasSandboxBindings)}, ai=${String(hasAI)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
 				);
 
 				// Always inject worker-console and context-runtime for every worker,
@@ -2324,6 +2347,7 @@ export default {
 					fsBindings,
 					workflowBindings,
 					timerBindings,
+					sandboxBindings,
 					authBinding: deployment.authBinding,
 					handlersKey,
 					assetsBinding: dynamicBuildManifest?.assets?.binding,

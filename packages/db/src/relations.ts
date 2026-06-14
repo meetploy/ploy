@@ -41,6 +41,10 @@ export const relations = defineRelations(schema, (r) => ({
 			from: r.organization.id,
 			to: r.state.organizationId,
 		}),
+		sandboxes: r.many.sandbox({
+			from: r.organization.id,
+			to: r.sandbox.organizationId,
+		}),
 		fileStorages: r.many.fileStorage({
 			from: r.organization.id,
 			to: r.fileStorage.organizationId,
@@ -112,6 +116,14 @@ export const relations = defineRelations(schema, (r) => ({
 		stateBindings: r.many.projectStateBinding({
 			from: r.project.id,
 			to: r.projectStateBinding.projectId,
+		}),
+		sandboxBindings: r.many.projectSandboxBinding({
+			from: r.project.id,
+			to: r.projectSandboxBinding.projectId,
+		}),
+		sandboxes: r.many.sandbox({
+			from: r.project.id,
+			to: r.sandbox.projectId,
 		}),
 		fileStorageBindings: r.many.projectFileStorageBinding({
 			from: r.project.id,
@@ -434,6 +446,22 @@ export const relations = defineRelations(schema, (r) => ({
 		state: r.one.state({
 			from: r.projectStateBinding.stateId,
 			to: r.state.id,
+		}),
+	},
+	sandbox: {
+		organization: r.one.organization({
+			from: r.sandbox.organizationId,
+			to: r.organization.id,
+		}),
+		project: r.one.project({
+			from: r.sandbox.projectId,
+			to: r.project.id,
+		}),
+	},
+	projectSandboxBinding: {
+		project: r.one.project({
+			from: r.projectSandboxBinding.projectId,
+			to: r.project.id,
 		}),
 	},
 	fileStorage: {

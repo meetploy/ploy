@@ -39,6 +39,10 @@ export interface AuthBinding {
 	jwtSecret: string;
 }
 
+export interface SandboxBinding {
+	bindingName: string;
+}
+
 export interface ResolvedDeployment {
 	projectId: string;
 	deploymentId: string;
@@ -52,6 +56,7 @@ export interface ResolvedDeployment {
 	fsBindings?: FsBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
+	sandboxBindings?: SandboxBinding[];
 	ai?: boolean;
 	logLevel?: "trace" | "debug" | "info" | "warn" | "error";
 }

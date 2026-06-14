@@ -1,0 +1,86 @@
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+
+import { db, ProjectKind, SandboxStatus, tables } from "@meetploy/db";
+import type { SandboxScope } from "@meetploy/shared";
+
+import { dockerAvailable } from "./docker.js";
+import { destroy, exec, info, launch, readFile, writeFile } from "./manager.js";
+
+// Real container lifecycle requires a Docker daemon. Skip the whole suite when
+// it is unavailable (e.g. CI without docker-in-docker) so the rest of the e2e
+// run is unaffected.
+const dockerReady = await dockerAvailable();
+
+// A tiny public image is enough to validate launch/exec/file/destroy; the real
+// soulforge image is exercised manually.
+const TEST_IMAGE = process.env.SANDBOX_TEST_IMAGE ?? "busybox:latest";
+
+const suffix = String(process.hrtime.bigint());
+const organizationId = `sbx-test-org-${suffix}`;
+const projectId = `sbx-test-proj-${suffix}`;
+
+const scope: SandboxScope = {
+	organizationId,
+	projectId,
+	bindingName: "Sandbox",
+	externalId: "e2e",
+};
+
+describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
+	beforeAll(async () => {
+		await db
+			.insert(tables.organization)
+			.values({ id: organizationId, name: "Sandbox E2E Org" })
+			.onConflictDoNothing();
+		await db
+			.insert(tables.project)
+			.values({
+				id: projectId,
+				name: "sandbox-e2e",
+				organizationId,
+				kind: ProjectKind.DYNAMIC,
+				deploymentUrl: `sandbox-e2e-${suffix}`,
+			})
+			.onConflictDoNothing();
+	});
+
+	afterAll(async () => {
+		try {
+			await destroy(scope);
+		} catch {
+			// best-effort cleanup
+		}
+		await db.delete(tables.sandbox).where(eq(tables.sandbox.projectId, projectId));
+		await db.delete(tables.project).where(eq(tables.project.id, projectId));
+		await db
+			.delete(tables.organization)
+			.where(eq(tables.organization.id, organizationId));
+	});
+
+	test("launches a sandbox", async () => {
+		const result = await launch(scope, { image: TEST_IMAGE });
+		expect(result.externalId).toBe("e2e");
+		expect(result.status).toBe(SandboxStatus.RUNNING);
+	}, 60000);
+
+	test("executes a command", async () => {
+		const result = await exec(scope, "echo hello-sandbox", undefined, {
+			image: TEST_IMAGE,
+		});
+		expect(result.success).toBe(true);
+		expect(result.stdout.trim()).toBe("hello-sandbox");
+	}, 30000);
+
+	test("writes and reads a file", async () => {
+		await writeFile(scope, "note.txt", "persisted", { image: TEST_IMAGE });
+		const { content } = await readFile(scope, "note.txt");
+		expect(content).toBe("persisted");
+	}, 30000);
+
+	test("destroys the sandbox", async () => {
+		await destroy(scope);
+		const after = await info(scope);
+		expect(after?.status).toBe(SandboxStatus.DESTROYED);
+	}, 30000);
+});
