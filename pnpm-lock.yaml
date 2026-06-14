@@ -1255,9 +1255,6 @@ importers:
       '@meetploy/cli':
         specifier: workspace:*
         version: link:../../packages/cli
-      '@meetploy/start':
-        specifier: workspace:*
-        version: link:../../packages/start
       '@meetploy/types':
         specifier: workspace:*
         version: link:../../packages/types

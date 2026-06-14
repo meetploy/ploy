@@ -13,7 +13,6 @@
 	},
 	"dependencies": {
 		"@meetploy/cli": "workspace:*",
-		"@meetploy/start": "workspace:*",
 		"@meetploy/types": "workspace:*"
 	},
 	"devDependencies": {

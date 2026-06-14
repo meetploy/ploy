@@ -197,6 +197,7 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 		config.workflow ||
 		config.fs ||
 		config.timer ||
+		config.sandbox ||
 		config.cron ||
 		config.auth;
 

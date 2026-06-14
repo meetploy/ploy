@@ -1,0 +1,114 @@
+/**
+ * Sandbox Types
+ * Ploy-compatible interface for the sandbox namespace binding. The binding is
+ * exposed as env.<bindingName>; `.get(id)` returns a client scoped to one
+ * long-lived, isolated execution sandbox.
+ */
+
+/**
+ * Result of running a command inside a sandbox.
+ */
+export interface SandboxExecResult {
+	stdout: string;
+	stderr: string;
+	exitCode: number;
+	success: boolean;
+}
+
+/**
+ * Options for running a command inside a sandbox.
+ */
+export interface SandboxExecOptions {
+	cwd?: string;
+	env?: Record<string, string>;
+	timeoutMs?: number;
+}
+
+/**
+ * A directory entry returned by listFiles().
+ */
+export interface SandboxFileEntry {
+	name: string;
+	path: string;
+	type: "file" | "directory";
+	size?: number;
+}
+
+/**
+ * Options for cloning a repository into a sandbox.
+ */
+export interface SandboxGitCheckoutOptions {
+	branch?: string;
+	depth?: number;
+	targetDir?: string;
+}
+
+/**
+ * Options for creating a persistent session.
+ */
+export interface SandboxSessionOptions {
+	cwd?: string;
+	env?: Record<string, string>;
+}
+
+/**
+ * A persistent execution context within a sandbox. Commands and file operations
+ * carry the session's working directory and environment across calls.
+ */
+export interface SandboxSession {
+	readonly sessionId: string;
+	exec: (
+		command: string,
+		options?: SandboxExecOptions,
+	) => Promise<SandboxExecResult>;
+	execStream: (
+		command: string,
+		options?: SandboxExecOptions,
+	) => Promise<ReadableStream<Uint8Array>>;
+	writeFile: (path: string, content: string) => Promise<void>;
+	readFile: (path: string) => Promise<{ content: string }>;
+	deleteFile: (path: string) => Promise<void>;
+	mkdir: (path: string, options?: { recursive?: boolean }) => Promise<void>;
+	listFiles: (path: string) => Promise<SandboxFileEntry[]>;
+	gitCheckout: (
+		repoUrl: string,
+		options?: SandboxGitCheckoutOptions,
+	) => Promise<void>;
+	setEnvVars: (vars: Record<string, string>) => Promise<void>;
+}
+
+/**
+ * Client for a single sandbox instance, returned by env.<binding>.get(id). The
+ * container is launched lazily on the first operation.
+ */
+export interface SandboxClient {
+	readonly id: string;
+	exec: (
+		command: string,
+		options?: SandboxExecOptions,
+	) => Promise<SandboxExecResult>;
+	execStream: (
+		command: string,
+		options?: SandboxExecOptions,
+	) => Promise<ReadableStream<Uint8Array>>;
+	writeFile: (path: string, content: string) => Promise<void>;
+	readFile: (path: string) => Promise<{ content: string }>;
+	deleteFile: (path: string) => Promise<void>;
+	mkdir: (path: string, options?: { recursive?: boolean }) => Promise<void>;
+	listFiles: (path: string) => Promise<SandboxFileEntry[]>;
+	gitCheckout: (
+		repoUrl: string,
+		options?: SandboxGitCheckoutOptions,
+	) => Promise<void>;
+	setEnvVars: (vars: Record<string, string>) => Promise<void>;
+	createSession: (options?: SandboxSessionOptions) => Promise<SandboxSession>;
+	destroy: () => Promise<void>;
+}
+
+/**
+ * Namespace binding for sandboxes. `get(id)` resolves (and lazily launches) a
+ * sandbox by id, returning a client scoped to it.
+ */
+export interface SandboxBinding {
+	get: (id: string) => SandboxClient;
+}

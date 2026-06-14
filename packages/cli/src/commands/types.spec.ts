@@ -28,6 +28,16 @@ describe("generateEnvType", () => {
 
 		expect(output).toContain("\t\tASSETS: AssetBinding;");
 	});
+
+	it("includes sandbox bindings when configured", () => {
+		const output = generateEnvType({
+			sandbox: {
+				SANDBOX: "soulforge",
+			},
+		});
+
+		expect(output).toContain("\t\tSANDBOX: SandboxBinding;");
+	});
 });
 
 describe("types command", () => {
