@@ -64,7 +64,11 @@ export function spawnDockerExec(
 
 export async function dockerAvailable(): Promise<boolean> {
 	try {
-		const result = await runDocker(["version", "--format", "{{.Server.Version}}"]);
+		const result = await runDocker([
+			"version",
+			"--format",
+			"{{.Server.Version}}",
+		]);
 		return result.exitCode === 0;
 	} catch {
 		return false;
@@ -112,12 +116,14 @@ export interface RunContainerOptions {
 	volumeName: string;
 	env: Record<string, string>;
 	labels?: Record<string, string>;
+	/** Attach to this network instead of the default bridge. */
+	network?: string;
+	/** Drop all capabilities + no-new-privileges + pids limit. */
+	harden?: boolean;
 }
 
 /** Create + start a detached, idle container. Returns the container id. */
-export async function runContainer(
-	opts: RunContainerOptions,
-): Promise<string> {
+export async function runContainer(opts: RunContainerOptions): Promise<string> {
 	const args = [
 		"run",
 		"-d",
@@ -128,6 +134,19 @@ export async function runContainer(
 		"-w",
 		SANDBOX_WORKDIR,
 	];
+	if (opts.network) {
+		args.push("--network", opts.network);
+	}
+	if (opts.harden) {
+		args.push(
+			"--cap-drop",
+			"ALL",
+			"--security-opt",
+			"no-new-privileges",
+			"--pids-limit",
+			"512",
+		);
+	}
 	for (const [key, value] of Object.entries(opts.env)) {
 		args.push("-e", `${key}=${value}`);
 	}
@@ -142,6 +161,119 @@ export async function runContainer(
 		throw new Error(`docker run failed: ${result.stderr}`);
 	}
 	return result.stdout.trim();
+}
+
+export async function networkExists(name: string): Promise<boolean> {
+	const result = await runDocker(["network", "inspect", name]);
+	return result.exitCode === 0;
+}
+
+export async function createInternalNetwork(name: string): Promise<void> {
+	if (await networkExists(name)) {
+		return;
+	}
+	// internal = no gateway to the outside world; enable_icc=false blocks
+	// sandbox-to-sandbox traffic on the same network.
+	const result = await runDocker([
+		"network",
+		"create",
+		"--internal",
+		"--opt",
+		"com.docker.network.bridge.enable_icc=false",
+		name,
+	]);
+	if (result.exitCode !== 0 && !(await networkExists(name))) {
+		throw new Error(`docker network create failed: ${result.stderr}`);
+	}
+}
+
+export async function connectNetwork(
+	network: string,
+	container: string,
+): Promise<void> {
+	// Idempotent: ignore "already exists" errors.
+	await runDocker(["network", "connect", network, container]);
+}
+
+export async function getContainerIpOnNetwork(
+	container: string,
+	network: string,
+): Promise<string | null> {
+	const result = await runDocker([
+		"inspect",
+		"-f",
+		`{{ with (index .NetworkSettings.Networks "${network}") }}{{ .IPAddress }}{{ end }}`,
+		container,
+	]);
+	if (result.exitCode !== 0) {
+		return null;
+	}
+	const ip = result.stdout.trim();
+	return ip.length > 0 ? ip : null;
+}
+
+export async function ensureImage(image: string): Promise<void> {
+	const inspect = await runDocker(["image", "inspect", image]);
+	if (inspect.exitCode === 0) {
+		return;
+	}
+	const pull = await runDocker(["pull", image]);
+	if (pull.exitCode !== 0) {
+		throw new Error(`docker pull ${image} failed: ${pull.stderr}`);
+	}
+}
+
+export interface RunEgressProxyOptions {
+	name: string;
+	image: string;
+	network: string;
+	scriptHostPath: string;
+	port: number;
+	allow?: string;
+	aiUrl?: string;
+}
+
+/**
+ * Launch the filtering egress proxy: attached to the internal sandbox network
+ * (so sandboxes can reach it) and the default bridge (so it has internet).
+ * Returns the container id.
+ */
+export async function runEgressProxy(
+	opts: RunEgressProxyOptions,
+): Promise<string> {
+	await ensureImage(opts.image);
+	const args = [
+		"run",
+		"-d",
+		"--name",
+		opts.name,
+		"--restart",
+		"unless-stopped",
+		"--network",
+		opts.network,
+		"--add-host",
+		"host.docker.internal:host-gateway",
+		"-v",
+		`${opts.scriptHostPath}:/egress-proxy.cjs:ro`,
+		"-e",
+		`PORT=${String(opts.port)}`,
+	];
+	if (opts.allow) {
+		args.push("-e", `SANDBOX_EGRESS_ALLOW=${opts.allow}`);
+	}
+	if (opts.aiUrl) {
+		args.push("-e", `SANDBOX_AI_URL=${opts.aiUrl}`);
+	}
+	args.push(opts.image, "node", "/egress-proxy.cjs");
+
+	const result = await runDocker(args);
+	if (result.exitCode !== 0) {
+		throw new Error(`egress proxy run failed: ${result.stderr}`);
+	}
+	const id = result.stdout.trim();
+	// Give the proxy internet access via the default bridge.
+	await connectNetwork("bridge", opts.name);
+	return id;
 }
 
 export async function startContainer(containerId: string): Promise<void> {

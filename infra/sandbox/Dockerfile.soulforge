@@ -20,6 +20,14 @@ ARG SOULFORGE_VERSION=latest
 RUN npm install -g "soulforge@${SOULFORGE_VERSION}" || \
 	echo "WARNING: soulforge install skipped — provide a valid package/registry"
 
+# Network isolation: the control plane runs this container on an internal
+# Docker network whose only egress is a filtering proxy. All outbound traffic
+# must go through $HTTP_PROXY / $HTTPS_PROXY (injected at launch); the proxy
+# allows the public internet + the Ploy AI endpoint and denies local/private
+# addresses. git, npm and curl honor these env vars automatically. A Node-based
+# agent must also route its model API calls through the proxy (e.g. undici
+# ProxyAgent / global-agent) for AI access to work under isolation.
+
 # Sandbox working directory is mounted as a named volume by the control plane.
 WORKDIR /sandbox
 

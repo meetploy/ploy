@@ -27,6 +27,12 @@ import {
 	stopContainer,
 	writeFileInContainer,
 } from "./docker.js";
+import {
+	ensureSandboxNetwork,
+	isolationEnabled,
+	proxyEnv,
+	type SandboxNetwork,
+} from "./network.js";
 
 const DEFAULT_IMAGE =
 	process.env.SANDBOX_DEFAULT_IMAGE ?? "ploy-soulforge:latest";
@@ -55,11 +61,14 @@ function volumeName(sandboxId: string): string {
 async function buildContainerEnv(
 	scope: SandboxScope,
 	launch: SandboxLaunchOptions | undefined,
+	isolation: SandboxNetwork | null,
 ): Promise<Record<string, string>> {
 	const env: Record<string, string> = {
 		PLOY_SANDBOX_ID: scope.externalId,
 		PLOY_PROJECT_ID: scope.projectId,
 		PLOY_ORGANIZATION_ID: scope.organizationId,
+		// Route all egress through the filtering proxy when isolated.
+		...(isolation ? proxyEnv(isolation.proxyUrl) : {}),
 		...(launch?.envVars ?? {}),
 	};
 
@@ -115,12 +124,19 @@ export async function ensureRunning(
 		},
 	});
 
-	const env = await buildContainerEnv(scope, launch);
+	const isolation = isolationEnabled() ? await ensureSandboxNetwork() : null;
+	const env = await buildContainerEnv(scope, launch, isolation);
 	const image = launch?.image ?? existing?.image ?? DEFAULT_IMAGE;
 
 	if (!existing || existing.status === SandboxStatus.DESTROYED) {
 		const id = existing?.id;
-		return await launchNew(scope, { image, launch, env, reuseId: id });
+		return await launchNew(scope, {
+			image,
+			launch,
+			env,
+			reuseId: id,
+			isolation,
+		});
 	}
 
 	// Resume / ensure the container is running.
@@ -149,6 +165,8 @@ export async function ensureRunning(
 		volumeName: existing.volumeName,
 		env,
 		labels: { "ploy.sandbox": existing.id, "ploy.project": scope.projectId },
+		network: isolation?.network,
+		harden: isolation != null,
 	});
 	await db
 		.update(tables.sandbox)
@@ -169,6 +187,7 @@ async function launchNew(
 		launch?: SandboxLaunchOptions;
 		env: Record<string, string>;
 		reuseId?: string;
+		isolation: SandboxNetwork | null;
 	},
 ): Promise<SandboxRow> {
 	// Insert (or revive) the row first to obtain a stable id for naming.
@@ -220,6 +239,8 @@ async function launchNew(
 		volumeName: row.volumeName,
 		env: args.env,
 		labels: { "ploy.sandbox": row.id, "ploy.project": scope.projectId },
+		network: args.isolation?.network,
+		harden: args.isolation != null,
 	});
 
 	await db

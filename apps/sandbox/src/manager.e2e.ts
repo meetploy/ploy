@@ -7,6 +7,11 @@ import type { SandboxScope } from "@meetploy/shared";
 import { dockerAvailable } from "./docker.js";
 import { destroy, exec, info, launch, readFile, writeFile } from "./manager.js";
 
+// This suite validates lifecycle only, not the network boundary, so run the
+// containers on the default bridge to keep it fast. Network isolation has its
+// own suite (network.e2e.ts).
+process.env.SANDBOX_NETWORK_ISOLATION = "false";
+
 // Real container lifecycle requires a Docker daemon. Skip the whole suite when
 // it is unavailable (e.g. CI without docker-in-docker) so the rest of the e2e
 // run is unaffected.
@@ -51,7 +56,9 @@ describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
 		} catch {
 			// best-effort cleanup
 		}
-		await db.delete(tables.sandbox).where(eq(tables.sandbox.projectId, projectId));
+		await db
+			.delete(tables.sandbox)
+			.where(eq(tables.sandbox.projectId, projectId));
 		await db.delete(tables.project).where(eq(tables.project.id, projectId));
 		await db
 			.delete(tables.organization)

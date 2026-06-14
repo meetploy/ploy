@@ -5,8 +5,8 @@
 	"license": "SEE LICENSE IN ../../LICENSE",
 	"type": "module",
 	"scripts": {
-		"build": "tsc && resolve-tspaths",
-		"dev": "tsc-watch --onSuccess 'npm run start'",
+		"build": "tsc && resolve-tspaths && cp src/egress-proxy.cjs dist/egress-proxy.cjs",
+		"dev": "tsc-watch --onSuccess 'cp src/egress-proxy.cjs dist/egress-proxy.cjs && npm run start'",
 		"start": "node --no-warnings --enable-source-maps dist/serve.js"
 	},
 	"dependencies": {

@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { logger } from "@meetploy/logger";
 
 import { dockerAvailable } from "./docker.js";
+import { ensureSandboxNetwork, isolationEnabled } from "./network.js";
 import { sandboxRoutes } from "./routes/sandboxes.js";
 
 const app = new Hono();
@@ -16,11 +17,28 @@ app.route("/v1/sandboxes", sandboxRoutes);
 
 const port = Number(process.env.PORT) || 4006;
 
-void dockerAvailable().then((available) => {
+void dockerAvailable().then(async (available) => {
 	if (!available) {
 		logger.warn(
 			"Docker is not available — sandbox operations will fail until a Docker daemon is reachable",
 		);
+		return;
+	}
+	if (!isolationEnabled()) {
+		logger.warn(
+			"Sandbox network isolation is DISABLED (SANDBOX_NETWORK_ISOLATION=false) — sandboxes can reach local/private addresses",
+		);
+		return;
+	}
+	// Pre-warm the internal network + egress proxy so the first launch is fast
+	// and misconfiguration surfaces at startup.
+	try {
+		const net = await ensureSandboxNetwork();
+		logger.info("Sandbox network isolation ready", net);
+	} catch (error) {
+		logger.error("Failed to initialize sandbox network isolation", {
+			error: error instanceof Error ? error.message : String(error),
+		});
 	}
 });
 
