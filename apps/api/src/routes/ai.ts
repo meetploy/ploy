@@ -36,6 +36,13 @@ function getAIToken(request: Request): string | null {
 		return authHeader.slice("Bearer ".length).trim();
 	}
 
+	// Anthropic-style SDKs send the key in the x-api-key header. Accepting it
+	// lets agents/apps use the gateway agnostically via either convention.
+	const apiKeyHeader = request.headers.get("x-api-key");
+	if (apiKeyHeader) {
+		return apiKeyHeader.trim();
+	}
+
 	if (process.env.NODE_ENV === "development") {
 		return new URL(request.url).searchParams.get("token");
 	}
@@ -52,7 +59,8 @@ function buildProxyHeaders(
 
 	for (const [key, value] of sourceHeaders.entries()) {
 		const lowerKey = key.toLowerCase();
-		if (lowerKey === "authorization") {
+		// Drop client auth (Bearer / x-api-key) — we set the real gateway key.
+		if (lowerKey === "authorization" || lowerKey === "x-api-key") {
 			continue;
 		}
 		if (HOP_BY_HOP_HEADERS.has(lowerKey)) {
