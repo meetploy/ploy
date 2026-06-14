@@ -37,13 +37,15 @@ export default {
 
 		// Run the soulforge agent headlessly and stream its output. The AI
 		// gateway base URL + API key are injected by the sandbox AI binding
-		// (needs `ai: true` in ploy.yaml); the model is chosen per request.
-		// The openai provider sends `Authorization: Bearer`, which the Ploy AI
-		// proxy reads (the anthropic provider uses `x-api-key`, which it does not).
-		// GET /soulforge?id=...&task=...&model=provider/model
+		// (needs `ai: true` in ploy.yaml). soulforge reaches the Ploy gateway via
+		// its OpenAI-compatible provider (OPENAI_BASE_URL/OPENAI_API_KEY are
+		// injected), so a bare model name is routed through it: `?model=gpt-5.5`
+		// becomes `--model openai/gpt-5.5`. Pass a `provider/model` to override.
+		// GET /soulforge?id=...&task=...&model=gpt-5.5
 		if (url.pathname === "/soulforge") {
 			const task = url.searchParams.get("task") ?? "summarize this repository";
-			const model = url.searchParams.get("model") ?? "openai/claude-sonnet-4-6";
+			const requested = url.searchParams.get("model") ?? "claude-sonnet-4-6";
+			const model = requested.includes("/") ? requested : `openai/${requested}`;
 			const stream = await sandbox.execStream(
 				`soulforge --headless --quiet --model ${JSON.stringify(model)} ${JSON.stringify(task)}`,
 			);
