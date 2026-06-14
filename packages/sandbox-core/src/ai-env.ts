@@ -8,12 +8,14 @@ export function buildAiEnv(
 	aiUrl: string,
 	aiToken?: string,
 ): Record<string, string> {
+	const base = aiUrl.replace(/\/$/, "");
 	const env: Record<string, string> = {
 		PLOY_AI_URL: aiUrl,
-		// Anthropic Messages API (soulforge / claude-code).
-		ANTHROPIC_BASE_URL: aiUrl,
+		// Anthropic Messages API (soulforge / claude-code). The SDK appends
+		// `/messages` to the base, so the base must end in `/v1`.
+		ANTHROPIC_BASE_URL: `${base}/v1`,
 		// OpenAI-compatible fallback (the gateway natively speaks this).
-		OPENAI_BASE_URL: `${aiUrl.replace(/\/$/, "")}/v1`,
+		OPENAI_BASE_URL: `${base}/v1`,
 	};
 	if (aiToken) {
 		env.PLOY_AI_TOKEN = aiToken;

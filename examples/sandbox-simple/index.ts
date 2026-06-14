@@ -35,11 +35,16 @@ export default {
 			return Response.json({ files: list });
 		}
 
-		// Run soulforge on a task and stream its output: GET /soulforge?id=...&task=...
+		// Run the soulforge agent headlessly and stream its output. The AI
+		// gateway base URL + API key are injected by the sandbox AI binding
+		// (needs `ai: true` in ploy.yaml); the model is chosen per request.
+		// GET /soulforge?id=...&task=...&model=provider/model
 		if (url.pathname === "/soulforge") {
 			const task = url.searchParams.get("task") ?? "summarize this repository";
+			const model =
+				url.searchParams.get("model") ?? "anthropic/claude-sonnet-4-5";
 			const stream = await sandbox.execStream(
-				`soulforge run ${JSON.stringify(task)}`,
+				`soulforge --headless --quiet --model ${JSON.stringify(model)} ${JSON.stringify(task)}`,
 			);
 			return new Response(stream, {
 				headers: { "Content-Type": "text/plain; charset=utf-8" },
