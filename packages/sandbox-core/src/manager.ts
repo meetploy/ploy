@@ -74,6 +74,8 @@ export interface SandboxManagerOptions {
 	defaultImage?: string;
 	defaultSleepAfterS?: number;
 	logger?: SandboxLogger;
+	/** Stream container command output to stderr live (useful under `ploy dev`). */
+	logExec?: boolean;
 }
 
 interface SessionState {
@@ -93,6 +95,7 @@ export class SandboxManager {
 	private readonly defaultImage: string;
 	private readonly defaultSleepAfterS: number;
 	private readonly logger: SandboxLogger;
+	private readonly logExec: boolean;
 
 	// In-memory per-sandbox runtime env (setEnvVars) + sessions.
 	private readonly runtimeEnv = new Map<string, Record<string, string>>();
@@ -105,6 +108,22 @@ export class SandboxManager {
 		this.defaultImage = options.defaultImage ?? DEFAULT_IMAGE;
 		this.defaultSleepAfterS = options.defaultSleepAfterS ?? 600;
 		this.logger = options.logger ?? defaultLogger;
+		this.logExec = options.logExec ?? false;
+	}
+
+	/**
+	 * When exec logging is on, announce a command and return a live-output sink
+	 * that writes container stdout/stderr to this process's stderr.
+	 */
+	private execSink(
+		externalId: string,
+		command: string,
+	): ((chunk: string) => void) | undefined {
+		if (!this.logExec) {
+			return undefined;
+		}
+		process.stderr.write(`[sandbox ${externalId}] $ ${command}\n`);
+		return (chunk) => process.stderr.write(chunk);
 	}
 
 	private containerName(id: string): string {
@@ -286,9 +305,12 @@ export class SandboxManager {
 			throw new Error("Sandbox container not available");
 		}
 		const session = this.getSession(scope, sessionId);
+		const sink = this.execSink(record.externalId, command);
 		const result = await execInContainer(record.containerId, command, {
 			cwd: this.resolveCwd(session, options?.cwd),
 			env: this.resolveEnv(record.id, session, options?.env),
+			onOutput: sink ? (chunk) => sink(chunk) : undefined,
+			timeoutMs: options?.timeoutMs,
 		});
 		await this.store.touch(record.id);
 		return {
@@ -316,15 +338,18 @@ export class SandboxManager {
 			env: this.resolveEnv(record.id, session, options?.env),
 		});
 		await this.store.touch(record.id);
+		const sink = this.execSink(record.externalId, command);
 
 		return new ReadableStream<Uint8Array>({
 			start(controller) {
-				child.stdout.on("data", (chunk: Buffer) =>
-					controller.enqueue(new Uint8Array(chunk)),
-				);
-				child.stderr.on("data", (chunk: Buffer) =>
-					controller.enqueue(new Uint8Array(chunk)),
-				);
+				child.stdout.on("data", (chunk: Buffer) => {
+					sink?.(chunk.toString());
+					controller.enqueue(new Uint8Array(chunk));
+				});
+				child.stderr.on("data", (chunk: Buffer) => {
+					sink?.(chunk.toString());
+					controller.enqueue(new Uint8Array(chunk));
+				});
 				child.on("close", () => controller.close());
 				child.on("error", (err) => controller.error(err));
 			},
@@ -462,9 +487,12 @@ export class SandboxManager {
 		if (options?.targetDir) {
 			parts.push(shellQuote(options.targetDir));
 		}
-		const result = await execInContainer(record.containerId, parts.join(" "), {
+		const command = parts.join(" ");
+		const sink = this.execSink(record.externalId, command);
+		const result = await execInContainer(record.containerId, command, {
 			cwd: this.resolveCwd(session),
 			env: this.resolveEnv(record.id, session),
+			onOutput: sink ? (chunk) => sink(chunk) : undefined,
 		});
 		if (result.exitCode !== 0) {
 			throw new Error(`gitCheckout failed: ${result.stderr}`);

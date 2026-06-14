@@ -64,6 +64,8 @@ export function createEmulatorSandboxManager(
 	return new SandboxManager({
 		store,
 		ensureImage: ensureSandboxImage,
+		// Stream container command output to the `ploy dev` console.
+		logExec: process.env.SANDBOX_LOG_EXEC !== "0",
 		// No isolation locally; forward the dev AI binding into the container so
 		// agents (soulforge) use the same gateway as the worker AI binding.
 		prepareLaunch(scope, launch) {

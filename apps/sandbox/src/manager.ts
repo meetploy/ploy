@@ -152,6 +152,9 @@ export const manager = new SandboxManager({
 	defaultImage: DEFAULT_IMAGE,
 	defaultSleepAfterS: DEFAULT_SLEEP_AFTER_S,
 	logger,
+	logExec:
+		process.env.SANDBOX_LOG_EXEC === "1" ||
+		process.env.SANDBOX_LOG_EXEC === "true",
 });
 
 export const ensureRunning = manager.ensureRunning.bind(manager);

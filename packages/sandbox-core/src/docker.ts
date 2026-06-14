@@ -13,9 +13,15 @@ export interface DockerExecResult {
 	exitCode: number;
 }
 
+export type ExecStream = "stdout" | "stderr";
+
 interface RunDockerOptions {
 	/** Written to the child's stdin, then closed. */
 	stdin?: string;
+	/** Called with each output chunk as it arrives (for live logging). */
+	onOutput?: (chunk: string, stream: ExecStream) => void;
+	/** Kill the process and return exit code 124 after this many ms. */
+	timeoutMs?: number;
 }
 
 function runDocker(
@@ -26,16 +32,41 @@ function runDocker(
 		const child = spawn("docker", args, { stdio: "pipe" });
 		let stdout = "";
 		let stderr = "";
+		let timedOut = false;
+
+		const timer =
+			options.timeoutMs && options.timeoutMs > 0
+				? setTimeout(() => {
+						timedOut = true;
+						child.kill("SIGKILL");
+					}, options.timeoutMs)
+				: undefined;
 
 		child.stdout.on("data", (chunk: Buffer) => {
 			stdout += chunk.toString();
+			options.onOutput?.(chunk.toString(), "stdout");
 		});
 		child.stderr.on("data", (chunk: Buffer) => {
 			stderr += chunk.toString();
+			options.onOutput?.(chunk.toString(), "stderr");
 		});
-		child.on("error", reject);
+		child.on("error", (error) => {
+			if (timer) {
+				clearTimeout(timer);
+			}
+			reject(error);
+		});
 		child.on("close", (code) => {
-			resolve({ stdout, stderr, exitCode: code ?? -1 });
+			if (timer) {
+				clearTimeout(timer);
+			}
+			resolve({
+				stdout,
+				stderr: timedOut
+					? `${stderr}\n[sandbox] command timed out after ${String(options.timeoutMs)}ms`
+					: stderr,
+				exitCode: timedOut ? 124 : (code ?? -1),
+			});
 		});
 
 		if (options.stdin !== undefined) {
@@ -317,7 +348,12 @@ export async function removeContainer(containerId: string): Promise<void> {
 export async function execInContainer(
 	containerId: string,
 	command: string,
-	opts: { cwd?: string; env?: Record<string, string> } = {},
+	opts: {
+		cwd?: string;
+		env?: Record<string, string>;
+		onOutput?: (chunk: string, stream: ExecStream) => void;
+		timeoutMs?: number;
+	} = {},
 ): Promise<DockerExecResult> {
 	const args = ["exec"];
 	if (opts.cwd) {
@@ -327,7 +363,10 @@ export async function execInContainer(
 		args.push("-e", `${key}=${value}`);
 	}
 	args.push(containerId, "sh", "-c", command);
-	return await runDocker(args);
+	return await runDocker(args, {
+		onOutput: opts.onOutput,
+		timeoutMs: opts.timeoutMs,
+	});
 }
 
 /** Write a file inside the container by piping content to `cat`. */
