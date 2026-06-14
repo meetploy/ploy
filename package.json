@@ -21,7 +21,7 @@
 		"migrate": "pnpm --filter @meetploy/db migrate",
 		"migrations": "pnpm --filter @meetploy/db migrations",
 		"push": "pnpm push-dev && pnpm push-test",
-		"sandbox:image": "docker build -f infra/sandbox/Dockerfile.soulforge -t ploy-soulforge:latest .",
+		"sandbox:image": "docker build -f infra/sandbox/default.dockerfile -t ploy-sandbox:latest .",
 		"push-dev": "pnpm --filter @meetploy/db push",
 		"push-test": "cross-env-shell \"DATABASE_URL=${DATABASE_URL:-postgres://postgres:pw@localhost:5433/ploytest}\" pnpm --filter @meetploy/db push",
 		"seed": "pnpm --filter @meetploy/db seed",

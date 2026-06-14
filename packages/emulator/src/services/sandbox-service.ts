@@ -15,8 +15,8 @@ export interface EmulatorSandboxOptions {
 /**
  * In-memory sandbox manager for the local emulator. Unlike the control plane it
  * has no Postgres and no network isolation — it "just runs Docker" so
- * `getSandbox()` works under `ploy dev`. The soulforge image is auto-built from
- * its Dockerfile on first launch.
+ * env.<binding>.get(id) works under `ploy dev`. The default sandbox image is
+ * auto-built from its Dockerfile on first launch.
  */
 export function createEmulatorSandboxManager(
 	options: EmulatorSandboxOptions = {},

@@ -11,9 +11,11 @@ the handler is already wired to reach it (`--external-addr sandbox=localhost:400
 Requirements: a running Docker daemon (Docker Desktop / OrbStack) and the DB
 schema synced (`pnpm setup` / `pnpm sync`).
 
-The first sandbox launch **auto-builds** the soulforge image
-(`infra/sandbox/Dockerfile.soulforge`, tagged `ploy-soulforge:latest`) if it is
-missing — no manual step needed. To pre-build it (avoids the first-launch delay):
+The first sandbox launch **auto-builds** the default sandbox image
+(`infra/sandbox/default.dockerfile`, tagged `ploy-sandbox:latest`) if it is
+missing — no manual step needed. The default image is not tied to a specific
+tool (it currently ships the soulforge coding agent; more may be added later).
+To pre-build it (avoids the first-launch delay):
 
 ```bash
 pnpm sandbox:image
@@ -34,16 +36,16 @@ curl -s -X POST localhost:4006/v1/sandboxes/demo/exec   -H 'content-type: applic
 
 ## Environment
 
-| Var                         | Default                 | Purpose                                                                                |
-| --------------------------- | ----------------------- | -------------------------------------------------------------------------------------- |
-| `PORT`                      | `4006`                  | HTTP port                                                                              |
-| `SANDBOX_NETWORK_ISOLATION` | `true` (dev: `false`)   | Route egress through the filtering proxy; deny local/private IPs                       |
-| `SANDBOX_DEFAULT_IMAGE`     | `ploy-soulforge:latest` | Image used when a launch doesn't specify one                                           |
-| `SANDBOX_SOULFORGE_IMAGE`   | `ploy-soulforge:latest` | Image name auto-built from the Dockerfile when missing                                 |
-| `SANDBOX_AI_URL`            | —                       | Network-reachable Ploy AI proxy base; injected as `PLOY_AI_URL` / `ANTHROPIC_BASE_URL` |
-| `SANDBOX_SLEEP_AFTER_S`     | `600`                   | Idle sleep hint (stored on the sandbox)                                                |
-| `SANDBOX_AI_TOKEN_TTL_MS`   | `86400000`              | TTL for the injected AI token                                                          |
-| `SANDBOX_EGRESS_ALLOW`      | —                       | Extra `host:port` allowlist for the egress proxy                                       |
+| Var                          | Default               | Purpose                                                                                |
+| ---------------------------- | --------------------- | -------------------------------------------------------------------------------------- |
+| `PORT`                       | `4006`                | HTTP port                                                                              |
+| `SANDBOX_NETWORK_ISOLATION`  | `true` (dev: `false`) | Route egress through the filtering proxy; deny local/private IPs                       |
+| `SANDBOX_DEFAULT_IMAGE`      | `ploy-sandbox:latest` | Image used when a launch doesn't specify one; auto-built from the default Dockerfile   |
+| `SANDBOX_DEFAULT_DOCKERFILE` | (repo Dockerfile)     | Override the default image's Dockerfile path (requires `SANDBOX_BUILD_CONTEXT`)        |
+| `SANDBOX_AI_URL`             | —                     | Network-reachable Ploy AI proxy base; injected as `PLOY_AI_URL` / `ANTHROPIC_BASE_URL` |
+| `SANDBOX_SLEEP_AFTER_S`      | `600`                 | Idle sleep hint (stored on the sandbox)                                                |
+| `SANDBOX_AI_TOKEN_TTL_MS`    | `86400000`            | TTL for the injected AI token                                                          |
+| `SANDBOX_EGRESS_ALLOW`       | —                     | Extra `host:port` allowlist for the egress proxy                                       |
 
 ## Production
 

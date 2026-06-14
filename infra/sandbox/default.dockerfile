@@ -1,12 +1,16 @@
-# Soulforge sandbox image for Ploy Sandboxes.
+# Default sandbox image for Ploy Sandboxes.
 #
 # A long-lived container that the Ploy sandbox control plane (apps/sandbox)
-# launches per sandbox instance. The agent reaches the Ploy AI gateway via the
-# PLOY_AI_URL / PLOY_AI_TOKEN (and ANTHROPIC_* / OPENAI_*) environment variables
-# injected at launch — it never needs its own model credentials.
+# launches per sandbox instance. This is the default image used when a binding
+# does not request a specific one; it currently ships the soulforge coding agent
+# but is not soulforge-specific — more tooling may be added over time.
+#
+# Agents reach the Ploy AI gateway via the PLOY_AI_URL / PLOY_AI_TOKEN (and
+# ANTHROPIC_* / OPENAI_*) environment variables injected at launch — they never
+# need their own model credentials.
 #
 # Build:
-#   docker build -f infra/sandbox/Dockerfile.soulforge -t ploy-soulforge:latest .
+#   docker build -f infra/sandbox/default.dockerfile -t ploy-sandbox:latest .
 # Node 24: required by soulforge's dependency engine constraints.
 FROM node:24-bookworm-slim
 
