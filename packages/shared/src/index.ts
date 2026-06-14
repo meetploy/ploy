@@ -1,5 +1,6 @@
 export * from "./ai-runtime.js";
 export * from "./ai-token.js";
+export * from "./cache-runtime.js";
 export * from "./cron.js";
 export * from "./db-runtime.js";
 export * from "./error.js";
