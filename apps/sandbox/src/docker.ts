@@ -212,14 +212,37 @@ export async function getContainerIpOnNetwork(
 	return ip.length > 0 ? ip : null;
 }
 
-export async function ensureImage(image: string): Promise<void> {
+export async function imageExists(image: string): Promise<boolean> {
 	const inspect = await runDocker(["image", "inspect", image]);
-	if (inspect.exitCode === 0) {
+	return inspect.exitCode === 0;
+}
+
+export async function ensureImage(image: string): Promise<void> {
+	if (await imageExists(image)) {
 		return;
 	}
 	const pull = await runDocker(["pull", image]);
 	if (pull.exitCode !== 0) {
 		throw new Error(`docker pull ${image} failed: ${pull.stderr}`);
+	}
+}
+
+/** Build an image from a Dockerfile. Streams nothing; waits for completion. */
+export async function buildImage(opts: {
+	dockerfile: string;
+	context: string;
+	tag: string;
+}): Promise<void> {
+	const result = await runDocker([
+		"build",
+		"-f",
+		opts.dockerfile,
+		"-t",
+		opts.tag,
+		opts.context,
+	]);
+	if (result.exitCode !== 0) {
+		throw new Error(`docker build ${opts.tag} failed: ${result.stderr}`);
 	}
 }
 

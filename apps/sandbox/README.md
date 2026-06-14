@@ -1,0 +1,53 @@
+# sandbox
+
+Control plane for **Ploy Sandboxes** — long-lived, Docker-backed execution
+environments that a deployed worker drives via `getSandbox(env.Sandbox, id)`
+(see `@meetploy/start`). Mirrors a subset of the Cloudflare Sandbox SDK.
+
+## Local development
+
+`pnpm dev` starts this service on **:4006** alongside the rest of the stack, and
+the handler is already wired to reach it (`--external-addr sandbox=localhost:4006`).
+Requirements: a running Docker daemon (Docker Desktop / OrbStack) and the DB
+schema synced (`pnpm setup` / `pnpm sync`).
+
+The first sandbox launch **auto-builds** the soulforge image
+(`infra/sandbox/Dockerfile.soulforge`, tagged `ploy-soulforge:latest`) if it is
+missing — no manual step needed. To pre-build it (avoids the first-launch delay):
+
+```bash
+pnpm sandbox:image
+```
+
+In dev, **network isolation is off** and the AI endpoint is wired automatically
+(the `dev` script sets `SANDBOX_NETWORK_ISOLATION=false` and
+`SANDBOX_AI_URL=http://host.docker.internal:4003/ai`), so sandboxes have plain
+internet access and reach the local AI gateway. Drive it directly:
+
+```bash
+SCOPE='"scope":{"organizationId":"<org>","projectId":"<proj>","bindingName":"Sandbox","externalId":"demo"}'
+curl -s -X POST localhost:4006/v1/sandboxes/demo/launch -H 'content-type: application/json' -d "{$SCOPE}"
+curl -s -X POST localhost:4006/v1/sandboxes/demo/exec   -H 'content-type: application/json' -d "{$SCOPE,\"command\":\"soulforge --version\"}"
+```
+
+(The org/project must exist — sandboxes are scoped to a real project.)
+
+## Environment
+
+| Var                         | Default                 | Purpose                                                                                |
+| --------------------------- | ----------------------- | -------------------------------------------------------------------------------------- |
+| `PORT`                      | `4006`                  | HTTP port                                                                              |
+| `SANDBOX_NETWORK_ISOLATION` | `true` (dev: `false`)   | Route egress through the filtering proxy; deny local/private IPs                       |
+| `SANDBOX_DEFAULT_IMAGE`     | `ploy-soulforge:latest` | Image used when a launch doesn't specify one                                           |
+| `SANDBOX_SOULFORGE_IMAGE`   | `ploy-soulforge:latest` | Image name auto-built from the Dockerfile when missing                                 |
+| `SANDBOX_AI_URL`            | —                       | Network-reachable Ploy AI proxy base; injected as `PLOY_AI_URL` / `ANTHROPIC_BASE_URL` |
+| `SANDBOX_SLEEP_AFTER_S`     | `600`                   | Idle sleep hint (stored on the sandbox)                                                |
+| `SANDBOX_AI_TOKEN_TTL_MS`   | `86400000`              | TTL for the injected AI token                                                          |
+| `SANDBOX_EGRESS_ALLOW`      | —                       | Extra `host:port` allowlist for the egress proxy                                       |
+
+## Production
+
+Keep `SANDBOX_NETWORK_ISOLATION` on (default): sandboxes run on an internal
+Docker network whose only egress is the filtering proxy (`egress-proxy.cjs`),
+which denies private/loopback/link-local/metadata addresses and allowlists the
+AI endpoint. Point `apps/api` at this service via `SANDBOX_URL`.

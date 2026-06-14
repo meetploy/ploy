@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { eq } from "drizzle-orm";
 
@@ -7,9 +9,12 @@ import { logger } from "@meetploy/logger";
 import { createAIToken } from "@meetploy/shared";
 
 import {
+	buildImage,
 	containerState,
 	createVolume,
+	ensureImage,
 	execInContainer,
+	imageExists,
 	removeContainer,
 	removeVolume,
 	runContainer,
@@ -37,9 +42,69 @@ import type {
 	SandboxScope,
 } from "@meetploy/shared";
 
-const DEFAULT_IMAGE =
-	process.env.SANDBOX_DEFAULT_IMAGE ?? "ploy-soulforge:latest";
+// The image built locally from infra/sandbox/Dockerfile.soulforge.
+const SOULFORGE_IMAGE =
+	process.env.SANDBOX_SOULFORGE_IMAGE ?? "ploy-soulforge:latest";
+const DEFAULT_IMAGE = process.env.SANDBOX_DEFAULT_IMAGE ?? SOULFORGE_IMAGE;
 const DEFAULT_SLEEP_AFTER_S = Number(process.env.SANDBOX_SLEEP_AFTER_S ?? 600);
+
+/** Walk up from a starting dir to the monorepo root (has pnpm-workspace.yaml). */
+function findRepoRoot(start: string): string | null {
+	let dir = start;
+	for (let i = 0; i < 12; i++) {
+		if (existsSync(join(dir, "pnpm-workspace.yaml"))) {
+			return dir;
+		}
+		const parent = dirname(dir);
+		if (parent === dir) {
+			break;
+		}
+		dir = parent;
+	}
+	return null;
+}
+
+/** Resolve the soulforge Dockerfile + build context, if available locally. */
+function resolveSoulforgeDockerfile(): {
+	dockerfile: string;
+	context: string;
+} | null {
+	const explicit = process.env.SANDBOX_SOULFORGE_DOCKERFILE;
+	const context = process.env.SANDBOX_BUILD_CONTEXT;
+	if (explicit && context) {
+		return { dockerfile: explicit, context };
+	}
+	const root = findRepoRoot(process.cwd());
+	if (!root) {
+		return null;
+	}
+	const dockerfile = join(root, "infra/sandbox/Dockerfile.soulforge");
+	return existsSync(dockerfile) ? { dockerfile, context: root } : null;
+}
+
+/**
+ * Ensure the image for a launch is present. The default soulforge image is
+ * built from its Dockerfile when missing (so local dev "just works"); any other
+ * image is pulled from a registry.
+ */
+export async function ensureSandboxImage(image: string): Promise<void> {
+	if (await imageExists(image)) {
+		return;
+	}
+	if (image === SOULFORGE_IMAGE) {
+		const build = resolveSoulforgeDockerfile();
+		if (build) {
+			logger.info("Building soulforge sandbox image", { image, ...build });
+			await buildImage({ ...build, tag: image });
+			return;
+		}
+		logger.warn(
+			"Soulforge image missing and Dockerfile not found; attempting pull",
+			{ image },
+		);
+	}
+	await ensureImage(image);
+}
 // AI tokens for sandboxes are long-lived since agent sessions can run for a while.
 const AI_TOKEN_TTL_MS = Number(
 	process.env.SANDBOX_AI_TOKEN_TTL_MS ?? 24 * 60 * 60 * 1000,
@@ -162,6 +227,7 @@ export async function ensureRunning(
 	}
 
 	// Container is gone but the row + volume remain — recreate against the volume.
+	await ensureSandboxImage(image);
 	const containerId = await runContainer({
 		name: containerName(existing.id),
 		image,
@@ -235,6 +301,7 @@ async function launchNew(
 
 	// Remove any stale container with the same name before (re)launching.
 	await removeContainer(containerName(row.id));
+	await ensureSandboxImage(args.image);
 
 	const containerId = await runContainer({
 		name: containerName(row.id),

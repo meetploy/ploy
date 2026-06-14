@@ -53,7 +53,7 @@ function hasScope(scope: unknown): scope is SandboxScope {
 	);
 }
 
-sandboxRoutes.post("/launch", async (c) => {
+sandboxRoutes.post("/:externalId/launch", async (c) => {
 	const body = await c.req.json<{
 		scope: SandboxScope;
 		launch?: SandboxLaunchOptions;
@@ -70,7 +70,7 @@ sandboxRoutes.post("/launch", async (c) => {
 });
 
 // Resume is launch on an existing (stopped/sleeping) sandbox.
-sandboxRoutes.post("/resume", async (c) => {
+sandboxRoutes.post("/:externalId/resume", async (c) => {
 	const body = await c.req.json<{ scope: SandboxScope }>();
 	if (!hasScope(body.scope)) {
 		return badRequest("scope is required");
@@ -83,7 +83,7 @@ sandboxRoutes.post("/resume", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/info", async (c) => {
+sandboxRoutes.post("/:externalId/info", async (c) => {
 	const body = await c.req.json<{ scope: SandboxScope }>();
 	if (!hasScope(body.scope)) {
 		return badRequest("scope is required");
@@ -96,7 +96,7 @@ sandboxRoutes.post("/info", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/sessions", async (c) => {
+sandboxRoutes.post("/:externalId/sessions", async (c) => {
 	const body = await c.req.json<{
 		scope: SandboxScope;
 		options?: { cwd?: string; env?: Record<string, string> };
@@ -112,7 +112,7 @@ sandboxRoutes.post("/sessions", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/exec", async (c) => {
+sandboxRoutes.post("/:externalId/exec", async (c) => {
 	const body = await c.req.json<SandboxExecRequest>();
 	if (!hasScope(body.scope) || typeof body.command !== "string") {
 		return badRequest("scope and command are required");
@@ -131,7 +131,7 @@ sandboxRoutes.post("/exec", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/exec-stream", async (c) => {
+sandboxRoutes.post("/:externalId/exec-stream", async (c) => {
 	const body = await c.req.json<SandboxExecRequest>();
 	if (!hasScope(body.scope) || typeof body.command !== "string") {
 		return badRequest("scope and command are required");
@@ -152,7 +152,7 @@ sandboxRoutes.post("/exec-stream", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/files/write", async (c) => {
+sandboxRoutes.post("/:externalId/files/write", async (c) => {
 	const body = await c.req.json<SandboxFileWriteRequest>();
 	if (
 		!hasScope(body.scope) ||
@@ -175,7 +175,7 @@ sandboxRoutes.post("/files/write", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/files/read", async (c) => {
+sandboxRoutes.post("/:externalId/files/read", async (c) => {
 	const body = await c.req.json<SandboxFileReadRequest>();
 	if (!hasScope(body.scope) || typeof body.path !== "string") {
 		return badRequest("scope and path are required");
@@ -188,7 +188,7 @@ sandboxRoutes.post("/files/read", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/files/delete", async (c) => {
+sandboxRoutes.post("/:externalId/files/delete", async (c) => {
 	const body = await c.req.json<SandboxFileReadRequest>();
 	if (!hasScope(body.scope) || typeof body.path !== "string") {
 		return badRequest("scope and path are required");
@@ -201,7 +201,7 @@ sandboxRoutes.post("/files/delete", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/files/mkdir", async (c) => {
+sandboxRoutes.post("/:externalId/files/mkdir", async (c) => {
 	const body = await c.req.json<
 		SandboxFileReadRequest & { recursive?: boolean }
 	>();
@@ -221,7 +221,7 @@ sandboxRoutes.post("/files/mkdir", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/files/list", async (c) => {
+sandboxRoutes.post("/:externalId/files/list", async (c) => {
 	const body = await c.req.json<SandboxFileReadRequest>();
 	if (!hasScope(body.scope) || typeof body.path !== "string") {
 		return badRequest("scope and path are required");
@@ -234,7 +234,7 @@ sandboxRoutes.post("/files/list", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/git-checkout", async (c) => {
+sandboxRoutes.post("/:externalId/git-checkout", async (c) => {
 	const body = await c.req.json<{
 		scope: SandboxScope;
 		repoUrl: string;
@@ -259,7 +259,7 @@ sandboxRoutes.post("/git-checkout", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/env", async (c) => {
+sandboxRoutes.post("/:externalId/env", async (c) => {
 	const body = await c.req.json<{
 		scope: SandboxScope;
 		vars: Record<string, string>;
@@ -276,7 +276,7 @@ sandboxRoutes.post("/env", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/stop", async (c) => {
+sandboxRoutes.post("/:externalId/stop", async (c) => {
 	const body = await c.req.json<{ scope: SandboxScope }>();
 	if (!hasScope(body.scope)) {
 		return badRequest("scope is required");
@@ -289,7 +289,7 @@ sandboxRoutes.post("/stop", async (c) => {
 	}
 });
 
-sandboxRoutes.post("/destroy", async (c) => {
+sandboxRoutes.post("/:externalId/destroy", async (c) => {
 	const body = await c.req.json<{ scope: SandboxScope }>();
 	if (!hasScope(body.scope)) {
 		return badRequest("scope is required");

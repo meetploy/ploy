@@ -6,7 +6,7 @@
 	"type": "module",
 	"scripts": {
 		"build": "tsc && resolve-tspaths && cp src/egress-proxy.cjs dist/egress-proxy.cjs",
-		"dev": "tsc-watch --onSuccess 'cp src/egress-proxy.cjs dist/egress-proxy.cjs && npm run start'",
+		"dev": "SANDBOX_NETWORK_ISOLATION=${SANDBOX_NETWORK_ISOLATION:-false} SANDBOX_AI_URL=${SANDBOX_AI_URL:-http://host.docker.internal:4003/ai} tsc-watch --onSuccess 'cp src/egress-proxy.cjs dist/egress-proxy.cjs && npm run start'",
 		"format": "eslint --fix . && prettier --write .",
 		"lint": "eslint . && prettier --check .",
 		"start": "node --no-warnings --enable-source-maps dist/serve.js"
