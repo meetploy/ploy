@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { db, tables } from "@meetploy/db";
+import { db, SandboxStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	buildAiEnv,
@@ -20,7 +20,6 @@ import {
 	type SandboxNetwork,
 } from "./network.js";
 
-import type { SandboxStatus } from "@meetploy/db";
 import type {
 	SandboxLaunchOptions,
 	SandboxLifecycleStatus,
@@ -101,6 +100,23 @@ const dbStore: SandboxStore = {
 			.set({ lastActiveAt: new Date() })
 			.where(eq(tables.sandbox.id, id));
 	},
+	async listIdle() {
+		// The number of running sandboxes is bounded, so fetch them and apply the
+		// per-sandbox `sleepAfterS` cutoff in JS rather than a column-expression
+		// SQL comparison. keepAlive sandboxes are never suspended.
+		const rows = await db.query.sandbox.findMany({
+			where: {
+				status: { eq: SandboxStatus.RUNNING },
+				keepAlive: false,
+			},
+		});
+		const now = Date.now();
+		return rows
+			.filter(
+				(row) => now - row.lastActiveAt.getTime() >= row.sleepAfterS * 1000,
+			)
+			.map(toRecord);
+	},
 };
 
 /**
@@ -172,3 +188,4 @@ export const gitCheckout = manager.gitCheckout.bind(manager);
 export const setEnvVars = manager.setEnvVars.bind(manager);
 export const destroy = manager.destroy.bind(manager);
 export const stop = manager.stop.bind(manager);
+export const suspendIdle = manager.suspendIdle.bind(manager);

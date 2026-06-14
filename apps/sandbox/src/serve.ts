@@ -2,7 +2,11 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
 import { logger } from "@meetploy/logger";
-import { createSandboxRoutes, dockerAvailable } from "@meetploy/sandbox-core";
+import {
+	createSandboxRoutes,
+	dockerAvailable,
+	startSandboxIdleSweeper,
+} from "@meetploy/sandbox-core";
 
 import { manager } from "./manager.js";
 import { ensureSandboxNetwork, isolationEnabled } from "./network.js";
@@ -44,6 +48,22 @@ void dockerAvailable().then(async (available) => {
 
 logger.info("Sandbox service starting", { port });
 
+// Suspend idle sandboxes in the background (production control plane only — the
+// emulator deliberately omits this). Each sandbox sleeps after its own
+// `sleepAfterS`; this only controls how often we scan. Set the interval to 0 to
+// disable the sweeper entirely.
+const sweepIntervalS = Number(process.env.SANDBOX_SWEEP_INTERVAL_S ?? 60);
+const stopIdleSweeper =
+	sweepIntervalS > 0
+		? startSandboxIdleSweeper(manager, {
+				intervalMs: sweepIntervalS * 1000,
+				logger,
+			})
+		: undefined;
+if (!stopIdleSweeper) {
+	logger.warn("Sandbox idle sweeper disabled (SANDBOX_SWEEP_INTERVAL_S=0)");
+}
+
 const server = serve({
 	port,
 	fetch: app.fetch,
@@ -51,6 +71,7 @@ const server = serve({
 
 function gracefulShutdown(signal: string) {
 	logger.info(`${signal} received, starting graceful shutdown`);
+	stopIdleSweeper?.();
 	server.close();
 	logger.info("Graceful shutdown complete");
 	process.exit(0);

@@ -12,6 +12,7 @@ import {
 	launch,
 	readFile,
 	setEnvVars,
+	suspendIdle,
 	writeFile,
 } from "./manager.js";
 
@@ -121,6 +122,32 @@ describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
 		const leak = await exec(scope, "echo [$FOO]");
 		expect(leak.stdout.trim()).toBe("[]");
 	}, 30000);
+
+	test("suspends an idle sandbox and resumes it on the next command", async () => {
+		await launch(scope, { image: TEST_IMAGE });
+
+		// Backdate activity past the sandbox's sleep threshold so the sweep treats
+		// it as idle, then run the sweep directly (no waiting on the interval).
+		await db
+			.update(tables.sandbox)
+			.set({ sleepAfterS: 1, lastActiveAt: new Date(Date.now() - 60_000) })
+			.where(eq(tables.sandbox.projectId, projectId));
+
+		const suspended = await suspendIdle();
+		expect(suspended).toBeGreaterThanOrEqual(1);
+
+		const sleeping = await info(scope);
+		expect(sleeping?.status).toBe(SandboxStatus.SLEEPING);
+
+		// A new command transparently resumes the stopped container, and the
+		// volume-backed filesystem from before suspension is still there.
+		const resumed = await exec(scope, "cat note.txt");
+		expect(resumed.success).toBe(true);
+		expect(resumed.stdout).toBe("persisted");
+
+		const running = await info(scope);
+		expect(running?.status).toBe(SandboxStatus.RUNNING);
+	}, 60000);
 
 	test("destroys the sandbox", async () => {
 		await destroy(scope);

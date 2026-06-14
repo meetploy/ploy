@@ -53,6 +53,12 @@ export interface SandboxStore {
 	) => Promise<SandboxRecord>;
 	update: (id: string, patch: Partial<SandboxRecord>) => Promise<SandboxRecord>;
 	touch: (id: string) => Promise<void>;
+	/**
+	 * Return running sandboxes whose idle time has exceeded their per-sandbox
+	 * `sleepAfterS` (and that are not `keepAlive`). Optional: stores that omit it
+	 * (e.g. the emulator) never auto-suspend. Used by the idle sweeper.
+	 */
+	listIdle?: () => Promise<SandboxRecord[]>;
 }
 
 /** Container env + network settings produced per launch (AI, isolation, …). */
@@ -545,6 +551,41 @@ export class SandboxManager {
 		}
 		await stopContainer(existing.containerId);
 		await this.store.update(existing.id, { status: "stopped" });
+	}
+
+	/**
+	 * Suspend every sandbox the store reports as idle past its `sleepAfterS`:
+	 * stop the container (the volume — and thus the filesystem — survives) and
+	 * mark it `sleeping`. A subsequent command resumes it via `ensureRunning`,
+	 * which restarts the stopped container. Stores without `listIdle` (the
+	 * emulator) never suspend, so this is a no-op in dev. Returns how many were
+	 * suspended.
+	 */
+	async suspendIdle(): Promise<number> {
+		if (!this.store.listIdle) {
+			return 0;
+		}
+		const idle = await this.store.listIdle();
+		let suspended = 0;
+		for (const record of idle) {
+			try {
+				if (record.containerId) {
+					await stopContainer(record.containerId);
+				}
+				await this.store.update(record.id, { status: "sleeping" });
+				suspended += 1;
+				this.logger.info("Sandbox suspended (idle)", {
+					sandboxId: record.id,
+					externalId: record.externalId,
+				});
+			} catch (error) {
+				this.logger.error("Failed to suspend idle sandbox", {
+					sandboxId: record.id,
+					error: error instanceof Error ? error.message : String(error),
+				});
+			}
+		}
+		return suspended;
 	}
 }
 
