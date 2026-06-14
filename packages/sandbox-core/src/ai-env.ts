@@ -8,14 +8,15 @@ export function buildAiEnv(
 	aiUrl: string,
 	aiToken?: string,
 ): Record<string, string> {
+	// The SDKs append `/messages` (Anthropic) or `/chat/completions` (OpenAI) to
+	// the base, so it must end in `/v1`. The resolved AI binding URL already
+	// includes `/v1`; a bare proxy base (e.g. `.../ai`) does not — handle both.
 	const base = aiUrl.replace(/\/$/, "");
+	const v1Base = base.endsWith("/v1") ? base : `${base}/v1`;
 	const env: Record<string, string> = {
 		PLOY_AI_URL: aiUrl,
-		// Anthropic Messages API (soulforge / claude-code). The SDK appends
-		// `/messages` to the base, so the base must end in `/v1`.
-		ANTHROPIC_BASE_URL: `${base}/v1`,
-		// OpenAI-compatible fallback (the gateway natively speaks this).
-		OPENAI_BASE_URL: `${base}/v1`,
+		ANTHROPIC_BASE_URL: v1Base,
+		OPENAI_BASE_URL: v1Base,
 	};
 	if (aiToken) {
 		env.PLOY_AI_TOKEN = aiToken;

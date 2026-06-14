@@ -38,11 +38,12 @@ export default {
 		// Run the soulforge agent headlessly and stream its output. The AI
 		// gateway base URL + API key are injected by the sandbox AI binding
 		// (needs `ai: true` in ploy.yaml); the model is chosen per request.
+		// The openai provider sends `Authorization: Bearer`, which the Ploy AI
+		// proxy reads (the anthropic provider uses `x-api-key`, which it does not).
 		// GET /soulforge?id=...&task=...&model=provider/model
 		if (url.pathname === "/soulforge") {
 			const task = url.searchParams.get("task") ?? "summarize this repository";
-			const model =
-				url.searchParams.get("model") ?? "anthropic/claude-sonnet-4-5";
+			const model = url.searchParams.get("model") ?? "openai/claude-sonnet-4-6";
 			const stream = await sandbox.execStream(
 				`soulforge --headless --quiet --model ${JSON.stringify(model)} ${JSON.stringify(task)}`,
 			);
