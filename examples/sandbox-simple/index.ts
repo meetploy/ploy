@@ -1,4 +1,5 @@
 import { getSandbox, type SandboxNamespace } from "@meetploy/start";
+
 import type { Ploy } from "@meetploy/types";
 
 interface Env {
@@ -27,10 +28,8 @@ export default {
 
 		// Clone a repo into the sandbox: POST /git { repo, branch? }
 		if (url.pathname === "/git" && request.method === "POST") {
-			const { repo, branch } = (await request.json()) as {
-				repo: string;
-				branch?: string;
-			};
+			const body = await request.json();
+			const { repo, branch } = body as { repo: string; branch?: string };
 			await sandbox.gitCheckout(repo, { branch, depth: 1 });
 			const list = await sandbox.listFiles(".");
 			return Response.json({ files: list });

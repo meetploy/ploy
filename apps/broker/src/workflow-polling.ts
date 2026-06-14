@@ -41,7 +41,9 @@ const RETRIABLE_STATUS_CODES = new Set([502, 503, 504]);
 
 // Formats an error with full stack trace and cause chain for storage
 function formatErrorForStorage(error: unknown): string {
-	if (!(error instanceof Error)) return String(error);
+	if (!(error instanceof Error)) {
+		return String(error);
+	}
 
 	let result = error.stack || `${error.name}: ${error.message}`;
 
@@ -49,7 +51,11 @@ function formatErrorForStorage(error: unknown): string {
 	const seen = new Set<unknown>();
 	let depth = 0;
 
-	while (cause != null && depth < MAX_ERROR_CAUSE_DEPTH) {
+	while (
+		cause !== undefined &&
+		cause !== null &&
+		depth < MAX_ERROR_CAUSE_DEPTH
+	) {
 		if (seen.has(cause)) {
 			result += `\n\nCaused by: [cycle detected in error causes]`;
 			break;
@@ -66,7 +72,7 @@ function formatErrorForStorage(error: unknown): string {
 		depth++;
 	}
 
-	if (cause != null && depth >= MAX_ERROR_CAUSE_DEPTH) {
+	if (cause !== undefined && cause !== null && depth >= MAX_ERROR_CAUSE_DEPTH) {
 		result += `\n\nCaused by: [additional error causes truncated]`;
 	}
 

@@ -2,7 +2,6 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { db, ProjectKind, SandboxStatus, tables } from "@meetploy/db";
-import type { SandboxScope } from "@meetploy/shared";
 
 import { dockerAvailable } from "./docker.js";
 import {
@@ -15,6 +14,8 @@ import {
 	setEnvVars,
 	writeFile,
 } from "./manager.js";
+
+import type { SandboxScope } from "@meetploy/shared";
 
 // This suite validates lifecycle only, not the network boundary, so run the
 // containers on the default bridge to keep it fast. Network isolation has its

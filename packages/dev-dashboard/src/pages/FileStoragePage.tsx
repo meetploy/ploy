@@ -1,7 +1,15 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useState } from "react";
 import { useParams } from "react-router-dom";
+
+import {
+	EmptyState,
+	LoadingState,
+	MetricCard,
+	PageHeader,
+} from "@/components/shared";
+import { fetchFileStorageEntries, type FileStorageEntry } from "@/lib/api";
 
 import {
 	Button,
@@ -17,16 +25,19 @@ import {
 	TableHeader,
 	TableRow,
 } from "@meetploy/storybook";
-import { EmptyState, LoadingState, MetricCard, PageHeader } from "@/components/shared";
-import { fetchFileStorageEntries, type FileStorageEntry } from "@/lib/api";
 
 const PAGE_SIZE = 20;
 
 function formatSize(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-	if (bytes < 1024 * 1024 * 1024)
+	if (bytes < 1024) {
+		return `${bytes} B`;
+	}
+	if (bytes < 1024 * 1024) {
+		return `${(bytes / 1024).toFixed(1)} KB`;
+	}
+	if (bytes < 1024 * 1024 * 1024) {
 		return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+	}
 	return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 

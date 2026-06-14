@@ -13,17 +13,18 @@ import {
 } from "lucide-react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 
-import { Button, cn } from "@meetploy/storybook";
 import { fetchConfig } from "@/lib/api";
-import { TimersPage } from "@/pages/TimersPage";
 import { AuthDatabasePage } from "@/pages/AuthDatabasePage";
 import { CronPage } from "@/pages/CronPage";
-import { FileStoragePage } from "@/pages/FileStoragePage";
-import { StatePage } from "@/pages/StatePage";
 import { DatabasePage } from "@/pages/DatabasePage";
+import { FileStoragePage } from "@/pages/FileStoragePage";
 import { QueuesPage } from "@/pages/QueuesPage";
+import { StatePage } from "@/pages/StatePage";
+import { TimersPage } from "@/pages/TimersPage";
 import { WorkflowExecutionPage } from "@/pages/WorkflowExecutionPage";
 import { WorkflowsPage } from "@/pages/WorkflowsPage";
+
+import { Button, cn } from "@meetploy/storybook";
 
 function Sidebar() {
 	const location = useLocation();

@@ -3,20 +3,6 @@ import { CheckCircle2, Clock, Repeat } from "lucide-react";
 import { useParams } from "react-router-dom";
 
 import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-	Table,
-	TableBody,
-	TableCell,
-	TableHead,
-	TableHeader,
-	TableRow,
-	Time,
-} from "@meetploy/storybook";
-import {
 	EmptyState,
 	LoadingState,
 	MetricCard,
@@ -33,10 +19,29 @@ import {
 	type TimerMetrics,
 } from "@/lib/api";
 
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableRow,
+	Time,
+} from "@meetploy/storybook";
+
 function formatInterval(ms: number): string {
-	if (ms < 1000) return `${ms}ms`;
+	if (ms < 1000) {
+		return `${ms}ms`;
+	}
 	const totalSeconds = Math.floor(ms / 1000);
-	if (totalSeconds < 60) return `${totalSeconds}s`;
+	if (totalSeconds < 60) {
+		return `${totalSeconds}s`;
+	}
 	const totalMinutes = Math.floor(totalSeconds / 60);
 	const remainingSeconds = totalSeconds % 60;
 	if (totalMinutes < 60) {
@@ -129,7 +134,8 @@ function TimerEntriesTable({
 										<Time timestamp={entry.scheduledTime} />
 									</TableCell>
 									<TableCell className="text-xs">
-										{entry.intervalMs != null ? (
+										{entry.intervalMs !== undefined &&
+										entry.intervalMs !== null ? (
 											<span className="inline-flex items-center gap-1">
 												<Repeat className="h-3 w-3" />
 												{formatInterval(entry.intervalMs)}
@@ -139,7 +145,7 @@ function TimerEntriesTable({
 										)}
 									</TableCell>
 									<TableCell className="max-w-[200px] truncate font-mono text-xs">
-										{entry.payload != null
+										{entry.payload !== undefined && entry.payload !== null
 											? JSON.stringify(entry.payload)
 											: "-"}
 									</TableCell>
@@ -167,9 +173,7 @@ function TimerExecutionsTable({
 		<Card>
 			<CardHeader>
 				<CardTitle>Execution History</CardTitle>
-				<CardDescription>
-					Recent timer handler executions
-				</CardDescription>
+				<CardDescription>Recent timer handler executions</CardDescription>
 			</CardHeader>
 			<CardContent>
 				{isLoading ? (
@@ -201,7 +205,9 @@ function TimerExecutionsTable({
 										<Time timestamp={exec.scheduledTime} />
 									</TableCell>
 									<TableCell>
-										{exec.durationMs != null ? `${exec.durationMs}ms` : "-"}
+										{exec.durationMs !== undefined && exec.durationMs !== null
+											? `${exec.durationMs}ms`
+											: "-"}
 									</TableCell>
 									<TableCell className="max-w-[200px] truncate text-xs text-red-500">
 										{exec.error ?? "-"}

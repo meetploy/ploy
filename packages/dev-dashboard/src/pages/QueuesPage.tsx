@@ -9,20 +9,6 @@ import {
 import { useParams } from "react-router-dom";
 
 import {
-	Card,
-	CardContent,
-	CardDescription,
-	CardHeader,
-	CardTitle,
-	Table,
-	TableBody,
-	TableCell,
-	TableHead,
-	TableHeader,
-	TableRow,
-	Time,
-} from "@meetploy/storybook";
-import {
 	EmptyState,
 	LoadingState,
 	MetricCard,
@@ -36,6 +22,21 @@ import {
 	type QueueMessage,
 	type QueueMetrics,
 } from "@/lib/api";
+
+import {
+	Card,
+	CardContent,
+	CardDescription,
+	CardHeader,
+	CardTitle,
+	Table,
+	TableBody,
+	TableCell,
+	TableHead,
+	TableHeader,
+	TableRow,
+	Time,
+} from "@meetploy/storybook";
 
 function QueueMetricsCards({
 	metrics,

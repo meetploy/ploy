@@ -90,7 +90,10 @@ export async function executeBatch(
 export async function dumpNamespace(
 	placement: LibsqlPlacement,
 ): Promise<Uint8Array> {
-	const httpUrl = trimTrailingSlash(placement.url).replace(/^libsql:/, "https:");
+	const httpUrl = trimTrailingSlash(placement.url).replace(
+		/^libsql:/,
+		"https:",
+	);
 	const headers: Record<string, string> = {};
 	if (placement.authToken) {
 		headers.Authorization = `Bearer ${placement.authToken}`;
@@ -163,9 +166,9 @@ export function splitSqlStatements(sql: string): string[] {
 			continue;
 		}
 
-		if (char === "\"" && !inSingleQuote) {
+		if (char === '"' && !inSingleQuote) {
 			current += char;
-			if (nextChar === "\"" && inDoubleQuote) {
+			if (nextChar === '"' && inDoubleQuote) {
 				current += nextChar;
 				index += 1;
 				continue;

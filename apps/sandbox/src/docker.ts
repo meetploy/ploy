@@ -304,7 +304,7 @@ export async function execInContainer(
 		args.push("-e", `${key}=${value}`);
 	}
 	args.push(containerId, "sh", "-c", command);
-	return runDocker(args);
+	return await runDocker(args);
 }
 
 /** Write a file inside the container by piping content to `cat`. */

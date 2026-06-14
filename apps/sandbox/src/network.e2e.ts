@@ -2,10 +2,11 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { db, ProjectKind, tables } from "@meetploy/db";
-import type { SandboxScope } from "@meetploy/shared";
 
 import { dockerAvailable, ensureImage } from "./docker.js";
 import { destroy, exec, launch } from "./manager.js";
+
+import type { SandboxScope } from "@meetploy/shared";
 
 // Network isolation requires a Docker daemon.
 const dockerReady = await dockerAvailable();

@@ -24,7 +24,7 @@ describe("splitSqlStatements", () => {
 			`),
 		).toEqual([
 			"-- first statement;\n\t\t\t\tinsert into test values ('semi;colon')",
-			"/* block; comment; */\n\t\t\t\tinsert into test values (\"semi;colon\")",
+			'/* block; comment; */\n\t\t\t\tinsert into test values ("semi;colon")',
 		]);
 	});
 });

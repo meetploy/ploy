@@ -5,15 +5,6 @@ import { eq } from "drizzle-orm";
 import { db, SandboxStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { createAIToken } from "@meetploy/shared";
-import type {
-	ExecOptions,
-	ExecResult,
-	FileEntry,
-	GitCheckoutOptions,
-	SandboxInfo,
-	SandboxLaunchOptions,
-	SandboxScope,
-} from "@meetploy/shared";
 
 import {
 	containerState,
@@ -35,6 +26,16 @@ import {
 	proxyEnv,
 	type SandboxNetwork,
 } from "./network.js";
+
+import type {
+	ExecOptions,
+	ExecResult,
+	FileEntry,
+	GitCheckoutOptions,
+	SandboxInfo,
+	SandboxLaunchOptions,
+	SandboxScope,
+} from "@meetploy/shared";
 
 const DEFAULT_IMAGE =
 	process.env.SANDBOX_DEFAULT_IMAGE ?? "ploy-soulforge:latest";
@@ -168,7 +169,7 @@ export async function ensureRunning(
 		env,
 		labels: { "ploy.sandbox": existing.id, "ploy.project": scope.projectId },
 		network: isolation?.network,
-		harden: isolation != null,
+		harden: isolation !== null,
 	});
 	await db
 		.update(tables.sandbox)
@@ -242,7 +243,7 @@ async function launchNew(
 		env: args.env,
 		labels: { "ploy.sandbox": row.id, "ploy.project": scope.projectId },
 		network: args.isolation?.network,
-		harden: args.isolation != null,
+		harden: args.isolation !== null,
 	});
 
 	await db
