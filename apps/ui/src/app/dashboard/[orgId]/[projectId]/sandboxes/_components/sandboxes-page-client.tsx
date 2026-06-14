@@ -13,7 +13,7 @@ import {
 	Time,
 } from "@meetploy/storybook";
 
-import { SandboxStatusBadge } from "./sandbox-status-badge";
+import { isSandboxActive, SandboxStatusBadge } from "./sandbox-status-badge";
 
 interface Sandbox {
 	id: string;
@@ -43,7 +43,12 @@ export function SandboxesPageClient({
 	);
 
 	const sandboxes = data?.sandboxes ?? initialSandboxes;
-	const running = sandboxes.filter((s) => s.status === "running").length;
+	const active = sandboxes.filter((s) =>
+		isSandboxActive(s.status, s.lastActiveAt),
+	).length;
+	const idle = sandboxes.filter(
+		(s) => s.status === "running" && !isSandboxActive(s.status, s.lastActiveAt),
+	).length;
 	const sleeping = sandboxes.filter((s) => s.status === "sleeping").length;
 
 	return (
@@ -55,7 +60,8 @@ export function SandboxesPageClient({
 					</h1>
 					<div className="flex items-center gap-6 mt-2 text-sm dark:text-gray-500 text-gray-600 font-medium">
 						<span>{sandboxes.length} total</span>
-						<span>{running} running</span>
+						<span>{active} active</span>
+						<span>{idle} idle</span>
 						<span>{sleeping} sleeping</span>
 					</div>
 				</header>
@@ -82,7 +88,10 @@ export function SandboxesPageClient({
 										{sandbox.externalId}
 									</TableCell>
 									<TableCell>
-										<SandboxStatusBadge status={sandbox.status} />
+										<SandboxStatusBadge
+											status={sandbox.status}
+											lastActiveAt={sandbox.lastActiveAt}
+										/>
 									</TableCell>
 									<TableCell className="font-mono text-xs">
 										{sandbox.image}

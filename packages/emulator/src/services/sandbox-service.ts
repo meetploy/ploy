@@ -42,6 +42,7 @@ export function createEmulatorSandboxManager(
 				status: "provisioning",
 				volumeName: init.volumeName,
 				image: init.image,
+				lastActiveAt: new Date(),
 			};
 			records.set(key(scope.projectId, scope.externalId), record);
 			return Promise.resolve(record);
@@ -56,7 +57,13 @@ export function createEmulatorSandboxManager(
 			}
 			throw new Error(`Sandbox record ${id} not found`);
 		},
-		touch() {
+		touch(id) {
+			for (const [mapKey, record] of records) {
+				if (record.id === id) {
+					records.set(mapKey, { ...record, lastActiveAt: new Date() });
+					break;
+				}
+			}
 			return Promise.resolve();
 		},
 		list() {

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Boxes, Moon, Play, TerminalSquare } from "lucide-react";
+import { Activity, Boxes, Moon, Pause, TerminalSquare } from "lucide-react";
 
 import {
 	EmptyState,
@@ -8,7 +8,10 @@ import {
 	PageHeader,
 	TruncatedId,
 } from "@/components/shared";
-import { SandboxStatusBadge } from "@/components/status-badges";
+import {
+	isSandboxActive,
+	SandboxStatusBadge,
+} from "@/components/status-badges";
 import { fetchSandboxes, type SandboxItem } from "@/lib/api";
 
 import {
@@ -33,13 +36,20 @@ function SandboxMetrics({
 	isLoading: boolean;
 }) {
 	const total = sandboxes?.length ?? 0;
-	const running = sandboxes?.filter((s) => s.status === "running").length ?? 0;
+	const active =
+		sandboxes?.filter((s) => isSandboxActive(s.status, s.lastActiveAt))
+			.length ?? 0;
+	const idle =
+		sandboxes?.filter(
+			(s) =>
+				s.status === "running" && !isSandboxActive(s.status, s.lastActiveAt),
+		).length ?? 0;
 	const sleeping =
 		sandboxes?.filter((s) => s.status === "sleeping").length ?? 0;
 	const sessions = sandboxes?.reduce((sum, s) => sum + s.sessionCount, 0) ?? 0;
 
 	return (
-		<div className="grid gap-4 md:grid-cols-4">
+		<div className="grid gap-4 md:grid-cols-5">
 			<MetricCard
 				title="Sandboxes"
 				value={total}
@@ -47,9 +57,15 @@ function SandboxMetrics({
 				isLoading={isLoading}
 			/>
 			<MetricCard
-				title="Running"
-				value={running}
-				icon={<Play className="h-4 w-4 text-green-500" />}
+				title="Active"
+				value={active}
+				icon={<Activity className="h-4 w-4 text-green-500" />}
+				isLoading={isLoading}
+			/>
+			<MetricCard
+				title="Idle"
+				value={idle}
+				icon={<Pause className="h-4 w-4 text-muted-foreground" />}
 				isLoading={isLoading}
 			/>
 			<MetricCard
@@ -110,7 +126,10 @@ function SandboxesTable({
 										{sandbox.externalId}
 									</TableCell>
 									<TableCell>
-										<SandboxStatusBadge status={sandbox.status} />
+										<SandboxStatusBadge
+											status={sandbox.status}
+											lastActiveAt={sandbox.lastActiveAt}
+										/>
 									</TableCell>
 									<TableCell className="font-mono text-xs">
 										{sandbox.image}

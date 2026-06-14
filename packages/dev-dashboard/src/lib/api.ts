@@ -27,6 +27,7 @@ export interface SandboxItem {
 	image: string;
 	containerId: string | null;
 	sessionCount: number;
+	lastActiveAt: string;
 }
 
 export interface QueryResult {

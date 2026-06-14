@@ -37,6 +37,8 @@ export interface SandboxRecord {
 	status: SandboxLifecycleStatus;
 	volumeName: string;
 	image: string;
+	/** Last time a command/file op ran; used to tell active from idle. */
+	lastActiveAt: Date;
 }
 
 /** Persistence + scoping abstraction; provided by the host (DB or memory). */
@@ -75,6 +77,8 @@ export interface SandboxListItem {
 	containerId: string | null;
 	/** Number of active in-memory sessions for this sandbox. */
 	sessionCount: number;
+	/** ISO timestamp of the last command/file op (active-vs-idle signal). */
+	lastActiveAt: string;
 }
 
 /** Container env + network settings produced per launch (AI, isolation, …). */
@@ -277,6 +281,7 @@ export class SandboxManager {
 			image: record.image,
 			containerId: record.containerId,
 			sessionCount: this.countSessions(record.externalId),
+			lastActiveAt: record.lastActiveAt.toISOString(),
 		}));
 	}
 

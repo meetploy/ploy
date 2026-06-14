@@ -42,6 +42,7 @@ function toRecord(row: SandboxRow): SandboxRecord {
 		status: row.status as SandboxLifecycleStatus,
 		volumeName: row.volumeName,
 		image: row.image,
+		lastActiveAt: row.lastActiveAt,
 	};
 }
 

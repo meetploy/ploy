@@ -1,11 +1,12 @@
 import {
+	Activity,
 	AlertCircle,
 	Ban,
 	CheckCircle2,
 	Clock,
 	Loader2,
 	Moon,
-	Play,
+	Pause,
 	Square,
 	Trash2,
 	XCircle,
@@ -154,10 +155,16 @@ const sandboxStatusConfigs: Record<string, StatusConfig> = {
 		icon: <Loader2 className="h-3 w-3 animate-spin" />,
 		label: "Provisioning",
 	},
-	running: {
+	// A "running" sandbox is shown as Active or Idle (see isSandboxActive).
+	active: {
 		variant: "success",
-		icon: <Play className="h-3 w-3" />,
-		label: "Running",
+		icon: <Activity className="h-3 w-3" />,
+		label: "Active",
+	},
+	idle: {
+		variant: "default",
+		icon: <Pause className="h-3 w-3" />,
+		label: "Idle",
 	},
 	sleeping: {
 		variant: "warning",
@@ -176,8 +183,36 @@ const sandboxStatusConfigs: Record<string, StatusConfig> = {
 	},
 };
 
-export function SandboxStatusBadge({ status }: StatusBadgeProps) {
-	const config = sandboxStatusConfigs[status];
+// A running sandbox counts as active if it ran a command/file op recently;
+// otherwise it is idle and will be suspended once it exceeds its sleep window.
+const SANDBOX_ACTIVE_WINDOW_MS = 60_000;
+
+export function isSandboxActive(
+	status: string,
+	lastActiveAt?: string,
+): boolean {
+	if (status !== "running" || !lastActiveAt) {
+		return false;
+	}
+	return (
+		Date.now() - new Date(lastActiveAt).getTime() < SANDBOX_ACTIVE_WINDOW_MS
+	);
+}
+
+export function SandboxStatusBadge({
+	status,
+	lastActiveAt,
+}: {
+	status: string;
+	lastActiveAt?: string;
+}) {
+	const key =
+		status === "running"
+			? isSandboxActive(status, lastActiveAt)
+				? "active"
+				: "idle"
+			: status;
+	const config = sandboxStatusConfigs[key];
 	if (!config) {
 		return <Tag>{status}</Tag>;
 	}
