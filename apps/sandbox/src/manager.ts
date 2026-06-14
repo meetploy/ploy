@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
+	buildAiEnv,
 	DEFAULT_IMAGE,
 	ensureSandboxImage,
 	SandboxManager,
@@ -129,13 +130,7 @@ async function buildContainerEnv(
 				scope.deploymentId,
 				AI_TOKEN_TTL_MS,
 			));
-		env.PLOY_AI_URL = aiUrl;
-		env.PLOY_AI_TOKEN = aiToken;
-		env.ANTHROPIC_BASE_URL = aiUrl;
-		env.ANTHROPIC_AUTH_TOKEN = aiToken;
-		env.ANTHROPIC_API_KEY = aiToken;
-		env.OPENAI_BASE_URL = `${aiUrl.replace(/\/$/, "")}/v1`;
-		env.OPENAI_API_KEY = aiToken;
+		Object.assign(env, buildAiEnv(aiUrl, aiToken));
 	}
 
 	return env;

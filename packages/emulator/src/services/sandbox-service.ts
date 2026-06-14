@@ -1,9 +1,16 @@
 import {
+	buildAiEnv,
 	ensureSandboxImage,
+	reachableFromContainer,
 	SandboxManager,
 	type SandboxRecord,
 	type SandboxStore,
 } from "@meetploy/sandbox-core";
+
+export interface EmulatorSandboxOptions {
+	/** Dev AI binding creds (same as the worker AI binding) to inject. */
+	ai?: { url?: string; token?: string };
+}
 
 /**
  * In-memory sandbox manager for the local emulator. Unlike the control plane it
@@ -11,7 +18,9 @@ import {
  * `getSandbox()` works under `ploy dev`. The soulforge image is auto-built from
  * its Dockerfile on first launch.
  */
-export function createEmulatorSandboxManager(): SandboxManager {
+export function createEmulatorSandboxManager(
+	options: EmulatorSandboxOptions = {},
+): SandboxManager {
 	const records = new Map<string, SandboxRecord>();
 	let counter = 0;
 
@@ -55,22 +64,20 @@ export function createEmulatorSandboxManager(): SandboxManager {
 	return new SandboxManager({
 		store,
 		ensureImage: ensureSandboxImage,
-		// No isolation locally; optionally forward AI config to the container.
+		// No isolation locally; forward the dev AI binding into the container so
+		// agents (soulforge) use the same gateway as the worker AI binding.
 		prepareLaunch(scope, launch) {
 			const env: Record<string, string> = {
 				PLOY_SANDBOX_ID: scope.externalId,
 				...(launch?.envVars ?? {}),
 			};
-			const aiUrl = launch?.aiUrl ?? process.env.SANDBOX_AI_URL;
-			const aiToken = launch?.aiToken ?? process.env.SANDBOX_AI_TOKEN;
+			const aiUrl =
+				launch?.aiUrl ?? options.ai?.url ?? process.env.SANDBOX_AI_URL;
+			const aiToken =
+				launch?.aiToken ?? options.ai?.token ?? process.env.SANDBOX_AI_TOKEN;
 			if (aiUrl) {
-				env.PLOY_AI_URL = aiUrl;
-				env.ANTHROPIC_BASE_URL = aiUrl;
-				if (aiToken) {
-					env.PLOY_AI_TOKEN = aiToken;
-					env.ANTHROPIC_AUTH_TOKEN = aiToken;
-					env.ANTHROPIC_API_KEY = aiToken;
-				}
+				// Rewrite localhost so the URL is reachable from inside the container.
+				Object.assign(env, buildAiEnv(reachableFromContainer(aiUrl), aiToken));
 			}
 			return Promise.resolve({ env });
 		},

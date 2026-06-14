@@ -59,6 +59,11 @@ export interface MockServerOptions {
 	 * files). Defaults to `<cwd>/.ploy`.
 	 */
 	dataDir?: string;
+	/**
+	 * Dev AI binding creds (same as the worker AI binding) forwarded into
+	 * sandbox containers so agents reach the Ploy AI gateway.
+	 */
+	sandboxAi?: { url?: string; token?: string };
 }
 
 /**
@@ -223,7 +228,9 @@ export async function startMockServer(
 		// Docker-backed sandboxes, no Postgres — getSandbox() works under ploy dev.
 		app.route(
 			"/sandbox/v1/sandboxes",
-			createSandboxRoutes(createEmulatorSandboxManager()),
+			createSandboxRoutes(
+				createEmulatorSandboxManager({ ai: options.sandboxAi }),
+			),
 		);
 	}
 
