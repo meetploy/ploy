@@ -9,6 +9,7 @@ import type {
 } from "@meetploy/shared";
 
 import {
+	createSession,
 	deleteFile,
 	destroy,
 	exec,
@@ -92,6 +93,22 @@ sandboxRoutes.post("/info", async (c) => {
 	}
 });
 
+sandboxRoutes.post("/sessions", async (c) => {
+	const body = (await c.req.json()) as {
+		scope: SandboxScope;
+		options?: { cwd?: string; env?: Record<string, string> };
+	};
+	if (!hasScope(body.scope)) {
+		return badRequest("scope is required");
+	}
+	try {
+		const result = await createSession(body.scope, body.options);
+		return Response.json(result);
+	} catch (error) {
+		return serverError("sessions", error);
+	}
+});
+
 sandboxRoutes.post("/exec", async (c) => {
 	const body = (await c.req.json()) as SandboxExecRequest;
 	if (!hasScope(body.scope) || typeof body.command !== "string") {
@@ -103,6 +120,7 @@ sandboxRoutes.post("/exec", async (c) => {
 			body.command,
 			body.options,
 			body.launch,
+			body.sessionId,
 		);
 		return Response.json(result);
 	} catch (error) {
@@ -121,6 +139,7 @@ sandboxRoutes.post("/exec-stream", async (c) => {
 			body.command,
 			body.options,
 			body.launch,
+			body.sessionId,
 		);
 		return new Response(stream, {
 			headers: { "Content-Type": "application/octet-stream" },
@@ -140,7 +159,13 @@ sandboxRoutes.post("/files/write", async (c) => {
 		return badRequest("scope, path and content are required");
 	}
 	try {
-		await writeFile(body.scope, body.path, body.content, body.launch);
+		await writeFile(
+			body.scope,
+			body.path,
+			body.content,
+			body.launch,
+			body.sessionId,
+		);
 		return Response.json({ ok: true });
 	} catch (error) {
 		return serverError("files/write", error);
@@ -153,7 +178,7 @@ sandboxRoutes.post("/files/read", async (c) => {
 		return badRequest("scope and path are required");
 	}
 	try {
-		const result = await readFile(body.scope, body.path);
+		const result = await readFile(body.scope, body.path, body.sessionId);
 		return Response.json(result);
 	} catch (error) {
 		return serverError("files/read", error);
@@ -166,7 +191,7 @@ sandboxRoutes.post("/files/delete", async (c) => {
 		return badRequest("scope and path are required");
 	}
 	try {
-		await deleteFile(body.scope, body.path);
+		await deleteFile(body.scope, body.path, body.sessionId);
 		return Response.json({ ok: true });
 	} catch (error) {
 		return serverError("files/delete", error);
@@ -181,7 +206,12 @@ sandboxRoutes.post("/files/mkdir", async (c) => {
 		return badRequest("scope and path are required");
 	}
 	try {
-		await mkdir(body.scope, body.path, { recursive: body.recursive });
+		await mkdir(
+			body.scope,
+			body.path,
+			{ recursive: body.recursive },
+			body.sessionId,
+		);
 		return Response.json({ ok: true });
 	} catch (error) {
 		return serverError("files/mkdir", error);
@@ -194,7 +224,7 @@ sandboxRoutes.post("/files/list", async (c) => {
 		return badRequest("scope and path are required");
 	}
 	try {
-		const entries = await listFiles(body.scope, body.path);
+		const entries = await listFiles(body.scope, body.path, body.sessionId);
 		return Response.json({ entries });
 	} catch (error) {
 		return serverError("files/list", error);
@@ -207,12 +237,19 @@ sandboxRoutes.post("/git-checkout", async (c) => {
 		repoUrl: string;
 		options?: Parameters<typeof gitCheckout>[2];
 		launch?: SandboxExecRequest["launch"];
+		sessionId?: string;
 	};
 	if (!hasScope(body.scope) || typeof body.repoUrl !== "string") {
 		return badRequest("scope and repoUrl are required");
 	}
 	try {
-		await gitCheckout(body.scope, body.repoUrl, body.options, body.launch);
+		await gitCheckout(
+			body.scope,
+			body.repoUrl,
+			body.options,
+			body.launch,
+			body.sessionId,
+		);
 		return Response.json({ ok: true });
 	} catch (error) {
 		return serverError("git-checkout", error);
@@ -223,12 +260,13 @@ sandboxRoutes.post("/env", async (c) => {
 	const body = (await c.req.json()) as {
 		scope: SandboxScope;
 		vars: Record<string, string>;
+		sessionId?: string;
 	};
 	if (!hasScope(body.scope) || typeof body.vars !== "object") {
 		return badRequest("scope and vars are required");
 	}
 	try {
-		await setEnvVars(body.scope, body.vars);
+		await setEnvVars(body.scope, body.vars, body.sessionId);
 		return Response.json({ ok: true });
 	} catch (error) {
 		return serverError("env", error);

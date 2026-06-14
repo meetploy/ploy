@@ -47,6 +47,22 @@ export default {
 			});
 		}
 
+		// Persistent session: env + cwd survive across exec calls. GET /session?id=...
+		if (url.pathname === "/session") {
+			const session = await sandbox.createSession({
+				cwd: "/tmp",
+				env: { GREETING: "hello from a session" },
+			});
+			await session.exec("echo started > log.txt");
+			const greeting = await session.exec("echo $GREETING");
+			const log = await session.exec("cat /tmp/log.txt");
+			return Response.json({
+				sessionId: session.sessionId,
+				greeting: greeting.stdout.trim(),
+				log: log.stdout.trim(),
+			});
+		}
+
 		// Tear the sandbox down: POST /destroy?id=...
 		if (url.pathname === "/destroy" && request.method === "POST") {
 			await sandbox.destroy();

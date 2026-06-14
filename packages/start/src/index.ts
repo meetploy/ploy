@@ -102,6 +102,8 @@ export type {
 export { getSandbox } from "./sandbox.js";
 export type {
 	SandboxClient,
+	SandboxSession,
+	SandboxSessionOptions,
 	SandboxNamespace,
 	ExecResult,
 	ExecOptions,

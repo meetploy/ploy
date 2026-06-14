@@ -54,7 +54,36 @@ export interface SandboxClient {
 	listFiles: (path: string) => Promise<FileEntry[]>;
 	gitCheckout: (repoUrl: string, options?: GitCheckoutOptions) => Promise<void>;
 	setEnvVars: (vars: Record<string, string>) => Promise<void>;
+	createSession: (options?: SandboxSessionOptions) => Promise<SandboxSession>;
 	destroy: () => Promise<void>;
+}
+
+export interface SandboxSessionOptions {
+	/** Working directory for commands run in this session. */
+	cwd?: string;
+	/** Environment variables scoped to this session. */
+	env?: Record<string, string>;
+}
+
+/**
+ * A persistent execution context within a sandbox. Commands and file
+ * operations run with the session's working directory and environment, which
+ * persist across calls. The filesystem is shared with the sandbox.
+ */
+export interface SandboxSession {
+	readonly sessionId: string;
+	exec: (command: string, options?: ExecOptions) => Promise<ExecResult>;
+	execStream: (
+		command: string,
+		options?: ExecOptions,
+	) => Promise<ReadableStream<Uint8Array>>;
+	writeFile: (path: string, content: string) => Promise<void>;
+	readFile: (path: string) => Promise<{ content: string }>;
+	deleteFile: (path: string) => Promise<void>;
+	mkdir: (path: string, options?: { recursive?: boolean }) => Promise<void>;
+	listFiles: (path: string) => Promise<FileEntry[]>;
+	gitCheckout: (repoUrl: string, options?: GitCheckoutOptions) => Promise<void>;
+	setEnvVars: (vars: Record<string, string>) => Promise<void>;
 }
 
 /**
@@ -103,6 +132,8 @@ export interface SandboxExecRequest {
 	launch?: SandboxLaunchOptions;
 	command: string;
 	options?: ExecOptions;
+	/** Run within a persistent session created via createSession. */
+	sessionId?: string;
 }
 
 export interface SandboxFileWriteRequest {
@@ -110,11 +141,13 @@ export interface SandboxFileWriteRequest {
 	launch?: SandboxLaunchOptions;
 	path: string;
 	content: string;
+	sessionId?: string;
 }
 
 export interface SandboxFileReadRequest {
 	scope: SandboxScope;
 	path: string;
+	sessionId?: string;
 }
 
 export interface SandboxInfo {

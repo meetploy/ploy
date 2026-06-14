@@ -5,7 +5,16 @@ import { db, ProjectKind, SandboxStatus, tables } from "@meetploy/db";
 import type { SandboxScope } from "@meetploy/shared";
 
 import { dockerAvailable } from "./docker.js";
-import { destroy, exec, info, launch, readFile, writeFile } from "./manager.js";
+import {
+	createSession,
+	destroy,
+	exec,
+	info,
+	launch,
+	readFile,
+	setEnvVars,
+	writeFile,
+} from "./manager.js";
 
 // This suite validates lifecycle only, not the network boundary, so run the
 // containers on the default bridge to keep it fast. Network isolation has its
@@ -83,6 +92,33 @@ describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
 		await writeFile(scope, "note.txt", "persisted", { image: TEST_IMAGE });
 		const { content } = await readFile(scope, "note.txt");
 		expect(content).toBe("persisted");
+	}, 30000);
+
+	test("sessions persist cwd + env across calls", async () => {
+		const { sessionId } = await createSession(scope, {
+			cwd: "/tmp",
+			env: { FOO: "bar" },
+		});
+
+		// env + cwd from the session apply to commands.
+		const env = await exec(scope, "echo $FOO", undefined, undefined, sessionId);
+		expect(env.stdout.trim()).toBe("bar");
+		const cwd = await exec(scope, "pwd", undefined, undefined, sessionId);
+		expect(cwd.stdout.trim()).toBe("/tmp");
+
+		// setEnvVars updates the session.
+		await setEnvVars(scope, { BAZ: "qux" }, sessionId);
+		const baz = await exec(scope, "echo $BAZ", undefined, undefined, sessionId);
+		expect(baz.stdout.trim()).toBe("qux");
+
+		// Relative writeFile resolves against the session cwd.
+		await writeFile(scope, "s.txt", "in-session", undefined, sessionId);
+		const read = await readFile(scope, "/tmp/s.txt");
+		expect(read.content).toBe("in-session");
+
+		// Session env does not leak to non-session commands.
+		const leak = await exec(scope, "echo [$FOO]");
+		expect(leak.stdout.trim()).toBe("[]");
 	}, 30000);
 
 	test("destroys the sandbox", async () => {

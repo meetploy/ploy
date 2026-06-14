@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { eq } from "drizzle-orm";
 
 import { db, SandboxStatus, tables } from "@meetploy/db";
@@ -299,11 +301,65 @@ async function touch(sandboxId: string): Promise<void> {
 		.where(eq(tables.sandbox.id, sandboxId));
 }
 
-function mergedEnv(
+// --- Sessions: a persistent execution context (cwd + env) within a sandbox,
+// applied across exec/file calls. In-memory like runtimeEnv (prototype).
+interface SessionState {
+	cwd?: string;
+	env: Record<string, string>;
+}
+
+const sessions = new Map<string, SessionState>();
+
+function sessionKey(scope: SandboxScope, sessionId: string): string {
+	return `${scope.projectId}:${scope.externalId}:${sessionId}`;
+}
+
+function getSession(
+	scope: SandboxScope,
+	sessionId: string | undefined,
+): SessionState | undefined {
+	return sessionId ? sessions.get(sessionKey(scope, sessionId)) : undefined;
+}
+
+function resolveEnv(
 	sandboxId: string,
+	session: SessionState | undefined,
 	extra?: Record<string, string>,
 ): Record<string, string> {
-	return { ...(runtimeEnv.get(sandboxId) ?? {}), ...(extra ?? {}) };
+	return {
+		...(runtimeEnv.get(sandboxId) ?? {}),
+		...(session?.env ?? {}),
+		...(extra ?? {}),
+	};
+}
+
+function resolveCwd(
+	session: SessionState | undefined,
+	optionCwd?: string,
+): string {
+	return optionCwd ?? session?.cwd ?? SANDBOX_WORKDIR;
+}
+
+/** Resolve a possibly-relative path against the session's working directory. */
+function resolvePath(session: SessionState | undefined, path: string): string {
+	if (path.startsWith("/")) {
+		return path;
+	}
+	const cwd = session?.cwd ?? SANDBOX_WORKDIR;
+	return cwd.endsWith("/") ? `${cwd}${path}` : `${cwd}/${path}`;
+}
+
+export async function createSession(
+	scope: SandboxScope,
+	options?: { cwd?: string; env?: Record<string, string> },
+): Promise<{ sessionId: string }> {
+	await ensureRunning(scope);
+	const sessionId = randomUUID();
+	sessions.set(sessionKey(scope, sessionId), {
+		cwd: options?.cwd,
+		env: { ...(options?.env ?? {}) },
+	});
+	return { sessionId };
 }
 
 export async function exec(
@@ -311,14 +367,16 @@ export async function exec(
 	command: string,
 	options?: ExecOptions,
 	launch?: SandboxLaunchOptions,
+	sessionId?: string,
 ): Promise<ExecResult> {
 	const row = await ensureRunning(scope, launch);
 	if (!row.containerId) {
 		throw new Error("Sandbox container not available");
 	}
+	const session = getSession(scope, sessionId);
 	const result = await execInContainer(row.containerId, command, {
-		cwd: options?.cwd ?? SANDBOX_WORKDIR,
-		env: mergedEnv(row.id, options?.env),
+		cwd: resolveCwd(session, options?.cwd),
+		env: resolveEnv(row.id, session, options?.env),
 	});
 	await touch(row.id);
 	return {
@@ -334,14 +392,16 @@ export async function execStream(
 	command: string,
 	options?: ExecOptions,
 	launch?: SandboxLaunchOptions,
+	sessionId?: string,
 ): Promise<ReadableStream<Uint8Array>> {
 	const row = await ensureRunning(scope, launch);
 	if (!row.containerId) {
 		throw new Error("Sandbox container not available");
 	}
+	const session = getSession(scope, sessionId);
 	const child = spawnDockerExec(row.containerId, command, {
-		cwd: options?.cwd ?? SANDBOX_WORKDIR,
-		env: mergedEnv(row.id, options?.env),
+		cwd: resolveCwd(session, options?.cwd),
+		env: resolveEnv(row.id, session, options?.env),
 	});
 	await touch(row.id);
 
@@ -367,26 +427,34 @@ export async function writeFile(
 	path: string,
 	content: string,
 	launch?: SandboxLaunchOptions,
+	sessionId?: string,
 ): Promise<void> {
 	const row = await ensureRunning(scope, launch);
 	if (!row.containerId) {
 		throw new Error("Sandbox container not available");
 	}
-	await writeFileInContainer(row.containerId, path, content);
+	const session = getSession(scope, sessionId);
+	await writeFileInContainer(
+		row.containerId,
+		resolvePath(session, path),
+		content,
+	);
 	await touch(row.id);
 }
 
 export async function readFile(
 	scope: SandboxScope,
 	path: string,
+	sessionId?: string,
 ): Promise<{ content: string }> {
 	const row = await ensureRunning(scope);
 	if (!row.containerId) {
 		throw new Error("Sandbox container not available");
 	}
+	const session = getSession(scope, sessionId);
 	const result = await execInContainer(
 		row.containerId,
-		`cat ${shellQuote(path)}`,
+		`cat ${shellQuote(resolvePath(session, path))}`,
 	);
 	if (result.exitCode !== 0) {
 		throw new Error(`readFile failed: ${result.stderr}`);
@@ -397,37 +465,50 @@ export async function readFile(
 export async function deleteFile(
 	scope: SandboxScope,
 	path: string,
+	sessionId?: string,
 ): Promise<void> {
 	const row = await ensureRunning(scope);
 	if (!row.containerId) {
 		throw new Error("Sandbox container not available");
 	}
-	await execInContainer(row.containerId, `rm -rf ${shellQuote(path)}`);
+	const session = getSession(scope, sessionId);
+	await execInContainer(
+		row.containerId,
+		`rm -rf ${shellQuote(resolvePath(session, path))}`,
+	);
 }
 
 export async function mkdir(
 	scope: SandboxScope,
 	path: string,
 	options?: { recursive?: boolean },
+	sessionId?: string,
 ): Promise<void> {
 	const row = await ensureRunning(scope);
 	if (!row.containerId) {
 		throw new Error("Sandbox container not available");
 	}
+	const session = getSession(scope, sessionId);
 	const flag = options?.recursive === false ? "" : "-p ";
-	await execInContainer(row.containerId, `mkdir ${flag}${shellQuote(path)}`);
+	await execInContainer(
+		row.containerId,
+		`mkdir ${flag}${shellQuote(resolvePath(session, path))}`,
+	);
 }
 
 export async function listFiles(
 	scope: SandboxScope,
 	path: string,
+	sessionId?: string,
 ): Promise<FileEntry[]> {
 	const row = await ensureRunning(scope);
 	if (!row.containerId) {
 		throw new Error("Sandbox container not available");
 	}
+	const session = getSession(scope, sessionId);
+	const resolved = resolvePath(session, path);
 	// One entry per line: "<type>\t<name>\t<size>"
-	const script = `cd ${shellQuote(path)} && for f in * .[!.]*; do [ -e "$f" ] || continue; if [ -d "$f" ]; then printf 'directory\\t%s\\t0\\n' "$f"; else printf 'file\\t%s\\t%s\\n' "$f" "$(wc -c < "$f")"; fi; done`;
+	const script = `cd ${shellQuote(resolved)} && for f in * .[!.]*; do [ -e "$f" ] || continue; if [ -d "$f" ]; then printf 'directory\\t%s\\t0\\n' "$f"; else printf 'file\\t%s\\t%s\\n' "$f" "$(wc -c < "$f")"; fi; done`;
 	const result = await execInContainer(row.containerId, script);
 	if (result.exitCode !== 0) {
 		throw new Error(`listFiles failed: ${result.stderr}`);
@@ -451,11 +532,13 @@ export async function gitCheckout(
 	repoUrl: string,
 	options?: GitCheckoutOptions,
 	launch?: SandboxLaunchOptions,
+	sessionId?: string,
 ): Promise<void> {
 	const row = await ensureRunning(scope, launch);
 	if (!row.containerId) {
 		throw new Error("Sandbox container not available");
 	}
+	const session = getSession(scope, sessionId);
 	const parts = ["git clone"];
 	if (options?.depth) {
 		parts.push(`--depth ${Math.floor(options.depth)}`);
@@ -467,7 +550,10 @@ export async function gitCheckout(
 	if (options?.targetDir) {
 		parts.push(shellQuote(options.targetDir));
 	}
-	const result = await execInContainer(row.containerId, parts.join(" "));
+	const result = await execInContainer(row.containerId, parts.join(" "), {
+		cwd: resolveCwd(session),
+		env: resolveEnv(row.id, session),
+	});
 	if (result.exitCode !== 0) {
 		throw new Error(`gitCheckout failed: ${result.stderr}`);
 	}
@@ -477,8 +563,15 @@ export async function gitCheckout(
 export async function setEnvVars(
 	scope: SandboxScope,
 	vars: Record<string, string>,
+	sessionId?: string,
 ): Promise<void> {
 	const row = await ensureRunning(scope);
+	if (sessionId) {
+		const key = sessionKey(scope, sessionId);
+		const session = sessions.get(key) ?? { env: {} };
+		sessions.set(key, { ...session, env: { ...session.env, ...vars } });
+		return;
+	}
 	runtimeEnv.set(row.id, { ...(runtimeEnv.get(row.id) ?? {}), ...vars });
 }
 
