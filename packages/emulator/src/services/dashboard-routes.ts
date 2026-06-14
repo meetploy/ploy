@@ -8,6 +8,7 @@ import { triggerScheduledHandler } from "./cron-service.js";
 
 import type { PloyConfig } from "@/config/ploy-config.js";
 import type { DatabaseManager } from "@/utils/sqlite.js";
+import type { SandboxManager } from "@meetploy/sandbox-core";
 import type { Hono } from "hono";
 
 export interface DashboardWorkspaceProject {
@@ -20,6 +21,8 @@ export interface DashboardWorkspaceProject {
 export interface DashboardRoutesOptions {
 	workspace?: DashboardWorkspaceProject[];
 	workerUrl?: string;
+	/** Shared sandbox manager, used to expose live sandbox insights. */
+	sandboxManager?: SandboxManager;
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -136,6 +139,7 @@ function projectBindings(p: DashboardWorkspaceProject) {
 		workflow: p.config.workflow,
 		cron: p.config.cron,
 		timer: p.config.timer,
+		sandbox: p.config.sandbox,
 		auth: p.config.auth,
 	};
 }
@@ -180,9 +184,18 @@ export function createDashboardRoutes(
 			workflow: config.workflow,
 			cron: config.cron,
 			timer: config.timer,
+			sandbox: config.sandbox,
 			auth: config.auth,
 		});
 	});
+
+	// API: Live sandbox insights (only when a sandbox manager is wired up).
+	if (options.sandboxManager) {
+		const sandboxManager = options.sandboxManager;
+		app.get("/api/sandboxes", async (c) => {
+			return c.json({ sandboxes: await sandboxManager.list() });
+		});
+	}
 
 	// API: List workspace projects (empty list when running in single-project mode).
 	app.get("/api/projects", (c) => {

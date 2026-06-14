@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
 	Archive,
 	Bell,
+	Boxes,
 	Database,
 	FolderOpen,
 	GitBranch,
@@ -19,6 +20,7 @@ import { CronPage } from "@/pages/CronPage";
 import { DatabasePage } from "@/pages/DatabasePage";
 import { FileStoragePage } from "@/pages/FileStoragePage";
 import { QueuesPage } from "@/pages/QueuesPage";
+import { SandboxesPage } from "@/pages/SandboxesPage";
 import { StatePage } from "@/pages/StatePage";
 import { TimersPage } from "@/pages/TimersPage";
 import { WorkflowExecutionPage } from "@/pages/WorkflowExecutionPage";
@@ -42,6 +44,7 @@ function Sidebar() {
 	const workflowBindings = config?.workflow ? Object.keys(config.workflow) : [];
 	const cronBindings = config?.cron ? Object.keys(config.cron) : [];
 	const timerBindings = config?.timer ? Object.keys(config.timer) : [];
+	const sandboxBindings = config?.sandbox ? Object.keys(config.sandbox) : [];
 
 	return (
 		<aside className="fixed inset-y-0 left-0 z-10 w-64 flex flex-col border-r bg-background">
@@ -289,6 +292,33 @@ function Sidebar() {
 							</div>
 						)}
 
+						{/* Sandboxes Section */}
+						{sandboxBindings.length > 0 && (
+							<div>
+								<h3 className="mb-2 px-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Sandboxes
+								</h3>
+								<div className="space-y-1">
+									<Link to="/sandboxes">
+										<Button
+											variant={
+												location.pathname === "/sandboxes"
+													? "secondary"
+													: "ghost"
+											}
+											className={cn(
+												"w-full justify-start",
+												location.pathname === "/sandboxes" && "bg-muted",
+											)}
+										>
+											<Boxes className="mr-2 h-4 w-4" />
+											Sandboxes
+										</Button>
+									</Link>
+								</div>
+							</div>
+						)}
+
 						{dbBindings.length === 0 &&
 							queueBindings.length === 0 &&
 							stateBindings.length === 0 &&
@@ -296,6 +326,7 @@ function Sidebar() {
 							workflowBindings.length === 0 &&
 							cronBindings.length === 0 &&
 							timerBindings.length === 0 &&
+							sandboxBindings.length === 0 &&
 							!config?.auth && (
 								<div className="px-2 py-4 text-center text-sm text-muted-foreground">
 									No bindings configured in ploy.yaml
@@ -351,6 +382,10 @@ function HomePage() {
 		if (timerBindings.length > 0) {
 			return <Navigate to={`/timers/${timerBindings[0]}`} replace />;
 		}
+		const sandboxBindings = config.sandbox ? Object.keys(config.sandbox) : [];
+		if (sandboxBindings.length > 0) {
+			return <Navigate to="/sandboxes" replace />;
+		}
 	}
 
 	return (
@@ -388,6 +423,7 @@ export function App() {
 							path="/workflows/:binding/:executionId"
 							element={<WorkflowExecutionPage />}
 						/>
+						<Route path="/sandboxes" element={<SandboxesPage />} />
 					</Routes>
 				</div>
 			</main>

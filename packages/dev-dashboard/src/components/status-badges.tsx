@@ -4,6 +4,10 @@ import {
 	CheckCircle2,
 	Clock,
 	Loader2,
+	Moon,
+	Play,
+	Square,
+	Trash2,
 	XCircle,
 } from "lucide-react";
 
@@ -134,6 +138,46 @@ export function TimerStatusBadge({ status }: StatusBadgeProps) {
 
 export function QueueStatusBadge({ status }: StatusBadgeProps) {
 	const config = queueStatusConfigs[status];
+	if (!config) {
+		return <Tag>{status}</Tag>;
+	}
+	return (
+		<Tag variant={config.variant} icon={config.icon}>
+			{config.label}
+		</Tag>
+	);
+}
+
+const sandboxStatusConfigs: Record<string, StatusConfig> = {
+	provisioning: {
+		variant: "blue",
+		icon: <Loader2 className="h-3 w-3 animate-spin" />,
+		label: "Provisioning",
+	},
+	running: {
+		variant: "success",
+		icon: <Play className="h-3 w-3" />,
+		label: "Running",
+	},
+	sleeping: {
+		variant: "warning",
+		icon: <Moon className="h-3 w-3" />,
+		label: "Sleeping",
+	},
+	stopped: {
+		variant: "default",
+		icon: <Square className="h-3 w-3" />,
+		label: "Stopped",
+	},
+	destroyed: {
+		variant: "error",
+		icon: <Trash2 className="h-3 w-3" />,
+		label: "Destroyed",
+	},
+};
+
+export function SandboxStatusBadge({ status }: StatusBadgeProps) {
+	const config = sandboxStatusConfigs[status];
 	if (!config) {
 		return <Tag>{status}</Tag>;
 	}

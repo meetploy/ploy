@@ -59,6 +59,9 @@ export function createEmulatorSandboxManager(
 		touch() {
 			return Promise.resolve();
 		},
+		list() {
+			return Promise.resolve([...records.values()]);
+		},
 	};
 
 	return new SandboxManager({

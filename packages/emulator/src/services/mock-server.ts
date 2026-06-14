@@ -224,14 +224,14 @@ export async function startMockServer(
 		app.post("/auth/signout", authHandlers.signoutHandler);
 	}
 
-	if (effectiveConfig.sandbox) {
-		// Docker-backed sandboxes, no Postgres — getSandbox() works under ploy dev.
-		app.route(
-			"/sandbox/v1/sandboxes",
-			createSandboxRoutes(
-				createEmulatorSandboxManager({ ai: options.sandboxAi }),
-			),
-		);
+	// Docker-backed sandboxes, no Postgres — env.<binding>.get(id) works under
+	// ploy dev. The same manager instance backs both the worker-facing routes and
+	// the dashboard insights endpoint so they share live state.
+	const sandboxManager = effectiveConfig.sandbox
+		? createEmulatorSandboxManager({ ai: options.sandboxAi })
+		: undefined;
+	if (sandboxManager) {
+		app.route("/sandbox/v1/sandboxes", createSandboxRoutes(sandboxManager));
 	}
 
 	app.get("/health", (c) => c.json({ status: "ok" }));
@@ -241,6 +241,7 @@ export async function startMockServer(
 		createDashboardRoutes(app, dbManager, effectiveConfig, {
 			workspace,
 			workerUrl: options.workerUrl,
+			sandboxManager,
 		});
 	}
 

@@ -59,6 +59,22 @@ export interface SandboxStore {
 	 * (e.g. the emulator) never auto-suspend. Used by the idle sweeper.
 	 */
 	listIdle?: () => Promise<SandboxRecord[]>;
+	/**
+	 * Return all known sandbox records (for dashboards/insights). Optional;
+	 * stores that omit it report an empty list from SandboxManager.list().
+	 */
+	list?: () => Promise<SandboxRecord[]>;
+}
+
+/** A sandbox plus live runtime info, for listing in dashboards. */
+export interface SandboxListItem {
+	id: string;
+	externalId: string;
+	status: SandboxLifecycleStatus;
+	image: string;
+	containerId: string | null;
+	/** Number of active in-memory sessions for this sandbox. */
+	sessionCount: number;
 }
 
 /** Container env + network settings produced per launch (AI, isolation, …). */
@@ -85,6 +101,7 @@ export interface SandboxManagerOptions {
 }
 
 interface SessionState {
+	externalId: string;
 	cwd?: string;
 	env: Record<string, string>;
 }
@@ -244,6 +261,35 @@ export class SandboxManager {
 		};
 	}
 
+	/**
+	 * List all known sandboxes with live session counts. Returns an empty list
+	 * when the store does not implement `list` (so callers can use it freely).
+	 */
+	async list(): Promise<SandboxListItem[]> {
+		if (!this.store.list) {
+			return [];
+		}
+		const records = await this.store.list();
+		return records.map((record) => ({
+			id: record.id,
+			externalId: record.externalId,
+			status: record.status,
+			image: record.image,
+			containerId: record.containerId,
+			sessionCount: this.countSessions(record.externalId),
+		}));
+	}
+
+	private countSessions(externalId: string): number {
+		let count = 0;
+		for (const session of this.sessions.values()) {
+			if (session.externalId === externalId) {
+				count += 1;
+			}
+		}
+		return count;
+	}
+
 	// --- Sessions: persistent { cwd, env } applied across exec/file calls. ---
 
 	private sessionKey(scope: SandboxScope, sessionId: string): string {
@@ -293,6 +339,7 @@ export class SandboxManager {
 		await this.ensureRunning(scope);
 		const sessionId = randomUUID();
 		this.sessions.set(this.sessionKey(scope, sessionId), {
+			externalId: scope.externalId,
 			cwd: options?.cwd,
 			env: { ...(options?.env ?? {}) },
 		});
@@ -514,7 +561,10 @@ export class SandboxManager {
 		const record = await this.ensureRunning(scope);
 		if (sessionId) {
 			const key = this.sessionKey(scope, sessionId);
-			const session = this.sessions.get(key) ?? { env: {} };
+			const session = this.sessions.get(key) ?? {
+				externalId: scope.externalId,
+				env: {},
+			};
 			this.sessions.set(key, {
 				...session,
 				env: { ...session.env, ...vars },

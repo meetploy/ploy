@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
 	Archive,
 	BarChart3,
+	Boxes,
 	ChevronUp,
 	Clock,
 	ComputerIcon,
@@ -131,6 +132,11 @@ const PROJECT_NAVIGATION = [
 		href: "crons",
 		label: "Crons",
 		icon: Clock,
+	},
+	{
+		href: "sandboxes",
+		label: "Sandboxes",
+		icon: Boxes,
 	},
 ] as const;
 
