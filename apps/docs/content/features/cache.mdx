@@ -13,8 +13,13 @@ Ploy Cache provides a fast, ephemeral key-value store backed by Redis. Unlike
 such as computed results, rate-limit counters, or short-lived session data. Each
 entry can optionally expire after a TTL.
 
-Values are namespaced per organization and cache resource, so keys from one
-project never collide with another.
+<Callout type="warn">
+	Cache is best-effort, not durable storage. TTLs are not guaranteed and entries
+	may be evicted at any time — for example under memory pressure — even before
+	their TTL elapses. Always handle a `null` result from `get()`, and never rely
+	on cached data being present. For data that must persist, use
+	[State](/features/state).
+</Callout>
 
 ## Configuration
 
@@ -89,12 +94,6 @@ await env.CACHE.set("username", "alice");
 // Store for 5 minutes
 await env.CACHE.set("session:abc", token, { ttl: 300 });
 ```
-
-<Callout type="info">
-	Cache is ephemeral — entries may be evicted under memory pressure and expire
-	when their TTL elapses. For data that must persist, use
-	[State](/features/state) instead.
-</Callout>
 
 ## Common Patterns
 
