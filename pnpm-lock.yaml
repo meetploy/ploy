@@ -545,6 +545,9 @@ importers:
       '@meetploy/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      '@meetploy/sandbox-core':
+        specifier: workspace:*
+        version: link:../../packages/sandbox-core
       '@meetploy/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -1705,6 +1708,9 @@ importers:
       '@hono/node-server':
         specifier: ^1.13.0
         version: 1.19.0(hono@4.9.7)
+      '@meetploy/sandbox-core':
+        specifier: workspace:*
+        version: link:../sandbox-core
       '@meetploy/shared':
         specifier: workspace:*
         version: link:../shared
@@ -1802,6 +1808,19 @@ importers:
       '@meetploy/types':
         specifier: workspace:*
         version: link:../types
+
+  packages/sandbox-core:
+    dependencies:
+      '@meetploy/shared':
+        specifier: workspace:*
+        version: link:../shared
+      hono:
+        specifier: ^4.7.12
+        version: 4.9.7
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.2
 
   packages/shared: {}
 

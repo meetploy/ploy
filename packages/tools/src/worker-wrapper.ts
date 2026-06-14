@@ -150,6 +150,17 @@ export function generateWorkerWrapperCode(
 		bindings.push(`  PLOY_AI_TOKEN: ${JSON.stringify(envVars.PLOY_AI_TOKEN)},`);
 	}
 
+	if (config.sandbox) {
+		// env.<binding> is a namespace object; getSandbox() (from @meetploy/start)
+		// reads it and fetches the mock server's Docker-backed sandbox endpoint.
+		const serviceUrl = JSON.stringify(`${mockServiceUrl}/sandbox/`);
+		for (const bindingName of Object.keys(config.sandbox)) {
+			bindings.push(
+				`  ${bindingName}: { __ploySandboxBinding: ${JSON.stringify(bindingName)}, __ployServiceUrl: ${serviceUrl}, __ployScope: { organizationId: "dev", projectId: "dev" } },`,
+			);
+		}
+	}
+
 	// Build workflow retries lookup map
 	let workflowRetriesMap = "{}";
 	if (config.workflow) {

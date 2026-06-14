@@ -1,14 +1,13 @@
 import { fileURLToPath } from "node:url";
 
 import { logger } from "@meetploy/logger";
-
 import {
 	containerState,
 	createInternalNetwork,
 	getContainerIpOnNetwork,
 	runEgressProxy,
 	startContainer,
-} from "./docker.js";
+} from "@meetploy/sandbox-core";
 
 const SANDBOX_NETWORK = process.env.SANDBOX_NETWORK ?? "ploy-sandbox";
 const PROXY_NAME = process.env.SANDBOX_EGRESS_NAME ?? "ploy-sandbox-egress";

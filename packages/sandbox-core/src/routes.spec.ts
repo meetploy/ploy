@@ -1,13 +1,16 @@
 import { Hono } from "hono";
 import { describe, expect, test } from "vitest";
 
-import { sandboxRoutes } from "./sandboxes.js";
+import { createSandboxRoutes } from "./routes.js";
 
-// Mount exactly as serve.ts does so the path shape (/v1/sandboxes/:externalId/*)
-// is exercised. These cases return before any DB/Docker work, so no daemon is
-// needed — they guard the routing contract the SDK + API client depend on.
+import type { SandboxManager } from "./manager.js";
+
+// A stub manager is enough: these cases return on validation before any method
+// is called, so they guard the routing contract (path shape) the SDK depends on.
+const stubManager = {} as SandboxManager;
+
 const app = new Hono();
-app.route("/v1/sandboxes", sandboxRoutes);
+app.route("/v1/sandboxes", createSandboxRoutes(stubManager));
 
 const scope = {
 	organizationId: "org",
@@ -30,7 +33,6 @@ describe("sandbox HTTP routing", () => {
 		const res = await app.request("/v1/sandboxes/demo/exec", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			// Valid scope but no command → 400 before any exec() work.
 			body: JSON.stringify({ scope }),
 		});
 		expect(res.status).toBe(400);

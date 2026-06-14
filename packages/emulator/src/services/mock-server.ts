@@ -10,11 +10,14 @@ import {
 } from "@/config/ploy-config.js";
 import { getDataDir } from "@/utils/paths.js";
 
+import { createSandboxRoutes } from "@meetploy/sandbox-core";
+
 import { createAuthHandlers } from "./auth-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
 import { createFsHandlers } from "./fs-service.js";
 import { createQueueHandlers } from "./queue-service.js";
+import { createEmulatorSandboxManager } from "./sandbox-service.js";
 import { createStateHandlers } from "./state-service.js";
 import { createTimerHandlers } from "./timer-service.js";
 import {
@@ -90,6 +93,7 @@ function unionConfigs(projects: MockServerProject[]): PloyConfig {
 		merged.queue = mergeFirstWins(merged.queue, c.queue);
 		merged.state = mergeFirstWins(merged.state, c.state);
 		merged.fs = mergeFirstWins(merged.fs, c.fs);
+		merged.sandbox = mergeFirstWins(merged.sandbox, c.sandbox);
 		merged.cron = mergeFirstWins(merged.cron, c.cron);
 		merged.timer = mergeFirstWins(merged.timer, c.timer);
 		merged.workflow = mergeFirstWins<WorkflowBindingValue>(
@@ -213,6 +217,14 @@ export async function startMockServer(
 		app.post("/auth/signin", authHandlers.signinHandler);
 		app.get("/auth/me", authHandlers.meHandler);
 		app.post("/auth/signout", authHandlers.signoutHandler);
+	}
+
+	if (effectiveConfig.sandbox) {
+		// Docker-backed sandboxes, no Postgres — getSandbox() works under ploy dev.
+		app.route(
+			"/sandbox/v1/sandboxes",
+			createSandboxRoutes(createEmulatorSandboxManager()),
+		);
 	}
 
 	app.get("/health", (c) => c.json({ status: "ok" }));

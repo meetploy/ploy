@@ -2,10 +2,10 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 
 import { logger } from "@meetploy/logger";
+import { createSandboxRoutes, dockerAvailable } from "@meetploy/sandbox-core";
 
-import { dockerAvailable } from "./docker.js";
+import { manager } from "./manager.js";
 import { ensureSandboxNetwork, isolationEnabled } from "./network.js";
-import { sandboxRoutes } from "./routes/sandboxes.js";
 
 const app = new Hono();
 
@@ -13,7 +13,7 @@ const app = new Hono();
 app.get("/", (c) => c.text("Sandbox Service OK"));
 
 // Sandbox API (mirrors a subset of the Cloudflare Sandbox SDK)
-app.route("/v1/sandboxes", sandboxRoutes);
+app.route("/v1/sandboxes", createSandboxRoutes(manager));
 
 const port = Number(process.env.PORT) || 4006;
 

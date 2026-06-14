@@ -2,8 +2,8 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import { db, ProjectKind, SandboxStatus, tables } from "@meetploy/db";
+import { dockerAvailable } from "@meetploy/sandbox-core";
 
-import { dockerAvailable } from "./docker.js";
 import {
 	createSession,
 	destroy,
