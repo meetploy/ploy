@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import {
 	fetchActiveSandboxIds,
+	getSandboxAuthToken,
 	postToSandboxService,
 } from "@/lib/sandbox-service-client.js";
 
@@ -78,19 +79,21 @@ async function relaySandboxAction(
 	externalId: string,
 	body: Record<string, unknown>,
 ): Promise<unknown> {
-	// Sign the scope this API already authorized so the control plane trusts it
-	// (same mechanism as the worker binding token).
+	// Authenticate to the control plane for the scope this API already authorized.
+	// Prefer the static SANDBOX_AUTH_TOKEN (a simple shared secret — easier to
+	// configure on the bare-metal control plane); fall back to a signed scope
+	// token (same mechanism as the worker binding token) when it isn't set.
 	const scope = body.scope as
 		| { organizationId?: string; projectId?: string; deploymentId?: string }
 		| undefined;
-	const token =
-		scope?.organizationId && scope.projectId
-			? await createSandboxToken(
-					scope.organizationId,
-					scope.projectId,
-					scope.deploymentId,
-				)
-			: undefined;
+	let token = getSandboxAuthToken();
+	if (!token && scope?.organizationId && scope.projectId) {
+		token = await createSandboxToken(
+			scope.organizationId,
+			scope.projectId,
+			scope.deploymentId,
+		);
+	}
 	const response = await postToSandboxService(externalId, action, body, token);
 	const text = await response.text();
 	if (!response.ok) {

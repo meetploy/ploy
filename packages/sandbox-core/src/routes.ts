@@ -45,24 +45,68 @@ function hasScope(scope: unknown): scope is SandboxScope {
 	);
 }
 
+function bearerToken(c: Context): string | undefined {
+	const auth = c.req.header("Authorization");
+	return auth?.startsWith("Bearer ")
+		? auth.slice("Bearer ".length).trim()
+		: undefined;
+}
+
+/**
+ * Constant-time comparison against the static SANDBOX_AUTH_TOKEN. Kept portable
+ * (no Node `crypto`) so the same routes run in the emulator's bundled context.
+ * The length check leaks the token length, which is irrelevant for a random
+ * high-entropy secret.
+ */
+function isStaticAuthToken(token: string): boolean {
+	const expected = process.env.SANDBOX_AUTH_TOKEN;
+	if (!expected || expected.length !== token.length) {
+		return false;
+	}
+	let mismatch = 0;
+	for (let i = 0; i < token.length; i++) {
+		mismatch |= token.charCodeAt(i) ^ expected.charCodeAt(i);
+	}
+	return mismatch === 0;
+}
+
+/**
+ * Whether a request is allowed to touch a scope-less endpoint (e.g. `/active`).
+ * Trusted when it carries the static auth token or a valid signed scope token;
+ * outside production anything is allowed (the single-tenant emulator).
+ */
+async function isAuthorized(c: Context): Promise<boolean> {
+	const token = bearerToken(c);
+	if (token) {
+		return (
+			isStaticAuthToken(token) || (await verifySandboxToken(token)) !== null
+		);
+	}
+	return process.env.NODE_ENV !== "production";
+}
+
 /**
  * Resolve the trusted scope for a request. In production the caller MUST present
- * a valid signed scope token (Authorization: Bearer); the org/project/deployment
- * are taken from it — not the request body — so a worker can't forge another
- * tenant's scope. The binding name comes from the body and the external id from
- * the URL, both scoped under the verified project. Without a token, the body
- * scope is trusted only outside production (the single-tenant emulator).
+ * either the static SANDBOX_AUTH_TOKEN (a long shared secret carried by a
+ * trusted Ploy component such as apps/api, which derived the scope from a
+ * verified project) or a valid signed scope token (Authorization: Bearer). With
+ * the static token the body scope is trusted as-is; with a signed token the
+ * org/project/deployment are taken from the token — not the body — so a worker
+ * can't forge another tenant's scope. The static token is also what lets the
+ * control plane sit behind an open port without an IP firewall: callers without
+ * a token get 401. Without any token, the body scope is trusted only outside
+ * production (the single-tenant emulator).
  */
 async function resolveScope(
 	c: Context,
 	bodyScope: unknown,
 ): Promise<SandboxScope | null> {
-	const auth = c.req.header("Authorization");
-	const token = auth?.startsWith("Bearer ")
-		? auth.slice("Bearer ".length).trim()
-		: undefined;
+	const token = bearerToken(c);
 
 	if (token) {
+		if (isStaticAuthToken(token)) {
+			return hasScope(bodyScope) ? bodyScope : null;
+		}
 		const payload = await verifySandboxToken(token);
 		if (!payload) {
 			return null;
@@ -94,6 +138,9 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 	// Given candidate sandbox ids, return the subset with a command in flight.
 	// Used by the management API to show a true active/idle state.
 	routes.post("/active", async (c) => {
+		if (!(await isAuthorized(c))) {
+			return unauthorized();
+		}
 		let ids: string[] = [];
 		try {
 			const body = await c.req.json<{ ids?: string[] }>();
