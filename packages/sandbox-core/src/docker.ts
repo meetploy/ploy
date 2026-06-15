@@ -7,6 +7,13 @@ import { spawn } from "node:child_process";
 
 export const SANDBOX_WORKDIR = "/sandbox";
 
+/**
+ * Where background-process bookkeeping lives inside the container (pgid, exit
+ * code, captured logs, the run script). Kept off the mounted volume: a process
+ * cannot outlive its container, so its metadata need not survive suspend/resume.
+ */
+export const SANDBOX_PROC_DIR = "/var/run/ploy-proc";
+
 export interface DockerExecResult {
 	stdout: string;
 	stderr: string;
@@ -74,6 +81,30 @@ function runDocker(
 		}
 		child.stdin.end();
 	});
+}
+
+/**
+ * Start a process inside the container in detached mode (`docker exec -d`) and
+ * return once the daemon has accepted it. The process keeps running in the
+ * container after this resolves — used to launch background processes.
+ */
+export async function execDetached(
+	containerId: string,
+	command: string,
+	opts: { cwd?: string; env?: Record<string, string> } = {},
+): Promise<void> {
+	const args = ["exec", "-d"];
+	if (opts.cwd) {
+		args.push("-w", opts.cwd);
+	}
+	for (const [key, value] of Object.entries(opts.env ?? {})) {
+		args.push("-e", `${key}=${value}`);
+	}
+	args.push(containerId, "sh", "-c", command);
+	const result = await runDocker(args);
+	if (result.exitCode !== 0) {
+		throw new Error(`docker exec -d failed: ${result.stderr}`);
+	}
 }
 
 /** Spawn `docker exec` and return the live child process for streaming. */

@@ -93,6 +93,7 @@ export type {
 	SandboxExecOptions,
 	SandboxFileEntry,
 	SandboxGitCheckoutOptions,
+	SandboxProcessInfo,
 } from "./sandbox.js";
 
 // Scheduled/Cron types

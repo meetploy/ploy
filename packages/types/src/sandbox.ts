@@ -52,6 +52,25 @@ export interface SandboxSessionOptions {
 }
 
 /**
+ * A background process started with startProcess(). It keeps running in the
+ * sandbox after the call returns; observe it later by id.
+ */
+export interface SandboxProcessInfo {
+	/** Process identifier, unique within the sandbox. */
+	id: string;
+	/** OS process group id inside the sandbox, or null if not captured yet. */
+	pid: number | null;
+	/** The command the process was started with. */
+	command: string;
+	/** "running" while alive; "completed" on exit 0; "failed" otherwise. */
+	status: "running" | "completed" | "failed";
+	/** Exit code once finished; null while still running. */
+	exitCode: number | null;
+	/** ISO timestamp of when the process was started. */
+	startedAt: string;
+}
+
+/**
  * A persistent execution context within a sandbox. Commands and file operations
  * carry the session's working directory and environment across calls.
  */
@@ -75,6 +94,15 @@ export interface SandboxSession {
 		options?: SandboxGitCheckoutOptions,
 	) => Promise<void>;
 	setEnvVars: (vars: Record<string, string>) => Promise<void>;
+	startProcess: (
+		command: string,
+		options?: SandboxExecOptions,
+	) => Promise<SandboxProcessInfo>;
+	listProcesses: () => Promise<SandboxProcessInfo[]>;
+	getProcess: (processId: string) => Promise<SandboxProcessInfo | null>;
+	getProcessLogs: (processId: string) => Promise<{ logs: string }>;
+	streamProcessLogs: (processId: string) => Promise<ReadableStream<Uint8Array>>;
+	killProcess: (processId: string) => Promise<void>;
 }
 
 /**
@@ -101,6 +129,15 @@ export interface SandboxClient {
 		options?: SandboxGitCheckoutOptions,
 	) => Promise<void>;
 	setEnvVars: (vars: Record<string, string>) => Promise<void>;
+	startProcess: (
+		command: string,
+		options?: SandboxExecOptions,
+	) => Promise<SandboxProcessInfo>;
+	listProcesses: () => Promise<SandboxProcessInfo[]>;
+	getProcess: (processId: string) => Promise<SandboxProcessInfo | null>;
+	getProcessLogs: (processId: string) => Promise<{ logs: string }>;
+	streamProcessLogs: (processId: string) => Promise<ReadableStream<Uint8Array>>;
+	killProcess: (processId: string) => Promise<void>;
 	createSession: (options?: SandboxSessionOptions) => Promise<SandboxSession>;
 	destroy: () => Promise<void>;
 }

@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import {
 	containerState,
 	createVolume,
+	execDetached,
 	execInContainer,
 	removeContainer,
 	removeVolume,
 	runContainer,
+	SANDBOX_PROC_DIR,
 	SANDBOX_WORKDIR,
 	shellQuote,
 	spawnDockerExec,
@@ -24,6 +26,7 @@ import type {
 	SandboxInfo,
 	SandboxLaunchOptions,
 	SandboxLifecycleStatus,
+	SandboxProcessInfo,
 	SandboxScope,
 } from "@meetploy/shared";
 
@@ -515,6 +518,212 @@ export class SandboxManager {
 		});
 	}
 
+	// --- Background processes: fire-and-forget commands observed later by id. ---
+
+	private procDir(processId: string): string {
+		return `${SANDBOX_PROC_DIR}/${processId}`;
+	}
+
+	/**
+	 * Start a long-running command detached from the request. The command runs
+	 * under `setsid` (its own process group, so killProcess can take down the whole
+	 * tree); a wrapper script records the pgid, captures combined output to a log
+	 * file, and writes the exit code on completion. Returns as soon as the process
+	 * is launched, with its handle.
+	 */
+	async startProcess(
+		scope: SandboxScope,
+		command: string,
+		options?: ExecOptions,
+		launch?: SandboxLaunchOptions,
+		sessionId?: string,
+	): Promise<SandboxProcessInfo> {
+		const record = await this.ensureRunning(scope, launch);
+		if (!record.containerId) {
+			throw new Error("Sandbox container not available");
+		}
+		const session = this.getSession(scope, sessionId);
+		const processId = randomUUID();
+		const dir = this.procDir(processId);
+		const startedAt = new Date();
+		const script = [
+			`PROC_DIR=${shellQuote(dir)}`,
+			`echo $$ > "$PROC_DIR/pgid"`,
+			`{`,
+			command,
+			`} > "$PROC_DIR/log" 2>&1`,
+			`echo $? > "$PROC_DIR/exit"`,
+			``,
+		].join("\n");
+		const containerId = record.containerId;
+		// writeFileInContainer creates the parent dir; the run script and the raw
+		// command file (piped via stdin, so quoting-safe) live there.
+		await writeFileInContainer(containerId, `${dir}/run.sh`, script);
+		await writeFileInContainer(containerId, `${dir}/cmd`, command);
+		await writeFileInContainer(
+			containerId,
+			`${dir}/started`,
+			String(startedAt.getTime()),
+		);
+		await execDetached(
+			containerId,
+			`setsid sh ${shellQuote(`${dir}/run.sh`)}`,
+			{
+				cwd: this.resolveCwd(session, options?.cwd),
+				env: this.resolveEnv(record.id, session, options?.env),
+			},
+		);
+		const pid = await this.readProcessPid(containerId, dir);
+		await this.store.touch(record.id);
+		return {
+			id: processId,
+			pid,
+			command,
+			status: "running",
+			exitCode: null,
+			startedAt: startedAt.toISOString(),
+		};
+	}
+
+	/** Poll the pgid file the run script writes first; returns null if never set. */
+	private async readProcessPid(
+		containerId: string,
+		dir: string,
+	): Promise<number | null> {
+		for (let attempt = 0; attempt < 20; attempt++) {
+			const result = await execInContainer(
+				containerId,
+				`cat ${shellQuote(`${dir}/pgid`)} 2>/dev/null`,
+			);
+			const pid = Number.parseInt(result.stdout.trim(), 10);
+			if (Number.isFinite(pid) && pid > 0) {
+				return pid;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+		return null;
+	}
+
+	async listProcesses(scope: SandboxScope): Promise<SandboxProcessInfo[]> {
+		const record = await this.ensureRunning(scope);
+		if (!record.containerId) {
+			throw new Error("Sandbox container not available");
+		}
+		const result = await this.withInFlight(record.id, () =>
+			execInContainer(record.containerId!, LIST_PROCESSES_SCRIPT),
+		);
+		await this.store.touch(record.id);
+		return parseProcessLines(result.stdout);
+	}
+
+	async getProcess(
+		scope: SandboxScope,
+		processId: string,
+	): Promise<SandboxProcessInfo | null> {
+		const all = await this.listProcesses(scope);
+		return all.find((proc) => proc.id === processId) ?? null;
+	}
+
+	async getProcessLogs(
+		scope: SandboxScope,
+		processId: string,
+	): Promise<{ logs: string }> {
+		const record = await this.ensureRunning(scope);
+		if (!record.containerId) {
+			throw new Error("Sandbox container not available");
+		}
+		const result = await this.withInFlight(record.id, () =>
+			execInContainer(
+				record.containerId!,
+				`cat ${shellQuote(`${this.procDir(processId)}/log`)} 2>/dev/null`,
+			),
+		);
+		await this.store.touch(record.id);
+		return { logs: result.stdout };
+	}
+
+	/**
+	 * Stream a process's combined output live: replay the log from the top, follow
+	 * it, and stop once the exit file appears. The stream is counted as in-flight
+	 * so the idle sweeper won't suspend the sandbox while a client is attached.
+	 */
+	async streamProcessLogs(
+		scope: SandboxScope,
+		processId: string,
+	): Promise<ReadableStream<Uint8Array>> {
+		const record = await this.ensureRunning(scope);
+		if (!record.containerId) {
+			throw new Error("Sandbox container not available");
+		}
+		const dir = shellQuote(this.procDir(processId));
+		const follow = `d=${dir}; [ -d "$d" ] || exit 0; tail -n +1 -f "$d/log" 2>/dev/null & tp=$!; while [ ! -f "$d/exit" ]; do sleep 0.3; done; sleep 0.3; kill "$tp" 2>/dev/null`;
+		const child = spawnDockerExec(record.containerId, follow);
+		await this.store.touch(record.id);
+
+		this.beginOp(record.id);
+		let settled = false;
+		const finish = () => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			this.endOp(record.id);
+			void this.store.touch(record.id);
+		};
+
+		return new ReadableStream<Uint8Array>({
+			start(controller) {
+				child.stdout.on("data", (chunk: Buffer) => {
+					controller.enqueue(new Uint8Array(chunk));
+				});
+				child.stderr.on("data", (chunk: Buffer) => {
+					controller.enqueue(new Uint8Array(chunk));
+				});
+				child.on("close", () => {
+					finish();
+					controller.close();
+				});
+				child.on("error", (err) => {
+					finish();
+					controller.error(err);
+				});
+			},
+			cancel() {
+				child.kill();
+				finish();
+			},
+		});
+	}
+
+	async killProcess(scope: SandboxScope, processId: string): Promise<void> {
+		const record = await this.ensureRunning(scope);
+		if (!record.containerId) {
+			throw new Error("Sandbox container not available");
+		}
+		const dir = shellQuote(this.procDir(processId));
+		// Negative pgid signals the whole process group (the setsid session). Record
+		// a synthetic exit code if the process didn't get to write its own, so the
+		// handle reads back as a finished (failed) process rather than "dead".
+		const script = `d=${dir}; pid=$(cat "$d/pgid" 2>/dev/null || echo ""); if [ -n "$pid" ]; then kill -TERM "-$pid" 2>/dev/null; sleep 0.2; kill -KILL "-$pid" 2>/dev/null; fi; [ -f "$d/exit" ] || echo 137 > "$d/exit"`;
+		await this.withInFlight(record.id, () =>
+			execInContainer(record.containerId!, script),
+		);
+		await this.store.touch(record.id);
+	}
+
+	/** True if any background process in the container is still alive. */
+	private async hasLiveProcesses(containerId: string): Promise<boolean> {
+		try {
+			const result = await execInContainer(
+				containerId,
+				HAS_LIVE_PROCESS_SCRIPT,
+			);
+			return result.stdout.includes("yes");
+		} catch {
+			return false;
+		}
+	}
+
 	async writeFile(
 		scope: SandboxScope,
 		path: string,
@@ -751,6 +960,14 @@ export class SandboxManager {
 			if (this.isBusy(record.id)) {
 				continue;
 			}
+			// Likewise keep it alive while a background process is still running —
+			// suspending would stop the container and kill the process.
+			if (
+				record.containerId &&
+				(await this.hasLiveProcesses(record.containerId))
+			) {
+				continue;
+			}
 			try {
 				if (record.containerId) {
 					await stopContainer(record.containerId);
@@ -775,4 +992,66 @@ export class SandboxManager {
 /** Convenience id generator for in-memory stores. */
 export function generateSandboxId(): string {
 	return randomUUID();
+}
+
+// One tab-separated line per process: id, pgid, started(ms), state, cmd(base64).
+// The command is base64-encoded so a multi-line command can't break the row. The
+// state is "running", "exited:<code>", or "dead" (gone without an exit code).
+const LIST_PROCESSES_SCRIPT = `base=${SANDBOX_PROC_DIR}
+[ -d "$base" ] || exit 0
+for d in "$base"/*/; do
+  [ -d "$d" ] || continue
+  id=$(basename "$d")
+  pgid=$(cat "$d/pgid" 2>/dev/null || echo "")
+  started=$(cat "$d/started" 2>/dev/null || echo "")
+  cmd=$(base64 "$d/cmd" 2>/dev/null | tr -d '\\n')
+  if [ -f "$d/exit" ]; then
+    st="exited:$(cat "$d/exit")"
+  elif [ -n "$pgid" ] && kill -0 "$pgid" 2>/dev/null; then
+    st="running"
+  else
+    st="dead"
+  fi
+  printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$id" "$pgid" "$started" "$st" "$cmd"
+done`;
+
+const HAS_LIVE_PROCESS_SCRIPT = `base=${SANDBOX_PROC_DIR}
+[ -d "$base" ] || exit 0
+for d in "$base"/*/; do
+  [ -d "$d" ] || continue
+  [ -f "$d/exit" ] && continue
+  pid=$(cat "$d/pgid" 2>/dev/null || echo "")
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    echo yes
+    exit 0
+  fi
+done`;
+
+function parseProcessLines(stdout: string): SandboxProcessInfo[] {
+	return stdout
+		.split("\n")
+		.filter((line) => line.trim().length > 0)
+		.map((line) => {
+			const [id, pgid, started, state, cmdB64] = line.split("\t");
+			const pid = Number.parseInt(pgid ?? "", 10);
+			const startedMs = Number.parseInt(started ?? "", 10);
+			let status: SandboxProcessInfo["status"] = "running";
+			let exitCode: number | null = null;
+			if (state?.startsWith("exited:")) {
+				exitCode = Number.parseInt(state.slice("exited:".length), 10);
+				status = exitCode === 0 ? "completed" : "failed";
+			} else if (state === "dead") {
+				status = "failed";
+			}
+			return {
+				id,
+				pid: Number.isFinite(pid) && pid > 0 ? pid : null,
+				command: cmdB64 ? Buffer.from(cmdB64, "base64").toString("utf8") : "",
+				status,
+				exitCode: Number.isFinite(exitCode) ? exitCode : null,
+				startedAt: Number.isFinite(startedMs)
+					? new Date(startedMs).toISOString()
+					: new Date(0).toISOString(),
+			} satisfies SandboxProcessInfo;
+		});
 }

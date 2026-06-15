@@ -163,6 +163,113 @@ Destroys the sandbox and its contents.
 await sandbox.destroy();
 ```
 
+## Background Processes
+
+`exec()` and `execStream()` block until the command finishes, so they tie up your
+worker request for the whole run. For long-running work — a dev server, a build,
+a coding agent that runs for minutes — use `startProcess()` instead. It launches
+the command in the background, returns **immediately** with a process handle, and
+lets the process keep running after your worker has responded.
+
+There is no completion callback: you start a process, persist its `id`, and check
+back on it from later requests by polling `getProcess()` or streaming its logs.
+
+```typescript title="src/index.ts"
+export default {
+	async fetch(request, env) {
+		const url = new URL(request.url);
+		const sandbox = env.SANDBOX.get("builder");
+
+		// Kick off a long job and return its handle right away.
+		if (url.pathname === "/build/start") {
+			const proc = await sandbox.startProcess("npm run build");
+			return Response.json(proc);
+			// → { id, pid, command, status: "running", exitCode: null, startedAt }
+		}
+
+		// Later request: check whether it finished.
+		if (url.pathname === "/build/status") {
+			const id = url.searchParams.get("id");
+			const proc = await sandbox.getProcess(id);
+			return Response.json(proc);
+		}
+
+		return new Response("Builder");
+	},
+} satisfies Ploy;
+```
+
+A `SandboxProcessInfo` handle looks like:
+
+```typescript
+interface SandboxProcessInfo {
+	id: string; // process id — persist this to check back later
+	pid: number | null; // process group id inside the sandbox
+	command: string;
+	status: "running" | "completed" | "failed";
+	exitCode: number | null; // set once the process finishes
+	startedAt: string; // ISO timestamp
+}
+```
+
+### startProcess(command, options?) — Start in the Background
+
+Same `options` as `exec()` (`cwd`, `env`, `timeoutMs`). Returns as soon as the
+process is launched.
+
+```typescript
+const proc = await sandbox.startProcess("python worker.py", {
+	cwd: "/app",
+	env: { WORKERS: "4" },
+});
+```
+
+### listProcesses() / getProcess(id) — Inspect
+
+```typescript
+const all = await sandbox.listProcesses();
+
+const proc = await sandbox.getProcess(id);
+if (proc?.status === "completed") {
+	// done
+}
+```
+
+### getProcessLogs(id) — Read Accumulated Output
+
+Returns the process's combined stdout and stderr captured so far.
+
+```typescript
+const { logs } = await sandbox.getProcessLogs(id);
+```
+
+### streamProcessLogs(id) — Stream Output Live
+
+Replays the log from the start, follows it as new output arrives, and ends when
+the process exits.
+
+```typescript
+const stream = await sandbox.streamProcessLogs(id);
+
+return new Response(stream, {
+	headers: { "Content-Type": "text/plain; charset=utf-8" },
+});
+```
+
+### killProcess(id) — Terminate
+
+Stops the process and its child tree.
+
+```typescript
+await sandbox.killProcess(id);
+```
+
+<Callout type="info">
+	A sandbox is not suspended for idleness while a background process is still
+	running. Background processes do not survive a sandbox being stopped or
+	destroyed, so treat them as living for the lifetime of the sandbox.
+</Callout>
+
 ## Sessions
 
 A session is a persistent execution context within a sandbox: its working
@@ -185,9 +292,9 @@ console.log(log.stdout.trim());
 ```
 
 Sessions expose the same `exec`, `execStream`, `writeFile`, `readFile`,
-`deleteFile`, `mkdir`, `listFiles`, `gitCheckout`, and `setEnvVars` methods as
-the sandbox client. Relative file paths resolve against the session's working
-directory.
+`deleteFile`, `mkdir`, `listFiles`, `gitCheckout`, `setEnvVars`, and the
+background-process methods (`startProcess`, `getProcess`, …) as the sandbox
+client. Relative file paths resolve against the session's working directory.
 
 <Callout type="info">
 	Use a session when you need a series of commands to share the same working

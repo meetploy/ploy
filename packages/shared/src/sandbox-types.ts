@@ -37,6 +37,26 @@ export interface GitCheckoutOptions {
 }
 
 /**
+ * A background process started with startProcess(). The process keeps running in
+ * the sandbox after the call returns; observe it later via getProcess /
+ * getProcessLogs / streamProcessLogs, or stop it with killProcess.
+ */
+export interface SandboxProcessInfo {
+	/** Process identifier, unique within the sandbox. */
+	id: string;
+	/** OS process group id inside the sandbox, or null if not captured yet. */
+	pid: number | null;
+	/** The command the process was started with. */
+	command: string;
+	/** "running" while alive; "completed" on exit 0; "failed" otherwise. */
+	status: "running" | "completed" | "failed";
+	/** Exit code once finished; null while still running. */
+	exitCode: number | null;
+	/** ISO timestamp of when the process was started. */
+	startedAt: string;
+}
+
+/**
  * Client handle for a single sandbox instance. Returned by env.<binding>.get(id).
  */
 export interface SandboxClient {
@@ -54,6 +74,21 @@ export interface SandboxClient {
 	listFiles: (path: string) => Promise<FileEntry[]>;
 	gitCheckout: (repoUrl: string, options?: GitCheckoutOptions) => Promise<void>;
 	setEnvVars: (vars: Record<string, string>) => Promise<void>;
+	/** Start a long-running command in the background; returns immediately. */
+	startProcess: (
+		command: string,
+		options?: ExecOptions,
+	) => Promise<SandboxProcessInfo>;
+	/** List the background processes started in this sandbox. */
+	listProcesses: () => Promise<SandboxProcessInfo[]>;
+	/** Look up a single background process by id, or null if unknown. */
+	getProcess: (processId: string) => Promise<SandboxProcessInfo | null>;
+	/** Read the accumulated output (stdout + stderr) of a background process. */
+	getProcessLogs: (processId: string) => Promise<{ logs: string }>;
+	/** Stream a background process's output live until it exits. */
+	streamProcessLogs: (processId: string) => Promise<ReadableStream<Uint8Array>>;
+	/** Terminate a background process and its child tree. */
+	killProcess: (processId: string) => Promise<void>;
 	createSession: (options?: SandboxSessionOptions) => Promise<SandboxSession>;
 	destroy: () => Promise<void>;
 }
@@ -84,6 +119,15 @@ export interface SandboxSession {
 	listFiles: (path: string) => Promise<FileEntry[]>;
 	gitCheckout: (repoUrl: string, options?: GitCheckoutOptions) => Promise<void>;
 	setEnvVars: (vars: Record<string, string>) => Promise<void>;
+	startProcess: (
+		command: string,
+		options?: ExecOptions,
+	) => Promise<SandboxProcessInfo>;
+	listProcesses: () => Promise<SandboxProcessInfo[]>;
+	getProcess: (processId: string) => Promise<SandboxProcessInfo | null>;
+	getProcessLogs: (processId: string) => Promise<{ logs: string }>;
+	streamProcessLogs: (processId: string) => Promise<ReadableStream<Uint8Array>>;
+	killProcess: (processId: string) => Promise<void>;
 }
 
 // ---------------------------------------------------------------------------

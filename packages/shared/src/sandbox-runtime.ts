@@ -68,6 +68,34 @@ function __ploySandboxMethods(serviceUrl, id, scope, token, sessionId) {
 		async setEnvVars(vars) {
 			await __ploySandboxCall(serviceUrl, id, "env", withSession({ vars: vars }), scope, token);
 		},
+		async startProcess(command, options) {
+			const r = await __ploySandboxCall(serviceUrl, id, "processes/start", withSession({ command: command, options: options }), scope, token);
+			return await r.json();
+		},
+		async listProcesses() {
+			const r = await __ploySandboxCall(serviceUrl, id, "processes/list", {}, scope, token);
+			const data = await r.json();
+			return data.processes;
+		},
+		async getProcess(processId) {
+			const r = await __ploySandboxCall(serviceUrl, id, "processes/get", { processId: processId }, scope, token);
+			const data = await r.json();
+			return data.process;
+		},
+		async getProcessLogs(processId) {
+			const r = await __ploySandboxCall(serviceUrl, id, "processes/logs", { processId: processId }, scope, token);
+			return await r.json();
+		},
+		async streamProcessLogs(processId) {
+			const r = await __ploySandboxCall(serviceUrl, id, "processes/logs-stream", { processId: processId }, scope, token);
+			if (!r.body) {
+				throw new Error("Sandbox process log stream body was empty");
+			}
+			return r.body;
+		},
+		async killProcess(processId) {
+			await __ploySandboxCall(serviceUrl, id, "processes/kill", { processId: processId }, scope, token);
+		},
 	};
 }
 

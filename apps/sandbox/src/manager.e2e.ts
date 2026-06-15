@@ -8,10 +8,15 @@ import {
 	createSession,
 	destroy,
 	exec,
+	getProcess,
+	getProcessLogs,
 	info,
+	killProcess,
 	launch,
+	listProcesses,
 	readFile,
 	setEnvVars,
+	startProcess,
 	suspendIdle,
 	writeFile,
 } from "./manager.js";
@@ -173,6 +178,43 @@ describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
 		expect(await suspendIdle()).toBeGreaterThanOrEqual(1);
 		expect((await info(scope))?.status).toBe(SandboxStatus.SLEEPING);
 	}, 60000);
+
+	test("runs a background process and observes it to completion", async () => {
+		const proc = await startProcess(
+			scope,
+			"for i in 1 2 3; do echo tick-$i; sleep 1; done",
+			undefined,
+			{ image: TEST_IMAGE },
+		);
+		expect(proc.status).toBe("running");
+		expect(proc.pid).toBeGreaterThan(0);
+
+		// It shows up in the list while still running.
+		const running = await listProcesses(scope);
+		expect(running.some((p) => p.id === proc.id)).toBe(true);
+
+		// Wait for it to finish, then the handle reflects a clean exit and the
+		// captured output is readable.
+		await new Promise((resolve) => setTimeout(resolve, 5000));
+		const done = await getProcess(scope, proc.id);
+		expect(done?.status).toBe("completed");
+		expect(done?.exitCode).toBe(0);
+
+		const { logs } = await getProcessLogs(scope, proc.id);
+		expect(logs).toContain("tick-1");
+		expect(logs).toContain("tick-3");
+	}, 30000);
+
+	test("kills a long-running background process", async () => {
+		const proc = await startProcess(scope, "sleep 60", undefined, {
+			image: TEST_IMAGE,
+		});
+		expect(proc.status).toBe("running");
+
+		await killProcess(scope, proc.id);
+		const after = await getProcess(scope, proc.id);
+		expect(after?.status).not.toBe("running");
+	}, 30000);
 
 	test("destroys the sandbox", async () => {
 		await destroy(scope);

@@ -46,6 +46,50 @@ export default {
 			});
 		}
 
+		// Start a long-running command in the background and return its handle
+		// immediately; the process keeps running after this response is sent.
+		// GET /process/start?id=...&cmd=...
+		if (url.pathname === "/process/start") {
+			const cmd =
+				url.searchParams.get("cmd") ??
+				"for i in $(seq 1 30); do echo tick-$i; sleep 1; done";
+			const proc = await sandbox.startProcess(cmd);
+			return Response.json(proc);
+		}
+
+		// List background processes, or fetch one with ?pid=<processId>.
+		// GET /process/list?id=...
+		if (url.pathname === "/process/list") {
+			const processId = url.searchParams.get("pid");
+			if (processId) {
+				return Response.json(await sandbox.getProcess(processId));
+			}
+			return Response.json({ processes: await sandbox.listProcesses() });
+		}
+
+		// Stream a background process's output live until it exits.
+		// GET /process/logs?id=...&pid=<processId>
+		if (url.pathname === "/process/logs") {
+			const processId = url.searchParams.get("pid");
+			if (!processId) {
+				return new Response("pid query param is required", { status: 400 });
+			}
+			const stream = await sandbox.streamProcessLogs(processId);
+			return new Response(stream, {
+				headers: { "Content-Type": "text/plain; charset=utf-8" },
+			});
+		}
+
+		// Kill a background process: POST /process/kill?id=...&pid=<processId>
+		if (url.pathname === "/process/kill" && request.method === "POST") {
+			const processId = url.searchParams.get("pid");
+			if (!processId) {
+				return new Response("pid query param is required", { status: 400 });
+			}
+			await sandbox.killProcess(processId);
+			return Response.json({ success: true });
+		}
+
 		// Persistent session: env + cwd survive across exec calls. GET /session?id=...
 		if (url.pathname === "/session") {
 			const session = await sandbox.createSession({
@@ -69,7 +113,7 @@ export default {
 		}
 
 		return new Response(
-			"Sandbox example - endpoints: /exec, /file, POST /git, /soulforge, POST /destroy",
+			"Sandbox example - endpoints: /exec, /file, POST /git, /soulforge, /process/start, /process/list, /process/logs, POST /process/kill, /session, POST /destroy",
 			{ headers: { "Content-Type": "text/plain" } },
 		);
 	},

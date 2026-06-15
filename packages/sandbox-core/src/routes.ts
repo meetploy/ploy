@@ -137,7 +137,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 
 	// Given candidate sandbox ids, return the subset with a command in flight.
 	// Used by the management API to show a true active/idle state.
-	routes.post("/active", async (c) => {
+	routes.post("/active", async (c: Context) => {
 		if (!(await isAuthorized(c))) {
 			return unauthorized();
 		}
@@ -153,7 +153,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		return Response.json({ active: manager.activeIds(ids) });
 	});
 
-	routes.post("/:externalId/launch", async (c) => {
+	routes.post("/:externalId/launch", async (c: Context) => {
 		const body = await c.req.json<{
 			scope: SandboxScope;
 			launch?: SandboxLaunchOptions;
@@ -169,7 +169,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/resume", async (c) => {
+	routes.post("/:externalId/resume", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope }>();
 		const scope = await resolveScope(c, body.scope);
 		if (!scope) {
@@ -182,7 +182,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/info", async (c) => {
+	routes.post("/:externalId/info", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope }>();
 		const scope = await resolveScope(c, body.scope);
 		if (!scope) {
@@ -195,7 +195,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/sessions", async (c) => {
+	routes.post("/:externalId/sessions", async (c: Context) => {
 		const body = await c.req.json<{
 			scope: SandboxScope;
 			options?: { cwd?: string; env?: Record<string, string> };
@@ -211,7 +211,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/exec", async (c) => {
+	routes.post("/:externalId/exec", async (c: Context) => {
 		const body = await c.req.json<SandboxExecRequest>();
 		const scope = await resolveScope(c, body.scope);
 		if (!scope) {
@@ -235,7 +235,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/exec-stream", async (c) => {
+	routes.post("/:externalId/exec-stream", async (c: Context) => {
 		const body = await c.req.json<SandboxExecRequest>();
 		const scope = await resolveScope(c, body.scope);
 		if (!scope) {
@@ -260,7 +260,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/files/write", async (c) => {
+	routes.post("/:externalId/files/write", async (c: Context) => {
 		const body = await c.req.json<SandboxFileWriteRequest>();
 		const scope = await resolveScope(c, body.scope);
 		if (!scope) {
@@ -283,7 +283,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/files/read", async (c) => {
+	routes.post("/:externalId/files/read", async (c: Context) => {
 		const body = await c.req.json<SandboxFileReadRequest>();
 		const scope = await resolveScope(c, body.scope);
 		if (!scope) {
@@ -301,7 +301,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/files/delete", async (c) => {
+	routes.post("/:externalId/files/delete", async (c: Context) => {
 		const body = await c.req.json<SandboxFileReadRequest>();
 		const scope = await resolveScope(c, body.scope);
 		if (!scope) {
@@ -318,7 +318,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/files/mkdir", async (c) => {
+	routes.post("/:externalId/files/mkdir", async (c: Context) => {
 		const body = await c.req.json<
 			SandboxFileReadRequest & { recursive?: boolean }
 		>();
@@ -342,7 +342,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/files/list", async (c) => {
+	routes.post("/:externalId/files/list", async (c: Context) => {
 		const body = await c.req.json<SandboxFileReadRequest>();
 		const scope = await resolveScope(c, body.scope);
 		if (!scope) {
@@ -359,7 +359,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/git-checkout", async (c) => {
+	routes.post("/:externalId/git-checkout", async (c: Context) => {
 		const body = await c.req.json<{
 			scope: SandboxScope;
 			repoUrl: string;
@@ -388,7 +388,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/env", async (c) => {
+	routes.post("/:externalId/env", async (c: Context) => {
 		const body = await c.req.json<{
 			scope: SandboxScope;
 			vars: Record<string, string>;
@@ -409,7 +409,114 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/stop", async (c) => {
+	routes.post("/:externalId/processes/start", async (c: Context) => {
+		const body = await c.req.json<SandboxExecRequest>();
+		const scope = await resolveScope(c, body.scope);
+		if (!scope) {
+			return unauthorized();
+		}
+		if (typeof body.command !== "string") {
+			return badRequest("command is required");
+		}
+		try {
+			return Response.json(
+				await manager.startProcess(
+					scope,
+					body.command,
+					body.options,
+					body.launch,
+					body.sessionId,
+				),
+			);
+		} catch (error) {
+			return serverError("processes/start", error);
+		}
+	});
+
+	routes.post("/:externalId/processes/list", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope }>();
+		const scope = await resolveScope(c, body.scope);
+		if (!scope) {
+			return unauthorized();
+		}
+		try {
+			return Response.json({ processes: await manager.listProcesses(scope) });
+		} catch (error) {
+			return serverError("processes/list", error);
+		}
+	});
+
+	routes.post("/:externalId/processes/get", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
+		const scope = await resolveScope(c, body.scope);
+		if (!scope) {
+			return unauthorized();
+		}
+		if (typeof body.processId !== "string") {
+			return badRequest("processId is required");
+		}
+		try {
+			return Response.json({
+				process: await manager.getProcess(scope, body.processId),
+			});
+		} catch (error) {
+			return serverError("processes/get", error);
+		}
+	});
+
+	routes.post("/:externalId/processes/logs", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
+		const scope = await resolveScope(c, body.scope);
+		if (!scope) {
+			return unauthorized();
+		}
+		if (typeof body.processId !== "string") {
+			return badRequest("processId is required");
+		}
+		try {
+			return Response.json(await manager.getProcessLogs(scope, body.processId));
+		} catch (error) {
+			return serverError("processes/logs", error);
+		}
+	});
+
+	routes.post("/:externalId/processes/logs-stream", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
+		const scope = await resolveScope(c, body.scope);
+		if (!scope) {
+			return unauthorized();
+		}
+		if (typeof body.processId !== "string") {
+			return badRequest("processId is required");
+		}
+		try {
+			const stream = await manager.streamProcessLogs(scope, body.processId);
+			return new Response(stream, {
+				headers: { "Content-Type": "application/octet-stream" },
+			});
+		} catch (error) {
+			return serverError("processes/logs-stream", error);
+		}
+	});
+
+	routes.post("/:externalId/processes/kill", async (c: Context) => {
+		const body = await c.req.json<{ scope: SandboxScope; processId: string }>();
+		const scope = await resolveScope(c, body.scope);
+		if (!scope) {
+			return unauthorized();
+		}
+		if (typeof body.processId !== "string") {
+			return badRequest("processId is required");
+		}
+		try {
+			await manager.killProcess(scope, body.processId);
+			return Response.json({ ok: true });
+		} catch (error) {
+			return serverError("processes/kill", error);
+		}
+	});
+
+	routes.post("/:externalId/stop", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope }>();
 		const scope = await resolveScope(c, body.scope);
 		if (!scope) {
@@ -423,7 +530,7 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 		}
 	});
 
-	routes.post("/:externalId/destroy", async (c) => {
+	routes.post("/:externalId/destroy", async (c: Context) => {
 		const body = await c.req.json<{ scope: SandboxScope }>();
 		const scope = await resolveScope(c, body.scope);
 		if (!scope) {
