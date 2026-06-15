@@ -1,0 +1,201 @@
+---
+title: Sandboxes
+description: Run commands, manage files, and execute code in isolated, long-lived sandboxes from your workers.
+icon: Box
+---
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+# Sandboxes
+
+Ploy Sandboxes give your workers an isolated, long-lived environment to run shell
+commands, read and write files, clone repositories, and stream output. Each
+sandbox is identified by an id, persists across requests, and is launched lazily
+on its first use — perfect for build steps, code execution, and AI agents.
+
+## Configuration
+
+Add a sandbox binding in your `ploy.yaml`:
+
+```yaml title="ploy.yaml"
+kind: dynamic
+build: pnpm build
+out: dist
+sandbox:
+  SANDBOX: default
+```
+
+The key (`SANDBOX`) is the binding name available in your worker's `env`. The
+value (`default`) is the sandbox identifier.
+
+Run `ploy types` to generate TypeScript types:
+
+```typescript title="env.d.ts"
+import type { SandboxBinding } from "@meetploy/types";
+
+export interface Env {
+	SANDBOX: SandboxBinding;
+}
+```
+
+Call `env.SANDBOX.get(id)` to get a client scoped to one sandbox. Reusing the
+same `id` across requests resolves the same sandbox, so its files and state
+persist between calls.
+
+## Basic Example
+
+```typescript title="src/index.ts"
+export default {
+	async fetch(request, env) {
+		const url = new URL(request.url);
+		const id = url.searchParams.get("id") ?? "default";
+		const sandbox = env.SANDBOX.get(id);
+
+		// Run a command
+		if (url.pathname === "/exec") {
+			const result = await sandbox.exec("echo hello from ploy sandbox");
+			return Response.json(result);
+		}
+
+		// Write then read a file back
+		if (url.pathname === "/file") {
+			await sandbox.writeFile("note.txt", "written by the worker\n");
+			const { content } = await sandbox.readFile("note.txt");
+			return Response.json({ content });
+		}
+
+		return new Response("Sandbox Worker");
+	},
+} satisfies Ploy;
+```
+
+## API Methods
+
+### exec(command, options?) — Run a Command
+
+Runs a command and resolves once it finishes, returning its output and exit
+status.
+
+```typescript
+const result = await sandbox.exec("ls -la", {
+	cwd: "/tmp",
+	env: { GREETING: "hi" },
+	timeoutMs: 5000,
+});
+
+console.log(result.stdout);
+console.log(result.exitCode);
+console.log(result.success);
+```
+
+The result is a `SandboxExecResult` with `stdout`, `stderr`, `exitCode`, and a
+`success` boolean.
+
+### execStream(command, options?) — Stream Command Output
+
+Returns a `ReadableStream` of the command's output as it runs. Useful for
+long-running tasks like build logs or agent output.
+
+```typescript
+const stream = await sandbox.execStream("npm install");
+
+return new Response(stream, {
+	headers: { "Content-Type": "text/plain; charset=utf-8" },
+});
+```
+
+### writeFile(path, content) / readFile(path) — Files
+
+```typescript
+await sandbox.writeFile("config.json", JSON.stringify({ debug: true }));
+
+const { content } = await sandbox.readFile("config.json");
+```
+
+### deleteFile(path) — Remove a File
+
+```typescript
+await sandbox.deleteFile("config.json");
+```
+
+### mkdir(path, options?) — Create a Directory
+
+```typescript
+await sandbox.mkdir("/data/nested", { recursive: true });
+```
+
+### listFiles(path) — List Directory Contents
+
+Returns an array of entries, each with a `name`, `path`, `type`
+(`"file"` or `"directory"`), and optional `size`.
+
+```typescript
+const entries = await sandbox.listFiles(".");
+
+for (const entry of entries) {
+	console.log(entry.type, entry.name);
+}
+```
+
+### gitCheckout(repoUrl, options?) — Clone a Repository
+
+```typescript
+await sandbox.gitCheckout("https://github.com/owner/repo", {
+	branch: "main",
+	depth: 1,
+	targetDir: "repo",
+});
+```
+
+### setEnvVars(vars) — Set Environment Variables
+
+Sets environment variables that apply to subsequent commands in the sandbox.
+
+```typescript
+await sandbox.setEnvVars({ NODE_ENV: "production" });
+```
+
+### destroy() — Tear Down the Sandbox
+
+Destroys the sandbox and its contents.
+
+```typescript
+await sandbox.destroy();
+```
+
+## Sessions
+
+A session is a persistent execution context within a sandbox: its working
+directory and environment variables carry across commands and file operations.
+Create one with `createSession()`.
+
+```typescript
+const session = await sandbox.createSession({
+	cwd: "/tmp",
+	env: { GREETING: "hello from a session" },
+});
+
+await session.exec("echo started > log.txt");
+const greeting = await session.exec("echo $GREETING");
+const log = await session.exec("cat /tmp/log.txt");
+
+console.log(session.sessionId);
+console.log(greeting.stdout.trim());
+console.log(log.stdout.trim());
+```
+
+Sessions expose the same `exec`, `execStream`, `writeFile`, `readFile`,
+`deleteFile`, `mkdir`, `listFiles`, `gitCheckout`, and `setEnvVars` methods as
+the sandbox client. Relative file paths resolve against the session's working
+directory.
+
+<Callout type="info">
+	Use a session when you need a series of commands to share the same working
+	directory and environment. Use the sandbox client directly for one-off
+	commands.
+</Callout>
+
+## Next Steps
+
+- [Workers](/features/workers) - Learn about Ploy workers
+- [AI](/features/ai) - Use the built-in AI gateway from your workers

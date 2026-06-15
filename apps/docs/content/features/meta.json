@@ -12,6 +12,7 @@
 		"file-storage",
 		"queues",
 		"workflows",
+		"sandboxes",
 		"cron",
 		"timers",
 		"ai",
