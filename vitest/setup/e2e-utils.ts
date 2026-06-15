@@ -50,6 +50,12 @@ export interface StateBinding {
 	stateId?: string;
 }
 
+export interface CacheBinding {
+	bindingName: string;
+	cacheName: string;
+	cacheId?: string;
+}
+
 export interface FileStorageBinding {
 	bindingName: string;
 	fsName: string;
@@ -143,6 +149,7 @@ export interface TestDatabaseConfig {
 	queueBindings?: QueueBinding[];
 	workflowBindings?: WorkflowBinding[];
 	stateBindings?: StateBinding[];
+	cacheBindings?: CacheBinding[];
 	fileStorageBindings?: FileStorageBinding[];
 	timerBindings?: TimerBinding[];
 	authBinding?: AuthBinding;
@@ -426,6 +433,38 @@ export async function setupTestDatabase(
 		}
 	}
 
+	// Set up cache bindings if configured
+	if (config.cacheBindings && config.cacheBindings.length > 0) {
+		for (const binding of config.cacheBindings) {
+			// Create the cache resource if it doesn't exist (Redis-backed, no
+			// backing database record needed)
+			const cacheId = `${config.organizationId}-${binding.cacheName}`;
+			await db
+				.insert(tables.cache)
+				.values({
+					id: cacheId,
+					name: binding.cacheName,
+					organizationId: config.organizationId,
+				})
+				.onConflictDoNothing();
+
+			// Store cacheId for cleanup
+			binding.cacheId = cacheId;
+
+			// Create the project cache binding
+			const bindingId = `${config.projectId}-${binding.bindingName}`;
+			await db
+				.insert(tables.projectCacheBinding)
+				.values({
+					id: bindingId,
+					projectId: config.projectId,
+					cacheId: cacheId,
+					bindingName: binding.bindingName,
+				})
+				.onConflictDoNothing();
+		}
+	}
+
 	// Set up file storage bindings if configured
 	if (config.fileStorageBindings && config.fileStorageBindings.length > 0) {
 		for (const binding of config.fileStorageBindings) {
@@ -673,6 +712,22 @@ export async function cleanupTestDatabase(
 			}
 		}
 
+		// Clean up cache bindings
+		if (config.cacheBindings && config.cacheBindings.length > 0) {
+			for (const binding of config.cacheBindings) {
+				const bindingId = `${config.projectId}-${binding.bindingName}`;
+				await db
+					.delete(tables.projectCacheBinding)
+					.where(eq(tables.projectCacheBinding.id, bindingId));
+
+				if (binding.cacheId) {
+					await db
+						.delete(tables.cache)
+						.where(eq(tables.cache.id, binding.cacheId));
+				}
+			}
+		}
+
 		// Clean up timer bindings
 		if (config.timerBindings && config.timerBindings.length > 0) {
 			for (const binding of config.timerBindings) {
@@ -890,6 +945,18 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		);
 	}
 
+	if (ployConfig?.cache) {
+		ctx.testConfig.cacheBindings = Object.entries(ployConfig.cache).map(
+			([bindingName, cacheName]) => ({
+				bindingName,
+				cacheName,
+			}),
+		);
+		console.log(
+			`Found cache bindings in ploy.yaml: ${JSON.stringify(ctx.testConfig.cacheBindings)}`,
+		);
+	}
+
 	if (ployConfig?.fs) {
 		ctx.testConfig.fileStorageBindings = Object.entries(ployConfig.fs).map(
 			([bindingName, fsName]) => ({ bindingName, fsName: fsName as string }),
@@ -980,6 +1047,8 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		ctx.testConfig.workflowBindings.length > 0;
 	const hasStateBindings =
 		ctx.testConfig.stateBindings && ctx.testConfig.stateBindings.length > 0;
+	const hasCacheBindings =
+		ctx.testConfig.cacheBindings && ctx.testConfig.cacheBindings.length > 0;
 	const hasFsBindings =
 		ctx.testConfig.fileStorageBindings &&
 		ctx.testConfig.fileStorageBindings.length > 0;
@@ -989,6 +1058,7 @@ export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
 		hasQueueBindings ||
 		hasWorkflowBindings ||
 		hasStateBindings ||
+		hasCacheBindings ||
 		hasFsBindings ||
 		hasTimerBindings
 	) {

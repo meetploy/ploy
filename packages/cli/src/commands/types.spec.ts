@@ -38,6 +38,16 @@ describe("generateEnvType", () => {
 
 		expect(output).toContain("\t\tSANDBOX: SandboxBinding;");
 	});
+
+	it("includes cache bindings when configured", () => {
+		const output = generateEnvType({
+			cache: {
+				CACHE: "default",
+			},
+		});
+
+		expect(output).toContain("\t\tCACHE: CacheBinding;");
+	});
 });
 
 describe("types command", () => {

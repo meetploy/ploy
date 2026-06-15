@@ -193,6 +193,7 @@ export async function typesCommand(options: TypesCommandOptions = {}) {
 		config.agentSDK ||
 		config.db ||
 		config.queue ||
+		config.cache ||
 		config.state ||
 		config.workflow ||
 		config.fs ||

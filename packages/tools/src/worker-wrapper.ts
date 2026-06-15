@@ -1,5 +1,6 @@
 import {
 	AI_RUNTIME_CODE,
+	CACHE_RUNTIME_CODE,
 	DB_RUNTIME_CODE,
 	FS_RUNTIME_CODE,
 	QUEUE_RUNTIME_CODE,
@@ -40,6 +41,7 @@ export const PLOY_ENV_INJECT_SPECIFIER = "__ploy_env_inject__";
 export const PLOY_RUNTIME_MODULES: Record<string, string> = {
 	__ploy_db_runtime__: DB_RUNTIME_CODE,
 	__ploy_queue_runtime__: QUEUE_RUNTIME_CODE,
+	__ploy_cache_runtime__: CACHE_RUNTIME_CODE,
 	__ploy_state_runtime__: STATE_RUNTIME_CODE,
 	__ploy_fs_runtime__: FS_RUNTIME_CODE,
 	__ploy_workflow_runtime__: WORKFLOW_RUNTIME_CODE,
@@ -98,6 +100,15 @@ export function generateWorkerWrapperCode(
 		for (const [bindingName, queueName] of Object.entries(config.queue)) {
 			bindings.push(
 				`  ${bindingName}: initializeQueue("${queueName}", "${mockServiceUrl}"),`,
+			);
+		}
+	}
+
+	if (config.cache) {
+		imports.push('import { initializeCache } from "__ploy_cache_runtime__";');
+		for (const [bindingName, cacheName] of Object.entries(config.cache)) {
+			bindings.push(
+				`  ${bindingName}: initializeCache("${cacheName}", "${mockServiceUrl}"),`,
 			);
 		}
 	}

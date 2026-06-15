@@ -149,3 +149,101 @@ describe("dashboard workflow detail route", () => {
 		]);
 	});
 });
+
+const CACHE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS cache_entries (
+  cache_name TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  PRIMARY KEY (cache_name, key)
+);
+`;
+
+describe("dashboard cache entries route", () => {
+	let db: SqliteDatabase;
+	let app: Hono;
+
+	beforeEach(() => {
+		db = openDatabase(":memory:");
+		db.exec(CACHE_SCHEMA);
+
+		app = new Hono();
+		createDashboardRoutes(
+			app,
+			{
+				emulatorDb: db,
+				getDatabase: () => db,
+				close: () => {},
+			},
+			{
+				cache: {
+					CACHE: "default",
+				},
+			},
+		);
+	});
+
+	afterEach(() => {
+		db.close();
+	});
+
+	function insert(key: string, value: string, expiresAt: number): void {
+		db.prepare(
+			`INSERT INTO cache_entries (cache_name, key, value, expires_at) VALUES (?, ?, ?, ?)`,
+		).run("default", key, value, expiresAt);
+	}
+
+	test("lists live entries, maps expiry, and excludes expired keys", async () => {
+		const now = Math.floor(Date.now() / 1000);
+		insert("alpha", "a", 0); // never expires
+		insert("beta", "b", now + 3600); // future expiry
+		insert("gamma", "g", now - 10); // already expired
+
+		const response = await app.request("/api/cache/CACHE/entries");
+		expect(response.status).toBe(200);
+
+		const body = (await response.json()) as {
+			entries: Array<{ key: string; value: string; expiresAt: number | null }>;
+			hasMore: boolean;
+		};
+
+		expect(body.entries.map((e) => e.key)).toEqual(["alpha", "beta"]);
+		expect(body.entries[0]?.expiresAt).toBeNull();
+		expect(body.entries[1]?.expiresAt).toBe(now + 3600);
+		expect(body.hasMore).toBe(false);
+	});
+
+	test("filters by search and reports 404 for unknown bindings", async () => {
+		const now = Math.floor(Date.now() / 1000);
+		insert("user:1", "a", 0);
+		insert("user:2", "b", now + 60);
+		insert("session:1", "c", 0);
+
+		const filtered = await app.request("/api/cache/CACHE/entries?search=user");
+		const filteredBody = (await filtered.json()) as {
+			entries: Array<{ key: string }>;
+		};
+		expect(filteredBody.entries.map((e) => e.key)).toEqual([
+			"user:1",
+			"user:2",
+		]);
+
+		const missing = await app.request("/api/cache/UNKNOWN/entries");
+		expect(missing.status).toBe(404);
+	});
+
+	test("paginates with limit and hasMore", async () => {
+		for (let i = 0; i < 5; i++) {
+			insert(`k${i}`, `v${i}`, 0);
+		}
+
+		const page = await app.request("/api/cache/CACHE/entries?limit=2&offset=0");
+		const body = (await page.json()) as {
+			entries: Array<{ key: string }>;
+			hasMore: boolean;
+		};
+		expect(body.entries).toHaveLength(2);
+		expect(body.hasMore).toBe(true);
+	});
+});

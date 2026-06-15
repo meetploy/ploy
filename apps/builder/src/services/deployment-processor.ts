@@ -390,6 +390,9 @@ async function performDeployment(
 			ployConfig.cron
 				? `cron(${Object.keys(ployConfig.cron).join(",")})`
 				: null,
+			ployConfig.cache
+				? `cache(${Object.keys(ployConfig.cache).join(",")})`
+				: null,
 			ployConfig.state
 				? `state(${Object.keys(ployConfig.state).join(",")})`
 				: null,
@@ -406,6 +409,7 @@ async function performDeployment(
 			hasWorkflow: !!ployConfig.workflow,
 			hasTimer: !!ployConfig.timer,
 			hasCron: !!ployConfig.cron,
+			hasCache: !!ployConfig.cache,
 			hasState: !!ployConfig.state,
 			hasFs: !!ployConfig.fs,
 			hasAuth: !!ployConfig.auth,
@@ -998,6 +1002,53 @@ async function performDeployment(
 			}
 		}
 
+		// Process cache bindings from ploy.yaml
+		const desiredCacheBindings: DesiredBinding[] = [];
+		if (ployConfig.cache) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating cache bindings: ${Object.entries(ployConfig.cache)
+					.map(([k, v]) => `${k} -> ${v}`)
+					.join(", ")}`,
+			);
+			logger.info("Processing cache bindings from ploy.yaml", {
+				bindings: Object.keys(ployConfig.cache),
+			});
+
+			for (const [bindingName, cacheName] of Object.entries(ployConfig.cache)) {
+				// Find or create the cache resource in the organization
+				let cacheRecord = await db.query.cache.findFirst({
+					where: {
+						organizationId: { eq: project.organizationId },
+						name: { eq: cacheName },
+					},
+				});
+
+				if (!cacheRecord) {
+					const [newCache] = await db
+						.insert(tables.cache)
+						.values({
+							name: cacheName,
+							organizationId: project.organizationId,
+						})
+						.returning();
+
+					cacheRecord = newCache;
+					logger.info("Auto-created cache from ploy.yaml", {
+						cacheId: cacheRecord.id,
+						name: cacheName,
+						organizationId: project.organizationId,
+					});
+				}
+
+				desiredCacheBindings.push({
+					bindingName,
+					targetId: cacheRecord.id,
+				});
+			}
+		}
+
 		await syncBindings(
 			deploymentId,
 			projectId,
@@ -1024,6 +1075,38 @@ async function performDeployment(
 				await db
 					.delete(tables.projectSandboxBinding)
 					.where(eq(tables.projectSandboxBinding.id, bindingId));
+			},
+		);
+
+		await syncBindings(
+			deploymentId,
+			projectId,
+			"cache binding",
+			await db.query.projectCacheBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			desiredCacheBindings,
+			(binding) =>
+				(binding as typeof tables.projectCacheBinding.$inferSelect).cacheId,
+			async (bindingName, targetId) => {
+				await db.insert(tables.projectCacheBinding).values({
+					projectId,
+					cacheId: targetId,
+					bindingName,
+				});
+			},
+			async (bindingId, _bindingName, targetId) => {
+				await db
+					.update(tables.projectCacheBinding)
+					.set({ cacheId: targetId })
+					.where(eq(tables.projectCacheBinding.id, bindingId));
+			},
+			async (bindingId) => {
+				await db
+					.delete(tables.projectCacheBinding)
+					.where(eq(tables.projectCacheBinding.id, bindingId));
 			},
 		);
 

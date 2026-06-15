@@ -7,6 +7,7 @@ import {
 	Boxes,
 	ChevronUp,
 	Clock,
+	Zap,
 	ComputerIcon,
 	CreditCard,
 	Database,
@@ -119,6 +120,11 @@ const PROJECT_NAVIGATION = [
 		icon: Archive,
 	},
 	{
+		href: "cache",
+		label: "Cache",
+		icon: Zap,
+	},
+	{
 		href: "file-storage",
 		label: "File Storage",
 		icon: FolderOpen,
@@ -200,6 +206,11 @@ const ORGANIZATION_NAVIGATION = [
 		href: "state",
 		label: "State",
 		icon: Archive,
+	},
+	{
+		href: "cache",
+		label: "Cache",
+		icon: Zap,
 	},
 	{
 		href: "file-storage",

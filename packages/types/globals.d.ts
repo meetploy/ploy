@@ -36,6 +36,7 @@ declare global {
 	type KVNamespace<Metadata = unknown> =
 		import("@meetploy/types").KVNamespace<Metadata>;
 	type QueueBinding = import("@meetploy/types").QueueBinding;
+	type CacheBinding = import("@meetploy/types").CacheBinding;
 	type StateBinding = import("@meetploy/types").StateBinding;
 	type WorkflowBinding = import("@meetploy/types").WorkflowBinding;
 	type FileStorageBinding = import("@meetploy/types").FileStorageBinding;

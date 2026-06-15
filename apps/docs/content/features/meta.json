@@ -8,6 +8,7 @@
 		"db",
 		"auth",
 		"state",
+		"cache",
 		"file-storage",
 		"queues",
 		"workflows",
