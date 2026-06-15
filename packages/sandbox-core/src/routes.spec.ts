@@ -16,6 +16,7 @@ const stubManager = {
 			externalId: scope.externalId,
 			status: "running",
 		}),
+	activeIds: (ids: string[]) => ids,
 } as unknown as SandboxManager;
 
 const app = new Hono();
@@ -31,6 +32,7 @@ const scope = {
 afterEach(() => {
 	delete process.env.NODE_ENV;
 	delete process.env.PLOY_AI_TOKEN_SECRET;
+	delete process.env.SANDBOX_AUTH_TOKEN;
 });
 
 describe("sandbox HTTP routing", () => {
@@ -97,5 +99,55 @@ describe("sandbox HTTP routing", () => {
 			body: JSON.stringify({ scope }),
 		});
 		expect(res.status).toBe(200);
+	});
+
+	test("production accepts the static auth token and trusts the body scope", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const res = await app.request("/v1/sandboxes/demo/launch", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer a-long-static-shared-secret",
+			},
+			body: JSON.stringify({ scope }),
+		});
+		expect(res.status).toBe(200);
+	});
+
+	test("production rejects a wrong static auth token", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.PLOY_AI_TOKEN_SECRET = "test-secret";
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const res = await app.request("/v1/sandboxes/demo/launch", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer wrong-secret",
+			},
+			body: JSON.stringify({ scope }),
+		});
+		expect(res.status).toBe(401);
+	});
+
+	test("/active requires auth in production", async () => {
+		process.env.NODE_ENV = "production";
+		process.env.SANDBOX_AUTH_TOKEN = "a-long-static-shared-secret";
+		const unauth = await app.request("/v1/sandboxes/active", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ ids: ["x"] }),
+		});
+		expect(unauth.status).toBe(401);
+
+		const ok = await app.request("/v1/sandboxes/active", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer a-long-static-shared-secret",
+			},
+			body: JSON.stringify({ ids: ["x"] }),
+		});
+		expect(ok.status).toBe(200);
 	});
 });

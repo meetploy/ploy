@@ -12,6 +12,16 @@ export function getSandboxServiceBaseUrl(
 }
 
 /**
+ * Long static shared secret the API presents to the sandbox control plane
+ * (Authorization: Bearer). The control plane trusts the API's scope when this
+ * matches, which is what lets the port stay reachable without an IP firewall.
+ */
+export function getSandboxAuthToken(): string | undefined {
+	const token = process.env.SANDBOX_AUTH_TOKEN;
+	return token && token.trim().length > 0 ? token.trim() : undefined;
+}
+
+/**
  * POST to the sandbox control plane (apps/sandbox) for a given sandbox action,
  * e.g. "launch", "stop", "destroy", "env".
  */
@@ -44,7 +54,12 @@ export async function fetchActiveSandboxIds(
 	}
 	try {
 		const url = `${getSandboxServiceBaseUrl()}/v1/sandboxes/active`;
-		const response = await httpClient(url, { method: "POST", body: { ids } });
+		const token = getSandboxAuthToken();
+		const response = await httpClient(url, {
+			method: "POST",
+			body: { ids },
+			headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+		});
 		if (!response.ok) {
 			return new Set();
 		}

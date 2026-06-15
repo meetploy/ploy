@@ -36,16 +36,17 @@ curl -s -X POST localhost:4006/v1/sandboxes/demo/exec   -H 'content-type: applic
 
 ## Environment
 
-| Var                          | Default               | Purpose                                                                                |
-| ---------------------------- | --------------------- | -------------------------------------------------------------------------------------- |
-| `PORT`                       | `4006`                | HTTP port                                                                              |
-| `SANDBOX_NETWORK_ISOLATION`  | `true` (dev: `false`) | Route egress through the filtering proxy; deny local/private IPs                       |
-| `SANDBOX_DEFAULT_IMAGE`      | `ploy-sandbox:latest` | Image used when a launch doesn't specify one; auto-built from the default Dockerfile   |
-| `SANDBOX_DEFAULT_DOCKERFILE` | (repo Dockerfile)     | Override the default image's Dockerfile path (requires `SANDBOX_BUILD_CONTEXT`)        |
-| `SANDBOX_AI_URL`             | —                     | Network-reachable Ploy AI proxy base; injected as `PLOY_AI_URL` / `ANTHROPIC_BASE_URL` |
-| `SANDBOX_SLEEP_AFTER_S`      | `600`                 | Idle sleep hint (stored on the sandbox)                                                |
-| `SANDBOX_AI_TOKEN_TTL_MS`    | `86400000`            | TTL for the injected AI token                                                          |
-| `SANDBOX_EGRESS_ALLOW`       | —                     | Extra `host:port` allowlist for the egress proxy                                       |
+| Var                          | Default               | Purpose                                                                                                                                                                    |
+| ---------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                       | `4006`                | HTTP port                                                                                                                                                                  |
+| `SANDBOX_AUTH_TOKEN`         | —                     | Long shared secret callers present as `Authorization: Bearer`; gates the control plane so the port can stay open without an IP firewall (set the same value on `apps/api`) |
+| `SANDBOX_NETWORK_ISOLATION`  | `true` (dev: `false`) | Route egress through the filtering proxy; deny local/private IPs                                                                                                           |
+| `SANDBOX_DEFAULT_IMAGE`      | `ploy-sandbox:latest` | Image used when a launch doesn't specify one; auto-built from the default Dockerfile                                                                                       |
+| `SANDBOX_DEFAULT_DOCKERFILE` | (repo Dockerfile)     | Override the default image's Dockerfile path (requires `SANDBOX_BUILD_CONTEXT`)                                                                                            |
+| `SANDBOX_AI_URL`             | —                     | Network-reachable Ploy AI proxy base; injected as `PLOY_AI_URL` / `ANTHROPIC_BASE_URL`                                                                                     |
+| `SANDBOX_SLEEP_AFTER_S`      | `600`                 | Idle sleep hint (stored on the sandbox)                                                                                                                                    |
+| `SANDBOX_AI_TOKEN_TTL_MS`    | `86400000`            | TTL for the injected AI token                                                                                                                                              |
+| `SANDBOX_EGRESS_ALLOW`       | —                     | Extra `host:port` allowlist for the egress proxy                                                                                                                           |
 
 ## Production
 
@@ -53,3 +54,10 @@ Keep `SANDBOX_NETWORK_ISOLATION` on (default): sandboxes run on an internal
 Docker network whose only egress is the filtering proxy (`egress-proxy.cjs`),
 which denies private/loopback/link-local/metadata addresses and allowlists the
 AI endpoint. Point `apps/api` at this service via `SANDBOX_URL`.
+
+Set `SANDBOX_AUTH_TOKEN` to a long random secret (the same value on `apps/api`):
+the control plane rejects any request that doesn't present it as
+`Authorization: Bearer <token>`, so the port can be reachable from the API
+without firewalling it to a fixed egress IP. Worker-originated calls (via the
+handler) authenticate with a signed scope token instead, so the token only needs
+to be shared with `apps/api`.
