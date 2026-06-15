@@ -12,6 +12,7 @@ export interface PloyConfig {
 		{ name: string; maxAttempts?: number; visibilityTimeoutSeconds?: number }
 	>;
 	state?: Record<string, string>;
+	cache?: Record<string, string>;
 	fs?: Record<string, string>;
 	workflow?: Record<string, { name: string; className: string }>;
 	cron?: Record<string, string>;
@@ -189,6 +190,39 @@ export async function fetchStateEntries(
 	}
 	return await request<StateEntriesResult>(
 		`/api/state/${bindingName}/entries?${params.toString()}`,
+	);
+}
+
+// Cache APIs
+export interface CacheEntry {
+	key: string;
+	value: string;
+	/** Unix seconds when the entry expires, or null if it never expires. */
+	expiresAt: number | null;
+}
+
+export interface CacheEntriesResult {
+	entries: CacheEntry[];
+	hasMore: boolean;
+	limit: number;
+	offset: number;
+}
+
+export async function fetchCacheEntries(
+	bindingName: string,
+	limit: number = 20,
+	offset: number = 0,
+	search: string = "",
+): Promise<CacheEntriesResult> {
+	const params = new URLSearchParams({
+		limit: String(limit),
+		offset: String(offset),
+	});
+	if (search) {
+		params.set("search", search);
+	}
+	return await request<CacheEntriesResult>(
+		`/api/cache/${bindingName}/entries?${params.toString()}`,
 	);
 }
 
