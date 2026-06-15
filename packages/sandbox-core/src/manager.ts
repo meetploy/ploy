@@ -10,7 +10,6 @@ import {
 	SANDBOX_WORKDIR,
 	shellQuote,
 	spawnDockerExec,
-	startContainer,
 	stopContainer,
 	writeFileInContainer,
 } from "./docker.js";
@@ -204,18 +203,16 @@ export class SandboxManager {
 		const existing = await this.store.find(scope);
 		const image = launch?.image ?? existing?.image ?? this.defaultImage;
 
-		// Fast paths: a live or resumable container already exists.
+		// Fast path: a live container already exists.
 		if (existing && existing.status !== "destroyed" && existing.containerId) {
 			const state = await containerState(existing.containerId);
 			if (state === "running") {
 				await this.store.touch(existing.id);
 				return existing;
 			}
-			if (state === "exited") {
-				await startContainer(existing.containerId);
-				return await this.store.update(existing.id, { status: "running" });
-			}
-			// "missing" → fall through and recreate against the existing volume.
+			// "exited" (suspended/stopped) or "missing" → recreate against the
+			// existing volume below so the env is rebuilt fresh (egress proxy URL,
+			// AI token); `docker start` would resume with the stale launch env.
 		}
 
 		const prep = await this.prepareLaunch(scope, launch);
@@ -474,11 +471,20 @@ export class SandboxManager {
 		// sweeper won't suspend the sandbox mid-run and the UI shows it active.
 		this.beginOp(record.id);
 		let settled = false;
+		// Honor the hard timeout: kill the command after timeoutMs. The kill fires
+		// 'close', which closes the stream and decrements in-flight via finish().
+		const timeout =
+			options?.timeoutMs && options.timeoutMs > 0
+				? setTimeout(() => child.kill("SIGKILL"), options.timeoutMs)
+				: undefined;
 		const finish = () => {
 			if (settled) {
 				return;
 			}
 			settled = true;
+			if (timeout) {
+				clearTimeout(timeout);
+			}
 			this.endOp(record.id);
 			void this.store.touch(record.id);
 		};
@@ -589,12 +595,15 @@ export class SandboxManager {
 		const session = this.getSession(scope, sessionId);
 		const flag = options?.recursive === false ? "" : "-p ";
 		const containerId = record.containerId;
-		await this.withInFlight(record.id, () =>
+		const result = await this.withInFlight(record.id, () =>
 			execInContainer(
 				containerId,
 				`mkdir ${flag}${shellQuote(this.resolvePath(session, path))}`,
 			),
 		);
+		if (result.exitCode !== 0) {
+			throw new Error(`mkdir failed: ${result.stderr}`);
+		}
 		await this.store.touch(record.id);
 	}
 
