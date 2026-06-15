@@ -213,6 +213,7 @@ services:
       - DB_URL=${DB_URL:-http://db:80}
       - PRIMARY_HANDLER_URL=${PRIMARY_HANDLER_URL:-localhost:8080}
       - BROKER_URL=${BROKER_URL:-http://broker:80}
+      - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
       - DB_STORAGE_DIR=${DB_STORAGE_DIR:-/data/db-storage}
       - REGION=${REGION:-us-central1}
       - DB_PRIMARY_REGION=${DB_PRIMARY_REGION:-us-central1}
