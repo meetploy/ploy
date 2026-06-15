@@ -9,7 +9,7 @@ import {
 } from "@meetploy/sandbox-core";
 
 import { manager } from "./manager.js";
-import { ensureSandboxNetwork, isolationEnabled } from "./network.js";
+import { ensureEgressProxy, isolationEnabled } from "./network.js";
 
 const app = new Hono();
 
@@ -34,11 +34,12 @@ void dockerAvailable().then(async (available) => {
 		);
 		return;
 	}
-	// Pre-warm the internal network + egress proxy so the first launch is fast
-	// and misconfiguration surfaces at startup.
+	// Pre-warm the shared egress proxy so the first launch is fast and
+	// misconfiguration surfaces at startup. Per-project networks are created on
+	// demand at launch.
 	try {
-		const net = await ensureSandboxNetwork();
-		logger.info("Sandbox network isolation ready", net);
+		await ensureEgressProxy();
+		logger.info("Sandbox egress proxy ready");
 	} catch (error) {
 		logger.error("Failed to initialize sandbox network isolation", {
 			error: error instanceof Error ? error.message : String(error),

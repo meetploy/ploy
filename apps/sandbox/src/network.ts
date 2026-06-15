@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { logger } from "@meetploy/logger";
 import {
+	connectNetwork,
 	containerState,
 	createInternalNetwork,
 	getContainerIpOnNetwork,
@@ -11,7 +12,12 @@ import {
 	startContainer,
 } from "@meetploy/sandbox-core";
 
-const SANDBOX_NETWORK = process.env.SANDBOX_NETWORK ?? "ploy-sandbox";
+import type { SandboxScope } from "@meetploy/shared";
+
+// One internal network per project: sandboxes of different projects can't reach
+// each other, and the shared egress proxy joins each project's network.
+const SANDBOX_NETWORK_PREFIX =
+	process.env.SANDBOX_NETWORK ?? "ploy-sandbox-net";
 const PROXY_NAME = process.env.SANDBOX_EGRESS_NAME ?? "ploy-sandbox-egress";
 const PROXY_IMAGE = process.env.SANDBOX_EGRESS_IMAGE ?? "node:22-bookworm-slim";
 const PROXY_PORT = Number(process.env.SANDBOX_EGRESS_PORT ?? 8080);
@@ -38,8 +44,6 @@ function ensureProxyScript(): void {
 	copyFileSync(BUNDLED_SCRIPT_PATH, PROXY_SCRIPT_PATH);
 }
 
-let cachedProxyUrl: string | null = null;
-
 /**
  * Network isolation is on by default: sandboxes reach the public internet but
  * not local/private addresses. Set SANDBOX_NETWORK_ISOLATION=false to disable
@@ -49,6 +53,32 @@ export function isolationEnabled(): boolean {
 	return (process.env.SANDBOX_NETWORK_ISOLATION ?? "true") !== "false";
 }
 
+/** Per-project internal network name (docker-safe). */
+function networkName(scope: SandboxScope): string {
+	const safe = scope.projectId.replace(/[^a-zA-Z0-9_.-]/g, "-");
+	return `${SANDBOX_NETWORK_PREFIX}-${safe}`;
+}
+
+/** Ensure the singleton egress proxy is running (on the bridge, for internet). */
+export async function ensureEgressProxy(): Promise<void> {
+	const state = await containerState(PROXY_NAME);
+	if (state === "missing") {
+		ensureProxyScript();
+		await runEgressProxy({
+			name: PROXY_NAME,
+			image: PROXY_IMAGE,
+			network: "bridge",
+			scriptHostPath: PROXY_SCRIPT_PATH,
+			port: PROXY_PORT,
+			allow: process.env.SANDBOX_EGRESS_ALLOW,
+			aiUrl: process.env.SANDBOX_AI_URL,
+		});
+		logger.info("Started sandbox egress proxy");
+	} else if (state === "exited") {
+		await startContainer(PROXY_NAME);
+	}
+}
+
 export interface SandboxNetwork {
 	network: string;
 	/** HTTP(S)_PROXY value the sandbox must use for all egress. */
@@ -56,40 +86,25 @@ export interface SandboxNetwork {
 }
 
 /**
- * Ensure the internal sandbox network and its filtering egress proxy exist and
- * are running. Returns the network name and the proxy URL to inject.
+ * Ensure the per-project internal network and the shared filtering egress proxy
+ * exist and are connected. Returns the network name and the proxy URL to inject.
  */
-export async function ensureSandboxNetwork(): Promise<SandboxNetwork> {
-	await createInternalNetwork(SANDBOX_NETWORK);
+export async function ensureSandboxNetwork(
+	scope: SandboxScope,
+): Promise<SandboxNetwork> {
+	await ensureEgressProxy();
 
-	const state = await containerState(PROXY_NAME);
-	if (state === "missing") {
-		ensureProxyScript();
-		await runEgressProxy({
-			name: PROXY_NAME,
-			image: PROXY_IMAGE,
-			network: SANDBOX_NETWORK,
-			scriptHostPath: PROXY_SCRIPT_PATH,
-			port: PROXY_PORT,
-			allow: process.env.SANDBOX_EGRESS_ALLOW,
-			aiUrl: process.env.SANDBOX_AI_URL,
-		});
-		cachedProxyUrl = null;
-		logger.info("Started sandbox egress proxy", { network: SANDBOX_NETWORK });
-	} else if (state === "exited") {
-		await startContainer(PROXY_NAME);
-		cachedProxyUrl = null;
+	const network = networkName(scope);
+	await createInternalNetwork(network);
+	// Join the proxy to this project's network (idempotent) so sandboxes on it
+	// can reach the proxy — their only route out.
+	await connectNetwork(network, PROXY_NAME);
+
+	const ip = await getContainerIpOnNetwork(PROXY_NAME, network);
+	if (!ip) {
+		throw new Error(`Could not determine egress proxy IP on ${network}`);
 	}
-
-	if (!cachedProxyUrl) {
-		const ip = await getContainerIpOnNetwork(PROXY_NAME, SANDBOX_NETWORK);
-		if (!ip) {
-			throw new Error("Could not determine egress proxy IP");
-		}
-		cachedProxyUrl = `http://${ip}:${String(PROXY_PORT)}`;
-	}
-
-	return { network: SANDBOX_NETWORK, proxyUrl: cachedProxyUrl };
+	return { network, proxyUrl: `http://${ip}:${String(PROXY_PORT)}` };
 }
 
 /** Proxy environment injected into every sandbox container when isolated. */

@@ -203,16 +203,12 @@ export async function createInternalNetwork(name: string): Promise<void> {
 	if (await networkExists(name)) {
 		return;
 	}
-	// internal = no gateway to the outside world; enable_icc=false blocks
-	// sandbox-to-sandbox traffic on the same network.
-	const result = await runDocker([
-		"network",
-		"create",
-		"--internal",
-		"--opt",
-		"com.docker.network.bridge.enable_icc=false",
-		name,
-	]);
+	// internal = no gateway to the outside world (the only egress is the proxy).
+	// We do NOT disable ICC: the egress proxy lives on this network too, and
+	// enable_icc=false would block the sandbox->proxy hop (so all egress would
+	// fail). Cross-tenant isolation comes from using a separate network per
+	// project, not from ICC.
+	const result = await runDocker(["network", "create", "--internal", name]);
 	if (result.exitCode !== 0 && !(await networkExists(name))) {
 		throw new Error(`docker network create failed: ${result.stderr}`);
 	}

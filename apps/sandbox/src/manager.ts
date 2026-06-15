@@ -170,7 +170,9 @@ async function prepareLaunch(
 	scope: SandboxScope,
 	launch: SandboxLaunchOptions | undefined,
 ): Promise<LaunchPreparation> {
-	const isolation = isolationEnabled() ? await ensureSandboxNetwork() : null;
+	const isolation = isolationEnabled()
+		? await ensureSandboxNetwork(scope)
+		: null;
 	const env = await buildContainerEnv(scope, launch, isolation);
 	return { env, network: isolation?.network, harden: isolation !== null };
 }
