@@ -35,8 +35,35 @@ export default {
 			});
 		}
 
-		return new Response("Cache Test Worker - Available endpoints: /set, /get", {
-			headers: { "Content-Type": "text/plain" },
+		const readme = `# Cache Example
+
+A Redis-backed cache binding with optional TTL. Copy and paste:
+
+## Set a value
+
+\`\`\`sh
+curl -X POST ${url.origin}/set \\
+  -H 'content-type: application/json' \\
+  -d '{"key":"greeting","value":"hello"}'
+\`\`\`
+
+## Set a value that expires after 60s
+
+\`\`\`sh
+curl -X POST ${url.origin}/set \\
+  -H 'content-type: application/json' \\
+  -d '{"key":"session","value":"abc","ttl":60}'
+\`\`\`
+
+## Get a value
+
+\`\`\`sh
+curl ${url.origin}/get?key=greeting
+\`\`\`
+`;
+
+		return new Response(readme, {
+			headers: { "Content-Type": "text/markdown; charset=utf-8" },
 		});
 	},
 } satisfies Ploy;

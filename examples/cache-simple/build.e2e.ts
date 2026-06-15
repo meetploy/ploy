@@ -69,7 +69,7 @@ describe("cache-simple build", () => {
 
 		expect(response.status).toBe(200);
 		const text = await response.text();
-		expect(text).toContain("Cache Test Worker");
+		expect(text).toContain("Cache Example");
 	}, 120000);
 
 	test("sets and gets a cache value", async () => {

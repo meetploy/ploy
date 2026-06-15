@@ -103,7 +103,7 @@ describe("cache-simple emulator", () => {
 		expect(response.status).toBe(200);
 
 		const text = await response.text();
-		expect(text).toContain("Cache Test Worker");
+		expect(text).toContain("Cache Example");
 		expect(text).toContain("/set");
 		expect(text).toContain("/get");
 	});
