@@ -202,7 +202,10 @@ services:
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
       - SANDBOX_AI_URL=${SANDBOX_AI_URL:-http://internal:80/ai}
-      - SANDBOX_DEFAULT_IMAGE=${SANDBOX_DEFAULT_IMAGE:-ploy-sandbox-runtime:latest}
+      # Pulled from the registry — local compose has no build step for the
+      # runtime image, and the in-container Dockerfile-build fallback can't fire
+      # (no repo in /app), so a bare tag would resolve to docker.io and 404.
+      - SANDBOX_DEFAULT_IMAGE=${SANDBOX_DEFAULT_IMAGE:-ghcr.io/meetploy/ploy-sandbox-runtime:latest}
 
   # Handler Service
   handler:

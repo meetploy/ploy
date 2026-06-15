@@ -45,8 +45,15 @@ export function createSandboxRoutes(manager: SandboxManager): Hono {
 	// Given candidate sandbox ids, return the subset with a command in flight.
 	// Used by the management API to show a true active/idle state.
 	routes.post("/active", async (c) => {
-		const body = await c.req.json<{ ids?: string[] }>();
-		const ids = Array.isArray(body.ids) ? body.ids : [];
+		let ids: string[] = [];
+		try {
+			const body = await c.req.json<{ ids?: string[] }>();
+			if (Array.isArray(body.ids)) {
+				ids = body.ids;
+			}
+		} catch {
+			// Empty/malformed body → treat as no candidates (never 500 a read).
+		}
 		return Response.json({ active: manager.activeIds(ids) });
 	});
 
