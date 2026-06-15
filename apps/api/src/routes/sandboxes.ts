@@ -8,6 +8,7 @@ import {
 } from "@/lib/sandbox-service-client.js";
 
 import { db, ProjectStatus } from "@meetploy/db";
+import { createSandboxToken } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -77,7 +78,20 @@ async function relaySandboxAction(
 	externalId: string,
 	body: Record<string, unknown>,
 ): Promise<unknown> {
-	const response = await postToSandboxService(externalId, action, body);
+	// Sign the scope this API already authorized so the control plane trusts it
+	// (same mechanism as the worker binding token).
+	const scope = body.scope as
+		| { organizationId?: string; projectId?: string; deploymentId?: string }
+		| undefined;
+	const token =
+		scope?.organizationId && scope.projectId
+			? await createSandboxToken(
+					scope.organizationId,
+					scope.projectId,
+					scope.deploymentId,
+				)
+			: undefined;
+	const response = await postToSandboxService(externalId, action, body, token);
 	const text = await response.text();
 	if (!response.ok) {
 		throw new HTTPException(502, {

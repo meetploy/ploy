@@ -9,7 +9,7 @@ import {
 	loadModulesFromFiles,
 	MIME_TYPES,
 } from "@/load.js";
-import { createToken } from "@/token.js";
+import { createSandboxToken, createToken } from "@/token.js";
 
 import {
 	DB_RUNTIME_CODE_PRODUCTION,
@@ -1583,7 +1583,7 @@ function generateWrapperCode(config: WrapperConfig): string {
 			envInjections.push(
 				`env.${b.bindingName} = initializeSandbox(${JSON.stringify(
 					b.bindingName,
-				)}, "http://sandbox/", ${scopeLiteral});`,
+				)}, "http://sandbox/", ${scopeLiteral}, env.PLOY_SANDBOX_TOKEN);`,
 			);
 		}
 	}
@@ -2390,6 +2390,17 @@ export default {
 							? {
 									PLOY_AI_URL: "http://ai/v1",
 									PLOY_AI_TOKEN: await createToken(projectId, deploymentId),
+								}
+							: {}),
+						// Signed scope token the sandbox binding sends so the control
+						// plane can trust the scope (org/project) instead of the body.
+						...(hasSandboxBindings
+							? {
+									PLOY_SANDBOX_TOKEN: await createSandboxToken(
+										deployment.organizationId,
+										projectId,
+										deploymentId,
+									),
 								}
 							: {}),
 						// Environment variables are injected under env.vars

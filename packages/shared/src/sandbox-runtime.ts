@@ -11,10 +11,14 @@ function __ploySandboxEndpoint(serviceUrl, id, action) {
 	return base + "v1/sandboxes/" + encodeURIComponent(id) + "/" + action;
 }
 
-async function __ploySandboxCall(serviceUrl, id, action, body, scope) {
+async function __ploySandboxCall(serviceUrl, id, action, body, scope, token) {
+	const headers = { "Content-Type": "application/json" };
+	if (token) {
+		headers["Authorization"] = "Bearer " + token;
+	}
 	const response = await fetch(__ploySandboxEndpoint(serviceUrl, id, action), {
 		method: "POST",
-		headers: { "Content-Type": "application/json" },
+		headers: headers,
 		body: JSON.stringify({ scope: scope, ...body }),
 	});
 	if (!response.ok) {
@@ -26,48 +30,48 @@ async function __ploySandboxCall(serviceUrl, id, action, body, scope) {
 	return response;
 }
 
-function __ploySandboxMethods(serviceUrl, id, scope, sessionId) {
+function __ploySandboxMethods(serviceUrl, id, scope, token, sessionId) {
 	const withSession = (body) => (sessionId ? { ...body, sessionId: sessionId } : body);
 	return {
 		async exec(command, options) {
-			const r = await __ploySandboxCall(serviceUrl, id, "exec", withSession({ command: command, options: options }), scope);
+			const r = await __ploySandboxCall(serviceUrl, id, "exec", withSession({ command: command, options: options }), scope, token);
 			return await r.json();
 		},
 		async execStream(command, options) {
-			const r = await __ploySandboxCall(serviceUrl, id, "exec-stream", withSession({ command: command, options: options }), scope);
+			const r = await __ploySandboxCall(serviceUrl, id, "exec-stream", withSession({ command: command, options: options }), scope, token);
 			if (!r.body) {
 				throw new Error("Sandbox exec-stream response body was empty");
 			}
 			return r.body;
 		},
 		async writeFile(path, content) {
-			await __ploySandboxCall(serviceUrl, id, "files/write", withSession({ path: path, content: content }), scope);
+			await __ploySandboxCall(serviceUrl, id, "files/write", withSession({ path: path, content: content }), scope, token);
 		},
 		async readFile(path) {
-			const r = await __ploySandboxCall(serviceUrl, id, "files/read", withSession({ path: path }), scope);
+			const r = await __ploySandboxCall(serviceUrl, id, "files/read", withSession({ path: path }), scope, token);
 			return await r.json();
 		},
 		async deleteFile(path) {
-			await __ploySandboxCall(serviceUrl, id, "files/delete", withSession({ path: path }), scope);
+			await __ploySandboxCall(serviceUrl, id, "files/delete", withSession({ path: path }), scope, token);
 		},
 		async mkdir(path, options) {
-			await __ploySandboxCall(serviceUrl, id, "files/mkdir", withSession({ path: path, recursive: options && options.recursive }), scope);
+			await __ploySandboxCall(serviceUrl, id, "files/mkdir", withSession({ path: path, recursive: options && options.recursive }), scope, token);
 		},
 		async listFiles(path) {
-			const r = await __ploySandboxCall(serviceUrl, id, "files/list", withSession({ path: path }), scope);
+			const r = await __ploySandboxCall(serviceUrl, id, "files/list", withSession({ path: path }), scope, token);
 			const data = await r.json();
 			return data.entries;
 		},
 		async gitCheckout(repoUrl, options) {
-			await __ploySandboxCall(serviceUrl, id, "git-checkout", withSession({ repoUrl: repoUrl, options: options }), scope);
+			await __ploySandboxCall(serviceUrl, id, "git-checkout", withSession({ repoUrl: repoUrl, options: options }), scope, token);
 		},
 		async setEnvVars(vars) {
-			await __ploySandboxCall(serviceUrl, id, "env", withSession({ vars: vars }), scope);
+			await __ploySandboxCall(serviceUrl, id, "env", withSession({ vars: vars }), scope, token);
 		},
 	};
 }
 
-export function initializeSandbox(bindingName, serviceUrl, scopeBase) {
+export function initializeSandbox(bindingName, serviceUrl, scopeBase, token) {
 	return {
 		get(id) {
 			const scope = {
@@ -79,17 +83,17 @@ export function initializeSandbox(bindingName, serviceUrl, scopeBase) {
 			};
 			return {
 				id: id,
-				...__ploySandboxMethods(serviceUrl, id, scope),
+				...__ploySandboxMethods(serviceUrl, id, scope, token),
 				async createSession(options) {
-					const r = await __ploySandboxCall(serviceUrl, id, "sessions", { options: options }, scope);
+					const r = await __ploySandboxCall(serviceUrl, id, "sessions", { options: options }, scope, token);
 					const data = await r.json();
 					return {
 						sessionId: data.sessionId,
-						...__ploySandboxMethods(serviceUrl, id, scope, data.sessionId),
+						...__ploySandboxMethods(serviceUrl, id, scope, token, data.sessionId),
 					};
 				},
 				async destroy() {
-					await __ploySandboxCall(serviceUrl, id, "destroy", {}, scope);
+					await __ploySandboxCall(serviceUrl, id, "destroy", {}, scope, token);
 				},
 			};
 		},

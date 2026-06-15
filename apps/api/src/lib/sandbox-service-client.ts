@@ -19,11 +19,16 @@ export async function postToSandboxService(
 	externalId: string,
 	action: string,
 	body: Record<string, unknown>,
+	token?: string,
 ): Promise<Response> {
 	const url = `${getSandboxServiceBaseUrl()}/v1/sandboxes/${encodeURIComponent(
 		externalId,
 	)}/${action}`;
-	return await httpClient(url, { method: "POST", body });
+	return await httpClient(url, {
+		method: "POST",
+		body,
+		headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+	});
 }
 
 /**
