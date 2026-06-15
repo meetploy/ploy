@@ -19,7 +19,7 @@ interface CacheSetRequest {
 	organizationId: string;
 	key: string;
 	value: string;
-	ttl: number;
+	ttl?: number | null;
 }
 
 interface CacheDeleteRequest {
@@ -84,7 +84,11 @@ cacheRoutes.post("/set", async (c) => {
 			req.cacheName,
 			req.key,
 		);
-		await redis.setex(redisKey, req.ttl, req.value);
+		if (req.ttl && req.ttl > 0) {
+			await redis.setex(redisKey, req.ttl, req.value);
+		} else {
+			await redis.set(redisKey, req.value);
+		}
 		return c.json({ success: true });
 	} catch (error) {
 		logger.error("Cache set failed", {
