@@ -6756,6 +6756,7 @@ export interface paths {
                                 image: string;
                                 createdAt: string;
                                 lastActiveAt: string;
+                                active: boolean;
                             }[];
                         };
                     };

@@ -77,8 +77,10 @@ export interface SandboxListItem {
 	containerId: string | null;
 	/** Number of active in-memory sessions for this sandbox. */
 	sessionCount: number;
-	/** ISO timestamp of the last command/file op (active-vs-idle signal). */
+	/** ISO timestamp of the last command/file op. */
 	lastActiveAt: string;
+	/** True iff a container command is in flight right now (not a guess). */
+	active: boolean;
 }
 
 /** Container env + network settings produced per launch (AI, isolation, …). */
@@ -127,6 +129,10 @@ export class SandboxManager {
 	// In-memory per-sandbox runtime env (setEnvVars) + sessions.
 	private readonly runtimeEnv = new Map<string, Record<string, string>>();
 	private readonly sessions = new Map<string, SessionState>();
+	// Count of container operations (exec/stream/file ops) currently in flight,
+	// keyed by sandbox id. A sandbox is "active" iff this is > 0 — a precise
+	// command-in-flight signal, not a recency guess. Also gates idle-suspend.
+	private readonly inFlight = new Map<string, number>();
 
 	constructor(options: SandboxManagerOptions) {
 		this.store = options.store;
@@ -282,6 +288,7 @@ export class SandboxManager {
 			containerId: record.containerId,
 			sessionCount: this.countSessions(record.externalId),
 			lastActiveAt: record.lastActiveAt.toISOString(),
+			active: this.isBusy(record.id),
 		}));
 	}
 
@@ -293,6 +300,41 @@ export class SandboxManager {
 			}
 		}
 		return count;
+	}
+
+	// --- In-flight operation tracking (active = command in flight). ---
+
+	private beginOp(id: string): void {
+		this.inFlight.set(id, (this.inFlight.get(id) ?? 0) + 1);
+	}
+
+	private endOp(id: string): void {
+		const next = (this.inFlight.get(id) ?? 0) - 1;
+		if (next > 0) {
+			this.inFlight.set(id, next);
+		} else {
+			this.inFlight.delete(id);
+		}
+	}
+
+	/** True while at least one container operation is running for this sandbox. */
+	isBusy(id: string): boolean {
+		return (this.inFlight.get(id) ?? 0) > 0;
+	}
+
+	/** Subset of the given sandbox ids that currently have a command in flight. */
+	activeIds(candidateIds: string[]): string[] {
+		return candidateIds.filter((id) => this.isBusy(id));
+	}
+
+	/** Run a container operation, counting it as in-flight for the duration. */
+	private async withInFlight<T>(id: string, fn: () => Promise<T>): Promise<T> {
+		this.beginOp(id);
+		try {
+			return await fn();
+		} finally {
+			this.endOp(id);
+		}
 	}
 
 	// --- Sessions: persistent { cwd, env } applied across exec/file calls. ---
@@ -364,12 +406,15 @@ export class SandboxManager {
 		}
 		const session = this.getSession(scope, sessionId);
 		const sink = this.execSink(record.externalId, command);
-		const result = await execInContainer(record.containerId, command, {
-			cwd: this.resolveCwd(session, options?.cwd),
-			env: this.resolveEnv(record.id, session, options?.env),
-			onOutput: sink ? (chunk) => sink(chunk) : undefined,
-			timeoutMs: options?.timeoutMs,
-		});
+		const containerId = record.containerId;
+		const result = await this.withInFlight(record.id, () =>
+			execInContainer(containerId, command, {
+				cwd: this.resolveCwd(session, options?.cwd),
+				env: this.resolveEnv(record.id, session, options?.env),
+				onOutput: sink ? (chunk) => sink(chunk) : undefined,
+				timeoutMs: options?.timeoutMs,
+			}),
+		);
 		await this.store.touch(record.id);
 		return {
 			stdout: result.stdout,
@@ -398,6 +443,19 @@ export class SandboxManager {
 		await this.store.touch(record.id);
 		const sink = this.execSink(record.externalId, command);
 
+		// The command stays in flight for the whole stream lifetime, so the idle
+		// sweeper won't suspend the sandbox mid-run and the UI shows it active.
+		this.beginOp(record.id);
+		let settled = false;
+		const finish = () => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			this.endOp(record.id);
+			void this.store.touch(record.id);
+		};
+
 		return new ReadableStream<Uint8Array>({
 			start(controller) {
 				child.stdout.on("data", (chunk: Buffer) => {
@@ -408,11 +466,18 @@ export class SandboxManager {
 					sink?.(chunk.toString());
 					controller.enqueue(new Uint8Array(chunk));
 				});
-				child.on("close", () => controller.close());
-				child.on("error", (err) => controller.error(err));
+				child.on("close", () => {
+					finish();
+					controller.close();
+				});
+				child.on("error", (err) => {
+					finish();
+					controller.error(err);
+				});
 			},
 			cancel() {
 				child.kill();
+				finish();
 			},
 		});
 	}
@@ -429,10 +494,13 @@ export class SandboxManager {
 			throw new Error("Sandbox container not available");
 		}
 		const session = this.getSession(scope, sessionId);
-		await writeFileInContainer(
-			record.containerId,
-			this.resolvePath(session, path),
-			content,
+		const containerId = record.containerId;
+		await this.withInFlight(record.id, () =>
+			writeFileInContainer(
+				containerId,
+				this.resolvePath(session, path),
+				content,
+			),
 		);
 		await this.store.touch(record.id);
 	}
@@ -447,9 +515,12 @@ export class SandboxManager {
 			throw new Error("Sandbox container not available");
 		}
 		const session = this.getSession(scope, sessionId);
-		const result = await execInContainer(
-			record.containerId,
-			`cat ${shellQuote(this.resolvePath(session, path))}`,
+		const containerId = record.containerId;
+		const result = await this.withInFlight(record.id, () =>
+			execInContainer(
+				containerId,
+				`cat ${shellQuote(this.resolvePath(session, path))}`,
+			),
 		);
 		if (result.exitCode !== 0) {
 			throw new Error(`readFile failed: ${result.stderr}`);
@@ -467,9 +538,12 @@ export class SandboxManager {
 			throw new Error("Sandbox container not available");
 		}
 		const session = this.getSession(scope, sessionId);
-		await execInContainer(
-			record.containerId,
-			`rm -rf ${shellQuote(this.resolvePath(session, path))}`,
+		const containerId = record.containerId;
+		await this.withInFlight(record.id, () =>
+			execInContainer(
+				containerId,
+				`rm -rf ${shellQuote(this.resolvePath(session, path))}`,
+			),
 		);
 	}
 
@@ -485,9 +559,12 @@ export class SandboxManager {
 		}
 		const session = this.getSession(scope, sessionId);
 		const flag = options?.recursive === false ? "" : "-p ";
-		await execInContainer(
-			record.containerId,
-			`mkdir ${flag}${shellQuote(this.resolvePath(session, path))}`,
+		const containerId = record.containerId;
+		await this.withInFlight(record.id, () =>
+			execInContainer(
+				containerId,
+				`mkdir ${flag}${shellQuote(this.resolvePath(session, path))}`,
+			),
 		);
 	}
 
@@ -502,9 +579,12 @@ export class SandboxManager {
 		}
 		const session = this.getSession(scope, sessionId);
 		const resolved = this.resolvePath(session, path);
+		const containerId = record.containerId;
 		// One entry per line: "<type>\t<name>\t<size>"
 		const script = `cd ${shellQuote(resolved)} && for f in * .[!.]*; do [ -e "$f" ] || continue; if [ -d "$f" ]; then printf 'directory\\t%s\\t0\\n' "$f"; else printf 'file\\t%s\\t%s\\n' "$f" "$(wc -c < "$f")"; fi; done`;
-		const result = await execInContainer(record.containerId, script);
+		const result = await this.withInFlight(record.id, () =>
+			execInContainer(containerId, script),
+		);
 		if (result.exitCode !== 0) {
 			throw new Error(`listFiles failed: ${result.stderr}`);
 		}
@@ -547,11 +627,14 @@ export class SandboxManager {
 		}
 		const command = parts.join(" ");
 		const sink = this.execSink(record.externalId, command);
-		const result = await execInContainer(record.containerId, command, {
-			cwd: this.resolveCwd(session),
-			env: this.resolveEnv(record.id, session),
-			onOutput: sink ? (chunk) => sink(chunk) : undefined,
-		});
+		const containerId = record.containerId;
+		const result = await this.withInFlight(record.id, () =>
+			execInContainer(containerId, command, {
+				cwd: this.resolveCwd(session),
+				env: this.resolveEnv(record.id, session),
+				onOutput: sink ? (chunk) => sink(chunk) : undefined,
+			}),
+		);
 		if (result.exitCode !== 0) {
 			throw new Error(`gitCheckout failed: ${result.stderr}`);
 		}
@@ -623,6 +706,11 @@ export class SandboxManager {
 		const idle = await this.store.listIdle();
 		let suspended = 0;
 		for (const record of idle) {
+			// Never suspend a sandbox with a command in flight, even if its
+			// lastActiveAt looks stale (e.g. a long streamed run).
+			if (this.isBusy(record.id)) {
+				continue;
+			}
 			try {
 				if (record.containerId) {
 					await stopContainer(record.containerId);

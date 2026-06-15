@@ -149,6 +149,31 @@ describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
 		expect(running?.status).toBe(SandboxStatus.RUNNING);
 	}, 60000);
 
+	test("does not suspend a sandbox while a command is in flight", async () => {
+		// Resume the sandbox and start a long command without awaiting it.
+		await exec(scope, "echo ready");
+		const inflight = exec(scope, "sleep 3");
+		await new Promise((resolve) => setTimeout(resolve, 500));
+
+		const backdate = () =>
+			db
+				.update(tables.sandbox)
+				.set({ sleepAfterS: 1, lastActiveAt: new Date(Date.now() - 60_000) })
+				.where(eq(tables.sandbox.projectId, projectId));
+
+		// Even though it looks idle by lastActiveAt, the in-flight command must
+		// keep it running.
+		await backdate();
+		expect(await suspendIdle()).toBe(0);
+		expect((await info(scope))?.status).toBe(SandboxStatus.RUNNING);
+
+		// Once the command finishes it becomes suspendable again.
+		await inflight;
+		await backdate();
+		expect(await suspendIdle()).toBeGreaterThanOrEqual(1);
+		expect((await info(scope))?.status).toBe(SandboxStatus.SLEEPING);
+	}, 60000);
+
 	test("destroys the sandbox", async () => {
 		await destroy(scope);
 		const after = await info(scope);

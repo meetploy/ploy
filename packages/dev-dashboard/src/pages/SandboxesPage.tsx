@@ -8,10 +8,7 @@ import {
 	PageHeader,
 	TruncatedId,
 } from "@/components/shared";
-import {
-	isSandboxActive,
-	SandboxStatusBadge,
-} from "@/components/status-badges";
+import { SandboxStatusBadge } from "@/components/status-badges";
 import { fetchSandboxes, type SandboxItem } from "@/lib/api";
 
 import {
@@ -36,14 +33,9 @@ function SandboxMetrics({
 	isLoading: boolean;
 }) {
 	const total = sandboxes?.length ?? 0;
-	const active =
-		sandboxes?.filter((s) => isSandboxActive(s.status, s.lastActiveAt))
-			.length ?? 0;
+	const active = sandboxes?.filter((s) => s.active).length ?? 0;
 	const idle =
-		sandboxes?.filter(
-			(s) =>
-				s.status === "running" && !isSandboxActive(s.status, s.lastActiveAt),
-		).length ?? 0;
+		sandboxes?.filter((s) => s.status === "running" && !s.active).length ?? 0;
 	const sleeping =
 		sandboxes?.filter((s) => s.status === "sleeping").length ?? 0;
 	const sessions = sandboxes?.reduce((sum, s) => sum + s.sessionCount, 0) ?? 0;
@@ -128,7 +120,7 @@ function SandboxesTable({
 									<TableCell>
 										<SandboxStatusBadge
 											status={sandbox.status}
-											lastActiveAt={sandbox.lastActiveAt}
+											active={sandbox.active}
 										/>
 									</TableCell>
 									<TableCell className="font-mono text-xs">

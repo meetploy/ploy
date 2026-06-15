@@ -25,3 +25,27 @@ export async function postToSandboxService(
 	)}/${action}`;
 	return await httpClient(url, { method: "POST", body });
 }
+
+/**
+ * Ask the control plane which of the given sandbox ids have a command in flight
+ * right now. Best-effort: returns an empty set if the service is unreachable so
+ * listing still works (everything just shows as idle).
+ */
+export async function fetchActiveSandboxIds(
+	ids: string[],
+): Promise<Set<string>> {
+	if (ids.length === 0) {
+		return new Set();
+	}
+	try {
+		const url = `${getSandboxServiceBaseUrl()}/v1/sandboxes/active`;
+		const response = await httpClient(url, { method: "POST", body: { ids } });
+		if (!response.ok) {
+			return new Set();
+		}
+		const data = (await response.json()) as { active?: string[] };
+		return new Set(data.active ?? []);
+	} catch {
+		return new Set();
+	}
+}

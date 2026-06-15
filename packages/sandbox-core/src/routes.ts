@@ -42,6 +42,14 @@ function hasScope(scope: unknown): scope is SandboxScope {
 export function createSandboxRoutes(manager: SandboxManager): Hono {
 	const routes = new Hono();
 
+	// Given candidate sandbox ids, return the subset with a command in flight.
+	// Used by the management API to show a true active/idle state.
+	routes.post("/active", async (c) => {
+		const body = await c.req.json<{ ids?: string[] }>();
+		const ids = Array.isArray(body.ids) ? body.ids : [];
+		return Response.json({ active: manager.activeIds(ids) });
+	});
+
 	routes.post("/:externalId/launch", async (c) => {
 		const body = await c.req.json<{
 			scope: SandboxScope;

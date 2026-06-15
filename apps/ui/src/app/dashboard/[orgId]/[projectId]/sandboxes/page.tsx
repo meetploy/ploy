@@ -10,6 +10,7 @@ interface Sandbox {
 	image: string;
 	createdAt: string;
 	lastActiveAt: string;
+	active: boolean;
 }
 
 export default async function SandboxesPage({

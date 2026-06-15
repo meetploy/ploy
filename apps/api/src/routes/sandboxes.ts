@@ -2,7 +2,10 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 
-import { postToSandboxService } from "@/lib/sandbox-service-client.js";
+import {
+	fetchActiveSandboxIds,
+	postToSandboxService,
+} from "@/lib/sandbox-service-client.js";
 
 import { db, ProjectStatus } from "@meetploy/db";
 
@@ -19,6 +22,8 @@ const sandboxSchema = z.object({
 	image: z.string(),
 	createdAt: z.string(),
 	lastActiveAt: z.string(),
+	// True iff a command is in flight right now (from the control plane).
+	active: z.boolean(),
 });
 
 // Verify the user can access the project and return its org.
@@ -121,6 +126,10 @@ sandboxRoutes.openapi(listSandboxesRoute, async (c) => {
 		where: { projectId: id },
 	});
 
+	// Merge in the live command-in-flight state from the control plane so the
+	// UI can show a true active/idle distinction (best-effort: idle if down).
+	const activeIds = await fetchActiveSandboxIds(sandboxes.map((s) => s.id));
+
 	return c.json(
 		{
 			sandboxes: sandboxes.map((s) => ({
@@ -130,6 +139,7 @@ sandboxRoutes.openapi(listSandboxesRoute, async (c) => {
 				image: s.image,
 				createdAt: s.createdAt.toISOString(),
 				lastActiveAt: s.lastActiveAt.toISOString(),
+				active: activeIds.has(s.id),
 			})),
 		},
 		200,

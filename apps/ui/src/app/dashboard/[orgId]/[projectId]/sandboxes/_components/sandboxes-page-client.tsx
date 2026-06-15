@@ -13,7 +13,7 @@ import {
 	Time,
 } from "@meetploy/storybook";
 
-import { isSandboxActive, SandboxStatusBadge } from "./sandbox-status-badge";
+import { SandboxStatusBadge } from "./sandbox-status-badge";
 
 interface Sandbox {
 	id: string;
@@ -22,6 +22,7 @@ interface Sandbox {
 	image: string;
 	createdAt: string;
 	lastActiveAt: string;
+	active: boolean;
 }
 
 interface SandboxesPageClientProps {
@@ -43,11 +44,9 @@ export function SandboxesPageClient({
 	);
 
 	const sandboxes = data?.sandboxes ?? initialSandboxes;
-	const active = sandboxes.filter((s) =>
-		isSandboxActive(s.status, s.lastActiveAt),
-	).length;
+	const active = sandboxes.filter((s) => s.active).length;
 	const idle = sandboxes.filter(
-		(s) => s.status === "running" && !isSandboxActive(s.status, s.lastActiveAt),
+		(s) => s.status === "running" && !s.active,
 	).length;
 	const sleeping = sandboxes.filter((s) => s.status === "sleeping").length;
 
@@ -90,7 +89,7 @@ export function SandboxesPageClient({
 									<TableCell>
 										<SandboxStatusBadge
 											status={sandbox.status}
-											lastActiveAt={sandbox.lastActiveAt}
+											active={sandbox.active}
 										/>
 									</TableCell>
 									<TableCell className="font-mono text-xs">
