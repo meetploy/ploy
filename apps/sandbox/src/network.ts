@@ -1,3 +1,5 @@
+import { copyFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { logger } from "@meetploy/logger";
@@ -14,14 +16,27 @@ const PROXY_NAME = process.env.SANDBOX_EGRESS_NAME ?? "ploy-sandbox-egress";
 const PROXY_IMAGE = process.env.SANDBOX_EGRESS_IMAGE ?? "node:22-bookworm-slim";
 const PROXY_PORT = Number(process.env.SANDBOX_EGRESS_PORT ?? 8080);
 
-// The proxy script lives next to this module (copied into dist on build) and is
-// bind-mounted into the proxy container. When this service itself runs in a
-// container but drives the *host* Docker daemon (mounted socket), bind-mount
-// sources resolve on the host, not in this container — so SANDBOX_EGRESS_SCRIPT
-// must point at a path valid on the host (a shared mount holding this script).
+// The proxy script ships next to this module (copied into dist on build) and is
+// bind-mounted into the proxy container. When this service runs in a container
+// but drives the *host* Docker daemon (mounted socket), bind-mount sources
+// resolve on the host, not in this container — so set SANDBOX_EGRESS_SCRIPT to a
+// path on a directory shared with the host (mounted at the same path on both
+// sides); we copy the bundled script there at startup so no manual step is
+// needed.
+const BUNDLED_SCRIPT_PATH = fileURLToPath(
+	new URL("./egress-proxy.cjs", import.meta.url),
+);
 const PROXY_SCRIPT_PATH =
-	process.env.SANDBOX_EGRESS_SCRIPT ??
-	fileURLToPath(new URL("./egress-proxy.cjs", import.meta.url));
+	process.env.SANDBOX_EGRESS_SCRIPT ?? BUNDLED_SCRIPT_PATH;
+
+/** Make the bundled proxy script available at the host-shared script path. */
+function ensureProxyScript(): void {
+	if (PROXY_SCRIPT_PATH === BUNDLED_SCRIPT_PATH) {
+		return;
+	}
+	mkdirSync(dirname(PROXY_SCRIPT_PATH), { recursive: true });
+	copyFileSync(BUNDLED_SCRIPT_PATH, PROXY_SCRIPT_PATH);
+}
 
 let cachedProxyUrl: string | null = null;
 
@@ -49,6 +64,7 @@ export async function ensureSandboxNetwork(): Promise<SandboxNetwork> {
 
 	const state = await containerState(PROXY_NAME);
 	if (state === "missing") {
+		ensureProxyScript();
 		await runEgressProxy({
 			name: PROXY_NAME,
 			image: PROXY_IMAGE,

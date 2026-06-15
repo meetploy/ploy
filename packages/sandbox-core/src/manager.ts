@@ -133,6 +133,9 @@ export class SandboxManager {
 	// keyed by sandbox id. A sandbox is "active" iff this is > 0 — a precise
 	// command-in-flight signal, not a recency guess. Also gates idle-suspend.
 	private readonly inFlight = new Map<string, number>();
+	// Per-scope serialization of ensureRunning so concurrent first-uses of the
+	// same sandbox don't both create/launch it.
+	private readonly ensureLocks = new Map<string, Promise<SandboxRecord>>();
 
 	constructor(options: SandboxManagerOptions) {
 		this.store = options.store;
@@ -169,8 +172,32 @@ export class SandboxManager {
 
 	/**
 	 * Resolve a sandbox by scope, launching or resuming the container as needed.
+	 * Serialized per scope so two concurrent first-uses of the same id don't both
+	 * race the create (which would 500 on the unique index) or both run a
+	 * container with the same name.
 	 */
 	async ensureRunning(
+		scope: SandboxScope,
+		launch?: SandboxLaunchOptions,
+	): Promise<SandboxRecord> {
+		const key = `${scope.projectId}:${scope.externalId}`;
+		let prior = this.ensureLocks.get(key);
+		while (prior) {
+			await prior.catch(() => undefined);
+			prior = this.ensureLocks.get(key);
+		}
+		const run = this.doEnsureRunning(scope, launch);
+		this.ensureLocks.set(key, run);
+		try {
+			return await run;
+		} finally {
+			if (this.ensureLocks.get(key) === run) {
+				this.ensureLocks.delete(key);
+			}
+		}
+	}
+
+	private async doEnsureRunning(
 		scope: SandboxScope,
 		launch?: SandboxLaunchOptions,
 	): Promise<SandboxRecord> {
@@ -525,6 +552,7 @@ export class SandboxManager {
 		if (result.exitCode !== 0) {
 			throw new Error(`readFile failed: ${result.stderr}`);
 		}
+		await this.store.touch(record.id);
 		return { content: result.stdout };
 	}
 
@@ -545,6 +573,7 @@ export class SandboxManager {
 				`rm -rf ${shellQuote(this.resolvePath(session, path))}`,
 			),
 		);
+		await this.store.touch(record.id);
 	}
 
 	async mkdir(
@@ -566,6 +595,7 @@ export class SandboxManager {
 				`mkdir ${flag}${shellQuote(this.resolvePath(session, path))}`,
 			),
 		);
+		await this.store.touch(record.id);
 	}
 
 	async listFiles(
@@ -588,6 +618,7 @@ export class SandboxManager {
 		if (result.exitCode !== 0) {
 			throw new Error(`listFiles failed: ${result.stderr}`);
 		}
+		await this.store.touch(record.id);
 		return result.stdout
 			.split("\n")
 			.filter((line) => line.trim().length > 0)

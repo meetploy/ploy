@@ -140,14 +140,27 @@ async function buildContainerEnv(
 
 	const aiUrl = launch?.aiUrl ?? process.env.SANDBOX_AI_URL;
 	if (aiUrl) {
-		const aiToken =
-			launch?.aiToken ??
-			(await createAIToken(
-				scope.projectId,
-				scope.deploymentId,
-				AI_TOKEN_TTL_MS,
-			));
-		Object.assign(env, buildAiEnv(aiUrl, aiToken));
+		// Only auto-mint AI creds for projects that opted into AI (same gate as the
+		// AI binding) — otherwise a sandbox could reach the gateway for a project
+		// that intentionally omitted `ai: true`. An explicit launch token (from the
+		// authenticated management API) is trusted as-is.
+		let aiToken = launch?.aiToken;
+		if (!aiToken) {
+			const project = await db.query.project.findFirst({
+				where: { id: { eq: scope.projectId } },
+				columns: { ai: true },
+			});
+			if (project?.ai) {
+				aiToken = await createAIToken(
+					scope.projectId,
+					scope.deploymentId,
+					AI_TOKEN_TTL_MS,
+				);
+			}
+		}
+		if (aiToken) {
+			Object.assign(env, buildAiEnv(aiUrl, aiToken));
+		}
 	}
 
 	return env;

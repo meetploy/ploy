@@ -195,6 +195,9 @@ services:
       - ploy-network
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      # Shared with the host daemon at the same path on both sides so the egress
+      # proxy's bind-mount of the proxy script resolves (service copies it here).
+      - /opt/ploy-sandbox:/opt/ploy-sandbox
     environment:
       - CI=${CI}
       - NODE_ENV=production
@@ -202,6 +205,7 @@ services:
       - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
       - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
       - SANDBOX_AI_URL=${SANDBOX_AI_URL:-http://internal:80/ai}
+      - SANDBOX_EGRESS_SCRIPT=${SANDBOX_EGRESS_SCRIPT:-/opt/ploy-sandbox/egress-proxy.cjs}
       # Pulled from the registry — local compose has no build step for the
       # runtime image, and the in-container Dockerfile-build fallback can't fire
       # (no repo in /app), so a bare tag would resolve to docker.io and 404.
