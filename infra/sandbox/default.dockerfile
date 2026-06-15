@@ -14,6 +14,10 @@
 # Node 24: required by soulforge's dependency engine constraints.
 FROM node:24-bookworm-slim
 
+# Stamped by the publish workflow (ghcr.io/meetploy/ploy-sandbox-runtime).
+ARG APP_VERSION
+ENV PLOY_SANDBOX_RUNTIME_VERSION=$APP_VERSION
+
 # git is required for sandbox.gitCheckout(); ca-certificates for HTTPS clones.
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends git ca-certificates \

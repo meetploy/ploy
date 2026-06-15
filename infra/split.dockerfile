@@ -137,6 +137,15 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=broker
 COPY . .
 RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=broker
 
+# Builder for Sandbox Control Plane
+FROM base-builder AS sandbox-builder
+COPY .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --parents packages/**/package.json .
+COPY --parents apps/**/package.json .
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=sandbox... install --frozen-lockfile
+COPY . .
+RUN --mount=type=cache,target=/app/.turbo pnpm turbo run build --filter=sandbox
+
 FROM debian:12-slim AS runtime
 
 # Install base runtime dependencies
@@ -357,3 +366,31 @@ COPY --from=base-builder /app/.tool-versions ./
 ENV NODE_ENV=production
 ENV LITESTREAM_BINARY=litestream
 CMD ["node", "--no-warnings", "--enable-source-maps", "dist/index.js"]
+
+# Sandbox Control Plane preparation stage
+FROM sandbox-builder AS sandbox-prep
+WORKDIR /app
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm --filter=sandbox --prod deploy --legacy /app/sandbox-dist
+
+# Sandbox Control Plane runtime stage
+FROM runtime AS sandbox
+# The sandbox shells out to the docker CLI against the host's mounted
+# /var/run/docker.sock, so it needs the docker *client* binary (not the daemon).
+# Install only the static docker client and drop the download tool afterwards.
+RUN apt-get update && apt-get install -y --no-install-recommends wget ca-certificates && \
+    ARCH=$(uname -m) && \
+    wget -q https://download.docker.com/linux/static/stable/${ARCH}/docker-27.5.1.tgz -O /tmp/docker.tgz && \
+    tar -xzf /tmp/docker.tgz -C /tmp docker/docker && \
+    mv /tmp/docker/docker /usr/local/bin/docker && \
+    rm -rf /tmp/docker /tmp/docker.tgz && \
+    apt-get remove -y wget && \
+    apt-get autoremove -y && \
+    rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=sandbox-prep /app/sandbox-dist ./
+COPY --from=base-builder /app/.tool-versions ./
+EXPOSE 80
+ENV PORT=80
+ENV NODE_ENV=production
+ENV TELEMETRY_ACTIVE=true
+CMD ["node", "--no-warnings", "--enable-source-maps", "dist/serve.js"]

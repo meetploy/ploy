@@ -15,10 +15,13 @@ const PROXY_IMAGE = process.env.SANDBOX_EGRESS_IMAGE ?? "node:22-bookworm-slim";
 const PROXY_PORT = Number(process.env.SANDBOX_EGRESS_PORT ?? 8080);
 
 // The proxy script lives next to this module (copied into dist on build) and is
-// bind-mounted into the proxy container.
-const PROXY_SCRIPT_PATH = fileURLToPath(
-	new URL("./egress-proxy.cjs", import.meta.url),
-);
+// bind-mounted into the proxy container. When this service itself runs in a
+// container but drives the *host* Docker daemon (mounted socket), bind-mount
+// sources resolve on the host, not in this container — so SANDBOX_EGRESS_SCRIPT
+// must point at a path valid on the host (a shared mount holding this script).
+const PROXY_SCRIPT_PATH =
+	process.env.SANDBOX_EGRESS_SCRIPT ??
+	fileURLToPath(new URL("./egress-proxy.cjs", import.meta.url));
 
 let cachedProxyUrl: string | null = null;
 

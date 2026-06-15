@@ -47,6 +47,8 @@ services:
       - POSTHOG_HOST=${POSTHOG_HOST}
       - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
       - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
+      - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
 
   # UI Service
   ui:
@@ -144,6 +146,46 @@ services:
       - REDIS_PORT=${REDIS_PORT:-6379}
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
       - DB_URL=${DB_URL:-http://db:80}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
+
+  # Sandbox Control Plane
+  # Launches Docker containers via the host daemon (mounted socket), so it is
+  # NOT isolated from the host — run it only where that is acceptable.
+  sandbox:
+    image: ghcr.io/polarlightsllc/ploy-sandbox:latest
+    container_name: ploy-sandbox
+    restart: unless-stopped
+    ports:
+      - "${SANDBOX_PORT:-4006}:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://localhost:80/",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - ploy-network
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - CI=${CI}
+      - NODE_ENV=production
+      - PORT=80
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
+      # AI gateway injected into sandboxes; points at the internal AI proxy.
+      - SANDBOX_AI_URL=${SANDBOX_AI_URL:-http://internal:80/ai}
+      - SANDBOX_DEFAULT_IMAGE=${SANDBOX_DEFAULT_IMAGE:-ghcr.io/polarlightsllc/ploy-sandbox-runtime:latest}
 
   # Handler Service
   handler:
