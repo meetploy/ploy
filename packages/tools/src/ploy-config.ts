@@ -964,6 +964,7 @@ export function hasBindings(config: PloyConfig): boolean {
 		config.env ??
 		config.db ??
 		config.queue ??
+		config.cache ??
 		config.state ??
 		config.fs ??
 		config.workflow ??
