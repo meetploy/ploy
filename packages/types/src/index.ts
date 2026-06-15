@@ -83,6 +83,18 @@ export type {
 	FileStorageListOptions,
 } from "./fs.js";
 
+// Sandbox types
+export type {
+	SandboxBinding,
+	SandboxClient,
+	SandboxSession,
+	SandboxSessionOptions,
+	SandboxExecResult,
+	SandboxExecOptions,
+	SandboxFileEntry,
+	SandboxGitCheckoutOptions,
+} from "./sandbox.js";
+
 // Scheduled/Cron types
 export type { ScheduledEvent, ScheduledHandler } from "./scheduled.js";
 

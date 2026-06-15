@@ -5,7 +5,9 @@
 	"type": "module",
 	"scripts": {
 		"build": "vite build",
-		"dev": "vite"
+		"dev": "vite",
+		"format": "eslint --fix . && prettier --write .",
+		"lint": "eslint . && prettier --check ."
 	},
 	"dependencies": {
 		"@meetploy/storybook": "workspace:*",

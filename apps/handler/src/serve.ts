@@ -9,10 +9,11 @@ import {
 	loadModulesFromFiles,
 	MIME_TYPES,
 } from "@/load.js";
-import { createToken } from "@/token.js";
+import { createSandboxToken, createToken } from "@/token.js";
 
 import {
 	DB_RUNTIME_CODE_PRODUCTION,
+	SANDBOX_RUNTIME_CODE,
 	SERVICE_UNAVAILABLE_RUNTIME_CODE,
 } from "@meetploy/shared";
 
@@ -23,6 +24,7 @@ import type {
 	QueueBinding,
 	CacheBinding,
 	ResolvedDeployment,
+	SandboxBinding,
 	StateBinding,
 	WorkflowBinding,
 } from "@/api.js";
@@ -1460,6 +1462,7 @@ interface WrapperConfig {
 	fsBindings: FsBinding[];
 	workflowBindings: WorkflowBinding[];
 	timerBindings: TimerBinding[];
+	sandboxBindings: SandboxBinding[];
 	authBinding?: {
 		databaseId: string;
 		jwtSecret: string;
@@ -1617,6 +1620,26 @@ function generateWrapperCode(config: WrapperConfig): string {
 		envInjections.push(
 			"env.AI = initializeAI(env.PLOY_AI_URL, env.PLOY_AI_TOKEN);",
 		);
+	}
+
+	// Sandbox namespace bindings: env.<binding>.get(id) returns a client that
+	// calls http://sandbox/ via globalOutbound, carrying the scope below.
+	if (config.sandboxBindings.length > 0) {
+		imports.push(
+			'import { initializeSandbox } from "./__ploy_runtime/sandbox-runtime.js";',
+		);
+		const scopeLiteral = JSON.stringify({
+			organizationId: config.organizationId,
+			projectId: config.projectId,
+			deploymentId: config.deploymentId,
+		});
+		for (const b of config.sandboxBindings) {
+			envInjections.push(
+				`env.${b.bindingName} = initializeSandbox(${JSON.stringify(
+					b.bindingName,
+				)}, "http://sandbox/", ${scopeLiteral}, env.PLOY_SANDBOX_TOKEN);`,
+			);
+		}
 	}
 
 	// Determine which module has queue/workflow handlers
@@ -2040,6 +2063,7 @@ export default {
 			const fsBindings = deployment.fsBindings ?? [];
 			const workflowBindings = deployment.workflowBindings ?? [];
 			const timerBindings = deployment.timerBindings ?? [];
+			const sandboxBindings = deployment.sandboxBindings ?? [];
 			const hasDBBindings = databaseBindings.length > 0;
 			const hasQueueBindings = queueBindings.length > 0;
 			const hasCacheBindings = cacheBindings.length > 0;
@@ -2047,6 +2071,7 @@ export default {
 			const hasFsBindings = fsBindings.length > 0;
 			const hasWorkflowBindings = workflowBindings.length > 0;
 			const hasTimerBindings = timerBindings.length > 0;
+			const hasSandboxBindings = sandboxBindings.length > 0;
 			const hasAI = ai === true;
 			const _hasAnyBindings =
 				hasDBBindings ||
@@ -2055,7 +2080,8 @@ export default {
 				hasStateBindings ||
 				hasFsBindings ||
 				hasWorkflowBindings ||
-				hasTimerBindings;
+				hasTimerBindings ||
+				hasSandboxBindings;
 
 			// Forward to primary region if deployment uses databases and we're not in primary region
 			if (hasDBBindings && currentRegion !== dbPrimaryRegion) {
@@ -2281,13 +2307,14 @@ export default {
 					hasFsBindings ||
 					hasWorkflowBindings ||
 					hasTimerBindings ||
+					hasSandboxBindings ||
 					hasAI ||
 					hasAuthBinding ||
 					hasEnvVars;
 
 				// eslint-disable-next-line no-console
 				console.log(
-					`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, ai=${String(hasAI)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
+					`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, sandbox=${String(hasSandboxBindings)}, ai=${String(hasAI)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
 				);
 
 				// Always inject worker-console and context-runtime for every worker,
@@ -2351,6 +2378,11 @@ export default {
 							js: AI_RUNTIME_CODE,
 						};
 					}
+					if (hasSandboxBindings) {
+						modules["__ploy_runtime/sandbox-runtime.js"] = {
+							js: SANDBOX_RUNTIME_CODE,
+						};
+					}
 					if (hasAuthBinding) {
 						modules["__ploy_runtime/auth-runtime.js"] = {
 							js: AUTH_RUNTIME_CODE,
@@ -2388,6 +2420,7 @@ export default {
 					fsBindings,
 					workflowBindings,
 					timerBindings,
+					sandboxBindings,
 					authBinding: deployment.authBinding,
 					handlersKey,
 					assetsBinding: dynamicBuildManifest?.assets?.binding,
@@ -2421,6 +2454,17 @@ export default {
 							? {
 									PLOY_AI_URL: "http://ai/v1",
 									PLOY_AI_TOKEN: await createToken(projectId, deploymentId),
+								}
+							: {}),
+						// Signed scope token the sandbox binding sends so the control
+						// plane can trust the scope (org/project) instead of the body.
+						...(hasSandboxBindings
+							? {
+									PLOY_SANDBOX_TOKEN: await createSandboxToken(
+										deployment.organizationId,
+										projectId,
+										deploymentId,
+									),
 								}
 							: {}),
 						// Environment variables are injected under env.vars

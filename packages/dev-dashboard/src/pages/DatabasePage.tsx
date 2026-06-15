@@ -10,6 +10,14 @@ import {
 import { useCallback, useState } from "react";
 import { useParams } from "react-router-dom";
 
+import { TableSchemaSidebar } from "@/components/table-schema-sidebar";
+import {
+	executeQuery,
+	fetchTableData,
+	fetchTables,
+	type QueryResult,
+} from "@/lib/api";
+
 import {
 	Button,
 	Card,
@@ -29,13 +37,6 @@ import {
 	TabsList,
 	TabsTrigger,
 } from "@meetploy/storybook";
-import { TableSchemaSidebar } from "@/components/table-schema-sidebar";
-import {
-	executeQuery,
-	fetchTableData,
-	fetchTables,
-	type QueryResult,
-} from "@/lib/api";
 
 function formatCellValue(value: unknown): string {
 	if (value === null) {
@@ -81,7 +82,9 @@ export function DatabasePage() {
 	});
 
 	const handleExecute = () => {
-		if (!query.trim()) return;
+		if (!query.trim()) {
+			return;
+		}
 		executeMutation.mutate(query);
 	};
 

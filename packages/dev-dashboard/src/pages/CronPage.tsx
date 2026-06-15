@@ -3,6 +3,20 @@ import { CheckCircle2, Clock, Play, XCircle } from "lucide-react";
 import { useParams } from "react-router-dom";
 
 import {
+	EmptyState,
+	LoadingState,
+	MetricCard,
+	PageHeader,
+	TruncatedId,
+} from "@/components/shared";
+import { ExecutionStatusBadge } from "@/components/status-badges";
+import {
+	fetchCronExecutions,
+	triggerCron,
+	type CronExecution,
+} from "@/lib/api";
+
+import {
 	Button,
 	Card,
 	CardContent,
@@ -17,19 +31,6 @@ import {
 	TableRow,
 	Time,
 } from "@meetploy/storybook";
-import {
-	EmptyState,
-	LoadingState,
-	MetricCard,
-	PageHeader,
-	TruncatedId,
-} from "@/components/shared";
-import { ExecutionStatusBadge } from "@/components/status-badges";
-import {
-	fetchCronExecutions,
-	triggerCron,
-	type CronExecution,
-} from "@/lib/api";
 
 function CronMetricsCards({
 	executions,
@@ -40,7 +41,8 @@ function CronMetricsCards({
 	cronExpression: string | undefined;
 	isLoading: boolean;
 }) {
-	const completed = executions?.filter((e) => e.status === "COMPLETED").length ?? 0;
+	const completed =
+		executions?.filter((e) => e.status === "COMPLETED").length ?? 0;
 	const failed = executions?.filter((e) => e.status === "FAILED").length ?? 0;
 
 	return (
@@ -112,7 +114,9 @@ function CronExecutionsTable({
 										<Time timestamp={exec.triggeredAt} />
 									</TableCell>
 									<TableCell>
-										{exec.durationMs != null ? `${exec.durationMs}ms` : "-"}
+										{exec.durationMs !== undefined && exec.durationMs !== null
+											? `${exec.durationMs}ms`
+											: "-"}
 									</TableCell>
 									<TableCell className="max-w-[200px] truncate text-xs text-red-500">
 										{exec.error ?? "-"}

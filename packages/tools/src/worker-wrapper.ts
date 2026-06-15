@@ -4,6 +4,7 @@ import {
 	DB_RUNTIME_CODE,
 	FS_RUNTIME_CODE,
 	QUEUE_RUNTIME_CODE,
+	SANDBOX_RUNTIME_CODE,
 	STATE_RUNTIME_CODE,
 	TIMER_RUNTIME_CODE,
 	WORKFLOW_RUNTIME_CODE,
@@ -46,6 +47,7 @@ export const PLOY_RUNTIME_MODULES: Record<string, string> = {
 	__ploy_workflow_runtime__: WORKFLOW_RUNTIME_CODE,
 	__ploy_timer_runtime__: TIMER_RUNTIME_CODE,
 	__ploy_ai_runtime__: AI_RUNTIME_CODE,
+	__ploy_sandbox_runtime__: SANDBOX_RUNTIME_CODE,
 };
 
 /**
@@ -159,6 +161,20 @@ export function generateWorkerWrapperCode(
 		);
 		bindings.push(`  PLOY_AI_URL: ${JSON.stringify(envVars.PLOY_AI_URL)},`);
 		bindings.push(`  PLOY_AI_TOKEN: ${JSON.stringify(envVars.PLOY_AI_TOKEN)},`);
+	}
+
+	if (config.sandbox) {
+		// env.<binding> is a namespace handle; env.<binding>.get(id) returns a
+		// client that fetches the mock server's Docker-backed sandbox endpoint.
+		imports.push(
+			'import { initializeSandbox } from "__ploy_sandbox_runtime__";',
+		);
+		const serviceUrl = JSON.stringify(`${mockServiceUrl}/sandbox/`);
+		for (const bindingName of Object.keys(config.sandbox)) {
+			bindings.push(
+				`  ${bindingName}: initializeSandbox(${JSON.stringify(bindingName)}, ${serviceUrl}, { organizationId: "dev", projectId: "dev" }),`,
+			);
+		}
 	}
 
 	// Build workflow retries lookup map

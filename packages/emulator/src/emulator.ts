@@ -169,6 +169,10 @@ export class EmulatorServer {
 					workerUrl,
 					port: dashboardPort,
 					dashboardEnabled: true,
+					sandboxAi: {
+						url: this.resolvedEnvVars.PLOY_AI_URL,
+						token: this.resolvedEnvVars.PLOY_AI_TOKEN,
+					},
 				});
 				logger.debug(
 					`Mock server started on port ${String(this.mockServer.port)}`,

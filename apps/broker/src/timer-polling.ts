@@ -4,8 +4,7 @@ import { db, TimerEntryStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 const HANDLER_URL = process.env.HANDLER_URL || "http://localhost:8080";
-const TIMER_POLL_INTERVAL =
-	Number(process.env.TIMER_POLL_INTERVAL) || 1000;
+const TIMER_POLL_INTERVAL = Number(process.env.TIMER_POLL_INTERVAL) || 1000;
 
 async function processTimerEntry(
 	entry: typeof tables.timerEntry.$inferSelect & {
@@ -47,9 +46,7 @@ async function processTimerEntry(
 
 		if (!response.ok) {
 			const errorText = await response.text();
-			throw new Error(
-				`Handler returned ${response.status}: ${errorText}`,
-			);
+			throw new Error(`Handler returned ${response.status}: ${errorText}`);
 		}
 
 		const result = await response.json();
@@ -90,8 +87,7 @@ async function processTimerEntry(
 			});
 		}
 	} catch (error) {
-		const errorMessage =
-			error instanceof Error ? error.message : String(error);
+		const errorMessage = error instanceof Error ? error.message : String(error);
 		logger.error("Timer processing error", {
 			timerEntryId: entry.id,
 			error: errorMessage,
@@ -130,8 +126,7 @@ async function pollTimerEntries(): Promise<void> {
 			processTimerEntry(entry).catch((error) => {
 				logger.error("Unexpected error processing timer entry", {
 					timerEntryId: entry.id,
-					error:
-						error instanceof Error ? error.message : String(error),
+					error: error instanceof Error ? error.message : String(error),
 				});
 			});
 		}

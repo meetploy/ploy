@@ -52,6 +52,8 @@ services:
       - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
       - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID}
       - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
+      - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
 
   # UI Service
   ui:
@@ -159,6 +161,55 @@ services:
       - REDIS_PORT=${REDIS_PORT:-6379}
       - REDIS_PASSWORD=${REDIS_PASSWORD:-redis_dev_password}
       - DB_URL=${DB_URL:-http://db:80}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
+
+  # Sandbox Control Plane
+  # Launches Docker containers via the host daemon (mounted socket), so it is
+  # NOT isolated from the host — run it only where that is acceptable.
+  sandbox:
+    build:
+      context: ..
+      dockerfile: infra/split.dockerfile
+      target: sandbox
+    container_name: ploy-sandbox
+    restart: unless-stopped
+    ports:
+      - "${SANDBOX_PORT:-4006}:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://localhost:80/",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - ploy-network
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Shared with the host daemon at the same path on both sides so the egress
+      # proxy's bind-mount of the proxy script resolves (service copies it here).
+      - /opt/ploy-sandbox:/opt/ploy-sandbox
+    environment:
+      - CI=${CI}
+      - NODE_ENV=production
+      - PORT=80
+      - DATABASE_URL=postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-llmgateway_dev_password}@postgres:5432/${POSTGRES_DB:-ploy}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
+      - SANDBOX_AI_URL=${SANDBOX_AI_URL:-http://internal:80/ai}
+      - SANDBOX_EGRESS_SCRIPT=${SANDBOX_EGRESS_SCRIPT:-/opt/ploy-sandbox/egress-proxy.cjs}
+      # Pulled from the registry — local compose has no build step for the
+      # runtime image, and the in-container Dockerfile-build fallback can't fire
+      # (no repo in /app), so a bare tag would resolve to docker.io and 404.
+      - SANDBOX_DEFAULT_IMAGE=${SANDBOX_DEFAULT_IMAGE:-ghcr.io/meetploy/ploy-sandbox-runtime:latest}
 
   # Handler Service
   handler:
@@ -181,6 +232,7 @@ services:
       - INTERNAL_URL=${INTERNAL_URL:-http://internal:80}
       - DB_URL=${DB_URL:-http://db:80}
       - BROKER_URL=${BROKER_URL:-http://broker:80}
+      - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
       - DB_STORAGE_DIR=${DB_STORAGE_DIR:-/data/db-storage}
       - REGION=${REGION:-us-central1}
       - DB_PRIMARY_REGION=${DB_PRIMARY_REGION:-us-central1}

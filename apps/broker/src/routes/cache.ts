@@ -1,5 +1,5 @@
-import { Redis } from "ioredis";
 import { Hono } from "hono";
+import { Redis } from "ioredis";
 
 import { logger } from "@meetploy/logger";
 
@@ -55,11 +55,7 @@ export const cacheRoutes = new Hono();
 cacheRoutes.post("/get", async (c) => {
 	try {
 		const req: CacheGetRequest = await c.req.json();
-		const redisKey = makeRedisKey(
-			req.organizationId,
-			req.cacheName,
-			req.key,
-		);
+		const redisKey = makeRedisKey(req.organizationId, req.cacheName, req.key);
 		const value = await redis.get(redisKey);
 		return c.json({ success: true, value: value ?? null });
 	} catch (error) {
@@ -79,11 +75,7 @@ cacheRoutes.post("/get", async (c) => {
 cacheRoutes.post("/set", async (c) => {
 	try {
 		const req: CacheSetRequest = await c.req.json();
-		const redisKey = makeRedisKey(
-			req.organizationId,
-			req.cacheName,
-			req.key,
-		);
+		const redisKey = makeRedisKey(req.organizationId, req.cacheName, req.key);
 		if (req.ttl && req.ttl > 0) {
 			await redis.setex(redisKey, req.ttl, req.value);
 		} else {
@@ -107,11 +99,7 @@ cacheRoutes.post("/set", async (c) => {
 cacheRoutes.post("/delete", async (c) => {
 	try {
 		const req: CacheDeleteRequest = await c.req.json();
-		const redisKey = makeRedisKey(
-			req.organizationId,
-			req.cacheName,
-			req.key,
-		);
+		const redisKey = makeRedisKey(req.organizationId, req.cacheName, req.key);
 		await redis.del(redisKey);
 		return c.json({ success: true });
 	} catch (error) {

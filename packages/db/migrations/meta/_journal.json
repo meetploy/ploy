@@ -407,6 +407,13 @@
       "when": 1781219078450,
       "tag": "1781219078_complete_blonde_phantom",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1781452276827,
+      "tag": "1781452276_lush_shocker",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,10 @@
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { useState } from "react";
 import { useParams } from "react-router-dom";
+
+import { EmptyState, LoadingState, PageHeader } from "@/components/shared";
+import { fetchCacheEntries, type CacheEntry } from "@/lib/api";
 
 import {
 	Button,
@@ -18,8 +21,6 @@ import {
 	TableHeader,
 	TableRow,
 } from "@meetploy/storybook";
-import { EmptyState, LoadingState, PageHeader } from "@/components/shared";
-import { fetchCacheEntries, type CacheEntry } from "@/lib/api";
 
 const PAGE_SIZE = 20;
 
@@ -75,7 +76,9 @@ function CacheEntriesTable({
 						<TableBody>
 							{entries.map((entry) => (
 								<TableRow key={entry.key}>
-									<TableCell className="font-mono text-sm">{entry.key}</TableCell>
+									<TableCell className="font-mono text-sm">
+										{entry.key}
+									</TableCell>
 									<TableCell className="max-w-[400px] truncate font-mono text-xs text-muted-foreground">
 										{entry.value}
 									</TableCell>

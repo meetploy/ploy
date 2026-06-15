@@ -68,7 +68,9 @@ aiRoutes.all("/*", async (c) => {
 	const url = new URL(c.req.url);
 	const token =
 		url.searchParams.get("token") ??
-		c.req.header("Authorization")?.replace("Bearer ", "");
+		c.req.header("Authorization")?.replace("Bearer ", "") ??
+		// Anthropic-style SDKs send the key in x-api-key.
+		c.req.header("x-api-key");
 
 	let projectId: string | undefined;
 	let deploymentId: string | undefined;

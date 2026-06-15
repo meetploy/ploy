@@ -534,6 +534,34 @@ importers:
         specifier: ^5.4.6
         version: 5.4.6(zod@4.3.5)
 
+  apps/sandbox:
+    dependencies:
+      '@hono/node-server':
+        specifier: ^1.14.4
+        version: 1.19.9(hono@4.9.7)
+      '@meetploy/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@meetploy/logger':
+        specifier: workspace:*
+        version: link:../../packages/logger
+      '@meetploy/sandbox-core':
+        specifier: workspace:*
+        version: link:../../packages/sandbox-core
+      '@meetploy/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      drizzle-orm:
+        specifier: 1.0.0-beta.1-57a367f
+        version: 1.0.0-beta.1-57a367f(@cloudflare/workers-types@4.20251221.0)(@libsql/client@0.17.3)(@opentelemetry/api@1.9.0)(@types/better-sqlite3@7.6.13)(@types/pg@8.15.6)(better-sqlite3@12.6.2)(gel@2.1.0)(pg@8.16.3)
+      hono:
+        specifier: ^4.7.12
+        version: 4.9.7
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.2
+
   apps/ui:
     dependencies:
       '@content-collections/core':
@@ -1235,6 +1263,19 @@ importers:
         specifier: 5.9.2
         version: 5.9.2
 
+  examples/sandbox-simple:
+    dependencies:
+      '@meetploy/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@meetploy/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+    devDependencies:
+      typescript:
+        specifier: 5.9.2
+        version: 5.9.2
+
   examples/start-complete:
     dependencies:
       '@meetploy/cli':
@@ -1677,6 +1718,9 @@ importers:
       '@hono/node-server':
         specifier: ^1.13.0
         version: 1.19.0(hono@4.9.7)
+      '@meetploy/sandbox-core':
+        specifier: workspace:*
+        version: link:../sandbox-core
       '@meetploy/shared':
         specifier: workspace:*
         version: link:../shared
@@ -1774,6 +1818,19 @@ importers:
       '@meetploy/types':
         specifier: workspace:*
         version: link:../types
+
+  packages/sandbox-core:
+    dependencies:
+      '@meetploy/shared':
+        specifier: workspace:*
+        version: link:../shared
+      hono:
+        specifier: ^4.7.12
+        version: 4.9.7
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.2
 
   packages/shared: {}
 

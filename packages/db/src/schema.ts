@@ -84,6 +84,14 @@ export enum DeploymentStatus {
 	CANCELED = "canceled",
 }
 
+export enum SandboxStatus {
+	PROVISIONING = "provisioning",
+	RUNNING = "running",
+	SLEEPING = "sleeping",
+	STOPPED = "stopped",
+	DESTROYED = "destroyed",
+}
+
 export enum BuildLogLevel {
 	INFO = "info",
 	ERROR = "error",
@@ -227,6 +235,10 @@ export const repositoryStatusEnum = pgEnum(
 export const deploymentStatusEnum = pgEnum(
 	"deployment_status",
 	enumToPgEnum(DeploymentStatus),
+);
+export const sandboxStatusEnum = pgEnum(
+	"sandbox_status",
+	enumToPgEnum(SandboxStatus),
 );
 export const buildLogLevelEnum = pgEnum(
 	"build_log_level",
@@ -1357,6 +1369,69 @@ export const projectStateBinding = pgTable(
 		index("project_state_binding_project_id_idx").on(table.projectId),
 		index("project_state_binding_state_id_idx").on(table.stateId),
 		index("project_state_binding_project_binding_idx").on(
+			table.projectId,
+			table.bindingName,
+		),
+	],
+);
+
+// Sandbox instance (organization-scoped) - a long-lived container managed by
+// apps/sandbox. Created on demand by env.<binding>.get(externalId).
+export const sandbox = pgTable(
+	"sandbox",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		organizationId: cText()
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		// User-supplied identifier passed to env.<binding>.get(externalId)
+		externalId: text().notNull(),
+		status: sandboxStatusEnum().notNull().default(SandboxStatus.PROVISIONING),
+		// Runtime container handle (null while stopped/sleeping)
+		containerId: text(),
+		// Named volume backing the sandbox filesystem; survives stop for resume
+		volumeName: text().notNull(),
+		image: text().notNull(),
+		sleepAfterS: integer().notNull().default(600),
+		keepAlive: boolean().notNull().default(false),
+		lastActiveAt: timestamp().notNull().defaultNow(),
+	},
+	(table) => [
+		index("sandbox_organization_id_idx").on(table.organizationId),
+		index("sandbox_project_id_idx").on(table.projectId),
+		uniqueIndex("sandbox_project_external_idx").on(
+			table.projectId,
+			table.externalId,
+		),
+	],
+);
+
+// Project sandbox binding - exposes a sandbox namespace as env.<bindingName>
+export const projectSandboxBinding = pgTable(
+	"project_sandbox_binding",
+	{
+		id: cText().primaryKey().$defaultFn(shortid),
+		createdAt: timestamp().notNull().defaultNow(),
+		updatedAt: timestamp()
+			.notNull()
+			.defaultNow()
+			.$onUpdate(() => new Date()),
+		projectId: cText()
+			.notNull()
+			.references(() => project.id, { onDelete: "cascade" }),
+		bindingName: text().notNull(),
+	},
+	(table) => [
+		index("project_sandbox_binding_project_id_idx").on(table.projectId),
+		index("project_sandbox_binding_project_binding_idx").on(
 			table.projectId,
 			table.bindingName,
 		),

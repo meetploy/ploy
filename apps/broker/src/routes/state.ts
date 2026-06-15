@@ -294,7 +294,9 @@ async function ensureKVTable(stateId: string): Promise<void> {
 				{ stateId, method: "exec" },
 			);
 		} catch (error) {
-			if (!isDuplicateColumnError(error)) {throw error;}
+			if (!isDuplicateColumnError(error)) {
+				throw error;
+			}
 		}
 	}
 }
@@ -351,7 +353,9 @@ async function queryKV(
 	try {
 		return await dbQuery(stateId, organizationId, query, params);
 	} catch (error) {
-		if (!isSchemaError(error)) {throw error;}
+		if (!isSchemaError(error)) {
+			throw error;
+		}
 		await ensureKVTable(stateId);
 		return await dbQuery(stateId, organizationId, query, params);
 	}
@@ -363,7 +367,7 @@ stateRoutes.post("/get", async (c) => {
 	let req: Partial<StateGetRequest> = {};
 
 	try {
-		const parsedReq = (await c.req.json());
+		const parsedReq = await c.req.json();
 		req = parsedReq;
 
 		const result = await queryKV(
@@ -396,7 +400,7 @@ stateRoutes.post("/get-with-metadata", async (c) => {
 	let req: Partial<StateGetRequest> = {};
 
 	try {
-		const parsedReq = (await c.req.json());
+		const parsedReq = await c.req.json();
 		req = parsedReq;
 
 		const result = await queryKV(
@@ -429,7 +433,7 @@ stateRoutes.post("/set", async (c) => {
 	let req: Partial<StateSetRequest> = {};
 
 	try {
-		const parsedReq = (await c.req.json());
+		const parsedReq = await c.req.json();
 		req = parsedReq;
 
 		await queryKV(
@@ -464,7 +468,7 @@ stateRoutes.post("/delete", async (c) => {
 	let req: Partial<StateDeleteRequest> = {};
 
 	try {
-		const parsedReq = (await c.req.json());
+		const parsedReq = await c.req.json();
 		req = parsedReq;
 
 		await queryKV(
@@ -491,7 +495,7 @@ stateRoutes.post("/update", async (c) => {
 	let req: Partial<StateUpdateRequest> = {};
 
 	try {
-		const parsedReq = (await c.req.json());
+		const parsedReq = await c.req.json();
 		req = parsedReq;
 
 		if (!parsedReq.update || Object.keys(parsedReq.update).length === 0) {
@@ -524,7 +528,7 @@ stateRoutes.post("/list", async (c) => {
 	let req: Partial<StateListRequest> = {};
 
 	try {
-		const parsedReq = (await c.req.json());
+		const parsedReq = await c.req.json();
 		req = parsedReq;
 
 		const prefix = parsedReq.prefix ?? "";

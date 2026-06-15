@@ -7,6 +7,7 @@ import Database from "better-sqlite3";
 import { Decimal } from "decimal.js";
 import { Hono } from "hono";
 
+import { publishDbUsageLogEntry } from "@meetploy/cache";
 import {
 	StorageMode,
 	ensureDatabasePlacement,
@@ -14,7 +15,6 @@ import {
 	getDatabasePlacementWithPrimary,
 	getTursoPitrOldestTimestamp,
 } from "@meetploy/db";
-import { publishDbUsageLogEntry } from "@meetploy/cache";
 import { logger } from "@meetploy/logger";
 
 import {
@@ -417,7 +417,7 @@ app.post("/", async (c) => {
 	let placement: LibsqlPlacement | undefined;
 	const requestStart = performance.now();
 	try {
-		req = (await c.req.json()) as DBRequest;
+		req = await c.req.json<DBRequest>();
 		const captureQueryPlan = Boolean(
 			req.organizationId && shouldSampleQueryPlan(),
 		);

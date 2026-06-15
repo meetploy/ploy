@@ -10,12 +10,15 @@ import {
 } from "@/config/ploy-config.js";
 import { getDataDir } from "@/utils/paths.js";
 
+import { createSandboxRoutes } from "@meetploy/sandbox-core";
+
 import { createAuthHandlers } from "./auth-service.js";
 import { createCacheHandlers } from "./cache-service.js";
 import { createDashboardRoutes } from "./dashboard-routes.js";
 import { createDbHandler } from "./db-service.js";
 import { createFsHandlers } from "./fs-service.js";
 import { createQueueHandlers } from "./queue-service.js";
+import { createEmulatorSandboxManager } from "./sandbox-service.js";
 import { createStateHandlers } from "./state-service.js";
 import { createTimerHandlers } from "./timer-service.js";
 import {
@@ -57,6 +60,11 @@ export interface MockServerOptions {
 	 * files). Defaults to `<cwd>/.ploy`.
 	 */
 	dataDir?: string;
+	/**
+	 * Dev AI binding creds (same as the worker AI binding) forwarded into
+	 * sandbox containers so agents reach the Ploy AI gateway.
+	 */
+	sandboxAi?: { url?: string; token?: string };
 }
 
 /**
@@ -92,6 +100,7 @@ function unionConfigs(projects: MockServerProject[]): PloyConfig {
 		merged.cache = mergeFirstWins(merged.cache, c.cache);
 		merged.state = mergeFirstWins(merged.state, c.state);
 		merged.fs = mergeFirstWins(merged.fs, c.fs);
+		merged.sandbox = mergeFirstWins(merged.sandbox, c.sandbox);
 		merged.cron = mergeFirstWins(merged.cron, c.cron);
 		merged.timer = mergeFirstWins(merged.timer, c.timer);
 		merged.workflow = mergeFirstWins<WorkflowBindingValue>(
@@ -224,6 +233,16 @@ export async function startMockServer(
 		app.post("/auth/signout", authHandlers.signoutHandler);
 	}
 
+	// Docker-backed sandboxes, no Postgres — env.<binding>.get(id) works under
+	// ploy dev. The same manager instance backs both the worker-facing routes and
+	// the dashboard insights endpoint so they share live state.
+	const sandboxManager = effectiveConfig.sandbox
+		? createEmulatorSandboxManager({ ai: options.sandboxAi })
+		: undefined;
+	if (sandboxManager) {
+		app.route("/sandbox/v1/sandboxes", createSandboxRoutes(sandboxManager));
+	}
+
 	app.get("/health", (c) => c.json({ status: "ok" }));
 
 	// Add dashboard routes (API + static files)
@@ -231,6 +250,7 @@ export async function startMockServer(
 		createDashboardRoutes(app, dbManager, effectiveConfig, {
 			workspace,
 			workerUrl: options.workerUrl,
+			sandboxManager,
 		});
 	}
 

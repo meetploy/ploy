@@ -984,6 +984,24 @@ async function performDeployment(
 			},
 		);
 
+		// Process sandbox namespace bindings from ploy.yaml. Unlike other
+		// resources there is no org-scoped record to create — the binding is just
+		// a namespace name, so we use the binding name as its own stable target.
+		const desiredSandboxBindings: DesiredBinding[] = [];
+		if (ployConfig.sandbox) {
+			addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Creating sandbox bindings: ${Object.keys(ployConfig.sandbox).join(", ")}`,
+			);
+			for (const bindingName of Object.keys(ployConfig.sandbox)) {
+				desiredSandboxBindings.push({
+					bindingName,
+					targetId: bindingName,
+				});
+			}
+		}
+
 		// Process cache bindings from ploy.yaml
 		const desiredCacheBindings: DesiredBinding[] = [];
 		if (ployConfig.cache) {
@@ -1030,6 +1048,35 @@ async function performDeployment(
 				});
 			}
 		}
+
+		await syncBindings(
+			deploymentId,
+			projectId,
+			"sandbox binding",
+			await db.query.projectSandboxBinding.findMany({
+				where: {
+					projectId: { eq: projectId },
+				},
+			}),
+			desiredSandboxBindings,
+			(binding) =>
+				(binding as typeof tables.projectSandboxBinding.$inferSelect)
+					.bindingName,
+			async (bindingName) => {
+				await db.insert(tables.projectSandboxBinding).values({
+					projectId,
+					bindingName,
+				});
+			},
+			async () => {
+				// Nothing mutable beyond the binding name; no-op.
+			},
+			async (bindingId) => {
+				await db
+					.delete(tables.projectSandboxBinding)
+					.where(eq(tables.projectSandboxBinding.id, bindingId));
+			},
+		);
 
 		await syncBindings(
 			deploymentId,

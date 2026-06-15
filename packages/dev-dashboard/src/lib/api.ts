@@ -17,7 +17,19 @@ export interface PloyConfig {
 	workflow?: Record<string, { name: string; className: string }>;
 	cron?: Record<string, string>;
 	timer?: Record<string, string>;
+	sandbox?: Record<string, string>;
 	auth?: PloyAuthConfig;
+}
+
+export interface SandboxItem {
+	id: string;
+	externalId: string;
+	status: string;
+	image: string;
+	containerId: string | null;
+	sessionCount: number;
+	lastActiveAt: string;
+	active: boolean;
 }
 
 export interface QueryResult {
@@ -118,6 +130,11 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 // Config API
 export async function fetchConfig(): Promise<PloyConfig> {
 	return await request<PloyConfig>("/api/config");
+}
+
+// Sandbox API
+export async function fetchSandboxes(): Promise<{ sandboxes: SandboxItem[] }> {
+	return await request<{ sandboxes: SandboxItem[] }>("/api/sandboxes");
 }
 
 // Database APIs
