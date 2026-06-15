@@ -25,3 +25,7 @@ packages/emulator/dist/dashboard-dist/
 .claude/ralph-loop.local.md
 .wrangler-ploy-build.json
 .claude/scheduled_tasks.lock
+
+# Generated OpenAPI client types (regenerated on build via `pnpm generate`)
+apps/ui/src/lib/api/v1.d.ts
+packages/cli/src/lib/api/v1.ts

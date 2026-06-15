@@ -28,7 +28,7 @@
 		"dist/"
 	],
 	"scripts": {
-		"build": "tsc --noEmit && tsup",
+		"build": "pnpm generate && tsc --noEmit && tsup",
 		"dev": "tsup --watch",
 		"format": "eslint --fix . && prettier --write .",
 		"generate": "openapi-typescript ../../apps/api/openapi.json -o ./src/lib/api/v1.ts",
