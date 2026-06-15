@@ -140,7 +140,11 @@ jobs:
         uses: actions/download-artifact@v5
         with:
           path: ${{ runner.temp }}/digests
-          pattern: digests-${{ matrix.app }}-*
+          # Anchor on the platform prefix so app=sandbox does not also match the
+          # `digests-sandbox-runtime-*` artifacts (sandbox is a prefix of
+          # sandbox-runtime), which would inject a foreign-repo digest into the
+          # manifest and fail with "not found".
+          pattern: digests-${{ matrix.app }}-linux-*
           merge-multiple: true
 
       - name: Login to GitHub Container Registry
