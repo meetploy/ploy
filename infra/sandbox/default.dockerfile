@@ -18,11 +18,29 @@ FROM node:24-bookworm-slim
 ARG APP_VERSION
 ENV PLOY_SANDBOX_RUNTIME_VERSION=$APP_VERSION
 
-# git is required for sandbox.gitCheckout(); ca-certificates for HTTPS clones;
-# curl + gnupg to add the GitHub CLI apt repo. gh ships preinstalled so agents
-# can open PRs, manage issues, and call the GitHub API out of the box.
+# Common tooling for sandboxes and the coding agents that run in them:
+#   git                       - sandbox.gitCheckout() and agent git workflows
+#   ca-certificates           - HTTPS clones / downloads
+#   curl, wget                - HTTP fetching (curl also adds the GitHub CLI repo)
+#   gnupg                     - add the GitHub CLI apt repo
+#   ripgrep (rg), fd-find (fd) - fast code/file search
+#   jq                        - JSON processing
+#   tree, less, bat (batcat)  - inspect files and directories
+#   python3 + pip + venv      - run and package Python scripts
+#   build-essential           - compile native deps (pip/npm) and small programs
+#   vim, nano                 - in-sandbox editing
+#   unzip, zip, procps, openssh-client - everyday shell utilities
+# gh ships preinstalled so agents can open PRs, manage issues, and call the
+# GitHub API out of the box. fd/bat are exposed under their common names since
+# Debian ships them as fdfind/batcat.
 RUN apt-get update \
-	&& apt-get install -y --no-install-recommends git ca-certificates curl gnupg \
+	&& apt-get install -y --no-install-recommends \
+		git ca-certificates curl wget gnupg \
+		ripgrep fd-find jq tree less bat \
+		python3 python3-pip python3-venv python-is-python3 \
+		build-essential \
+		vim nano \
+		unzip zip procps openssh-client \
 	&& mkdir -p -m 755 /etc/apt/keyrings \
 	&& curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
 		-o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
@@ -31,6 +49,8 @@ RUN apt-get update \
 		> /etc/apt/sources.list.d/github-cli.list \
 	&& apt-get update \
 	&& apt-get install -y --no-install-recommends gh \
+	&& ln -sf "$(command -v fdfind)" /usr/local/bin/fd \
+	&& ln -sf "$(command -v batcat)" /usr/local/bin/bat \
 	&& rm -rf /var/lib/apt/lists/*
 
 # soulforge's postinstall runs under bun, so install it first.
