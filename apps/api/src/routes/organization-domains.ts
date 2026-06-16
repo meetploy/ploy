@@ -147,6 +147,7 @@ const listOrganizationDomainsRoute = createRoute({
 	path: "/{orgId}/domains",
 	request: {
 		params: z.object({ orgId: z.string() }),
+		query: z.object({ search: z.string().optional() }),
 	},
 	responses: {
 		200: {
@@ -169,10 +170,17 @@ organizationDomains.openapi(listOrganizationDomainsRoute, async (c) => {
 	}
 
 	const { orgId } = c.req.param();
+	const { search } = c.req.valid("query");
 	await verifyOrgAccess(user.id, orgId);
 
+	const trimmedSearch = search?.trim();
+
 	const domains = await db.query.organizationDomain.findMany({
-		where: { organizationId: { eq: orgId } },
+		where: {
+			organizationId: { eq: orgId },
+			...(trimmedSearch ? { domain: { ilike: `%${trimmedSearch}%` } } : {}),
+		},
+		orderBy: { domain: "asc" },
 	});
 
 	return c.json({ domains });

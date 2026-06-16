@@ -227,6 +227,13 @@ const getProjects = createRoute({
 		params: z.object({
 			id: z.string(),
 		}),
+		query: z.object({
+			search: z.string().optional(),
+			sort: z.enum(["createdAt", "updatedAt", "name"]).optional(),
+			order: z.enum(["asc", "desc"]).optional(),
+			limit: z.string().optional(),
+			offset: z.string().optional(),
+		}),
 	},
 	responses: {
 		200: {
@@ -234,6 +241,9 @@ const getProjects = createRoute({
 				"application/json": {
 					schema: z.object({
 						projects: z.array(projectSchema).openapi({}),
+						total: z.number(),
+						limit: z.number(),
+						offset: z.number(),
 					}),
 				},
 			},
@@ -251,6 +261,16 @@ organization.openapi(getProjects, async (c) => {
 	}
 
 	const { id } = c.req.param();
+	const {
+		search,
+		sort = "updatedAt",
+		order = "desc",
+		limit: limitStr,
+		offset: offsetStr,
+	} = c.req.valid("query");
+
+	const paginated = limitStr !== undefined;
+	const offset = Math.max(0, parseInt(offsetStr ?? "0", 10));
 
 	const userOrganization = await db.query.userOrganization.findFirst({
 		where: {
@@ -269,6 +289,8 @@ organization.openapi(getProjects, async (c) => {
 		});
 	}
 
+	const trimmedSearch = search?.trim();
+
 	const projects = await db.query.project.findMany({
 		where: {
 			organizationId: {
@@ -277,17 +299,29 @@ organization.openapi(getProjects, async (c) => {
 			status: {
 				ne: ProjectStatus.DELETED,
 			},
+			...(trimmedSearch ? { name: { ilike: `%${trimmedSearch}%` } } : {}),
 		},
 		with: {
 			repository: true,
+		},
+		orderBy: {
+			[sort]: order,
 		},
 	});
 	const visibleProjects = projects.filter(
 		(project) => !isDevAiSandboxProject(project),
 	);
 
+	const total = visibleProjects.length;
+	const limit = paginated
+		? Math.min(Math.max(1, parseInt(limitStr, 10)), 100)
+		: total;
+	const pageProjects = paginated
+		? visibleProjects.slice(offset, offset + limit)
+		: visibleProjects;
+
 	const projectsWithDeployments = await Promise.all(
-		visibleProjects.map(async (project) => {
+		pageProjects.map(async (project) => {
 			if (!project.repositoryId || !project.repository) {
 				return project;
 			}
@@ -370,6 +404,9 @@ organization.openapi(getProjects, async (c) => {
 
 	return c.json({
 		projects: projectsWithDeployments,
+		total,
+		limit,
+		offset,
 	});
 });
 
