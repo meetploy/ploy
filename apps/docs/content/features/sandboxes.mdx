@@ -361,30 +361,10 @@ You can override or add to these variables per command with the `env` option on
 
 ### Local development
 
-Under `ploy dev` the gateway credentials are resolved from the same
-[local development AI binding](/features/ai#local-development) as the worker's
-`AI` binding, then forwarded into the sandbox. So a coding agent works locally
-only when that binding resolves a token — which requires `ai: true` **and** that
-you are signed in (`ploy login`) with a checkout that maps to a Ploy project.
-
-If the binding can't resolve credentials, the sandbox is launched with **no** AI
-environment variables set — `OPENAI_API_KEY` and friends are simply absent — and
-the agent fails to authenticate (for example `OPENAI_API_KEY is not set`). To run
-agents locally without a matching checkout, set the credentials explicitly before
-starting the dev server:
-
-```bash
-# Point the dev AI binding (and thus the sandbox) at a specific project…
-PLOY_DEV_AI_PROJECT_ID=proj_123 ploy dev
-
-# …or supply the gateway URL and token directly.
-PLOY_DEV_AI_URL=https://… PLOY_DEV_AI_TOKEN=… ploy dev
-```
-
-<Callout type="info">
-	This is the local counterpart of the deployed behavior: in production Ploy
-	mints the token for `ai: true` projects automatically, so no setup is needed.
-</Callout>
+Sandbox agents work under `ploy dev` too. Make sure your project has `ai: true`
+and that you are signed in with `ploy login` — Ploy then injects the same gateway
+credentials into the local sandbox. Without them the agent has no model access
+and fails to authenticate (for example `OPENAI_API_KEY is not set`).
 
 ## Next Steps
 
