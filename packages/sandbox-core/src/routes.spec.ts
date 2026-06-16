@@ -84,6 +84,11 @@ describe("sandbox HTTP routing", () => {
 			}),
 		});
 		expect(res.status).toBe(401);
+		await expect(res.json()).resolves.toMatchObject({
+			error: "Unauthorized sandbox request",
+			reason:
+				"no-bearer-token (header absent or stripped before the control plane)",
+		});
 	});
 
 	test("production accepts a valid signed token and derives its scope", async () => {
@@ -128,6 +133,10 @@ describe("sandbox HTTP routing", () => {
 			body: JSON.stringify({ scope }),
 		});
 		expect(res.status).toBe(401);
+		await expect(res.json()).resolves.toMatchObject({
+			error: "Unauthorized sandbox request",
+			reason: "static-token-mismatch (Bearer != SANDBOX_AUTH_TOKEN)",
+		});
 	});
 
 	test("/active requires auth in production", async () => {

@@ -233,6 +233,7 @@ services:
       - DB_URL=${DB_URL:-http://db:80}
       - BROKER_URL=${BROKER_URL:-http://broker:80}
       - SANDBOX_URL=${SANDBOX_URL:-http://sandbox:80}
+      - PLOY_AI_TOKEN_SECRET=${PLOY_AI_TOKEN_SECRET}
       - DB_STORAGE_DIR=${DB_STORAGE_DIR:-/data/db-storage}
       - REGION=${REGION:-us-central1}
       - DB_PRIMARY_REGION=${DB_PRIMARY_REGION:-us-central1}
