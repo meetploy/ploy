@@ -94,6 +94,13 @@ const resolveDeploymentRoute = createRoute({
 								jwtSecret: z.string(),
 							})
 							.optional(),
+						sandboxBindings: z
+							.array(
+								z.object({
+									bindingName: z.string(),
+								}),
+							)
+							.optional(),
 						ai: z.boolean().optional(),
 						logLevel: z
 							.enum(["trace", "debug", "info", "warn", "error"])
@@ -125,6 +132,7 @@ resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
 		workflowBindings: result.workflowBindings,
 		timerBindings: result.timerBindings,
 		authBinding: result.authBinding,
+		sandboxBindings: result.sandboxBindings,
 		ai: result.ai,
 		logLevel: result.logLevel,
 	});
