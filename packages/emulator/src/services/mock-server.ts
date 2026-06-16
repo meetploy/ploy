@@ -34,6 +34,12 @@ import type { DatabaseManager } from "@/utils/sqlite.js";
 export interface MockServer {
 	port: number;
 	close: () => Promise<void>;
+	/**
+	 * Update the dev AI binding creds forwarded into sandbox containers. The
+	 * workspace orchestrator starts the shared server before the per-project
+	 * emulators that resolve those creds, so it pushes them in afterwards.
+	 */
+	setSandboxAi: (ai: { url?: string; token?: string }) => void;
 }
 
 export const DEFAULT_MOCK_SERVER_PORT = 4003;
@@ -236,8 +242,11 @@ export async function startMockServer(
 	// Docker-backed sandboxes, no Postgres — env.<binding>.get(id) works under
 	// ploy dev. The same manager instance backs both the worker-facing routes and
 	// the dashboard insights endpoint so they share live state.
+	// Mutable so the workspace orchestrator can push per-project dev AI creds in
+	// after each emulator resolves them. prepareLaunch reads this live per launch.
+	const sandboxAi: { url?: string; token?: string } = { ...options.sandboxAi };
 	const sandboxManager = effectiveConfig.sandbox
-		? createEmulatorSandboxManager({ ai: options.sandboxAi })
+		? createEmulatorSandboxManager({ ai: sandboxAi })
 		: undefined;
 	if (sandboxManager) {
 		app.route("/sandbox/v1/sandboxes", createSandboxRoutes(sandboxManager));
@@ -265,6 +274,10 @@ export async function startMockServer(
 			(info) => {
 				resolve({
 					port: info.port,
+					setSandboxAi: (ai) => {
+						sandboxAi.url = ai.url;
+						sandboxAi.token = ai.token;
+					},
 					close: () =>
 						new Promise<void>((res) => {
 							if (stalledRecoveryInterval) {

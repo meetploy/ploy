@@ -447,6 +447,16 @@ export async function startWorkspaceDev(
 			// eslint-disable-next-line no-await-in-loop
 			await emulator.start();
 			startedEmulators.push(emulator);
+
+			// The shared mock server was started before this emulator resolved its
+			// dev AI binding, so forward the creds in now. Sandboxes launched by any
+			// worker then get the AI gateway env (OPENAI_API_KEY etc.) injected, the
+			// same as standalone `ploy dev`. The dev AI binding is org-scoped, so when
+			// several projects resolve creds the last one wins — any is valid.
+			const aiBinding = emulator.getResolvedAiBinding();
+			if (aiBinding.url && mockServer) {
+				mockServer.setSandboxAi(aiBinding);
+			}
 		}
 	} catch (err) {
 		await cleanup();
