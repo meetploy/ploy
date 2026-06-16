@@ -71,6 +71,70 @@ function isStaticAuthToken(token: string): boolean {
 }
 
 /**
+ * Best-effort decode of a token's `exp` claim WITHOUT verifying its signature.
+ * Used only to explain auth failures (expired vs bad signature) — never for any
+ * trust decision.
+ */
+function unverifiedExp(token: string): number | undefined {
+	try {
+		const payloadB64 = token.split(".")[0];
+		if (!payloadB64) {
+			return undefined;
+		}
+		const padded =
+			payloadB64.replace(/-/g, "+").replace(/_/g, "/") +
+			"=".repeat((4 - (payloadB64.length % 4)) % 4);
+		const payload = JSON.parse(atob(padded)) as { exp?: unknown };
+		return typeof payload.exp === "number" ? payload.exp : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Log why a sandbox request was rejected, with enough signal to tell apart a
+ * stripped/absent token, a static-token mismatch, an unconfigured secret, an
+ * expired token, and a signature mismatch (the classic "PLOY_AI_TOKEN_SECRET
+ * differs between the handler that signs and the control plane that verifies").
+ * No secret material is logged.
+ */
+function logUnauthorized(c: Context): void {
+	const token = bearerToken(c);
+	const secretConfigured = Boolean(process.env.PLOY_AI_TOKEN_SECRET);
+	const staticConfigured = Boolean(process.env.SANDBOX_AUTH_TOKEN);
+	const looksSigned = token ? token.includes(".") : false;
+
+	let reason: string;
+	if (!token) {
+		reason =
+			"no-bearer-token (header absent or stripped before the control plane)";
+	} else if (!looksSigned) {
+		reason = staticConfigured
+			? "static-token-mismatch (Bearer != SANDBOX_AUTH_TOKEN)"
+			: "received-static-style-token-but-SANDBOX_AUTH_TOKEN-unset";
+	} else if (!secretConfigured) {
+		reason = "PLOY_AI_TOKEN_SECRET-unset-on-control-plane";
+	} else {
+		const exp = unverifiedExp(token);
+		reason =
+			exp !== undefined && exp < Date.now()
+				? "signed-token-expired"
+				: "signed-token-signature-mismatch (PLOY_AI_TOKEN_SECRET differs from the signer?)";
+	}
+
+	defaultLogger.warn("Sandbox request unauthorized", {
+		path: c.req.path,
+		externalId: c.req.param("externalId"),
+		hasToken: Boolean(token),
+		looksSigned,
+		secretConfigured,
+		staticConfigured,
+		nodeEnv: process.env.NODE_ENV ?? "",
+		reason,
+	});
+}
+
+/**
  * Whether a request is allowed to touch a scope-less endpoint (e.g. `/active`).
  * Trusted when it carries the static auth token or a valid signed scope token;
  * outside production anything is allowed (the single-tenant emulator).
@@ -78,11 +142,18 @@ function isStaticAuthToken(token: string): boolean {
 async function isAuthorized(c: Context): Promise<boolean> {
 	const token = bearerToken(c);
 	if (token) {
-		return (
-			isStaticAuthToken(token) || (await verifySandboxToken(token)) !== null
-		);
+		const ok =
+			isStaticAuthToken(token) || (await verifySandboxToken(token)) !== null;
+		if (!ok) {
+			logUnauthorized(c);
+		}
+		return ok;
 	}
-	return process.env.NODE_ENV !== "production";
+	if (process.env.NODE_ENV === "production") {
+		logUnauthorized(c);
+		return false;
+	}
+	return true;
 }
 
 /**
@@ -98,6 +169,17 @@ async function isAuthorized(c: Context): Promise<boolean> {
  * production (the single-tenant emulator).
  */
 async function resolveScope(
+	c: Context,
+	bodyScope: unknown,
+): Promise<SandboxScope | null> {
+	const scope = await computeScope(c, bodyScope);
+	if (!scope) {
+		logUnauthorized(c);
+	}
+	return scope;
+}
+
+async function computeScope(
 	c: Context,
 	bodyScope: unknown,
 ): Promise<SandboxScope | null> {
