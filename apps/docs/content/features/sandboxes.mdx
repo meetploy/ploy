@@ -302,6 +302,63 @@ client. Relative file paths resolve against the session's working directory.
 	commands.
 </Callout>
 
+## AI for Coding Agents
+
+The default sandbox image ships a coding agent (and you can install your own).
+When your project has AI enabled, Ploy injects credentials for the built-in
+[AI gateway](/features/ai) into the sandbox automatically, so an agent running
+inside it can call models without you managing any API keys.
+
+Enable it by adding `ai: true` alongside the sandbox binding:
+
+```yaml title="ploy.yaml"
+kind: dynamic
+build: pnpm build
+out: dist
+ai: true
+sandbox:
+  SANDBOX: default
+```
+
+With `ai: true`, every sandbox launched for the project gets these environment
+variables set inside the container:
+
+| Variable                                                        | Purpose                                                                            |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `PLOY_AI_URL`                                                   | Base URL of the Ploy AI gateway.                                                   |
+| `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL`                        | The gateway's `/v1` endpoint, so the Anthropic and OpenAI SDKs route through Ploy. |
+| `PLOY_AI_TOKEN`                                                 | Short-lived token authorizing requests to the gateway.                             |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `OPENAI_API_KEY` | The same token under the names each SDK / agent expects.                           |
+
+Because the agent and the SDKs read these standard variables, an
+Anthropic- or OpenAI-compatible tool works out of the box — a bare model name is
+routed through the Ploy gateway with no extra configuration:
+
+```typescript title="src/index.ts"
+const sandbox = env.SANDBOX.get("agent");
+
+// soulforge (the bundled agent) picks up OPENAI_BASE_URL / OPENAI_API_KEY and
+// streams its work back. No model credentials are passed in by you.
+const stream = await sandbox.execStream(
+	`soulforge --headless --model openai/gpt-5.5 "summarize this repository"`,
+);
+
+return new Response(stream, {
+	headers: { "Content-Type": "text/plain; charset=utf-8" },
+});
+```
+
+You can override or add to these variables per command with the `env` option on
+`exec` / `startProcess`, or for the whole sandbox with `setEnvVars()`.
+
+<Callout type="info">
+	The AI credentials are only injected when the project has `ai: true` — the
+	same gate as the [AI binding](/features/ai). Without it, no gateway token is
+	placed in the sandbox. The injected token is scoped to your project and minted
+	with a long TTL so agent sessions that run for several minutes don't expire
+	mid-task.
+</Callout>
+
 ## Next Steps
 
 - [Workers](/features/workers) - Learn about Ploy workers
