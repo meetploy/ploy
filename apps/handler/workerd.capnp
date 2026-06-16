@@ -95,11 +95,6 @@ const worker :Workerd.Worker = (
     (name = "DB_PRIMARY_REGION", fromEnvironment = "DB_PRIMARY_REGION"),
     (name = "DEPLOYMENT_CACHE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_TTL_MS"),
     (name = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS", fromEnvironment = "DEPLOYMENT_CACHE_NEGATIVE_TTL_MS"),
-    # Secret used to sign sandbox scope tokens (PLOY_SANDBOX_TOKEN) and AI
-    # tokens (PLOY_AI_TOKEN) for deployed workers. workerd only exposes env
-    # vars listed here to the worker; without this binding getSecretKey()
-    # falls back to the built-in default and the bare-metal ploy-sandbox
-    # rejects every exec with "signed-token-signature-mismatch".
     (name = "PLOY_AI_TOKEN_SECRET", fromEnvironment = "PLOY_AI_TOKEN_SECRET")
   ],
   tails = ["log"]
