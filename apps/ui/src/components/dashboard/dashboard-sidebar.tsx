@@ -223,6 +223,11 @@ const ORGANIZATION_NAVIGATION = [
 		icon: GitBranchPlus,
 	},
 	{
+		href: "crons",
+		label: "Crons",
+		icon: Clock,
+	},
+	{
 		href: "domains",
 		label: "Domains",
 		icon: Globe,
