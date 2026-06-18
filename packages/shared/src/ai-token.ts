@@ -83,6 +83,73 @@ export async function createAIToken(
 	return `${payloadB64}.${signatureB64}`;
 }
 
+export interface AITokenDiagnostics {
+	/** Whether the token decodes into a structurally valid payload. */
+	format: "valid" | "malformed";
+	/** Number of dot-separated segments found (a valid token has 2). */
+	parts: number;
+	/** True if the payload's exp is in the past; null if it couldn't be decoded. */
+	expired: boolean | null;
+	/** The projectId carried in the payload, if decodable. */
+	projectId: string | null;
+	/** Whether PLOY_AI_TOKEN_SECRET is set in this process's environment. */
+	secretConfigured: boolean;
+}
+
+/**
+ * Inspect a token WITHOUT verifying its signature, for diagnostics only.
+ *
+ * `verifyAIToken` collapses every failure mode (malformed, expired, and
+ * signature mismatch) into a single `null`, which makes "Invalid or expired
+ * token" 401s ambiguous in the proxy. This surfaces the distinction so callers
+ * can log it: a structurally `valid`, non-`expired` token that still fails
+ * verification means the signature didn't match — i.e. the verifier's
+ * PLOY_AI_TOKEN_SECRET differs from the signer's (or one side is unset).
+ */
+export function diagnoseAIToken(token: string): AITokenDiagnostics {
+	const secretConfigured = Boolean(process.env.PLOY_AI_TOKEN_SECRET);
+	const parts = token.split(".");
+
+	if (parts.length !== 2 || !parts[0] || !parts[1]) {
+		return {
+			format: "malformed",
+			parts: parts.length,
+			expired: null,
+			projectId: null,
+			secretConfigured,
+		};
+	}
+
+	try {
+		const payload = JSON.parse(base64UrlDecode(parts[0]));
+		if (!isAITokenPayload(payload)) {
+			return {
+				format: "malformed",
+				parts: 2,
+				expired: null,
+				projectId: null,
+				secretConfigured,
+			};
+		}
+
+		return {
+			format: "valid",
+			parts: 2,
+			expired: payload.exp < Date.now(),
+			projectId: payload.projectId,
+			secretConfigured,
+		};
+	} catch {
+		return {
+			format: "malformed",
+			parts: 2,
+			expired: null,
+			projectId: null,
+			secretConfigured,
+		};
+	}
+}
+
 export async function verifyAIToken(
 	token: string,
 ): Promise<AITokenPayload | null> {

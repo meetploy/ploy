@@ -9,7 +9,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { verifyAIToken } from "@meetploy/shared";
+import { diagnoseAIToken, verifyAIToken } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -58,10 +58,22 @@ async function buildUpstreamRequest(params: {
 }
 
 aiRoutes.all("/*", async (c) => {
-	const apiKey = process.env.LLM_GATEWAY_API_KEY;
-	if (!apiKey) {
+	const rawApiKey = process.env.LLM_GATEWAY_API_KEY;
+	if (!rawApiKey) {
 		throw new HTTPException(503, {
 			message: "AI service not configured",
+		});
+	}
+
+	// A trailing newline/space in the configured secret (a common copy-paste or
+	// `echo | gh secret set` mistake) would otherwise be sent verbatim as
+	// `Bearer <key>\n`, which llmgateway rejects with a 401 that looks identical
+	// to a valid-key failure. Trim defensively and flag it so it's diagnosable.
+	const apiKey = rawApiKey.trim();
+	if (apiKey !== rawApiKey) {
+		logger.warn("LLM_GATEWAY_API_KEY had surrounding whitespace; trimmed", {
+			rawLength: rawApiKey.length,
+			trimmedLength: apiKey.length,
 		});
 	}
 
@@ -79,6 +91,28 @@ aiRoutes.all("/*", async (c) => {
 		try {
 			const payload = await verifyAIToken(token);
 			if (!payload) {
+				// verifyAIToken collapses malformed / expired / signature-mismatch
+				// into null. Re-inspect (without the signature) so the log says
+				// WHICH it is — a structurally valid, unexpired token that still
+				// fails means the signing secret differs from this verifier's.
+				const diag = diagnoseAIToken(token);
+				const reason =
+					diag.format === "malformed"
+						? "malformed-token"
+						: diag.expired
+							? "token-expired"
+							: "signature-mismatch (PLOY_AI_TOKEN_SECRET differs from the signer or is unset on one side)";
+
+				logger.warn("Ploy AI token verification failed", {
+					reason,
+					tokenLength: token.length,
+					tokenFormat: diag.format,
+					tokenExpired: diag.expired,
+					projectId: diag.projectId,
+					ployAiTokenSecretConfigured: diag.secretConfigured,
+					nodeEnv: process.env.NODE_ENV ?? null,
+				});
+
 				throw new HTTPException(401, {
 					message: "Invalid or expired token",
 				});
@@ -154,7 +188,15 @@ aiRoutes.all("/*", async (c) => {
 	headers.set("Authorization", `Bearer ${apiKey}`);
 	headers.set("Content-Type", "application/json");
 
-	console.log("AI proxy request", {
+	// Log a non-sensitive fingerprint of the key so a wrong/rotated/mangled
+	// LLM_GATEWAY_API_KEY can be told apart from a valid one without ever
+	// printing the secret. `prefix` matches what's visible in the gateway UI.
+	const apiKeyFingerprint = {
+		apiKeyLength: apiKey.length,
+		apiKeyPrefix: apiKey.slice(0, 6),
+	};
+
+	logger.info("Forwarding AI request to llmgateway", {
 		organizationId,
 		projectId,
 		deploymentId,
@@ -162,6 +204,7 @@ aiRoutes.all("/*", async (c) => {
 		path,
 		targetPath,
 		targetUrl,
+		...apiKeyFingerprint,
 	});
 
 	try {
@@ -171,12 +214,28 @@ aiRoutes.all("/*", async (c) => {
 			body: requestBody,
 		});
 
-		console.log("AI proxy response", {
-			organizationId,
-			projectId,
-			status: response.status,
-			path,
-		});
+		if (!response.ok) {
+			// Surface llmgateway's own error body so an upstream auth/quota
+			// rejection is distinguishable from Ploy's token failure above —
+			// both otherwise read as "Invalid or expired token".
+			const upstreamBody = await response.clone().text();
+			logger.error("llmgateway returned a non-OK response", {
+				organizationId,
+				projectId,
+				deploymentId,
+				status: response.status,
+				targetUrl,
+				body: upstreamBody.slice(0, 1000),
+				...apiKeyFingerprint,
+			});
+		} else {
+			logger.info("AI proxy response", {
+				organizationId,
+				projectId,
+				status: response.status,
+				path,
+			});
+		}
 
 		// Create live log entry with AI cost if deployment ID is available
 		if (deploymentId && response.ok) {
