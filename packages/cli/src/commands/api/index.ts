@@ -13,6 +13,7 @@
 
 import { dbCommand, parseDbArgs } from "./db.js";
 import { deploymentCommand, parseDeploymentArgs } from "./deployment.js";
+import { parseProjectArgs, projectCommand } from "./project.js";
 
 export interface ApiCommandOptions {
 	subcommand?: string;
@@ -27,6 +28,7 @@ export function printApiHelp() {
 	console.log("Subcommands:");
 	console.log("  deployment  Manage deployments (retry, logs, view)");
 	console.log("  db          Database operations (tables, analytics)");
+	console.log("  project     Manage projects (environment variables)");
 	console.log("");
 	console.log("Options:");
 	console.log("  -h, --help  Show this help message");
@@ -48,6 +50,8 @@ export function printApiHelp() {
 	console.log("  ploy api deployment view abc123 --branch main");
 	console.log("  ploy api db tables my-database");
 	console.log("  ploy api db analytics my-database");
+	console.log("  ploy api project env list proj123");
+	console.log("  ploy api project env set proj123 API_KEY sk-123");
 	console.log("");
 	console.log(
 		"Run 'ploy api <subcommand> --help' for subcommand-specific help",
@@ -93,6 +97,13 @@ export async function apiCommand(options: ApiCommandOptions) {
 			break;
 		}
 
+		case "project":
+		case "projects": {
+			const projectOptions = parseProjectArgs(subArgs);
+			await projectCommand(projectOptions);
+			break;
+		}
+
 		case "-h":
 		case "--help":
 			printApiHelp();
@@ -105,6 +116,7 @@ export async function apiCommand(options: ApiCommandOptions) {
 			console.error("Available subcommands:");
 			console.error("  deployment  Manage deployments");
 			console.error("  db          Database operations");
+			console.error("  project     Manage projects");
 			console.error("");
 			console.error("Run 'ploy api --help' for more information");
 			process.exit(1);
