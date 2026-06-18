@@ -118,7 +118,7 @@ export function TableBrowser(props: TableBrowserProps) {
 				};
 
 	return (
-		<div className="grid grid-cols-1 gap-6 lg:grid-cols-[280px_1fr]">
+		<div className="grid grid-cols-1 gap-6 lg:grid-cols-[360px_1fr]">
 			{/* Table List - using TableSchemaSidebar */}
 			<div className="h-[500px]">
 				<TableSchemaSidebar {...sidebarProps} />

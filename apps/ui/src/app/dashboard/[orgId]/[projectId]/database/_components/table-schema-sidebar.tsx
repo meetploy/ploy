@@ -106,24 +106,91 @@ function TableItem({
 	// If we have onSelectTable, use selection mode; otherwise use insert mode
 	const isSelectionMode = !!onSelectTable;
 
-	const handleRowClick = (e: React.MouseEvent) => {
-		if (isSelectionMode && singleExpandMode) {
-			// In single expand mode, clicking anywhere selects and expands
-			e.preventDefault();
-			e.stopPropagation();
-			onSelectTable?.(table.name);
-			onToggleExpand?.(table.name);
+	// Chevron toggles the column list only, independent of row selection.
+	const handleChevronClick = (e: React.MouseEvent) => {
+		e.preventDefault();
+		e.stopPropagation();
+		if (onToggleExpand) {
+			onToggleExpand(isOpen ? "" : table.name);
+		} else {
+			setLocalIsOpen(!isOpen);
 		}
 	};
 
+	const chevronIcon = isOpen ? (
+		<ChevronDown size={14} />
+	) : (
+		<ChevronRight size={14} />
+	);
+
+	const columnList = (
+		<CollapsibleContent>
+			<div className="pl-9 pr-2 pb-2 space-y-1">
+				{table.columns.map((column) => (
+					<ColumnItem
+						key={column.name}
+						column={column}
+						onInsertText={onInsertText}
+					/>
+				))}
+			</div>
+		</CollapsibleContent>
+	);
+
+	const colsBadge = (
+		<span className="text-xs dark:text-gray-600 text-gray-400 flex-shrink-0">
+			{table.columns.length} cols
+		</span>
+	);
+
+	// Selection mode (table browser): clicking the row opens the table view;
+	// only the chevron toggles the column list.
+	if (isSelectionMode) {
+		return (
+			<Collapsible open={isOpen} onOpenChange={setIsOpen}>
+				<div
+					onClick={() => onSelectTable?.(table.name)}
+					className={cn(
+						"w-full flex items-center justify-between px-3 py-2 rounded-lg transition-colors cursor-pointer",
+						isSelected
+							? "dark:bg-white/[0.08] bg-black/[0.06]"
+							: "dark:hover:bg-white/[0.04] hover:bg-black/[0.04]",
+					)}
+					title={`Select "${table.name}"`}
+				>
+					<div className="flex items-center gap-2 overflow-hidden min-w-0">
+						<button
+							type="button"
+							onClick={handleChevronClick}
+							className="flex-shrink-0 flex items-center justify-center rounded p-0.5 dark:text-gray-500 text-gray-400 dark:hover:bg-white/[0.08] hover:bg-black/[0.06]"
+							title={isOpen ? "Collapse columns" : "Expand columns"}
+						>
+							{chevronIcon}
+						</button>
+						<Table2 size={14} className="text-blue-500 flex-shrink-0" />
+						<span
+							className={cn(
+								"text-sm truncate font-medium min-w-0",
+								isSelected
+									? "dark:text-white text-gray-900"
+									: "dark:text-gray-300 text-gray-700",
+							)}
+						>
+							{table.name}
+						</span>
+					</div>
+					{colsBadge}
+				</div>
+				{columnList}
+			</Collapsible>
+		);
+	}
+
+	// Insert mode (SQL editor): the whole row toggles the column list and the
+	// table name inserts text into the editor.
 	const handleTableNameClick = (e: React.MouseEvent) => {
-		if (isSelectionMode && !singleExpandMode) {
-			e.stopPropagation();
-			onSelectTable?.(table.name);
-		} else if (!isSelectionMode) {
-			e.stopPropagation();
-			onInsertText?.(table.name);
-		}
+		e.stopPropagation();
+		onInsertText?.(table.name);
 	};
 
 	return (
@@ -135,55 +202,23 @@ function TableItem({
 						? "dark:bg-white/[0.08] bg-black/[0.06]"
 						: "dark:hover:bg-white/[0.04] hover:bg-black/[0.04]",
 				)}
-				onClick={
-					singleExpandMode && isSelectionMode ? handleRowClick : undefined
-				}
 			>
-				<div className="flex items-center gap-2 overflow-hidden">
-					{isOpen ? (
-						<ChevronDown
-							size={14}
-							className="dark:text-gray-500 text-gray-400 flex-shrink-0"
-						/>
-					) : (
-						<ChevronRight
-							size={14}
-							className="dark:text-gray-500 text-gray-400 flex-shrink-0"
-						/>
-					)}
+				<div className="flex items-center gap-2 overflow-hidden min-w-0">
+					<span className="dark:text-gray-500 text-gray-400 flex-shrink-0">
+						{chevronIcon}
+					</span>
 					<Table2 size={14} className="text-blue-500 flex-shrink-0" />
 					<span
-						className={cn(
-							"text-sm truncate font-medium",
-							isSelected
-								? "dark:text-white text-gray-900"
-								: "dark:text-gray-300 text-gray-700",
-						)}
-						onClick={!singleExpandMode ? handleTableNameClick : undefined}
-						title={
-							isSelectionMode
-								? `Select "${table.name}"`
-								: `Click to insert "${table.name}"`
-						}
+						className="text-sm truncate font-medium min-w-0 dark:text-gray-300 text-gray-700"
+						onClick={handleTableNameClick}
+						title={`Click to insert "${table.name}"`}
 					>
 						{table.name}
 					</span>
 				</div>
-				<span className="text-xs dark:text-gray-600 text-gray-400 flex-shrink-0">
-					{table.columns.length} cols
-				</span>
+				{colsBadge}
 			</CollapsibleTrigger>
-			<CollapsibleContent>
-				<div className="pl-9 pr-2 pb-2 space-y-1">
-					{table.columns.map((column) => (
-						<ColumnItem
-							key={column.name}
-							column={column}
-							onInsertText={onInsertText}
-						/>
-					))}
-				</div>
-			</CollapsibleContent>
+			{columnList}
 		</Collapsible>
 	);
 }
