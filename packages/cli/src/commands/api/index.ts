@@ -13,6 +13,7 @@
 
 import { dbCommand, parseDbArgs } from "./db.js";
 import { deploymentCommand, parseDeploymentArgs } from "./deployment.js";
+import { orgCommand, parseOrgArgs } from "./org.js";
 import { parseProjectArgs, projectCommand } from "./project.js";
 
 export interface ApiCommandOptions {
@@ -26,12 +27,22 @@ export function printApiHelp() {
 	console.log("Interact with the Ploy API from the command line");
 	console.log("");
 	console.log("Subcommands:");
-	console.log("  deployment  Manage deployments (retry, logs, view)");
+	console.log("  org         List organizations (with their IDs)");
+	console.log("  project     Manage projects (list, environment variables)");
+	console.log("  deployment  Manage deployments (retry, logs, view, list)");
 	console.log("  db          Database operations (tables, analytics)");
-	console.log("  project     Manage projects (environment variables)");
 	console.log("");
 	console.log("Options:");
 	console.log("  -h, --help  Show this help message");
+	console.log("");
+	console.log("Finding IDs:");
+	console.log(
+		"  Most commands need a project ID. Run 'ploy api project list' to",
+	);
+	console.log(
+		"  discover project IDs, or 'ploy api org list' for organization IDs.",
+	);
+	console.log("  Add --json to any list command for machine-readable output.");
 	console.log("");
 	console.log("Authentication:");
 	console.log(
@@ -45,6 +56,8 @@ export function printApiHelp() {
 	);
 	console.log("");
 	console.log("Examples:");
+	console.log("  ploy api org list");
+	console.log("  ploy api project list");
 	console.log("  ploy api deployment retry abc123");
 	console.log("  ploy api deployment logs abc123");
 	console.log("  ploy api deployment view abc123 --branch main");
@@ -83,6 +96,15 @@ export async function apiCommand(options: ApiCommandOptions) {
 	}
 
 	switch (subcommand) {
+		case "org":
+		case "orgs":
+		case "organization":
+		case "organizations": {
+			const orgOptions = parseOrgArgs(subArgs);
+			await orgCommand(orgOptions);
+			break;
+		}
+
 		case "deployment":
 		case "deploy": {
 			const deploymentOptions = parseDeploymentArgs(subArgs);
@@ -114,9 +136,10 @@ export async function apiCommand(options: ApiCommandOptions) {
 			console.error(`Unknown subcommand: ${subcommand}`);
 			console.error("");
 			console.error("Available subcommands:");
+			console.error("  org         List organizations");
+			console.error("  project     Manage projects");
 			console.error("  deployment  Manage deployments");
 			console.error("  db          Database operations");
-			console.error("  project     Manage projects");
 			console.error("");
 			console.error("Run 'ploy api --help' for more information");
 			process.exit(1);

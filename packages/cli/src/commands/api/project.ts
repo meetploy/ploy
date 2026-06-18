@@ -2,6 +2,7 @@
  * Project subcommand for API
  *
  * Actions:
+ *   list                              List projects (with their IDs)
  *   env list <projectId>              List environment variables
  *   env get <projectId> <key>         Show a single environment variable
  *   env set <projectId> <key> <value> Create or update an environment variable
@@ -10,8 +11,15 @@
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
+import { fetchOrganizations } from "./org.js";
+
 import type { paths } from "@/lib/api/v1.js";
 
+type ListProjectsResponse =
+	paths["/orgs/{id}/projects"]["get"]["responses"]["200"]["content"]["application/json"];
+type ProjectListItem = ListProjectsResponse["projects"][number] & {
+	organizationName?: string;
+};
 type ListEnvResponse =
 	paths["/environment-variables/{projectId}"]["get"]["responses"]["200"]["content"]["application/json"];
 type CreateEnvResponse =
@@ -28,6 +36,9 @@ export interface ProjectCommandOptions {
 	key?: string;
 	value?: string;
 	plaintext?: boolean;
+	json?: boolean;
+	org?: string;
+	search?: string;
 }
 
 export function printProjectHelp() {
@@ -36,6 +47,9 @@ export function printProjectHelp() {
 	console.log("Manage projects via the Ploy API");
 	console.log("");
 	console.log("Actions:");
+	console.log(
+		"  list                               List projects (with their IDs)",
+	);
 	console.log(
 		"  env list <projectId>               List environment variables",
 	);
@@ -51,11 +65,18 @@ export function printProjectHelp() {
 	console.log("");
 	console.log("Options:");
 	console.log(
+		"  --org <id>    Limit 'list' to a single organization (default: all)",
+	);
+	console.log("  --search <q>  Filter 'list' by project name");
+	console.log(
 		"  --plaintext   Store the value as plaintext instead of a secret (env set)",
 	);
+	console.log("  --json        Output as JSON (useful for scripts and agents)");
 	console.log("  -h, --help    Show this help message");
 	console.log("");
 	console.log("Examples:");
+	console.log("  ploy api project list");
+	console.log("  ploy api project list --org org123 --json");
 	console.log("  ploy api project env list proj123");
 	console.log("  ploy api project env get proj123 API_URL");
 	console.log("  ploy api project env set proj123 API_KEY sk-123");
@@ -81,6 +102,24 @@ export function parseProjectArgs(args: string[]): ProjectCommandOptions {
 		const arg = args[i];
 		if (arg === "--plaintext") {
 			options.plaintext = true;
+		} else if (arg === "--json") {
+			options.json = true;
+		} else if (arg === "--org" || arg === "--organization") {
+			const nextArg = args[i + 1];
+			if (!nextArg || nextArg.startsWith("-")) {
+				console.error("Error: --org requires a value");
+				process.exit(1);
+			}
+			options.org = nextArg;
+			i++;
+		} else if (arg === "--search") {
+			const nextArg = args[i + 1];
+			if (!nextArg || nextArg.startsWith("-")) {
+				console.error("Error: --search requires a value");
+				process.exit(1);
+			}
+			options.search = nextArg;
+			i++;
 		} else if (arg === "-h" || arg === "--help") {
 			printProjectHelp();
 			process.exit(0);
@@ -123,6 +162,105 @@ function requireKey(key: string | undefined, usage: string): string {
 	return key;
 }
 
+async function fetchProjectsForOrg(
+	orgId: string,
+	orgName: string,
+	search: string | undefined,
+): Promise<ProjectListItem[]> {
+	const client = await getApiClient();
+	const { data, error, response } = (await client.GET("/orgs/{id}/projects", {
+		params: {
+			path: { id: orgId },
+			query: search ? { search } : {},
+		},
+	})) as {
+		data?: ListProjectsResponse;
+		error?: { message?: string };
+		response: Response;
+	};
+
+	if (error || !data) {
+		throw new ApiClientError(
+			error?.message ?? "Failed to list projects",
+			response.status,
+		);
+	}
+
+	return data.projects.map((project) => ({
+		...project,
+		organizationName: orgName,
+	}));
+}
+
+async function listProjects(options: ProjectCommandOptions): Promise<void> {
+	try {
+		let projects: ProjectListItem[] = [];
+
+		if (options.org) {
+			projects = await fetchProjectsForOrg(
+				options.org,
+				options.org,
+				options.search,
+			);
+		} else {
+			const organizations = await fetchOrganizations();
+			for (const org of organizations) {
+				const orgProjects = await fetchProjectsForOrg(
+					org.id,
+					org.name,
+					options.search,
+				);
+				projects.push(...orgProjects);
+			}
+		}
+
+		if (options.json) {
+			console.log(JSON.stringify(projects, null, 2));
+			return;
+		}
+
+		if (projects.length === 0) {
+			console.log("No projects found.");
+			return;
+		}
+
+		console.log("");
+		console.log("Projects");
+		console.log("========");
+		console.log("");
+		console.log(
+			"ID".padEnd(24) +
+				"NAME".padEnd(26) +
+				"ORG".padEnd(20) +
+				"KIND".padEnd(10) +
+				"URL",
+		);
+		console.log("-".repeat(96));
+
+		for (const p of projects) {
+			const id = p.id.padEnd(24);
+			const name = p.name.substring(0, 24).padEnd(26);
+			const org = (p.organizationName ?? "").substring(0, 18).padEnd(20);
+			const kind = p.kind.padEnd(10);
+			const url = p.deploymentUrl ?? "";
+			console.log(`${id}${name}${org}${kind}${url}`);
+		}
+		console.log("");
+	} catch (error) {
+		if (error instanceof ApiClientError) {
+			console.error(`Error: ${error.message}`);
+			if (error.status === 404 && options.org) {
+				console.error(
+					"The organization was not found. Run 'ploy api org list' to see available organizations.",
+				);
+			}
+		} else {
+			throw error;
+		}
+		process.exit(1);
+	}
+}
+
 async function listEnv(options: ProjectCommandOptions): Promise<void> {
 	const projectId = requireProjectId(
 		options.projectId,
@@ -151,6 +289,11 @@ async function listEnv(options: ProjectCommandOptions): Promise<void> {
 
 		const variables = data.variables;
 
+		if (options.json) {
+			console.log(JSON.stringify(variables ?? [], null, 2));
+			return;
+		}
+
 		if (!variables || variables.length === 0) {
 			console.log("No environment variables found.");
 			return;
@@ -174,7 +317,9 @@ async function listEnv(options: ProjectCommandOptions): Promise<void> {
 		if (error instanceof ApiClientError) {
 			console.error(`Error: ${error.message}`);
 			if (error.status === 404) {
-				console.error("The project was not found. Check the project ID.");
+				console.error(
+					"The project was not found. Run 'ploy api project list' to see available project IDs.",
+				);
 			}
 		} else {
 			throw error;
@@ -230,7 +375,9 @@ async function getEnv(options: ProjectCommandOptions): Promise<void> {
 		if (error instanceof ApiClientError) {
 			console.error(`Error: ${error.message}`);
 			if (error.status === 404) {
-				console.error("The project was not found. Check the project ID.");
+				console.error(
+					"The project was not found. Run 'ploy api project list' to see available project IDs.",
+				);
 			}
 		} else {
 			throw error;
@@ -329,7 +476,9 @@ async function setEnv(options: ProjectCommandOptions): Promise<void> {
 		if (error instanceof ApiClientError) {
 			console.error(`Error: ${error.message}`);
 			if (error.status === 404) {
-				console.error("The project was not found. Check the project ID.");
+				console.error(
+					"The project was not found. Run 'ploy api project list' to see available project IDs.",
+				);
 			}
 		} else {
 			throw error;
@@ -399,7 +548,9 @@ async function removeEnv(options: ProjectCommandOptions): Promise<void> {
 		if (error instanceof ApiClientError) {
 			console.error(`Error: ${error.message}`);
 			if (error.status === 404) {
-				console.error("The project was not found. Check the project ID.");
+				console.error(
+					"The project was not found. Run 'ploy api project list' to see available project IDs.",
+				);
 			}
 		} else {
 			throw error;
@@ -451,6 +602,11 @@ export async function projectCommand(
 	}
 
 	switch (action) {
+		case "list":
+		case "ls":
+			await listProjects(options);
+			break;
+
 		case "env":
 			await envCommand(options);
 			break;
@@ -464,7 +620,7 @@ export async function projectCommand(
 		default:
 			console.error(`Unknown action: ${action}`);
 			console.error("");
-			console.error("Available actions: env");
+			console.error("Available actions: list, env");
 			console.error("");
 			console.error("Run 'ploy api project --help' for more information");
 			process.exit(1);

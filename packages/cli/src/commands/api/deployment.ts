@@ -24,6 +24,7 @@ export interface DeploymentCommandOptions {
 	projectId?: string;
 	follow?: boolean;
 	limit?: number;
+	json?: boolean;
 }
 
 export function printDeploymentHelp() {
@@ -42,6 +43,7 @@ export function printDeploymentHelp() {
 	console.log("  --commit <sha>      Filter by commit SHA (for view)");
 	console.log("  --project <id>      Project ID (required for list)");
 	console.log("  --limit <n>         Limit number of results (default: 20)");
+	console.log("  --json              Output as JSON (for list)");
 	console.log("  -h, --help          Show this help message");
 	console.log("");
 	console.log("Examples:");
@@ -111,6 +113,8 @@ export function parseDeploymentArgs(args: string[]): DeploymentCommandOptions {
 			i++;
 		} else if (arg === "-f" || arg === "--follow") {
 			options.follow = true;
+		} else if (arg === "--json") {
+			options.json = true;
 		} else if (arg === "-h" || arg === "--help") {
 			printDeploymentHelp();
 			process.exit(0);
@@ -299,6 +303,8 @@ async function listDeployments(
 		console.error("Error: --project is required for listing deployments");
 		console.error("");
 		console.error("Usage: ploy api deployment list --project <project-id>");
+		console.error("");
+		console.error("Run 'ploy api project list' to see available project IDs.");
 		process.exit(1);
 	}
 
@@ -326,6 +332,11 @@ async function listDeployments(
 		}
 
 		const deployments = data.deployments;
+
+		if (options.json) {
+			console.log(JSON.stringify(deployments ?? [], null, 2));
+			return;
+		}
 
 		if (!deployments || deployments.length === 0) {
 			console.log("No deployments found.");

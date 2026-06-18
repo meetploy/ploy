@@ -336,7 +336,9 @@ describe("deployment command", () => {
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
 				"Error: --project is required for listing deployments
 
-				Usage: ploy api deployment list --project <project-id>"
+				Usage: ploy api deployment list --project <project-id>
+
+				Run 'ploy api project list' to see available project IDs."
 			`);
 		});
 	});
