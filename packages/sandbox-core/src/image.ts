@@ -11,11 +11,20 @@ import {
 } from "./docker.js";
 import { defaultLogger, type SandboxLogger } from "./log.js";
 
-// The default sandbox image, built locally from infra/sandbox/default.dockerfile
-// when missing. Not tied to any specific tool — it currently ships soulforge but
-// more may be added later. A binding may request a different image to override.
+// The default sandbox image. End users pull the published runtime from ghcr;
+// they never have this repo, so they cannot (and need not) build it. Override
+// via SANDBOX_DEFAULT_IMAGE — set it to LOCAL_IMAGE in this repo to build and
+// test the image locally. Not tied to any specific tool — it currently ships
+// soulforge but more may be added later. A binding may request another image.
 export const DEFAULT_IMAGE =
-	process.env.SANDBOX_DEFAULT_IMAGE ?? "ploy-sandbox:latest";
+	process.env.SANDBOX_DEFAULT_IMAGE ??
+	"ghcr.io/meetploy/ploy-sandbox-runtime:latest";
+
+// The local-build image tag. When this exact image is requested (e.g. via
+// SANDBOX_DEFAULT_IMAGE=ploy-sandbox-runtime while developing in this repo), it
+// is built from infra/sandbox/default.dockerfile instead of pulled. Keep in
+// sync with the `sandbox:image` script in the root package.json.
+export const LOCAL_IMAGE = "ploy-sandbox-runtime";
 
 /** Walk up from a starting dir to the monorepo root (has pnpm-workspace.yaml). */
 function findRepoRoot(start: string): string | null {
@@ -65,14 +74,15 @@ function fileModifiedAt(path: string): Date | null {
  * on the container (re)launch path, not on every command, so refreshing here is
  * cheap in practice:
  *
- * - The default image is built from its Dockerfile (so local dev "just works").
- *   It is rebuilt when missing or when the Dockerfile is newer than the built
- *   image — Docker's layer cache makes an up-to-date rebuild a no-op, so a stale
- *   image (e.g. one built before new tooling was added) is picked up without a
- *   forced full rebuild every launch.
- * - Any other image is pulled when missing. A mutable tag (`:latest`/untagged)
- *   is also re-pulled to pick up upstream changes; a pinned tag/digest is left
- *   alone. A failed refresh-pull of an image we already have is non-fatal.
+ * - LOCAL_IMAGE is built from this repo's Dockerfile (so developing the image
+ *   "just works"). It is rebuilt when missing or when the Dockerfile is newer
+ *   than the built image — Docker's layer cache makes an up-to-date rebuild a
+ *   no-op, so a stale image (e.g. one built before new tooling was added) is
+ *   picked up without a forced full rebuild every launch.
+ * - Any other image — including the published ghcr default that end users run —
+ *   is pulled when missing. A mutable tag (`:latest`/untagged) is also re-pulled
+ *   to pick up upstream changes; a pinned tag/digest is left alone. A failed
+ *   refresh-pull of an image we already have is non-fatal.
  */
 export async function ensureSandboxImage(
 	image: string,
@@ -80,30 +90,28 @@ export async function ensureSandboxImage(
 ): Promise<void> {
 	const exists = await imageExists(image);
 
-	if (image === DEFAULT_IMAGE) {
+	if (image === LOCAL_IMAGE) {
 		const build = resolveDefaultDockerfile();
 		if (build) {
-			if (exists && !(await defaultImageIsStale(image, build.dockerfile))) {
+			if (
+				exists &&
+				!(await imageOlderThanDockerfile(image, build.dockerfile))
+			) {
 				return;
 			}
 			logger.info(
 				exists
-					? "Rebuilding default sandbox image (Dockerfile changed)"
-					: "Building default sandbox image",
+					? "Rebuilding local sandbox image (Dockerfile changed)"
+					: "Building local sandbox image",
 				{ image, ...build },
 			);
 			await buildImage({ ...build, tag: image });
 			return;
 		}
-		if (exists) {
-			return;
-		}
 		logger.warn(
-			"Default sandbox image missing and Dockerfile not found; attempting pull",
+			"Local sandbox image requested but Dockerfile not found; attempting pull",
 			{ image },
 		);
-		await ensureImage(image);
-		return;
 	}
 
 	if (!exists) {
@@ -120,7 +128,7 @@ export async function ensureSandboxImage(
 }
 
 /** True when the built image is older than its Dockerfile (needs a rebuild). */
-async function defaultImageIsStale(
+async function imageOlderThanDockerfile(
 	image: string,
 	dockerfile: string,
 ): Promise<boolean> {
