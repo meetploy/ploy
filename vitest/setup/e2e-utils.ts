@@ -876,6 +876,14 @@ export function createE2EContext(options: {
 }
 
 export async function setupE2EServices(ctx: E2ETestContext): Promise<void> {
+	// The handler signs AI tokens (in workerd, via PLOY_AI_TOKEN_SECRET read
+	// fromEnvironment) and the internal service verifies them. If the secret is
+	// unset, the two sides don't reliably resolve to the same dev default, so
+	// every AI request fails verification with "Invalid or expired token"
+	// before llmgateway is ever called. Pin one shared value for all services
+	// (startService spreads process.env into each child) so signer == verifier.
+	process.env.PLOY_AI_TOKEN_SECRET ??= "e2e-ploy-ai-token-secret";
+
 	// Clean up any leftover processes from previous test runs and wait for ports to be free
 	const requiredPorts = [4003, 4004, 4005, 8080];
 	console.log("Cleaning up any leftover processes from previous test runs...");
