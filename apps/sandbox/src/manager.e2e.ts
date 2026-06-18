@@ -216,6 +216,27 @@ describe.runIf(dockerReady)("sandbox manager lifecycle", () => {
 		expect(after?.status).not.toBe("running");
 	}, 30000);
 
+	test("does not suspend while a self-backgrounded process is alive", async () => {
+		// The command returns from the foreground immediately (the worker is
+		// detached with &), so the wrapper writes its exit file right away. Liveness
+		// must follow the process group, not that exit file — otherwise the idle
+		// sweep would suspend the sandbox and kill the still-running worker.
+		const proc = await startProcess(scope, "sleep 60 &", undefined, {
+			image: TEST_IMAGE,
+		});
+
+		await db
+			.update(tables.sandbox)
+			.set({ sleepAfterS: 1, lastActiveAt: new Date(Date.now() - 60_000) })
+			.where(eq(tables.sandbox.projectId, projectId));
+
+		expect(await suspendIdle()).toBe(0);
+		expect((await info(scope))?.status).toBe(SandboxStatus.RUNNING);
+
+		// Clean up the detached worker so it doesn't outlive the test.
+		await killProcess(scope, proc.id);
+	}, 30000);
+
 	test("destroys the sandbox", async () => {
 		await destroy(scope);
 		const after = await info(scope);
