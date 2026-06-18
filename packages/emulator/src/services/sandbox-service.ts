@@ -12,6 +12,21 @@ export interface EmulatorSandboxOptions {
 	ai?: { url?: string; token?: string };
 }
 
+/** Default: recreate idle sandbox containers older than 2 hours. */
+const DEFAULT_MAX_CONTAINER_AGE_MS = 2 * 60 * 60 * 1000;
+
+/** Max container age before idle recreation; override via SANDBOX_MAX_AGE_MS. */
+function resolveMaxContainerAgeMs(): number {
+	const raw = process.env.SANDBOX_MAX_AGE_MS;
+	if (raw === undefined) {
+		return DEFAULT_MAX_CONTAINER_AGE_MS;
+	}
+	const parsed = Number(raw);
+	return Number.isFinite(parsed) && parsed >= 0
+		? parsed
+		: DEFAULT_MAX_CONTAINER_AGE_MS;
+}
+
 /**
  * In-memory sandbox manager for the local emulator. Unlike the control plane it
  * has no Postgres and no network isolation — it "just runs Docker" so
@@ -74,6 +89,10 @@ export function createEmulatorSandboxManager(
 	return new SandboxManager({
 		store,
 		ensureImage: ensureSandboxImage,
+		// Recreate an idle sandbox container that has been running longer than this
+		// so `ploy dev` picks up a freshly built/pulled image (e.g. after the CLI
+		// or its default image was upgraded) instead of reusing a stale container.
+		maxContainerAgeMs: resolveMaxContainerAgeMs(),
 		// Stream container command output to the `ploy dev` console.
 		logExec: process.env.SANDBOX_LOG_EXEC !== "0",
 		// No isolation locally; forward the dev AI binding into the container so

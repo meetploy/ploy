@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import {
+	containerStartedAt,
 	containerState,
 	createVolume,
 	execDetached,
@@ -103,6 +104,14 @@ export interface SandboxManagerOptions {
 	ensureImage: (image: string) => Promise<void>;
 	defaultImage?: string;
 	defaultSleepAfterS?: number;
+	/**
+	 * Recreate a still-running container once it has been running longer than
+	 * this. Recreating routes through the launch path, so the sandbox picks up a
+	 * refreshed image and a clean container while its volume (filesystem) is
+	 * preserved. Only applies when the sandbox is idle (no command in flight).
+	 * Omit/0 to never recreate by age (the control-plane default).
+	 */
+	maxContainerAgeMs?: number;
 	logger?: SandboxLogger;
 	/** Stream container command output to stderr live (useful under `ploy dev`). */
 	logExec?: boolean;
@@ -125,6 +134,7 @@ export class SandboxManager {
 	private readonly ensureImage: SandboxManagerOptions["ensureImage"];
 	private readonly defaultImage: string;
 	private readonly defaultSleepAfterS: number;
+	private readonly maxContainerAgeMs: number;
 	private readonly logger: SandboxLogger;
 	private readonly logExec: boolean;
 
@@ -145,6 +155,7 @@ export class SandboxManager {
 		this.ensureImage = options.ensureImage;
 		this.defaultImage = options.defaultImage ?? DEFAULT_IMAGE;
 		this.defaultSleepAfterS = options.defaultSleepAfterS ?? 600;
+		this.maxContainerAgeMs = options.maxContainerAgeMs ?? 0;
 		this.logger = options.logger ?? defaultLogger;
 		this.logExec = options.logExec ?? false;
 	}
@@ -210,8 +221,20 @@ export class SandboxManager {
 		if (existing && existing.status !== "destroyed" && existing.containerId) {
 			const state = await containerState(existing.containerId);
 			if (state === "running") {
-				await this.store.touch(existing.id);
-				return existing;
+				// Recreate a container that has outlived maxContainerAgeMs so it picks
+				// up a refreshed image — but only when idle, so we never tear down a
+				// container mid-command. Otherwise keep using the live one.
+				if (
+					!(await this.isStale(existing.containerId)) ||
+					this.isBusy(existing.id)
+				) {
+					await this.store.touch(existing.id);
+					return existing;
+				}
+				this.logger.info("Recreating aged sandbox container", {
+					sandboxId: existing.id,
+					externalId: existing.externalId,
+				});
 			}
 			// "exited" (suspended/stopped) or "missing" → recreate against the
 			// existing volume below so the env is rebuilt fresh (egress proxy URL,
@@ -272,6 +295,22 @@ export class SandboxManager {
 		});
 
 		return record;
+	}
+
+	/**
+	 * True when a running container has exceeded maxContainerAgeMs and should be
+	 * recreated. Disabled (always false) when maxContainerAgeMs is 0/unset, or
+	 * when the container's start time can't be read.
+	 */
+	private async isStale(containerId: string): Promise<boolean> {
+		if (this.maxContainerAgeMs <= 0) {
+			return false;
+		}
+		const startedAt = await containerStartedAt(containerId);
+		if (!startedAt) {
+			return false;
+		}
+		return Date.now() - startedAt.getTime() > this.maxContainerAgeMs;
 	}
 
 	async launch(

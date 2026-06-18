@@ -1,7 +1,14 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { buildImage, ensureImage, imageExists } from "./docker.js";
+import {
+	buildImage,
+	ensureImage,
+	imageCreatedAt,
+	imageExists,
+	isMutableTag,
+	pullImage,
+} from "./docker.js";
 import { defaultLogger, type SandboxLogger } from "./log.js";
 
 // The default sandbox image, built locally from infra/sandbox/default.dockerfile
@@ -44,29 +51,83 @@ function resolveDefaultDockerfile(): {
 	return existsSync(dockerfile) ? { dockerfile, context: root } : null;
 }
 
+/** mtime of a file, or null if it can't be read. */
+function fileModifiedAt(path: string): Date | null {
+	try {
+		return statSync(path).mtime;
+	} catch {
+		return null;
+	}
+}
+
 /**
- * Ensure the image for a launch is present. The default image is built from its
- * Dockerfile when missing (so local dev "just works"); any other image is
- * pulled from a registry.
+ * Ensure the image for a launch is present and reasonably fresh. This runs only
+ * on the container (re)launch path, not on every command, so refreshing here is
+ * cheap in practice:
+ *
+ * - The default image is built from its Dockerfile (so local dev "just works").
+ *   It is rebuilt when missing or when the Dockerfile is newer than the built
+ *   image — Docker's layer cache makes an up-to-date rebuild a no-op, so a stale
+ *   image (e.g. one built before new tooling was added) is picked up without a
+ *   forced full rebuild every launch.
+ * - Any other image is pulled when missing. A mutable tag (`:latest`/untagged)
+ *   is also re-pulled to pick up upstream changes; a pinned tag/digest is left
+ *   alone. A failed refresh-pull of an image we already have is non-fatal.
  */
 export async function ensureSandboxImage(
 	image: string,
 	logger: SandboxLogger = defaultLogger,
 ): Promise<void> {
-	if (await imageExists(image)) {
-		return;
-	}
+	const exists = await imageExists(image);
+
 	if (image === DEFAULT_IMAGE) {
 		const build = resolveDefaultDockerfile();
 		if (build) {
-			logger.info("Building default sandbox image", { image, ...build });
+			if (exists && !(await defaultImageIsStale(image, build.dockerfile))) {
+				return;
+			}
+			logger.info(
+				exists
+					? "Rebuilding default sandbox image (Dockerfile changed)"
+					: "Building default sandbox image",
+				{ image, ...build },
+			);
 			await buildImage({ ...build, tag: image });
+			return;
+		}
+		if (exists) {
 			return;
 		}
 		logger.warn(
 			"Default sandbox image missing and Dockerfile not found; attempting pull",
 			{ image },
 		);
+		await ensureImage(image);
+		return;
 	}
-	await ensureImage(image);
+
+	if (!exists) {
+		await ensureImage(image);
+		return;
+	}
+	// Already present: refresh mutable tags, leave pinned ones untouched.
+	if (isMutableTag(image)) {
+		logger.info("Refreshing sandbox image", { image });
+		if (!(await pullImage(image))) {
+			logger.warn("Failed to refresh sandbox image; using existing", { image });
+		}
+	}
+}
+
+/** True when the built image is older than its Dockerfile (needs a rebuild). */
+async function defaultImageIsStale(
+	image: string,
+	dockerfile: string,
+): Promise<boolean> {
+	const builtAt = await imageCreatedAt(image);
+	const dockerfileAt = fileModifiedAt(dockerfile);
+	if (!builtAt || !dockerfileAt) {
+		return false;
+	}
+	return dockerfileAt.getTime() > builtAt.getTime();
 }

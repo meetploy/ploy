@@ -275,6 +275,63 @@ export async function imageExists(image: string): Promise<boolean> {
 	return inspect.exitCode === 0;
 }
 
+/** When the local image was built/pulled, or null if it doesn't exist. */
+export async function imageCreatedAt(image: string): Promise<Date | null> {
+	const result = await runDocker([
+		"image",
+		"inspect",
+		"-f",
+		"{{.Created}}",
+		image,
+	]);
+	if (result.exitCode !== 0) {
+		return null;
+	}
+	const date = new Date(result.stdout.trim());
+	return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** When a container was last started, or null if it's missing. */
+export async function containerStartedAt(
+	containerId: string,
+): Promise<Date | null> {
+	const result = await runDocker([
+		"inspect",
+		"-f",
+		"{{.State.StartedAt}}",
+		containerId,
+	]);
+	if (result.exitCode !== 0) {
+		return null;
+	}
+	const date = new Date(result.stdout.trim());
+	return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * A tag is "mutable" — and thus worth re-pulling to pick up changes — when it
+ * is `:latest` or has no explicit tag (Docker defaults it to `:latest`). A
+ * pinned tag (`:1.2.3`) or digest (`@sha256:…`) is treated as immutable.
+ */
+export function isMutableTag(image: string): boolean {
+	if (image.includes("@")) {
+		return false;
+	}
+	const lastSlash = image.lastIndexOf("/");
+	const namePart = lastSlash === -1 ? image : image.slice(lastSlash + 1);
+	const colon = namePart.lastIndexOf(":");
+	if (colon === -1) {
+		return true;
+	}
+	return namePart.slice(colon + 1) === "latest";
+}
+
+/** Pull an image (refreshing it if already present). Returns whether it succeeded. */
+export async function pullImage(image: string): Promise<boolean> {
+	const pull = await runDocker(["pull", image]);
+	return pull.exitCode === 0;
+}
+
 export async function ensureImage(image: string): Promise<void> {
 	if (await imageExists(image)) {
 		return;
