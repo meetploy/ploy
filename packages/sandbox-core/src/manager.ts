@@ -1054,16 +1054,33 @@ for d in "$base"/*/; do
   printf '%s\\t%s\\t%s\\t%s\\t%s\\n' "$id" "$pgid" "$started" "$st" "$cmd"
 done`;
 
+// Liveness is decided by the process GROUP, not the wrapper's exit file. A
+// command that backgrounds or daemonizes itself (e.g. "node server.js &", or a
+// double-forking daemon) returns from the foreground immediately, so the wrapper
+// writes its `exit` file while the real worker keeps running — reparented, but
+// still in the original setsid process group. So: gather every tracked pgid,
+// then look for any non-zombie process still in one of those groups. The `exit`
+// file is ignored here on purpose, and we read /proc rather than `kill -0 $pgid`
+// (which only probes the wrapper pid and counts zombies as alive).
 const HAS_LIVE_PROCESS_SCRIPT = `base=${SANDBOX_PROC_DIR}
 [ -d "$base" ] || exit 0
+pgids=""
 for d in "$base"/*/; do
   [ -d "$d" ] || continue
-  [ -f "$d/exit" ] && continue
-  pid=$(cat "$d/pgid" 2>/dev/null || echo "")
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-    echo yes
-    exit 0
-  fi
+  pg=$(cat "$d/pgid" 2>/dev/null || echo "")
+  [ -n "$pg" ] && pgids="$pgids $pg"
+done
+[ -n "$pgids" ] || exit 0
+for s in /proc/[0-9]*/stat; do
+  read -r line < "$s" 2>/dev/null || continue
+  rest=\${line##*) }
+  set -- $rest
+  state=$1
+  pgrp=$3
+  [ "$state" = "Z" ] && continue
+  for pg in $pgids; do
+    [ "$pgrp" = "$pg" ] && { echo yes; exit 0; }
+  done
 done`;
 
 function parseProcessLines(stdout: string): SandboxProcessInfo[] {
