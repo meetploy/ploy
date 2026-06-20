@@ -58,6 +58,7 @@ export function printApiHelp() {
 	console.log("Examples:");
 	console.log("  ploy api org list");
 	console.log("  ploy api project list");
+	console.log("  ploy api project deploy proj123 main");
 	console.log("  ploy api deployment retry abc123");
 	console.log("  ploy api deployment logs abc123");
 	console.log("  ploy api deployment view abc123 --branch main");

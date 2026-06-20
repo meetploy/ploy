@@ -28,6 +28,8 @@ type UpdateEnvResponse =
 	paths["/environment-variables/{projectId}/{variableId}"]["patch"]["responses"]["200"]["content"]["application/json"];
 type DeleteEnvResponse =
 	paths["/environment-variables/{projectId}/{variableId}"]["delete"]["responses"]["200"]["content"]["application/json"];
+type DeployResponse =
+	paths["/projects/{id}/deploy"]["post"]["responses"]["201"]["content"]["application/json"];
 
 export interface ProjectCommandOptions {
 	action?: string;
@@ -35,6 +37,7 @@ export interface ProjectCommandOptions {
 	projectId?: string;
 	key?: string;
 	value?: string;
+	ref?: string;
 	plaintext?: boolean;
 	json?: boolean;
 	org?: string;
@@ -49,6 +52,9 @@ export function printProjectHelp() {
 	console.log("Actions:");
 	console.log(
 		"  list                               List projects (with their IDs)",
+	);
+	console.log(
+		"  deploy <projectId> <ref>           Deploy a project from a git ref",
 	);
 	console.log(
 		"  env list <projectId>               List environment variables",
@@ -77,6 +83,9 @@ export function printProjectHelp() {
 	console.log("Examples:");
 	console.log("  ploy api project list");
 	console.log("  ploy api project list --org org123 --json");
+	console.log("  ploy api project deploy proj123 main");
+	console.log("  ploy api project deploy proj123 v1.0.0");
+	console.log("  ploy api project deploy proj123 abc1234 --json");
 	console.log("  ploy api project env list proj123");
 	console.log("  ploy api project env get proj123 API_URL");
 	console.log("  ploy api project env set proj123 API_KEY sk-123");
@@ -134,6 +143,10 @@ export function parseProjectArgs(args: string[]): ProjectCommandOptions {
 		options.projectId = positionals[1];
 		options.key = positionals[2];
 		options.value = positionals[3];
+	} else if (options.action === "deploy" || options.action === "redeploy") {
+		// deploy <projectId> <ref>
+		options.projectId = positionals[0];
+		options.ref = positionals[1];
 	}
 
 	return options;
@@ -559,6 +572,92 @@ async function removeEnv(options: ProjectCommandOptions): Promise<void> {
 	}
 }
 
+async function deployProject(options: ProjectCommandOptions): Promise<void> {
+	const usage = "Usage: ploy api project deploy <projectId> <ref>";
+	const projectId = requireProjectId(options.projectId, usage);
+	const ref = options.ref;
+	if (!ref) {
+		console.error("Error: A git reference is required");
+		console.error(
+			"Provide a branch name, tag name, or commit SHA to deploy from.",
+		);
+		console.error("");
+		console.error(usage);
+		process.exit(1);
+	}
+
+	try {
+		const client = await getApiClient();
+		const { data, error, response } = (await client.POST(
+			"/projects/{id}/deploy",
+			{
+				params: { path: { id: projectId } },
+				body: { ref },
+			},
+		)) as {
+			data?: DeployResponse;
+			error?: { message?: string };
+			response: Response;
+		};
+
+		if (error || !data) {
+			throw new ApiClientError(
+				error?.message ?? "Failed to deploy project",
+				response.status,
+			);
+		}
+
+		if (options.json) {
+			console.log(JSON.stringify(data, null, 2));
+			return;
+		}
+
+		const { deployment, resolvedFrom, isNewDeployment } = data;
+		const commitDisplay =
+			deployment.commitSha.length >= 8
+				? deployment.commitSha.substring(0, 8)
+				: deployment.commitSha;
+
+		console.log("");
+		console.log(
+			isNewDeployment ? "Deployment started" : "Deployment already in progress",
+		);
+		console.log("");
+		console.log(`  Deployment ID: ${deployment.id}`);
+		console.log(
+			`  Ref:           ${resolvedFrom.inputRef} (${resolvedFrom.refType})`,
+		);
+		console.log(`  Branch:        ${deployment.branch}`);
+		console.log(`  Commit:        ${commitDisplay}`);
+		if (deployment.commitMessage) {
+			console.log(`  Message:       ${deployment.commitMessage}`);
+		}
+		console.log(`  Status:        ${deployment.status}`);
+		console.log(`  URL:           ${deployment.url}`);
+		console.log("");
+		console.log(
+			`Follow build logs with 'ploy api deployment logs ${deployment.id}'`,
+		);
+		console.log("");
+	} catch (error) {
+		if (error instanceof ApiClientError) {
+			console.error(`Error: ${error.message}`);
+			if (error.status === 404) {
+				console.error(
+					"The project was not found. Run 'ploy api project list' to see available project IDs.",
+				);
+			} else if (error.status === 400) {
+				console.error(
+					"The git reference could not be resolved. Check the branch, tag, or commit SHA.",
+				);
+			}
+		} else {
+			throw error;
+		}
+		process.exit(1);
+	}
+}
+
 async function envCommand(options: ProjectCommandOptions): Promise<void> {
 	switch (options.envAction) {
 		case "list":
@@ -607,6 +706,11 @@ export async function projectCommand(
 			await listProjects(options);
 			break;
 
+		case "deploy":
+		case "redeploy":
+			await deployProject(options);
+			break;
+
 		case "env":
 			await envCommand(options);
 			break;
@@ -620,7 +724,7 @@ export async function projectCommand(
 		default:
 			console.error(`Unknown action: ${action}`);
 			console.error("");
-			console.error("Available actions: list, env");
+			console.error("Available actions: list, deploy, env");
 			console.error("");
 			console.error("Run 'ploy api project --help' for more information");
 			process.exit(1);
