@@ -214,7 +214,7 @@ function getQueryType(query: string): string {
 interface DBRequest {
 	databaseId: string;
 	organizationId?: string; // Optional: only present for production queries
-	method: "prepare" | "exec" | "dump" | "batch";
+	method: "prepare" | "multi" | "exec" | "dump" | "batch";
 	query?: string;
 	params?: unknown[];
 	statements?: Array<{ query: string; params?: unknown[] }>;
@@ -452,6 +452,49 @@ app.post("/", async (c) => {
 					return c.json(result);
 				}
 
+				case "multi": {
+					const statements = splitSqlStatements(req.query ?? "");
+					const results: Array<DbResult & { error?: string }> = [];
+
+					for (const statement of statements) {
+						try {
+							const result = executeBasicPreparedQuery(
+								sqliteDb,
+								statement,
+								[],
+								captureQueryPlan,
+							);
+
+							if (req.organizationId && result.success) {
+								enqueueDBUsage(
+									req.organizationId,
+									req.databaseId,
+									result.meta.rows_read,
+									result.meta.rows_written,
+									{ method: "prepare", queryType: getQueryType(statement) },
+									{
+										query: statement,
+										durationMs: result.meta.duration,
+										queryPlan: result.meta.query_plan,
+									},
+								);
+							}
+
+							results.push(result);
+						} catch (error) {
+							results.push({
+								results: [],
+								success: false,
+								meta: { duration: 0, rows_read: 0, rows_written: 0 },
+								error: formatErrorChain(error),
+							});
+							break;
+						}
+					}
+
+					return c.json(results);
+				}
+
 				case "exec": {
 					const startTime = performance.now();
 					sqliteDb.transaction((query: string) => {
@@ -541,6 +584,49 @@ app.post("/", async (c) => {
 				}
 
 				return c.json(result);
+			}
+
+			case "multi": {
+				const statements = splitSqlStatements(req.query ?? "");
+				const results: Array<DbResult & { error?: string }> = [];
+
+				for (const statement of statements) {
+					try {
+						const result = await executePreparedQuery(
+							placement,
+							statement,
+							[],
+							captureQueryPlan,
+						);
+
+						if (req.organizationId && result.success) {
+							enqueueDBUsage(
+								req.organizationId,
+								req.databaseId,
+								result.meta.rows_read,
+								result.meta.rows_written,
+								{ method: "prepare", queryType: getQueryType(statement) },
+								{
+									query: statement,
+									durationMs: result.meta.duration,
+									queryPlan: result.meta.query_plan,
+								},
+							);
+						}
+
+						results.push(result);
+					} catch (error) {
+						results.push({
+							results: [],
+							success: false,
+							meta: { duration: 0, rows_read: 0, rows_written: 0 },
+							error: formatErrorChain(error),
+						});
+						break;
+					}
+				}
+
+				return c.json(results);
 			}
 
 			case "exec": {

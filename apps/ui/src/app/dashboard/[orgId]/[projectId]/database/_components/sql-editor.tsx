@@ -8,6 +8,7 @@ import { useApi } from "@/lib/fetch-client";
 
 import {
 	Button,
+	Checkbox,
 	Dialog,
 	DialogContent,
 	DialogDescription,
@@ -55,8 +56,9 @@ interface QueryResult {
 
 export function SqlEditor(props: SqlEditorProps) {
 	const [query, setQuery] = useState("");
-	const [result, setResult] = useState<QueryResult | null>(null);
+	const [results, setResults] = useState<QueryResult[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const [multiStatements, setMultiStatements] = useState(false);
 	const editorRef = useRef<
 		HTMLDivElement & { insertText?: (text: string) => void }
 	>(null);
@@ -149,7 +151,7 @@ export function SqlEditor(props: SqlEditorProps) {
 		}
 
 		setError(null);
-		setResult(null);
+		setResults(null);
 
 		try {
 			let response;
@@ -158,18 +160,22 @@ export function SqlEditor(props: SqlEditorProps) {
 					params: {
 						path: { id: props.projectId, bindingName: props.bindingName },
 					},
-					body: { query },
+					body: { query, multiple: multiStatements },
 				});
 			} else {
 				response = await orgExecuteMutation.mutateAsync({
 					params: {
 						path: { orgId: props.orgId, databaseId: props.databaseId },
 					},
-					body: { query },
+					body: { query, multiple: multiStatements },
 				});
 			}
 
-			setResult(response as QueryResult);
+			setResults(
+				Array.isArray(response)
+					? (response as QueryResult[])
+					: [response as QueryResult],
+			);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Failed to execute query");
 		}
@@ -356,14 +362,26 @@ export function SqlEditor(props: SqlEditorProps) {
 								Press Cmd/Ctrl + Enter to execute
 							</span>
 
-							<button
-								onClick={() => void handleExecute()}
-								disabled={executeMutation.isPending || !query.trim()}
-								className="flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-black hover:bg-gray-100 font-medium text-sm shadow-lg shadow-white/10 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-white dark:text-black"
-							>
-								<Play size={14} fill="currentColor" />
-								{executeMutation.isPending ? "Executing..." : "Execute"}
-							</button>
+							<div className="flex items-center gap-4">
+								<label className="flex items-center gap-2 cursor-pointer text-xs dark:text-gray-400 text-gray-600 select-none">
+									<Checkbox
+										checked={multiStatements}
+										onCheckedChange={(checked) => {
+											setMultiStatements(checked === true);
+										}}
+									/>
+									Multiple statements
+								</label>
+
+								<button
+									onClick={() => void handleExecute()}
+									disabled={executeMutation.isPending || !query.trim()}
+									className="flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-black hover:bg-gray-100 font-medium text-sm shadow-lg shadow-white/10 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-white dark:text-black"
+								>
+									<Play size={14} fill="currentColor" />
+									{executeMutation.isPending ? "Executing..." : "Execute"}
+								</button>
+							</div>
 						</div>
 					</div>
 				</GlassContainer>
@@ -378,13 +396,15 @@ export function SqlEditor(props: SqlEditorProps) {
 					</GlassContainer>
 				)}
 
-				{result && (
+				{results?.map((result, index) => (
 					<SqlResultsTable
+						key={index}
+						title={results.length > 1 ? `Statement ${index + 1}` : undefined}
 						results={result.results}
 						meta={result.meta}
 						error={result.error}
 					/>
-				)}
+				))}
 			</div>
 
 			{/* Table Schema Sidebar */}

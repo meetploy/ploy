@@ -302,6 +302,13 @@ const dbResultSchema = z.object({
 	error: z.string().optional(),
 });
 
+// When `multiple` is set, the query is split into individual statements that
+// run one by one and we return a list of results (one per statement).
+const dbQueryResponseSchema = z.union([
+	dbResultSchema,
+	z.array(dbResultSchema),
+]);
+
 const executeQueryRoute = createRoute({
 	method: "post",
 	path: "/{id}/db/{bindingName}/query",
@@ -315,6 +322,7 @@ const executeQueryRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						query: z.string().min(1).max(50000),
+						multiple: z.boolean().optional(),
 					}),
 				},
 			},
@@ -324,7 +332,7 @@ const executeQueryRoute = createRoute({
 		200: {
 			content: {
 				"application/json": {
-					schema: dbResultSchema,
+					schema: dbQueryResponseSchema,
 				},
 			},
 			description: "SQL query executed successfully",
@@ -377,21 +385,23 @@ dbRoutes.openapi(executeQueryRoute, async (c) => {
 	}
 
 	const { id, bindingName } = c.req.param();
-	const { query } = c.req.valid("json");
+	const { query, multiple } = c.req.valid("json");
 
 	const { databaseId } = await verifyBindingAccess(user.id, id, bindingName);
+
+	const method = multiple ? "multi" : "prepare";
 
 	try {
 		const response = await postToDbService(
 			{
 				databaseId,
-				method: "prepare",
+				method,
 				query,
 			},
 			{
 				databaseId,
 				operation: "execute project sql query",
-				method: "prepare",
+				method,
 				query,
 			},
 		);
@@ -1063,6 +1073,7 @@ const executeOrgQueryRoute = createRoute({
 				"application/json": {
 					schema: z.object({
 						query: z.string().min(1).max(50000),
+						multiple: z.boolean().optional(),
 					}),
 				},
 			},
@@ -1072,7 +1083,7 @@ const executeOrgQueryRoute = createRoute({
 		200: {
 			content: {
 				"application/json": {
-					schema: dbResultSchema,
+					schema: dbQueryResponseSchema,
 				},
 			},
 			description: "SQL query executed successfully",
@@ -1115,21 +1126,23 @@ dbRoutes.openapi(executeOrgQueryRoute, async (c) => {
 	}
 
 	const { orgId, databaseId } = c.req.param();
-	const { query } = c.req.valid("json");
+	const { query, multiple } = c.req.valid("json");
 
 	await verifyOrgDatabaseAccess(user.id, orgId, databaseId);
+
+	const method = multiple ? "multi" : "prepare";
 
 	try {
 		const response = await postToDbService(
 			{
 				databaseId,
-				method: "prepare",
+				method,
 				query,
 			},
 			{
 				databaseId,
 				operation: "execute organization sql query",
-				method: "prepare",
+				method,
 				query,
 			},
 		);
