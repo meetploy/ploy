@@ -2312,11 +2312,6 @@ export default {
 					hasAuthBinding ||
 					hasEnvVars;
 
-				// eslint-disable-next-line no-console
-				console.log(
-					`[Bindings] shouldInjectBindings=${String(shouldInjectBindings)}, db=${String(hasDBBindings)}, queue=${String(hasQueueBindings)}, cache=${String(hasCacheBindings)}, state=${String(hasStateBindings)}, fs=${String(hasFsBindings)}, workflow=${String(hasWorkflowBindings)}, timer=${String(hasTimerBindings)}, sandbox=${String(hasSandboxBindings)}, ai=${String(hasAI)}, auth=${String(hasAuthBinding)}, envVars=${String(hasEnvVars)}, hasHandlers=${String(hasHandlers)}`,
-				);
-
 				// Always inject worker-console and context-runtime for every worker,
 				// regardless of whether bindings are present (fixes coverage gap for binding-free workers)
 				modules["__ploy_runtime/worker-console.js"] = {
@@ -2327,11 +2322,6 @@ export default {
 				};
 
 				if (shouldInjectBindings) {
-					// eslint-disable-next-line no-console
-					console.log(
-						`[Bindings] Injecting runtimes for project ${projectId}${handlersKey ? `, using handlers from ${handlersKey}` : ""}`,
-					);
-
 					// Add runtime modules as needed (worker-console and context-runtime always injected above)
 					if (shouldInjectDB) {
 						modules["__ploy_runtime/db-runtime.js"] = {
