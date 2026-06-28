@@ -373,7 +373,13 @@ export default {
     ${queueHandlerCode}
 
     if (userWorker.fetch) {
-      return userWorker.fetch(request, injectedEnv, ctx);
+      // In the emulator, always present a loopback client IP so worker code
+      // that reads these headers behaves deterministically during testing.
+      const patchedHeaders = new Headers(request.headers);
+      patchedHeaders.set("x-real-ip", "127.0.0.1");
+      patchedHeaders.set("x-forwarded-for", "127.0.0.1");
+      const patchedRequest = new Request(request, { headers: patchedHeaders });
+      return userWorker.fetch(patchedRequest, injectedEnv, ctx);
     }
 
     return new Response("Worker has no fetch handler", { status: 500 });
