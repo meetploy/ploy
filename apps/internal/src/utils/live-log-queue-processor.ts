@@ -6,7 +6,7 @@ import {
 	initLiveLogStreamConsumerGroup,
 	MAX_LOG_RETRY_COUNT,
 } from "@meetploy/cache";
-import { db, tables } from "@meetploy/db";
+import { tables, withStatementTimeout } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { normalizeLogMessage } from "@meetploy/shared";
 
@@ -18,6 +18,13 @@ const LOG_PROCESS_INTERVAL_MS = 1000;
 const PENDING_CLAIM_INTERVAL_MS = 30000;
 const PENDING_IDLE_THRESHOLD_MS = 60000;
 const MAX_BACKOFF_MS = 30000;
+/**
+ * Per-statement timeout for the batch insert. Kept well below the pool's global
+ * 60s timeout so a slow or lock-contended insert fails fast, releases its pooled
+ * connection, and is retried via the pending stream instead of pinning a
+ * connection and starving the rest of the process.
+ */
+const LOG_INSERT_TIMEOUT_MS = 10000;
 
 let processorIntervalId: ReturnType<typeof setInterval> | null = null;
 let pendingClaimIntervalId: ReturnType<typeof setInterval> | null = null;
@@ -50,8 +57,11 @@ async function processEntries(entries: StreamLiveLogEntry[]): Promise<number> {
 		traceId: entry.traceId,
 	}));
 
-	// Insert into database with ON CONFLICT DO NOTHING
-	await db.insert(tables.liveLog).values(values).onConflictDoNothing();
+	// Insert into database with ON CONFLICT DO NOTHING, bounded by a short
+	// statement timeout so a slow batch fails fast instead of pinning a connection.
+	await withStatementTimeout(LOG_INSERT_TIMEOUT_MS, (tx) =>
+		tx.insert(tables.liveLog).values(values).onConflictDoNothing(),
+	);
 
 	// Only acknowledge AFTER successful insertion
 	const streamIds = entries.map((e) => e.streamId);
