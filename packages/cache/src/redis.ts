@@ -1,6 +1,7 @@
 import { Redis } from "ioredis";
 
 import { logger } from "@meetploy/logger";
+import { truncateUnifiedLogMessage } from "@meetploy/shared";
 
 import type { UnifiedLogMessage } from "@meetploy/shared";
 
@@ -226,7 +227,14 @@ export async function initLogStreamConsumerGroup(): Promise<void> {
  */
 export async function publishLogEntry(entry: QueuedLogEntry): Promise<void> {
 	try {
-		await appendToStream(BUILD_LOG_STREAM, "data", JSON.stringify(entry));
+		await appendToStream(
+			BUILD_LOG_STREAM,
+			"data",
+			JSON.stringify({
+				...entry,
+				message: truncateUnifiedLogMessage(entry.message),
+			}),
+		);
 	} catch (error) {
 		logger.error(
 			"Error publishing log entry to stream",
@@ -660,7 +668,14 @@ export async function publishLiveLogEntry(
 	entry: QueuedLiveLogEntry,
 ): Promise<void> {
 	try {
-		await appendToStream(LIVE_LOG_STREAM, "data", JSON.stringify(entry));
+		await appendToStream(
+			LIVE_LOG_STREAM,
+			"data",
+			JSON.stringify({
+				...entry,
+				message: truncateUnifiedLogMessage(entry.message),
+			}),
+		);
 	} catch (error) {
 		logger.error(
 			"Error publishing live log entry to stream",
