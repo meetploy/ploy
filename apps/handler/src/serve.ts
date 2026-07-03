@@ -1940,6 +1940,18 @@ export default {
 			return new Response("Not Found", { status: 404 });
 		}
 
+		// Skew protection: pin this request to a specific deployment when the
+		// client supplies one via the `?dpl=` query param or `x-deployment-id`
+		// header. Framework-managed requests (e.g. Next.js chunk/RSC fetches) carry
+		// this so they resolve to the same deployment that served the page.
+		const pin =
+			url.searchParams.get("dpl") ||
+			event.headers.get("x-deployment-id") ||
+			undefined;
+		// Cache and fallback are keyed per (host, pin) so pinned and unpinned
+		// traffic to the same host never collide.
+		const cacheKey = pin ? `${host}:${pin}` : host;
+
 		let deployment: ResolvedDeployment | null;
 		const staleIfErrorMs = env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS
 			? Number(env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS)
@@ -1956,9 +1968,9 @@ export default {
 				: 30000;
 
 			const cached = await env.memoryCache.read<CachedDeployment>(
-				`deployment:${host}`,
+				`deployment:${cacheKey}`,
 				async () => {
-					const resolved = await resolveDeployment(host, env.internal);
+					const resolved = await resolveDeployment(host, env.internal, pin);
 					const isNegative = resolved === null;
 					const ttl = isNegative ? negativeTtlMs : positiveTtlMs;
 					return {
@@ -1968,9 +1980,9 @@ export default {
 				},
 			);
 			deployment = cached.deployment;
-			setDeploymentFallback(host, deployment, staleIfErrorMs);
+			setDeploymentFallback(cacheKey, deployment, staleIfErrorMs);
 		} catch (error) {
-			const fallback = getDeploymentFallback(host);
+			const fallback = getDeploymentFallback(cacheKey);
 			if (fallback.hit) {
 				// eslint-disable-next-line no-console
 				console.warn("[handler] Serving stale deployment fallback", {

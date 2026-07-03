@@ -303,6 +303,7 @@ async function performDeployment(
 		PLOY_LIVE_URL: ployUrls.liveUrl,
 		PLOY_BRANCH: ployUrls.branch,
 		PLOY_COMMIT: ployUrls.commit,
+		PLOY_DEPLOYMENT_ID: deploymentId,
 	};
 
 	logger.info("Fetched environment variables for deployment", {
@@ -1447,6 +1448,10 @@ async function performDeployment(
 			uploadedFiles: uploadResult.uploadedFiles,
 			uploadDirSize: uploadResult.uploadDirSize,
 			baseUrl: uploadResult.baseUrl,
+			// Skew protection is on by default; opt out via `skew_protection: false`.
+			// Persisted per-build so the edge can honor deployment pins for this
+			// deployment without re-reading config.
+			skewProtection: ployConfig?.skew_protection !== false,
 			completedAt: new Date(),
 		})
 		.where(

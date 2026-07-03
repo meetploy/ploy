@@ -414,6 +414,13 @@
       "when": 1781452276827,
       "tag": "1781452276_lush_shocker",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1783091097295,
+      "tag": "1783091097_thick_hobgoblin",
+      "breakpoints": true
     }
   ]
 }

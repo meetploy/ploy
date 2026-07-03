@@ -714,7 +714,59 @@ async function resolveDeploymentTargetUncached(
 	}
 }
 
-export async function resolveDeployment(url: string): Promise<ResolvedResult> {
+/**
+ * Skew protection: when a request pins a specific deployment id, resolve to that
+ * deployment instead of the host's latest — provided it is a successful, skew-
+ * protected deployment of the same project and was created within the max-age
+ * window. Otherwise throw 404 so the framework reloads to the latest version.
+ *
+ * A pin equal to the already-resolved latest deployment is a no-op (and never
+ * expires), so clients on the current deployment are unaffected.
+ */
+export async function applySkewPin(
+	target: ResolvedTarget,
+	pin: string | undefined,
+): Promise<ResolvedTarget> {
+	if (!pin || pin === target.deploymentId) {
+		return target;
+	}
+
+	const maxAgeMs = process.env.PLOY_SKEW_MAX_AGE_MS
+		? Number(process.env.PLOY_SKEW_MAX_AGE_MS)
+		: 24 * 60 * 60 * 1000;
+
+	const pinned = await db.query.deployment.findFirst({
+		where: {
+			id: { eq: pin },
+			projectId: { eq: target.project.id },
+			status: { eq: DeploymentStatus.SUCCESS },
+			skewProtection: { eq: true },
+		},
+	});
+
+	if (!pinned) {
+		throw new HTTPException(404, {
+			message: "Pinned deployment not found",
+		});
+	}
+
+	if (Date.now() - pinned.createdAt.getTime() > maxAgeMs) {
+		throw new HTTPException(404, {
+			message: "Pinned deployment expired",
+		});
+	}
+
+	return {
+		...target,
+		deploymentId: pin,
+		logContext: { ...target.logContext, skewPin: pin },
+	};
+}
+
+export async function resolveDeployment(
+	url: string,
+	pin?: string,
+): Promise<ResolvedResult> {
 	try {
 		const _ = new URL("https://" + url);
 	} catch {
@@ -725,7 +777,8 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 
 	// Disable caching in E2E tests to ensure fresh data
 	if (process.env.E2E_TEST === "true") {
-		const target = await resolveDeploymentTargetUncached(url);
+		const resolved = await resolveDeploymentTargetUncached(url);
+		const target = await applySkewPin(resolved, pin);
 		return await resolveProjectBindings(target.project, target.deploymentId, {
 			customDomainId: target.customDomainId,
 			customDomain: target.customDomain,
@@ -735,11 +788,15 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 
 	const cacheOptions = getResolverCacheSeconds();
 	const normalizedUrl = url.toLowerCase();
-	const target = await getSWRCache(
+	const resolved = await getSWRCache(
 		`deployment-resolver-target:${normalizedUrl}`,
 		() => resolveDeploymentTargetUncached(normalizedUrl),
 		cacheOptions,
 	);
+	// Apply the pin after the (host-keyed) target cache so pinned and unpinned
+	// traffic share the same project resolution; bindings are cached per
+	// deployment id below.
+	const target = await applySkewPin(resolved, pin);
 
 	return await deploymentResolverCache.get(
 		`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,

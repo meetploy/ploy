@@ -620,6 +620,7 @@ export const deployment = pgTable(
 		githubDeploymentId: bigint({ mode: "number" }),
 		uploadDirSize: bigint({ mode: "number" }),
 		clearCache: boolean().notNull().default(false),
+		skewProtection: boolean().notNull().default(true),
 	},
 	(table) => [
 		index("deployment_project_id_idx").on(table.projectId),

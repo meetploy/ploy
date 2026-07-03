@@ -142,6 +142,10 @@ export interface PloyConfig {
 	dev?: PloyDevOptions;
 	ai?: boolean;
 	agentSDK?: boolean;
+	// Skew protection pins a client's framework-managed requests to the exact
+	// deployment that served its initial page load. Enabled by default; set to
+	// false to opt out.
+	skew_protection?: boolean;
 	log_level?: PloyLogLevel;
 	env?: Record<string, string>;
 	db?: Record<string, string>;
@@ -702,6 +706,13 @@ export function validatePloyConfig(
 
 	if (config.agentSDK !== undefined && typeof config.agentSDK !== "boolean") {
 		throw new Error(`'agentSDK' in ${configFile} must be a boolean`);
+	}
+
+	if (
+		config.skew_protection !== undefined &&
+		typeof config.skew_protection !== "boolean"
+	) {
+		throw new Error(`'skew_protection' in ${configFile} must be a boolean`);
 	}
 
 	if ("monorepo" in (config as Record<string, unknown>)) {

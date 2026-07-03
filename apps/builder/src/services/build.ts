@@ -713,6 +713,16 @@ export async function buildProject(
 			});
 		}
 
+		// Skew protection is on by default; opt out via `skew_protection: false`.
+		// When enabled, frameworks (e.g. Next.js via withPloy) pin their
+		// framework-managed requests to this deployment with a ?dpl= parameter.
+		if (ployConfig?.skew_protection !== false) {
+			mergedEnvironmentVariables = {
+				...(mergedEnvironmentVariables ?? {}),
+				PLOY_SKEW_PROTECTION: "1",
+			};
+		}
+
 		// Detect if this is a monorepo before trying to detect project type
 		const monorepoInfo = await detectMonorepo(projectDir);
 

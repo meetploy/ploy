@@ -34,7 +34,8 @@ vi.mock("@meetploy/shared", async () => ({
 	substituteEnvVars: (vars: Record<string, string>) => vars,
 }));
 
-const { buildEnvVars } = await import("./deployment-resolver.js");
+const { buildEnvVars, applySkewPin } = await import("./deployment-resolver.js");
+const { db } = await import("@meetploy/db");
 
 const project = {
 	deploymentUrl: "https://app.example.com",
@@ -124,5 +125,76 @@ describe("buildEnvVars $VAR resolution", () => {
 		);
 
 		expect(result.KEY).toBe("from-settings");
+	});
+});
+
+describe("applySkewPin", () => {
+	const findFirst = vi.fn();
+	(
+		db as unknown as {
+			query: { deployment: { findFirst: typeof findFirst } };
+		}
+	).query.deployment = { findFirst };
+
+	const target = {
+		project: {
+			id: "proj_1",
+			kind: "dynamic" as const,
+			organizationId: "org_1",
+			deploymentUrl: "app.example.com",
+			ployYamlEnv: null,
+			ai: null,
+			logLevel: null,
+		},
+		deploymentId: "dep_latest",
+		logContext: {},
+	};
+
+	afterEach(() => {
+		findFirst.mockReset();
+	});
+
+	it("returns the target unchanged when no pin is supplied", async () => {
+		const result = await applySkewPin(target, undefined);
+		expect(result.deploymentId).toBe("dep_latest");
+		expect(findFirst).not.toHaveBeenCalled();
+	});
+
+	it("is a no-op when the pin equals the latest deployment", async () => {
+		const result = await applySkewPin(target, "dep_latest");
+		expect(result.deploymentId).toBe("dep_latest");
+		expect(findFirst).not.toHaveBeenCalled();
+	});
+
+	it("overrides the deployment id for a valid recent pin", async () => {
+		findFirst.mockResolvedValue({
+			id: "dep_old",
+			projectId: "proj_1",
+			status: "success",
+			skewProtection: true,
+			createdAt: new Date(),
+		});
+		const result = await applySkewPin(target, "dep_old");
+		expect(result.deploymentId).toBe("dep_old");
+	});
+
+	it("throws 404 when the pinned deployment is not found (unknown, wrong project, not successful, or opted out)", async () => {
+		findFirst.mockResolvedValue(undefined);
+		await expect(applySkewPin(target, "dep_missing")).rejects.toMatchObject({
+			status: 404,
+		});
+	});
+
+	it("throws 404 when the pinned deployment is older than the max age", async () => {
+		findFirst.mockResolvedValue({
+			id: "dep_ancient",
+			projectId: "proj_1",
+			status: "success",
+			skewProtection: true,
+			createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000),
+		});
+		await expect(applySkewPin(target, "dep_ancient")).rejects.toMatchObject({
+			status: 404,
+		});
 	});
 });

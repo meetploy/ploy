@@ -123,9 +123,14 @@ export async function resolveDeployment(
 	ployInternalService: {
 		fetch: (url: string | Request, init?: RequestInit) => Promise<Response>;
 	},
+	pin?: string,
 ): Promise<ResolvedDeployment | null> {
-	// Send the full hostname to support both platform domains and custom domains
-	const internalUrl = `http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}`;
+	// Send the full hostname to support both platform domains and custom domains.
+	// When a skew-protection pin is present, forward it so the resolver routes to
+	// that exact deployment (validated) instead of the latest.
+	const internalUrl =
+		`http://internal/deployment-resolver/resolve?url=${encodeURIComponent(hostname)}` +
+		(pin ? `&pin=${encodeURIComponent(pin)}` : "");
 	let resolveResponse: Response;
 	try {
 		resolveResponse = await ployInternalService.fetch(internalUrl, {

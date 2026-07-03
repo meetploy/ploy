@@ -13,6 +13,9 @@ const resolveDeploymentRoute = createRoute({
 	request: {
 		query: z.object({
 			url: z.string(),
+			// Skew-protection pin: resolve to this exact deployment id (validated)
+			// instead of the latest deployment for the host.
+			pin: z.string().optional(),
 		}),
 	},
 	responses: {
@@ -114,9 +117,9 @@ const resolveDeploymentRoute = createRoute({
 });
 
 resolveRoutes.openapi(resolveDeploymentRoute, async (c) => {
-	const { url } = c.req.valid("query");
+	const { url, pin } = c.req.valid("query");
 
-	const result = await resolveDeployment(url);
+	const result = await resolveDeployment(url, pin);
 
 	return c.json({
 		projectId: result.projectId,
