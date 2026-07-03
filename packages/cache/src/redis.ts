@@ -96,16 +96,18 @@ async function acknowledgeAndDeleteEntries(
 ): Promise<void> {
 	const acknowledgedCount = await redisClient.xack(stream, group, ...streamIds);
 	if (acknowledgedCount !== streamIds.length) {
-		logger.error("Failed to acknowledge all Redis stream entries", {
+		// A shortfall means the entries are no longer in this group's PEL:
+		// another consumer claimed and acknowledged them, or the stream key was
+		// evicted and recreated. Processing is idempotent (inserts use ON
+		// CONFLICT DO NOTHING), so warn and continue — throwing here would skip
+		// XDEL and leave already-processed entries in the stream forever.
+		logger.warn("Some Redis stream entries were already acknowledged", {
 			stream,
 			group,
 			expectedCount: streamIds.length,
 			acknowledgedCount,
 			streamIds,
 		});
-		throw new Error(
-			`Acknowledged ${String(acknowledgedCount)} of ${String(streamIds.length)} Redis stream entries for ${stream}`,
-		);
 	}
 	await redisClient.xdel(stream, ...streamIds);
 }

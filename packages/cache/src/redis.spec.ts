@@ -87,17 +87,21 @@ describe("redis stream retention", () => {
 		);
 	});
 
-	it("does not delete entries if Redis acknowledges fewer IDs than expected", async () => {
-		const { acknowledgeLogEntries } = await importRedisModule();
+	it("still deletes entries if Redis acknowledges fewer IDs than expected", async () => {
+		const { BUILD_LOG_STREAM, acknowledgeLogEntries } =
+			await importRedisModule();
 
 		redisMocks.xack.mockResolvedValueOnce(1);
 
-		await expect(acknowledgeLogEntries(["1-0", "2-0"])).rejects.toThrow(
-			"Acknowledged 1 of 2 Redis stream entries",
+		await acknowledgeLogEntries(["1-0", "2-0"]);
+
+		expect(redisMocks.xdel).toHaveBeenCalledWith(
+			BUILD_LOG_STREAM,
+			"1-0",
+			"2-0",
 		);
-		expect(redisMocks.xdel).not.toHaveBeenCalled();
-		expect(loggerMocks.error).toHaveBeenCalledWith(
-			"Failed to acknowledge all Redis stream entries",
+		expect(loggerMocks.warn).toHaveBeenCalledWith(
+			"Some Redis stream entries were already acknowledged",
 			expect.objectContaining({
 				expectedCount: 2,
 				acknowledgedCount: 1,
