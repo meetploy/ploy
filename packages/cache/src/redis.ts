@@ -358,7 +358,7 @@ interface PendingMessageInfo {
  * are moved to the dead letter queue.
  */
 export async function claimPendingLogEntries(
-	_baseMinIdleTimeMs = 60000, // Kept for API compatibility, backoff is now calculated dynamically
+	baseMinIdleTimeMs = 60000,
 	batchSize = 100,
 ): Promise<StreamLogEntry[]> {
 	try {
@@ -401,7 +401,13 @@ export async function claimPendingLogEntries(
 				exceededRetryMessages.push(msgInfo);
 			} else {
 				// Use exponential backoff: only claim if idle time exceeds backoff delay
-				const requiredIdleTime = calculateBackoffDelay(deliveryCount);
+				// Never claim below the caller's idle floor: a low delivery count
+				// yields a backoff shorter than a slow insert, letting one replica
+				// steal a batch another replica is still processing.
+				const requiredIdleTime = Math.max(
+					baseMinIdleTimeMs,
+					calculateBackoffDelay(deliveryCount),
+				);
 				if (idleTime >= requiredIdleTime) {
 					pendingMessages.push(msgInfo);
 				}
@@ -782,7 +788,7 @@ interface PendingLiveLogMessageInfo {
  * Claim and return pending live log messages that have been idle for long enough.
  */
 export async function claimPendingLiveLogEntries(
-	_baseMinIdleTimeMs = 60000,
+	baseMinIdleTimeMs = 60000,
 	batchSize = 100,
 ): Promise<StreamLiveLogEntry[]> {
 	try {
@@ -821,7 +827,13 @@ export async function claimPendingLiveLogEntries(
 			if (deliveryCount > MAX_LOG_RETRY_COUNT) {
 				exceededRetryMessages.push(msgInfo);
 			} else {
-				const requiredIdleTime = calculateBackoffDelay(deliveryCount);
+				// Never claim below the caller's idle floor: a low delivery count
+				// yields a backoff shorter than a slow insert, letting one replica
+				// steal a batch another replica is still processing.
+				const requiredIdleTime = Math.max(
+					baseMinIdleTimeMs,
+					calculateBackoffDelay(deliveryCount),
+				);
 				if (idleTime >= requiredIdleTime) {
 					pendingMessages.push(msgInfo);
 				}
@@ -1170,7 +1182,7 @@ interface PendingRequestLogMessageInfo {
  * Claim and return pending request log messages that have been idle for long enough.
  */
 export async function claimPendingRequestLogEntries(
-	_baseMinIdleTimeMs = 60000,
+	baseMinIdleTimeMs = 60000,
 	batchSize = 100,
 ): Promise<StreamRequestLogEntry[]> {
 	try {
@@ -1209,7 +1221,13 @@ export async function claimPendingRequestLogEntries(
 			if (deliveryCount > MAX_LOG_RETRY_COUNT) {
 				exceededRetryMessages.push(msgInfo);
 			} else {
-				const requiredIdleTime = calculateBackoffDelay(deliveryCount);
+				// Never claim below the caller's idle floor: a low delivery count
+				// yields a backoff shorter than a slow insert, letting one replica
+				// steal a batch another replica is still processing.
+				const requiredIdleTime = Math.max(
+					baseMinIdleTimeMs,
+					calculateBackoffDelay(deliveryCount),
+				);
 				if (idleTime >= requiredIdleTime) {
 					pendingMessages.push(msgInfo);
 				}
@@ -1553,7 +1571,7 @@ export async function acknowledgeDbUsageLogEntries(
 }
 
 export async function claimPendingDbUsageLogEntries(
-	_baseMinIdleTimeMs = 60000,
+	baseMinIdleTimeMs = 60000,
 	batchSize = 100,
 ): Promise<StreamDbUsageLogEntry[]> {
 	try {
@@ -1589,7 +1607,10 @@ export async function claimPendingDbUsageLogEntries(
 			const msgInfo = { messageId, consumerName, idleTime, deliveryCount };
 			if (deliveryCount > MAX_LOG_RETRY_COUNT) {
 				exceededRetryMessages.push(msgInfo);
-			} else if (idleTime >= calculateBackoffDelay(deliveryCount)) {
+			} else if (
+				idleTime >=
+				Math.max(baseMinIdleTimeMs, calculateBackoffDelay(deliveryCount))
+			) {
 				pendingMessages.push(msgInfo);
 			}
 		}
