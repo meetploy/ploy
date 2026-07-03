@@ -5,6 +5,7 @@ const redisMocks = vi.hoisted(() => ({
 	xadd: vi.fn(),
 	xdel: vi.fn(),
 	on: vi.fn(),
+	constructorOptions: [] as Record<string, unknown>[],
 }));
 
 vi.mock("ioredis", () => {
@@ -13,6 +14,10 @@ vi.mock("ioredis", () => {
 		public xadd = redisMocks.xadd;
 		public xdel = redisMocks.xdel;
 		public on = redisMocks.on;
+
+		public constructor(options: Record<string, unknown>) {
+			redisMocks.constructorOptions.push(options);
+		}
 	}
 
 	return {
@@ -39,11 +44,39 @@ async function importRedisModule() {
 describe("redis stream retention", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		redisMocks.constructorOptions.length = 0;
 		delete process.env.REDIS_DEAD_LETTER_STREAM_MAX_LENGTH;
 		delete process.env.REDIS_STREAM_MAX_LENGTH;
+		delete process.env.REDIS_STREAMS_HOST;
+		delete process.env.REDIS_STREAMS_PORT;
+		delete process.env.REDIS_STREAMS_PASSWORD;
+		delete process.env.REDIS_HOST;
+		delete process.env.REDIS_PORT;
+		delete process.env.REDIS_PASSWORD;
 		redisMocks.xack.mockResolvedValue(1);
 		redisMocks.xadd.mockResolvedValue("1-0");
 		redisMocks.xdel.mockResolvedValue(1);
+	});
+
+	it("connects streams client to the cache instance by default", async () => {
+		process.env.REDIS_HOST = "cache-host";
+		process.env.REDIS_PORT = "6400";
+		await importRedisModule();
+
+		const [cacheOptions, streamsOptions] = redisMocks.constructorOptions;
+		expect(cacheOptions).toMatchObject({ host: "cache-host", port: 6400 });
+		expect(streamsOptions).toMatchObject({ host: "cache-host", port: 6400 });
+	});
+
+	it("connects streams client to a dedicated instance when configured", async () => {
+		process.env.REDIS_HOST = "cache-host";
+		process.env.REDIS_STREAMS_HOST = "streams-host";
+		process.env.REDIS_STREAMS_PORT = "6401";
+		await importRedisModule();
+
+		const [cacheOptions, streamsOptions] = redisMocks.constructorOptions;
+		expect(cacheOptions).toMatchObject({ host: "cache-host" });
+		expect(streamsOptions).toMatchObject({ host: "streams-host", port: 6401 });
 	});
 
 	it("keeps active streams bounded with approximate MAXLEN", async () => {

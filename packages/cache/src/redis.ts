@@ -18,6 +18,37 @@ redisClient.on("error", (err) => {
 	);
 });
 
+/**
+ * Client for durable Redis streams and queues (logs, usage, jobs).
+ * Kept separate from the cache client so the streams can live on a dedicated
+ * instance: set REDIS_STREAMS_* to split, otherwise it falls back to the same
+ * connection settings as the cache client.
+ */
+export const streamsRedisClient = new Redis({
+	host:
+		process.env.REDIS_STREAMS_HOST ??
+		process.env.EDGE_REDIS_HOST ??
+		process.env.REDIS_HOST ??
+		"localhost",
+	port:
+		Number(
+			process.env.REDIS_STREAMS_PORT ??
+				process.env.EDGE_REDIS_PORT ??
+				process.env.REDIS_PORT,
+		) || 6380,
+	password:
+		process.env.REDIS_STREAMS_PASSWORD ??
+		process.env.EDGE_REDIS_PASSWORD ??
+		process.env.REDIS_PASSWORD,
+});
+
+streamsRedisClient.on("error", (err) => {
+	logger.error(
+		"Redis Streams Client Error",
+		err instanceof Error ? err : new Error(String(err)),
+	);
+});
+
 export const BUILD_LOG_STREAM = "build_log_stream";
 export const BUILD_LOG_CONSUMER_GROUP = "log_processors";
 export const BUILD_LOG_CONSUMER_NAME =
@@ -82,7 +113,7 @@ async function appendToStream(
 	stream: string,
 	...fields: string[]
 ): Promise<void> {
-	await redisClient.xadd(
+	await streamsRedisClient.xadd(
 		stream,
 		"MAXLEN",
 		"~",
@@ -96,7 +127,7 @@ async function appendToDeadLetterStream(
 	stream: string,
 	...fields: string[]
 ): Promise<void> {
-	await redisClient.xadd(
+	await streamsRedisClient.xadd(
 		stream,
 		"MAXLEN",
 		"~",
@@ -111,7 +142,11 @@ async function acknowledgeAndDeleteEntries(
 	group: string,
 	streamIds: string[],
 ): Promise<void> {
-	const acknowledgedCount = await redisClient.xack(stream, group, ...streamIds);
+	const acknowledgedCount = await streamsRedisClient.xack(
+		stream,
+		group,
+		...streamIds,
+	);
 	if (acknowledgedCount !== streamIds.length) {
 		// A shortfall means the entries are no longer in this group's PEL:
 		// another consumer claimed and acknowledged them, or the stream key was
@@ -126,7 +161,7 @@ async function acknowledgeAndDeleteEntries(
 			streamIds,
 		});
 	}
-	await redisClient.xdel(stream, ...streamIds);
+	await streamsRedisClient.xdel(stream, ...streamIds);
 }
 
 export interface QueuedLogEntry {
@@ -197,7 +232,7 @@ export interface StreamRequestLogEntry extends QueuedRequestLogEntry {
  */
 export async function initLogStreamConsumerGroup(): Promise<void> {
 	try {
-		await redisClient.xgroup(
+		await streamsRedisClient.xgroup(
 			"CREATE",
 			BUILD_LOG_STREAM,
 			BUILD_LOG_CONSUMER_GROUP,
@@ -254,7 +289,7 @@ export async function consumeLogEntries(
 		const entries: StreamLogEntry[] = [];
 
 		// Read new messages from the stream
-		const results = await redisClient.xreadgroup(
+		const results = await streamsRedisClient.xreadgroup(
 			"GROUP",
 			BUILD_LOG_CONSUMER_GROUP,
 			BUILD_LOG_CONSUMER_NAME,
@@ -373,7 +408,7 @@ export async function claimPendingLogEntries(
 		const entries: StreamLogEntry[] = [];
 
 		// Get pending messages info
-		const pendingInfo = await redisClient.xpending(
+		const pendingInfo = await streamsRedisClient.xpending(
 			BUILD_LOG_STREAM,
 			BUILD_LOG_CONSUMER_GROUP,
 			"-",
@@ -427,7 +462,7 @@ export async function claimPendingLogEntries(
 			for (const msgInfo of exceededRetryMessages) {
 				try {
 					// Claim the message first to get its data
-					const claimedMessages = await redisClient.xclaim(
+					const claimedMessages = await streamsRedisClient.xclaim(
 						BUILD_LOG_STREAM,
 						BUILD_LOG_CONSUMER_GROUP,
 						BUILD_LOG_CONSUMER_NAME,
@@ -478,7 +513,7 @@ export async function claimPendingLogEntries(
 		);
 
 		// Claim the messages
-		const claimedMessages = await redisClient.xclaim(
+		const claimedMessages = await streamsRedisClient.xclaim(
 			BUILD_LOG_STREAM,
 			BUILD_LOG_CONSUMER_GROUP,
 			BUILD_LOG_CONSUMER_NAME,
@@ -536,7 +571,7 @@ export async function claimPendingLogEntries(
  */
 export async function getLogQueueLength(): Promise<number> {
 	try {
-		return await redisClient.xlen(BUILD_LOG_STREAM);
+		return await streamsRedisClient.xlen(BUILD_LOG_STREAM);
 	} catch (error) {
 		logger.error(
 			"Error getting log stream length",
@@ -551,7 +586,7 @@ export async function getLogQueueLength(): Promise<number> {
  */
 export async function getPendingLogCount(): Promise<number> {
 	try {
-		const info = await redisClient.xpending(
+		const info = await streamsRedisClient.xpending(
 			BUILD_LOG_STREAM,
 			BUILD_LOG_CONSUMER_GROUP,
 		);
@@ -637,7 +672,7 @@ export function calculateBackoffDelay(deliveryCount: number): number {
  */
 export async function initLiveLogStreamConsumerGroup(): Promise<void> {
 	try {
-		await redisClient.xgroup(
+		await streamsRedisClient.xgroup(
 			"CREATE",
 			LIVE_LOG_STREAM,
 			LIVE_LOG_CONSUMER_GROUP,
@@ -694,7 +729,7 @@ export async function consumeLiveLogEntries(
 	try {
 		const entries: StreamLiveLogEntry[] = [];
 
-		const results = await redisClient.xreadgroup(
+		const results = await streamsRedisClient.xreadgroup(
 			"GROUP",
 			LIVE_LOG_CONSUMER_GROUP,
 			LIVE_LOG_CONSUMER_NAME,
@@ -809,7 +844,7 @@ export async function claimPendingLiveLogEntries(
 	try {
 		const entries: StreamLiveLogEntry[] = [];
 
-		const pendingInfo = await redisClient.xpending(
+		const pendingInfo = await streamsRedisClient.xpending(
 			LIVE_LOG_STREAM,
 			LIVE_LOG_CONSUMER_GROUP,
 			"-",
@@ -859,7 +894,7 @@ export async function claimPendingLiveLogEntries(
 		if (exceededRetryMessages.length > 0) {
 			for (const msgInfo of exceededRetryMessages) {
 				try {
-					const claimedMessages = await redisClient.xclaim(
+					const claimedMessages = await streamsRedisClient.xclaim(
 						LIVE_LOG_STREAM,
 						LIVE_LOG_CONSUMER_GROUP,
 						LIVE_LOG_CONSUMER_NAME,
@@ -908,7 +943,7 @@ export async function claimPendingLiveLogEntries(
 			pendingMessages.map((m) => [m.messageId, m.deliveryCount]),
 		);
 
-		const claimedMessages = await redisClient.xclaim(
+		const claimedMessages = await streamsRedisClient.xclaim(
 			LIVE_LOG_STREAM,
 			LIVE_LOG_CONSUMER_GROUP,
 			LIVE_LOG_CONSUMER_NAME,
@@ -965,7 +1000,7 @@ export async function claimPendingLiveLogEntries(
  */
 export async function getPendingLiveLogCount(): Promise<number> {
 	try {
-		const info = await redisClient.xpending(
+		const info = await streamsRedisClient.xpending(
 			LIVE_LOG_STREAM,
 			LIVE_LOG_CONSUMER_GROUP,
 		);
@@ -1036,7 +1071,7 @@ export async function moveLiveLogToDeadLetterQueue(
  */
 export async function initRequestLogStreamConsumerGroup(): Promise<void> {
 	try {
-		await redisClient.xgroup(
+		await streamsRedisClient.xgroup(
 			"CREATE",
 			REQUEST_LOG_STREAM,
 			REQUEST_LOG_CONSUMER_GROUP,
@@ -1086,7 +1121,7 @@ export async function consumeRequestLogEntries(
 	try {
 		const entries: StreamRequestLogEntry[] = [];
 
-		const results = await redisClient.xreadgroup(
+		const results = await streamsRedisClient.xreadgroup(
 			"GROUP",
 			REQUEST_LOG_CONSUMER_GROUP,
 			REQUEST_LOG_CONSUMER_NAME,
@@ -1203,7 +1238,7 @@ export async function claimPendingRequestLogEntries(
 	try {
 		const entries: StreamRequestLogEntry[] = [];
 
-		const pendingInfo = await redisClient.xpending(
+		const pendingInfo = await streamsRedisClient.xpending(
 			REQUEST_LOG_STREAM,
 			REQUEST_LOG_CONSUMER_GROUP,
 			"-",
@@ -1253,7 +1288,7 @@ export async function claimPendingRequestLogEntries(
 		if (exceededRetryMessages.length > 0) {
 			for (const msgInfo of exceededRetryMessages) {
 				try {
-					const claimedMessages = await redisClient.xclaim(
+					const claimedMessages = await streamsRedisClient.xclaim(
 						REQUEST_LOG_STREAM,
 						REQUEST_LOG_CONSUMER_GROUP,
 						REQUEST_LOG_CONSUMER_NAME,
@@ -1302,7 +1337,7 @@ export async function claimPendingRequestLogEntries(
 			pendingMessages.map((m) => [m.messageId, m.deliveryCount]),
 		);
 
-		const claimedMessages = await redisClient.xclaim(
+		const claimedMessages = await streamsRedisClient.xclaim(
 			REQUEST_LOG_STREAM,
 			REQUEST_LOG_CONSUMER_GROUP,
 			REQUEST_LOG_CONSUMER_NAME,
@@ -1361,7 +1396,7 @@ export async function claimPendingRequestLogEntries(
  */
 export async function getPendingRequestLogCount(): Promise<number> {
 	try {
-		const info = await redisClient.xpending(
+		const info = await streamsRedisClient.xpending(
 			REQUEST_LOG_STREAM,
 			REQUEST_LOG_CONSUMER_GROUP,
 		);
@@ -1450,7 +1485,7 @@ export interface StreamDbUsageLogEntry extends QueuedDbUsageLogEntry {
 
 export async function initDbUsageLogStreamConsumerGroup(): Promise<void> {
 	try {
-		await redisClient.xgroup(
+		await streamsRedisClient.xgroup(
 			"CREATE",
 			DB_USAGE_LOG_STREAM,
 			DB_USAGE_LOG_CONSUMER_GROUP,
@@ -1493,7 +1528,7 @@ export async function consumeDbUsageLogEntries(
 	try {
 		const entries: StreamDbUsageLogEntry[] = [];
 
-		const results = await redisClient.xreadgroup(
+		const results = await streamsRedisClient.xreadgroup(
 			"GROUP",
 			DB_USAGE_LOG_CONSUMER_GROUP,
 			DB_USAGE_LOG_CONSUMER_NAME,
@@ -1592,7 +1627,7 @@ export async function claimPendingDbUsageLogEntries(
 	try {
 		const entries: StreamDbUsageLogEntry[] = [];
 
-		const pendingInfo = await redisClient.xpending(
+		const pendingInfo = await streamsRedisClient.xpending(
 			DB_USAGE_LOG_STREAM,
 			DB_USAGE_LOG_CONSUMER_GROUP,
 			"-",
@@ -1632,7 +1667,7 @@ export async function claimPendingDbUsageLogEntries(
 
 		for (const msgInfo of exceededRetryMessages) {
 			try {
-				const claimed = await redisClient.xclaim(
+				const claimed = await streamsRedisClient.xclaim(
 					DB_USAGE_LOG_STREAM,
 					DB_USAGE_LOG_CONSUMER_GROUP,
 					DB_USAGE_LOG_CONSUMER_NAME,
@@ -1675,7 +1710,7 @@ export async function claimPendingDbUsageLogEntries(
 			pendingMessages.map((m) => [m.messageId, m.deliveryCount]),
 		);
 
-		const claimedMessages = await redisClient.xclaim(
+		const claimedMessages = await streamsRedisClient.xclaim(
 			DB_USAGE_LOG_STREAM,
 			DB_USAGE_LOG_CONSUMER_GROUP,
 			DB_USAGE_LOG_CONSUMER_NAME,
@@ -1730,7 +1765,7 @@ export async function claimPendingDbUsageLogEntries(
 
 export async function getPendingDbUsageLogCount(): Promise<number> {
 	try {
-		const info = await redisClient.xpending(
+		const info = await streamsRedisClient.xpending(
 			DB_USAGE_LOG_STREAM,
 			DB_USAGE_LOG_CONSUMER_GROUP,
 		);
@@ -1791,7 +1826,7 @@ export async function publishToQueue(
 	message: unknown,
 ): Promise<void> {
 	try {
-		await redisClient.lpush(queue, JSON.stringify(message));
+		await streamsRedisClient.lpush(queue, JSON.stringify(message));
 	} catch (error) {
 		logger.error(
 			"Error publishing to queue",
@@ -1805,7 +1840,7 @@ export async function consumeFromQueue(
 	queue: string,
 ): Promise<string[] | null> {
 	try {
-		const result = await redisClient.rpop(queue, 10);
+		const result = await streamsRedisClient.rpop(queue, 10);
 
 		if (!result) {
 			return null;
@@ -1824,7 +1859,8 @@ export async function consumeFromQueue(
 export function closeRedisClient(): void {
 	try {
 		redisClient.disconnect();
-		logger.info("Redis client disconnected");
+		streamsRedisClient.disconnect();
+		logger.info("Redis clients disconnected");
 	} catch (error) {
 		logger.error(
 			"Error disconnecting Redis client",
