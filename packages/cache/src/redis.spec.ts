@@ -40,12 +40,13 @@ describe("redis stream retention", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		delete process.env.REDIS_DEAD_LETTER_STREAM_MAX_LENGTH;
+		delete process.env.REDIS_STREAM_MAX_LENGTH;
 		redisMocks.xack.mockResolvedValue(1);
 		redisMocks.xadd.mockResolvedValue("1-0");
 		redisMocks.xdel.mockResolvedValue(1);
 	});
 
-	it("publishes active stream entries without MAXLEN trimming", async () => {
+	it("keeps active streams bounded with approximate MAXLEN", async () => {
 		const { BUILD_LOG_STREAM, publishLogEntry } = await importRedisModule();
 
 		await publishLogEntry({
@@ -58,6 +59,34 @@ describe("redis stream retention", () => {
 
 		expect(redisMocks.xadd).toHaveBeenCalledWith(
 			BUILD_LOG_STREAM,
+			"MAXLEN",
+			"~",
+			10000,
+			"*",
+			"data",
+			expect.any(String),
+		);
+	});
+
+	it("uses the configured active stream cap from env", async () => {
+		process.env.REDIS_STREAM_MAX_LENGTH = "500";
+		const { LIVE_LOG_STREAM, publishLiveLogEntry } = await importRedisModule();
+
+		await publishLiveLogEntry({
+			id: "log_1",
+			createdAt: "2026-03-16T00:00:00.000Z",
+			deploymentId: "dep_1",
+			requestUrl: "https://example.com",
+			level: "info",
+			message: { message: "hello" },
+			timestamp: "2026-03-16T00:00:00.000Z",
+		});
+
+		expect(redisMocks.xadd).toHaveBeenCalledWith(
+			LIVE_LOG_STREAM,
+			"MAXLEN",
+			"~",
+			500,
 			"*",
 			"data",
 			expect.any(String),

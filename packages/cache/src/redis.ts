@@ -68,11 +68,27 @@ const DEFAULT_DEAD_LETTER_STREAM_MAX_LENGTH = parsePositiveIntegerEnv(
 	"REDIS_DEAD_LETTER_STREAM_MAX_LENGTH",
 );
 
+// Hard cap on active log streams so a stalled consumer can never grow a
+// stream until Redis hits maxmemory and starts evicting unrelated keys.
+// Oldest unprocessed entries are dropped once the cap is reached.
+const DEFAULT_ACTIVE_STREAM_MAX_LENGTH = parsePositiveIntegerEnv(
+	process.env.REDIS_STREAM_MAX_LENGTH,
+	10000,
+	"REDIS_STREAM_MAX_LENGTH",
+);
+
 async function appendToStream(
 	stream: string,
 	...fields: string[]
 ): Promise<void> {
-	await redisClient.xadd(stream, "*", ...fields);
+	await redisClient.xadd(
+		stream,
+		"MAXLEN",
+		"~",
+		DEFAULT_ACTIVE_STREAM_MAX_LENGTH,
+		"*",
+		...fields,
+	);
 }
 
 async function appendToDeadLetterStream(
