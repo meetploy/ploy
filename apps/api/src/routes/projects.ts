@@ -22,6 +22,7 @@ import {
 	getGitHubToken,
 	gte,
 	inArray,
+	OrganizationRole,
 	OrganizationStatus,
 	ProjectStatus,
 	sql,
@@ -339,6 +340,171 @@ projects.openapi(updateProject, async (c) => {
 
 	return c.json({
 		message: "Project settings updated successfully",
+		project: updatedProject,
+	});
+});
+
+const moveProjectSchema = z.object({
+	organizationId: z.string().min(1),
+});
+
+const moveProject = createRoute({
+	method: "patch",
+	path: "/{id}/move",
+	request: {
+		params: z.object({
+			id: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": {
+					schema: moveProjectSchema,
+				},
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						project: projectSchema.openapi({}),
+					}),
+				},
+			},
+			description: "Project moved to the target organization successfully.",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Unauthorized.",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "No access to the target organization.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+					}),
+				},
+			},
+			description: "Project not found.",
+		},
+	},
+});
+
+projects.openapi(moveProject, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, {
+			message: "Unauthorized",
+		});
+	}
+
+	const { id } = c.req.param();
+	const { organizationId } = c.req.valid("json");
+
+	const userOrgs = await db.query.userOrganization.findMany({
+		where: {
+			userId: {
+				eq: user.id,
+			},
+		},
+		with: {
+			organization: true,
+		},
+	});
+
+	const orgIds = userOrgs.map((uo) => uo.organization!.id);
+
+	const project = await db.query.project.findFirst({
+		where: {
+			id: {
+				eq: id,
+			},
+			organizationId: {
+				in: orgIds,
+			},
+		},
+	});
+
+	if (!project || project.status === ProjectStatus.DELETED) {
+		throw new HTTPException(404, {
+			message: "Project not found",
+		});
+	}
+
+	if (organizationId === project.organizationId) {
+		throw new HTTPException(400, {
+			message: "Project is already in this organization",
+		});
+	}
+
+	const canManageOrg = (role: OrganizationRole) =>
+		role === OrganizationRole.OWNER || role === OrganizationRole.ADMIN;
+
+	// The user must be an owner or admin of the project's current organization
+	const sourceMembership = userOrgs.find(
+		(uo) => uo.organization?.id === project.organizationId,
+	);
+
+	if (!sourceMembership || !canManageOrg(sourceMembership.role)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of this organization to move the project",
+		});
+	}
+
+	// The user must be an owner or admin of the active target organization
+	const targetMembership = userOrgs.find(
+		(uo) => uo.organization?.id === organizationId,
+	);
+
+	if (
+		!targetMembership ||
+		targetMembership.organization?.status === OrganizationStatus.DELETED
+	) {
+		throw new HTTPException(403, {
+			message: "You do not have access to the target organization",
+		});
+	}
+
+	if (!canManageOrg(targetMembership.role)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of the target organization to move the project",
+		});
+	}
+
+	const [updatedProject] = await db
+		.update(tables.project)
+		.set({ organizationId })
+		.where(eq(tables.project.id, id))
+		.returning();
+
+	logger.info("Moved project to a new organization", {
+		projectId: id,
+		fromOrganizationId: project.organizationId,
+		toOrganizationId: organizationId,
+	});
+
+	return c.json({
+		message: "Project moved successfully",
 		project: updatedProject,
 	});
 });

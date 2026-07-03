@@ -13,6 +13,7 @@ import { BaseDirectorySettingsRsc } from "./_components/base-directory-settings-
 import { BuildCommandSettingsRsc } from "./_components/build-command-settings-rsc";
 import { DefaultBranchSettingsRsc } from "./_components/default-branch-settings-rsc";
 import { DeploymentUrlSettingsRsc } from "./_components/deployment-url-settings-rsc";
+import { MoveProjectSettingsRsc } from "./_components/move-project-rsc";
 import { ProjectKindSettingsRsc } from "./_components/project-kind-settings-rsc";
 import { ProjectNameSettingsRsc } from "./_components/project-name-settings-rsc";
 
@@ -122,7 +123,10 @@ export default async function PreferencesPage({
 								Irreversible and destructive actions
 							</CardDescription>
 						</CardHeader>
-						<CardContent>
+						<CardContent className="space-y-8">
+							<Suspense fallback={<div>Loading...</div>}>
+								<MoveProjectSettingsRsc orgId={orgId} projectId={projectId} />
+							</Suspense>
 							<Suspense fallback={<div>Loading...</div>}>
 								<DeleteProjectSettingsRsc orgId={orgId} projectId={projectId} />
 							</Suspense>
