@@ -442,6 +442,13 @@
       "when": 1783199030929,
       "tag": "1783199030_perfect_cassandra_nova",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1783202939885,
+      "tag": "1783202939_lumpy_stingray",
+      "breakpoints": true
     }
   ]
 }

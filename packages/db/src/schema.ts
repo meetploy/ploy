@@ -2004,7 +2004,10 @@ export const projectCronBinding = pgTable(
 		bindingName: text().notNull(),
 		cronExpression: text().notNull(),
 		deploymentHost: text(),
-		lastTriggeredMinute: bigint({ mode: "number" }),
+		// Epoch-second of the most recently fired cron tick. Used as an
+		// idempotency key so a tick fires at most once across broker instances
+		// and poll cycles, including sub-minute (6-field) schedules.
+		lastTriggeredTick: bigint({ mode: "number" }),
 	},
 	(table) => [
 		index("project_cron_binding_project_id_idx").on(table.projectId),
