@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 
+import { isPaidPlan } from "@meetploy/shared";
 import {
 	Button,
 	Card,
@@ -29,7 +30,7 @@ export function InsightsTab({
 	databaseId,
 	organizationPlan,
 }: InsightsTabProps) {
-	const isPro = organizationPlan === "pro";
+	const isPro = isPaidPlan(organizationPlan);
 	const router = useRouter();
 	const pathname = usePathname();
 	const searchParams = useSearchParams();

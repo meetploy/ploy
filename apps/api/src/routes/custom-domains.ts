@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { db, eq, OrganizationPlan, ProjectStatus, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isPaidPlan } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -351,7 +352,7 @@ customDomains.openapi(createCustomDomainRoute, async (c) => {
 
 	const plan = userOrganization?.organization?.plan ?? OrganizationPlan.FREE;
 
-	if (plan !== OrganizationPlan.PRO) {
+	if (!isPaidPlan(plan)) {
 		throw new HTTPException(403, {
 			message: "Custom domains require a Pro plan",
 		});

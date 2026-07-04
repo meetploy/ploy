@@ -1,5 +1,5 @@
 {
-  "id": "c9d7cb7f-6a72-41d9-9801-65e2f3ab69cb",
+  "id": "0621961f-13aa-4d2f-84e8-308cbf2ba2f5",
   "prevId": "1c622bea-d18b-4d0a-ba87-f275cdae42ca",
   "version": "7",
   "dialect": "postgresql",
@@ -1468,13 +1468,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
-        },
-        "skew_protection": {
-          "name": "skew_protection",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
         }
       },
       "indexes": {
@@ -8981,7 +8974,8 @@
       "schema": "public",
       "values": [
         "free",
-        "pro"
+        "pro",
+        "enterprise"
       ]
     },
     "public.organization_role": {

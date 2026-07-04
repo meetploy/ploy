@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { useApi } from "@/lib/fetch-client";
 
+import { isPaidPlan } from "@meetploy/shared";
 import {
 	Button,
 	Checkbox,
@@ -231,7 +232,7 @@ export function SqlEditor(props: SqlEditorProps) {
 		}
 	};
 
-	const isPro = props.organizationPlan === "pro";
+	const isPro = isPaidPlan(props.organizationPlan);
 	// AI generation available in both modes now
 	const showAiButton = true;
 

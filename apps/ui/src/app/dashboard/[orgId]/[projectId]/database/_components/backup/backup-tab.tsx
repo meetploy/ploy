@@ -1,5 +1,7 @@
 "use client";
 
+import { isPaidPlan } from "@meetploy/shared";
+
 import { BackupStatus } from "./backup-status";
 import { SnapshotList } from "./snapshot-list";
 
@@ -16,7 +18,7 @@ export function BackupTab({
 	databaseName,
 	organizationPlan,
 }: BackupTabProps) {
-	const isPro = organizationPlan === "pro";
+	const isPro = isPaidPlan(organizationPlan);
 
 	return (
 		<div className="space-y-6">

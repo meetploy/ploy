@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { ProPlanRequiredCard } from "@/components/shared/pro-plan-required-card";
 import { useApi } from "@/lib/fetch-client";
 
+import { isPaidPlan } from "@meetploy/shared";
 import {
 	Alert,
 	AlertDescription,
@@ -161,7 +162,7 @@ export function CustomDomainsSettings({
 		}
 	};
 
-	const isProPlan = organizationPlan === "pro";
+	const isProPlan = isPaidPlan(organizationPlan);
 
 	return (
 		<div className="space-y-4">
