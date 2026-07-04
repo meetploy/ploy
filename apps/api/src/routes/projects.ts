@@ -1300,7 +1300,12 @@ projects.openapi(deleteProject, async (c) => {
 		});
 	}
 
-	await db.delete(tables.project).where(eq(tables.project.id, id));
+	// Soft delete: the builder picks up deleted projects, removes their
+	// deployment files from storage, then hard-deletes the row.
+	await db
+		.update(tables.project)
+		.set({ status: ProjectStatus.DELETED })
+		.where(eq(tables.project.id, id));
 
 	return c.json({
 		message: "Project deleted successfully",

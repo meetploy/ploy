@@ -63,7 +63,7 @@ export interface DeploymentJob {
 // In-progress statuses. Once a deployment leaves this set (e.g. a user
 // cancels it via the API, setting CANCELED) the build must stop and must not
 // resurrect the status back to an in-progress/terminal state.
-const IN_PROGRESS_STATUSES = [
+export const IN_PROGRESS_STATUSES = [
 	DeploymentStatus.PENDING,
 	DeploymentStatus.SYNCING,
 	DeploymentStatus.BUILDING,
