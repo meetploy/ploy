@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { apiAuth as auth } from "@/auth/config.js";
 
-import { db, eq, and, tables } from "@meetploy/db";
+import { db, eq, and, inArray, OrganizationStatus, tables } from "@meetploy/db";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -400,6 +400,49 @@ user.openapi(deleteUser, async (c) => {
 		throw new HTTPException(404, {
 			message: "User not found",
 		});
+	}
+
+	// Soft-delete organizations where this user is the sole member so the
+	// builder cleans up their projects and deployment storage.
+	const memberships = await db.query.userOrganization.findMany({
+		where: {
+			userId: {
+				eq: authUser.id,
+			},
+		},
+		columns: {
+			organizationId: true,
+		},
+	});
+
+	const orgIds = memberships.map((m) => m.organizationId);
+
+	if (orgIds.length > 0) {
+		const otherMembers = await db.query.userOrganization.findMany({
+			where: {
+				organizationId: {
+					in: orgIds,
+				},
+				userId: {
+					ne: authUser.id,
+				},
+			},
+			columns: {
+				organizationId: true,
+			},
+		});
+
+		const orgsWithOtherMembers = new Set(
+			otherMembers.map((m) => m.organizationId),
+		);
+		const soloOrgIds = orgIds.filter((id) => !orgsWithOtherMembers.has(id));
+
+		if (soloOrgIds.length > 0) {
+			await db
+				.update(tables.organization)
+				.set({ status: OrganizationStatus.DELETED })
+				.where(inArray(tables.organization.id, soloOrgIds));
+		}
 	}
 
 	await db.delete(tables.user).where(eq(tables.user.id, authUser.id));

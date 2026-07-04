@@ -6,6 +6,7 @@ import {
 	DeploymentStatus,
 	eq,
 	inArray,
+	OrganizationStatus,
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
@@ -71,11 +72,58 @@ async function deleteProjectStorage(projectId: string): Promise<void> {
 	}
 }
 
+// Soft-deletes projects that belong to soft-deleted organizations so they go
+// through the same storage cleanup as directly deleted projects.
+async function markProjectsOfDeletedOrganizations(): Promise<void> {
+	const deletedOrgs = await db.query.organization.findMany({
+		where: {
+			status: { eq: OrganizationStatus.DELETED },
+		},
+		columns: {
+			id: true,
+		},
+	});
+
+	if (deletedOrgs.length === 0) {
+		return;
+	}
+
+	const projects = await db.query.project.findMany({
+		where: {
+			organizationId: { in: deletedOrgs.map((org) => org.id) },
+			status: { ne: ProjectStatus.DELETED },
+		},
+		columns: {
+			id: true,
+		},
+	});
+
+	if (projects.length === 0) {
+		return;
+	}
+
+	await db
+		.update(tables.project)
+		.set({ status: ProjectStatus.DELETED })
+		.where(
+			inArray(
+				tables.project.id,
+				projects.map((project) => project.id),
+			),
+		);
+
+	logger.info("Marked projects of deleted organizations for cleanup", {
+		count: projects.length,
+	});
+}
+
 // Finds soft-deleted projects (status = DELETED, set by the API), removes
 // their deployment files from S3, then hard-deletes the project row so the
 // deployments cascade. In-progress builds are canceled first and the project
 // is retried on a later tick once the build has fully stopped.
 export async function cleanupDeletedProjects(): Promise<void> {
+	await markProjectsOfDeletedOrganizations();
+
 	const deletedProjects = await db.query.project.findMany({
 		where: {
 			status: { eq: ProjectStatus.DELETED },
