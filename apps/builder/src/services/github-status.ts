@@ -64,6 +64,21 @@ export async function createCommitStatus(
 	}
 }
 
+// A project's status for a commit is determined by its most recent deployment,
+// so re-runs replace earlier attempts instead of inflating the counts.
+export function latestDeploymentPerProject<
+	T extends { projectId: string; createdAt: Date },
+>(deployments: T[]): T[] {
+	const latestByProject = new Map<string, T>();
+	for (const deployment of deployments) {
+		const existing = latestByProject.get(deployment.projectId);
+		if (!existing || deployment.createdAt > existing.createdAt) {
+			latestByProject.set(deployment.projectId, deployment);
+		}
+	}
+	return [...latestByProject.values()];
+}
+
 export async function updateAggregatedCommitStatus(
 	octokit: Octokit,
 	owner: string,
@@ -73,7 +88,7 @@ export async function updateAggregatedCommitStatus(
 ): Promise<void> {
 	try {
 		// Find all deployments for this commit across all projects (with project info for URL construction)
-		const deployments = await db.query.deployment.findMany({
+		const allDeployments = await db.query.deployment.findMany({
 			where: {
 				commitSha: { eq: commitSha },
 				branch: { eq: branch },
@@ -82,6 +97,8 @@ export async function updateAggregatedCommitStatus(
 				project: true,
 			},
 		});
+
+		const deployments = latestDeploymentPerProject(allDeployments);
 
 		if (deployments.length === 0) {
 			logger.debug("No deployments found for aggregated commit status", {
@@ -126,7 +143,7 @@ export async function updateAggregatedCommitStatus(
 			description =
 				deployments.length === 1
 					? "Deployment failed"
-					: `${String(failedCount)} of ${String(deployments.length)} deployments failed`;
+					: `${String(failedCount)} of ${String(deployments.length)} projects failed`;
 		} else {
 			// Still pending - some deployments are in progress
 			state = "pending";
@@ -215,7 +232,7 @@ export async function updateConsolidatedPrCommentForCommit(
 		const [owner, repo] = repository.fullName.split("/");
 
 		// Find all deployments for this commit across all projects
-		const deployments = await db.query.deployment.findMany({
+		const allDeployments = await db.query.deployment.findMany({
 			where: {
 				commitSha: { eq: commitSha },
 				branch: { eq: branch },
@@ -224,6 +241,8 @@ export async function updateConsolidatedPrCommentForCommit(
 				project: true,
 			},
 		});
+
+		const deployments = latestDeploymentPerProject(allDeployments);
 
 		if (deployments.length === 0) {
 			logger.debug("No deployments found for PR comment update", {
@@ -235,7 +254,7 @@ export async function updateConsolidatedPrCommentForCommit(
 		}
 
 		// Check if any deployment has a PR number
-		const prNumber = deployments.find((d) => d.prNumber)?.prNumber;
+		const prNumber = allDeployments.find((d) => d.prNumber)?.prNumber;
 		if (!prNumber) {
 			logger.debug("No PR number found for deployments", {
 				repositoryId,

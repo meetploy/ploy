@@ -156,11 +156,25 @@ export function OrgDeploymentsClient({
 			return null;
 		}
 
-		const allSuccess = data.deployments.every((d) => d.status === "success");
-		const anyFailure = data.deployments.some(
+		// A project's status is determined by its most recent deployment, so
+		// re-runs replace earlier attempts instead of inflating the counts.
+		const latestByProject = new Map<
+			string,
+			(typeof data.deployments)[number]
+		>();
+		for (const d of data.deployments) {
+			const existing = latestByProject.get(d.projectId);
+			if (!existing || d.createdAt > existing.createdAt) {
+				latestByProject.set(d.projectId, d);
+			}
+		}
+		const projectDeployments = Array.from(latestByProject.values());
+
+		const allSuccess = projectDeployments.every((d) => d.status === "success");
+		const anyFailure = projectDeployments.some(
 			(d) => d.status === "failure" || d.status === "timeout",
 		);
-		const allCompleted = data.deployments.every(
+		const allCompleted = projectDeployments.every(
 			(d) =>
 				d.status === "success" ||
 				d.status === "failure" ||
@@ -170,20 +184,20 @@ export function OrgDeploymentsClient({
 		if (allSuccess) {
 			return {
 				icon: <CheckCircle2 className="h-5 w-5 text-green-500" />,
-				message: `All ${data.deployments.length} projects deployed successfully`,
+				message: `All ${projectDeployments.length} projects deployed successfully`,
 				color: "text-green-600 dark:text-green-400",
 			};
 		} else if (anyFailure && allCompleted) {
-			const failedCount = data.deployments.filter(
+			const failedCount = projectDeployments.filter(
 				(d) => d.status === "failure" || d.status === "timeout",
 			).length;
 			return {
 				icon: <AlertCircle className="h-5 w-5 text-red-500" />,
-				message: `${failedCount} of ${data.deployments.length} deployments failed`,
+				message: `${failedCount} of ${projectDeployments.length} projects failed`,
 				color: "text-red-600 dark:text-red-400",
 			};
 		} else {
-			const completedCount = data.deployments.filter(
+			const completedCount = projectDeployments.filter(
 				(d) =>
 					d.status === "success" ||
 					d.status === "failure" ||
@@ -191,7 +205,7 @@ export function OrgDeploymentsClient({
 			).length;
 			return {
 				icon: <Loader2 className="h-5 w-5 text-blue-500 animate-spin" />,
-				message: `Deploying ${data.deployments.length} project(s)... (${completedCount}/${data.deployments.length} complete)`,
+				message: `Deploying ${projectDeployments.length} project(s)... (${completedCount}/${projectDeployments.length} complete)`,
 				color: "text-blue-600 dark:text-blue-400",
 			};
 		}
