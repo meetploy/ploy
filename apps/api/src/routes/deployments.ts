@@ -144,6 +144,7 @@ const listDeploymentsByOrgRoute = createRoute({
 			commitSha: z.string().optional(),
 			branch: z.string().optional(),
 			projectId: z.string().optional(),
+			latestPerProject: z.enum(["true", "false"]).optional(),
 			limit: z.string().optional(),
 		}),
 	},
@@ -601,6 +602,7 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 		commitSha,
 		branch,
 		projectId,
+		latestPerProject,
 		limit: limitStr,
 	} = c.req.valid("query");
 
@@ -635,28 +637,65 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 
 	const whereConditions = and(...conditions);
 
-	const deploymentsResult = await db
-		.select({
-			deployment: tables.deployment,
-			project: tables.project,
-			repository: tables.repository,
-		})
-		.from(tables.deployment)
-		.innerJoin(
-			tables.project,
-			eq(tables.deployment.projectId, tables.project.id),
-		)
-		.leftJoin(
-			tables.repository,
-			eq(tables.project.repositoryId, tables.repository.id),
-		)
-		.where(whereConditions)
-		.orderBy(desc(tables.deployment.createdAt))
-		.limit(limit);
+	const selection = {
+		deployment: tables.deployment,
+		project: tables.project,
+		repository: tables.repository,
+	};
+
+	// With latestPerProject, DISTINCT ON keeps only the most recent deployment
+	// per project in the database, so re-runs don't crowd out other projects.
+	const deploymentsResult =
+		latestPerProject === "true"
+			? await db
+					.selectDistinctOn([tables.deployment.projectId], selection)
+					.from(tables.deployment)
+					.innerJoin(
+						tables.project,
+						eq(tables.deployment.projectId, tables.project.id),
+					)
+					.leftJoin(
+						tables.repository,
+						eq(tables.project.repositoryId, tables.repository.id),
+					)
+					.where(whereConditions)
+					.orderBy(
+						tables.deployment.projectId,
+						desc(tables.deployment.createdAt),
+						desc(tables.deployment.id),
+					)
+					.limit(limit)
+			: await db
+					.select(selection)
+					.from(tables.deployment)
+					.innerJoin(
+						tables.project,
+						eq(tables.deployment.projectId, tables.project.id),
+					)
+					.leftJoin(
+						tables.repository,
+						eq(tables.project.repositoryId, tables.repository.id),
+					)
+					.where(whereConditions)
+					.orderBy(desc(tables.deployment.createdAt))
+					.limit(limit);
+
+	if (latestPerProject === "true") {
+		// DISTINCT ON forces ordering by projectId first; present newest-first
+		deploymentsResult.sort(
+			(a, b) =>
+				b.deployment.createdAt.getTime() - a.deployment.createdAt.getTime(),
+		);
+	}
 
 	// Get total count
 	const [countResult] = await db
-		.select({ count: sql<number>`count(*)` })
+		.select({
+			count:
+				latestPerProject === "true"
+					? sql<number>`count(distinct ${tables.deployment.projectId})`
+					: sql<number>`count(*)`,
+		})
 		.from(tables.deployment)
 		.innerJoin(
 			tables.project,

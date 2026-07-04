@@ -1904,6 +1904,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			octokit,
 			owner,
 			repo,
+			repositoryId,
 			commitSha,
 			deployment.branch,
 		);
@@ -1973,6 +1974,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 			octokit,
 			owner,
 			repo,
+			repositoryId,
 			commitSha,
 			deployment.branch,
 		);
@@ -2121,6 +2123,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 							octokit,
 							owner,
 							repo,
+							repositoryId,
 							commitSha,
 							failedDeployment.branch,
 						);

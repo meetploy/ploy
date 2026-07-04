@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
 	AlertCircle,
+	ArrowRightLeft,
 	CheckCircle2,
 	Clock,
 	ExternalLink,
@@ -49,6 +50,7 @@ import {
 } from "@meetploy/storybook";
 
 import type { paths } from "@/lib/api/v1";
+import type { Organization } from "@/lib/types";
 
 export type DomainsResponse =
 	paths["/orgs/{orgId}/domains"]["get"]["responses"][200]["content"]["application/json"];
@@ -69,9 +71,14 @@ interface OrganizationDomain {
 interface Props {
 	orgId: string;
 	initialDomainsData: DomainsResponse | null;
+	moveTargetOrganizations: Organization[];
 }
 
-export function DomainsClient({ orgId, initialDomainsData }: Props) {
+export function DomainsClient({
+	orgId,
+	initialDomainsData,
+	moveTargetOrganizations,
+}: Props) {
 	const api = useApi();
 	const queryClient = useQueryClient();
 	const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
@@ -85,6 +92,10 @@ export function DomainsClient({ orgId, initialDomainsData }: Props) {
 	const [verifyingNsDomainId, setVerifyingNsDomainId] = useState<string | null>(
 		null,
 	);
+	const [movingDomain, setMovingDomain] = useState<OrganizationDomain | null>(
+		null,
+	);
+	const [moveTargetOrgId, setMoveTargetOrgId] = useState("");
 
 	const { data: domainsData, isLoading } = api.useQuery(
 		"get",
@@ -165,6 +176,38 @@ export function DomainsClient({ orgId, initialDomainsData }: Props) {
 			},
 		},
 	);
+
+	const moveDomainMutation = api.useMutation(
+		"patch",
+		"/orgs/{orgId}/domains/{domainId}/move",
+		{
+			onSuccess: () => {
+				const queryKey = api.queryOptions("get", "/orgs/{orgId}/domains", {
+					params: { path: { orgId } },
+				}).queryKey;
+				void queryClient.invalidateQueries({ queryKey });
+				void queryClient.invalidateQueries({
+					queryKey: api.queryOptions("get", "/orgs/{orgId}/domains", {
+						params: { path: { orgId: moveTargetOrgId } },
+					}).queryKey,
+				});
+				setMovingDomain(null);
+				setMoveTargetOrgId("");
+				toast.success("Domain moved successfully");
+			},
+		},
+	);
+
+	const handleMoveDomain = () => {
+		if (!movingDomain || !moveTargetOrgId) {
+			return;
+		}
+
+		moveDomainMutation.mutate({
+			params: { path: { orgId, domainId: movingDomain.id } },
+			body: { organizationId: moveTargetOrgId },
+		});
+	};
 
 	const handleAddDomain = () => {
 		if (!newDomain.trim()) {
@@ -439,6 +482,20 @@ export function DomainsClient({ orgId, initialDomainsData }: Props) {
 																</Button>
 															</Link>
 														)}
+													{moveTargetOrganizations.length > 0 && (
+														<Button
+															variant="ghost"
+															size="sm"
+															onClick={() => {
+																setMovingDomain(domain);
+																setMoveTargetOrgId("");
+															}}
+															disabled={moveDomainMutation.isPending}
+															title="Move to another organization"
+														>
+															<ArrowRightLeft className="h-4 w-4" />
+														</Button>
+													)}
 													<Button
 														variant="ghost"
 														size="sm"
@@ -556,6 +613,83 @@ export function DomainsClient({ orgId, initialDomainsData }: Props) {
 					</Card>
 				)}
 			</div>
+
+			<Dialog
+				open={movingDomain !== null}
+				onOpenChange={(open) => {
+					if (!open) {
+						setMovingDomain(null);
+						setMoveTargetOrgId("");
+					}
+				}}
+			>
+				<DialogContent>
+					<DialogHeader>
+						<DialogTitle>Move Domain</DialogTitle>
+						<DialogDescription>
+							Move "{movingDomain?.domain}" to another organization you belong
+							to.
+						</DialogDescription>
+					</DialogHeader>
+					<div className="space-y-4 py-4">
+						<div className="rounded-md border border-destructive/20 bg-destructive/5 p-4">
+							<h4 className="text-sm font-medium text-destructive">
+								This affects who can manage the domain
+							</h4>
+							<p className="text-sm text-muted-foreground mt-1">
+								Moving this domain transfers it and all of its DNS records to
+								the selected organization. Routing records pointing to projects
+								of the current organization will be disconnected
+								{movingDomain?.dnsManagementMode === "ploy_managed"
+									? ", and the domain will use the target organization's nameservers, which may require updating your registrar and re-verifying"
+									: ""}
+								.
+							</p>
+						</div>
+						<div className="space-y-2">
+							<Label htmlFor="move-target-org">Target Organization</Label>
+							<Select
+								value={moveTargetOrgId}
+								onValueChange={setMoveTargetOrgId}
+								disabled={moveDomainMutation.isPending}
+							>
+								<SelectTrigger id="move-target-org" className="w-full">
+									<SelectValue placeholder="Select target organization" />
+								</SelectTrigger>
+								<SelectContent>
+									{moveTargetOrganizations.map((org) => (
+										<SelectItem key={org.id} value={org.id}>
+											{org.name}
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						</div>
+					</div>
+					<DialogFooter>
+						<Button
+							variant="outline"
+							onClick={() => {
+								setMovingDomain(null);
+								setMoveTargetOrgId("");
+							}}
+							disabled={moveDomainMutation.isPending}
+						>
+							Cancel
+						</Button>
+						<Button
+							variant="destructive"
+							onClick={handleMoveDomain}
+							disabled={moveDomainMutation.isPending || !moveTargetOrgId}
+						>
+							{moveDomainMutation.isPending && (
+								<Loader2 className="mr-2 h-4 w-4 animate-spin" />
+							)}
+							Move Domain
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
 		</div>
 	);
 }

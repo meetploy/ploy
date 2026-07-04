@@ -9,6 +9,9 @@ import {
 	DnsManagementMode,
 	DomainVerificationStatus,
 	eq,
+	inArray,
+	OrganizationRole,
+	OrganizationStatus,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -758,6 +761,200 @@ organizationDomains.openapi(getNameserversRoute, async (c) => {
 	}
 
 	return c.json({ nameservers });
+});
+
+// Move organization domain to another organization
+const moveOrganizationDomainSchema = z.object({
+	organizationId: z.string().min(1),
+});
+
+const moveOrganizationDomainRoute = createRoute({
+	method: "patch",
+	path: "/{orgId}/domains/{domainId}/move",
+	request: {
+		params: z.object({
+			orgId: z.string(),
+			domainId: z.string(),
+		}),
+		body: {
+			content: {
+				"application/json": { schema: moveOrganizationDomainSchema },
+			},
+		},
+	},
+	responses: {
+		200: {
+			content: {
+				"application/json": {
+					schema: z.object({
+						message: z.string(),
+						domain: organizationDomainSchema.openapi({}),
+					}),
+				},
+			},
+			description: "Domain moved to the target organization successfully.",
+		},
+		401: {
+			content: {
+				"application/json": {
+					schema: z.object({ message: z.string() }),
+				},
+			},
+			description: "Unauthorized.",
+		},
+		403: {
+			content: {
+				"application/json": {
+					schema: z.object({ message: z.string() }),
+				},
+			},
+			description: "No access to the target organization.",
+		},
+		404: {
+			content: {
+				"application/json": {
+					schema: z.object({ message: z.string() }),
+				},
+			},
+			description: "Domain not found.",
+		},
+	},
+});
+
+organizationDomains.openapi(moveOrganizationDomainRoute, async (c) => {
+	const user = c.get("user");
+	if (!user) {
+		throw new HTTPException(401, { message: "Unauthorized" });
+	}
+
+	const { orgId, domainId } = c.req.param();
+	const { organizationId } = c.req.valid("json");
+
+	const userOrgs = await getUserOrganizations(user.id);
+
+	const canManageOrg = (role: OrganizationRole) =>
+		role === OrganizationRole.OWNER || role === OrganizationRole.ADMIN;
+
+	// The user must be an owner or admin of the domain's current organization
+	const sourceMembership = userOrgs.find((uo) => uo.organization?.id === orgId);
+
+	if (!sourceMembership || !sourceMembership.organization) {
+		throw new HTTPException(404, { message: "Organization not found" });
+	}
+
+	if (!canManageOrg(sourceMembership.role)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of this organization to move the domain",
+		});
+	}
+
+	const domain = await db.query.organizationDomain.findFirst({
+		where: {
+			id: { eq: domainId },
+			organizationId: { eq: orgId },
+		},
+	});
+
+	if (!domain) {
+		throw new HTTPException(404, { message: "Domain not found" });
+	}
+
+	if (organizationId === orgId) {
+		throw new HTTPException(400, {
+			message: "Domain is already in this organization",
+		});
+	}
+
+	// The user must be an owner or admin of the active target organization
+	const targetMembership = userOrgs.find(
+		(uo) => uo.organization?.id === organizationId,
+	);
+
+	if (
+		!targetMembership ||
+		targetMembership.organization?.status === OrganizationStatus.DELETED
+	) {
+		throw new HTTPException(403, {
+			message: "You do not have access to the target organization",
+		});
+	}
+
+	if (!canManageOrg(targetMembership.role)) {
+		throw new HTTPException(403, {
+			message:
+				"You must be an owner or admin of the target organization to move the domain",
+		});
+	}
+
+	// Organization domains are a paid feature, so the target org must be paid too
+	if (!isPaidPlan(targetMembership.organization?.plan)) {
+		throw new HTTPException(403, {
+			message: "The target organization requires a Pro plan to hold domains",
+		});
+	}
+
+	// For Ploy-managed DNS, the domain must use the target org's nameservers
+	let assignedNameservers = domain.assignedNameservers;
+	let resetNsVerification = false;
+
+	if (domain.dnsManagementMode === DnsManagementMode.PLOY_MANAGED) {
+		const targetNameservers = await getOrAssignNameservers(organizationId);
+		const nameserversChanged =
+			!assignedNameservers ||
+			assignedNameservers.join(",") !== targetNameservers.join(",");
+
+		assignedNameservers = targetNameservers;
+		resetNsVerification = nameserversChanged;
+	}
+
+	const updatedDomain = await db.transaction(async (tx) => {
+		// Detach Ploy routing records pointing to projects outside the target org
+		const routedRecords = await tx.query.dnsRecord.findMany({
+			where: {
+				organizationDomainId: { eq: domainId },
+				projectId: { isNotNull: true },
+			},
+			with: { project: true },
+		});
+
+		const detachedRecordIds = routedRecords
+			.filter((record) => record.project?.organizationId !== organizationId)
+			.map((record) => record.id);
+
+		if (detachedRecordIds.length > 0) {
+			await tx
+				.update(tables.dnsRecord)
+				.set({ projectId: null, ployRouting: false })
+				.where(inArray(tables.dnsRecord.id, detachedRecordIds));
+		}
+
+		const [moved] = await tx
+			.update(tables.organizationDomain)
+			.set({
+				organizationId,
+				assignedNameservers,
+				...(resetNsVerification
+					? { nsVerified: false, nsVerifiedAt: null }
+					: {}),
+			})
+			.where(eq(tables.organizationDomain.id, domainId))
+			.returning();
+
+		return moved;
+	});
+
+	logger.info("Moved organization domain to a new organization", {
+		domainId,
+		domain: domain.domain,
+		fromOrganizationId: orgId,
+		toOrganizationId: organizationId,
+	});
+
+	return c.json({
+		message: "Domain moved successfully",
+		domain: updatedDomain,
+	});
 });
 
 export default organizationDomains;

@@ -130,6 +130,7 @@ export enum InvitationStatus {
 	ACCEPTED = "accepted",
 	EXPIRED = "expired",
 	REVOKED = "revoked",
+	DECLINED = "declined",
 }
 
 export enum MessageStatus {

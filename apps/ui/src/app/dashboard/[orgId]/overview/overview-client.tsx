@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import {
 	AlertCircle,
 	Check,
@@ -10,6 +11,7 @@ import {
 	FolderOpen,
 	Globe,
 	Loader2,
+	Mail,
 	Plus,
 	Search,
 	Server,
@@ -18,6 +20,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { toast } from "sonner";
 
 import { NewProjectDialog } from "@/components/dashboard/new-project-dialog";
 import { useAppConfig } from "@/lib/config";
@@ -80,6 +83,7 @@ export function OrganizationOverview({
 	const api = useApi();
 	const config = useAppConfig();
 	const router = useRouter();
+	const queryClient = useQueryClient();
 	const [isNewProjectDialogOpen, setIsNewProjectDialogOpen] = useState(false);
 
 	const [searchInput, setSearchInput] = useState("");
@@ -166,10 +170,54 @@ export function OrganizationOverview({
 		},
 	);
 
+	const { data: invitationsData } = api.useQuery("get", "/user/invitations");
+
+	const invalidateInvitationQueries = () => {
+		const invitationsQueryKey = api.queryOptions(
+			"get",
+			"/user/invitations",
+		).queryKey;
+		void queryClient.invalidateQueries({ queryKey: invitationsQueryKey });
+	};
+
+	const acceptInvitationMutation = api.useMutation(
+		"post",
+		"/user/invitations/{invitationId}/accept",
+		{
+			onSuccess: () => {
+				invalidateInvitationQueries();
+				const orgsQueryKey = api.queryOptions("get", "/orgs").queryKey;
+				void queryClient.invalidateQueries({ queryKey: orgsQueryKey });
+				router.refresh();
+				toast.success("Invitation accepted");
+			},
+			onError: () => {
+				toast.error("Failed to accept invitation");
+			},
+		},
+	);
+
+	const declineInvitationMutation = api.useMutation(
+		"post",
+		"/user/invitations/{invitationId}/decline",
+		{
+			onSuccess: () => {
+				invalidateInvitationQueries();
+				toast.success("Invitation declined");
+			},
+			onError: () => {
+				toast.error("Failed to decline invitation");
+			},
+		},
+	);
+
 	const projects = projectsData?.projects ?? [];
 	const total = projectsData?.total ?? 0;
 	const totalPages = Math.max(1, Math.ceil(total / pageSize));
 	const domains = (domainsData?.domains ?? []) as OrganizationDomain[];
+	const pendingInvitations = invitationsData?.invitations ?? [];
+	const isInvitationActionPending =
+		acceptInvitationMutation.isPending || declineInvitationMutation.isPending;
 
 	const getDomainStatusTag = (domain: OrganizationDomain) => {
 		if (domain.dnsManagementMode === "ploy_managed") {
@@ -253,6 +301,72 @@ export function OrganizationOverview({
 						</p>
 					</div>
 				</div>
+
+				{/* Pending Invites */}
+				{pendingInvitations.length > 0 && (
+					<section>
+						<h2 className="text-xl font-semibold mb-4">Invites</h2>
+						<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+							{pendingInvitations.map((invitation) => (
+								<GlassContainer
+									key={invitation.id}
+									rounded="2xl"
+									shadow="md"
+									className="p-5 h-full"
+								>
+									<div className="flex items-start gap-4">
+										<div className="w-10 h-10 rounded-xl bg-gray-100 dark:bg-white/[0.06] flex items-center justify-center flex-shrink-0">
+											<Mail className="w-5 h-5 text-muted-foreground" />
+										</div>
+										<div className="flex-1 min-w-0">
+											<h3 className="text-base font-semibold mb-1 truncate">
+												{invitation.organization.name}
+											</h3>
+											<p className="text-xs text-muted-foreground mb-4">
+												{invitation.invitedBy.name ||
+													invitation.invitedBy.email}{" "}
+												invited you to join as{" "}
+												<span className="capitalize">{invitation.role}</span>
+											</p>
+											<div className="flex gap-2">
+												<Button
+													variant="primary"
+													size="sm"
+													disabled={isInvitationActionPending}
+													onClick={() => {
+														acceptInvitationMutation.mutate({
+															params: {
+																path: { invitationId: invitation.id },
+															},
+														});
+													}}
+												>
+													<Check className="w-4 h-4" />
+													Accept
+												</Button>
+												<Button
+													variant="outline"
+													size="sm"
+													disabled={isInvitationActionPending}
+													onClick={() => {
+														declineInvitationMutation.mutate({
+															params: {
+																path: { invitationId: invitation.id },
+															},
+														});
+													}}
+												>
+													<X className="w-4 h-4" />
+													Decline
+												</Button>
+											</div>
+										</div>
+									</div>
+								</GlassContainer>
+							))}
+						</div>
+					</section>
+				)}
 
 				{/* Search */}
 				<Input
