@@ -13,13 +13,14 @@ import {
 	OrganizationStatus,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isPaidPlan } from "@meetploy/shared";
 
 const databaseCountCache = new Map<string, number>();
 
 export async function syncProOrgsJob(): Promise<void> {
 	const proOrgs = await db.query.organization.findMany({
 		where: {
-			plan: OrganizationPlan.PRO,
+			plan: { in: [OrganizationPlan.PRO, OrganizationPlan.ENTERPRISE] },
 			status: { ne: OrganizationStatus.DELETED },
 		},
 		with: {
@@ -98,7 +99,7 @@ export async function syncProOrgsJob(): Promise<void> {
 
 		if (
 			!org ||
-			org.plan !== OrganizationPlan.PRO ||
+			!isPaidPlan(org.plan) ||
 			org.status === OrganizationStatus.DELETED
 		) {
 			if (!isProcessRunning(backup.organizationId)) {

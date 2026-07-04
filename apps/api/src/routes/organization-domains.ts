@@ -9,10 +9,10 @@ import {
 	DnsManagementMode,
 	DomainVerificationStatus,
 	eq,
-	OrganizationPlan,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isPaidPlan } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -231,7 +231,7 @@ organizationDomains.openapi(createOrganizationDomainRoute, async (c) => {
 	const userOrg = await verifyOrgAccess(user.id, orgId);
 
 	// Check for Pro plan
-	if (userOrg.organization?.plan !== OrganizationPlan.PRO) {
+	if (!isPaidPlan(userOrg.organization?.plan)) {
 		throw new HTTPException(403, {
 			message: "Organization domains require a Pro plan",
 		});

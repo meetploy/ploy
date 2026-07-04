@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { useApi } from "@/lib/fetch-client";
 
+import { isPaidPlan } from "@meetploy/shared";
 import {
 	Button,
 	GlassContainer,
@@ -53,7 +54,7 @@ const statusConfig = {
 
 export function BackupStatus({ orgId, organizationPlan }: BackupStatusProps) {
 	const api = useApi();
-	const isPro = organizationPlan === "pro";
+	const isPro = isPaidPlan(organizationPlan);
 
 	const { data, isLoading, refetch, isFetching } = api.useQuery(
 		"get",
