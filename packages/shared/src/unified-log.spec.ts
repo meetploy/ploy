@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { formatToUnifiedLog, normalizeLogMessage } from "./unified-log.js";
+import {
+	formatToUnifiedLog,
+	MAX_LOG_FIELD_CHARS,
+	normalizeLogMessage,
+	truncateUnifiedLogMessage,
+} from "./unified-log.js";
 
 describe("formatToUnifiedLog", () => {
 	it("returns empty object for no arguments", () => {
@@ -94,5 +99,39 @@ describe("normalizeLogMessage", () => {
 			message: "x",
 			payload: 1,
 		});
+	});
+});
+
+describe("truncateUnifiedLogMessage", () => {
+	it("leaves small messages untouched", () => {
+		const message = { message: "hello", payload: { a: 1 } };
+		expect(truncateUnifiedLogMessage(message)).toBe(message);
+	});
+
+	it("truncates oversized message strings", () => {
+		const result = truncateUnifiedLogMessage({ message: "x".repeat(20) }, 10);
+		expect(result.message).toBe("x".repeat(10) + "… [truncated]");
+	});
+
+	it("replaces oversized payloads with truncated JSON", () => {
+		const result = truncateUnifiedLogMessage(
+			{ payload: { data: "y".repeat(50) } },
+			10,
+		);
+		expect(result.payload).toBe('{"data":"y' + "… [truncated]");
+	});
+
+	it("truncates oversized string payloads directly", () => {
+		const result = truncateUnifiedLogMessage({ payload: "z".repeat(20) }, 10);
+		expect(result.payload).toBe("z".repeat(10) + "… [truncated]");
+	});
+
+	it("uses MAX_LOG_FIELD_CHARS by default", () => {
+		const result = truncateUnifiedLogMessage({
+			message: "x".repeat(MAX_LOG_FIELD_CHARS + 1),
+		});
+		expect(result.message).toBe(
+			"x".repeat(MAX_LOG_FIELD_CHARS) + "… [truncated]",
+		);
 	});
 });

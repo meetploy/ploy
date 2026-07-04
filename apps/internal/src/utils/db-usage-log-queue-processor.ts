@@ -6,7 +6,7 @@ import {
 	initDbUsageLogStreamConsumerGroup,
 	MAX_LOG_RETRY_COUNT,
 } from "@meetploy/cache";
-import { db, tables } from "@meetploy/db";
+import { tables, withStatementTimeout } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import type { StreamDbUsageLogEntry } from "@meetploy/cache";
@@ -18,6 +18,12 @@ const PENDING_IDLE_THRESHOLD_MS = 60000;
 const MAX_BACKOFF_MS = 120_000; // 2 minutes
 /** Entries older than this are dropped before processing */
 const ENTRY_MAX_AGE_MS = 5 * 60 * 1000; // 5 minutes
+/**
+ * Per-statement timeout for inserts. Kept well below the pool's global 60s
+ * timeout so a slow or lock-contended insert fails fast, releases its pooled
+ * connection, and is retried instead of pinning a connection.
+ */
+const LOG_INSERT_TIMEOUT_MS = 10000;
 
 let processorIntervalId: ReturnType<typeof setInterval> | null = null;
 let pendingClaimIntervalId: ReturnType<typeof setInterval> | null = null;
@@ -90,10 +96,12 @@ async function processEntries(
 	}));
 
 	try {
-		await db
-			.insert(tables.dbUsageLog)
-			.values(toInsert.map((v) => v.value))
-			.onConflictDoNothing();
+		await withStatementTimeout(LOG_INSERT_TIMEOUT_MS, (tx) =>
+			tx
+				.insert(tables.dbUsageLog)
+				.values(toInsert.map((v) => v.value))
+				.onConflictDoNothing(),
+		);
 	} catch (batchError) {
 		// Batch insert failed (e.g. FK constraint violation on a deleted database).
 		// Fall back to one-by-one inserts so valid entries are not blocked.
@@ -104,7 +112,9 @@ async function processEntries(
 
 		for (const { entry, value } of toInsert) {
 			try {
-				await db.insert(tables.dbUsageLog).values(value).onConflictDoNothing();
+				await withStatementTimeout(LOG_INSERT_TIMEOUT_MS, (tx) =>
+					tx.insert(tables.dbUsageLog).values(value).onConflictDoNothing(),
+				);
 			} catch (individualError) {
 				logger.error("Dropping DB usage log entry after failed insert", {
 					err: individualError,

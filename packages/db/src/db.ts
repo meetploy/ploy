@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
@@ -43,6 +44,30 @@ export const db = drizzle({
 	casing: "snake_case",
 	relations,
 });
+
+type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Run a write inside a transaction with a bounded per-statement timeout.
+ *
+ * The pool has a global 60s statement_timeout, which is far too long for
+ * high-frequency batch processors: a single slow or lock-contended query would
+ * pin one of the few pooled connections for up to a minute and starve the rest
+ * of the process. Scoping a short timeout here makes such a query fail fast and
+ * release its connection immediately, so the work is retried later instead of
+ * cascading into a process-wide slowdown.
+ */
+export async function withStatementTimeout<T>(
+	timeoutMs: number,
+	fn: (tx: DbTransaction) => Promise<T>,
+): Promise<T> {
+	return await db.transaction(async (tx) => {
+		await tx.execute(
+			sql.raw(`SET LOCAL statement_timeout = ${String(Math.floor(timeoutMs))}`),
+		);
+		return await fn(tx);
+	});
+}
 
 export async function closeDatabase(): Promise<void> {
 	try {

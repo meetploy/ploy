@@ -3,6 +3,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
+import { deriveNextServerActionsEncryptionKey } from "@/utils/next-encryption-key.js";
 
 import {
 	and,
@@ -296,6 +297,11 @@ async function performDeployment(
 		ployUrls,
 	);
 	const environmentVariables = {
+		// Pin a stable per-project Next.js Server Actions encryption key so it
+		// stays identical across builds. Placed first so a user-provided value
+		// (project env vars / ploy.yaml) still takes precedence.
+		NEXT_SERVER_ACTIONS_ENCRYPTION_KEY:
+			deriveNextServerActionsEncryptionKey(projectId),
 		...substitutedEnvVars,
 		PLOY_URL: ployUrls.url,
 		PLOY_SHA_URL: ployUrls.shaUrl,

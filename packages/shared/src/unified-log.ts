@@ -130,6 +130,59 @@ export function normalizeLogMessage(message: unknown): UnifiedLogMessage {
 }
 
 /**
+ * Maximum stored length, in characters, of a log `message` string or a
+ * serialized `payload`. A single console.log of a very large value can
+ * otherwise balloon queue and storage usage (entries over 100KB have been
+ * observed in production).
+ */
+export const MAX_LOG_FIELD_CHARS = 16384;
+
+const TRUNCATION_SUFFIX = "… [truncated]";
+
+/**
+ * Cap the size of a UnifiedLogMessage before it is queued or stored.
+ * Oversized `message` strings are cut at maxFieldChars; oversized payloads
+ * are replaced by their truncated JSON serialization.
+ */
+export function truncateUnifiedLogMessage(
+	message: UnifiedLogMessage,
+	maxFieldChars = MAX_LOG_FIELD_CHARS,
+): UnifiedLogMessage {
+	let result = message;
+
+	if (
+		typeof result.message === "string" &&
+		result.message.length > maxFieldChars
+	) {
+		result = {
+			...result,
+			message: result.message.slice(0, maxFieldChars) + TRUNCATION_SUFFIX,
+		};
+	}
+
+	if (result.payload !== undefined) {
+		let serialized: string | undefined;
+		if (typeof result.payload === "string") {
+			serialized = result.payload;
+		} else {
+			try {
+				serialized = JSON.stringify(result.payload);
+			} catch {
+				serialized = String(result.payload);
+			}
+		}
+		if (serialized !== undefined && serialized.length > maxFieldChars) {
+			result = {
+				...result,
+				payload: serialized.slice(0, maxFieldChars) + TRUNCATION_SUFFIX,
+			};
+		}
+	}
+
+	return result;
+}
+
+/**
  * Extracts a displayable string message from a UnifiedLogMessage.
  * Also handles raw array messages that haven't been normalized yet.
  *
