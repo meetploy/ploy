@@ -18,7 +18,7 @@ import {
 	GitBranchPlus,
 	GitCommit,
 	Globe,
-	HardDrive,
+	Layers,
 	KeyRound,
 	LayoutDashboard,
 	ListChecks,
@@ -117,7 +117,7 @@ const PROJECT_NAVIGATION: readonly NavItem[] = [
 	},
 ] as const;
 
-const PROJECT_PERSISTENCE: readonly NavItem[] = [
+const PROJECT_RESOURCES: readonly NavItem[] = [
 	{
 		href: "database",
 		label: "Database",
@@ -208,7 +208,7 @@ const ORGANIZATION_NAVIGATION: readonly NavItem[] = [
 	},
 ] as const;
 
-const ORGANIZATION_PERSISTENCE: readonly NavItem[] = [
+const ORGANIZATION_RESOURCES: readonly NavItem[] = [
 	{
 		href: "databases",
 		label: "Databases",
@@ -360,7 +360,7 @@ function NavigationItem({
 	);
 }
 
-function PersistenceSection({
+function ResourcesSection({
 	items,
 	getHref,
 	isActive,
@@ -393,8 +393,8 @@ function PersistenceSection({
 								: "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
 						)}
 					>
-						<HardDrive className="h-4 w-4" />
-						<span>Persistence</span>
+						<Layers className="h-4 w-4" />
+						<span>Resources</span>
 						<ChevronDown
 							className={cn(
 								"ml-auto h-4 w-4 transition-transform duration-200",
@@ -433,7 +433,7 @@ function PersistenceSection({
 	);
 }
 
-function ProjectPersistenceSection({
+function ProjectResourcesSection({
 	isActive,
 	onNavClick,
 }: {
@@ -443,8 +443,8 @@ function ProjectPersistenceSection({
 	const { buildUrl } = useDashboardNavigation();
 
 	return (
-		<PersistenceSection
-			items={PROJECT_PERSISTENCE}
+		<ResourcesSection
+			items={PROJECT_RESOURCES}
 			getHref={buildUrl}
 			isActive={isActive}
 			onNavClick={onNavClick}
@@ -548,8 +548,8 @@ function OrganizationSection({
 							</SidebarMenuItem>
 						);
 					})}
-					<PersistenceSection
-						items={ORGANIZATION_PERSISTENCE}
+					<ResourcesSection
+						items={ORGANIZATION_RESOURCES}
 						getHref={(href) => `/dashboard/${orgId}/${href}`}
 						isActive={isActive}
 						onNavClick={() => {
@@ -933,7 +933,7 @@ export function DashboardSidebar({
 										onClick={handleNavClick}
 									/>
 								))}
-								<ProjectPersistenceSection
+								<ProjectResourcesSection
 									isActive={isActive}
 									onNavClick={handleNavClick}
 								/>
