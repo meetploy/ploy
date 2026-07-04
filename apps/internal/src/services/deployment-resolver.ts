@@ -779,9 +779,10 @@ export async function applySkewPin(
 	}
 
 	// Look up the resolved (target) deployment to learn its branch and whether
-	// skew protection is enabled for it.
+	// skew protection is enabled for it. Only the two columns are needed.
 	const targetDeployment = await db.query.deployment.findFirst({
 		where: { id: { eq: target.deploymentId } },
+		columns: { skewProtection: true, sanitizedBranch: true },
 	});
 
 	// Opted out: ignore the pin instead of 404-ing so an app that does not use
@@ -801,6 +802,7 @@ export async function applySkewPin(
 			status: { eq: DeploymentStatus.SUCCESS },
 			skewProtection: { eq: true },
 		},
+		columns: { createdAt: true },
 	});
 
 	if (!pinned) {

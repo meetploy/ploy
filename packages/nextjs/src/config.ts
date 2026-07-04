@@ -27,7 +27,31 @@ function clientDeploymentId(): string | null {
 			};
 		}
 	).document;
-	return doc?.documentElement?.getAttribute("data-dpl-id") ?? null;
+	// `|| null` so a present-but-blank attribute doesn't yield an empty pin.
+	return doc?.documentElement?.getAttribute("data-dpl-id") || null;
+}
+
+/**
+ * Only same-origin (or relative) requests should carry the deployment-id header,
+ * so we never leak the id to third parties or trigger cross-origin preflights.
+ */
+function isSameOrigin(input: RequestInfo | URL): boolean {
+	const loc = (globalThis as { location?: { origin: string; href: string } })
+		.location;
+	if (!loc) {
+		return false;
+	}
+	const href =
+		typeof input === "string"
+			? input
+			: input instanceof Request
+				? input.url
+				: String(input);
+	try {
+		return new URL(href, loc.href).origin === loc.origin;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -51,7 +75,7 @@ export function ployFetch(
 	init?: RequestInit,
 ): Promise<Response> {
 	const deploymentId = clientDeploymentId();
-	if (!deploymentId) {
+	if (!deploymentId || !isSameOrigin(input)) {
 		return fetch(input, init);
 	}
 	// Seed from the Request's own headers (when `input` is a Request) so we don't
