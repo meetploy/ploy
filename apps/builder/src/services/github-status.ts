@@ -1,6 +1,6 @@
 import { Octokit } from "@octokit/rest";
 
-import { db, DeploymentStatus, eq, tables } from "@meetploy/db";
+import { and, db, DeploymentStatus, desc, eq, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import { getUiUrl } from "@meetploy/shared";
 import { createOrUpdateConsolidatedPrComment } from "@meetploy/tools";
@@ -66,17 +66,31 @@ export async function createCommitStatus(
 
 // A project's status for a commit is determined by its most recent deployment,
 // so re-runs replace earlier attempts instead of inflating the counts.
-export function latestDeploymentPerProject<
-	T extends { projectId: string; createdAt: Date },
->(deployments: T[]): T[] {
-	const latestByProject = new Map<string, T>();
-	for (const deployment of deployments) {
-		const existing = latestByProject.get(deployment.projectId);
-		if (!existing || deployment.createdAt > existing.createdAt) {
-			latestByProject.set(deployment.projectId, deployment);
-		}
-	}
-	return [...latestByProject.values()];
+// DISTINCT ON keeps the filtering in the database and returns at most one row
+// per project regardless of how many times a commit was re-deployed.
+async function findLatestDeploymentsPerProject(
+	commitSha: string,
+	branch: string,
+) {
+	const rows = await db
+		.selectDistinctOn([tables.deployment.projectId], {
+			deployment: tables.deployment,
+			project: tables.project,
+		})
+		.from(tables.deployment)
+		.leftJoin(
+			tables.project,
+			eq(tables.deployment.projectId, tables.project.id),
+		)
+		.where(
+			and(
+				eq(tables.deployment.commitSha, commitSha),
+				eq(tables.deployment.branch, branch),
+			),
+		)
+		.orderBy(tables.deployment.projectId, desc(tables.deployment.createdAt));
+
+	return rows.map((row) => ({ ...row.deployment, project: row.project }));
 }
 
 export async function updateAggregatedCommitStatus(
@@ -87,18 +101,11 @@ export async function updateAggregatedCommitStatus(
 	branch: string,
 ): Promise<void> {
 	try {
-		// Find all deployments for this commit across all projects (with project info for URL construction)
-		const allDeployments = await db.query.deployment.findMany({
-			where: {
-				commitSha: { eq: commitSha },
-				branch: { eq: branch },
-			},
-			with: {
-				project: true,
-			},
-		});
-
-		const deployments = latestDeploymentPerProject(allDeployments);
+		// Latest deployment per project for this commit (with project info for URL construction)
+		const deployments = await findLatestDeploymentsPerProject(
+			commitSha,
+			branch,
+		);
 
 		if (deployments.length === 0) {
 			logger.debug("No deployments found for aggregated commit status", {
@@ -231,18 +238,11 @@ export async function updateConsolidatedPrCommentForCommit(
 
 		const [owner, repo] = repository.fullName.split("/");
 
-		// Find all deployments for this commit across all projects
-		const allDeployments = await db.query.deployment.findMany({
-			where: {
-				commitSha: { eq: commitSha },
-				branch: { eq: branch },
-			},
-			with: {
-				project: true,
-			},
-		});
-
-		const deployments = latestDeploymentPerProject(allDeployments);
+		// Latest deployment per project for this commit
+		const deployments = await findLatestDeploymentsPerProject(
+			commitSha,
+			branch,
+		);
 
 		if (deployments.length === 0) {
 			logger.debug("No deployments found for PR comment update", {
@@ -254,7 +254,7 @@ export async function updateConsolidatedPrCommentForCommit(
 		}
 
 		// Check if any deployment has a PR number
-		const prNumber = allDeployments.find((d) => d.prNumber)?.prNumber;
+		const prNumber = deployments.find((d) => d.prNumber)?.prNumber;
 		if (!prNumber) {
 			logger.debug("No PR number found for deployments", {
 				repositoryId,
