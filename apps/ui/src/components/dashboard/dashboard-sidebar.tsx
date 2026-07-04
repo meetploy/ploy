@@ -5,6 +5,7 @@ import {
 	Archive,
 	BarChart3,
 	Boxes,
+	ChevronDown,
 	ChevronUp,
 	Clock,
 	Zap,
@@ -17,6 +18,7 @@ import {
 	GitBranchPlus,
 	GitCommit,
 	Globe,
+	HardDrive,
 	KeyRound,
 	LayoutDashboard,
 	ListChecks,
@@ -65,6 +67,9 @@ import { buildUrlWithParams } from "@/lib/navigation-utils";
 
 import {
 	cn,
+	Collapsible,
+	CollapsibleContent,
+	CollapsibleTrigger,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
@@ -83,7 +88,13 @@ import type { Organization, User } from "@/lib/types";
 import type { LucideIcon } from "lucide-react";
 
 // Configuration
-const PROJECT_NAVIGATION = [
+interface NavItem {
+	href: string;
+	label: string;
+	icon: LucideIcon;
+}
+
+const PROJECT_NAVIGATION: readonly NavItem[] = [
 	{
 		href: "",
 		label: "Dashboard",
@@ -104,6 +115,9 @@ const PROJECT_NAVIGATION = [
 		label: "Analytics",
 		icon: BarChart3,
 	},
+] as const;
+
+const PROJECT_PERSISTENCE: readonly NavItem[] = [
 	{
 		href: "database",
 		label: "Database",
@@ -161,7 +175,7 @@ const PROJECT_SETTINGS = [
 	},
 ] as const;
 
-const ORGANIZATION_NAVIGATION = [
+const ORGANIZATION_NAVIGATION: readonly NavItem[] = [
 	{
 		href: "overview",
 		label: "Overview",
@@ -187,6 +201,14 @@ const ORGANIZATION_NAVIGATION = [
 		label: "Team",
 		icon: Users,
 	},
+	{
+		href: "domains",
+		label: "Domains",
+		icon: Globe,
+	},
+] as const;
+
+const ORGANIZATION_PERSISTENCE: readonly NavItem[] = [
 	{
 		href: "databases",
 		label: "Databases",
@@ -226,11 +248,6 @@ const ORGANIZATION_NAVIGATION = [
 		href: "crons",
 		label: "Crons",
 		icon: Clock,
-	},
-	{
-		href: "domains",
-		label: "Domains",
-		icon: Globe,
 	},
 ] as const;
 
@@ -315,7 +332,7 @@ function NavigationItem({
 	isActive,
 	onClick,
 }: {
-	item: (typeof PROJECT_NAVIGATION)[number];
+	item: NavItem;
 	isActive: (path: string) => boolean;
 	onClick: () => void;
 }) {
@@ -340,6 +357,98 @@ function NavigationItem({
 				<span>{item.label}</span>
 			</Link>
 		</SidebarMenuItem>
+	);
+}
+
+function PersistenceSection({
+	items,
+	getHref,
+	isActive,
+	onNavClick,
+}: {
+	items: readonly NavItem[];
+	getHref: (href: string) => string;
+	isActive: (path: string) => boolean;
+	onNavClick: () => void;
+}) {
+	const hasActiveChild = items.some((item) => isActive(item.href));
+	const [open, setOpen] = useState(hasActiveChild);
+
+	useEffect(() => {
+		if (hasActiveChild) {
+			setOpen(true);
+		}
+	}, [hasActiveChild]);
+
+	return (
+		<Collapsible asChild open={open} onOpenChange={setOpen}>
+			<SidebarMenuItem>
+				<CollapsibleTrigger asChild>
+					<button
+						type="button"
+						className={cn(
+							"flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-sm font-medium transition-all duration-200 cursor-pointer",
+							hasActiveChild && !open
+								? "border-border bg-card text-foreground shadow-sm"
+								: "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+						)}
+					>
+						<HardDrive className="h-4 w-4" />
+						<span>Persistence</span>
+						<ChevronDown
+							className={cn(
+								"ml-auto h-4 w-4 transition-transform duration-200",
+								open && "rotate-180",
+							)}
+						/>
+					</button>
+				</CollapsibleTrigger>
+				<CollapsibleContent>
+					<SidebarMenuSub className="ml-4 border-l border-border pl-2 mt-1">
+						{items.map((item) => {
+							const active = isActive(item.href);
+							return (
+								<SidebarMenuSubItem key={item.href}>
+									<Link
+										href={getHref(item.href)}
+										className={cn(
+											"flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-sm font-medium transition-all duration-200",
+											active
+												? "border-border bg-card text-foreground shadow-sm"
+												: "border-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+										)}
+										onClick={onNavClick}
+										prefetch={true}
+									>
+										<item.icon className="h-4 w-4" />
+										<span>{item.label}</span>
+									</Link>
+								</SidebarMenuSubItem>
+							);
+						})}
+					</SidebarMenuSub>
+				</CollapsibleContent>
+			</SidebarMenuItem>
+		</Collapsible>
+	);
+}
+
+function ProjectPersistenceSection({
+	isActive,
+	onNavClick,
+}: {
+	isActive: (path: string) => boolean;
+	onNavClick: () => void;
+}) {
+	const { buildUrl } = useDashboardNavigation();
+
+	return (
+		<PersistenceSection
+			items={PROJECT_PERSISTENCE}
+			getHref={buildUrl}
+			isActive={isActive}
+			onNavClick={onNavClick}
+		/>
 	);
 }
 
@@ -439,6 +548,16 @@ function OrganizationSection({
 							</SidebarMenuItem>
 						);
 					})}
+					<PersistenceSection
+						items={ORGANIZATION_PERSISTENCE}
+						getHref={(href) => `/dashboard/${orgId}/${href}`}
+						isActive={isActive}
+						onNavClick={() => {
+							if (isMobile) {
+								toggleSidebar();
+							}
+						}}
+					/>
 					<SidebarMenuItem>
 						<div
 							className={cn(
@@ -814,6 +933,10 @@ export function DashboardSidebar({
 										onClick={handleNavClick}
 									/>
 								))}
+								<ProjectPersistenceSection
+									isActive={isActive}
+									onNavClick={handleNavClick}
+								/>
 								<ProjectSettingsSection
 									isActive={isActive}
 									isMobile={isMobile}
