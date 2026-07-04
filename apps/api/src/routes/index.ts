@@ -28,6 +28,7 @@ import queueRoutes from "./queues.js";
 import { repositories } from "./repositories.js";
 import sandboxRoutes from "./sandboxes.js";
 import stateRoutes from "./state.js";
+import { userInvitations } from "./user-invitations.js";
 import { user } from "./user.js";
 import workflowRoutes from "./workflows.js";
 
@@ -89,6 +90,7 @@ routes.use("/*", async (c, next) => {
 });
 
 routes.route("/user", user);
+routes.route("/user", userInvitations);
 routes.route("/projects", projects);
 routes.route("/projects", devAiRoutes);
 routes.route("/repositories", repositories);

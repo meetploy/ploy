@@ -9,6 +9,7 @@ import { Redis } from "ioredis";
 import nodemailer from "nodemailer";
 
 import { sendPasswordReset } from "@/utils/email.js";
+import { acceptOrganizationInvitation } from "@/utils/org-invitation.js";
 
 import {
 	db,
@@ -739,46 +740,16 @@ export const apiAuth: ReturnType<typeof betterAuth> = betterAuth({
 						});
 
 						if (!existingMember) {
-							// Accept the invitation
-							await db.transaction(async (tx) => {
-								// For self-hosted installations, automatically verify the user's email
-								if (!isHosted) {
-									await tx
-										.update(tables.user)
-										.set({ emailVerified: true })
-										.where(eq(tables.user.id, userId));
-								}
+							// Accept the invitation. For self-hosted installations,
+							// automatically verify the user's email.
+							await acceptOrganizationInvitation(orgInvitation, userId, {
+								verifyEmail: !isHosted,
+							});
 
-								// Add user to organization
-								await tx.insert(tables.userOrganization).values({
-									userId,
-									organizationId: orgInvitation.organizationId,
-									role: orgInvitation.role,
-								});
-
-								// Mark invitation as accepted
-								await tx
-									.update(tables.organizationInvitation)
-									.set({
-										status: InvitationStatus.ACCEPTED,
-										acceptedAt: new Date(),
-										acceptedByUserId: userId,
-									})
-									.where(
-										eq(tables.organizationInvitation.id, orgInvitation.id),
-									);
-
-								// Mark onboarding as completed for invited users
-								await tx
-									.update(tables.user)
-									.set({ onboardingCompleted: true })
-									.where(eq(tables.user.id, userId));
-
-								logger.info("Organization invitation accepted via signup", {
-									userId,
-									invitationId: orgInvitation.id,
-									organizationId: orgInvitation.organizationId,
-								});
+							logger.info("Organization invitation accepted via signup", {
+								userId,
+								invitationId: orgInvitation.id,
+								organizationId: orgInvitation.organizationId,
 							});
 						}
 						// User already handled via org invitation, skip platform invite code logic
