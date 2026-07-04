@@ -78,6 +78,10 @@ export function OrgDeploymentsClient({
 					...(commitSha && { commitSha }),
 					...(branch && { branch }),
 					...(projectIdFilter && { projectId: projectIdFilter }),
+					// In commit view the server returns only the latest deployment
+					// per project, so re-runs replace earlier attempts and the
+					// counts match the GitHub commit status.
+					...(isCommitView && { latestPerProject: "true" as const }),
 					limit: "50",
 				},
 			},
@@ -156,19 +160,9 @@ export function OrgDeploymentsClient({
 			return null;
 		}
 
-		// A project's status is determined by its most recent deployment, so
-		// re-runs replace earlier attempts instead of inflating the counts.
-		const latestByProject = new Map<
-			string,
-			(typeof data.deployments)[number]
-		>();
-		for (const d of data.deployments) {
-			const existing = latestByProject.get(d.projectId);
-			if (!existing || d.createdAt > existing.createdAt) {
-				latestByProject.set(d.projectId, d);
-			}
-		}
-		const projectDeployments = Array.from(latestByProject.values());
+		// The commit-view query is latest-per-project, so each entry already
+		// represents one project's current status.
+		const projectDeployments = data.deployments;
 
 		const allSuccess = projectDeployments.every((d) => d.status === "success");
 		const anyFailure = projectDeployments.some(

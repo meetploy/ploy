@@ -67,8 +67,10 @@ export async function createCommitStatus(
 // A project's status for a commit is determined by its most recent deployment,
 // so re-runs replace earlier attempts instead of inflating the counts.
 // DISTINCT ON keeps the filtering in the database and returns at most one row
-// per project regardless of how many times a commit was re-deployed.
+// per project regardless of how many times a commit was re-deployed. Scoped to
+// a repository because the same commit SHA and branch can exist in forks.
 async function findLatestDeploymentsPerProject(
+	repositoryId: string,
 	commitSha: string,
 	branch: string,
 ) {
@@ -78,17 +80,22 @@ async function findLatestDeploymentsPerProject(
 			project: tables.project,
 		})
 		.from(tables.deployment)
-		.leftJoin(
+		.innerJoin(
 			tables.project,
 			eq(tables.deployment.projectId, tables.project.id),
 		)
 		.where(
 			and(
+				eq(tables.project.repositoryId, repositoryId),
 				eq(tables.deployment.commitSha, commitSha),
 				eq(tables.deployment.branch, branch),
 			),
 		)
-		.orderBy(tables.deployment.projectId, desc(tables.deployment.createdAt));
+		.orderBy(
+			tables.deployment.projectId,
+			desc(tables.deployment.createdAt),
+			desc(tables.deployment.id),
+		);
 
 	return rows.map((row) => ({ ...row.deployment, project: row.project }));
 }
@@ -97,12 +104,14 @@ export async function updateAggregatedCommitStatus(
 	octokit: Octokit,
 	owner: string,
 	repo: string,
+	repositoryId: string,
 	commitSha: string,
 	branch: string,
 ): Promise<void> {
 	try {
 		// Latest deployment per project for this commit (with project info for URL construction)
 		const deployments = await findLatestDeploymentsPerProject(
+			repositoryId,
 			commitSha,
 			branch,
 		);
@@ -240,6 +249,7 @@ export async function updateConsolidatedPrCommentForCommit(
 
 		// Latest deployment per project for this commit
 		const deployments = await findLatestDeploymentsPerProject(
+			repositoryId,
 			commitSha,
 			branch,
 		);
@@ -273,7 +283,7 @@ export async function updateConsolidatedPrCommentForCommit(
 			.filter((d) => d.project && d.project.deploymentUrl) // Only include projects with deployment URLs
 			.map((d) => {
 				// TypeScript now knows project is not null due to filter above
-				const project = d.project!; // eslint-disable-line @typescript-eslint/no-non-null-assertion
+				const project = d.project; // eslint-disable-line @typescript-eslint/no-non-null-assertion
 				const branchPreviewUrl = `${project.deploymentUrl}---${d.sanitizedBranch}.${customDomainSuffix}`;
 				const shaPreviewUrl = `${project.deploymentUrl}--${shortCommitSha}.${customDomainSuffix}`;
 				const deploymentPageUrl = `${uiUrl}/dashboard/${project.organizationId}/${project.id}/deployments/${d.id}`;
