@@ -715,6 +715,24 @@ export async function buildProject(
 			});
 		}
 
+		// Skew protection is on by default; opt out via `skew_protection: false`.
+		// `NEXT_DEPLOYMENT_ID` is read natively by `next build`, so Next.js pins
+		// its framework-managed requests to this deployment automatically — no
+		// user config required. `PLOY_SKEW_PROTECTION` / `PLOY_DEPLOYMENT_ID` let
+		// other frameworks opt in manually.
+		if (ployConfig?.skew_protection !== false) {
+			mergedEnvironmentVariables = {
+				...(mergedEnvironmentVariables ?? {}),
+				PLOY_SKEW_PROTECTION: "1",
+				...(deploymentId
+					? {
+							NEXT_DEPLOYMENT_ID: deploymentId,
+							PLOY_DEPLOYMENT_ID: deploymentId,
+						}
+					: {}),
+			};
+		}
+
 		// Detect if this is a monorepo before trying to detect project type
 		const monorepoInfo = await detectMonorepo(projectDir);
 

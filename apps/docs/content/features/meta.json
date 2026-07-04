@@ -16,6 +16,7 @@
 		"cron",
 		"timers",
 		"ai",
+		"skew-protection",
 		"monorepos"
 	]
 }

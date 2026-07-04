@@ -307,6 +307,23 @@ You can still add extra bindings alongside `agentSDK: true` — they will be mer
 
 ---
 
+### `skew_protection`
+
+**Type:** `boolean`
+**Required:** No
+**Default:** `true`
+
+Controls [Skew Protection](/features/skew-protection), which pins a client's
+framework-managed requests to the deployment that served its page. Enabled by
+default; set to `false` to opt out.
+
+```yaml
+kind: nextjs
+skew_protection: false
+```
+
+---
+
 ## Complete Examples
 
 ### Static Vite + React App

@@ -99,6 +99,9 @@ interface ResolvedTarget {
 	deploymentId: string;
 	customDomainId?: string;
 	customDomain?: string;
+	// True when the host already pins an exact deployment (a SHA/commit URL).
+	// Such targets are immutable and must ignore any skew-protection pin.
+	immutable?: boolean;
 	logContext: Record<string, unknown>;
 }
 
@@ -150,7 +153,12 @@ export function buildEnvVars(
 		deploymentUrl: string;
 		ployYamlEnv: Record<string, string> | null;
 	},
-	deployment: { commitSha: string; branch: string },
+	deployment: {
+		id: string;
+		commitSha: string;
+		branch: string;
+		skewProtection: boolean;
+	},
 	customDomain?: string,
 ): Record<string, string> {
 	// Resolve $VAR references strictly against the project's own settings env vars.
@@ -193,6 +201,10 @@ export function buildEnvVars(
 		PLOY_LIVE_URL: ployUrls.liveUrl,
 		PLOY_BRANCH: ployUrls.branch,
 		PLOY_COMMIT: ployUrls.commit,
+		// Exposed at runtime so non-Next workers can attach the skew-protection
+		// pin (`x-deployment-id`/`?dpl`) from their own code.
+		PLOY_DEPLOYMENT_ID: deployment.id,
+		...(deployment.skewProtection ? { PLOY_SKEW_PROTECTION: "1" } : {}),
 	};
 }
 
@@ -298,7 +310,12 @@ async function resolveProjectBindings(
 			? buildEnvVars(
 					rawEnvVars,
 					project,
-					{ commitSha: deployment.commitSha, branch: deployment.branch },
+					{
+						id: deployment.id,
+						commitSha: deployment.commitSha,
+						branch: deployment.branch,
+						skewProtection: deployment.skewProtection,
+					},
 					opts.customDomain,
 				)
 			: rawEnvVars;
@@ -680,6 +697,7 @@ async function resolveDeploymentTargetUncached(
 			project,
 			deploymentId: deployment.id,
 			customDomain: shaCustomDomain?.domain,
+			immutable: true,
 			logContext: { via: "SHA URL" },
 		};
 	} else {
@@ -714,7 +732,102 @@ async function resolveDeploymentTargetUncached(
 	}
 }
 
-export async function resolveDeployment(url: string): Promise<ResolvedResult> {
+const DEFAULT_SKEW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Max age (ms) a pinned deployment stays eligible. Falls back to the default
+ * when `PLOY_SKEW_MAX_AGE_MS` is unset or not a finite non-negative number (a
+ * bad value must not silently make pins never expire).
+ */
+function resolveSkewMaxAgeMs(): number {
+	const raw = process.env.PLOY_SKEW_MAX_AGE_MS;
+	if (!raw) {
+		return DEFAULT_SKEW_MAX_AGE_MS;
+	}
+	const parsed = Number(raw);
+	return Number.isFinite(parsed) && parsed >= 0
+		? parsed
+		: DEFAULT_SKEW_MAX_AGE_MS;
+}
+
+/**
+ * Skew protection: when a request pins a specific deployment id, resolve to that
+ * deployment instead of the host's latest — provided it is a successful, skew-
+ * protected deployment on the same project and branch/routing surface the host
+ * resolved to, and was created within the max-age window. Otherwise throw 404 so
+ * the framework reloads to the latest version.
+ *
+ * A pin equal to the already-resolved latest deployment is a no-op (and never
+ * expires), so clients on the current deployment are unaffected. The pin is also
+ * ignored entirely (rather than 404) when the resolved deployment opted out of
+ * skew protection, or when the host is an immutable SHA/commit URL that already
+ * pins an exact deployment — so those apps may use `?dpl`/`x-deployment-id` for
+ * their own purposes and immutable URLs always serve their exact build.
+ */
+export async function applySkewPin(
+	target: ResolvedTarget,
+	pin: string | undefined,
+): Promise<ResolvedTarget> {
+	if (!pin || pin === target.deploymentId) {
+		return target;
+	}
+
+	// SHA/commit URLs already resolve to one immutable deployment; a pin must not
+	// override which deployment that exact URL serves.
+	if (target.immutable) {
+		return target;
+	}
+
+	// Look up the resolved (target) deployment to learn its branch and whether
+	// skew protection is enabled for it. Only the two columns are needed.
+	const targetDeployment = await db.query.deployment.findFirst({
+		where: { id: { eq: target.deploymentId } },
+		columns: { skewProtection: true, sanitizedBranch: true },
+	});
+
+	// Opted out: ignore the pin instead of 404-ing so an app that does not use
+	// skew protection is never blocked by a stray `?dpl`/`x-deployment-id`.
+	if (!targetDeployment?.skewProtection) {
+		return target;
+	}
+
+	const pinned = await db.query.deployment.findFirst({
+		where: {
+			id: { eq: pin },
+			projectId: { eq: target.project.id },
+			// Constrain the pin to the same branch the host resolved to, so a
+			// production/custom-domain host (default branch only) cannot be pinned
+			// to a preview-branch build, bypassing branch isolation.
+			sanitizedBranch: { eq: targetDeployment.sanitizedBranch },
+			status: { eq: DeploymentStatus.SUCCESS },
+			skewProtection: { eq: true },
+		},
+		columns: { createdAt: true },
+	});
+
+	if (!pinned) {
+		throw new HTTPException(404, {
+			message: "Pinned deployment not found",
+		});
+	}
+
+	if (Date.now() - pinned.createdAt.getTime() > resolveSkewMaxAgeMs()) {
+		throw new HTTPException(404, {
+			message: "Pinned deployment expired",
+		});
+	}
+
+	return {
+		...target,
+		deploymentId: pin,
+		logContext: { ...target.logContext, skewPin: pin },
+	};
+}
+
+export async function resolveDeployment(
+	url: string,
+	pin?: string,
+): Promise<ResolvedResult> {
 	try {
 		const _ = new URL("https://" + url);
 	} catch {
@@ -725,7 +838,8 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 
 	// Disable caching in E2E tests to ensure fresh data
 	if (process.env.E2E_TEST === "true") {
-		const target = await resolveDeploymentTargetUncached(url);
+		const resolved = await resolveDeploymentTargetUncached(url);
+		const target = await applySkewPin(resolved, pin);
 		return await resolveProjectBindings(target.project, target.deploymentId, {
 			customDomainId: target.customDomainId,
 			customDomain: target.customDomain,
@@ -735,11 +849,15 @@ export async function resolveDeployment(url: string): Promise<ResolvedResult> {
 
 	const cacheOptions = getResolverCacheSeconds();
 	const normalizedUrl = url.toLowerCase();
-	const target = await getSWRCache(
+	const resolved = await getSWRCache(
 		`deployment-resolver-target:${normalizedUrl}`,
 		() => resolveDeploymentTargetUncached(normalizedUrl),
 		cacheOptions,
 	);
+	// Apply the pin after the (host-keyed) target cache so pinned and unpinned
+	// traffic share the same project resolution; bindings are cached per
+	// deployment id below.
+	const target = await applySkewPin(resolved, pin);
 
 	return await deploymentResolverCache.get(
 		`deployment-resolver:${normalizedUrl}:${target.deploymentId}`,

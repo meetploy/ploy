@@ -1940,6 +1940,26 @@ export default {
 			return new Response("Not Found", { status: 404 });
 		}
 
+		// Skew protection: pin this request to a specific deployment when the
+		// client supplies one via the `?dpl=` query param or `x-deployment-id`
+		// header. Framework-managed requests (e.g. Next.js chunk/RSC fetches) carry
+		// this so they resolve to the deployment that served the page. Internal
+		// asset fetches from a pinned dynamic worker carry `X-Ploy-Asset-Fetch`
+		// (the worker's own deployment id), which must pin too so those assets come
+		// from that same deployment rather than the latest.
+		//
+		// The pin is user-controlled, so it is bounded to a deployment-id shape
+		// (short alphanumeric id) before use; malformed pins are ignored.
+		const rawPin =
+			url.searchParams.get("dpl") ||
+			event.headers.get("x-deployment-id") ||
+			event.headers.get("X-Ploy-Asset-Fetch") ||
+			undefined;
+		const pin =
+			rawPin && /^[A-Za-z0-9_-]{1,64}$/.test(rawPin) ? rawPin : undefined;
+		// Pinned and unpinned traffic to the same host use distinct cache keys.
+		const cacheKey = pin ? `${host}:${pin}` : host;
+
 		let deployment: ResolvedDeployment | null;
 		const staleIfErrorMs = env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS
 			? Number(env.DEPLOYMENT_CACHE_STALE_IF_ERROR_MS)
@@ -1956,11 +1976,15 @@ export default {
 				: 30000;
 
 			const cached = await env.memoryCache.read<CachedDeployment>(
-				`deployment:${host}`,
+				`deployment:${cacheKey}`,
 				async () => {
-					const resolved = await resolveDeployment(host, env.internal);
+					const resolved = await resolveDeployment(host, env.internal, pin);
 					const isNegative = resolved === null;
-					const ttl = isNegative ? negativeTtlMs : positiveTtlMs;
+					// Never retain a negative result for a user-supplied pin: a stream
+					// of random valid-shaped pins would otherwise fill the cache and
+					// evict hot unpinned host entries. A 0ms TTL is pruned on the next
+					// cache write and is never served.
+					const ttl = isNegative ? (pin ? 0 : negativeTtlMs) : positiveTtlMs;
 					return {
 						value: { deployment: resolved },
 						expiration: Date.now() + ttl,
@@ -1968,9 +1992,15 @@ export default {
 				},
 			);
 			deployment = cached.deployment;
-			setDeploymentFallback(host, deployment, staleIfErrorMs);
+			// Only unpinned resolutions seed the bounded stale-if-error fallback map;
+			// pinned keys are user-controlled and must not accumulate there.
+			if (!pin) {
+				setDeploymentFallback(host, deployment, staleIfErrorMs);
+			}
 		} catch (error) {
-			const fallback = getDeploymentFallback(host);
+			const fallback = pin
+				? { hit: false as const, deployment: null }
+				: getDeploymentFallback(host);
 			if (fallback.hit) {
 				// eslint-disable-next-line no-console
 				console.warn("[handler] Serving stale deployment fallback", {

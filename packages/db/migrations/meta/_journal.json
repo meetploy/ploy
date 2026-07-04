@@ -435,6 +435,13 @@
       "when": 1783196037682,
       "tag": "1783196037_lowercase-invitation-emails",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1783199030929,
+      "tag": "1783199030_perfect_cassandra_nova",
+      "breakpoints": true
     }
   ]
 }
