@@ -1,5 +1,6 @@
 import { exec } from "child_process";
-import { access, readFile, writeFile } from "fs/promises";
+import { access, readFile, rm, writeFile } from "fs/promises";
+import { homedir } from "os";
 import { join } from "path";
 import { promisify } from "util";
 
@@ -143,6 +144,48 @@ async function execIgnoringErrors(command: string): Promise<void> {
 }
 
 /**
+ * Resolves asdf's data directory the same way the asdf CLI does: an explicit
+ * ASDF_DATA_DIR wins, then a legacy ASDF_DIR, then the default ~/.asdf.
+ */
+function resolveAsdfDataDir(): string {
+	return (
+		process.env.ASDF_DATA_DIR ||
+		process.env.ASDF_DIR ||
+		join(homedir(), ".asdf")
+	);
+}
+
+/**
+ * Removes asdf's cached download for a pinned version.
+ *
+ * `asdf uninstall` only deletes the *install* directory; the interrupted,
+ * truncated tarball lives on under `$ASDF_DATA_DIR/downloads/<plugin>/<version>`
+ * and gets re-extracted verbatim by the next `asdf install`. That's why a plain
+ * uninstall+reinstall can't self-heal a corrupted binary. Deleting the download
+ * cache forces asdf to fetch a fresh copy, which is the automated equivalent of
+ * the manual "clear the asdf cache" step the failure message used to require.
+ */
+async function clearAsdfDownloadCache(pm: ParsedPackageManager): Promise<void> {
+	const downloadPath = join(
+		resolveAsdfDataDir(),
+		"downloads",
+		pm.name,
+		pm.version,
+	);
+	try {
+		await rm(downloadPath, { recursive: true, force: true });
+		logger.info("Cleared asdf download cache before reinstall", {
+			path: downloadPath,
+		});
+	} catch (error) {
+		logger.warn("Failed to clear asdf download cache; continuing", {
+			path: downloadPath,
+			error: toErrorMessage(error),
+		});
+	}
+}
+
+/**
  * Verifies the pinned package manager can actually execute by running
  * `<name> --version` from the project directory (which resolves through the
  * asdf shim to the pinned version). A truncated/corrupted binary — e.g. from
@@ -199,8 +242,11 @@ async function ensurePackageManagerHealthy(
 	);
 
 	// asdf install skips versions whose directory already exists, so a poisoned
-	// install persists until explicitly uninstalled.
+	// install persists until explicitly uninstalled. Clearing the download cache
+	// as well guarantees the reinstall re-downloads instead of re-extracting the
+	// same truncated tarball.
 	await execIgnoringErrors(`asdf uninstall ${pm.name} ${pm.version}`);
+	await clearAsdfDownloadCache(pm);
 	await runAsdfInstall(projectDir);
 	await execIgnoringErrors(`asdf reshim ${pm.name} ${pm.version}`);
 
@@ -215,10 +261,11 @@ async function ensurePackageManagerHealthy(
 	throw new Error(
 		`The pinned package manager ${pm.name}@${pm.version} is corrupted on the ` +
 			`build host and could not be repaired automatically: it failed the ` +
-			`"${pm.name} --version" health check even after a clean asdf reinstall. ` +
-			`This usually means an earlier asdf install was interrupted, leaving a ` +
-			`truncated binary in the cache. Clear the asdf cache for ${pm.name} ` +
-			`${pm.version} on the builder, or pin a different ${pm.name} version.`,
+			`"${pm.name} --version" health check even after the asdf download cache ` +
+			`was cleared and the version was freshly re-downloaded and reinstalled. ` +
+			`Because the fresh download is also bad, ${pm.name}@${pm.version} is ` +
+			`likely an invalid or unpublished version — pin a different ${pm.name} ` +
+			`version in your package.json "packageManager" field or .tool-versions.`,
 	);
 }
 
