@@ -1,7 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { db, DeploymentStatus, eq, tables } from "@meetploy/db";
+import { db, DeploymentStatus, eq, ProjectKind, tables } from "@meetploy/db";
 
 import { resolveRoutes } from "./resolve.js";
 
@@ -68,7 +68,7 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 					id: PROJECT_ID,
 					organizationId: ORG_ID,
 					name: "Skew Integration Project",
-					kind: "dynamic",
+					kind: ProjectKind.DYNAMIC,
 					deploymentUrl: BASE_URL,
 					latestDeploymentId: LATEST_ID,
 				},
@@ -76,7 +76,7 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 					id: OTHER_PROJECT_ID,
 					organizationId: ORG_ID,
 					name: "Skew Integration Other Project",
-					kind: "dynamic",
+					kind: ProjectKind.DYNAMIC,
 					deploymentUrl: OTHER_BASE_URL,
 					latestDeploymentId: OTHER_PROJECT_DEP_ID,
 				},
