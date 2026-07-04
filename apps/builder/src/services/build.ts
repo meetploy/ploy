@@ -182,8 +182,10 @@ export async function buildFromDirectory(
 		// Ensure .tool-versions exists with pnpm version
 		await setDefaultToolVersion(installDir);
 
-		// Log build tool versions at the start of each build
-		await logBuildToolVersions(deploymentId);
+		// Log build tool versions at the start of each build. Resolve them in
+		// installDir so asdf-shimmed tools report the versions pinned by the
+		// project's .tool-versions (the ones the install/build actually use).
+		await logBuildToolVersions(deploymentId, installDir);
 
 		// Detect package manager and get install command
 		const packageManager = await detectPackageManager(installDir);

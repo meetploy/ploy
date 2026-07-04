@@ -1,15 +1,9 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 
-import {
-	db,
-	LiveLogKind,
-	LiveLogLevel,
-	OrganizationPlan,
-	tables,
-} from "@meetploy/db";
+import { db, LiveLogKind, LiveLogLevel, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { diagnoseAIToken, verifyAIToken } from "@meetploy/shared";
+import { diagnoseAIToken, isPaidPlan, verifyAIToken } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -159,7 +153,7 @@ aiRoutes.all("/*", async (c) => {
 	}
 
 	// Require Pro plan to use AI service
-	if (organizationPlan !== OrganizationPlan.PRO) {
+	if (!isPaidPlan(organizationPlan)) {
 		logger.info("AI request blocked - Pro plan required", {
 			organizationId,
 			projectId,

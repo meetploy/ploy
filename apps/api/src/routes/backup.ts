@@ -8,12 +8,12 @@ import {
 	BackupStatus,
 	db,
 	getStorageMode,
-	OrganizationPlan,
 	RestoreStatus,
 	StorageMode,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isPaidPlan } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -106,7 +106,7 @@ backupRoutes.openapi(getBackupStatusRoute, async (c) => {
 	const { orgId } = c.req.param();
 	const { plan } = await verifyOrgAccess(user.id, orgId);
 
-	const isPro = plan === OrganizationPlan.PRO;
+	const isPro = isPaidPlan(plan);
 
 	const backup = await db.query.organizationBackup.findFirst({
 		where: { organizationId: orgId },
@@ -259,7 +259,7 @@ backupRoutes.openapi(requestRestoreRoute, async (c) => {
 
 	const { plan } = await verifyDatabaseAccess(user.id, orgId, databaseId);
 
-	if (plan !== OrganizationPlan.PRO) {
+	if (!isPaidPlan(plan)) {
 		throw new HTTPException(403, { message: "Pro plan required for restore" });
 	}
 

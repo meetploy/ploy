@@ -12,6 +12,7 @@ import {
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isPaidPlan } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -820,7 +821,7 @@ dbRoutes.openapi(generateQueryRoute, async (c) => {
 		await verifyBindingAccessWithOrg(user.id, id, bindingName);
 
 	// Check Pro plan requirement
-	if (organizationPlan !== OrganizationPlan.PRO) {
+	if (!isPaidPlan(organizationPlan)) {
 		return c.json(
 			{
 				message:
@@ -1540,7 +1541,7 @@ dbRoutes.openapi(generateOrgQueryRoute, async (c) => {
 	);
 
 	// Check Pro plan requirement
-	if (organizationPlan !== OrganizationPlan.PRO) {
+	if (!isPaidPlan(organizationPlan)) {
 		return c.json(
 			{
 				message:
@@ -1726,7 +1727,7 @@ dbRoutes.openapi(getInsightsRoute, async (c) => {
 	);
 
 	// Check Pro plan requirement
-	if (organizationPlan !== OrganizationPlan.PRO) {
+	if (!isPaidPlan(organizationPlan)) {
 		return c.json(
 			{
 				message:
@@ -1941,7 +1942,7 @@ dbRoutes.openapi(getQueryDetailRoute, async (c) => {
 	);
 
 	// Check Pro plan requirement
-	if (organizationPlan !== OrganizationPlan.PRO) {
+	if (!isPaidPlan(organizationPlan)) {
 		return c.json(
 			{
 				message:

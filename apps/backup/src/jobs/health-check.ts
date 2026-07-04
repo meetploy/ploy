@@ -4,13 +4,9 @@ import {
 	updateHeartbeat,
 } from "@/services/process-manager.js";
 
-import {
-	BackupStatus,
-	db,
-	OrganizationPlan,
-	OrganizationStatus,
-} from "@meetploy/db";
+import { BackupStatus, db, OrganizationStatus } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isPaidPlan } from "@meetploy/shared";
 
 const MAX_RESTART_ATTEMPTS = 3;
 const RESTART_COOLDOWN_MS = 60000;
@@ -41,7 +37,7 @@ export async function healthCheckJob(): Promise<void> {
 
 		if (
 			!org ||
-			org.plan !== OrganizationPlan.PRO ||
+			!isPaidPlan(org.plan) ||
 			org.status === OrganizationStatus.DELETED
 		) {
 			continue;
@@ -125,7 +121,7 @@ export async function healthCheckJob(): Promise<void> {
 
 		if (
 			!org ||
-			org.plan !== OrganizationPlan.PRO ||
+			!isPaidPlan(org.plan) ||
 			org.status === OrganizationStatus.DELETED ||
 			org.databases.length === 0
 		) {

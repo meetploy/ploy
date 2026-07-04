@@ -5,12 +5,11 @@ import {
 	db,
 	LiveLogKind,
 	LiveLogLevel,
-	OrganizationPlan,
 	ProjectStatus,
 	tables,
 } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
-import { verifyAIToken } from "@meetploy/shared";
+import { isPaidPlan, verifyAIToken } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -207,7 +206,7 @@ aiRoutes.all("/*", async (c) => {
 		});
 	}
 
-	if (project.organization?.plan !== OrganizationPlan.PRO) {
+	if (!isPaidPlan(project.organization?.plan)) {
 		logger.info("AI request blocked - Pro plan required", {
 			organizationId: project.organizationId,
 			projectId: project.id,

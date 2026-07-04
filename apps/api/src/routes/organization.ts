@@ -10,6 +10,7 @@ import {
 	CronExecutionStatus,
 	DeploymentStatus,
 	MessageStatus,
+	OrganizationPlan,
 	OrganizationRole,
 	OrganizationStatus,
 	ProjectStatus,
@@ -30,7 +31,7 @@ const organizationSchema = z.object({
 	updatedAt: z.date(),
 	name: z.string(),
 	status: z.enum(["active", "inactive", "deleted"]),
-	plan: z.enum(["free", "pro"]),
+	plan: z.nativeEnum(OrganizationPlan),
 	credits: z.string(),
 	assignedNameservers: z.array(z.string()).nullable(),
 	userRole: z.nativeEnum(OrganizationRole),
@@ -459,13 +460,21 @@ organization.openapi(createOrganization, async (c) => {
 	});
 
 	// Filter out deleted organizations
-	const activeOrganizations = userOrganizations
-		.filter((uo) => uo.organization?.status !== OrganizationStatus.DELETED)
-		.map((uo) => uo.organization!);
+	const activeUserOrganizations = userOrganizations.filter(
+		(uo) => uo.organization?.status !== OrganizationStatus.DELETED,
+	);
+	const activeOrganizations = activeUserOrganizations.map(
+		(uo) => uo.organization!,
+	);
 
-	const orgsLimit = 3;
+	// Owners of an enterprise organization get a higher limit
+	const isEnterpriseOwner = activeUserOrganizations.some(
+		(uo) =>
+			uo.role === OrganizationRole.OWNER &&
+			uo.organization?.plan === OrganizationPlan.ENTERPRISE,
+	);
+	const orgsLimit = isEnterpriseOwner ? 10 : 3;
 
-	// If user only has free plan, they can have only 1 organization
 	if (activeOrganizations.length >= orgsLimit) {
 		throw new HTTPException(403, {
 			message: `You have reached the limit of ${orgsLimit} organizations. Please reach out to support to increase this limit.`,

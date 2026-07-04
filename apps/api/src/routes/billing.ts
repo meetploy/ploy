@@ -5,6 +5,7 @@ import { z } from "zod";
 import { stripe } from "@/lib/stripe.js";
 
 import { db } from "@meetploy/db";
+import { isPaidPlan } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -77,9 +78,9 @@ billing.openapi(createCheckoutSession, async (c) => {
 
 	const org = userOrganization.organization;
 
-	if (org.plan === "pro") {
+	if (isPaidPlan(org.plan)) {
 		throw new HTTPException(400, {
-			message: "Organization is already on Pro plan",
+			message: "Organization is already on a paid plan",
 		});
 	}
 

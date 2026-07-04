@@ -15,13 +15,12 @@ import {
 import {
 	db,
 	DeploymentStatus,
-	OrganizationPlan,
 	ProjectKind,
 	ProjectStatus,
 	ProjectVisibility,
 	tables,
 } from "@meetploy/db";
-import { createAIToken } from "@meetploy/shared";
+import { createAIToken, isPaidPlan } from "@meetploy/shared";
 
 import type { ServerTypes } from "@/vars.js";
 
@@ -311,7 +310,7 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 					organization: NonNullable<typeof userOrganization.organization>;
 				} =>
 					userOrganization.organization !== null &&
-					userOrganization.organization.plan === OrganizationPlan.PRO,
+					isPaidPlan(userOrganization.organization.plan),
 			);
 
 			if (proOrganizations.length === 1) {
@@ -347,7 +346,7 @@ devAiRoutes.openapi(resolveDevAiBindingRoute, async (c) => {
 		});
 	}
 
-	if (targetOrganization.plan !== OrganizationPlan.PRO) {
+	if (!isPaidPlan(targetOrganization.plan)) {
 		throw new HTTPException(403, {
 			message:
 				"AI service requires a Pro plan. Please upgrade this organization before using AI in local dev.",
