@@ -35,25 +35,16 @@ skew_protection: false # disable skew protection
 
 ## Next.js
 
-For Next.js projects, wrap your config with `withPloy`. This sets Next's
-`deploymentId`, so Next.js automatically appends `?dpl=<id>` to all
-framework-managed requests. No other wiring is required.
-
-```ts title="next.config.ts"
-import { withPloy } from "@meetploy/nextjs/config";
-
-export default withPloy({
-	// ...your Next.js config
-});
-```
-
-That's the whole setup — chunk loads, RSC navigations, and prefetches now resolve
-to the deployment that served the page.
+For Next.js projects there is **nothing to configure**. Ploy injects
+`NEXT_DEPLOYMENT_ID` into the build, which Next.js reads natively to pin its own
+framework-managed requests — asset loads, client-side navigations, and
+prefetches all resolve to the deployment that served the page. Next.js also
+triggers a full reload automatically if it detects a deployment mismatch.
 
 ### Your own client fetches
 
-`withPloy` only pins requests the framework makes for you. To pin `fetch` calls
-you make from client components, use `ployFetch`:
+Next.js pins the requests it makes for you, but not the custom `fetch` calls you
+write. To pin those, use `ployFetch`:
 
 ```tsx title="app/profile.tsx"
 "use client";
@@ -94,9 +85,10 @@ const res = await fetch("/api/data", {
 
 ## How it works
 
-1. **Build** — Ploy injects `PLOY_DEPLOYMENT_ID` and `PLOY_SKEW_PROTECTION` into
-   the build.
-2. **Client** — the framework (via `withPloy`) or your code attaches the
+1. **Build** — Ploy injects the deployment id into the build (`NEXT_DEPLOYMENT_ID`
+   for Next.js, plus `PLOY_DEPLOYMENT_ID` and `PLOY_SKEW_PROTECTION` for other
+   frameworks).
+2. **Client** — the framework (Next.js automatically) or your code attaches the
    deployment id to requests as `?dpl=` or `x-deployment-id`.
 3. **Edge** — Ploy routes a pinned request to that exact deployment, as long as
    it is a successful, skew-protected deployment of the same project created
