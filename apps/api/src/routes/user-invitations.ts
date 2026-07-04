@@ -58,7 +58,8 @@ userInvitations.openapi(listUserInvitations, async (c) => {
 
 	const invitations = await db.query.organizationInvitation.findMany({
 		where: {
-			email: user.email,
+			// Invitation emails are stored lowercased
+			email: user.email.toLowerCase(),
 			status: InvitationStatus.PENDING,
 			expiresAt: { gt: new Date() },
 		},
@@ -122,11 +123,13 @@ userInvitations.openapi(acceptUserInvitation, async (c) => {
 	const invitation = await db.query.organizationInvitation.findFirst({
 		where: {
 			id: invitationId,
-			email: user.email,
 		},
 	});
 
-	if (!invitation) {
+	if (
+		!invitation ||
+		invitation.email.toLowerCase() !== user.email.toLowerCase()
+	) {
 		throw new HTTPException(404, { message: "Invitation not found" });
 	}
 
@@ -217,11 +220,13 @@ userInvitations.openapi(declineUserInvitation, async (c) => {
 	const invitation = await db.query.organizationInvitation.findFirst({
 		where: {
 			id: invitationId,
-			email: user.email,
 		},
 	});
 
-	if (!invitation) {
+	if (
+		!invitation ||
+		invitation.email.toLowerCase() !== user.email.toLowerCase()
+	) {
 		throw new HTTPException(404, { message: "Invitation not found" });
 	}
 
