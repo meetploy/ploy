@@ -1944,10 +1944,16 @@ export default {
 		// client supplies one via the `?dpl=` query param or `x-deployment-id`
 		// header. Framework-managed requests (e.g. Next.js chunk/RSC fetches) carry
 		// this so they resolve to the same deployment that served the page.
-		const pin =
+		//
+		// The pin is user-controlled and becomes part of the cache key, so it is
+		// bounded to a deployment-id shape (short alphanumeric id) before use to
+		// avoid cache-key cardinality/memory abuse. Malformed pins are ignored.
+		const rawPin =
 			url.searchParams.get("dpl") ||
 			event.headers.get("x-deployment-id") ||
 			undefined;
+		const pin =
+			rawPin && /^[A-Za-z0-9_-]{1,64}$/.test(rawPin) ? rawPin : undefined;
 		// Cache and fallback are keyed per (host, pin) so pinned and unpinned
 		// traffic to the same host never collide.
 		const cacheKey = pin ? `${host}:${pin}` : host;

@@ -150,7 +150,12 @@ export function buildEnvVars(
 		deploymentUrl: string;
 		ployYamlEnv: Record<string, string> | null;
 	},
-	deployment: { commitSha: string; branch: string },
+	deployment: {
+		id: string;
+		commitSha: string;
+		branch: string;
+		skewProtection: boolean;
+	},
 	customDomain?: string,
 ): Record<string, string> {
 	// Resolve $VAR references strictly against the project's own settings env vars.
@@ -193,6 +198,10 @@ export function buildEnvVars(
 		PLOY_LIVE_URL: ployUrls.liveUrl,
 		PLOY_BRANCH: ployUrls.branch,
 		PLOY_COMMIT: ployUrls.commit,
+		// Exposed at runtime so non-Next workers can attach the skew-protection
+		// pin (`x-deployment-id`/`?dpl`) from their own code.
+		PLOY_DEPLOYMENT_ID: deployment.id,
+		...(deployment.skewProtection ? { PLOY_SKEW_PROTECTION: "1" } : {}),
 	};
 }
 
@@ -298,7 +307,12 @@ async function resolveProjectBindings(
 			? buildEnvVars(
 					rawEnvVars,
 					project,
-					{ commitSha: deployment.commitSha, branch: deployment.branch },
+					{
+						id: deployment.id,
+						commitSha: deployment.commitSha,
+						branch: deployment.branch,
+						skewProtection: deployment.skewProtection,
+					},
 					opts.customDomain,
 				)
 			: rawEnvVars;
@@ -714,14 +728,35 @@ async function resolveDeploymentTargetUncached(
 	}
 }
 
+const DEFAULT_SKEW_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Max age (ms) a pinned deployment stays eligible. Falls back to the default
+ * when `PLOY_SKEW_MAX_AGE_MS` is unset or not a finite non-negative number (a
+ * bad value must not silently make pins never expire).
+ */
+function resolveSkewMaxAgeMs(): number {
+	const raw = process.env.PLOY_SKEW_MAX_AGE_MS;
+	if (!raw) {
+		return DEFAULT_SKEW_MAX_AGE_MS;
+	}
+	const parsed = Number(raw);
+	return Number.isFinite(parsed) && parsed >= 0
+		? parsed
+		: DEFAULT_SKEW_MAX_AGE_MS;
+}
+
 /**
  * Skew protection: when a request pins a specific deployment id, resolve to that
  * deployment instead of the host's latest — provided it is a successful, skew-
- * protected deployment of the same project and was created within the max-age
- * window. Otherwise throw 404 so the framework reloads to the latest version.
+ * protected deployment on the same project and branch/routing surface the host
+ * resolved to, and was created within the max-age window. Otherwise throw 404 so
+ * the framework reloads to the latest version.
  *
  * A pin equal to the already-resolved latest deployment is a no-op (and never
- * expires), so clients on the current deployment are unaffected.
+ * expires), so clients on the current deployment are unaffected. If the resolved
+ * deployment opted out of skew protection, the pin is ignored entirely (rather
+ * than 404) so the app may use `?dpl`/`x-deployment-id` for its own purposes.
  */
 export async function applySkewPin(
 	target: ResolvedTarget,
@@ -731,14 +766,26 @@ export async function applySkewPin(
 		return target;
 	}
 
-	const maxAgeMs = process.env.PLOY_SKEW_MAX_AGE_MS
-		? Number(process.env.PLOY_SKEW_MAX_AGE_MS)
-		: 24 * 60 * 60 * 1000;
+	// Look up the resolved (target) deployment to learn its branch and whether
+	// skew protection is enabled for it.
+	const targetDeployment = await db.query.deployment.findFirst({
+		where: { id: { eq: target.deploymentId } },
+	});
+
+	// Opted out: ignore the pin instead of 404-ing so an app that does not use
+	// skew protection is never blocked by a stray `?dpl`/`x-deployment-id`.
+	if (!targetDeployment?.skewProtection) {
+		return target;
+	}
 
 	const pinned = await db.query.deployment.findFirst({
 		where: {
 			id: { eq: pin },
 			projectId: { eq: target.project.id },
+			// Constrain the pin to the same branch the host resolved to, so a
+			// production/custom-domain host (default branch only) cannot be pinned
+			// to a preview-branch build, bypassing branch isolation.
+			sanitizedBranch: { eq: targetDeployment.sanitizedBranch },
 			status: { eq: DeploymentStatus.SUCCESS },
 			skewProtection: { eq: true },
 		},
@@ -750,7 +797,7 @@ export async function applySkewPin(
 		});
 	}
 
-	if (Date.now() - pinned.createdAt.getTime() > maxAgeMs) {
+	if (Date.now() - pinned.createdAt.getTime() > resolveSkewMaxAgeMs()) {
 		throw new HTTPException(404, {
 			message: "Pinned deployment expired",
 		});

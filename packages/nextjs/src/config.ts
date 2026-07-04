@@ -54,7 +54,15 @@ export function ployFetch(
 	if (!deploymentId) {
 		return fetch(input, init);
 	}
-	const headers = new Headers(init?.headers);
+	// Seed from the Request's own headers (when `input` is a Request) so we don't
+	// drop headers already on it (auth, cookies, content-type), then overlay any
+	// `init.headers`, then add the pin.
+	const headers = new Headers(
+		input instanceof Request ? input.headers : undefined,
+	);
+	if (init?.headers) {
+		new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+	}
 	headers.set("x-deployment-id", deploymentId);
 	return fetch(input, { ...init, headers });
 }

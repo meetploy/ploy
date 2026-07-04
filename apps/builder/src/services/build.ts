@@ -724,7 +724,12 @@ export async function buildProject(
 			mergedEnvironmentVariables = {
 				...(mergedEnvironmentVariables ?? {}),
 				PLOY_SKEW_PROTECTION: "1",
-				...(deploymentId ? { NEXT_DEPLOYMENT_ID: deploymentId } : {}),
+				...(deploymentId
+					? {
+							NEXT_DEPLOYMENT_ID: deploymentId,
+							PLOY_DEPLOYMENT_ID: deploymentId,
+						}
+					: {}),
 			};
 		}
 

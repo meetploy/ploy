@@ -41,6 +41,13 @@ framework-managed requests — asset loads, client-side navigations, and
 prefetches all resolve to the deployment that served the page. Next.js also
 triggers a full reload automatically if it detects a deployment mismatch.
 
+<Callout type="warn">
+	Do not set `deploymentId` in your `next.config`. Next.js gives an explicit
+	config value precedence over `NEXT_DEPLOYMENT_ID`, so a custom value would be
+	sent on framework requests instead of the Ploy deployment id and those
+	requests would fail to resolve. Leave it unset and let Ploy manage it.
+</Callout>
+
 ### Your own client fetches
 
 Next.js pins the requests it makes for you, but not the custom `fetch` calls you
@@ -63,8 +70,8 @@ const res = await ployFetch("/api/profile");
 
 Skew Protection works with any project — the edge honors a pin on every request.
 Pinning is only automatic for Next.js; for other frameworks and workers, attach
-the deployment id yourself. When enabled, these build-time environment variables
-are available:
+the deployment id yourself. When enabled, these environment variables are
+available at both build time and runtime:
 
 | Variable               | Value                                          |
 | ---------------------- | ---------------------------------------------- |
@@ -91,9 +98,10 @@ const res = await fetch("/api/data", {
 2. **Client** — the framework (Next.js automatically) or your code attaches the
    deployment id to requests as `?dpl=` or `x-deployment-id`.
 3. **Edge** — Ploy routes a pinned request to that exact deployment, as long as
-   it is a successful, skew-protected deployment of the same project created
-   within the max-age window (24 hours by default). Otherwise the request
-   returns `404`, which prompts the framework to reload to the latest version.
+   it is a successful, skew-protected deployment on the same project and branch
+   the host resolved to, created within the max-age window (24 hours by default).
+   Otherwise the request returns `404`, which prompts the framework to reload to
+   the latest version.
 
 ## Next Steps
 
