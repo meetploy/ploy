@@ -193,6 +193,15 @@ describe("applySkewPin", () => {
 		expect(findFirst).not.toHaveBeenCalled();
 	});
 
+	it("ignores the pin on an immutable (SHA URL) target", async () => {
+		const result = await applySkewPin(
+			{ ...target, immutable: true },
+			"dep_old",
+		);
+		expect(result.deploymentId).toBe("dep_latest");
+		expect(findFirst).not.toHaveBeenCalled();
+	});
+
 	it("ignores the pin when the resolved deployment opted out", async () => {
 		findFirst.mockResolvedValueOnce({
 			skewProtection: false,

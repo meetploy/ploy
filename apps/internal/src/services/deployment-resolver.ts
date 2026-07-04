@@ -99,6 +99,9 @@ interface ResolvedTarget {
 	deploymentId: string;
 	customDomainId?: string;
 	customDomain?: string;
+	// True when the host already pins an exact deployment (a SHA/commit URL).
+	// Such targets are immutable and must ignore any skew-protection pin.
+	immutable?: boolean;
 	logContext: Record<string, unknown>;
 }
 
@@ -694,6 +697,7 @@ async function resolveDeploymentTargetUncached(
 			project,
 			deploymentId: deployment.id,
 			customDomain: shaCustomDomain?.domain,
+			immutable: true,
 			logContext: { via: "SHA URL" },
 		};
 	} else {
@@ -754,15 +758,23 @@ function resolveSkewMaxAgeMs(): number {
  * the framework reloads to the latest version.
  *
  * A pin equal to the already-resolved latest deployment is a no-op (and never
- * expires), so clients on the current deployment are unaffected. If the resolved
- * deployment opted out of skew protection, the pin is ignored entirely (rather
- * than 404) so the app may use `?dpl`/`x-deployment-id` for its own purposes.
+ * expires), so clients on the current deployment are unaffected. The pin is also
+ * ignored entirely (rather than 404) when the resolved deployment opted out of
+ * skew protection, or when the host is an immutable SHA/commit URL that already
+ * pins an exact deployment — so those apps may use `?dpl`/`x-deployment-id` for
+ * their own purposes and immutable URLs always serve their exact build.
  */
 export async function applySkewPin(
 	target: ResolvedTarget,
 	pin: string | undefined,
 ): Promise<ResolvedTarget> {
 	if (!pin || pin === target.deploymentId) {
+		return target;
+	}
+
+	// SHA/commit URLs already resolve to one immutable deployment; a pin must not
+	// override which deployment that exact URL serves.
+	if (target.immutable) {
 		return target;
 	}
 

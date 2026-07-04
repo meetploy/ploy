@@ -29,6 +29,10 @@ const EXPIRED_ID = "skew-int-expired";
 const DISABLED_ID = "skew-int-disabled";
 const PENDING_ID = "skew-int-pending";
 const FEATURE_ID = "skew-int-feature";
+const SHA_ID = "skew-int-sha-dep";
+// A SHA/commit URL: host without the platform suffix, containing `--`.
+const SHA_URL = "skew-int-sha--c0mmit1";
+const SHA_HOST = `${SHA_URL}.ploy.localtest.me`;
 const OTHER_PROJECT_DEP_ID = "skew-int-other-dep";
 const OPTOUT_LATEST_ID = "skew-int-optout-latest";
 const OPTOUT_PINNABLE_ID = "skew-int-optout-pinnable";
@@ -40,6 +44,7 @@ function deploymentRow(overrides: {
 	skewProtection?: boolean;
 	createdAt?: Date;
 	sanitizedBranch?: string;
+	url?: string;
 }) {
 	const branch = overrides.sanitizedBranch ?? "main";
 	return {
@@ -114,6 +119,8 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 				deploymentRow({ id: DISABLED_ID, skewProtection: false }),
 				deploymentRow({ id: PENDING_ID, status: DeploymentStatus.PENDING }),
 				deploymentRow({ id: FEATURE_ID, sanitizedBranch: "feature" }),
+				// Resolved via its exact SHA/commit URL (immutable).
+				deploymentRow({ id: SHA_ID, createdAt: oneHourAgo, url: SHA_URL }),
 				deploymentRow({
 					id: OTHER_PROJECT_DEP_ID,
 					projectId: OTHER_PROJECT_ID,
@@ -204,5 +211,13 @@ describe("deployment-resolver /resolve — skew protection (integration)", () =>
 		expect(res.status).toBe(200);
 		const body = (await res.json()) as { deploymentId: string };
 		expect(body.deploymentId).toBe(OPTOUT_LATEST_ID);
+	});
+
+	it("ignores the pin on an immutable SHA/commit URL", async () => {
+		// The SHA URL already pins its exact deployment; a pin must not override it.
+		const res = await resolveHost(SHA_HOST, VALID_OLD_ID);
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as { deploymentId: string };
+		expect(body.deploymentId).toBe(SHA_ID);
 	});
 });
