@@ -53,7 +53,12 @@ async function resolveKey(
 	const cacheKey = `key:${token}`;
 	const cached = await env.CACHE.get(cacheKey);
 	if (cached !== null) {
-		return JSON.parse(cached) as ResolvedKey;
+		try {
+			return JSON.parse(cached) as ResolvedKey;
+		} catch {
+			// Corrupt cache entry: fall through to the DB read below, which
+			// overwrites it with a valid value. Never 500 the hot path on this.
+		}
 	}
 
 	const row = await env.DB.prepare(
@@ -157,7 +162,7 @@ async function handleUsage(env: PloyEnv): Promise<Response> {
 
 	const pending = await env.DB.prepare(
 		`SELECT COUNT(*) AS n FROM request_log WHERE processed_at IS NULL`,
-	).first<{ n: number }>("n");
+	).first<number>("n");
 
 	return jsonResponse({
 		organizations: org.results,

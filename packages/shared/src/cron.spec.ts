@@ -78,4 +78,16 @@ describe("mostRecentTick", () => {
 		const now = new Date("2026-01-01T12:00:00Z");
 		expect(mostRecentTick(fields, now, 5)).toBeNull();
 	});
+
+	test("a full-minute lookback finds a 5-field tick anywhere in its minute", () => {
+		// Regression: a 5-field schedule is pinned to second 0, so a scheduler
+		// that polls partway through the minute must use a >=60s lookback to
+		// still fire the minute's tick (a 5s window would miss it).
+		const fields = parseCronExpression("* * * * *");
+		const now = new Date("2026-01-01T00:00:40Z"); // 40s into the minute
+		expect(mostRecentTick(fields, now, 5)).toBeNull();
+		expect(mostRecentTick(fields, now, 65)?.toISOString()).toBe(
+			"2026-01-01T00:00:00.000Z",
+		);
+	});
 });

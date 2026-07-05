@@ -12,7 +12,12 @@ import type { SqliteDatabase } from "@/utils/sqlite-db.js";
 
 // Poll once per second so 6-field (sub-minute) schedules fire on time.
 const POLL_INTERVAL_MS = 1000;
-const TICK_LOOKBACK_SECONDS = 5;
+// Scan back a full minute (plus margin) so minute-granularity schedules still
+// fire when the scheduler starts partway through the matching minute, matching
+// the pre-second-granularity behavior. Sub-minute schedules coalesce to the most
+// recent tick, and per-tick dedup prevents duplicate fires, so a wide window is
+// safe.
+const TICK_LOOKBACK_SECONDS = 65;
 
 export interface CronScheduler {
 	start: () => void;

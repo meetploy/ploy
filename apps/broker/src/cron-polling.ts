@@ -1,4 +1,4 @@
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, or } from "drizzle-orm";
 
 import { db, tables } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
@@ -11,13 +11,18 @@ import { triggerCronBinding } from "@meetploy/tools";
 
 const CRON_POLL_INTERVAL_MS = Number(process.env.CRON_POLL_INTERVAL) || 1_000;
 
-// How far back to scan for a matching tick each poll. Covers the poll interval
-// plus event-loop jitter so a briefly delayed poll still catches the tick it
-// slept through, without backfilling long outages.
-const CRON_TICK_LOOKBACK_SECONDS = Math.max(
-	5,
-	Math.ceil(CRON_POLL_INTERVAL_MS / 1000) + 2,
-);
+// How far back to scan for a matching tick each poll. Must cover a full minute:
+// the coarsest schedules (5-field, or any 6-field with the seconds field pinned)
+// tick at most once per minute at second 0, so a poll that starts, restarts, or
+// is stalled until later in the matching minute must still find that tick and
+// fire it — matching the pre-second-granularity behavior where any poll during
+// the matching minute fired once. The extra margin absorbs the poll interval and
+// event-loop jitter. Sub-minute schedules simply coalesce to the most recent
+// tick (standard cron semantics), and duplicate fires are prevented by the
+// lastTriggeredTick claim, so a wide window is safe. Long outages are not
+// backfilled.
+const CRON_TICK_LOOKBACK_SECONDS =
+	60 + Math.ceil(CRON_POLL_INTERVAL_MS / 1000) + 2;
 
 async function pollCronBindings(): Promise<void> {
 	const now = new Date();
@@ -62,10 +67,7 @@ async function pollCronBindings(): Promise<void> {
 						eq(tables.projectCronBinding.id, binding.id),
 						or(
 							isNull(tables.projectCronBinding.lastTriggeredTick),
-							lt(
-								tables.projectCronBinding.lastTriggeredTick,
-								sql`${tickSecond}`,
-							),
+							lt(tables.projectCronBinding.lastTriggeredTick, tickSecond),
 						),
 					),
 				)
