@@ -109,6 +109,18 @@ export function MoveProjectSettings({
 								organization.
 							</p>
 						</div>
+						<div>
+							<h4 className="text-sm font-medium text-destructive">
+								Databases and other bindings are not moved
+							</h4>
+							<p className="text-sm text-muted-foreground mt-1">
+								Bindings such as databases, queues, workflows, caches, and file
+								storage belong to the current organization and will not be
+								moved. New, empty bindings will be created in the target
+								organization the next time they are used. Existing data stays in
+								the current organization and is not migrated.
+							</p>
+						</div>
 					</div>
 				</div>
 
@@ -153,7 +165,10 @@ export function MoveProjectSettings({
 								This will move "{projectName}"
 								{targetOrg ? ` to "${targetOrg.name}"` : ""}. Members of the
 								current organization will lose access unless they belong to the
-								target organization.
+								target organization. Bindings such as databases, queues,
+								workflows, caches, and file storage will not be moved — they
+								will be created fresh in the target organization, and existing
+								data stays in the current organization.
 							</AlertDialogDescription>
 						</AlertDialogHeader>
 						<AlertDialogFooter>

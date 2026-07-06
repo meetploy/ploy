@@ -373,7 +373,8 @@ const moveProject = createRoute({
 					}),
 				},
 			},
-			description: "Project moved to the target organization successfully.",
+			description:
+				"Project moved to the target organization successfully. Org-scoped bindings (databases, queues, workflows, caches, file storage) are not moved: they are created fresh in the target organization on next use, and existing data remains in the source organization.",
 		},
 		401: {
 			content: {
