@@ -10,6 +10,7 @@ import {
 	MIME_TYPES,
 } from "@/load.js";
 import { createSandboxToken, createToken } from "@/token.js";
+import { userWorkerId } from "@/worker-id.js";
 
 import {
 	DB_RUNTIME_CODE_PRODUCTION,
@@ -2029,7 +2030,7 @@ export default {
 
 		const { projectId, deploymentId, projectKind, environmentVariables, ai } =
 			deployment;
-		const id = `d-${projectId}-${deploymentId}`;
+		const id = userWorkerId(projectId, deploymentId);
 		const fsDir = `sites/${projectId}/${deploymentId}/`;
 
 		const response = await (async (): Promise<Response> => {

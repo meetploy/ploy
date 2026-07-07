@@ -1,6 +1,7 @@
 import { id } from "@steebchen/id";
 
 import { formatError } from "@/error.js";
+import { isUserWorkerScriptName } from "@/worker-id.js";
 
 import { extractTraceId, shouldLogRequest } from "@meetploy/shared";
 
@@ -123,8 +124,16 @@ export default {
 				requestHeaders,
 				"X-Ploy-Workflow-Execute",
 			);
+			// Both the main dispatcher worker and dynamically loaded user workers
+			// are tailed, so a request served by a user worker produces two trace
+			// events. Only the dispatcher event ingests the request log — it exists
+			// for every request, including static projects that never reach a user
+			// worker — while user-worker events still contribute their console logs.
+			const isUserWorkerEvent = isUserWorkerScriptName(event.scriptName);
 			const shouldIngestRequestLog =
-				!workflowExecutionId && shouldLogRequest(rawRequestUrl);
+				!workflowExecutionId &&
+				!isUserWorkerEvent &&
+				shouldLogRequest(rawRequestUrl);
 			const requestUrl = resolveLogRequestUrl(rawRequestUrl, requestHeaders);
 			if (!requestUrl) {
 				// Skip internal requests unless they are workflow execution requests
