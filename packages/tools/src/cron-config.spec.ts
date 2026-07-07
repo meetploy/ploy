@@ -23,16 +23,26 @@ describe("validatePloyConfig cron expressions", () => {
 		"0-30/5 * * * *",
 		"0 0 1 1 *",
 		"*/10 */2 * * 1-5",
+		// 6-field expressions with a leading seconds field.
+		"* * * * * *",
+		"*/5 * * * * *",
+		"0 * * * * *",
+		"30 0 0 * * *",
+		"0-30/10 * * * * *",
 	])("accepts valid cron expression %j", (expression) => {
 		expect(() => validatePloyConfig(makeConfig(expression))).not.toThrow();
 	});
 
-	test.each(["", "* * * *", "* * * * * *", "abc * * * *", "60 * * * ?"])(
-		"rejects invalid cron expression %j",
-		(expression) => {
-			expect(() => validatePloyConfig(makeConfig(expression))).toThrow(
-				"Invalid cron expression",
-			);
-		},
-	);
+	test.each([
+		"",
+		"* * * *",
+		"* * * * * * *",
+		"abc * * * *",
+		"60 * * * ?",
+		"70 * * * * *",
+	])("rejects invalid cron expression %j", (expression) => {
+		expect(() => validatePloyConfig(makeConfig(expression))).toThrow(
+			"Invalid cron expression",
+		);
+	});
 });

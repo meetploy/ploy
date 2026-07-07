@@ -9,6 +9,8 @@ import { promisify } from "node:util";
 
 import { parse as parseYaml } from "yaml";
 
+import { parseCronExpression } from "@meetploy/shared";
+
 const readFileAsync = promisify(readFile);
 
 export type PloyConfigKind = "nextjs" | "static" | "dynamic" | "worker";
@@ -450,9 +452,10 @@ function validateBindings(
 	}
 }
 
-// Basic cron expression regex: 5 fields (minute hour day-of-month month day-of-week).
+// Basic cron expression regex: 5 fields (minute hour day-of-month month
+// day-of-week) or 6 fields (leading seconds field for sub-minute schedules).
 // Supports numbers, wildcards (*), ranges (1-5), steps (*/5, 1-30/5), and lists (1,3,5).
-const CRON_EXPRESSION_REGEX = /^([*0-9,\-/]+)(\s+[*0-9,\-/]+){4}$/;
+const CRON_EXPRESSION_REGEX = /^([*0-9,\-/]+)(\s+[*0-9,\-/]+){4,5}$/;
 
 /**
  * Validates cron bindings in the config.
@@ -481,10 +484,23 @@ function validateCronBindings(
 			);
 		}
 
-		if (!CRON_EXPRESSION_REGEX.test(cronExpression.trim())) {
+		const trimmedExpression = cronExpression.trim();
+		if (!CRON_EXPRESSION_REGEX.test(trimmedExpression)) {
 			throw new Error(
 				`Invalid cron expression '${cronExpression}' for binding '${bindingName}' in ${configFile}. ` +
-					`Must be a valid cron expression with 5 fields (e.g., "0 * * * *", "*/5 * * * *")`,
+					`Must be a valid cron expression with 5 fields (e.g., "0 * * * *", "*/5 * * * *") ` +
+					`or 6 fields with a leading seconds field (e.g., "*/5 * * * * *")`,
+			);
+		}
+
+		// Fully parse to catch out-of-range values, bad steps, and ranges that
+		// the coarse regex above would otherwise allow through.
+		try {
+			parseCronExpression(trimmedExpression);
+		} catch (err) {
+			throw new Error(
+				`Invalid cron expression '${cronExpression}' for binding '${bindingName}' in ${configFile}. ` +
+					(err instanceof Error ? err.message : String(err)),
 			);
 		}
 	}

@@ -810,6 +810,19 @@ importers:
         specifier: 4.77.0
         version: 4.77.0
 
+  examples/ai-gateway-billing:
+    dependencies:
+      '@meetploy/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@meetploy/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+    devDependencies:
+      typescript:
+        specifier: 5.9.2
+        version: 5.9.2
+
   examples/ai-langchain:
     dependencies:
       '@langchain/core':
