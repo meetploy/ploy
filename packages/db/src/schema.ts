@@ -630,7 +630,7 @@ export const deployment = pgTable(
 		index("deployment_branch_idx").on(table.branch),
 		index("deployment_sanitized_branch_idx").on(table.sanitizedBranch),
 		index("deployment_pr_number_idx").on(table.prNumber),
-		index("deployment_status_idx").on(table.status),
+		index("deployment_status_created_at_idx").on(table.status, table.createdAt),
 		index("deployment_created_at_idx").on(table.createdAt),
 		index("deployment_url_idx").on(table.url),
 	],
@@ -810,7 +810,10 @@ export const liveLog = pgTable(
 		traceId: text(),
 	},
 	(table) => [
-		index("live_log_deployment_id_idx").on(table.deploymentId),
+		index("live_log_deployment_id_timestamp_idx").on(
+			table.deploymentId,
+			table.timestamp,
+		),
 		index("live_log_created_at_idx").on(table.createdAt),
 		index("live_log_timestamp_idx").on(table.timestamp),
 		index("live_log_processed_at_idx").on(table.processedAt),
@@ -847,12 +850,12 @@ export const requestLog = pgTable(
 		traceId: text(),
 	},
 	(table) => [
-		index("request_log_deployment_id_idx").on(table.deploymentId),
+		index("request_log_deployment_id_timestamp_idx").on(
+			table.deploymentId,
+			table.timestamp,
+		),
 		index("request_log_created_at_idx").on(table.createdAt),
-		index("request_log_timestamp_idx").on(table.timestamp),
-		index("request_log_method_idx").on(table.method),
 		index("request_log_processed_at_idx").on(table.processedAt),
-		index("request_log_visitor_hash_idx").on(table.visitorHash),
 		index("request_log_timestamp_deployment_idx").on(
 			table.timestamp,
 			table.deploymentId,
