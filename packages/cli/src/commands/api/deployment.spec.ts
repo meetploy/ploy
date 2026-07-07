@@ -328,17 +328,73 @@ describe("deployment command", () => {
 			);
 		});
 
-		it("requires project ID for list", async () => {
-			await expect(deploymentCommand({ action: "list" })).rejects.toThrow(
-				"process.exit(1)",
+		it("lists deployments across all projects when no project is given", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					organizations: [
+						{ id: "org1", name: "Acme", userRole: "owner", plan: "free" },
+					],
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					deployments: [
+						{
+							id: "deploy001",
+							status: "success",
+							branch: "main",
+							commitSha: "abc12345",
+							createdAt: "2024-01-15T10:30:00Z",
+							project: {
+								id: "proj1",
+								name: "my-project",
+								deploymentUrl: "https://my-project.ploy.app",
+							},
+						},
+						{
+							id: "deploy002",
+							status: "failure",
+							branch: "feature/test",
+							commitSha: "def67890",
+							createdAt: "2024-01-14T09:00:00Z",
+							project: {
+								id: "proj2",
+								name: "other-project",
+								deploymentUrl: "https://other-project.ploy.app",
+							},
+						},
+					],
+					total: 2,
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await deploymentCommand({ action: "list" });
+
+			expect(mockClient.GET).toHaveBeenCalledWith("/orgs");
+			expect(mockClient.GET).toHaveBeenCalledWith(
+				"/deployments/by-org/{orgId}",
+				{
+					params: {
+						path: { orgId: "org1" },
+						query: { branch: undefined, limit: "20" },
+					},
+				},
 			);
 
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: --project is required for listing deployments
+			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
+				"
+				Deployments
+				===========
 
-				Usage: ploy api deployment list --project <project-id>
-
-				Run 'ploy api project list' to see available project IDs."
+				ID          STATUS      PROJECT               BRANCH              COMMIT    CREATED
+				------------------------------------------------------------------------------------------
+				deploy001   success     my-project            main                abc12345  1/15/2024
+				deploy002   failure     other-project         feature/test        def67890  1/14/2024
+				"
 			`);
 		});
 	});

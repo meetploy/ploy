@@ -5,14 +5,17 @@
  *
  * Subcommands:
  *   deployment retry <id>     Retry a failed deployment
- *   deployment logs <id>      View deployment logs
+ *   deployment logs <id>      View deployment build logs
  *   deployment view <id>      View deployment details
+ *   deployment list           List deployments (all projects or --project)
+ *   logs <projectId>          View runtime/request/build logs for a project
  *   db tables [database]      List database tables
  *   db analytics [database]   View database analytics
  */
 
 import { dbCommand, parseDbArgs } from "./db.js";
 import { deploymentCommand, parseDeploymentArgs } from "./deployment.js";
+import { logsCommand, parseLogsArgs } from "./logs.js";
 import { orgCommand, parseOrgArgs } from "./org.js";
 import { parseProjectArgs, projectCommand } from "./project.js";
 
@@ -30,6 +33,9 @@ export function printApiHelp() {
 	console.log("  org         List organizations (with their IDs)");
 	console.log("  project     Manage projects (list, environment variables)");
 	console.log("  deployment  Manage deployments (retry, logs, view, list)");
+	console.log(
+		"  logs        View recent runtime/request/build logs for a project",
+	);
 	console.log("  db          Database operations (tables, analytics)");
 	console.log("");
 	console.log("Options:");
@@ -61,7 +67,10 @@ export function printApiHelp() {
 	console.log("  ploy api project deploy proj123 main");
 	console.log("  ploy api deployment retry abc123");
 	console.log("  ploy api deployment logs abc123");
+	console.log("  ploy api deployment list");
 	console.log("  ploy api deployment view abc123 --branch main");
+	console.log("  ploy api logs proj123 --since 5m");
+	console.log("  ploy api logs proj123 --type request --since 1h");
 	console.log("  ploy api db tables my-database");
 	console.log("  ploy api db analytics my-database");
 	console.log("  ploy api project env list proj123");
@@ -122,8 +131,20 @@ export async function apiCommand(options: ApiCommandOptions) {
 
 		case "project":
 		case "projects": {
+			if (subArgs[0] === "logs") {
+				const logsOptions = parseLogsArgs(subArgs.slice(1));
+				await logsCommand(logsOptions);
+				break;
+			}
 			const projectOptions = parseProjectArgs(subArgs);
 			await projectCommand(projectOptions);
+			break;
+		}
+
+		case "logs":
+		case "log": {
+			const logsOptions = parseLogsArgs(subArgs);
+			await logsCommand(logsOptions);
 			break;
 		}
 
@@ -140,6 +161,7 @@ export async function apiCommand(options: ApiCommandOptions) {
 			console.error("  org         List organizations");
 			console.error("  project     Manage projects");
 			console.error("  deployment  Manage deployments");
+			console.error("  logs        View project logs");
 			console.error("  db          Database operations");
 			console.error("");
 			console.error("Run 'ploy api --help' for more information");

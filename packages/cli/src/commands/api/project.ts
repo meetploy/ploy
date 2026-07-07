@@ -3,6 +3,7 @@
  *
  * Actions:
  *   list                              List projects (with their IDs)
+ *   logs <projectId>                  View recent logs (handled by 'ploy api logs')
  *   env list <projectId>              List environment variables
  *   env get <projectId> <key>         Show a single environment variable
  *   env set <projectId> <key> <value> Create or update an environment variable
@@ -57,6 +58,9 @@ export function printProjectHelp() {
 		"  deploy <projectId> <ref>           Deploy a project from a git ref",
 	);
 	console.log(
+		"  logs <projectId>                   View recent logs (see 'ploy api logs --help')",
+	);
+	console.log(
 		"  env list <projectId>               List environment variables",
 	);
 	console.log(
@@ -86,6 +90,7 @@ export function printProjectHelp() {
 	console.log("  ploy api project deploy proj123 main");
 	console.log("  ploy api project deploy proj123 v1.0.0");
 	console.log("  ploy api project deploy proj123 abc1234 --json");
+	console.log("  ploy api project logs proj123 --since 5m");
 	console.log("  ploy api project env list proj123");
 	console.log("  ploy api project env get proj123 API_URL");
 	console.log("  ploy api project env set proj123 API_KEY sk-123");
@@ -724,7 +729,7 @@ export async function projectCommand(
 		default:
 			console.error(`Unknown action: ${action}`);
 			console.error("");
-			console.error("Available actions: list, deploy, env");
+			console.error("Available actions: list, deploy, logs, env");
 			console.error("");
 			console.error("Run 'ploy api project --help' for more information");
 			process.exit(1);
