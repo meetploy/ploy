@@ -695,7 +695,7 @@ function ThemeSelect() {
 				<SelectItem value="system">
 					<div className="flex items-center">
 						<ComputerIcon className="mr-2 h-4 w-4" />
-						System
+						System (default)
 					</div>
 				</SelectItem>
 			</SelectContent>
