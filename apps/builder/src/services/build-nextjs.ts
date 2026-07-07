@@ -157,7 +157,7 @@ export default defineCloudflareConfig({});
 			);
 		}
 	} catch {
-		packagesToAdd.push("@opennextjs/cloudflare@1.15.1");
+		packagesToAdd.push("@opennextjs/cloudflare@1.17.3");
 	}
 
 	// Check if wrangler is already installed (peer dependency of @opennextjs/cloudflare)
