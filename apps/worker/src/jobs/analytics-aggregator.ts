@@ -1,30 +1,30 @@
-import { db, eq, LiveLogLevel, tables } from "@meetploy/db";
+import {
+	and,
+	count,
+	db,
+	eq,
+	gte,
+	isNotNull,
+	LiveLogLevel,
+	lt,
+	sql,
+	tables,
+} from "@meetploy/db";
 import { logger } from "@meetploy/logger";
+import { isBrowserUserAgent } from "@meetploy/shared";
 
-import { isBrowserUserAgent } from "./visitor-hash.js";
-
-const AGGREGATION_INTERVAL_MS = 60 * 1000; // 1 minute (run frequency)
 const HOUR_MS = 60 * 60 * 1000; // 1 hour (bucket size)
 
-let aggregatorTimeoutId: ReturnType<typeof setTimeout> | null = null;
-let isAggregating = false;
-
 interface RequestLogRow {
-	id: string;
-	deploymentId: string;
-	method: string;
-	path: string;
-	url: string;
-	headers: Record<string, string> | null;
 	statusCode: number | null;
-	wallTime: number | null;
-	cpuTime: number | null;
 	responseContentType: string | null;
-	origin: string | null;
+	wallTime: number | null;
 	requestSize: number | null;
 	responseSize: number | null;
 	visitorHash: string | null;
-	timestamp: Date;
+	path: string;
+	origin: string | null;
+	userAgent: string | null;
 }
 
 interface DeploymentWithProject {
@@ -39,23 +39,18 @@ async function getDeploymentsWithActivity(
 	hourStart: Date,
 	hourEnd: Date,
 ): Promise<DeploymentWithProject[]> {
-	const requestLogs = await db.query.requestLog.findMany({
-		where: {
-			timestamp: {
-				gte: hourStart,
-				lt: hourEnd,
-			},
-			processedAt: { isNotNull: true },
-		},
-		columns: {
-			deploymentId: true,
-		},
-	});
+	const activeDeployments = await db
+		.selectDistinct({ deploymentId: tables.requestLog.deploymentId })
+		.from(tables.requestLog)
+		.where(
+			and(
+				gte(tables.requestLog.timestamp, hourStart),
+				lt(tables.requestLog.timestamp, hourEnd),
+				isNotNull(tables.requestLog.processedAt),
+			),
+		);
 
-	// Get unique deployment IDs
-	const uniqueDeploymentIds = [
-		...new Set(requestLogs.map((r) => r.deploymentId)),
-	];
+	const uniqueDeploymentIds = activeDeployments.map((d) => d.deploymentId);
 
 	if (uniqueDeploymentIds.length === 0) {
 		return [];
@@ -87,30 +82,46 @@ async function aggregateDeploymentHour(
 	hourStart: Date,
 	hourEnd: Date,
 ): Promise<void> {
-	// Fetch all request logs for this hour
-	const requests = (await db.query.requestLog.findMany({
-		where: {
-			deploymentId,
-			timestamp: {
-				gte: hourStart,
-				lt: hourEnd,
-			},
-			processedAt: { isNotNull: true },
-		},
-	})) as RequestLogRow[];
+	// Fetch only the columns needed for aggregation. The user agent is
+	// extracted from the headers jsonb server-side so the full headers payload
+	// is never shipped to the worker.
+	const requests: RequestLogRow[] = await db
+		.select({
+			statusCode: tables.requestLog.statusCode,
+			responseContentType: tables.requestLog.responseContentType,
+			wallTime: tables.requestLog.wallTime,
+			requestSize: tables.requestLog.requestSize,
+			responseSize: tables.requestLog.responseSize,
+			visitorHash: tables.requestLog.visitorHash,
+			path: tables.requestLog.path,
+			origin: tables.requestLog.origin,
+			userAgent: sql<
+				string | null
+			>`coalesce(${tables.requestLog.headers}->>'user-agent', ${tables.requestLog.headers}->>'User-Agent')`,
+		})
+		.from(tables.requestLog)
+		.where(
+			and(
+				eq(tables.requestLog.deploymentId, deploymentId),
+				gte(tables.requestLog.timestamp, hourStart),
+				lt(tables.requestLog.timestamp, hourEnd),
+				isNotNull(tables.requestLog.processedAt),
+			),
+		);
 
-	// Fetch error-level live logs for this hour
-	const errorLogs = await db.query.liveLog.findMany({
-		where: {
-			deploymentId,
-			level: LiveLogLevel.ERROR,
-			timestamp: {
-				gte: hourStart,
-				lt: hourEnd,
-			},
-			processedAt: { isNotNull: true },
-		},
-	});
+	// Count error-level live logs for this hour
+	const [errorLogCount] = await db
+		.select({ value: count() })
+		.from(tables.liveLog)
+		.where(
+			and(
+				eq(tables.liveLog.deploymentId, deploymentId),
+				eq(tables.liveLog.level, LiveLogLevel.ERROR),
+				gte(tables.liveLog.timestamp, hourStart),
+				lt(tables.liveLog.timestamp, hourEnd),
+				isNotNull(tables.liveLog.processedAt),
+			),
+		);
 
 	// Calculate metrics
 	const totalRequests = requests.length;
@@ -125,8 +136,7 @@ async function aggregateDeploymentHour(
 	const pageviews = requests.filter((r) => {
 		const is2xx = r.statusCode && r.statusCode >= 200 && r.statusCode < 300;
 		const isHtml = r.responseContentType?.includes("text/html");
-		const ua = r.headers?.["user-agent"] ?? r.headers?.["User-Agent"];
-		const isBrowser = isBrowserUserAgent(ua);
+		const isBrowser = isBrowserUserAgent(r.userAgent);
 		return is2xx && isHtml && isBrowser;
 	}).length;
 
@@ -134,7 +144,7 @@ async function aggregateDeploymentHour(
 	const requestErrors = requests.filter(
 		(r) => r.statusCode && r.statusCode >= 500,
 	).length;
-	const liveLogErrors = errorLogs.length;
+	const liveLogErrors = errorLogCount?.value ?? 0;
 	const totalErrors = requestErrors + liveLogErrors;
 
 	// Bandwidth
@@ -250,21 +260,22 @@ async function aggregateDeploymentHour(
 }
 
 /**
- * Aggregate analytics data for an hourly bucket
+ * Aggregate analytics data for the current hourly bucket.
+ * Runs as a locked worker job so only one instance aggregates at a time.
  */
-async function aggregateHourlyData(hourStart: Date): Promise<void> {
+export async function processAnalyticsAggregationJob(): Promise<void> {
+	const hourStart = new Date();
+	hourStart.setMinutes(0, 0, 0);
 	const hourEnd = new Date(hourStart.getTime() + HOUR_MS);
 
-	logger.info("Starting hourly analytics aggregation", {
-		hourStart: hourStart.toISOString(),
-		hourEnd: hourEnd.toISOString(),
-	});
-
-	// Get all deployments that had requests in this hour
 	const deploymentsWithActivity = await getDeploymentsWithActivity(
 		hourStart,
 		hourEnd,
 	);
+
+	if (deploymentsWithActivity.length === 0) {
+		return;
+	}
 
 	let processed = 0;
 	let errors = 0;
@@ -294,107 +305,4 @@ async function aggregateHourlyData(hourStart: Date): Promise<void> {
 		deploymentsProcessed: processed,
 		errors,
 	});
-}
-
-/**
- * Schedule the next aggregation run
- */
-function scheduleNextAggregation(): void {
-	logger.debug("Scheduling next analytics aggregation", {
-		delayMs: AGGREGATION_INTERVAL_MS,
-	});
-
-	aggregatorTimeoutId = setTimeout(() => {
-		if (isAggregating) {
-			logger.warn("Previous aggregation still running, skipping this run");
-			scheduleNextAggregation();
-			return;
-		}
-
-		isAggregating = true;
-
-		void (async () => {
-			try {
-				// Aggregate the current hour's data (partial/ongoing)
-				const now = new Date();
-				const currentHourStart = new Date(now);
-				currentHourStart.setMinutes(0, 0, 0);
-
-				await aggregateHourlyData(currentHourStart);
-			} catch (error) {
-				logger.error("Error in scheduled analytics aggregation", {
-					error: error instanceof Error ? error : new Error(String(error)),
-				});
-			} finally {
-				isAggregating = false;
-			}
-
-			// Schedule the next run
-			scheduleNextAggregation();
-		})();
-	}, AGGREGATION_INTERVAL_MS);
-}
-
-/**
- * Start the analytics aggregator
- */
-export async function startAnalyticsAggregator(): Promise<void> {
-	if (aggregatorTimeoutId !== null) {
-		logger.info("Analytics aggregator is already running");
-		return;
-	}
-
-	logger.info("Starting analytics aggregator...");
-
-	// Run the initial aggregation for the current hour in the background so a
-	// slow database cannot block startup and delay pod readiness during deploys.
-	// isAggregating is set synchronously so the first scheduled run cannot overlap.
-	isAggregating = true;
-	void (async () => {
-		try {
-			const currentHourStart = new Date();
-			currentHourStart.setMinutes(0, 0, 0);
-			await aggregateHourlyData(currentHourStart);
-		} catch (error) {
-			logger.error("Error in initial analytics aggregation", {
-				error: error instanceof Error ? error : new Error(String(error)),
-			});
-		} finally {
-			isAggregating = false;
-		}
-	})();
-
-	// Schedule per-minute aggregation
-	scheduleNextAggregation();
-
-	logger.info("Analytics aggregator started");
-}
-
-/**
- * Stop the analytics aggregator
- */
-export async function stopAnalyticsAggregator(): Promise<void> {
-	if (aggregatorTimeoutId === null) {
-		logger.info("Analytics aggregator is not running");
-		return;
-	}
-
-	logger.info("Stopping analytics aggregator...");
-	clearTimeout(aggregatorTimeoutId);
-	aggregatorTimeoutId = null;
-
-	// Wait for any in-progress aggregation to complete
-	const waitForAggregation = async (): Promise<void> => {
-		if (!isAggregating) {
-			return;
-		}
-		logger.info("Waiting for in-progress aggregation to complete...");
-		await new Promise<void>((resolve) => {
-			setTimeout(resolve, 1000);
-		});
-		await waitForAggregation();
-	};
-	await waitForAggregation();
-
-	logger.info("Analytics aggregator stopped");
 }

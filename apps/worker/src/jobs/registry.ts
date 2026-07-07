@@ -1,5 +1,6 @@
 import { logger } from "@meetploy/logger";
 
+import { processAnalyticsAggregationJob } from "./analytics-aggregator.js";
 import { processBillingJob } from "./billing.js";
 import { processInsightsAggregationJob } from "./insights-aggregator.js";
 
@@ -17,6 +18,12 @@ export const JOBS: WorkerJob[] = [
 		lockKey: "worker:insights-aggregation:lock",
 		intervalMs: 60000,
 		execute: processInsightsAggregationJob,
+	},
+	{
+		name: "analytics-aggregation",
+		lockKey: "worker:analytics-aggregation:lock",
+		intervalMs: 60000,
+		execute: processAnalyticsAggregationJob,
 	},
 ];
 
