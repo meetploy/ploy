@@ -1,6 +1,6 @@
 {
-  "id": "be5bd393-f7c3-4311-a9a0-b41277d2f3af",
-  "prevId": "7c608a47-2f08-4517-8637-3584f02ac45a",
+  "id": "9259bd3a-4e3a-45b1-9fef-3502df13e71d",
+  "prevId": "420d9c3b-95cd-4375-93d8-e5e9bf5c0a59",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1432,12 +1432,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "build_logs": {
-          "name": "build_logs",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "started_at": {
           "name": "started_at",
           "type": "timestamp",
@@ -1553,11 +1547,17 @@
           "method": "btree",
           "with": {}
         },
-        "deployment_status_idx": {
-          "name": "deployment_status_idx",
+        "deployment_status_created_at_idx": {
+          "name": "deployment_status_created_at_idx",
           "columns": [
             {
               "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -2956,11 +2956,17 @@
         }
       },
       "indexes": {
-        "live_log_deployment_id_idx": {
-          "name": "live_log_deployment_id_idx",
+        "live_log_deployment_id_timestamp_idx": {
+          "name": "live_log_deployment_id_timestamp_idx",
           "columns": [
             {
               "expression": "deployment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "timestamp",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -4744,8 +4750,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "last_triggered_tick": {
-          "name": "last_triggered_tick",
+        "last_triggered_minute": {
+          "name": "last_triggered_minute",
           "type": "bigint",
           "primaryKey": false,
           "notNull": false
@@ -7046,11 +7052,17 @@
         }
       },
       "indexes": {
-        "request_log_deployment_id_idx": {
-          "name": "request_log_deployment_id_idx",
+        "request_log_deployment_id_timestamp_idx": {
+          "name": "request_log_deployment_id_timestamp_idx",
           "columns": [
             {
               "expression": "deployment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "timestamp",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -7076,56 +7088,11 @@
           "method": "btree",
           "with": {}
         },
-        "request_log_timestamp_idx": {
-          "name": "request_log_timestamp_idx",
-          "columns": [
-            {
-              "expression": "timestamp",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "request_log_method_idx": {
-          "name": "request_log_method_idx",
-          "columns": [
-            {
-              "expression": "method",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "request_log_processed_at_idx": {
           "name": "request_log_processed_at_idx",
           "columns": [
             {
               "expression": "processed_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "request_log_visitor_hash_idx": {
-          "name": "request_log_visitor_hash_idx",
-          "columns": [
-            {
-              "expression": "visitor_hash",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

@@ -1,0 +1,19 @@
+/**
+ * Naming convention for dynamically loaded user worker isolates.
+ *
+ * The main dispatcher worker loads user workers via the worker loader using
+ * this id, and workerd reports it as `scriptName` on the tail trace events
+ * those workers emit. tail.ts relies on the prefix to tell user-worker events
+ * apart from the dispatcher's own events.
+ */
+export const USER_WORKER_ID_PREFIX = "d-";
+
+export function userWorkerId(projectId: string, deploymentId: string): string {
+	return `${USER_WORKER_ID_PREFIX}${projectId}-${deploymentId}`;
+}
+
+export function isUserWorkerScriptName(
+	scriptName: string | null | undefined,
+): boolean {
+	return scriptName?.startsWith(USER_WORKER_ID_PREFIX) === true;
+}

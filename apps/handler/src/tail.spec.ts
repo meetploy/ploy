@@ -155,3 +155,63 @@ describe("handler tail workflow log ingestion", () => {
 		expect(body.event.logs[1]?.metadata?.source).toBe("worker");
 	});
 });
+
+describe("handler tail request log deduplication", () => {
+	const requestEvent = (scriptName?: string): TraceEvent => ({
+		logs: [
+			{
+				level: "log",
+				message: ["hello"],
+				timestamp: Date.now(),
+			},
+		],
+		event: {
+			request: {
+				url: "https://example.ploy.dev/some/path",
+				method: "GET",
+				headers: {
+					"X-Trace-Id": "trace_dedup",
+				},
+			},
+			response: {
+				status: 200,
+			},
+		},
+		...(scriptName ? { scriptName } : {}),
+	});
+
+	it("ingests the request log from the dispatcher event", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail([requestEvent("main")], {
+			internal: { fetch: fetchMock },
+		});
+
+		const urls = fetchMock.mock.calls.map((call) => call[0] as string);
+		expect(urls).toContain("http://internal/logs/ingest");
+		expect(urls).toContain("http://internal/requests/ingest");
+	});
+
+	it("skips the request log for user worker events but still ingests logs", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail([requestEvent("d-project123-deployment456")], {
+			internal: { fetch: fetchMock },
+		});
+
+		const urls = fetchMock.mock.calls.map((call) => call[0] as string);
+		expect(urls).toContain("http://internal/logs/ingest");
+		expect(urls).not.toContain("http://internal/requests/ingest");
+	});
+
+	it("ingests the request log when scriptName is missing", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response(null));
+
+		await tailHandler.tail([requestEvent()], {
+			internal: { fetch: fetchMock },
+		});
+
+		const urls = fetchMock.mock.calls.map((call) => call[0] as string);
+		expect(urls).toContain("http://internal/requests/ingest");
+	});
+});

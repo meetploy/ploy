@@ -155,10 +155,14 @@ async function findProjectWithUnprocessedLogs(): Promise<{
 		where: {
 			processedAt: { isNull: true },
 		},
+		columns: { id: true },
 		with: {
 			deployment: {
+				columns: { id: true },
 				with: {
-					project: true,
+					project: {
+						columns: { id: true, organizationId: true },
+					},
 				},
 			},
 		},
@@ -175,10 +179,14 @@ async function findProjectWithUnprocessedLogs(): Promise<{
 		where: {
 			processedAt: { isNull: true },
 		},
+		columns: { id: true },
 		with: {
 			deployment: {
+				columns: { id: true },
 				with: {
-					project: true,
+					project: {
+						columns: { id: true, organizationId: true },
+					},
 				},
 			},
 		},
