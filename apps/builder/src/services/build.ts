@@ -24,8 +24,8 @@ import {
 import {
 	detectNextJsProject,
 	detectNuxtProject,
-	detectSimpleWorker,
 	detectViteCloudflareProject,
+	resolveSimpleWorkerEntrypoint,
 } from "./project-detector.js";
 
 import type { PloyConfig } from "./ploy-config.js";
@@ -342,8 +342,13 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 				if (viteConfigFile) {
 					isViteCloudflareProject = true;
 				} else {
-					// Not a Cloudflare Vite project, check for simple worker
-					simpleWorkerEntrypoint = await detectSimpleWorker(workingDir);
+					// Not a Cloudflare Vite project, check for simple worker.
+					// An explicit `main:` in ploy.yaml wins over convention-based
+					// detection (index.ts / src/index.ts).
+					simpleWorkerEntrypoint = await resolveSimpleWorkerEntrypoint(
+						workingDir,
+						ployConfig,
+					);
 
 					if (simpleWorkerEntrypoint) {
 						isSimpleWorker = true;
@@ -362,7 +367,7 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 						);
 					} else {
 						throw new Error(
-							"Repository is not a Next.js, Nuxt, Cloudflare Vite, or simple worker project (no next.config.*, nuxt.config.*, Cloudflare Vite plugin, index.ts, or src/index.ts found)",
+							"Repository is not a Next.js, Nuxt, Cloudflare Vite, or simple worker project (no next.config.*, nuxt.config.*, Cloudflare Vite plugin, index.ts, src/index.ts, or ploy.yaml 'main' entry found)",
 						);
 					}
 				}
@@ -422,17 +427,23 @@ async function runBuild(options: RunBuildOptions): Promise<BuildResult> {
 		outputDir = viteCloudflareResult.outputDir;
 		assetsDir = viteCloudflareResult.assetsDir;
 		assetConfig = viteCloudflareResult.assetConfig;
-	} else if (isDynamic && isSimpleWorker) {
-		outputDir = await buildSimpleWorker({
-			workingDir,
-			buildCommandDir,
-			projectDir,
-			packageManager,
-			customBuildCommand,
-			environmentVariables,
-			deploymentId,
-			ployConfig,
-		});
+	} else if (isDynamic && isSimpleWorker && simpleWorkerEntrypoint) {
+		const simpleWorkerResult = await buildSimpleWorker(
+			{
+				workingDir,
+				buildCommandDir,
+				projectDir,
+				packageManager,
+				customBuildCommand,
+				environmentVariables,
+				deploymentId,
+				ployConfig,
+			},
+			simpleWorkerEntrypoint,
+		);
+		outputDir = simpleWorkerResult.outputDir;
+		assetsDir = simpleWorkerResult.assetsDir;
+		assetConfig = simpleWorkerResult.assetConfig;
 	} else {
 		outputDir = await buildStaticProject({
 			workingDir,

@@ -103,11 +103,16 @@ export interface PloyAssetsConfig {
 	binding?: string;
 	not_found_handling?: AssetNotFoundHandling;
 	run_worker_first?: boolean | string[];
-}
-
-export interface WranglerAssetsConfig extends PloyAssetsConfig {
+	/**
+	 * Directory of static assets to upload alongside the worker, relative to
+	 * the project directory. Used by dynamic (simple worker) builds where no
+	 * framework emits an asset directory automatically — e.g. a react-router
+	 * worker whose client bundle lands in `build/client`.
+	 */
 	directory?: string;
 }
+
+export type WranglerAssetsConfig = PloyAssetsConfig;
 
 export interface WranglerD1DatabaseConfig {
 	binding: string;
@@ -857,6 +862,17 @@ export function validatePloyConfig(
 					`'assets.run_worker_first' in ${configFile} must be a boolean or an array of strings`,
 				);
 			}
+		}
+
+		if (config.assets.directory !== undefined) {
+			validatedConfig.assets = {
+				...config.assets,
+				directory: validateRelativePath(
+					config.assets.directory,
+					"assets.directory",
+					configFile,
+				),
+			};
 		}
 	}
 
