@@ -312,7 +312,6 @@ export function createMcpTools(context: McpToolContext) {
 		// Verify deployment belongs to user's project
 		const deployment = await database.query.deployment.findFirst({
 			where: { id: input.deploymentId },
-			columns: { buildLogs: false },
 			with: {
 				project: {
 					columns: {

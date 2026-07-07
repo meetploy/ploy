@@ -616,7 +616,6 @@ export const deployment = pgTable(
 		uploadedFiles: integer().notNull().default(0),
 		baseUrl: text(),
 		url: text().notNull(),
-		buildLogs: text(),
 		startedAt: timestamp(),
 		completedAt: timestamp(),
 		githubDeploymentId: bigint({ mode: "number" }),

@@ -64,7 +64,6 @@ const deploymentSchema = z.object({
 	uploadedFiles: z.number(),
 	baseUrl: z.string().nullable(),
 	url: z.string(),
-	buildLogs: z.string().nullable(),
 	createdAt: z.string(),
 	updatedAt: z.string(),
 	startedAt: z.string().nullable(),
@@ -461,7 +460,6 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 			uploadedFiles: deployment.uploadedFiles,
 			baseUrl: deployment.baseUrl,
 			url: deployment.url,
-			buildLogs: deployment.buildLogs,
 			createdAt: deployment.createdAt.toISOString(),
 			updatedAt: deployment.updatedAt.toISOString(),
 			startedAt: deployment.startedAt?.toISOString() ?? null,
@@ -572,7 +570,6 @@ deployments.openapi(listDeploymentsRoute, async (c) => {
 			uploadedFiles: d.deployment.uploadedFiles,
 			baseUrl: d.deployment.baseUrl,
 			url: d.deployment.url,
-			buildLogs: d.deployment.buildLogs,
 			createdAt: d.deployment.createdAt.toISOString(),
 			updatedAt: d.deployment.updatedAt.toISOString(),
 			startedAt: d.deployment.startedAt?.toISOString() ?? null,
@@ -719,7 +716,6 @@ deployments.openapi(listDeploymentsByOrgRoute, async (c) => {
 			uploadedFiles: d.deployment.uploadedFiles,
 			baseUrl: d.deployment.baseUrl,
 			url: d.deployment.url,
-			buildLogs: d.deployment.buildLogs,
 			createdAt: d.deployment.createdAt.toISOString(),
 			updatedAt: d.deployment.updatedAt.toISOString(),
 			startedAt: d.deployment.startedAt?.toISOString() ?? null,
@@ -750,7 +746,6 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 	// Get the original deployment
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
-		columns: { buildLogs: false },
 		with: {
 			project: {
 				with: {
@@ -811,7 +806,6 @@ deployments.openapi(rollbackDeploymentRoute, async (c) => {
 	// Get the deployment to rollback to
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
-		columns: { buildLogs: false },
 		with: {
 			project: {
 				with: {
@@ -880,7 +874,6 @@ deployments.openapi(cancelDeploymentRoute, async (c) => {
 	// Get the deployment to cancel
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
-		columns: { buildLogs: false },
 		with: {
 			project: {
 				with: {
@@ -958,7 +951,6 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	// Get deployment and verify access
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
-		columns: { buildLogs: false },
 		with: {
 			project: {
 				with: {
@@ -1019,7 +1011,6 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 	// Get deployment and verify access
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
-		columns: { buildLogs: false },
 		with: {
 			project: {
 				with: {
@@ -1090,7 +1081,6 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 	// Get deployment and verify access
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
-		columns: { buildLogs: false },
 		with: {
 			project: {
 				with: {
