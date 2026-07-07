@@ -1,52 +1,21 @@
 /**
  * Common browser user agent patterns for identifying real browser traffic.
  * Used to filter out bots, crawlers, and non-browser requests for pageview counting.
+ *
+ * Exported as case-insensitive regex alternation sources so the same patterns
+ * can be used both as JS RegExps and as Postgres `~*` / `!~*` operands.
  */
-const BROWSER_PATTERNS = [
-	/mozilla/i,
-	/chrome/i,
-	/safari/i,
-	/firefox/i,
-	/edge/i,
-	/opera/i,
-	/msie/i,
-	/trident/i,
-];
+export const BROWSER_UA_PATTERN =
+	"mozilla|chrome|safari|firefox|edge|opera|msie|trident";
 
 /**
  * Bot/crawler patterns to exclude from pageview counting.
  */
-const BOT_PATTERNS = [
-	/bot/i,
-	/crawl/i,
-	/spider/i,
-	/slurp/i,
-	/googlebot/i,
-	/bingbot/i,
-	/yandex/i,
-	/baidu/i,
-	/duckduck/i,
-	/facebookexternalhit/i,
-	/twitterbot/i,
-	/linkedinbot/i,
-	/whatsapp/i,
-	/telegrambot/i,
-	/discordbot/i,
-	/slack/i,
-	/curl/i,
-	/wget/i,
-	/python/i,
-	/java/i,
-	/php/i,
-	/ruby/i,
-	/perl/i,
-	/go-http/i,
-	/node-fetch/i,
-	/axios/i,
-	/postman/i,
-	/insomnia/i,
-	/httpie/i,
-];
+export const BOT_UA_PATTERN =
+	"bot|crawl|spider|slurp|googlebot|bingbot|yandex|baidu|duckduck|facebookexternalhit|twitterbot|linkedinbot|whatsapp|telegrambot|discordbot|slack|curl|wget|python|java|php|ruby|perl|go-http|node-fetch|axios|postman|insomnia|httpie";
+
+const BROWSER_REGEX = new RegExp(BROWSER_UA_PATTERN, "i");
+const BOT_REGEX = new RegExp(BOT_UA_PATTERN, "i");
 
 /**
  * Check if a user agent string represents a real browser.
@@ -58,10 +27,10 @@ export function isBrowserUserAgent(ua: string | undefined | null): boolean {
 	}
 
 	// First check if it matches any bot patterns
-	if (BOT_PATTERNS.some((pattern) => pattern.test(ua))) {
+	if (BOT_REGEX.test(ua)) {
 		return false;
 	}
 
 	// Then check if it matches any browser patterns
-	return BROWSER_PATTERNS.some((pattern) => pattern.test(ua));
+	return BROWSER_REGEX.test(ua);
 }
