@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { deploymentCommand, parseDeploymentArgs } from "./deployment.js";
+import { createDeploymentCommand } from "./deployment.js";
 
 // Mock the api-client module
 const mockClient = {
@@ -21,12 +21,17 @@ vi.mock("@/lib/api-client.js", () => ({
 	},
 }));
 
+function runDeployment(args: string[]): Promise<unknown> {
+	return createDeploymentCommand().parseAsync(args, { from: "user" });
+}
+
 describe("deployment command", () => {
 	let consoleOutput: string[];
 	let consoleErrorOutput: string[];
 	const originalLog = console.log;
 	const originalError = console.error;
 	const originalExit = process.exit.bind(process);
+	const originalStderrWrite = process.stderr.write.bind(process.stderr);
 
 	beforeEach(() => {
 		consoleOutput = [];
@@ -37,6 +42,10 @@ describe("deployment command", () => {
 		console.error = (...args: unknown[]) => {
 			consoleErrorOutput.push(args.map(String).join(" "));
 		};
+		process.stderr.write = ((str: string) => {
+			consoleErrorOutput.push(String(str));
+			return true;
+		}) as typeof process.stderr.write;
 		// Mock process.exit to throw instead of exiting
 		process.exit = vi.fn((code?: number) => {
 			throw new Error(`process.exit(${String(code)})`);
@@ -47,69 +56,11 @@ describe("deployment command", () => {
 	afterEach(() => {
 		console.log = originalLog;
 		console.error = originalError;
+		process.stderr.write = originalStderrWrite;
 		process.exit = originalExit;
 	});
 
-	describe("parseDeploymentArgs", () => {
-		it("parses view action with deployment ID", () => {
-			const options = parseDeploymentArgs(["view", "deploy123"]);
-			expect(options).toMatchInlineSnapshot(`
-				{
-				  "action": "view",
-				  "deploymentId": "deploy123",
-				}
-			`);
-		});
-
-		it("parses list action with project flag", () => {
-			const options = parseDeploymentArgs([
-				"list",
-				"--project",
-				"proj123",
-				"--limit",
-				"10",
-			]);
-			expect(options).toMatchInlineSnapshot(`
-				{
-				  "action": "list",
-				  "limit": 10,
-				  "projectId": "proj123",
-				}
-			`);
-		});
-
-		it("parses logs action with follow flag", () => {
-			const options = parseDeploymentArgs(["logs", "deploy123", "--follow"]);
-			expect(options).toMatchInlineSnapshot(`
-				{
-				  "action": "logs",
-				  "deploymentId": "deploy123",
-				  "follow": true,
-				}
-			`);
-		});
-
-		it("parses view with branch and commit filters", () => {
-			const options = parseDeploymentArgs([
-				"view",
-				"deploy123",
-				"--branch",
-				"main",
-				"--commit",
-				"abc1234",
-			]);
-			expect(options).toMatchInlineSnapshot(`
-				{
-				  "action": "view",
-				  "branch": "main",
-				  "commitSha": "abc1234",
-				  "deploymentId": "deploy123",
-				}
-			`);
-		});
-	});
-
-	describe("deploymentCommand - view", () => {
+	describe("deployment view", () => {
 		it("displays deployment details", async () => {
 			const createdAt = "2024-01-15T10:30:00Z";
 			const updatedAt = "2024-01-15T10:35:00Z";
@@ -141,7 +92,7 @@ describe("deployment command", () => {
 				response: { status: 200 },
 			});
 
-			await deploymentCommand({ action: "view", deploymentId: "deploy123" });
+			await runDeployment(["view", "deploy123"]);
 
 			expect(consoleOutput.join("\n")).toBe(
 				[
@@ -171,9 +122,9 @@ describe("deployment command", () => {
 				response: { status: 404 },
 			});
 
-			await expect(
-				deploymentCommand({ action: "view", deploymentId: "invalid123" }),
-			).rejects.toThrow("process.exit(1)");
+			await expect(runDeployment(["view", "invalid123"])).rejects.toThrow(
+				"process.exit(1)",
+			);
 
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
 				"Error: Deployment not found
@@ -182,19 +133,15 @@ describe("deployment command", () => {
 		});
 
 		it("requires deployment ID", async () => {
-			await expect(deploymentCommand({ action: "view" })).rejects.toThrow(
-				"process.exit(1)",
+			await expect(runDeployment(["view"])).rejects.toThrow("process.exit(1)");
+
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"missing required argument 'deploymentId'",
 			);
-
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: Deployment ID is required
-
-				Usage: ploy api deployment view <deployment-id>"
-			`);
 		});
 	});
 
-	describe("deploymentCommand - logs", () => {
+	describe("deployment logs", () => {
 		it("displays deployment logs", async () => {
 			const firstLogTimestamp = "2024-01-15T10:30:00Z";
 			const secondLogTimestamp = "2024-01-15T10:30:05Z";
@@ -229,7 +176,7 @@ describe("deployment command", () => {
 				response: { status: 200 },
 			});
 
-			await deploymentCommand({ action: "logs", deploymentId: "deploy123" });
+			await runDeployment(["logs", "deploy123"]);
 
 			expect(consoleOutput.join("\n")).toBe(
 				[
@@ -249,7 +196,7 @@ describe("deployment command", () => {
 				response: { status: 200 },
 			});
 
-			await deploymentCommand({ action: "logs", deploymentId: "deploy123" });
+			await runDeployment(["logs", "deploy123"]);
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
 				"Fetching logs for deployment deploy123...
@@ -259,7 +206,7 @@ describe("deployment command", () => {
 		});
 	});
 
-	describe("deploymentCommand - list", () => {
+	describe("deployment list", () => {
 		it("lists deployments for a project", async () => {
 			mockClient.GET.mockResolvedValueOnce({
 				data: {
@@ -287,10 +234,16 @@ describe("deployment command", () => {
 				response: { status: 200 },
 			});
 
-			await deploymentCommand({
-				action: "list",
-				projectId: "proj123",
-				limit: 20,
+			await runDeployment(["list", "--project", "proj123", "--limit", "20"]);
+
+			expect(mockClient.GET).toHaveBeenCalledWith("/deployments", {
+				params: {
+					query: {
+						projectId: "proj123",
+						branch: undefined,
+						limit: "20",
+					},
+				},
 			});
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
@@ -306,6 +259,14 @@ describe("deployment command", () => {
 			`);
 		});
 
+		it("rejects a non-numeric --limit", async () => {
+			await expect(runDeployment(["list", "--limit", "abc"])).rejects.toThrow(
+				"process.exit(1)",
+			);
+
+			expect(consoleErrorOutput.join("\n")).toContain("Expected a number.");
+		});
+
 		it("handles no deployments", async () => {
 			mockClient.GET.mockResolvedValueOnce({
 				data: {
@@ -318,32 +279,85 @@ describe("deployment command", () => {
 				response: { status: 200 },
 			});
 
-			await deploymentCommand({
-				action: "list",
-				projectId: "proj123",
-			});
+			await runDeployment(["list", "--project", "proj123"]);
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(
 				`"No deployments found."`,
 			);
 		});
 
-		it("requires project ID for list", async () => {
-			await expect(deploymentCommand({ action: "list" })).rejects.toThrow(
-				"process.exit(1)",
+		it("lists deployments across all projects when no project is given", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					organizations: [
+						{ id: "org1", name: "Acme", userRole: "owner", plan: "free" },
+					],
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					deployments: [
+						{
+							id: "deploy001",
+							status: "success",
+							branch: "main",
+							commitSha: "abc12345",
+							createdAt: "2024-01-15T10:30:00Z",
+							project: {
+								id: "proj1",
+								name: "my-project",
+								deploymentUrl: "https://my-project.ploy.app",
+							},
+						},
+						{
+							id: "deploy002",
+							status: "failure",
+							branch: "feature/test",
+							commitSha: "def67890",
+							createdAt: "2024-01-14T09:00:00Z",
+							project: {
+								id: "proj2",
+								name: "other-project",
+								deploymentUrl: "https://other-project.ploy.app",
+							},
+						},
+					],
+					total: 2,
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runDeployment(["list"]);
+
+			expect(mockClient.GET).toHaveBeenCalledWith("/orgs");
+			expect(mockClient.GET).toHaveBeenCalledWith(
+				"/deployments/by-org/{orgId}",
+				{
+					params: {
+						path: { orgId: "org1" },
+						query: { branch: undefined, limit: "20" },
+					},
+				},
 			);
 
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: --project is required for listing deployments
+			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
+				"
+				Deployments
+				===========
 
-				Usage: ploy api deployment list --project <project-id>
-
-				Run 'ploy api project list' to see available project IDs."
+				ID          STATUS      PROJECT               BRANCH              COMMIT    CREATED
+				------------------------------------------------------------------------------------------
+				deploy001   success     my-project            main                abc12345  1/15/2024
+				deploy002   failure     other-project         feature/test        def67890  1/14/2024
+				"
 			`);
 		});
 	});
 
-	describe("deploymentCommand - retry", () => {
+	describe("deployment retry", () => {
 		it("retries a deployment", async () => {
 			mockClient.POST.mockResolvedValueOnce({
 				data: {
@@ -355,7 +369,7 @@ describe("deployment command", () => {
 				response: { status: 200 },
 			});
 
-			await deploymentCommand({ action: "retry", deploymentId: "deploy123" });
+			await runDeployment(["retry", "deploy123"]);
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
 				"Retrying deployment deploy123...
@@ -374,9 +388,9 @@ describe("deployment command", () => {
 				response: { status: 400 },
 			});
 
-			await expect(
-				deploymentCommand({ action: "retry", deploymentId: "deploy123" }),
-			).rejects.toThrow("process.exit(1)");
+			await expect(runDeployment(["retry", "deploy123"])).rejects.toThrow(
+				"process.exit(1)",
+			);
 
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
 				"Error: Cannot retry deployment
@@ -385,19 +399,15 @@ describe("deployment command", () => {
 		});
 	});
 
-	describe("deploymentCommand - unknown action", () => {
+	describe("unknown action", () => {
 		it("shows error for unknown action", async () => {
-			await expect(deploymentCommand({ action: "unknown" })).rejects.toThrow(
+			await expect(runDeployment(["unknown"])).rejects.toThrow(
 				"process.exit(1)",
 			);
 
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Unknown action: unknown
-
-				Available actions: retry, logs, view, list
-
-				Run 'ploy api deployment --help' for more information"
-			`);
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"unknown command 'unknown'",
+			);
 		});
 	});
 });

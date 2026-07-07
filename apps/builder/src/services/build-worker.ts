@@ -1,5 +1,5 @@
 import { access, readdir, writeFile } from "fs/promises";
-import { join } from "path";
+import { basename, join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
@@ -144,9 +144,28 @@ export async function setupSimpleWorkerProject(
 	}
 }
 
+export interface SimpleWorkerBuildResult {
+	outputDir: string;
+	assetsDir?: string;
+	assetConfig?: {
+		binding?: string;
+		notFoundHandling?: "none" | "404-page" | "single-page-application";
+		runWorkerFirst?: boolean | string[];
+	};
+}
+
+/**
+ * Maps a worker entrypoint to the bundle name wrangler emits into --outdir
+ * (src/index.ts -> index.js, workers/app.ts -> app.js).
+ */
+export function getEntryBundleName(entrypoint: string): string {
+	return basename(entrypoint).replace(/\.[^.]+$/, "") + ".js";
+}
+
 export async function buildSimpleWorker(
 	options: BuildSimpleWorkerOptions,
-): Promise<string> {
+	entrypoint: string,
+): Promise<SimpleWorkerBuildResult> {
 	const {
 		workingDir,
 		buildCommandDir,
@@ -154,6 +173,7 @@ export async function buildSimpleWorker(
 		customBuildCommand,
 		environmentVariables,
 		deploymentId,
+		ployConfig,
 	} = options;
 
 	// Run custom build command if provided
@@ -272,9 +292,10 @@ export async function buildSimpleWorker(
 		}
 	}
 
+	let distContents: string[];
 	try {
 		await access(outputDir);
-		const distContents = await readdir(outputDir);
+		distContents = await readdir(outputDir);
 		logger.info("dist directory contents", {
 			outputDir,
 			contents: distContents,
@@ -298,5 +319,72 @@ export async function buildSimpleWorker(
 		);
 	}
 
-	return outputDir;
+	// wrangler names the emitted bundle after the entry file, so a non-index
+	// entrypoint (e.g. ploy.yaml `main: workers/app.ts` -> app.js) needs a
+	// manifest for the runtime loader, which otherwise only tries worker.js
+	// and index.js.
+	const entryBundleName = getEntryBundleName(entrypoint);
+	let mainModule: string | null = null;
+	for (const candidate of [entryBundleName, "index.js", "worker.js"]) {
+		if (distContents.includes(candidate)) {
+			mainModule = candidate;
+			break;
+		}
+	}
+	if (!mainModule) {
+		throw new Error(
+			`Bundled worker not found in ${outputDir} (expected ${entryBundleName}, index.js, or worker.js; found: ${distContents.join(", ")})`,
+		);
+	}
+
+	// Static assets for simple workers come from ploy.yaml `assets.directory`
+	// (no framework emits an asset directory on this path). The directory is
+	// produced by the custom build command, so resolve it after the build.
+	let assetsDir: string | undefined;
+	let assetConfig: SimpleWorkerBuildResult["assetConfig"];
+	const assetsDirectory = ployConfig?.assets?.directory;
+	if (assetsDirectory) {
+		const resolvedAssetsDir = join(workingDir, assetsDirectory);
+		try {
+			await access(resolvedAssetsDir);
+		} catch {
+			throw new Error(
+				`Assets directory '${assetsDirectory}' from ploy.yaml does not exist after the build (looked in ${resolvedAssetsDir})`,
+			);
+		}
+		assetsDir = resolvedAssetsDir;
+		assetConfig = {
+			binding: ployConfig.assets?.binding,
+			notFoundHandling: ployConfig.assets?.not_found_handling,
+			runWorkerFirst: ployConfig.assets?.run_worker_first,
+		};
+
+		if (deploymentId) {
+			await addLogEntry(
+				deploymentId,
+				BuildLogLevel.INFO,
+				`Uploading static assets from ${assetsDirectory}`,
+			);
+		}
+	}
+
+	const manifest = {
+		version: 1,
+		mainModule,
+		assets: assetConfig,
+	};
+
+	await writeFile(
+		join(outputDir, "ploy-manifest.json"),
+		JSON.stringify(manifest, null, "\t"),
+		"utf-8",
+	);
+
+	logger.info("Simple worker build finished", {
+		outputDir,
+		mainModule,
+		assetsDir,
+	});
+
+	return { outputDir, assetsDir, assetConfig };
 }

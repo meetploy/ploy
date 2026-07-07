@@ -1,9 +1,8 @@
 /**
  * Organization subcommand for API
- *
- * Actions:
- *   list   List organizations you belong to (with their IDs)
  */
+
+import { Command } from "commander";
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
@@ -12,53 +11,29 @@ import type { paths } from "@/lib/api/v1.js";
 type ListOrgsResponse =
 	paths["/orgs"]["get"]["responses"]["200"]["content"]["application/json"];
 
-export interface OrgCommandOptions {
-	action?: string;
+export interface OrgListOptions {
 	json?: boolean;
 }
 
-export function printOrgHelp() {
-	console.log("Usage: ploy api org <action> [options]");
-	console.log("");
-	console.log("Manage organizations via the Ploy API");
-	console.log("");
-	console.log("Actions:");
-	console.log("  list   List organizations you belong to (with their IDs)");
-	console.log("");
-	console.log("Options:");
-	console.log("  --json      Output as JSON (useful for scripts and agents)");
-	console.log("  -h, --help  Show this help message");
-	console.log("");
-	console.log("Examples:");
-	console.log("  ploy api org list");
-	console.log("  ploy api org list --json");
-	console.log("");
-	console.log(
-		"Use an organization ID with 'ploy api project list --org <id>'.",
-	);
-}
+export function createOrgCommand(): Command {
+	const org = new Command("org")
+		.aliases(["orgs", "organization", "organizations"])
+		.description("Manage organizations via the Ploy API");
 
-export function parseOrgArgs(args: string[]): OrgCommandOptions {
-	const options: OrgCommandOptions = {};
+	org
+		.command("list")
+		.alias("ls")
+		.description("List organizations you belong to (with their IDs)")
+		.option("--json", "Output as JSON (useful for scripts and agents)")
+		.addHelpText(
+			"after",
+			"\nUse an organization ID with 'ploy api project list --org <id>'.",
+		)
+		.action(async (options: OrgListOptions) => {
+			await listOrgs(options);
+		});
 
-	if (args.length === 0 || args[0] === "-h" || args[0] === "--help") {
-		printOrgHelp();
-		process.exit(0);
-	}
-
-	options.action = args[0];
-
-	for (let i = 1; i < args.length; i++) {
-		const arg = args[i];
-		if (arg === "--json") {
-			options.json = true;
-		} else if (arg === "-h" || arg === "--help") {
-			printOrgHelp();
-			process.exit(0);
-		}
-	}
-
-	return options;
+	return org;
 }
 
 export async function fetchOrganizations(): Promise<
@@ -81,7 +56,7 @@ export async function fetchOrganizations(): Promise<
 	return data.organizations;
 }
 
-async function listOrgs(options: OrgCommandOptions): Promise<void> {
+export async function listOrgs(options: OrgListOptions): Promise<void> {
 	try {
 		const organizations = await fetchOrganizations();
 
@@ -118,35 +93,5 @@ async function listOrgs(options: OrgCommandOptions): Promise<void> {
 			throw error;
 		}
 		process.exit(1);
-	}
-}
-
-export async function orgCommand(options: OrgCommandOptions): Promise<void> {
-	const { action } = options;
-
-	if (!action) {
-		printOrgHelp();
-		process.exit(1);
-	}
-
-	switch (action) {
-		case "list":
-		case "ls":
-			await listOrgs(options);
-			break;
-
-		case "-h":
-		case "--help":
-			printOrgHelp();
-			process.exit(0);
-			break;
-
-		default:
-			console.error(`Unknown action: ${action}`);
-			console.error("");
-			console.error("Available actions: list");
-			console.error("");
-			console.error("Run 'ploy api org --help' for more information");
-			process.exit(1);
 	}
 }

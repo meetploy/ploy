@@ -3,6 +3,18 @@ import { closeDatabase } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 
 import { executeJob, JOBS } from "./jobs/registry.js";
+import {
+	startDbUsageLogQueueProcessor,
+	stopDbUsageLogQueueProcessor,
+} from "./processors/db-usage-log-queue-processor.js";
+import {
+	startLiveLogQueueProcessor,
+	stopLiveLogQueueProcessor,
+} from "./processors/live-log-queue-processor.js";
+import {
+	startRequestLogQueueProcessor,
+	stopRequestLogQueueProcessor,
+} from "./processors/request-log-queue-processor.js";
 import { acquireLock, releaseLock } from "./utils/lock.js";
 
 import type { WorkerJob } from "./jobs/types.js";
@@ -135,6 +147,13 @@ export async function startWorker(): Promise<void> {
 		jobs: JOBS.map((j) => j.name),
 	});
 
+	// Start the log stream processors. These consume Redis stream consumer
+	// groups, which already distribute entries safely across instances, so
+	// they run outside the lock-based job loops.
+	await startLiveLogQueueProcessor();
+	await startRequestLogQueueProcessor();
+	await startDbUsageLogQueueProcessor();
+
 	const jobPromises = JOBS.map((job) => runJobLoop(job));
 
 	await Promise.all(jobPromises);
@@ -168,6 +187,19 @@ export async function stopWorker(): Promise<void> {
 	}
 
 	jobSemaphore = null;
+
+	// Stop the log stream processors and flush remaining entries before
+	// closing connections.
+	try {
+		await stopLiveLogQueueProcessor();
+		await stopRequestLogQueueProcessor();
+		await stopDbUsageLogQueueProcessor();
+	} catch (error) {
+		logger.error(
+			"Error stopping log stream processors",
+			error instanceof Error ? error : new Error(String(error)),
+		);
+	}
 
 	try {
 		await Promise.all([closeDatabase(), closeRedisClient()]);

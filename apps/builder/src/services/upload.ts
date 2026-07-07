@@ -56,7 +56,7 @@ async function getDirectorySize(dirPath: string): Promise<number> {
 	return totalSize;
 }
 
-function getS3Client(): S3Client {
+export function getS3Client(): S3Client {
 	const endpoint = process.env.S3_ENDPOINT;
 	const region = process.env.S3_REGION || "us-east-1";
 	const accessKeyId = process.env.S3_ACCESS_KEY_ID;

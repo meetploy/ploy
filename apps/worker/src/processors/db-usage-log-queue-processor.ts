@@ -236,18 +236,24 @@ export async function startDbUsageLogQueueProcessor(): Promise<void> {
 
 	await initDbUsageLogStreamConsumerGroup();
 
-	try {
-		const recovered = await processPendingMessages();
-		if (recovered > 0) {
-			logger.info("Recovered pending DB usage log messages on startup", {
-				count: recovered,
-			});
-		}
-	} catch (error) {
-		logger.error("Error recovering pending DB usage log messages on startup", {
-			err: error,
+	// Recover pending messages from previous runs in the background so a slow
+	// database cannot block startup and delay pod readiness during deploys.
+	void processPendingMessages()
+		.then((recovered) => {
+			if (recovered > 0) {
+				logger.info("Recovered pending DB usage log messages on startup", {
+					count: recovered,
+				});
+			}
+		})
+		.catch((error: unknown) => {
+			logger.error(
+				"Error recovering pending DB usage log messages on startup",
+				{
+					err: error,
+				},
+			);
 		});
-	}
 
 	processorIntervalId = setInterval(() => {
 		processDbUsageLogQueue().catch((error: unknown) => {

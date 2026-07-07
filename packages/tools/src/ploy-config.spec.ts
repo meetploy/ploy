@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
 
-import { hasBindings, type PloyConfig } from "./ploy-config.js";
+import {
+	hasBindings,
+	validatePloyConfig,
+	type PloyConfig,
+} from "./ploy-config.js";
 
 describe("hasBindings", () => {
 	test("returns true for a cache-only config", () => {
@@ -28,5 +32,49 @@ describe("hasBindings", () => {
 		const config: PloyConfig = { kind: "worker" };
 
 		expect(hasBindings(config)).toBe(false);
+	});
+});
+
+describe("validatePloyConfig assets.directory", () => {
+	test("accepts a relative assets directory and normalizes trailing slashes", () => {
+		const config: PloyConfig = {
+			kind: "dynamic",
+			assets: { directory: "build/client/" },
+		};
+
+		const validated = validatePloyConfig(config);
+		expect(validated.assets?.directory).toBe("build/client");
+	});
+
+	test("rejects an absolute assets directory", () => {
+		const config: PloyConfig = {
+			kind: "dynamic",
+			assets: { directory: "/var/www" },
+		};
+
+		expect(() => validatePloyConfig(config)).toThrow(
+			/'assets.directory' in ploy.yaml must be a relative path/,
+		);
+	});
+
+	test("rejects path traversal in the assets directory", () => {
+		const config: PloyConfig = {
+			kind: "dynamic",
+			assets: { directory: "../outside" },
+		};
+
+		expect(() => validatePloyConfig(config)).toThrow(
+			/'assets.directory' in ploy.yaml cannot contain path traversal/,
+		);
+	});
+
+	test("leaves assets config without a directory untouched", () => {
+		const config: PloyConfig = {
+			kind: "dynamic",
+			assets: { binding: "ASSETS" },
+		};
+
+		const validated = validatePloyConfig(config);
+		expect(validated.assets).toEqual({ binding: "ASSETS" });
 	});
 });

@@ -1,93 +1,50 @@
 /**
  * Auth Command - Authentication management
- *
- * Usage: ploy auth <subcommand>
- *
- * Subcommands:
- *   login   Authenticate with Ploy via browser
- *   logout  Clear stored credentials
  */
 
-import { loginCommand, parseLoginArgs } from "./login.js";
-import { logoutCommand, parseLogoutArgs } from "./logout.js";
+import { Command } from "commander";
 
-export interface AuthCommandOptions {
-	subcommand?: string;
-	subArgs: string[];
-}
+import { loginCommand } from "./login.js";
+import { logoutCommand } from "./logout.js";
 
-export function printAuthHelp() {
-	console.log("Usage: ploy auth <subcommand> [options]");
-	console.log("");
-	console.log("Manage authentication with Ploy");
-	console.log("");
-	console.log("Subcommands:");
-	console.log("  login   Authenticate with Ploy via browser");
-	console.log("  logout  Clear stored credentials");
-	console.log("");
-	console.log("Options:");
-	console.log("  -h, --help  Show this help message");
-	console.log("");
-	console.log("Examples:");
-	console.log("  ploy auth login");
-	console.log("  ploy auth logout");
-	console.log("");
-	console.log(
-		"Run 'ploy auth <subcommand> --help' for subcommand-specific help",
+export function createAuthCommand(): Command {
+	const auth = new Command("auth").description(
+		"Manage authentication with Ploy",
 	);
-}
 
-export function parseAuthArgs(args: string[]): AuthCommandOptions {
-	const options: AuthCommandOptions = {
-		subArgs: [],
-	};
+	auth
+		.command("login")
+		.description("Authenticate with Ploy via browser")
+		.option(
+			"--api-url <url>",
+			"API base URL (default: https://api.meetploy.com)",
+		)
+		.addHelpText(
+			"after",
+			[
+				"",
+				"This command will:",
+				"  1. Open your browser to authenticate",
+				"  2. Store the access token in ~/.ploy/config.json",
+				"",
+				"Environment Variables:",
+				"  PLOY_API_URL     API base URL (alternative to --api-url)",
+			].join("\n"),
+		)
+		.action(async (options: { apiUrl?: string }) => {
+			await loginCommand(options);
+		});
 
-	if (args.length === 0 || args[0] === "-h" || args[0] === "--help") {
-		printAuthHelp();
-		process.exit(0);
-	}
-
-	options.subcommand = args[0];
-	options.subArgs = args.slice(1);
-
-	return options;
-}
-
-export async function authCommand(options: AuthCommandOptions): Promise<void> {
-	const { subcommand, subArgs } = options;
-
-	if (!subcommand) {
-		printAuthHelp();
-		process.exit(1);
-	}
-
-	switch (subcommand) {
-		case "login": {
-			const loginOptions = parseLoginArgs(subArgs);
-			await loginCommand(loginOptions);
-			break;
-		}
-
-		case "logout": {
-			parseLogoutArgs(subArgs);
+	auth
+		.command("logout")
+		.description("Clear stored credentials")
+		.addHelpText(
+			"after",
+			"\nThis command removes stored credentials from ~/.ploy/config.json",
+		)
+		.action(async () => {
 			await logoutCommand();
-			break;
-		}
+		});
 
-		case "-h":
-		case "--help":
-			printAuthHelp();
-			process.exit(0);
-			break;
-
-		default:
-			console.error(`Unknown subcommand: ${subcommand}`);
-			console.error("");
-			console.error("Available subcommands:");
-			console.error("  login   Authenticate with Ploy");
-			console.error("  logout  Clear stored credentials");
-			console.error("");
-			console.error("Run 'ploy auth --help' for more information");
-			process.exit(1);
-	}
+	return auth;
 }

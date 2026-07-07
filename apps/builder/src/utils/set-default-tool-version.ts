@@ -1,11 +1,36 @@
 import { exec } from "child_process";
-import { access, readFile, writeFile } from "fs/promises";
+import { access, readFile, rm, writeFile } from "fs/promises";
+import { homedir } from "os";
 import { join } from "path";
+import { setTimeout as sleep } from "timers/promises";
 import { promisify } from "util";
 
 import { logger } from "@meetploy/logger";
 
 const execAsync = promisify(exec);
+
+const REPAIR_ATTEMPTS = 3;
+const REPAIR_RETRY_DELAY_MS = 2000;
+
+/**
+ * Serializes all asdf operations (install, uninstall, health check, repair)
+ * across the concurrent builds running in this process. asdf mutates shared
+ * state under $ASDF_DATA_DIR — without this lock, one build's health check can
+ * observe another build's half-extracted install and "repair" it with an
+ * uninstall, corrupting a version that was healthy or actively installing.
+ * That race is self-perpetuating on busy hosts, which is why unlocked repair
+ * kept failing repeatedly.
+ */
+let asdfLock: Promise<unknown> = Promise.resolve();
+
+function withAsdfLock<T>(task: () => Promise<T>): Promise<T> {
+	const run = asdfLock.then(task, task);
+	asdfLock = run.then(
+		() => undefined,
+		() => undefined,
+	);
+	return run;
+}
 
 const DEFAULT_VERSIONS: Record<string, string> = {
 	pnpm: "10.14.0",
@@ -16,7 +41,7 @@ const DEFAULT_VERSIONS: Record<string, string> = {
 const SUPPORTED_PACKAGE_MANAGERS = ["pnpm", "npm", "yarn"] as const;
 type SupportedPackageManager = (typeof SUPPORTED_PACKAGE_MANAGERS)[number];
 
-interface ParsedPackageManager {
+export interface ParsedPackageManager {
 	name: SupportedPackageManager;
 	version: string;
 }
@@ -142,6 +167,123 @@ async function execIgnoringErrors(command: string): Promise<void> {
 	}
 }
 
+interface CapturedExecResult {
+	ok: boolean;
+	output: string;
+}
+
+/**
+ * Runs a command and captures its combined output whether it succeeds or
+ * fails. Used for the targeted repair install so the real asdf failure
+ * (version not found, network error, rate limit, missing plugin) can be
+ * surfaced instead of being swallowed and misreported as a corrupted binary.
+ */
+async function execCapturingOutput(
+	command: string,
+): Promise<CapturedExecResult> {
+	try {
+		const { stdout, stderr } = await execAsync(command);
+		return { ok: true, output: `${stdout}\n${stderr}`.trim() };
+	} catch (error) {
+		const execError = error as Error & { stdout?: string; stderr?: string };
+		const output =
+			`${execError.stdout ?? ""}\n${execError.stderr ?? ""}`.trim();
+		return { ok: false, output: output || toErrorMessage(error) };
+	}
+}
+
+const VERSION_UNAVAILABLE_PATTERNS = [
+	/no such version/i,
+	/version .* not found/i,
+	/not found in the repository/i,
+	/unknown version/i,
+	/doesn'?t exist/i,
+	/does not exist/i,
+	/404/,
+];
+
+function versionLooksUnavailable(installOutput: string): boolean {
+	return VERSION_UNAVAILABLE_PATTERNS.some((pattern) =>
+		pattern.test(installOutput),
+	);
+}
+
+/**
+ * Builds the terminal error for a package manager that stayed broken after
+ * all repair attempts. Only claims the version is invalid/unpublished when
+ * the asdf install output actually says so; otherwise the failure is most
+ * likely transient (network, registry, rate limit) and the message says that
+ * instead — the old message blamed valid, published versions.
+ */
+export function buildRepairFailureMessage(
+	pm: ParsedPackageManager,
+	lastFailure: string,
+): string {
+	const detail = lastFailure
+		? `\n\nLast error:\n${lastFailure.slice(-600)}`
+		: "";
+
+	if (versionLooksUnavailable(lastFailure)) {
+		return (
+			`The pinned package manager ${pm.name}@${pm.version} could not be ` +
+			`installed on the build host: asdf does not know this version, so it ` +
+			`is likely invalid or unpublished. Pin a valid ${pm.name} version in ` +
+			`your package.json "packageManager" field or .tool-versions.${detail}`
+		);
+	}
+
+	return (
+		`The pinned package manager ${pm.name}@${pm.version} failed its ` +
+		`"${pm.name} --version" health check and could not be repaired after ` +
+		`${String(REPAIR_ATTEMPTS)} clean reinstall attempts. This is usually a ` +
+		`transient download or registry problem on the build host — retry the ` +
+		`deployment. If it keeps failing, pin a different ${pm.name} version in ` +
+		`your package.json "packageManager" field or .tool-versions.${detail}`
+	);
+}
+
+/**
+ * Resolves asdf's data directory the same way the asdf CLI does: an explicit
+ * ASDF_DATA_DIR wins, then a legacy ASDF_DIR, then the default ~/.asdf.
+ */
+function resolveAsdfDataDir(): string {
+	return (
+		process.env.ASDF_DATA_DIR ||
+		process.env.ASDF_DIR ||
+		join(homedir(), ".asdf")
+	);
+}
+
+/**
+ * Removes asdf's cached download for a pinned version.
+ *
+ * `asdf uninstall` only deletes the *install* directory; the interrupted,
+ * truncated tarball lives on under `$ASDF_DATA_DIR/downloads/<plugin>/<version>`
+ * and gets re-extracted verbatim by the next `asdf install`. That's why a plain
+ * uninstall+reinstall can't self-heal a corrupted binary. Deleting the download
+ * cache forces asdf to fetch a fresh copy, which is the automated equivalent of
+ * the manual "clear the asdf cache" step the failure message used to require.
+ */
+async function clearAsdfDownloadCache(pm: ParsedPackageManager): Promise<void> {
+	const downloadPath = join(
+		resolveAsdfDataDir(),
+		"downloads",
+		pm.name,
+		pm.version,
+	);
+	try {
+		await rm(downloadPath, { recursive: true, force: true });
+		logger.info("Cleared asdf download cache before reinstall", {
+			path: downloadPath,
+		});
+	} catch (error) {
+		logger.warn("Failed to clear asdf download cache; continuing", {
+			path: downloadPath,
+			error: toErrorMessage(error),
+		});
+	}
+}
+
 /**
  * Verifies the pinned package manager can actually execute by running
  * `<name> --version` from the project directory (which resolves through the
@@ -173,53 +315,94 @@ async function packageManagerRuns(
  * binary, every subsequent build silently reuses the corrupted install and
  * crashes deep inside `<pm> install` with an opaque
  * "SyntaxError: Invalid or unexpected token". To prevent that, we health-check
- * the binary and, on failure, force a clean reinstall of the pinned version.
- * If it is still broken, we throw a clear error so the deployment fails with an
+ * the binary and, on failure, force a clean reinstall of the pinned version,
+ * retrying a few times because failed downloads are usually transient. If it
+ * is still broken, we throw a clear error so the deployment fails with an
  * actionable message rather than a raw V8 stack trace.
+ *
+ * Everything runs under the process-wide asdf lock so concurrent builds never
+ * install, health-check, or uninstall shared versions at the same time.
  */
 async function ensurePackageManagerHealthy(
 	projectDir: string,
 	pm: ParsedPackageManager | null,
 ): Promise<void> {
-	await runAsdfInstall(projectDir);
+	await withAsdfLock(async () => {
+		await runAsdfInstall(projectDir);
 
-	// Without a concrete pinned version we can't target a reinstall; the
-	// best-effort asdf install above is all we can safely do.
-	if (!pm) {
-		return;
-	}
+		// Without a concrete pinned version we can't target a reinstall; the
+		// best-effort asdf install above is all we can safely do.
+		if (!pm) {
+			return;
+		}
 
-	if (await packageManagerRuns(projectDir, pm.name)) {
-		return;
-	}
+		if (await packageManagerRuns(projectDir, pm.name)) {
+			return;
+		}
 
-	logger.warn(
-		"Pinned package manager failed its health check; attempting clean reinstall",
-		{ name: pm.name, version: pm.version },
-	);
+		let lastFailure = "";
 
-	// asdf install skips versions whose directory already exists, so a poisoned
-	// install persists until explicitly uninstalled.
-	await execIgnoringErrors(`asdf uninstall ${pm.name} ${pm.version}`);
-	await runAsdfInstall(projectDir);
-	await execIgnoringErrors(`asdf reshim ${pm.name} ${pm.version}`);
+		for (let attempt = 1; attempt <= REPAIR_ATTEMPTS; attempt++) {
+			logger.warn(
+				"Pinned package manager failed its health check; attempting clean reinstall",
+				{
+					name: pm.name,
+					version: pm.version,
+					attempt,
+					maxAttempts: REPAIR_ATTEMPTS,
+				},
+			);
 
-	if (await packageManagerRuns(projectDir, pm.name)) {
-		logger.info("Package manager binary healthy after reinstall", {
-			name: pm.name,
-			version: pm.version,
-		});
-		return;
-	}
+			// asdf install skips versions whose directory already exists, so a
+			// poisoned install persists until explicitly uninstalled. Clearing the
+			// download cache as well guarantees the reinstall re-downloads instead
+			// of re-extracting the same truncated tarball.
+			await execIgnoringErrors(`asdf uninstall ${pm.name} ${pm.version}`);
+			await clearAsdfDownloadCache(pm);
 
-	throw new Error(
-		`The pinned package manager ${pm.name}@${pm.version} is corrupted on the ` +
-			`build host and could not be repaired automatically: it failed the ` +
-			`"${pm.name} --version" health check even after a clean asdf reinstall. ` +
-			`This usually means an earlier asdf install was interrupted, leaving a ` +
-			`truncated binary in the cache. Clear the asdf cache for ${pm.name} ` +
-			`${pm.version} on the builder, or pin a different ${pm.name} version.`,
-	);
+			// Targeted install with captured output: unlike the blanket
+			// `asdf install`, this tells us exactly why the pinned version failed
+			// (version not found vs. network error) instead of swallowing it.
+			const install = await execCapturingOutput(
+				`asdf install ${pm.name} ${pm.version}`,
+			);
+
+			if (!install.ok) {
+				lastFailure = install.output;
+				logger.warn("asdf install failed during repair attempt", {
+					name: pm.name,
+					version: pm.version,
+					attempt,
+					output: install.output,
+				});
+
+				// A version asdf doesn't know won't appear on retry — fail fast
+				// with the pin-a-different-version message.
+				if (versionLooksUnavailable(install.output)) {
+					break;
+				}
+			} else {
+				await execIgnoringErrors(`asdf reshim ${pm.name} ${pm.version}`);
+
+				if (await packageManagerRuns(projectDir, pm.name)) {
+					logger.info("Package manager binary healthy after reinstall", {
+						name: pm.name,
+						version: pm.version,
+						attempt,
+					});
+					return;
+				}
+
+				lastFailure = `"${pm.name} --version" still fails after a successful reinstall of ${pm.name}@${pm.version}`;
+			}
+
+			if (attempt < REPAIR_ATTEMPTS) {
+				await sleep(attempt * REPAIR_RETRY_DELAY_MS);
+			}
+		}
+
+		throw new Error(buildRepairFailureMessage(pm, lastFailure));
+	});
 }
 
 /**
