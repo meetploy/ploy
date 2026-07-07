@@ -183,19 +183,21 @@ export async function startRequestLogQueueProcessor(): Promise<void> {
 	// Initialize the consumer group
 	await initRequestLogStreamConsumerGroup();
 
-	// Process any pending messages from previous runs on startup
-	try {
-		const recovered = await processPendingMessages();
-		if (recovered > 0) {
-			logger.info("Recovered pending request log messages on startup", {
-				count: recovered,
+	// Recover pending messages from previous runs in the background so a slow
+	// database cannot block startup and delay pod readiness during deploys.
+	void processPendingMessages()
+		.then((recovered) => {
+			if (recovered > 0) {
+				logger.info("Recovered pending request log messages on startup", {
+					count: recovered,
+				});
+			}
+		})
+		.catch((error: unknown) => {
+			logger.error("Error recovering pending request log messages on startup", {
+				err: error,
 			});
-		}
-	} catch (error) {
-		logger.error("Error recovering pending request log messages on startup", {
-			err: error,
 		});
-	}
 
 	// Start main processing loop
 	processorIntervalId = setInterval(() => {

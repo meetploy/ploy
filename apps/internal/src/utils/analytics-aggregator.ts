@@ -346,21 +346,23 @@ export async function startAnalyticsAggregator(): Promise<void> {
 
 	logger.info("Starting analytics aggregator...");
 
-	// Run aggregation for the current hour immediately on startup
-	const now = new Date();
-	const currentHourStart = new Date(now);
-	currentHourStart.setMinutes(0, 0, 0);
-
-	try {
-		isAggregating = true;
-		await aggregateHourlyData(currentHourStart);
-	} catch (error) {
-		logger.error("Error in initial analytics aggregation", {
-			error: error instanceof Error ? error : new Error(String(error)),
-		});
-	} finally {
-		isAggregating = false;
-	}
+	// Run the initial aggregation for the current hour in the background so a
+	// slow database cannot block startup and delay pod readiness during deploys.
+	// isAggregating is set synchronously so the first scheduled run cannot overlap.
+	isAggregating = true;
+	void (async () => {
+		try {
+			const currentHourStart = new Date();
+			currentHourStart.setMinutes(0, 0, 0);
+			await aggregateHourlyData(currentHourStart);
+		} catch (error) {
+			logger.error("Error in initial analytics aggregation", {
+				error: error instanceof Error ? error : new Error(String(error)),
+			});
+		} finally {
+			isAggregating = false;
+		}
+	})();
 
 	// Schedule per-minute aggregation
 	scheduleNextAggregation();
