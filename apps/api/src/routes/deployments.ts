@@ -410,6 +410,7 @@ deployments.openapi(getDeploymentRoute, async (c) => {
 			branch: deployment.branch,
 			status: DeploymentStatus.SUCCESS,
 		},
+		columns: { id: true },
 		orderBy: (deployment, { desc }) => [desc(deployment.createdAt)],
 	});
 
@@ -749,6 +750,7 @@ deployments.openapi(retryDeploymentRoute, async (c) => {
 	// Get the original deployment
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
+		columns: { buildLogs: false },
 		with: {
 			project: {
 				with: {
@@ -809,6 +811,7 @@ deployments.openapi(rollbackDeploymentRoute, async (c) => {
 	// Get the deployment to rollback to
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
+		columns: { buildLogs: false },
 		with: {
 			project: {
 				with: {
@@ -877,6 +880,7 @@ deployments.openapi(cancelDeploymentRoute, async (c) => {
 	// Get the deployment to cancel
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
+		columns: { buildLogs: false },
 		with: {
 			project: {
 				with: {
@@ -954,6 +958,7 @@ deployments.openapi(getDeploymentLogsRoute, async (c) => {
 	// Get deployment and verify access
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
+		columns: { buildLogs: false },
 		with: {
 			project: {
 				with: {
@@ -1014,6 +1019,7 @@ deployments.openapi(getLiveLogsRoute, async (c) => {
 	// Get deployment and verify access
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
+		columns: { buildLogs: false },
 		with: {
 			project: {
 				with: {
@@ -1084,6 +1090,7 @@ deployments.openapi(getRequestLogsRoute, async (c) => {
 	// Get deployment and verify access
 	const [deployment] = await db.query.deployment.findMany({
 		where: { id: { eq: deploymentId } },
+		columns: { buildLogs: false },
 		with: {
 			project: {
 				with: {

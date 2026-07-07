@@ -260,6 +260,7 @@ async function performDeployment(
 				eq: deploymentId,
 			},
 		},
+		columns: { buildLogs: false },
 	});
 
 	if (!deployment) {
@@ -1651,6 +1652,7 @@ export async function processDeploymentJob(job: DeploymentJob): Promise<void> {
 		// Get deployment and project info
 		const [deployment] = await db.query.deployment.findMany({
 			where: { id: { eq: deploymentId } },
+			columns: { buildLogs: false },
 			with: {
 				project: {
 					with: {
@@ -2218,6 +2220,7 @@ export async function processPendingDeployments(
 			},
 			orderBy: (deployment, { asc }) => [asc(deployment.createdAt)],
 			limit: availableSlots,
+			columns: { buildLogs: false },
 			with: {
 				project: {
 					with: {
