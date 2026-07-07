@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { dbCommand, parseDbArgs } from "./db.js";
+import { createDbCommand } from "./db.js";
 
 // Mock the api-client module
 const mockClient = {
@@ -21,12 +21,17 @@ vi.mock("@/lib/api-client.js", () => ({
 	},
 }));
 
+function runDb(args: string[]): Promise<unknown> {
+	return createDbCommand().parseAsync(args, { from: "user" });
+}
+
 describe("db command", () => {
 	let consoleOutput: string[];
 	let consoleErrorOutput: string[];
 	const originalLog = console.log;
 	const originalError = console.error;
 	const originalExit = process.exit.bind(process);
+	const originalStderrWrite = process.stderr.write.bind(process.stderr);
 
 	beforeEach(() => {
 		consoleOutput = [];
@@ -37,6 +42,10 @@ describe("db command", () => {
 		console.error = (...args: unknown[]) => {
 			consoleErrorOutput.push(args.map(String).join(" "));
 		};
+		process.stderr.write = ((str: string) => {
+			consoleErrorOutput.push(String(str));
+			return true;
+		}) as typeof process.stderr.write;
 		process.exit = vi.fn((code?: number) => {
 			throw new Error(`process.exit(${String(code)})`);
 		}) as never;
@@ -46,71 +55,11 @@ describe("db command", () => {
 	afterEach(() => {
 		console.log = originalLog;
 		console.error = originalError;
+		process.stderr.write = originalStderrWrite;
 		process.exit = originalExit;
 	});
 
-	describe("parseDbArgs", () => {
-		it("parses tables action with database name and org", () => {
-			const options = parseDbArgs(["tables", "my-database", "--org", "org123"]);
-			expect(options).toMatchInlineSnapshot(`
-				{
-				  "action": "tables",
-				  "databaseName": "my-database",
-				  "orgId": "org123",
-				}
-			`);
-		});
-
-		it("parses tables action with schema flag", () => {
-			const options = parseDbArgs([
-				"tables",
-				"my-database",
-				"--org",
-				"org123",
-				"--schema",
-			]);
-			expect(options).toMatchInlineSnapshot(`
-				{
-				  "action": "tables",
-				  "databaseName": "my-database",
-				  "orgId": "org123",
-				  "showSchema": true,
-				}
-			`);
-		});
-
-		it("parses analytics action with period", () => {
-			const options = parseDbArgs([
-				"analytics",
-				"my-database",
-				"--org",
-				"org123",
-				"--period",
-				"7d",
-			]);
-			expect(options).toMatchInlineSnapshot(`
-				{
-				  "action": "analytics",
-				  "databaseName": "my-database",
-				  "orgId": "org123",
-				  "period": "7d",
-				}
-			`);
-		});
-
-		it("parses list action with org", () => {
-			const options = parseDbArgs(["list", "--org", "org123", "--limit", "5"]);
-			expect(options).toMatchInlineSnapshot(`
-				{
-				  "action": "list",
-				  "limit": 5,
-				  "orgId": "org123",
-				}
-			`);
-		});
-	});
-
-	describe("dbCommand - tables", () => {
+	describe("db tables", () => {
 		it("lists database tables", async () => {
 			mockClient.GET.mockResolvedValueOnce({
 				data: {
@@ -120,11 +69,7 @@ describe("db command", () => {
 				response: { status: 200 },
 			});
 
-			await dbCommand({
-				action: "tables",
-				databaseName: "my-database",
-				orgId: "org123",
-			});
+			await runDb(["tables", "my-database", "--org", "org123"]);
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
 				"Fetching tables for database: my-database...
@@ -180,12 +125,7 @@ describe("db command", () => {
 				response: { status: 200 },
 			});
 
-			await dbCommand({
-				action: "tables",
-				databaseName: "my-database",
-				orgId: "org123",
-				showSchema: true,
-			});
+			await runDb(["tables", "my-database", "--org", "org123", "--schema"]);
 
 			// Note: Output has trailing spaces from padEnd() calls
 			expect(consoleOutput).toMatchInlineSnapshot(`
@@ -215,11 +155,7 @@ describe("db command", () => {
 				response: { status: 200 },
 			});
 
-			await dbCommand({
-				action: "tables",
-				databaseName: "my-database",
-				orgId: "org123",
-			});
+			await runDb(["tables", "my-database", "--org", "org123"]);
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
 				"Fetching tables for database: my-database...
@@ -229,27 +165,23 @@ describe("db command", () => {
 		});
 
 		it("requires database name", async () => {
-			await expect(
-				dbCommand({ action: "tables", orgId: "org123" }),
-			).rejects.toThrow("process.exit(1)");
+			await expect(runDb(["tables", "--org", "org123"])).rejects.toThrow(
+				"process.exit(1)",
+			);
 
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: Database name/ID is required
-
-				Usage: ploy api db tables <database>"
-			`);
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"missing required argument 'database'",
+			);
 		});
 
 		it("requires org ID", async () => {
-			await expect(
-				dbCommand({ action: "tables", databaseName: "my-database" }),
-			).rejects.toThrow("process.exit(1)");
+			await expect(runDb(["tables", "my-database"])).rejects.toThrow(
+				"process.exit(1)",
+			);
 
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: --org is required for database operations
-
-				Usage: ploy api db tables <database> --org <org-id>"
-			`);
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"required option '--org <id>' not specified",
+			);
 		});
 
 		it("handles database not found", async () => {
@@ -260,11 +192,7 @@ describe("db command", () => {
 			});
 
 			await expect(
-				dbCommand({
-					action: "tables",
-					databaseName: "invalid-db",
-					orgId: "org123",
-				}),
+				runDb(["tables", "invalid-db", "--org", "org123"]),
 			).rejects.toThrow("process.exit(1)");
 
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
@@ -274,7 +202,7 @@ describe("db command", () => {
 		});
 	});
 
-	describe("dbCommand - analytics", () => {
+	describe("db analytics", () => {
 		it("displays database analytics", async () => {
 			mockClient.GET.mockResolvedValueOnce({
 				data: {
@@ -314,11 +242,7 @@ describe("db command", () => {
 				response: { status: 200 },
 			});
 
-			await dbCommand({
-				action: "analytics",
-				databaseName: "my-database",
-				orgId: "org123",
-			});
+			await runDb(["analytics", "my-database", "--org", "org123"]);
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
 				"Fetching analytics for database: my-database (24h)...
@@ -369,12 +293,14 @@ describe("db command", () => {
 				response: { status: 200 },
 			});
 
-			await dbCommand({
-				action: "analytics",
-				databaseName: "my-database",
-				orgId: "org123",
-				period: "24h",
-			});
+			await runDb([
+				"analytics",
+				"my-database",
+				"--org",
+				"org123",
+				"--period",
+				"24h",
+			]);
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
 				"Fetching analytics for database: my-database (24h)...
@@ -391,32 +317,35 @@ describe("db command", () => {
 			`);
 		});
 
-		it("requires database name", async () => {
+		it("rejects an invalid --period", async () => {
 			await expect(
-				dbCommand({ action: "analytics", orgId: "org123" }),
+				runDb([
+					"analytics",
+					"my-database",
+					"--org",
+					"org123",
+					"--period",
+					"1y",
+				]),
 			).rejects.toThrow("process.exit(1)");
 
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: Database name/ID is required
-
-				Usage: ploy api db analytics <database>"
-			`);
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"option '--period <period>' argument '1y' is invalid",
+			);
 		});
 
 		it("requires org ID", async () => {
-			await expect(
-				dbCommand({ action: "analytics", databaseName: "my-database" }),
-			).rejects.toThrow("process.exit(1)");
+			await expect(runDb(["analytics", "my-database"])).rejects.toThrow(
+				"process.exit(1)",
+			);
 
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: --org is required for database operations
-
-				Usage: ploy api db analytics <database> --org <org-id>"
-			`);
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"required option '--org <id>' not specified",
+			);
 		});
 	});
 
-	describe("dbCommand - list", () => {
+	describe("db list", () => {
 		it("lists databases for an organization", async () => {
 			mockClient.GET.mockResolvedValueOnce({
 				data: {
@@ -441,7 +370,7 @@ describe("db command", () => {
 				response: { status: 200 },
 			});
 
-			await dbCommand({ action: "list", orgId: "org123" });
+			await runDb(["list", "--org", "org123"]);
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(`
 				"
@@ -463,7 +392,7 @@ describe("db command", () => {
 				response: { status: 200 },
 			});
 
-			await dbCommand({ action: "list", orgId: "org123" });
+			await runDb(["list", "--org", "org123"]);
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(
 				`"No databases found."`,
@@ -471,31 +400,21 @@ describe("db command", () => {
 		});
 
 		it("requires org ID", async () => {
-			await expect(dbCommand({ action: "list" })).rejects.toThrow(
-				"process.exit(1)",
+			await expect(runDb(["list"])).rejects.toThrow("process.exit(1)");
+
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"required option '--org <id>' not specified",
 			);
-
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: --org is required for listing databases
-
-				Usage: ploy api db list --org <org-id>"
-			`);
 		});
 	});
 
-	describe("dbCommand - unknown action", () => {
+	describe("unknown action", () => {
 		it("shows error for unknown action", async () => {
-			await expect(dbCommand({ action: "unknown" })).rejects.toThrow(
-				"process.exit(1)",
+			await expect(runDb(["unknown"])).rejects.toThrow("process.exit(1)");
+
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"unknown command 'unknown'",
 			);
-
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Unknown action: unknown
-
-				Available actions: tables, analytics, list
-
-				Run 'ploy api db --help' for more information"
-			`);
 		});
 	});
 });

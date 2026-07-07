@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { parseProjectArgs, projectCommand } from "./project.js";
+import { createProjectCommand } from "./project.js";
 
 const mockClient = {
 	GET: vi.fn(),
@@ -22,12 +22,17 @@ vi.mock("@/lib/api-client.js", () => ({
 	},
 }));
 
+function runProject(args: string[]): Promise<unknown> {
+	return createProjectCommand().parseAsync(args, { from: "user" });
+}
+
 describe("project command", () => {
 	let consoleOutput: string[];
 	let consoleErrorOutput: string[];
 	const originalLog = console.log;
 	const originalError = console.error;
 	const originalExit = process.exit.bind(process);
+	const originalStderrWrite = process.stderr.write.bind(process.stderr);
 
 	beforeEach(() => {
 		consoleOutput = [];
@@ -38,6 +43,10 @@ describe("project command", () => {
 		console.error = (...args: unknown[]) => {
 			consoleErrorOutput.push(args.map(String).join(" "));
 		};
+		process.stderr.write = ((str: string) => {
+			consoleErrorOutput.push(String(str));
+			return true;
+		}) as typeof process.stderr.write;
 		process.exit = vi.fn((code?: number) => {
 			throw new Error(`process.exit(${String(code)})`);
 		}) as never;
@@ -47,53 +56,11 @@ describe("project command", () => {
 	afterEach(() => {
 		console.log = originalLog;
 		console.error = originalError;
+		process.stderr.write = originalStderrWrite;
 		process.exit = originalExit;
 	});
 
-	describe("parseProjectArgs", () => {
-		it("parses list action", () => {
-			expect(parseProjectArgs(["list"])).toMatchInlineSnapshot(`
-				{
-				  "action": "list",
-				}
-			`);
-		});
-
-		it("parses list with --org and --json", () => {
-			expect(parseProjectArgs(["list", "--org", "org123", "--json"]))
-				.toMatchInlineSnapshot(`
-				{
-				  "action": "list",
-				  "json": true,
-				  "org": "org123",
-				}
-			`);
-		});
-
-		it("parses env set with --plaintext", () => {
-			expect(
-				parseProjectArgs([
-					"env",
-					"set",
-					"proj1",
-					"API_URL",
-					"https://x",
-					"--plaintext",
-				]),
-			).toMatchInlineSnapshot(`
-				{
-				  "action": "env",
-				  "envAction": "set",
-				  "key": "API_URL",
-				  "plaintext": true,
-				  "projectId": "proj1",
-				  "value": "https://x",
-				}
-			`);
-		});
-	});
-
-	describe("projectCommand - list", () => {
+	describe("project list", () => {
 		it("lists projects across all organizations", async () => {
 			mockClient.GET.mockResolvedValueOnce({
 				data: { organizations: [{ id: "org1", name: "Acme" }] },
@@ -118,7 +85,7 @@ describe("project command", () => {
 				response: { status: 200 },
 			});
 
-			await projectCommand({ action: "list" });
+			await runProject(["list"]);
 
 			const output = consoleOutput.join("\n");
 			expect(output).toContain("Projects");
@@ -143,7 +110,7 @@ describe("project command", () => {
 				response: { status: 200 },
 			});
 
-			await projectCommand({ action: "list", org: "org1", json: true });
+			await runProject(["list", "--org", "org1", "--json"]);
 
 			const parsed = JSON.parse(consoleOutput.join("\n"));
 			expect(parsed).toHaveLength(1);
@@ -153,6 +120,21 @@ describe("project command", () => {
 			expect(mockClient.GET).toHaveBeenCalledTimes(1);
 		});
 
+		it("supports --organization as an alias for --org", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: { projects: [], total: 0, limit: 0, offset: 0 },
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runProject(["list", "--organization", "org1"]);
+
+			expect(mockClient.GET).toHaveBeenCalledTimes(1);
+			expect(mockClient.GET).toHaveBeenCalledWith("/orgs/{id}/projects", {
+				params: { path: { id: "org1" }, query: {} },
+			});
+		});
+
 		it("hints to run org list when the org is not found", async () => {
 			mockClient.GET.mockResolvedValueOnce({
 				data: undefined,
@@ -160,15 +142,54 @@ describe("project command", () => {
 				response: { status: 404 },
 			});
 
-			await expect(
-				projectCommand({ action: "list", org: "bad" }),
-			).rejects.toThrow("process.exit(1)");
+			await expect(runProject(["list", "--org", "bad"])).rejects.toThrow(
+				"process.exit(1)",
+			);
 			expect(consoleErrorOutput.join("\n")).toContain("ploy api org list");
 		});
 	});
 
-	describe("projectCommand - env list", () => {
-		it("outputs JSON when --json is set", async () => {
+	describe("project deploy", () => {
+		it("deploys a project from a ref", async () => {
+			mockClient.POST.mockResolvedValueOnce({
+				data: {
+					deployment: {
+						id: "deploy123",
+						branch: "main",
+						commitSha: "abc12345678",
+						commitMessage: "feat: launch",
+						status: "pending",
+						url: "https://web.ploy.app",
+					},
+					resolvedFrom: { inputRef: "main", refType: "branch" },
+					isNewDeployment: true,
+				},
+				error: undefined,
+				response: { status: 201 },
+			});
+
+			await runProject(["deploy", "proj1", "main"]);
+
+			expect(mockClient.POST).toHaveBeenCalledWith("/projects/{id}/deploy", {
+				params: { path: { id: "proj1" } },
+				body: { ref: "main" },
+			});
+			expect(consoleOutput.join("\n")).toContain("Deployment started");
+			expect(consoleOutput.join("\n")).toContain("deploy123");
+		});
+
+		it("requires a ref", async () => {
+			await expect(runProject(["deploy", "proj1"])).rejects.toThrow(
+				"process.exit(1)",
+			);
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"missing required argument 'ref'",
+			);
+		});
+	});
+
+	describe("project env", () => {
+		it("outputs JSON when --json is set on env list", async () => {
 			const variables = [
 				{ id: "v1", key: "API_URL", kind: "plaintext", value: "x" },
 			];
@@ -178,14 +199,91 @@ describe("project command", () => {
 				response: { status: 200 },
 			});
 
-			await projectCommand({
-				action: "env",
-				envAction: "list",
-				projectId: "proj1",
-				json: true,
-			});
+			await runProject(["env", "list", "proj1", "--json"]);
 
 			expect(JSON.parse(consoleOutput.join("\n"))).toEqual(variables);
+		});
+
+		it("creates a new plaintext variable with env set --plaintext", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: { variables: [] },
+				error: undefined,
+				response: { status: 200 },
+			});
+			mockClient.POST.mockResolvedValueOnce({
+				data: { id: "v1", key: "API_URL", kind: "plaintext" },
+				error: undefined,
+				response: { status: 201 },
+			});
+
+			await runProject([
+				"env",
+				"set",
+				"proj1",
+				"API_URL",
+				"https://x",
+				"--plaintext",
+			]);
+
+			expect(mockClient.POST).toHaveBeenCalledWith(
+				"/environment-variables/{projectId}",
+				{
+					params: { path: { projectId: "proj1" } },
+					body: { key: "API_URL", value: "https://x", kind: "plaintext" },
+				},
+			);
+			expect(consoleOutput.join("\n")).toBe("Created API_URL (plaintext).");
+		});
+
+		it("updates an existing variable with env set", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					variables: [{ id: "v1", key: "API_KEY", kind: "secret" }],
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+			mockClient.PATCH.mockResolvedValueOnce({
+				data: { id: "v1", key: "API_KEY", kind: "secret" },
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runProject(["env", "set", "proj1", "API_KEY", "sk-123"]);
+
+			expect(mockClient.PATCH).toHaveBeenCalledWith(
+				"/environment-variables/{projectId}/{variableId}",
+				{
+					params: { path: { projectId: "proj1", variableId: "v1" } },
+					body: { value: "sk-123", kind: "secret" },
+				},
+			);
+			expect(consoleOutput.join("\n")).toBe("Updated API_KEY (secret).");
+		});
+
+		it("removes a variable with env rm", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: {
+					variables: [{ id: "v1", key: "API_KEY", kind: "secret" }],
+				},
+				error: undefined,
+				response: { status: 200 },
+			});
+			mockClient.DELETE.mockResolvedValueOnce({
+				data: { success: true },
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runProject(["env", "rm", "proj1", "API_KEY"]);
+
+			expect(mockClient.DELETE).toHaveBeenCalledWith(
+				"/environment-variables/{projectId}/{variableId}",
+				{
+					params: { path: { projectId: "proj1", variableId: "v1" } },
+				},
+			);
+			expect(consoleOutput.join("\n")).toBe("Deleted API_KEY.");
 		});
 
 		it("hints to run project list on a 404", async () => {
@@ -195,13 +293,9 @@ describe("project command", () => {
 				response: { status: 404 },
 			});
 
-			await expect(
-				projectCommand({
-					action: "env",
-					envAction: "list",
-					projectId: "bad",
-				}),
-			).rejects.toThrow("process.exit(1)");
+			await expect(runProject(["env", "list", "bad"])).rejects.toThrow(
+				"process.exit(1)",
+			);
 			expect(consoleErrorOutput.join("\n")).toContain("ploy api project list");
 		});
 	});

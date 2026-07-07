@@ -1,17 +1,12 @@
 /**
  * Project subcommand for API
- *
- * Actions:
- *   list                              List projects (with their IDs)
- *   logs <projectId>                  View recent logs (handled by 'ploy api logs')
- *   env list <projectId>              List environment variables
- *   env get <projectId> <key>         Show a single environment variable
- *   env set <projectId> <key> <value> Create or update an environment variable
- *   env rm <projectId> <key>          Delete an environment variable
  */
+
+import { Command, Option } from "commander";
 
 import { ApiClientError, getApiClient } from "@/lib/api-client.js";
 
+import { createLogsCommand } from "./logs.js";
 import { fetchOrganizations } from "./org.js";
 
 import type { paths } from "@/lib/api/v1.js";
@@ -32,152 +27,109 @@ type DeleteEnvResponse =
 type DeployResponse =
 	paths["/projects/{id}/deploy"]["post"]["responses"]["201"]["content"]["application/json"];
 
-export interface ProjectCommandOptions {
-	action?: string;
-	envAction?: string;
-	projectId?: string;
-	key?: string;
-	value?: string;
-	ref?: string;
-	plaintext?: boolean;
-	json?: boolean;
+export interface ProjectListOptions {
 	org?: string;
+	organization?: string;
 	search?: string;
+	json?: boolean;
 }
 
-export function printProjectHelp() {
-	console.log("Usage: ploy api project <action> [options]");
-	console.log("");
-	console.log("Manage projects via the Ploy API");
-	console.log("");
-	console.log("Actions:");
-	console.log(
-		"  list                               List projects (with their IDs)",
-	);
-	console.log(
-		"  deploy <projectId> <ref>           Deploy a project from a git ref",
-	);
-	console.log(
-		"  logs <projectId>                   View recent logs (see 'ploy api logs --help')",
-	);
-	console.log(
-		"  env list <projectId>               List environment variables",
-	);
-	console.log(
-		"  env get <projectId> <key>          Show a single environment variable",
-	);
-	console.log(
-		"  env set <projectId> <key> <value>  Create or update an environment variable",
-	);
-	console.log(
-		"  env rm <projectId> <key>           Delete an environment variable",
-	);
-	console.log("");
-	console.log("Options:");
-	console.log(
-		"  --org <id>    Limit 'list' to a single organization (default: all)",
-	);
-	console.log("  --search <q>  Filter 'list' by project name");
-	console.log(
-		"  --plaintext   Store the value as plaintext instead of a secret (env set)",
-	);
-	console.log("  --json        Output as JSON (useful for scripts and agents)");
-	console.log("  -h, --help    Show this help message");
-	console.log("");
-	console.log("Examples:");
-	console.log("  ploy api project list");
-	console.log("  ploy api project list --org org123 --json");
-	console.log("  ploy api project deploy proj123 main");
-	console.log("  ploy api project deploy proj123 v1.0.0");
-	console.log("  ploy api project deploy proj123 abc1234 --json");
-	console.log("  ploy api project logs proj123 --since 5m");
-	console.log("  ploy api project env list proj123");
-	console.log("  ploy api project env get proj123 API_URL");
-	console.log("  ploy api project env set proj123 API_KEY sk-123");
-	console.log(
-		"  ploy api project env set proj123 API_URL https://x --plaintext",
-	);
-	console.log("  ploy api project env rm proj123 API_KEY");
+export interface ProjectDeployOptions {
+	json?: boolean;
 }
 
-export function parseProjectArgs(args: string[]): ProjectCommandOptions {
-	const options: ProjectCommandOptions = {};
-
-	if (args.length === 0 || args[0] === "-h" || args[0] === "--help") {
-		printProjectHelp();
-		process.exit(0);
-	}
-
-	options.action = args[0];
-
-	// Collect positional args (everything that isn't a flag)
-	const positionals: string[] = [];
-	for (let i = 1; i < args.length; i++) {
-		const arg = args[i];
-		if (arg === "--plaintext") {
-			options.plaintext = true;
-		} else if (arg === "--json") {
-			options.json = true;
-		} else if (arg === "--org" || arg === "--organization") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error("Error: --org requires a value");
-				process.exit(1);
-			}
-			options.org = nextArg;
-			i++;
-		} else if (arg === "--search") {
-			const nextArg = args[i + 1];
-			if (!nextArg || nextArg.startsWith("-")) {
-				console.error("Error: --search requires a value");
-				process.exit(1);
-			}
-			options.search = nextArg;
-			i++;
-		} else if (arg === "-h" || arg === "--help") {
-			printProjectHelp();
-			process.exit(0);
-		} else {
-			positionals.push(arg);
-		}
-	}
-
-	if (options.action === "env") {
-		// env <sub-action> <projectId> [key] [value]
-		options.envAction = positionals[0];
-		options.projectId = positionals[1];
-		options.key = positionals[2];
-		options.value = positionals[3];
-	} else if (options.action === "deploy" || options.action === "redeploy") {
-		// deploy <projectId> <ref>
-		options.projectId = positionals[0];
-		options.ref = positionals[1];
-	}
-
-	return options;
+export interface EnvSetOptions {
+	plaintext?: boolean;
 }
 
-function requireProjectId(
-	projectId: string | undefined,
-	usage: string,
-): string {
-	if (!projectId) {
-		console.error("Error: Project ID is required");
-		console.error("");
-		console.error(usage);
-		process.exit(1);
-	}
-	return projectId;
-}
+export function createProjectCommand(): Command {
+	const project = new Command("project")
+		.alias("projects")
+		.description("Manage projects via the Ploy API");
 
-function requireKey(key: string | undefined, usage: string): string {
-	if (!key) {
-		console.error("Error: Variable key is required");
-		console.error("");
-		console.error(usage);
-		process.exit(1);
-	}
-	return key;
+	project
+		.command("list")
+		.alias("ls")
+		.description("List projects (with their IDs)")
+		.option("--org <id>", "Limit to a single organization (default: all)")
+		.addOption(new Option("--organization <id>").hideHelp())
+		.option("--search <q>", "Filter by project name")
+		.option("--json", "Output as JSON (useful for scripts and agents)")
+		.action(async (options: ProjectListOptions) => {
+			await listProjects({
+				...options,
+				org: options.org ?? options.organization,
+			});
+		});
+
+	project
+		.command("deploy <projectId> <ref>")
+		.alias("redeploy")
+		.description("Deploy a project from a git ref (branch, tag, or commit)")
+		.option("--json", "Output as JSON")
+		.addHelpText(
+			"after",
+			[
+				"",
+				"Examples:",
+				"  ploy api project deploy proj123 main",
+				"  ploy api project deploy proj123 v1.0.0",
+				"  ploy api project deploy proj123 abc1234 --json",
+			].join("\n"),
+		)
+		.action(
+			async (projectId: string, ref: string, options: ProjectDeployOptions) => {
+				await deployProject(projectId, ref, options);
+			},
+		);
+
+	project.addCommand(createLogsCommand());
+
+	const env = project
+		.command("env")
+		.description("Manage project environment variables");
+
+	env
+		.command("list <projectId>")
+		.alias("ls")
+		.description("List environment variables")
+		.option("--json", "Output as JSON")
+		.action(async (projectId: string, options: { json?: boolean }) => {
+			await listEnv(projectId, options);
+		});
+
+	env
+		.command("get <projectId> <key>")
+		.description("Show a single environment variable")
+		.action(async (projectId: string, key: string) => {
+			await getEnv(projectId, key);
+		});
+
+	env
+		.command("set <projectId> <key> <value>")
+		.alias("add")
+		.description("Create or update an environment variable")
+		.option("--plaintext", "Store the value as plaintext instead of a secret")
+		.action(
+			async (
+				projectId: string,
+				key: string,
+				value: string,
+				options: EnvSetOptions,
+			) => {
+				await setEnv(projectId, key, value, options);
+			},
+		);
+
+	env
+		.command("rm <projectId> <key>")
+		.aliases(["remove", "delete"])
+		.description("Delete an environment variable")
+		.action(async (projectId: string, key: string) => {
+			await removeEnv(projectId, key);
+		});
+
+	return project;
 }
 
 async function fetchProjectsForOrg(
@@ -210,7 +162,7 @@ async function fetchProjectsForOrg(
 	}));
 }
 
-async function listProjects(options: ProjectCommandOptions): Promise<void> {
+export async function listProjects(options: ProjectListOptions): Promise<void> {
 	try {
 		let projects: ProjectListItem[] = [];
 
@@ -279,12 +231,10 @@ async function listProjects(options: ProjectCommandOptions): Promise<void> {
 	}
 }
 
-async function listEnv(options: ProjectCommandOptions): Promise<void> {
-	const projectId = requireProjectId(
-		options.projectId,
-		"Usage: ploy api project env list <projectId>",
-	);
-
+export async function listEnv(
+	projectId: string,
+	options: { json?: boolean },
+): Promise<void> {
 	try {
 		const client = await getApiClient();
 		const { data, error, response } = (await client.GET(
@@ -346,16 +296,7 @@ async function listEnv(options: ProjectCommandOptions): Promise<void> {
 	}
 }
 
-async function getEnv(options: ProjectCommandOptions): Promise<void> {
-	const projectId = requireProjectId(
-		options.projectId,
-		"Usage: ploy api project env get <projectId> <key>",
-	);
-	const key = requireKey(
-		options.key,
-		"Usage: ploy api project env get <projectId> <key>",
-	);
-
+export async function getEnv(projectId: string, key: string): Promise<void> {
 	try {
 		const client = await getApiClient();
 		const { data, error, response } = (await client.GET(
@@ -404,22 +345,12 @@ async function getEnv(options: ProjectCommandOptions): Promise<void> {
 	}
 }
 
-async function setEnv(options: ProjectCommandOptions): Promise<void> {
-	const projectId = requireProjectId(
-		options.projectId,
-		"Usage: ploy api project env set <projectId> <key> <value>",
-	);
-	const key = requireKey(
-		options.key,
-		"Usage: ploy api project env set <projectId> <key> <value>",
-	);
-	if (options.value === undefined) {
-		console.error("Error: Variable value is required");
-		console.error("");
-		console.error("Usage: ploy api project env set <projectId> <key> <value>");
-		process.exit(1);
-	}
-	const value = options.value;
+export async function setEnv(
+	projectId: string,
+	key: string,
+	value: string,
+	options: EnvSetOptions,
+): Promise<void> {
 	const kind = options.plaintext ? "plaintext" : "secret";
 
 	try {
@@ -505,16 +436,7 @@ async function setEnv(options: ProjectCommandOptions): Promise<void> {
 	}
 }
 
-async function removeEnv(options: ProjectCommandOptions): Promise<void> {
-	const projectId = requireProjectId(
-		options.projectId,
-		"Usage: ploy api project env rm <projectId> <key>",
-	);
-	const key = requireKey(
-		options.key,
-		"Usage: ploy api project env rm <projectId> <key>",
-	);
-
+export async function removeEnv(projectId: string, key: string): Promise<void> {
 	try {
 		const client = await getApiClient();
 
@@ -577,20 +499,11 @@ async function removeEnv(options: ProjectCommandOptions): Promise<void> {
 	}
 }
 
-async function deployProject(options: ProjectCommandOptions): Promise<void> {
-	const usage = "Usage: ploy api project deploy <projectId> <ref>";
-	const projectId = requireProjectId(options.projectId, usage);
-	const ref = options.ref;
-	if (!ref) {
-		console.error("Error: A git reference is required");
-		console.error(
-			"Provide a branch name, tag name, or commit SHA to deploy from.",
-		);
-		console.error("");
-		console.error(usage);
-		process.exit(1);
-	}
-
+export async function deployProject(
+	projectId: string,
+	ref: string,
+	options: ProjectDeployOptions,
+): Promise<void> {
 	try {
 		const client = await getApiClient();
 		const { data, error, response } = (await client.POST(
@@ -660,78 +573,5 @@ async function deployProject(options: ProjectCommandOptions): Promise<void> {
 			throw error;
 		}
 		process.exit(1);
-	}
-}
-
-async function envCommand(options: ProjectCommandOptions): Promise<void> {
-	switch (options.envAction) {
-		case "list":
-		case "ls":
-			await listEnv(options);
-			break;
-
-		case "get":
-			await getEnv(options);
-			break;
-
-		case "set":
-		case "add":
-			await setEnv(options);
-			break;
-
-		case "rm":
-		case "remove":
-		case "delete":
-			await removeEnv(options);
-			break;
-
-		default:
-			console.error(`Unknown env action: ${options.envAction ?? ""}`);
-			console.error("");
-			console.error("Available env actions: list, get, set, rm");
-			console.error("");
-			console.error("Run 'ploy api project --help' for more information");
-			process.exit(1);
-	}
-}
-
-export async function projectCommand(
-	options: ProjectCommandOptions,
-): Promise<void> {
-	const { action } = options;
-
-	if (!action) {
-		printProjectHelp();
-		process.exit(1);
-	}
-
-	switch (action) {
-		case "list":
-		case "ls":
-			await listProjects(options);
-			break;
-
-		case "deploy":
-		case "redeploy":
-			await deployProject(options);
-			break;
-
-		case "env":
-			await envCommand(options);
-			break;
-
-		case "-h":
-		case "--help":
-			printProjectHelp();
-			process.exit(0);
-			break;
-
-		default:
-			console.error(`Unknown action: ${action}`);
-			console.error("");
-			console.error("Available actions: list, deploy, logs, env");
-			console.error("");
-			console.error("Run 'ploy api project --help' for more information");
-			process.exit(1);
 	}
 }

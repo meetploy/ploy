@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { logsCommand, parseLogsArgs } from "./logs.js";
+import { createLogsCommand } from "./logs.js";
 
 // Mock the api-client module
 const mockClient = {
@@ -20,12 +20,17 @@ vi.mock("@/lib/api-client.js", () => ({
 	},
 }));
 
+function runLogs(args: string[]): Promise<unknown> {
+	return createLogsCommand().parseAsync(args, { from: "user" });
+}
+
 describe("logs command", () => {
 	let consoleOutput: string[];
 	let consoleErrorOutput: string[];
 	const originalLog = console.log;
 	const originalError = console.error;
 	const originalExit = process.exit.bind(process);
+	const originalStderrWrite = process.stderr.write.bind(process.stderr);
 
 	beforeEach(() => {
 		consoleOutput = [];
@@ -36,6 +41,10 @@ describe("logs command", () => {
 		console.error = (...args: unknown[]) => {
 			consoleErrorOutput.push(args.map(String).join(" "));
 		};
+		process.stderr.write = ((str: string) => {
+			consoleErrorOutput.push(String(str));
+			return true;
+		}) as typeof process.stderr.write;
 		// Mock process.exit to throw instead of exiting
 		process.exit = vi.fn((code?: number) => {
 			throw new Error(`process.exit(${String(code)})`);
@@ -46,83 +55,41 @@ describe("logs command", () => {
 	afterEach(() => {
 		console.log = originalLog;
 		console.error = originalError;
+		process.stderr.write = originalStderrWrite;
 		process.exit = originalExit;
 	});
 
-	describe("parseLogsArgs", () => {
-		it("parses project ID with since and level", () => {
-			const options = parseLogsArgs([
-				"proj123",
-				"--since",
-				"5m",
-				"--level",
-				"error",
-			]);
-			expect(options).toMatchInlineSnapshot(`
-				{
-				  "level": "error",
-				  "projectId": "proj123",
-				  "since": "5m",
-				}
-			`);
-		});
-
-		it("parses type, deployment, trace, limit, and json flags", () => {
-			const options = parseLogsArgs([
-				"proj123",
-				"--type",
-				"request",
-				"--deployment",
-				"dep123",
-				"--trace",
-				"trace123",
-				"--limit",
-				"50",
-				"--json",
-			]);
-			expect(options).toMatchInlineSnapshot(`
-				{
-				  "deploymentId": "dep123",
-				  "json": true,
-				  "limit": 50,
-				  "projectId": "proj123",
-				  "traceId": "trace123",
-				  "type": "request",
-				}
-			`);
-		});
-
-		it("normalizes --type requests to request", () => {
-			const options = parseLogsArgs(["proj123", "--type", "requests"]);
-			expect(options.type).toBe("request");
-		});
-
-		it("rejects invalid --since values", () => {
-			expect(() => parseLogsArgs(["proj123", "--since", "10m"])).toThrow(
+	describe("argument validation", () => {
+		it("rejects invalid --since values", async () => {
+			await expect(runLogs(["proj123", "--since", "10m"])).rejects.toThrow(
 				"process.exit(1)",
 			);
 
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: Invalid --since value '10m'
-
-				Valid values: 30s, 1m, 2m, 5m, 30m, 1h, 4h, 12h, 24h, 7d, 30d"
-			`);
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"option '--since <range>' argument '10m' is invalid",
+			);
 		});
 
-		it("rejects invalid --type values", () => {
-			expect(() => parseLogsArgs(["proj123", "--type", "bogus"])).toThrow(
+		it("rejects invalid --type values", async () => {
+			await expect(runLogs(["proj123", "--type", "bogus"])).rejects.toThrow(
 				"process.exit(1)",
 			);
 
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: Invalid --type value 'bogus'
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"Valid values: live, request, build",
+			);
+		});
 
-				Valid values: live, request, build"
-			`);
+		it("requires a project ID", async () => {
+			await expect(runLogs([])).rejects.toThrow("process.exit(1)");
+
+			expect(consoleErrorOutput.join("\n")).toContain(
+				"missing required argument 'projectId'",
+			);
 		});
 	});
 
-	describe("logsCommand - live logs", () => {
+	describe("live logs", () => {
 		it("displays live logs", async () => {
 			const firstTimestamp = "2024-01-15T10:30:00Z";
 			const secondTimestamp = "2024-01-15T10:30:05Z";
@@ -155,14 +122,14 @@ describe("logs command", () => {
 				response: { status: 200 },
 			});
 
-			await logsCommand({ projectId: "proj123", since: "5m" });
+			await runLogs(["proj123", "--since", "5m", "--level", "error"]);
 
 			expect(mockClient.GET).toHaveBeenCalledWith("/projects/{id}/live-logs", {
 				params: {
 					path: { id: "proj123" },
 					query: {
 						timeRange: "5m",
-						level: undefined,
+						level: "error",
 						deploymentId: undefined,
 						traceId: undefined,
 						limit: undefined,
@@ -207,7 +174,7 @@ describe("logs command", () => {
 				response: { status: 200 },
 			});
 
-			await logsCommand({ projectId: "proj123", since: "5m" });
+			await runLogs(["proj123", "--since", "5m"]);
 
 			expect(consoleOutput.join("\n")).toBe(
 				`${new Date(timestamp).toLocaleTimeString()} LOG   GET /api/users 200 12ms`,
@@ -221,7 +188,7 @@ describe("logs command", () => {
 				response: { status: 200 },
 			});
 
-			await logsCommand({ projectId: "proj123", since: "5m" });
+			await runLogs(["proj123", "--since", "5m"]);
 
 			expect(consoleOutput.join("\n")).toMatchInlineSnapshot(
 				`"No runtime logs found in the last 5m."`,
@@ -247,7 +214,7 @@ describe("logs command", () => {
 				response: { status: 200 },
 			});
 
-			await logsCommand({ projectId: "proj123", json: true });
+			await runLogs(["proj123", "--json"]);
 
 			expect(JSON.parse(consoleOutput.join("\n"))).toEqual(logs);
 		});
@@ -274,7 +241,7 @@ describe("logs command", () => {
 				response: { status: 200 },
 			});
 
-			await logsCommand({ projectId: "proj123", since: "1h", limit: 1 });
+			await runLogs(["proj123", "--since", "1h", "--limit", "1"]);
 
 			expect(consoleOutput.join("\n")).toContain(
 				"Showing 1 of 250 logs. Use --limit to fetch more or narrow the window with --since.",
@@ -288,9 +255,7 @@ describe("logs command", () => {
 				response: { status: 404 },
 			});
 
-			await expect(logsCommand({ projectId: "invalid123" })).rejects.toThrow(
-				"process.exit(1)",
-			);
+			await expect(runLogs(["invalid123"])).rejects.toThrow("process.exit(1)");
 
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
 				"Error: Project not found
@@ -299,7 +264,7 @@ describe("logs command", () => {
 		});
 	});
 
-	describe("logsCommand - request logs", () => {
+	describe("request logs", () => {
 		it("displays request logs", async () => {
 			const timestamp = "2024-01-15T10:30:00Z";
 			mockClient.GET.mockResolvedValueOnce({
@@ -328,11 +293,7 @@ describe("logs command", () => {
 				response: { status: 200 },
 			});
 
-			await logsCommand({
-				projectId: "proj123",
-				type: "request",
-				since: "30m",
-			});
+			await runLogs(["proj123", "--type", "request", "--since", "30m"]);
 
 			expect(mockClient.GET).toHaveBeenCalledWith(
 				"/projects/{id}/request-logs",
@@ -354,9 +315,24 @@ describe("logs command", () => {
 			);
 		});
 
+		it("normalizes --type requests to request", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: { logs: [], total: 0, limit: 100 },
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runLogs(["proj123", "--type", "requests"]);
+
+			expect(mockClient.GET).toHaveBeenCalledWith(
+				"/projects/{id}/request-logs",
+				expect.anything(),
+			);
+		});
+
 		it("rejects --level for request logs", async () => {
 			await expect(
-				logsCommand({ projectId: "proj123", type: "request", level: "error" }),
+				runLogs(["proj123", "--type", "request", "--level", "error"]),
 			).rejects.toThrow("process.exit(1)");
 
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(
@@ -365,7 +341,7 @@ describe("logs command", () => {
 		});
 	});
 
-	describe("logsCommand - build logs", () => {
+	describe("build logs", () => {
 		it("displays build logs", async () => {
 			const timestamp = "2024-01-15T10:30:00Z";
 			mockClient.GET.mockResolvedValueOnce({
@@ -387,14 +363,14 @@ describe("logs command", () => {
 				response: { status: 200 },
 			});
 
-			await logsCommand({ projectId: "proj123", type: "build" });
+			await runLogs(["proj123", "--type", "build", "--deployment", "dep123"]);
 
 			expect(mockClient.GET).toHaveBeenCalledWith("/projects/{id}/build-logs", {
 				params: {
 					path: { id: "proj123" },
 					query: {
 						level: undefined,
-						deploymentId: undefined,
+						deploymentId: "dep123",
 						limit: undefined,
 					},
 				},
@@ -407,27 +383,13 @@ describe("logs command", () => {
 
 		it("rejects invalid --level for build logs", async () => {
 			await expect(
-				logsCommand({ projectId: "proj123", type: "build", level: "warn" }),
+				runLogs(["proj123", "--type", "build", "--level", "warn"]),
 			).rejects.toThrow("process.exit(1)");
 
 			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
 				"Error: Invalid --level value 'warn' for build logs
 
 				Valid values: info, error, warning"
-			`);
-		});
-	});
-
-	describe("logsCommand - validation", () => {
-		it("requires a project ID", async () => {
-			await expect(logsCommand({})).rejects.toThrow("process.exit(1)");
-
-			expect(consoleErrorOutput.join("\n")).toMatchInlineSnapshot(`
-				"Error: Project ID is required
-
-				Usage: ploy api logs <projectId> [options]
-
-				Run 'ploy api project list' to see available project IDs."
 			`);
 		});
 	});

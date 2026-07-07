@@ -1,0 +1,338 @@
+/**
+ * Dev Command - Start the local development server
+ *
+ * Detects the project kind (workspace, Next.js, Cloudflare Vite, or worker)
+ * and starts the matching dev setup.
+ */
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { Command } from "commander";
+
+import { parseIntStrict } from "@/lib/cli.js";
+import { spawnNextDev } from "@/lib/next-dev.js";
+import {
+	isCloudflareViteProject,
+	startCloudflareViteDev as startCloudflareViteDevHelper,
+} from "@/lib/vite-dev.js";
+
+export interface DevCommandOptions {
+	port?: number;
+	host?: string;
+	config?: string;
+	watch: boolean;
+	verbose?: boolean;
+	dashboardPort?: number;
+	project?: string[];
+}
+
+function parseProjectList(value: string): string[] {
+	return value
+		.split(",")
+		.map((s) => s.trim())
+		.filter(Boolean);
+}
+
+export function createDevCommand(): Command {
+	return (
+		new Command("dev")
+			.description("Start development server")
+			// -h is taken by --host (matching the original CLI), so help is --help only
+			.helpOption("--help", "Show this help message")
+			.option("-p, --port <port>", "Port to listen on", parseIntStrict)
+			.option("-h, --host <host>", "Host to bind to")
+			.option("-c, --config <path>", "Path to config file (default: ploy.yaml)")
+			.option("--no-watch", "Disable file watching")
+			.option("-v, --verbose", "Verbose output")
+			.option(
+				"--dashboard-port <port>",
+				"Port for the Ploy dashboard",
+				parseIntStrict,
+			)
+			.option(
+				"--project <projects>",
+				"Only run the given workspace projects (comma-separated)",
+				parseProjectList,
+			)
+			.action(async (options: DevCommandOptions) => {
+				await devCommand(options);
+			})
+	);
+}
+
+/**
+ * Detect if the project is a Next.js project by checking:
+ * 1. ploy.yaml has kind: nextjs
+ * 2. next.config.* file exists
+ */
+async function isNextJsProject(
+	projectDir: string,
+	configPath?: string,
+): Promise<boolean> {
+	// Check ploy.yaml for kind: nextjs
+	const { readPloyConfig } = await import("@meetploy/tools/cli");
+	try {
+		const config = await readPloyConfig(projectDir, configPath);
+		if (config?.kind === "nextjs") {
+			return true;
+		}
+	} catch {
+		// Config might not exist, continue checking for next.config
+	}
+
+	// Check for next.config.* files
+	const nextConfigFiles = [
+		"next.config.ts",
+		"next.config.js",
+		"next.config.mts",
+		"next.config.mjs",
+	];
+
+	for (const file of nextConfigFiles) {
+		if (existsSync(join(projectDir, file))) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Start Next.js dev server along with the Ploy dashboard
+ */
+async function startNextJsDev(options: {
+	port?: number;
+	host?: string;
+	config?: string;
+	verbose: boolean;
+	dashboardPort?: number;
+}): Promise<void> {
+	const projectDir = process.cwd();
+	const nextPort = options.port ?? 3000;
+	const dashboardPort = options.dashboardPort ?? nextPort + 1000;
+
+	// Start the dashboard/mock server
+	const { startDevDashboard } = await import("@meetploy/emulator");
+	const dashboard = await startDevDashboard({
+		configPath: options.config,
+		port: dashboardPort,
+		verbose: options.verbose,
+	});
+
+	console.log(
+		`\n  Ploy Dashboard: http://${options.host ?? "localhost"}:${dashboard.port}`,
+	);
+
+	console.log(`  Starting Next.js dev server...`);
+
+	const nextProcess = spawnNextDev({
+		projectDir,
+		port: nextPort,
+		host: options.host,
+		dashboardUrl: `http://localhost:${dashboard.port}`,
+	});
+
+	// Handle process lifecycle
+	const cleanup = async () => {
+		console.log("\nShutting down...");
+		nextProcess.kill("SIGTERM");
+		await dashboard.close();
+		process.exit(0);
+	};
+
+	process.on("SIGINT", cleanup);
+	process.on("SIGTERM", cleanup);
+
+	nextProcess.on("exit", async (code) => {
+		await dashboard.close();
+		process.exit(code ?? 0);
+	});
+}
+
+async function startCloudflareViteDev(options: {
+	port?: number;
+	host?: string;
+	config?: string;
+	verbose: boolean;
+	dashboardPort?: number;
+}): Promise<void> {
+	const projectDir = process.cwd();
+	const vitePort = options.port ?? 3000;
+	const dashboardPort = options.dashboardPort ?? vitePort + 1000;
+
+	const { startDevDashboard } = await import("@meetploy/emulator");
+	const dashboard = await startDevDashboard({
+		configPath: options.config,
+		port: dashboardPort,
+		verbose: options.verbose,
+	});
+
+	console.log(
+		`\n  Ploy Dashboard: http://${options.host ?? "localhost"}:${dashboard.port}`,
+	);
+	console.log("  Starting Cloudflare Vite dev server...");
+	console.log("  Vite integration docs: https://docs.meetploy.com/vite");
+
+	const { child: viteProcess, cleanup: viteCleanup } =
+		await startCloudflareViteDevHelper({
+			projectDir,
+			port: vitePort,
+			host: options.host,
+			dashboardUrl: `http://localhost:${dashboard.port}`,
+			configPath: options.config,
+		});
+
+	const cleanup = async () => {
+		console.log("\nShutting down...");
+		viteProcess.kill("SIGTERM");
+		await viteCleanup();
+		await dashboard.close();
+		process.exit(0);
+	};
+
+	process.on("SIGINT", cleanup);
+	process.on("SIGTERM", cleanup);
+
+	viteProcess.on("error", async () => {
+		await viteCleanup();
+		await dashboard.close();
+	});
+
+	viteProcess.on("exit", async (code) => {
+		await viteCleanup();
+		await dashboard.close();
+		process.exit(code ?? 0);
+	});
+}
+
+/**
+ * Checks if @meetploy/agent-sdk is listed in package.json dependencies.
+ */
+function hasAgentSDKInPackageJson(projectDir: string): boolean {
+	const pkgPath = join(projectDir, "package.json");
+	if (!existsSync(pkgPath)) {
+		return false;
+	}
+	try {
+		const pkg = JSON.parse(readFileSync(pkgPath, "utf-8")) as Record<
+			string,
+			unknown
+		>;
+		const deps = (pkg.dependencies ?? {}) as Record<string, string>;
+		const devDeps = (pkg.devDependencies ?? {}) as Record<string, string>;
+		return "@meetploy/agent-sdk" in deps || "@meetploy/agent-sdk" in devDeps;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Checks if agentSDK: true is set in ploy.yaml.
+ */
+function hasAgentSDKInConfig(projectDir: string, configPath?: string): boolean {
+	const configFile = configPath ?? "ploy.yaml";
+	const fullPath = join(projectDir, configFile);
+	if (!existsSync(fullPath)) {
+		return false;
+	}
+	try {
+		const content = readFileSync(fullPath, "utf-8");
+		// Simple check — look for agentSDK: true in the raw YAML text.
+		// This avoids importing the yaml parser at the top-level.
+		return /^agentSDK:\s*true$/m.test(content);
+	} catch {
+		return false;
+	}
+}
+
+export async function devCommand(options: DevCommandOptions): Promise<void> {
+	const cwd = process.cwd();
+
+	const { findPloyRoot } = await import("@meetploy/tools/cli");
+	const ploy = findPloyRoot(cwd);
+
+	if (ploy.kind === "workspace") {
+		const { startWorkspaceDev } = await import("../workspace-dev.js");
+		await startWorkspaceDev({
+			workspaceRoot: ploy.root,
+			host: options.host,
+			dashboardPort: options.dashboardPort,
+			verbose: options.verbose ?? false,
+			watch: options.watch,
+			only: options.project,
+		});
+		return;
+	}
+
+	// When findPloyRoot resolved a project at an ancestor (e.g., the user
+	// ran `ploy dev` from a subdirectory), anchor everything to that
+	// ancestor so the config, .ploy/ data dir, and bundler resolve
+	// against the actual project root.
+	const projectDir = ploy.kind === "project" ? ploy.root : cwd;
+	if (projectDir !== cwd) {
+		process.chdir(projectDir);
+	}
+
+	// Warn if @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml
+	if (hasAgentSDKInPackageJson(projectDir)) {
+		if (!hasAgentSDKInConfig(projectDir, options.config)) {
+			console.warn(
+				"\x1b[33m" +
+					"WARN: @meetploy/agent-sdk is installed but agentSDK: true is not set in ploy.yaml.\n" +
+					"      Add `agentSDK: true` to your ploy.yaml or run `pnpm ploy types` to automatically fix it." +
+					"\x1b[0m",
+			);
+		}
+	}
+
+	// Per-project `dev: { port, host }` in ploy.yaml provides defaults
+	// when CLI flags aren't supplied. Applies to all dev modes
+	// (nextjs, cloudflare-vite, worker).
+	const { readPloyConfig } = await import("@meetploy/tools/cli");
+	let perProjectDev: { port?: number; host?: string } | undefined;
+	try {
+		const cfg = await readPloyConfig(projectDir, options.config);
+		perProjectDev = cfg?.dev;
+	} catch {
+		// readPloyConfig already logs/handles errors at call sites; the
+		// emulator will surface a real error itself.
+	}
+
+	// Check if this is a Next.js project
+	const isNextJs = await isNextJsProject(projectDir, options.config);
+	const isCloudflareVite = isCloudflareViteProject(projectDir);
+
+	if (isNextJs) {
+		// Run next dev with dashboard
+		await startNextJsDev({
+			port: options.port ?? perProjectDev?.port,
+			host: options.host ?? perProjectDev?.host,
+			config: options.config,
+			verbose: options.verbose ?? false,
+			dashboardPort: options.dashboardPort,
+		});
+		return;
+	}
+
+	if (isCloudflareVite) {
+		await startCloudflareViteDev({
+			port: options.port ?? perProjectDev?.port,
+			host: options.host ?? perProjectDev?.host,
+			config: options.config,
+			verbose: options.verbose ?? false,
+			dashboardPort: options.dashboardPort,
+		});
+		return;
+	}
+
+	const { startEmulator } = await import("@meetploy/emulator");
+	await startEmulator({
+		port: options.port ?? perProjectDev?.port,
+		host: options.host ?? perProjectDev?.host,
+		configPath: options.config,
+		watch: options.watch,
+		verbose: options.verbose,
+		dashboardPort: options.dashboardPort,
+	});
+}

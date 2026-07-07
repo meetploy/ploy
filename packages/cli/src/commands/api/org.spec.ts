@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { orgCommand, parseOrgArgs } from "./org.js";
+import { createOrgCommand } from "./org.js";
 
 const mockClient = {
 	GET: vi.fn(),
@@ -19,12 +19,17 @@ vi.mock("@/lib/api-client.js", () => ({
 	},
 }));
 
+function runOrg(args: string[]): Promise<unknown> {
+	return createOrgCommand().parseAsync(args, { from: "user" });
+}
+
 describe("org command", () => {
 	let consoleOutput: string[];
 	let consoleErrorOutput: string[];
 	const originalLog = console.log;
 	const originalError = console.error;
 	const originalExit = process.exit.bind(process);
+	const originalStderrWrite = process.stderr.write.bind(process.stderr);
 
 	beforeEach(() => {
 		consoleOutput = [];
@@ -35,6 +40,12 @@ describe("org command", () => {
 		console.error = (...args: unknown[]) => {
 			consoleErrorOutput.push(args.map(String).join(" "));
 		};
+		// Commander writes its own errors (unknown command, invalid option)
+		// directly to stderr
+		process.stderr.write = ((str: string) => {
+			consoleErrorOutput.push(String(str));
+			return true;
+		}) as typeof process.stderr.write;
 		process.exit = vi.fn((code?: number) => {
 			throw new Error(`process.exit(${String(code)})`);
 		}) as never;
@@ -44,29 +55,11 @@ describe("org command", () => {
 	afterEach(() => {
 		console.log = originalLog;
 		console.error = originalError;
+		process.stderr.write = originalStderrWrite;
 		process.exit = originalExit;
 	});
 
-	describe("parseOrgArgs", () => {
-		it("parses list action", () => {
-			expect(parseOrgArgs(["list"])).toMatchInlineSnapshot(`
-				{
-				  "action": "list",
-				}
-			`);
-		});
-
-		it("parses list with --json", () => {
-			expect(parseOrgArgs(["list", "--json"])).toMatchInlineSnapshot(`
-				{
-				  "action": "list",
-				  "json": true,
-				}
-			`);
-		});
-	});
-
-	describe("orgCommand - list", () => {
+	describe("org list", () => {
 		it("displays organizations as a table", async () => {
 			mockClient.GET.mockResolvedValueOnce({
 				data: {
@@ -78,7 +71,7 @@ describe("org command", () => {
 				response: { status: 200 },
 			});
 
-			await orgCommand({ action: "list" });
+			await runOrg(["list"]);
 
 			const output = consoleOutput.join("\n");
 			expect(output).toContain("Organizations");
@@ -86,6 +79,18 @@ describe("org command", () => {
 			expect(output).toContain("Acme");
 			expect(output).toContain("owner");
 			expect(output).toContain("pro");
+		});
+
+		it("supports the ls alias", async () => {
+			mockClient.GET.mockResolvedValueOnce({
+				data: { organizations: [] },
+				error: undefined,
+				response: { status: 200 },
+			});
+
+			await runOrg(["ls"]);
+
+			expect(consoleOutput.join("\n")).toBe("No organizations found.");
 		});
 
 		it("outputs JSON when --json is set", async () => {
@@ -98,7 +103,7 @@ describe("org command", () => {
 				response: { status: 200 },
 			});
 
-			await orgCommand({ action: "list", json: true });
+			await runOrg(["list", "--json"]);
 
 			expect(JSON.parse(consoleOutput.join("\n"))).toEqual(organizations);
 		});
@@ -110,7 +115,7 @@ describe("org command", () => {
 				response: { status: 200 },
 			});
 
-			await orgCommand({ action: "list" });
+			await runOrg(["list"]);
 
 			expect(consoleOutput.join("\n")).toBe("No organizations found.");
 		});
@@ -122,19 +127,15 @@ describe("org command", () => {
 				response: { status: 401 },
 			});
 
-			await expect(orgCommand({ action: "list" })).rejects.toThrow(
-				"process.exit(1)",
-			);
+			await expect(runOrg(["list"])).rejects.toThrow("process.exit(1)");
 			expect(consoleErrorOutput.join("\n")).toContain("Error: Unauthorized");
 		});
 	});
 
-	describe("orgCommand - unknown action", () => {
+	describe("unknown action", () => {
 		it("errors on an unknown action", async () => {
-			await expect(orgCommand({ action: "bogus" })).rejects.toThrow(
-				"process.exit(1)",
-			);
-			expect(consoleErrorOutput.join("\n")).toContain("Unknown action: bogus");
+			await expect(runOrg(["bogus"])).rejects.toThrow("process.exit(1)");
+			expect(consoleErrorOutput.join("\n")).toContain("unknown command");
 		});
 	});
 });
