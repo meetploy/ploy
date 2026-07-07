@@ -3,6 +3,7 @@ import { logger } from "@meetploy/logger";
 import { processAnalyticsAggregationJob } from "./analytics-aggregator.js";
 import { processBillingJob } from "./billing.js";
 import { processInsightsAggregationJob } from "./insights-aggregator.js";
+import { processLogRetentionJob } from "./log-retention.js";
 
 import type { WorkerJob } from "./types.js";
 
@@ -24,6 +25,12 @@ export const JOBS: WorkerJob[] = [
 		lockKey: "worker:analytics-aggregation:lock",
 		intervalMs: 60000,
 		execute: processAnalyticsAggregationJob,
+	},
+	{
+		name: "log-retention",
+		lockKey: "worker:log-retention:lock",
+		intervalMs: 60 * 60 * 1000, // hourly
+		execute: processLogRetentionJob,
 	},
 ];
 
