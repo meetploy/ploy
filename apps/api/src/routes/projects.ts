@@ -1133,8 +1133,13 @@ projects.openapi(createProject, async (c) => {
 		}
 	}
 
-	// Generate deployment URL from repository name
-	const deploymentUrl = await generateProjectDeploymentUrl(repository.name);
+	// Generate deployment URL from repository name, appending the app
+	// directory for monorepo projects (e.g. "llmchat-docs") to match the
+	// inferred project name
+	const appDirName = ployConfigPath?.split("/").at(-2);
+	const deploymentUrl = await generateProjectDeploymentUrl(
+		appDirName ? `${repository.name}-${appDirName}` : repository.name,
+	);
 
 	// Generate unique project name if there's a conflict
 	name = await generateUniqueProjectName(name, organizationId);
