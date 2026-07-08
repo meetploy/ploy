@@ -17,6 +17,19 @@ export default {
 	async fetch(request, env) {
 		const url = new URL(request.url);
 
+		if (url.pathname === "/api/env") {
+			// Env vars must be reachable via env.vars.* and must NOT leak onto the
+			// bare env object — the same contract the standalone emulator and
+			// production enforce.
+			const bag = env as unknown as Record<string, unknown>;
+			return Response.json({
+				appName: env.vars.APP_NAME,
+				secretKey: env.vars.SECRET_KEY,
+				leakedAppName: bag.APP_NAME ?? null,
+				leakedSecretKey: bag.SECRET_KEY ?? null,
+			});
+		}
+
 		if (url.pathname === "/api/hello") {
 			return Response.json({
 				message: "hello from worker",
