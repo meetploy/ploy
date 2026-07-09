@@ -3,12 +3,15 @@ import { basename, join } from "path";
 
 import { addLogEntry } from "@/utils/add-log-entry.js";
 import { execStream } from "@/utils/exec-stream.js";
+import {
+	resolveWranglerBuild,
+	resolveWranglerFromPloyCli,
+} from "@/utils/wrangler-resolver.js";
 
 import { BuildLogLevel } from "@meetploy/db";
 import { logger } from "@meetploy/logger";
 import {
 	getAddDevDependencyCommand,
-	getRunCommand,
 	isPnpmWorkspace,
 	type PackageManagerName,
 } from "@meetploy/tools";
@@ -81,25 +84,42 @@ export async function setupSimpleWorkerProject(
 		);
 	}
 
-	// Check if wrangler is already installed
-	const wranglerPath = join(projectDir, "node_modules", "wrangler");
-	let wranglerInstalled = false;
-	try {
-		await access(wranglerPath);
-		wranglerInstalled = true;
-		logger.info("wrangler already installed, skipping add");
+	// Prefer the wrangler bundled with @meetploy/cli when the project already
+	// depends on it, so we don't install wrangler into the project on every
+	// build.
+	const cliWrangler = resolveWranglerFromPloyCli(projectDir);
+	let wranglerAvailable = cliWrangler !== null;
+	if (wranglerAvailable) {
+		logger.info("Using wrangler from @meetploy/cli, skipping add", {
+			wrangler: cliWrangler,
+		});
 		if (deploymentId) {
 			await addLogEntry(
 				deploymentId,
 				BuildLogLevel.INFO,
-				"wrangler already installed, skipping add",
+				"Using wrangler bundled with @meetploy/cli, skipping add",
 			);
 		}
-	} catch {
-		// wrangler not installed, need to add it
+	} else {
+		// Otherwise check if wrangler is already installed in the project.
+		const wranglerPath = join(projectDir, "node_modules", "wrangler");
+		try {
+			await access(wranglerPath);
+			wranglerAvailable = true;
+			logger.info("wrangler already installed, skipping add");
+			if (deploymentId) {
+				await addLogEntry(
+					deploymentId,
+					BuildLogLevel.INFO,
+					"wrangler already installed, skipping add",
+				);
+			}
+		} catch {
+			// wrangler not installed, need to add it
+		}
 	}
 
-	if (!wranglerInstalled) {
+	if (!wranglerAvailable) {
 		const isWorkspace =
 			packageManager.name === "pnpm" && (await isPnpmWorkspace(projectDir));
 		if (isWorkspace) {
@@ -169,6 +189,7 @@ export async function buildSimpleWorker(
 	const {
 		workingDir,
 		buildCommandDir,
+		projectDir,
 		packageManager,
 		customBuildCommand,
 		environmentVariables,
@@ -222,9 +243,9 @@ export async function buildSimpleWorker(
 		}
 	}
 
-	const wranglerBuildCommand = getRunCommand(
+	const wranglerBuild = resolveWranglerBuild(
+		projectDir,
 		packageManager.name as PackageManagerName,
-		"wrangler build",
 	);
 
 	if (deploymentId) {
@@ -237,17 +258,18 @@ export async function buildSimpleWorker(
 
 	logger.info("Running wrangler build for simple worker", {
 		packageManager: packageManager.name,
+		fromCli: wranglerBuild.fromCli,
 	});
 
 	const wranglerBuildStartTime = Date.now();
-	const wranglerBuildResult = await execStream(wranglerBuildCommand, {
+	const wranglerBuildResult = await execStream(wranglerBuild.exec, {
 		cwd: workingDir,
 		env: {
 			...(environmentVariables ?? {}),
 			NODE_ENV: "production",
 		},
 		deploymentId,
-		command: wranglerBuildCommand,
+		command: wranglerBuild.display,
 	});
 
 	if (wranglerBuildResult.exitCode !== 0) {
@@ -264,7 +286,7 @@ export async function buildSimpleWorker(
 			deploymentId,
 			BuildLogLevel.INFO,
 			`Wrangler build completed in ${String(wranglerBuildDuration)}ms`,
-			wranglerBuildCommand,
+			wranglerBuild.display,
 		);
 	}
 
